@@ -13,13 +13,26 @@ Every file becomes a blob named by its SHA-256 (uploaded once, ever); the
 channel's manifest lists path, hash and size, is signed with the release key
 (swbfo_sign), and goes up last, so a half-finished publish is never live.
 
-Before uploading, the blobs neither the live release nor this one uses (older
-releases'), and older releases' versioned manifests, are deleted (the Worker's
-/prune, which itself refuses anything live), so a channel's bucket holds about one release plus the
-changes of the next and stays within the storage budget: the portable build
-can go out with every release. The live release keeps all its files while
-this one uploads, and after it (a copy partway through updating to it still
-finds them) until the next publish. --keep-old skips the deleting.
+Old releases are deleted as part of every publish, so the buckets stay within
+the 8 GB storage budget (the Worker's /prune, which refuses anything a live
+manifest names):
+
+stable    keeps the overlap: before uploading, the blobs neither the live
+          release nor this one uses, and older releases' versioned manifests,
+          are deleted. The live release keeps all its files while this one
+          uploads, and after it (a player partway through updating to it still
+          finds them) until the next publish, so players always have a working
+          release.
+portable  has no overlap: two copies of its ~5 GB don't fit. If this release
+          fits once the live one is gone (checked first; nothing is deleted
+          otherwise), the live release is retired (the Worker's /retire deletes
+          its latest.json and .sig, private bucket only), then every blob and
+          manifest this release doesn't use is pruned, then it uploads. Until
+          its manifest goes up the channel has no release: a portable launcher
+          reports it can't check for updates and plays what it has installed.
+          If the publish fails partway, run it again.
+
+--keep-old skips the deleting (and, for portable, the retiring).
 
 Also
 writes, next to the stage folder, what players download: for stable,
@@ -45,6 +58,10 @@ DEFAULT_KEY = os.path.join(os.path.expanduser("~"), ".swbfo", "release_ed25519.k
 DEFAULT_SIGN = r"E:\swbfo_build\release\launcher\Release\swbfo_sign.exe"
 AREAS = {"stable": "public", "portable": "private"}
 BUCKETS = {"public": "swbfo-public", "private": "swbfo-private"}  # tools/release/worker/wrangler.jsonc
+# Channels whose live release is retired (deleted) before the new one uploads:
+# the portable build is too big for two releases in the storage budget. Never
+# stable: players must always have a working release (the Worker refuses it too).
+RETIRED = {"portable"}
 
 # Never published: per-install state, local databases, the bootstrap-only files.
 SKIP_TOP = {"state", "launcher.cfg", "portable.flag", "portable.token", "launcher.old.exe"}
@@ -134,6 +151,16 @@ class Server:
             with urllib.request.urlopen(req, timeout=300) as r:
                 r.read()
 
+    def retire(self, channel):
+        """Takes the channel's live release down (its latest.json and .sig; private bucket only)."""
+        data = json.dumps({"channel": channel}).encode()
+        req = urllib.request.Request(self.base + "/retire", data=data, method="POST")
+        req.add_header("Authorization", "Bearer " + self.token)
+        req.add_header("User-Agent", "swbfo-publish/1")
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            r.read()
+
     def put_file(self, key, path):
         size = os.path.getsize(path)
         for attempt in range(3):
@@ -149,6 +176,112 @@ class Server:
     def put_bytes(self, key, data):
         with self._req("PUT", key, data=data, length=len(data)) as r:
             r.read()
+
+
+def old_manifests(channel_keys, channel, versions):
+    """The channel's versioned manifests (and signatures) of releases other than `versions`."""
+    ch = "channels/%s/" % channel
+    kept = {"latest.json", "latest.json.sig"} | {v + e for v in versions for e in (".json", ".json.sig")}
+    return sorted(k for k in channel_keys if k.startswith(ch) and k[len(ch):] not in kept)
+
+
+def publish(server, area, channel, version, files, body, sig, stage, keep_old=False, threads=8):
+    """Uploads the release's missing blobs and then its manifest (see the module docstring)."""
+    # The usage guard: never publish what would cross a budget (R2's free
+    # allowance is the hard limit: an outage beats an excess charge). Its
+    # numbers lag by up to ~10 minutes, so this publish's own size is added.
+    guard = server.guard()
+    if not guard.get("writes_open"):
+        sys.exit("the usage guard has closed uploads: %s" % (guard.get("reason") or "unknown"))
+    usage, budgets = guard["usage"], guard["budgets"]
+    # The account's other buckets, as measured.
+    others = max(0, usage["storage_bytes"] - usage.get("buckets", {}).get(BUCKETS[area], 0))
+    stored = server.listing()  # blob key -> size
+    by_hash = {}
+    for f in files:
+        by_hash.setdefault(f["sha256"], os.path.join(stage, *f["path"].split("/")))
+    sized = all(s is not None for s in stored.values())
+    have = {k.rsplit("/", 1)[-1] for k in stored}
+    missing = [(h, p) for h, p in by_hash.items() if h not in have]
+    size = sum(os.path.getsize(p) for _, p in missing)
+
+    def check_writes():
+        if usage["class_a"] + len(missing) + 10 >= budgets["class_a"]:
+            sys.exit("refusing: %d uploads would cross this month's R2 write budget (%d of %d used)"
+                     % (len(missing), usage["class_a"], budgets["class_a"]))
+
+    live = None
+    if not keep_old and not sized:
+        if channel in RETIRED:
+            sys.exit("the update server doesn't give blob sizes, so the live %s can't be retired: "
+                     "deploy tools/release/worker" % channel)
+        print("(the update server doesn't give blob sizes: not deleting old blobs; deploy tools/release/worker)")
+    elif not keep_old:
+        live = server.live_manifest(channel)
+        if channel in RETIRED:
+            # The bucket once the live release is gone: what this release
+            # reuses, plus its uploads. Checked before anything is deleted.
+            reused = sum(s for k, s in stored.items() if k.rsplit("/", 1)[-1] in by_hash)
+            after = others + reused + size + 2 * (len(body) + len(sig))
+            if after >= budgets["storage_bytes"]:
+                sys.exit("refusing: R2 storage would reach %.2f GB even with the live %s retired, over its %.2f GB "
+                         "budget" % (after / 1e9, channel, budgets["storage_bytes"] / 1e9))
+            check_writes()
+            if live:
+                print("retiring the live %s %s: its files are deleted before this release uploads (the channel has "
+                      "no release until this one's manifest goes up; if this publish fails, run it again)"
+                      % (channel, live["version"]), flush=True)
+            server.retire(channel)  # also clears a lone latest.json.sig
+            live = None
+
+        # Old releases' blobs out first: what neither the live manifest (if
+        # any is left) nor this one names, and their manifests (the launcher
+        # reads only latest.json).
+        keep = set(by_hash) | ({f["sha256"] for f in live["files"]} if live else set())
+        old = sorted(k for k in stored if k.rsplit("/", 1)[-1] not in keep)
+        versions = {version} | ({live["version"]} if live else set())
+        manifests = old_manifests(server.listing("channels/"), channel, versions)
+        if old or manifests:
+            print("deleting %d blobs (%.2f GB) %s, and %d old manifests"
+                  % (len(old), sum(stored[k] for k in old) / 1e9,
+                     "that this release doesn't use" if not live else
+                     "neither the live %s %s nor this release uses" % (channel, live["version"]), len(manifests)),
+                  flush=True)
+            server.prune(old + manifests)
+            for k in old:
+                del stored[k]
+
+    storage = usage["storage_bytes"]
+    if sized:
+        # This bucket as it is now (the guard's figure lags, and predates
+        # what was just deleted), the account's other buckets as measured.
+        storage = others + sum(stored.values()) + sum(s or 0 for s in server.listing("channels/").values())
+    if storage + size >= budgets["storage_bytes"]:
+        sys.exit("refusing: R2 storage would reach %.2f GB, over its %.2f GB budget"
+                 % ((storage + size) / 1e9, budgets["storage_bytes"] / 1e9))
+    check_writes()
+    print("uploading %d new blobs (%.0f MB); %d already there" % (len(missing), size / 1e6, len(by_hash) - len(missing)),
+          flush=True)
+
+    done = [0]
+
+    def upload(item):
+        h, p = item
+        server.put_file("blobs/%s/%s" % (h[:2], h), p)
+        done[0] += 1
+        if done[0] % 200 == 0:
+            print("  %d / %d" % (done[0], len(missing)), flush=True)
+
+    with concurrent.futures.ThreadPoolExecutor(threads) as pool:
+        list(pool.map(upload, missing))
+
+    # The manifest last: the versioned copy, then latest's signature and itself.
+    ch = "channels/%s/" % channel
+    server.put_bytes(ch + "%s.json" % version, body)
+    server.put_bytes(ch + "%s.json.sig" % version, sig)
+    server.put_bytes(ch + "latest.json.sig", sig)
+    server.put_bytes(ch + "latest.json", body)
+    print("published %s %s" % (channel, version))
 
 
 def launcher_cfg(channel, url, area):
@@ -232,7 +365,7 @@ def main():
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--dry-run", action="store_true", help="hash and list, upload nothing")
     ap.add_argument("--keep-old", action="store_true",
-                    help="don't delete the blobs neither the live release nor this one uses")
+                    help="delete nothing: don't retire the live portable release or prune old blobs")
     ap.add_argument("--full-zip", action="store_true",
                     help="also write SWBFO-<channel>-full.zip: the whole build, ready to play (portable only)")
     args = ap.parse_args()
@@ -275,81 +408,8 @@ def main():
         print("dry run: manifest and signature in", out_dir)
         return
 
-    area = AREAS[args.channel]
-    server = Server(args.url, area, token)
-    # The usage guard: never publish what would cross a budget (R2's free
-    # allowance is the hard limit: an outage beats an excess charge). Its
-    # numbers lag by up to ~10 minutes, so this publish's own size is added.
-    guard = server.guard()
-    if not guard.get("writes_open"):
-        sys.exit("the usage guard has closed uploads: %s" % guard.get("reason") or "unknown")
-    stored = server.listing()  # blob key -> size
-    by_hash = {}
-    for f in files:
-        by_hash.setdefault(f["sha256"], f["path"])
-    sized = all(s is not None for s in stored.values())
-
-    # Old releases' blobs out first: what neither the live manifest nor this
-    # one names.
-    if not args.keep_old and sized:
-        live = server.live_manifest(args.channel)
-        keep = set(by_hash) | ({f["sha256"] for f in live["files"]} if live else set())
-        old = sorted(k for k in stored if k.rsplit("/", 1)[-1] not in keep)
-        # Their manifests too (the launcher reads only latest.json): all but
-        # the live release's and this one's.
-        ch = "channels/%s/" % args.channel
-        versions = {args.version} | ({live["version"]} if live else set())
-        kept_names = {"latest.json", "latest.json.sig"} | {v + e for v in versions for e in (".json", ".json.sig")}
-        old_manifests = sorted(k for k in server.listing("channels/")
-                               if k.startswith(ch) and k[len(ch):] not in kept_names)
-        if old or old_manifests:
-            print("deleting %d blobs (%.2f GB) neither the live %s %s nor this release uses, and %d old manifests"
-                  % (len(old), sum(stored[k] for k in old) / 1e9, args.channel, live["version"] if live else "-",
-                     len(old_manifests)), flush=True)
-            server.prune(old + old_manifests)
-            for k in old:
-                del stored[k]
-    elif not sized:
-        print("(the update server doesn't give blob sizes: not deleting old blobs; deploy tools/release/worker)")
-
-    have = {k.rsplit("/", 1)[-1] for k in stored}
-    missing = [(h, p) for h, p in by_hash.items() if h not in have]
-    size = sum(os.path.getsize(os.path.join(stage, p)) for _, p in missing)
-    usage, budgets = guard["usage"], guard["budgets"]
-    storage = usage["storage_bytes"]
-    if sized:
-        # This bucket as it is now (the guard's figure lags, and predates
-        # what was just deleted), the account's other buckets as measured.
-        here = sum(stored.values()) + sum(s or 0 for s in server.listing("channels/").values())
-        storage = max(0, storage - guard.get("usage", {}).get("buckets", {}).get(BUCKETS[area], 0)) + here
-    if storage + size >= budgets["storage_bytes"]:
-        sys.exit("refusing: R2 storage would reach %.2f GB, over its %.2f GB budget"
-                 % ((storage + size) / 1e9, budgets["storage_bytes"] / 1e9))
-    if usage["class_a"] + len(missing) + 10 >= budgets["class_a"]:
-        sys.exit("refusing: %d uploads would cross this month's R2 write budget (%d of %d used)"
-                 % (len(missing), usage["class_a"], budgets["class_a"]))
-    print("uploading %d new blobs (%.0f MB); %d already there" % (len(missing), size / 1e6, len(by_hash) - len(missing)),
-          flush=True)
-
-    done = [0]
-
-    def upload(item):
-        h, p = item
-        server.put_file("blobs/%s/%s" % (h[:2], h), os.path.join(stage, p))
-        done[0] += 1
-        if done[0] % 200 == 0:
-            print("  %d / %d" % (done[0], len(missing)), flush=True)
-
-    with concurrent.futures.ThreadPoolExecutor(args.threads) as pool:
-        list(pool.map(upload, missing))
-
-    # The manifest last: the versioned copy, then latest's signature and itself.
-    ch = "channels/%s/" % args.channel
-    server.put_bytes(ch + "%s.json" % args.version, body)
-    server.put_bytes(ch + "%s.json.sig" % args.version, sig)
-    server.put_bytes(ch + "latest.json.sig", sig)
-    server.put_bytes(ch + "latest.json", body)
-    print("published %s %s" % (args.channel, args.version))
+    publish(Server(args.url, AREAS[args.channel], token), AREAS[args.channel], args.channel, args.version,
+            files, body, sig, stage, args.keep_old, args.threads)
     if args.channel == "stable":
         print("setup:", setup_exe(stage, args.channel, args.url, AREAS[args.channel]))
     else:

@@ -9,6 +9,8 @@
 //                              keys and sizes, 1000 at a time: PUBLISH_TOKEN
 //   POST     /<area>/prune     {"keys": [...]}, up to 1000 blobs or old releases' manifests
 //                              (channels/<channel>/<version>.json[.sig]): deletes them: PUBLISH_TOKEN
+//   POST     /private/retire   {"channel": "<channel>"}: deletes the channel's channels/<channel>/latest.json
+//                              and .sig, taking its live release down: PUBLISH_TOKEN. Private bucket only
 //
 // <key> is channels/<channel>/<file> or blobs/<2 hex>/<64 hex>; nothing else.
 //
@@ -18,6 +20,14 @@
 // any of its blobs is in a channel's live manifest (channels/*/latest.json in
 // that bucket), or names a latest.json or the live release's own versioned
 // copy: whatever the publisher sends, a live release keeps every file.
+//
+// Retire is how the portable build fits: its ~5 GB can't sit in the bucket
+// twice (the live release beside the next), so a portable publish retires the
+// live release first, prunes everything the new one doesn't use, then uploads
+// it (publish.py). Until the new manifest lands, the channel has none: a
+// portable launcher then can't check for updates and plays what it has. Only
+// in the private bucket: stable keeps the overlap, so players always have a
+// working release, even partway through a publish.
 //
 // The game server's database backups (docs/BACKEND.md), in their own bucket:
 //
@@ -40,6 +50,7 @@ const KEY = /^(channels\/[a-z0-9_-]{1,32}\/[A-Za-z0-9._-]{1,64}|blobs\/[0-9a-f]{
 const BLOB_KEY = /^blobs\/([0-9a-f]{2})\/(\1[0-9a-f]{62})$/;
 const OLD_MANIFEST_KEY = /^channels\/([a-z0-9_-]{1,32})\/(?!latest\.)([A-Za-z0-9._-]{1,59})\.json(\.sig)?$/;
 const PRUNE_MOST = 1000;
+const CHANNEL = /^[a-z0-9_-]{1,32}$/;
 const BACKUP_KEY = /^(daily|weekly)\/[A-Za-z0-9._-]{1,96}$/;
 
 async function backups(request, env, url, key) {
@@ -138,6 +149,25 @@ async function prune(request, env, bucket) {
   return Response.json({ deleted: keys.length });
 }
 
+// Takes a private channel's live release down (its latest.json and signature)
+// so that /prune may then drop its files.
+async function retire(request, env, bucket) {
+  // Deleting is free; as with /prune, a fresh verdict with operations left is needed.
+  const guard = await current(env);
+  if (!guard.checked || !guard.reads_open || guard.usage.class_a >= guard.budgets.class_a) {
+    return text(503, guard.reason || "a usage budget is spent until the next billing month");
+  }
+  let channel;
+  try {
+    channel = (await request.json()).channel;
+  } catch {
+    return text(400, "bad request");
+  }
+  if (typeof channel !== "string" || !CHANNEL.test(channel)) return text(400, "bad request: a channel name");
+  await bucket.delete([`channels/${channel}/latest.json`, `channels/${channel}/latest.json.sig`]);
+  return Response.json({ retired: channel });
+}
+
 function text(status, body) {
   return new Response(body + "\n", { status, headers: { "Content-Type": "text/plain" } });
 }
@@ -178,6 +208,12 @@ export default {
     if (request.method === "POST" && key === "prune") {
       if (!publisher) return text(401, "unauthorized");
       return prune(request, env, bucket);
+    }
+    if (request.method === "POST" && key === "retire") {
+      if (!publisher) return text(401, "unauthorized");
+      // Players must never be left without a working release: stable is never retired.
+      if (bucket !== env.PRIVATE) return text(403, "refused: only a private channel's release is retired");
+      return retire(request, env, bucket);
     }
     if (!KEY.test(key)) return text(404, "not found");
 

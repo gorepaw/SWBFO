@@ -106,8 +106,53 @@ test("list gives sizes, of blobs or of channel files", async () => {
   assert.equal((await call(env, "GET", "/private/list?prefix=guard/")).status, 400);
 });
 
+test("retire takes a private channel's live release down, so prune may drop its files", async () => {
+  const env = setup();
+  assert.equal((await call(env, "POST", "/private/prune", { keys: [blob("a"), "channels/portable/1.json"] })).status, 409);
+  const r = await call(env, "POST", "/private/retire", { channel: "portable" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { retired: "portable" });
+  assert.ok(!env.PRIVATE.objects.has("channels/portable/latest.json"));
+  assert.ok(env.PRIVATE.objects.has(blob("a")) && env.PRIVATE.objects.has("guard/state.json"));
+  const p = await call(env, "POST", "/private/prune", { keys: [blob("a"), "channels/portable/1.json"] });
+  assert.equal(p.status, 200);
+  assert.ok(!env.PRIVATE.objects.has(blob("a")) && !env.PRIVATE.objects.has("channels/portable/1.json"));
+  // Again, with nothing live: still fine (a publish that failed after retiring is rerun).
+  assert.equal((await call(env, "POST", "/private/retire", { channel: "portable" })).status, 200);
+});
+
+test("retire also drops a latest.json.sig left on its own", async () => {
+  const env = setup();
+  env.PRIVATE.objects.set("channels/portable/latest.json.sig", "sig");
+  assert.equal((await call(env, "POST", "/private/retire", { channel: "portable" })).status, 200);
+  assert.ok(!env.PRIVATE.objects.has("channels/portable/latest.json.sig"));
+});
+
+test("retire never touches the public bucket, and is the publisher's only", async () => {
+  const env = setup();
+  const live = JSON.stringify({ version: "1", files: [{ path: "x", sha256: hash("a"), size: 3 }] });
+  env.PUBLIC.objects.set("channels/stable/latest.json", live);
+  env.PUBLIC.objects.set("channels/stable/latest.json.sig", "sig");
+  for (const channel of ["stable", "portable"]) {
+    assert.equal((await call(env, "POST", "/public/retire", { channel })).status, 403);
+  }
+  assert.equal(env.PUBLIC.objects.size, 2);
+  assert.equal((await call(env, "POST", "/private/retire", { channel: "portable" }, "p")).status, 401);
+  assert.equal((await call(env, "POST", "/private/retire", { channel: "portable" }, "")).status, 401);
+  assert.equal((await call(env, "GET", "/private/retire")).status, 404);
+  for (const body of [{ channel: "../guard" }, { channel: "" }, { channel: 7 }, {}, { channel: "a".repeat(33) }]) {
+    assert.equal((await call(env, "POST", "/private/retire", body)).status, 400, JSON.stringify(body));
+  }
+  assert.ok(env.PRIVATE.objects.has("channels/portable/latest.json"));
+});
+
+test("retire works with the storage budget spent", async () => {
+  const env = setup({ class_a: 0, class_b: 0, storage_bytes: 9e9 });
+  assert.equal((await call(env, "POST", "/private/retire", { channel: "portable" })).status, 200);
+});
+
 // Last: it leaves a spent verdict memoized.
-test("prune is refused with the operation budget spent", async () => {
+test("prune and retire are refused with the operation budget spent", async () => {
   // Later than guard.js's memo of the verdict (5 minutes), so it's re-read.
   const real = Date.now;
   Date.now = () => real() + 10 * 60 * 1000;
@@ -115,6 +160,8 @@ test("prune is refused with the operation budget spent", async () => {
     const env = setup({ class_a: 9e9, class_b: 0, storage_bytes: 0 });
     assert.equal((await call(env, "POST", "/private/prune", { keys: [blob("b")] })).status, 503);
     assert.ok(env.PRIVATE.objects.has(blob("b")));
+    assert.equal((await call(env, "POST", "/private/retire", { channel: "portable" })).status, 503);
+    assert.ok(env.PRIVATE.objects.has("channels/portable/latest.json"));
   } finally {
     Date.now = real;
   }

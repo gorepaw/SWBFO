@@ -18,9 +18,9 @@ any other, so they ship from the same commit, together:
      published
   4. publish.py publishes `stable` and `portable`: launchers (portable copies
      too) update on their next start, fetching only the files that changed;
-     each publish first deletes the blobs neither the live release nor the
-     new one uses, so the portable build's GBs fit the storage budget every
-     time (publish.py)
+     each publish deletes the old release, so both fit the storage budget
+     every time: stable keeps its live release until the new one is up,
+     portable retires its live release before uploading (publish.py)
   5. the website's wiki (swbfo.com/wiki/) is rebuilt from the commit's game
      data (tools/wiki/build_wiki.py) and the site deployed (wrangler, in
      web/api), unless web/ has uncommitted changes: the deploy sends web/ as
