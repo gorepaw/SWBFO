@@ -269,6 +269,7 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
         }
     }
     for (const Client& c : clients_) {
+        if (c.spectating) field.spectators.push_back(c.entity);  // (bug report 56: ghosts, to everyone)
         if (c.life != Life::alive) continue;
         if (has_effect_flag(c.spec.effects, effect_flag::cloaked) && !hidden_from(entity, c.entity)) {
             field.cloaked.push_back(c.entity);

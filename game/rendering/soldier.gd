@@ -363,6 +363,10 @@ var _combo_sound_key := ""       # the combo state whose sound it played last
 # The game's sounds (game_session's Bf2Audio), for lightsabers' hum, on and
 # off, and each combo state's own; null: silent (tests, tools).
 static var audio: Object = null
+# A city battle's spectator (bug report 56; game_session draws it a ghost):
+# its lightsaber's sounds quiet too.
+var ghost := false
+const GHOST_VOLUME := 0.2
 var _wants_stowed := false
 
 
@@ -1466,7 +1470,7 @@ func _saber_sounds(state: Dictionary) -> void:
 		_hum = null  # (gone with the hilt it was on)
 	var out := _saber.has_blades() and _weapon != null and _weapon.is_visible_in_tree()
 	if out and _hum == null:
-		_hum = audio.start_loop(SABER_HUM, _weapon)
+		_hum = audio.start_loop(SABER_HUM, _weapon, GHOST_VOLUME if ghost else 1.0)
 		_sound_here(SABER_ON)
 	elif not out and _hum != null:
 		_hum.queue_free()
@@ -1482,7 +1486,8 @@ func _saber_sounds(state: Dictionary) -> void:
 func _sound_here(sound: String) -> void:
 	var camera := model.get_viewport().get_camera_3d() if model.is_inside_tree() else null
 	if camera != null:
-		audio.play_3d(sound, model.global_position + Vector3(0, 1.2, 0), camera.global_position)
+		audio.play_3d(sound, model.global_position + Vector3(0, 1.2, 0), camera.global_position,
+				GHOST_VOLUME if ghost else 1.0)
 
 
 func _swing_time() -> float:

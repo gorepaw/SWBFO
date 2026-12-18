@@ -10,6 +10,11 @@ const SCORCH_FADE := 3.0
 const FLASH_MIN_TIME := 0.055
 const BOLT_EMISSION := 2.2
 const GLOW_EMISSION := 1.4
+# A city battle's spectator's shots (bug report 56): their bolts, flashes,
+# sparks and blasts drawn at a fifth of their strength, their lights at a
+# tenth, and leaving no scorch.
+const GHOST_TRANSPARENCY := 0.8
+const GHOST_LIGHT := 0.1
 # Legacy texture names referenced in Battlefront II's fx__ emitters that aren't
 # packed as tex_ chunks in ingame.lvl / side/*.lvl.
 const TEXTURE_FALLBACKS := {
@@ -119,6 +124,14 @@ func dispose() -> void:
 # bolts, or Battlefront's 3D ordnance model (thermal detonator, missile,
 # mortar shell) for explosives.
 func make_projectile(look: Dictionary) -> Node3D:
+	var pivot := _make_projectile(look)
+	if bool(look.get("ghost", false)):
+		pivot.set_meta("ghost", true)  # (its trail too: attach_trail)
+		ghost(pivot)
+	return pivot
+
+
+func _make_projectile(look: Dictionary) -> Node3D:
 	var kind := str(look.get("kind", "bolt"))
 	var model_name := str(look.get("model", ""))
 	if kind != "bolt" and model_name != "":
@@ -248,6 +261,8 @@ func attach_trail(pivot: Node3D, effect_name: String) -> Node3D:
 		max_life = maxf(max_life, float(e.get("lifetime", 1.0)))
 	holder.set_meta("fade_time", max_life + 0.15)
 	pivot.add_child(holder)
+	if bool(pivot.get_meta("ghost", false)):
+		ghost(holder)
 	return holder
 
 
@@ -273,6 +288,7 @@ func spawn_muzzle_flash(position: Vector3, direction: Vector3, look: Dictionary)
 	var flash_name := str(look.get("muzzle_flash", ""))
 	if flash_name == "":
 		return
+	var faint := bool(look.get("ghost", false))
 	var forward := direction.normalized() if direction.length_squared() > 1e-6 else Vector3.FORWARD
 	var up := Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT
 	var flash_color: Color = look.get("flash_color", Color(1.0, 0.5, 0.35))
@@ -291,22 +307,25 @@ func spawn_muzzle_flash(position: Vector3, direction: Vector3, look: Dictionary)
 		node.basis = Basis.looking_at(forward, up) * Basis(Vector3.UP, PI) * Basis(Vector3.FORWARD, randf() * TAU) \
 				* Basis.from_scale(Vector3.ONE * scale)
 		_parent.add_child(node)
+		if faint:
+			ghost(node)
 	var light: OmniLight3D = null
 	var light_radius := float(look.get("flash_light_radius", 2.0))
 	var light_life := float(look.get("flash_light_duration", 0.15))
+	var energy := 2.0 * (GHOST_LIGHT if faint else 1.0)
 	if light_radius > 0.0 and light_life > 0.0:
 		light = OmniLight3D.new()
 		light.light_color = look.get("flash_light_color", flash_color)
 		light.omni_range = light_radius * 1.5
-		light.light_energy = 2.0
+		light.light_energy = energy
 		light.position = position + forward * 0.15
 		_parent.add_child(light)
 	var mesh_life := maxf(FLASH_MIN_TIME, float(look.get("flash_length", 0.025)) * 2.0)
 	_flashes.append({"node": node, "light": light, "age": 0.0, "mesh_life": mesh_life,
-			"light_life": minf(light_life, 0.18), "light_energy": 2.0})
+			"light_life": minf(light_life, 0.18), "light_energy": energy})
 
 
-func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP) -> bool:
+func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP, faint := false) -> bool:
 	var data := _effect(effect_name)
 	if data.is_empty():
 		return false
@@ -323,34 +342,52 @@ func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP) -
 		holder.add_child(p)
 		longest = maxf(longest, float(e.get("start_delay", 0.0)) + float(e.get("lifetime", 1.0)) + 0.15)
 	_parent.add_child(holder)
+	if faint:
+		ghost(holder)
 	_bursts.append({"node": holder, "age": 0.0, "duration": longest})
 	return true
 
 
 # `scorch`: a mark where it went off (not for one in the air: a vehicle's).
+# `faint`: a city battle's spectator's (bug report 56).
 func spawn_explosion(position: Vector3, normal: Vector3, radius: float, effect_name: String,
-		light_color: Color, light_radius: float, scorch := true) -> void:
+		light_color: Color, light_radius: float, scorch := true, faint := false) -> void:
 	var chosen := effect_name if effect_name != "" else "com_sfx_explosion_lg"
-	var spawned := spawn_burst(chosen, position, normal)
+	var spawned := spawn_burst(chosen, position, normal, faint)
 	if not spawned and chosen != "com_sfx_explosion_lg":
-		spawned = spawn_burst("com_sfx_explosion_lg", position, normal)
+		spawned = spawn_burst("com_sfx_explosion_lg", position, normal, faint)
+	var energy := 6.0 * (GHOST_LIGHT if faint else 1.0)
 	var light := OmniLight3D.new()
 	light.light_color = light_color
 	light.omni_range = maxf(light_radius, radius * 3.0)
-	light.light_energy = 6.0
+	light.light_energy = energy
 	light.position = position + normal.normalized() * 0.6
 	_parent.add_child(light)
 	_flashes.append({"node": null, "light": light, "age": 0.0, "mesh_life": 0.0,
-			"light_life": 0.55, "light_energy": 6.0})
-	if scorch:
+			"light_life": 0.55, "light_energy": energy})
+	if scorch and not faint:
 		spawn_scorch(position, normal, clampf(radius * 0.45, 0.7, 2.8))
 
 
-func spawn_impact(position: Vector3, normal: Vector3, hit_character: bool, effect_name: String) -> void:
+func spawn_impact(position: Vector3, normal: Vector3, hit_character: bool, effect_name: String,
+		faint := false) -> void:
 	var chosen := effect_name if effect_name != "" else "com_sfx_ord_exp"
-	spawn_burst(chosen, position, normal)
-	if not hit_character:
+	spawn_burst(chosen, position, normal, faint)
+	if not hit_character and not faint:
 		spawn_scorch(position, normal, 0.28)
+
+
+# Fades what's drawn under `node` to a ghost of itself (a city battle's
+# spectator's shots, bug report 56): its meshes and particles mostly
+# see-through, its lights dimmed.
+static func ghost(node: Node) -> void:
+	if node is GeometryInstance3D:
+		var shape := node as GeometryInstance3D
+		shape.transparency = maxf(shape.transparency, GHOST_TRANSPARENCY)
+	elif node is Light3D:
+		(node as Light3D).light_energy *= GHOST_LIGHT
+	for child: Node in node.get_children():
+		ghost(child)
 
 
 func spawn_scorch(position: Vector3, normal: Vector3, radius: float) -> void:

@@ -20,6 +20,7 @@
 #include <thread>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -32,6 +33,7 @@
 #include "swbfo/core/client.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/hub.h"
+#include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
@@ -672,6 +674,172 @@ void test_placements() {
     std::vector<CityBattleEvent> events;
     quiet.abandon(events);
     CHECK(quiet.placement(0) == 0 && quiet.placement(3) == 0);
+}
+
+// Bug report 56: a spectator is drawn a ghost and their shots faint, so
+// everyone's told who spectates (the spectator too, and a fighter, who
+// doesn't see them but sees their shots). Their shots are only drawn: their
+// bolts fly (and reach a fighter's snapshots), but a fighter's mine they
+// hit is untouched (another fighter's shots, from where they stood, break
+// it); their own mine lies down as nothing; they can't disarm one. Out of
+// the area, they're no ghost.
+void test_spectator_ghosts() {
+    const std::filesystem::path ini = "swbfo_ghost_test_catalog.ini";
+    {
+        std::ofstream out(ini);
+        out << "[item]\nId = mine\nKind = weapon\nArchetype = placed\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(ini);
+    std::filesystem::remove(ini);
+    Loadout carried;
+    carried.weapons[primary_slot] = WeaponDef{};  // a rifle
+    carried.weapons[secondary_slot] = catalog.resolve_weapon(*catalog.find("mine"));
+    CHECK(carried.weapons[secondary_slot] && carried.weapons[secondary_slot]->trigger_radius > 0);
+
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    config.loadout = carried;
+    GameServer server{server_link, world, config, &store};
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob", "Eve"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(
+            *links.back(), world, ClientConfig{.server = server_at, .name = name, .loadout = carried}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    GameClient& eve = *clients[2];
+    double now = 0;
+    std::vector<GameClient::Controls> controls(clients.size());
+    const auto run = [&](double seconds, const std::function<void()>& steer = {}) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            if (steer) steer();
+            for (size_t i = 0; i < clients.size(); ++i) clients[i]->set_input(controls[i]);
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at, double yaw = 0) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        s.velocity = {};
+        s.yaw = float(yaw);
+        server.set_state(who.entity_id(), s);
+    };
+    const auto ghosts = [](const GameClient& viewer, uint32_t entity) {
+        const auto& s = viewer.field().spectators;
+        return std::find(s.begin(), s.end(), entity) != s.end();
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 1;
+    setup.bleed = 0;
+    setup.area_radius = 120;
+    setup.abandon_after = 1e9;
+    setup.posts = {post_at(40, 0), post_at(-40, 0), post_at(0, 40), post_at(0, -40)};
+    server.start_city_battle(setup);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    put(eve, {-50, 0, -60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 0, 0);
+    bob.service(net::ServiceRequest::battle_side, "", 1, 0);
+    eve.service(net::ServiceRequest::battle_side, "", 3, 0);
+    run(0.5);
+    for (auto& c : clients) c->request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    for (auto& c : clients) CHECK(server.alive(c->entity_id()));
+    CHECK(!ghosts(ann, eve.entity_id()) && !ghosts(eve, eve.entity_id()));
+
+    // Ann sets a mine down before her, facing +X, and backs off.
+    put(ann, {30, 0, 30}, -std::numbers::pi / 2);
+    put(bob, {-60, 0, 60});
+    put(eve, {-50, 0, -60});
+    int ticks = 0;
+    run(3.0, [&] {
+        ++ticks;
+        controls[0] = {.forward = ticks > 30 && ticks < 120 ? -1.0 : 0.0, .yaw = -std::numbers::pi / 2,
+                       .pitch = -0.6, .secondary = ticks < 3};
+    });
+    controls[0] = {.yaw = -std::numbers::pi / 2};
+    CHECK(server.mine_count() == 1);
+    Vec3 lies;
+    for (const net::BoltState& bolt : ann.bolts(now)) {
+        if (bolt.kind == Projectile::grenade) lies = bolt.position;
+    }
+    CHECK(lies.x > 30.5);
+
+    // The Separatists out (Eve, their one reinforcement, falls); back on
+    // her feet in the area, she spectates: a ghost, to herself and to Ann.
+    server.npc_melee(ann.entity_id(), eve.entity_id(), 1e6, DamageType::ballistic);
+    run(0.5);
+    CHECK(!server.city_battle()->fighting(3) && server.city_battle()->fighting(0));
+    for (int i = 0; i < 40 && !server.alive(eve.entity_id()); ++i) run(0.5);
+    CHECK(server.alive(eve.entity_id()));
+    const Vec3 stand = lies + Vec3{-8, 0, 0};
+    put(eve, {stand.x, 0, stand.z}, -std::numbers::pi / 2);
+    run(0.5);
+    CHECK(server.spectating(eve.entity_id()));
+    CHECK(ghosts(eve, eve.entity_id()) && ghosts(ann, eve.entity_id()) && ghosts(bob, eve.entity_id()));
+    CHECK(!ghosts(ann, ann.entity_id()) && !ghosts(eve, ann.entity_id()));
+
+    // Eve shoots at Ann's mine: her bolts fly and strike the ground beyond it
+    // (Ann's snapshots carry them), and the mine lies on.
+    const auto aim_at = [&](GameClient& who, Vec3 at) {
+        const Vec3 to = at - (who.predicted().position + Vec3{0, eye_height, 0});
+        return GameClient::Controls{.yaw = std::atan2(-to.x, -to.z), .pitch = std::atan2(to.y, std::hypot(to.x, to.z)),
+                                    .fire = true};
+    };
+    bool ann_saw = false;
+    const double ann_health = server.health_of(ann.entity_id());
+    run(2.0, [&] {
+        controls[2] = aim_at(eve, lies);
+        for (const net::BoltState& bolt : ann.bolts(now)) ann_saw = ann_saw || bolt.owner == eve.entity_id();
+        for (const net::Impact& hit : ann.take_impacts()) ann_saw = ann_saw || hit.owner == eve.entity_id();
+    });
+    controls[2] = {};
+    std::printf("  spectator shooting: ann saw %d, mines %zu, ann health %.0f of %.0f, bolts %zu\n", int(ann_saw),
+                server.mine_count(), server.health_of(ann.entity_id()), ann_health, server.bolt_count());
+    CHECK(ann_saw);
+    CHECK(server.mine_count() == 1 && near(server.health_of(ann.entity_id()), ann_health));
+    // Her own mine, tossed down: it lies down as nothing.
+    ticks = 0;
+    run(3.0, [&] {
+        ++ticks;
+        controls[2] = {.yaw = std::numbers::pi / 2, .pitch = -0.6, .secondary = ticks < 3};
+    });
+    controls[2] = {};
+    CHECK(server.mine_count() == 1);
+    // Up to Ann's mine (in its trigger, which waits for no spectator), the
+    // use button held: it's still there.
+    put(eve, {lies.x - 2.0, 0, lies.z}, -std::numbers::pi / 2);
+    ticks = 0;
+    run(1.0, [&] {
+        ++ticks;
+        controls[2] = {.yaw = -std::numbers::pi / 2, .use = ticks > 2 && ticks < 20};
+    });
+    controls[2] = {};
+    CHECK(server.mine_count() == 1 && server.alive(eve.entity_id()));
+
+    // Bob, a fighter, from where Eve shot: it's gone.
+    put(eve, {-200, 0, 0});
+    put(bob, {stand.x, 0, stand.z}, -std::numbers::pi / 2);
+    run(0.5);
+    run(2.0, [&] { controls[1] = aim_at(bob, lies); });
+    controls[1] = {};
+    CHECK(server.mine_count() == 0);
+    // Eve out of the area: no ghost.
+    CHECK(!server.spectating(eve.entity_id()) && !ghosts(eve, eve.entity_id()) && !ghosts(ann, eve.entity_id()));
+    server.end_city_battle();
 }
 
 // Bug report 43 on a server: the sides' players earn 400, 300, 200 and 100
@@ -2054,6 +2222,7 @@ int main() {
     test_side_out();
     test_placements();
     test_spectators();
+    test_spectator_ghosts();
     test_out_side_bots();
     test_world_stock_ships();
     test_city_ships();

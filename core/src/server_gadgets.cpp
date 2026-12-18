@@ -101,6 +101,7 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
         const Vec3 middle = v.state.position + Vec3{0, 1.0, 0};
         if (const auto dist = in_cone(middle, 2.0)) hits.push_back({*dist, nullptr, nullptr, nullptr, &v, middle});
     }
+    if (shooter.spectating) hits.clear();  // a city battle's spectator's: its streaks only, faint (bug report 56)
     std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.dist < b.dist; });
     if (weapon.max_targets > 0 && hits.size() > size_t(weapon.max_targets)) {
         hits.resize(size_t(weapon.max_targets));

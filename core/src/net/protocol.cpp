@@ -1198,6 +1198,8 @@ void put_field(ByteWriter& out, const FieldState& f) {
         out.put(a.serial);
         out.put(uint8_t(a.ongoing));
     }
+    out.put(uint16_t(std::min<size_t>(f.spectators.size(), 512)));
+    for (size_t i = 0; i < f.spectators.size() && i < 512; ++i) out.put(f.spectators[i]);
 }
 
 FieldState get_field(ByteReader& in) {
@@ -1263,6 +1265,7 @@ FieldState get_field(ByteReader& in) {
         a.ongoing = in.get<uint8_t>() != 0;
         f.actions.push_back(std::move(a));
     }
+    for (size_t i = 0, n = count("spectators"); i < n; ++i) f.spectators.push_back(in.get<uint32_t>());
     return f;
 }
 

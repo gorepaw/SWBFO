@@ -124,6 +124,13 @@ godot::Color to_color(const std::array<double, 4>& c) {
     return godot::Color(float(c[0]), float(c[1]), float(c[2]), float(c[3]));
 }
 
+// A city battle's spectator (bug report 56): drawn as a ghost, its shots
+// faint and quiet.
+bool ghost_of(const core::GameClient& client, uint32_t entity) {
+    const std::vector<uint32_t>& ghosts = client.field().spectators;
+    return entity != 0 && std::find(ghosts.begin(), ghosts.end(), entity) != ghosts.end();
+}
+
 void add_bolt_look(godot::Dictionary& entry, const core::WeaponDef& w) {
     entry["color"] = to_color(w.bolt_color);
     entry["length"] = w.bolt_length;
@@ -3091,6 +3098,7 @@ godot::Dictionary SwbfoClient::get_presented() const {
     describe_combo(out, held ? held->combo : std::string(), client()->presented().combat);
     out["saber"] = godot::String::utf8(held ? held->saber_color.c_str() : "");
     out["max_force"] = client()->character_stats().move.max_force;  // 0: the Force not open to them
+    out["ghost"] = ghost_of(*client(), uint32_t(client()->entity_id()));  // spectating (bug report 56)
     return out;
 }
 
@@ -3119,6 +3127,7 @@ godot::Array SwbfoClient::get_bolts() const {
             entry["trap"] = (bolt.weapon & core::net::trap_shot_flag) != 0;
             entry["weapon"] = int64_t(slot);
             entry["deflected"] = bolt.deflected;  // sent back by a lightsaber: drawn from where it is
+            entry["ghost"] = ghost_of(*client(), bolt.owner);  // a spectator's: faint and quiet (bug report 56)
             entry["position"] = to_godot(bolt.position);
             entry["velocity"] = to_godot(bolt.velocity);
             int team = -1, loadout_index = 0;
@@ -3152,6 +3161,7 @@ godot::Array SwbfoClient::take_shots() {
         // starfighter's lasers aren't the pilot's rifle.
         const core::Loadout& own = weapons_of(uint32_t(client()->entity_id()));
         const bool riding = client()->predicted().vehicle >= 0;
+        const bool ghost = ghost_of(*client(), uint32_t(client()->entity_id()));  // spectating (bug report 56)
         for (const core::Shot& shot : client()->take_shots()) {
             const core::WeaponDef* weapon = core::weapon_in_slot(own, shot.weapon);
             if (weapon == nullptr) {
@@ -3168,6 +3178,7 @@ godot::Array SwbfoClient::take_shots() {
                 entry["riding"] = riding;
                 entry["projectile"] = weapon->projectile == core::Projectile::missile ? "missile" : "grenade";
                 entry["drawn"] = false;
+                entry["ghost"] = ghost;
                 entry["archetype"] = godot::String::utf8(weapon->archetype.c_str());
                 entry["held_model"] = godot::String::utf8(weapon->model.c_str());
                 out.push_back(entry);
@@ -3192,6 +3203,7 @@ godot::Array SwbfoClient::take_shots() {
             entry["melee_range"] = weapon->melee_range;
             entry["melee_lunge"] = weapon->melee_lunge;
             entry["melee_stagger"] = weapon->melee_stagger;
+            entry["ghost"] = ghost;
             add_bolt_look(entry, *weapon);
             out.push_back(entry);
         }
@@ -3289,6 +3301,7 @@ godot::Array SwbfoClient::take_explosions() {
             entry["normal"] = to_godot(e.normal);
             entry["radius"] = double(e.radius);
             entry["owner"] = int64_t(e.owner);
+            entry["ghost"] = ghost_of(*client(), e.owner);  // a spectator's: faint and quiet (bug report 56)
             if (e.weapon == core::net::object_explosion_weapon) {
                 continue;  // drawn from the object's own explosion as it's seen to go (Bf2Map)
             }
@@ -3361,6 +3374,7 @@ godot::Array SwbfoClient::take_impacts() {
             entry["position"] = to_godot(imp.position);
             entry["normal"] = to_godot(imp.normal);
             entry["hit_character"] = imp.hit_character;
+            entry["ghost"] = ghost_of(*client(), imp.owner);  // a spectator's: faint and quiet (bug report 56)
             entry["effect"] = weapon ? godot::String::utf8(weapon->impact_effect.c_str()) : godot::String("com_sfx_ord_exp");
             entry["sound"] = godot::String("imp_weap_ord_exp");
             entry["color"] = weapon ? to_color(weapon->bolt_color) : godot::Color(1.0f, 0.5f, 0.2f, 1.0f);
@@ -3496,6 +3510,7 @@ godot::Array SwbfoClient::get_remotes() const {
             describe_combo(entry, !remote.combo.empty() || !remote.anim_set.empty() ? remote.combo
                                   : held ? held->combo : std::string(),
                            remote.state.combat);
+            entry["ghost"] = ghost_of(*client(), remote.id);  // a city battle's spectator (bug report 56)
             // Its lightsaber's blade colour (its weapon look's, else its team loadout's).
             entry["saber"] = godot::String::utf8(!remote.saber.empty() || !remote.anim_set.empty() ? remote.saber.c_str()
                                                  : held ? held->saber_color.c_str() : "");

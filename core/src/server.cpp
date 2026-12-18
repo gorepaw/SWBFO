@@ -3111,6 +3111,9 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     if (weapon.projectile != Projectile::cloak) {
         break_cloak(shooter);  // Stage 12 (a stealth field is its own: sync_gadgets)
     }
+    // A city battle's spectator (bug report 56): their shots are only drawn,
+    // faint; they drop, mend and earn nothing.
+    const bool ghost = shooter.spectating;
     if (shot.release) {
         release_gadget(shooter, shot.weapon, weapon);  // a detpack set off, a droid brought down
         return;
@@ -3120,7 +3123,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     const bool kills_nothing = weapon.projectile == Projectile::dispense || weapon.projectile == Projectile::repair ||
                                weapon.projectile == Projectile::cloak ||
                                (weapon.damage <= 0 && weapon.explosion_damage <= 0);
-    if (!driving && kills_nothing && config_.professions != nullptr &&
+    if (!driving && kills_nothing && !ghost && config_.professions != nullptr &&
         perk_clock() - shooter.perks.tool_xp_at >= tactician_use_every) {
         if (const ProfessionDef* p = config_.professions->for_archetype(weapon.archetype); p && p->id == "tactician") {
             shooter.perks.tool_xp_at = perk_clock();
@@ -3132,7 +3135,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     }
     if (weapon.projectile == Projectile::dispense) {
         // A powerup dispenser: its pickup, dropped a step ahead.
-        if (driving) return;
+        if (driving || ghost) return;
         const double yaw = shooter.state.yaw;
         Vec3 at = shooter.state.position + Vec3{-std::sin(yaw), 0, -std::cos(yaw)} * 1.5;
         at.y = world_.support_at(at.x, at.z, shooter.state.position.y + 1.0, 1.5).height;
@@ -3140,7 +3143,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         return;
     }
     if (weapon.projectile == Projectile::repair) {
-        if (!driving) fire_repair(shooter, shot, weapon);
+        if (!driving && !ghost) fire_repair(shooter, shot, weapon);
         return;
     }
     if (weapon.projectile == Projectile::jump) {
@@ -3181,8 +3184,8 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         if (!weapon.saber_color.empty() && shooter.spec.thrown_bolt != 0) return;
         const bool harmless = conquest_ && conquest_->state().phase == Phase::ended;
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && shooter.team != hostile_npc_team;
-        if (harmless) {
-            return;
+        if (harmless || ghost) {
+            return;  // (a spectator's swing: seen, striking nothing)
         }
         // A combo's hit deals its attack's share and reaches its blade's
         // length (Shot::melee_scale, melee_reach); a plain swing the weapon's.
@@ -3360,7 +3363,9 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         bolt.position = shot.origin;
         bolt.def = weapon;
         bolt.velocity = direction * (weapon.bolt_speed * throw_factor);
+        bolt.ghost = ghost;
         if (weapon.drone) {
+            if (ghost) continue;  // (no recon droid flies for a spectator)
             // A recon droid: out at once, hovering a little ahead, a trap that flies.
             bolt.position = shot.origin + Vec3{direction.x, 0, direction.z} * 1.0;
             bolt.velocity = {};
@@ -3372,7 +3377,9 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
             mines_.push_back(bolt);
             continue;
         }
-        if (driving && locks_in_space(weapon)) {
+        if (ghost) {
+            // (Homing on nothing: no one's warned of a spectator's rocket.)
+        } else if (driving && locks_in_space(weapon)) {
             // A space battle's: it homes on what it's locked (held LockTime).
             bolt.homing = shooter.missile_slot == shot.weapon && shooter.missile_lock >= 1 ? shooter.missile_target : 0;
         } else if (weapon.projectile == Projectile::missile && weapon.lock_on_range > 0 && !weapon.guided) {
@@ -3573,6 +3580,9 @@ void GameServer::advance_bolts() {
             if (harmless || bolt.wait > 0) {
                 return false;
             }
+            if (const Client* by = find(bolt.owner); by != nullptr && by->spectating) {
+                return false;  // (its owner's side out, it waits for no one: bug report 56)
+            }
             const std::optional<Vec3> target = mine_target(bolt);
             if (!target) {
                 return false;
@@ -3618,6 +3628,8 @@ void GameServer::advance_bolts() {
             bolt.position = to;
             return bolt.life <= 0;
         }
+        // A spectator's (bug report 56): as harmless as a battle's that's over.
+        const bool inert = harmless || bolt.ghost;
         if (bolt.resting) {
             if (bolt.life <= 0) {
                 if (!def.remote_detonate) {  // (a detpack left too long fizzles: ExplosionExpire)
@@ -3654,7 +3666,7 @@ void GameServer::advance_bolts() {
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && bolt.team != hostile_npc_team;
         for (Client& target : clients_) {
             const bool teammate = allied(bolt.team, target.team) && !config_.friendly_fire;
-            if (bounces || harmless || (pvp_blocked && !pvp_allowed(bolt.owner, target.entity)) ||
+            if (bounces || inert || (pvp_blocked && !pvp_allowed(bolt.owner, target.entity)) ||
                 target.entity == bolt.owner || target.entity == bolt.passed || target.life != Life::alive ||
                 teammate || shielded_by_vehicle(target) || target.spectating) {
                 continue;  // (a driver inside: its vehicle takes the hit; a spectator blocks nothing)
@@ -3673,7 +3685,7 @@ void GameServer::advance_bolts() {
                 normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
             }
         }
-        if (!bounces && !harmless) {
+        if (!bounces && !inert) {
             // Players' shots hit creatures and outlaws (passing through a quest
             // escort's person); hostile ones hit only an escort's person.
             const bool hostile = bolt.team == hostile_npc_team;
@@ -3694,7 +3706,7 @@ void GameServer::advance_bolts() {
                 }
             }
         }
-        if (!bounces && !harmless) {
+        if (!bounces && !inert) {
             for (RangeTarget& target : targets_) {
                 if (!target.alive) continue;
                 const auto t = segment_hits_cylinder(from, to, target.position, hit_radius, hit_height);
@@ -3709,7 +3721,7 @@ void GameServer::advance_bolts() {
                 }
             }
         }
-        if (conquest_ && !harmless && !bounces) {
+        if (conquest_ && !inert && !bounces) {
             const auto& stations = conquest_->battlefield().powerups;
             for (size_t i = 0; i < stations.size(); ++i) {
                 if (!conquest_->powerup_alive(i)) {
@@ -3744,7 +3756,7 @@ void GameServer::advance_bolts() {
             }
         }
         Bolt* hit_mine = nullptr;
-        if (!bounces && !harmless) {
+        if (!bounces && !inert) {
             for (Bolt& mine : mines_) {
                 if (mine.owner == bolt.owner || (allied(bolt.team, mine.team) && !config_.friendly_fire)) continue;
                 const auto t = segment_hits_cylinder(from, to, mine.position - Vec3{0, 0.05, 0}, 0.3, 0.35);
@@ -3761,7 +3773,7 @@ void GameServer::advance_bolts() {
             }
         }
         Vehicle* hit_vehicle = nullptr;
-        if (!bounces && !harmless) {
+        if (!bounces && !inert) {
             const auto classes = vehicle_classes();
             // A turret set into a hull (a capital ship's, guarding its bay)
             // sits just behind the hull's own surface: it's hit by what
@@ -3818,7 +3830,7 @@ void GameServer::advance_bolts() {
         }
         // A proximity fuse (a perk's: rockets burst passing near an enemy),
         // before whatever it would hit further on.
-        if (def.proximity_fuse > 0 && def.projectile == Projectile::missile && !harmless) {
+        if (def.proximity_fuse > 0 && def.projectile == Projectile::missile && !inert) {
             const Vec3 step = to - from;
             const double step2 = std::max(1e-9, step.dot(step));
             std::optional<double> burst;
@@ -4020,7 +4032,7 @@ void GameServer::advance_bolts() {
         }
         if (nearest) {
             const Vec3 at = from + (to - from) * *nearest;
-            if (!bounces && !harmless && world_hit && world_hit->t == *nearest && world_hit->destructible >= 0) {
+            if (!bounces && !inert && world_hit && world_hit->t == *nearest && world_hit->destructible >= 0) {
                 damage_destructible(size_t(world_hit->destructible),
                                     bolt_damage(def, def.bolt_life - bolt.life) * def.building_factor, bolt.owner,
                                     blasts, def.shield_factor);
@@ -4058,6 +4070,7 @@ void GameServer::advance_bolts() {
                 bolt.velocity = {};
                 bolt.wait = def.arm_time;  // a mine arms a moment after it settles
                 if (def.trigger_radius > 0) {
+                    if (bolt.ghost) return true;  // (a spectator's lies down as nothing)
                     bolt.health = def.deploy_health > 0 ? def.deploy_health : mine_health;
                     settled.push_back(bolt);
                     return true;
@@ -4090,8 +4103,8 @@ void GameServer::advance_bolts() {
 }
 
 bool GameServer::disarm_mine(const Client& client) {
-    if (client.state.vehicle >= 0) {
-        return false;
+    if (client.state.vehicle >= 0 || client.spectating) {
+        return false;  // (a city battle's spectator touches no one's: bug report 56)
     }
     const auto it = std::find_if(mines_.begin(), mines_.end(), [&](const Bolt& mine) {
         const Vec3 d = mine.position - client.state.position;
@@ -4292,6 +4305,9 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
         return;
     }
     explosions_.push_back({bolt.owner, bolt.weapon, blast.at, blast.normal, float(def.explosion_outer)});
+    if (bolt.ghost || (bolt.owner != 0 && spectating(bolt.owner))) {
+        return;  // a city battle's spectator's: drawn, touching nothing (bug report 56)
+    }
     for (Bolt& mine : mines_) {
         if (mine.id != bolt.id) {
             mine.health -= explosion_damage(def, blast.at, mine.position - Vec3{0, 1.0, 0});

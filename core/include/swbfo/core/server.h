@@ -1505,6 +1505,10 @@ private:
         bool aimed = false;
         uint32_t homing = 0;  // a missile's locked-on vehicle (its id; 0: none)
         bool visual = false;  // drawn only: a cone's streak, harming nothing
+        // A city battle's spectator's (bug report 56): it flies, lands and
+        // goes off as drawn (faint, for everyone), but hits nobody and
+        // nothing, homes on nothing and lies down as no mine.
+        bool ghost = false;
         // An NPC special it carries (a spit's, an armed shot's): its states
         // and splash where it hits (server_npc_specials.cpp).
         std::shared_ptr<const BoltSpecial> special;

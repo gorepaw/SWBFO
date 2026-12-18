@@ -2101,6 +2101,23 @@ func _ensure_character_appearance(character: Dictionary, state: Dictionary, is_o
 # server to drop the player (docs/CITY_BATTLES.md). The rest wait a frame.
 const REMOTE_SPAWN_BUDGET_MS := 8.0
 
+# A city battle's spectator (bug report 56), as they see themselves and as
+# everyone who sees them does: a ghost, mostly see-through and glowing pale
+# blue at its edges, the weapon in its hands and all it wears too. Its
+# shots are heard at a fifth of their loudness (Bf2Effects draws them faint).
+const GHOST_TRANSPARENCY := 0.6
+const GHOST_VOLUME := 0.2
+const GHOST_REAPPLY := 0.5  # s: walked again while one (a weapon drawn or armor put on adds meshes)
+const GHOST_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled;
+void fragment() {
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.0);
+	ALBEDO = vec3(0.35, 0.65, 1.0) * (0.18 + rim * 0.9);
+}
+"""
+static var _ghost_overlay: ShaderMaterial
+
 
 func _update_remotes(own_team: int) -> void:
 	var seen := {}
@@ -2509,6 +2526,7 @@ func _load_person(look: int) -> Node3D:
 
 func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void:
 	var soldier := character["soldier"] as Soldier
+	_ghost_character(character, bool(state.get("ghost", false)))
 	var vehicle := int(state.get("vehicle", -1))
 	var vclass: Dictionary = _vehicles.class_of(vehicle) if vehicle >= 0 else {}
 	var vkind := str(vclass.get("kind", ""))
@@ -2543,6 +2561,48 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 	soldier.set_weapon(str(state.get("weapon_model", "")))
 	soldier.set_anim_set(str(state.get("anim_set", "rifle")))  # held as its kind is
 	soldier.pose(posed, _delta)
+
+
+# A spectator's body drawn as a ghost, or no longer (GHOST_TRANSPARENCY):
+# once on the change, and again every GHOST_REAPPLY while one, or at once
+# for a new body (its appearance changed).
+func _ghost_character(character: Dictionary, ghost: bool) -> void:
+	var was := bool(character.get("ghost", false))
+	if not ghost and not was:
+		return
+	var model: Variant = character.get("model")
+	if not (model is Node3D) or not is_instance_valid(model):
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if ghost and was and character.get("ghost_model") == model \
+			and now - float(character.get("ghost_at", 0.0)) < GHOST_REAPPLY:
+		return
+	character["ghost"] = ghost
+	character["ghost_at"] = now
+	character["ghost_model"] = model
+	set_ghost_look(model as Node3D, ghost)
+	var soldier: Variant = character.get("soldier")
+	if soldier is Soldier:
+		(soldier as Soldier).ghost = ghost
+
+
+# Every mesh under `node` see-through with a pale blue glow, or as it was.
+static func set_ghost_look(node: Node3D, ghost: bool) -> void:
+	if ghost and _ghost_overlay == null:
+		var shader := Shader.new()
+		shader.code = GHOST_SHADER
+		_ghost_overlay = ShaderMaterial.new()
+		_ghost_overlay.shader = shader
+	var meshes := node.find_children("*", "MeshInstance3D", true, false)
+	if node is MeshInstance3D:
+		meshes.append(node)
+	for found: Node in meshes:
+		var mesh := found as MeshInstance3D
+		mesh.transparency = GHOST_TRANSPARENCY if ghost else 0.0
+		# (No glow on one with surfaces hidden, a Wookiee's fur under armor:
+		# it would outline them.)
+		var glow := ghost and not mesh.has_meta("hidden_surfaces")
+		mesh.material_overlay = _ghost_overlay if glow else null
 
 
 # Whether a character performs (an Entertainer: the field's performers say how),
@@ -3127,15 +3187,16 @@ func _update_bolts(delta: float) -> void:
 			offset = own_soldier.muzzle() - origin
 		if not bool(shot.get("drawn", true)):
 			continue  # a missile or grenade: drawn (and heard) from the server's snapshots
+		var shot_volume := _shot_volume(shot)  # (a spectator's: quiet, bug report 56)
 		if str(shot.get("projectile", "")) == "melee":
 			if _audio != null:
-				_audio.play_2d(str(shot.get("fire_sound", "")))
+				_audio.play_2d(str(shot.get("fire_sound", "")), shot_volume)
 			continue
 		var dirs: Array = shot["directions"]
 		if not dirs.is_empty():
 			_effects.spawn_muzzle_flash(origin + offset, dirs[0], shot)
 			if _audio != null:
-				_audio.play_2d(str(shot.get("fire_sound", "")))
+				_audio.play_2d(str(shot.get("fire_sound", "")), shot_volume)
 		for direction: Vector3 in dirs:
 			var node := _effects.make_projectile(shot)
 			var velocity: Vector3 = direction * float(shot.get("bolt_speed", 300.0))
@@ -3165,16 +3226,18 @@ func _update_bolts(delta: float) -> void:
 				_npc_specials.spit_landed(impact, _camera.global_position, _audio)
 			continue
 		_effects.spawn_impact(impact["position"], impact["normal"], bool(impact["hit_character"]),
-				str(impact.get("effect", "")))
+				str(impact.get("effect", "")), bool(impact.get("ghost", false)))
 		if _audio != null and not bool(impact["hit_character"]):
-			_audio.play_3d(str(impact.get("sound", "imp_weap_ord_exp")), impact["position"], _camera.global_position)
+			_audio.play_3d(str(impact.get("sound", "imp_weap_ord_exp")), impact["position"], _camera.global_position,
+					_shot_volume(impact))
 	for explosion: Dictionary in _client.take_explosions():
 		_effects.spawn_explosion(explosion["position"], explosion.get("normal", Vector3.UP),
 				float(explosion["radius"]), str(explosion.get("effect", "")),
-				explosion.get("light_color", Color(1.0, 0.7, 0.3)), float(explosion.get("light_radius", 7.0)))
+				explosion.get("light_color", Color(1.0, 0.7, 0.3)), float(explosion.get("light_radius", 7.0)),
+				true, bool(explosion.get("ghost", false)))
 		if _audio != null:
 			_audio.play_3d(str(explosion.get("sound", "com_weap_thermaldetonator_exp")),
-					explosion["position"], _camera.global_position)
+					explosion["position"], _camera.global_position, _shot_volume(explosion))
 		_explosions_seen += 1
 	_effects.update(delta)
 
@@ -3207,7 +3270,7 @@ func _update_bolts(delta: float) -> void:
 			if bounced and float(entry["bounce_cd"]) <= 0.0:
 				var bsnd := str(bolt.get("bounce_sound", ""))
 				_audio.play_3d(bsnd if bsnd != "" else "com_weap_inf_grenade_bounce",
-						bolt["position"], _camera.global_position)
+						bolt["position"], _camera.global_position, _shot_volume(bolt))
 				entry["bounce_cd"] = 0.12
 		entry["prev_vel"] = bolt["velocity"]
 		_place_drawn_bolt(entry["node"], {"position": bolt["position"], "velocity": bolt["velocity"],
@@ -3232,25 +3295,28 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 		return _trap_shot(bolt)
 	var owner_id := int(bolt["owner"])
 	var soldier := _soldier_of(owner_id)
+	var ghost := bool(bolt.get("ghost", false))  # a city battle's spectator's (bug report 56)
+	var volume := _shot_volume(bolt)
 	# (One a lightsaber sent back starts where it is, its shooter not firing.)
 	if soldier == null or not soldier.model.visible or bool(bolt.get("deflected", false)):
 		# (A hidden shooter, a vehicle's gun or missile: its sound still.)
 		if _audio != null and str(bolt.get("fire_sound", "")) != "" and not bool(bolt.get("deflected", false)):
 			if owner_id == _client.get_entity_id():
-				_audio.play_2d(str(bolt["fire_sound"]))
+				_audio.play_2d(str(bolt["fire_sound"]), volume)
 			else:
-				_audio.play_3d(str(bolt["fire_sound"]), bolt["position"], _camera.global_position)
+				_audio.play_3d(str(bolt["fire_sound"]), bolt["position"], _camera.global_position, volume)
 		# A vehicle's gun's: drawn leaving its barrel (bug report 31: a
-		# capital ship's turret's came out of its middle).
+		# capital ship's turret's came out of its middle). (A spectator's,
+		# unseen by a fighter, rides in none.)
 		var barrel: Variant = null
-		if not bool(bolt.get("deflected", false)) and str(bolt.get("kind", "")) != "grenade":
+		if not bool(bolt.get("deflected", false)) and str(bolt.get("kind", "")) != "grenade" and not ghost:
 			barrel = _vehicles.fire_point(bolt["position"], bolt["velocity"])
 		if barrel != null:
 			_effects.spawn_muzzle_flash(barrel, bolt["velocity"], bolt)
 			return {"origin": bolt["position"], "offset": (barrel as Vector3) - (bolt["position"] as Vector3)}
 		return {"origin": bolt["position"], "offset": Vector3.ZERO}
-	if not (_remotes.has(owner_id) and bool(_remotes[owner_id].get("quiet", false))):
-		_battle_ui.note_fired(owner_id)  # (on enemies' radar; not a quiet shooter: Low Profile)
+	if not ghost and not (_remotes.has(owner_id) and bool(_remotes[owner_id].get("quiet", false))):
+		_battle_ui.note_fired(owner_id)  # (on enemies' radar; not a quiet shooter: Low Profile; no spectator)
 	if owner_id != _client.get_entity_id():
 		if bolt["kind"] == "grenade" or int(bolt["weapon"]) >= 2:
 			soldier.throw(str(bolt.get("archetype", "")), str(bolt.get("held_model", "")))
@@ -3260,9 +3326,9 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 		var fsnd := str(bolt.get("fire_sound", ""))
 		if fsnd != "":
 			if owner_id == _client.get_entity_id():
-				_audio.play_2d(fsnd)
+				_audio.play_2d(fsnd, volume)
 			else:
-				_audio.play_3d(fsnd, soldier.muzzle(), _camera.global_position)
+				_audio.play_3d(fsnd, soldier.muzzle(), _camera.global_position, volume)
 	var eye_h := float(_own.get("eye_height", EYE_HEIGHT)) if owner_id == _client.get_entity_id() else EYE_HEIGHT
 	var origin := soldier.model.global_position + Vector3.UP * eye_h
 	var muzzle := soldier.muzzle()
@@ -3291,8 +3357,14 @@ func _trap_shot(bolt: Dictionary) -> Dictionary:
 		nearest.set_meta("yaw", atan2(velocity.x, velocity.z))  # its model faces +Z
 	_effects.spawn_muzzle_flash(at, velocity, bolt)
 	if _audio != null and str(bolt.get("fire_sound", "")) != "":
-		_audio.play_3d(str(bolt["fire_sound"]), at, _camera.global_position)
+		_audio.play_3d(str(bolt["fire_sound"]), at, _camera.global_position, _shot_volume(bolt))
 	return {"origin": at, "offset": Vector3.ZERO}
+
+
+# How loud a shot, its hit or its blast is heard: a city battle's
+# spectator's (its "ghost") quietly (bug report 56).
+static func _shot_volume(look: Dictionary) -> float:
+	return GHOST_VOLUME if bool(look.get("ghost", false)) else 1.0
 
 
 func _place_drawn_bolt(node: Node3D, bolt: Dictionary, delta: float) -> void:
