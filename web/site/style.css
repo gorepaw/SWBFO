@@ -152,7 +152,6 @@ section { margin: 84px 0; }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .grid.three { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 960px) { .grid.three { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); } }
-.icon { width: 34px; height: 34px; color: var(--gold); margin-bottom: 14px; display: block; }
 
 /* --- The front page's opening: a world at dusk --------------------------- */
 .hero { position: relative; padding: 48px 0 0; display: flex; flex-direction: column; }
