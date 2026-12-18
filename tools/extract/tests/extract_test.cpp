@@ -123,6 +123,93 @@ void test_recipe_runs_and_resumes() {
     fs::remove_all(root);
 }
 
+// A step changed in one recipe and changed back in a later one runs again: its
+// old key mustn't still count as done (bug reports 77, 81, 82, where six
+// planets' bakes came back to their first install's argv and were skipped).
+void test_changed_back_step_runs_again() {
+    const fs::path root = fs::temp_directory_path() / "swbfo_extract_changed_back_test";
+    fs::remove_all(root);
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::string cmd = path_utf8(fs::path(system) / "cmd.exe");
+    auto step = [&](const std::string& label, const std::string& key, const std::string& shell) {
+        RecipeStep s;
+        s.phase = "swg";
+        s.label = label;
+        s.key = key;
+        s.argv = {cmd, "/c", shell};
+        return s;
+    };
+    // Each step appends its name to runs.txt, so the file says what ran.
+    auto recipe = [&](const std::string& bake_key, const std::string& bake_shell, bool with_bake = true) {
+        Recipe r;
+        r.format = 1;
+        if (with_bake) {
+            r.steps.push_back(step("bake", bake_key, bake_shell));
+        }
+        r.steps.push_back(step("people", "kP", "echo P>> runs.txt"));
+        return r;
+    };
+    const Recipe a = recipe("kA", "echo A>> runs.txt");
+    const Recipe b = recipe("kB", "echo B>> runs.txt");
+    const Recipe b_fails = recipe("kB", "exit 1");
+    const Recipe no_bake = recipe("", "", false);
+    RunOptions opt;
+    opt.install_dir = root / "install";
+    opt.state_dir = root / "state";
+    fs::create_directories(opt.install_dir);
+    auto runs = [&] {
+        std::vector<std::string> out;
+        std::ifstream in(opt.install_dir / "runs.txt");
+        for (std::string line; std::getline(in, line);) {
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            out.push_back(line);
+        }
+        return out;
+    };
+
+    // A, then B: only the changed bake runs, and A's key is forgotten.
+    RunResult r = run_recipe(a, opt);
+    CHECK(r.ok() && r.ran == 2);
+    r = run_recipe(b, opt);
+    CHECK(r.ok() && r.ran == 1 && r.skipped == 1);
+    CHECK(done_steps(opt.state_dir) == std::set<std::string>({"kB", "kP"}));
+    CHECK(!fs::exists(opt.state_dir / "extracted.txt.new"));
+    // Back to A: the bake runs again, so the install has A's output, not B's.
+    r = run_recipe(a, opt);
+    CHECK(r.ok() && r.ran == 1 && r.skipped == 1);
+    CHECK((runs() == std::vector<std::string>{"A", "P", "B", "A"}));
+    CHECK(done_steps(opt.state_dir) == std::set<std::string>({"kA", "kP"}));
+
+    // B's bake fails partway: back to A, the bake runs again (its output may
+    // be half-written), the people step stays done.
+    r = run_recipe(b_fails, opt);
+    CHECK(r.failed.size() == 1 && r.skipped == 1);
+    CHECK(done_steps(opt.state_dir) == std::set<std::string>({"kP"}));
+    r = run_recipe(a, opt);
+    CHECK(r.ok() && r.ran == 1);
+    CHECK((runs() == std::vector<std::string>{"A", "P", "B", "A", "A"}));
+
+    // A version without the bake, where nothing needed running (the launcher
+    // prunes on start), then A again: the bake runs again.
+    CHECK(prune_done(opt.state_dir, no_bake) == std::set<std::string>({"kP"}));
+    r = run_recipe(a, opt);
+    CHECK(r.ok() && r.ran == 1 && r.skipped == 1);
+    CHECK((runs() == std::vector<std::string>{"A", "P", "B", "A", "A", "A"}));
+
+    // Recorded twice (a forced run) or not at all: duplicates go, nothing breaks.
+    mark_done(opt.state_dir, "kA");
+    CHECK(prune_done(opt.state_dir, a) == std::set<std::string>({"kA", "kP"}));
+    CHECK(prune_done(root / "nothing", a).empty());
+    CHECK(!fs::exists(root / "nothing"));
+    std::ifstream list(opt.state_dir / "extracted.txt");
+    CHECK(std::distance(std::istreambuf_iterator<char>(list), std::istreambuf_iterator<char>()) == 6);
+    list.close();
+    fs::remove_all(root);
+}
+
 void test_placeholders() {
     Placeholders p;
     p.tools = "C:\\t";
@@ -182,6 +269,7 @@ int main() {
         test_command_line_round_trips();
         test_placeholders();
         test_recipe_runs_and_resumes();
+        test_changed_back_step_runs_again();
         test_classify_folders();
     } catch (const std::exception& e) {
         std::printf("FAIL: exception: %s\n", e.what());

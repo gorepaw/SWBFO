@@ -78,13 +78,23 @@ struct RunResult {
 // Runs every step not done yet, in order (later steps can read earlier ones'
 // output: a planet's people stand on its terrain bake). A step's key is
 // recorded in <state_dir>/extracted.txt when it succeeds, so an interrupted
-// run resumes and an updated recipe runs only new or changed steps. Then
-// checks the required paths.
+// run resumes and an updated recipe runs only new or changed steps. First the
+// list forgets keys this recipe doesn't have (prune_done). Then checks the
+// required paths.
 RunResult run_recipe(const Recipe& recipe, const RunOptions& options);
 
 // The keys recorded as done, and recording one.
 std::set<std::string> done_steps(const std::filesystem::path& state_dir);
 void mark_done(const std::filesystem::path& state_dir, const std::string& key);
+// Forgets every recorded key that isn't one of `recipe`'s steps' and returns
+// the keys kept: the recipe's steps that are done. A key stays recorded only
+// while every recipe seen since its step ran has had it, so it means the
+// install's output came from that step as it is. Without this a step changed
+// in one update and changed back in a later one matched its old key and was
+// skipped, keeping the in-between output (bug reports 77, 81, 82: six
+// planets' terrain bakes). Call it with each new recipe, whether or not
+// anything runs.
+std::set<std::string> prune_done(const std::filesystem::path& state_dir, const Recipe& recipe);
 
 // Required paths missing under install_dir.
 std::vector<std::string> missing_required(const Recipe& recipe, const std::filesystem::path& install_dir);

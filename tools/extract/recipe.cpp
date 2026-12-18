@@ -67,8 +67,11 @@ std::string expand(const std::string& text, const Placeholders& p) {
     return out;
 }
 
-std::set<std::string> done_steps(const std::filesystem::path& state_dir) {
-    std::set<std::string> done;
+namespace {
+
+// extracted.txt's keys in the order they were recorded.
+std::vector<std::string> recorded_keys(const std::filesystem::path& state_dir) {
+    std::vector<std::string> keys;
     std::ifstream in(state_dir / "extracted.txt", std::ios::binary);
     std::string line;
     while (std::getline(in, line)) {
@@ -76,10 +79,54 @@ std::set<std::string> done_steps(const std::filesystem::path& state_dir) {
             line.pop_back();
         }
         if (!line.empty()) {
-            done.insert(line);
+            keys.push_back(line);
         }
     }
-    return done;
+    return keys;
+}
+
+} // namespace
+
+std::set<std::string> done_steps(const std::filesystem::path& state_dir) {
+    const std::vector<std::string> keys = recorded_keys(state_dir);
+    return {keys.begin(), keys.end()};
+}
+
+std::set<std::string> prune_done(const std::filesystem::path& state_dir, const Recipe& recipe) {
+    std::set<std::string> wanted;
+    for (const RecipeStep& step : recipe.steps) {
+        wanted.insert(step.key);
+    }
+    const std::vector<std::string> keys = recorded_keys(state_dir);
+    std::set<std::string> kept;
+    std::vector<std::string> order;
+    for (const std::string& k : keys) {
+        if (wanted.contains(k) && kept.insert(k).second) {
+            order.push_back(k);
+        }
+    }
+    if (order.size() != keys.size()) {
+        // Written aside and moved over the old list, so a crash leaves one or
+        // the other whole.
+        const std::filesystem::path file = state_dir / "extracted.txt";
+        const std::filesystem::path tmp = state_dir / "extracted.txt.new";
+        bool written = false;
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            for (const std::string& k : order) {
+                out << k << '\n';
+            }
+            written = bool(out.flush());
+        }
+        std::error_code ec;
+        if (written) {
+            std::filesystem::rename(tmp, file, ec);
+        }
+        if (!written || ec) {
+            std::filesystem::remove(tmp, ec);
+        }
+    }
+    return kept;
 }
 
 void mark_done(const std::filesystem::path& state_dir, const std::string& key) {
@@ -123,7 +170,10 @@ RunResult run_recipe(const Recipe& recipe, const RunOptions& options) {
     const std::filesystem::path log_dir = options.state_dir / "logs";
     std::filesystem::create_directories(log_dir);
     std::filesystem::create_directories(placeholders.scratch);
-    const std::set<std::string> done = options.force ? std::set<std::string>{} : done_steps(options.state_dir);
+    std::set<std::string> done = prune_done(options.state_dir, recipe);
+    if (options.force) {
+        done.clear();
+    }
 
     const size_t total = recipe.steps.size();
     for (size_t i = 0; i < total; ++i) {

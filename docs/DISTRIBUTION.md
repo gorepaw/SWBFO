@@ -76,7 +76,7 @@ End users have no Python, and the export logic must stay in one place. So `rebui
 - **Space maps** need the Lua decoder (`space_assault.py` → `bf2_lua.py`) to work out their rules. Battlefront's data is identical across Steam, GOG and retail, so the results are recorded when the recipe is emitted. The space-vehicle steps, read off the space maps' output, are recorded the same way.
 - **SWG audio** (`import_swg_audio.ps1`) becomes recipe steps: one `swgtool extract-list` step reading `game/audio/swg_audio_files.txt`.
 - **The check phase** becomes a list of required paths in the recipe. The launcher reports missing ones by name.
-- **Each step gets a key**: a hash of its argv template plus the version of the tool it runs. The launcher records the keys of the steps it has finished. After an update it reruns only new or changed steps, so a new map costs one export, not 10 minutes.
+- **Each step gets a key**: a hash of its argv template plus the version of the tool it runs. The launcher records the keys of the steps it has finished. After an update it reruns only new or changed steps, so a new map costs one export, not 10 minutes. Each start it forgets the keys the current recipe doesn't have, so a key is recorded only while every recipe since its step ran has had it: a step changed in one update and changed back in a later one runs again instead of matching its old key (bug reports 77, 81, 82).
 
 ### 3. Verified SWG sources (manifest filtering)
 

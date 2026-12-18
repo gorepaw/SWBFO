@@ -507,7 +507,9 @@ bool App::extraction_pending() const {
         return false;
     }
     const Recipe recipe = load_recipe(recipe_file);
-    const std::set<std::string> done = done_steps(dir_ / "state");
+    // Pruned on every start, even when nothing is pending, so a step dropped
+    // or changed in this version runs again if a later one brings it back.
+    const std::set<std::string> done = prune_done(dir_ / "state", recipe);
     return std::any_of(recipe.steps.begin(), recipe.steps.end(),
                        [&](const RecipeStep& s) { return !done.contains(s.key); });
 }
