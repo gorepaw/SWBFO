@@ -241,8 +241,7 @@ func _paint_panel() -> void:
 	for ship: Dictionary in _battle.get("ships", []):
 		ships[int(ship.get("side", -1))] = ship
 	var box := Rect2((size.x - PANEL_W * u) * 0.5, 4 * u, PANEL_W * u, (78.0 + (SHIP_ROW if not ships.is_empty() else 0.0)) * u)
-	draw_rect(box, Color(0.04, 0.06, 0.1, 0.72))
-	frame(box, "border_popup")
+	frame(box)  # the loadout box's and the quest log's translucent grey (bug report 89), not "border_popup"'s black
 	var phase := str(_battle.get("phase", ""))
 	var title := "BATTLE FOR %s" % str(_battle["town"]).to_upper()
 	var sub := ""
