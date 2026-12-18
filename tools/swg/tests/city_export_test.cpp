@@ -540,6 +540,28 @@ void test_room_terrain_holes() {
     const auto alone = room_terrain_holes({}, {}, flat(0.0), 0, step, step);
     CHECK(!alone.empty() && alone.at(10.375, 0.375));
     CHECK(room_terrain_holes({}, {}, flat(-1.0), 0, outside_walked, outside_drawn).empty());
+
+    // The floors' rooms: a cellar reaching 4 m up (under the street at 5 m)
+    // keeps the street over it, walked or drawn; so does one whose ceiling
+    // is 4 m up though a lamp reaches 6 m; a room reaching over the street
+    // (a ground floor's, 6 m up) is opened.
+    const std::vector<int> first{0};
+    const auto cellar = room_terrain_holes(walked, drawn, flat(5.0), site_room_depth, {}, {},
+                                           {RoomShape{{}, 4.0}}, first, first);
+    CHECK(!cellar.at(1.0, 0.5) && cell(cellar, 1.0, 0.5) == 0 && cell(cellar, 3.375, 0.375) == 0);
+    const RoomShape lamp{{{Vec3{-10, 4, -10}, Vec3{10, 4, -10}, Vec3{-10, 4, 10}},
+                          {Vec3{10, 4, -10}, Vec3{10, 4, 10}, Vec3{-10, 4, 10}}},
+                         6.0};
+    CHECK(room_ceiling_at(lamp, 1.0, 0.5, 0.0) == 4.0 && room_ceiling_at(lamp, 1.0, 0.5, 3.5) == 6.0);
+    // A counter 1.5 m up under the ceiling: the ceiling's over it all the same.
+    RoomShape counter = lamp;
+    counter.roof.push_back({Vec3{0, 1.5f, 0}, Vec3{2, 1.5f, 0}, Vec3{0, 1.5f, 2}});
+    CHECK(room_ceiling_at(counter, 0.5, 0.5, 0.0) == 4.0);
+    const auto lit = room_terrain_holes(walked, drawn, flat(5.0), site_room_depth, {}, {}, {lamp}, first, first);
+    CHECK(!lit.at(1.0, 0.5) && cell(lit, 3.375, 0.375) == 0);
+    const auto ground_floor = room_terrain_holes(walked, drawn, flat(5.0), site_room_depth, {}, {},
+                                                 {RoomShape{{}, 6.0}}, first, first);
+    CHECK(ground_floor.at(1.0, 0.5) && cell(ground_floor, 3.375, 0.375) == 2);
 }
 
 // An outside floor over rooms: a 10 x 10 m sheet at y 0, a stairwell's

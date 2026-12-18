@@ -23,6 +23,7 @@ static func load_lit(path: String) -> Node3D:
 	var rooms: Array[AABB] = []  # its interior cells' bounds, in its own space
 	var floors: Array[PackedVector3Array] = []  # and their floors' triangles
 	var room_lights: Array = []  # and their cells' lights (RoomLights lights who's in them)
+	var open_rooms: Array[bool] = []  # and whether each sees its outside (Galaxies' can_see_parent)
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
@@ -31,6 +32,7 @@ static func load_lit(path: String) -> Node3D:
 			rooms.append(_in_building(building, mesh) * mesh.get_aabb())
 			floors.append(_floor_of(building, cell["name"]))
 			room_lights.append(cell["lights"])
+			open_rooms.append(bool(cell.get("can_see_parent", false)))
 		elif mesh != null:
 			building.set_meta(EXTERIOR, building.get_path_to(mesh))
 		for suffix in ["_floor", "_walls"]:
@@ -42,6 +44,7 @@ static func load_lit(path: String) -> Node3D:
 		building.set_meta(ROOMS, rooms)
 		building.set_meta(FLOORS, floors)
 		building.set_meta(ROOM_LIGHTS, room_lights)
+		building.set_meta(OPEN_ROOMS, open_rooms)
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
@@ -54,6 +57,7 @@ const ROOMS := "swg_rooms"        # its interior cells' bounds
 const ROOMS_REACH := "swg_rooms_reach"  # m from its origin that all of them lie within
 const FLOORS := "swg_floors"      # its interior cells' floors (triangles, in its space)
 const ROOM_LIGHTS := "swg_room_lights"  # its interior cells' lights (the sidecar's), as ROOMS
+const OPEN_ROOMS := "swg_open_rooms"  # whether each of ROOMS sees its outside whole (can_see_parent)
 
 
 # A cell's floor (its <cell>_floor collision mesh: Galaxies' own, which says
@@ -99,20 +103,73 @@ static func with_rooms(parent: Node) -> Array[Node3D]:
 # is in one of its rooms. The rest of the outside (its stairs, patio, the dome
 # by the door: what's not around a room) stays, split off the first time
 # someone goes in (docs/notes.md: from inside the combat hall they vanished).
+# A room Galaxies sees the outside from (its cell's can_see_parent: an
+# entrance, a foyer open to the street) keeps the shell, all of it but what
+# lies in the room itself: hidden, the cloning centre's foyer showed its
+# corridor where its front wall and roof were, cut off at a hard edge (bug
+# report 91).
 # Returns whether the camera's in a room (Lighting: no weather in its air).
 static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> bool:
 	var in_any := false
 	for building in buildings:
 		if not is_instance_valid(building):
 			continue
-		var inside := room_at(building, camera) >= 0
+		var room := room_at(building, camera)
+		var inside := room >= 0
+		var open: Array = building.get_meta(OPEN_ROOMS, [])
+		var sees_out := inside and room < open.size() and bool(open[room])
+		var hidden := inside and not sees_out
 		var exterior := building.get_node_or_null(building.get_meta(EXTERIOR)) as Node3D
 		if inside and exterior is MeshInstance3D and not building.has_meta(SPLIT):
 			_split_exterior(building, exterior as MeshInstance3D)
-		if exterior != null and exterior.visible == inside:
-			exterior.visible = not inside
+		if exterior is MeshInstance3D and building.has_meta(SHELL):
+			var shell := _shell_seen_from(building, exterior as MeshInstance3D, room if sees_out else -1)
+			if (exterior as MeshInstance3D).mesh != shell:
+				(exterior as MeshInstance3D).mesh = shell
+		if exterior != null and exterior.visible == hidden:
+			exterior.visible = not hidden
 		in_any = in_any or inside
 	return in_any
+
+
+const SHELL := "swg_shell"  # its outside's shell, whole (after _split_exterior)
+const SHELL_BY_ROOM := "swg_shell_by_room"  # and without what's in each room (room index -> mesh)
+
+
+# The shell as seen from a room that sees out (`room`; -1: from anywhere
+# else, whole): without its triangles whose middle is in the room's bounds
+# (made once a room).
+static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: int) -> Mesh:
+	var whole := building.get_meta(SHELL) as ArrayMesh
+	if room < 0 or whole == null:
+		return whole
+	var made: Dictionary = building.get_meta(SHELL_BY_ROOM, {})
+	if made.has(room):
+		return made[room]
+	var bounds: AABB = (building.get_meta(ROOMS) as Array)[room]
+	var to_building := _in_building(building, exterior)
+	var out := ArrayMesh.new()
+	for s in whole.get_surface_count():
+		var arrays := whole.surface_get_arrays(s)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		if indices.is_empty():
+			indices = PackedInt32Array(range(vertices.size()))
+		var kept := PackedInt32Array()
+		for t in range(0, indices.size() - 2, 3):
+			var middle := to_building * ((vertices[indices[t]] + vertices[indices[t + 1]] + vertices[indices[t + 2]]) / 3.0)
+			if not bounds.has_point(middle):
+				kept.append(indices[t])
+				kept.append(indices[t + 1])
+				kept.append(indices[t + 2])
+		if kept.is_empty():
+			kept = PackedInt32Array([indices[0], indices[0], indices[0]])  # (a surface still: overrides go by index)
+		arrays[Mesh.ARRAY_INDEX] = kept
+		out.add_surface_from_arrays(whole.surface_get_primitive_type(s), arrays)
+		out.surface_set_material(out.get_surface_count() - 1, whole.surface_get_material(s))
+	made[room] = out
+	building.set_meta(SHELL_BY_ROOM, made)
+	return out
 
 
 const SPLIT := "swg_exterior_split"  # its outside's shell and surroundings are apart
@@ -195,6 +252,7 @@ static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 			mesh.surface_set_material(mesh.get_surface_count() - 1,
 					material if material != null else source.surface_get_material(s))
 	if outer.get_surface_count() == 0:
+		building.set_meta(SHELL, source)
 		return  # all of it is shell
 	var around := MeshInstance3D.new()
 	around.name = exterior.name + "_around"
@@ -206,6 +264,7 @@ static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 	around.visibility_range_end_margin = exterior.visibility_range_end_margin
 	exterior.get_parent().add_child(around)
 	exterior.mesh = shell
+	building.set_meta(SHELL, shell)
 	for i in exterior.get_surface_override_material_count():
 		exterior.set_surface_override_material(i, null)  # (by surface index, which the split changed)
 

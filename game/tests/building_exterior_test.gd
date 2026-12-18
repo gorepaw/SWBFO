@@ -3,7 +3,7 @@ extends SceneTree
 # A building's outside shell is hidden only while the camera is in one of its
 # rooms: over the room's floor, not merely inside its bounds, which reach out
 # past its walls (beside Mos Eisley's cloning centre its shell vanished from
-# the street). Needs the imported Mos Eisley city. Run:
+# the street). Not in a room that sees out (its foyer). Needs the imported Mos Eisley city. Run:
 #   godot --headless --path game --script res://tests/building_exterior_test.gd
 
 const SwgBuilding = preload("res://rendering/swg_building.gd")
@@ -78,5 +78,25 @@ func _process(_delta: float) -> bool:
 				in_around += 1
 	_check(in_around > 0 and in_shell == 0, "the walkway by its entrance drawn from inside (%d kept, %d hidden)"
 			% [in_around, in_shell])
+	# In the foyer, open to the street (Galaxies' can_see_parent): the shell
+	# drawn (its front wall and roof over the entrance: bug report 91), all
+	# but what's in the foyer itself; back in the spawn room, hidden again.
+	var foyer := (floors[0] as PackedVector3Array)
+	var in_foyer := (foyer[0] + foyer[1] + foyer[2]) / 3.0 + Vector3(0, 1.7, 0)
+	_check(SwgBuilding.room_at(building, building.global_transform * in_foyer) == 0, "the foyer's room is room 0")
+	SwgBuilding.update_exteriors(list, building.global_transform * in_foyer)
+	var whole := building.get_meta(SwgBuilding.SHELL) as Mesh
+	var seen := (exterior as MeshInstance3D).mesh
+	_check(exterior.visible and seen != null and seen != whole, "in the foyer: its shell drawn, cut round the foyer")
+	var foyer_box := (rooms[0] as AABB)
+	var inside_left := 0
+	var faces := seen.get_faces()
+	for i in range(0, faces.size() - 2, 3):
+		var middle := to_building * ((faces[i] + faces[i + 1] + faces[i + 2]) / 3.0)
+		if foyer_box.has_point(middle) and faces[i] != faces[i + 1]:
+			inside_left += 1
+	_check(inside_left == 0 and faces.size() > 0, "none of it in the foyer (%d faces drawn)" % (faces.size() / 3))
+	SwgBuilding.update_exteriors(list, building.global_transform * on)
+	_check(not exterior.visible and (exterior as MeshInstance3D).mesh == whole, "in the spawn room: hidden, whole")
 	quit(1 if _failures > 0 else 0)
 	return true

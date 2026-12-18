@@ -750,10 +750,14 @@ def run(steps, log_dir):
 # bf2tool export-effects 7: a map's weather carries its rain shadows (its
 # "rainshadow" regions: Kamino's stations, Hoth's hangars), where its air is
 # clear and its storm muffled (bug report 84).
+# swgtool export-city 12: no terrain hole over a room where the ground stands
+# over its ceiling (a house's cellar, 5 m down, reached out under its walls
+# and the street; its holes showed the cellar's roof and the sky round
+# every small Tatooine house: bug report 92).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 7,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
-                   "swgtool export-city": 11, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 12, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 3, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole

@@ -55,6 +55,10 @@ struct Model {
     std::vector<std::array<Vec3, 3>> stand_in;
     std::vector<std::array<Vec3, 3>> rooms;  // a building's rooms' walked floors (every cell but the outside)
     std::vector<std::array<Vec3, 3>> drawn_rooms;  // and their drawn floors
+    // Its rooms' shapes (glTF space), and which of them each of those
+    // triangles is in (room_terrain_holes' rooms).
+    std::vector<RoomShape> room_shapes;
+    std::vector<int> room_of, drawn_room_of;
     std::vector<std::array<Vec3, 3>> outside;        // its outside's walked floor
     std::vector<std::array<Vec3, 3>> drawn_outside;  // and its drawn one (steps, porches, roofs)
     // Its lifts: each elevator cell's floors (one over another).
@@ -460,6 +464,28 @@ void add_creature_body(float radius, float height, AppearanceCollision& out) {
         out.solids.push_back({Vec3{0, height, 0}, c, d});  // the top
         out.solids.push_back({Vec3{0, 0, 0}, a, b});        // the bottom
     }
+}
+
+// A room's shape (RoomShape), glTF space: its drawn mesh's triangles that
+// aren't upright, and its highest point.
+RoomShape room_shape(const StaticMesh& mesh) {
+    RoomShape room;
+    room.top = -1e30;
+    for (const StaticMesh::Part& part : mesh.parts) {
+        for (const Vec3& v : part.positions) {
+            room.top = std::max(room.top, double(to_gltf(v).y));
+        }
+        for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const std::array<Vec3, 3> t{to_gltf(part.positions[part.indices[i]]),
+                                        to_gltf(part.positions[part.indices[i + 1]]),
+                                        to_gltf(part.positions[part.indices[i + 2]])};
+            const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+            if (std::abs(n.y) > 0.1f * length(n)) {
+                room.roof.push_back(t);
+            }
+        }
+    }
+    return room;
 }
 
 // A room's drawn floors, in glTF space: its render mesh's triangles facing
@@ -906,6 +932,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     // Per town: every building's rooms' walked floors, game space, and their drawn floors.
     std::vector<std::vector<std::array<Vec3, 3>>> rooms(areas.size());
     std::vector<std::vector<std::array<Vec3, 3>>> drawn_rooms(areas.size());
+    // Their rooms' shapes, game space, and which one each triangle's in (Model::room_shapes).
+    std::vector<std::vector<RoomShape>> room_shapes(areas.size());
+    std::vector<std::vector<int>> room_of(areas.size()), drawn_room_of(areas.size());
     // And their outsides' (walked, drawn).
     std::vector<std::vector<std::array<Vec3, 3>>> outsides(areas.size());
     std::vector<std::vector<std::array<Vec3, 3>>> drawn_outsides(areas.size());
@@ -981,9 +1010,15 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 }
                             }
                         }
-                        add_drawn_floors(c == 0 && patch && patch->has_outside ? patch->outside
-                                                         : load_static_appearance(library, cell_layout.appearance),
-                                         c > 0 ? model.drawn_rooms : model.drawn_outside);
+                        const StaticMesh drawn = c == 0 && patch && patch->has_outside
+                                                     ? patch->outside
+                                                     : load_static_appearance(library, cell_layout.appearance);
+                        add_drawn_floors(drawn, c > 0 ? model.drawn_rooms : model.drawn_outside);
+                        if (c > 0) {
+                            model.room_shapes.push_back(room_shape(drawn));
+                            model.room_of.resize(model.rooms.size(), int(model.room_shapes.size()) - 1);
+                            model.drawn_room_of.resize(model.drawn_rooms.size(), int(model.room_shapes.size()) - 1);
+                        }
                         // A doorway's door, named on either side: once.
                         for (const PortalLayout::CellPortal& link : cell_layout.portals) {
                             if (!link.door_style.empty() && link.has_door_hardpoint &&
@@ -1002,6 +1037,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             add_floor_collision(cell.floor, Mat4{}, room);
                             model.rooms.insert(model.rooms.end(), room.floors.begin(), room.floors.end());
                             add_drawn_floors(cell.mesh, model.drawn_rooms);
+                            model.room_shapes.push_back(room_shape(cell.mesh));
+                            model.room_of.resize(model.rooms.size(), int(model.room_shapes.size()) - 1);
+                            model.drawn_room_of.resize(model.drawn_rooms.size(), int(model.room_shapes.size()) - 1);
                         }
                         for (size_t i = 0; i < patch->doors.size(); ++i) {
                             const BuildingPatch::Door& door = patch->doors[i];
@@ -1239,11 +1277,23 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         if (inside < 0 && !model.stand_in.empty()) {
             ++stood_in;
         }
-        for (const auto& t : model.rooms) {
-            rooms[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+        const int first_room = int(room_shapes[area].size());
+        for (const RoomShape& shape : model.room_shapes) {
+            RoomShape& placed = room_shapes[area].emplace_back();
+            placed.top = p.apply(Vec3{0, float(shape.top), 0}).y;
+            for (const auto& t : shape.roof) {
+                placed.roof.push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+            }
         }
-        for (const auto& t : model.drawn_rooms) {
+        for (size_t i = 0; i < model.rooms.size(); ++i) {
+            const auto& t = model.rooms[i];
+            rooms[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+            room_of[area].push_back(first_room + model.room_of[i]);
+        }
+        for (size_t i = 0; i < model.drawn_rooms.size(); ++i) {
+            const auto& t = model.drawn_rooms[i];
             drawn_rooms[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+            drawn_room_of[area].push_back(first_room + model.drawn_room_of[i]);
         }
         for (const auto& t : model.outside) {
             outsides[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
@@ -1451,7 +1501,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         }
         patches.push_back(room_terrain_holes(
             rooms[i], drawn_rooms[i], [&](double x, double z) { return ground->height_at(x, z); },
-            site_room_depth, outsides[i], drawn_outsides[i]));
+            site_room_depth, outsides[i], drawn_outsides[i], room_shapes[i], room_of[i], drawn_room_of[i]));
         holes_text += std::format("; {} {} x {}", areas[i].name, patches.back().width, patches.back().height);
     }
     if (!patches.empty()) {
@@ -1553,12 +1603,35 @@ std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& w
     return kept;
 }
 
+double room_ceiling_at(const RoomShape& room, double x, double z, double floor) {
+    double highest = -1e30;
+    for (const auto& t : room.roof) {
+        if (x < std::min({t[0].x, t[1].x, t[2].x}) || x > std::max({t[0].x, t[1].x, t[2].x}) ||
+            z < std::min({t[0].z, t[1].z, t[2].z}) || z > std::max({t[0].z, t[1].z, t[2].z})) {
+            continue;
+        }
+        const auto side = [&](const Vec3& a, const Vec3& b) { return (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x); };
+        const double a = side(t[0], t[1]), b = side(t[1], t[2]), c = side(t[2], t[0]);
+        if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) {
+            continue;
+        }
+        const double h = plane_height(t, x, z);
+        if (h > floor + 1.0) {
+            highest = std::max(highest, h);
+        }
+    }
+    return highest > -1e30 ? highest : room.top;
+}
+
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,
                                       const std::vector<std::array<Vec3, 3>>& drawn,
                                       const std::function<double(double, double)>& terrain_height,
                                       double keep_deeper,
                                       const std::vector<std::array<Vec3, 3>>& outside_walked,
-                                      const std::vector<std::array<Vec3, 3>>& outside_drawn) {
+                                      const std::vector<std::array<Vec3, 3>>& outside_drawn,
+                                      const std::vector<RoomShape>& shapes,
+                                      const std::vector<int>& walked_room,
+                                      const std::vector<int>& drawn_room) {
     core::TerrainHoles holes;
     // The outsides' floors the terrain stands just over somewhere (the rest
     // needn't widen the patch).
@@ -1599,8 +1672,10 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
     const auto side = [](double ax, double az, double bx, double bz, double px, double pz) {
         return (bx - ax) * (pz - az) - (bz - az) * (px - ax);
     };
-    const auto mark = [&](const std::vector<std::array<Vec3, 3>>& rooms, bool walked_on) {
-        for (const auto& t : rooms) {
+    const auto mark = [&](const std::vector<std::array<Vec3, 3>>& rooms, const std::vector<int>& room_of,
+                          bool walked_on) {
+        for (size_t k = 0; k < rooms.size(); ++k) {
+            const auto& t = rooms[k];
             const double x_lo = std::min({t[0].x, t[1].x, t[2].x}), x_hi = std::max({t[0].x, t[1].x, t[2].x});
             const double z_lo = std::min({t[0].z, t[1].z, t[2].z}), z_hi = std::max({t[0].z, t[1].z, t[2].z});
             for (int row = int((z_lo - holes.z0) / holes.cell); row <= int((z_hi - holes.z0) / holes.cell); ++row) {
@@ -1615,6 +1690,15 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                     if (keep_deeper > 0 && terrain_height(px, pz) > plane_height(t, px, pz) + keep_deeper) {
                         continue;  // deep under the hillside: the terrain over it stays
                     }
+                    if (k < room_of.size() && room_of[k] >= 0 && size_t(room_of[k]) < shapes.size()) {
+                        // Over the room's ceiling there (a cellar's): it shows nowhere in it.
+                        const double ground = terrain_height(px, pz), floor = plane_height(t, px, pz);
+                        const RoomShape& room = shapes[size_t(room_of[k])];
+                        if (ground > room.top ||
+                            (ground > floor + 1.0 && ground > room_ceiling_at(room, px, pz, floor))) {
+                            continue;
+                        }
+                    }
                     if (center && walked_on) {
                         holes.set(column, row);
                     } else if ((center || square_meets_triangle(holes.x0 + column * holes.cell,
@@ -1626,8 +1710,8 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
             }
         }
     };
-    mark(walked, true);
-    mark(drawn, false);
+    mark(walked, walked_room, true);
+    mark(drawn, drawn_room, false);
     // A building's drawn outside floor (a house's front step, a porch, a
     // walkway) the terrain stands just over: hidden by a cell's center only
     // (around them is the street, nothing to hide the terrain down to), and

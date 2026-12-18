@@ -41,6 +41,14 @@ inline constexpr double site_room_depth = 6;
 // outside_*) that's taken away: deeper, it was meant to be buried.
 inline constexpr double outside_floor_depth = 0.6;
 
+// A building's room (game space, or glTF space in its model): its drawn
+// mesh's triangles that aren't upright (its ceilings among them) and its
+// highest point.
+struct RoomShape {
+    std::vector<std::array<Vec3, 3>> roof;
+    double top = 1e30;
+};
+
 struct CityExport {
     std::string snapshot;             // the planet's world snapshot (.ws)
     double center_x = 0, center_z = 0;  // Galaxies x z
@@ -123,7 +131,11 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 // cell: a room under the street, as the cantina's, showed the terrain along
 // its walls' foot. Terrain under a floor stays (the floor covers it).
 // `keep_deeper` (meters, 0: never): terrain standing more than that over a
-// floor stays too (a site's cave: CityArea::site).
+// floor stays too (a site's cave: CityArea::site). `shapes` are the
+// floors' rooms (`walked_room` and `drawn_room`: each triangle's index in
+// it): terrain over a room's ceiling there stays, as nothing of it shows in
+// the room (a house's cellar 5 m down reached out under its walls and the
+// street, and its holes showed the cellar's roof there: bug report 92).
 // The buildings' outsides' floors (walked, drawn: a step, a porch) too, where
 // the terrain stands just over them (under outside_floor_depth) over a
 // cell's center of a drawn one: taken away where it's walked on too, else
@@ -133,7 +145,15 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                                       const std::function<double(double, double)>& terrain_height,
                                       double keep_deeper = 0,
                                       const std::vector<std::array<Vec3, 3>>& outside_walked = {},
-                                      const std::vector<std::array<Vec3, 3>>& outside_drawn = {});
+                                      const std::vector<std::array<Vec3, 3>>& outside_drawn = {},
+                                      const std::vector<RoomShape>& shapes = {},
+                                      const std::vector<int>& walked_room = {},
+                                      const std::vector<int>& drawn_room = {});
+
+// The height of a room's ceiling over a game x z: its highest roof triangle
+// there more than 1 m over `floor` (not a counter's top under it), else its
+// top.
+double room_ceiling_at(const RoomShape& room, double x, double z, double floor);
 
 // What stays of an outside floor's triangle (game space) over rooms' floors
 // (any building's): Galaxies collides an outside floor only with characters
