@@ -1258,6 +1258,11 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             if (auto jewel = roll_jewelry_drop(*catalog, population_->boss_level(npc_entity), loot_rng_)) {
                 rolled.items.push_back(std::move(*jewel));
             }
+            // A Force user may carry a Force garb blueprint (docs/TAILORING.md).
+            if (auto bp = roll_force_garb_drop(*catalog, population_->force_user_level(npc_entity),
+                                               population_->boss_level(npc_entity) > 0, loot_rng_)) {
+                rolled.items.push_back(std::move(*bp));
+            }
             settle_loot(*catalog, rolled);
         }
         // (Credits split evenly; what doesn't split is the killer's.)

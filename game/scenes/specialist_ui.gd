@@ -51,6 +51,7 @@ const CURVE_PER_LEVEL := 15
 signal screen_opened
 signal screen_closed
 signal waypoint_requested(position: Vector3, name: String)  # a vendor found through the bazaar (H9)
+signal city_page_requested(hall: int, city: String)  # a Civic Office robe's (docs/TAILORING.md)
 
 const BLINDED := 1 << 8  # effect_flag::blinded
 var _blind: ColorRect
@@ -97,6 +98,9 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Re
 	_datapad.request.connect(_on_request)
 	_datapad.bar_edit.connect(_on_bar_edit)
 	_datapad.closed.connect(close_screens)
+	_datapad.city_page_requested.connect(func(hall: int, city: String) -> void:
+		close_screens()
+		city_page_requested.emit(hall, city))
 	layer.add_child(_datapad)
 	_bazaar = BazaarScreen.new(art)
 	_bazaar.visible = false
@@ -183,6 +187,27 @@ func _on_bar_edit(ability: String, slot: int) -> void:
 	_settings.save_file()
 	if _datapad != null:
 		_datapad.bar_ids = bar_ids()
+
+
+# Whether the active loadout's worn gear gives a trade garb effect
+# (docs/TAILORING.md; the item def's "garb").
+func _wears_garb(client: Object, garb: String) -> bool:
+	var active := int(client.get_player_status().get("active_loadout", 0))
+	var worn := {}
+	for lo: Dictionary in client.get_character_loadouts():
+		if int(lo.get("slot_index", -1)) == active:
+			for v: Variant in (lo.get("gear_ids", {}) as Dictionary).values():
+				worn[int(v)] = true
+	var defs := {}
+	for inst: Dictionary in client.get_inventory():
+		if worn.has(int(inst.get("id", 0))):
+			defs[str(inst.get("def_id", ""))] = true
+	if defs.is_empty():
+		return false
+	for d: Dictionary in _catalog:
+		if defs.has(str(d.get("id", ""))) and str(d.get("garb", "")) == garb:
+			return true
+	return false
 
 
 func has_ui() -> bool:
@@ -468,9 +493,24 @@ func _fill_datapad(client: Object) -> void:
 	_datapad.key_names = {}
 	for i in ABILITY_KEYS:
 		_datapad.key_names["ability_%d" % (i + 1)] = _key_name("ability_%d" % (i + 1))
+	_datapad.civic_hall = 0
 	if own.is_empty():
 		return
 	var at: Vector3 = own["position"]
+	# A Civic Office robe: the hall of the city you stand in (a hall stands
+	# at its city's middle).
+	if _wears_garb(client, "civic_office"):
+		for c: Dictionary in client.get_cities():
+			var mid: Vector3 = c["position"]
+			if Vector2(at.x - mid.x, at.z - mid.z).length() > float(c["radius"]):
+				continue
+			for s: Dictionary in client.get_structures():
+				var p: Vector3 = s["position"]
+				if Vector2(p.x - mid.x, p.z - mid.z).length() < 1.0:
+					_datapad.civic_hall = int(s["id"])
+					_datapad.civic_city = str(c["name"])
+			if _datapad.civic_hall > 0:
+				break
 	# Players within 10 m, to ask a slice of.
 	var nearby: Array = []
 	for r: Dictionary in client.get_remotes():

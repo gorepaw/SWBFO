@@ -173,7 +173,7 @@ bool any_glob(const std::vector<std::string>& patterns, std::string_view text) {
 
 bool item_takes_marks(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
-           def.kind == ItemKind::ship_part;
+           def.kind == ItemKind::ship_part || is_line_garb(def);  // (Doctor's and Force garb: docs/TAILORING.md)
 }
 
 ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps) {

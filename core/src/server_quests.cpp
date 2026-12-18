@@ -997,9 +997,11 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             notify(client.entity, std::format("{} needs combat level {}", def->title, quest_open_level(*def)));
             return;
         }
-        if (def == nullptr || !quest_book_->can_accept(*def, client.quests, &client.reputation, level)) {
+        // (A Courier takes one more: docs/TAILORING.md.)
+        const int more = wears_garb(client, "courier") ? courier_missions : 0;
+        if (def == nullptr || !quest_book_->can_accept(*def, client.quests, &client.reputation, level, more)) {
             notify(client.entity, def && def->mission ? std::format("You can take at most {} missions at a time",
-                                                                    max_active_missions)
+                                                                    max_active_missions + more)
                                                       : "You can't take that quest now");
             return;
         }

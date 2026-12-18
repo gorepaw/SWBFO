@@ -1798,6 +1798,7 @@ godot::Dictionary SwbfoClient::get_sabacc() const {
     out["their_hand"] = int64_t(s.their_hand);
     out["turn_left"] = s.turn_left;
     out["payout"] = s.payout;
+    out["next_draw"] = int64_t(s.next_draw);
     godot::Array stakes;
     for (const int64_t stake : core::sabacc_stakes) stakes.push_back(stake);
     out["stakes"] = stakes;

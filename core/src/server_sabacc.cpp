@@ -476,6 +476,11 @@ void GameServer::send_sabacc_sync(Client& client) {
             sync.turn_left = float(std::max(0.0, sabacc_turn_time - (now_ - g.turn_since)));
         }
         sync.payout = g.paid[size_t(you)];
+        // A Card Sharp's gloves (docs/TAILORING.md): against the house, the
+        // next card off the table shows.
+        if (sync.house && m.phase() == SabaccPhase::turn && g.over_at < 0 && wears_garb(client, "card_sharp")) {
+            sync.next_draw = uint8_t(m.next_table_card());
+        }
     }
     link_.send(client.endpoint, net::encode(net::Message{std::move(sync)}));
     client.sabacc_sync_tick = tick_;

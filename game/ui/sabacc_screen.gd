@@ -360,6 +360,10 @@ func _paint_side(at: Vector2, side: int, who: String, card: Vector2, to_play: bo
 		var n := int(state.get("their_hand", 0))
 		for k in n:
 			_draw_back(Rect2(at + Vector2(240 * u + k * 22 * u, -2 * u), Vector2(18, 24) * u))
+	elif int(state.get("next_draw", 0)) > 0:
+		# A Card Sharp's gloves: the house's next table card shows.
+		text("gamefont_small", "Next from the table: %d" % int(state.get("next_draw", 0)),
+				at + Vector2(240 * u, 0), "Left", GILT)
 	var board: Array = (state.get("boards", [[], []]) as Array)[side]
 	var top := at + Vector2(0, 24 * u)
 	for i in 9:

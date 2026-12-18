@@ -14,7 +14,7 @@ namespace swbfo::core {
 
 namespace {
 
-constexpr std::array<std::pair<std::string_view, Stat>, 44> stat_names{{
+constexpr std::array<std::pair<std::string_view, Stat>, 47> stat_names{{
     {"max_health", Stat::max_health},
     {"run_speed", Stat::run_speed},
     {"strafe_speed", Stat::strafe_speed},
@@ -59,6 +59,9 @@ constexpr std::array<std::pair<std::string_view, Stat>, 44> stat_names{{
     {"damage_taken", Stat::damage_taken},
     {"max_force", Stat::max_force},
     {"force_regen", Stat::force_regen},
+    {"heal_given", Stat::heal_given},
+    {"doctor_cooldown", Stat::doctor_cooldown},
+    {"force_power", Stat::force_power},
 }};
 
 constexpr std::array<std::string_view, damage_type_count> damage_type_names{"ballistic", "laser",     "electro",
@@ -105,6 +108,9 @@ double& stat_value(CharacterStats& stats, Stat stat, double& jump_height) {
     case Stat::damage_taken: return stats.damage_taken;
     case Stat::max_force: return m.max_force;
     case Stat::force_regen: return m.force_regen;
+    case Stat::heal_given: return stats.heal_given;
+    case Stat::doctor_cooldown: return stats.doctor_cooldown;
+    case Stat::force_power: return stats.force_power;
     default: return stats.mitigation_by_type[size_t(stat) - size_t(Stat::mitigation_ballistic)];
     }
 }
@@ -376,6 +382,7 @@ CharacterStats apply_all(const CharacterStats& base, std::span<const StatModifie
     stats.slow_resist = std::clamp(stats.slow_resist, 0.0, 1.0);
     stats.ammo_capacity = std::clamp(stats.ammo_capacity, 0.1, max_ammo_capacity);
     stats.ability_cooldown = std::max(0.1, stats.ability_cooldown);  // (never instant)
+    stats.doctor_cooldown = std::max(0.1, stats.doctor_cooldown);
     return stats;
 }
 

@@ -618,6 +618,7 @@ const ProfessionDef* mark_profession(const ProfessionBook& book, const ItemDef& 
     if (def.kind == ItemKind::weapon) return book.for_archetype(weapon_archetype_info(def.archetype).id);
     if (def.kind == ItemKind::armor) return book.for_armor(def.armor_class);
     if (def.kind == ItemKind::ship_part) return book.find("pilot");  // a ship part's: its pilot's
+    if (is_line_garb(def)) return book.find(def.garb_line);          // Doctor's or Force garb: its wearer's
     return nullptr;
 }
 

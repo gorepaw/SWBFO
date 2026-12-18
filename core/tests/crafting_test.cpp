@@ -10,6 +10,7 @@
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/crafting.h"
+#include "swbfo/core/loot.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
@@ -398,8 +399,9 @@ void test_blueprints() {
         // (Dye Formulas teach colors, and some only drop: test_dyes in loot_test.)
         if (def.teaches.empty() || def.teaches.starts_with(dye_learned_prefix)) continue;
         CHECK(def.kind == ItemKind::supply && !gear_vendor_sells(def));
-        // (A quest's blueprint, quest_*, is granted, never sold: THEMEPARKS.md T8b.)
-        CHECK(def.id.starts_with("quest_") ||
+        // (A quest's blueprint, quest_*, is granted, never sold: THEMEPARKS.md T8b;
+        // nor is Force garb's, which only drops: docs/TAILORING.md.)
+        CHECK(def.id.starts_with("quest_") || is_force_garb_blueprint(def) ||
               (def.town.empty() ? def.cost_faction_points > 0 : def.cost_credits > 0));
         for (const std::string& id : blueprint_teaches(def)) {
             ++taught_by[id];
@@ -431,6 +433,12 @@ void test_blueprints() {
             }
             CHECK(!s.blueprint || taught_by[s.id] == 1);
             ++species_clothing;
+            continue;
+        }
+        // Force garb (docs/TAILORING.md): a Tailor's blueprint, each taught by
+        // one blueprint that only drops.
+        if (out != nullptr && out->garb_line == "force") {
+            CHECK(s.profession == "tailor" && s.blueprint && taught_by[s.id] == 1 && out->blueprint_taught);
             continue;
         }
         // A quest's part (the Witches' altar parts, docs/THEMEPARKS.md T8b): a

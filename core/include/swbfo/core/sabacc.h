@@ -117,6 +117,8 @@ public:
     SabaccSetEnd set_end() const { return set_end_; }
     int winner() const { return winner_; }            // the match's, once over (-1: drawn)
     int table_left() const { return int(deck_.size() - next_card_); }
+    // The table card the next turn draws (0: the table is reshuffled first).
+    int next_table_card() const { return next_card_ < deck_.size() ? deck_[next_card_] : 0; }
 
     // A player's moves; each returns "" if it's allowed, else why not.
     std::string play(int player, size_t hand_index, int choice);

@@ -213,15 +213,23 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
     return got;
 }
 
+bool GameServer::wears_garb(const Client& client, std::string_view garb) const {
+    const std::vector<std::string>& worn = loadout_of(client).garb;
+    return std::find(worn.begin(), worn.end(), garb) != worn.end();
+}
+
 void GameServer::apply_professions(const Client& client, const CharacterLoadout& cl, Loadout& loadout) const {
     if (config_.professions != nullptr) {
         apply_profession_perks(loadout, *config_.professions, client.professions);
     }
-    // The Force pool (docs/JEDI.md, J4), once the Force is open to them.
+    // The Force pool (docs/JEDI.md, J4), once the Force is open to them;
+    // until then Force garb's stats do nothing (docs/TAILORING.md).
     if (config_.professions != nullptr && config_.professions->find("force") != nullptr &&
         profession_open(client, "force")) {
         loadout.gear.push_back(
             Gear{"force", "force", {{Stat::max_force, force_pool_size}, {Stat::force_regen, force_pool_regen}}});
+    } else {
+        std::erase_if(loadout.gear, [](const Gear& g) { return g.name.starts_with(force_garb_gear); });
     }
     // Stage 12: its abilities, specialist levels, Companion Slot and slices.
     fill_specialist_loadout(client, cl, loadout);

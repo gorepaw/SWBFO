@@ -21,7 +21,7 @@ them); the Data Pond shows the raw keys and the label as a tooltip.
 The rules restated here are the server's; keep them in step:
   crafting       core/src/crafting.cpp parse_schematics (schematic, family, blueprint, basic)
   vendor stock   gear_vendor_sells in core/src/items.cpp, _on_sale in game/ui/vendor_screen.gd
-  rare drops     roll_instrument_drop / roll_jewelry_drop in core/src/loot.cpp
+  rare drops     roll_instrument_drop / roll_jewelry_drop / roll_force_garb_drop in core/src/loot.cpp
   factions       normalize_faction in core/src/items.cpp
   armor numbers  not restated: swbfo_wiki_export asks the core (ItemCatalog::resolve_gear, stats_for,
                  mitigated_damage in core/src/loadout.cpp). The rule it applies: a piece gives its slot's
@@ -72,6 +72,7 @@ LABELS = {
     "MountItem": "Mount item", "BuildLevel": "Build level", "ScoreLimit": "Score limit", "SystemPoints": "System points",
     "ShieldPool": "Shield pool", "MaxPlayers": "Players", "Minutes": "Time limit (min)", "MustLive": "Must survive",
     "MaxHealth": "Health", "ForwardSpeed": "Speed", "BoostSpeed": "Boost speed", "PostName": "Command posts",
+    "Garb": "Trade garb effect", "GarbLine": "Garb line", "Drop": "Drops only (Force users)",
     # computed
     "ItemGroup": "Group", "Equipment": "Equipment", "Crafted": "Crafted", "Crafter": "Crafted by", "CraftLevel": "Craft level",
     "From": "Obtained from", "Droppers": "Dropped by", "Planets": "Planets", "Planet": "Planet", "LevelBand": "Level band",
@@ -103,7 +104,7 @@ KINDS = {
         "weapon_cols": ["Archetype", "HitType", "Dps", "SustainedDps", "ShotDamage", "FireRate", "Range", "Clip"],
         # (the Resist<Type> shares stay as fields, but no longer columns: Stops<Type> says what they come to)
         "armor_cols": ["Slot", "ArmorClass"] + ["Stops" + t.title() for t in DAMAGE_TYPES] + ["HealthBonus"],
-        "facets": ["ItemGroup", "Kind", "Slot", "Faction", "From", "Crafted", "Crafter", "Archetype", "ArmorClass", "DamageType", "Equipment", "CostCredits", "CraftLevel"],
+        "facets": ["ItemGroup", "Kind", "Slot", "Faction", "From", "Crafted", "Crafter", "Archetype", "ArmorClass", "DamageType", "Equipment", "CostCredits", "CraftLevel", "Garb", "GarbLine"],
         "presets": [["Everything", ""], ["Weapons", "kind:weapon"], ["Armor", "kind:armor"], ["Clothing", "kind:clothing"],
                     ["Jewelry", "kind:jewelry"], ["Consumables", "kind:supply"], ["Vehicles & ships", "itemgroup:\"Vehicles & ships\""],
                     ["Decor", "kind:decor"], ["Craftable", "crafted:yes,basic,blueprint"], ["Sold by vendors", "from:vendor"],
@@ -149,7 +150,7 @@ KINDS = {
     "encounter": {"cols": ["Dungeon", "Bosses"], "facets": ["Dungeon"]},
     "vendor": {"cols": ["Type", "Town", "Planet"], "facets": ["Type"]},
     "quartermaster": {"cols": ["Faction", "Group", "Town", "Planet"], "facets": ["Faction", "Group"]},
-    "blueprint": {"cols": ["Rank", "Cost", "Faction", "Town", "Items"], "facets": ["Rank", "Faction", "Group"]},
+    "blueprint": {"cols": ["Rank", "Cost", "Faction", "Town", "Drop", "Items"], "facets": ["Rank", "Faction", "Group", "Drop"]},
     "dye": {"cols": ["Color", "Faction", "CostFactionPoints"], "facets": ["Faction", "Neutral"]},
 }
 

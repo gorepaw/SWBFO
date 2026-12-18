@@ -3740,6 +3740,9 @@ func _setup_scene() -> void:
 			_capture_mouse(true))
 	_specialist_ui.screen_opened.connect(func() -> void: _capture_mouse(false))
 	_specialist_ui.waypoint_requested.connect(_hub_ui.set_waypoint)  # (H9)
+	_specialist_ui.city_page_requested.connect(func(hall: int, city: String) -> void:
+		_hub_ui.open_city_page(_client, hall, city)
+		_capture_mouse(false))
 	_specialist_ui.screen_closed.connect(func() -> void:
 		if _bot == "" and (_pause_menu == null or not _pause_menu.visible):
 			_capture_mouse(true))

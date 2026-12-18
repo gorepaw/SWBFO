@@ -95,6 +95,15 @@ std::optional<RolledLootItem> roll_instrument_drop(const ItemCatalog& catalog, i
 // tiers likelier, by DropLevel squared. Nothing for level 0 (not a boss).
 double jewelry_drop_chance(int level);
 std::optional<RolledLootItem> roll_jewelry_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
+// Force garb's blueprints (docs/TAILORING.md): only a Force-using foe
+// (WorldPopulation::force_user_level) carries one. Each Force garb blueprint
+// (a drop-only blueprint teaching garb_force_*) at this chance a kill, the
+// Padawan Robe's twice that: about 2% for any; twice from a boss. Nothing
+// for level 0 (not a Force user). ASSUMPTIONs, to tune in play.
+inline constexpr double force_garb_drop_chance = 0.0025;
+bool is_force_garb_blueprint(const ItemDef& def);
+std::optional<RolledLootItem> roll_force_garb_drop(const ItemCatalog& catalog, int level, bool boss,
+                                                   uint64_t& rng_state);
 // A loot table's jewelry (LootTable::jewelry_chance): `chance` a kill, then
 // the piece as a boss's (roll_jewelry_drop's tiers for `level`).
 std::optional<RolledLootItem> roll_jewelry_piece(const ItemCatalog& catalog, int level, double chance,

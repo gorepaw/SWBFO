@@ -218,7 +218,7 @@ A licence at 1; no buttons. The same crafting keys as the Weaponsmith's from 45 
 
 #### Tailor
 
-A licence at 1 (crafting clothing and dyeing it take it); no buttons. Clothing a Tailor crafts rolls a grade, and worn, each piece brings stamina back 2% faster a grade above Standard (Fine 2%, Exceptional 4%), 2% slower when Flawed (`clothing_stamina_mult`); clothing that drops or is sold is Standard. Artisan terminals take its crafting orders (clothing sometimes Fine or better) and offer its supply runs, to artisan terminals only.
+A licence at 1 (crafting clothing and dyeing it take it); no buttons. Clothing a Tailor crafts rolls a grade, and worn, each piece brings stamina back 2% faster a grade above Standard (Fine 2%, Exceptional 4%), 2% slower when Flawed (`clothing_stamina_mult`); clothing that drops or is sold is Standard. Three lines of clothing ([TAILORING.md](TAILORING.md)): everyday clothing; 14 pieces of **trade garb**, each with a non-combat effect (Field Workshop, Courier, Beast Friend...) and no Mk; and **Doctor's and Force garb**, which take a Mk (the wearer's Doctor or Force level caps it) and give that line's stats, shielding and one narrow resistance (bio, electro), never health or armor. Force garb's blueprints drop only from Force-using foes. The perks below that move a grade (Fine Stitching, Masterwork Clothing, Couturier) count on all three lines. Artisan terminals take its crafting orders (clothing sometimes Fine or better) and offer its supply runs, to artisan terminals only.
 
 | Level | A | B |
 |---|---|---|

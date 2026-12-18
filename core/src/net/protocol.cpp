@@ -2033,6 +2033,7 @@ struct Encoder {
         out.put(m.their_hand);
         out.put(m.turn_left);
         out.put(m.payout);
+        out.put(m.next_draw);
     }
     void operator()(const SabaccAck& m) {
         out.put(uint8_t(Type::sabacc_ack));
@@ -3593,6 +3594,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.their_hand = in.get<uint8_t>();
         m.turn_left = in.get<float>();
         m.payout = in.get<int64_t>();
+        m.next_draw = in.get<uint8_t>();
         message = std::move(m);
         break;
     }

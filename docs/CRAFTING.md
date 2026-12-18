@@ -286,6 +286,7 @@ The Tailor has 152 pieces of Galaxies' clothing to make, in addition to the orig
 Wookiee goods sell where the smugglers bring them (Dathomir's Trade Outpost already had their weapons), the hoods in Endor's forest, and the gloves at Dearic, whose Rebels count a Wookiee among them. Ithorians are gardeners and farmers, so most of theirs sell on green Naboo and at Dantooine's Agro Outpost. Their belts sell at Mos Eisley, a nod to Momaw Nadon's garden, and their sport and technical suits at Coronet. ASSUMPTION: the towns and standings are a starting point, to tune in play.
 - **Selling:** none of them is sold at a vendor (`CostCredits = 0`), so only Tailors make them.
 - **Robes:** Galaxies' robes and cloaks are worn over trousers, like a coat. Its long robes on the dress pattern take the trousers' slots, so they cover the legs (`Covers = leggings`): what's worn on the legs isn't drawn under one. Its stats still count, so a robe in the cosmetic override can go over armor.
+- **Three lines (2026-12-17):** besides everyday clothing, 14 pieces are trade garb (a non-combat effect each, no Mk), and the Medical Garb and Force Garb families make Doctor's and Force garb, which take a Mk ([TAILORING.md](TAILORING.md)). Force Garb is `Blueprint = yes`; its blueprints (`Drop = yes` `[blueprint]` sections in `tailor_garb.ini`) drop only from Force-using foes.
 
 ## Drops ✅
 

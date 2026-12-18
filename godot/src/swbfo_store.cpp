@@ -181,6 +181,14 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["cost_credits"] = int64_t(d.cost_credits);
     out["sell_value"] = int64_t(d.sell_value);
     out["no_trade"] = core::item_no_trade(d);  // stays with its owner: no stall, container or sale
+    // A Tailor's garb (docs/TAILORING.md): trade garb's effect, or the line
+    // (doctor, force) whose stats it carries.
+    if (const core::GarbEffect* g = core::garb_effect(d.garb)) {
+        out["garb"] = godot::String::utf8(g->id.data(), int(g->id.size()));
+        out["garb_name"] = godot::String::utf8(g->name.data(), int(g->name.size()));
+        out["garb_text"] = godot::String::utf8(g->text.data(), int(g->text.size()));
+    }
+    out["garb_line"] = godot::String::utf8(d.garb_line.c_str());
     out["salvageable"] = core::salvageable(d);  // the workbench's Salvage tab lists only these
     // Grades: whether its copies have one, and the grade its def fixes (-1: none).
     out["graded"] = core::item_takes_grade(d);

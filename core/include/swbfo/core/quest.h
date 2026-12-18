@@ -459,8 +459,9 @@ public:
                                           const Vec3* from = nullptr, int level = 0) const;
     // `standings`: the character's, for quests that need one (none: every
     // standing 0). `level`: their combat level (quest_level_met; 0: not known).
+    // `more_missions`: past max_active_missions (a Courier's: docs/TAILORING.md).
     bool can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal,
-                    const QuestStandings* standings = nullptr, int level = 0) const;
+                    const QuestStandings* standings = nullptr, int level = 0, int more_missions = 0) const;
     // Whether this journal could take it but for room: not taken, its
     // prerequisites done and standings met, no quest taken ruling it out,
     // and the character's combat level near enough its own (quest_level_met).

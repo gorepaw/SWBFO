@@ -942,7 +942,8 @@ void WorldPopulation::update(double now) {
     for (const uint32_t id : server_.entities()) {
         if (server_.alive(id) && !server_.cloaked(id)) {  // Stage 12: a cloak hides you from the wild too
             if (const MoveState* st = server_.state_of(id)) {
-                players_.push_back({id, st->position, st->velocity, server_.notice_of(id)});
+                players_.push_back({id, st->position, st->velocity, server_.notice_of(id),
+                                    server_.notice_reach_of(id), server_.beast_friend_level_of(id)});
             }
         }
     }
@@ -1136,7 +1137,9 @@ void WorldPopulation::update_creatures(double now) {
             double best = scan;
             for (const PlayerPos& p : players) {
                 const double d = horiz_dist(pos, p.pos);
-                if (d < best && d < scan * p.notice &&
+                // (A Beast Friend's: a creature up to their level leaves them be.)
+                if (p.beast_friend >= arch.level) continue;
+                if (d < best && d < scan * p.notice && d < p.notice_reach &&
                     !world_.raycast(pos + Vec3{0, arch.height * 0.7, 0}, p.pos + Vec3{0, 1.2, 0})) {
                     best = d;
                     mob.target = p.entity;
@@ -1320,7 +1323,7 @@ void WorldPopulation::update_bandits(double now) {
             double best = arch.aggro_radius;
             for (const PlayerPos& p : players) {
                 const double d = horiz_dist(pos, p.pos);
-                if (d < best && d < arch.aggro_radius * p.notice &&
+                if (d < best && d < arch.aggro_radius * p.notice && d < p.notice_reach &&
                     !world_.raycast(pos + Vec3{0, 1.6, 0}, p.pos + Vec3{0, 1.2, 0})) {
                     best = d;
                     mob.target = p.entity;
@@ -1729,6 +1732,16 @@ int WorldPopulation::boss_level(uint32_t entity) const {
     }
     const CreatureArchetype& c = spawns_.creatures[creatures_[index].archetype];
     return c.boss ? std::max(1, c.level) : 0;
+}
+
+int WorldPopulation::force_user_level(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end() || !it->second.first) return 0;
+    const BanditArchetype& b = spawns_.bandits[bandits_[it->second.second].archetype];
+    const bool force = std::any_of(b.specials.begin(), b.specials.end(), [](const std::string& s) {
+        return s.starts_with("force") || s.starts_with("mindblast");
+    });
+    return force ? std::max(1, b.level) : 0;
 }
 
 KillTags WorldPopulation::kill_tags(uint32_t entity) const {

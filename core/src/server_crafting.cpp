@@ -711,7 +711,7 @@ double GameServer::extract_spacing_for(const Client& client, ResourceCategory ca
 }
 
 bool GameServer::at_crafting_station(const Client& client, std::string_view profession, std::string_view what,
-                                     std::optional<double>* bonus) {
+                                     std::optional<double>* bonus, bool quiet) {
     if (workbenches_.empty()) return true;
     bool near_one = false;
     bool fits = false;
@@ -731,7 +731,7 @@ bool GameServer::at_crafting_station(const Client& client, std::string_view prof
             *bonus = std::max(bonus->value_or(b), b);
         }
     }
-    if (!fits) {
+    if (!fits && !quiet) {
         notify(client.entity, near_one ? std::format("{} is done at a {}.", what, station_name(station_for(profession)))
                                        : std::string("Stand at a crafting station to craft."));
     }
@@ -840,11 +840,23 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (store_ == nullptr || client.character == 0 || config_.catalog == nullptr) return;
         const SchematicDef* sch = book.find_schematic(req.schematic_id);
         if (sch == nullptr) return;
-        if (!at_station(sch->profession, sch->name)) return;
+        // A Field Workshop's (docs/TAILORING.md): anywhere, out of a fight, no
+        // better than Standard and no Focus, where no station for it is near.
+        bool field = false;
+        if (wears_garb(client, "field_workshop") && sch->droid.empty() &&
+            !at_crafting_station(client, sch->profession, sch->name, &station_bonus, true)) {
+            if (in_combat(client)) {
+                notify(client.entity, "Not in a fight: a Field Workshop wants a moment's peace.");
+                return;
+            }
+            field = true;
+        } else if (!at_station(sch->profession, sch->name)) {
+            return;
+        }
         if (!require_licence(client, sch->profession)) return;
         std::string why;
         const std::optional<CraftPlan> plan =
-            plan_craft(client, *sch, req.resource_ids, req.mark, req.exp_quality_pct, why);
+            plan_craft(client, *sch, req.resource_ids, req.mark, field ? 0 : req.exp_quality_pct, why);
         if (!plan) {
             notify(client.entity, why);
             return;
@@ -899,9 +911,13 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             craft_odds(*sch, *plan, req.resource_ids, int(enh_ids.size()), station_bonus.value_or(0.0));
         std::array<int, item_grade_count> made{};
         int extras = 0;
+        const bool steady = plan->graded && wears_garb(client, "steady_hands");
         for (int i = 0; i < batch; ++i) {
-            const ItemGrade grade =
-                plan->graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
+            ItemGrade grade = plan->graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
+            // Steady Hands: a Flawed one made again, once. A Field Workshop's:
+            // no better than Standard (docs/TAILORING.md).
+            if (steady && grade == ItemGrade::flawed) grade = CraftingBook::roll_craft_grade(preview, random_unit());
+            if (field) grade = std::min(grade, field_workshop_best);
             // A crafting perk's chance of one more, of the same grade.
             const int copies =
                 (plan->extra_chance > 0.0 && random_unit() < plan->extra_chance ? 2 : 1) * plan->copies;
@@ -921,7 +937,21 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         client.last_sync_tick = 0;
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
-        earn_profession_xp(client, sch->profession, mark_craft_xp(sch->base_xp, mark) * batch);
+        const int64_t craft_xp = mark_craft_xp(sch->base_xp, mark) * batch;
+        earn_profession_xp(client, sch->profession, craft_xp);
+        // Apprentice's Share (docs/TAILORING.md): group members near who are
+        // trained in the craft learn a quarter as much from watching.
+        if (wears_garb(client, "apprentice_share") && config_.professions != nullptr) {
+            for (const uint32_t member : kill_party(client.entity, client.state.position)) {
+                Client* m = find(member);
+                if (m == nullptr || m == &client || (m->state.position - client.state.position).length() > apprentice_reach ||
+                    !licensed(*config_.professions, m->professions, sch->profession)) {
+                    continue;
+                }
+                earn_profession_xp(*m, sch->profession,
+                                   std::max<int64_t>(1, int64_t(std::llround(double(craft_xp) * apprentice_share))));
+            }
+        }
         // What it was, for quests' Detail: the crafter's profession, the item,
         // the profession the item levels (a weapon's or armor's), and its kind.
         std::string tags = sch->profession + "," + output_id;
@@ -1084,6 +1114,7 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
     plan.copies = pressed * portions;
     plan.simmer = meal ? bonus("simmer") : 0.0;
     plan.signature = meal ? bonus("signature") : 0.0;
+    plan.platter = meal && wears_garb(client, "banquet");
     // A Couturier's Exceptional clothing says so (twice its bonus, worn).
     plan.couture = out_def != nullptr && out_def->kind == ItemKind::clothing && bonus("couture") > 0;
     // An Architect's deeds: their maker, and Efficient Design's, Deep
@@ -1130,6 +1161,7 @@ std::string GameServer::craft_json(const CraftPlan& plan, const std::string& mod
         json = with_item_json_field(json, "signature", std::format("{}", 1.0 + plan.signature));
     }
     if (plan.reinforced) json = with_item_json_field(json, "hull", std::format("{}", reinforced_hull_factor));
+    if (plan.platter) json = with_item_json_field(json, "platter", "1");
     return json;
 }
 

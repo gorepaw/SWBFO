@@ -1526,8 +1526,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         } else if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
             // Only junk dealers buy, and only junk: a new player sold all
             // their starter gear to an outfitter once, not knowing better.
+            // (A Fixer's Suit sells junk to any shop: docs/TAILORING.md.)
+            const bool fixer = wears_garb(*client, "fixers_suit");
             const bool near_vendor = std::any_of(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
-                if (v.kind != "junk_dealer") return false;
+                if (v.kind != "junk_dealer" && !(fixer && (v.kind == "gear_vendor" || v.kind == "garage"))) return false;
                 const Vec3 d = client->state.position - v.position;
                 return std::hypot(d.x, d.z) <= v.radius + 1.5;
             });
@@ -1615,6 +1617,23 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             give_effect(*client, meal_effect(*def, eaten));
                             ++client->spec.revision;
                             client->spec.sync_tick = 0;
+                            // A platter (a Banquet apron's cooking, docs/TAILORING.md):
+                            // the eater's group near shares its Well Fed.
+                            if (item_json_field(eaten.color_json, "platter") == "1") {
+                                for (const uint32_t member : kill_party(client->entity, client->state.position)) {
+                                    Client* m = find(member);
+                                    if (m == nullptr || m == client || m->life != Life::alive ||
+                                        (m->state.position - client->state.position).length() > banquet_reach) {
+                                        continue;
+                                    }
+                                    give_effect(*m, meal_effect(*def, eaten));
+                                    ++m->spec.revision;
+                                    m->spec.sync_tick = 0;
+                                    notify(m->entity, std::format("{} shared a platter: {}", client->name,
+                                                                  def->buff_id.empty() ? std::string("Well Fed")
+                                                                                       : def->display_name));
+                                }
+                            }
                         }
                         client->items = store_->list_items(client->character);
                         ++client->inventory_rev;

@@ -1058,4 +1058,19 @@ std::vector<PostedBounty> parse_posted_bounties(std::string_view text) {
     return out;
 }
 
+double ability_potency(const AbilityDef& a, const CharacterStats& stats) {
+    if (a.profession == "doctor" && a.effect == AbilityEffect::heal) return stats.heal_given;
+    // (Not Saber Throw: that's the saber's, J7's balance.)
+    if (a.force > 0 && (a.effect == AbilityEffect::heal_area || a.effect == AbilityEffect::choke ||
+                        a.effect == AbilityEffect::lightning || a.effect == AbilityEffect::force_push ||
+                        a.effect == AbilityEffect::force_pull)) {
+        return stats.force_power;
+    }
+    return 1.0;
+}
+
+double ability_cooldown_for(const AbilityDef& a, const CharacterStats& stats) {
+    return a.cooldown * stats.ability_cooldown * (a.profession == "doctor" ? stats.doctor_cooldown : 1.0);
+}
+
 }  // namespace swbfo::core

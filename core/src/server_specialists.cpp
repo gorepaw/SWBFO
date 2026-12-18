@@ -774,7 +774,7 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
         }
         // With charges (Twin Charges), it's ready while a charge is: the
         // cooldown left is short of the time to refill all but one.
-        const double cooldown = ability->cooldown * client.stats.ability_cooldown;
+        const double cooldown = ability_cooldown_for(*ability, client.stats);
         const int charges = ability_charges(client, *ability);
         if (const auto it = client.spec.cooldowns.find(ability->id);
             it != client.spec.cooldowns.end() && it->second > cooldown * (charges - 1) + 1e-9) {
@@ -789,7 +789,12 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
             notify(client.entity, std::format("{}: not enough Force", ability->name));
             return;
         }
-        if (use_ability(client, *ability, request.target, request.position)) {
+        // What it heals or deals, as its user's garb makes it (docs/TAILORING.md).
+        AbilityDef used = *ability;
+        const double potency = ability_potency(used, client.stats);
+        used.amount *= potency;
+        used.amount_far *= potency;
+        if (use_ability(client, used, request.target, request.position)) {
             if (ability->force > 0) {
                 client.state.force = std::max(0.0, client.state.force - ability->force);
                 if (const auto power = force_power_of(*ability)) {
@@ -1713,7 +1718,7 @@ void GameServer::update_held_power(Client& client, double dt) {
         held->velocity = {};
         held->grounded = false;
         if (strike) {
-            hurt(spec.held_target, a->amount * held_pulse_seconds);
+            hurt(spec.held_target, a->amount * ability_potency(*a, client.stats) * held_pulse_seconds);
             events_.push_back({net::CombatEvent::force, me, spec.held_target, float(net::ForcePower::choke)});
             spec.held_touched = true;
         }
@@ -1721,13 +1726,15 @@ void GameServer::update_held_power(Client& client, double dt) {
     }
     if (a->effect == AbilityEffect::lightning && strike) {
         // Every enemy in the cone it's turned to, more up close.
-        const double far = a->amount_far > 0 ? a->amount_far : a->amount;
+        const double potency = ability_potency(*a, client.stats);  // (Force garb's)
+        const double near = a->amount * potency;
+        const double far = (a->amount_far > 0 ? a->amount_far : a->amount) * potency;
         for (const uint32_t e : force_cone(client, eye + ahead * 10.0, a->range, a->arc, a->targets)) {
             const Client* c = find(e);
             const Npc* n = c == nullptr ? find_npc(e) : nullptr;
             const Vec3 at = c != nullptr ? c->state.position : n != nullptr ? n->state.position : client.state.position;
             const double t = std::clamp((at - client.state.position).length() / std::max(1.0, a->range), 0.0, 1.0);
-            hurt(e, (a->amount + (far - a->amount) * t) * held_pulse_seconds);
+            hurt(e, (near + (far - near) * t) * held_pulse_seconds);
             events_.push_back({net::CombatEvent::force, me, e, float(net::ForcePower::lightning)});
             spec.held_touched = true;
         }
@@ -2671,7 +2678,10 @@ void GameServer::update_specialists(double dt) {
                     finish_channel(client);
                 }
             }
-            if (spec.performing && (client.state.vehicle >= 0 || std::hypot(client.state.velocity.x, client.state.velocity.z) > 1.5)) {
+            // (Parade: moving doesn't stop it, sprinting does: docs/TAILORING.md.)
+            const double moving = std::hypot(client.state.velocity.x, client.state.velocity.z);
+            const double keeps_up_to = wears_garb(client, "parade") ? client.stats.move.run_speed + 0.5 : 1.5;
+            if (spec.performing && (client.state.vehicle >= 0 || moving > keeps_up_to)) {
                 spec.performing = false;
                 notify(client.entity, "You stop performing");
                 ++spec.revision;
@@ -2816,10 +2826,12 @@ void GameServer::update_specialists(double dt) {
         }
         case DeployKind::buff_aura:
             // A holo-emitter: its owner's performance, recorded: anyone near
-            // builds Inspiration from it at half speed.
+            // builds Inspiration from it at half speed (full while its owner
+            // wears a Holo-Star's garb: docs/TAILORING.md).
             if (d.pulse <= 0) {
                 d.pulse = performance_pulse;
-                const double gain = inspiration_gain(performance_pulse, 1, false, false) * 0.5;
+                const double gain =
+                    inspiration_gain(performance_pulse, 1, false, false) * (wears_garb(*owner, "holo_star") ? 1.0 : 0.5);
                 int audience = 0;
                 for (Client& c : clients_) {
                     if (c.life == Life::alive && !c.spec.performing && friendly(c) &&
@@ -3454,8 +3466,9 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
     const auto it = std::find_if(client.job_offers.begin(), client.job_offers.end(),
                                  [&](const Job& j) { return j.quest.id == quest_id; });
     if (it == client.job_offers.end()) return;
-    if (quest_book_ != nullptr && !quest_book_->can_accept(it->quest, client.quests)) {
-        notify(client.entity, std::format("You can take at most {} missions at a time", max_active_missions));
+    const int more = wears_garb(client, "courier") ? courier_missions : 0;  // (a Courier's: docs/TAILORING.md)
+    if (quest_book_ != nullptr && !quest_book_->can_accept(it->quest, client.quests, nullptr, 0, more)) {
+        notify(client.entity, std::format("You can take at most {} missions at a time", max_active_missions + more));
         return;
     }
     // Only those who have the profession may take its work (it must be learned, level 1).
@@ -4763,7 +4776,7 @@ void GameServer::send_specialist_sync(Client& client) {
         double left = it != spec.cooldowns.end() ? it->second : 0;
         if (const AbilityDef* a = config_.specialists ? config_.specialists->ability(id) : nullptr; a && left > 0) {
             // With a spare charge, ready until the last is spent.
-            left = std::max(0.0, left - a->cooldown * client.stats.ability_cooldown * (ability_charges(client, *a) - 1));
+            left = std::max(0.0, left - ability_cooldown_for(*a, client.stats) * (ability_charges(client, *a) - 1));
         }
         sync.abilities.push_back({id, float(left)});
     }

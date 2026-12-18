@@ -105,6 +105,7 @@ var inventory: Array = []
 var loadouts: Array = []
 var ship_loadouts: Array = []  # [{slot_index, name, chassis_id, part_ids}]
 var store: Object = null
+var field_workshop := false  # wears a Field Workshop belt: the vault button opens a workbench
 
 var _edit_slot := 0
 var _ship_slot := 0            # the ship loadout being edited (Ships mode)
@@ -478,7 +479,7 @@ func _paint() -> void:
 				"activate", false, false, _edit_slot != active_loadout_idx)
 	text("gamefont_small", "%d FP  |  %d Cr" % [faction_points, credits],
 			Vector2(box.end.x - 8 * u, box.position.y - 22 * u), "Right", ACCENT)
-	button(Rect2(box.end.x - 254 * u, y, 142 * u, 28 * u), "Material Vault", "vault")
+	button(Rect2(box.end.x - 254 * u, y, 142 * u, 28 * u), "Field Workshop" if field_workshop else "Material Vault", "vault")
 	button(Rect2(box.end.x - 104 * u, y, 88 * u, 28 * u), "Close", "close", false, true)
 
 	var left := Rect2(x, y + 38 * u, 468 * u, box.size.y - 62 * u)

@@ -542,7 +542,10 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
                 return;
             }
             const size_t bar = offworld->detail.find('|');
-            const int64_t fare = bar == std::string::npos ? 1000 : std::atoll(offworld->detail.c_str() + bar + 1);
+            // (A Traveller's Cloak rides free: docs/TAILORING.md.)
+            const int64_t fare = wears_garb(client, "travellers_cloak") ? 0
+                                 : bar == std::string::npos               ? 1000
+                                                                          : std::atoll(offworld->detail.c_str() + bar + 1);
             if (client.credits < fare) {
                 notify(client.entity, std::format("A ticket to {} is {} Cr.", offworld->name, fare));
                 return;
@@ -574,10 +577,11 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         const bool civic_port = !camp_flight && size_t(from - vendors_.data()) >= town_vendors_;
         const City* port_city = civic_port ? city_at(from->position) : nullptr;
         const int64_t fee = port_city != nullptr ? std::max(0, port_city->travel_fee) : 0;
-        int64_t fare = travel_fare + fee;
+        // (A Traveller's Cloak's ticket is free; a player city's own fee isn't.)
+        int64_t fare = (wears_garb(client, "travellers_cloak") ? 0 : travel_fare) + fee;
         if (camp_flight) {
             const size_t bar = to->detail.find('|');
-            fare = std::max<int64_t>(0, std::atoll(to->detail.c_str()));
+            fare = wears_garb(client, "travellers_cloak") ? 0 : std::max<int64_t>(0, std::atoll(to->detail.c_str()));
             const std::string found = bar == std::string::npos ? std::string() : to->detail.substr(bar + 1);
             if (!found.empty()) {
                 const auto p = std::find_if(client.quests.begin(), client.quests.end(),

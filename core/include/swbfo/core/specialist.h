@@ -148,6 +148,13 @@ struct CompanionTemplate;
 struct DroidModule;
 struct SliceDef;
 
+// A Tailor's Doctor's and Force garb (docs/TAILORING.md): what an ability
+// heals or deals, times its user's (a Doctor's heals: heal_given; a Force
+// power's Heal, Choke and Lightning: force_power; anything else 1), and its
+// cooldown (ability_cooldown, and a Doctor's doctor_cooldown).
+double ability_potency(const AbilityDef& a, const CharacterStats& stats);
+double ability_cooldown_for(const AbilityDef& a, const CharacterStats& stats);
+
 enum class CompanionKind : uint8_t { creature, droid };
 enum class CompanionRole : uint8_t { combat, recon, support };
 

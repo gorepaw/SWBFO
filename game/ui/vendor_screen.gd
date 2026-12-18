@@ -28,6 +28,7 @@ var title := "Vendor"
 var vendor_kind := "gear_vendor"  # "junk_dealer" or "gear_vendor"
 var credits := 0
 var gm := false  # a Game Master (docs/GM.md): anything here, for nothing
+var fixer := false  # wears a Fixer's Suit (docs/TAILORING.md): junk sells here too
 var catalog: Array = []
 var inventory: Array = []
 var active_loadout: Dictionary = {}
@@ -138,6 +139,11 @@ func _paint() -> void:
 	y += 32 * u
 	if _sells_gear():
 		_mode = "buy"
+		if fixer:
+			var junk := _junk_summary()
+			button(Rect2(box.end.x - 340 * u, y, 220 * u, 28 * u),
+					"Sell All Junk (%d | %d Cr)" % [int(junk["count"]), int(junk["total"])],
+					"sell_all_junk", false, false, int(junk["count"]) > 0)
 	else:
 		var junk := _junk_summary()
 		button(Rect2(x, y, 220 * u, 28 * u),

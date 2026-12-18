@@ -142,6 +142,29 @@ std::optional<RolledLootItem> roll_jewelry_piece(const ItemCatalog& catalog, int
     return RolledLootItem{e->item_id, ItemGrade::standard, 0};
 }
 
+bool is_force_garb_blueprint(const ItemDef& def) {
+    return def.kind == ItemKind::supply && def.teaches.starts_with("sch_garb_force_") && def.town.empty() &&
+           def.cost_faction_points == 0;
+}
+
+std::optional<RolledLootItem> roll_force_garb_drop(const ItemCatalog& catalog, int level, bool boss,
+                                                   uint64_t& rng_state) {
+    if (level <= 0) return std::nullopt;
+    std::vector<LootEntry> pool;
+    double total = 0.0;
+    for (const ItemDef& def : catalog.all()) {
+        if (!is_force_garb_blueprint(def)) continue;
+        const double weight = def.teaches == "sch_garb_force_padawan" ? 2.0 : 1.0;
+        pool.push_back({def.id, weight});
+        total += weight;
+    }
+    const double chance = force_garb_drop_chance * total * (boss ? 2.0 : 1.0);
+    if (pool.empty() || next_unit(rng_state) >= chance) return std::nullopt;
+    const LootEntry* e = pick_weighted(pool, rng_state);
+    if (e == nullptr) return std::nullopt;
+    return RolledLootItem{e->item_id, ItemGrade::standard, 0};
+}
+
 int loot_mark_for_level(int level) { return clamp_mark(std::max(0, level) / 10); }
 
 void settle_loot(const ItemCatalog& catalog, RolledLoot& loot) {

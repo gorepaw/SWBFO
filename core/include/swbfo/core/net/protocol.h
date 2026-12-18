@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 140;
+inline constexpr uint16_t protocol_version = 141;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1100,6 +1100,7 @@ struct SabaccSync {
     uint8_t their_hand = 0;             // how many they hold
     float turn_left = 0;                // seconds left on a timed turn (0: untimed)
     int64_t payout = 0;                 // credits you got, once over
+    uint8_t next_draw = 0;              // the table's next card, for a Card Sharp against the house (0: not shown)
 
     friend bool operator==(const SabaccSync&, const SabaccSync&) = default;
 };

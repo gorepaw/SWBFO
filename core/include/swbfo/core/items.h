@@ -338,6 +338,13 @@ struct ItemDef {
     AmmoClass ammo_class = AmmoClass::none;
     int ammo_batch = 100;
     std::string armor_class;  // armor: light, medium or heavy (its armor profession's)
+    // A Tailor's clothing (docs/TAILORING.md): trade garb's one non-combat
+    // effect (`Garb = field_workshop`, a garb_effects() id), or the
+    // profession line it's garb for (`GarbLine = doctor` or `force`): its
+    // Modifier lines are that profession's, scaled by its grade and Mk, which
+    // the wearer's level in it caps (mark_profession). Empty: neither.
+    std::string garb;
+    std::string garb_line;
     std::string vehicle;      // a vehicle: its class (a world vehicle class file's Name), called by using it;
                               // a ship chassis: its Battlefront flyer class
     // A ship chassis's role (ship_roles), and a ship part's modifiers (its
@@ -611,6 +618,37 @@ inline constexpr double reinforced_hull_factor = 0.9;
 // "couture" json field) twice that.
 inline constexpr double clothing_grade_stamina = 0.02;
 double clothing_stamina_mult(ItemGrade grade, bool couture);
+
+// Trade garb (docs/TAILORING.md): clothing with one non-combat effect, worn
+// in the gear panel (Loadout::garb). Each is an id the server looks for by
+// name, its name and its tooltip line.
+struct GarbEffect {
+    std::string_view id;
+    std::string_view name;
+    std::string_view text;
+};
+std::span<const GarbEffect> garb_effects();
+const GarbEffect* garb_effect(std::string_view id);
+// Field Workshop: what's crafted away from a station comes out no better than this.
+inline constexpr ItemGrade field_workshop_best = ItemGrade::standard;
+// Apprentice's Share: group members this near, trained in the profession,
+// get this share of a craft's experience.
+inline constexpr double apprentice_share = 0.25;
+inline constexpr double apprentice_reach = 10.0;
+// Heads Down: while channelling, foes notice its wearer from no farther (m).
+inline constexpr double heads_down_notice = 5.0;
+// Beast Friend: creatures up to the wearer's highest profession level, at
+// most this, don't attack first (the user's cap, 2026-12-17).
+inline constexpr int beast_friend_level_cap = 90;
+// Courier: this many more terminal missions at once.
+inline constexpr int courier_missions = 1;
+// Banquet: a platter eaten feeds its Well Fed to the eater's group this near (m).
+inline constexpr double banquet_reach = 15.0;
+// Doctor's and Force garb: clothing with a GarbLine.
+bool is_line_garb(const ItemDef& def);
+// The gear entry a Force garb piece's stats are under (build_loadout): its
+// name starts with this, so a wearer the Force isn't open to loses them.
+inline constexpr std::string_view force_garb_gear = "force_garb:";
 // A meal (supply with a Buff): graded by the Chef who cooks it.
 bool is_meal(const ItemDef& def);
 // A meal's buff lasts this many times its BuffMinutes for its grade
@@ -807,7 +845,10 @@ public:
     const std::vector<std::string>* dye_palette(std::string_view palette) const;
 
     WeaponDef resolve_weapon(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0) const;
-    Gear resolve_gear(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0) const;
+    // (`couture`: a Couturier's Exceptional piece of Doctor's or Force garb,
+    // its grade's step twice over: docs/TAILORING.md.)
+    Gear resolve_gear(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0,
+                      bool couture = false) const;
     // A character loadout as fought with. An ammo slot holding an effect or
     // sidegrade ammo gives its guns that ammo's pool (its stack's
     // quantity); empty or plain (is_generic_ammo), the pool is -1: each gun's

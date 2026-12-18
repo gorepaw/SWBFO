@@ -215,6 +215,10 @@ public:
     // A boss's (Boss = yes on its type, creature or humanoid) combat level;
     // 0 for anyone else (roll_jewelry_drop's).
     int boss_level(uint32_t entity) const;
+    // A Force-using humanoid's (a Force power among its type's Specials:
+    // force*, mindblast*) combat level; 0 for anyone else
+    // (roll_force_garb_drop's, docs/TAILORING.md).
+    int force_user_level(uint32_t entity) const;
     // What a creature or bandit counts as for quests (empty type id: neither).
     KillTags kill_tags(uint32_t entity) const;
 
@@ -341,6 +345,11 @@ private:
         Vec3 pos;
         Vec3 vel;
         double notice = 1;  // times how far it's noticed from (a perk's: Quiet Step)
+        // Trade garb's (docs/TAILORING.md): noticed from no farther (m;
+        // Heads Down), and creatures up to this level don't go for it first
+        // (Beast Friend; 0: none).
+        double notice_reach = 1e9;
+        int beast_friend = 0;
     };
 
     double random_unit();

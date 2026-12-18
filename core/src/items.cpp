@@ -1444,6 +1444,38 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                 def.covers.push_back(name);
             }
         }
+        // A Tailor's garb (docs/TAILORING.md): trade garb's effect, or the
+        // profession line it's for. No clothing gives health or general
+        // mitigation, and a line's garb resists only its own narrow type.
+        def.garb = s.get("Garb").value_or("");
+        def.garb_line = s.get("GarbLine").value_or("");
+        if ((!def.garb.empty() || !def.garb_line.empty()) && def.kind != ItemKind::clothing) {
+            throw std::runtime_error(where + " (" + def.id + "): only clothing is a Tailor's garb");
+        }
+        if (!def.garb.empty() && !def.garb_line.empty()) {
+            throw std::runtime_error(where + " (" + def.id + "): trade garb (Garb) or a line's (GarbLine), not both");
+        }
+        if (!def.garb.empty() && garb_effect(def.garb) == nullptr) {
+            throw std::runtime_error(where + " (" + def.id + "): unknown Garb " + def.garb);
+        }
+        if (!def.garb_line.empty() && def.garb_line != "doctor" && def.garb_line != "force") {
+            throw std::runtime_error(where + " (" + def.id + "): GarbLine is doctor or force");
+        }
+        if (def.kind == ItemKind::clothing) {
+            const Stat narrow = def.garb_line == "doctor" ? Stat::mitigation_bio : Stat::mitigation_electro;
+            for (const StatModifier& m : def.modifiers) {
+                if (m.stat == Stat::max_health || m.stat == Stat::mitigation || m.stat == Stat::damage_taken ||
+                    m.stat == Stat::healing_received) {
+                    throw std::runtime_error(where + " (" + def.id +
+                                             "): clothing gives no health or general mitigation (docs/TAILORING.md)");
+                }
+                const bool typed = m.stat >= Stat::mitigation_ballistic && m.stat <= Stat::mitigation_melee;
+                if (typed && (def.garb_line.empty() || m.stat != narrow)) {
+                    throw std::runtime_error(where + " (" + def.id + "): only Doctor's garb resists (bio) and Force "
+                                             "garb (electro) among clothing");
+                }
+            }
+        }
         def.module_for = s.get("ModuleFor").value_or("");
         if (!def.module_for.empty() && def.module_for != "ranged" && def.module_for != "melee" &&
             def.module_for != "armor" && def.module_for != "shield" && def.module_for != "droid") {
@@ -1538,7 +1570,13 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         // A faction quartermaster's (Faction = empire): for Faction Points, at
         // a standing with the faction.
         const std::string faction = normalize_faction(s->get("Faction").value_or("neutral"));
-        if (globs.empty() || (town.empty() == (faction == "neutral"))) {
+        // One that only drops (Drop = yes: Force garb's, docs/TAILORING.md):
+        // no quartermaster sells it, so it has none of those.
+        const bool drop_only = ascii_lower(s->get("Drop").value_or("no")) == "yes";
+        if (drop_only && (!town.empty() || faction != "neutral" || globs.empty())) {
+            throw std::runtime_error(where + ": a Drop = yes [blueprint] has Items and no Town, Group or Faction");
+        }
+        if (!drop_only && (globs.empty() || (town.empty() == (faction == "neutral")))) {
             throw std::runtime_error(where + ": a [blueprint] needs one Town, Group or Faction, and Items");
         }
         const std::vector<size_t> taught = matching(globs);
@@ -1565,7 +1603,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             if (def.cost_faction_points <= 0) {
                 throw std::runtime_error(where + ": [blueprint] " + def.id + " needs a Cost (Faction Points)");
             }
-        } else {
+        } else if (!drop_only) {
             def.cost_credits = int64_t(s->number("Cost", double(city_blueprint_cost(*rank, set))));
         }
         def.sell_value = 0;
@@ -1879,6 +1917,46 @@ double clothing_stamina_mult(ItemGrade grade, bool couture) {
     const double each = couture && grade >= ItemGrade::exceptional ? 2.0 * clothing_grade_stamina : clothing_grade_stamina;
     return 1.0 + each * double(steps);
 }
+
+namespace {
+
+constexpr std::array<GarbEffect, 14> garb_table{{
+    {"field_workshop", "Field Workshop",
+     "Craft anywhere but droids, out of combat, with no station (the inventory's Field Workshop button): "
+     "what you make so comes out no better than Standard"},
+    {"steady_hands", "Steady Hands", "A craft that comes out Flawed is made again, once"},
+    {"apprentice_share", "Apprentice's Share",
+     "Group members within 10 m trained in the same craft get a quarter of the experience for what you make"},
+    {"prospector_eye", "Prospector's Eye",
+     "Pinning a resource on the scanner sets a waypoint at its richest spot within 250 m"},
+    {"heads_down", "Heads Down",
+     "While you extract, harvest or salvage, creatures and outlaws notice you only from 5 m"},
+    {"beast_friend", "Beast Friend",
+     "Creatures up to your highest profession level (90 at most) don't attack you first"},
+    {"travellers_cloak", "Traveller's Cloak", "Shuttle and starport tickets cost you nothing"},
+    {"courier", "Courier", "One more terminal mission at a time"},
+    {"parade", "Parade", "Moving doesn't stop your performance (sprinting still does)"},
+    {"holo_star", "Holo-Star", "A holo-emitter records your performance at full speed"},
+    {"fixers_suit", "Fixer's Suit", "Any vendor buys your junk, at a junk dealer's price"},
+    {"banquet", "Banquet",
+     "Dishes you cook are platters: eaten, one feeds its Well Fed to the eater's group within 15 m"},
+    {"card_sharp", "Card Sharp", "Playing the house at Sabacc, you see its next draw"},
+    {"civic_office", "Civic Office",
+     "Your city hall's page opens from the datapad's Structures tab anywhere inside the city"},
+}};
+
+} // namespace
+
+std::span<const GarbEffect> garb_effects() { return garb_table; }
+
+const GarbEffect* garb_effect(std::string_view id) {
+    for (const GarbEffect& e : garb_table) {
+        if (e.id == id) return &e;
+    }
+    return nullptr;
+}
+
+bool is_line_garb(const ItemDef& def) { return def.kind == ItemKind::clothing && !def.garb_line.empty(); }
 
 std::optional<ItemGrade> shown_grade(const ItemDef& def, ItemGrade instance_grade) {
     if (def.grade) return def.grade;
@@ -2221,11 +2299,25 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     return w;
 }
 
-Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark) const {
+Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark, bool couture) const {
     Gear g;
     g.name = def.id;
     g.slot = def.slot;
     const double g_mult = grade_stat_mult(def.grade.value_or(grade));
+    if (is_line_garb(def)) {
+        // Doctor's and Force garb (docs/TAILORING.md): every number its grade
+        // and Mk grow, a multiplier's part over 1 as an add (x1.05 at Mk 0 is
+        // x1.10 at Mk X); a Couturier's Exceptional piece has its grade's
+        // step twice.
+        const double step = couture && grade >= ItemGrade::exceptional ? 2.0 * (g_mult - 1.0) : g_mult - 1.0;
+        const double scale = (1.0 + step) * mark_scale(mark);
+        for (StatModifier m : def.modifiers) {
+            m.add *= scale;
+            m.multiply = std::max(0.05, 1.0 + (m.multiply - 1.0) * scale);
+            g.modifiers.push_back(m);
+        }
+        return g;
+    }
     for (StatModifier m : def.modifiers) {
         if (m.add > 0) {
             m.add *= g_mult;
@@ -2315,7 +2407,8 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                 }
                 // A backpack: its modifiers, as they are, and its Tailor's
                 // grade (below); not a piece of the kit.
-                if (def->kind == ItemKind::clothing && slot == back_slot && !def->modifiers.empty()) {
+                if (def->kind == ItemKind::clothing && slot == back_slot && !def->modifiers.empty() &&
+                    !is_line_garb(*def)) {
                     out.gear.push_back(Gear{def->id, slot, def->modifiers});
                 }
                 // Clothing is worn too: it counts toward being unarmored.
@@ -2324,10 +2417,23 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                     armor_health += armor_budget(def->armor_class).health * armor_slot_share(slot);
                 } else if (def->kind == ItemKind::clothing) {
                     if (slot != back_slot) armor_classes.emplace_back("none");
-                    // A Tailor's graded clothing: stamina back faster (or slower).
-                    const double m =
-                        clothing_stamina_mult(inst->grade, item_json_field(inst->color_json, "couture") == "1");
-                    if (m != 1.0) out.gear.push_back(Gear{def->id, slot, {{Stat::energy_restore, 0, m}}});
+                    const bool couture = item_json_field(inst->color_json, "couture") == "1";
+                    if (is_line_garb(*def)) {
+                        // Doctor's or Force garb: its stats at its grade and Mk
+                        // (a Force piece's are dropped for a wearer the Force
+                        // isn't open to: force_garb_gear).
+                        Gear g = resolve_gear(*def, inst->grade, inst->mark, couture);
+                        if (def->garb_line == "force") g.name = std::string(force_garb_gear) + def->id;
+                        if (!g.modifiers.empty()) out.gear.push_back(std::move(g));
+                    } else {
+                        // A Tailor's graded clothing (trade garb too): stamina back faster (or slower).
+                        const double m = clothing_stamina_mult(inst->grade, couture);
+                        if (m != 1.0) out.gear.push_back(Gear{def->id, slot, {{Stat::energy_restore, 0, m}}});
+                    }
+                    // Trade garb: its effect, once however many pieces have it.
+                    if (!def->garb.empty() && std::find(out.garb.begin(), out.garb.end(), def->garb) == out.garb.end()) {
+                        out.garb.push_back(def->garb);
+                    }
                 }
             }
         }

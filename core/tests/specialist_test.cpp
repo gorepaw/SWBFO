@@ -1450,6 +1450,93 @@ void test_armorsmith(const std::filesystem::path& root, const SpecialistBook& bo
                               what->kind == ItemKind::weapon));
 }
 
+// docs/TAILORING.md: a Doctor's and the Force's garb moves their powers; a
+// Field Workshop belt crafts with no station near (no better than Standard),
+// and Steady Hands' gloves never leave a Flawed piece.
+void test_trade_garb(const std::filesystem::path& root, const ProfessionBook& professions,
+                     const ItemCatalog& catalog) {
+    CharacterStats st;
+    st.heal_given = 1.1;
+    st.doctor_cooldown = 0.9;
+    st.force_power = 1.2;
+    AbilityDef heal;
+    heal.profession = "doctor";
+    heal.effect = AbilityEffect::heal;
+    heal.cooldown = 10;
+    CHECK(near(ability_potency(heal, st), 1.1) && near(ability_cooldown_for(heal, st), 9.0));
+    AbilityDef lightning;
+    lightning.profession = "force";
+    lightning.effect = AbilityEffect::lightning;
+    lightning.force = 30;
+    lightning.cooldown = 10;
+    CHECK(near(ability_potency(lightning, st), 1.2) && near(ability_cooldown_for(lightning, st), 10.0));
+    AbilityDef other;
+    other.profession = "commando";
+    other.effect = AbilityEffect::heal;
+    other.cooldown = 10;
+    CHECK(near(ability_potency(other, st), 1.0) && near(ability_cooldown_for(other, st), 10.0));
+
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    // Force garb is learned from a dropped blueprint, never known at the start.
+    for (const SchematicDef& s : crafting.schematics()) {
+        if (s.output_item.starts_with("garb_force_")) CHECK(s.blueprint && s.profession == "tailor");
+        if (s.output_item.starts_with("garb_doc_")) CHECK(!s.blueprint && s.profession == "tailor");
+    }
+    Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Fieldhand", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"tailor", professions.xp_for_level(85), 0}});
+    store.set_extra(rec.id, "perks:tailor", "tailor_fine_stitching");  // (the licence)
+    std::vector<MaterialStack> stocked;
+    for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 20000});
+    store.save_materials(rec.id, stocked);
+    const ItemInstance belt = store.grant_item({0, rec.id, "cloth_belt_s04", ItemGrade::standard, "", "{}", 1, 0});
+    const ItemInstance gloves = store.grant_item({0, rec.id, "cloth_gloves_s11", ItemGrade::standard, "", "{}", 1, 0});
+    CharacterLoadout worn;
+    worn.gear_ids["belt"] = belt.id;
+    worn.gear_ids["gloves"] = gloves.id;
+    store.save_loadout(rec.id, worn);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Crafting Station", {400, 0, 400}, 6.0, "general"}});  // (far off)
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Fieldhand"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const SchematicDef* sch = crafting.find_schematic("sch_cloth_shirt_tunic");
+    CHECK(sch != nullptr);
+    if (sch == nullptr) return;
+    for (int i = 0; i < 6; ++i) {
+        client.craft_item(sch->id, crafting.auto_fill(*sch, stocked, AutoFillMode::best_stat), {}, 100, 5, -1);
+        run(0.5);
+    }
+    int made = 0;
+    for (const ItemInstance& i : client.items()) {
+        if (i.def_id != "cloth_shirt_tunic") continue;
+        made += std::max(1, i.quantity);
+        CHECK(i.grade <= ItemGrade::standard);  // (a field craft: no better than Standard)
+    }
+    CHECK(made >= 5);
+}
+
 // A Tailor (docs/PERKS.md): graded clothing's stamina; Lining Specialist's
 // two Armor-Weave Linings a craft; full-focus clothing until an Exceptional
 // piece, a Couturier's mark on it; a Master Dyer's dye costing nothing;
@@ -3480,6 +3567,7 @@ int main() {
     test_weaponsmith(root, book, professions, catalog);
     test_armorsmith(root, book, professions, catalog);
     test_tailor(root, book, professions, catalog);
+    test_trade_garb(root, professions, catalog);
     test_chef(root, book, professions, catalog);
     test_architect(root, book, professions, catalog);
     test_bounties(book, professions, catalog);

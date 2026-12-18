@@ -321,4 +321,24 @@ double GameServer::notice_of(uint32_t entity) const {
     return client != nullptr ? std::max(0.0, client->stats.notice) : 1.0;
 }
 
+double GameServer::notice_reach_of(uint32_t entity) const {
+    // Heads Down (docs/TAILORING.md): while extracting or salvaging.
+    const Client* client = find(entity);
+    if (client == nullptr || !wears_garb(*client, "heads_down")) return 1e9;
+    const bool channelling = client->extract_started >= 0.0 || client->spec.channel == wreck_channel ||
+                             client->spec.channel == droid_channel;
+    return channelling ? heads_down_notice : 1e9;
+}
+
+int GameServer::beast_friend_level_of(uint32_t entity) const {
+    // Beast Friend (docs/TAILORING.md): their highest profession level, at most 90.
+    const Client* client = find(entity);
+    if (client == nullptr || config_.professions == nullptr || !wears_garb(*client, "beast_friend")) return 0;
+    int level = 1;
+    for (const ProfessionProgress& p : client->professions) {
+        level = std::max(level, config_.professions->level_for(p.xp));
+    }
+    return std::min(level, beast_friend_level_cap);
+}
+
 } // namespace swbfo::core

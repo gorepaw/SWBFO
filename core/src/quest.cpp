@@ -956,7 +956,7 @@ bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& j
 }
 
 bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal,
-                           const QuestStandings* standings, int level) const {
+                           const QuestStandings* standings, int level, int more_missions) const {
     if (!open_to(def, journal, standings, level)) return false;
     // Getting Started quests have a pool of their own: they never fill the
     // journal against the rest, nor the rest against them.
@@ -973,7 +973,7 @@ bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>
         missions += p.id.starts_with("mission:") ? 1 : 0;
     }
     if (def.line == "starter") return starter < max_active_starter;
-    return active < max_active_quests && (!def.mission || missions < max_active_missions);
+    return active < max_active_quests && (!def.mission || missions < max_active_missions + std::max(0, more_missions));
 }
 
 bool QuestBook::has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal,

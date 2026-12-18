@@ -71,8 +71,15 @@ enum class Stat : uint8_t {
     // refills a second. 0 for anyone the Force isn't open to.
     max_force,
     force_regen,
+    // A Tailor's Doctor's and Force garb (docs/TAILORING.md): times what the
+    // Doctor's healing abilities heal, times the Doctor's abilities'
+    // cooldowns, and times what Force powers deal and heal (Heal, Choke,
+    // Lightning; not Push, Pull or a thrown saber).
+    heal_given,
+    doctor_cooldown,
+    force_power,
 };
-inline constexpr Stat last_stat = Stat::force_regen;
+inline constexpr Stat last_stat = Stat::force_power;
 
 std::optional<Stat> stat_from_name(std::string_view name);
 std::string_view stat_name(Stat stat);
@@ -117,6 +124,9 @@ struct CharacterStats {
     double vehicle_speed = 1;
     double vehicle_boost_drain = 1;
     double damage_taken = 1;
+    double heal_given = 1;
+    double doctor_cooldown = 1;
+    double force_power = 1;
 };
 
 // The most of any damage mitigation can absorb.
@@ -590,6 +600,9 @@ struct Loadout {
     // The switches its perks turn on, "<profession>:<grant>" (field_commander,
     // bloodhound ...): a match has no professions to look them up in.
     std::vector<std::string> grants;
+    // The trade garb worn in its gear (docs/TAILORING.md): each effect's id
+    // once (items.h garb_effects), for the server to look for by name.
+    std::vector<std::string> garb;
     std::string companion;
     // An Entertainer's Inspiration it carries into a match (format_inspiration;
     // empty: none). The server's alone: clients see it as an effect.

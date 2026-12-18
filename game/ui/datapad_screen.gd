@@ -24,6 +24,7 @@ extends "res://ui/bf2_screen.gd"
 
 signal request(action: int, id: String, target: int, position: Vector3, amount: int, item_id: int, text: String)
 signal closed
+signal city_page_requested(hall: int, city: String)  # Civic Office robes: a city's page from anywhere in it
 # The player's choice for the ability bar: put `ability` on key `slot` (0..9),
 # take it off the bar (slot -1), or (ability "") set the bar back to filling
 # itself. SpecialistUI keeps the layout.
@@ -79,6 +80,8 @@ var _name_edit: LineEdit
 var _renaming := -1
 # The Structures tab.
 var structures: Array = []      # take_structure_reply()'s, merged by id
+var civic_hall := 0             # the hall of the city you stand in, while you wear a Civic Office robe
+var civic_city := ""
 var _structure := 0             # the one chosen (its id)
 var _structure_page := "harvest"
 var _at_network := false
@@ -469,6 +472,10 @@ func _chosen_structure() -> Dictionary:
 func _paint_structures(body: Rect2) -> void:
 	var x := body.position.x
 	var y := body.position.y
+	if civic_hall > 0:
+		# A Civic Office robe (docs/TAILORING.md): the hall's City page here.
+		button(Rect2(body.end.x - 240 * u, body.end.y - 30 * u, 240 * u, 26 * u),
+				"%s City Hall" % civic_city, "civic_hall")
 	if structures.is_empty():
 		text("gamefont_small", "Reading your structures..." if _structures_since < STRUCTURE_REFRESH * 2.0 and _structure_client != null
 				else "You own no structures.", Vector2(x, y), "Left", DIM)
@@ -591,6 +598,9 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_send(CHOOSE_INSPIRATION, 0, 0, id.substr(5))
 	elif id == "bar_reset":
 		bar_edit.emit("", -1)
+	elif id == "civic_hall":
+		if civic_hall > 0:
+			city_page_requested.emit(civic_hall, civic_city)
 	elif id.begins_with("bar:"):
 		var parts := id.split(":")
 		var slot := int(parts[2])

@@ -1,10 +1,15 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/combat.h"
+#include "swbfo/core/crafting.h"
+#include "swbfo/core/loot.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/specialist.h"
 
+#include <algorithm>
 #include <filesystem>
+#include <map>
+#include <sstream>
 #include <fstream>
 #include <regex>
 #include <set>
@@ -571,8 +576,8 @@ int main() {
                   armor_budget("light").run_speed > armor_budget("heavy").run_speed && armor_budget("none").health == 0);
         }
         for (const ItemDef& def : real.all()) {
-            if (def.kind == ItemKind::clothing) {  // only a backpack carries modifiers
-                CHECK(is_worn_slot(def.slot) && (def.modifiers.empty() || def.slot == back_slot));
+            if (def.kind == ItemKind::clothing) {  // only a backpack and Doctor's or Force garb carry modifiers
+                CHECK(is_worn_slot(def.slot) && (def.modifiers.empty() || def.slot == back_slot || is_line_garb(def)));
                 continue;
             }
             if (def.kind == ItemKind::bodysuit) {  // the one look-only item
@@ -933,6 +938,132 @@ int main() {
         } else {
             CHECK(false);
         }
+    }
+
+    // docs/TAILORING.md: the three lines of clothing.
+    {
+        const std::filesystem::path root = std::filesystem::current_path();
+        ItemCatalog real;
+        real.load(root / "game" / "items" / "swg_catalog.ini");
+        std::map<std::string, int> garb_count;
+        int doctor = 0, force = 0;
+        for (const ItemDef& def : real.all()) {
+            if (def.kind != ItemKind::clothing) continue;
+            // No clothing gives health or general mitigation.
+            for (const StatModifier& m : def.modifiers) {
+                CHECK(m.stat != Stat::max_health && m.stat != Stat::mitigation && m.stat != Stat::damage_taken);
+            }
+            if (!def.garb.empty()) {
+                ++garb_count[def.garb];
+                CHECK(def.garb_line.empty() && !is_line_garb(def) && !item_takes_marks(def));
+            }
+            if (def.garb_line == "doctor") ++doctor;
+            if (def.garb_line == "force") ++force;
+            if (is_line_garb(def)) CHECK(item_takes_marks(def));
+        }
+        // Each of the 14 trade garb effects on one piece.
+        CHECK(garb_effects().size() == 14);
+        for (const GarbEffect& g : garb_effects()) {
+            CHECK(garb_count[std::string(g.id)] == 1);
+            CHECK(garb_effect(g.id) != nullptr && !g.text.empty());
+        }
+        CHECK(garb_effect("nonsense") == nullptr);
+        CHECK(doctor == 6 && force == 15);
+
+        // Force blueprints only drop: none sold anywhere, every Force piece taught.
+        int drop_blueprints = 0;
+        std::set<std::string> taught;
+        for (const ItemDef& def : real.all()) {
+            if (!is_force_garb_blueprint(def)) continue;
+            ++drop_blueprints;
+            CHECK(def.cost_credits == 0 && def.cost_faction_points == 0 && def.town.empty());
+            std::stringstream parts(def.teaches);
+            for (std::string t; std::getline(parts, t, ',');) taught.insert(t);
+        }
+        CHECK(drop_blueprints == 7);
+        for (const ItemDef& def : real.all()) {
+            if (def.garb_line == "force") CHECK(taught.contains("sch_" + def.id));
+        }
+
+        // A line piece grows with its Mk and grade; the trade garb doesn't
+        // count a Mk, and is named in the loadout.
+        const ItemDef* robe = real.find("garb_force_light_s03");
+        CHECK(robe != nullptr);
+        if (robe != nullptr) {
+            const Gear g0 = real.resolve_gear(*robe, ItemGrade::standard, 0);
+            const Gear g10 = real.resolve_gear(*robe, ItemGrade::standard, 10);
+            const Gear gfine = real.resolve_gear(*robe, ItemGrade::fine, 0);
+            const auto mult = [](const Gear& g, Stat s) {
+                for (const StatModifier& m : g.modifiers) {
+                    if (m.stat == s) return m.multiply;
+                }
+                return 1.0;
+            };
+            CHECK(near(mult(g0, Stat::force_regen), 1.08));
+            CHECK(near(mult(g10, Stat::force_regen), 1.16));  // Mk X doubles the gain
+            CHECK(mult(gfine, Stat::force_regen) > 1.08);
+        }
+        std::vector<ItemInstance> worn{
+            {1, 10, "garb_force_light_s03", ItemGrade::standard, "", "{}", 1, 5},
+            {2, 10, "cloth_belt_s04", ItemGrade::standard, "", "{}", 1, 0},
+            {3, 10, "garb_doc_gloves", ItemGrade::standard, "", "{}", 1, 0},
+        };
+        CharacterLoadout garb_cl;
+        garb_cl.gear_ids["chest"] = 1;
+        garb_cl.gear_ids["belt"] = 2;
+        garb_cl.gear_ids["gloves"] = 3;
+        const Loadout lo = real.build_loadout(garb_cl, worn, Species::human);
+        CHECK(lo.garb == std::vector<std::string>{"field_workshop"});
+        CHECK(std::count_if(lo.gear.begin(), lo.gear.end(),
+                            [](const Gear& g) { return g.name.starts_with(force_garb_gear); }) == 1);
+        const CharacterStats st = stats_for(lo, Species::human);
+        CHECK(st.heal_given > 1.0 && st.doctor_cooldown < 1.0);  // (Force regen: per second, once the Force is open)
+        CHECK(st.mitigation_by_type[size_t(DamageType::electro)] > 0.0);
+        CHECK(near(st.max_health, CharacterStats{}.max_health));
+
+        // Drops: about 2% a Force user's kill, twice a boss's, none from others.
+        uint64_t rng = 12345;
+        int got = 0, boss = 0;
+        for (int i = 0; i < 100000; ++i) {
+            if (auto d = roll_force_garb_drop(real, 85, false, rng)) {
+                ++got;
+                const ItemDef* bp = real.find(d->def_id);
+                CHECK(bp != nullptr && is_force_garb_blueprint(*bp));
+            }
+            if (roll_force_garb_drop(real, 90, true, rng)) ++boss;
+            CHECK(!roll_force_garb_drop(real, 0, true, rng));
+        }
+        std::printf("force garb blueprints: %d / 100000 (boss %d)\n", got, boss);
+        CHECK(got > 1700 && got < 2300 && boss > 3500 && boss < 4500);
+
+        // What the catalog refuses: health on clothing, an unknown garb, the
+        // wrong line's resistance, a garb on armor, a sold Drop blueprint.
+        const auto refused = [&](const std::string& body) {
+            const auto path = std::filesystem::temp_directory_path() / "swbfo_garb_test.ini";
+            {
+                std::ofstream out(path);
+                out << body;
+            }
+            ItemCatalog c;
+            bool threw = false;
+            try {
+                c.load(path);
+            } catch (const std::exception&) {
+                threw = true;
+            }
+            std::filesystem::remove(path);
+            return threw;
+        };
+        const std::string cloth = "[item]\nId = t_cloth\nName = T\nKind = clothing\nSlot = belt\n";
+        CHECK(!refused(cloth + "Garb = courier\n"));
+        CHECK(!refused(cloth + "GarbLine = doctor\nModifier = mitigation_bio + 0.03\n"));
+        CHECK(refused(cloth + "Modifier = max_health + 10\n"));
+        CHECK(refused(cloth + "Garb = nonsense\n"));
+        CHECK(refused(cloth + "GarbLine = pilot\n"));
+        CHECK(refused(cloth + "GarbLine = doctor\nModifier = mitigation_laser + 0.03\n"));
+        CHECK(refused(cloth + "GarbLine = force\nGarb = courier\n"));
+        CHECK(refused(cloth + "GarbLine = force\n[blueprint]\nDrop = yes\nTown = mos_eisley\nItems = t_cloth\n"));
+        CHECK(!refused(cloth + "GarbLine = force\n[blueprint]\nId = bp_t\nDrop = yes\nItems = t_cloth\n"));
     }
 
     return swbfo::test::finish("items_test");

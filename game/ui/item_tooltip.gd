@@ -96,6 +96,11 @@ static func stat_label(stat_name: String) -> String:
 		"xp_gain": return "Experience Gained"
 		"faction_gain": return "Faction Points Gained"
 		"damage_taken": return "Damage Taken"
+		"max_force": return "Force Pool"
+		"force_regen": return "Force Regen"
+		"heal_given": return "Healing Given"
+		"doctor_cooldown": return "Doctor Cooldowns"
+		"force_power": return "Force Powers"
 	return stat_name.replace("_", " ").capitalize()
 
 
@@ -164,6 +169,14 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			"color": Bf2Screen.DIM})
 	if kind == "clothing":
 		lines.append({"text": "Clothing: counts as Unarmored", "color": Bf2Screen.DIM})
+		# A Tailor's garb (docs/TAILORING.md): trade garb's effect, worn in the
+		# gear; a line's stats count for its profession.
+		if str(def.get("garb_name", "")) != "":
+			lines.append({"text": "%s: %s" % [str(def["garb_name"]), str(def.get("garb_text", ""))], "color": GOOD})
+		match str(def.get("garb_line", "")):
+			"doctor": lines.append({"text": "Doctor's garb: worn in the gear", "color": Bf2Screen.ACCENT})
+			"force": lines.append({"text": "Force garb: its stats count once the Force is open to you",
+					"color": Bf2Screen.ACCENT})
 	var grade_label := ItemGrade.label(def, inst)
 	if grade_label != "":
 		lines.append({"text": grade_label, "color": ItemGrade.color(def, inst)})
@@ -217,6 +230,8 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		var heal := float(def.get("heal_amount", 0.0))
 		if heal > 0.0:
 			lines.append({"text": "Restores %d Health (out of combat)" % roundi(heal), "color": GOOD})
+		if str(inst.get("color_json", "")).contains("\"platter\""):
+			lines.append({"text": "Platter: your group within 15 m shares it", "color": GOOD})
 	var sell_v := int(def.get("sell_value", 0))
 	if sell_v > 0:
 		lines.append({"text": "Sell Value: %d Credits" % sell_v, "color": Bf2Screen.ACCENT})

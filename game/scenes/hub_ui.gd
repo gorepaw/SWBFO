@@ -42,6 +42,7 @@ const LOOT_BEAM_GROW_FROM := 35.0  # m: past this its beam widens with distance,
 
 const TALK_REACH := 4.5     # meters from a quest NPC to talk to them (the server allows 6)
 const OFFER_REACH := 8.0    # an offer closes when you walk further than this from it
+const PROSPECT_RADIUS := 250.0  # m: a Prospector's Eye survey's reach (docs/TAILORING.md)
 const GIVER_COLOR := Color(1.0, 0.8, 0.35)
 const GIVER_TURNIN_COLOR := Color(1.0, 0.52, 0.12)
 const GIVER_WAITING_COLOR := Color(0.6, 0.65, 0.75, 1.0)  # a giver whose work isn't open to you yet
@@ -293,7 +294,12 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		if _inv_client != null:
 			_hide_all_screens()
 			_sync_screen_data(_inv_client)
-			_workbench_screen.open_vault())
+			# A Field Workshop belt: a workbench wherever you stand (the
+			# server refuses droids, and anything in a fight).
+			if _inv_screen.field_workshop:
+				_workbench_screen.open_screen("general", "Field Workshop")
+			else:
+				_workbench_screen.open_vault())
 	layer.add_child(_inv_screen)
 
 	_loot_screen = LootScreen.new(art)
@@ -1206,6 +1212,27 @@ func pin_scanner(client: Object) -> void:
 		show_local_notice("Scanner pinned: %s (generators harvest it: find a spot for one)." % str(r.get("name", "")))
 	else:
 		show_local_notice("Scanner pinned: %s." % str(r.get("name", "")))
+	# A Prospector's Eye hat (docs/TAILORING.md): a wide survey, its
+	# richest spot a waypoint.
+	if not bool(r.get("generator", false)) and _wears_garb(client, "prospector_eye"):
+		var at: Vector3 = client.get_presented()["position"]
+		var wide: Dictionary = client.scan_terrain(_scanner.current_mode(), at.x, at.z, PROSPECT_RADIUS, 33,
+				_scanner.pinned_id())
+		if not wide.is_empty() and wide.has("peak_x"):
+			var peak := Vector3(float(wide["peak_x"]), at.y, float(wide["peak_z"]))
+			var what := str(wide.get("resource_name", _scanner.current_mode_label()))
+			set_waypoint(peak, "Richest %s" % what)
+			show_local_notice("Prospector's Eye: the richest %s within %d m is %d m off: waypoint set." %
+					[what, int(PROSPECT_RADIUS), roundi(Vector2(at.x, at.z).distance_to(Vector2(peak.x, peak.z)))])
+
+
+# Whether the active loadout's worn gear gives a trade garb effect.
+func _wears_garb(client: Object, garb: String) -> bool:
+	var active := int(client.get_player_status().get("active_loadout", 0))
+	for lo: Dictionary in client.get_character_loadouts():
+		if int(lo.get("slot_index", -1)) == active:
+			return _garb_worn(client.get_inventory(), lo).has(garb)
+	return false
 
 
 func extract_scanner(client: Object) -> bool:
@@ -1220,6 +1247,16 @@ func extract_scanner(client: Object) -> bool:
 
 func close_terminal() -> void:
 	close_all_screens()
+
+
+# A Civic Office robe's City page (docs/TAILORING.md): the hall's screen,
+# opened from the datapad anywhere in its city (no door to walk off from).
+func open_city_page(client: Object, hall: int, city: String) -> void:
+	if _structure_screen == null or client == null:
+		return
+	_hide_all_screens()
+	_structure_door = Vector3.INF
+	_structure_screen.open_structure(client, hall, "%s City Hall" % city)
 
 
 func close_all_screens() -> void:
@@ -1674,6 +1711,20 @@ func at_player_vendor(client: Object) -> Dictionary:
 # you're there, or by setting another.
 func set_waypoint(position: Vector3, name: String) -> void:
 	_own_waypoint = {"position": position, "name": name}
+
+
+# The trade garb effects (docs/TAILORING.md) a loadout's worn gear gives.
+func _garb_worn(inv: Array, lo: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	var ids := {}
+	for v: Variant in (lo.get("gear_ids", {}) as Dictionary).values():
+		ids[int(v)] = true
+	for inst: Dictionary in inv:
+		if ids.has(int(inst.get("id", 0))):
+			var g := str(_item_def(str(inst.get("def_id", ""))).get("garb", ""))
+			if g != "" and not out.has(g):
+				out.append(g)
+	return out
 
 
 func _item_def(def_id: String) -> Dictionary:
@@ -2828,6 +2879,12 @@ func _sync_screen_data(client: Object) -> void:
 		_inv_screen.active_loadout_idx = active
 		_inv_screen.inventory = inv
 		_inv_screen.loadouts = los
+		var worn_lo: Dictionary = {}
+		for lo: Dictionary in los:
+			if int(lo.get("slot_index", -1)) == active:
+				worn_lo = lo
+				break
+		_inv_screen.field_workshop = _garb_worn(inv, worn_lo).has("field_workshop")
 		if client.has_method("get_ship_loadouts"):
 			_inv_screen.ship_loadouts = client.get_ship_loadouts()
 		_inv_screen.refresh_data()
@@ -2860,6 +2917,7 @@ func _sync_screen_data(client: Object) -> void:
 				cur_lo = lo
 				break
 		_vendor_screen.active_loadout = cur_lo
+		_vendor_screen.fixer = _garb_worn(inv, cur_lo).has("fixers_suit")
 		if _vendor_screen.visible:
 			_vendor_screen.queue_redraw()
 	if _profession_screen != null:

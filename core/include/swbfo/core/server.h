@@ -414,6 +414,12 @@ public:
     double shield_of(uint32_t entity) const;
     // Times how far creatures and outlaws notice a player from (a perk's: Quiet Step); 1 otherwise.
     double notice_of(uint32_t entity) const;
+    // Trade garb's in the wild (docs/TAILORING.md): the farthest a player
+    // is noticed from right now (Heads Down while channelling: m; else no
+    // limit), and the highest creature level that won't attack them first
+    // (Beast Friend: their highest profession level, at most 90; 0: any).
+    double notice_reach_of(uint32_t entity) const;
+    int beast_friend_level_of(uint32_t entity) const;
     // A player in the game, or a quest escort's person, still standing (what
     // the wild may go for: escort_targets).
     bool alive(uint32_t entity) const;
@@ -1802,6 +1808,7 @@ private:
         std::string json = "{}";      // a deed's maker's marks
         bool couture = false;
         double simmer = 0, signature = 0;
+        bool platter = false;         // a Banquet apron's meal (docs/TAILORING.md)
         bool reinforced = false;
     };
     // nullopt and why not: a level too low, a blueprint not learned, a mark
@@ -1957,6 +1964,9 @@ private:
     double performer_radius(const Client& client) const;
     // Whether a perk the character knows in a profession Grants a flag.
     bool granted(const Client& client, std::string_view profession, std::string_view grant) const;
+    // Whether the client's loadout wears a piece of trade garb with this
+    // effect in its gear (Loadout::garb, docs/TAILORING.md).
+    bool wears_garb(const Client& client, std::string_view garb) const;
     // Bounty Hunter (server_specialists.cpp): an ability's charges (Twin
     // Charges: 2 for the profession's level-25 button), marks spawned for
     // jobs and retired after, posted bounties, Bloodhound.
@@ -2393,8 +2403,9 @@ private:
     // tells them where `what` is done. `bonus` takes the best fitting
     // station's grade bonus (station_grade_bonus). Crafting and dyeing go by
     // it, and so do a Bio-Engineer's eggs and a Droid Engineer's droids.
+    // (`quiet`: says nothing if not: a Field Workshop's crafter is asked first.)
     bool at_crafting_station(const Client& client, std::string_view profession, std::string_view what,
-                             std::optional<double>* bonus = nullptr);
+                             std::optional<double>* bonus = nullptr, bool quiet = false);
     // /decor <item>: an admin given a decor item (its id, or the start of one only it has).
     void decor_command(Client& client, const std::string& text);
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).
