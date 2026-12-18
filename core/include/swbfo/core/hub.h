@@ -217,6 +217,31 @@ std::vector<DraftedBot> draft_battle_bots(const std::vector<BotProfileEntry>& ro
                                           const ItemCatalog* catalog, std::mt19937_64& random,
                                           const std::function<bool(const std::string&)>& name_taken);
 
+// A battle's rewards as they're earned (bug report 76): what a player has
+// been paid so far, and what's due since. The kills' and captures' share
+// (compute_left_battle_reward) and the experience their actions earned go as
+// they come; the outcome's share at the end. Paid in parts, it sums to what
+// one payment at the end would have been.
+struct BattlePaid {
+    uint16_t kills = 0, captures = 0, vehicle_kills = 0;
+    std::map<std::string, int64_t> profession_xp;  // the match's earned (PlayerResult's), paid for
+    BattleReward total;                            // given so far (Inspirations in)
+    int64_t profession_total = 0;                  // what reached their professions (paced)
+    bool ended = false;                            // the outcome's share paid (once)
+};
+struct BattlePay {
+    BattleReward reward;                     // XP (the reward's, Inspirations in), FP, credits
+    std::map<std::string, int64_t> earned;   // profession XP: their actions', and Pilot's share of the reward
+    int64_t routed = 0;                      // the rest of the reward's XP, for their loadout's professions
+    bool empty() const {
+        return reward.xp <= 0 && reward.faction_points <= 0 && reward.credits <= 0 && earned.empty() && routed <= 0;
+    }
+};
+// What `player`'s figures earn since `paid`, which is moved on to them (and its
+// totals by the pay's reward). `outcome`: at the battle's end, whether they
+// won and whether it was a draw, for its share too.
+BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::optional<std::pair<bool, bool>> outcome);
+
 // How a hub opens sockets for the battle servers it launches and their
 // bots: UDP on this machine, or in-memory links in tests.
 class HubNetwork {
@@ -355,6 +380,10 @@ private:
         std::map<std::string, std::vector<Loadout>> player_loadouts;
         std::map<std::string, std::vector<std::string>> player_worn;
         std::map<std::string, std::vector<ShipSpec>> player_ships;  // docs/SHIPS.md
+        // Bug report 76: what its players' characters have as they come (shown
+        // in it from the start), and what they've been paid (the hub's thread's).
+        std::map<std::string, PlayerProgress> progress;
+        std::map<std::string, BattlePaid> paid;
         uint64_t bot_ticket = 0;
         std::array<int, 2> soldiers{};  // sent or admitted per team
         std::array<int, 2> players{};   // players (not bots) sent per team

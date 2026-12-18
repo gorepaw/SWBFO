@@ -41,6 +41,9 @@ var feed_only := false
 # A refusal explained in the middle of the screen, over any screen open (the
 # feed HUD draws it): {title, text, alpha}; empty: none.
 var popup := {}
+# In a queued battle, where the world's HUD is down (bug report 76): the feed
+# HUD draws what's earned (floaters) and a profession's level-up banner too.
+var draws_gains := false
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -54,6 +57,10 @@ func _paint() -> void:
 			_paint_feed()
 		if not popup.is_empty() and float(popup.get("alpha", 0.0)) > 0.0:
 			_paint_popup()
+		if draws_gains and not floaters.is_empty():
+			_paint_floaters()
+		if draws_gains and not level_up.is_empty() and float(level_up.get("alpha", 0.0)) > 0.0:
+			_paint_level_up()
 		return
 	if not info.is_empty():
 		_paint_info()

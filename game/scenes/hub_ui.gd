@@ -3161,8 +3161,12 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		if _quest_screen != null and _hub_hud != null:
 			_update_quest_hud(client)
 	_check_profession_level_ups(client)
-	if in_hub:
+	# A queued battle pays as it's earned (bug report 76): its gains float up
+	# there too, as in the world.
+	var in_match: bool = not client.get_match().is_empty()
+	if in_hub or in_match:
 		_watch_gains(client, delta)
+	if in_hub:
 		_maybe_welcome(client, delta)
 	var status: Dictionary = client.get_player_status()
 	if int(status.get("notice_id", 0)) != _notice_id:
@@ -3411,6 +3415,15 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	_feed_hud.notice = _hub_hud.notice if _hub_hud.visible else ""
 	_feed_hud.notice_alpha = _hub_hud.notice_alpha
 	_feed_hud.level_up = _hub_hud.level_up if _hub_hud.visible else {}
+	# A queued battle (bug report 76): the world's HUD is down there, so the
+	# feed HUD shows what's earned alone (the battle has its own feed).
+	_feed_hud.draws_gains = in_match and not in_hub
+	if _feed_hud.draws_gains:
+		_feed_hud.feed = []
+		_feed_hud.popup = {}
+		_feed_hud.floaters = floaters
+		_feed_hud.level_up = _hub_hud.level_up
+		_feed_hud.visible = not pause_visible and (not floaters.is_empty() or not _hub_hud.level_up.is_empty())
 	_feed_hud.queue_redraw()
 
 

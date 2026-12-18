@@ -1018,6 +1018,160 @@ void test_many_looks() {
     CHECK(refused);
 }
 
+// Bug report 76: a battle pays as it's earned. Each kill, capture and bit of
+// profession experience is paid once, however often the same figures come;
+// the outcome's share comes at the end; and the parts add up to the one
+// payment at the end a battle used to make.
+void test_battle_pays_as_earned() {
+    BattlePaid paid;
+    PlayerResult p;
+    p.name = "alice";
+    p.team = 0;
+    p.xp_gain = 2.0;  // (whole multiples: the parts' rounding is the whole's)
+    p.faction_gain = 1.0;
+    BattleReward sum;
+    std::map<std::string, int64_t> earned;
+    int64_t routed = 0;
+    const auto take = [&](std::optional<std::pair<bool, bool>> outcome) {
+        const BattlePay pay = battle_pay_due(p, paid, outcome);
+        sum.xp += pay.reward.xp;
+        sum.faction_points += pay.reward.faction_points;
+        sum.credits += pay.reward.credits;
+        for (const auto& [id, xp] : pay.earned) earned[id] += xp;
+        routed += pay.routed;
+        return pay;
+    };
+    CHECK(take(std::nullopt).empty());  // nothing done yet
+    p.kills = 1;
+    p.profession_xp["rifleman"] = 40;
+    const BattlePay first = take(std::nullopt);
+    CHECK(first.reward.credits == compute_left_battle_reward(1, 0).credits &&
+          first.reward.xp == 2 * compute_left_battle_reward(1, 0).xp && first.earned.size() == 1 &&
+          first.earned.at("rifleman") == 40 && first.routed == first.reward.xp);
+    CHECK(take(std::nullopt).empty());  // the same figures again: nothing twice
+    p.kills = 3;
+    p.captures = 1;
+    p.weapon_kills["vehicle:AT-ST"] = 2;  // two of the kills from a walker: Pilot's
+    p.profession_xp["rifleman"] = 100;
+    p.profession_xp["pilot"] = 15;
+    const BattlePay second = take(std::nullopt);
+    CHECK(second.earned.at("rifleman") == 60 && second.earned.at("pilot") == 15 + 2 * battle_kill_xp * 2);
+    p.kills = 5;
+    p.captures = 2;
+    p.profession_xp["rifleman"] = 130;
+    take(std::nullopt);
+    const BattlePay end = take(std::pair{true, false});  // the end: the outcome's share
+    const BattleReward whole = compute_battle_reward(true, false, 5, 2);
+    const BattleReward left = compute_left_battle_reward(5, 2);
+    CHECK(end.reward.credits == whole.credits - left.credits && end.earned.empty());
+    CHECK(take(std::pair{true, false}).empty());  // (the end's twice: nothing more)
+    CHECK(sum.xp == 2 * whole.xp && sum.faction_points == whole.faction_points && sum.credits == whole.credits);
+    CHECK(paid.total == sum);
+    CHECK(earned.size() == 2 && earned["rifleman"] == 130 && earned["pilot"] == 15 + 2 * battle_kill_xp * 2);
+    CHECK(routed + 2 * battle_kill_xp * 2 == sum.xp);
+}
+
+// Bug report 76, through a hub: a queued battle's rewards are saved to the
+// character while it's fought, and shown in it as they come (credits, Faction
+// Points, experience and the professions' XP, from which the game shows
+// "+N XP"); at the end the outcome's share comes, and all of it adds up to
+// what the battle's figures earn, not more.
+void test_battle_rewards_saved_as_earned() {
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    ProfessionBook book;
+    book.load("game/professions/professions.ini");
+    MemoryCharacterStore store;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig hub_config;
+    hub_config.spawn = {0, 0, 0};
+    hub_config.professions = &book;
+    GameServer hub_server(hub_link, world, hub_config, &store);
+    HubConfig config;
+    config.name = "Test Hub";
+    config.recruiters = {{"Terminal", {0, 0, 20}, 4}};
+    config.sides = {"Empire", "Rebellion"};
+    // Rifles, so their kills earn a profession (Rifleman) experience too.
+    Battlefield field = small_field();
+    for (auto& team : field.teams) {
+        for (Loadout& loadout : team.loadouts) loadout.weapons[0]->archetype = "rifle_auto";
+    }
+    config.battlefields = {{"test_field", field, teams_for_sides(field, std::array<std::string, 2>{"Empire", "Rebellion"})}};
+    config.team_size = 2;
+    config.queue_time = 2;
+    config.return_delay = 2;
+    Hub hub(hub_server, 1, world, config, network);
+    hub.load_battle_world = [](const Battlefield&) { return std::shared_ptr<const World>{}; };
+    const auto find = [&](const std::string& name) -> std::optional<Battlefield> {
+        return name == "test_field" ? std::optional(field) : std::nullopt;
+    };
+    net::LoopbackLink alice_link{links, {10, 1}};
+    net::LoopbackLink bob_link{links, {11, 1}};
+    ClientSession alice(alice_link, world, ClientConfig{.server = {1, 1}, .name = "alice"}, find);
+    ClientSession bob(bob_link, world, ClientConfig{.server = {1, 1}, .name = "bob"}, find);
+    ClientSession* sessions[] = {&alice, &bob};
+    std::unique_ptr<Bot> drivers[2];
+    int generations[2] = {-1, -1};
+    const auto total_xp = [](const std::vector<ProfessionProgress>& professions) {
+        int64_t sum = 0;
+        for (const ProfessionProgress& p : professions) sum += p.xp;
+        return sum;
+    };
+    std::optional<CharacterRecord> start;  // alice's, as she went into the battle
+    int64_t start_xp = 0;
+    bool saved_live = false, shown_live = false, xp_saved_live = false, xp_shown_live = false;
+    for (double now = 0; now < 400 && !hub.last_result(); now += 1.0 / 60) {
+        while (hub.loading()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        for (int i = 0; i < 2; ++i) {
+            ClientSession& s = *sessions[i];
+            if (generations[i] != s.generation()) {
+                generations[i] = s.generation();
+                drivers[i] = std::make_unique<Bot>(uint64_t(i + 7));
+                drivers[i]->set_queue_team(i);
+            }
+            drivers[i]->update(s.client(), s.world(), now);
+            s.update(now);
+        }
+        hub_server.update(now);
+        hub.update(now);
+        if (!start && alice.generation() == 1 && alice.client().match()) {
+            start = store.find_by_name("alice");
+            if (start) start_xp = total_xp(store.list_professions(start->id));
+        }
+        const auto saved = start ? store.find_by_name("alice") : std::nullopt;
+        if (saved && !hub.last_result() && alice.client().match() &&
+            alice.client().match()->phase == Phase::live) {
+            saved_live |= saved->credits > start->credits && saved->faction_points > start->faction_points &&
+                          saved->experience > start->experience;
+            shown_live |= alice.client().player_status().credits > start->credits;
+            xp_saved_live |= total_xp(store.list_professions(saved->id)) > start_xp;
+            xp_shown_live |= total_xp(alice.client().professions().professions) > start_xp;
+        }
+    }
+    CHECK(start.has_value() && hub.last_result().has_value());
+    if (!start || !hub.last_result()) return;
+    std::printf("hub: live pay: saved %d, shown %d; profession xp saved %d, shown %d\n", saved_live, shown_live,
+                xp_saved_live, xp_shown_live);
+    CHECK(saved_live && shown_live && xp_saved_live && xp_shown_live);
+    // What the battle's figures earn, once: no more, no less.
+    const MatchResult& result = *hub.last_result();
+    const auto it = std::find_if(result.players.begin(), result.players.end(),
+                                 [](const PlayerResult& p) { return p.name == "alice"; });
+    CHECK(it != result.players.end());
+    if (it == result.players.end()) return;
+    const BattleReward whole = compute_battle_reward(result.winner == it->team, result.winner < 0, it->kills, it->captures);
+    const auto saved = store.find_by_name("alice");
+    std::printf("hub: alice %d kills, %d captures: +%lld Cr, +%lld FP, +%lld XP\n", it->kills, it->captures,
+                (long long)(saved->credits - start->credits), (long long)(saved->faction_points - start->faction_points),
+                (long long)(saved->experience - start->experience));
+    CHECK(saved->credits - start->credits == whole.credits);
+    CHECK(saved->faction_points - start->faction_points ==
+          int64_t(std::llround(double(whole.faction_points) * it->faction_gain)));
+    CHECK(saved->experience - start->experience == int64_t(std::llround(double(whole.xp) * it->xp_gain)));
+}
+
 int main() {
     test_hub_file();
     test_city_quartermasters();
@@ -1030,5 +1184,7 @@ int main() {
     test_stage4_hub_loop();
     test_stock_bot_roster();
     test_many_looks();
+    test_battle_pays_as_earned();
+    test_battle_rewards_saved_as_earned();
     return swbfo::test::finish("hub_test");
 }

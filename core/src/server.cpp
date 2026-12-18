@@ -905,6 +905,47 @@ void GameServer::set_player_profile(uint32_t entity, const PlayerProfile& profil
     }
 }
 
+std::optional<PlayerProgress> GameServer::progress_of(uint32_t entity) const {
+    const Client* client = find(entity);
+    if (client == nullptr) return std::nullopt;
+    return PlayerProgress{client->credits, client->faction_points, client->experience, client->professions};
+}
+
+std::optional<PlayerProgress> GameServer::saved_progress(const std::string& name) const {
+    for (const Client& c : clients_) {
+        if (c.name == name && c.character != 0) return progress_of(c.entity);
+    }
+    if (store_ == nullptr) return std::nullopt;
+    try {
+        const auto saved = store_->find_by_name(name);
+        if (!saved) return std::nullopt;
+        return PlayerProgress{saved->credits, saved->faction_points, saved->experience,
+                              store_->list_professions(saved->id)};
+    } catch (const std::exception& error) {
+        say(std::format("can't read {}'s progress: {}", name, error.what()));
+        return std::nullopt;
+    }
+}
+
+bool GameServer::set_player_progress(uint32_t entity, const PlayerProgress& progress) {
+    Client* client = find(entity);
+    if (client == nullptr) return false;
+    client->credits = progress.credits;
+    client->faction_points = progress.faction_points;
+    client->experience = progress.experience;
+    if (client->professions != progress.professions) {
+        client->professions = progress.professions;
+        ++client->profession_rev;  // (its ProfessionSync: the "+N XP" the client shows)
+        client->profession_sync_tick = 0;
+    }
+    return true;
+}
+
+bool GameServer::set_player_progress(const std::string& name, const PlayerProgress& progress) {
+    const std::optional<uint32_t> entity = entity_named(name);
+    return entity && set_player_progress(*entity, progress);
+}
+
 net::EntityState GameServer::describe(const Client& c) const {
     net::EntityState out;
     out.id = c.entity;
@@ -2903,6 +2944,17 @@ void GameServer::run_match() {
             break;
         }
         }
+    }
+    // Bug report 76: once a second while it's live, its players' figures so
+    // far (not its bots'), for the hub to pay what they've earned since.
+    progress_wait_ -= dt;
+    if (on_match_progress && conquest_->state().phase == Phase::live && progress_wait_ <= 0) {
+        progress_wait_ = 1.0;
+        std::vector<PlayerResult> figures;
+        for (const Client& client : clients_) {
+            if (!client.bot && !client.bot_ticketed) figures.push_back(player_result(client));
+        }
+        for (const PlayerResult& player : figures) on_match_progress(player);
     }
 
     for (Client& client : clients_) {

@@ -921,6 +921,53 @@ double floor_reach(const World& world, const Vec3& p) {
 
 } // namespace
 
+BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::optional<std::pair<bool, bool>> outcome) {
+    // The kills' and captures' share since, as the difference of the whole's
+    // (its rounding the whole's, so the parts add up to it); at the end, the
+    // outcome's share on top.
+    const BattleReward now = compute_left_battle_reward(player.kills, player.captures);
+    const BattleReward before = compute_left_battle_reward(paid.kills, paid.captures);
+    BattleReward due{std::max<int64_t>(0, now.xp - before.xp),
+                     std::max<int64_t>(0, now.faction_points - before.faction_points),
+                     std::max<int64_t>(0, now.credits - before.credits)};
+    if (outcome && !paid.ended) {
+        paid.ended = true;
+        const BattleReward whole = compute_battle_reward(outcome->first, outcome->second, player.kills, player.captures);
+        due.xp += std::max<int64_t>(0, whole.xp - now.xp);
+        due.faction_points += std::max<int64_t>(0, whole.faction_points - now.faction_points);
+        due.credits += std::max<int64_t>(0, whole.credits - now.credits);
+    }
+    // Progression Inspirations (docs/PROFESSIONS.md).
+    due.xp = int64_t(std::llround(double(due.xp) * std::max(0.0, player.xp_gain)));
+    due.faction_points = int64_t(std::llround(double(due.faction_points) * std::max(0.0, player.faction_gain)));
+    // Kills from a vehicle (weapon_kills' "vehicle:<class>") earned Pilot's
+    // share; the rest goes to the loadout's professions.
+    uint16_t vehicle_kills = 0;
+    for (const auto& [weapon, kills] : player.weapon_kills) {
+        if (weapon.starts_with("vehicle")) vehicle_kills = uint16_t(vehicle_kills + kills);
+    }
+    BattlePay pay;
+    const int64_t piloted = battle_vehicle_kill_xp(
+        due.xp, uint16_t(std::max(0, int(vehicle_kills) - int(paid.vehicle_kills))), player.xp_gain);
+    // What their actions earned their professions since.
+    for (const auto& [id, xp] : player.profession_xp) {
+        int64_t& given = paid.profession_xp[id];
+        if (xp > given) pay.earned[id] += xp - given;
+        given = std::max(given, xp);
+    }
+    if (piloted > 0) pay.earned["pilot"] += piloted;
+    pay.routed = due.xp - piloted;
+    pay.reward = due;
+    // (Figures only grow in a live match: never paid twice for one.)
+    paid.kills = std::max(paid.kills, player.kills);
+    paid.captures = std::max(paid.captures, player.captures);
+    paid.vehicle_kills = std::max(paid.vehicle_kills, vehicle_kills);
+    paid.total.xp += due.xp;
+    paid.total.faction_points += due.faction_points;
+    paid.total.credits += due.credits;
+    return pay;
+}
+
 Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config, HubNetwork& network)
     : server_(server), port_(port), world_(world), config_(std::move(config)), network_(network),
       bot_roster_(build_stock_bot_roster()) {
@@ -1765,6 +1812,10 @@ void Hub::send(Battle& battle, const Queued& player, Battle* from) {
     }
     const int team = player.team == battle.field.sides[1] ? battle.field.teams[1] : battle.field.teams[0];
     battle.tickets[ticket] = {player.name, team, player.credentials};
+    // What their character has, shown in the battle from the start (bug report 76).
+    if (auto progress = server_.saved_progress(player.name)) {
+        battle.progress[player.name] = std::move(*progress);
+    }
     ++battle.soldiers[size_t(team)];
     ++battle.players[size_t(team)];
     // Into a battle going on: they take a bot's place on their side, as many
@@ -1988,6 +2039,9 @@ void Hub::start_battle(const QueueKey& key) {
             const auto wit = b->player_worn.find(name);
             b->server->set_player_loadouts(entity, lit->second, wit != b->player_worn.end() ? wit->second : std::vector<std::string>{});
         }
+        if (const auto pit = b->progress.find(name); pit != b->progress.end()) {
+            b->server->set_player_progress(entity, pit->second);
+        }
     };
     // On the chat: its players (their tickets'), not its bots.
     b->server->chat_member = [b](const std::string& name) {
@@ -2027,27 +2081,37 @@ void Hub::start_battle(const QueueKey& key) {
             later([this, name, id = b->id] { say(std::format("{} left battle {}", name, id)); });
         }
     };
-    // A player's rewards for a battle (at its end, or leaving early, when
-    // only their kills and captures count), the ammo they spent, and a line
-    // for them when they're back (or now, if they are).
-    const auto reward_player = [this, b](const PlayerResult& player, BattleReward reward, std::string_view outcome) {
-        // Progression Inspirations (docs/PROFESSIONS.md).
-        reward.xp = int64_t(std::llround(double(reward.xp) * std::max(0.0, player.xp_gain)));
-        reward.faction_points = int64_t(std::llround(double(reward.faction_points) * std::max(0.0, player.faction_gain)));
+    // Bug report 76: a player's rewards as they earn them. What their figures
+    // earn since they were last paid (at the end, the outcome's share too) is
+    // saved to their character at once (battle_pay_due); true if anything was.
+    const auto pay = [this, b](const PlayerResult& player, std::optional<std::pair<bool, bool>> outcome) {
+        const BattlePay due = battle_pay_due(player, b->paid[player.name], outcome);
+        if (due.empty()) return false;
         const std::string fought_faction =
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
-        server_.award_battle_rewards(player.name, fought_faction, reward);
-        // What went to their professions (at the BattlePace), for the line.
-        // Kills from a vehicle (weapon_kills' "vehicle:<class>") earned
-        // Pilot's share; the rest goes to the loadout's professions.
-        uint16_t vehicle_kills = 0;
-        for (const auto& [weapon, kills] : player.weapon_kills) {
-            if (weapon.starts_with("vehicle")) vehicle_kills = uint16_t(vehicle_kills + kills);
+        server_.award_battle_rewards(player.name, fought_faction, due.reward);
+        // (What reached their professions, at the BattlePace, for the line at the end.)
+        b->paid[player.name].profession_total += server_.award_profession_xp(player.name, due.earned, due.routed, true);
+        return true;
+    };
+    // ... and shown to them in the battle as saved: their credits, Faction
+    // Points and professions, which their game shows the gains of as it does
+    // in the world ("+N <profession> XP").
+    const auto show = [this, b](const std::string& name) {
+        if (const auto progress = server_.saved_progress(name)) {
+            std::lock_guard server_lock(b->server_mutex);
+            b->server->set_player_progress(name, *progress);
         }
-        std::map<std::string, int64_t> earned = player.profession_xp;
-        const int64_t piloted = battle_vehicle_kill_xp(reward.xp, vehicle_kills, player.xp_gain);
-        if (piloted > 0) earned["pilot"] += piloted;
-        const int64_t profession_xp = server_.award_profession_xp(player.name, earned, reward.xp - piloted, true);
+    };
+    // A player's last pay for a battle (at its end, with the outcome's share;
+    // or leaving early, only what's left of their kills' and captures'), the
+    // ammo they spent, and a line with all it paid for them when they're back
+    // (or now, if they are).
+    const auto reward_player = [this, b, pay](const PlayerResult& player, std::optional<std::pair<bool, bool>> result,
+                                              std::string_view outcome) {
+        pay(player, result);
+        const BattlePaid paid = b->paid[player.name];
+        b->paid.erase(player.name);
         server_.apply_match_ammo_consumption(player.name, player.remaining_std_ammo, player.remaining_hvy_ammo);
         server_.apply_match_inspiration(player.name, player.inspiration);
         // Their career (Statistics): the battle's figures and medals.
@@ -2063,7 +2127,7 @@ void Hub::start_battle(const QueueKey& key) {
                                              b->field.field.name, count(player.kills, "kill", "kills"),
                                              count(player.deaths, "death", "deaths"),
                                              count(player.captures, "capture", "captures"),
-                                             reward.faction_points, reward.credits, profession_xp);
+                                             paid.total.faction_points, paid.total.credits, paid.profession_total);
         if (!server_.notify_player(player.name, line)) {
             notices_[player.name] = line;
         }
@@ -2071,12 +2135,18 @@ void Hub::start_battle(const QueueKey& key) {
     const auto sent_here = [b](const std::string& name) {
         return std::any_of(b->tickets.begin(), b->tickets.end(), [&](const auto& t) { return t.second.name == name; });
     };
+    // While the battle is live: paid every second for what they've earned.
+    b->server->on_match_progress = [pay, show, sent_here, later](const PlayerResult& player) {
+        later([pay, show, sent_here, player] {
+            if (sent_here(player.name) && pay(player, std::nullopt)) show(player.name);
+        });
+    };
     // Leaving before the end (Leave Match, quitting): the ammo spent is spent,
     // and the kills and captures (and the professions' xp) are kept.
     b->server->on_left_match = [reward_player, sent_here, later](const PlayerResult& player) {
         later([reward_player, sent_here, player] {
             if (sent_here(player.name)) {
-                reward_player(player, compute_left_battle_reward(player.kills, player.captures), "Left the battle");
+                reward_player(player, std::nullopt, "Left the battle");
             }
         });
     };
@@ -2137,8 +2207,8 @@ void Hub::start_battle(const QueueKey& key) {
         });
         return -1;
     };
-    b->server->on_match_ended = [this, b, reward_player, sent_here, later](const MatchResult& ended) {
-      later([this, b, reward_player, sent_here, result = ended] {
+    b->server->on_match_ended = [this, b, reward_player, show, sent_here, later](const MatchResult& ended) {
+      later([this, b, reward_player, show, sent_here, result = ended] {
         last_result_ = result;
         record_telemetry(*b, result);
         for (const PlayerResult& player : result.players) {
@@ -2151,10 +2221,10 @@ void Hub::start_battle(const QueueKey& key) {
             if (!server_.quest_battle(player.name, space, result.winner == player.team)) {
                 quest_battles_[player.name].emplace_back(space, result.winner == player.team);
             }
-            reward_player(player,
-                          compute_battle_reward(result.winner == player.team, result.winner < 0, player.kills,
-                                                player.captures),
-                          outcome);
+            // The outcome's share (and what's left of the rest), shown on the
+            // results screen as it is saved.
+            reward_player(player, std::pair{result.winner == player.team, result.winner < 0}, outcome);
+            show(player.name);
         }
       });
     };

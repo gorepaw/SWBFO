@@ -339,6 +339,17 @@ struct PlayerResult {
     int points = 0, best_life_points = 0, best_streak = 0;
     std::map<std::string, uint16_t> medals;
 };
+
+// A player's credits, Faction Points, experience and professions as their
+// character has them: what a hub hands its battle with them, and again as the
+// battle's rewards are saved (bug report 76), so the battle shows what they
+// earn as they earn it.
+struct PlayerProgress {
+    int64_t credits = 0;
+    int64_t faction_points = 0;
+    int64_t experience = 0;
+    std::vector<ProfessionProgress> professions;
+};
 // A battle's part in a player's career (awards.h).
 CareerMatch career_match(const PlayerResult& player, CareerMatch::Outcome outcome);
 
@@ -431,6 +442,15 @@ public:
     std::optional<net::EntityState> describe(uint32_t entity) const;
     std::optional<PlayerProfile> profile_of(uint32_t entity) const;
     void set_player_profile(uint32_t entity, const PlayerProfile& profile);
+    // A connected player's progress (nullopt: no such player).
+    std::optional<PlayerProgress> progress_of(uint32_t entity) const;
+    // A character's, as saved: a connected player's own, else the store's
+    // (nullopt: neither).
+    std::optional<PlayerProgress> saved_progress(const std::string& name) const;
+    // Shows a player what their character has now (a battle's player, the
+    // hub's saved rewards): their status and professions. False: not here.
+    bool set_player_progress(uint32_t entity, const PlayerProgress& progress);
+    bool set_player_progress(const std::string& name, const PlayerProgress& progress);
     size_t bolt_count() const { return bolts_.size(); }
     size_t mine_count() const { return mines_.size(); }
     size_t pickup_count() const { return pickups_.size(); }
@@ -1046,6 +1066,10 @@ public:
     // and the ammo they had left (-1: none of that class): what the hub keeps
     // of it, as it does for those there at the end (MatchResult).
     std::function<void(const PlayerResult& player)> on_left_match;
+    // Each second of a live match, every player's figures so far (as
+    // on_left_match has them): a hub pays what they've earned since as they
+    // go (bug report 76). Unset: only at the end.
+    std::function<void(const PlayerResult& player)> on_match_progress;
     // A player's bug report, stamped with who and where: kept, returning its
     // id (0: refused; -1: nowhere to keep it, only logged). Unset: the store keeps it (none: only logged). A hub
     // sets it on its battles, which have no store, to keep them in its own.
@@ -2498,6 +2522,7 @@ private:
     void city_bot_joined(Client& joined, Vec3& spawn);
     double pvp_tick_wait_ = 0;
     double match_live_time_ = 0;    // Stage 11: seconds the current match has been live
+    double progress_wait_ = 0;      // till players' figures go to on_match_progress again
     uint16_t match_captures_ = 0;   // Stage 11: posts taken/neutralized and flags captured this match
     std::vector<Client> clients_;
     std::vector<Npc> npcs_;
