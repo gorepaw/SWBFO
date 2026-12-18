@@ -771,38 +771,11 @@ DeathRegion moved_region(DeathRegion r, const CapitalShip& ship) {
     return r;
 }
 
-// One side's capital ship out of a space battlefield, moved into `field`
-// (docs/ORBITAL_ASSAULT.md, Part 2): its box is its hull pieces' (Battlefront's
-// 999999 destructibles), its systems' and its hangar's; everything of the
-// space map inside it comes along (destructibles renumbered after the
-// field's, systems and their links, the hangar post, loaners and turrets,
-// turret chairs, doors, droids, the landing region, the collision), its
-// frigates and the other side's ship don't. The space battlefield's side is
-// the one of the same name as `team`'s, else of the same Battlefront side.
-void lift_ship(Battlefield& field, int team, const Battlefield& src, const std::string& from, Vec3 at, double yaw,
-               MapCollision& collision, const MapCollision* src_collision, const std::string& where) {
-    if (!src.is_space()) {
-        throw std::runtime_error(where + ": CapitalShip: " + from + " isn't a space battlefield");
-    }
-    int s = -1;
-    for (int i = 0; i < 2 && s < 0; ++i) {
-        if (iequals(src.teams[size_t(i)].name, field.teams[size_t(team)].name)) s = i;
-    }
-    for (int i = 0; i < 2 && s < 0; ++i) {
-        if (iequals(src.teams[size_t(i)].side, field.teams[size_t(team)].side)) s = i;
-    }
-    if (s < 0) {
-        throw std::runtime_error(where + ": CapitalShip: " + from + " has no " + field.teams[size_t(team)].name + " ship");
-    }
-    int hangar = -1;
-    for (size_t i = 0; i < src.posts.size() && hangar < 0; ++i) {
-        if (src.posts[i].owner == s) hangar = int(i);
-    }
-    if (hangar < 0) {
-        throw std::runtime_error(where + ": CapitalShip: " + from + " gives the " + src.teams[size_t(s)].name +
-                                 " no hangar");
-    }
-    // Whose ship a point of the space map is on: the nearer side's hangar's.
+// Side `s`'s capital ship in a space battlefield, where it is (its hangar
+// post `hangar`): its box is its hull pieces' (Battlefront's 999999
+// destructibles), its systems' and its hangar's, and its anchor and place
+// its hangar's landing region's middle.
+CapitalShip ship_in_place(const Battlefield& src, int s, int hangar, const std::string& from, const std::string& where) {
     const auto side_of = [&](Vec3 p) {
         int best = -1;
         double best_d = 1e300;
@@ -852,17 +825,58 @@ void lift_ship(Battlefield& field, int team, const Battlefield& src, const std::
     }
     constexpr double margin = 15;  // m round it: its antennas, turrets and doors on its edges
     CapitalShip ship;
-    ship.team = team;
+    ship.team = s;
     ship.source = src.terrain;
     ship.box_min = lo - Vec3{margin, margin, margin};
     ship.box_max = hi + Vec3{margin, margin, margin};
     ship.anchor = bay != nullptr ? bay->center : src.posts[size_t(hangar)].position;
+    ship.at = ship.anchor;
+    return ship;
+}
+
+// One side's capital ship out of a space battlefield, moved into `field`
+// (docs/ORBITAL_ASSAULT.md, Part 2): its box is its hull pieces' (Battlefront's
+// 999999 destructibles), its systems' and its hangar's; everything of the
+// space map inside it comes along (destructibles renumbered after the
+// field's, systems and their links, the hangar post, loaners and turrets,
+// turret chairs, doors, droids, the landing region, the collision), its
+// frigates and the other side's ship don't. The space battlefield's side is
+// the one of the same name as `team`'s, else of the same Battlefront side.
+void lift_ship(Battlefield& field, int team, const Battlefield& src, const std::string& from, Vec3 at, double yaw,
+               MapCollision& collision, const MapCollision* src_collision, const std::string& where) {
+    if (!src.is_space()) {
+        throw std::runtime_error(where + ": CapitalShip: " + from + " isn't a space battlefield");
+    }
+    int s = -1;
+    for (int i = 0; i < 2 && s < 0; ++i) {
+        if (iequals(src.teams[size_t(i)].name, field.teams[size_t(team)].name)) s = i;
+    }
+    for (int i = 0; i < 2 && s < 0; ++i) {
+        if (iequals(src.teams[size_t(i)].side, field.teams[size_t(team)].side)) s = i;
+    }
+    if (s < 0) {
+        throw std::runtime_error(where + ": CapitalShip: " + from + " has no " + field.teams[size_t(team)].name + " ship");
+    }
+    int hangar = -1;
+    for (size_t i = 0; i < src.posts.size() && hangar < 0; ++i) {
+        if (src.posts[i].owner == s) hangar = int(i);
+    }
+    if (hangar < 0) {
+        throw std::runtime_error(where + ": CapitalShip: " + from + " gives the " + src.teams[size_t(s)].name +
+                                 " no hangar");
+    }
+    CapitalShip ship = ship_in_place(src, s, hangar, from, where);
+    ship.team = team;
     ship.at = at;
     ship.yaw = yaw;
     const auto aboard = [&](Vec3 p) {
         return p.x >= ship.box_min.x && p.x <= ship.box_max.x && p.y >= ship.box_min.y && p.y <= ship.box_max.y &&
                p.z >= ship.box_min.z && p.z <= ship.box_max.z;
     };
+    std::vector<bool> frigate(src.destructibles.size(), false);
+    for (const SpaceSystem& sys : src.space_systems) {
+        if (sys.kind == "frigates" && sys.destructible >= 0) frigate[size_t(sys.destructible)] = true;
+    }
     const auto side = [&](int t) { return t == s ? team : t == 1 - s ? 1 - team : t; };
     const double rise = ship.place(ship.anchor).y - ship.anchor.y;
 
@@ -1682,6 +1696,19 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
     }
     if (orbital) {
         read_orbital(field, *main, path, where);
+    }
+    if (mode == GameMode::space_assault) {
+        for (int s = 0; s < 2; ++s) {
+            for (size_t i = 0; i < field.posts.size(); ++i) {
+                if (field.posts[i].owner != s) continue;
+                try {
+                    field.space_ships.push_back(ship_in_place(field, s, int(i), field.name, where));
+                } catch (const std::runtime_error&) {
+                    // (No hull pieces: its bots don't board it, nothing worse.)
+                }
+                break;
+            }
+        }
     }
     if (field.posts.empty() && mode != GameMode::conquest) {
         throw std::runtime_error(where + ": " + field.name + "'s " + std::string(game_mode_name(mode)) +

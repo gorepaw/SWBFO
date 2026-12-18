@@ -519,11 +519,21 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
             }
         }
     }
+    const Vec3 incoming = velocity;
     const Vec3 moved = world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(),
                                            vehicle.step_up, velocity, blocks_vehicles);
-    if ((moved - position).length() > 0.05) {
-        velocity = {};  // ran into something: stopped (the server reckons the damage)
-        next = 0;
+    // Ran into something: head on, stopped (the server reckons the damage);
+    // glancing, it slides along it (resolve_walls took off what went into
+    // it), as off a hull above. (Stopped dead by any touch, fighters leaving
+    // Space Hoth's hangars at 100 m/s grazed what was beside them and died of
+    // it, scores a battle.)
+    if (const Vec3 push = moved - position; push.length() > 0.05) {
+        const Vec3 normal = push * (1.0 / push.length());
+        const double approach = incoming.x * normal.x + incoming.y * normal.y + incoming.z * normal.z;
+        if (approach < -incoming.length() * 0.55) {
+            velocity = {};
+            next = 0;
+        }
     }
     state.position = world.clamp(moved);
     state.velocity = velocity;

@@ -296,6 +296,11 @@ private:
     // enemy's to board it, or at its systems; sets the client's controls.
     // False: none of those, it fights the battle below (ride's ground flyer).
     bool orbital_flight(GameClient& client, const World& world, double now);
+    // Space Assault, flying a flyer: a boarder into the enemy's hangar and
+    // out on its deck; a striker (and any bomber) at its systems outside its
+    // shields no longer cover, its frigates from the start; sets the
+    // client's controls. False: neither, it dogfights as the rest.
+    bool space_mission_flight(GameClient& client, const World& world, double now);
     // A city battle's boarder (docs/CITY_BATTLES.md, C9), flying: into another
     // side's capital ship's hangar, down on its deck and out; sets the
     // client's controls. False: no ship to board (not out of its own hangar
@@ -404,6 +409,9 @@ private:
     int board_system_ = -1;  // aboard the enemy's: the system it's after (its destructible), or -1
     Vec3 board_spot_;        // ... and where it fires from (its center, if it found nowhere)
     Vec3 launch_dir_;        // out of its own hangar: a way clear of the hull (zero: not chosen)
+    Vec3 bay_mouth_;         // Space Assault: the way out of the enemy's hangar (zero: not worked out)
+    Vec3 launch_exit_;       // Space Assault: where it left its own hangar's landing region
+    double launch_hold_ = 0; // Space Assault: until when it flies on along launch_dir_, clear of its hull
     double hangar_since_ = -1;  // on foot in its own capital ship's hangar since (no ship yet), or -1
     double boarded_since_ = -1;     // on foot aboard the enemy's capital ship since, or -1
     double board_idle_since_ = -1;  // ... with nothing left there to fire on since, or -1

@@ -482,6 +482,11 @@ struct Battlefield {
     // and where flyers may go (FlyBounds = min_x min_z max_x max_z, game
     // space; unset: the battlefield's bounds). Empty elsewhere.
     std::vector<CapitalShip> capital_ships;
+    // A space battlefield's own two capital ships, where they are (each
+    // side's box, anchored at its hangar's landing region): whose ship a
+    // point is aboard, for bots boarding the enemy's. Drawn and collided
+    // with as the rest of its map, not as capital_ships. Empty elsewhere.
+    std::vector<CapitalShip> space_ships;
     std::shared_ptr<const MapCollision> fleet_collision;  // (shared: battlefields are copied about)
     std::vector<GroundPad> ground_pads;
     std::optional<std::array<double, 4>> fly_bounds;

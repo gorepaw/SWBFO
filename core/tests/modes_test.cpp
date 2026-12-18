@@ -359,6 +359,7 @@ void test_telemetry() {
 // battlefield the Mos Eisley hub launches loads in every mode it offers,
 // and both eras have ground and space battles.
 void test_orbital_assault(const std::filesystem::path& game);
+void test_space_ships(const std::filesystem::path& game);
 
 void test_real_roster() {
     std::filesystem::path game;
@@ -377,6 +378,7 @@ void test_real_roster() {
         std::filesystem::exists(game / "imported_assets" / "maps" / "spa3" / "spa3_assault.ini") &&
         std::filesystem::exists(game / "imported_assets" / "maps" / "spa8" / "spa8_assault.ini")) {
         test_orbital_assault(game);
+        test_space_ships(game);
     } else {
         std::printf("modes_test: no exported space maps; skipping Orbital Assault\n");
     }
@@ -581,6 +583,51 @@ void test_live_hub_e2e() {
     CHECK(flew);
     std::printf("  e2e: transferred to %s\n", battle_id.c_str());
     CHECK(session.client().config().battlefield && session.client().config().battlefield->is_space());
+}
+
+// Space Assault's two capital ships, where they are (Battlefield::space_ships,
+// for its bots boarding the enemy's): each holds its own hangar and systems
+// and not the other's hangar, and a boarder's straight run in at its hangar's
+// mouth (hangar_launch from its bay, the way a pilot leaves it) meets nothing.
+void test_space_ships(const std::filesystem::path& game) {
+    for (const char* file : {"space_felucia.ini", "space_hoth.ini", "space_kashyyyk.ini", "space_mygeeto.ini",
+                             "space_tatooine.ini", "space_yavin.ini"}) {
+        const Battlefield field = load_battlefield(game / "battlefields" / file, GameMode::space_assault);
+        std::printf("space ships: %s\n", file);
+        CHECK(field.is_space() && field.capital_ships.empty() && field.space_ships.size() == 2);
+        if (field.space_ships.size() != 2) continue;
+        const auto world = load_battle_world(field);
+        const VehicleClass* fighter = nullptr;
+        for (const VehicleClass& cls : field.vehicles) {
+            if (cls.kind == VehicleKind::flyer && fighter == nullptr) fighter = &cls;
+        }
+        CHECK(fighter != nullptr);
+        for (const CapitalShip& ship : field.space_ships) {
+            const CapitalShip& other = field.space_ships[ship.team == field.space_ships[0].team ? 1 : 0];
+            CHECK(ship.team != other.team);
+            for (const CommandPost& post : field.posts) {
+                if (post.owner == ship.team) CHECK(ship.contains(post.position + Vec3{0, 3, 0}));
+                if (post.owner == other.team) CHECK(!ship.contains(post.position + Vec3{0, 3, 0}));
+            }
+            CHECK(field.in_landing_region(ship.at) && ship.contains(ship.at));
+            for (const SpaceSystem& sys : field.space_systems) {
+                if (sys.owner_team == ship.team && sys.kind != "frigates" && sys.destructible >= 0) {
+                    CHECK(ship.contains(field.destructibles[size_t(sys.destructible)].center));
+                }
+            }
+            if (fighter == nullptr) continue;
+            Vec3 toward = other.at - ship.at;
+            toward.y = 0;
+            toward = toward * (1.0 / std::sqrt(toward.dot(toward)));
+            const Vec3 feet = ship.at - Vec3{0, std::max(1.0, fighter->height()) * 0.5 + 0.5, 0};
+            const Vec3 mouth = hangar_launch(*world, ship, feet, toward, *fighter);
+            const Vec3 outside = ship.at + mouth * 350.0;
+            const auto hit = world->raycast_hit(outside, ship.at, blocks_vehicles);
+            std::printf("  team %d: mouth %.2f %.2f %.2f%s\n", ship.team, mouth.x, mouth.y, mouth.z,
+                        hit ? " (blocked)" : "");
+            CHECK(!hit);
+        }
+    }
 }
 
 // Orbital Assault on Yavin 4 (both eras), Hoth and Endor (with your
