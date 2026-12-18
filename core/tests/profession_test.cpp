@@ -1738,7 +1738,7 @@ void test_server_professions() {
         server.award_profession_xp("Trainee", {{"carbines", 25}, {"bounty_hunter", 99}}, 30);
         const auto later = saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{};
         CHECK(profession_xp(later, "carbines") == 4990);  // + (25 + 15) x 8: paced away too
-        CHECK(profession_xp(later, "bounty_hunter") == 792);  // 99 x 8 (in the game since Stage 12)
+        CHECK(profession_xp(later, "bounty_hunter") == 0);  // no licence: none, as here (bug report 76)
         CHECK(profession_xp(later, "rifles") == 0);
         CHECK(profession_xp(later, "unarmored") >= 377);  // (+ the killing blow's above)
         // A battle's while away: at its BattlePace too (10 x 2.5).

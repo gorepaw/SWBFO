@@ -2091,8 +2091,15 @@ void Hub::start_battle(const QueueKey& key) {
         const std::string fought_faction =
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
         server_.award_battle_rewards(player.name, fought_faction, due.reward);
-        // (What reached their professions, at the BattlePace, for the line at the end.)
-        b->paid[player.name].profession_total += server_.award_profession_xp(player.name, due.earned, due.routed, true);
+        // (What reached their professions, at the BattlePace, for the line at
+        // the end; a level reached, told in the battle, as it would be here.)
+        std::vector<std::string> level_ups;
+        b->paid[player.name].profession_total +=
+            server_.award_profession_xp(player.name, due.earned, due.routed, true, &level_ups);
+        if (!level_ups.empty()) {
+            std::lock_guard server_lock(b->server_mutex);
+            for (const std::string& line : level_ups) b->server->notify_player(player.name, line);
+        }
         return true;
     };
     // ... and shown to them in the battle as saved: their credits, Faction

@@ -1283,6 +1283,73 @@ void test_battle_rewards_saved_as_earned() {
     CHECK(saved->experience - start->experience == int64_t(std::llround(double(whole.xp) * it->xp_gain)));
 }
 
+// Bug report 76: a battle's profession experience, saved by the hub while
+// its player is away in the battle, is worth what it is to a player on the
+// hub's own server: their perks add to it (Seasoned Prospector's 25%), at
+// the BattlePace, and a profession they hold no licence for (Doctor, with no
+// level-1 perk) gets none.
+void test_battle_pay_keeps_perks_and_licences() {
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    ProfessionBook book;
+    book.load("game/professions/professions.ini");
+    // (A catalog: a server without one doesn't load its players' characters.)
+    const auto catalog_path = std::filesystem::temp_directory_path() / "swbfo_hub_battle_pay_catalog.ini";
+    {
+        std::ofstream out(catalog_path);
+        out << "[item]\nId = wp_rifle_e11\nName = E-11\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\n"
+            << "Faction = neutral\nCostFactionPoints = 0\nCostCredits = 100\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(catalog_path);
+    std::filesystem::remove(catalog_path);
+    MemoryCharacterStore store;
+    net::LoopbackHub links;
+    net::LoopbackLink server_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.spawn = {0, 0, 0};
+    server_config.professions = &book;
+    server_config.catalog = &catalog;
+    GameServer server(server_link, world, server_config, &store);
+    const int64_t surveyed = book.xp_for_level(65);
+    const std::vector<ProfessionProgress> start{
+        {.id = "surveying", .xp = surveyed, .perks = {"survey_prospectors_scanner", "survey_seasoned_prospector"}},
+        {.id = "doctor", .xp = 0}};
+    for (const char* name : {"away", "here"}) {
+        const CharacterRecord record = store.create(name, {0, 0, 0}, 0);
+        store.save_professions(record.id, start);
+    }
+    net::LoopbackLink here_link{links, {10, 1}};
+    GameClient here(here_link, world, ClientConfig{.server = {1, 1}, .name = "here"});
+    for (double now = 0; now < 2.0; now += 1.0 / 30) {
+        here.update(now);
+        server.update(now);
+    }
+    CHECK(here.status() == GameClient::Status::connected);
+    const auto loaded = server.saved_progress("here");  // (theirs on the server)
+    CHECK(loaded && loaded->professions == start);
+    const std::map<std::string, int64_t> earned{{"surveying", 100}, {"doctor", 100}};
+    std::vector<std::string> level_ups;
+    const int64_t away = server.award_profession_xp("away", earned, 0, true, &level_ups);  // (a battle's player)
+    const int64_t on = server.award_profession_xp("here", earned, 0, true);                // (one on this server)
+    const int64_t due = std::llround(double(std::llround(100 * 1.25)) * book.battle_pace());
+    std::printf("battle pay: away %lld, here %lld, due %lld\n", (long long)away, (long long)on, (long long)due);
+    CHECK(away == due && on == due);
+    for (const char* name : {"away", "here"}) {
+        const auto record = store.find_by_name(name);
+        CHECK(record.has_value());
+        if (!record) continue;
+        const std::vector<ProfessionProgress> saved = store.list_professions(record->id);
+        CHECK(profession_xp(saved, "surveying") == surveyed + due);
+        CHECK(profession_xp(saved, "doctor") == 0);  // no licence: nothing
+    }
+    // A level reached while away: its line, for the battle to tell them.
+    CHECK(level_ups.empty());
+    const auto enough = int64_t(std::ceil(double(book.xp_to_next(65)) / book.battle_pace())) + 1;
+    server.award_profession_xp("away", {{"surveying", enough}}, 0, true, &level_ups);
+    CHECK(level_ups.size() == 1 && level_ups[0].starts_with("Surveying & Mining reached level 6"));
+}
+
 int main() {
     test_hub_file();
     test_city_quartermasters();
@@ -1298,5 +1365,6 @@ int main() {
     test_many_looks();
     test_battle_pays_as_earned();
     test_battle_rewards_saved_as_earned();
+    test_battle_pay_keeps_perks_and_licences();
     return swbfo::test::finish("hub_test");
 }

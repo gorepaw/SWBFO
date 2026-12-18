@@ -535,8 +535,10 @@ public:
     // (routed_professions); saved, and shown if they're here. `battle`: a
     // battle's, at the curve's BattlePace (otherwise its Pace). Returns what
     // went to the professions in all (paced, perks applied, licensed only).
+    // Away (in a battle), their level-ups' lines go to `level_ups` if given,
+    // for the server they're on to show.
     int64_t award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned, int64_t routed,
-                             bool battle = false);
+                             bool battle = false, std::vector<std::string>* level_ups = nullptr);
     // A battle's part in a player's career (their Statistics), saved, and
     // shown if they're here.
     void record_career(const std::string& name, const CareerMatch& match);
@@ -1725,6 +1727,7 @@ private:
     // Whether a profession is open to the character: its Unlock quest done
     // (the Force's, docs/JEDI.md J4), or it has none.
     bool profession_open(const Client& client, const std::string& id) const;
+    bool profession_open(std::span<const QuestProgress> quests, const std::string& id) const;
     // Quests that come over the comm by themselves once the character's
     // professions reach their levels (QuestDef::calls: the Force's call):
     // taken for them, once each (server_quests.cpp).
@@ -1744,6 +1747,16 @@ private:
     // taken there, quests. `battle`: a battle's, at its BattlePace instead.
     // Returns what the profession got (0: none, or a match's, kept for the hub).
     int64_t earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced = true, bool battle = false);
+    // What `xp` for profession `id` comes to for a character with these
+    // professions and quests, as earn_profession_xp gives it: its perks, the
+    // `gain` (a Studious Inspiration's), the Pace and its gates (the licence,
+    // an Unlock quest). Nullopt: it can't earn it. Both a player here and one
+    // away in a battle (award_profession_xp: bug report 76) go by it.
+    std::optional<int64_t> profession_xp_due(std::span<const ProfessionProgress> professions,
+                                             std::span<const QuestProgress> quests, const std::string& id,
+                                             int64_t xp, double gain, bool paced, bool battle) const;
+    // A profession's level-up line (and the perks a trainer can teach now).
+    static std::string level_up_line(const ProfessionDef& def, int before, int after);
     // Experience for what isn't one profession's: to the active loadout's routed professions.
     int64_t route_xp(Client& client, int64_t xp, bool paced = true, bool battle = false);  // (what they got)
     void save_professions(Client& client);
