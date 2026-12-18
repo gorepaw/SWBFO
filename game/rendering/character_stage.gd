@@ -6,6 +6,7 @@ extends Node3D
 
 const SPECIES_DIR := "res://imported_assets/species"
 const SwgOcclusion = preload("res://rendering/swg_occlusion.gd")
+const Soldier = preload("res://rendering/soldier.gd")
 
 var model: Node3D
 var hair_node: Node3D
@@ -185,6 +186,7 @@ func set_worn_models(worn_paths: Array, weapon_model: String) -> void:
 		weapon_node = null
 	if model == null or _skeleton == null:
 		return
+	_play_idle(weapon_model)  # (bug report 74: held as the soldier holds it)
 
 	var sp_id := str(species_meta.get("species", "human"))
 	var has_helmet := false
@@ -334,11 +336,11 @@ func _index_meshes() -> void:
 			(_blend_indices[bname] as Array).append({"mesh": mi, "idx": i})
 
 
-func _play_idle() -> void:
+func _play_idle(weapon_model := "") -> void:
 	var player := model.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if player == null:
 		return
-	var clip := "human_rifle_stand_idle_emote_full"
+	var clip := str(Soldier.idle_clip_for(weapon_model, player.has_animation))
 	if player.has_animation(clip):
 		player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 		player.play(clip)
