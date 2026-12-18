@@ -1,7 +1,8 @@
 # The next city battle on the planetary map (bug report 24;
 # game/ui/world_map_screen.gd, game/scenes/hub_ui.gd):
 # 1. Its label: the town and its start on this computer's clock, to the
-#    nearest minute (seconds lost on the way don't make 21:00 20:59).
+#    nearest minute (seconds lost on the way don't make 21:00 20:59), or
+#    "starting" under a minute off (bug report 63).
 # 2. The map, 1.6 km across, with none on: the next one's area ringed faintly
 #    and named; it's listed whatever the list's range, first among the
 #    battle terminals; painted without errors.
@@ -30,6 +31,9 @@ func _initialize() -> void:
 	var when := Time.get_datetime_dict_from_unix_time(slot + bias)
 	var want := "Next battle: Coronet, %d:%02d" % [int(when["hour"]), int(when["minute"])]
 	assert(label == want, "label %s, not %s" % [label, want])
+	# Bug report 63: back to back, the next is starting.
+	label = WorldMapScreen.next_battle_label({"town": "Coronet", "starts_in": 0.0})
+	assert(label == "Next battle: Coronet, starting", "label %s" % label)
 
 	# 2. The map.
 	var art := Bf2Art.load_from("res://imported_assets/hud")

@@ -387,8 +387,11 @@ static func battle_label(battle: Dictionary) -> String:
 
 
 # The next battle's name on the map and in its list: the town and when it
-# starts, on this computer's clock.
+# starts, on this computer's clock (bug report 63: back to back, it's under
+# a minute off, "starting").
 static func next_battle_label(next: Dictionary) -> String:
+	if float(next.get("starts_in", 0)) < 60.0:
+		return "Next battle: %s, starting" % str(next.get("town", ""))
 	# (To the nearest minute, as the slots are: seconds lost on the way don't make 21:00 20:59.)
 	var at := roundi((Time.get_unix_time_from_system() + float(next.get("starts_in", 0))) / 60.0) * 60
 	at += int(Time.get_time_zone_from_system().get("bias", 0)) * 60
