@@ -1491,8 +1491,9 @@ func fire() -> void:
 func _pose_combo(state: Dictionary, delta: float) -> void:
 	var combo := str(state.get("combo", ""))
 	var melee := combo != "" and _anim_set in ["melee", "melee_2h"]
-	if melee and not _player.has_animation(COMBO_PROBE):
-		EmoteClips.give(_player, model, COMBO_PROBE, "melee")
+	# (Once they're in, its melee stance is Battlefront's too: _melee_clips.)
+	if melee and not _player.has_animation(COMBO_PROBE) and EmoteClips.give(_player, model, COMBO_PROBE, "melee"):
+		_restyle()
 	_combo_on = melee and _player.has_animation(COMBO_PROBE)
 	var clip := StringName(str(state.get("combo_clip", "")))
 	var active := _combo_on and clip != &"" and _player.has_animation(clip) and _swim < 0.5

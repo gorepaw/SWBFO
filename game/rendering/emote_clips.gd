@@ -10,7 +10,11 @@
 #       EmoteClips.give(player, model, clip)   # true once it has it
 #
 # Battlefront II's saber clips come the same way, from <species>_melee.gltf
-# (--bf2-sabre: what melee combos play), with kind "melee": all its clips.
+# (--bf2-sabre: what melee combos play), with kind "melee": all its clips. A
+# bodysuit has them too: a Galaxies body its own (<name>_melee.gltf, swgtool
+# export-character --bf2-sabre), a Battlefront body the shared BF2_MELEE
+# (Battlefront's banks on its soldier's bones, which every Battlefront body
+# shares: laid on its own bones as they are, the hips where its own stand).
 extends RefCounted
 
 const PREFIX := "all_b_emt_"
@@ -19,22 +23,44 @@ const MODEL_META := &"swbfo_gltf"  # a character model's file (player_appearance
 static var _clips := {}    # emotes file -> {clip name: Animation} (empty: none)
 static var _tasks := {}    # emotes file -> WorkerThreadPool task id
 static var _loaded := {}   # emotes file -> {clip name: Animation}, filled by the task
-static var _onto := {}     # "<file>|<skeleton path>" -> {clip name: Animation}: on that skeleton, shared
+static var _onto := {}     # "<file>|<skeleton path>[|<hips' shift>]" -> {clip name: Animation}: on that skeleton, shared
+static var _hips := {}     # file -> its skeleton's hips' rest position (HIPS), with its clips
 static var _mutex := Mutex.new()
+
+
+const BF2_MELEE := "res://imported_assets/characters/bf2_melee/bf2_melee.gltf"
+const BF2_BODY_BONE := "dummyroot"  # a Battlefront body's skeleton has it
+const HIPS := "root"                # (Battlefront's bone_root): its clips' one moving position
 
 
 static func is_emote(clip: StringName) -> bool:
 	return str(clip).begins_with(PREFIX)
 
 
-# The emotes (or `kind`'s) file of `model`'s species ("" none: not a species body).
+# The emotes (or `kind`'s) file of `model`'s species ("" none: not a species
+# body), or a bodysuit's melee file.
 static func file_for(model: Node, kind := "emotes") -> String:
 	if model == null or not model.has_meta(MODEL_META):
 		return ""
 	var gltf := str(model.get_meta(MODEL_META))
-	if not gltf.contains("/species/") or not gltf.ends_with(".gltf"):
+	if not gltf.ends_with(".gltf"):
 		return ""
-	return gltf.trim_suffix(".gltf") + "_%s.gltf" % kind
+	if gltf.contains("/species/"):
+		return gltf.trim_suffix(".gltf") + "_%s.gltf" % kind
+	if kind != "melee" or not gltf.contains("/characters/"):
+		return ""
+	var own := gltf.trim_suffix(".gltf") + "_melee.gltf"
+	if FileAccess.file_exists(own):
+		return own
+	var skeleton := _skeleton_of(model)
+	return BF2_MELEE if skeleton != null and skeleton.find_bone(BF2_BODY_BONE) >= 0 else ""
+
+
+static func _skeleton_of(root: Node) -> Skeleton3D:
+	if root == null:
+		return null
+	var found := root.find_children("*", "Skeleton3D", true, false)
+	return found[0] as Skeleton3D if not found.is_empty() else null
 
 
 # Gives `player` (of `model`) its species' emote clips, loading them first
@@ -58,6 +84,8 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 		_mutex.lock()
 		_clips[file] = _loaded.get(file, {})
 		_loaded.erase(file)
+		_hips[file] = _loaded.get(file + "|hips", null)
+		_loaded.erase(file + "|hips")
 		_mutex.unlock()
 	var clips: Dictionary = _clips[file]
 	if clips.is_empty() or not player.has_animation_library(&""):
@@ -65,21 +93,29 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 	# Onto this body's skeleton: the file's tracks name its own
 	# ("<its root>/Skeleton3D:<bone>").
 	var root := player.get_node_or_null(player.root_node)
-	var skeleton: Skeleton3D = null
-	if root != null:
-		var found := root.find_children("*", "Skeleton3D", true, false)
-		skeleton = found[0] as Skeleton3D if not found.is_empty() else null
+	var skeleton := _skeleton_of(root)
 	if skeleton == null:
 		return false
 	var to := str(root.get_path_to(skeleton))
 	var key := file + "|" + to
+	# The shared Battlefront file on another Battlefront body: its hips where
+	# this body's stand (the file's soldier's legs are its own length).
+	var shift := Vector3.ZERO
+	var hips := skeleton.find_bone(HIPS)
+	if file == BF2_MELEE and _hips.get(file) is Vector3 and hips >= 0:
+		shift = skeleton.get_bone_rest(hips).origin - (_hips[file] as Vector3)
+		key += "|" + str(shift.snapped(Vector3.ONE * 0.001))
 	if not _onto.has(key):
 		var moved := {}
 		for name: StringName in clips:
-			var animation := (clips[name] as Animation).duplicate() as Animation
+			var animation := (clips[name] as Animation).duplicate(true) as Animation
 			for t in animation.get_track_count():
 				var path := animation.track_get_path(t)
 				animation.track_set_path(t, NodePath("%s:%s" % [to, path.get_concatenated_subnames()]))
+				if shift != Vector3.ZERO and animation.track_get_type(t) == Animation.TYPE_POSITION_3D \
+						and path.get_concatenated_subnames() == HIPS:
+					for k in animation.track_get_key_count(t):
+						animation.track_set_key_value(t, k, (animation.track_get_key_value(t, k) as Vector3) + shift)
 			moved[name] = animation
 		_onto[key] = moved
 	var library := player.get_animation_library(&"")
@@ -93,6 +129,7 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 # (A worker thread's.) The file's clips (emotes, or `every` one), read from its glTF.
 static func _load(file: String, path: String, every := false) -> void:
 	var out := {}
+	var hips: Variant = null
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	if doc.append_from_file(path, state) == OK:
@@ -103,7 +140,11 @@ static func _load(file: String, path: String, every := false) -> void:
 				for name: StringName in source.get_animation_list():
 					if every or is_emote(name):
 						out[name] = source.get_animation(name)
+			var skeleton := _skeleton_of(scene)
+			if skeleton != null and skeleton.find_bone(HIPS) >= 0:
+				hips = skeleton.get_bone_rest(skeleton.find_bone(HIPS)).origin
 			scene.free()
 	_mutex.lock()
 	_loaded[file] = out
+	_loaded[file + "|hips"] = hips
 	_mutex.unlock()

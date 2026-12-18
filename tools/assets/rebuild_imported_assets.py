@@ -260,12 +260,19 @@ def plan(bf2, swg, scratch):
     for s in STORMTROOPER:
         st += ["--sat", "appearance/%s.sat" % s]
     steps.append(Step("swg", "stormtrooper", st + ["--weapon", "appearance/lod/wp_carbine_e11.lod", "--bf2-lvl",
-                                                   ingame] + anims + ["--body-clips", "--clips-from", action_looks]))
+                                                   ingame] + anims + ["--body-clips", "--clips-from", action_looks,
+                                                                      "--bf2-sabre", bf2]))
     for n, template in sorted(GALAXIES_BODIES.items()):
         steps.append(Step("swg", "body " + n, [tool("swgtool"), "export-character", swg,
                                                os.path.join(OUT, "characters", n), "--name", n, "--template", template,
                                                "--bf2-lvl", ingame] + anims +
-                          ["--body-clips", "--clips-from", action_looks, "--humanoid-names"]))
+                          ["--body-clips", "--clips-from", action_looks, "--humanoid-names", "--bf2-sabre", bf2]))
+    # Battlefront II's saber banks for its own bodysuits, shared: every
+    # Battlefront body plays them as Battlefront does, on its own bones
+    # (game/rendering/emote_clips.gd; bf2tool export-character --saber-banks).
+    steps.append(Step("swg", "bf2 melee", [tool("bf2tool"), "export-character", bf2, "all", "all_inf_soldier",
+                                           "-o", os.path.join(OUT, "characters", "bf2_melee"), "--name", "bf2_melee",
+                                           "--saber-banks"]))
     for n in NATIVES:
         steps.append(Step("swg", "native " + n, [tool("swgtool"), "export-character", swg,
                                                  os.path.join(OUT, "characters", n), "--name", n, "--sat",
@@ -688,6 +695,8 @@ def run(steps, log_dir):
 # human_doublesabre, Vader's) in <species>_melee.gltf (--bf2-sabre).
 # swgtool export-character 4: a body of its own skeleton (the battle droid's)
 # takes the body clips retargeted from the human's; --humanoid-names.
+# swgtool export-character 5: a Galaxies body's saber banks in
+# <name>_melee.gltf (--bf2-sabre), as a species' (bug report 70).
 # swgtool export-people 4: the people of the instances on a planet's ground
 # (galaxy.ini's [instance]s on its bake: their hubs' spawns and [npc]s) and
 # encounters' wards ([ward_type]s): Axkva Min, Exar Kun's foes and IG-88
@@ -708,7 +717,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
-                   "swgtool export-city": 9, "swgtool export-species": 10, "swgtool export-character": 4,
+                   "swgtool export-city": 9, "swgtool export-species": 10, "swgtool export-character": 5,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 4,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them. export-items reads the whole

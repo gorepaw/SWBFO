@@ -72,7 +72,7 @@ constexpr const char* usage = R"(usage:
   bf2tool export-effects <_lvl_pc dir> -o <out dir> [--map <map>]...
   bf2tool export-audio <_lvl_pc dir> -o <out dir>
   bf2tool export-character <_lvl_pc dir> <side> <model_or_class> -o <out dir> [--name <out_name>]
-                           [--swg <dir of .tre> [--clips-from <ini>]]
+                           [--swg <dir of .tre> [--clips-from <ini>]] [--saber-banks]
 )";
 
 std::vector<uint8_t> read_file(const std::filesystem::path& path);
@@ -4440,7 +4440,60 @@ int cmd_export_character(const std::vector<std::string>& args) {
     };
 
     std::vector<ModelClip> clips;
-    if (walker_body) {
+    // --saber-banks: Battlefront II's saber banks whole (human_sabre,
+    // human_doublesabre and Vader's), as export-species' --bf2-sabre gives
+    // a species, in place of every other clip: the melee combos' clips for
+    // Battlefront's own bodies (characters/bf2_melee: game/rendering/
+    // emote_clips.gd lays them on any bodysuit's skeleton, bone by bone, as
+    // Battlefront plays a bank on any soldier). Rotations only, but the
+    // hips' (bone_root): another body's bones keep their own lengths. Vader's
+    // hips go where this body's stand (his skeleton is taller).
+    const bool saber_only = std::find(args.begin(), args.end(), "--saber-banks") != args.end();
+    if (saber_only) {
+        std::vector<std::vector<uint8_t>> keep;
+        std::set<std::string> combo_clip_names;
+        for (const SideCombo& combo : all_side_combos(dir, keep)) {
+            const std::set<std::string> c = combo_clips(combo.tree);
+            combo_clip_names.insert(c.begin(), c.end());
+        }
+        const AnimationSkeleton body = model_animation_skeleton(library, model_name);
+        const auto root_rest = [](const AnimationSkeleton& sk) -> std::optional<Vec3> {
+            const int i = sk.find(name_hash("bone_root"));
+            if (i < 0) return std::nullopt;
+            return sk.joints[size_t(i)].translation;
+        };
+        const std::optional<Vec3> body_root = root_rest(body);
+        for (const auto& [side, bank] : {std::pair{"all", "human_sabre"}, std::pair{"jed", "human_doublesabre"},
+                                         std::pair{"imp", "vader"}}) {
+            const std::vector<uint8_t> bytes = read_file(dir / "side" / (std::string(side) + ".lvl"));
+            const UcfbNode root = parse_ucfb(bytes);
+            const AnimationSkeleton bank_skeleton = parse_animation_skeleton(bank_payload(root, "zaf_", bank));
+            const std::optional<Vec3> bank_root = root_rest(bank_skeleton);
+            std::map<uint32_t, std::string> names;
+            for (const std::string& name : saber_clip_candidates(bank, combo_clip_names)) {
+                names.emplace(name_hash(name), name);
+            }
+            size_t count = 0;
+            for (Animation& a : parse_animation_bank(bank_payload(root, "zaa_", bank))) {
+                const auto it = names.find(a.name_hash);
+                if (it == names.end()) continue;
+                for (AnimationTrack& t : a.tracks) {
+                    if (t.bone_hash != name_hash("bone_root")) {
+                        t.translations.clear();
+                    } else if (body_root && bank_root) {
+                        for (Vec3& v : t.translations) {
+                            v = Vec3{v.x - bank_root->x + body_root->x, v.y - bank_root->y + body_root->y,
+                                     v.z - bank_root->z + body_root->z};
+                        }
+                    }
+                }
+                clips.push_back(ModelClip{it->second, std::move(a)});
+                ++count;
+            }
+            std::cerr << std::format("saber bank {}: {} clips\n", bank, count);
+        }
+    }
+    if (walker_body && !saber_only) {
         // A walker body (the droideka: a walkerdroid, its own legs and
         // skeleton): its own bank's clips, which Battlefront names bare
         // ("roll", not "cis_walk_droideka_roll"), as <body>_<name> (a clip
@@ -4460,7 +4513,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
             }
         }
     }
-    for (const std::string& name : walker_body ? std::vector<std::string>{} : required_clips) {
+    for (const std::string& name : walker_body || saber_only ? std::vector<std::string>{} : required_clips) {
         if (auto clip = find_clip(name)) {
             clips.push_back(std::move(*clip));
         }
@@ -4474,7 +4527,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
     // does (game/rendering/soldier.gd plays them by name). A body the
     // humanoid mapping doesn't fit (General Grievous: no spine bones) gets none.
     size_t galaxies_clips = 0;
-    if (const std::string swg_dir = option(args, "--swg"); !swg_dir.empty() && !walker_body) {
+    if (const std::string swg_dir = option(args, "--swg"); !swg_dir.empty() && !walker_body && !saber_only) {
         std::vector<std::string> wanted = swg::galaxies_body_clips();
         if (const std::string clips_from = option(args, "--clips-from"); !clips_from.empty()) {
             swg::add_clips_from_ini(wanted, clips_from);
