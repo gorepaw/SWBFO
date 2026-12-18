@@ -30,6 +30,7 @@ extends RefCounted
 const EmoteClips = preload("res://rendering/emote_clips.gd")
 const SaberBlades = preload("res://rendering/saber_blades.gd")
 const MultiScanner = preload("res://rendering/multi_scanner.gd")
+const MeleeSounds = preload("res://audio/melee_sounds.gd")
 const BareHands = preload("res://rendering/bare_hands.gd")
 const PROPS_PATH := "res://items/held_props.ini"
 const IDLE := &"human_rifle_stand_idle_emote_full"
@@ -237,6 +238,7 @@ const COMBO_PROBE := &"vader_sabre_stand_attack1a_full"  # only in a species' me
 const SABER_HUM := "com_inf_saber_ambient"
 const SABER_ON := "com_inf_saber_on"
 const SABER_OFF := "com_inf_saber_off"
+const SABER_BLOCK := "imp_weap_lightsabre_block"  # a combo's guard (its DEFLECT states)
 const COMBO_SNAP := 0.1   # s a combo clip may run ahead of or behind the snapshots' time
 const BLOCK_BLEND := 10.0  # per second, the guard going up or down
 # m/s Galaxies' walk back and crouch walk play at their own pace (the run's:
@@ -1600,7 +1602,13 @@ func _saber_sounds(state: Dictionary) -> void:
 		_combo_sound_key = _combo_key
 		var sound := str(state.get("combo_sound", ""))
 		if sound != "" and _combo_key != "":
-			_sound_here(sound)
+			if str(state.get("saber", "")) != "":
+				_sound_here(sound)
+			elif sound != SABER_BLOCK:
+				# Any other blade (a vibroblade, a sword, an axe; bug report 70):
+				# Galaxies' swing of its weapon, not the saber's; its guard silent.
+				_file_here(MeleeSounds.swing_path(MeleeSounds.kind_of(_wanted_weapon, _anim_set)))
+
 
 
 func _sound_here(sound: String) -> void:
@@ -1608,6 +1616,14 @@ func _sound_here(sound: String) -> void:
 	if camera != null:
 		audio.play_3d(sound, model.global_position + Vector3(0, 1.2, 0), camera.global_position,
 				GHOST_VOLUME if ghost else 1.0)
+
+
+# A Galaxies sample (res:// path) played where it stands ("" none).
+func _file_here(path: String) -> void:
+	var camera := model.get_viewport().get_camera_3d() if model.is_inside_tree() else null
+	if camera != null and path != "":
+		audio.play_file_3d(path, model.global_position + Vector3(0, 1.2, 0), camera.global_position,
+				linear_to_db(GHOST_VOLUME) if ghost else 0.0)
 
 
 func _swing_time() -> float:
@@ -2021,6 +2037,12 @@ func _hold_point(bone: String = "hold_r") -> Node3D:
 			skeleton.add_child(attachment)
 			return attachment
 	return null
+
+
+# Whether its melee weapon swings by a Battlefront II combo it draws: each
+# of the combo's states then sounds its swing (_saber_sounds), not its shots.
+func swings_by_combo() -> bool:
+	return _combo_on
 
 
 # Whether a lit lightsaber is in hand (saber_blades.gd).

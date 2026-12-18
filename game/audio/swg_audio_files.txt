@@ -83,6 +83,25 @@ sample/wep_blunt_vibro_hit_flesh.wav
 sample/wep_knuckler_hit_flesh.wav
 sample/pl_punch_lt_hit_flesh.wav
 sample/pl_punch_hv_hit_flesh.wav
+# Melee weapons' swings and their hits on metal (a droid), as each weapon's
+# client data file names them (game/audio/melee_sounds.gd); the mace's hits
+# (a baton's, a wooden staff's) on flesh.
+sample/wep_lrg_sharp_miss.wav
+sample/wep_lrg_blunt_miss.wav
+sample/wep_sml_sharp_miss.wav
+sample/wep_sml_blunt_miss.wav
+sample/wep_swing_knife.wav
+sample/wep_swing_knife_2.wav
+sample/pl_swing_fist_01.wav
+sample/pl_swing_fist_02.wav
+sample/wep_mace_hit_flesh.wav
+sample/wep_edged_vibro_hit_metal.wav
+sample/wep_sm_blade_hit_metal.wav
+sample/wep_lg_blade_hit_metal.wav
+sample/wep_blunt_vibro_hit_metal.wav
+sample/wep_knuckler_hit_metal.wav
+sample/pl_punch_lt_hit_metal.wav
+sample/pl_punch_hv_hit_metal.wav
 
 # Musicians' songs (game/rendering/field_effects.gd; core/performance.h): each song's
 # main loop for each family of instruments (shorn: the Slitherhorn's, khorn: the

@@ -51,6 +51,7 @@ const SHIP_TAG_OVER := 2.0  # m over a starfighter's top its insignia stands (AS
 const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
+const MeleeSounds = preload("res://audio/melee_sounds.gd")
 const WorldAudio = preload("res://audio/world_audio.gd")
 const Settings = preload("res://ui/settings.gd")
 const PauseMenu = preload("res://ui/pause_menu.gd")
@@ -78,7 +79,6 @@ const ZOOM_RATE := 12.0
 const BUG_SHOT_MAX := 512 * 1024  # a bug report's screenshot, at most (core/persistence.h max_bug_shot)
 const AIM_DISTANCE := 40.0
 const UNARMED_WEAPON := "swg_unarmed"  # core unarmed_weapon_name: fists, in an empty hand slot
-const MELEE_HIT_DIR := "res://imported_assets/audio/swg"
 # Battlefront II's lightsaber striking flesh, and turning a bolt (docs/JEDI.md J3c).
 const SABER_HIT := "imp_weap_lightsabre_hit"
 const SABER_DEFLECT := "imp_weap_lightsabre_deflect"
@@ -88,13 +88,6 @@ const SABER_REACH := 4.5  # m: a lit saber's hit from farther off is a bolt it s
 const FORCE_SOUNDS := {0: "force_push_fire", 1: "force_pull_fire", 2: "force_choke_fire",
 		3: "force_lightning_fire", 4: "saber_throw"}
 const FORCE_EFFECTS := {0: "com_sfx_forcepushed", 1: "com_sfx_forcepulled", 3: "com_sfx_weap_emp_exp_sm"}
-# What a melee weapon's name or model says -> its hit sound (else a blade's).
-const MELEE_HIT_SOUNDS := [
-	["knuckler", "wep_knuckler_hit_flesh.wav"],
-	["baton,club,mace,staff,stick,lance,blunt,hammer", "wep_blunt_vibro_hit_flesh.wav"],
-	["knife,dagger,survival,ryyk", "wep_sm_blade_hit_flesh.wav"],
-	["unarmed,fist,brawl", "pl_punch_lt_hit_flesh.wav"],
-]
 # Riding (_reticle_point): the farthest the reticle's point is looked for, m;
 # how near its line a soldier is under it; and gravity (m/s^2) for a shell's arc.
 const RETICLE_REACH := 400.0
@@ -3049,17 +3042,18 @@ func _update_events() -> void:
 			if victim != null:
 				victim.flinch()
 			# A melee hit landing (anyone's: yours, a creature's, a bandit's):
-			# Galaxies' sound of that weapon striking flesh, or a lightsaber's.
+			# Galaxies' sound of that weapon striking flesh (a droid: metal), or
+			# a lightsaber's.
 			var striker := _soldier_of(int(event["attacker"]))
 			if striker != null and victim != null and striker.has_saber() and _audio != null \
 					and striker.model.global_position.distance_to(victim.model.global_position) < SABER_REACH:
 				_audio.play_3d(SABER_HIT, victim.model.global_position + Vector3.UP, _camera.global_position)
-			var thud := "" if striker != null and striker.has_saber() else _melee_hit_sound(int(event["attacker"]))
+			var thud := "" if striker != null and striker.has_saber() else _melee_hit_sound(int(event["attacker"]), vid)
 			if thud != "" and _audio != null:
 				var at: Vector3 = _camera.global_position
 				if victim != null:
 					at = victim.model.global_position + Vector3.UP
-				_audio.play_file_3d(MELEE_HIT_DIR.path_join(thud), at, _camera.global_position)
+				_audio.play_file_3d(thud, at, _camera.global_position)
 			if _audio != null and _elapsed - float(_hurt_vo_cd.get(vid, -10.0)) >= 1.0:
 				var vside := _battle_ui.side_code(_entity_team(vid))
 				if vside != "" and vside != "cis" and victim != null:
@@ -3109,41 +3103,33 @@ func _update_events() -> void:
 		_battle_ui.push_hud_message(event, _client)
 
 
-# The melee hit sound (a file of MELEE_HIT_DIR) for a hit by `attacker`, or ""
-# when it isn't a melee hit: by what they hold (a creature's bite and claws
-# are a heavy punch's).
-func _melee_hit_sound(attacker: int) -> String:
+# The melee hit sound (a Galaxies sample's res:// path) for a hit by
+# `attacker` on `victim`, or "" when it isn't a melee hit or it's a
+# lightsaber's: its weapon's hit as Galaxies has it (game/audio/
+# melee_sounds.gd; a creature's bite and claws a heavy punch's), on metal
+# when it strikes a droid (the Separatists' soldiers).
+func _melee_hit_sound(attacker: int, victim: int) -> String:
 	if attacker == 0:
 		return ""
-	var held := ""
+	var kind := ""
 	if attacker == _client.get_entity_id():
 		var own: Dictionary = _client.get_presented()
 		var weapon := _held_weapon(own)
-		if str(weapon.get("projectile", "")) != "melee":
+		if str(weapon.get("projectile", "")) != "melee" or str(own.get("saber", "")) != "":
 			return ""
-		held = (str(weapon.get("name", "")) + " " + str(weapon.get("held_model", "")) + " " +
-				str(weapon.get("anim_set", ""))).to_lower()
+		kind = MeleeSounds.kind_of(str(weapon.get("held_model", "")), str(weapon.get("anim_set", "")))
 	else:
-		var found := false
 		for remote: Dictionary in _client.get_remotes():
 			if int(remote["id"]) != attacker:
 				continue
-			found = true
 			if int(remote.get("actor_kind", 0)) == 2:
-				return "pl_punch_hv_hit_flesh.wav"
-			var anim := str(remote.get("anim_set", ""))
-			if not anim.begins_with("melee"):
-				return ""
-			var model := str(remote.get("weapon_model", ""))
-			held = (("unarmed" if model == "none" else model) + " " + anim).to_lower()
+				kind = "creature"
+			elif str(remote.get("anim_set", "")).begins_with("melee") and str(remote.get("saber", "")) == "":
+				kind = MeleeSounds.kind_of(str(remote.get("weapon_model", "")), str(remote.get("anim_set", "")))
 			break
-		if not found:
+		if kind == "":
 			return ""
-	for pair: Array in MELEE_HIT_SOUNDS:
-		for word: String in (pair[0] as String).split(","):
-			if word in held:
-				return pair[1]
-	return "wep_lg_blade_hit_flesh.wav" if "melee_2h" in held else "wep_edged_vibro_hit_flesh.wav"
+	return MeleeSounds.hit_path(kind, _battle_ui.side_code(_entity_team(victim)) == "cis")
 
 
 # A Force power (an event's): its sound from its user as it's used; its
@@ -3220,7 +3206,7 @@ func _update_bolts(delta: float) -> void:
 		var shot_volume := _shot_volume(shot)  # (a spectator's: quiet, bug report 56)
 		if str(shot.get("projectile", "")) == "melee":
 			if _audio != null:
-				_audio.play_2d(str(shot.get("fire_sound", "")), shot_volume)
+				_own_swing_sound(shot, own_soldier, shot_volume)
 			continue
 		var dirs: Array = shot["directions"]
 		if not dirs.is_empty():
@@ -3365,6 +3351,21 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 	if bolt["kind"] != "grenade":
 		_effects.spawn_muzzle_flash(muzzle, bolt["velocity"], bolt)
 	return {"origin": origin, "offset": muzzle - origin}
+
+
+# Your own melee swing's sound: a lightsaber's its shot's (its combo's states
+# sound its swings, soldier.gd); any other weapon's Galaxies' swing of it
+# (bug report 70), here unless its combo swings it (soldier.gd sounds each of
+# its states the same way).
+func _own_swing_sound(shot: Dictionary, own_soldier: Soldier, volume: float) -> void:
+	var own: Dictionary = _client.get_presented()
+	if str(own.get("saber", "")) != "":
+		_audio.play_2d(str(shot.get("fire_sound", "")), volume)
+	elif own_soldier == null or not own_soldier.swings_by_combo():
+		var kind := MeleeSounds.kind_of(str(shot.get("held_model", "")), str(own.get("anim_set", "")))
+		var path := MeleeSounds.swing_path(kind)
+		if path != "":
+			_audio.play_file_2d(path, linear_to_db(volume))
 
 
 # A placed trap's shot: from the trap (just above it), which turns to face
