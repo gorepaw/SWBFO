@@ -2,6 +2,7 @@
 // and writes the model as glTF.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -73,11 +74,14 @@ Bytes words(std::initializer_list<uint32_t> values) {
 // A quad as a 4-index strip: (0,1,2) then (2,1,3). Vertices: position,
 // normal (+Y), static lighting (D3D color), texcoords; preceded by a
 // compressed copy that must be ignored.
-Bytes model() {
+// Upright: the quad stands in the x-y plane instead (a wall, facing +z).
+Bytes model(const char* name = "test_prop", bool upright = false) {
     Bytes vertices = words({4, 36, 0x322});  // count, stride, position | normal | static lighting | texcoords
     const float corners[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
     for (const auto& c : corners) {
-        for (const float v : {c[0] + 2, 0.5f, c[1], 0.0f, 1.0f, 0.0f}) {
+        const std::initializer_list<float> flat{c[0] + 2, 0.5f, c[1], 0.0f, 1.0f, 0.0f};
+        const std::initializer_list<float> wall{c[0] + 2, c[1], 0.5f, 0.0f, 0.0f, 1.0f};
+        for (const float v : upright ? wall : flat) {
             put(vertices, v);
         }
         for (const uint8_t b : {uint8_t(10), uint8_t(20), uint8_t(30), uint8_t(0)}) {  // B, G, R, A
@@ -103,7 +107,7 @@ Bytes model() {
                                 chunk("TNAM", tnam), chunk("IBUF", indices),
                                 chunk("VBUF", join({words({4, 16, 0x1000 | 0x22}), Bytes(64, 0)})),
                                 chunk("VBUF", vertices), chunk("BNAM", text("child"))});
-    return chunk("modl", join({chunk("NAME", text("test_prop")), chunk("segm", segment)}));
+    return chunk("modl", join({chunk("NAME", text(name)), chunk("segm", segment)}));
 }
 
 // root at the origin; child at (2, 2, 3) turned 90 degrees about y (its x
@@ -186,7 +190,11 @@ Bytes collision() {
     const Bytes crate = chunk("prim", join({chunk("INFO", join({text("test_crate"), words({2})})),
                                             primitive("p_crate", "root", 4, 0.5f, 0.5f, 0.5f),
                                             primitive("p_v-ramp", "root", 4, 2, 1, 2)}));
-    return join({coll, prim, crate});
+    // A ball (a sphere: shape 0, one radius) and a stray shape 3 with no size.
+    const Bytes ball = chunk("prim", join({chunk("INFO", join({text("test_ball"), words({2})})),
+                                           primitive("p_ball", "root", 0, 2, 0, 0),
+                                           primitive("p_stray", "root", 3, 0, 0, 0)}));
+    return join({coll, prim, crate, ball});
 }
 
 void test_collision() {
@@ -263,6 +271,35 @@ void test_collision() {
         CHECK(triangles[i].soldiers && triangles[i].ordnance);
     }
     CHECK(low == -1.0f);
+    // The ball: 6 rings of 8 sides (degenerate ones at the poles included),
+    // 2 m round its middle 1 m up: -1..3; the stray adds nothing.
+    const std::vector<CollisionTriangle> ball = model_collision(library, "test_ball");
+    CHECK(ball.size() == 6 * 8 * 2);
+    low = 1e9f, high = -1e9f;
+    for (const CollisionTriangle& t : ball) {
+        for (const auto& p : {t.a, t.b, t.c}) {
+            low = std::min(low, p[1]);
+            high = std::max(high, p[1]);
+        }
+    }
+    CHECK(std::abs(low + 1) < 1e-5f && std::abs(high - 3) < 1e-5f);
+}
+
+// The walls a model draws: an upright quad's two triangles, both ways
+// round, stopping soldiers only; a flat one (a floor) gives none.
+void test_drawn_walls() {
+    const Bytes file = chunk("ucfb", join({skeleton(), model(), model("test_wall", true)}));
+    AssetLibrary library;
+    library.add(file);
+    CHECK(drawn_walls(library, "test_prop").empty());
+    const std::vector<CollisionTriangle> walls = drawn_walls(library, "test_wall");
+    CHECK(walls.size() == 4);
+    for (const CollisionTriangle& t : walls) {
+        CHECK(t.soldiers && !t.ordnance && !t.vehicles);
+        CHECK(t.a[2] == 0.5f && t.b[2] == 0.5f && t.c[2] == 0.5f);
+    }
+    CHECK(walls[0].b == walls[1].c && walls[0].c == walls[1].b);
+    CHECK(drawn_walls(library, "no_such_model").empty());
 }
 
 void test_model() {
@@ -328,6 +365,7 @@ int main() {
     try {
         test_model();
         test_collision();
+        test_drawn_walls();
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         ++failures;

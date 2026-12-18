@@ -132,6 +132,12 @@ struct CollisionUse {
 CollisionUse collision_use(const OdfClass& resolved);
 std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std::string_view model,
                                                const CollisionUse& use = {});
+// A model's drawn walls (its faces steeper than 60 degrees, but not glowing,
+// light or energy surfaces), in its model space, both ways round, stopping
+// soldiers only: for a model whose collision leaves out walls it draws
+// (Tantive IV's escape pods' hulls), where soldiers walked through them off
+// the ship (export-map --drawn-walls).
+std::vector<CollisionTriangle> drawn_walls(const AssetLibrary& library, std::string_view model);
 
 // Writes a texture as a PNG. False if the library doesn't have it or no
 // stored format can be decoded.

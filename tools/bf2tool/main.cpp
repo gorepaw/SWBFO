@@ -66,7 +66,7 @@ constexpr const char* usage = R"(usage:
                      [--fly-height <min>,<max>] [--extents <half>] [--score-limit <points>]
                      [--shield <ctrl>=<targets>]... [--link <src>=<targets>]...
                      [--turret-mainframe <obj>=<turrets>]... [--kill-turrets <obj>=<turrets>]...
-                     [--system <obj>=<team>:<kind>:<points>:<label>]...
+                     [--system <obj>=<team>:<kind>:<points>:<label>]... [--drawn-walls <model>]...
   bf2tool export-hud <_lvl_pc dir> -o <out dir>
   bf2tool export-loadscreens <_lvl_pc dir> -o <out dir>
   bf2tool export-effects <_lvl_pc dir> -o <out dir> [--map <map>]...
@@ -1520,6 +1520,9 @@ std::string json_string(const std::string& text) {
 // --drop-boundary <path> leaves a boundary path out (the Death Star's cuts
 // through the station's south end, where two of its posts are; sealed,
 // with its falls death regions, it needs none).
+// --drawn-walls <model> adds the walls a model draws to its collision, for
+// soldiers (drawn_walls): Battlefront's own leaves some out, and soldiers
+// walked through them off the map (Tantive IV's escape pods, bug report 75).
 int cmd_export_map(const std::vector<std::string>& args) {
     if (args.size() < 4 || args[2] != "-o") {
         std::cerr << usage;
@@ -1536,6 +1539,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
     std::vector<std::string> opened;
     std::vector<std::string> disabled;
     std::vector<std::string> dropped_boundaries;
+    std::vector<std::string> drawn_wall_models;  // --drawn-walls (lowercase)
     std::optional<std::array<double, 2>> fly_height;
     double world_extents = 0;
     int score_limit = 0;
@@ -1640,6 +1644,8 @@ int cmd_export_map(const std::vector<std::string>& args) {
             disabled.push_back(lowercase(args[i + 1]));
         } else if (args[i] == "--drop-boundary") {
             dropped_boundaries.push_back(lowercase(args[i + 1]));
+        } else if (args[i] == "--drawn-walls") {
+            drawn_wall_models.push_back(lowercase(args[i + 1]));
         } else if (args[i] == "--team") {
             const size_t eq = args[i + 1].find('=');
             if (eq == std::string::npos) {
@@ -2469,7 +2475,14 @@ int cmd_export_map(const std::vector<std::string>& args) {
                     }
                     auto shape = shapes.find(key);
                     if (shape == shapes.end()) {
-                        shape = shapes.emplace(key, model_collision(library, *geometry, use)).first;
+                        std::vector<CollisionTriangle> triangles = model_collision(library, *geometry, use);
+                        if (std::find(drawn_wall_models.begin(), drawn_wall_models.end(), lowercase(*geometry)) !=
+                            drawn_wall_models.end()) {
+                            const std::vector<CollisionTriangle> walls = drawn_walls(library, *geometry);
+                            std::cerr << std::format("drawn walls: {} triangles for {}\n", walls.size(), *geometry);
+                            triangles.insert(triangles.end(), walls.begin(), walls.end());
+                        }
+                        shape = shapes.emplace(key, std::move(triangles)).first;
                     }
                     // Doors (class "door": Polis Massa's) open as soldiers
                     // come (core::Door); soldiers pass them, so their

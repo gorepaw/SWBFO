@@ -158,12 +158,15 @@ std::vector<std::array<Point, 3>> tessellate(const CollisionPrimitive& primitive
             out.push_back({Point{0, half, 0}, rim(i, half), rim(i + 1, half)});
             out.push_back({Point{0, -half, 0}, rim(i + 1, -half), rim(i, -half)});
         }
-    } else if (primitive.shape == CollisionPrimitive::sphere) {
+    } else if (primitive.shape == CollisionPrimitive::sphere || primitive.shape == CollisionPrimitive::ellipsoid) {
+        // A sphere's one radius, or an ellipsoid's three (a walker's feet).
+        const bool sphere = primitive.shape == CollisionPrimitive::sphere;
+        const float rx = s[0], ry = sphere ? s[0] : s[1], rz = sphere ? s[0] : s[2];
         constexpr int rings = 6, sides = 8;
         const auto at = [&](int ring, int side) {
             const double polar = 3.14159265358979 * ring / rings, around = 2 * 3.14159265358979 * side / sides;
-            return Point{float(s[0] * std::sin(polar) * std::cos(around)), float(s[0] * std::cos(polar)),
-                         float(s[0] * std::sin(polar) * std::sin(around))};
+            return Point{float(rx * std::sin(polar) * std::cos(around)), float(ry * std::cos(polar)),
+                         float(rz * std::sin(polar) * std::sin(around))};
         };
         for (int ring = 0; ring < rings; ++ring) {
             for (int side = 0; side < sides; ++side) {
@@ -232,6 +235,42 @@ std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std:
             for (const auto& t : tessellate(primitive)) {
                 out.push_back({place.apply(t[0]), place.apply(t[1]), place.apply(t[2]), soldiers, ordnance, vehicles});
             }
+        }
+    }
+    return out;
+}
+
+std::vector<CollisionTriangle> drawn_walls(const AssetLibrary& library, std::string_view model) {
+    std::vector<CollisionTriangle> out;
+    const UcfbNode* modl = library.model(model);
+    if (modl == nullptr) {
+        return out;
+    }
+    const Model drawn = read_model(*modl);
+    const Skeleton skeleton = library.read_skeleton_of(drawn.name);
+    // Light, glow and moving surfaces (beams, screens, energy) aren't walls.
+    constexpr uint32_t not_solid =
+        material_glow | material_additive | material_scrolling | material_energy | material_animated;
+    for (const ModelSegment& segment : drawn.segments) {
+        if ((segment.flags & not_solid) != 0 || !segment.vertex_bones.empty()) {
+            continue;
+        }
+        const Transform bone = skeleton.model_transform(segment.bone);
+        for (size_t i = 0; i + 2 < segment.triangles.size(); i += 3) {
+            const Point a = bone.apply(segment.positions[segment.triangles[i]]);
+            const Point b = bone.apply(segment.positions[segment.triangles[i + 1]]);
+            const Point c = bone.apply(segment.positions[segment.triangles[i + 2]]);
+            const double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+            const double vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+            const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            const double length = std::sqrt(nx * nx + ny * ny + nz * nz);
+            // Steeper than 60 degrees: walls, not floors, ramps or ceilings.
+            if (length < 1e-6 || std::abs(ny) / length > 0.5) {
+                continue;
+            }
+            // Both ways round: met from either side.
+            out.push_back({a, b, c, true, false, false});
+            out.push_back({a, c, b, true, false, false});
         }
     }
     return out;

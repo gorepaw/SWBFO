@@ -735,7 +735,12 @@ def run(steps, log_dir):
 # lightsaber's blade runs along its hp_fire's z), a double saber's hp_fire1
 # and hp_fire2, and a lightsaber's blades, combo and sounds with its blade
 # textures (docs/JEDI.md, J3). export-audio 4: the lightsabers' sounds.
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
+# bf2tool export-map 6: collision spheres (shape 0: Mos Eisley's domes,
+# Felucia's plants and wrecks, Utapau's columns) and ellipsoids were left out;
+# --drawn-walls gives a model the walls it draws where Battlefront's
+# collision has none (Tantive IV's escape pods and front deck: soldiers
+# walked through them off the ship, bug report 75).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
                    "swgtool export-city": 10, "swgtool export-species": 10, "swgtool export-character": 6,

@@ -118,13 +118,16 @@ inline constexpr uint8_t collision_mask_flyer = 0x20;
 // are vehicles (v), buildings (b) and terrain (t). A name without flags stops
 // everything.
 struct CollisionPrimitive {
-    enum Shape : uint32_t { sphere = 1, cylinder = 2, box = 4 };  // ASSUMPTION: sphere (not seen yet)
+    // Spheres are 0, with only a radius (Mos Eisley's domes, Felucia's
+    // wrecks); ellipsoids 1 (walkers' feet). 3 comes with no size at all (a
+    // stray in a few models: nothing).
+    enum Shape : uint32_t { sphere = 0, ellipsoid = 1, cylinder = 2, box = 4 };
     std::string name;
     std::string parent;  // bone
     uint32_t shape = 0;
     Transform transform;  // in the parent bone's space
     // box: half extents; cylinder: radius, full height (along local y,
-    // centered); sphere: radius.
+    // centered); sphere: radius; ellipsoid: its three radii.
     std::array<float, 3> size{};
 
     bool stops(char kind) const;  // kind: 's', 'v', 'b', 'o' or 't'
