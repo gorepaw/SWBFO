@@ -153,10 +153,11 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 
 # A starfighter's (space battles): `height` straight up over it however it
 # turns and rolls, and drawn up to `max_size` m across rather than a
-# soldier's MAX_SIZE, as ships fight hundreds of meters apart.
+# soldier's MAX_SIZE, as ships fight hundreds of meters apart. `tint` as
+# show's (a city battle side's color; alpha 0: friend's or enemy's).
 func show_upright(id: int, model: Node3D, side: String, friend: bool, alive: bool, height: float,
-		scale := 1.0, max_size := MAX_SIZE) -> void:
-	show(id, model, side, friend, alive, height, Color(0, 0, 0, 0), scale)
+		scale := 1.0, max_size := MAX_SIZE, tint := Color(0, 0, 0, 0)) -> void:
+	show(id, model, side, friend, alive, height, tint, scale)
 	var tag: Dictionary = _tags.get(id, {})
 	if tag.is_empty():
 		return
@@ -166,6 +167,15 @@ func show_upright(id: int, model: Node3D, side: String, friend: bool, alive: boo
 		var follow: RemoteTransform3D = tag.get("follow")
 		if follow != null and is_instance_valid(follow):
 			follow.update_position = false  # (in the ship's own frame: it would roll with it)
+
+
+# A tag never greyed for what's in front of it (show first): a capital
+# ship's system you aim at, inside its hull (bug report 79).
+func see_through(id: int) -> void:
+	var tag: Dictionary = _tags.get(id, {})
+	if not tag.is_empty():
+		tag["through"] = true
+		tag["blocked"] = false
 
 
 # A tag's vitals (show first): health and shield left, each 0..1; < 0 for
@@ -274,7 +284,7 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var distance_squared := to.length_squared()
 		if distance_squared > far or (distance_squared > 1.0 and to.dot(ahead) < sqrt(distance_squared) * cos_view):
 			continue
-		tag["blocked"] = _blocked(raycast, eye, at)
+		tag["blocked"] = false if bool(tag.get("through", false)) else _blocked(raycast, eye, at)
 		rays -= 1
 	var flicker := 0.85 + 0.15 * sin(_time * 23.0) * sin(_time * 7.0)
 	# Zoomed in (a scope narrows the view), drawn that much smaller in the

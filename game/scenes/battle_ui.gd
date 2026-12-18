@@ -88,6 +88,7 @@ var _shield_notice := 0.0      # until we're told again
 var _aimed := {}            # what the reticle is on this frame (an aim candidate; {} nothing)
 var _part_key := ""         # the part wearing the part hologram (PART_TAG_ID; "": none)
 var _part_anchor: Node3D    # where it stands
+var _part_tags: TeamTags    # whose holograms it's among: the match's, or in the world the hub's (bug report 79)
 var _shot_target := ""      # what you last hit (its candidate key), shown for SHOT_TARGET_TIME
 var _shot_time := 0.0
 # The open world's tactical refill (status tactical_next: whole seconds to
@@ -105,6 +106,7 @@ var _was_choosing := false
 var _was_results := false
 
 var _map_meta: Dictionary = {}
+var top_cover := 0.0        # screen heights the open world's HUD covers at the top (a city battle's panel), set before each update
 var hub_ui_ref: Object      # the hub's UI, for its practice targets' readouts (null in a match)
 var remotes_ref: Dictionary = {}  # game_session's drawn people and creatures by id ({model, body: its AABB})
 var hub_markers: Array = []  # a hub's radar markers (HubUI.radar_markers), set before each update
@@ -298,6 +300,7 @@ func set_world_context(bake: String, meta: Dictionary, battlefield: Dictionary) 
 
 
 func clear_posts() -> void:
+	_forget_part_tag()
 	_team_tags = null
 	_part_key = ""
 	if _part_anchor != null and is_instance_valid(_part_anchor):
@@ -428,35 +431,46 @@ func show_ship_tag(id: int, ship: Node3D, team: int, own_team: int, friend: bool
 
 
 # The part hologram (PART_TAG_ID) over `target` if it's a ship's system or
-# a barricade with a side; else none.
+# a barricade with a side; else none. In the world (a city battle's capital
+# ships, bug report 79) among the hub's holograms, in its side's color.
 func _update_part_tag(target: Dictionary) -> void:
 	var team := int(target.get("team", -1))
-	var side := _holo_side(team) if team == 0 or team == 1 else ""
-	if _team_tags == null or _world_root == null or not bool(target.get("part", false)) or side == "":
+	var side := str(target["insignia"]) if target.has("insignia") \
+			else (_holo_side(team) if team == 0 or team == 1 else "")
+	var tags: TeamTags = _team_tags
+	if tags == null and target.has("insignia") and hub_ui_ref != null:
+		tags = hub_ui_ref.call("_world_holograms")
+	if tags == null or _world_root == null or not bool(target.get("part", false)) or side == "":
 		_forget_part_tag()
 		return
 	var key := str(target["key"])
-	if key != _part_key:
+	if key != _part_key or tags != _part_tags:
 		_forget_part_tag()
 		_part_key = key
+		_part_tags = tags
 	if _part_anchor == null or not is_instance_valid(_part_anchor):
 		_part_anchor = Node3D.new()
 		_world_root.add_child(_part_anchor)
 	_part_anchor.global_position = target["center"]
 	var half: Vector3 = (target["half"] as Vector3).abs()
-	# A capital ship's system is fought from hundreds of meters, as its ships are.
-	var far := key.begins_with("s")
-	_team_tags.show_upright(PART_TAG_ID, _part_anchor, side, bool(target["friend"]), true, half.y + PART_TAG_OVER,
-			SHIP_TAG_SCALE if far else 1.0, SHIP_TAG_MAX_SIZE if far else TeamTags.MAX_SIZE)
+	# A capital ship's system (a match's "s", a city battle's "c") is fought
+	# from hundreds of meters, as its ships are.
+	var far := key.begins_with("s") or key.begins_with("c")
+	tags.show_upright(PART_TAG_ID, _part_anchor, side, bool(target["friend"]), true, half.y + PART_TAG_OVER,
+			SHIP_TAG_SCALE if far else 1.0, SHIP_TAG_MAX_SIZE if far else TeamTags.MAX_SIZE,
+			target.get("tint", Color(0, 0, 0, 0)))
+	if far:
+		tags.see_through(PART_TAG_ID)  # (aimed at through its own hull: bug report 79)
 	var most := float(target.get("max_health", 0.0))
-	_team_tags.set_vitals(PART_TAG_ID, clampf(float(target["health"]) / most, 0.0, 1.0) if most > 0.0 else -1.0,
+	tags.set_vitals(PART_TAG_ID, clampf(float(target["health"]) / most, 0.0, 1.0) if most > 0.0 else -1.0,
 			float(target.get("shield", -1.0)))
 
 
 func _forget_part_tag() -> void:
-	if _part_key != "" and _team_tags != null:
-		_team_tags.forget(PART_TAG_ID)
+	if _part_key != "" and _part_tags != null:
+		_part_tags.forget(PART_TAG_ID)
 	_part_key = ""
+	_part_tags = null
 
 
 static func _part_name(name: String) -> String:
@@ -468,14 +482,15 @@ static func _part_name(name: String) -> String:
 
 
 # Battlefront's target readout moved down under the match's banner (bug
-# report 27: in Orbital Assault the shields' lines covered it), back up with
-# none.
+# report 27: in Orbital Assault the shields' lines covered it) or a city
+# battle's panel (top_cover), back up with neither.
 func _place_target_readout() -> void:
 	if _bf2_hud == null:
 		return
 	var screen_h := maxf(1.0, _match_label.get_viewport_rect().size.y)
 	var bottom := (_match_label.position.y + _match_label.get_content_height() + 6.0) / screen_h \
 			if _match_label.text != "" else 0.0
+	bottom = maxf(bottom, top_cover)  # under a city battle's panel too (bug report 79)
 	if bottom > TARGET_READOUT_TOP:
 		_bf2_hud.nudges[TARGET_READOUT] = Vector2(0.0, bottom - TARGET_READOUT_TOP)
 	else:
@@ -1461,6 +1476,8 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 					"health": float(dest_health[p_idx]), "max_health": float(part.get("max_health", 0.0)),
 					"range": 400.0, "margin": 2.0, "box": part.get("half_size", Vector3.ZERO),
 					"part": true, "center": part["position"], "half": part.get("half_size", Vector3.ZERO), "shield": -1.0})
+	if in_world:
+		_city_ship_candidates(client, own_side, out)
 	if in_world and hub_ui_ref != null:
 		for t: Dictionary in client.get_targets():
 			if not bool(t["alive"]):
@@ -1475,6 +1492,38 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 				out.append({"key": place["key"], "name": place["name"], "at": place["at"], "team": -1, "friend": false,
 						"hostile": false, "health": 0.0, "max_health": 0.0})
 	return out
+
+
+# A city battle's capital ships' systems (bug report 79: their state was a
+# match's only), as Orbital Assault's: aimed into one's bounds, Battlefront's
+# readout names it (the shield over it, what it costs its side) with its
+# health, and it wears its side's insignia in its color, filled with its
+# health and ringed with the shield left (_update_part_tag).
+func _city_ship_candidates(client: Object, own_side: int, out: Array) -> void:
+	if not client.has_method("get_city_battle"):
+		return
+	var battle: Dictionary = client.get_city_battle()
+	var systems: Array = battle.get("systems", [])
+	var health: PackedFloat32Array = battle.get("destructibles", PackedFloat32Array())
+	for sys: Dictionary in systems:
+		var d_idx := int(sys.get("destructible", -1))
+		if d_idx < 0 or d_idx >= health.size() or health[d_idx] <= 0.0:
+			continue
+		var side := int(sys.get("side", -1))
+		var friend := own_side >= 0 and side == own_side
+		var shield := float(sys.get("shield", -1.0))
+		var sname := str(sys.get("label", "System"))
+		if float(sys.get("tickets", 0.0)) > 0.0:
+			sname += "  (-%d reinforcements)" % roundi(float(sys["tickets"]))
+		if shield > 0.0:
+			sname += " [SHIELD %d%%]" % ceili(100.0 * shield)
+		var half: Vector3 = sys.get("half_size", Vector3.ZERO)
+		out.append({"key": "c%d" % d_idx, "name": sname, "at": sys["position"], "team": side,
+				"friend": friend, "hostile": not friend, "peaceful": false,
+				"health": float(health[d_idx]), "max_health": float(sys.get("max_health", 0.0)),
+				"range": 1400.0, "margin": 65.0, "box": half,
+				"part": true, "center": sys["position"], "half": half, "shield": shield,
+				"insignia": CityBattleHud.insignia(side), "tint": CityBattleHud.side_color(side, own_side)})
 
 
 # The world's places the reticle can name (shops, quartermasters, quest

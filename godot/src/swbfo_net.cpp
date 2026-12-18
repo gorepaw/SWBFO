@@ -2772,7 +2772,8 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
     // whether the ship's lost (C9: its systems all destroyed, its hangar
     // gone). Their parts' "destructibles" health (by the battle's numbers,
     // as the ships' "destructibles" map them; <= 0: destroyed), and their
-    // "systems" (destructible, side, label, position, half_size, max_health).
+    // "systems" (destructible, side, label, position, half_size, max_health,
+    // shield, tickets).
     const core::CityFleet* fleet = client()->city_fleet();
     godot::Array ships;
     for (const core::CityShip& s : client()->city_ships()) {
@@ -2792,6 +2793,38 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
         entry["doors"] = doors;
         entry["hangar"] = to_godot(s.hangar.position);
         entry["lost"] = fleet != nullptr && fleet->lost(s.side);
+        // Its state on the HUD (bug report 79): its shield left (0..1; 0 with
+        // its generator destroyed, -1 for none), its hull (its scored
+        // systems' health together, 0..1: at 0 the ship's lost) and its
+        // scored systems standing of all.
+        double shield_left = 0, shield_full = 0, hull_left = 0, hull_full = 0;
+        int64_t standing = 0, scored = 0;
+        if (fleet != nullptr) {
+            const core::Battlefield& field = fleet->field();
+            const std::span<const double> pools = fleet->shields();
+            for (size_t l = 0; l < field.shield_links.size() && l < pools.size(); ++l) {
+                const core::ShieldLink& link = field.shield_links[l];
+                if (link.controller < 0 || fleet->side_of(size_t(link.controller)) != s.side) continue;
+                shield_full += link.max_shield;
+                if (fleet->alive(size_t(link.controller))) shield_left += std::max(0.0, pools[l]);
+            }
+            const std::span<const float> health = fleet->health();
+            for (const core::SpaceSystem& sys : field.space_systems) {
+                if (sys.owner_team != s.side || sys.tickets <= 0 || sys.destructible < 0 ||
+                    size_t(sys.destructible) >= health.size()) {
+                    continue;
+                }
+                const double most = field.destructibles[size_t(sys.destructible)].max_health;
+                ++scored;
+                if (fleet->alive(size_t(sys.destructible))) ++standing;
+                hull_full += most;
+                hull_left += std::clamp(double(health[size_t(sys.destructible)]), 0.0, most);
+            }
+        }
+        entry["shield"] = shield_full > 0 ? shield_left / shield_full : -1.0;
+        entry["hull"] = hull_full > 0 ? hull_left / hull_full : -1.0;
+        entry["systems_up"] = standing;
+        entry["systems_total"] = scored;
         ships.push_back(entry);
     }
     out["ships"] = ships;
@@ -2810,6 +2843,20 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
             entry["position"] = to_godot(d.center);
             entry["half_size"] = to_godot(d.half_size);
             entry["max_health"] = d.max_health;
+            // The shield over it, left (0..1), while its generator stands
+            // and it has any; -1 for none (bug report 79: on its hologram).
+            double over = -1;
+            const std::span<const double> pools = fleet->shields();
+            for (size_t l = 0; l < field.shield_links.size() && l < pools.size(); ++l) {
+                const core::ShieldLink& link = field.shield_links[l];
+                if (std::find(link.targets.begin(), link.targets.end(), sys.destructible) == link.targets.end()) continue;
+                if (link.controller >= 0 && fleet->alive(size_t(link.controller)) && pools[l] > 0 && link.max_shield > 0) {
+                    over = std::clamp(pools[l] / link.max_shield, 0.0, 1.0);
+                }
+                break;
+            }
+            entry["shield"] = over;
+            entry["tickets"] = sys.tickets;  // what destroying it costs its side
             systems.push_back(entry);
         }
     }

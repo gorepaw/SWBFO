@@ -677,6 +677,7 @@ func step_frame(delta: float) -> void:
 	_battle_ui.hub_ui_ref = _hub_ui
 	_battle_ui.remotes_ref = _remotes
 	_battle_ui.driving = _driven_vehicle()
+	_battle_ui.top_cover = _city_hud.panel_bottom() if _city_hud != null else 0.0
 	_battle_ui.update_hud(_client, _weapons, _remotes.size(), _client.get_max_health(),
 			_show_stats, delta, _pause_menu != null and _pause_menu.visible,
 			_hub_ui != null and _hub_ui.is_terminal_open(), _hub_ui, _generation, _bot,

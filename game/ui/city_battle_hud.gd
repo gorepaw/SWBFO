@@ -6,6 +6,10 @@
 #     a side out struck through), and a square per post in its owner's color.
 #   - Standing in a post: Battlefront's capture display at the right of the
 #     screen (ui/capture_display.gd, bug report 42), as in queued battles.
+#   - A big town's capital ships (Part 6; bug report 79): under each side's
+#     reinforcements, its ship's shield and hull bars and its systems
+#     standing (or LOST), Battlefront's space banner in a strip; the panel
+#     shows out to the ships and past them, where their pilots fly.
 #   - Your side out (bug report 43): a line, spectating.
 #   - Farther off on the planet: one line, "Battle for Theed".
 #     (Both lines are status_lines(), stacked under the minimap by
@@ -29,6 +33,9 @@ const SIDE_COLORS := [Color(0.35, 0.85, 0.35), Color(1.0, 0.3, 0.25), Color(1.0,
 const EMPIRE_TO_ITS_OWN := Color(0.35, 0.6, 1.0)
 const NEUTRAL := Color(0.75, 0.75, 0.75)
 const NEAR_FACTOR := 1.6   # within this many area radii, the full panel
+const SHIP_REACH := 500.0  # m past a capital ship's hull the panel still shows (city_reach_past_ships)
+const SHIELD_COLOR := Color(0.35, 0.65, 1.0)  # Battlefront's shield blue (the HUD's own shield bar)
+const SHIP_ROW := 30.0     # units the ships' row adds to the panel
 const PANEL_W := 420.0
 const SERVICE_PICK := 30   # net::ServiceRequest::battle_side
 # Each side's capital ship (docs/CITY_BATTLES.md, Part 6).
@@ -168,7 +175,26 @@ func _near() -> bool:
 	if _battle.is_empty():
 		return false
 	var c: Vector3 = _battle["center"]
-	return Vector2(_own.x - c.x, _own.z - c.z).length() <= float(_battle["area_radius"]) * NEAR_FACTOR
+	var from_middle := Vector2(_own.x - c.x, _own.z - c.z).length()
+	if from_middle <= float(_battle["area_radius"]) * NEAR_FACTOR:
+		return true
+	# Up by the capital ships, where the battle's pilots fly (bug report 79:
+	# the ships hang past the area, and their state is wanted there most).
+	for ship: Dictionary in _battle.get("ships", []):
+		var at: Vector3 = ship["at"]
+		var half := ((ship["box_max"] as Vector3) - (ship["box_min"] as Vector3)) * 0.5
+		if Vector2(_own.x - at.x, _own.z - at.z).length() <= Vector2(half.x, half.z).length() * 2.0 + SHIP_REACH:
+			return true
+	return false
+
+
+# Where the panel ends, in screen heights from the top (0: none drawn), for
+# what would sit under it: Battlefront's target readout (battle_ui.gd).
+func panel_bottom() -> float:
+	if not visible or covered or _battle.is_empty() or not _near():
+		return 0.0
+	var rows := 78.0 + (SHIP_ROW if not (_battle.get("ships", []) as Array).is_empty() else 0.0)
+	return (4.0 + rows + 4.0) / Bf2Art.FONT_REFERENCE
 
 
 func _paint() -> void:
@@ -211,7 +237,10 @@ func _clock(seconds: float) -> String:
 
 func _paint_panel() -> void:
 	var own_side := int(_status.get("pvp_side", -1))
-	var box := Rect2((size.x - PANEL_W * u) * 0.5, 4 * u, PANEL_W * u, 78 * u)
+	var ships := {}  # side -> its capital ship
+	for ship: Dictionary in _battle.get("ships", []):
+		ships[int(ship.get("side", -1))] = ship
+	var box := Rect2((size.x - PANEL_W * u) * 0.5, 4 * u, PANEL_W * u, (78.0 + (SHIP_ROW if not ships.is_empty() else 0.0)) * u)
 	draw_rect(box, Color(0.04, 0.06, 0.1, 0.72))
 	frame(box, "border_popup")
 	var phase := str(_battle.get("phase", ""))
@@ -241,7 +270,10 @@ func _paint_panel() -> void:
 		if i < fighters.size():
 			text("gamefont_tiny", "%d" % int(fighters[i]), Vector2(x + col_w - 12 * u, y + 15 * u), "Right", DIM, 0.75)
 		if i == own_side:
-			draw_rect(Rect2(x - 3 * u, y - 1 * u, col_w - 6 * u, 32 * u), Color(color, 0.12))
+			draw_rect(Rect2(x - 3 * u, y - 1 * u, col_w - 6 * u, 32 * u + (SHIP_ROW * u if ships.has(i) else 0.0)),
+					Color(color, 0.12))
+		if ships.has(i):
+			_paint_ship(ships[i], Rect2(x, y + 32 * u, col_w - 12 * u, SHIP_ROW * u - 4 * u), color)
 	# The posts: a square each in its owner's color (a capture under way: its charge).
 	var posts: Array = _battle.get("posts", [])
 	var sq := 10.0 * u
@@ -262,6 +294,38 @@ func _paint_panel() -> void:
 					_color(int(p["holder"])))
 		if bool(p.get("contested", false)):
 			draw_rect(r, Color(1, 1, 1, 0.9), false, 1.5)
+
+
+# A side's capital ship under its column (bug report 79): its shield (blue)
+# and hull (its side's color) as Battlefront's bars, and its systems standing
+# of all; LOST once they're all gone. `r`: where, `color`: its side's.
+func _paint_ship(ship: Dictionary, r: Rect2, color: Color) -> void:
+	var side := int(ship.get("side", -1))
+	var ship_name: String = SHIPS[side] if side >= 0 and side < SHIPS.size() else "Capital ship"
+	if bool(ship.get("lost", false)):
+		text("gamefont_tiny", fit_text("gamefont_tiny", ship_name, r.size.x, 0.7), r.position, "Left", DIM, 0.7)
+		text("gamefont_tiny", "SHIP LOST", r.position + Vector2(0, 11 * u), "Left", Color(1.0, 0.45, 0.35), 0.85)
+		return
+	var shield := float(ship.get("shield", -1.0))
+	var hull := float(ship.get("hull", -1.0))
+	var label_w := 27.0 * u
+	var bar_h := 4.0 * u
+	var rows := [["SHIELD", shield, SHIELD_COLOR], ["HULL", hull, color]]
+	for k in rows.size():
+		var value := float(rows[k][1])
+		var y := r.position.y + 1 * u + k * 8 * u
+		text("gamefont_tiny", str(rows[k][0]), Vector2(r.position.x, y - 2 * u), "Left", DIM, 0.6)
+		var bar := Rect2(r.position.x + label_w, y, r.size.x - label_w, bar_h)
+		draw_rect(bar.grow(1 * u), Color(0, 0, 0, 0.7))
+		if value > 0.0:
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(value, 0.0, 1.0), bar.size.y)), rows[k][2])
+		elif k == 0 and value == 0.0:
+			text("gamefont_tiny", "DOWN", Vector2(bar.end.x, y - 2 * u), "Right", Color(1.0, 0.45, 0.35), 0.6)
+	var up := int(ship.get("systems_up", 0))
+	var total := int(ship.get("systems_total", 0))
+	if total > 0:
+		text("gamefont_tiny", "SYSTEMS %d/%d" % [up, total], Vector2(r.position.x, r.position.y + 16 * u), "Left",
+				TEXT if up == total else ACCENT, 0.6)
 
 
 func _paint_pick() -> void:
