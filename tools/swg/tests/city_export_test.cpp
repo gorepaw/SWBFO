@@ -20,6 +20,7 @@
 #include "swg/gltf.h"
 #include "swg/object_template.h"
 #include "swg/particle_effect.h"
+#include "swg/static_mesh.h"
 #include "swg/texture_renderer.h"
 #include "swg/tre_archive.h"
 #include "swg/tre_library.h"
@@ -664,6 +665,105 @@ void test_particle_effect() {
     CHECK(threw);
 }
 
+// A drawn mesh (glTF space given, stored as Galaxies keeps it: x mirrored).
+StaticMesh drawn_mesh(const std::vector<std::array<Vec3, 3>>& triangles) {
+    StaticMesh mesh;
+    StaticMesh::Part part;
+    for (const auto& t : triangles) {
+        for (const Vec3& v : t) {
+            part.indices.push_back(uint32_t(part.positions.size()));
+            part.positions.push_back(to_gltf(v));
+        }
+    }
+    mesh.parts.push_back(std::move(part));
+    return mesh;
+}
+
+// An upright box's faces (drawn or solid), x0..x1 by z0..z1, y0..y1.
+std::vector<std::array<Vec3, 3>> box(float x0, float x1, float y0, float y1, float z0, float z1) {
+    const Vec3 c[8] = {{x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1},
+                       {x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1}};
+    const int faces[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    std::vector<std::array<Vec3, 3>> out;
+    for (const auto& f : faces) {
+        out.push_back({c[f[0]], c[f[1]], c[f[2]]});
+        out.push_back({c[f[0]], c[f[2]], c[f[3]]});
+    }
+    return out;
+}
+
+// An uncrossable floor edge's wall as add_floor_collision makes it: four
+// triangles, both ways, `height` up.
+void edge_wall(std::vector<std::array<Vec3, 3>>& walls, Vec3 p, Vec3 q, float height) {
+    const Vec3 up{0, height, 0};
+    walls.push_back({p, q, q + up});
+    walls.push_back({p, q + up, p + up});
+    walls.push_back({p, q + up, q});
+    walls.push_back({p, p + up, q + up});
+}
+
+float top_of(const std::vector<std::array<Vec3, 3>>& triangles) {
+    float top = -1e30f;
+    for (const auto& t : triangles) {
+        for (const Vec3& v : t) top = std::max(top, v.y);
+    }
+    return top;
+}
+
+// Bug reports 54 and 57: a shuttleport's floor-edge walls stood 3 m over a
+// knee-high kerb, and over the open edge of its walkway.
+void test_clip_walls_to_drawn() {
+    // A 10 m floor at 0, a 0.4 m kerb along its z = 0 edge, a 3 m wall drawn
+    // along its x = 10 edge, nothing over its z = 10 edge.
+    std::vector<std::array<Vec3, 3>> drawn_tris = {{Vec3{0, 0, 0}, Vec3{10, 0, 10}, Vec3{10, 0, 0}},
+                                                   {Vec3{0, 0, 0}, Vec3{0, 0, 10}, Vec3{10, 0, 10}}};
+    for (const auto& t : box(0, 10, 0, 0.4f, -0.2f, 0.2f)) drawn_tris.push_back(t);
+    for (const auto& t : box(9.8f, 10.2f, 0, 3, 0, 10)) drawn_tris.push_back(t);
+    const DrawnPoints drawn(drawn_mesh(drawn_tris));
+    CHECK(std::abs(drawn.top(5, 0, -1, 4) - 0.4f) < 0.01f);
+    CHECK(drawn.top(5, 20, -1, 4) == -1);
+    CHECK(drawn.near(Vec3{5, 0, 5}, 0.5f) && !drawn.near(Vec3{5, 2, 5}, 0.5f));
+
+    std::vector<std::array<Vec3, 3>> walls;
+    edge_wall(walls, {0, 0, 0}, {10, 0, 0}, 3);    // the kerb's
+    edge_wall(walls, {10, 0, 0}, {10, 0, 10}, 3);  // the drawn wall's
+    edge_wall(walls, {10, 0, 10}, {0, 0, 10}, 3);  // the open edge's
+    walls.push_back({Vec3{20, 0, 0}, Vec3{21, 0, 0}, Vec3{21, 1, 0}});  // not an edge's: kept
+    CHECK(clip_walls_to_drawn(walls, drawn) == 2);
+    CHECK(walls.size() == 9);
+    // The kerb's comes down to 0.4 m, the drawn wall's stays 3 m.
+    std::vector<std::array<Vec3, 3>> kerb(walls.begin(), walls.begin() + 4);
+    std::vector<std::array<Vec3, 3>> drawn_wall(walls.begin() + 4, walls.begin() + 8);
+    CHECK(std::abs(top_of(kerb) - 0.4f) < 0.05f);
+    CHECK(top_of(drawn_wall) == 3);
+    CHECK(walls.back()[2].y == 1);
+    // Nothing drawn at all: every edge wall goes.
+    std::vector<std::array<Vec3, 3>> alone;
+    edge_wall(alone, {0, 0, 0}, {10, 0, 0}, 3);
+    CHECK(clip_walls_to_drawn(alone, DrawnPoints(StaticMesh{})) == 1 && alone.empty());
+}
+
+// Bug report 57: a solid box standing well over the block it bounds.
+void test_clip_solids_to_drawn() {
+    // Drawn: a block 1 m high (0..2 by 0..2) and a post 3 m high (5..5.4).
+    std::vector<std::array<Vec3, 3>> drawn_tris = box(0, 2, 0, 1, 0, 2);
+    for (const auto& t : box(5, 5.4f, 0, 3, 0, 0.4f)) drawn_tris.push_back(t);
+    const DrawnPoints drawn(drawn_mesh(drawn_tris));
+
+    std::vector<std::array<Vec3, 3>> solids = box(0, 2, 0, 3.5f, 0, 2);  // 2.5 m over the block
+    for (const auto& t : box(5, 5.4f, 0, 3, 0, 0.4f)) solids.push_back(t);  // the post's own
+    for (const auto& t : box(10, 12, 0, 3, 10, 12)) solids.push_back(t);   // over nothing
+    // A lone upright face (no footprint), over nothing: left as it is.
+    solids.push_back({Vec3{20, 0, 0}, Vec3{22, 0, 0}, Vec3{22, 3, 0}});
+    CHECK(clip_solids_to_drawn(solids, drawn) == 2);
+    CHECK(solids.size() == 12 + 12 + 1);
+    const std::vector<std::array<Vec3, 3>> block(solids.begin(), solids.begin() + 12);
+    const std::vector<std::array<Vec3, 3>> post(solids.begin() + 12, solids.begin() + 24);
+    CHECK(std::abs(top_of(block) - 1) < 0.01f);
+    CHECK(top_of(post) == 3);
+    CHECK(solids.back()[2].y == 3);
+}
+
 int main() {
     test_room_terrain_holes();
     test_outside_floor_left();
@@ -675,6 +775,8 @@ int main() {
     test_datatable();
     test_templates_and_collision();
     test_floor_collision();
+    test_clip_walls_to_drawn();
+    test_clip_solids_to_drawn();
     if (failures == 0) {
         std::printf("city_export_test: all passed\n");
     }

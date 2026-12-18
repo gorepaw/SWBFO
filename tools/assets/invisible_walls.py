@@ -1,12 +1,14 @@
 """Invisible walls at travel points: collision with nothing drawn over it.
 
   python -I tools/assets/invisible_walls.py [--planet <name>] [--radius <m>] [--list]
+                                           [--assets <dir>]
 
 Run from the repository root, after an export (it reads game/imported_assets
-only). For every shuttleport's and starport's ticket terminal the hub files
-place ([service] Type = travel, starport or camp_travel, galaxy.ini's planets
-and their Town files), it measures the planet's map collision (<bake>.collision)
-within --radius m (25) against the models drawn there (<bake>.objects.json and
+only, or --assets: a scratch export laid out the same way). For every
+shuttleport's and starport's ticket terminal the hub files place ([service]
+Type = travel, starport or camp_travel, galaxy.ini's planets and their Town
+files), it measures the planet's map collision (<bake>.collision) within
+--radius m (25) against the models drawn there (<bake>.objects.json and
 their glTF): a wall (a vertical collision face) counts as invisible where it
 stands more than 0.8 m over the highest drawn surface within 0.35 m of it
 (the middle of eight samples along it). The towns' own shuttleports (the
@@ -16,7 +18,10 @@ measured the same way, their collision against their model.
 Bug reports 54 and 57: Galaxies' shuttleports' floors' uncrossable edges
 stood as 3 m walls over knee-high kerbs, and their ramps' sides' boxes over
 the sloping blocks drawn there. Prints each point's count and length of
-invisible wall; --list, each wall. Exit code 1 if any point has one.
+invisible wall; --list, each wall. Also a Galaxies travel or space terminal
+within 60 m of a travel point that no [service] or [recruiter] stands on (a
+DEAD TERMINAL: drawn, and answering no one; Dathomir's starports' two).
+Exit code 1 if any point has an invisible wall or a dead terminal.
 """
 import argparse
 import json
@@ -30,6 +35,7 @@ import numpy as np
 ASSETS = os.path.join("game", "imported_assets")
 HUBS = os.path.join("game", "hubs")
 TRAVEL_KINDS = ("travel", "starport", "camp_travel")
+TERMINALS = ("shared_terminal_space.iff", "shared_terminal_travel.iff")
 
 
 def sections(path):
@@ -168,10 +174,11 @@ def main():
     ap.add_argument("--planet", help="galaxy.ini's planet Name (all by default)")
     ap.add_argument("--radius", type=float, default=25.0)
     ap.add_argument("--list", action="store_true", help="each invisible wall")
+    ap.add_argument("--assets", default=ASSETS, help="the exports' folder (%s)" % ASSETS)
     args = ap.parse_args()
     bad = 0
     # The towns' own shuttleports: each structure's collision against its model.
-    structures = os.path.join(ASSETS, "structures")
+    structures = os.path.join(args.assets, "structures")
     print("civic shuttleports (structures):")
     for f in sorted(os.listdir(structures)) if os.path.isdir(structures) else []:
         if not (f.startswith("civic_shuttleport_") and f.endswith(".collision")):
@@ -191,17 +198,19 @@ def main():
         slug = p["Bake"][0].rsplit("/", 1)[-1]
         hub = os.path.join(HUBS, p["Hub"][0])
         files = [hub] + [os.path.join(HUBS, t) for s in sections(hub) if s["_"] == "hub" for t in s.get("Town", [])]
-        points = []
+        points, prompts = [], []
         for f in files:
             if not os.path.exists(f):
                 continue
             for s in sections(f):
+                if s["_"] in ("service", "recruiter") and "Position" in s:
+                    prompts.append(tuple(map(float, s["Position"][0].split()[:2])))
                 if s["_"] == "service" and s.get("Type", [""])[0] in TRAVEL_KINDS:
                     x, z = map(float, s["Position"][0].split()[:2])
                     points.append((s["Name"][0], s["Type"][0], x, z))
         if not points:
             continue
-        terrain = os.path.join(ASSETS, "terrain")
+        terrain = os.path.join(args.assets, "terrain")
         tris, _ = load_collision(os.path.join(terrain, slug + ".collision"))
         middles = tris.mean(axis=1)
         objects = json.load(open(os.path.join(terrain, slug + ".objects.json"), encoding="utf-8"))["objects"]
@@ -213,7 +222,19 @@ def main():
             found = invisible_walls(tris[near], drawn)
             bad += bool(found)
             report(pname, kind, x, z, found, args.list)
-    print("%d with invisible walls" % bad)
+        # Galaxies' travel and space terminals by a travel point with no
+        # prompt on them: drawn, and answering no one.
+        for o in objects:
+            if not any(t in o.get("template", "") for t in TERMINALS):
+                continue
+            gx, gz = -o["position"][0], o["position"][2]
+            if min(math.hypot(gx - x, gz - z) for _, _, x, z in points) > 60:
+                continue
+            if not prompts or min(math.hypot(gx - x, gz - z) for x, z in prompts) > 1.5:
+                bad += 1
+                print("  DEAD TERMINAL %s at %.2f %.2f: no [service] or [recruiter] on it" %
+                      (o["template"].rsplit("/", 1)[-1], gx, gz))
+    print("%d with invisible walls or dead terminals" % bad)
     return 1 if bad else 0
 
 

@@ -522,6 +522,186 @@ double plane_height(const std::array<Vec3, 3>& t, double x, double z) {
     return t[0].y - (nx * (x - t[0].x) + nz * (z - t[0].z)) / ny;
 }
 
+} // namespace
+
+DrawnPoints::DrawnPoints(const StaticMesh& drawn) {
+    for (const StaticMesh::Part& part : drawn.parts) {
+        for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const Vec3 a = to_gltf(part.positions[part.indices[i]]);
+            const Vec3 b = to_gltf(part.positions[part.indices[i + 1]]);
+            const Vec3 c = to_gltf(part.positions[part.indices[i + 2]]);
+            const float longest = std::max({length(b - a), length(c - b), length(a - c)});
+            const int n = std::clamp(int(std::ceil(longest / spacing)), 1, 400);
+            for (int u = 0; u <= n; ++u) {
+                for (int v = 0; v <= n - u; ++v) {
+                    const float fu = float(u) / float(n), fv = float(v) / float(n);
+                    const Vec3 p = a * (1 - fu - fv) + b * fu + c * fv;
+                    grid_[key(p.x, p.z)].push_back(p);
+                }
+            }
+        }
+    }
+}
+
+// A model's floor-edge walls (add_floor_collision's: each uncrossable edge
+// 3 m high, four triangles, both ways) cut down to what's drawn along them
+// (bug reports 54 and 57). Galaxies' shuttleports kept people on their
+// walkways and off the landing pad with edges no one sees: as 3 m walls
+// they stood invisible over knee-high kerbs, stopping bodies and shots
+// alike. Each now reaches only as high as the model is drawn along it (the
+// middle of eight samples, within 0.35 m), and none where nothing is drawn
+// above the floor. Returns how many edges were lowered or taken away.
+size_t clip_walls_to_drawn(std::vector<std::array<Vec3, 3>>& walls, const DrawnPoints& drawn) {
+    std::vector<std::array<Vec3, 3>> kept;
+    kept.reserve(walls.size());
+    size_t clipped = 0;
+    size_t i = 0;
+    const auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    for (; i + 3 < walls.size(); i += 4) {
+        const Vec3 p = walls[i][0], q = walls[i][1];
+        const float height = walls[i][2].y - q.y;
+        const bool edge = same(walls[i + 1][0], p) && same(walls[i + 2][0], p) && same(walls[i + 3][0], p) &&
+                          height > 0 && walls[i][2].x == q.x && walls[i][2].z == q.z;
+        if (!edge) {  // (not one of add_floor_collision's: as it was)
+            for (size_t k = 0; k < 4; ++k) kept.push_back(walls[i + k]);
+            continue;
+        }
+        std::array<float, 8> drawn_to{};
+        for (int k = 0; k < 8; ++k) {
+            const Vec3 s = p + (q - p) * ((float(k) + 0.5f) / 8.0f);
+            drawn_to[size_t(k)] = drawn.top(s.x, s.z, s.y - 0.5f, s.y + height + 0.5f) - s.y;
+        }
+        std::sort(drawn_to.begin(), drawn_to.end());
+        const float to = std::clamp((drawn_to[3] + drawn_to[4]) * 0.5f, 0.0f, height);
+        if (to >= height - 0.05f) {
+            for (size_t k = 0; k < 4; ++k) kept.push_back(walls[i + k]);
+            continue;
+        }
+        ++clipped;
+        if (to < 0.15f) continue;  // nothing drawn over the floor there
+        const Vec3 up{0, to, 0};
+        kept.push_back({p, q, q + up});
+        kept.push_back({p, q + up, p + up});
+        kept.push_back({p, q + up, q});
+        kept.push_back({p, p + up, q + up});
+    }
+    for (; i < walls.size(); ++i) kept.push_back(walls[i]);
+    walls = std::move(kept);
+    return clipped;
+}
+
+// A model's solid pieces (its extents: boxes, cylinders, hulls) cut down to
+// what's drawn over them (bug reports 54 and 57). Some of Galaxies' extents
+// stand well over what they bound (a box round a low wall, a plinth's round
+// a statue): invisible walls. A piece (its triangles joined by shared
+// corners) that stands more than 0.3 m over the highest drawn point over
+// its own footprint has its corners above that brought down to it, and one
+// with nothing drawn over its bottom is taken away; one with no footprint
+// (a lone upright face) is left as it is. Never lower than anything drawn
+// over it. Returns how many pieces were cut.
+size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const DrawnPoints& drawn) {
+    const size_t n = solids.size();
+    if (n == 0) return 0;
+    // Pieces: triangles sharing a corner (to the millimetre).
+    std::vector<size_t> parent(n);
+    for (size_t i = 0; i < n; ++i) parent[i] = i;
+    const auto root = [&](size_t i) {
+        while (parent[i] != i) i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    std::unordered_map<std::string, size_t> corner_of;
+    for (size_t i = 0; i < n; ++i) {
+        for (const Vec3& v : solids[i]) {
+            const std::string k = std::format("{} {} {}", std::lround(v.x * 1000), std::lround(v.y * 1000),
+                                              std::lround(v.z * 1000));
+            const auto [it, added] = corner_of.emplace(k, i);
+            if (!added) parent[root(i)] = root(it->second);
+        }
+    }
+    std::unordered_map<size_t, std::vector<size_t>> pieces;
+    for (size_t i = 0; i < n; ++i) pieces[root(i)].push_back(i);
+    std::vector<bool> dropped(n, false);
+    size_t cut = 0;
+    for (const auto& [_, tris] : pieces) {
+        float lo_x = 1e30f, hi_x = -1e30f, lo_y = 1e30f, hi_y = -1e30f, lo_z = 1e30f, hi_z = -1e30f;
+        for (const size_t t : tris) {
+            for (const Vec3& v : solids[t]) {
+                lo_x = std::min(lo_x, v.x), hi_x = std::max(hi_x, v.x);
+                lo_y = std::min(lo_y, v.y), hi_y = std::max(hi_y, v.y);
+                lo_z = std::min(lo_z, v.z), hi_z = std::max(hi_z, v.z);
+            }
+        }
+        if (hi_y - lo_y < 0.5f) continue;
+        // Whether (x, z) is under it: inside one of its faces seen from above
+        // (a box turned in its model covers less than its bounds).
+        const auto under = [&](float x, float z) {
+            for (const size_t t : tris) {
+                const Vec3 &a = solids[t][0], &b = solids[t][1], &c = solids[t][2];
+                const float d = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+                if (std::abs(d) < 1e-6f) continue;
+                const float u = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / d;
+                const float v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / d;
+                if (u >= -1e-4f && v >= -1e-4f && u + v <= 1 + 1e-4f) return true;
+            }
+            return false;
+        };
+        // The highest drawn point over its footprint (within a quarter metre).
+        float top = lo_y - 1;
+        bool footprint = false;
+        const int steps_x = std::clamp(int(std::ceil((hi_x - lo_x) / 0.25f)), 1, 400);
+        const int steps_z = std::clamp(int(std::ceil((hi_z - lo_z) / 0.25f)), 1, 400);
+        for (int ix = 0; ix <= steps_x; ++ix) {
+            for (int iz = 0; iz <= steps_z; ++iz) {
+                const float x = lo_x + (hi_x - lo_x) * float(ix) / float(steps_x);
+                const float z = lo_z + (hi_z - lo_z) * float(iz) / float(steps_z);
+                if (!under(x, z)) continue;
+                footprint = true;
+                top = std::max(top, drawn.top(x, z, lo_y - 1, hi_y + 0.5f, 0.25f));
+            }
+        }
+        if (!footprint || top >= hi_y - 0.3f) continue;
+        ++cut;
+        if (top < lo_y + 0.15f) {  // nothing drawn over it
+            for (const size_t t : tris) dropped[t] = true;
+            continue;
+        }
+        for (const size_t t : tris) {
+            for (Vec3& v : solids[t]) v.y = std::min(v.y, top);
+        }
+    }
+    std::vector<std::array<Vec3, 3>> kept;
+    kept.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        if (!dropped[i]) kept.push_back(solids[i]);
+    }
+    solids = std::move(kept);
+    return cut;
+}
+
+namespace {
+
+// How much of a collision mesh (m2) is nowhere near what's drawn: more than
+// half a metre from any drawn surface, sampled about every half metre.
+double undrawn_area(const std::vector<std::array<Vec3, 3>>& triangles, const DrawnPoints& drawn) {
+    double area = 0;
+    for (const auto& t : triangles) {
+        const double a = 0.5 * length(cross(t[1] - t[0], t[2] - t[0]));
+        if (a < 1e-4) continue;
+        const float longest = std::max({length(t[1] - t[0]), length(t[2] - t[1]), length(t[0] - t[2])});
+        const int n = std::clamp(int(std::ceil(longest / 0.5f)), 1, 60);
+        int far = 0, all = 0;
+        for (int u = 0; u <= n; ++u) {
+            for (int v = 0; v <= n - u; ++v) {
+                const float fu = float(u) / float(n), fv = float(v) / float(n);
+                ++all;
+                if (!drawn.near(t[0] * (1 - fu - fv) + t[1] * fu + t[2] * fv, 0.5f)) ++far;
+            }
+        }
+        area += a * double(far) / double(all);
+    }
+    return area;
+}
+
 // A template as the client keys it: lower case, without "shared_".
 std::string look_key(std::string_view template_name) {
     std::string path = normalize_path(std::string(template_name));
@@ -839,6 +1019,19 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     gltf.scene_nodes = {0};
                     gltf.write(out_dir / (name + ".gltf"));
                     model.collision = collisions.load(source);
+                    if (!model.collision.walls.empty() || !model.collision.solids.empty()) {
+                        const DrawnPoints drawn(load_static_appearance(library, source));
+                        if (const size_t lowered = clip_walls_to_drawn(model.collision.walls, drawn)) {
+                            log << std::format("  {}: {} floor-edge walls cut to what's drawn\n", source, lowered);
+                        }
+                        if (const size_t cut = clip_solids_to_drawn(model.collision.solids, drawn)) {
+                            log << std::format("  {}: {} solid pieces cut to what's drawn\n", source, cut);
+                        }
+                        const double undrawn = undrawn_area(model.collision.solids, drawn);
+                        if (undrawn > 0.5) {
+                            log << std::format("  UNDRAWN {}: {:.1f} m2 of its solids drawn nowhere\n", source, undrawn);
+                        }
+                    }
                     // A model stands outside: its floors are outside floors
                     // (a filler building's yard reached 20 m into a house).
                     model.outside_floors = model.collision.floors.size();

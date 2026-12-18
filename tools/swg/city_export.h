@@ -1,14 +1,19 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "common/math.h"
 #include "swg/character_export.h"
+#include "swg/static_mesh.h"
 #include "swg/tre_library.h"
 #include "swg/world_snapshot.h"
 #include "swbfo/core/heightfield.h"
@@ -141,5 +146,69 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
 std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& whole,
                                                     const std::vector<std::array<Vec3, 3>>& rooms,
                                                     size_t* dropped = nullptr);
+
+// A model's drawn surfaces as points about 0.25 m apart on a 0.5 m grid,
+// glTF space: what its collision is measured against.
+class DrawnPoints {
+public:
+    explicit DrawnPoints(const StaticMesh& drawn);
+    // The highest drawn point within `near` m across of (x, z), between lo
+    // and hi; lo if none.
+    float top(float x, float z, float lo, float hi, float near = 0.35f) const {
+        float best = lo;
+        each_near(x, z, near, [&](const Vec3& d) {
+            if (d.y >= lo && d.y <= hi) best = std::max(best, d.y);
+        });
+        return best;
+    }
+    // Whether anything is drawn within r m of p.
+    bool near(Vec3 p, float r) const {
+        bool found = false;
+        each_near(p.x, p.z, r, [&](const Vec3& d) {
+            if (!found && length(d - p) <= r) found = true;
+        });
+        return found;
+    }
+
+private:
+    static constexpr float cell = 0.5f, spacing = 0.25f;
+    static int64_t key(float x, float z) {
+        return (int64_t(std::floor(x / cell)) << 32) ^ int64_t(uint32_t(int32_t(std::floor(z / cell))));
+    }
+    template <class F>
+    void each_near(float x, float z, float r, F&& visit) const {
+        const int reach = int(std::ceil(r / cell));
+        for (int dx = -reach; dx <= reach; ++dx) {
+            for (int dz = -reach; dz <= reach; ++dz) {
+                const auto found = grid_.find(key(x + float(dx) * cell, z + float(dz) * cell));
+                if (found == grid_.end()) continue;
+                for (const Vec3& d : found->second) {
+                    if (std::hypot(d.x - x, d.z - z) <= r) visit(d);
+                }
+            }
+        }
+    }
+    std::unordered_map<int64_t, std::vector<Vec3>> grid_;
+};
+
+// Bug reports 54 and 57: a model's collision cut to what's drawn of it, so
+// no wall stands where nothing is seen. Both work in glTF space, `drawn`
+// sampled from the model's drawn mesh (load_static_appearance's).
+//
+// clip_walls_to_drawn: its floors' edge walls (add_floor_collision's: each
+// uncrossable edge 3 m high, four triangles) cut to the height the model is
+// drawn along them (the middle of eight samples, within 0.35 m), and taken
+// away where nothing is drawn over the floor. Galaxies' shuttleports kept
+// people on their walkways with such edges: as 3 m walls they stood
+// invisible over knee-high kerbs. Returns how many edges it lowered or took
+// away; other triangles stay as they are.
+size_t clip_walls_to_drawn(std::vector<std::array<Vec3, 3>>& walls, const DrawnPoints& drawn);
+
+// clip_solids_to_drawn: its solid pieces (triangles joined by shared
+// corners: a box, a cylinder, a hull) that stand more than 0.3 m over the
+// highest point drawn over their own footprint brought down to it, and
+// taken away with nothing drawn over them. One with no footprint (a lone
+// upright face) stays. Returns how many pieces it cut.
+size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const DrawnPoints& drawn);
 
 } // namespace swbfo::swg

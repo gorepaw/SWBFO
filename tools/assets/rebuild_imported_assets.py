@@ -692,6 +692,11 @@ def run(steps, log_dir):
 # takes the body clips retargeted from the human's; --humanoid-names.
 # swgtool export-character 5: a Galaxies body's saber banks in
 # <name>_melee.gltf (--bf2-sabre), as a species' (bug report 70).
+# swgtool export-city 10, export-structures 3: a model's floor-edge walls
+# (add_floor_collision's 3 m walls along a floor's uncrossable edges) and
+# its solid pieces cut to what's drawn there, or dropped over nothing
+# drawn: Galaxies' shuttleports' walls stood 3 m over knee-high kerbs
+# (bug reports 54, 57).
 # swgtool export-people 4: the people of the instances on a planet's ground
 # (galaxy.ini's [instance]s on its bake: their hubs' spawns and [npc]s) and
 # encounters' wards ([ward_type]s): Axkva Min, Exar Kun's foes and IG-88
@@ -712,8 +717,8 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
-                   "swgtool export-city": 9, "swgtool export-species": 10, "swgtool export-character": 5,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 4,
+                   "swgtool export-city": 10, "swgtool export-species": 10, "swgtool export-character": 5,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 3, "swgtool export-decor": 1, "swgtool export-people": 4,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them. export-items reads the whole
 # catalog: swg_catalog.ini and every file its Path lines pull in (see
