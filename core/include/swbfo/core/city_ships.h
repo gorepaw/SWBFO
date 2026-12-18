@@ -83,11 +83,27 @@ struct CityShip {
 // as lift_capital_ship does.
 CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, size_t first = 0);
 
-// Where a big town's ships hang (Part 6), a ring (bug report 33): each a
-// quarter turn from the next, from the first side's staging direction (each
-// the quarter nearest its own side's), its hangar facing the town (the
-// hull's middle beyond the hangar, seen from the town); every hull's near
-// edge the same way from the middle, the least that keeps each
+// The side of its hull `side`'s ship's hangar opens on in `space`
+// (city_ship_battlefield's), flat: a unit vector along one of the space
+// map's axes, as each ship lies square there (bug report 79). Measured from
+// its collision: rays from its hangar's middle out to its box; of the runs
+// that meet nothing, the one its pads face (else the widest), turned to the
+// box's nearest side. None if the ship won't lift or its hangar has no way
+// out level with it.
+std::optional<Vec3> city_ship_mouth(const Battlefield& space, int side);
+
+// The way out of a city ship's hangar, flat (bug report 79): the way from
+// its hangar to `center` turned to the nearest of its hull's sides (its
+// hangar's side faces the town square on, its hangar off its middle).
+Vec3 city_hangar_out(const CapitalShip& ship, Vec3 center);
+
+// Where a big town's ships hang (Part 6): a square round the town (bug
+// report 79; it was a ring, bug report 33), one ship on each side, its
+// hull's middle on the side's middle, turned so its hangar's side of the
+// hull (city_ship_mouth) faces the town square on. The square is turned to
+// the staging points' bearings (their four-fold mean: the same whichever
+// side has which), each ship on the side nearest its own side's staging
+// point (no two on one); its sides as near the middle as keeps every hull
 // city_ship_clear clear of the area and of the others; one keel for all,
 // city_ship_keel over the town's middle and city_ship_ground_clear over the
 // highest ground under any. `space(side)`: the side's space battlefield, or

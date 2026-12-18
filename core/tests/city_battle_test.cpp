@@ -31,6 +31,7 @@
 #include "swbfo/core/city_battle.h"
 #include "swbfo/core/city_ships.h"
 #include "swbfo/core/client.h"
+#include "swbfo/core/galaxy.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/items.h"
@@ -1283,9 +1284,10 @@ void test_server() {
 }
 
 // Capital ships over a big town (docs/CITY_BATTLES.md, Part 6), from the
-// game's own space maps (skipped without them): placed one a side over its
-// staging direction, every hull clear of the area and of the others, its
-// keel over the ground; lifted alike twice (the server and each client);
+// game's own space maps (skipped without them): in a square, one a side on
+// its staging point's side, hangars facing the town (check_square), the
+// square the same as the sides go round it; lifted alike twice (the server
+// and each client);
 // solid in the world while set (one stands on a hangar pad), gone after.
 // On a server: a fighter who asks for their side's hangar respawns in it
 // and stands on its floor (the client lifts the same ships, so predicts the
@@ -1295,6 +1297,131 @@ bool space_maps() {
            std::filesystem::exists("game/battlefields/space_kashyyyk.ini") &&
            std::filesystem::exists("game/imported_assets/maps/spa1/spa1.collision") &&
            std::filesystem::exists("game/imported_assets/maps/spa3/spa3.collision");
+}
+
+// The flat outline of a ship's box where it hangs.
+std::array<Vec3, 4> outline(const CapitalShip& g) {
+    return {g.place({g.box_min.x, g.box_min.y, g.box_min.z}), g.place({g.box_max.x, g.box_min.y, g.box_min.z}),
+            g.place({g.box_max.x, g.box_min.y, g.box_max.z}), g.place({g.box_min.x, g.box_min.y, g.box_max.z})};
+}
+
+double flat_to_segment(Vec3 p, Vec3 a, Vec3 b) {
+    const double dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+    const double t = len2 > 0 ? std::clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / len2, 0.0, 1.0) : 0.0;
+    return std::hypot(p.x - (a.x + t * dx), p.z - (a.z + t * dz));
+}
+
+// How far apart two outlines are, flat (0 if they cross): their edges sampled every 5 m.
+double outlines_apart(const std::array<Vec3, 4>& a, const std::array<Vec3, 4>& b) {
+    const auto inside = [](const std::array<Vec3, 4>& r, Vec3 p) {
+        bool pos = false, neg = false;
+        for (size_t i = 0; i < 4; ++i) {
+            const Vec3 o = r[i], e = r[(i + 1) % 4];
+            const double c = (e.x - o.x) * (p.z - o.z) - (e.z - o.z) * (p.x - o.x);
+            pos = pos || c > 0;
+            neg = neg || c < 0;
+        }
+        return !(pos && neg);
+    };
+    double best = 1e300;
+    for (const auto* pair : {&a, &b}) {
+        const auto& from = *pair;
+        const auto& to = pair == &a ? b : a;
+        for (size_t i = 0; i < 4; ++i) {
+            const Vec3 p0 = from[i], p1 = from[(i + 1) % 4];
+            const double len = std::hypot(p1.x - p0.x, p1.z - p0.z);
+            for (double t = 0; t <= len; t += 5) {
+                const Vec3 p = p0 + (p1 - p0) * (len > 0 ? t / len : 0);
+                if (inside(to, p)) return 0;
+                for (size_t j = 0; j < 4; ++j) best = std::min(best, flat_to_segment(p, to[j], to[(j + 1) % 4]));
+            }
+        }
+    }
+    return best;
+}
+
+// A battle's capital ships in a square round `center` (bug report 79): each
+// hull's middle on a side's middle (all one distance from the middle, a
+// quarter turn apart) at one keel, its length along its side, its hangar's
+// side of the hull (city_ship_mouth) facing the middle square on, its pads
+// (the way its ships launch) and the way straight out of its hangar's mouth
+// toward the town, clear; every hull clear of the area, of the others and
+// of the ground. Returns each side's hull middle; `off_staging`, the most a
+// ship's side is off its own side's staging point's bearing (radians).
+std::map<int, Vec3> check_square(const std::string& where, const World& world, Vec3 center, double area,
+                                 const std::array<Vec3, city_battle_sides>& staging, const std::vector<CityShip>& ships,
+                                 const CityShipSpace& space, double* most_off = nullptr) {
+    std::map<int, Vec3> middles;
+    CHECK(ships.size() == 4);
+    if (ships.empty()) return middles;
+    constexpr double pi = std::numbers::pi;
+    const auto turned = [](const CapitalShip& g, double lx, double lz) {
+        const double c = std::cos(g.yaw), s = std::sin(g.yaw);
+        return Vec3{c * lx + s * lz, 0, -s * lx + c * lz};
+    };
+    // (Solid, for the way out of each hangar.)
+    world.set_battle_collision(city_ships_collision(ships));
+    const CapitalShip& first = ships.front().ship;
+    const Vec3 first_mid = first.place((first.box_min + first.box_max) * 0.5);
+    const double distance0 = std::hypot(first_mid.x - center.x, first_mid.z - center.z);
+    const double bearing0 = std::atan2(first_mid.z - center.z, first_mid.x - center.x);
+    const double keel0 = first.place(first.box_min).y;
+    for (const CityShip& ship : ships) {
+        const CapitalShip& g = ship.ship;
+        const Vec3 mid = g.place((g.box_min + g.box_max) * 0.5);
+        middles[ship.side] = mid;
+        const double distance = std::hypot(mid.x - center.x, mid.z - center.z);
+        const double bearing = std::atan2(mid.z - center.z, mid.x - center.x);
+        const Vec3 in{(center.x - mid.x) / distance, 0, (center.z - mid.z) / distance};
+        const double quarters = std::remainder(bearing - bearing0, 2 * pi) / (pi / 2);
+        const double staged = std::atan2(staging[size_t(ship.side)].z - center.z, staging[size_t(ship.side)].x - center.x);
+        const double off_staging = std::abs(std::remainder(bearing - staged, 2 * pi));
+        // Its length along the side; its hangar's side toward the middle.
+        const bool long_x = g.box_max.x - g.box_min.x > g.box_max.z - g.box_min.z;
+        const Vec3 length = turned(g, long_x ? 1 : 0, long_x ? 0 : 1);
+        const std::optional<Vec3> m = city_ship_mouth(*space(ship.side), ship.side);
+        const Vec3 mouth = m ? turned(g, m->x, m->z) : Vec3{};
+        Vec3 facing;
+        for (const ShipPad& pad : ship.pads) facing += Vec3{-std::sin(pad.yaw), 0, -std::cos(pad.yaw)};
+        const double pads_in = facing.dot(in) / std::max(1e-9, facing.length());
+        // The way out of its hangar toward the town: clear of every hull.
+        const Vec3 deck = ship.ship.at;
+        const Vec3 out = city_hangar_out(g, center);
+        bool way_out = false;
+        for (const double h : {-10.0, -5.0, 0.0, 5.0, 10.0}) {
+            const Vec3 from = deck + Vec3{0, h, 0};
+            way_out = way_out || !world.raycast_hit(from, from + out * 1500.0, blocks_vehicles);
+        }
+        // Every point of its hull clear of the area and of the ground.
+        double nearest = 1e300, over_ground = 1e300;
+        for (const MapCollision::Triangle& t : ship.collision) {
+            for (const Vec3& v : {t.a, t.b, t.c}) {
+                nearest = std::min(nearest, std::hypot(v.x - center.x, v.z - center.z));
+                over_ground = std::min(over_ground, v.y - world.terrain().height_at(v.x, v.z));
+            }
+        }
+        std::printf("  %s: ship %d %.0f m out at %.1f deg (%.1f off its staging point's), hull %.0f m from the "
+                    "middle, %.0f m over the ground, pads %.2f in, mouth %.4f in, way out %s\n",
+                    where.c_str(), ship.side, distance, bearing * 180 / pi, off_staging * 180 / pi, nearest, over_ground,
+                    pads_in, mouth.dot(in), way_out ? "clear" : "BLOCKED");
+        CHECK(std::abs(distance - distance0) < 1.0);
+        CHECK(std::abs(quarters - std::round(quarters)) < 0.002);
+        CHECK(std::abs(g.place(g.box_min).y - keel0) < 0.01);
+        CHECK(std::abs(length.dot(in)) < 1e-3);
+        CHECK(m.has_value() && mouth.dot(in) > 0.9999);
+        CHECK(out.dot(in) > 0.9999);
+        CHECK(pads_in > 0.7);
+        CHECK(way_out);
+        if (most_off != nullptr) *most_off = std::max(*most_off, off_staging);
+        CHECK(nearest >= area + city_ship_clear - 1);
+        CHECK(over_ground >= city_ship_ground_clear * 0.5);
+    }
+    // No two hulls within city_ship_clear (their boxes' outlines).
+    for (size_t i = 0; i < ships.size(); ++i) {
+        for (size_t j = 0; j < i; ++j) CHECK(outlines_apart(outline(ships[i].ship), outline(ships[j].ship)) >= city_ship_clear - 1);
+    }
+    world.set_battle_collision({});
+    return middles;
 }
 
 void test_city_ships() {
@@ -1314,14 +1441,40 @@ void test_city_ships() {
                                                       Vec3{-900, 0, 0}};
     const auto placed = plan_city_ships(world, {0, 0, 0}, area, staging, space);
     CHECK(placed.size() == 4);
-    // A ring (bug report 33): a quarter turn apart.
-    for (size_t i = 1; i < placed.size(); ++i) {
-        const double turn = std::atan2(placed[i].at.z, placed[i].at.x) - std::atan2(placed[0].at.z, placed[0].at.x);
-        const double quarters = turn / (std::numbers::pi / 2);
-        CHECK(std::abs(quarters - std::round(quarters)) < 0.01);
-    }
     const auto ships = lift_city_ships(placed, space);
     CHECK(ships.size() == 4);
+    // A square (bug report 79), each ship on its own staging point's side.
+    double off = 0;
+    const std::map<int, Vec3> square = check_square("plain", world, {0, 0, 0}, area, staging, ships, space, &off);
+    CHECK(off < 1e-3);
+    for (const auto& [side, mid] : square) {
+        CHECK(std::abs(std::remainder(std::atan2(mid.z, mid.x) - std::atan2(staging[size_t(side)].z, staging[size_t(side)].x),
+                                      2 * std::numbers::pi)) < 1e-3);
+    }
+    // The sides go round the staging points between battles (turn_city_staging):
+    // the square stays, each ship on the side its new staging point's on.
+    for (int quarters = 1; quarters < city_battle_sides; ++quarters) {
+        CityPostPlan turned;
+        turned.staging = staging;
+        turn_city_staging(turned, quarters);
+        const auto again = lift_city_ships(plan_city_ships(world, {0, 0, 0}, area, turned.staging, space), space);
+        const std::map<int, Vec3> moved = check_square(std::format("plain, turn {}", quarters), world, {0, 0, 0}, area,
+                                                       turned.staging, again, space);
+        for (const auto& [side, mid] : moved) {
+            const Vec3 was = square.at((side + quarters) % city_battle_sides);
+            CHECK(std::hypot(mid.x - was.x, mid.z - was.z) < 1.0);
+        }
+    }
+    // Staging points at other bearings: the square turned to them.
+    std::array<Vec3, city_battle_sides> askew{};
+    for (int side = 0; side < city_battle_sides; ++side) {
+        const double a = 0.35 + side * std::numbers::pi / 2;
+        askew[size_t(side)] = {900 * std::cos(a), 0, 900 * std::sin(a)};
+    }
+    const auto askew_ships = lift_city_ships(plan_city_ships(world, {0, 0, 0}, area, askew, space), space);
+    for (const auto& [side, mid] : check_square("plain, askew", world, {0, 0, 0}, area, askew, askew_ships, space)) {
+        CHECK(std::abs(std::remainder(std::atan2(mid.z, mid.x) - (0.35 + side * std::numbers::pi / 2), 2 * std::numbers::pi)) < 1e-3);
+    }
     for (size_t i = 0; i < ships.size(); ++i) {
         const CityShip& ship = ships[i];
         CHECK(ship.side == int(i) && !ship.collision.empty() && !ship.pads.empty() && ship.ship.team == 0);
@@ -1339,9 +1492,6 @@ void test_city_ships() {
                     ship.hangar.position.y, nearest, farthest, lowest);
         CHECK(lowest >= city_ship_keel - 1);
         CHECK(nearest >= area + city_ship_clear - 1);
-        // Over its side's staging direction.
-        const Vec3 h = ship.hangar.position;
-        CHECK((h.x * staging[i].x + h.z * staging[i].z) / (std::hypot(h.x, h.z) * 900) > 0.9);
         // Its pads its side's, aboard, in its hangar (nearer the town than the hull's middle).
         for (const ShipPad& pad : ship.pads) CHECK(pad.team == ship.side && ship.ship.contains(pad.position + Vec3{0, 1, 0}));
         // Its hangar's spawn points aboard.
@@ -1371,6 +1521,59 @@ void test_city_ships() {
     const Heightfield small{m, 10.0, -800, -800, std::vector<float>(size_t(m) * m, 0.0f)};
     const World small_world{small};
     CHECK(plan_city_ships(small_world, {0, 0, 0}, area, staging, space).empty());
+}
+
+// Every big town's capital ships on its own planet (bug report 79), placed
+// as its hub places them (its file's posts and staging points, through each
+// turn of the sides round them): in a square with their hangars facing the
+// town (check_square). Skipped without the planets' terrain.
+void test_town_city_ships() {
+    if (!space_maps() || !std::filesystem::exists("game/hubs/galaxy.ini")) {
+        std::printf("test_town_city_ships: no space maps or galaxy here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
+    int towns = 0;
+    for (const PlanetConfig& planet : galaxy.planets) {
+        const HubConfig hub = load_hub(planet.hub);
+        std::vector<const HubTown*> big;
+        for (const HubTown& town : hub.towns) {
+            if (town.radius >= city_ship_town) big.push_back(&town);
+        }
+        if (big.empty()) continue;
+        if (!std::filesystem::exists(planet.bake.string() + ".r32")) {
+            std::printf("test_town_city_ships: no %s terrain here, skipped\n", planet.name.c_str());
+            continue;
+        }
+        const std::shared_ptr<const World> world = load_world(planet.bake);
+        for (const HubTown* town : big) {
+            ++towns;
+            const Vec3 center{town->center.x, world->terrain().height_at(town->center.x, town->center.z), town->center.z};
+            const double area = city_area_radius(town->radius);
+            const CityPostPlan plan = plan_city_posts(*world, town->name, center, town->radius, 0, {}, town->battle_posts,
+                                                      town->battle_staging);
+            // Each ship on the side nearest its staging point (within 45
+            // degrees, the staging points being about a quarter turn apart),
+            // but at Vreni Island: by Corellia's edge only the narrower ships
+            // fit on its south side, so some battles hand the sides round
+            // otherwise, all four still in the square.
+            double off = 0;
+            for (int quarters = 0; quarters < city_battle_sides; ++quarters) {
+                CityPostPlan turned = plan;
+                turn_city_staging(turned, quarters);
+                const auto ships = lift_city_ships(plan_city_ships(*world, center, area, turned.staging, space), space);
+                check_square(std::format("{}, turn {}", town->name, quarters), *world, center, area, turned.staging, ships,
+                             space, &off);
+            }
+            if (off > std::numbers::pi / 4) std::printf("  %s: a ship %.0f degrees off its staging point\n", town->name.c_str(), off * 180 / std::numbers::pi);
+            CHECK(off <= std::numbers::pi / 4 || town->name == "Vreni Island");
+        }
+    }
+    std::printf("test_town_city_ships: %d towns\n", towns);
+    CHECK(towns >= 13);
 }
 
 void test_city_ship_server() {
@@ -2263,6 +2466,7 @@ int main() {
     test_out_side_bots();
     test_world_stock_ships();
     test_city_ships();
+    test_town_city_ships();
     test_city_ship_server();
     test_city_fleet();
     test_hub_schedule();

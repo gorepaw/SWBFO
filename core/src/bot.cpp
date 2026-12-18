@@ -3458,9 +3458,9 @@ bool Bot::city_board_flight(GameClient& client, const World& world, double now) 
         client.set_input(controls);
         return true;
     }
-    // To a point well out in front of its hangar's mouth (the hangar faces
-    // the town, plan_city_ships), then straight in, throttled back.
-    const Vec3 out = hangar_out(*enemy, city->center);
+    // To a point well out in front of its hangar's mouth (its hangar's side
+    // faces the town square on, plan_city_ships), then straight in, throttled back.
+    const Vec3 out = city_hangar_out(*enemy, city->center);
     const Vec3 rel = me.position - enemy->at;
     const double along = rel.x * out.x + rel.z * out.z;
     const double across = std::hypot(rel.x - out.x * along, rel.z - out.z * along);

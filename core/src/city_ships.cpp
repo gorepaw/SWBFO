@@ -57,11 +57,12 @@ bool same_name(std::string_view a, std::string_view b) {
 
 // What a space map gives every ship lifted out of it, read once a process:
 // its collision, its hangars' plan, and each side's ship as it stands there
-// (lifted to the origin: its box and anchor).
+// (lifted to the origin: its box and anchor) and the side its hangar opens on.
 struct Source {
     MapCollision collision;
     HangarPlan plan;
     std::map<int, CapitalShip> geometry;  // by side
+    std::map<int, Vec3> mouth;            // by side: city_ship_mouth's
 };
 
 std::mutex sources_mutex;
@@ -160,6 +161,89 @@ Rect footprint(const CapitalShip& g, P2 at, double yaw) {
     return r;
 }
 
+// Where a ray from `o` along `d` meets triangle abc, as a share of d
+// (Moller-Trumbore), or -1.
+double ray_triangle(Vec3 o, Vec3 d, Vec3 a, Vec3 b, Vec3 c) {
+    const Vec3 e1 = b - a, e2 = c - a;
+    const Vec3 p{d.y * e2.z - d.z * e2.y, d.z * e2.x - d.x * e2.z, d.x * e2.y - d.y * e2.x};
+    const double det = e1.dot(p);
+    if (std::abs(det) < 1e-12) return -1;
+    const double inv = 1 / det;
+    const Vec3 s = o - a;
+    const double u = s.dot(p) * inv;
+    if (u < 0 || u > 1) return -1;
+    const Vec3 q{s.y * e1.z - s.z * e1.y, s.z * e1.x - s.x * e1.z, s.x * e1.y - s.y * e1.x};
+    const double v = d.dot(q) * inv;
+    if (v < 0 || u + v > 1) return -1;
+    const double t = e2.dot(q) * inv;
+    return t > 0 ? t : -1;
+}
+
+// The side of a ship's hull its hangar opens on, flat, in its space map (bug
+// report 79: its hangar is to face the town square on, and which side of
+// the hull that is is the model's, not its nose's). Rays from the hangar's
+// middle (the anchor: its landing region's, which reaches out past the
+// mouth) every degree round, at heights over and under it, out to the
+// hull's box: those that leave the box without meeting the ship go out
+// through a mouth. Of the runs of such bearings, the one the hangar's pads
+// face (the way its ships launch: the Providence's hangar is open on both
+// sides), else the widest; its middle, turned to the nearest side of the
+// box (each ship lies square in its space map). `lifted`: its collision,
+// lifted to the origin unturned (the anchor at the origin); `facing`: its
+// pads' facings added up (zero: none).
+std::optional<Vec3> hangar_side(const CapitalShip& g, const MapCollision& lifted, Vec3 facing) {
+    const Vec3 lo = g.box_min - g.anchor, hi = g.box_max - g.anchor;
+    constexpr std::array<double, 5> heights{-10, -5, 0, 5, 10};
+    std::vector<const MapCollision::Triangle*> band;
+    for (const MapCollision::Triangle& t : lifted.triangles) {
+        if ((t.blocks & blocks_vehicles) == 0) continue;
+        const double y0 = std::min({t.a.y, t.b.y, t.c.y}), y1 = std::max({t.a.y, t.b.y, t.c.y});
+        if (y1 >= heights.front() && y0 <= heights.back()) band.push_back(&t);
+    }
+    constexpr int bearings = 360;
+    const auto bearing = [](double i) {
+        const double a = i * 2 * std::numbers::pi / bearings;
+        return Vec3{std::cos(a), 0, std::sin(a)};
+    };
+    std::array<bool, bearings> open{};
+    for (int i = 0; i < bearings; ++i) {
+        const Vec3 d = bearing(i);
+        // To the box's edge.
+        double reach = 1e300;
+        if (d.x > 1e-9) reach = std::min(reach, hi.x / d.x);
+        if (d.x < -1e-9) reach = std::min(reach, lo.x / d.x);
+        if (d.z > 1e-9) reach = std::min(reach, hi.z / d.z);
+        if (d.z < -1e-9) reach = std::min(reach, lo.z / d.z);
+        for (const double h : heights) {
+            const Vec3 o{0, h, 0};
+            const bool met = std::any_of(band.begin(), band.end(), [&](const MapCollision::Triangle* t) {
+                const double hit = ray_triangle(o, d, t->a, t->b, t->c);
+                return hit > 0 && hit < reach;
+            });
+            if (!met) {
+                open[size_t(i)] = true;
+                break;
+            }
+        }
+    }
+    // The runs of open bearings, round the circle: the pads' way, else the widest.
+    const double pads = std::hypot(facing.x, facing.z);
+    std::optional<Vec3> best;
+    double best_score = -1e300;
+    for (int start = 0; start < bearings; ++start) {
+        if (!open[size_t(start)] || open[size_t((start + bearings - 1) % bearings)]) continue;
+        int length = 0;
+        while (length < bearings && open[size_t((start + length) % bearings)]) ++length;
+        const Vec3 middle = bearing(start + (length - 1) * 0.5);
+        const double score = pads > 1e-9 ? (middle.x * facing.x + middle.z * facing.z) / pads : double(length);
+        if (score > best_score + 1e-9) best_score = score, best = middle;
+    }
+    if (!best) return std::nullopt;  // (shut all round, or open all round: no mouth)
+    // The nearest side of the box.
+    if (std::abs(best->x) >= std::abs(best->z)) return Vec3{best->x > 0 ? 1.0 : -1.0, 0, 0};
+    return Vec3{0, 0, best->z > 0 ? 1.0 : -1.0};
+}
+
 const CapitalShip& geometry_of(const Battlefield& space, int side) {
     const std::shared_ptr<Source> source = source_of(space);
     {
@@ -169,11 +253,51 @@ const CapitalShip& geometry_of(const Battlefield& space, int side) {
     Battlefield field = stand_in(side);
     MapCollision scratch;
     lift_capital_ship(field, 0, space, std::string(city_ship_battlefield(side)), {}, 0, scratch, &source->collision);
+    const CapitalShip& g = field.capital_ships.at(0);
+    // Its hangar's pads (in the space map, as lift_city_ship takes them): the way they face.
+    Vec3 facing;
+    const int team = space_team(space, side);
+    for (const ShipPad& pad : source->plan.pads) {
+        if (pad.team != team || pad.post >= 0) continue;
+        const Vec3 p = pad.position;
+        if (p.x < g.box_min.x || p.x > g.box_max.x || p.y < g.box_min.y || p.y > g.box_max.y || p.z < g.box_min.z ||
+            p.z > g.box_max.z) {
+            continue;
+        }
+        facing += Vec3{-std::sin(pad.yaw), 0, -std::cos(pad.yaw)};
+    }
+    const std::optional<Vec3> mouth = hangar_side(g, scratch, facing);
     std::lock_guard lock(sources_mutex);
-    return source->geometry.emplace(side, field.capital_ships.at(0)).first->second;
+    if (mouth) source->mouth.emplace(side, *mouth);
+    return source->geometry.emplace(side, g).first->second;
 }
 
 }  // namespace
+
+std::optional<Vec3> city_ship_mouth(const Battlefield& space, int side) {
+    const std::shared_ptr<Source> source = source_of(space);
+    try {
+        geometry_of(space, side);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    std::lock_guard lock(sources_mutex);
+    if (auto it = source->mouth.find(side); it != source->mouth.end()) return it->second;
+    return std::nullopt;
+}
+
+Vec3 city_hangar_out(const CapitalShip& ship, Vec3 center) {
+    // Into the space map (CapitalShip::contains' turn), to the nearest of its axes, and back.
+    const double c = std::cos(ship.yaw), s = std::sin(ship.yaw);
+    const double dx = center.x - ship.at.x, dz = center.z - ship.at.z;
+    double lx = c * dx - s * dz, lz = s * dx + c * dz;
+    if (std::abs(lx) >= std::abs(lz)) {
+        lx = lx >= 0 ? 1 : -1, lz = 0;
+    } else {
+        lz = lz >= 0 ? 1 : -1, lx = 0;
+    }
+    return {c * lx + s * lz, 0, -s * lx + c * lz};
+}
 
 std::string_view city_ship_battlefield(int side) {
     switch (side) {
@@ -278,21 +402,23 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
         const Vec3 c = terrain.clamp(v);
         return std::abs(c.x - v.x) < 1e-6 && std::abs(c.z - v.z) < 1e-6;
     };
-    // A ring (bug report 33: one by one, each as near as it fit, at its own
-    // height, they looked haphazard): each ship a quarter turn from the
-    // next, from the first side's staging direction, each the nearest
-    // quarter to its own side's; its hangar facing the town.
+    // A square round the town (bug report 79, the user's: the ring of bug
+    // report 33 left each pointing its own way, hangars askew): one ship on
+    // each of its four sides, its hull's middle on the side's middle, turned
+    // so its hangar's side of the hull (city_ship_mouth) faces the town
+    // square on, so the hull lies along the side.
     struct Ship {
         int side;
         const CapitalShip* g;
-        double dx, dz;
-        float yaw;
+        double mouth;    // the bearing its hangar opens on, in its space map
+        double staged;   // its side's staging point's bearing from the middle
+        int face = 0;    // the square's side it's on (0-3, a quarter turn each)
+        float yaw = 0;
         P2 at{};
         Rect rect{};
         bool room = false;
     };
     std::vector<Ship> ships;
-    double first = 0;
     for (int side = 0; side < city_battle_sides; ++side) {
         const Battlefield* field = space ? space(side) : nullptr;
         if (field == nullptr) continue;
@@ -302,51 +428,84 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
         } catch (const std::exception&) {
             continue;
         }
-        // Its hull's middle beyond its hangar, seen from the town.
+        // (No way out found: the hull's middle beyond its hangar, as the ring had it.)
         const Vec3 mid = (g->box_min + g->box_max) * 0.5;
-        double vx = mid.x - g->anchor.x, vz = mid.z - g->anchor.z;
-        if (std::hypot(vx, vz) < 1) vx = 1, vz = 0;
+        const std::optional<Vec3> m = city_ship_mouth(*field, side);
+        const double mouth = m ? std::atan2(m->z, m->x) : std::atan2(g->anchor.z - mid.z, g->anchor.x - mid.x);
         double dx = staging[size_t(side)].x - center.x, dz = staging[size_t(side)].z - center.z;
         if (std::hypot(dx, dz) < 1) {
             dx = std::cos(side * std::numbers::pi / 2);
             dz = std::sin(side * std::numbers::pi / 2);
         }
-        double angle = std::atan2(dz, dx);
-        if (ships.empty()) {
-            first = angle;
-        } else {
-            const double quarter = std::numbers::pi / 2;
-            angle = first + std::round((angle - first) / quarter) * quarter;
-        }
-        dx = std::cos(angle);
-        dz = std::sin(angle);
-        ships.push_back({side, g, dx, dz, float(std::atan2(vz, vx) - angle)});
+        ships.push_back({side, g, mouth, std::atan2(dz, dx)});
     }
-    // Every hull's near edge the same way from the middle: the least that
-    // keeps each city_ship_clear clear of the area and of the others. A
-    // ship off the terrain's edge there has no room (further out, no better).
+    if (ships.empty()) return {};
+    // The square's turn: the staging points' bearings' four-fold mean. It's
+    // the same whichever side has which point (turn_city_staging hands them
+    // round between battles): the square stays, the sides go round it.
+    const double quarter = std::numbers::pi / 2;
+    double sx = 0, sz = 0;
+    for (const Ship& ship : ships) sx += std::cos(4 * ship.staged), sz += std::sin(4 * ship.staged);
+    const double base = std::hypot(sx, sz) > 1e-9 ? std::atan2(sz, sx) / 4 : 0.0;
+    // The square's size for ships on `faces` (ship i on side faces[i]): its
+    // sides' distance from the middle, the least (25 m at a time) that keeps
+    // every hull city_ship_clear clear of the area and of the others. A ship
+    // off the terrain's edge there has no room (further out, no better).
+    // Whether every ship has room.
     const P2 middle{center.x, center.z};
-    for (double edge = area_radius + city_ship_clear; edge < area_radius + 6000; edge += 25) {
-        bool clear = true;
-        for (size_t i = 0; i < ships.size() && clear; ++i) {
+    const auto lay_out = [&](const std::array<int, city_battle_sides>& faces) {
+        for (size_t i = 0; i < ships.size(); ++i) {
             Ship& ship = ships[i];
-            ship.room = false;
-            for (double r = 0; r < edge + 6000; r += 2) {
-                const P2 at{center.x + ship.dx * r, center.z + ship.dz * r};
-                const Rect rect = footprint(*ship.g, at, double(ship.yaw));
-                if (point_rect(middle, rect) < edge) continue;  // (still over the area, or short of the edge: on)
-                ship.at = at;
-                ship.rect = rect;
-                ship.room = std::all_of(rect.begin(), rect.end(), on_terrain);
-                break;
-            }
-            if (!ship.room) continue;
-            for (size_t j = 0; j < i; ++j) {
-                if (ships[j].room && rect_rect(ship.rect, ships[j].rect) < city_ship_clear) clear = false;
-            }
+            ship.face = faces[i];
+            // Turned so its mouth faces the middle: a bearing in the space map
+            // turned by `yaw` is `bearing - yaw` here (CapitalShip::place).
+            const double inward = base + ship.face * quarter + std::numbers::pi;
+            ship.yaw = float(std::remainder(ship.mouth - inward, 2 * std::numbers::pi));
         }
-        if (clear) break;
-    }
+        for (double d = area_radius + city_ship_clear; d < area_radius + 6000; d += 25) {
+            bool clear = true;
+            for (size_t i = 0; i < ships.size(); ++i) {
+                Ship& ship = ships[i];
+                const CapitalShip& g = *ship.g;
+                // Its hull's middle on the side's middle: its anchor (what `at` places) from there.
+                const double a = base + ship.face * quarter;
+                const double c = std::cos(double(ship.yaw)), s = std::sin(double(ship.yaw));
+                const double mx = (g.box_min.x + g.box_max.x) * 0.5 - g.anchor.x;
+                const double mz = (g.box_min.z + g.box_max.z) * 0.5 - g.anchor.z;
+                ship.at = {center.x + std::cos(a) * d - (c * mx + s * mz), center.z + std::sin(a) * d - (-s * mx + c * mz)};
+                ship.rect = footprint(g, ship.at, double(ship.yaw));
+                ship.room = std::all_of(ship.rect.begin(), ship.rect.end(), on_terrain);
+                if (!ship.room) continue;
+                if (point_rect(middle, ship.rect) < area_radius + city_ship_clear) clear = false;
+                for (size_t j = 0; j < i; ++j) {
+                    if (ships[j].room && rect_rect(ship.rect, ships[j].rect) < city_ship_clear) clear = false;
+                }
+            }
+            if (clear) break;
+        }
+        return std::all_of(ships.begin(), ships.end(), [](const Ship& ship) { return ship.room; });
+    };
+    // Each ship on a side of its own, all as near their staging points'
+    // bearings as can be (the least of their turns off them squared, added
+    // up; the first such), unless that leaves one off the terrain's edge
+    // (Vreni Island, by Corellia's): then the nearest way that fits them all.
+    struct Way {
+        std::array<int, city_battle_sides> faces;
+        double cost;
+    };
+    std::vector<Way> ways;
+    std::array<int, city_battle_sides> faces{0, 1, 2, 3};
+    do {
+        double cost = 0;
+        for (size_t i = 0; i < ships.size(); ++i) {
+            const double off = std::remainder(base + faces[i] * quarter - ships[i].staged, 2 * std::numbers::pi);
+            cost += off * off;
+        }
+        ways.push_back({faces, cost});
+    } while (std::next_permutation(faces.begin(), faces.end()));
+    std::stable_sort(ways.begin(), ways.end(), [](const Way& a, const Way& b) { return a.cost < b.cost - 1e-9; });
+    const auto fits = std::find_if(ways.begin(), ways.end(), [&](const Way& way) { return lay_out(way.faces); });
+    if (fits == ways.end()) lay_out(ways.front().faces);  // (none fits them all: the nearest, a ship short)
     // One keel for them all: city_ship_keel over the town's middle, and
     // city_ship_ground_clear over the highest ground under any of them.
     double keel = terrain.height_at(center.x, center.z) + city_ship_keel;
