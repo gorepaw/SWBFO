@@ -517,6 +517,56 @@ void test_fall_rescue() {
     std::filesystem::remove(db_path);
 }
 
+// The server's people and creatures fallen out of the world: put back
+// where they were put (Npc::home), unhurt, and nothing else: no kill (so
+// no loot, nothing their spawner hears of). Not deep enough to be sure,
+// they're left be.
+void test_npc_fall_rescue() {
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    net::LoopbackHub links;
+    net::LoopbackLink srv_link{links, {1, 1}};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config);
+    std::vector<std::string> said;
+    server.log = [&](const std::string& line) { said.push_back(line); };
+    int kills = 0;
+    server.on_npc_killed = [&](uint32_t, uint32_t) { ++kills; };
+    GameServer::NpcCombatSpec beast;
+    beast.actor_kind = 2;
+    beast.max_health = 300;
+    const Vec3 lair{-30, 0, 40}, stall{25, 0, -10};
+    const uint32_t creature = server.add_combat_npc("Womp Rat", lair, 0, 1, beast);
+    const uint32_t citizen = server.add_npc("Vendor", stall, 0, 1);
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) server.update(now);
+    };
+    run(0.2);
+    for (const uint32_t npc : {creature, citizen}) {
+        MoveState under = *server.state_of(npc);
+        under.position = under.position + Vec3{8, -25, -6};
+        under.grounded = false;
+        server.set_state(npc, under);
+    }
+    run(1);
+    const Vec3 c = server.state_of(creature)->position, v = server.state_of(citizen)->position;
+    CHECK((c - lair).length() < 0.01 && (v - stall).length() < 0.01);
+    CHECK(server.state_of(creature)->grounded && server.npc_info(creature)->life == Life::alive);
+    CHECK(server.npc_info(creature)->health == 300 && kills == 0);
+    CHECK(std::count_if(said.begin(), said.end(), [](const std::string& l) {
+              return l.find("fell out of the world") != std::string::npos;
+          }) == 2);
+    // 5 m under, falling: not yet sure; left be.
+    MoveState shallow = *server.state_of(creature);
+    shallow.position.y = -5;
+    shallow.grounded = false;
+    server.set_state(creature, shallow);
+    run(1);
+    CHECK(server.state_of(creature)->position.y < -4);
+}
+
 // A lift (an elevator cell, World::lift_at) between the ground and a floor
 // 8 m up: the player rides it up and down, and nowhere past its floors.
 void test_lift() {
@@ -1130,6 +1180,7 @@ int main() {
     test_travel();
     test_rescue_beacon();
     test_fall_rescue();
+    test_npc_fall_rescue();
     test_gates();
     test_forge();
     test_keypads();

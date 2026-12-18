@@ -812,6 +812,26 @@ void GameServer::rescue_fallen(double dt) {
                         size_t(v.cls) < classes.size() ? classes[size_t(v.cls)].label : std::string("vehicle"),
                         v.state.position.x, v.state.position.y, v.state.position.z));
     }
+    // The server's people and creatures: back where they were put, as
+    // they were (their health, their fight), and nothing else: no kill, no
+    // loot, no word to whoever spawned them (on_npc_killed). Clients jump
+    // them there rather than glide.
+    for (Npc& npc : npcs_) {
+        if (npc.hidden || npc.life != Life::alive) {
+            npc.fallen = 0;
+            continue;
+        }
+        npc.fallen = fallen(npc.state) ? npc.fallen + dt : 0;
+        if (npc.fallen < fall_rescue_time) continue;
+        say(std::format("{} (entity {}) fell out of the world at ({:.1f}, {:.1f}, {:.1f}): put back", npc.name,
+                        npc.entity, npc.state.position.x, npc.state.position.y, npc.state.position.z));
+        npc.fallen = 0;
+        npc.state.position = npc.home;
+        npc.state.velocity = {};
+        npc.state.grounded = true;
+        npc.history.clear();
+        ++npc.spawn_count;
+    }
 }
 
 void GameServer::rescue_fallen(Client& client) {

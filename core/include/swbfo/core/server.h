@@ -407,7 +407,8 @@ public:
     std::vector<uint32_t> entities() const;
     // A player's or an NPC's.
     const MoveState* state_of(uint32_t entity) const;
-    // Moves a character, e.g. a teleport. Its client gets corrected.
+    // Moves a character (a player's, or an NPC's), e.g. a teleport. A
+    // player's client gets corrected.
     void set_state(uint32_t entity, const MoveState& state);
     double health_of(uint32_t entity) const;
     double shield_of(uint32_t entity) const;
@@ -1457,6 +1458,10 @@ private:
         double run_speed = 6.5;
         Life life = Life::alive;
         uint8_t spawn_count = 0;
+        // Where it was put (added or respawned), on the ground there: where
+        // it's brought back to if it falls out of the world (rescue_fallen).
+        Vec3 home;
+        double fallen = 0;  // seconds fallen out of the world (World::fallen_out)
         Loadout loadout;
         std::string weapon_model;
         std::string anim_set;
@@ -1595,8 +1600,10 @@ private:
     std::optional<Vec3> clone_bay_spot(const Client& client, Vec3 near, std::string& facility) const;
     // Fallen out of the world (World::fallen_out) for fall_rescue_time:
     // players and bots are brought back as from a death but with nothing a
-    // death costs, counts or sets off (rescue_fallen), and empty vehicles
-    // go, not blown up, their spawns' next after the usual wait.
+    // death costs, counts or sets off (rescue_fallen), empty vehicles go,
+    // not blown up, their spawns' next after the usual wait, and the
+    // server's people and creatures are put back where they were put (Npc::
+    // home), unhurt: no kill, no loot, nothing their spawner hears of.
     void rescue_fallen(double dt);
     void rescue_fallen(Client& client);
     bool is_mobile_spawn(const Vehicle& vehicle, int team, const Battlefield& field,

@@ -522,6 +522,7 @@ uint32_t GameServer::add_npc(const std::string& name, Vec3 position, double yaw,
     npc.state.yaw = float(yaw);
     npc.state.grounded = true;
     npc.input.yaw = float(yaw);
+    npc.home = npc.state.position;
     npc_index_[npc.entity] = npcs_.size();
     npcs_.push_back(npc);
     return npc.entity;
@@ -563,6 +564,7 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.state.yaw = float(yaw);
     npc.state.grounded = true;
     npc.input.yaw = float(yaw);
+    npc.home = npc.state.position;
     CharacterStats own = stats_for(npc.loadout, config_.base_stats);
     reset_loadout(npc.state, npc.loadout, own);
     npc_index_[npc.entity] = npcs_.size();
@@ -699,6 +701,8 @@ void GameServer::respawn_npc(uint32_t entity, Vec3 position, double yaw) {
     npc->state.yaw = float(yaw);
     npc->state.grounded = true;
     npc->input = MoveInput{};
+    npc->home = npc->state.position;
+    npc->fallen = 0;
     npc->input.yaw = float(yaw);
     ++npc->spawn_count;
     CharacterStats own = stats_for(npc->loadout, config_.base_stats);
@@ -828,6 +832,8 @@ std::vector<uint32_t> GameServer::npcs() const {
 void GameServer::set_state(uint32_t entity, const MoveState& state) {
     if (Client* client = find(entity)) {
         client->state = state;
+    } else if (Npc* npc = find_npc(entity)) {
+        npc->state = state;
     }
 }
 
