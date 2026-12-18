@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWBFO · Bot Roster</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #03060c; --panel: rgba(9, 20, 34, .82); --panel-solid: #0b1624; --panel2: rgba(79, 216, 255, .05);
+  --edge: rgba(79, 216, 255, .16); --edge-hi: #4fd8ff; --gold: #ffc24a; --glow: rgba(79, 216, 255, .55);
+  --text: #dbe9f5; --text2: #8aa3b8; --text3: #587089; --grid: rgba(79, 216, 255, .08);
+  --good: #3ddc84; --warn: #ffb020; --crit: #ff4d5e;
+  --display: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--text); font: 13px/1.5 var(--display); min-height: 100vh;
+  background: radial-gradient(1200px 700px at 85% -10%, rgba(30, 90, 160, .22), transparent 60%),
+              radial-gradient(900px 600px at -10% 110%, rgba(20, 120, 140, .14), transparent 60%); }
+#stars { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; }
+.scan { position: fixed; inset: 0; pointer-events: none; z-index: 40;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 3px); }
+code, .mono { font-family: var(--mono); font-size: 12px; }
+code { color: var(--text2); }
+
+.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 16px; padding: 10px 24px;
+  background: linear-gradient(180deg, rgba(3, 6, 12, .96), rgba(3, 6, 12, .88)); border-bottom: 1px solid var(--edge); backdrop-filter: blur(6px); }
+.top::after { content: ""; position: absolute; left: 24px; bottom: -1px; width: 200px; height: 2px; background: var(--gold); box-shadow: 0 0 10px rgba(255, 194, 74, .6); }
+.sigil { width: 40px; height: 40px; color: var(--edge-hi); filter: drop-shadow(0 0 6px var(--glow)); flex: none; }
+.brand .kicker { font-size: 10px; letter-spacing: .32em; text-transform: uppercase; color: var(--gold); }
+.brand h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; line-height: 1.1; text-shadow: 0 0 18px rgba(79, 216, 255, .35); }
+.status { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.lampbox { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .16em; font-size: 11.5px; padding: 6px 12px;
+  border: 1px solid var(--edge); background: var(--panel); white-space: nowrap; text-transform: uppercase; }
+.lamp { width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 10px var(--good); }
+.lampbox.draft .lamp { background: var(--gold); box-shadow: 0 0 10px var(--gold); animation: blink 2s ease-in-out infinite; }
+.lampbox.bad .lamp { background: var(--crit); box-shadow: 0 0 10px var(--crit); animation: blink .8s ease-in-out infinite; }
+.lampbox .sub { font-weight: 400; letter-spacing: .04em; color: var(--text2); text-transform: none; }
+@keyframes blink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .lamp { animation: none !important; } }
+
+.btn { font: 12.5px var(--display); color: var(--text2); background: var(--panel2); border: 1px solid var(--edge); padding: 6px 12px; cursor: pointer; letter-spacing: .04em; }
+.btn:hover:not(:disabled) { border-color: var(--edge-hi); color: var(--text); }
+.btn:disabled { opacity: .4; cursor: default; }
+.btn.go { color: var(--bg); background: var(--gold); border-color: var(--gold); font-weight: 600; }
+.btn.go:hover:not(:disabled) { box-shadow: 0 0 14px rgba(255, 194, 74, .5); color: var(--bg); }
+.btn.danger:hover:not(:disabled) { border-color: var(--crit); color: var(--crit); }
+.btn.mini { padding: 1px 8px; font-size: 11.5px; }
+
+.tabs { display: flex; gap: 2px; padding: 0 24px; border-bottom: 1px solid var(--edge); background: rgba(3, 6, 12, .7); position: sticky; top: 61px; z-index: 29; flex-wrap: wrap; }
+.tabs button { font: 12px var(--display); letter-spacing: .18em; text-transform: uppercase; color: var(--text2); background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 14px 8px; cursor: pointer; }
+.tabs button:hover { color: var(--text); }
+.tabs button.on { color: var(--text); border-bottom-color: var(--edge-hi); text-shadow: 0 0 10px rgba(79, 216, 255, .4); }
+.tabs .n { color: var(--text3); margin-left: 6px; letter-spacing: 0; }
+main { padding: 18px 24px 80px; max-width: 1700px; margin: 0 auto; }
+
+.card { position: relative; background: var(--panel); border: 1px solid var(--edge); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+.card::before, .card::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; }
+.card::before { top: -1px; left: -1px; border-top: 2px solid var(--edge-hi); border-left: 2px solid var(--edge-hi); }
+.card::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--edge-hi); border-right: 2px solid var(--edge-hi); }
+h3 { font-size: 12px; margin: 0 0 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+h3::before { content: ""; display: inline-block; width: 6px; height: 6px; background: var(--gold); transform: rotate(45deg); }
+h3 small { font-weight: 400; color: var(--text2); letter-spacing: .02em; text-transform: none; font-size: 12px; }
+h3 .grow { flex: 1; }
+.muted { color: var(--text2); } .faint { color: var(--text3); }
+.note { color: var(--text2); border-left: 2px solid var(--gold); padding: 6px 12px; margin: 0 0 12px; background: rgba(255, 194, 74, .04); font-size: 12.5px; }
+.problems { border-left-color: var(--crit); background: rgba(255, 77, 94, .06); color: var(--text); }
+.problems li { margin: 2px 0; }
+.problems ul { margin: 4px 0 0; padding-left: 18px; }
+.stale { border-left-color: var(--warn); background: rgba(255, 176, 32, .06); color: var(--text); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tile { padding: 10px 14px; background: var(--panel); border: 1px solid var(--edge); }
+.tile .l { font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); }
+.tile .v { font-size: 28px; font-weight: 600; line-height: 1.15; text-shadow: 0 0 14px rgba(79, 216, 255, .4); font-variant-numeric: tabular-nums; }
+.tile .v input { width: 110px; font-size: 24px; padding: 0 6px; }
+.tile .s { color: var(--text2); font-size: 12px; }
+
+input, select, textarea { font: 13px var(--display); color: var(--text); background: rgba(0, 0, 0, .4); border: 1px solid var(--edge); padding: 4px 8px; outline: none; }
+input:focus, select:focus, textarea:focus { border-color: var(--edge-hi); box-shadow: 0 0 10px rgba(79, 216, 255, .2); }
+select option, select optgroup { background: var(--panel-solid); }
+input[type=number] { width: 70px; }
+input[type=range] { accent-color: var(--edge-hi); vertical-align: middle; }
+input.wide { width: 100%; }
+textarea { width: 100%; font-family: var(--mono); font-size: 12px; min-height: 70px; }
+.bad-field { border-color: var(--crit) !important; }
+
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; color: var(--text2); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; padding: 5px 10px 7px 0;
+  border-bottom: 1px solid var(--edge); white-space: nowrap; position: sticky; top: 0; background: var(--panel-solid); }
+td { padding: 4px 10px 4px 0; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+tbody tr:hover td { background: rgba(79, 216, 255, .035); }
+tr.new td { background: rgba(255, 194, 74, .06); }
+td select { max-width: 260px; }
+.kits td select, .kits td input { font-size: 12px; padding: 3px 5px; }
+.kits td select { max-width: 190px; }
+.kits td input:not([type]) { max-width: 160px; }
+.kitname { width: 190px; }
+
+.chip { display: inline-block; font-size: 11px; padding: 0 7px; background: var(--panel2); border: 1px solid var(--edge); color: var(--text2); margin: 1px 2px 1px 0; white-space: nowrap; }
+.chip.on { color: var(--bg); background: var(--edge-hi); border-color: var(--edge-hi); }
+.chip.gold { color: var(--bg); background: var(--gold); border-color: var(--gold); }
+.chip.warn { color: var(--warn); border-color: var(--warn); }
+button.chip { cursor: pointer; font-family: var(--display); }
+button.chip:hover { border-color: var(--edge-hi); color: var(--text); }
+button.chip.on:hover { color: var(--bg); }
+
+.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.look { display: grid; grid-template-columns: 92px 1fr; gap: 10px; padding: 10px; background: rgba(0, 0, 0, .25); border: 1px solid var(--edge); }
+.look.special { border-color: rgba(255, 194, 74, .45); }
+.pic { width: 92px; height: 132px; background: radial-gradient(circle at 50% 35%, rgba(79, 216, 255, .14), rgba(0, 0, 0, .3) 70%); border: 1px solid var(--grid);
+  display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pic img { width: 100%; height: 100%; object-fit: contain; }
+.pic svg { width: 46px; height: 46px; color: var(--text3); }
+.look .ttl { font-weight: 600; letter-spacing: .03em; }
+.look .row { display: flex; gap: 6px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+.look .row label { color: var(--text3); font-size: 11px; min-width: 62px; letter-spacing: .08em; text-transform: uppercase; }
+.look select { max-width: 180px; }
+.count { font-size: 20px; font-weight: 600; color: var(--edge-hi); font-variant-numeric: tabular-nums; }
+.bar { height: 4px; background: var(--grid); margin: 4px 0 2px; }
+.bar i { display: block; height: 100%; background: var(--edge-hi); box-shadow: 0 0 8px var(--glow); }
+
+.botform { background: rgba(0, 0, 0, .3); border: 1px solid var(--edge-hi); padding: 12px 14px; margin: 6px 0 10px; }
+.formgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 18px; margin-bottom: 10px; }
+.formgrid label { display: block; color: var(--text3); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 2px; }
+.slider { display: flex; gap: 8px; align-items: center; } .slider input[type=range] { flex: 1; } .slider span { width: 34px; text-align: right; color: var(--text2); }
+.lo { display: grid; grid-template-columns: 22px 230px 1fr; gap: 8px; align-items: start; padding: 6px 0; border-top: 1px solid var(--grid); }
+.lo .idx { color: var(--gold); font-weight: 600; padding-top: 4px; }
+.custom { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.custom select { max-width: 210px; }
+
+.styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
+.style { padding: 10px 12px; background: rgba(0, 0, 0, .25); border: 1px solid var(--edge); }
+.pat { display: flex; gap: 6px; margin-top: 4px; } .pat input { flex: 1; font-family: var(--mono); font-size: 12px; }
+.samples { margin-top: 6px; color: var(--text2); font-size: 12px; }
+.filter { width: 260px; }
+.flex { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+#toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 60; background: var(--panel-solid); border: 1px solid var(--edge-hi);
+  padding: 10px 18px; box-shadow: 0 0 24px rgba(79, 216, 255, .25); display: none; max-width: 80vw; }
+#toast.bad { border-color: var(--crit); }
+.modal { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .6); display: flex; align-items: center; justify-content: center; }
+.modal .card { width: min(820px, 92vw); max-height: 86vh; overflow: auto; }
+.modal textarea { min-height: 150px; font-family: var(--display); font-size: 13px; }
+.modal ul { margin: 6px 0 10px; padding-left: 18px; color: var(--text2); }
+.modal li::first-letter { text-transform: uppercase; }
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas><div class="scan"></div>
+<header class="top">
+  <svg class="sigil" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3">
+    <path d="M32 4 56 18v28L32 60 8 46V18z"/><circle cx="32" cy="24" r="7"/><path d="M18 50c2-10 8-15 14-15s12 5 14 15"/>
+    <path d="M32 4v6M56 18l-5 3M8 18l5 3" stroke="#ffc24a"/>
+  </svg>
+  <div class="brand"><div class="kicker">SWBFO · Developer</div><h1>Bot Roster</h1></div>
+  <div class="status">
+    <span id="lamp" class="lampbox"><span class="lamp"></span><span id="lampText">Loading</span><span class="sub" id="lampSub"></span></span>
+    <button class="btn" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button class="btn" id="redo" title="Redo (Ctrl+Y)">Redo</button>
+    <button class="btn danger" id="discard">Discard draft</button>
+    <button class="btn go" id="commit">Commit</button>
+  </div>
+</header>
+<nav class="tabs" id="tabs"></nav>
+<main id="main"></main>
+<div id="toast"></div>
+<div id="modal"></div>
+<script>
+"use strict";
+const TOKEN = "__ROSTER_TOKEN__";
+const FACTIONS = [["rebellion", "Rebellion"], ["empire", "Empire"], ["republic", "Republic"], ["separatists", "Separatists"]];
+const ROLES = ["soldier", "heavy", "sniper", "engineer", "officer", "special"];
+const SPECIES = ["human", "twilek", "zabrak", "rodian", "bothan", "sullustan", "moncal", "trandoshan", "wookiee", "ithorian"];
+const RULES = [
+  ["GearTier", "Gear grade", "the range a generated bot's gear grade is picked from (0..1: under .4 Flawed, .6 Standard, .8 Fine, then Exceptional)", 2],
+  ["GearSpread", "Gear spread", "how far each piece's grade strays either side of its bot's, in all", 1],
+  ["Height", "Height", "the body slider range generated bots are picked from (0..1)", 2],
+  ["Muscle", "Build", "the muscle slider range generated bots are picked from (0..1)", 2],
+  ["OwnKitWeight", "Own kits", "how much likelier a look's own kits (those whose Only names it) are than its side's others", 1],
+];
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+let S = null;            // the server's state
+let model = null;        // the roster being edited
+let undoStack = [], redoStack = [];
+let tab = location.hash.slice(1) || "rebellion";
+let openBot = null;      // "faction:index" of the hand-made bot being edited
+let poolFilter = "";
+let openOnly = null;     // the kit whose "only for" looks are being picked
+let historyRows = null;
+let saving = null, saveAgain = false, saveTimer = null;
+
+// ------------------------------------------------------------ talking to the server
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Roster-Token": TOKEN }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const out = await r.json().catch(() => ({ refused: "the editor didn't answer (" + r.status + ")" }));
+  if (out.refused) throw new Error(out.refused);
+  return out;
+}
+function toast(msg, bad) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block";
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = "none"), bad ? 9000 : 5000);
+}
+async function load() {
+  try {
+    S = await api("/api/state");
+    model = clone(S.draft || S.committed);
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 250);
+  renderHeader();
+}
+async function save() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (saving) { saveAgain = true; return saving; }
+  saving = (async () => {
+    try { S = await api("/api/draft", { model, base_blob: S.blob }); } catch (e) { toast(e.message, true); }
+  })();
+  await saving;
+  saving = null;
+  if (saveAgain) { saveAgain = false; return save(); }
+  render(true);
+}
+// Every edit saved before something that needs the server's word on it.
+async function flush() {
+  while (saveTimer || saving) { if (saveTimer) await save(); else await saving; }
+}
+function edit(fn) {
+  undoStack.push(JSON.stringify(model));
+  if (undoStack.length > 200) undoStack.shift();
+  redoStack = [];
+  fn(model);
+  render();
+  scheduleSave();
+}
+function undo() { if (!undoStack.length) return; redoStack.push(JSON.stringify(model)); model = JSON.parse(undoStack.pop()); render(); scheduleSave(); }
+function redo() { if (!redoStack.length) return; undoStack.push(JSON.stringify(model)); model = JSON.parse(redoStack.pop()); render(); scheduleSave(); }
+
+// ------------------------------------------------------------ lookups
+const items = () => (S.dump && S.dump.items) || (S.committed_dump && S.committed_dump.items) || { suits: {}, weapons: {}, shields: {}, armor: {} };
+const side = (f) => model.sides.find((s) => s.faction === f);
+const dumpSide = (dump, f) => ((dump && dump.sides) || []).find((s) => s.faction === f);
+const itemName = (id) => { const it = items(); return (it.weapons[id] || it.suits[id] || it.shields[id] || it.armor[id] || {}).name || id; };
+const possessive = (f) => { const n = "the " + FACTIONS.find((x) => x[0] === f)[1]; return n + (n.endsWith("s") ? "'" : "'s"); };
+const fits = (kit, suit) => !kit.only || !kit.only.length || kit.only.includes(suit);
+function kitsFor(s, look) {
+  return s.kits.filter((k) => fits(k, look.suit) && (look.special !== "yes" || (k.only && k.only.length)));
+}
+function get(path) { return path.split(".").reduce((o, k) => (o == null ? o : o[k]), model); }
+function set(m, path, value) {
+  const keys = path.split("."); const last = keys.pop();
+  const o = keys.reduce((o, k) => o[k], m); o[last] = value;
+}
+
+// ------------------------------------------------------------ pickers
+function weaponOk(w, slot, faction) {
+  if (!w || w.slot !== slot) return false;
+  if (w.faction !== "neutral" && w.faction !== faction) return false;
+  if (slot === "primary" && w.charged) return false;
+  if (slot === "secondary" && w.archetype !== "grenade" && w.archetype !== "placed") return false;
+  return true;
+}
+function weaponSelect(path, value, slot, faction) {
+  const ws = items().weapons;
+  const ids = Object.keys(ws).filter((id) => weaponOk(ws[id], slot, faction));
+  const groups = { bf: [], swg: [] };
+  for (const id of ids) groups[ws[id].battlefront ? "bf" : "swg"].push(id);
+  const opt = (id) => {
+    const w = ws[id];
+    const stat = w.dps ? " · " + Math.round(w.dps) + " dps" : w.blast ? " · " + Math.round(w.blast) + " blast" : "";
+    return `<option value="${esc(id)}"${id === value ? " selected" : ""}>${esc(w.name)}${stat}</option>`;
+  };
+  const sort = (a, b) => ws[a].name.localeCompare(ws[b].name);
+  let html = `<select data-path="${esc(path)}" title="${esc(value)}">`;
+  if (value && !ids.includes(value)) html += `<option value="${esc(value)}" selected>⚠ ${esc(itemName(value))} (${esc(value)})</option>`;
+  if (!value) html += `<option value="" selected>– pick –</option>`;
+  html += `<optgroup label="Battlefront II">${groups.bf.sort(sort).map(opt).join("")}</optgroup>`;
+  html += `<optgroup label="Galaxies">${groups.swg.sort(sort).map(opt).join("")}</optgroup></select>`;
+  return html;
+}
+function options(list, value, blank) {
+  let html = blank !== undefined ? `<option value=""${!value ? " selected" : ""}>${esc(blank)}</option>` : "";
+  let found = !value;
+  for (const [v, label] of list) { if (v === value) found = true; html += `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(label)}</option>`; }
+  if (!found) html = `<option value="${esc(value)}" selected>⚠ ${esc(value)}</option>` + html;
+  return html;
+}
+const sel = (path, list, value, blank, extra = "") => `<select data-path="${esc(path)}" ${extra}>${options(list, value, blank)}</select>`;
+const shieldList = () => Object.entries(items().shields).map(([id, s]) => [id, s.name]).sort((a, b) => a[1].localeCompare(b[1]));
+const armorList = () => model.armor.map((a) => [a.id, a.id.replace(/_/g, " ")]);
+const suitList = (f) => Object.entries(items().suits).filter(([, s]) => s.faction === f).map(([id, s]) => [id, s.name]).sort((a, b) => a[1].localeCompare(b[1]));
+const silhouette = `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="3"/><path d="M8 9h8l1 7h-2l-1 7h-4l-1-7H7z"/></svg>`;
+const pic = (suit) => `<div class="pic"><img src="/thumb/${esc(suit)}.png" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(silhouette))"></div>`;
+
+// ------------------------------------------------------------ the header
+function renderHeader() {
+  const d = S.dump || {};
+  const problems = (d.problems || []).length + (d.error ? 1 : 0);
+  const draft = !!S.draft && !S.same;
+  const lamp = $("#lamp");
+  lamp.className = "lampbox" + (problems ? " bad" : draft ? " draft" : "");
+  $("#lampText").textContent = problems ? problems + " problem" + (problems > 1 ? "s" : "") : draft ? "Draft" : "Committed";
+  $("#lampSub").textContent = draft ? (S.changes.length + " change" + (S.changes.length === 1 ? "" : "s")) : (S.head || "").slice(0, 7);
+  $("#undo").disabled = !undoStack.length;
+  $("#redo").disabled = !redoStack.length;
+  $("#discard").disabled = !S.draft;
+  $("#commit").disabled = !draft || !!problems || !!saving || !!saveTimer;
+  const tabs = FACTIONS.map(([f, label]) => {
+    const ds = dumpSide(S.dump, f);
+    return [f, label, ds ? ds.pool.length : ""];
+  }).concat([["names", "Names", ""], ["rules", "Rules & armor", ""], ["history", "History", ""]]);
+  $("#tabs").innerHTML = tabs.map(([k, label, n]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${label}${n !== "" ? `<span class="n">${n}</span>` : ""}</button>`).join("");
+}
+
+function notes() {
+  const d = S.dump || {};
+  let html = "";
+  if (S.stale && S.draft) html += `<div class="note stale">The roster was committed again since this draft began (${esc((S.head || "").slice(0, 7))}). Committing your draft replaces that version; discard the draft to start from it.</div>`;
+  if (d.error) html += `<div class="note problems"><b>The game can't read this roster:</b> ${esc(d.error)}</div>`;
+  if ((d.problems || []).length) html += `<div class="note problems"><b>Fix these before committing:</b><ul>${d.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>`;
+  if (!S.exe) html += `<div class="note problems">swbfo_roster isn't built, so nothing can be checked or previewed: <code>cmake --build build\\msvc --config Release --target swbfo_roster</code>, then restart the editor.</div>`;
+  return html;
+}
+
+// ------------------------------------------------------------ a side
+function renderSide(f) {
+  const si = model.sides.findIndex((s) => s.faction === f);
+  const s = model.sides[si];
+  if (!s) return `<div class="card">No [side] for ${esc(f)} in the roster.</div>`;
+  const ds = dumpSide(S.dump, f) || { pool: [], looks: [] };
+  const cds = dumpSide(S.committed_dump, f) || { pool: [] };
+  const counts = Object.fromEntries((ds.looks || []).map((l) => [l.suit, l.count]));
+  const gen = Number(s.bots) || 0;
+  const every = s.bots_hand.filter((b) => b.rotation === "every_match").length;
+  const P = `sides.${si}`;
+  let html = `<div class="tiles">
+    <div class="tile"><div class="l">Generated bots</div><div class="v"><input type="number" min="0" data-path="${P}.bots" value="${esc(s.bots)}"></div><div class="s">drawn from its looks and kits</div></div>
+    <div class="tile"><div class="l">Hand-made bots</div><div class="v">${s.bots_hand.length}</div><div class="s">${every} in every battle</div></div>
+    <div class="tile"><div class="l">Pool</div><div class="v">${ds.pool.length}</div><div class="s">each battle drafts from it at random</div></div>
+    <div class="tile"><div class="l">Looks · Kits</div><div class="v">${s.looks.length} · ${s.kits.length}</div><div class="s">${s.looks.filter((l) => l.special === "yes").length} special units</div></div>
+  </div>`;
+
+  // Hand-made bots
+  html += `<div class="card"><h3>Hand-made bots <small>always in ${esc(possessive(f))} pool, exactly as written; “every battle” ones are drafted first, into every battle the side fights</small><span class="grow"></span>
+    <button class="btn mini" data-act="addBot" data-side="${si}">+ Add bot</button></h3>`;
+  if (!s.bots_hand.length) html += `<div class="muted">None yet. Add one, or pick a generated bot in the pool below and make it hand-made.</div>`;
+  else {
+    html += `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Look</th><th>Species</th><th>Rotation</th><th>Loadouts</th><th></th></tr></thead><tbody>`;
+    s.bots_hand.forEach((b, bi) => {
+      const key = `${f}:${bi}`;
+      html += `<tr><td><b>${esc(b.name)}</b></td><td>${esc(itemName(b.look))}</td><td>${esc(b.species || "human")}</td>
+        <td>${b.rotation === "every_match" ? `<span class="chip gold">every battle</span>` : `<span class="chip">at random</span>`}</td>
+        <td>${b.loadouts.map((lo) => `<span class="chip">${esc(lo.kit || lo.name || "?")}</span>`).join("")}</td>
+        <td class="num"><button class="btn mini" data-act="openBot" data-key="${key}">${openBot === key ? "Close" : "Edit"}</button>
+        <button class="btn mini danger" data-act="delBot" data-side="${si}" data-i="${bi}">Delete</button></td></tr>`;
+      if (openBot === key) html += `<tr><td colspan="6">${botForm(s, si, bi)}</td></tr>`;
+    });
+    html += `</tbody></table></div>`;
+  }
+  html += `</div>`;
+
+  // Looks
+  const suits = suitList(f);
+  const used = new Set(s.looks.map((l) => l.suit));
+  const free = suits.filter(([id]) => !used.has(id));
+  html += `<div class="card"><h3>Looks <small>the bodysuits generated bots wear, each its share of the ${gen} by weight (at least one each)</small><span class="grow"></span>
+    <select id="addLookPick"><option value="">+ Add a look…</option>${free.map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join("")}</select>
+    <button class="btn mini" data-act="thumbs">Render pictures</button></h3><div class="looks">`;
+  s.looks.forEach((l, li) => {
+    const n = counts[l.suit] ?? 0;
+    const fitting = kitsFor(s, l);
+    const LP = `${P}.looks.${li}`;
+    const sigs = fitting.map((k) => [k.name, k.name]);
+    html += `<div class="look${l.special === "yes" ? " special" : ""}">${pic(l.suit)}<div>
+      <div class="ttl">${esc(itemName(l.suit))}</div><div class="faint mono">${esc(l.suit)}</div>
+      <div class="flex"><span class="count">${n}</span><span class="muted">bots · ${gen ? Math.round(100 * n / gen) : 0}%</span></div>
+      <div class="bar"><i style="width:${gen ? Math.min(100, 100 * n / gen) : 0}%"></i></div>
+      <div class="row"><label>Weight</label><input type="number" min="1" data-path="${LP}.weight" value="${esc(l.weight)}">
+        <label style="min-width:0"><input type="checkbox" data-path="${LP}.special" data-check="yes" ${l.special === "yes" ? "checked" : ""}> Special</label></div>
+      <div class="row"><label>First kit</label>${sel(LP + ".signature", sigs, l.signature)}</div>
+      <div class="row"><label>Names</label>${sel(LP + ".names", model.names.map((n) => [n.id, n.id]), l.names)}</div>
+      <div class="row"><label>Species</label>${sel(LP + ".species", SPECIES.filter((x) => x !== "human").map((x) => [x, x]), l.species, "human")}</div>
+      <div class="row"><span class="chip${fitting.length < 5 ? " warn" : ""}">${fitting.length} kits fit</span>
+        <span class="grow"></span><button class="btn mini danger" data-act="delLook" data-side="${si}" data-i="${li}">Take out</button></div>
+    </div></div>`;
+  });
+  html += `</div></div>`;
+
+  // Kits
+  const carried = {};
+  for (const b of ds.pool) for (const lo of b.loadouts) carried[lo.name] = (carried[lo.name] || 0) + 1;
+  html += `<div class="card"><h3>Kits <small>each bot carries five, different ones: its look's first kit, then four drawn by weight (a look's own kits ×${esc(ruleValue("OwnKitWeight") || 3)}); one a rocket launcher where there is one</small><span class="grow"></span>
+    <button class="btn mini" data-act="addKit" data-side="${si}">+ Add kit</button></h3>
+    <div class="tablewrap"><table class="kits"><thead><tr><th>Name</th><th>Primary</th><th>Sidearm</th><th>Secondary</th><th>Role</th><th class="num">Weight</th><th>Only for</th><th>Shield</th><th class="num">Carried</th><th></th></tr></thead><tbody>`;
+  s.kits.forEach((k, ki) => {
+    const KP = `${P}.kits.${ki}`;
+    html += `<tr><td><input class="kitname" data-path="${KP}.name" data-rename="kit" value="${esc(k.name)}"></td>
+      <td>${weaponSelect(KP + ".weapons.0", k.weapons[0], "primary", f)}</td>
+      <td>${weaponSelect(KP + ".weapons.1", k.weapons[1], "sidearm", f)}</td>
+      <td>${weaponSelect(KP + ".weapons.2", k.weapons[2], "secondary", f)}</td>
+      <td>${sel(KP + ".role", ROLES.map((r) => [r, r]), k.role)}</td>
+      <td class="num"><input type="number" min="1" data-path="${KP}.weight" value="${esc(k.weight)}"></td>
+      <td style="max-width:320px">${openOnly === KP
+        ? s.looks.map((l) => `<button class="chip${(k.only || []).includes(l.suit) ? " on" : ""}" data-act="toggleOnly" data-path="${KP}.only" data-suit="${esc(l.suit)}" title="${esc(l.suit)}">${esc(itemName(l.suit))}</button>`).join("") + ` <button class="btn mini" data-act="openOnly" data-path="${KP}">Done</button>`
+        : ((k.only || []).length ? k.only.map((x) => `<span class="chip on">${esc(itemName(x))}</span>`).join("") : `<span class="faint">any look</span>`) + ` <button class="btn mini" data-act="openOnly" data-path="${KP}" title="Pick the looks it's for">✎</button>`}</td>
+      <td>${sel(KP + ".shield", shieldList(), k.shield, "its role's")}</td>
+      <td class="num">${carried[k.name] || 0}</td>
+      <td><button class="btn mini danger" data-act="delKit" data-side="${si}" data-i="${ki}">✕</button></td></tr>`;
+  });
+  html += `</tbody></table></div><div class="faint" style="margin-top:6px">Only for: none lit means any of the side's looks may carry it (but special units carry only kits lit for them).</div></div>`;
+
+  // Armor and shields by role
+  html += `<div class="card"><h3>Armor & shields by role <small>what a kit's role puts on its bot, under its look: worth, not looks</small></h3><div class="tablewrap"><table><thead><tr><th>Role</th><th>Armor set</th><th>Deflector shield</th></tr></thead><tbody>`;
+  for (const r of ROLES) html += `<tr><td>${r}</td><td>${sel(`${P}.armor.${r}`, armorList(), (s.armor || {})[r])}</td><td>${sel(`${P}.shield.${r}`, shieldList(), (s.shield || {})[r])}</td></tr>`;
+  html += `</tbody></table></div></div>`;
+
+  // The pool
+  const before = new Set(cds.pool.map((b) => b.name + "|" + b.look + "|" + b.loadouts.map((l) => l.name).join(",")));
+  const q = poolFilter.toLowerCase();
+  const rows = ds.pool.filter((b) => !q || (b.name + " " + itemName(b.look) + " " + b.loadouts.map((l) => l.name).join(" ")).toLowerCase().includes(q));
+  html += `<div class="card"><h3>The pool <small>${ds.pool.length} bots as the game makes them${S.draft && !S.same ? "; highlighted: new or changed in this draft" : ""}</small><span class="grow"></span>
+    <input class="filter" id="poolFilter" placeholder="Filter by name, look or kit" value="${esc(poolFilter)}"></h3>
+    <div class="tablewrap" style="max-height:560px"><table><thead><tr><th>Name</th><th>Look</th><th>Species</th><th class="num">Grade</th><th>Loadouts</th><th></th></tr></thead><tbody>`;
+  for (const b of rows.slice(0, 400)) {
+    const changed = !before.has(b.name + "|" + b.look + "|" + b.loadouts.map((l) => l.name).join(","));
+    html += `<tr class="${changed && S.draft && !S.same ? "new" : ""}"><td>${esc(b.name)} ${b.hand_made ? `<span class="chip gold">${b.every_match ? "every battle" : "hand-made"}</span>` : ""}</td>
+      <td>${esc(itemName(b.look))}</td><td>${esc(b.species)}</td><td class="num">${b.gear_tier.toFixed(2)}</td>
+      <td>${b.loadouts.map((l, i) => `<span class="chip${i === 0 ? " on" : ""}" title="${esc(l.weapons.map(itemName).join(" · "))}">${esc(l.name)}</span>`).join("")}</td>
+      <td>${b.hand_made ? "" : `<button class="btn mini" data-act="adopt" data-side="${si}" data-name="${esc(b.name)}">Make hand-made</button>`}</td></tr>`;
+  }
+  html += `</tbody></table></div>${rows.length > 400 ? `<div class="faint">…and ${rows.length - 400} more: filter to find one.</div>` : ""}</div>`;
+  return html;
+}
+
+function botForm(s, si, bi) {
+  const b = s.bots_hand[bi];
+  const B = `sides.${si}.bots_hand.${bi}`;
+  const slider = (field, value, def) => {
+    const v = value === "" ? def : Number(value);
+    return `<div class="slider"><input type="range" min="0" max="1" step="0.01" data-path="${B}.${field}" value="${v}"><span>${v.toFixed(2)}</span></div>`;
+  };
+  let html = `<div class="botform"><div class="formgrid">
+    <div><label>Name</label><input class="wide" data-path="${B}.name" value="${esc(b.name)}"></div>
+    <div><label>Look</label>${sel(B + ".look", suitList(s.faction), b.look)}</div>
+    <div><label>Species</label>${sel(B + ".species", SPECIES.map((x) => [x, x]), b.species || "human")}</div>
+    <div><label>Gender</label>${sel(B + ".gender", [["male", "male"], ["female", "female"]], b.gender || "male")}</div>
+    <div><label>Height</label>${slider("height", b.height, 0.5)}</div>
+    <div><label>Build</label>${slider("muscle", b.muscle, 0.5)}</div>
+    <div><label>Gear grade</label>${slider("gear_tier", b.gear_tier, 0.6)}</div>
+    <div><label>Rotation</label>${sel(B + ".rotation", [["normal", "drafted at random"], ["every_match", "in every battle"]], b.rotation || "normal")}</div>
+  </div><div class="muted" style="margin-bottom:4px">Five loadouts, all different: the first is the one it spawns with most.</div>`;
+  for (let i = 0; i < 5; i++) {
+    const lo = b.loadouts[i];
+    const L = `${B}.loadouts.${i}`;
+    const mode = !lo ? "" : lo.kit ? "kit:" + lo.kit : "custom";
+    html += `<div class="lo"><div class="idx">${i + 1}</div><div><select data-act="loMode" data-path="${L}">
+      <option value=""${!mode ? " selected" : ""}>– none –</option>
+      ${s.kits.map((k) => `<option value="kit:${esc(k.name)}"${mode === "kit:" + k.name ? " selected" : ""}>${esc(k.name)}</option>`).join("")}
+      <option value="custom"${mode === "custom" ? " selected" : ""}>Its own loadout…</option></select></div><div>`;
+    if (lo && lo.kit) {
+      const k = s.kits.find((k) => k.name === lo.kit);
+      html += k ? `<span class="muted">${esc(k.weapons.map(itemName).join(" · "))}</span>` : `<span class="chip warn">no kit called ${esc(lo.kit)}</span>`;
+    } else if (lo) {
+      html += `<div class="custom"><input placeholder="Its name" data-path="${L}.name" value="${esc(lo.name)}">
+        ${weaponSelect(L + ".weapons.0", lo.weapons[0], "primary", s.faction)}
+        ${weaponSelect(L + ".weapons.1", lo.weapons[1], "sidearm", s.faction)}
+        ${weaponSelect(L + ".weapons.2", lo.weapons[2], "secondary", s.faction)}
+        ${sel(L + ".role", ROLES.map((r) => [r, r]), lo.role || "soldier")}
+        ${sel(L + ".shield", shieldList(), lo.shield, "role's shield")}
+        ${sel(L + ".armor", armorList(), lo.armor, "role's armor")}</div>`;
+    }
+    html += `</div></div>`;
+  }
+  return html + `</div>`;
+}
+
+// ------------------------------------------------------------ names
+function sample(style, n) {
+  const out = [];
+  const lists = Object.fromEntries(model.lists.map((l) => [l.id, l.words]));
+  const pats = style.patterns.map((p) => { const m = /^(\d+(?:\.\d+)?)%\s+(.*)$/.exec(p); return m ? [Number(m[1]) / 100, m[2]] : [-1, p]; });
+  if (!pats.length) return out;
+  for (let i = 0; i < n; i++) {
+    const given = pats.reduce((t, p) => t + (p[0] >= 0 ? p[0] : 0), 0);
+    const even = pats.filter((p) => p[0] < 0).length;
+    let roll = Math.random() * (even ? Math.max(given, 1) : given), pick = pats[pats.length - 1][1];
+    for (const p of pats) { roll -= p[0] >= 0 ? p[0] : Math.max(0, 1 - given) / even; if (roll < 0) { pick = p[1]; break; } }
+    out.push(pick.replace(/\{([^}]*)\}/g, (_, t) => {
+      if (t.includes("|")) { const c = t.split("|"); return c[Math.floor(Math.random() * c.length)]; }
+      const m = /^(\d+)-(\d+)$/.exec(t);
+      if (m) { const lo = +m[1], hi = +m[2], v = lo + Math.floor(Math.random() * (hi - lo + 1)); return m[1].length > 1 && m[1][0] === "0" ? String(v).padStart(m[1].length, "0") : String(v); }
+      const l = lists[t]; return l && l.length ? l[Math.floor(Math.random() * l.length)] : `{${t}?}`;
+    }));
+  }
+  return out;
+}
+function renderNames() {
+  let html = `<div class="card"><h3>Name styles <small>each look names its bots in one; a pattern: {list} a word from a list, {a|b|c} one of those, {100-9999} a number ({001-999} padded), “15% ” before one its share</small><span class="grow"></span>
+    <button class="btn mini" data-act="addStyle">+ Add style</button></h3><div class="styles">`;
+  model.names.forEach((n, ni) => {
+    const users = model.sides.flatMap((s) => s.looks.filter((l) => l.names === n.id).map((l) => itemName(l.suit)));
+    html += `<div class="style"><div class="flex"><input data-path="names.${ni}.id" data-rename="names" value="${esc(n.id)}" style="width:160px">
+      <span class="faint">${users.length ? "worn by " + esc(users.slice(0, 3).join(", ")) + (users.length > 3 ? " +" + (users.length - 3) : "") : "no look uses it"}</span>
+      <span class="grow"></span><button class="btn mini danger" data-act="delStyle" data-i="${ni}">✕</button></div>`;
+    n.patterns.forEach((p, pi) => {
+      html += `<div class="pat"><input data-path="names.${ni}.patterns.${pi}" value="${esc(p)}"><button class="btn mini" data-act="delPattern" data-i="${ni}" data-j="${pi}">−</button></div>`;
+    });
+    html += `<div class="flex" style="margin-top:4px"><button class="btn mini" data-act="addPattern" data-i="${ni}">+ pattern</button></div>
+      <div class="samples">${sample(n, 6).map(esc).join(" · ")}</div></div>`;
+  });
+  html += `</div></div><div class="card"><h3>Word lists <small>words name patterns draw from, separated by spaces</small><span class="grow"></span><button class="btn mini" data-act="addList">+ Add list</button></h3><div class="styles">`;
+  model.lists.forEach((l, li) => {
+    html += `<div class="style"><div class="flex"><input data-path="lists.${li}.id" data-rename="list" value="${esc(l.id)}" style="width:160px"><span class="faint">${l.words.length} words</span>
+      <span class="grow"></span><button class="btn mini danger" data-act="delList" data-i="${li}">✕</button></div>
+      <textarea data-path="lists.${li}.words" data-words="1">${esc(l.words.join(" "))}</textarea></div>`;
+  });
+  return html + `</div></div>`;
+}
+
+// ------------------------------------------------------------ rules, armor, notes
+function ruleValue(key) {
+  const v = ((model.rules || {}).values || []).find((x) => x[0] === key);
+  return v ? v[1] : "";
+}
+function renderRules() {
+  let html = `<div class="card"><h3>Rules <small>the ranges generated bots are drawn from</small></h3><div class="tablewrap"><table><tbody>`;
+  for (const [key, label, what, nums] of RULES) {
+    const parts = ruleValue(key).split(/\s+/);
+    html += `<tr><td style="width:140px"><b>${label}</b></td><td style="width:220px">`;
+    for (let i = 0; i < nums; i++) html += `<input type="number" step="0.01" data-rule="${key}" data-part="${i}" value="${esc(parts[i] ?? "")}"> `;
+    html += `</td><td class="muted">${esc(what)}</td></tr>`;
+  }
+  html += `</tbody></table></div></div><div class="card"><h3>Armor sets <small>the pieces a role's bots wear under their look, ids from the catalog; pieces the catalog hasn't got are left out</small><span class="grow"></span>
+    <button class="btn mini" data-act="addArmor">+ Add set</button></h3><div class="styles">`;
+  model.armor.forEach((a, ai) => {
+    const missing = a.pieces.filter((p) => !items().armor[p]);
+    html += `<div class="style"><div class="flex"><input data-path="armor.${ai}.id" data-rename="armor" value="${esc(a.id)}" style="width:180px">
+      <span class="faint">${a.pieces.length - missing.length} of ${a.pieces.length} pieces in the catalog</span><span class="grow"></span>
+      <button class="btn mini danger" data-act="delArmor" data-i="${ai}">✕</button></div>
+      <textarea data-path="armor.${ai}.pieces" data-words="1">${esc(a.pieces.join(" "))}</textarea></div>`;
+  });
+  html += `</div></div><div class="card"><h3>Notes <small>the file's opening comments (each line starts with ;)</small></h3>
+    <textarea data-header="1" style="min-height:240px">${esc((model.header || []).join("\n"))}</textarea></div>`;
+  return html;
+}
+
+// ------------------------------------------------------------ history
+function renderHistory() {
+  if (!historyRows) {
+    api("/api/history").then((r) => { historyRows = r; render(); }).catch((e) => toast(e.message, true));
+    return `<div class="card muted">Reading the history…</div>`;
+  }
+  let html = `<div class="card"><h3>History <small>every commit of the roster; not yet pushed ones go out with the next release</small></h3>
+    <div class="tablewrap"><table><thead><tr><th>When</th><th>Commit</th><th>By</th><th>What</th><th></th></tr></thead><tbody>`;
+  for (const r of historyRows) {
+    html += `<tr><td style="white-space:nowrap">${esc(r.when.replace("T", " ").slice(0, 16))}</td><td><code>${esc(r.sha.slice(0, 7))}</code> ${r.unpushed ? `<span class="chip gold">not released</span>` : ""}</td>
+      <td>${esc(r.author)}</td><td>${esc(r.subject.length > 220 ? r.subject.slice(0, 218) + "…" : r.subject)}</td>
+      <td><button class="btn mini" data-act="loadVersion" data-sha="${esc(r.sha)}">Load as draft</button></td></tr>`;
+  }
+  return html + `</tbody></table></div></div>`;
+}
+
+// ------------------------------------------------------------ drawing it all
+function render(fromServer) {
+  if (!S) return;
+  // Keep the caret where it was across a redraw.
+  const a = document.activeElement;
+  const keep = a && (a.dataset.path || a.dataset.rule || a.id) ? { path: a.dataset.path, rule: a.dataset.rule, part: a.dataset.part, id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
+  renderHeader();
+  let html = notes();
+  if (FACTIONS.some(([f]) => f === tab)) html += renderSide(tab);
+  else if (tab === "names") html += renderNames();
+  else if (tab === "rules") html += renderRules();
+  else if (tab === "history") html += renderHistory();
+  const main = $("#main");
+  const y = window.scrollY;
+  main.innerHTML = html;
+  window.scrollTo(0, y);
+  if (keep) {
+    const el = keep.id ? document.getElementById(keep.id)
+      : keep.path ? main.querySelector(`[data-path="${CSS.escape(keep.path)}"]`)
+      : main.querySelector(`[data-rule="${keep.rule}"][data-part="${keep.part}"]`);
+    if (el) { el.focus(); try { if (keep.s != null) el.setSelectionRange(keep.s, keep.e); } catch (e) {} }
+  }
+}
+
+// ------------------------------------------------------------ edits
+const blankKit = (n) => ({ comment: [], name: n, weapons: ["", "", ""], role: "soldier", weight: "1", only: [], shield: "" });
+function uniqueName(base, taken) { let n = base, i = 2; while (taken.has(n)) n = `${base} ${i++}`; return n; }
+
+function renameRefs(m, kind, from, to) {
+  if (!from || from === to) return;
+  for (const s of m.sides) {
+    if (kind === "kit") {
+      if (!s.kits.some((k) => k.name === to)) continue;
+      for (const l of s.looks) if (l.signature === from) l.signature = to;
+      for (const b of s.bots_hand) for (const lo of b.loadouts) if (lo.kit === from) lo.kit = to;
+    } else if (kind === "names") {
+      for (const l of s.looks) if (l.names === from) l.names = to;
+    } else if (kind === "armor") {
+      for (const r of ROLES) if ((s.armor || {})[r] === from) s.armor[r] = to;
+      for (const b of s.bots_hand) for (const lo of b.loadouts) if (lo.armor === from) lo.armor = to;
+    } else if (kind === "list") {
+      for (const n of m.names) n.patterns = n.patterns.map((p) => p.split(`{${from}}`).join(`{${to}}`));
+    }
+  }
+}
+
+document.addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (el.id === "addLookPick") {
+    const suit = el.value; if (!suit) return;
+    const si = model.sides.findIndex((s) => s.faction === tab);
+    edit((m) => {
+      const s = m.sides[si];
+      const sig = (s.kits.find((k) => !k.only || !k.only.length) || s.kits[0] || {}).name || "";
+      const style = (s.looks[0] || {}).names || (m.names[0] || {}).id || "";
+      s.looks.push({ comment: [], suit, weight: "5", signature: sig, names: style, species: "", special: "" });
+    });
+    return;
+  }
+  if (el.dataset.act === "loMode") {
+    const v = el.value, path = el.dataset.path;
+    const [, si, , bi, , li] = path.split(".");
+    edit((m) => {
+      const los = m.sides[si].bots_hand[bi].loadouts;
+      const lo = !v ? null : v === "custom" ? { comment: [], kit: "", name: "Own loadout", weapons: ["", "", ""], role: "soldier", shield: "", armor: "" } : { comment: [], kit: v.slice(4) };
+      if (!lo) los.splice(Number(li), 1); else if (Number(li) < los.length) los[li] = lo; else los.push(lo);
+    });
+    return;
+  }
+  if (el.dataset.rule) {
+    const key = el.dataset.rule, part = Number(el.dataset.part);
+    edit((m) => {
+      m.rules = m.rules || { comment: [], values: [] };
+      let row = m.rules.values.find((x) => x[0] === key);
+      if (!row) { row = [key, ""]; m.rules.values.push(row); }
+      const parts = row[1].split(/\s+/); parts[part] = el.value.trim(); row[1] = parts.filter((x, i) => x !== "" || i < part).join(" ");
+    });
+    return;
+  }
+  if (el.dataset.header) {
+    edit((m) => { m.header = el.value.split(/\r?\n/).map((l) => (l.trim() === "" ? ";" : l.trimStart().startsWith(";") ? l : "; " + l)); });
+    return;
+  }
+  const path = el.dataset.path;
+  if (!path) return;
+  let value = el.type === "checkbox" ? (el.checked ? el.dataset.check : "") : el.value;
+  if (el.dataset.words) value = value.split(/\s+/).filter(Boolean);
+  else if (typeof value === "string") value = value.trim();
+  const rename = el.dataset.rename, before = get(path);
+  edit((m) => { set(m, path, value); if (rename) renameRefs(m, rename, before, value); });
+});
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  if (el.type === "range") { const sp = el.parentElement.querySelector("span"); if (sp) sp.textContent = Number(el.value).toFixed(2); }
+  if (el.id === "poolFilter") { poolFilter = el.value; render(); }
+});
+document.addEventListener("click", async (ev) => {
+  const el = ev.target.closest("[data-act],[data-tab]");
+  if (!el) return;
+  if (el.dataset.tab) { tab = el.dataset.tab; location.hash = tab; openBot = null; openOnly = null; if (tab === "history") historyRows = null; render(); window.scrollTo(0, 0); return; }
+  const act = el.dataset.act, si = Number(el.dataset.side), i = Number(el.dataset.i);
+  if (act === "addKit") edit((m) => { const s = m.sides[si]; s.kits.push(blankKit(uniqueName("New kit", new Set(s.kits.map((k) => k.name))))); });
+  else if (act === "delKit") { const s = model.sides[si], k = s.kits[i]; if (confirm(`Take out the kit “${k.name}”?`)) edit((m) => m.sides[si].kits.splice(i, 1)); }
+  else if (act === "openOnly") { openOnly = openOnly === el.dataset.path ? null : el.dataset.path; render(); }
+  else if (act === "toggleOnly") edit((m) => { const k = get(el.dataset.path) || []; const suit = el.dataset.suit; set(m, el.dataset.path, k.includes(suit) ? k.filter((x) => x !== suit) : k.concat([suit])); });
+  else if (act === "delLook") { const l = model.sides[si].looks[i]; if (confirm(`Take out the look ${itemName(l.suit)}?`)) edit((m) => m.sides[si].looks.splice(i, 1)); }
+  else if (act === "addBot") {
+    const s = model.sides[si];
+    const taken = new Set(model.sides.flatMap((x) => x.bots_hand.map((b) => b.name)));
+    const look = (s.looks[0] || {}).suit || "";
+    const kits = s.kits.slice(0, 5).map((k) => ({ comment: [], kit: k.name }));
+    edit((m) => m.sides[si].bots_hand.push({ comment: [], name: uniqueName("New bot", taken), look, species: "", gender: "", height: "0.5", muscle: "0.5", gear_tier: "0.6", rotation: "", loadouts: kits }));
+    openBot = `${s.faction}:${s.bots_hand.length - 1}`; render();
+  }
+  else if (act === "delBot") { const b = model.sides[si].bots_hand[i]; if (confirm(`Delete the hand-made bot ${b.name}?`)) { openBot = null; edit((m) => m.sides[si].bots_hand.splice(i, 1)); } }
+  else if (act === "openBot") { openBot = openBot === el.dataset.key ? null : el.dataset.key; render(); }
+  else if (act === "adopt") {
+    const s = model.sides[si];
+    const b = dumpSide(S.dump, s.faction).pool.find((x) => x.name === el.dataset.name);
+    if (!b) return;
+    edit((m) => m.sides[si].bots_hand.push({ comment: [], name: b.name, look: b.look, species: b.species === "human" ? "" : b.species, gender: "",
+      height: b.height.toFixed(2), muscle: b.muscle.toFixed(2), gear_tier: b.gear_tier.toFixed(2), rotation: "",
+      loadouts: b.loadouts.map((lo) => ({ comment: [], kit: lo.name })) }));
+    openBot = `${s.faction}:${model.sides[si].bots_hand.length - 1}`; render(); window.scrollTo(0, 0);
+    toast(`${b.name} is hand-made now: its own look and kits, kept whatever else changes.`);
+  }
+  else if (act === "addStyle") edit((m) => m.names.push({ comment: [], id: uniqueName("new_style", new Set(m.names.map((n) => n.id))), patterns: ["{given} {surname}"] }));
+  else if (act === "delStyle") { if (confirm(`Take out the name style ${model.names[i].id}?`)) edit((m) => m.names.splice(i, 1)); }
+  else if (act === "addPattern") edit((m) => m.names[i].patterns.push("Name-{1-999}"));
+  else if (act === "delPattern") edit((m) => m.names[i].patterns.splice(Number(el.dataset.j), 1));
+  else if (act === "addList") edit((m) => m.lists.push({ comment: [], id: uniqueName("new_list", new Set(m.lists.map((l) => l.id))), words: ["Word"] }));
+  else if (act === "delList") { if (confirm(`Take out the word list ${model.lists[i].id}?`)) edit((m) => m.lists.splice(i, 1)); }
+  else if (act === "addArmor") edit((m) => m.armor.push({ comment: [], id: uniqueName("new_set", new Set(m.armor.map((a) => a.id))), pieces: [] }));
+  else if (act === "delArmor") { if (confirm(`Take out the armor set ${model.armor[i].id}?`)) edit((m) => m.armor.splice(i, 1)); }
+  else if (act === "thumbs") {
+    const suits = {};
+    for (const s of model.sides) for (const l of s.looks) { const it = items().suits[l.suit]; if (it) suits[l.suit] = it.model; }
+    for (const s of model.sides) for (const b of s.bots_hand) { const it = items().suits[b.look]; if (it) suits[b.look] = it.model; }
+    try {
+      const r = await api("/api/thumbs", { suits });
+      toast(r.started ? `Rendering ${r.count} pictures in a Godot window; reload when it closes.` : r.why);
+    } catch (e) { toast(e.message, true); }
+  }
+  else if (act === "loadVersion") {
+    try {
+      const r = await api("/api/version?sha=" + encodeURIComponent(el.dataset.sha));
+      edit((m) => { Object.keys(m).forEach((k) => delete m[k]); Object.assign(m, r.model); });
+      toast("Loaded " + el.dataset.sha.slice(0, 7) + " as your draft: commit it to bring it back.");
+    } catch (e) { toast(e.message, true); }
+  }
+});
+
+// ------------------------------------------------------------ commit and discard
+$("#undo").onclick = undo;
+$("#redo").onclick = redo;
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if (e.key === "z") { e.preventDefault(); undo(); } else if (e.key === "y") { e.preventDefault(); redo(); }
+});
+$("#discard").onclick = async () => {
+  if (!confirm("Discard the draft and go back to the roster as committed?")) return;
+  try { S = await api("/api/discard", {}); model = clone(S.committed); undoStack = []; redoStack = []; render(); toast("Draft discarded."); }
+  catch (e) { toast(e.message, true); }
+};
+$("#commit").onclick = async () => {
+  await flush();
+  if ($("#commit").disabled) return;
+  const msg = "Bot roster: " + S.changes.join("; ") + ".";
+  $("#modal").innerHTML = `<div class="modal"><div class="card"><h3>Commit the roster</h3>
+    <div class="muted">One commit on main holding only <code>game/items/bot_roster.ini</code>, under your name. It isn't pushed now: it goes out with the next release.</div>
+    <ul>${S.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+    <textarea id="commitMsg">${esc(msg)}</textarea>
+    <div id="commitWhy" class="note problems" style="display:none;margin-top:10px"></div>
+    <div class="flex" style="margin-top:10px;justify-content:flex-end"><button class="btn" id="cancelCommit">Cancel</button>
+      <button class="btn danger" id="forceCommit" style="display:none">Commit anyway (replace their version)</button>
+      <button class="btn go" id="doCommit">Commit</button></div></div></div>`;
+  $("#cancelCommit").onclick = () => ($("#modal").innerHTML = "");
+  const go = async (force) => {
+    $("#doCommit").disabled = true;
+    try {
+      S = await api("/api/commit", { message: $("#commitMsg").value, force });
+      model = clone(S.committed); undoStack = []; redoStack = []; historyRows = null;
+      $("#modal").innerHTML = ""; render();
+      toast(`Committed ${S.committed_sha.slice(0, 7)}. It goes out with the next release.`);
+    } catch (e) {
+      const why = $("#commitWhy"); why.style.display = "block";
+      why.textContent = e.message.replace(/^CHANGED: /, "");
+      if (e.message.startsWith("CHANGED:")) $("#forceCommit").style.display = "";
+      $("#doCommit").disabled = false;
+    }
+  };
+  $("#doCommit").onclick = () => go(false);
+  $("#forceCommit").onclick = () => go(true);
+};
+
+// ------------------------------------------------------------ the starfield
+(function stars() {
+  const c = $("#stars"), g = c.getContext("2d");
+  const draw = () => {
+    c.width = innerWidth; c.height = innerHeight;
+    let seed = 7; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(200,230,255,${0.15 + r() * 0.5})`; g.fillRect(r() * c.width, r() * c.height, r() < 0.1 ? 2 : 1, r() < 0.1 ? 2 : 1); }
+  };
+  addEventListener("resize", draw); draw();
+})();
+load();
+</script>
+</body>
+</html>

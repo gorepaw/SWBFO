@@ -376,3 +376,15 @@ To reproduce it from your own discs:
 unshield -d <extracted> x <cabs>\data1.hdr
 swgtool manifest "<extracted>\Star_Wars_files" --name swg-total-experience-2005 --source "..." -o out.tsv
 ```
+
+## Roster Editor
+
+`tools/roster/roster.py` (or `roster.cmd`, the Desktop shortcut "SWBFO Roster Editor") serves http://127.0.0.1:8660/ to this machine only. It edits `game/items/bot_roster.ini`: each side's kits, looks, name styles, armor and shields, the rates they're drawn by, and hand-made bots (the file's header says what each section holds; `core/include/swbfo/core/bot_roster.h` reads it).
+
+- **Drafts.** Every edit is a draft, kept outside the repository in `%LOCALAPPDATA%\swbfo_roster` (`SWBFO_ROSTER_STATE` moves it). It survives a restart. Undo and redo work within a session.
+- **Checks and preview.** `swbfo_roster` (`server/roster_tool.cpp`; `cmake --build build\msvc --config Release --target swbfo_roster`) checks each draft against the item catalog through the game's own code (`check_bot_roster`). It also prints the pool each side would draft. The page shows the problems, each look's share of the pool and the bots that change. The editor uses the newest `swbfo_roster.exe` it finds, or the one given with `--exe`.
+- **Commit.** Commit writes one commit on `main` that holds only the roster file. It's authored by the repository's git user, with no other names, and carries a message that describes the change (which you can edit before committing). The commit is built from HEAD in a temporary index, so other work in the checkout, staged or not, stays as it was. If a peer's commit lands at the same moment, the editor tries again on the new HEAD. The editor refuses to commit while the draft has problems, while the file has edits in the working tree it didn't make, or when HEAD's roster has changed since the draft began (it offers to commit anyway). Nothing is pushed: the release loop pushes `main` and releases it ([Distribution](../docs/DISTRIBUTION.md)), and the game and server carry the roster they're built with.
+- **History.** History lists the file's commits and marks the ones not yet pushed. Any of them can be loaded as a draft.
+- **Pictures.** Render pictures draws each look's bodysuit with Godot (`game/tools/suit_thumbs.gd`) into the draft folder. They're made from Battlefront II's models, so they're never committed.
+
+`python -I tools/roster/roster_test.py` tests the file reader and writer and the commit path, in a throwaway repository.
