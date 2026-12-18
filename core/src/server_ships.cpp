@@ -203,10 +203,13 @@ void GameServer::summon_ship(Client& client, int64_t which) {
         notify(client.entity, std::format("Your next ship is ready in {:.0f} s", std::ceil(client.summon_ready_at - now)));
         return;
     }
-    const auto pad = pad_at(*hangar_, client.state.position, client.team, conquest_->state().posts);
+    // A player: any hangar's pad, an enemy's boarded too (bug report 86); a
+    // bot: its side's.
+    const auto pad = client.bot ? pad_at(*hangar_, client.state.position, client.team, conquest_->state().posts)
+                                : summon_pad_at(*hangar_, client.state.position, client.team, conquest_->state().posts);
     if (!pad) {
-        notify(client.entity, field.is_space() ? "Stand on a summon pad in your hangar"
-                                               : "Stand on a summon pad in your hangar, or on one your side holds");
+        notify(client.entity, field.is_space() ? "Stand on a summon pad in a hangar"
+                                               : "Stand on a summon pad in a hangar, or on one your side holds");
         return;
     }
     const ShipPad& at = hangar_->pads[*pad];
@@ -358,18 +361,22 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
         notify(client.entity, std::format("Your next ship is ready in {:.0f} s", std::ceil(client.summon_ready_at - now)));
         return;
     }
-    // A starport's pad, anyone's; or, fighting in a city battle, a pad in
-    // its side's capital ship's hangar (Part 6).
-    std::optional<size_t> pad = pad_at(world_hangar_, client.state.position, -1);
-    if (!pad && city_battle_ && client.battle_side >= 0) {
-        pad = pad_at(world_hangar_, client.state.position, client.battle_side);
+    // A starport's pad, anyone's; or a pad in a city battle's capital ship's
+    // hangar (Part 6): a player any side's, an enemy's boarded too (bug
+    // report 86); a bot pilot its own side's.
+    std::optional<size_t> pad;
+    if (city_pilot) {
+        pad = pad_at(world_hangar_, client.state.position, -1);
+        if (!pad) pad = pad_at(world_hangar_, client.state.position, client.battle_side);
+    } else {
+        pad = summon_pad_at(world_hangar_, client.state.position, -1);
     }
     if (!pad) {
-        notify(client.entity, "Stand on one of a starport's landing pads");
+        notify(client.entity, "Stand on one of a starport's landing pads, or a hangar's summon pad");
         return;
     }
-    const ShipPad& at = world_hangar_.pads[*pad];
-    if (city_pilot && at.team < 0 && !city_pad_in_reach(city_battle_->state(), at.position)) return;
+    const ShipPad* at_pad = &world_hangar_.pads[*pad];
+    if (city_pilot && at_pad->team < 0 && !city_pad_in_reach(city_battle_->state(), at_pad->position)) return;
     int cls = -1;
     std::string name;
     ShipMods mods;
@@ -399,10 +406,6 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
     }
     {
         const auto classes = vehicle_classes();
-        if (!ship_fits_pad(classes[size_t(cls)], at)) {
-            notify(client.entity, std::format("The {} needs a larger pad", classes[size_t(cls)].label));
-            return;
-        }
         // Its last ship goes, if it's empty; then the pad must be clear.
         const auto mine = std::find_if(vehicles_.begin(), vehicles_.end(),
                                        [&](const Vehicle& v) { return v.id == client.summoned_ship && v.dead_for < 0; });
@@ -410,14 +413,40 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
             std::all_of(mine->gunners.begin(), mine->gunners.end(), [](uint32_t g) { return g == 0; })) {
             mine->dead_for = wreck_time;  // sent away, not blown up
         }
-        for (const Vehicle& v : vehicles_) {
-            if (v.dead_for >= 0 || size_t(v.cls) >= classes.size()) continue;
-            if (pad_blocked(at, classes[size_t(v.cls)], v.state.position)) {
-                notify(client.entity, "That pad is taken");
+        const auto taken = [&](const ShipPad& p) {
+            return std::any_of(vehicles_.begin(), vehicles_.end(), [&](const Vehicle& v) {
+                return v.dead_for < 0 && size_t(v.cls) < classes.size() && pad_blocked(p, classes[size_t(v.cls)], v.state.position);
+            });
+        };
+        const VehicleClass& ship = classes[size_t(cls)];
+        if (!ship_fits_pad(ship, *at_pad) || taken(*at_pad)) {
+            // In a capital ship's hangar, as in space: the nearest pad of
+            // that hangar beside it that's free and the ship fits (its small
+            // pads are sized for that side's own fighters: a pilot flying
+            // another side's chassis is put on its large one).
+            std::optional<size_t> best;
+            if (at_pad->team >= 0 && at_pad->post < 0) {
+                double best_d = summon_pad_reach;
+                for (size_t i = 0; i < world_hangar_.pads.size(); ++i) {
+                    const ShipPad& p = world_hangar_.pads[i];
+                    if (p.team != at_pad->team || p.post >= 0 || !ship_fits_pad(ship, p) || taken(p)) continue;
+                    const double d = std::hypot(p.position.x - at_pad->position.x, p.position.z - at_pad->position.z);
+                    if (d < best_d) {
+                        best_d = d;
+                        best = i;
+                    }
+                }
+            }
+            if (!best) {
+                notify(client.entity, ship_fits_pad(ship, *at_pad) ? std::string("That pad is taken")
+                                                                    : std::format("The {} needs a larger pad", ship.label));
                 return;
             }
+            pad = best;
+            at_pad = &world_hangar_.pads[*pad];
         }
     }
+    const ShipPad& at = *at_pad;
     if (!city_pilot) cls = derive_class(cls, mods);
     const auto classes = vehicle_classes();
     const VehicleClass& vehicle = classes[size_t(cls)];

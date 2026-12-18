@@ -130,6 +130,11 @@ HangarPlan plan_hangars(const Battlefield& field, const World& world);
 // every ship fits) and small ones (all but its transport). A ground pad is
 // its post's holder's, by `posts` (the match's; none: no one's).
 std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team, std::span<const PostState> posts = {});
+// The pad a player of `team` at `feet` may summon their own ship on (bug
+// report 86): any capital ship's hangar pad, whichever side's hangar it is
+// (an enemy's boarded too), any starport's, or a ground pad (Orbital
+// Assault's) their side holds. Bots keep to their side's (pad_at).
+std::optional<size_t> summon_pad_at(const HangarPlan& plan, Vec3 feet, int team, std::span<const PostState> posts = {});
 // Whether a ship standing at `position` blocks a pad: its middle on the pad,
 // or near enough that half of it is over the pad.
 bool pad_blocked(const ShipPad& pad, const VehicleClass& ship, Vec3 position);

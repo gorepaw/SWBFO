@@ -236,6 +236,8 @@ var _ship_models := {}  # a Battlefront vehicle -> its glTF (res://), for the su
 var _def_models := {}   # an item def id -> its model, for the spawn carousel's weapons
 var _pad_root: Node3D
 var _pad_team := -2
+# On a pad with no ship loadout (bug report 86): what the Mount key says.
+const NO_SHIP_NOTICE := "You have no starship to summon. Set up a ship loadout under Inventory, Ships (faction quartermasters sell chassis)."
 var _world_pads_at := -10.0  # the open world's landing pads (_update_world_pads): last looked at
 var _world_pads_key := ""     # what was drawn: their count and first place
 var _pad_holders := ""     # Orbital Assault: each post's holder + 1, as last drawn on the ground pads
@@ -1045,11 +1047,16 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("loadout_5") and not event.is_echo() and _client.get_match().is_empty():
 		_client.switch_loadout(4)
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and _client.get_match().is_empty():
-		# On a starport's landing pad with a ship loadout: the ship picker
-		# (docs/CITY_BATTLES.md, Part 3); else the Mount slot's mount.
-		if not _ship_choices.is_empty() and _client.has_method("get_pad_here") and _client.get_pad_here() >= 0 \
+		# On a starport's landing pad or a capital ship's hangar pad, any
+		# side's (bug report 86): the ship picker (docs/CITY_BATTLES.md,
+		# Part 3), never the Mount slot's speeder; else the mount.
+		if _client.has_method("get_pad_here") and _client.get_pad_here() >= 0 \
 				and _client.is_spawned() and int(_client.get_presented().get("vehicle", -1)) < 0:
-			_open_ship_picker()
+			if _ship_choices.is_empty():
+				if _hub_ui != null:
+					_hub_ui.show_local_notice(NO_SHIP_NOTICE)
+			else:
+				_open_ship_picker()
 		else:
 			_toggle_equipped_mount()
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and bool(_battlefield.get("has_fleet", false)):
@@ -1235,7 +1242,7 @@ func _update_ships() -> void:
 		for node: Node3D in _pad_root.get_children():
 			var post := int(node.get_meta("post", -1))
 			if post < 0:
-				node.visible = int(node.get_meta("team", -1)) == team
+				node.visible = true  # (a hangar's: anyone's to summon on, bug report 86)
 			else:
 				var owner := int(holders.substr(post, 1)) - 1 if post < holders.length() else -1
 				node.visible = true
@@ -1251,8 +1258,8 @@ func _update_world_pads() -> void:
 		return
 	_world_pads_at = _elapsed
 	var pads: Array = _client.get_hangar_pads()
-	# (A city battle's capital ships' hangars' pads after them: each its
-	# side's to summon from, but shown to everyone, bug report 32.)
+	# (A city battle's capital ships' hangars' pads after them: anyone's to
+	# summon from, whichever side's hangar, bug reports 32 and 86.)
 	var key := "" if pads.is_empty() else "%d %s" % [pads.size(), str(pads[0]["position"])]
 	var drawn := _pad_root != null and is_instance_valid(_pad_root)
 	if key == _world_pads_key and drawn == not pads.is_empty():
@@ -1329,8 +1336,11 @@ func _open_ship_picker() -> void:
 		if _battlefield.is_empty():
 			_battle_ui.add_feed_line("Stand on one of a starport's landing pads to summon a ship.")
 			return
-		_battle_ui.add_feed_line("Stand on a summon pad in your hangar to summon a ship." if bool(_battlefield.get("is_space", false))
-				else "Stand on a summon pad in your hangar, or on one your side holds, to summon a ship.")
+		_battle_ui.add_feed_line("Stand on a summon pad in a hangar to summon a ship." if bool(_battlefield.get("is_space", false))
+				else "Stand on a summon pad in a hangar, or on one your side holds, to summon a ship.")
+		return
+	if _ship_choices.is_empty():
+		_battle_ui.add_feed_line(NO_SHIP_NOTICE)
 		return
 	_battle_ui.open_ship_picker(_ship_choices.duplicate())
 

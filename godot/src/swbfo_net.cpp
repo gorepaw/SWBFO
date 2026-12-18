@@ -683,15 +683,12 @@ int64_t SwbfoClient::get_pad_here() {
     if (!client()) return -1;
     const core::HangarPlan* plan = client()->hangar_plan();
     if (plan == nullptr) return -1;
-    // A battle's pads are a side's (or a post holder's); the open world's,
-    // by its starports, anyone's (docs/CITY_BATTLES.md, Part 3).
+    // Any hangar's pad, whichever side's, an enemy's boarded too (bug report
+    // 86), and the open world's by its starports: anyone's; an Orbital
+    // Assault ground pad: its post holder's (docs/CITY_BATTLES.md, Part 3).
     const core::Vec3 feet = client()->predicted().position;
-    auto pad = client()->match() ? core::pad_at(*plan, feet, client()->self().team, client()->match()->posts)
-                                 : core::pad_at(*plan, feet, -1);
-    // A city battle's capital ship's hangar: its side's (Part 6).
-    if (!pad && !client()->match() && client()->city_battle() && client()->player_status().pvp_side >= 0) {
-        pad = core::pad_at(*plan, feet, client()->player_status().pvp_side);
-    }
+    const auto pad = client()->match() ? core::summon_pad_at(*plan, feet, client()->self().team, client()->match()->posts)
+                                       : core::summon_pad_at(*plan, feet, -1);
     return pad ? int64_t(*pad) : -1;
 }
 

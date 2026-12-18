@@ -882,6 +882,25 @@ std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team, std::s
     return best;
 }
 
+std::optional<size_t> summon_pad_at(const HangarPlan& plan, Vec3 feet, int team, std::span<const PostState> posts) {
+    std::optional<size_t> best;
+    double best_d = 1e30;
+    for (size_t i = 0; i < plan.pads.size(); ++i) {
+        const ShipPad& pad = plan.pads[i];
+        // (A hangar's or a starport's: anyone's. A ground pad: its holder's.)
+        if (pad.post >= 0 && !(size_t(pad.post) < posts.size() && int(posts[size_t(pad.post)].owner) == team && team >= 0)) {
+            continue;
+        }
+        if (std::abs(feet.y - pad.position.y) > 4.0 || !in_pad(pad, feet, 0)) continue;
+        const double d = std::hypot(feet.x - pad.position.x, feet.z - pad.position.z);
+        if (d < best_d) {
+            best_d = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
 std::string_view bot_ship_role(double roll) {
     if (roll < 0.40) return ship_roles[0];
     if (roll < 0.65) return ship_roles[1];

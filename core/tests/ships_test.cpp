@@ -848,6 +848,68 @@ void test_summon_finds_pad() {
     CHECK(server.space_telemetry()[0].pads_refused == 0);
 }
 
+// Bug report 86: a pilot who boarded the other side's hangar summons their
+// own ship on its pads too (there's no side to a hangar's pad); it flies for
+// the side they fight on.
+void test_summon_enemy_hangar() {
+    const Battlefield field = hangar_field();
+    const Heightfield ground(9, 300.0, -1200.0, -1200.0, std::vector<float>(81, 0.0f));
+    const World world{ground};
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link{hub, {1, 1}};
+    ServerConfig cfg;
+    cfg.battlefield = field;
+    cfg.respawn_delay = 1;
+    GameServer server(server_link, world, cfg);
+    net::LoopbackLink link{hub, {10, 1}};
+    ClientConfig cc{.server = {1, 1}, .name = "Wedge"};
+    cc.battlefield = server.match()->battlefield();
+    GameClient client(link, world, cc);
+    double t = 0;
+    const auto step = [&](double seconds) {
+        for (int i = 0; i < int(std::round(seconds * 60)); ++i, t += 1.0 / 60) {
+            server.update(t);
+            client.update(t);
+        }
+    };
+    step(0.3);
+    client.request_spawn(0, 0);
+    step(0.5);
+    CHECK(client.spawned() && client.self().team == 0);
+    const uint32_t me = client.self().id;
+    ShipSpec spec;
+    spec.slot = 1;
+    spec.name = "Red Five";
+    spec.vehicle = "all_fly_xwing_sc";
+    spec.faction = "rebellion";
+    spec.role = "fighter";
+    server.set_player_ships(me, {spec});
+    // Onto one of the Empire's pads (aboard by a flight, as far as the hangar knows).
+    const HangarPlan& plan = *server.hangar_plan();
+    const auto imperial = std::find_if(plan.pads.begin(), plan.pads.end(), [&](const ShipPad& p) { return p.team == 1; });
+    CHECK(imperial != plan.pads.end());
+    if (imperial == plan.pads.end()) return;
+    MoveState s = *server.state_of(me);
+    s.position = imperial->position + Vec3{0, 0.1, 0};
+    s.velocity = {};
+    server.set_state(me, s);
+    step(0.5);
+    CHECK(!pad_at(plan, client.predicted().position, 0).has_value());  // (not the Rebellion's)
+    CHECK(summon_pad_at(plan, client.predicted().position, 0).has_value());
+    client.summon_ship(1);
+    step(1.5);
+    const auto mine = std::find_if(client.vehicles().begin(), client.vehicles().end(),
+                                   [&](const net::VehicleState& v) { return v.driver == me; });
+    CHECK(mine != client.vehicles().end());
+    if (mine != client.vehicles().end()) {
+        CHECK(mine->owner == me && mine->team == 0);
+        const auto under = std::find_if(plan.pads.begin(), plan.pads.end(), [&](const ShipPad& p) {
+            return p.team == 1 && std::hypot(p.position.x - mine->position.x, p.position.z - mine->position.z) < 0.5;
+        });
+        CHECK(under != plan.pads.end());
+    }
+}
+
 // The space section of match telemetry: summed by faction, printed, and
 // kept by the SQLite store.
 void test_space_telemetry() {
@@ -1188,6 +1250,7 @@ int main() {
     swbfo::core::test_hangar_plan();
     swbfo::core::test_summon();
     swbfo::core::test_summon_finds_pad();
+    swbfo::core::test_summon_enemy_hangar();
     swbfo::core::test_space_telemetry();
     swbfo::core::test_exported_hangars();
     swbfo::core::test_world_ships();

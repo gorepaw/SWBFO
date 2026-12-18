@@ -1767,6 +1767,190 @@ void test_city_ship_server() {
     CHECK(back && back->position.y < 1.0);
 }
 
+// Bug report 86: a player calls their own starship on any capital ship's
+// hangar pad, whichever side's: a Separatist aboard the Empire's Star
+// Destroyer summons their Vulture droid there (its small pads are sized for
+// TIEs: put on the nearest one it fits), and flies it out.
+void test_enemy_hangar_summon() {
+    if (!space_maps()) return;
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_enemy_hangar_summon_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_separatists_vulture\nName = Vulture Droid Chassis\nKind = ship_chassis\n"
+             "Vehicle = cis_fly_droidfighter_sc\nFaction = separatists\nRole = fighter\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    MemoryCharacterStore store;
+    const CharacterRecord pilot = store.create("Pip", {0, 0, 0}, 0.0f);
+    const ItemInstance chassis = store.grant_item({0, pilot.id, "chassis_separatists_vulture"});
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.catalog = &catalog;
+    // The world's ships, then the capital ships' guns, as the hub has them.
+    config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    CHECK(config.world_vehicles.size() == world_ship_classes.size());
+    for (VehicleClass& t : load_world_turrets("game/imported_assets/vehicles")) config.world_vehicles.push_back(std::move(t));
+    GameServer server{server_link, world, config, &store};
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    ClientConfig cc{.server = server_at, .name = "Pip"};
+    cc.world_vehicles = config.world_vehicles;
+    cc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+        if (id == "space_yavin") return yavin;
+        if (id == "space_kashyyyk") return kashyyyk;
+        return std::nullopt;
+    };
+    GameClient pip{link, world, cc};
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            pip.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(pip.status() == GameClient::Status::connected);
+    ShipLoadout lo;
+    lo.slot_index = 0;
+    lo.name = "Pip's Vulture";
+    lo.chassis_id = chassis.id;
+    pip.save_ship_loadout(lo);
+    run(0.5);
+    CHECK(pip.ship_loadouts().size() == 1);
+
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    const CapitalShip empire = ships[1].ship;
+    server.start_city_battle(setup, std::move(ships));
+    run(1.5);
+    // Pip fights for the Separatists, from their own hangar.
+    pip.service(net::ServiceRequest::battle_side, "", 3, 0);
+    run(0.5);
+    CHECK(pip.player_status().pvp_side == 3);
+    pip.request_spawn(0, city_hangar_spawn);
+    run(0.5);
+    CHECK(server.alive(pip.entity_id()));
+    // Which of the world's ships fit the Empire's largest hangar pad (each
+    // side's small pads take its own fighters).
+    const VehicleClass* vulture = nullptr;
+    for (const VehicleClass& c : config.world_vehicles) {
+        if (c.name == "cis_fly_droidfighter_sc") vulture = &c;
+    }
+    CHECK(vulture != nullptr);
+    if (vulture == nullptr) return;
+    const ShipPad* small = nullptr;  // an Empire pad the Vulture doesn't fit, if any
+    const ShipPad* fits = nullptr;
+    int empire_pads = 0;
+    for (const ShipPad& p : server.world_pads()) {
+        if (p.team != 1) continue;
+        ++empire_pads;
+        if (!ship_fits_pad(*vulture, p) && small == nullptr) small = &p;
+        if (ship_fits_pad(*vulture, p) && fits == nullptr) fits = &p;
+    }
+    std::printf("  enemy hangar summon: %d Empire pads, the Vulture fits %s, one too small %s\n", empire_pads,
+                fits ? "one" : "none", small ? "yes" : "no");
+    // Every chassis has a pad in every side's hangar it fits (each one's
+    // large pad takes the ships of its space map's two sides; the other
+    // map's must fit too, or a pilot couldn't call theirs there).
+    for (int side = 0; side < city_battle_sides; ++side) {
+        std::string none;
+        for (size_t c = 0; c < world_ship_classes.size(); ++c) {
+            const VehicleClass& cls = config.world_vehicles[c];
+            const bool any = std::any_of(server.world_pads().begin(), server.world_pads().end(),
+                                         [&](const ShipPad& p) { return p.team == side && ship_fits_pad(cls, p); });
+            if (!any) none += " " + cls.name;
+        }
+        std::printf("  enemy hangar summon: side %d's hangar fits every chassis but:%s\n", side, none.empty() ? " none" : none.c_str());
+        CHECK(none.empty());
+    }
+    CHECK(empire_pads >= 4 && fits != nullptr);
+    if (fits == nullptr) return;
+    // Onto an Empire pad (one too small for the Vulture where there is one),
+    // in the Star Destroyer's hangar.
+    const ShipPad stand = small != nullptr ? *small : *fits;
+    {
+        MoveState s = *server.state_of(pip.entity_id());
+        s.position = stand.position + Vec3{0, 0.1, 0};
+        s.velocity = {};
+        server.set_state(pip.entity_id(), s);
+    }
+    run(1.0);
+    const Vec3 feet = server.state_of(pip.entity_id())->position;
+    CHECK(empire.contains(feet + Vec3{0, 1, 0}));
+    // The old gate: the pad isn't the Separatists'. The new: it's Pip's to
+    // summon on all the same, and the client knows (the Mount key picks a
+    // starship there, not the speeder).
+    CHECK(!pad_at(*pip.hangar_plan(), feet, 3).has_value());
+    CHECK(summon_pad_at(*pip.hangar_plan(), feet, -1).has_value());
+    CHECK(summon_pad_at(*pip.hangar_plan(), pip.predicted().position, -1).has_value());
+
+    pip.summon_ship(0);
+    run(1.5);
+    const uint32_t me = pip.entity_id();
+    const auto mine = [&]() -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.alive && v.driver == me) return v;
+        }
+        return std::nullopt;
+    };
+    const auto ship = mine();
+    CHECK(ship.has_value() && pip.predicted().vehicle >= 0);
+    if (!ship) return;
+    CHECK(ship->owner == me);
+    // On an Empire pad it fits, aboard the Star Destroyer.
+    const auto on = std::find_if(server.world_pads().begin(), server.world_pads().end(), [&](const ShipPad& p) {
+        return p.team == 1 && std::hypot(p.position.x - ship->position.x, p.position.z - ship->position.z) < 1.0;
+    });
+    CHECK(on != server.world_pads().end() && ship_fits_pad(*vulture, *on));
+    CHECK(empire.contains(ship->position));
+    std::printf("  enemy hangar summon: the Vulture on an Empire pad %.0f m from where Pip stood\n",
+                std::hypot(ship->position.x - stand.position.x, ship->position.z - stand.position.z));
+    // Flown out of the hangar, out of its mouth (toward the town).
+    const Vec3 from = ship->position;
+    const Vec3 way = city_hangar_out(empire, setup.center);
+    GameClient::Controls fly;
+    fly.forward = 1;
+    fly.jump = true;
+    fly.yaw = std::atan2(-way.x, -way.z);
+    double gone = 0;
+    for (int i = 0; i < 30 * 20; ++i) {
+        pip.set_input(fly);
+        run(1.0 / 30.0);
+        if (i >= 30) fly.jump = false;  // (held a second: up off the deck)
+        const auto v = mine();
+        if (!v) break;
+        gone = std::max(gone, (v->position - from).length());
+        if (!empire.contains(v->position) && gone > 100) break;
+    }
+    const auto out = mine();
+    CHECK(out.has_value());
+    if (out) {
+        std::printf("  enemy hangar summon: flown %.0f m, out of the Star Destroyer %d\n", gone, int(!empire.contains(out->position)));
+        CHECK(gone > 100 && !empire.contains(out->position));
+    }
+    server.end_city_battle();
+    run(0.5);
+    std::filesystem::remove_all(dir);
+}
+
 class TestNetwork : public HubNetwork {
 public:
     explicit TestNetwork(net::LoopbackHub& hub) : hub_(hub) {}
@@ -2468,6 +2652,7 @@ int main() {
     test_city_ships();
     test_town_city_ships();
     test_city_ship_server();
+    test_enemy_hangar_summon();
     test_city_fleet();
     test_hub_schedule();
     test_hub_next_battle();
