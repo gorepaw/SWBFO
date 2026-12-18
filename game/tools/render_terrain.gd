@@ -15,6 +15,7 @@ const Terrain3DBake = preload("res://tools/terrain3d_bake.gd")
 const SETTLE_FRAMES := 6
 const TEXTURE_SIZE := 512  # ground textures are resized to this to share one array
 const MAX_FAMILIES := 32   # matches the shader
+const HOLE_TILE := 64      # cells a side of a terrain holes tile (matches the shader)
 
 var _frames := 0
 var _output := ""
@@ -124,36 +125,116 @@ static func build_material(prefix: String, meta: Dictionary) -> Material:
 	material.set_shader_parameter("map_spacing", float(meta["spacing"]))
 	material.set_shader_parameter("map_samples", samples)
 	# Where a city's rooms take the terrain away (swgtool export-city).
-	# A patch per town (core::save_terrain_hole_patches), one after another; up to 8.
-	var holes := FileAccess.get_file_as_bytes(prefix + ".holes")
+	var tiles := build_hole_tiles(FileAccess.get_file_as_bytes(prefix + ".holes"))
+	if not tiles.is_empty():
+		material.set_shader_parameter("has_holes", true)
+		material.set_shader_parameter("holes_index", ImageTexture.create_from_image(tiles["index"]))
+		material.set_shader_parameter("holes_atlas", ImageTexture.create_from_image(tiles["atlas"]))
+		material.set_shader_parameter("holes_origin", tiles["origin"])
+		material.set_shader_parameter("holes_cell", tiles["cell"])
+		material.set_shader_parameter("holes_tiles", tiles["tiles"])
+		material.set_shader_parameter("holes_atlas_columns", tiles["columns"])
+	return material
+
+
+# A bake's terrain holes (<bake>.holes: a patch per town, one after another,
+# as core::save_terrain_hole_patches writes them) as rendering/swg_terrain.gdshader
+# reads them, every patch of them: all on one grid of cells, cut in
+# HOLE_TILE-cell tiles; the tiles with a hole in them side by side in "atlas"
+# (R8, "columns" tiles a row), and "index" (RG8, a texel per grid tile: its
+# place in the atlas + 1, R + 256 G; 0: none). "origin": game x z of the
+# grid's cell (0, 0)'s corner; "cell": meters; "tiles": the grid's size in
+# tiles; "patches": how many patches it holds. Empty without holes.
+# Patches overlapping each other have their holes merged.
+static func build_hole_tiles(holes: PackedByteArray) -> Dictionary:
+	var patches: Array[Dictionary] = []
 	var at := 0
-	var patch := 0
-	var rects: Array[Vector4] = []
-	rects.resize(8)
-	while at + 40 <= holes.size() and patch < 8:
+	while at + 40 <= holes.size():
 		var width := holes.decode_s32(at + 32)
 		var height := holes.decode_s32(at + 36)
 		if width <= 0 or height <= 0 or holes.size() < at + 40 + width * height:
 			break
-		var cell := holes.decode_double(at + 24)
-		var origin := Vector2(holes.decode_double(at + 8), holes.decode_double(at + 16))
-		var image := Image.create_from_data(width, height, false, Image.FORMAT_R8,
-				holes.slice(at + 40, at + 40 + width * height))
-		var texture := ImageTexture.create_from_image(image)
-		if patch == 0:
-			material.set_shader_parameter("holes", texture)
-			material.set_shader_parameter("holes_origin", origin)
-			material.set_shader_parameter("holes_size", Vector2(width, height) * cell)
-		else:
-			material.set_shader_parameter("holes_%d" % patch, texture)
-		rects[patch] = Vector4(origin.x, origin.y, width * cell, height * cell)
+		patches.append({"at": at + 40, "width": width, "height": height, "cell": holes.decode_double(at + 24),
+				"origin": Vector2(holes.decode_double(at + 8), holes.decode_double(at + 16))})
 		at += 40 + width * height
-		patch += 1
-	if patch > 0:
-		material.set_shader_parameter("has_holes", true)
-		material.set_shader_parameter("holes_count", patch)
-		material.set_shader_parameter("holes_rects", rects)
-	return material
+	if patches.is_empty():
+		return {}
+	# One grid for them all: city_export lays every patch on the same cell
+	# size, its corners on whole cells.
+	var cell: float = patches[0]["cell"]
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	for p in patches:
+		if not is_equal_approx(p["cell"], cell):
+			push_warning("terrain holes: a patch of %s m cells (not %s m), skipped" % [p["cell"], cell])
+			continue
+		low = low.min(p["origin"])
+		high = high.max(p["origin"] + Vector2(p["width"], p["height"]) * cell)
+	var cells := Vector2i(ceili((high.x - low.x) / cell - 0.01), ceili((high.y - low.y) / cell - 0.01))
+	var tiles := (cells + Vector2i(HOLE_TILE - 1, HOLE_TILE - 1)) / HOLE_TILE
+
+	# The tiles with holes in them, and each patch's part of them.
+	var slots := {}  # grid tile (x + z * tiles.x) -> atlas slot
+	var parts: Array[Array] = []  # [patch image, its rect, slot, where in the tile]
+	var count := 0
+	for p in patches:
+		if not is_equal_approx(p["cell"], cell):
+			continue
+		var width: int = p["width"]
+		var height: int = p["height"]
+		var start: int = p["at"]
+		var image := Image.create_from_data(width, height, false, Image.FORMAT_R8,
+				holes.slice(start, start + width * height))
+		var origin: Vector2 = p["origin"]
+		var offset := Vector2i(((origin - low) / cell).round())
+		for tz in range(offset.y / HOLE_TILE, (offset.y + height - 1) / HOLE_TILE + 1):
+			var z0 := maxi(tz * HOLE_TILE - offset.y, 0)
+			var z1 := mini((tz + 1) * HOLE_TILE - offset.y, height)
+			# A band of rows with no holes at all (most of a town): skipped whole.
+			var band := holes.slice(start + z0 * width, start + z1 * width)
+			if band.count(0) == band.size():
+				continue
+			for tx in range(offset.x / HOLE_TILE, (offset.x + width - 1) / HOLE_TILE + 1):
+				var x0 := maxi(tx * HOLE_TILE - offset.x, 0)
+				var x1 := mini((tx + 1) * HOLE_TILE - offset.x, width)
+				var rect := Rect2i(x0, z0, x1 - x0, z1 - z0)
+				var data := image.get_region(rect).get_data()
+				if data.count(0) == data.size():
+					continue
+				var key := tx + tz * tiles.x
+				if not slots.has(key):
+					slots[key] = count
+					count += 1
+				parts.append([image, rect, slots[key], Vector2i(x0 + offset.x - tx * HOLE_TILE, z0 + offset.y - tz * HOLE_TILE)])
+
+	var columns := maxi(ceili(sqrt(float(count))), 1)
+	var rows := maxi(ceili(float(count) / columns), 1)
+	var atlas := Image.create_empty(columns * HOLE_TILE, rows * HOLE_TILE, false, Image.FORMAT_R8)
+	var filled := {}  # slot -> true once a part is in it
+	for part in parts:
+		var slot: int = part[2]
+		var dest: Vector2i = Vector2i(slot % columns, slot / columns) * HOLE_TILE + part[3]
+		var rect: Rect2i = part[1]
+		if not filled.has(slot):
+			atlas.blit_rect(part[0], rect, dest)
+			filled[slot] = true
+			continue
+		# Where two towns' patches overlap: either's holes.
+		var data := (part[0] as Image).get_region(rect).get_data()
+		for y in rect.size.y:
+			for x in rect.size.x:
+				var value := data[y * rect.size.x + x]
+				if value != 0:
+					atlas.set_pixel(dest.x + x, dest.y + y, Color8(value, 0, 0))
+	var index := PackedByteArray()
+	index.resize(tiles.x * tiles.y * 2)
+	for key: int in slots:
+		var entry: int = slots[key] + 1
+		index[key * 2] = entry & 255
+		index[key * 2 + 1] = entry >> 8
+	return {"index": Image.create_from_data(tiles.x, tiles.y, false, Image.FORMAT_RG8, index),
+			"atlas": atlas, "origin": low, "cell": cell, "tiles": tiles, "columns": columns,
+			"patches": patches.size()}
 
 
 # Also used by other tools (preload this script).
