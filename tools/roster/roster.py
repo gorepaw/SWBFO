@@ -3,11 +3,14 @@
   python -I tools/roster/roster.py [--port 8660] [--no-open] [--exe <swbfo_roster.exe>]
 
 Serves http://127.0.0.1:<port>/ to this machine only. It edits
-game/items/bot_roster.ini (core/include/swbfo/core/bot_roster.h): each side's
-kits, looks, name styles, armor and shields, the rates they're drawn by, and
-hand-made bots. Every edit is kept as a draft (in %LOCALAPPDATA%\\swbfo_roster,
-outside the repository) and checked and previewed through the game's own code
-(swbfo_roster, server/roster_tool.cpp): the pool of bots each side would have.
+game/items/bot_roster.ini (core/include/swbfo/core/bot_roster.h): every bot of
+every side, written out: its name, its body (as a player's in the character
+creator) and its five loadouts, each its own weapons, shield and armor at
+their grades, and its look (a bodysuit, or items shown in place of what it
+wears). Every edit is kept as a draft (in %LOCALAPPDATA%\\swbfo_roster,
+outside the repository) and checked through the game's own code
+(swbfo_roster, server/roster_tool.cpp), which also says what each loadout
+shows (its worn models).
 
 Commit writes one commit on main holding only the roster file, built from HEAD
 in a temporary index (commit-tree, then update-ref against the HEAD it was
@@ -47,11 +50,12 @@ EXE_CANDIDATES = [
     r"E:\swbfo_build\roster_build\server\Release\swbfo_roster.exe",
     r"E:\swbfo_build\release_wt\server\Release\swbfo_roster.exe",
 ]
-FACTION_NAMES = {"rebellion": "the Rebellion", "empire": "the Empire", "republic": "the Republic",
-                 "separatists": "the Separatists"}
+SPECIES_DIR = os.path.join(GAME, "imported_assets", "species")
 
 sys.path.insert(0, HERE)
+import describe as describing  # noqa: E402
 import rosterfile  # noqa: E402
+import species  # noqa: E402
 
 
 class Refused(Exception):
@@ -187,159 +191,6 @@ class Checker:
         return out
 
 
-# ------------------------------------------------------------------ describing a change
-
-def _by(items, key):
-    return {i.get(key): i for i in items}
-
-
-def _list(xs):
-    xs = [x for x in xs if x]
-    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1] if xs else ""
-
-
-def describe(old, new, old_dump, new_dump):
-    """The changes from `old` to `new`, each a clause in plain words ("the
-    Empire's look Scout Trooper Armor weighs 24 (was 12), 52 of its 250 bots
-    (was 30)"), for the page and the commit message."""
-    items = (new_dump or {}).get("items") or (old_dump or {}).get("items") or {}
-
-    def item(i):
-        for kind in ("weapons", "suits", "shields"):
-            if i in items.get(kind, {}):
-                return items[kind][i]["name"]
-        return i or "none"
-
-    def counts(dump, faction):
-        for s in (dump or {}).get("sides") or []:
-            if s["faction"] == faction:
-                return {l["suit"]: l["count"] for l in s["looks"]}
-        return {}
-
-    out = []
-    orules = dict((k, v) for k, v in (old.get("rules") or {}).get("values") or [])
-    for k, v in (new.get("rules") or {}).get("values") or []:
-        if orules.get(k) != v:
-            out.append("rule %s is %s (was %s)" % (k, v, orules.get(k, "unset")))
-    for kind, label, field, changed in (("names", "name style", "patterns", "has new patterns"),
-                                        ("lists", "name list", "words", None),
-                                        ("armor", "armor set", "pieces", "has new pieces")):
-        o, n = _by(old.get(kind) or [], "id"), _by(new.get(kind) or [], "id")
-        for i in n:
-            if i not in o:
-                out.append("new %s %s" % (label, i))
-            elif o[i].get(field) != n[i].get(field):
-                if kind == "lists":
-                    a, b = set(o[i]["words"]), set(n[i]["words"])
-                    out.append("name list %s: %s" % (i, _list(["%d words added" % len(b - a) if b - a else "",
-                                                               "%d taken out" % len(a - b) if a - b else ""]) or "reordered"))
-                else:
-                    out.append("%s %s %s" % (label, i, changed))
-        out += ["%s %s is gone" % (label, i) for i in o if i not in n]
-    os_, ns = _by(old.get("sides") or [], "faction"), _by(new.get("sides") or [], "faction")
-    for f, s in ns.items():
-        side = FACTION_NAMES.get(f, f)
-        pos = side + ("'" if side.endswith("s") else "'s")  # (the Separatists')
-        o = os_.get(f)
-        if o is None:
-            out.append("new side %s" % f)
-            continue
-        if o.get("bots") != s.get("bots"):
-            out.append("%s generates %s bots (was %s)" % (side, s.get("bots"), o.get("bots")))
-        for role in rosterfile.ROLES:
-            a, b = (o.get("armor") or {}).get(role), (s.get("armor") or {}).get(role)
-            if a != b:
-                out.append("%s %ss wear %s armor (was %s)" % (pos, role, b, a))
-            a, b = (o.get("shield") or {}).get(role), (s.get("shield") or {}).get(role)
-            if a != b:
-                out.append("%s %ss carry the %s (was the %s)" % (pos, role, item(b), item(a)))
-        ok, nk = _by(o.get("kits") or [], "name"), _by(s.get("kits") or [], "name")
-        # A kit renamed and nothing else: said once, and what names it follows.
-        body = lambda k: {x: v for x, v in k.items() if x not in ("name", "comment")}  # noqa: E731
-        renamed = {}
-        for gone in [n for n in ok if n not in nk]:
-            for name in [n for n in nk if n not in ok and n not in renamed.values()]:
-                if body(ok[gone]) == body(nk[name]):
-                    renamed[gone] = name
-                    out.append("%s kit %s is called %s now" % (pos, gone, name))
-                    break
-        follows = lambda v: renamed.get(v, v)  # noqa: E731
-        for name, k in nk.items():
-            if name in renamed.values():
-                continue
-            if name not in ok:
-                out.append("%s has a new kit, %s (%s)" % (side, name, _list([item(w) for w in k["weapons"]])))
-                continue
-            p = ok[name]
-            bits = []
-            if p["weapons"] != k["weapons"]:
-                bits.append("carries %s" % _list([item(w) for w in k["weapons"]]))
-            if p.get("weight") != k.get("weight"):
-                bits.append("weighs %s (was %s)" % (k.get("weight"), p.get("weight")))
-            if p.get("role") != k.get("role"):
-                bits.append("is a %s's (was a %s's)" % (k.get("role"), p.get("role")))
-            if p.get("shield") != k.get("shield"):
-                bits.append("has its own %s" % item(k["shield"]) if k.get("shield") else "takes its role's shield")
-            if p.get("only") != k.get("only"):
-                bits.append("is only for %s" % _list([item(x) for x in k["only"]]) if k.get("only") else "is for any look")
-            if bits:
-                out.append("%s kit %s %s" % (pos, name, ", ".join(bits)))
-        out += ["%s kit %s is gone" % (pos, n) for n in ok if n not in nk and n not in renamed]
-        ol, nl = _by(o.get("looks") or [], "suit"), _by(s.get("looks") or [], "suit")
-        oc, nc = counts(old_dump, f), counts(new_dump, f)
-        for suit, l in nl.items():
-            if suit not in ol:
-                out.append("%s has a new look, %s (%s bots)" % (side, item(suit), nc.get(suit, "?")))
-                continue
-            p = ol[suit]
-            bits = []
-            if p.get("weight") != l.get("weight"):
-                bits.append("weighs %s (was %s), %s of its %s bots (was %s)" % (
-                    l.get("weight"), p.get("weight"), nc.get(suit, "?"), s.get("bots"), oc.get(suit, "?")))
-            if follows(p.get("signature")) != l.get("signature"):
-                bits.append("carries %s first" % l.get("signature"))
-            if p.get("names") != l.get("names"):
-                bits.append("is named in the %s style" % l.get("names"))
-            if p.get("species") != l.get("species"):
-                bits.append("is a %s" % (l.get("species") or "human"))
-            if p.get("special") != l.get("special"):
-                bits.append("is a special unit" if l.get("special") else "is no longer a special unit")
-            if bits:
-                out.append("%s look %s %s" % (pos, item(suit), ", ".join(bits)))
-        out += ["%s look %s is gone" % (pos, item(x)) for x in ol if x not in nl]
-        ob, nb = _by(o.get("bots_hand") or [], "name"), _by(s.get("bots_hand") or [], "name")
-        for name, b in nb.items():
-            kits = _list([lo.get("kit") or lo.get("name") for lo in b.get("loadouts") or []])
-            if name not in ob:
-                out.append("%s has a new hand-made bot, %s (%s%s; %s)" % (
-                    side, name, item(b.get("look")), ", in every battle" if b.get("rotation") == "every_match" else "", kits))
-                continue
-            p = ob[name]
-            bits = []
-            if any(p.get(k) != b.get(k) for k in ("look", "species", "gender")):
-                bits.append("looks different (%s)" % item(b.get("look")))
-            if any(p.get(k) != b.get(k) for k in ("height", "muscle")):
-                bits.append("is built differently")
-            if p.get("gear_tier") != b.get("gear_tier"):
-                bits.append("has gear graded %s (was %s)" % (b.get("gear_tier"), p.get("gear_tier")))
-            if [dict(lo, kit=follows(lo.get("kit"))) for lo in p.get("loadouts") or []] != b.get("loadouts"):
-                bits.append("carries %s" % kits)
-            if p.get("rotation") != b.get("rotation"):
-                bits.append("is in every battle" if b.get("rotation") == "every_match" else "is drafted at random")
-            if bits:
-                out.append("%s hand-made bot %s %s" % (pos, name, ", ".join(bits)))
-        out += ["%s hand-made bot %s is gone" % (pos, n) for n in ob if n not in nb]
-    if old.get("header") != new.get("header"):
-        out.append("the file's notes changed")
-    return out
-
-
-def commit_message(changes):
-    if not changes:
-        return "Bot roster: no changes."
-    return "Bot roster: " + "; ".join(changes) + "."
-
-
 # ------------------------------------------------------------------ drafts
 
 def read_draft():
@@ -386,22 +237,59 @@ class Editor:
     def __init__(self, exe):
         self.checker = Checker(exe)
         self.lock = threading.Lock()
+        self._committed = (None, None)  # (blob, model)
+        self._catalog = None
 
-    def state(self):
+    def committed(self, blob, text):
+        if self._committed[0] != blob:
+            self._committed = (blob, rosterfile.parse(text))
+        return self._committed[1]
+
+    def item_namer(self, dump):
+        items = (dump or {}).get("items") or {}
+
+        def name(i):
+            for kind in ("weapons", "suits", "shields", "wearables"):
+                if i in items.get(kind, {}):
+                    return items[kind][i]["name"]
+            return i or "none"
+        return name
+
+    def catalog(self):
+        """What the page picks from: the catalog's items, species, grades,
+        each body's choices, and the name styles (tools/roster/names.json)."""
+        if self._catalog is None:
+            dump = self.checker.dump("")  # an empty roster: the catalog without any bots
+            try:
+                with open(os.path.join(HERE, "names.json"), encoding="utf-8") as f:
+                    names = json.load(f)
+            except (OSError, ValueError):
+                names = {}
+            self._catalog = {"items": dump.get("items") or {}, "species": dump.get("species") or [],
+                             "grades": dump.get("grades") or rosterfile.GRADES,
+                             "bodies": species.all_options(SPECIES_DIR), "names": names,
+                             "error": dump.get("error")}
+        return self._catalog
+
+    def state(self, with_model=True):
         head, blob, text = head_roster()
-        committed = rosterfile.parse(text)
-        cdump = self.checker.dump(text)
+        committed = self.committed(blob, text)
         draft = read_draft()
-        out = {"head": head, "blob": blob, "committed": committed, "committed_dump": cdump,
-               "exe": self.checker.exe, "draft": None}
+        out = {"head": head, "blob": blob, "exe": self.checker.exe, "is_draft": bool(draft)}
         if draft:
-            dtext = rosterfile.serialize(draft["model"])
-            ddump = self.checker.dump(dtext)
-            out.update(draft=draft["model"], draft_base=draft.get("base_blob"), dump=ddump,
-                       stale=draft.get("base_blob") != blob, changes=describe(committed, draft["model"], cdump, ddump),
-                       same=dtext == text)
+            model = draft["model"]
+            dtext = rosterfile.serialize(model)
+            dump = self.checker.dump(dtext)
+            changes, changed = describing.describe(committed, model, self.item_namer(dump))
+            out.update(draft_base=draft.get("base_blob"), stale=draft.get("base_blob") != blob, same=dtext == text,
+                       changes=changes, changed=changed)
         else:
-            out.update(dump=cdump, changes=[], same=True, stale=False)
+            model = committed
+            dump = self.checker.dump(text)
+            out.update(stale=False, same=True, changes=[], changed={})
+        out.update(problems=dump.get("problems") or [], error=dump.get("error"), worn=dump.get("worn") or {})
+        if with_model:
+            out["model"] = model
         return out
 
     def save(self, model, base_blob=None):
@@ -418,7 +306,7 @@ class Editor:
                     pass
             else:
                 write_draft({"base_blob": base, "model": model, "saved": time.time()})
-        return self.state()
+        return self.state(with_model=False)
 
     def discard(self):
         with self.lock:
@@ -441,8 +329,8 @@ class Editor:
                 raise Refused("fix the draft's problems first (%d)" % len(dump["problems"]))
             if not message.strip():
                 head, blob, committed = head_roster()
-                message = commit_message(describe(rosterfile.parse(committed), draft["model"],
-                                                  self.checker.dump(committed), dump))
+                changes, _ = describing.describe(self.committed(blob, committed), draft["model"], self.item_namer(dump))
+                message = describing.commit_message(changes)
             sha = commit_roster(text, message.strip() + "\n", draft.get("base_blob"), force)
             os.remove(DRAFT)
         st = self.state()
@@ -476,11 +364,11 @@ def make_handler(editor, port, token):
                 return False
             return True
 
-        def reply(self, body, ctype, status=200):
+        def reply(self, body, ctype, status=200, cache="no-store"):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
@@ -502,6 +390,8 @@ def make_handler(editor, port, token):
                         self.reply(f.read().replace(b"__ROSTER_TOKEN__", token.encode()), "text/html; charset=utf-8")
                 elif url.path == "/api/state":
                     self.json_reply(editor.state())
+                elif url.path == "/api/catalog":
+                    self.json_reply(editor.catalog())
                 elif url.path == "/api/history":
                     self.json_reply(history())
                 elif url.path == "/api/version":
@@ -513,7 +403,7 @@ def make_handler(editor, port, token):
                         self.send_error(404)
                         return
                     with open(p, "rb") as f:
-                        self.reply(f.read(), "image/png")
+                        self.reply(f.read(), "image/png", cache="max-age=3600")
                 elif url.path == "/health":
                     self.reply(b"swbfo-roster", "text/plain")
                 else:

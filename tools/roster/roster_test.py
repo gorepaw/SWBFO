@@ -6,6 +6,7 @@ Commits are tried in a throwaway repository, never this one.
 """
 import copy
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -14,8 +15,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import describe  # noqa: E402
 import roster  # noqa: E402
 import rosterfile  # noqa: E402
+import species  # noqa: E402
 
 REAL = os.path.join(HERE, "..", "..", "game", "items", "bot_roster.ini")
 
@@ -30,67 +33,137 @@ class FileModel(unittest.TestCase):
         text = read_real()
         self.assertEqual(rosterfile.serialize(rosterfile.parse(text)), text)
 
-    def test_comments_stay_with_their_section(self):
+    def test_every_bot_written_out(self):
         model = rosterfile.parse(read_real())
-        seps = model["sides"][3]
-        sentry = next(k for k in seps["kits"] if k["name"] == "Droideka Sentry")
-        self.assertTrue(sentry["comment"] and sentry["comment"][0].startswith(";"))
-        self.assertTrue(model["header"][0].startswith("; The stock bots"))
+        self.assertEqual([s["faction"] for s in model["sides"]], ["rebellion", "empire", "republic", "separatists"])
+        for s in model["sides"]:
+            self.assertGreaterEqual(len(s["bots"]), 100, s["faction"])
+            for b in s["bots"]:
+                self.assertEqual(len(b["loadouts"]), 5, b["name"])
+                self.assertTrue(all(lo["weapons"][0]["id"] for lo in b["loadouts"]), b["name"])
+        self.assertTrue(model["header"][0].startswith("; The bots"))
+        # Every side but the droids has bodies to show without a suit.
+        for s in model["sides"][:3]:
+            self.assertTrue(all(b["shape"] and b["colors"] for b in s["bots"]), s["faction"])
 
-    def test_hand_made_bots(self):
-        model = rosterfile.parse(read_real())
-        model["sides"][0]["bots_hand"].append({
-            "comment": [], "name": "Kell Dorne", "look": "suit_all_soldier", "species": "", "gender": "",
-            "height": "0.6", "muscle": "", "gear_tier": "0.8", "rotation": "every_match",
-            "loadouts": [{"comment": [], "kit": "Rebel Soldier"},
-                         {"comment": [], "kit": "", "name": "Own", "weapons": ["a", "b", "c"], "role": "sniper",
-                          "shield": "", "armor": "padded"}]})
+    def test_a_bot_and_its_grades(self):
+        model = {"header": [], "sides": [{"comment": [], "faction": "empire", "fallback": "x.gltf", "bots": []}]}
+        b = rosterfile.new_bot("Kell Dorne")
+        b.update(height=61, shape=[["muscle", 70]], colors=[["index_color_skin", 3]], hair="hum_m_hair_s01",
+                 every_battle=True)
+        lo = rosterfile.new_loadout("Rifleman")
+        lo["weapons"] = [rosterfile.new_item("wp_rifle_e11", "Fine"), rosterfile.new_item("wp_pistol_dl44"),
+                         rosterfile.new_item()]
+        lo["shield"] = rosterfile.new_item("psg_mark2_kinetic", "Legendary")
+        lo["armor"] = [rosterfile.new_item("armor_helmet", "Standard"), rosterfile.new_item("armor_boots", "Flawed")]
+        lo["looks"] = ["look_chest"]
+        b["loadouts"] = [lo]
+        model["sides"][0]["bots"].append(b)
         text = rosterfile.serialize(model)
-        self.assertIn("[bot]\nName = Kell Dorne\nLook = suit_all_soldier\nHeight = 0.6\nGearTier = 0.8\n"
-                      "Rotation = every_match\n\n[loadout]\nKit = Rebel Soldier\n\n[loadout]\nName = Own\n"
-                      "Weapons = a b c\nRole = sniper\nArmor = padded\n", text)
+        self.assertIn("[bot]\nName = Kell Dorne\nSpecies = human\nGender = male\nHeight = 61\nShape = muscle 70\n"
+                      "Colors = index_color_skin 3\nHair = hum_m_hair_s01\nEveryBattle = yes\n\n[loadout]\n"
+                      "Name = Rifleman\nWeapons = wp_rifle_e11 Fine, wp_pistol_dl44, none\n"
+                      "Shield = psg_mark2_kinetic Legendary\nArmor = armor_helmet, armor_boots Flawed\n"
+                      "Look = look_chest\n", text)
         again = rosterfile.parse(text)
-        self.assertEqual(again["sides"][0]["bots_hand"], model["sides"][0]["bots_hand"])
         self.assertEqual(rosterfile.serialize(again), text)
+        lo2 = again["sides"][0]["bots"][0]["loadouts"][0]
+        self.assertEqual(lo2["weapons"][0], {"id": "wp_rifle_e11", "grade": "Fine"})
+        self.assertEqual(lo2["weapons"][2]["id"], "")
+        self.assertEqual(lo2["armor"][1], {"id": "armor_boots", "grade": "Flawed"})
 
     def test_refuses_what_it_cannot_read(self):
-        with self.assertRaises(rosterfile.RosterFileError):
-            rosterfile.parse("[kit]\nName = x\n")
-        with self.assertRaises(rosterfile.RosterFileError):
-            rosterfile.parse("[weather]\n")
+        for bad in ("[kit]\nName = x\n", "[weather]\n", "[side]\nFaction = empire\nWeight = 3\n",
+                    "[side]\nFaction = empire\n[bot]\nName = a\n[loadout]\nWeapons = a Shiny\n"):
+            with self.assertRaises(rosterfile.RosterFileError, msg=bad):
+                rosterfile.parse(bad)
         with self.assertRaises(roster.Refused):
             roster.clean({"sides": [{"faction": "empire\n[rules]"}]})
 
 
-class Describe(unittest.TestCase):
-    def test_changes_in_words(self):
-        old = rosterfile.parse(read_real())
-        new = copy.deepcopy(old)
-        emp = new["sides"][1]
-        emp["looks"][3]["weight"] = "24"
-        emp["kits"][0]["weight"] = "11"
-        new["sides"][0]["kits"].append({"comment": [], "name": "Pathfinder", "weapons": ["x", "y", "z"],
-                                        "role": "sniper", "weight": "2", "only": [], "shield": ""})
-        del new["sides"][3]["kits"][0]
-        new["lists"][0]["words"].append("Zed")
-        changes = roster.describe(old, new, None, None)
-        self.assertIn("the Empire's look suit_imp_scout_trooper weighs 24 (was 12), ? of its 250 bots (was ?)", changes)
-        self.assertIn("the Empire's kit Stormtrooper weighs 11 (was 10)", changes)
-        self.assertIn("the Rebellion has a new kit, Pathfinder (x, y and z)", changes)
-        self.assertIn("the Separatists' kit B1 Battle Droid is gone", changes)
-        self.assertIn("name list given: 1 words added", changes)
-        self.assertEqual(len(changes), 5)
-        self.assertEqual(roster.describe(old, copy.deepcopy(old), None, None), [])
+class Bodies(unittest.TestCase):
+    def test_species_choices(self):
+        if not os.path.isdir(roster.SPECIES_DIR):
+            self.skipTest("no exported species")
+        opts = species.all_options(roster.SPECIES_DIR)
+        human = opts["human_male"]
+        self.assertTrue(any(s["name"] == "muscle" for s in human["sliders"]))
+        self.assertTrue(human["hairs"] and human["colors"])
+        for c in human["colors"]:
+            self.assertTrue(all(len(x) == 7 and x[0] == "#" for x in c["swatches"]), c["variable"])
+        body = species.random_body(human, random.Random(4), 50)
+        self.assertEqual(body["height"], 50)
+        self.assertTrue(all(0 <= v <= 100 for _, v in body["shape"]))
 
-    def test_a_rename_is_said_once(self):
-        old = rosterfile.parse(read_real())
-        new = copy.deepcopy(old)
-        rep = new["sides"][2]
-        rep["kits"][0]["name"] = "Clone Rifleman"
-        for look in rep["looks"]:
-            if look["signature"] == "Clone Trooper":
-                look["signature"] = "Clone Rifleman"
-        self.assertEqual(roster.describe(old, new, None, None), ["the Republic's kit Clone Trooper is called Clone Rifleman now"])
+
+def lo_of(model, side, bot, i=0):
+    return model["sides"][side]["bots"][bot]["loadouts"][i]
+
+
+class Describe(unittest.TestCase):
+    def setUp(self):
+        self.old = rosterfile.parse(read_real())
+        self.new = copy.deepcopy(self.old)
+
+    def say(self):
+        return describe.describe(self.old, self.new)
+
+    def test_nothing(self):
+        self.assertEqual(self.say(), ([], {}))
+
+    def test_one_bot(self):
+        b = self.new["sides"][1]["bots"][2]
+        lo = b["loadouts"][1]
+        lo["weapons"][0] = {"id": "wp_new_rifle", "grade": "Legendary"}
+        lo["suit"] = ""
+        lo["looks"] = ["look_chest"]
+        changes, changed = self.say()
+        who = "%s %s" % (describe._possessive(b["name"]), lo["name"])
+        self.assertIn(who + " carries the Legendary wp_new_rifle in place of the %s" %
+                      lo_of(self.old, 1, 2, 1)["weapons"][0]["id"], changes)
+        self.assertIn(who + " shows its own body, out of the %s" % lo_of(self.old, 1, 2, 1)["suit"], changes)
+        self.assertIn(who + " shows the look_chest", changes)
+        self.assertEqual(changed, {"empire": [b["name"]]})
+
+    def test_the_same_change_across_bots_is_said_once(self):
+        old_id = lo_of(self.old, 2, 0)["shield"]["id"]
+        n = 0
+        for b in self.new["sides"][2]["bots"][:6]:
+            for lo in b["loadouts"]:
+                if lo["shield"]["id"] == old_id and lo["shield"]["grade"] != "Exceptional":
+                    lo["shield"]["grade"] = "Exceptional"
+                    n += 1
+        changes, changed = self.say()
+        self.assertEqual(len(changes), 1, changes)
+        self.assertRegex(changes[0], r"^%d loadouts of \d Republic bots have their %s at Exceptional" % (n, old_id))
+        self.assertEqual(len(changed["republic"]), len({c for c in changed["republic"]}))
+
+    def test_renames(self):
+        bots = self.new["sides"][0]["bots"]
+        first, second = bots[0]["name"], bots[1]["name"]
+        bots[0]["name"] = "Zed One"
+        bots[1]["name"] = "Zed Two"
+        bots[1]["loadouts"][0]["weapons"][0]["grade"] = "Flawed"  # renamed, and changed
+        changes, changed = self.say()
+        self.assertIn("%s is called Zed One now" % first, changes)
+        self.assertIn("%s is called Zed Two now" % second, changes)
+        self.assertTrue(any(c.startswith("Zed Two's ") and "at Flawed" in c for c in changes), changes)
+        self.assertFalse(any("new bot" in c or "gone" in c for c in changes), changes)
+        self.assertEqual(set(changed["rebellion"]), {"Zed One", "Zed Two"})
+
+    def test_new_and_gone(self):
+        s = self.new["sides"][3]
+        gone = s["bots"].pop(0)["name"]
+        nb = rosterfile.new_bot("OOM-0001")
+        nb["loadouts"] = [rosterfile.new_loadout("x") for _ in range(5)]
+        s["bots"].append(nb)
+        changes, changed = self.say()
+        self.assertIn("the Separatists has a new bot: OOM-0001", changes)
+        self.assertIn("the Separatists' bot is gone: %s" % gone, changes)
+        self.assertEqual(changed, {"separatists": ["OOM-0001"]})
+
+    def test_message(self):
+        self.assertEqual(describe.commit_message(["a", "b"]), "Bot roster: a; b.")
 
 
 def run(*args, cwd):
@@ -129,9 +202,9 @@ class Commits(unittest.TestCase):
         roster.ROOT, roster.PATH = self.saved
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def changed(self, weight="31"):
+    def changed(self, grade="Legendary"):
         model = rosterfile.parse(self.text)
-        model["sides"][0]["looks"][0]["weight"] = weight
+        model["sides"][0]["bots"][0]["loadouts"][0]["weapons"][0]["grade"] = grade
         return rosterfile.serialize(model)
 
     def test_commits_only_the_roster(self):
@@ -161,13 +234,14 @@ class Commits(unittest.TestCase):
     def test_refuses_when_someone_else_committed_the_roster(self):
         d = self.dir
         with open(roster.PATH, "w", encoding="utf-8", newline="\n") as f:
-            f.write(self.changed("40"))
+            f.write(self.changed("Flawed"))
         run("git", "commit", "-q", "-m", "other roster", "--", "game/items/bot_roster.ini", cwd=d)
         with self.assertRaises(roster.Refused) as e:
             roster.commit_roster(self.changed(), "x\n", self.blob)
         self.assertTrue(str(e.exception).startswith("CHANGED"))
         roster.commit_roster(self.changed(), "Bot roster: mine wins.\n", self.blob, force=True)
-        self.assertIn("Weight = 31", run("git", "show", "HEAD:game/items/bot_roster.ini", cwd=d))
+        self.assertEqual(rosterfile.parse(run("git", "show", "HEAD:game/items/bot_roster.ini", cwd=d))
+                         ["sides"][0]["bots"][0]["loadouts"][0]["weapons"][0]["grade"], "Legendary")
 
     def test_refuses_outside_edits_and_no_change(self):
         with open(roster.PATH, "a", encoding="utf-8") as f:

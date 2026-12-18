@@ -2,40 +2,80 @@
 
   parse(text) -> model      serialize(model) -> text
 
-The model is JSON-ready: every value kept as the file's text (so writing back a
-file nobody changed gives the same bytes), comments kept with the section they
-sit above, the header's comments with the file. Its shape, with the file's
-sections (core/include/swbfo/core/bot_roster.h has what each key means):
+The model is JSON-ready, comments kept with the section they sit above, the
+header's with the file; writing back a file nobody changed gives the same
+bytes. Its shape (core/include/swbfo/core/bot_roster.h has what each key
+means):
 
-  {"header": [comment lines], "rules": {"comment": [...], "values": [[key, value]...]},
-   "armor": [{"comment", "id", "pieces": [...]}], "lists": [{"comment", "id", "words": [...]}],
-   "names": [{"comment", "id", "patterns": [...]}],
-   "sides": [{"comment", "faction", "bots", "fallback", "armor": {role: set}, "shield": {role: id},
-              "kits": [{"comment", "name", "weapons": [3], "role", "weight", "only": [...], "shield"}],
-              "looks": [{"comment", "suit", "weight", "signature", "names", "species", "special"}],
-              "bots_hand": [{"comment", "name", "look", "species", "gender", "height", "muscle", "gear_tier",
-                        "rotation", "loadouts": [{"comment", "kit"} | {"comment", "name", "weapons",
-                        "role", "shield", "armor"}]}]}]}
+  {"header": [comment lines],
+   "sides": [{"comment", "faction", "fallback",
+              "bots": [{"comment", "name", "species", "gender", "height": int,
+                        "shape": [[slider, int]...], "colors": [[variable, int]...], "hair",
+                        "every_battle": bool,
+                        "loadouts": [{"comment", "name",
+                                      "weapons": [item, item, item], "shield": item,
+                                      "armor": [item...], "suit", "looks": [id...]}]}]}]}
 
-Empty strings are keys left out. The C++ reader (parse_bot_roster) is the
-judge of what's valid: swbfo_roster check runs it on what this writes.
+  item: {"id", "grade"} (id "" for none; grade "" for Standard)
+
+The C++ reader (parse_bot_roster) is the judge of what's valid: swbfo_roster
+check runs it on what this writes.
 """
 import re
 
-ROLES = ["soldier", "heavy", "sniper", "engineer", "officer", "special"]
 SECTION = re.compile(r"^\[([^\]]+)\]\s*$")
+GRADES = ["Flawed", "Standard", "Fine", "Exceptional", "Legendary"]
 
 
 class RosterFileError(ValueError):
     pass
 
 
-def _words(v):
-    return v.split()
+def _entries(v):
+    return [e.strip() for e in v.split(",")] if v.strip() else []
+
+
+def _item(text, n, key):
+    w = text.split()
+    if not w or (len(w) == 1 and w[0].lower() == "none"):
+        return {"id": "", "grade": ""}
+    if len(w) > 2:
+        raise RosterFileError("line %d: %s: %r is an item id and its grade" % (n, key, text))
+    grade = w[1] if len(w) == 2 else ""
+    if grade and grade.lower() not in [g.lower() for g in GRADES]:
+        raise RosterFileError("line %d: %s: no grade %s" % (n, key, grade))
+    return {"id": w[0], "grade": grade}
+
+
+def _pairs(v, n, key):
+    out = []
+    for e in _entries(v):
+        w = e.split()
+        if len(w) != 2:
+            raise RosterFileError("line %d: %s: %r is a name and a number" % (n, key, e))
+        try:
+            out.append([w[0], int(w[1])])
+        except ValueError:
+            raise RosterFileError("line %d: %s: %r isn't a whole number" % (n, key, w[1]))
+    return out
+
+
+def new_item(iid="", grade=""):
+    return {"id": iid, "grade": grade}
+
+
+def new_loadout(name=""):
+    return {"comment": [], "name": name, "weapons": [new_item(), new_item(), new_item()], "shield": new_item(),
+            "armor": [], "suit": "", "looks": []}
+
+
+def new_bot(name=""):
+    return {"comment": [], "name": name, "species": "human", "gender": "male", "height": 50, "shape": [],
+            "colors": [], "hair": "", "every_battle": False, "loadouts": []}
 
 
 def parse(text):
-    model = {"header": [], "rules": None, "armor": [], "lists": [], "names": [], "sides": []}
+    model = {"header": [], "sides": []}
     pending = []  # comment lines waiting for the section below them
     cur = None    # (kind, dict) the section keys go to
     side = bot = None
@@ -52,49 +92,25 @@ def parse(text):
             seen = True
             kind = m.group(1).strip().lower()
             comment, pending = pending, []
-            if kind == "rules":
-                d = {"comment": comment, "values": []}
-                model["rules"] = d
-            elif kind == "armor":
-                d = {"comment": comment, "id": "", "pieces": []}
-                model["armor"].append(d)
-            elif kind == "list":
-                d = {"comment": comment, "id": "", "words": []}
-                model["lists"].append(d)
-            elif kind == "names":
-                d = {"comment": comment, "id": "", "patterns": []}
-                model["names"].append(d)
-            elif kind == "side":
-                d = {"comment": comment, "faction": "", "bots": "", "fallback": "",
-                     "armor": {}, "shield": {}, "kits": [], "looks": [], "bots_list": []}
+            if kind == "side":
+                d = {"comment": comment, "faction": "", "fallback": "", "bots": []}
                 model["sides"].append(d)
                 side, bot = d, None
-            elif kind in ("kit", "look", "bot"):
+            elif kind == "bot":
                 if side is None:
-                    raise RosterFileError("line %d: [%s] before any [side]" % (n, kind))
-                if kind == "kit":
-                    d = {"comment": comment, "name": "", "weapons": ["", "", ""], "role": "", "weight": "",
-                         "only": [], "shield": ""}
-                    side["kits"].append(d)
-                    bot = None
-                elif kind == "look":
-                    d = {"comment": comment, "suit": "", "weight": "", "signature": "", "names": "",
-                         "species": "", "special": ""}
-                    side["looks"].append(d)
-                    bot = None
-                else:
-                    d = {"comment": comment, "name": "", "look": "", "species": "", "gender": "", "height": "",
-                         "muscle": "", "gear_tier": "", "rotation": "", "loadouts": []}
-                    side["bots_list"].append(d)
-                    bot = d
+                    raise RosterFileError("line %d: [bot] before any [side]" % n)
+                d = new_bot()
+                d["comment"] = comment
+                side["bots"].append(d)
+                bot = d
             elif kind == "loadout":
                 if bot is None:
                     raise RosterFileError("line %d: [loadout] before any [bot]" % n)
-                d = {"comment": comment, "kit": "", "name": "", "weapons": ["", "", ""], "role": "", "shield": "",
-                     "armor": ""}
+                d = new_loadout()
+                d["comment"] = comment
                 bot["loadouts"].append(d)
             else:
-                raise RosterFileError("line %d: no section [%s] in a roster" % (n, kind))
+                raise RosterFileError("line %d: no section [%s] in a roster (side, bot, loadout)" % (n, kind))
             cur = (kind, d)
             continue
         if cur is None or "=" not in s:
@@ -103,59 +119,53 @@ def parse(text):
         key, value = (x.strip() for x in s.split("=", 1))
         kind, d = cur
         k = key.lower()
-        if kind == "rules":
-            d["values"].append([key, value])
-        elif kind == "armor":
-            if k == "id":
-                d["id"] = value
-            elif k == "pieces":
-                d["pieces"] = _words(value)
-            else:
-                raise RosterFileError("line %d: [armor] has no key %s" % (n, key))
-        elif kind == "list":
-            if k == "id":
-                d["id"] = value
-            elif k == "words":
-                d["words"] = _words(value)
-            else:
-                raise RosterFileError("line %d: [list] has no key %s" % (n, key))
-        elif kind == "names":
-            if k == "id":
-                d["id"] = value
-            elif k == "pattern":
-                d["patterns"].append(value)
-            else:
-                raise RosterFileError("line %d: [names] has no key %s" % (n, key))
-        elif kind == "side":
-            if k in ("armor", "shield"):
-                parts = value.split()
-                if len(parts) != 2:
-                    raise RosterFileError("line %d: %s = <role> <id>" % (n, key))
-                d[k][parts[0]] = parts[1]
-            elif k in ("faction", "bots", "fallback"):
+        if kind == "side":
+            if k in ("faction", "fallback"):
                 d[k] = value
             else:
                 raise RosterFileError("line %d: [side] has no key %s" % (n, key))
-        else:
-            field = {"geartier": "gear_tier"}.get(k, k)
-            if field == "weapons":
-                w = value.split()
-                d["weapons"] = (w + ["", "", ""])[:3] if len(w) <= 3 else w
-            elif field == "only":
-                d["only"] = _words(value)
-            elif field in d and field not in ("comment", "loadouts"):
-                d[field] = value
+        elif kind == "bot":
+            if k in ("name", "species", "gender", "hair"):
+                d[k] = value
+            elif k == "height":
+                try:
+                    d["height"] = int(value)
+                except ValueError:
+                    raise RosterFileError("line %d: Height = %s isn't a whole number" % (n, value))
+            elif k in ("shape", "colors"):
+                d[k] = _pairs(value, n, key)
+            elif k == "everybattle":
+                d["every_battle"] = value.lower() in ("yes", "true", "1")
             else:
-                raise RosterFileError("line %d: [%s] has no key %s" % (n, kind, key))
+                raise RosterFileError("line %d: [bot] has no key %s" % (n, key))
+        else:
+            if k == "name":
+                d["name"] = value
+            elif k == "weapons":
+                e = _entries(value)
+                if len(e) != 3:
+                    raise RosterFileError("line %d: Weapons: three, primary, sidearm, secondary" % n)
+                d["weapons"] = [_item(x, n, key) for x in e]
+            elif k == "shield":
+                d["shield"] = _item(value, n, key)
+            elif k == "armor":
+                d["armor"] = [it for it in (_item(x, n, key) for x in _entries(value)) if it["id"]]
+            elif k == "suit":
+                d["suit"] = "" if value.lower() == "none" else value
+            elif k == "look":
+                d["looks"] = [x for x in _entries(value) if x]
+            else:
+                raise RosterFileError("line %d: [loadout] has no key %s" % (n, key))
     if pending:
         model["trailer"] = pending
-    for s in model["sides"]:
-        s["bots_hand"] = s.pop("bots_list")
-        for bot in s["bots_hand"]:
-            # A kit's loadout is just the kit (as the editor makes one).
-            bot["loadouts"] = [{"comment": lo["comment"], "kit": lo["kit"]} if lo["kit"] else lo
-                               for lo in bot["loadouts"]]
     return model
+
+
+def item_text(it):
+    if not it or not it.get("id"):
+        return "none"
+    g = it.get("grade") or ""
+    return it["id"] if g in ("", "Standard") else "%s %s" % (it["id"], g)
 
 
 def _sec(out, name, comment, pairs):
@@ -171,43 +181,23 @@ def serialize(model):
     out = list(model.get("header") or [])
     if out:
         out.append("")
-    rules = model.get("rules")
-    if rules is not None:
-        _sec(out, "rules", rules.get("comment"), rules.get("values") or [])
-    for a in model.get("armor") or []:
-        _sec(out, "armor", a.get("comment"), [("Id", a["id"]), ("Pieces", " ".join(a.get("pieces") or []))])
-    for l in model.get("lists") or []:
-        _sec(out, "list", l.get("comment"), [("Id", l["id"]), ("Words", " ".join(l.get("words") or []))])
-    for n in model.get("names") or []:
-        _sec(out, "names", n.get("comment"), [("Id", n["id"])] + [("Pattern", p) for p in n.get("patterns") or []])
     for s in model.get("sides") or []:
-        pairs = [("Faction", s.get("faction")), ("Bots", s.get("bots")), ("Fallback", s.get("fallback"))]
-        armor, shield = s.get("armor") or {}, s.get("shield") or {}
-        roles = ROLES + [r for r in list(armor) + list(shield) if r not in ROLES]
-        pairs += [("Armor", "%s %s" % (r, armor[r])) for r in roles if armor.get(r)]
-        pairs += [("Shield", "%s %s" % (r, shield[r])) for r in roles if shield.get(r)]
-        _sec(out, "side", s.get("comment"), pairs)
-        for k in s.get("kits") or []:
-            _sec(out, "kit", k.get("comment"), [
-                ("Name", k.get("name")), ("Weapons", " ".join(k.get("weapons") or []).strip()),
-                ("Role", k.get("role")), ("Weight", k.get("weight")), ("Only", " ".join(k.get("only") or [])),
-                ("Shield", k.get("shield"))])
-        for l in s.get("looks") or []:
-            _sec(out, "look", l.get("comment"), [
-                ("Suit", l.get("suit")), ("Weight", l.get("weight")), ("Signature", l.get("signature")),
-                ("Names", l.get("names")), ("Species", l.get("species")), ("Special", l.get("special"))])
-        for b in s.get("bots_hand") or []:
+        _sec(out, "side", s.get("comment"), [("Faction", s.get("faction")), ("Fallback", s.get("fallback"))])
+        for b in s.get("bots") or []:
             _sec(out, "bot", b.get("comment"), [
-                ("Name", b.get("name")), ("Look", b.get("look")), ("Species", b.get("species")),
-                ("Gender", b.get("gender")), ("Height", b.get("height")), ("Muscle", b.get("muscle")),
-                ("GearTier", b.get("gear_tier")), ("Rotation", b.get("rotation"))])
+                ("Name", b.get("name")), ("Species", b.get("species")), ("Gender", b.get("gender")),
+                ("Height", b.get("height")),
+                ("Shape", ", ".join("%s %d" % (k, v) for k, v in b.get("shape") or [])),
+                ("Colors", ", ".join("%s %d" % (k, v) for k, v in b.get("colors") or [])),
+                ("Hair", b.get("hair")), ("EveryBattle", "yes" if b.get("every_battle") else "")])
             for lo in b.get("loadouts") or []:
-                if lo.get("kit"):
-                    _sec(out, "loadout", lo.get("comment"), [("Kit", lo["kit"])])
-                else:
-                    _sec(out, "loadout", lo.get("comment"), [
-                        ("Name", lo.get("name")), ("Weapons", " ".join(lo.get("weapons") or []).strip()),
-                        ("Role", lo.get("role")), ("Shield", lo.get("shield")), ("Armor", lo.get("armor"))])
+                armor = [a for a in lo.get("armor") or [] if a.get("id")]
+                _sec(out, "loadout", lo.get("comment"), [
+                    ("Name", lo.get("name")),
+                    ("Weapons", ", ".join(item_text(w) for w in (lo.get("weapons") or [])[:3])),
+                    ("Shield", item_text(lo.get("shield")) if (lo.get("shield") or {}).get("id") else ""),
+                    ("Armor", ", ".join(item_text(a) for a in armor)),
+                    ("Suit", lo.get("suit")), ("Look", ", ".join(x for x in lo.get("looks") or [] if x))])
     out.extend(model.get("trailer") or [])
     while out and out[-1] == "":
         out.pop()

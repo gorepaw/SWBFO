@@ -1,0 +1,432 @@
+{
+ "lists": {
+  "bothan_clan": [
+   "Var'tel",
+   "Dosh'mar",
+   "Kel'vor",
+   "Ral'eth",
+   "Tor'sa",
+   "Mek'lan",
+   "Vey'dra",
+   "Sor'ul",
+   "Bel'kat",
+   "Hor'esk"
+  ],
+  "bothan_given": [
+   "Borl",
+   "Koth",
+   "Tavik",
+   "Asra",
+   "Kerl",
+   "Brey",
+   "Feyn",
+   "Melk",
+   "Sorn",
+   "Dravel",
+   "Ilt",
+   "Vosk",
+   "Tryn",
+   "Pesh"
+  ],
+  "geonosian_head": [
+   "Tik",
+   "Zhar",
+   "Klik",
+   "Vrex",
+   "Sizz",
+   "Krr",
+   "Dzak",
+   "Xith",
+   "Trrk",
+   "Zekk",
+   "Chak",
+   "Vizz"
+  ],
+  "geonosian_tail": [
+   "'ka",
+   "'zix",
+   "nar",
+   "'tik",
+   "ezz",
+   "'vor",
+   "ix",
+   "'chak",
+   "'zz",
+   "uk"
+  ],
+  "given": [
+   "Aric",
+   "Bren",
+   "Cade",
+   "Davin",
+   "Eron",
+   "Fenn",
+   "Galen",
+   "Hobb",
+   "Ivo",
+   "Jaren",
+   "Kael",
+   "Lorn",
+   "Marek",
+   "Nash",
+   "Orin",
+   "Pell",
+   "Quill",
+   "Rhet",
+   "Soren",
+   "Tav",
+   "Ulric",
+   "Varr",
+   "Wes",
+   "Yorr",
+   "Zane",
+   "Adan",
+   "Brask",
+   "Corin",
+   "Dario",
+   "Edric",
+   "Falk",
+   "Gared",
+   "Halen",
+   "Jory",
+   "Kesh",
+   "Lyle",
+   "Moro",
+   "Niles",
+   "Oskar",
+   "Pryor",
+   "Ronan",
+   "Silas",
+   "Tobin",
+   "Vance",
+   "Willem",
+   "Xan",
+   "Yann",
+   "Dex",
+   "Rook",
+   "Teague",
+   "Bram",
+   "Cael",
+   "Darr",
+   "Emmet",
+   "Garrick",
+   "Hale",
+   "Jon",
+   "Kip",
+   "Mace",
+   "Ned"
+  ],
+  "gungan_family": [
+   "Tarpo",
+   "Binko",
+   "Waddo",
+   "Nooba",
+   "Gubbo",
+   "Fimba",
+   "Lompa",
+   "Jibba",
+   "Mekka",
+   "Sappa",
+   "Doomba",
+   "Rilla"
+  ],
+  "gungan_given": [
+   "Roos",
+   "Bimba",
+   "Dulo",
+   "Mosa",
+   "Tibbo",
+   "Gonga",
+   "Peppa",
+   "Weezo",
+   "Neebo",
+   "Sulla",
+   "Moopa",
+   "Kubba",
+   "Lobo",
+   "Fassa"
+  ],
+  "surname": [
+   "Abrin",
+   "Balor",
+   "Carrow",
+   "Dorne",
+   "Elsk",
+   "Farro",
+   "Gaskin",
+   "Harlan",
+   "Iver",
+   "Jessop",
+   "Kavar",
+   "Lusk",
+   "Morrow",
+   "Nehl",
+   "Orrin",
+   "Pask",
+   "Quarne",
+   "Rusk",
+   "Selby",
+   "Tarrow",
+   "Ulvan",
+   "Vesk",
+   "Wynne",
+   "Yarrow",
+   "Zorn",
+   "Ansel",
+   "Brakke",
+   "Corvin",
+   "Dask",
+   "Ebbe",
+   "Fallon",
+   "Grell",
+   "Hask",
+   "Ivers",
+   "Jarro",
+   "Kell",
+   "Lanner",
+   "Merrin",
+   "Norcross",
+   "Oddo",
+   "Prell",
+   "Ravik",
+   "Stavin",
+   "Tolle",
+   "Uhl",
+   "Varn",
+   "Wexley",
+   "Brannock",
+   "Cray",
+   "Dunmore",
+   "Esker",
+   "Fennick",
+   "Gorran",
+   "Holt",
+   "Jensk",
+   "Karst",
+   "Lomax",
+   "Marlo",
+   "Nask",
+   "Orlan",
+   "Pyke",
+   "Rhone",
+   "Sarne",
+   "Thrane",
+   "Venner",
+   "Wold"
+  ],
+  "wookiee_head": [
+   "Gral",
+   "Rrow",
+   "Kitch",
+   "Lohr",
+   "Shyr",
+   "Tarf",
+   "Wul",
+   "Mahr",
+   "Gorr",
+   "Chor",
+   "Hrrn",
+   "Snoor",
+   "Ooroo",
+   "Kerr",
+   "Barr",
+   "Vyrr",
+   "Drahh",
+   "Tyyr"
+  ],
+  "wookiee_tail": [
+   "bacca",
+   "rrak",
+   "yyk",
+   "wook",
+   "arr",
+   "ooa",
+   "raa",
+   "kka",
+   "shyyk",
+   "roo",
+   "hhan",
+   "ivv"
+  ]
+ },
+ "sides": {
+  "empire": {
+   "suit_imp_atat_commander": "general",
+   "suit_imp_atat_driver": "enlisted",
+   "suit_imp_bf_stormtrooper": "trooper",
+   "suit_imp_dark_trooper": "dark_trooper",
+   "suit_imp_gunner": "enlisted",
+   "suit_imp_officer": "officer",
+   "suit_imp_pilot": "tie_pilot",
+   "suit_imp_scout_trooper": "scout",
+   "suit_imp_shocktrooper": "trooper",
+   "suit_imp_snowtrooper": "trooper",
+   "suit_imp_stormtrooper": "trooper"
+  },
+  "rebellion": {
+   "suit_all_bothan_spy": "bothan",
+   "suit_all_engineer": "rebel",
+   "suit_all_fleet_trooper": "rebel",
+   "suit_all_hoth_marksman": "rebel",
+   "suit_all_hoth_trooper": "rebel",
+   "suit_all_marksman": "rebel",
+   "suit_all_pilot": "rebel",
+   "suit_all_soldier": "rebel",
+   "suit_all_vanguard": "rebel",
+   "suit_all_wookiee": "wookiee"
+  },
+  "republic": {
+   "suit_rep_arc_trooper": "arc",
+   "suit_rep_armored_pilot": "clone",
+   "suit_rep_clone_p1": "clone",
+   "suit_rep_clone_p2": "clone",
+   "suit_rep_clone_pilot": "clone",
+   "suit_rep_commander": "commander",
+   "suit_rep_ep3_jet_trooper": "clone",
+   "suit_rep_felucia_trooper": "clone",
+   "suit_rep_gungan": "gungan",
+   "suit_rep_heavy_trooper": "clone",
+   "suit_rep_jet_trooper": "clone",
+   "suit_rep_kashyyyk_wookiee": "wookiee",
+   "suit_rep_naboo_guard": "naboo",
+   "suit_rep_naboo_guard_blue": "naboo",
+   "suit_rep_sharpshooter": "clone"
+  },
+  "separatists": {
+   "suit_cis_assassin_droid": "b1",
+   "suit_cis_assault_droid": "b1",
+   "suit_cis_bdroid": "b1",
+   "suit_cis_droideka": "droideka",
+   "suit_cis_engineer_droid": "b1",
+   "suit_cis_geonosian": "geonosian",
+   "suit_cis_magnaguard": "magnaguard",
+   "suit_cis_sbdroid": "b2"
+  }
+ },
+ "styles": {
+  "arc": [
+   [
+    -1,
+    "ARC-{10-9999}"
+   ]
+  ],
+  "b1": [
+   [
+    0.15,
+    "OOM-{10-999}"
+   ],
+   [
+    -1,
+    "B1-{001-999}"
+   ]
+  ],
+  "b2": [
+   [
+    -1,
+    "B2-{001-999}"
+   ]
+  ],
+  "bothan": [
+   [
+    -1,
+    "{bothan_given} {bothan_clan}"
+   ]
+  ],
+  "clone": [
+   [
+    -1,
+    "CT-{1000-9999}"
+   ]
+  ],
+  "commander": [
+   [
+    -1,
+    "CC-{1000-9999}"
+   ]
+  ],
+  "dark_trooper": [
+   [
+    -1,
+    "DT-{10-999}"
+   ]
+  ],
+  "droideka": [
+   [
+    -1,
+    "DK-{001-999}"
+   ]
+  ],
+  "enlisted": [
+   [
+    -1,
+    "{Pvt.|Cpl.|Sgt.|Spc.} {surname}"
+   ]
+  ],
+  "general": [
+   [
+    -1,
+    "{Col.|Gen.|Maj.} {surname}"
+   ]
+  ],
+  "geonosian": [
+   [
+    -1,
+    "{geonosian_head}{geonosian_tail}"
+   ]
+  ],
+  "gungan": [
+   [
+    -1,
+    "{gungan_given} {gungan_family}"
+   ]
+  ],
+  "magnaguard": [
+   [
+    -1,
+    "IG-{101-999}"
+   ]
+  ],
+  "naboo": [
+   [
+    -1,
+    "{Gd.|Sgt.|Lt.|Capt.} {surname}"
+   ]
+  ],
+  "officer": [
+   [
+    -1,
+    "{Lt.|Capt.|Cmdr.|Maj.} {surname}"
+   ]
+  ],
+  "rebel": [
+   [
+    -1,
+    "{given} {surname}"
+   ]
+  ],
+  "scout": [
+   [
+    -1,
+    "Scout-{10-999}"
+   ]
+  ],
+  "tie_pilot": [
+   [
+    -1,
+    "DS-{1-99}-{1-9}"
+   ]
+  ],
+  "trooper": [
+   [
+    -1,
+    "TK-{100-9999}"
+   ]
+  ],
+  "wookiee": [
+   [
+    -1,
+    "{wookiee_head}{wookiee_tail}"
+   ]
+  ]
+ }
+}

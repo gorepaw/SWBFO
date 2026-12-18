@@ -54,14 +54,13 @@ CHILD_OF = {
 }
 # Sections that stand alone but name the section they follow (a perk's profession).
 PARENTED = {"perk": "profession", "crowd": "town", "ground": "town",
-            "roster_kit": "roster_side", "roster_look": "roster_side", "roster_bot": "roster_side"}
+            "roster_bot": "roster_side"}
 # Same section name, different thing, told apart by where it lives.
 RENAME = {("imported_assets/maps/", "post"): "command_post", ("hubs/news", "post"): "news_post",
           ("battlefields/", "post"): "battle_post", ("imported_assets/maps/", "vehicle_spawn"): "vehicle_spawn"}
 # The bot roster (game/items/bot_roster.ini, edited with tools/roster) shares
-# section names with other files ([look], [loadout], [armor]): all its own.
-RENAME.update({("items/bot_roster", k): "roster_" + k
-               for k in ("rules", "armor", "list", "names", "side", "kit", "look", "bot", "loadout")})
+# section names with other files ([loadout]): all its own.
+RENAME.update({("items/bot_roster", k): "roster_" + k for k in ("side", "bot", "loadout")})
 IGNORED = {"include", "catalog"}
 SECTION = re.compile(r"^\[([^\]]+)\]\s*$")
 
@@ -181,10 +180,6 @@ def finish(rel, label, doc, records, planets):
             name = "Sky & light" + (": " + planet if planet else "")
         elif r["k"] == "roster_side":
             name = (first(r, "Faction") or "?").capitalize()
-        elif r["k"] == "roster_look":
-            name = first(r, "Suit") or name
-        elif r["k"] == "roster_rules":
-            name = "Bot roster rules"
         elif r["k"] in ("place", "ground") and not name:
             t = first(r, "Template") or "?"
             name = t.rsplit("/", 1)[-1].replace("shared_", "").replace(".iff", "")
