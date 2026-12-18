@@ -3714,6 +3714,37 @@ MapWeather read_map_weather(const UcfbNode& root) {
     return out;
 }
 
+// A map's rain shadows: its regions of the "rainshadow" class (their name),
+// where Battlefront drew none of its weather: its indoors (Kamino's
+// stations, Hoth's hangars). As JSON for its weather (weather.gd): shape,
+// center, size and rotation (rows), as its death regions are written.
+std::string rain_shadows_json(const UcfbNode& root) {
+    Level level;
+    try {
+        level = read_level(root);
+    } catch (const std::exception&) {
+        return {};
+    }
+    std::string list;
+    for (const WorldItem& region : level.regions) {
+        if (!lowercase(region.name).starts_with("rainshadow")) {
+            continue;
+        }
+        const auto& r = region.rotation;  // stored columns
+        std::string rows;
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                rows += std::format("{}{:.4f}", rows.empty() ? "" : ", ", r[size_t(column * 3 + row)]);
+            }
+        }
+        list += std::format("{}\n    {{\"shape\": \"{}\", \"center\": [{:.2f}, {:.2f}, {:.2f}], "
+                            "\"size\": [{:.2f}, {:.2f}, {:.2f}], \"rotation\": [{}]}}",
+                            list.empty() ? "" : ",", lowercase(region.type), region.position[0], region.position[1],
+                            region.position[2], region.size[0], region.size[1], region.size[2], rows);
+    }
+    return list.empty() ? std::string() : "\"rain_shadows\": [" + list + "\n  ]";
+}
+
 int cmd_export_effects(const std::vector<std::string>& args) {
     if (args.empty()) {
         std::cerr << usage;
@@ -3856,7 +3887,13 @@ int cmd_export_effects(const std::vector<std::string>& args) {
         if (!weather.ground_effect.empty()) {
             effect_names.insert(weather.ground_effect);
         }
-        std::ofstream(out_dir / "weather" / (map + ".json"), std::ios::binary) << weather.json;
+        // Its rain shadows after the rest.
+        std::string json = weather.json;
+        if (const std::string shadows = rain_shadows_json(roots[index]); !shadows.empty()) {
+            const size_t end = json.rfind("\n}");
+            json.insert(end, std::string(end > 1 ? "," : "") + "\n  " + shadows);
+        }
+        std::ofstream(out_dir / "weather" / (map + ".json"), std::ios::binary) << json;
         ++weathers;
     }
 

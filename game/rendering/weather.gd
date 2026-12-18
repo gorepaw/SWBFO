@@ -12,6 +12,18 @@
 # thunder) is made here from noise. The air, the sky and the wet ground are
 # Lighting's. Looks only: it changes nothing in play. SWBFO_WEATHER (0..1)
 # holds a Galaxies planet's weather that strong (screenshots).
+#
+# None falls under a roof (bug report 84: Kamino's rain fell through its
+# halls). A height field of what's overhead (Godot's particle collision,
+# drawn from above round the camera on the GPU, again as the camera goes
+# SHELTER_STEP) hides each drop, flake or mote under the first thing over
+# it: in Battlefront's halls, Galaxies' buildings, caves and porches, under
+# overhangs, bridges and trees, and where it meets the ground (Galaxies'
+# drifting mist only in a room). In a Galaxies room (the session's in_room)
+# none is drawn at all: its building's shell, the roof, is hidden there. A
+# Battlefront map's rain shadows (its "rainshadow" regions, exported with
+# its weather) are its indoors: there the air is clear and the storm heard
+# muffled, as in a Galaxies room (sheltered()).
 extends RefCounted
 
 # Per planet code (a Battlefront map's first three letters, or "swg_" and
@@ -93,6 +105,23 @@ const BF2_DENSITY := 40.0     # particles in the box per unit of a map's Particl
 const BF2_QUAD_SCALE := 7.0   # a quad's size per unit of its ParticleSize (ASSUMPTION: by eye; theirs are tiny)
 var _host: Node               # the game (its effects player and ground, for the rain's splashes)
 var _splashes := 0.0          # splashes owed
+# The roof height field: SHELTER_STEP m a move (it's drawn again when it
+# moves, and every SHELTER_REDRAW s for what loaded or opened since), as
+# tall as SHELTER_HEIGHT with its middle SHELTER_LIFT over the camera, as
+# wide as the particles' box and two steps more (the camera's always within
+# half a step of its middle).
+const SHELTER_STEP := 4.0
+const SHELTER_HEIGHT := 80.0
+const SHELTER_LIFT := 20.0
+const SHELTER_REDRAW := 2.0
+# What it's drawn from: all but what's drawn over the world for the player
+# (team tags: layer 2) and the people in Galaxies' rooms (RoomLights' slots,
+# layers 13..20).
+const SHELTER_MASK := 0xFFFFF & ~2 & ~(0xFF << 12)
+var _shelter: GPUParticlesCollisionHeightField3D
+var _shelter_wait := 0.0
+var _rain_shadows: Array[Dictionary] = []  # {shape, center, to_local (Basis), size}
+var _sheltered := false                    # the camera in one of them
 
 var _root: Node3D
 var _particles: Array[GPUParticles3D] = []
@@ -155,6 +184,7 @@ func setup(parent: Node3D, planet: String, environment: Environment, sun: Direct
 	if not PROFILES.has(planet) or parent == null:
 		return
 	_profile = _with_bf2(PROFILES[planet], planet)
+	_rain_shadows = rain_shadows_of(_profile)
 	_box = BOX
 	if _profile.has("bf2"):
 		var reach := float(_profile.get("range", 15.0))
@@ -242,7 +272,61 @@ static func _with_bf2(profile: Dictionary, planet: String) -> Dictionary:
 	var wind: Array = ((parsed as Dictionary).get("wind", {}) as Dictionary).get("velocity", [])
 	if wind.size() >= 2:
 		out["wind"] = Vector3(float(wind[0]), 0, float(wind[1]))
+	out["rain_shadows"] = (parsed as Dictionary).get("rain_shadows", [])
 	return out
+
+
+# A profile's rain shadows (a Battlefront map's "rainshadow" regions, as
+# its exported weather has them: shape, center, size, rotation's rows), in
+# the map's own frame (as the server takes its death regions). A box's size
+# is its half extents; a cylinder's radius is the length of its size's x
+# and z (Kamino's often have one of them near 0; only so do its two
+# stations' come out alike, each reaching its far doors), its size's y half
+# its height; a sphere's, its x.
+static func rain_shadows_of(profile: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for entry: Variant in profile.get("rain_shadows", []):
+		if not entry is Dictionary:
+			continue
+		var c: Array = entry.get("center", [])
+		var s: Array = entry.get("size", [])
+		var r: Array = entry.get("rotation", [])
+		if c.size() < 3 or s.size() < 3 or r.size() < 9:
+			continue
+		# Rows of the region's rotation, whose columns are its axes: their
+		# transpose takes a point into its axes.
+		var axes := Basis(Vector3(r[0], r[3], r[6]), Vector3(r[1], r[4], r[7]), Vector3(r[2], r[5], r[8]))
+		var size := Vector3(absf(s[0]), absf(s[1]), absf(s[2]))
+		var shape := str(entry.get("shape", "box")).to_lower()
+		if shape == "cylinder":
+			size.x = Vector2(size.x, size.z).length()
+		out.append({"shape": shape, "center": Vector3(c[0], c[1], c[2]), "to_local": axes.transposed(),
+				"size": size})
+	return out
+
+
+# Whether a point is in one of these rain shadows.
+static func in_rain_shadow(shadows: Array[Dictionary], at: Vector3) -> bool:
+	for shadow in shadows:
+		var p: Vector3 = (shadow["to_local"] as Basis) * (at - (shadow["center"] as Vector3))
+		var size: Vector3 = shadow["size"]
+		match str(shadow["shape"]):
+			"cylinder":
+				if p.x * p.x + p.z * p.z <= size.x * size.x and absf(p.y) <= size.y:
+					return true
+			"sphere":
+				if p.length_squared() <= size.x * size.x:
+					return true
+			_:
+				if absf(p.x) <= size.x and absf(p.y) <= size.y and absf(p.z) <= size.z:
+					return true
+	return false
+
+
+# Whether the camera's in one of the map's rain shadows (its indoors, as
+# Battlefront has it): as of the last update.
+func sheltered() -> bool:
+	return _sheltered
 
 
 func clear() -> void:
@@ -256,6 +340,9 @@ func clear() -> void:
 	_particles.clear()
 	_profile = {}
 	_flash_light = null  # (freed with the root)
+	_shelter = null      # (so is it)
+	_rain_shadows.clear()
+	_sheltered = false
 	_rolling = 0.0
 	_planet = ""
 	_strength = 1.0
@@ -335,6 +422,9 @@ func _add_particles() -> void:
 		process.initial_velocity_min = velocity.length() * 0.85
 		process.initial_velocity_max = velocity.length() * 1.15
 		process.gravity = Vector3.ZERO
+		# Gone under the first thing over it (the roof height field).
+		if kind != "mist":
+			process.collision_mode = ParticleProcessMaterial.COLLISION_HIDE_ON_CONTACT
 		match kind:
 			"ash":
 				# Embers drift up and glow; ash flakes tumble down.
@@ -349,6 +439,15 @@ func _add_particles() -> void:
 		particles.position = Vector3.ZERO
 		_root.add_child(particles)
 		_particles.append(particles)
+	if kind != "mist":
+		_shelter = GPUParticlesCollisionHeightField3D.new()
+		_shelter.name = "Roofs"
+		_shelter.size = Vector3(_box.x + SHELTER_STEP * 2.0, SHELTER_HEIGHT, _box.z + SHELTER_STEP * 2.0)
+		_shelter.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_256
+		_shelter.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
+		_shelter.heightfield_mask = SHELTER_MASK
+		_root.add_child(_shelter)
+		_shelter_wait = 0.0
 
 
 func _particle_mesh(kind: String) -> Mesh:
@@ -409,23 +508,26 @@ func _add_ambience(parent: Node) -> void:
 	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
 
 
-# Each frame: how strong it is (its spell's), the particles following the
-# camera (none in a room), lightning, the wet world, and the ambience.
-func update(camera_position: Vector3, delta: float) -> void:
+# Each frame: how strong it is (its spell's), the particles and the roofs
+# over them following the camera (none in a Galaxies room: in_room),
+# lightning, the wet world, and the ambience (muffled in a room or a rain
+# shadow).
+func update(camera_position: Vector3, delta: float, in_room := false) -> void:
 	if _root == null or _profile.is_empty():
 		return
 	_spell_wait -= delta
 	if _spell_wait <= 0.0:
 		_spell_wait = 1.0
 		_strength = _strength_now()
-	var indoors := Lighting.indoors()
+	_sheltered = not _rain_shadows.is_empty() and in_rain_shadow(_rain_shadows, camera_position)
 	for particles in _particles:
 		particles.global_position = camera_position + Vector3.UP * (_box.y * 0.25)
 		particles.amount_ratio = _strength
 		particles.emitting = _strength > 0.01
-		particles.visible = not indoors
+		particles.visible = not in_room
+	_follow_roofs(camera_position, delta)
 	if _player != null:
-		var loud := float(_profile["hiss"]) * _strength * (0.35 if indoors else 1.0)
+		var loud := float(_profile["hiss"]) * _strength * (0.35 if in_room or _sheltered else 1.0)
 		_player.volume_db = linear_to_db(maxf(loud, 0.0001))
 	if absf(Lighting.wetness() - _wet_shown) > 0.02:
 		_set_wet_materials(Lighting.wetness())
@@ -459,6 +561,24 @@ func update(camera_position: Vector3, delta: float) -> void:
 		Lighting.move_mist(camera_position, _ground_under(camera_position))
 	_splash(camera_position, delta)
 	_fill_audio()
+
+
+# The roof height field over the camera: moved a step at a time (moving
+# draws it again), and drawn again now and then where it is (a door opened,
+# a building streamed in, a map's objects loaded).
+func _follow_roofs(camera_position: Vector3, delta: float) -> void:
+	if _shelter == null or not _shelter.is_inside_tree():
+		return
+	var at := Vector3(snappedf(camera_position.x, SHELTER_STEP),
+			snappedf(camera_position.y + SHELTER_LIFT, SHELTER_STEP * 2.0),
+			snappedf(camera_position.z, SHELTER_STEP))
+	_shelter_wait -= delta
+	if not _shelter.global_position.is_equal_approx(at):
+		_shelter.global_position = at
+		_shelter_wait = SHELTER_REDRAW
+	elif _shelter_wait <= 0.0:
+		_shelter_wait = SHELTER_REDRAW
+		RenderingServer.particles_collision_height_field_update(_shelter.get_base())
 
 
 # The ground under the camera (its eye's height under it if unknown).

@@ -136,6 +136,16 @@ doesn't respond to the sun at all.
 - **Interiors**: in a building's room (`SwgBuilding.update_exteriors` now
   reports it), the weather's fog, haze, mist and particles go, and its
   sound drops to a muffled level. The rooms keep their own lights.
+- **Roofs** (bug report 84): no rain, snow, ash, dust or pollen falls under
+  a roof anywhere. A height field of what's overhead
+  (`GPUParticlesCollisionHeightField3D`, 256 x 256, drawn on the GPU round
+  the camera when it moves 4 m and every 2 s) hides each particle under
+  the first thing over it: Battlefront's halls, Galaxies' porches, caves,
+  overhangs, bridges and trees, and the ground. Galaxies' drifting forest
+  mist isn't culled (it shows only out of rooms). A Battlefront map's own
+  rain shadows (its `rainshadow` regions: Kamino's stations, Hoth's
+  hangars, Mygeeto's and Mustafar's buildings; exported with its weather)
+  count as a room for the air and the sound.
 - **People in rooms** (`room_lights.gd`): anyone standing in a room (us,
   players, NPCs, creatures, and what they carry) is lit by that room's
   Galaxies lights, as its walls are, not by the sun and sky. Before this

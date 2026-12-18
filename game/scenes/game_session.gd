@@ -742,8 +742,10 @@ func step_frame(delta: float) -> void:
 		_world_audio.update(delta, _world_bake.get_file().get_slice("_", 0), _client, in_match)
 	if _sky_dome != null:
 		_sky_dome.global_position = _camera.global_position
-	_weather.update(_camera.global_position, delta)
-	Lighting.update(delta, _indoors)  # (the time of day, the wet ground)
+	_weather.update(_camera.global_position, delta, _indoors)
+	# (The time of day, the wet ground; a room's air, or a Battlefront map's
+	# rain shadow's, clear.)
+	Lighting.update(delta, _indoors or _weather.sheltered())
 	if _terrain_streamer != null:
 		var focus := _camera.global_position
 		if _client != null and _client.is_spawned():

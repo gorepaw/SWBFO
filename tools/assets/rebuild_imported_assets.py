@@ -747,7 +747,10 @@ def run(steps, log_dir):
 # old ground while the server stood everyone on the new (bug reports 77, 81,
 # 82). swgtool export-city 11, export-people 5, export-flora 5: what stands on
 # a bake (holes, floors, people, ground cover) exported again on the new one.
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
+# bf2tool export-effects 7: a map's weather carries its rain shadows (its
+# "rainshadow" regions: Kamino's stations, Hoth's hangars), where its air is
+# clear and its storm muffled (bug report 84).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 7,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
                    "swgtool export-city": 11, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
