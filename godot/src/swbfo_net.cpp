@@ -874,6 +874,12 @@ bool SwbfoClient::send_bug_report(const godot::String& text, const godot::String
     return client() && client()->send_bug_report(text.utf8().get_data(), context.utf8().get_data(), std::move(bytes));
 }
 
+bool SwbfoClient::send_site_shot(const godot::PackedByteArray& shot, const godot::String& context) {
+    std::vector<uint8_t> bytes(size_t(shot.size()));
+    if (!bytes.empty()) std::memcpy(bytes.data(), shot.ptr(), bytes.size());
+    return client() && client()->send_site_shot(std::move(bytes), context.utf8().get_data());
+}
+
 bool SwbfoClient::send_player_report(const godot::String& target, int64_t reason, const godot::String& text) {
     return client() && client()->send_player_report(target.utf8().get_data(), int(std::clamp<int64_t>(reason, 0, 99)),
                                                     text.utf8().get_data());
@@ -3757,6 +3763,7 @@ void SwbfoClient::_bind_methods() {
                          DEFVAL(godot::PackedByteArray()));
     ClassDB::bind_method(D_METHOD("send_player_report", "target", "reason", "text"), &SwbfoClient::send_player_report);
     ClassDB::bind_method(D_METHOD("get_bug_shot_upload"), &SwbfoClient::get_bug_shot_upload);
+    ClassDB::bind_method(D_METHOD("send_site_shot", "shot", "context"), &SwbfoClient::send_site_shot);
     ClassDB::bind_method(D_METHOD("get_pickups"), &SwbfoClient::get_pickups);
     ClassDB::bind_method(D_METHOD("get_secondary"), &SwbfoClient::get_secondary);
     ClassDB::bind_method(D_METHOD("get_weapons"), &SwbfoClient::get_weapons);

@@ -2,10 +2,13 @@
 // keeps, and a server stamping and keeping them (or handing them to a hub),
 // with a screenshot sent after one in parts (bug report 40). And Report
 // Player: the same, with the reported player's last chat as evidence.
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -228,6 +231,97 @@ void test_screenshot() {
     CHECK(b.bug_shot_upload().failed && store2.list_bugs(10).size() == 1);
 }
 
+// F11: a screenshot for the website, an admin's (without an auth key every
+// player is one). It goes up as a bug report's does and is kept in its own
+// folder as `<taken>-<name>.webp`, byte for byte, with a `.txt` note of who
+// and where; anything not a WebP, too big, too soon or not an admin's is
+// refused and told.
+void test_site_shot() {
+    const Heightfield ground(33, 4.0, -64.0, -64.0, std::vector<float>(33 * 33, 0.0f));
+    const World world(ground);
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_site_shots_test";
+    std::filesystem::remove_all(dir);
+    LoopbackHub hub;
+    LoopbackLink server_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    MemoryCharacterStore store;
+    ServerConfig config;
+    config.planet = "Naboo";
+    config.site_shot_dir = dir.string();
+    GameServer server(server_link, world, config, &store);
+    GameClient a(a_link, world, ClientConfig{.server = {1, 1}, .name = "Padme Amidala"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            a.update(now);
+            server.update(now);
+        }
+    };
+    run(1.0);
+    net::Message wire = net::decode(net::encode(net::SiteShotSend{9, 1234567, "map Theed; 18:30"}));
+    CHECK(std::get<net::SiteShotSend>(wire) == (net::SiteShotSend{9, 1234567, "map Theed; 18:30"}));
+    std::vector<uint8_t> webp(300000);
+    for (size_t i = 0; i < webp.size(); ++i) webp[i] = uint8_t(i * 13 + i / 241);
+    std::memcpy(webp.data(), "RIFF", 4);
+    std::memcpy(webp.data() + 8, "WEBP", 4);
+    CHECK(a.send_site_shot(webp, "town Theed\ntime 18:30"));
+    run(1.5);
+    const auto up = a.bug_shot_upload();
+    CHECK(up.done && !up.failed && up.acked == webp.size());
+    CHECK(notice_of(a) == "Screenshot sent for the website");
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) files.push_back(entry.path());
+    std::sort(files.begin(), files.end());
+    CHECK(files.size() == 2);
+    if (files.size() == 2) {
+        CHECK(files[0].extension() == ".txt" && files[1].extension() == ".webp");
+        CHECK(files[1].filename().string().ends_with("-Padme_Amidala.webp"));
+        CHECK(files[0].stem() == files[1].stem());
+        std::ifstream in(files[1], std::ios::binary);
+        const std::vector<uint8_t> back{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        CHECK(back == webp);
+        std::ifstream note_in(files[0]);
+        const std::string note{std::istreambuf_iterator<char>(note_in), std::istreambuf_iterator<char>()};
+        CHECK(note.find("by: Padme Amidala") != std::string::npos && note.find("where: Naboo at") != std::string::npos &&
+              note.find("town Theed\ntime 18:30") != std::string::npos);
+    }
+    // Too soon after the last: refused and told; then not a WebP: refused.
+    std::vector<uint8_t> png(5000, 0x89);
+    CHECK(a.send_site_shot(png, ""));
+    run(1.0);
+    CHECK(a.bug_shot_upload().failed && notice_of(a).starts_with("Screenshot not sent: one every"));
+    run(site_shot_gap);
+    CHECK(a.send_site_shot(png, ""));
+    run(1.0);
+    CHECK(a.bug_shot_upload().failed && notice_of(a) == "Screenshot not sent: it wasn't a WebP");
+    // Too big: not sent at all.
+    CHECK(!a.send_site_shot(std::vector<uint8_t>(max_site_shot + 1, 0), ""));
+    CHECK(std::distance(std::filesystem::directory_iterator(dir), std::filesystem::directory_iterator{}) == 2);
+    std::filesystem::remove_all(dir);
+
+    // Not an admin's (a battle's player whose hub says so): refused, told.
+    LoopbackHub hub2;
+    LoopbackLink server2_link(hub2, {1, 1});
+    LoopbackLink b_link(hub2, {2, 1});
+    GameServer server2(server2_link, world, config, &store);
+    server2.admit = [](const auto&, auto, auto) {
+        return std::optional<GameServer::Admission>(GameServer::Admission{});
+    };
+    GameClient b(b_link, world, ClientConfig{.server = {1, 1}, .name = "Jar Jar"});
+    const auto run2 = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            b.update(now);
+            server2.update(now);
+        }
+    };
+    run2(1.0);
+    CHECK(b.status() == GameClient::Status::connected);
+    CHECK(b.send_site_shot(webp, ""));
+    run2(2.0);
+    CHECK(b.bug_shot_upload().failed && notice_of(b).starts_with("Screenshot not sent: screenshots for the website"));
+    CHECK(!std::filesystem::exists(dir));
+}
+
 // Report Player.
 void test_player_report_wire_and_text() {
     const net::PlayerReportSend sent{"Bossk", uint8_t(net::ReportReason::scamming), "Took my 5000 credits\nand left"};
@@ -412,6 +506,7 @@ int main() {
     test_memory_store_cap();
     test_through_a_server();
     test_screenshot();
+    test_site_shot();
     test_player_report_wire_and_text();
     test_player_report_store();
     test_player_report_through_a_server();

@@ -74,6 +74,7 @@ enum class Type : uint8_t {
     bug_shot_part,
     bug_shot_ack,
     player_report,
+    site_shot,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -2063,6 +2064,12 @@ struct Encoder {
         out.put_string(m.target);
         out.put(m.reason);
         out.put_long_string(m.text);
+    }
+    void operator()(const SiteShotSend& m) {
+        out.put(uint8_t(Type::site_shot));
+        out.put(m.token);
+        out.put(m.size);
+        out.put_long_string(m.context);
     }
     void operator()(const CareerSync& m) {
         out.put(uint8_t(Type::career_sync));
@@ -4169,6 +4176,14 @@ Message decode(std::span<const uint8_t> packet) {
         m.target = in.get_string();
         m.reason = in.get<uint8_t>();
         m.text = in.get_long_string();
+        message = std::move(m);
+        break;
+    }
+    case Type::site_shot: {
+        SiteShotSend m;
+        m.token = in.get<uint32_t>();
+        m.size = in.get<uint32_t>();
+        m.context = in.get_long_string();
         message = std::move(m);
         break;
     }

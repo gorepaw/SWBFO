@@ -237,6 +237,25 @@ bool GameClient::send_bug_report(const std::string& text, const std::string& con
     return true;
 }
 
+bool GameClient::send_site_shot(std::vector<uint8_t> shot, const std::string& context) {
+    if (status_ != Status::connected || shot.empty() || shot.size() > max_site_shot) {
+        return false;
+    }
+    bug_shot_ = {};
+    static std::mt19937 tokens{std::random_device{}()};
+    do {
+        bug_shot_.token = uint32_t(tokens());
+    } while (bug_shot_.token == 0);
+    bug_shot_.bytes = std::move(shot);
+    size_t n = std::min<size_t>(context.size(), 2048);  // (cut before a character, not inside one)
+    while (n > 0 && n < context.size() && (uint8_t(context[n]) & 0xC0) == 0x80) {
+        --n;
+    }
+    link_.send(config_.server, net::encode(net::SiteShotSend{bug_shot_.token, uint32_t(bug_shot_.bytes.size()),
+                                                             context.substr(0, n)}));
+    return true;
+}
+
 bool GameClient::send_player_report(const std::string& target, int reason, const std::string& text) {
     if (status_ != Status::connected || target.empty()) {
         return false;

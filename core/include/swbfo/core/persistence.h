@@ -100,6 +100,15 @@ inline constexpr uint64_t max_bug_shots_total = 1024ull * 1024 * 1024;
 inline constexpr double bug_shot_time = 120;
 inline constexpr double bug_shot_resend = 1.0;
 inline constexpr double bug_shot_give_up = 90;
+// A screenshot for the website (F11, admins only): a WebP at the screen's
+// full size of at most max_site_shot bytes, kept beside the store in its own
+// folder with a note of where it was taken; at most max_site_shots_total
+// bytes of them (notes included) in all, refusing more until some are
+// cleared. One every site_shot_gap s a player. It goes up as a bug report's
+// screenshot does (the same parts, acknowledgements and times).
+inline constexpr uint32_t max_site_shot = 12 * 1024 * 1024;
+inline constexpr uint64_t max_site_shots_total = 2048ull * 1024 * 1024;
+inline constexpr double site_shot_gap = 3;
 
 // A saved player structure (docs/HOUSING.md, Persistence): which planet,
 // its type by id (StructureBook indices move as the file grows), and the

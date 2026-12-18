@@ -392,6 +392,7 @@ func add_posts() -> void:
 		label.outline_size = 8
 		label.no_depth_test = true
 		label.position = position + Vector3.UP * 6
+		label.layers = TeamTags.LAYER  # (over the world: F10 hides it)
 		_world_root.add_child(label)
 		_posts.append({"material": material, "label": label, "nodes": [beam, ring, label]})
 	_flag_view.build(_world_root, _battlefield)

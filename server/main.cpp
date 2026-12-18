@@ -477,6 +477,8 @@ int main(int argc, char** argv) {
         config.server_id = server_id;
         // Bug reports' screenshots: beside the store (bug report 40).
         if (!db.empty()) config.bug_shot_dir = (std::filesystem::path(db).parent_path() / "bug_shots").string();
+        // The website's screenshots (F11, admins'): beside it too.
+        if (!db.empty()) config.site_shot_dir = (std::filesystem::path(db).parent_path() / "site_shots").string();
         if (!battlefield.empty()) {
             const size_t at = battlefield.rfind('@');
             const auto mode = at == std::string::npos ? std::nullopt

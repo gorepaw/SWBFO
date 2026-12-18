@@ -6,9 +6,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -21,23 +23,26 @@ namespace swbfo::core {
 
 namespace {
 
-// Keeps a bug report's screenshot as `dir`/`name`, unless the folder holds
-// max_bug_shots_total bytes already (counted once a process, then kept up to
-// date): every planet's and battle's server in the process shares the count.
-bool keep_bug_shot(const std::string& dir, const std::string& name, const std::vector<uint8_t>& bytes) {
+// Keeps a screenshot (a bug report's, or one for the website, or its note) as
+// `dir`/`name`, unless the folder would then hold more than `total` bytes
+// (counted once a process, then kept up to date): every planet's and battle's
+// server in the process shares each folder's count.
+bool keep_shot(const std::string& dir, const std::string& name, const std::vector<uint8_t>& bytes, uint64_t total) {
     static std::mutex mutex;
-    static std::optional<uint64_t> used;
+    static std::map<std::string, uint64_t> counted;
     std::lock_guard lock(mutex);
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (error) return false;
-    if (!used) {
-        used = 0;
+    auto at = counted.find(dir);
+    if (at == counted.end()) {
+        at = counted.emplace(dir, 0).first;
         for (const auto& entry : std::filesystem::directory_iterator(dir, error)) {
-            if (entry.is_regular_file(error)) *used += entry.file_size(error);
+            if (entry.is_regular_file(error)) at->second += entry.file_size(error);
         }
     }
-    if (*used + bytes.size() > max_bug_shots_total) return false;
+    uint64_t* used = &at->second;
+    if (*used + bytes.size() > total) return false;
     std::ofstream out(std::filesystem::path(dir) / name, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
     if (!out) return false;
@@ -947,7 +952,56 @@ void GameServer::handle_bug_report(Client& client, const net::BugReportSend& rep
     client.shot_token = report.shot_token;
     client.shot_size = report.shot_size;
     client.shot_name = std::format("{}-{}.jpg", bug.reported_at, who.substr(0, 40));
+    client.shot_site = false;
     client.shot.reserve(report.shot_size);
+    client.shot_started = now;
+}
+
+// F11: a screenshot for the website, from an admin (the join token's or the
+// hub's ticket's word, never the client's), to come in parts as a bug report's
+// does. Kept as `<taken>-<name>.webp` in site_shot_dir with a `.txt` note
+// beside it: who, where and what the client says (its map, town, time of day).
+void GameServer::handle_site_shot(Client& client, const net::SiteShotSend& shot, double now) {
+    if (shot.token == 0) return;
+    const auto refuse = [&](const std::string& why) {
+        link_.send(client.endpoint, net::encode(net::BugShotAck{shot.token, 0, false, true}));
+        notify(client.entity, "Screenshot not sent: " + why);
+    };
+    if (!client.admin) {
+        refuse("screenshots for the website are an admin's");
+        return;
+    }
+    if (config_.site_shot_dir.empty()) {
+        refuse("this server doesn't keep them");
+        return;
+    }
+    if (shot.size == 0 || shot.size > max_site_shot) {
+        refuse("it's too big");
+        return;
+    }
+    if (now - client.site_shot_at < site_shot_gap) {
+        refuse("one every few seconds, please");
+        return;
+    }
+    client.site_shot_at = now;
+    const int64_t taken = wall_now();
+    std::string who;
+    for (const char c : client.name) who += std::isalnum(uint8_t(c)) ? c : '_';
+    const std::string location = config_.battlefield ? "battle " + config_.battlefield->name
+                                 : config_.planet.empty() ? std::string("world")
+                                                          : config_.planet;
+    Vec3 at{};
+    if (const MoveState* state = state_of(client.entity)) at = state->position;
+    client.shot_note = std::format("taken: {}\nby: {} (account {})\nserver: {}\nwhere: {} at {:.1f} {:.1f} {:.1f}\n{}\n",
+                                   taken, client.name, client.account,
+                                   config_.server_id.empty() ? "local" : config_.server_id, location, at.x, at.y,
+                                   at.z, clean_report_text(shot.context, 2048, true));
+    client.shot_token = shot.token;
+    client.shot_size = shot.size;
+    client.shot_name = std::format("{}-{}.webp", taken, who.substr(0, 40));
+    client.shot_site = true;
+    client.shot.clear();
+    client.shot.reserve(shot.size);
     client.shot_started = now;
 }
 
@@ -1085,14 +1139,33 @@ void GameServer::handle_bug_shot(Client& client, const net::BugShotPart& part, d
         link_.send(client.endpoint, net::encode(net::BugShotAck{part.token, uint32_t(client.shot.size()), false, false}));
         return;
     }
-    // A JPEG, or nothing (its first bytes: FF D8 FF).
-    const bool jpeg = client.shot.size() > 3 && client.shot[0] == 0xFF && client.shot[1] == 0xD8 && client.shot[2] == 0xFF;
-    if (!jpeg || !keep_bug_shot(config_.bug_shot_dir, client.shot_name, client.shot)) {
-        say(std::format("{}'s bug report screenshot not kept ({})", client.name, jpeg ? "no room" : "not a JPEG"));
-        refuse();
-        return;
+    if (client.shot_site) {
+        // The website's: a WebP ("RIFF", its size, "WEBP"), its note first
+        // (whoever picks the picture up finds the note already there).
+        const auto& b = client.shot;
+        const bool webp = b.size() > 12 && std::memcmp(b.data(), "RIFF", 4) == 0 && std::memcmp(b.data() + 8, "WEBP", 4) == 0;
+        const std::string note_name = client.shot_name.substr(0, client.shot_name.size() - 5) + ".txt";
+        const std::vector<uint8_t> note(client.shot_note.begin(), client.shot_note.end());
+        const bool noted = webp && keep_shot(config_.site_shot_dir, note_name, note, max_site_shots_total);
+        if (!noted || !keep_shot(config_.site_shot_dir, client.shot_name, b, max_site_shots_total)) {
+            say(std::format("{}'s website screenshot not kept ({})", client.name, webp ? "no room" : "not a WebP"));
+            notify(client.entity, webp ? "Screenshot not sent: no room left for screenshots on the server"
+                                       : "Screenshot not sent: it wasn't a WebP");
+            refuse();
+            return;
+        }
+        say(std::format("{}'s website screenshot kept: {} ({} KB)", client.name, client.shot_name, b.size() / 1024));
+        notify(client.entity, "Screenshot sent for the website");
+    } else {
+        // A JPEG, or nothing (its first bytes: FF D8 FF).
+        const bool jpeg = client.shot.size() > 3 && client.shot[0] == 0xFF && client.shot[1] == 0xD8 && client.shot[2] == 0xFF;
+        if (!jpeg || !keep_shot(config_.bug_shot_dir, client.shot_name, client.shot, max_bug_shots_total)) {
+            say(std::format("{}'s bug report screenshot not kept ({})", client.name, jpeg ? "no room" : "not a JPEG"));
+            refuse();
+            return;
+        }
+        say(std::format("{}'s bug report screenshot kept: {} ({} KB)", client.name, client.shot_name, client.shot.size() / 1024));
     }
-    say(std::format("{}'s bug report screenshot kept: {} ({} KB)", client.name, client.shot_name, client.shot.size() / 1024));
     link_.send(client.endpoint, net::encode(net::BugShotAck{part.token, uint32_t(client.shot.size()), true, false}));
     client.shot_kept_token = part.token;
     client.shot_token = 0;

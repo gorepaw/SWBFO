@@ -138,6 +138,10 @@ struct ServerConfig {
     // Where bug reports' screenshots are kept (bug report 40): a folder
     // beside the store, each `<reported_at>-<reporter>.jpg`; none: refused.
     std::string bug_shot_dir;
+    // Where screenshots for the website are kept (F11, admins only): a folder
+    // beside the store, each `<taken>-<name>.webp` with a `.txt` note of
+    // where it was taken; none: refused.
+    std::string site_shot_dir;
     // The chat every server in the process shares (its planets', their
     // battles'); none: the server has its own.
     std::shared_ptr<ChatChannel> chat;
@@ -1175,6 +1179,11 @@ private:
         std::vector<uint8_t> shot;
         double shot_started = 0;
         uint32_t shot_kept_token = 0;
+        // Or a screenshot for the website (F11): its note (where it was
+        // taken), written beside it once it's kept; and the last one's time.
+        bool shot_site = false;
+        std::string shot_note;
+        double site_shot_at = -1e9;
         net::PlayerStatus status;
         std::optional<net::Transfer> transfer;  // sent every tick until it leaves
         uint32_t transfer_tick = 0;            // dropped then if it hasn't left
@@ -2505,6 +2514,8 @@ private:
     void handle_player_report(Client& client, const net::PlayerReportSend& report, double now);
     std::map<std::string, std::vector<int64_t>> player_report_log_;
     void handle_bug_shot(Client& client, const net::BugShotPart& part, double now);
+    // F11: a screenshot for the website to follow (an admin's only).
+    void handle_site_shot(Client& client, const net::SiteShotSend& shot, double now);
     void send_chat_sync(Client& client);
     void chat_depart(Client& client, double now);
     CharacterStore* store_;

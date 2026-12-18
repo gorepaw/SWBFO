@@ -132,6 +132,9 @@ public:
     // A bug report (the pause menu's): false when not connected.
     bool send_bug_report(const godot::String& text, const godot::String& context,
                          const godot::PackedByteArray& shot = godot::PackedByteArray());
+    // F11: a screenshot for the website (a WebP; an admin's only): false when
+    // not connected, or too big. Its upload: get_bug_shot_upload.
+    bool send_site_shot(const godot::PackedByteArray& shot, const godot::String& context);
     // A report on another player (the pause menu's Report Player; `reason` a
     // net::ReportReason's number): false when not connected.
     bool send_player_report(const godot::String& target, int64_t reason, const godot::String& text);

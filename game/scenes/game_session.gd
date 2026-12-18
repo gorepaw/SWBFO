@@ -10,6 +10,7 @@ const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const SwgFlora = preload("res://rendering/swg_flora.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
 const ForceLightning = preload("res://rendering/force_lightning.gd")
+const TeamTags = preload("res://rendering/team_tags.gd")  # (its LAYER: F10 hides what's on it)
 const ThrownSabers = preload("res://rendering/thrown_sabers.gd")
 const NpcSpecials = preload("res://rendering/npc_specials.gd")
 # A combat NPC that gave up (GameServer::surrendered_pose).
@@ -159,6 +160,28 @@ var _zoom_step := 0
 var _zoom := 1.0
 var _zoom_weapon := -1
 var _bug_shot_watch := false  # a bug report's screenshot going up: its end told (_watch_bug_shot)
+# F10: the HUD hidden for screenshots: every 2D layer (the viewport's canvas
+# cull mask) and what's drawn over the world on TeamTags.LAYER (tags, names,
+# markers), until F10 again or a menu or screen frees the mouse. The cameras
+# that layer was taken off, to put it back on.
+var _hud_hidden := false
+var _hud_canvas_mask := 0xFFFFFFFF
+var _hud_cameras: Array[Camera3D] = []
+# F11: a screenshot at the window's full size, saved as a PNG in the user
+# folder's screenshots/ (anyone's) and, an admin's on a server, sent for the
+# website as a WebP (core/persistence.h max_site_shot). Encoded on a worker
+# thread; sent one at a time, a little apart (the server's site_shot_gap).
+const SITE_SHOT_MAX := 12 * 1024 * 1024
+const SITE_SHOT_GAP := 3.5
+var _site_shot_task := -1
+var _site_shot_image: Image
+var _site_shot_path := ""
+var _site_shot_send := false
+var _site_shot_bytes := PackedByteArray()
+var _site_shot_context := ""
+var _site_shot_queue: Array[Dictionary] = []  # {bytes, context}, waiting to go up
+var _site_shot_watch := false                 # one going up: its end told
+var _site_shot_sent_at := -1e9
 var _pickups: Pickups
 var _effects: Bf2Effects
 var _audio: Bf2Audio
@@ -494,6 +517,8 @@ func step_frame(delta: float) -> void:
 	_elapsed += delta
 	_delta = delta
 	_watch_bug_shot()
+	_watch_site_shot()
+	_keep_hud_hidden()
 	_update_ships()
 	# Lock Target held: the target cleared (Battlefront's "hold to clear").
 	if _lock_pressed_at >= 0.0 and not _lock_cleared and _elapsed - _lock_pressed_at >= LOCK_HOLD_SECONDS \
@@ -860,6 +885,32 @@ func _input(event: InputEvent) -> void:
 		return
 	var escape: bool = event is InputEventKey and event.pressed and not event.echo \
 			and (event as InputEventKey).physical_keycode == KEY_ESCAPE
+	# F11 and F9: the screen as it is, whatever's open (a screen of the game's
+	# is a picture of it too; bug report 68). Not while a key is being bound.
+	var rebinding := _pause_menu != null and _pause_menu.visible and _pause_menu.is_rebinding()
+	if event.is_action_pressed("site_screenshot") and not event.is_echo() and not rebinding:
+		_site_screenshot()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("bug_screenshot") and not event.is_echo() and _pause_menu != null \
+			and not _pause_menu.visible:
+		var shot := _bug_screenshot()  # (before the menu covers it)
+		_capture_mouse(false)
+		_pause_menu.in_match = not _battlefield.is_empty()
+		_pause_menu.can_return = _from_hub and not _battlefield.is_empty()
+		_view_setting = _settings.first_person
+		_prepare_player_report()
+		_pause_menu.open_bug_report(shot)
+		get_viewport().set_input_as_handled()
+		return
+	# F10: in play only (hiding every 2D layer would hide a menu or panel too).
+	if event.is_action_pressed("hide_hud") and not event.is_echo() and not rebinding \
+			and not (_pause_menu != null and _pause_menu.visible) \
+			and not (_hub_ui != null and _hub_ui.is_any_screen_open()) \
+			and not (_specialist_ui != null and _specialist_ui.has_ui()):
+		_set_hud_hidden(not _hud_hidden)
+		get_viewport().set_input_as_handled()
+		return
 	if _pause_menu != null and _pause_menu.visible:
 		if escape and not _pause_menu.is_rebinding():
 			_pause_menu.visible = false
@@ -909,15 +960,6 @@ func _input(event: InputEvent) -> void:
 		_capture_mouse(false)
 		_chat.open()
 		get_viewport().set_input_as_handled()
-		return
-	if event.is_action_pressed("bug_screenshot") and not event.is_echo() and _pause_menu != null:
-		var shot := _bug_screenshot()  # (before the menu covers it)
-		_capture_mouse(false)
-		_pause_menu.in_match = not _battlefield.is_empty()
-		_pause_menu.can_return = _from_hub and not _battlefield.is_empty()
-		_view_setting = _settings.first_person
-		_prepare_player_report()
-		_pause_menu.open_bug_report(shot)
 		return
 	if escape and _pause_menu != null:
 		_capture_mouse(false)
@@ -1513,6 +1555,121 @@ func _watch_bug_shot() -> void:
 	print(message)
 
 
+# F10: the HUD hidden (or back). Nothing of the game's own is touched: the
+# viewport draws no 2D layer, the camera nothing on TeamTags.LAYER.
+func _set_hud_hidden(hidden: bool) -> void:
+	if hidden == _hud_hidden:
+		return
+	_hud_hidden = hidden
+	if hidden:
+		_hud_canvas_mask = get_viewport().canvas_cull_mask
+		get_viewport().canvas_cull_mask = 0
+		_keep_hud_hidden()
+		return
+	get_viewport().canvas_cull_mask = _hud_canvas_mask
+	for camera: Camera3D in _hud_cameras:
+		if is_instance_valid(camera):
+			camera.cull_mask |= TeamTags.LAYER
+	_hud_cameras.clear()
+
+
+# Each frame while hidden: whichever camera is looking (a vehicle's, a
+# turret's...) draws nothing on TeamTags.LAYER either.
+func _keep_hud_hidden() -> void:
+	if not _hud_hidden:
+		return
+	var camera := get_viewport().get_camera_3d()
+	if camera != null and (camera.cull_mask & TeamTags.LAYER) != 0:
+		camera.cull_mask &= ~TeamTags.LAYER
+		_hud_cameras.append(camera)
+
+
+# F11: the screen as it is, full size: saved as a PNG in the user folder,
+# and an admin's on a server sent for the website (encoded off the main
+# thread; see _watch_site_shot).
+func _site_screenshot() -> void:
+	if _site_shot_task >= 0:
+		_local_notice("Still saving the last screenshot.")
+		return
+	var image := get_viewport().get_texture().get_image()
+	if image == null or image.is_empty():
+		return
+	image.convert(Image.FORMAT_RGB8)
+	DirAccess.make_dir_recursive_absolute("user://screenshots")
+	_site_shot_path = ProjectSettings.globalize_path("user://screenshots/swbfo_%s.png"
+			% Time.get_datetime_string_from_system(false).replace(":", "-"))
+	_site_shot_send = _server == null and _client != null and _client.get_status() == "connected" \
+			and bool(_client.get_player_status().get("admin", false))
+	_site_shot_context = _shot_context()
+	_site_shot_image = image
+	_site_shot_bytes = PackedByteArray()
+	_site_shot_task = WorkerThreadPool.add_task(_encode_site_shot, false, "site screenshot")
+
+
+# On a worker thread (the image is this task's alone): the PNG, and the WebP
+# to send, as good as fits.
+func _encode_site_shot() -> void:
+	_site_shot_image.save_png(_site_shot_path)
+	if not _site_shot_send:
+		return
+	for quality: float in [0.95, 0.9, 0.8, 0.7]:
+		var bytes := _site_shot_image.save_webp_to_buffer(true, quality)
+		if bytes.size() <= SITE_SHOT_MAX:
+			_site_shot_bytes = bytes
+			return
+
+
+# F11's screenshots: told once saved; queued to go up, one at a time (never
+# while a bug report's is going: they share the client's upload); told if
+# one doesn't make it (the server tells when one's kept, or why not).
+func _watch_site_shot() -> void:
+	if _site_shot_task >= 0 and WorkerThreadPool.is_task_completed(_site_shot_task):
+		WorkerThreadPool.wait_for_task_completion(_site_shot_task)
+		_site_shot_task = -1
+		_site_shot_image = null
+		var message := ("Screenshot saved: %s" % _site_shot_path) if FileAccess.file_exists(_site_shot_path) \
+				else "The screenshot couldn't be saved."
+		if _site_shot_send and not _site_shot_bytes.is_empty():
+			_site_shot_queue.append({"bytes": _site_shot_bytes, "context": _site_shot_context})
+			message += " Sending it for the website."
+		elif _site_shot_send:
+			message += " (Too big to send for the website.)"
+		_site_shot_bytes = PackedByteArray()
+		_local_notice(message)
+	if _client == null:
+		return
+	if _site_shot_watch:
+		var upload: Dictionary = _client.get_bug_shot_upload()
+		if upload.is_empty() or bool(upload.get("done", false)):
+			_site_shot_watch = false
+		elif bool(upload.get("failed", false)):
+			_site_shot_watch = false
+			_local_notice("A screenshot couldn't be sent for the website (it's saved on your computer).")
+		return
+	if _site_shot_queue.is_empty() or _bug_shot_watch or _elapsed - _site_shot_sent_at < SITE_SHOT_GAP:
+		return
+	var next: Dictionary = _site_shot_queue.pop_front()
+	if _client.send_site_shot(next["bytes"], next["context"]):
+		_site_shot_watch = true
+		_site_shot_sent_at = _elapsed
+	else:
+		_local_notice("A screenshot couldn't be sent for the website (it's saved on your computer).")
+
+
+# What a website screenshot says about where it was taken (for its caption):
+# a bug report's context, the time of day and weather, and whether the HUD
+# was showing.
+func _shot_context() -> String:
+	return "%s; hour %.1f; weather %.2f; hud %s" % [_bug_context(), Lighting.hour(), Lighting.weather_strength(),
+			"hidden" if _hud_hidden else "shown"]
+
+
+func _local_notice(message: String) -> void:
+	if _hub_ui != null:
+		_hub_ui.show_local_notice(message)
+	print(message)
+
+
 # What a bug report says about the game it came from, for whoever reads it.
 func _bug_context() -> String:
 	var parts := PackedStringArray()
@@ -1983,11 +2140,17 @@ func _held_weapon(own: Dictionary) -> Dictionary:
 func _resume() -> void:
 	if _settings.first_person != _view_setting:
 		_first_person = _settings.first_person
-	if not (_battle_ui.has_bf2_hud() and _battle_ui.is_choosing_spawn(_client)) and not _battle_ui.is_results_up():
+	# (A panel still open under the menu, F9's from over the inventory: it keeps the mouse.)
+	var panel_open := (_hub_ui != null and _hub_ui.is_any_screen_open()) \
+			or (_specialist_ui != null and _specialist_ui.has_ui())
+	if not (_battle_ui.has_bf2_hud() and _battle_ui.is_choosing_spawn(_client)) and not _battle_ui.is_results_up() \
+			and not panel_open:
 		_capture_mouse(true)
 
 
 func _capture_mouse(captured: bool) -> void:
+	if not captured:
+		_set_hud_hidden(false)  # (a menu or screen opening: it needs the HUD)
 	if captured and not _mouse_captured:
 		# Back from a menu, a conversation or the pause: the click that closed it
 		# isn't a shot.
@@ -2272,6 +2435,7 @@ func _name_tag(character: Dictionary) -> Label3D:
 	made.outline_size = 6
 	made.no_depth_test = true
 	made.position = Vector3.UP * (float(character.get("eye_height", 1.6)) + 0.65)
+	made.layers = TeamTags.LAYER  # (drawn over the world: F10 hides it)
 	(character["model"] as Node3D).add_child(made)
 	character["tag"] = made
 	return made
@@ -2298,6 +2462,7 @@ func _gm_tag(character: Dictionary, gm: bool, height: float) -> void:
 		made.outline_size = 8
 		made.outline_modulate = Color(0.2, 0.1, 0.0)
 		made.no_depth_test = true
+		made.layers = TeamTags.LAYER
 		made.text = "GM"
 		made.modulate = GM_COLOR
 		(character["model"] as Node3D).add_child(made)

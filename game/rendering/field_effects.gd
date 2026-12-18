@@ -29,6 +29,9 @@ const DEPLOY_NAMES := {
 # exported as decor: DecorView.make_piece) rather than a post: [piece, where
 # from its middle (y: over the ground there), yaw]. The chairs face +z.
 const DecorView = preload("res://rendering/decor_view.gd")
+# Marks and labels are drawn over the world on TeamTags.LAYER's render layer
+# (hidden by F10, left out of the map's overhead pictures).
+const OVERLAY_LAYER := 2  # (team_tags.gd's LAYER)
 const KIT_PIECES := {
 	"rest": [["fieldkit_camp_crate_s1", Vector3.ZERO, 0.0],
 			["fieldkit_camp_chair_s2", Vector3(0, 0, -0.95), 0.0],
@@ -116,6 +119,7 @@ func _label(text_value: String, color: Color, size := 48) -> Label3D:
 	label.no_depth_test = true
 	label.fixed_size = true
 	label.pixel_size = 0.0009
+	label.layers = OVERLAY_LAYER
 	_root.add_child(label)
 	return label
 
@@ -130,6 +134,7 @@ func _mark_node() -> Node3D:
 	sprite.fixed_size = true
 	sprite.pixel_size = 0.0012
 	sprite.no_depth_test = true
+	sprite.layers = OVERLAY_LAYER
 	_root.add_child(sprite)
 	return sprite
 
@@ -182,6 +187,7 @@ func _deployable_node(kind: String, radius: float, friendly: bool, at: Vector3) 
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.fixed_size = true
 	label.pixel_size = 0.0008
+	label.layers = OVERLAY_LAYER
 	label.position.y = cylinder.height + 0.6
 	root.add_child(label)
 	_root.add_child(root)

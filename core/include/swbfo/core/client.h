@@ -252,6 +252,11 @@ public:
     // A screenshot (a JPEG, at most max_bug_shot bytes; bug report 40) goes
     // after it in parts, each sent once the last is acknowledged.
     bool send_bug_report(const std::string& text, const std::string& context, std::vector<uint8_t> shot = {});
+    // F11: a screenshot for the website (net::SiteShotSend; a WebP of at most
+    // max_site_shot bytes), sent in parts as a bug report's is, in its place
+    // (bug_shot_upload follows it); `context` cut to 2048 bytes. False when not
+    // connected, or empty or too big (nothing sent). Only an admin's is kept.
+    bool send_site_shot(std::vector<uint8_t> shot, const std::string& context);
     // Reports a player (net::PlayerReportSend; `reason` a net::ReportReason): the name cut to
     // 32 bytes, the details to net::max_report_chars characters; false when not connected or
     // no name. The server answers with a notice ("Report sent..." or "Report not sent: why").
