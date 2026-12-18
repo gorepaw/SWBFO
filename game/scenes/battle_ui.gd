@@ -1158,7 +1158,8 @@ func _fill_city_spawn_screen(client: Object, city: Dictionary) -> void:
 			# The hangar, high off over its side's staging point: drawn just past it.
 			at = center + ((staging[side] as Vector3) - center) * 1.2
 		posts.append({"name": choice["name"], "position": Vector2(at.x, at.z),
-				"color": _post_color(int(choice["owner"]), side), "ours": bool(choice["held"]),
+				# (A city battle's posts in their holders' colors, the score banner's.)
+				"color": CityBattleHud.side_color(int(choice["owner"]), side), "ours": bool(choice["held"]),
 				"aboard": bool(choice.get("aboard", false))})
 	_spawn_screen.title = str(battle.get("town", ""))
 	_spawn_screen.side = {"name": CityBattleHud.side_name(side),

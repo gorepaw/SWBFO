@@ -664,6 +664,7 @@ func step_frame(delta: float) -> void:
 	if _hub_ui != null:
 		_hub_ui.update_hub(_client, _world, delta, _pause_menu != null and _pause_menu.visible,
 				_battle_ui.center_label(), _battle_ui.match_label())
+		_hub_ui.set_tracker_hidden(_battle_ui.is_screen_up())  # (bug report 55: not over the spawn screen)
 		for line: String in _hub_ui.take_notice_lines():
 			_battle_ui.add_feed_line(line)
 	if _specialist_ui != null:

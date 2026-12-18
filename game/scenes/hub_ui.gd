@@ -543,6 +543,12 @@ func is_terminal_open() -> bool:
 	return is_any_screen_open()
 
 
+# The battle UI's spawn or results screen is up: the quest tracker stays off it.
+func set_tracker_hidden(hidden: bool) -> void:
+	if _hub_hud != null:
+		_hub_hud.tracker_hidden = hidden
+
+
 # The "Press E to ..." bar is up at the bottom middle (the ability bar's
 # "Performing" moves up over it).
 func is_prompt_up() -> bool:

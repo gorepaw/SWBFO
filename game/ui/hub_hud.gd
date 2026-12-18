@@ -22,6 +22,7 @@ var level_up := {}    # {title, detail, alpha}: BF2-style profession level-up ba
 var info := {}        # {credits, fp, xp, loadout_name, inv_key}
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
 var tracker := {}     # the tracked quest: {title, step, line, progress, distance, log_key, timer {text, urgent}}; empty: none
+var tracker_hidden := false  # the spawn or results screen is up: the tracker isn't drawn over it (bug report 55)
 # Where the tracked quest's step is, on screen: {at (pixels), onscreen,
 # angle (radians: which way it lies, off screen), distance}; empty: none.
 var waypoint := {}
@@ -54,7 +55,7 @@ func _paint() -> void:
 		_paint_info()
 	if not waypoint.is_empty():
 		_paint_waypoint()
-	if not tracker.is_empty():
+	if not tracker.is_empty() and not tracker_hidden:
 		_paint_tracker()
 	if not scanner.is_empty():
 		_paint_scanner()
