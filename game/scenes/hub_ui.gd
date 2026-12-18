@@ -1367,8 +1367,13 @@ func _interact_picks(client: Object) -> Dictionary:
 func _unless_war(pick: Dictionary) -> Dictionary:
 	if not pick.is_empty() and pick.has("position") and str(pick.get("kind", "")) != "structure" \
 			and in_war_zone(pick["position"]):
+		_war_closed = true
 		return {}
 	return pick
+
+
+# Whether _unless_war put away something in reach (the prompt says why).
+var _war_closed := false
 
 
 # Inside a city battle's area (war_zone), where the town's terminals and
@@ -1527,9 +1532,12 @@ func at_service(client: Object) -> Dictionary:
 			best = v
 			best_d = _aim_cost(client, at)
 	# A player structure's terminal: at its doors (an installation, with
-	# none, all round it). Not while it's going up.
+	# none, all round it). Not while it's going up, and not a town's own (a
+	# town's shuttleport: its ticket terminal is its service above; its
+	# structure terminal answered all round it with nothing to do, a second,
+	# dead prompt: bug reports 57 and 58).
 	for s: Dictionary in _near_list(client, &"get_structures"):
-		if str(s["state"]) == "building":
+		if str(s["state"]) == "building" or int(s["id"]) >= TOWN_STRUCTURE_IDS:
 			continue
 		var spots: Array = s.get("doors", [])
 		var reach := STRUCTURE_REACH
@@ -1545,6 +1553,10 @@ func at_service(client: Object) -> Dictionary:
 				best_d = _aim_cost(client, at)
 	return best
 
+
+# A town's own structures' ids start here (GameServer::town_structure_ids,
+# core/server.h): put up by the hub at each start, no one's to manage.
+const TOWN_STRUCTURE_IDS := 1 << 48
 
 # How far a structure type's ground reaches from its middle (its terminal
 # answers that far out, plus STRUCTURE_REACH, when it has no doors).
@@ -3142,6 +3154,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	# (The dead reach nothing: what was open closes, and nothing opens.)
 	var reach: bool = in_hub and bool(client.get_presented()["alive"])
 	# (A city battle's town answers with none of its terminals or people: in_war_zone.)
+	_war_closed = false
 	var terminal: Dictionary = _unless_war(at_recruiter(client)) if reach else {}
 	var qm: Dictionary = _unless_war(at_quartermaster(client)) if reach else {}
 	var vendor: Dictionary = _unless_war(at_vendor(client)) if reach else {}
@@ -3255,6 +3268,10 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	elif not corpse.is_empty():
 		var n_items := (corpse.get("items", []) as Array).size()
 		tip = "Press %s to loot %s (%d %s)" % [_key_name("interact"), corpse["name"], n_items, "item" if n_items == 1 else "items"]
+	elif _war_closed:
+		# A terminal in reach that the battle has closed (a town's shuttleport
+		# during its city battle: bug report 57), said rather than silent.
+		tip = "The town's services are closed during the battle"
 	_hub_hud.tooltip = tip
 	_hub_hud.queue = {} if queued < 0 or queued >= sides.size() else {"side": sides[queued]["name"],
 			"icon": sides[queued]["icon"], "battlefield": str(status.get("battlefield", "")),
