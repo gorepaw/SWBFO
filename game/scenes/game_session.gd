@@ -545,6 +545,7 @@ func step_frame(delta: float) -> void:
 		_travel_limit -= delta
 		if _travel_hold <= 0.0 and (_world_streamed() or _travel_limit <= 0.0):
 			_travel_up = false
+			_reset_zoom()  # (into the world unzoomed, whatever was pressed under the loading screen)
 			if _loading_screen != null and _loading_phase == 0:
 				_loading_screen.visible = false
 	if _server != null:
@@ -590,6 +591,7 @@ func step_frame(delta: float) -> void:
 		var alive_now: bool = bool(own["alive"]) and str(own.get("life", "alive")) == "alive"
 		if alive_now and not _was_alive:
 			_lock_spawn_fire()
+			_reset_zoom()  # (spawned, respawned or logged in: unzoomed)
 		_was_alive = alive_now
 		if not _announced:
 			_announced = true
@@ -780,8 +782,7 @@ func _begin_travel_hold(hold: float) -> void:
 	_travel_up = true
 	# Arriving: unzoomed (a zoom step taken before the trip stayed, and read
 	# as the camera stuck zoomed in).
-	_zoom_step = 0
-	_zoom = 1.0
+	_reset_zoom()
 	_travel_hold = hold
 	_travel_limit = hold + TRAVEL_STREAM_LIMIT
 
@@ -1037,8 +1038,11 @@ func _input(event: InputEvent) -> void:
 		_pitch = clampf(_pitch, -1.2, 0.6)
 	elif event.is_action_pressed("stow_weapon") and not event.is_echo():
 		_toggle_stowed()
+	# (Not under a loading screen, where it went unseen and the player arrived
+	# zoomed in, nor riding, where the view has no zoom: bug reports 18, 50, 51.)
 	elif event.is_action_pressed("zoom") and not event.is_echo() and not _stowed and _scanner_code() == 0 \
-			and (_hub_ui == null or not _hub_ui.is_any_screen_open()):
+			and (_hub_ui == null or not _hub_ui.is_any_screen_open()) and not _loading_up() \
+			and int(_client.get_presented().get("vehicle", -1)) < 0:
 		var steps := _zoom_steps()
 		_zoom_step = 0 if steps.is_empty() else (_zoom_step + 1) % (steps.size() + 1)
 		_zoom_weapon = _weapon
@@ -1102,6 +1106,9 @@ func _refresh_weapons() -> void:
 	if key == _weapons_key:
 		return
 	_weapons_key = key
+	# Another loadout's weapons (the slot the same, the gun not): the zoom
+	# taken with the last gun is out (it stayed on the next).
+	_zoom_step = 0
 	var real := func(slot: int) -> bool:
 		return slot < names.size() and names[slot] != "" and names[slot] != UNARMED_WEAPON
 	if not real.call(_weapon):
@@ -2681,6 +2688,7 @@ func _update_ride_view(driving: int) -> void:
 		_first_person = true
 		_view_after_ride = false
 	_ride_vehicle = driving
+	_reset_zoom()  # (on or off a ride: unzoomed)
 
 
 func _update_camera(target: Vector3, delta: float) -> void:
@@ -2809,6 +2817,24 @@ func _zoom_steps() -> Array[float]:
 	if steps[-1] < high - 0.01:
 		steps.append(high)
 	return steps
+
+
+# Unzoomed at once: on a spawn, a login, an arrival in another world or town,
+# when the loading screen comes down, and getting on or off a ride (bug
+# reports 18, 50 and 51: a zoom step left on read as the camera stuck zoomed
+# in). The view's back to its unzoomed field of view too (riding, it isn't set
+# each frame).
+func _reset_zoom() -> void:
+	if _zoom != 1.0 and _camera != null and _settings != null:
+		_camera.fov = _settings.field_of_view
+	_zoom_step = 0
+	_zoom = 1.0
+
+
+# The loading screen's up (the first load, a transfer, a long jump): the
+# world's out of sight.
+func _loading_up() -> bool:
+	return _travel_up or _loading_phase != 0
 
 
 func _update_zoom(delta: float) -> bool:
@@ -3740,6 +3766,7 @@ func _arrive() -> void:
 	_vehicles.space = bool(_battlefield.get("is_space", false))
 	_clear_pads()
 	_was_alive = false
+	_reset_zoom()  # (another world: unzoomed)
 	print("transferred to ", "the battle on " + str(_battlefield["name"]) if not _battlefield.is_empty() else "the hub")
 
 
