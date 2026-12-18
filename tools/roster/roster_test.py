@@ -50,8 +50,9 @@ class FileModel(unittest.TestCase):
         model = {"header": [], "sides": [{"comment": [], "faction": "empire", "fallback": "x.gltf", "bots": []}]}
         b = rosterfile.new_bot("Kell Dorne")
         b.update(height=61, shape=[["muscle", 70]], colors=[["index_color_skin", 3]], hair="hum_m_hair_s01",
-                 every_battle=True)
+                 every_battle=True, mark=4)
         lo = rosterfile.new_loadout("Rifleman")
+        lo["weight"] = 35
         lo["weapons"] = [rosterfile.new_item("wp_rifle_e11", "Fine"), rosterfile.new_item("wp_pistol_dl44"),
                          rosterfile.new_item()]
         lo["shield"] = rosterfile.new_item("psg_mark2_kinetic", "Legendary")
@@ -61,8 +62,8 @@ class FileModel(unittest.TestCase):
         model["sides"][0]["bots"].append(b)
         text = rosterfile.serialize(model)
         self.assertIn("[bot]\nName = Kell Dorne\nSpecies = human\nGender = male\nHeight = 61\nShape = muscle 70\n"
-                      "Colors = index_color_skin 3\nHair = hum_m_hair_s01\nEveryBattle = yes\n\n[loadout]\n"
-                      "Name = Rifleman\nWeapons = wp_rifle_e11 Fine, wp_pistol_dl44, none\n"
+                      "Colors = index_color_skin 3\nHair = hum_m_hair_s01\nMk = 4\nEveryBattle = yes\n\n[loadout]\n"
+                      "Name = Rifleman\nWeight = 35\nWeapons = wp_rifle_e11 Fine, wp_pistol_dl44, none\n"
                       "Shield = psg_mark2_kinetic Legendary\nArmor = armor_helmet, armor_boots Flawed\n"
                       "Look = look_chest\n", text)
         again = rosterfile.parse(text)
@@ -71,6 +72,13 @@ class FileModel(unittest.TestCase):
         self.assertEqual(lo2["weapons"][0], {"id": "wp_rifle_e11", "grade": "Fine"})
         self.assertEqual(lo2["weapons"][2]["id"], "")
         self.assertEqual(lo2["armor"][1], {"id": "armor_boots", "grade": "Flawed"})
+        self.assertEqual((again["sides"][0]["bots"][0]["mark"], lo2["weight"]), (4, 35))
+        # Unwritten: Mk 0, Weight 10.
+        plain = rosterfile.parse("[side]\nFaction = empire\n[bot]\nName = x\n[loadout]\nName = y\n")
+        self.assertEqual(plain["sides"][0]["bots"][0]["mark"], 0)
+        self.assertEqual(plain["sides"][0]["bots"][0]["loadouts"][0]["weight"], rosterfile.DEFAULT_WEIGHT)
+        self.assertNotIn("Weight", rosterfile.serialize(plain))
+        self.assertNotIn("Mk", rosterfile.serialize(plain))
 
     def test_refuses_what_it_cannot_read(self):
         for bad in ("[kit]\nName = x\n", "[weather]\n", "[side]\nFaction = empire\nWeight = 3\n",
@@ -162,8 +170,53 @@ class Describe(unittest.TestCase):
         self.assertIn("the Separatists' bot is gone: %s" % gone, changes)
         self.assertEqual(changed, {"separatists": ["OOM-0001"]})
 
+    def test_mk_and_weights(self):
+        bots = self.new["sides"][1]["bots"]
+        for b in bots[:3]:
+            b["mark"] = 6
+        bots[5]["loadouts"][2]["weight"] = 0
+        changes, changed = self.say()
+        self.assertTrue(any(c.startswith("3 Empire bots' gear is Mk VI (was Mk 0)") for c in changes), changes)
+        self.assertIn("%s %s weighs 0 (was 10)" % (describe._possessive(bots[5]["name"]), bots[5]["loadouts"][2]["name"]),
+                      changes)
+        self.assertEqual(len(changed["empire"]), 4)
+
     def test_message(self):
         self.assertEqual(describe.commit_message(["a", "b"]), "Bot roster: a; b.")
+
+
+class Pictures(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.saved = roster.THUMBS
+        roster.THUMBS = self.dir
+
+    def tearDown(self):
+        roster.THUMBS = self.saved
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_a_picture_a_look(self):
+        b = rosterfile.new_bot("Kell")
+        suited, bare, twin = (rosterfile.new_loadout(n) for n in "abc")
+        suited["suit"] = "suit_all_pilot"
+        b["loadouts"] = [suited, bare, twin]
+        model = {"sides": [{"faction": "rebellion", "bots": [b]}]}
+        dump = {"worn": {"Kell": ["override:characters/p.gltf", "armor/x_m.gltf", "armor/x_m.gltf"]},
+                "appearance": {"Kell": '{"height":0.5}'}}
+        pics, jobs = roster.pictures.plan(model, dump)
+        keys = pics["Kell"]
+        self.assertEqual(keys[0], "suit_all_pilot")
+        self.assertTrue(keys[1].startswith("look_"))
+        self.assertEqual(keys[1], keys[2])  # the same look, one picture
+        self.assertEqual(set(jobs), {"suit_all_pilot", keys[1]})
+        self.assertEqual(jobs[keys[1]], {"species": "human", "gender": "male", "appearance": '{"height":0.5}',
+                                         "worn": "armor/x_m.gltf"})
+        # Another body is another picture; one drawn isn't asked for again.
+        b["height"] = 70
+        dump["appearance"]["Kell"] = '{"height":0.7}'
+        self.assertNotEqual(roster.pictures.plan(model, dump)[0]["Kell"][1], keys[1])
+        open(os.path.join(self.dir, "suit_all_pilot.png"), "wb").close()
+        self.assertNotIn("suit_all_pilot", roster.pictures.plan(model, dump)[1])
 
 
 def run(*args, cwd):

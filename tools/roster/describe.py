@@ -37,6 +37,14 @@ def _grade(g):
     return g or "Standard"
 
 
+ROMAN = ["0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
+
+def _mk(m):
+    m = int(m or 0)
+    return "Mk " + (ROMAN[m] if 0 <= m < len(ROMAN) else str(m))
+
+
 def _body(b):
     return {k: b.get(k) for k in ("species", "gender", "height", "shape", "colors", "hair")}
 
@@ -73,6 +81,8 @@ def _loadout_diffs(a, b, item):
     out = []
     if a.get("name") != b.get("name"):
         out.append(("renamed", a.get("name"), b.get("name")))
+    if a.get("weight", 10) != b.get("weight", 10):
+        out.append(("weight", a.get("weight", 10), b.get("weight", 10)))
     slots = ("primary", "sidearm", "secondary")
     aw, bw = a.get("weapons") or [{}] * 3, b.get("weapons") or [{}] * 3
     for i in range(3):
@@ -109,6 +119,8 @@ def _phrase(d, item, many=False):
 
     def graded(i, g):  # "the Legendary A280": a grade said only when it isn't Standard
         return "the %s%s" % (g + " " if g and g != "Standard" else "", item(i))
+    if kind == "weight":
+        return "%s %s (was %s)" % (v("weighs", "weigh"), d[2], d[1])
     if kind == "renamed":
         return "%s %s (was %s)" % (v("is called", "are called"), d[2] or "nothing", d[1] or "nothing")
     if kind == "weapon":
@@ -203,6 +215,7 @@ def describe(old, new, item=lambda i: i):
             out.append("%s %s gone: %s" % (_possessive(side) + (" bot" if len(gone) == 1 else " %d bots" % len(gone)),
                                            "is" if len(gone) == 1 else "are", _names(gone)))
         bodies, every_on, every_off, counts = [], [], [], []
+        marks = OrderedDict()  # new Mk -> [(bot, its old Mk)]
         groups = OrderedDict()  # diff -> [(bot, loadout name)]
         grade_was = {}  # (item, new grade) -> the grades it was
         for name, b in nb.items():
@@ -215,6 +228,8 @@ def describe(old, new, item=lambda i: i):
                 mark.append(name)
             if _body(p) != _body(b):
                 bodies.append(name)
+            if int(p.get("mark") or 0) != int(b.get("mark") or 0):
+                marks.setdefault(int(b.get("mark") or 0), []).append((name, int(p.get("mark") or 0)))
             if bool(p.get("every_battle")) != bool(b.get("every_battle")):
                 (every_on if b.get("every_battle") else every_off).append(name)
             pl, bl = p.get("loadouts") or [], b.get("loadouts") or []
@@ -241,6 +256,13 @@ def describe(old, new, item=lambda i: i):
         if bodies:
             out.append(("%s body changed" % _possessive(bodies[0])) if len(bodies) == 1 else
                        "%d %s bots' bodies changed: %s" % (len(bodies), adj, _names(bodies)))
+        for mk, who in marks.items():
+            olds = {o for _, o in who}
+            was = " (was %s)" % _mk(next(iter(olds))) if len(olds) == 1 else ""
+            if len(who) == 1:
+                out.append("%s gear is %s%s" % (_possessive(who[0][0]), _mk(mk), was))
+            else:
+                out.append("%d %s bots' gear is %s%s: %s" % (len(who), adj, _mk(mk), was, _names(n for n, _ in who)))
         if every_on:
             out.append("%s %s in every battle %s fights" % (_list(every_on[:SHOWN]) if len(every_on) <= SHOWN else
                                                             "%d bots" % len(every_on),

@@ -64,14 +64,18 @@ def new_item(iid="", grade=""):
     return {"id": iid, "grade": grade}
 
 
+DEFAULT_WEIGHT = 10  # a [loadout] without a Weight (core: default_loadout_weight)
+MAX_MARK = 10
+
+
 def new_loadout(name=""):
-    return {"comment": [], "name": name, "weapons": [new_item(), new_item(), new_item()], "shield": new_item(),
+    return {"comment": [], "name": name, "weight": DEFAULT_WEIGHT, "weapons": [new_item(), new_item(), new_item()], "shield": new_item(),
             "armor": [], "suit": "", "looks": []}
 
 
 def new_bot(name=""):
     return {"comment": [], "name": name, "species": "human", "gender": "male", "height": 50, "shape": [],
-            "colors": [], "hair": "", "every_battle": False, "loadouts": []}
+            "colors": [], "hair": "", "mark": 0, "every_battle": False, "loadouts": []}
 
 
 def parse(text):
@@ -127,11 +131,11 @@ def parse(text):
         elif kind == "bot":
             if k in ("name", "species", "gender", "hair"):
                 d[k] = value
-            elif k == "height":
+            elif k in ("height", "mk"):
                 try:
-                    d["height"] = int(value)
+                    d["height" if k == "height" else "mark"] = int(value)
                 except ValueError:
-                    raise RosterFileError("line %d: Height = %s isn't a whole number" % (n, value))
+                    raise RosterFileError("line %d: %s = %s isn't a whole number" % (n, key, value))
             elif k in ("shape", "colors"):
                 d[k] = _pairs(value, n, key)
             elif k == "everybattle":
@@ -141,6 +145,11 @@ def parse(text):
         else:
             if k == "name":
                 d["name"] = value
+            elif k == "weight":
+                try:
+                    d["weight"] = int(value)
+                except ValueError:
+                    raise RosterFileError("line %d: Weight = %s isn't a whole number" % (n, value))
             elif k == "weapons":
                 e = _entries(value)
                 if len(e) != 3:
@@ -189,11 +198,13 @@ def serialize(model):
                 ("Height", b.get("height")),
                 ("Shape", ", ".join("%s %d" % (k, v) for k, v in b.get("shape") or [])),
                 ("Colors", ", ".join("%s %d" % (k, v) for k, v in b.get("colors") or [])),
-                ("Hair", b.get("hair")), ("EveryBattle", "yes" if b.get("every_battle") else "")])
+                ("Hair", b.get("hair")), ("Mk", b.get("mark") or ""),
+                ("EveryBattle", "yes" if b.get("every_battle") else "")])
             for lo in b.get("loadouts") or []:
                 armor = [a for a in lo.get("armor") or [] if a.get("id")]
                 _sec(out, "loadout", lo.get("comment"), [
                     ("Name", lo.get("name")),
+                    ("Weight", "" if lo.get("weight", DEFAULT_WEIGHT) == DEFAULT_WEIGHT else lo.get("weight")),
                     ("Weapons", ", ".join(item_text(w) for w in (lo.get("weapons") or [])[:3])),
                     ("Shield", item_text(lo.get("shield")) if (lo.get("shield") or {}).get("id") else ""),
                     ("Armor", ", ".join(item_text(a) for a in armor)),

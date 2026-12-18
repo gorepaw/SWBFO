@@ -137,6 +137,11 @@ td.pics { white-space: nowrap; }
   display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .pic img { width: 100%; height: 100%; object-fit: contain; }
 .pic svg { width: 40px; height: 40px; color: var(--text3); }
+.pic { position: relative; }
+.pic .drawing { position: absolute; bottom: 4px; left: 0; right: 0; text-align: center; font-size: 10px; color: var(--text3); letter-spacing: .1em; }
+.weight { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--text2); }
+.weight input[type=number] { width: 70px; }
+.weight .share { color: var(--gold); font-weight: 600; min-width: 40px; }
 .irow { display: grid; grid-template-columns: 66px minmax(0, 1fr) 96px; gap: 4px; align-items: center; margin-top: 3px; }
 .irow.nograde { grid-template-columns: 66px minmax(0, 1fr); }
 .irow > span { color: var(--text3); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
@@ -217,6 +222,23 @@ function toast(msg, bad) {
 function takeState(st) {
   if (st.model) { model = st.model; delete st.model; }
   S = st;
+  watchPictures();
+}
+// While the worker draws, ask now and then which of the pictures on the page
+// are done, and draw them in.
+let pictureTimer = null;
+function watchPictures() {
+  clearTimeout(pictureTimer);
+  if (!S || !(S.missing || []).length || S.pictures_why) return;
+  pictureTimer = setTimeout(async () => {
+    try {
+      const r = await api("/api/pictures?keys=" + encodeURIComponent(S.missing.join(",")));
+      const before = S.missing.length;
+      S.missing = r.missing; S.pictures_why = r.why;
+      if (r.missing.length !== before) render();
+    } catch (e) { /* the next save asks again */ }
+    watchPictures();
+  }, 1500);
 }
 async function load() {
   try {
@@ -276,10 +298,21 @@ function pairGet(list, k, dflt) { const p = (list || []).find((x) => x[0] === k)
 function pairSet(list, k, v) { const p = list.find((x) => x[0] === k); if (p) p[1] = v; else list.push([k, v]); }
 const slotOf = (id) => (items().wearables[id] || {}).slot;
 const silhouette = `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="3"/><path d="M8 9h8l1 7h-2l-1 7h-4l-1-7H7z"/></svg>`;
-const pic = (suit) => suit ? `<div class="pic"><img src="/thumb/${esc(suit)}.png" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(silhouette))"></div>`
-  : `<div class="pic" title="its own body, in what it wears">${silhouette}</div>`;
-const miniPic = (suit) => suit ? `<img class="mini-pic" src="/thumb/${esc(suit)}.png" alt="" title="${esc(itemName(suit))}" onerror="this.style.visibility='hidden'">`
-  : `<span class="mini-body" title="its own body">${silhouette}</span>`;
+// A loadout's picture (S.pics: each bot's, a key a loadout; S.missing: those
+// the editor's Godot worker hasn't drawn yet).
+const picKey = (name, li) => ((S.pics || {})[name] || [])[li] || "";
+const drawn = (key) => key && !(S.missing || []).includes(key);
+function pic(name, li, lo) {
+  const key = picKey(name, li);
+  const title = lo.suit ? itemName(lo.suit) : "its own body, in what it wears";
+  if (drawn(key)) return `<div class="pic" title="${esc(title)}"><img src="/thumb/${esc(key)}.png" alt=""></div>`;
+  return `<div class="pic" title="${esc(title)}">${silhouette}${key ? `<span class="drawing">${S.pictures_why ? "no picture" : "drawing…"}</span>` : ""}</div>`;
+}
+function miniPics(b) {
+  const keys = [...new Set(((S.pics || {})[b.name] || []).filter(Boolean))].slice(0, 3);
+  return keys.map((k) => drawn(k) ? `<img class="mini-pic" src="/thumb/${esc(k)}.png" alt="">`
+    : `<span class="mini-body" title="drawing…">${silhouette}</span>`).join("");
+}
 
 // Problems by bot: the check names each "<bot> (<side>)".
 function problemsFor(f, name) {
@@ -288,6 +321,10 @@ function problemsFor(f, name) {
 }
 
 // ------------------------------------------------------------ pickers
+const marks = () => (C.marks && C.marks.length ? C.marks : Array.from({ length: 11 }, (_, m) => ({ mark: m, name: "Mk " + m, level: m ? 10 * m : 1 })));
+const markName = (m) => (marks().find((x) => x.mark === m) || { name: "Mk " + m }).name;
+const markOptions = (value) => marks().map((m) =>
+  `<option value="${m.mark}"${m.mark === value ? " selected" : ""}>${esc(m.name)} · level ${m.level}</option>`).join("");
 function weaponOk(w, slot, f) {
   if (!w || w.slot !== slot || !ours(w, f)) return false;
   if (slot === "primary" && w.charged) return false;
@@ -382,7 +419,6 @@ function renderSide(f) {
     <button class="btn mini" data-act="selectShown">Select these</button>
     ${selected.size ? `<button class="btn mini" data-act="selectNone">Clear selection (${selected.size})</button>` : ""}
     <span class="grow"></span>
-    <button class="btn" data-act="thumbs">Render pictures</button>
     <button class="btn go" data-act="addBot">+ New bot</button>
   </div>`;
   if (selected.size) html += renderBulk(f, si, s);
@@ -390,11 +426,10 @@ function renderSide(f) {
   for (const [b, bi] of shown) {
     const open = openBot === b.name;
     const cls = ["bot", open ? "open" : "", changed.has(b.name) ? "changed" : "", bad.has(b.name) ? "bad" : ""].join(" ");
-    const looks = [...new Set(b.loadouts.map((lo) => lo.suit || ""))];
     html += `<tr class="${cls}" data-act="openBot" data-name="${esc(b.name)}">
       <td><input type="checkbox" data-act="pick" data-name="${esc(b.name)}"${selected.has(b.name) ? " checked" : ""}></td>
-      <td class="pics">${looks.slice(0, 3).map(miniPic).join("")}</td>
-      <td><b>${esc(b.name)}</b> ${b.every_battle ? `<span class="chip gold">every battle</span>` : ""}${bad.has(b.name) ? ` <span class="chip warn">problem</span>` : ""}</td>
+      <td class="pics">${miniPics(b)}</td>
+      <td><b>${esc(b.name)}</b> ${b.mark ? `<span class="chip">${esc(markName(b.mark))}</span>` : ""}${b.every_battle ? `<span class="chip gold">every battle</span>` : ""}${bad.has(b.name) ? ` <span class="chip warn">problem</span>` : ""}</td>
       <td class="muted">${esc(cap(b.species || "human"))} ${esc(b.gender || "male")}</td>
       <td>${b.loadouts.map((lo) => `<span class="chip">${esc(lo.name || "?")}</span>`).join("")}</td>
       <td class="muted">${esc([...new Set(b.loadouts.map((lo) => itemName(lo.weapons[0].id)))].join(", "))}</td>
@@ -432,6 +467,8 @@ function renderBulk(f, si, s) {
     <div class="row"><label>Grade</label><select id="bulkGradeWhat"><option value="">every item</option>${fromOpts}</select>
       <span class="muted">at</span>${gradeSelect("", "Standard").replace('data-path=""', 'id="bulkGrade"')}
       <button class="btn mini" data-act="bulkGrade" data-side="${si}">Set grade</button></div>
+    <div class="row"><label>Gear Mk</label><select id="bulkMk">${markOptions(0)}</select>
+      <button class="btn mini" data-act="bulkMk" data-side="${si}">Set Mk</button></div>
     <div class="row"><label>Bodysuit</label><select id="bulkSuit">${optionList(suitEntries(f), "", "none: show their own bodies")}</select>
       <button class="btn mini" data-act="bulkSuit" data-side="${si}">Put on every loadout</button></div>
     <div class="row"><label>Draft</label><button class="btn mini" data-act="bulkEvery" data-on="1" data-side="${si}">In every battle</button>
@@ -451,6 +488,7 @@ function renderEditor(f, si, bi, b) {
       <button class="btn mini" data-act="randomName" data-side="${si}" data-bot="${bi}">Random name</button>
       <label class="field"><span>Species</span><select data-path="${P}.species" data-kind="species">${optionList((C.species || []).map((x) => [x.id, x.name]), b.species || "human")}</select></label>
       <label class="field"><span>Gender</span><select data-path="${P}.gender" data-kind="gender">${optionList([["male", "Male"], ["female", "Female"]], b.gender || "male")}</select></label>
+      <label class="field" title="Its gear's Mk: every weapon, armor piece and shield of its five loadouts"><span>Gear Mk</span><select data-path="${P}.mark" data-kind="int">${markOptions(b.mark || 0)}</select></label>
       <label class="flex" style="gap:6px"><input type="checkbox" data-path="${P}.every_battle" data-kind="bool"${b.every_battle ? " checked" : ""}> In every battle</label>
       <span class="grow"></span>
       <button class="btn mini" data-act="dupBot" data-side="${si}" data-bot="${bi}">Duplicate</button>
@@ -498,8 +536,13 @@ function renderBody(P, si, bi, b, f) {
 function renderLoadout(P, si, bi, li, lo, b, f) {
   const worn = ((S.worn || {})[b.name] || [])[li] || "";
   const sp = b.species || "human";
+  const total = b.loadouts.reduce((t, x) => t + Math.max(0, x.weight ?? 10), 0);
+  const share = total > 0 ? Math.round(100 * Math.max(0, lo.weight ?? 10) / total) : 0;
   let html = `<div class="lo"><div class="lohead"><span class="idx">${li + 1}</span><input data-path="${P}.name" data-kind="text" value="${esc(lo.name)}" placeholder="its name"></div>
-    <div class="top2">${pic(lo.suit)}<div>
+    <div class="weight" title="How often a life takes it, against its other loadouts (killed, a bot takes its rocket launcher more often still)">Weight
+      <input type="number" min="0" max="1000" step="1" data-path="${P}.weight" data-kind="int" value="${lo.weight ?? 10}">
+      <span class="share">${share}%</span><span class="faint">of its lives</span></div>
+    <div class="top2">${pic(b.name, li, lo)}<div>
       <div class="irow nograde"><span>Bodysuit</span><select data-path="${P}.suit" data-kind="text">${optionList(suitEntries(f), lo.suit, "none: its own body")}</select></div>`;
   WSLOTS.forEach((slot, i) => {
     html += `<div class="irow"><span>${slot}</span><select data-path="${P}.weapons.${i}.id" data-kind="item">${optionList(weaponEntries(slot, f), lo.weapons[i].id, slot === "primary" ? undefined : "none")}</select>${gradeSelect(`${P}.weapons.${i}.grade`, lo.weapons[i].grade)}</div>`;
@@ -619,7 +662,7 @@ function randomBody(b) {
   return out;
 }
 const blankItem = () => ({ id: "", grade: "" });
-const blankLoadout = (name) => ({ comment: [], name, weapons: [blankItem(), blankItem(), blankItem()], shield: blankItem(), armor: [], suit: "", looks: [] });
+const blankLoadout = (name) => ({ comment: [], name, weight: 10, weapons: [blankItem(), blankItem(), blankItem()], shield: blankItem(), armor: [], suit: "", looks: [] });
 
 // ------------------------------------------------------------ edits
 function get(path) { return path.split(".").reduce((o, k) => (o == null ? o : o[k]), model); }
@@ -632,7 +675,7 @@ const sideOfPath = (path) => Number(path.split(".")[1]);
 document.addEventListener("change", (ev) => {
   const el = ev.target;
   if (el.id === "bulkFrom") { bulkFrom = el.value; render(); return; }
-  if (["bulkTo", "bulkGradeWhat", "bulkGrade", "bulkSuit", "filter"].includes(el.id)) return;
+  if (["bulkTo", "bulkGradeWhat", "bulkGrade", "bulkSuit", "bulkMk", "filter"].includes(el.id)) return;
   if (el.dataset.act === "armorSlot" || el.dataset.act === "lookSlot") {
     const path = el.dataset.path, slot = el.dataset.slot, v = el.value, si = sideOfPath(path);
     edit((m) => {
@@ -758,6 +801,10 @@ document.addEventListener("click", async (ev) => {
       }
     }, si);
   }
+  else if (act === "bulkMk") {
+    const mk = Number($("#bulkMk").value);
+    edit((m) => { for (const b of m.sides[si].bots) if (selected.has(b.name)) b.mark = mk; }, si);
+  }
   else if (act === "bulkSuit") {
     const suit = $("#bulkSuit").value;
     edit((m) => { for (const b of m.sides[si].bots) if (selected.has(b.name)) for (const lo of b.loadouts) lo.suit = suit; }, si);
@@ -770,14 +817,6 @@ document.addEventListener("click", async (ev) => {
     if (!confirm(`Delete ${selected.size} bots from ${factionLabel(model.sides[si].faction)}?`)) return;
     edit((m) => { m.sides[si].bots = m.sides[si].bots.filter((b) => !selected.has(b.name)); }, si);
     selected.clear(); openBot = null; render();
-  }
-  else if (act === "thumbs") {
-    const suits = {};
-    for (const s of model.sides) for (const b of s.bots) for (const lo of b.loadouts) { const it = items().suits[lo.suit]; if (it) suits[lo.suit] = it.model; }
-    try {
-      const r = await api("/api/thumbs", { suits });
-      toast(r.started ? `Rendering ${r.count} pictures in a Godot window; reload when it closes.` : r.why);
-    } catch (e) { toast(e.message, true); }
   }
   else if (act === "loadVersion") {
     try {

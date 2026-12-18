@@ -266,7 +266,7 @@ class Editor:
             except (OSError, ValueError):
                 names = {}
             self._catalog = {"items": dump.get("items") or {}, "species": dump.get("species") or [],
-                             "grades": dump.get("grades") or rosterfile.GRADES,
+                             "grades": dump.get("grades") or rosterfile.GRADES, "marks": dump.get("marks") or [],
                              "bodies": species.all_options(SPECIES_DIR), "names": names,
                              "error": dump.get("error")}
         return self._catalog
@@ -288,6 +288,9 @@ class Editor:
             dump = self.checker.dump(text)
             out.update(stale=False, same=True, changes=[], changed={})
         out.update(problems=dump.get("problems") or [], error=dump.get("error"), worn=dump.get("worn") or {})
+        pics, jobs = pictures.plan(model, dump)
+        pictures.request(jobs)
+        out.update(pics=pics, missing=sorted(jobs), pictures_why=pictures.why)
         if with_model:
             out["model"] = model
         return out
@@ -394,6 +397,9 @@ def make_handler(editor, port, token):
                     self.json_reply(editor.catalog())
                 elif url.path == "/api/history":
                     self.json_reply(history())
+                elif url.path == "/api/pictures":
+                    keys = [k for k in q.get("keys", [""])[0].split(",") if k]
+                    self.json_reply({"missing": [k for k in keys if not Pictures.ready(k)], "why": pictures.why})
                 elif url.path == "/api/version":
                     self.json_reply({"model": editor.version(q.get("sha", [""])[0])})
                 elif url.path.startswith("/thumb/") and url.path.endswith(".png"):
@@ -432,8 +438,6 @@ def make_handler(editor, port, token):
                     self.json_reply(editor.discard())
                 elif path == "/api/commit":
                     self.json_reply(editor.commit(str(body.get("message") or ""), bool(body.get("force"))))
-                elif path == "/api/thumbs":
-                    self.json_reply(thumbs.start(body.get("suits") or {}))
                 else:
                     self.send_error(404)
             except Refused as e:
@@ -448,36 +452,86 @@ def make_handler(editor, port, token):
 
 # ------------------------------------------------------------------ thumbnails
 
-class Thumbs:
-    """Bodysuit pictures, rendered by Godot (game/tools/suit_thumbs.gd) into
-    %LOCALAPPDATA%\\swbfo_roster\\thumbs: made from Battlefront II's models, so
-    never in the repository."""
+class Pictures:
+    """Each loadout's picture, as a battle shows it: its bodysuit, or its body
+    in what it wears. Drawn by a Godot worker (game/tools/roster_thumbs.gd,
+    its window off the screen) from job files in %LOCALAPPDATA%\\swbfo_roster\\
+    render_jobs into thumbs: made from Battlefront II's and Galaxies' models, so
+    never in the repository. A picture's name is its look's (a suit's id, else
+    a hash of the body and what's worn), so each look is drawn once."""
     GODOT = r"E:\godot\godot-4.7.2\bin\godot.windows.editor.double.x86_64.exe"
+    JOBS = os.path.join(STATE, "render_jobs")
 
     def __init__(self):
         self.running = None
+        self.lock = threading.Lock()
+        self.why = None  # why nothing is drawn, if it can't be
 
-    def start(self, suits):
-        if self.running and self.running.poll() is None:
-            return {"started": False, "why": "already rendering"}
-        missing = {i: m for i, m in suits.items() if isinstance(m, str) and i.replace("_", "").isalnum()
-                   and not os.path.isfile(os.path.join(THUMBS, i + ".png"))}
-        if not missing:
-            return {"started": False, "why": "every look has its picture"}
-        if not os.path.isfile(self.GODOT):
-            return {"started": False, "why": "Godot isn't at " + self.GODOT}
-        os.makedirs(THUMBS, exist_ok=True)
-        listing = os.path.join(STATE, "thumbs.txt")
-        with open(listing, "w", encoding="utf-8") as f:
-            for i, m in missing.items():
-                f.write("%s\t%s\n" % (i, m))
-        log = open(os.path.join(STATE, "thumbs.log"), "wb")
-        self.running = subprocess.Popen([self.GODOT, "--path", GAME, "--script", "res://tools/suit_thumbs.gd", "--",
-                                         listing, THUMBS], stdout=log, stderr=subprocess.STDOUT, cwd=GAME)
-        return {"started": True, "count": len(missing)}
+    @staticmethod
+    def key(lo, bot, worn, appearance):
+        if lo.get("suit"):
+            return lo["suit"]
+        h = hashlib.sha1("|".join([bot.get("species") or "human", bot.get("gender") or "male", appearance or "",
+                                   worn or ""]).encode("utf-8")).hexdigest()[:20]
+        return "look_" + h
+
+    @staticmethod
+    def ready(key):
+        return os.path.isfile(os.path.join(THUMBS, key + ".png"))
+
+    def plan(self, model, dump):
+        """{bot name: [each loadout's picture]}, and the jobs for those not drawn."""
+        worn, looks = dump.get("worn") or {}, dump.get("appearance") or {}
+        pics, jobs = {}, {}
+        for side in model.get("sides") or []:
+            for b in side.get("bots") or []:
+                ws = worn.get(b.get("name")) or []
+                row = []
+                for i, lo in enumerate(b.get("loadouts") or []):
+                    w = ws[i] if i < len(ws) else ""
+                    if not w:
+                        row.append("")
+                        continue
+                    k = self.key(lo, b, w, looks.get(b.get("name"), ""))
+                    row.append(k)
+                    if k not in jobs and not self.ready(k):
+                        suit = bool(lo.get("suit"))
+                        jobs[k] = {"species": "human" if suit else (b.get("species") or "human"),
+                                   "gender": "male" if suit else (b.get("gender") or "male"),
+                                   "appearance": "" if suit else looks.get(b.get("name"), ""), "worn": w}
+                pics[b.get("name")] = row
+        return pics, jobs
+
+    def request(self, jobs):
+        """Queues what isn't drawn and starts the worker if it's needed."""
+        if not jobs:
+            return
+        with self.lock:
+            os.makedirs(self.JOBS, exist_ok=True)
+            os.makedirs(THUMBS, exist_ok=True)
+            for k, job in jobs.items():
+                path = os.path.join(self.JOBS, k + ".json")
+                if self.ready(k) or os.path.exists(path):
+                    continue
+                tmp = path + ".part"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(job, f)
+                os.replace(tmp, path)
+            if self.running and self.running.poll() is None:
+                return
+            if not os.path.isfile(self.GODOT):
+                self.why = "Godot isn't at " + self.GODOT + ", so there are no pictures"
+                return
+            log = open(os.path.join(STATE, "pictures.log"), "ab")
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self.running = subprocess.Popen(
+                [self.GODOT, "--path", GAME, "--position", "-6000,-6000", "--resolution", "368x528",
+                 "--script", "res://tools/roster_thumbs.gd", "--", self.JOBS, THUMBS],
+                stdout=log, stderr=subprocess.STDOUT, cwd=GAME, creationflags=flags)
+            self.why = None
 
 
-thumbs = Thumbs()
+pictures = Pictures()
 
 
 def already_running(port):
