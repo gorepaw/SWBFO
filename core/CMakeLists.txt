@@ -77,6 +77,18 @@ add_library(swbfo_core STATIC
   src/encounter.cpp
   src/world.cpp)
 target_include_directories(swbfo_core PUBLIC include)
+# The bot roster, built in (core/embed_roster.cmake): game/items/bot_roster.ini
+# as bytes, rewritten whenever the file changes.
+set(SWBFO_BOT_ROSTER ${PROJECT_SOURCE_DIR}/game/items/bot_roster.ini)
+set(SWBFO_BOT_ROSTER_CPP ${CMAKE_CURRENT_BINARY_DIR}/generated/bot_roster_data.cpp)
+add_custom_command(
+  OUTPUT ${SWBFO_BOT_ROSTER_CPP}
+  COMMAND ${CMAKE_COMMAND} -DINPUT=${SWBFO_BOT_ROSTER} -DOUTPUT=${SWBFO_BOT_ROSTER_CPP}
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_roster.cmake
+  DEPENDS ${SWBFO_BOT_ROSTER} ${CMAKE_CURRENT_SOURCE_DIR}/embed_roster.cmake
+  COMMENT "Building in the bot roster"
+  VERBATIM)
+target_sources(swbfo_core PRIVATE ${SWBFO_BOT_ROSTER_CPP})
 # Packed snapshots (net/pack.h) deflate against the last acknowledged one.
 target_link_libraries(swbfo_core PRIVATE swbfo::zlib)
 # Join tokens (auth.h) are Ed25519-signed.
@@ -92,7 +104,7 @@ add_library(swbfo_sqlite_store STATIC src/sqlite_store.cpp)
 target_link_libraries(swbfo_sqlite_store PUBLIC swbfo_core PRIVATE swbfo::sqlite3)
 swbfo_target_warnings(swbfo_sqlite_store)
 
-foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test chat_test slots_test roulette_test sabacc_test bug_report_test awards_test structures_test decor_test resource_spawn_test installation_test ships_test architect_test factory_test city_test vendor_test npc_special_test gm_test group_test city_battle_test melee_combo_test name_rules_test)
+foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test chat_test slots_test roulette_test sabacc_test bug_report_test awards_test structures_test decor_test resource_spawn_test installation_test ships_test architect_test factory_test city_test vendor_test npc_special_test gm_test group_test city_battle_test melee_combo_test name_rules_test roster_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE swbfo_core swbfo_sqlite_store)
   swbfo_target_warnings(${test})

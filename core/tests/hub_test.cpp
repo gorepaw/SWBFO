@@ -888,7 +888,9 @@ void test_stock_bot_roster() {
     ItemCatalog catalog;
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
     const auto roster = build_stock_bot_roster(7);
-    CHECK(roster.size() == 4 * stock_bots_per_faction);
+    size_t pool_bots = 0;  // (each side's generated bots and its hand-made ones)
+    for (const RosterSide& side : stock_roster_def().sides) pool_bots += size_t(side.bots) + side.hand.size();
+    CHECK(roster.size() == pool_bots);
     std::set<std::string> names;
     for (const BotProfileEntry& b : roster) names.insert(b.name);
     CHECK(names.size() == roster.size());  // every one its own name
@@ -901,7 +903,8 @@ void test_stock_bot_roster() {
     };
     for (std::string_view faction : playable_factions) {
         const auto pool = roster_for_faction(roster, faction);
-        CHECK(pool.size() == stock_bots_per_faction);
+        const RosterSide* side = stock_roster_def().side(faction);
+        CHECK(side != nullptr && pool.size() == size_t(side->bots) + side->hand.size());
         std::set<std::string> looks;
         int blades = 0;
         for (const BotProfileEntry* b : pool) {
