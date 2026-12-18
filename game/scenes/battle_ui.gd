@@ -1163,7 +1163,7 @@ func _fill_city_spawn_screen(client: Object, city: Dictionary) -> void:
 				"aboard": bool(choice.get("aboard", false))})
 	_spawn_screen.title = str(battle.get("town", ""))
 	_spawn_screen.side = {"name": CityBattleHud.side_name(side),
-			"icon": ["all_icon", "imp_icon", "rep_icon", "cis_icon"][side], "color": FRIEND_COLOR}
+			"icon": ["all_icon", "imp_icon", "rep_icon", "cis_icon"][side], "color": CityBattleHud.side_color(side, side)}
 	_spawn_screen.loadouts = loadouts
 	_spawn_screen.loadout = spawn_loadout
 	_spawn_screen.posts = posts
