@@ -485,11 +485,13 @@ private:
     std::optional<MatchState> match_;
     std::optional<CityBattleState> city_battle_;
     std::vector<CityShipPlacement> city_ship_placements_;  // the ships lifted (city_ships_), as the snapshot had them
-    std::vector<CityShip> city_ships_;                     // (their collision in world_, not kept here)
+    std::vector<CityShip> city_ships_;                     // (their collision in world_ too: kept for a ship gone, bug report 88)
     std::optional<CityFleet> city_fleet_;                  // their parts (C9)
     void set_city_fleet(const net::Snapshot& snapshot);
     std::map<std::string, Battlefield> city_ship_fields_;  // space battlefields, loaded once
     void set_city_ships(const std::vector<CityShipPlacement>& placed);
+    // A knocked-out side's ship gone (bug report 88), off the battle's state.
+    void sink_city_ships();
     std::optional<NextCityBattle> next_city_;            // as last sent
     std::chrono::steady_clock::time_point next_city_at_;  // when
     std::optional<net::SpawnRequest> spawn_request_;

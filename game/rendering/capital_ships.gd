@@ -21,7 +21,18 @@ const HAZE_REACH := 4.0   # ASSUMPTION: k is HAZE_MAX this many fog ends away
 const HAZE_STEP := 0.02   # k changes smaller than this aren't worth repainting
 
 var _root: Node3D = null
-var _ships: Array[Dictionary] = []  # {box: AABB (space map's), inverse: Transform3D, materials: Array, k}
+var _ships: Array[Dictionary] = []  # {box: AABB (space map's), inverse: Transform3D, materials: Array, k, holder}
+
+# sink's ships going up (bug report 88): {ship, started (ms), next (ms),
+# bursts left, effects, audio, gone: called with the ship's inside once it's
+# hidden}.
+var _sinking: Array[Dictionary] = []
+
+const SINK_BURSTS := 40      # ASSUMPTION: enough to read as the whole ship going
+const SINK_FINALE := 12      # and these at once as it goes
+const SINK_SECONDS := 4.0    # the bursts spread over this; then it's hidden
+const SINK_EFFECTS := ["spa_sfx_frigate_exp_1", "spa_sfx_frigate_exp_2", "spa_sfx_frigate_exp_3",
+		"spa_sfx_frigate_exp_4", "spa_sfx_frigate_exp_5"]
 
 # build_async's: the models loading on a worker thread (-1: none), what it
 # fills (prefix -> Bf2Map.load_objects), the ships still to draw from it, one
@@ -57,7 +68,7 @@ func build(parent: Node3D, battlefield: Dictionary, path_of: Callable) -> int:
 		Bf2Map.add_objects(holder, str(path_of.call(str(ship["source"]))), cut)
 		var box_min: Vector3 = ship["box_min"]
 		_ships.append({"box": AABB(box_min, (ship["box_max"] as Vector3) - box_min), "inverse": xform.affine_inverse(),
-				"materials": _hazed_materials(holder), "k": -1.0})
+				"materials": _hazed_materials(holder), "k": -1.0, "holder": holder, "sunk": false})
 	return _ships.size()
 
 
@@ -90,7 +101,7 @@ func build_async(parent: Node3D, battlefield: Dictionary, path_of: Callable) -> 
 		(cuts[prefix] as Array).append(cut)
 		var box_min: Vector3 = ship["box_min"]
 		_ships.append({"box": AABB(box_min, (ship["box_max"] as Vector3) - box_min), "inverse": xform.affine_inverse(),
-				"materials": [], "k": -1.0})
+				"materials": [], "k": -1.0, "holder": holder, "sunk": false})
 		_pending.append({"holder": holder, "prefix": prefix, "cut": cut, "ship": _ships.size() - 1})
 	var loaded := {}
 	_loaded = loaded
@@ -122,6 +133,8 @@ func _draw_pending() -> void:
 		var ship: Dictionary = _ships[int(next["ship"])]
 		ship["materials"] = _hazed_materials(holder)
 		ship["k"] = -1.0
+		if bool(ship["sunk"]) and not _sinking.any(func(e: Dictionary) -> bool: return int(e["ship"]) == int(next["ship"])):
+			_hide(ship)  # (gone before it was drawn: nothing stood on it)
 
 
 static func _free_loaded(loaded: Dictionary) -> void:
@@ -151,6 +164,7 @@ func clear() -> void:
 		_root.queue_free()
 	_root = null
 	_ships.clear()
+	_sinking.clear()
 
 
 # (Inline: no methods of its own can be called as it goes.)
@@ -165,12 +179,80 @@ func _notification(what: int) -> void:
 		_stale.clear()
 
 
-# Whether `point` (game space) is aboard a ship: inside its box, moved.
+# Whether `point` (game space) is aboard a ship: inside its box, moved (not
+# one that's been sunk).
 func aboard(point: Vector3) -> bool:
 	for ship: Dictionary in _ships:
-		if (ship["box"] as AABB).has_point((ship["inverse"] as Transform3D) * point):
+		if not bool(ship["sunk"]) and (ship["box"] as AABB).has_point((ship["inverse"] as Transform3D) * point):
 			return true
 	return false
+
+
+# Blows ship `index` up (a city battle's, its side knocked out: bug report
+# 88): space battles' frigate explosions all over it for SINK_SECONDS, then
+# it's gone. Once; `quiet` (one already gone as the battle's joined) hides it
+# at once. `gone(inside: Callable)`, if given, clears what else stood on it
+# once it's hidden (turrets' wrecks).
+func sink(index: int, effects: Object, audio: Object, quiet := false, gone := Callable()) -> void:
+	if index < 0 or index >= _ships.size() or bool(_ships[index]["sunk"]):
+		return
+	var ship: Dictionary = _ships[index]
+	ship["sunk"] = true
+	# Its parts left as they stand till it's gone: the server destroys them
+	# all at once with it, and a part's own end (some hulls are parts) would
+	# take it apart in the air before the bursts.
+	var holder: Node3D = ship.get("holder")
+	if holder != null and is_instance_valid(holder):
+		for node: Node in holder.find_children("*", "Node3D", true, false):
+			if node.is_in_group(Bf2Map.DESTRUCTIBLES):
+				node.remove_from_group(Bf2Map.DESTRUCTIBLES)
+	if quiet or effects == null:
+		_hide(ship, gone)
+		return
+	var now := Time.get_ticks_msec()
+	_sinking.append({"ship": index, "started": now, "next": now, "left": SINK_BURSTS,
+			"effects": effects, "audio": audio, "gone": gone})
+
+
+func _hide(ship: Dictionary, gone := Callable()) -> void:
+	var holder: Node3D = ship.get("holder")
+	if holder != null and is_instance_valid(holder):
+		holder.visible = false
+		holder.process_mode = Node.PROCESS_MODE_DISABLED
+	# What lay on it (debris come to rest on its decks) goes with it.
+	var box: AABB = (ship["box"] as AABB).grow(20.0)
+	var inverse: Transform3D = ship["inverse"]
+	var inside := func(point: Vector3) -> bool: return box.has_point(inverse * point)
+	Bf2Map.clear_chunks_where(inside)
+	if gone.is_valid():
+		gone.call(inside)
+
+
+# One of sink's bursts, somewhere in the ship's box.
+func _burst(ship: Dictionary, entry: Dictionary, camera: Vector3, sound: bool) -> void:
+	var box: AABB = ship["box"]
+	var at := (ship["inverse"] as Transform3D).affine_inverse() * (box.position + Vector3(randf(), randf(), randf()) * box.size)
+	var radius := clampf(box.size.length() * 0.08, 8.0, 40.0)
+	entry["effects"].spawn_explosion(at, Vector3.UP, radius, SINK_EFFECTS[randi() % SINK_EFFECTS.size()],
+			Color(1.0, 0.65, 0.3), radius * 3.0, false)
+	if sound and entry["audio"] != null:
+		entry["audio"].play_3d("com_weap_obj_large_exp", at, camera)
+
+
+# Each frame: the sinking ships' next bursts, and those done hidden.
+func _update_sinking(camera: Vector3) -> void:
+	var now := Time.get_ticks_msec()
+	for entry: Dictionary in _sinking.duplicate():
+		var ship: Dictionary = _ships[int(entry["ship"])]
+		while int(entry["left"]) > 0 and now >= int(entry["next"]):
+			entry["left"] = int(entry["left"]) - 1
+			_burst(ship, entry, camera, int(entry["left"]) % 4 == 0)
+			entry["next"] = int(entry["next"]) + int(SINK_SECONDS * 1000.0 / SINK_BURSTS)
+		if now - int(entry["started"]) >= int(SINK_SECONDS * 1000.0) + 300:
+			for i in SINK_FINALE:
+				_burst(ship, entry, camera, i < 2)
+			_hide(ship, entry["gone"])
+			_sinking.erase(entry)
 
 
 # Each frame: the haze on each ship for the camera at `camera`, under
@@ -180,6 +262,8 @@ func update(camera: Vector3, environment: Environment) -> void:
 		_draw_pending()
 	if _ships.is_empty():
 		return
+	if not _sinking.is_empty():
+		_update_sinking(camera)
 	var fogged := environment != null and environment.fog_enabled
 	var fog := environment.fog_light_color if fogged else Color.BLACK
 	var begin := environment.fog_depth_begin if fogged else 0.0

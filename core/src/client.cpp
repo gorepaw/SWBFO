@@ -94,9 +94,26 @@ void GameClient::set_city_ships(const std::vector<CityShipPlacement>& placed) {
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     for (CityShip& ship : city_ships_) {
         world_hangar_.pads.insert(world_hangar_.pads.end(), ship.pads.begin(), ship.pads.end());
-        ship.collision.clear();
-        ship.collision.shrink_to_fit();
+        // (Its collision kept: a ship gone takes its own out, bug report 88.)
     }
+    sink_city_ships();
+}
+
+// Bug report 88: a knocked-out side's ship gone, as the server has it (read
+// off the battle's state): out of our world, its hangar's pads with it.
+void GameClient::sink_city_ships() {
+    if (!city_battle_) return;
+    bool changed = false;
+    for (CityShip& ship : city_ships_) {
+        if (ship.gone || !city_ship_sunk(*city_battle_, ship.side)) continue;
+        ship.gone = true;
+        changed = true;
+        auto& pads = world_hangar_.pads;
+        pads.erase(std::remove_if(pads.begin() + std::ptrdiff_t(std::min(starport_pads_, pads.size())), pads.end(),
+                                  [&](const ShipPad& pad) { return pad.team == ship.side; }),
+                   pads.end());
+    }
+    if (changed && !config_.city_ships) world_.set_battle_collision(city_ships_collision(city_ships_));
 }
 
 // The ships' parts as the server has them (C9): what's destroyed gone from
@@ -1163,6 +1180,7 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
         set_city_ships(city_battle_ ? city_battle_->ships : none);
     }
     if (snapshot->city_fleet_sent) set_city_fleet(*snapshot);
+    sink_city_ships();
     if (match_) {
         // What's been destroyed, gone from our world too (so we move as the
         // server has us move).

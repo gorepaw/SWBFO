@@ -417,6 +417,17 @@ static func update_chunks(delta: float, raycast: Callable) -> void:
 		c["velocity"] = velocity
 
 
+# The chunks where `inside(point)` says, cleared away at once (what they lay
+# on is gone: a city battle's capital ship blown up, bug report 88).
+static func clear_chunks_where(inside: Callable) -> void:
+	for i in range(_chunks.size() - 1, -1, -1):
+		var c: Dictionary = _chunks[i]
+		var held: Variant = c["node"]
+		if is_instance_valid(held) and bool(inside.call((held as Node3D).global_position)):
+			_clear_chunk(c)
+			_chunks.remove_at(i)
+
+
 # A destroyed vehicle's chunks (its class's "chunks": vehicles.gd), each
 # starting where it sits on the vehicle (their models are in its space;
 # `xform` is the vehicle's as it went) and thrown out from its middle at its

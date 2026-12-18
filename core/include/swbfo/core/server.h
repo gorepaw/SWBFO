@@ -929,6 +929,10 @@ public:
     // start of its name): its ship's shields and systems destroyed, as
     // though shot down. Says what it did.
     std::string sink_city_ship(const std::string& side, uint32_t admin);
+    // An admin's `/citybattle out <side>` (bug report 88, for trying it):
+    // the side's reinforcements gone, so it's knocked out (and its ship
+    // with it). Says what it did.
+    std::string knock_out_city_side(const std::string& side);
     // Over and its result shown (CityBattle::finished): the hub takes it down.
     void end_city_battle();
     // The next one (bug report 24), as the hub has picked it: its town
@@ -2560,6 +2564,11 @@ private:
     // The city ships' health and ammo droids (bug report 87): a match's
     // rules (Conquest's PowerupStation), each tick.
     void resupply_at_city_droids(double dt);
+    // A side knocked out (bug report 88): its capital ship blows up and
+    // goes, and everyone of another side aboard dies with it.
+    void sink_out_city_ship(int side);
+    // Whether `p` is aboard one of the battle's capital ships still there.
+    bool aboard_city_ship(Vec3 p) const;
     std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)
     std::map<uint64_t, int> city_sides_;     // its players' characters -> the side each fought for (no rejoining)
     void city_bot_joined(Client& joined, Vec3& spawn);

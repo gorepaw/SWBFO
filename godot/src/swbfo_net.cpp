@@ -2790,6 +2790,9 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
         entry["doors"] = doors;
         entry["hangar"] = to_godot(s.hangar.position);
         entry["lost"] = fleet != nullptr && fleet->lost(s.side);
+        // Blown up with its side knocked out (bug report 88): gone for the
+        // rest of the battle.
+        entry["gone"] = s.gone;
         // Its state on the HUD (bug report 79): its shield left (0..1; 0 with
         // its generator destroyed, -1 for none), its hull (its scored
         // systems' health together, 0..1: at 0 the ship's lost) and its

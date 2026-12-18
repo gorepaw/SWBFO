@@ -1083,6 +1083,18 @@ func _clear_wrecks(position: Vector3) -> void:
 			_wrecks.remove_at(i)
 
 
+# The wrecks where `inside(point)` says, gone (what they stood on is gone: a
+# city battle's capital ship blown up, bug report 88).
+func clear_wrecks_where(inside: Callable) -> void:
+	for i in range(_wrecks.size() - 1, -1, -1):
+		var wreck: Variant = _wrecks[i]
+		if not is_instance_valid(wreck):
+			_wrecks.remove_at(i)
+		elif bool(inside.call((wreck as Node3D).global_position)):
+			(wreck as Node).queue_free()
+			_wrecks.remove_at(i)
+
+
 # A Galaxies vehicle badly hurt: its damage effect (SwgDamageEffect) now and
 # then, from its back (its thruster: models face +z).
 func _update_sparks(entry: Dictionary, v: Dictionary) -> void:

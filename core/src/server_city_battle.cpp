@@ -35,6 +35,19 @@ constexpr double next_city_interval = 5;
 
 bool is_player(const auto& client) { return !client.bot && !client.bot_ticketed && client.character != 0; }
 
+// An admin's side: its number, 1-4, or the start of its name; -1 none.
+int city_side_named(const std::string& wanted) {
+    if (wanted.size() == 1 && wanted[0] >= '1' && wanted[0] <= '4') return wanted[0] - '1';
+    std::string want = wanted;
+    for (char& c : want) c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (int s = 0; s < city_battle_sides; ++s) {
+        std::string name(pvp_side_name(s).substr(4));  // ("the Empire": "Empire")
+        for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (!want.empty() && name.starts_with(want)) return s;
+    }
+    return -1;
+}
+
 }  // namespace
 
 size_t GameServer::player_count() const {
@@ -276,8 +289,7 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
         world_.set_battle_collision(city_ships_collision(ships));
         for (CityShip& ship : ships) {
             world_hangar_.pads.insert(world_hangar_.pads.end(), ship.pads.begin(), ship.pads.end());
-            ship.collision.clear();  // (in the world now)
-            ship.collision.shrink_to_fit();
+            // (Its collision kept: a ship gone takes its own out, bug report 88.)
         }
     }
     city_ships_ = std::move(ships);
@@ -468,15 +480,7 @@ void GameServer::city_part_hit(size_t index, double amount, uint32_t attacker) {
 
 std::string GameServer::sink_city_ship(const std::string& wanted, uint32_t admin) {
     if (!city_battle_ || !city_fleet_) return "There's no battle with capital ships on.";
-    int side = -1;
-    if (wanted.size() == 1 && wanted[0] >= '1' && wanted[0] <= '4') side = wanted[0] - '1';
-    for (int s = 0; s < city_battle_sides && side < 0; ++s) {
-        std::string name(pvp_side_name(s).substr(4));  // ("the Empire": "Empire")
-        for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
-        std::string want = wanted;
-        for (char& c : want) c = char(std::tolower(static_cast<unsigned char>(c)));
-        if (!want.empty() && name.starts_with(want)) side = s;
-    }
+    const int side = city_side_named(wanted);
     if (side < 0 || !city_ship_of(city_ships_, side)) return "No such side's ship here: 1-4 or a side's name.";
     if (city_fleet_->lost(side)) return std::format("The capital ship of {} is lost already.", pvp_side_name(side));
     std::vector<Blast> blasts;
@@ -493,11 +497,78 @@ std::string GameServer::sink_city_ship(const std::string& wanted, uint32_t admin
     return std::format("The capital ship of {} is down.", pvp_side_name(side));
 }
 
+std::string GameServer::knock_out_city_side(const std::string& wanted) {
+    if (!city_battle_) return "There's no city battle on.";
+    if (city_battle_->state().phase != CityPhase::live) return "The battle isn't live.";
+    const int side = city_side_named(wanted);
+    if (side < 0) return "No such side: 1-4 or a side's name.";
+    if (!city_battle_->fighting(side)) return std::format("{} is out already.", pvp_side_name(side));
+    const std::string name(pvp_side_name(side));
+    city_battle_events(city_battle_->lose(side, 1e9));
+    return std::format("{} is out of reinforcements.", name);
+}
+
+bool GameServer::aboard_city_ship(Vec3 p) const {
+    return std::any_of(city_ships_.begin(), city_ships_.end(), [&](const CityShip& s) { return !s.gone && s.ship.contains(p); });
+}
+
+// Bug report 88: a side knocked out, its capital ship blows up and goes for
+// the rest of the battle (its parts all destroyed at once: their explosions
+// and wrecks on every client, which then take the ship away). Its collision,
+// guns (update_city_guns: a lost ship's go), systems, hangar pads and droids
+// go with it. Everyone of another side still fighting who's aboard dies with
+// it, as any death in the battle (their side pays a reinforcement; the
+// spawn screen), and every vehicle aboard is destroyed, its crew with it.
+// Anyone else aboard (no side, a spectator) is set down on the ground under
+// it: no one is left on a ship that's gone. Its own side's fighters were
+// sent out of the battle just before (city_battle_events).
+void GameServer::sink_out_city_ship(int side) {
+    const auto index = city_ship_of(city_ships_, side);
+    if (!index || city_ships_[*index].gone) return;
+    CityShip& ship = city_ships_[*index];
+    std::vector<Blast> blasts;
+    for (Vehicle& v : vehicles_) {
+        if (v.dead_for >= 0 || !ship.ship.contains(v.state.position)) continue;
+        // (Its own guns go with it as a lost ship's do: update_city_guns.)
+        if (v.city_gun >= 0 && v.team == side) continue;
+        damage_vehicle(v, 1e12, 0, blasts, false);
+    }
+    for (Client& c : clients_) {
+        if (c.life != Life::alive || !ship.ship.contains(c.state.position)) continue;
+        if (c.battle_side >= 0 && c.battle_side != side && !c.spectating) {
+            kill(c, 0);
+            continue;
+        }
+        if (c.state.vehicle >= 0) leave_vehicle(c);
+        Vec3 at = world_.clamp(c.state.position);
+        const double terrain = world_.terrain().height_at(at.x, at.z);
+        at.y = world_.support_at(at.x, at.z, terrain + 1.0, c.stats.move.step_up).height;
+        if (at.y < -1e8) at.y = terrain;
+        c.state.position = at;
+        c.state.velocity = {};
+        ++c.spawn_count;
+    }
+    for (size_t i = 0; i < blasts.size(); ++i) explode(blasts[i], blasts);
+    // What lay on its decks goes with it: pickups the fallen dropped, mines.
+    std::erase_if(pickups_, [&](const Pickup& p) { return ship.ship.contains(p.position); });
+    std::erase_if(mines_, [&](const Bolt& m) { return ship.ship.contains(m.position); });
+    ship.gone = true;
+    if (city_fleet_) {
+        city_fleet_->sink(side);
+        for (size_t i = 0; i < ship.parts.size(); ++i) world_.set_destroyed(ship.first + i, true);
+        city_fleet_changed_at_ = perk_clock();
+    }
+    auto& pads = world_hangar_.pads;
+    pads.erase(std::remove_if(pads.begin() + std::ptrdiff_t(std::min(starport_pads_, pads.size())), pads.end(),
+                              [&](const ShipPad& pad) { return pad.team == side; }),
+               pads.end());
+    world_.set_battle_collision(city_ships_collision(city_ships_));
+    say(std::format("city battle: the capital ship of {} blew up", pvp_side_name(side)));
+}
+
 void GameServer::land_city_ship_riders() {
     if (city_ships_.empty()) return;
-    const auto aboard = [&](Vec3 p) {
-        return std::any_of(city_ships_.begin(), city_ships_.end(), [&](const CityShip& s) { return s.ship.contains(p); });
-    };
+    const auto aboard = [&](Vec3 p) { return aboard_city_ship(p); };
     // Ships left in a hangar, empty: put away.
     for (Vehicle& v : vehicles_) {
         if (v.dead_for >= 0 || v.driver != 0 || !aboard(v.state.position)) continue;
@@ -699,7 +770,8 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                     continue;
                 }
                 bool moved = false;
-                if (c.life == Life::alive && s.in_area(c.state.position)) {
+                // (Aboard a capital ship too, wherever it hangs: bug report 88.)
+                if (c.life == Life::alive && (s.in_area(c.state.position) || aboard_city_ship(c.state.position))) {
                     if (const auto edge = city_battle_respawn(c, c.state.position)) {
                         if (c.state.vehicle >= 0) leave_vehicle(c);
                         Vec3 at = world_.clamp(*edge);
@@ -722,6 +794,9 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                                            "rejoin this battle; inside its area, you can only watch as a spectator.",
                                            s.town_name, side_name));
             }
+            // Its capital ship blows up and goes (bug report 88).
+            sink_out_city_ship(e.side);
+            if (!city_battle_) return;
             break;
         }
         case CityBattleEvent::ended: {
@@ -782,9 +857,7 @@ void GameServer::update_city_battle(double dt) {
     for (Client& c : clients_) {
         if (c.transfer || (c.character == 0 && !c.bot && !c.bot_ticketed)) continue;
         // (Aboard a capital ship, Part 6: in the fight too, its hangar outside the area.)
-        const bool inside = s.in_area(c.state.position) ||
-                            std::any_of(city_ships_.begin(), city_ships_.end(),
-                                        [&](const CityShip& ship) { return ship.ship.contains(c.state.position); });
+        const bool inside = s.in_area(c.state.position) || aboard_city_ship(c.state.position);
         // Knocked out (bug report 43): no side, no pick; in the area, a spectator.
         c.city_out = c.battle_side >= 0 ? -1 : city_out_side(c);
         set_city_spectating(c, c.city_out >= 0 && inside);
@@ -878,6 +951,7 @@ void GameServer::update_city_battle(double dt) {
 // kept for the open world.)
 void GameServer::resupply_at_city_droids(double dt) {
     for (const CityShip& ship : city_ships_) {
+        if (ship.gone) continue;
         for (const PowerupStation& station : ship.powerups) {
             if (station.delay <= 0) continue;
             const double now = tick_ * dt / station.delay;
@@ -890,6 +964,5 @@ void GameServer::resupply_at_city_droids(double dt) {
         }
     }
 }
-
 
 }  // namespace swbfo::core

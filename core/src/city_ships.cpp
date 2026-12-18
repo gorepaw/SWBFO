@@ -557,10 +557,16 @@ std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, 
 std::vector<MapCollision::Triangle> city_ships_collision(std::span<const CityShip> ships) {
     std::vector<MapCollision::Triangle> out;
     size_t n = 0;
-    for (const CityShip& s : ships) n += s.collision.size();
+    for (const CityShip& s : ships) n += s.gone ? 0 : s.collision.size();
     out.reserve(n);
-    for (const CityShip& s : ships) out.insert(out.end(), s.collision.begin(), s.collision.end());
+    for (const CityShip& s : ships) {
+        if (!s.gone) out.insert(out.end(), s.collision.begin(), s.collision.end());
+    }
     return out;
+}
+
+bool city_ship_sunk(const CityBattleState& state, int side) {
+    return state.phase != CityPhase::forming && side >= 0 && side < city_battle_sides && state.tickets[size_t(side)] <= 0;
 }
 
 std::optional<size_t> city_ship_of(std::span<const CityShip> ships, int side) {
@@ -623,6 +629,16 @@ std::optional<CityFleet::Loss> CityFleet::destroyed(size_t index) {
         out->tickets += ship_loss_tickets_;
     }
     return out;
+}
+
+void CityFleet::sink(int side) {
+    for (size_t i = 0; i < health_.size(); ++i) {
+        if (side_of(i) == side) health_[i] = 0;
+    }
+    for (size_t i = 0; i < shields_.size() && i < field_.shield_links.size(); ++i) {
+        const int c = field_.shield_links[i].controller;
+        if (c >= 0 && side_of(size_t(c)) == side) shields_[i] = 0;
+    }
 }
 
 bool CityFleet::lost(int side) const {

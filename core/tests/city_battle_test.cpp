@@ -2065,6 +2065,167 @@ void test_city_ship_droids() {
     run(0.5);
 }
 
+// Bug report 88: a side knocked out of a city battle, its capital ship blows
+// up and goes. An Empire pilot sitting in her TIE on the Rebels' hangar pad
+// dies with it (her ship destroyed), a Rebel aboard is sent out of the
+// battle (alive, on the ground), and nothing of the ship is left: collision,
+// pads, guns, systems, droids; her client has it gone too.
+void test_knocked_out_ship_goes() {
+    if (!space_maps()) return;
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_knocked_out_ship_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_empire_tiefighter\nName = TIE Fighter Chassis\nKind = ship_chassis\n"
+             "Vehicle = imp_fly_tiefighter_sc\nFaction = empire\nRole = fighter\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    MemoryCharacterStore store;
+    const CharacterRecord pilot = store.create("Ann", {0, 0, 0}, 0.0f);
+    const ItemInstance chassis = store.grant_item({0, pilot.id, "chassis_empire_tiefighter"});
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.catalog = &catalog;
+    config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    for (VehicleClass& t : load_world_turrets("game/imported_assets/vehicles")) config.world_vehicles.push_back(std::move(t));
+    GameServer server{server_link, world, config, &store};
+    const auto find = [&](const std::string& id) -> std::optional<Battlefield> {
+        if (id == "space_yavin") return yavin;
+        if (id == "space_kashyyyk") return kashyyyk;
+        return std::nullopt;
+    };
+    net::LoopbackLink ann_link{hub, net::Endpoint{2, 1}};
+    ClientConfig ac{.server = server_at, .name = "Ann"};
+    ac.world_vehicles = config.world_vehicles;
+    ac.find_battlefield = find;
+    GameClient ann{ann_link, world, ac};
+    net::LoopbackLink bo_link{hub, net::Endpoint{3, 1}};
+    ClientConfig bc{.server = server_at, .name = "Bo"};
+    bc.world_vehicles = config.world_vehicles;
+    bc.find_battlefield = find;
+    GameClient bo{bo_link, world, bc};
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            ann.update(now);
+            bo.update(now);
+        }
+    };
+    run(1.0);
+    ShipLoadout lo;
+    lo.slot_index = 0;
+    lo.name = "Ann's TIE";
+    lo.chassis_id = chassis.id;
+    ann.save_ship_loadout(lo);
+    run(0.5);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    const CapitalShip rebel = ships[0].ship;
+    const size_t rebel_triangles = ships[0].collision.size();
+    server.start_city_battle(setup, std::move(ships));
+    run(1.5);
+    const size_t all_triangles = world.battle_collision_count();
+    // Ann for the Empire, Bo for the Rebellion, both from their hangars.
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);
+    bo.service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(0.5);
+    ann.request_spawn(0, city_hangar_spawn);
+    bo.request_spawn(0, city_hangar_spawn);
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && server.alive(bo.entity_id()));
+    CHECK(rebel.contains(server.state_of(bo.entity_id())->position + Vec3{0, 1, 0}));
+    const auto guns_of = [&](int side) {
+        int k = 0;
+        for (const net::VehicleState& v : server.vehicles()) k += v.alive && v.team == side && v.driver == 0;
+        return k;
+    };
+    CHECK(guns_of(0) > 0);
+    // Ann onto one of the Rebels' pads, into her TIE there.
+    const ShipPad* pad = nullptr;
+    for (const ShipPad& p : server.world_pads()) {
+        if (p.team == 0 && !pad) pad = &p;
+    }
+    CHECK(pad != nullptr);
+    if (pad == nullptr) return;
+    {
+        MoveState s = *server.state_of(ann.entity_id());
+        s.position = pad->position + Vec3{0, 0.1, 0};
+        s.velocity = {};
+        server.set_state(ann.entity_id(), s);
+    }
+    run(0.5);
+    ann.summon_ship(0);
+    run(1.0);
+    uint32_t tie = 0;
+    for (const net::VehicleState& v : server.vehicles()) {
+        if (v.alive && v.driver == ann.entity_id()) tie = v.id;
+    }
+    CHECK(tie != 0 && ann.predicted().vehicle >= 0);
+    const float empire_tickets = server.city_battle()->state().tickets[1];
+
+    // The Rebellion knocked out (an admin's /citybattle out).
+    CHECK(server.knock_out_city_side("rebel").find("out of reinforcements") != std::string::npos);
+    run(1.0);
+    CHECK(!server.city_battle()->fighting(0));
+    const CityShip& gone = server.city_ships()[0];
+    CHECK(gone.side == 0 && gone.gone);
+    // Ann died with it, her TIE destroyed, the Empire a reinforcement down;
+    // she's on the spawn screen.
+    CHECK(!server.alive(ann.entity_id()));
+    {
+        const std::vector<net::VehicleState> left = server.vehicles();
+        CHECK(std::none_of(left.begin(), left.end(), [&](const net::VehicleState& v) { return v.id == tie && v.alive; }));
+    }
+    CHECK(server.city_battle()->state().tickets[1] < empire_tickets);
+    // Bo, of the side out, was sent out of the battle, alive, on the ground.
+    const MoveState* bo_at = server.state_of(bo.entity_id());
+    CHECK(server.alive(bo.entity_id()) && bo_at != nullptr && !rebel.contains(bo_at->position) && bo_at->position.y < 5);
+    // Nothing of the ship left: its collision, pads, guns, systems.
+    // (Solids: its triangles but the degenerate.)
+    std::printf("  knocked out: battle collision %zu -> %zu solids (the Rebel ship's %zu triangles)\n", all_triangles,
+                world.battle_collision_count(), rebel_triangles);
+    const size_t dropped = all_triangles - world.battle_collision_count();
+    CHECK(dropped <= rebel_triangles && dropped >= rebel_triangles * 99 / 100);
+    CHECK(std::none_of(server.world_pads().begin(), server.world_pads().end(), [](const ShipPad& p) { return p.team == 0; }));
+    CHECK(guns_of(0) == 0 && guns_of(1) > 0);
+    const CityFleet* fleet = server.city_fleet();
+    CHECK(fleet != nullptr && fleet->lost(0) && !fleet->lost(1));
+    for (size_t i = gone.first; i < gone.first + gone.parts.size(); ++i) CHECK(!fleet->alive(i));
+    // Ann's client: the ship gone, its pads too; the others stand.
+    CHECK(ann.city_ships().size() == 4 && ann.city_ships()[0].gone && !ann.city_ships()[1].gone);
+    CHECK(ann.hangar_plan() != nullptr &&
+          std::none_of(ann.hangar_plan()->pads.begin(), ann.hangar_plan()->pads.end(), [](const ShipPad& p) { return p.team == 0; }));
+    // Ann back in the fight, in her own hangar.
+    for (int i = 0; i < 40 && !server.alive(ann.entity_id()); ++i) {
+        ann.request_spawn(0, city_hangar_spawn);
+        run(0.5);
+    }
+    CHECK(server.alive(ann.entity_id()));
+    server.end_city_battle();
+    run(0.5);
+    CHECK(world.battle_collision_count() == 0);
+    std::filesystem::remove_all(dir);
+}
+
 class TestNetwork : public HubNetwork {
 public:
     explicit TestNetwork(net::LoopbackHub& hub) : hub_(hub) {}
@@ -2768,6 +2929,7 @@ int main() {
     test_city_ship_server();
     test_enemy_hangar_summon();
     test_city_ship_droids();
+    test_knocked_out_ship_goes();
     test_city_fleet();
     test_hub_schedule();
     test_hub_next_battle();

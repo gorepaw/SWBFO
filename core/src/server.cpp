@@ -5043,6 +5043,8 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
             tell("Only an admin can start a city battle.");
         } else if (command.text.starts_with("sink ")) {
             tell(sink_city_ship(command.text.substr(5), client.entity));  // (C9: trying a ship's loss)
+        } else if (command.text.starts_with("out ")) {
+            tell(knock_out_city_side(command.text.substr(4)));  // (bug report 88: trying a side's knock-out)
         } else if (!on_city_battle_request) {
             tell("There are no city battles here.");
         } else {

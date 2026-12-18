@@ -77,7 +77,17 @@ struct CityShip {
     // Its health and ammo droids (bug report 87), in game space: the space
     // map's aboard it, resupplying whoever stands by them as in a match.
     std::vector<PowerupStation> powerups;
+    // Blown up and gone (bug report 88): its side was knocked out of the
+    // battle (city_ship_sunk). Nothing of it is left for the rest of the
+    // battle: no collision, guns, systems, hangar or droids.
+    bool gone = false;
 };
+
+// Whether `side`'s capital ship is gone from a city battle (bug report 88):
+// once the side is out of reinforcements (knocked out), its ship explodes
+// and goes, the same on the server and every client (which read it off the
+// battle's state).
+bool city_ship_sunk(const CityBattleState& state, int side);
 
 // Lifts `side`'s ship out of `space` (city_ship_battlefield's, loaded) to
 // `at`, its parts numbered from `first`. Its pads are the space map's
@@ -123,7 +133,8 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
 std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, const CityShipSpace& space,
                                       std::string* error = nullptr);
 
-// Every ship's collision, for World::set_battle_collision.
+// Every ship's collision, for World::set_battle_collision; a ship gone (bug
+// report 88) left out.
 std::vector<MapCollision::Triangle> city_ships_collision(std::span<const CityShip> ships);
 
 // The ship whose hangar is `side`'s, if any (an index into `ships`).
@@ -190,6 +201,9 @@ public:
     std::optional<Loss> destroyed(size_t index);
     // Whether `side`'s ship is lost: it had scored systems and none stands.
     bool lost(int side) const;
+    // `side`'s ship gone (bug report 88): every part of it destroyed, its
+    // shields emptied, at once and costing nothing (its side's out already).
+    void sink(int side);
 
     // For the snapshot: each part's health and each shield's pool, as
     // shares of their full (1..255 standing, 0 destroyed or empty).
