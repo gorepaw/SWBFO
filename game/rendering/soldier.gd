@@ -30,6 +30,7 @@ extends RefCounted
 const EmoteClips = preload("res://rendering/emote_clips.gd")
 const SaberBlades = preload("res://rendering/saber_blades.gd")
 const MultiScanner = preload("res://rendering/multi_scanner.gd")
+const BareHands = preload("res://rendering/bare_hands.gd")
 const PROPS_PATH := "res://items/held_props.ini"
 const IDLE := &"human_rifle_stand_idle_emote_full"
 const RUN := &"human_rifle_stand_runforward"
@@ -212,6 +213,22 @@ const BF2_MELEE_KINDS := {
 		"bf2": true,
 	},
 }
+# Battlefront II's saber locomotion (the body's melee file's: EmoteClips'
+# "melee"), what a body moves on empty-handed (both arms swinging: BareHands)
+# or with a melee weapon (the blade carried, as Battlefront's melee heroes
+# and its Gamorrean axeman run), where the body has it, in place of
+# Galaxies' jog and walks: those ran sped past their own pace and slid
+# backing up (bug report 73). The crouched ones move only the arms, over the
+# rifle's crouched legs.
+const BF2_MOVES := {
+	RUN: &"human_sabre_stand_runforward_full",
+	RUN_BACK: &"human_sabre_stand_runbackward_full",
+	CROUCH_IDLE: &"human_sabre_crouch_idle_emote",
+	CROUCH_WALK: &"human_sabre_crouch_walkforward",
+	CROUCH_BACK: &"human_sabre_crouch_walkbackward",
+}
+const BF2_MOVE_LEGS := [RUN, RUN_BACK]  # (the rest, the rifle's legs)
+const BARE := "bare_"  # a BF2_MOVES clip with both arms swinging, by this prefix
 # A melee Template's folder (object/weapon/melee/<folder>/) -> its kind.
 const MELEE_FOLDERS := {"sword": "sword_1h", "knife": "sword_1h", "baton": "sword_1h", "2h_sword": "sword_2h",
 		"axe": "sword_2h", "polearm": "pole", "special": "unarmed"}
@@ -369,6 +386,8 @@ static var audio: Object = null
 var ghost := false
 const GHOST_VOLUME := 0.2
 var _wants_stowed := false
+var _moves := false          # BF2_MOVES in play (with a style: _restyle)
+var _moves_wait := false     # its melee file loading for them
 
 
 # Bends the spine with the aim pitch and turns the legs, after the animation.
@@ -1004,6 +1023,18 @@ func _restyle() -> void:
 		clips[SHOOT] = kind["ready"]
 		clips[CROUCH_SHOOT] = kind["ready"]
 		(_tree.tree_root as AnimationNodeBlendTree).get_node(&"block_clip").animation = kind["block"]
+	# Battlefront's runs in place of Galaxies' (BF2_MOVES); the legs' too
+	# where they move them.
+	var legs := clips
+	_moves = _style != "" and _has_moves()
+	if _moves:
+		var bare := _style in ["stowed", "unarmed"]
+		clips = clips.duplicate()
+		legs = clips.duplicate()
+		for role: StringName in BF2_MOVES:
+			var clip: StringName = StringName(BARE + BF2_MOVES[role]) if bare else BF2_MOVES[role]
+			clips[role] = clip
+			legs[role] = clip if role in BF2_MOVE_LEGS else &""
 	# Its upper body over the rifle's legs (the rifle's own: all of it);
 	# Galaxies' clips move the legs too.
 	_tree.set("parameters/set_upper/blend_amount", 0.0 if clips.is_empty() else 1.0)
@@ -1016,9 +1047,33 @@ func _restyle() -> void:
 		if role in [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK] and _player.has_animation(wanted):
 			_player.get_animation(wanted).loop_mode = Animation.LOOP_LINEAR
 	for entry: Dictionary in _leg_nodes:
-		var wanted: StringName = clips.get(entry["role"], &"") if _style != "" else &""
+		var wanted: StringName = legs.get(entry["role"], &"") if _style != "" else &""
 		(entry["node"] as AnimationNodeAnimation).animation = \
 				wanted if wanted != &"" and _player.has_animation(wanted) else entry["rifle"]
+
+
+# Whether it has BF2_MOVES (and their empty-handed BARE ones), asking for its
+# melee file if not (_moves_wait while it loads: pose() asks again).
+func _has_moves() -> bool:
+	_moves_wait = false
+	if not _player.has_animation(BF2_MOVES[RUN]):
+		var file := EmoteClips.file_for(model, "melee")
+		if file == "" or not FileAccess.file_exists(file):
+			return false
+		if not EmoteClips.give(_player, model, BF2_MOVES[RUN], "melee"):
+			_moves_wait = true
+			return false
+	var library := _player.get_animation_library(&"")
+	var root := _player.get_node_or_null(_player.root_node)
+	for clip: StringName in BF2_MOVES.values():
+		if not _player.has_animation(clip):
+			continue
+		_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+		var bare := StringName(BARE + clip)
+		if not library.has_animation(bare) and root != null:
+			library.add_animation(bare, BareHands.bake(_player.get_animation(clip), _skeleton,
+					str(root.get_path_to(_skeleton))))
+	return true
 
 
 static func _filter(node: AnimationNode, paths: Array[NodePath]) -> void:
@@ -1090,7 +1145,7 @@ func pose(state: Dictionary, delta: float) -> void:
 		blend *= clampf(speed / 2.0, 0.0, 1.0)
 	_leg_yaw = lerp_angle(_leg_yaw, leg_yaw, minf(1.0, 10.0 * delta))
 	# Galaxies' clips (stowed, melee) play at their own paces.
-	var galaxies := _style != ""
+	var galaxies := _style != "" and not _moves
 	var run_pace := (GALAXIES_BACK_SPEED if blend < 0.0 else _stowed_run_pace) if galaxies else RUN_SPEED
 	var crouch_pace := GALAXIES_CROUCH_SPEED if galaxies else CROUCH_WALK_SPEED
 	var top_rate := GALAXIES_MAX_RATE if galaxies else 1.5
@@ -1181,6 +1236,8 @@ func pose(state: Dictionary, delta: float) -> void:
 	if rolling:
 		_leg_yaw = 0.0
 	_pose_combo(state, delta)
+	if _moves_wait and EmoteClips.give(_player, model, BF2_MOVES[RUN], "melee"):
+		_restyle()
 	# A lightsaber's blades, on the hilt in its hand (state's saber: its colour).
 	_saber.attach(_weapon, str(state.get("saber", "")) if _weapon != null else "")
 	_saber.update(delta)
