@@ -88,6 +88,9 @@ constexpr double orbital_boarders = 0.4, orbital_strikers = 0.3;  // of pilots; 
 // Space Assault: how near its own capital ship's hangar a ship is sheltered
 // (a dogfighter goes for others first, a boarder holds its fire), m.
 constexpr double space_hangar_shelter = 500;
+// Space Assault: how near its own ship a pilot guards it, and an enemy flyer
+// counts as at its door (m; ASSUMPTION).
+constexpr double space_home_guard = 1000;
 // ... boarding only while fewer than this share of its side are on foot aboard
 // the enemy's ship (proposal). Boarders lived long there and none came back, so
 // a side drained into the enemy's ship: in O5's second campaign the losing side
@@ -137,6 +140,13 @@ const CapitalShip* capital_ship(const Battlefield& field, int team) {
         if (ship.team == team) return &ship;
     }
     return nullptr;
+}
+
+// A flyer still under its own capital ship: within space_hangar_shelter of
+// it (just launched, or home).
+bool sheltered(const Battlefield& field, const GameClient::Remote& other) {
+    const CapitalShip* home = capital_ship(field, other.team);
+    return home != nullptr && (other.state.position - home->at).length() < space_hangar_shelter;
 }
 
 // Orbital Assault: whose capital ship `point` is aboard (its box), or -1.
@@ -232,6 +242,18 @@ double throttle_back(const MoveState& me, const VehicleClass& cls) {
     return speed > floor + 0.5 ? -1.0 : speed < floor - 0.5 ? 1.0 : 0.0;
 }
 
+// A flyer's hull ahead, near enough to turn from (`close`, of the way
+// looked: the hit's t): looked 85 m on, and farther at speed, the turn
+// started in time for it (at 85 m and 64 m only, fighters at 80 to 100 m/s
+// flew into the Star Destroyer's nose on Space Hoth head on, scores a
+// battle).
+std::optional<World::RayHit> hull_ahead(const World& world, Vec3 eye, Vec3 fwd, double speed, double close = 0.75) {
+    const double reach = std::max(85.0, speed * 2.2);
+    const auto hit = world.raycast_hit(eye, eye + fwd * reach, blocks_vehicles);
+    if (hit && hit->t * reach < std::max(85.0 * close, speed * 2.2 * close)) return hit;
+    return std::nullopt;
+}
+
 } // namespace
 
 // Out of a capital ship's hangar (bot.h).
@@ -245,8 +267,13 @@ Vec3 hangar_launch(const World& world, const CapitalShip& ship, Vec3 from, Vec3 
         for (int k = 0; k < 32; ++k) {
             const double yaw = k * 2 * std::numbers::pi / 32;
             const Vec3 d{-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
-            double reach = 0;  // to the ship's box' edge, and 20 m on
-            while (reach < 600 && ship.contains(middle + d * reach)) reach += 10;
+            // To the ship's box' edge, and 20 m on: all the way out (looked
+            // only 600 m along, Space Hoth's Star Destroyer, hollow and some
+            // 2000 m long, had a clear way down its inside to its nose, and
+            // its fighters launched into it and its boarders' run in ended
+            // there: scores of deaths a battle on its nose).
+            double reach = 0;
+            while (reach < 5000 && ship.contains(middle + d * reach)) reach += 10;
             reach += 20;
             const Vec3 side{-d.z, 0, d.x};
             const double side_length = std::hypot(side.x, side.z);
@@ -2871,12 +2898,19 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                 continue;
             }
             // One still under its own capital ship (just launched, its guns
-            // about it) counts as three times as far: bots camping a hangar's
-            // mouth shot each ship as it came out, and the side that got
-            // there first won every battle (Space Tatooine trials).
-            const CapitalShip* home = capital_ship(field, other.team);
-            const bool sheltered = home != nullptr && (other.state.position - home->at).length() < space_hangar_shelter;
-            const double d = (other.state.position - me.position).length() * (sheltered ? 3.0 : 1.0);
+            // about it) is left be unless it's close: bots hanging off a
+            // hangar's mouth shot each ship as it came out, its life 8 s
+            // from its spawn, and the side that got there first won every
+            // battle (the 2026-12-18 screen: Tatooine, Yavin, Kashyyyk and
+            // Mygeeto, some two in three of the loser's deaths within 800 m
+            // of its hangar; counted three times as far, they still camped).
+            double d = (other.state.position - me.position).length();
+            if (sheltered(field, other) && d > 200) continue;
+            // One at its own ship's door first (see space_mission_flight).
+            if (const CapitalShip* own = capital_ship(field, self.team);
+                own != nullptr && (other.state.position - own->at).length() < space_home_guard) {
+                d *= 0.5;
+            }
             if (d < best_score) {
                 best_score = d;
                 goal = other.state.position;
@@ -2917,8 +2951,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         }
         Vec3 aim_target = *goal;
         const Vec3 fwd = aim_direction(me.yaw, me.pitch);
-        const auto ahead = world.raycast_hit(eye, eye + fwd * 85.0, blocks_vehicles);  // what its hull meets
-        if (ahead && ahead->t < 0.75) {
+        const auto ahead = hull_ahead(world, eye, fwd, me.velocity.length());  // what its hull meets
+        if (ahead) {
             aim_target = me.position + (ahead->normal + Vec3{0, 0.5, 0}) * 150.0;
         }
         const Vec3 d = aim_target - eye;
@@ -3235,7 +3269,7 @@ bool Bot::space_mission_flight(GameClient& client, const World& world, double no
     // An enemy flyer near: fired on as it comes before its nose (a striker
     // turns on one closer still; ASSUMPTION: the distances).
     const GameClient::Remote* foe = nullptr;
-    double foe_distance = boarding ? 300 : 150;
+    double foe_distance = boarding ? 300 : 150;  // (a striker: none under its own ship)
     for (const GameClient::Remote& other : client.remotes()) {
         if (field.allied(team, other.team) || !other.alive() || other.state.vehicle < 0 ||
             size_t(other.state.vehicle) >= classes.size() ||
@@ -3243,7 +3277,7 @@ bool Bot::space_mission_flight(GameClient& client, const World& world, double no
             continue;
         }
         const double d = (other.state.position - me.position).length();
-        if (d < foe_distance) {
+        if (d < foe_distance && (boarding || !sheltered(field, other))) {
             foe_distance = d;
             foe = &other;
         }
@@ -3263,12 +3297,46 @@ bool Bot::space_mission_flight(GameClient& client, const World& world, double no
     // At `goal`, round what its hull would meet ahead (as in the dogfight);
     // `mark` (a destructible) isn't dodged till it's close. True: dodging.
     const auto fly_at = [&](Vec3 goal, int mark) {
-        const auto ahead = world.raycast_hit(eye, eye + fwd * 85.0, blocks_vehicles);
+        const auto ahead = hull_ahead(world, eye, fwd, me.velocity.length(), 1.0);
         const bool dodge = ahead && ahead->t < (ahead->destructible >= 0 && ahead->destructible == mark ? 0.35 : 0.75);
         steer(dodge ? me.position + (ahead->normal + Vec3{0, 0.5, 0}) * 150.0 : goal);
         controls.forward = 1;
         return dodge;
     };
+
+    // Its own ship's doorstep first: near home, an enemy flyer hanging about
+    // it (within 600 m of this one) is fought before any run. (Off on their
+    // runs past them, each ship launched was picked off by the enemy waiting
+    // there, the side that got there first winning every battle; the 2026-12-18
+    // screen.)
+    if (const CapitalShip* own = capital_ship(field, team);
+        own != nullptr && (me.position - own->at).length() < space_home_guard) {
+        const GameClient::Remote* intruder = nullptr;
+        double intruder_distance = 600;
+        for (const GameClient::Remote& other : client.remotes()) {
+            if (field.allied(team, other.team) || !other.alive() || other.state.vehicle < 0 ||
+                size_t(other.state.vehicle) >= classes.size() ||
+                classes[size_t(other.state.vehicle)].kind != VehicleKind::flyer ||
+                (other.state.position - own->at).length() > space_home_guard) {
+                continue;
+            }
+            const double d = (other.state.position - me.position).length();
+            if (d < intruder_distance) {
+                intruder_distance = d;
+                intruder = &other;
+            }
+        }
+        if (intruder != nullptr) {
+            const bool dodging = fly_at(intruder->state.position, -1);
+            controls.fire = !dodging && intruder_distance < 550 && facing(intruder->state.position) > 0.94;
+            if (second_loaded(me, cls.loadout)) {
+                const net::PlayerStatus& status = client.player_status();
+                controls.secondary = status.missile_target != 0 && status.missile_lock >= 1.0f;
+            }
+            client.set_input(controls);
+            return true;
+        }
+    }
 
     if (boarding) {
         // The way out of the enemy's hangar (a way clear of its hull from its
