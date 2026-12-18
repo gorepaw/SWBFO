@@ -25,9 +25,10 @@ struct BoneMapping {
 std::vector<BoneMapping> humanoid_mapping();
 
 // The mapping for a Galaxies skeleton: the humanoid one, or the Jawa's,
-// Ewok's, Geonosian's or battle droid's (their own joint names; the
-// Geonosian's legs bend twice, the upper knee taking the calf; the droid has
-// one spine joint and no clavicles), whichever's joints it has.
+// Ewok's, Geonosian's, battle droid's or protocol droid's (their own joint
+// names; the Geonosian's legs bend twice, the upper knee taking the calf; the
+// droids have one spine joint and no clavicles, the protocol droid no toes),
+// whichever's joints it has.
 // Throws std::runtime_error if none fits.
 std::vector<BoneMapping> mapping_for(const swg::Skeleton& skeleton);
 

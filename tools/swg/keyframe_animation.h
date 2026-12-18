@@ -21,7 +21,7 @@ namespace swbfo::swg {
 // Worked out from the files (see the .cpp): a joint's rotation takes the
 // place of its bind rotation, between its skeleton's pre- and
 // post-multiply rotations; translations are offsets from its bind
-// translation (all but the root's are zero).
+// translation (a humanoid's all zero but the root's).
 struct KeyframeAnimation {
     struct Track {
         std::string joint;
@@ -41,7 +41,14 @@ Quat decompress_rotation(const std::array<uint8_t, 3>& format, uint32_t code);
 
 // Samples an animation for a skeleton at its own frame rate: each joint's
 // local rotation (post * key * pre; the bind rotation where the animation
-// has no track for it) and the root's translation.
-AnimationClip sample_animation(const KeyframeAnimation& animation, const Skeleton& skeleton, const std::string& name);
+// has no track for it) and the root's translation; and every joint's, where
+// it moves another joint too (AnimationClip::translations).
+//
+// `from_bind`: a key turns the joint from its bind rotation instead
+// (post * key * bind * pre). An astromech's clips need it: its tool arms
+// lie folded in its body in its bind pose, and its clips hold them at
+// identity, which in bind's place would leave them sticking out.
+AnimationClip sample_animation(const KeyframeAnimation& animation, const Skeleton& skeleton, const std::string& name,
+                               bool from_bind = false);
 
 } // namespace swbfo::swg

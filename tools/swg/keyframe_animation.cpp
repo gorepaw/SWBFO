@@ -224,7 +224,8 @@ T at_frame(const std::vector<std::pair<int, T>>& keys, float frame, T fallback, 
 
 } // namespace
 
-AnimationClip sample_animation(const KeyframeAnimation& animation, const Skeleton& skeleton, const std::string& name) {
+AnimationClip sample_animation(const KeyframeAnimation& animation, const Skeleton& skeleton, const std::string& name,
+                               bool from_bind) {
     AnimationClip clip;
     clip.name = name;
     clip.fps = animation.fps;
@@ -237,6 +238,16 @@ AnimationClip sample_animation(const KeyframeAnimation& animation, const Skeleto
         }
     }
     const auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+    // Whether it slides any joint but the root (an astromech's arms do).
+    bool moves_joints = false;
+    for (size_t j = 1; j < tracks.size(); ++j) {
+        if (tracks[j] == nullptr) continue;
+        for (const auto& axis : tracks[j]->translation) {
+            for (const auto& key : axis) {
+                moves_joints = moves_joints || std::abs(key.second) > 1e-5f;
+            }
+        }
+    }
     for (int frame = 0; frame < std::max(1, animation.frames); ++frame) {
         std::vector<Quat> rotations;
         for (size_t j = 0; j < skeleton.joints.size(); ++j) {
@@ -246,6 +257,13 @@ AnimationClip sample_animation(const KeyframeAnimation& animation, const Skeleto
                 continue;
             }
             const Quat key = at_frame(tracks[j]->rotation, float(frame), Quat{}, slerp);
+            if (from_bind) {
+                // rotation = post * bind * pre, so post * key * bind * pre =
+                // post * key * post^-1 * rotation.
+                const Quat post_inverse{joint.post.w, -joint.post.x, -joint.post.y, -joint.post.z};
+                rotations.push_back(normalized(joint.post * key * post_inverse * joint.rotation));
+                continue;
+            }
             rotations.push_back(normalized(joint.post * key * joint.pre));
         }
         clip.rotations.push_back(std::move(rotations));
@@ -256,6 +274,19 @@ AnimationClip sample_animation(const KeyframeAnimation& animation, const Skeleto
             root.z += at_frame(tracks[0]->translation[2], float(frame), 0.0f, lerp);
         }
         clip.root_translations.push_back(root);
+        if (moves_joints) {
+            std::vector<Vec3> at;
+            for (size_t j = 0; j < skeleton.joints.size(); ++j) {
+                Vec3 t = skeleton.joints[j].translation;
+                if (tracks[j] != nullptr) {
+                    t.x += at_frame(tracks[j]->translation[0], float(frame), 0.0f, lerp);
+                    t.y += at_frame(tracks[j]->translation[1], float(frame), 0.0f, lerp);
+                    t.z += at_frame(tracks[j]->translation[2], float(frame), 0.0f, lerp);
+                }
+                at.push_back(t);
+            }
+            clip.translations.push_back(std::move(at));
+        }
     }
     return clip;
 }

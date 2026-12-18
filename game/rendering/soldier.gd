@@ -433,6 +433,41 @@ class Grounder extends SkeletonModifier3D:
 			Aimer._set_global(skeleton, _root, Transform3D(hips.basis, hips.origin + Vector3.UP * sink))
 
 
+# An astromech's charge arm (R2-D2's), out while it fires, over whatever its
+# legs are doing: its extend clip's arm joints, played forward to put it out
+# and back to put it in, after the clip the body plays.
+class AstromechArm extends SkeletonModifier3D:
+	const BONES := ["am_powercharge_arm01", "am_powercharge_arm02"]
+	const RATE := 2.0  # its extend clip, quickened
+	var out := false   # whether it's wanted out
+	var _clip: Animation
+	var _tracks: Array[Vector3i] = []  # (track, bone, type)
+	var _at := 0.0     # s into the extend clip
+
+	func setup(skeleton: Skeleton3D, extend: Animation) -> void:
+		_clip = extend
+		for track in extend.get_track_count():
+			var path := extend.track_get_path(track)
+			if path.get_subname_count() == 0 or not BONES.has(str(path.get_subname(0))):
+				continue
+			var kind := extend.track_get_type(track)
+			if kind in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D]:
+				_tracks.append(Vector3i(track, skeleton.find_bone(str(path.get_subname(0))), kind))
+
+	func _process_modification_with_delta(delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null or _clip == null:
+			return
+		_at = move_toward(_at, _clip.length if out else 0.0, delta * RATE)
+		if _at <= 0.0:
+			return  # (in: as the body's clip has it)
+		for entry in _tracks:
+			if entry.z == Animation.TYPE_POSITION_3D:
+				skeleton.set_bone_pose_position(entry.y, _clip.position_track_interpolate(entry.x, _at))
+			else:
+				skeleton.set_bone_pose_rotation(entry.y, _clip.rotation_track_interpolate(entry.x, _at))
+
+
 class Aimer extends SkeletonModifier3D:
 	const AVERAGE := 3.0  # per second, the hips' average following them
 	const FIRST_PERSON_BEND := 0.3  # of the aim pitch the spine takes in first person
@@ -488,6 +523,14 @@ class Aimer extends SkeletonModifier3D:
 			var bone := skeleton.find_bone(bone_name)
 			if bone >= 0:
 				_clavicles.append(bone)
+		# A droid's body (Galaxies' battle droid, its protocol droid) has no
+		# clavicles: its upper arms carry the arms' motion in first person
+		# instead, or its gun would stay level as it looked up or down.
+		if _clavicles.is_empty():
+			for bone_name: String in ["rArm", "lArm"]:
+				var bone := skeleton.find_bone(bone_name)
+				if bone >= 0 and SPINE.has(skeleton.get_bone_name(skeleton.get_bone_parent(bone))):
+					_clavicles.append(bone)
 		_left_arm = skeleton.find_bone("lArm")
 		_left_forearm = skeleton.find_bone("lForeArm")
 		_left_wrist = skeleton.find_bone("lWrist")
@@ -673,6 +716,9 @@ func _init(scene: Node3D) -> void:
 	_skeleton = skeleton
 	if _player != null and skeleton != null and _player.has_animation(DROIDEKA_ROLL):
 		_setup_droideka()
+		return
+	if _player != null and skeleton != null and _player.has_animation(R2_STAND):
+		_setup_astromech()
 		return
 	if skeleton != null:
 		_head = skeleton.find_bone("Head")
@@ -1109,6 +1155,8 @@ func pose(state: Dictionary, delta: float) -> void:
 	if not alive:
 		_dead_time += delta
 		model.visible = _dead_time < CORPSE_TIME
+		if _astromech:
+			_r2_tip()
 		return
 	model.visible = true
 	model.position = state["position"]
@@ -1123,6 +1171,9 @@ func pose(state: Dictionary, delta: float) -> void:
 		return
 	if _droideka:
 		_pose_droideka(state, delta)
+		return
+	if _astromech:
+		_pose_astromech(state, delta)
 		return
 	var rolling := float(state.get("roll", 0.0)) > 0.0
 	if rolling and not first_person:
@@ -1517,6 +1568,123 @@ func _spin_ball(angle: float) -> void:
 	_skeleton.transform = _skeleton_rest * Transform3D(turn, _ball_center - turn * _ball_center)
 
 
+# Galaxies' R2-D2 (the rebuild's GALAXIES_DROIDS: an astromech's skeleton,
+# three legs and a dome, which no soldier's clips fit) plays its own clips
+# (swgtool --swg-anim: astromech_<clip>). Still, it stands on its two legs;
+# moving, it drops its third and rolls on all three, tilted back, faster
+# clip past a walk's pace; crouched, it stays tilted on three (lower, and
+# the way Galaxies' astromechs brace). It holds no weapon: aiming, it puts
+# out its charge arm (the power arm) and its bolts leave the arm's tip
+# ("muzzle"); the arm goes back in once it has stopped firing. Hit, it
+# rocks; killed, it powers down, its dome dropping and it tipping over onto
+# its side. Its first-person eye is its dome. Its hitbox is a player's, as
+# every bodysuit's (the server's).
+const R2_STAND := &"astromech_idl_2_wheels"
+const R2_TILTED := &"astromech_idl_3_wheels"
+const R2_DOWN := &"astromech_std_2_to_3_wheels"     # its third leg down
+const R2_UP := &"astromech_std_3_to_2_wheels"       # and up again
+const R2_ROLL := &"astromech_loc_move_slow_3_wheels"
+const R2_ROLL_FAST := &"astromech_loc_move_fast_3_wheels"
+const R2_ARM_OUT := &"astromech_std_powerarm_extend"
+const R2_HIT := &"astromech_rea_stand_combat_get_hit_light"
+const R2_POWER_DOWN := &"astromech_std_power_down"
+const R2_POWERED_DOWN := &"astromech_std_power_down_idle"
+const R2_ROLL_PACE := 1.6     # m/s its slow roll's pace (ASSUMPTION, by eye)
+const R2_FAST_PACE := 4.0     # m/s its fast roll's
+const R2_FAST_FROM := 3.0     # m/s: faster than this it rolls fast
+const R2_LEG_RATE := 2.5      # its third leg's 1 s drop and raise, quickened
+const R2_FLINCH_TIME := 0.4   # s a hit's rock holds before the rest goes on
+const R2_TIP := deg_to_rad(80.0)  # how far over it tips, killed
+const R2_TIP_TIME := 0.5      # s the tip takes, once powered down
+const R2_EYE_RISE := Vector3(0, 0.14, 0)  # m its eye sits above its dome's joint (its holo-projector's height)
+var _astromech := false
+var _r2_three := false        # its third leg's down
+var _r2_arm: AstromechArm     # its charge arm, out while it fires
+var _r2_flinch := 0.0
+
+
+func _setup_astromech() -> void:
+	_astromech = true
+	_skeleton_rest = _skeleton.transform
+	for looping: StringName in [R2_STAND, R2_TILTED, R2_ROLL, R2_ROLL_FAST, R2_POWERED_DOWN]:
+		if _player.has_animation(looping):
+			_player.get_animation(looping).loop_mode = Animation.LOOP_LINEAR
+	# Its clips' root goes along the ground in some (the game moves it): kept
+	# only up and down.
+	for clip_name: StringName in _player.get_animation_list():
+		var clip := _player.get_animation(clip_name)
+		for track in clip.get_track_count():
+			var path := clip.track_get_path(track)
+			if path.get_subname_count() > 0 and str(path.get_subname(0)) == "root" \
+					and clip.track_get_type(track) == Animation.TYPE_POSITION_3D:
+				for key in clip.track_get_key_count(track):
+					var at: Vector3 = clip.track_get_key_value(track, key)
+					var rest := _skeleton.get_bone_rest(_skeleton.find_bone("root")).origin
+					clip.track_set_key_value(track, key, Vector3(rest.x, at.y, rest.z))
+	_player.play(R2_STAND)
+	if _player.has_animation(R2_ARM_OUT):
+		_r2_arm = AstromechArm.new()
+		_r2_arm.setup(_skeleton, _player.get_animation(R2_ARM_OUT))
+		_skeleton.add_child(_r2_arm)
+	_muzzle = _hold_point("muzzle")
+	_head = _skeleton.find_bone("am_head")
+
+
+func _pose_astromech(state: Dictionary, delta: float) -> void:
+	_skeleton.transform = _skeleton_rest
+	# Seen from its eyes, its dome isn't drawn (the camera's in it).
+	if _head >= 0:
+		_skeleton.set_bone_pose_scale(_head, Vector3.ONE * (0.001 if first_person else 1.0))
+	_since_shot += delta
+	_r2_flinch = maxf(0.0, _r2_flinch - delta)
+	if _r2_flinch > 0.0:
+		return
+	var velocity: Vector3 = state["velocity"]
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if _r2_arm != null:
+		_r2_arm.out = _since_shot < AIM_HOLD
+	var want_three := speed > 0.5 or bool(state.get("crouched", false))
+	var current := StringName(_player.current_animation) if _player.is_playing() else &""
+	if current in [R2_DOWN, R2_UP]:
+		return  # (each plays out)
+	if want_three != _r2_three:
+		_r2_three = want_three
+		_player.play(R2_DOWN if want_three else R2_UP, 0.1)
+		_player.speed_scale = R2_LEG_RATE
+		return
+	var clip := R2_STAND
+	var rate := 1.0
+	if speed > 0.5:
+		var fast := speed > R2_FAST_FROM
+		clip = R2_ROLL_FAST if fast else R2_ROLL
+		rate = clampf(speed / (R2_FAST_PACE if fast else R2_ROLL_PACE), 0.6, 2.0)
+	elif _r2_three:
+		clip = R2_TILTED
+	if current != clip:
+		_player.play(clip, 0.2)
+	_player.speed_scale = rate
+
+
+# Over onto its side, once it has powered down, about its foot on that side.
+func _r2_tip() -> void:
+	var down := _player.get_animation(R2_POWER_DOWN).length if _player.has_animation(R2_POWER_DOWN) else 1.0
+	var t := clampf((_dead_time - down * 0.6) / R2_TIP_TIME, 0.0, 1.0)
+	var angle := R2_TIP * t * t  # (falling: slow, then fast)
+	var pivot := Vector3(0.25, 0.0, 0.0)
+	var turn := Basis(Vector3.FORWARD, angle)
+	_skeleton.transform = Transform3D(turn, pivot - turn * pivot) * _skeleton_rest
+
+
+# Killed: it powers down (its dome drops), then tips over onto its side.
+func _r2_die() -> void:
+	if _r2_arm != null:
+		_r2_arm.out = false
+	_r2_three = false
+	_player.play(R2_POWER_DOWN, 0.1)
+	_player.speed_scale = 1.0
+	_player.queue(R2_POWERED_DOWN)
+
+
 func _pose_simple(state: Dictionary) -> void:
 	if _player == null:
 		return
@@ -1670,11 +1838,18 @@ func throw(kind: String = "", held_model: String = "") -> void:
 
 
 func flinch() -> void:
-	if _tree != null and not first_person:
+	if _astromech and not first_person:
+		_r2_flinch = R2_FLINCH_TIME
+		_player.play(R2_HIT, 0.05)
+		_player.speed_scale = 1.0
+	elif _tree != null and not first_person:
 		_tree.set("parameters/flinch/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
 func _die() -> void:
+	if _astromech:
+		_r2_die()
+		return
 	if _tree == null or _player == null:
 		return
 	_tree.active = false
@@ -1695,6 +1870,8 @@ func eye() -> Vector3:
 		return model.global_position + Vector3.UP * 1.6
 	if _aimer != null and _aimer.eye_local != Vector3.ZERO:
 		return _skeleton.global_transform * _aimer.eye_local
+	if _astromech:  # (its dome's joint is at the dome's foot: its eye is up in it)
+		return _skeleton.global_transform * (_skeleton.get_bone_global_pose(_head).origin + R2_EYE_RISE)
 	return _skeleton.global_transform * _skeleton.get_bone_global_pose(_head).origin
 
 
@@ -1765,8 +1942,8 @@ func _show_weapon(path: String) -> void:
 	if path == _weapon_path:
 		return
 	_weapon_path = path
-	if _droideka:
-		return  # its guns are its arms: nothing held, its bolts from hp_gun_1
+	if _droideka or _astromech:
+		return  # its guns are its arms: nothing held, its bolts from hp_gun_1 (R2's, its charge arm)
 	var melee := melee_kind_of(path)
 	_melee_kind = melee[0]
 	_melee_forward = melee[1]

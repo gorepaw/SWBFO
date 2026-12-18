@@ -219,10 +219,36 @@ std::vector<BoneMapping> battle_droid_mapping() {
     };
 }
 
+// Galaxies' protocol droid (appearance/c3po.sat's protocol_droid.skt, C-3PO's
+// and every 3PO's): one spine joint as the battle droid's, no clavicles, its
+// left upper arm named "larm5", and no toes (each foot keeps its shin's
+// alignment).
+std::vector<BoneMapping> protocol_droid_mapping() {
+    return {
+        {"root", "bone_root", "spine", "bone_ribcage"},
+        {"spine", "bone_ribcage", "neck", "bone_neck"},
+        {"neck", "bone_neck", "head", "bone_head"},
+        {"head", "bone_head", "", ""},
+        {"larm5", "bone_l_upperarm", "lForearm", "bone_l_forearm"},
+        {"lForearm", "bone_l_forearm", "lWrist", "bone_l_hand"},
+        {"lWrist", "bone_l_hand", "", ""},
+        {"rArm", "bone_r_upperarm", "rForearm", "bone_r_forearm"},
+        {"rForearm", "bone_r_forearm", "rWrist", "bone_r_hand"},
+        {"rWrist", "bone_r_hand", "", ""},
+        {"lThigh", "bone_l_thigh", "lShin", "bone_l_calf"},
+        {"lShin", "bone_l_calf", "lFoot", "bone_l_foot"},
+        {"lFoot", "bone_l_foot", "", ""},
+        {"rThigh", "bone_r_thigh", "rShin", "bone_r_calf"},
+        {"rShin", "bone_r_calf", "rFoot", "bone_r_foot"},
+        {"rFoot", "bone_r_foot", "", ""},
+    };
+}
+
 } // namespace
 
 std::vector<BoneMapping> mapping_for(const swg::Skeleton& skeleton) {
-    for (auto make : {humanoid_mapping, jawa_mapping, ewok_mapping, geonosian_mapping, battle_droid_mapping}) {
+    for (auto make : {humanoid_mapping, jawa_mapping, ewok_mapping, geonosian_mapping, battle_droid_mapping,
+                      protocol_droid_mapping}) {
         std::vector<BoneMapping> mapping = make();
         const bool fits = std::all_of(mapping.begin(), mapping.end(), [&](const BoneMapping& m) {
             return skeleton.find(m.swg_joint) >= 0 && (m.swg_aim.empty() || skeleton.find(m.swg_aim) >= 0);

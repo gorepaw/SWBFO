@@ -75,7 +75,19 @@ NATIVES = ["jawa", "gamorrean", "ewok", "geonosian"]  # battlefields' [natives] 
 # their object template: exported as the stormtrooper is (Battlefront's and
 # Galaxies' clips), their joints under the humanoid's names. Their paint
 # schemes are the catalog's (Paint lines).
-GALAXIES_BODIES = {"swg_battle_droid": "object/mobile/shared_battle_droid.iff"}
+GALAXIES_BODIES = {"swg_battle_droid": "object/mobile/shared_battle_droid.iff",
+                   "swg_c3po": "object/mobile/shared_c_3po.iff",
+                   "swg_jawa": "object/mobile/shared_jawa.iff"}
+# Galaxies' bodies no soldier's clips fit (R2-D2's astromech: three legs, a
+# dome, its tool arms), exported with their own Galaxies clips only (their
+# skeleton's, sampled: --swg-anim), which game/rendering/soldier.gd plays.
+ASTROMECH_CLIPS = ["idl_3_wheels", "idl_2_wheels", "loc_move_slow_3_wheels", "loc_move_fast_3_wheels",
+                   "std_2_to_3_wheels", "std_3_to_2_wheels", "std_powerarm_extend", "std_powerarm_idle",
+                   "std_powerarm_retract", "rea_stand_combat_get_hit_light", "rea_stand_combat_get_hit_medium",
+                   "std_power_down", "std_power_down_idle", "idl_incapacitated", "emt_happy_wobble",
+                   "emt_nervous", "emt_yes", "emt_no"]
+GALAXIES_DROIDS = {"swg_r2d2": ("object/mobile/shared_r2d2.iff",
+                                ["appearance/animation/astromech_%s.ans" % c for c in ASTROMECH_CLIPS])}
 # Maps whose destructibles and walkers name effects, and whose weather is
 # exported (export-effects --map: Kamino's rain, Hoth's snow, Mygeeto's silt,
 # Mustafar's embers, Felucia's pollen), and the space maps' (frigates and
@@ -240,7 +252,7 @@ def plan(bf2, swg, scratch):
     # Tatooine's in des, Geonosis' in geo, Hoth's wampa in snw, Naboo's Gungan in gun.
     models = sorted({m.group(1) for ln in open(os.path.join("game", "items", "swg_catalog.ini"), encoding="utf-8")
                      for m in [re.match(r"^Model\s*=\s*characters/([a-z0-9_]+)/", ln)] if m}
-                    - {"stormtrooper"} - set(GALAXIES_BODIES))
+                    - {"stormtrooper"} - set(GALAXIES_BODIES) - set(GALAXIES_DROIDS))
     side_of = {"tat": "des", "gen": "geo", "hot": "snw", "nab": "gun"}
     for name in models:
         side = side_of.get(name.split("_")[0], name.split("_")[0])
@@ -268,6 +280,12 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "bf2 melee", [tool("bf2tool"), "export-character", bf2, "all", "all_inf_soldier",
                                            "-o", os.path.join(OUT, "characters", "bf2_melee"), "--name", "bf2_melee",
                                            "--saber-banks"]))
+    for n, (template, clips) in sorted(GALAXIES_DROIDS.items()):
+        argv = [tool("swgtool"), "export-character", swg, os.path.join(OUT, "characters", n), "--name", n,
+                "--template", template]
+        for c in clips:
+            argv += ["--swg-anim", c]
+        steps.append(Step("swg", "droid " + n, argv))
     for n in NATIVES:
         steps.append(Step("swg", "native " + n, [tool("swgtool"), "export-character", swg,
                                                  os.path.join(OUT, "characters", n), "--name", n, "--sat",
@@ -692,6 +710,9 @@ def run(steps, log_dir):
 # takes the body clips retargeted from the human's; --humanoid-names.
 # swgtool export-character 5: a Galaxies body's saber banks in
 # <name>_melee.gltf (--bf2-sabre), as a species' (bug report 70).
+# swgtool export-character 6: the protocol droid's skeleton (C-3PO) takes
+# the humanoid's clips; --swg-anim keys turn joints from their bind pose and
+# slide the joints that move (R2-D2's tool arms; bug report 62).
 # swgtool export-city 10, export-structures 3: a model's floor-edge walls
 # (add_floor_collision's 3 m walls along a floor's uncrossable edges) and
 # its solid pieces cut to what's drawn there, or dropped over nothing
@@ -717,7 +738,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
-                   "swgtool export-city": 10, "swgtool export-species": 10, "swgtool export-character": 5,
+                   "swgtool export-city": 10, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 3, "swgtool export-decor": 1, "swgtool export-people": 4,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them. export-items reads the whole

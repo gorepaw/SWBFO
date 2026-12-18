@@ -141,6 +141,25 @@ void test_clip() {
     // The root bobs down 0.1 m from its bind translation, halfway at frame 5.
     CHECK(near(clip.root_translations[5].y, 0.95) && near(clip.root_translations[10].y, 0.9));
     CHECK(near(clip.rotations[10][1].w, 1, 1e-3));  // the head holds still
+    CHECK(clip.translations.empty());  // only the root moves
+
+    // A joint that slides (an astromech's arm out of its body): every
+    // joint's translation, the still ones at their bind translation.
+    KeyframeAnimation slide = animation;
+    slide.tracks[1].translation[2] = {{0, 0.0f}, {10, 0.4f}};
+    const AnimationClip slid = sample_animation(slide, skeleton, "slide");
+    CHECK(slid.translations.size() == 11 && slid.translations[0].size() == 2);
+    CHECK(near(slid.translations[5][1].z, 0.2) && near(slid.translations[5][1].y, 0.5) &&
+          near(slid.translations[10][1].z, 0.4));
+    CHECK(near(slid.translations[5][0].y, 0.95));  // the root's too
+
+    // From its bind pose (an astromech's folded arm): the head's still key
+    // leaves it at its bind rotation, a quarter turn about x.
+    Skeleton folded = skeleton;
+    folded.joints[1].rotation = {0.7071068f, 0.7071068f, 0, 0};
+    const AnimationClip held = sample_animation(animation, folded, "held", true);
+    CHECK(near(held.rotations[10][1].w, 0.7071, 1e-3) && near(held.rotations[10][1].x, 0.7071, 1e-3));
+    CHECK(near(sample_animation(animation, folded, "replaced").rotations[10][1].w, 1, 1e-3));
 }
 
 } // namespace

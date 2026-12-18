@@ -698,12 +698,14 @@ int cmd_export_character(const std::vector<std::string>& args) {
         }
     }
 
-    // Galaxies' own animations (.ans), named by their file's stem.
+    // Galaxies' own animations (.ans), named by their file's stem, turning
+    // joints from their bind pose (a droid's: see sample_animation).
     if (const std::vector<std::string> ans = options(args, "--swg-anim"); !ans.empty()) {
         const Skeleton skeleton = load_appearance_skeleton(library, request.appearances.front());
         for (const std::string& path : ans) {
             const KeyframeAnimation animation = parse_keyframe_animation(library.read(normalize_path(path)));
-            request.clips.push_back(sample_animation(animation, skeleton, std::filesystem::path(path).stem().string()));
+            request.clips.push_back(
+                sample_animation(animation, skeleton, std::filesystem::path(path).stem().string(), true));
         }
     }
     // --body-clips: the clips every species gets (galaxies_body_clips:

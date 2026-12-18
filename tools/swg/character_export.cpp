@@ -368,6 +368,19 @@ private:
             translations.push_back(to_gltf(t));
         }
         animation.channels.push_back({0, "translation", input, gltf_.add_vec3(translations, false, false)});
+        // The other joints' that move (an astromech's arms sliding out).
+        for (size_t j = 1; !clip.translations.empty() && j < skeleton_.joints.size(); ++j) {
+            std::vector<Vec3> moved;
+            bool still = true;
+            for (const auto& frame : clip.translations) {
+                moved.push_back(to_gltf(frame.at(j)));
+                const Vec3 d = moved.back() - moved.front();
+                still = still && std::abs(d.x) < 1e-6f && std::abs(d.y) < 1e-6f && std::abs(d.z) < 1e-6f;
+            }
+            if (!still) {
+                animation.channels.push_back({int(j), "translation", input, gltf_.add_vec3(moved, false, false)});
+            }
+        }
         gltf_.animations.push_back(std::move(animation));
         log_ << "  animation " << clip.name << ": " << clip.rotations.size() << " frames\n";
     }
