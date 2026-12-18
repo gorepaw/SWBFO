@@ -367,24 +367,33 @@ func _paint() -> void:
 	var x := box.position.x + 18 * u
 	var y := box.position.y + 14 * u
 	var rinfo: Dictionary
+	# Close is at the header's top right; the credits, Faction Points and their
+	# giver sit left of it (bug report 93: that frees the tab row for Dyes).
+	var close_rect := Rect2(box.end.x - 110 * u, y - 6 * u, 92 * u, 28 * u)
+	var head_right := close_rect.position.x - 8 * u
 	if _tokens():
 		rinfo = {"val": 0, "tier": "", "next_v": 0, "next_name": "", "frac": 0.0}
 		text("gamefont_medium", town_name, Vector2(x, y), "Left", TEXT)
-		text("gamefont_medium", "%d Cr" % credits, Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+		text("gamefont_medium", "%d Cr" % credits, Vector2(head_right, y), "Right", ACCENT)
 	elif town != "":
 		rinfo = _rep_info(town if town.begins_with("group:") else "town:" + town)  # (a guild faction's: its key)
-		text("gamefont_medium", "%s   [%s: %d]" % [town_name, rinfo["tier"], int(rinfo["val"])], Vector2(x, y), "Left", TEXT)
-		text("gamefont_medium", "%d Cr   |   %d FP" % [credits, faction_points],
-				Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y), "Right", ACCENT)
+		var purse := "%d Cr   |   %d FP" % [credits, faction_points]
+		var purse_right := _paint_donate(head_right, y) - 10 * u
+		# The town's name gives way (shortened) to the purse beside it.
+		var standing := "   [%s: %d]" % [rinfo["tier"], int(rinfo["val"])]
+		var name_room: float = purse_right - art.text_width("gamefont_medium", purse, u) - 14 * u - x \
+				- art.text_width("gamefont_medium", standing, u)
+		text("gamefont_medium", fit_text("gamefont_medium", town_name, name_room) + standing, Vector2(x, y), "Left", TEXT)
+		text("gamefont_medium", purse, Vector2(purse_right, y), "Right", ACCENT)
 	else:
 		rinfo = _rep_info(faction)
 		text("gamefont_medium", "Faction: %s   [%s: %d]" % [faction.capitalize(), rinfo["tier"], int(rinfo["val"])],
 				Vector2(x, y), "Left", TEXT)
 		if faction == "neutral":
 			text("gamefont_medium", "%d FP   |   Requisitions" % faction_points,
-					Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+					Vector2(head_right, y), "Right", ACCENT)
 		else:
-			text("gamefont_medium", "%d FP" % faction_points, Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y),
+			text("gamefont_medium", "%d FP" % faction_points, Vector2(_paint_donate(head_right, y) - 10 * u, y),
 					"Right", ACCENT)
 	y += 24 * u
 	if _tokens():
@@ -398,12 +407,13 @@ func _paint() -> void:
 		y += 10 * u
 		var earn := "The town's quests and mission terminals raise your standing, as do Faction Points given here." \
 				if town != "" else "Battles and missions for your side raise your standing."
-		text("gamefont_tiny", "Next: %s at %d.  %s  Gear is Standard, at the Mk your level allows." % [
-				rinfo["next_name"], int(rinfo["next_v"]), earn], Vector2(x, y), "Left", DIM)
+		text("gamefont_tiny", fit_text("gamefont_tiny", "Next: %s at %d.  %s  Gear is Standard, at the Mk your level allows." % [
+				rinfo["next_name"], int(rinfo["next_v"]), earn], box.size.x - 36 * u), Vector2(x, y), "Left", DIM)
 	y += 16 * u
-	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
-	if town == "" and PVP_SIDES.has(faction):
-		_paint_pvp(Rect2(box.end.x - 268 * u, y, 150 * u, 28 * u))
+	button(close_rect, "Close", "close", false, true)
+	var has_pvp := town == "" and PVP_SIDES.has(faction)
+	if has_pvp:
+		_paint_pvp(Rect2(box.end.x - 148 * u, y, 130 * u, 28 * u))
 
 	# Tabs: only categories this quartermaster stocks; a chosen one it doesn't
 	# falls back to All.
@@ -414,10 +424,20 @@ func _paint() -> void:
 	if not shown_cats.any(func(c: Array) -> bool: return c[0] == _category):
 		_category = "all"
 	var cx := x
+	# One row if they fit before the PvP flag, the tabs narrowed (to 70%) if
+	# need be; else as many to a row as fit, the rest on the next.
+	var tabs_limit := box.end.x - (156 if has_pvp else 18) * u
+	var tabs_w := 0.0
 	for cat: Array in shown_cats:
-		var bw := 96.0 * u if cat[0] != "instrument" else 112.0 * u
-		# As many to a row as fit before Close; the rest on the next.
-		if cx + bw > box.end.x - (276 if town == "" and PVP_SIDES.has(faction) else 118) * u and cx > x:
+		tabs_w += (96.0 if cat[0] != "instrument" else 112.0) * u + 8 * u
+	tabs_w -= 8 * u
+	var tab_scale := 1.0
+	if x + tabs_w > tabs_limit:
+		var fixed := 8 * u * (shown_cats.size() - 1)
+		tab_scale = maxf(0.7, (tabs_limit - x - fixed) / maxf(1.0, tabs_w - fixed))
+	for cat: Array in shown_cats:
+		var bw := (96.0 if cat[0] != "instrument" else 112.0) * u * tab_scale
+		if cx + bw > tabs_limit + 0.5 and cx > x:
 			cx = x
 			y += 32 * u
 		button(Rect2(cx, y, bw, 28 * u), cat[1], "cat:" + cat[0], _category == cat[0])

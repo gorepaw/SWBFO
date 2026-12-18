@@ -213,6 +213,7 @@ var _hits := 0
 var _pending_shot := ""
 var _settings: Settings
 var _pause_menu: PauseMenu
+const PAUSE_LAYER := 100  # the pause menu's canvas layer: over every panel
 var _from_hub := false  # the session began in the world (a hub), so a match it's sent to can be left back to it
 var _hub_ui: HubUI
 var _specialist_ui: SpecialistUIScript  # Stage 12: ability bar, datapad, bazaar, field effects
@@ -3890,7 +3891,13 @@ func _setup_scene() -> void:
 			_client.service(10, "", 0, 0)
 			_pause_menu.visible = false
 			_resume())
-		layer.add_child(_pause_menu)
+		# Its own layer above every other (the blind overlay's 90 too): the
+		# menu and an F9 bug report open in front of any panel or screen
+		# (bug report 93), not behind whatever was added to `layer` later.
+		var pause_layer := CanvasLayer.new()
+		pause_layer.layer = PAUSE_LAYER
+		add_child(pause_layer)
+		pause_layer.add_child(_pause_menu)
 
 	_hub_ui = HubUI.new()
 	add_child(_hub_ui)
