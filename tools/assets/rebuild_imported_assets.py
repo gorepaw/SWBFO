@@ -90,22 +90,17 @@ PLANET_SAMPLES, PLANET_SPACING = 4097, 4
 # below them that nobody sees.
 VOID_BAKES = {"dungeon1": (1650, 2100, 257, 16)}
 VOID_FLOOR = -1000
-# Planets whose bake carves lake beds under the snapshot's lake villages
-# (swgtool bake-terrain --lake-beds): Endor's Gondula villages stand in lakes
-# the approximate fractal noise leaves out.
-LAKE_BED_PLANETS = {"endor"}
-# Planets whose bake ramps up to building pads the noise leaves on cliffs
-# (swgtool bake-terrain --pad-ramps, at this slope): Bestine's Imperial
-# outpost stood on a ledge no one walked up. Only where it brings the ground
-# closer to the snapshot's objects' feet: on Tatooine their median gap where it
-# moves the ground went from 6.8 to 2.8 m; on Talus and Dathomir, already
-# within 0.3 m, it would go wider.
-PAD_RAMP_PLANETS = {"tatooine": 35}
-# Planets whose bake is brought to the ground Galaxies' placed objects stand
-# on (swgtool bake-terrain --fit-objects): the noise holed Kor Vella's mesa
-# under its buildings, sank Tyrena's west side and raised a hill over Nym's
-# Stronghold's walls and a ridge over Deeja Peak's walkway to its shuttleport.
-FIT_OBJECT_PLANETS = {"corellia", "naboo", "lok"}
+# Corrections to a planet's bake, made for the stand-in fractal noise the
+# bakes used before Galaxies' own: lake beds carved under the snapshot's lake
+# villages (swgtool bake-terrain --lake-beds), ramps up to building pads
+# (--pad-ramps, at this slope) and the ground brought to the snapshot's
+# objects (--fit-objects). With Galaxies' noise the ground already meets its
+# objects (Endor's lake villages stand in water, Bestine's outpost on level
+# ground), and the fit would fill the gorges Corellia's bridges cross, so
+# none is used; a planet that needs one again goes in its set.
+LAKE_BED_PLANETS = set()
+PAD_RAMP_PLANETS = {}
+FIT_OBJECT_PLANETS = set()
 
 
 def tool(name):
@@ -409,9 +404,9 @@ def plan(bf2, swg, scratch):
                 hubs.append(sites)
         for h in hubs:
             city += ["--hub", h]
-            # Trails its hub files lay up to places our noise rings with
-            # cliffs or water (the Droid Factory's bunker on Corellia, a
-            # village's pier on Endor).
+            # Trails its hub files lay: level pads for what we place where
+            # the ground has no flat (Dathomir's Quarantine Zone camps, IG-88's
+            # compound on Lok), or ways up where the ground walls a place in.
             if all_sections(h, "trail"):
                 bake += ["--trails", h]
         steps[bake_at] = Step("planets", "bake " + slug, bake)

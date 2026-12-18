@@ -1258,7 +1258,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         }
         patches.push_back(room_terrain_holes(
             rooms[i], drawn_rooms[i], [&](double x, double z) { return ground->height_at(x, z); },
-            areas[i].site ? site_room_depth : 0, outsides[i], drawn_outsides[i]));
+            site_room_depth, outsides[i], drawn_outsides[i]));
         holes_text += std::format("; {} {} x {}", areas[i].name, patches.back().width, patches.back().height);
     }
     if (!patches.empty()) {

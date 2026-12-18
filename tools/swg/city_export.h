@@ -21,14 +21,17 @@ struct CityArea {
     double center_x = 0, center_z = 0;  // Galaxies x z
     double radius = 0;                  // meters
     // A site out in the country (the Legacy's caves and bunkers, docs/
-    // LEGACY.md) rather than a town: its rooms deep under the terrain (more
-    // than site_room_depth) keep the terrain over them, as Galaxies drew it
-    // (there's no hole in the hillside over a cave); a room nearer the
-    // surface, as an entrance, is opened as a town's are.
+    // LEGACY.md) rather than a town.
     bool site = false;
 };
 
-inline constexpr double site_room_depth = 6;  // meters of terrain over a site's floor that stays
+// Meters of terrain over a room's floor that stays, in towns and sites
+// alike: a room deeper under the ground keeps the terrain over it, as
+// Galaxies drew it (no hole in the hillside over a cave, none in the
+// street beside a house over the part of its cellar, 10 m down, that
+// reaches past its outer wall); a room nearer the surface, as an entrance
+// or a ground floor, is opened.
+inline constexpr double site_room_depth = 6;
 // Meters of terrain over a building's outside floor (room_terrain_holes'
 // outside_*) that's taken away: deeper, it was meant to be buried.
 inline constexpr double outside_floor_depth = 0.6;
