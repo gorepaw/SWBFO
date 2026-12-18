@@ -345,7 +345,11 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 						"mode": "%s  (%s: command, %s: store)" % [MODE_NAMES[clampi(int(_spec.get("companion_mode", 0)), 0, 2)],
 								_key_name("companion_command"), _key_name("companion_summon")]}
 	elif float(_spec.get("companion_cooldown", 0.0)) > 0:
-		companion = {"name": "", "cooldown": maxf(0.0, float(_spec["companion_cooldown"]) - (_clock - _synced_at))}
+		# (Bug report 66: only while time is left. The last snapshot's wait runs
+		# out here before the next one comes, and an empty frame was left.)
+		var left := float(_spec["companion_cooldown"]) - (_clock - _synced_at)
+		if left > 0.0:
+			companion = {"name": "", "cooldown": left}
 	_bar.companion = companion
 	var channel := str(_spec.get("channel", ""))
 	if channel != "":
