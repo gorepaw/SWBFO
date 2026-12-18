@@ -33,6 +33,11 @@ add_executable(swbfo_wiki_export wiki_export.cpp)
 target_link_libraries(swbfo_wiki_export PRIVATE swbfo_core)
 swbfo_target_warnings(swbfo_wiki_export)
 
+# The bot roster checked and its bots printed, for the Roster Editor (tools/roster).
+add_executable(swbfo_roster roster_tool.cpp)
+target_link_libraries(swbfo_roster PRIVATE swbfo_core nlohmann_json::nlohmann_json)
+swbfo_target_warnings(swbfo_roster)
+
 # The public galaxy data as JSON, from the character database opened read-only.
 add_executable(swbfo_public_export public_export_main.cpp)
 target_link_libraries(swbfo_public_export PRIVATE swbfo_public)
