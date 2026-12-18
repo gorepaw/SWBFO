@@ -962,18 +962,36 @@ void test_stock_bot_roster() {
         }
         CHECK(seen.size() == class_kit.size());
     }
-    // A droideka carries only its own kit (never a B1's rifle) and its own shield.
+    // A droideka carries only its own kits (never a B1's rifle) and its own
+    // shield, five different ones as everyone has.
     {
         size_t droidekas = 0;
         for (const BotProfileEntry* b : roster_for_faction(roster, "separatists")) {
             if (b->look != "suit_cis_droideka") continue;
             ++droidekas;
             for (const BotLoadoutPlan& plan : b->plans) {
-                CHECK(plan.name == "Droideka" && plan.weapons[0] == "wp_bf2_cis_droideka_repeater");
+                CHECK(plan.name.starts_with("Droideka") && plan.weapons[0] == "wp_bf2_cis_droideka_repeater");
                 CHECK(plan.shield == "psg_droideka");
             }
         }
         CHECK(droidekas >= 3);
+    }
+    // Everyone's five loadouts are all different, and a special unit's all
+    // its own (a Super Battle Droid never carries a B1's rifle).
+    {
+        const std::map<std::string, std::string> own{{"suit_cis_sbdroid", "Super Battle Droid"},
+                                                     {"suit_cis_magnaguard", "MagnaGuard"},
+                                                     {"suit_cis_geonosian", "Geonosian"},
+                                                     {"suit_all_wookiee", "Wookiee"},
+                                                     {"suit_rep_kashyyyk_wookiee", "Wookiee"}};
+        for (const BotProfileEntry& b : roster) {
+            std::set<std::string> kits;
+            for (const BotLoadoutPlan& plan : b.plans) kits.insert(plan.name);
+            CHECK(kits.size() == size_t(max_character_loadouts));
+            if (const auto it = own.find(b.look); it != own.end()) {
+                for (const BotLoadoutPlan& plan : b.plans) CHECK(plan.name.find(it->second) != std::string::npos);
+            }
+        }
     }
     // The same seed, the same bots, built the same.
     const auto again = build_stock_bot_roster(7);

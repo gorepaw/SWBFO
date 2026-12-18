@@ -875,7 +875,13 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
                 say(std::format("{}: its Signature kit \"{}\" is only for other looks", what, look.signature));
             }
             if (def.name_style(look.names) == nullptr) say(std::format("{}: no [names] style {}", what, look.names));
-            if (kits_for(s, look).empty()) say(what + ": no kit fits it");
+            if (const size_t fit = kits_for(s, look).size(); fit == 0) {
+                say(what + ": no kit fits it");
+            } else if (fit < size_t(max_character_loadouts)) {
+                say(std::format("{}: only {} kit{} fit{} it, and a bot has {} loadouts, all different{}", what, fit,
+                                fit == 1 ? "" : "s", fit == 1 ? "s" : "", max_character_loadouts,
+                                look.special ? " (a special unit's all its own: Only naming it)" : ""));
+            }
             style_bots[look.names] += counts[li];
         }
         for (const auto& [style, n] : style_bots) {
@@ -891,9 +897,19 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
             check_suit(what, hb.look);
             if (hb.height < 0 || hb.height > 1 || hb.muscle < 0 || hb.muscle > 1) say(what + ": Height and Muscle run 0..1");
             if (hb.gear_tier < 0 || hb.gear_tier > 1) say(what + ": GearTier runs 0..1");
-            if (hb.loadouts.empty()) say(what + " has no loadouts");
-            if (hb.loadouts.size() > size_t(max_character_loadouts)) {
-                say(std::format("{} has {} loadouts; a bot has {}", what, hb.loadouts.size(), max_character_loadouts));
+            if (hb.loadouts.size() != size_t(max_character_loadouts)) {
+                say(std::format("{} has {} loadout{}; a bot has {}", what, hb.loadouts.size(),
+                                hb.loadouts.size() == 1 ? "" : "s", max_character_loadouts));
+            }
+            std::set<std::string> distinct;
+            for (const RosterHandLoadout& lo : hb.loadouts) {
+                const std::string key = !lo.kit.empty() ? "kit:" + lo.kit
+                                                        : std::format("own:{} {} {} {} {} {}", lo.weapons[0], lo.weapons[1],
+                                                                      lo.weapons[2], lo.shield, lo.armor, bot_role_id(lo.role));
+                if (!distinct.insert(key).second) {
+                    say(std::format("{}: two of its loadouts are the same ({}); each is different", what,
+                                    !lo.kit.empty() ? lo.kit : lo.name));
+                }
             }
             for (size_t i = 0; i < hb.loadouts.size(); ++i) {
                 const RosterHandLoadout& lo = hb.loadouts[i];

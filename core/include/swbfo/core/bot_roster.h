@@ -49,8 +49,9 @@ struct RosterLook {
     std::string signature;  // a kit's name
     std::string names;      // a name style's id
     Species species = Species::human;
-    // A special unit (a droideka): it carries only the kits made for it (a
-    // droideka never carries a B1's rifle).
+    // A special unit (a droideka, a Wookiee): it carries only the kits made
+    // for it (a droideka never carries a B1's rifle), five or more, so its
+    // five loadouts are all its own and all different, as everyone's are.
     bool special = false;
 };
 
@@ -73,7 +74,7 @@ struct RosterHandBot {
     double height = 0.5, muscle = 0.5;  // the body sliders (0..1)
     double gear_tier = 0.6;             // its gear's grade (0..1)
     bool every_match = false;           // in every battle its side fights
-    std::vector<RosterHandLoadout> loadouts;
+    std::vector<RosterHandLoadout> loadouts;  // five, all different
 };
 
 struct RosterSide {
@@ -135,7 +136,9 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where = "bot_
 
 // What's wrong with a roster, in words, for the editor and the tests: names
 // that point at nothing (a look's signature kit, name style, armor set), a
-// side with no looks, a weight under 1, a look no kit fits; with a catalog,
+// side with no looks, a weight under 1, a look fewer than five kits fit (a
+// bot's five loadouts are all different), a hand-made bot without five
+// different loadouts; with a catalog,
 // item ids it hasn't got or that are the wrong kind or side.
 std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalog* catalog);
 

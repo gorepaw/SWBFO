@@ -66,6 +66,9 @@ Pattern = W-{a|b}
         }
         text += "[kit]\nName = Rifleman\nWeapons = a b c\nRole = soldier\nWeight = 3\n";
         text += "[kit]\nName = Gunner\nWeapons = d e f\nRole = heavy\nWeight = 1\n";
+        for (const char* kit : {"Scout", "Medic", "Sapper"}) {
+            text += std::format("[kit]\nName = {}\nWeapons = g h i\nRole = sniper\nWeight = 1\n", kit);
+        }
         text += "[look]\nSuit = suit_one\nWeight = 2\nSignature = Rifleman\nNames = plain\n";
         if (std::string_view(f) == "republic") text += extra;
     }
@@ -171,11 +174,25 @@ Weapons = x y z
 Role = sniper
 Shield = psg_mark2_energy
 Armor = padded
+[loadout]
+Kit = Scout
+[loadout]
+Kit = Medic
+[loadout]
+Kit = Sapper
 [bot]
 Name = Cy 9
 Look = suit_one
 [loadout]
 Kit = Rifleman
+[loadout]
+Kit = Gunner
+[loadout]
+Kit = Scout
+[loadout]
+Kit = Medic
+[loadout]
+Kit = Sapper
 )";
         const RosterDef def = parse_bot_roster(small_roster(hand));
         CHECK(check_bot_roster(def, nullptr).empty());
@@ -186,7 +203,7 @@ Kit = Rifleman
         CHECK(bo.name == "Bo 4" && bo.hand_made && bo.every_match);
         CHECK(bo.species == Species::wookiee && bo.gear_tier == 0.8);
         CHECK(bo.appearance == "{\"height\":0.90,\"muscle\":0.20}");
-        CHECK(bo.plans.size() == 2 && bo.plans[0].name == "Gunner" && bo.plans[0].weapons[0] == "d");
+        CHECK(bo.plans.size() == 5 && bo.plans[0].name == "Gunner" && bo.plans[0].weapons[0] == "d");
         CHECK(bo.plans[1].name == "Own kit" && bo.plans[1].weapons[2] == "z" && bo.plans[1].shield == "psg_mark2_energy");
         CHECK(bo.plans[1].armor.size() == 2);
         CHECK(!bots[13].every_match && bots[13].hand_made);
@@ -201,13 +218,20 @@ Kit = Rifleman
         RosterDef bad = def;
         bad.sides[2].hand[0].loadouts[0].kit = "Nobody's";
         bad.sides[2].hand[1].name = "Bo 4";
+        bad.sides[2].hand[1].loadouts[4].kit = "Rifleman";  // the same kit twice
+        RosterHandBot short_one = bad.sides[2].hand[1];
+        short_one.name = "Ann 1";
+        short_one.loadouts.resize(3);
+        bad.sides[2].hand.push_back(short_one);
         const auto problems = check_bot_roster(bad, nullptr);
-        bool kit = false, twice = false;
+        bool kit = false, twice = false, same_kit = false, three = false;
         for (const std::string& p : problems) {
             kit |= p.find("Nobody's") != std::string::npos;
             twice |= p.find("two hand-made bots are called Bo 4") != std::string::npos;
+            same_kit |= p.find("two of its loadouts are the same (Rifleman)") != std::string::npos;
+            three |= p.find("\"Ann 1\" has 3 loadouts; a bot has 5") != std::string::npos;
         }
-        CHECK(kit && twice);
+        CHECK(kit && twice && same_kit && three);
 
         // Drafting: every-match bots first, then everyone else, each member at
         // random (any one can come first or last).
@@ -242,8 +266,7 @@ Kit = Rifleman
     {
         RosterDef def = parse_bot_roster(small_roster(""));
         RosterSide& rep = def.sides[2];
-        rep.kits[0].only = {"suit_two"};
-        rep.kits[1].only = {"suit_two"};
+        for (RosterKit& kit : rep.kits) kit.only = {"suit_two"};
         rep.looks[0].names = "nobody";
         const auto problems = check_bot_roster(def, nullptr);
         bool fits = false, sig = false, style = false, only = false;
@@ -254,6 +277,37 @@ Kit = Rifleman
             only |= p.find("Only names suit_two") != std::string::npos;
         }
         CHECK(fits && sig && style && only);
+
+        // Every look needs five kits that fit it; a special unit, five of its own.
+        RosterDef few = parse_bot_roster(small_roster(""));
+        few.sides[2].kits.resize(4);
+        bool four = false;
+        for (const std::string& p : check_bot_roster(few, nullptr)) four |= p.find("only 4 kits fit it") != std::string::npos;
+        CHECK(four);
+        RosterDef special = parse_bot_roster(small_roster(""));
+        special.sides[2].looks[0].special = true;
+        special.sides[2].kits[0].only = {"suit_one"};  // its signature, its only own kit
+        bool own = false;
+        for (const std::string& p : check_bot_roster(special, nullptr)) {
+            own |= p.find("only 1 kit fits it") != std::string::npos && p.find("special unit") != std::string::npos;
+        }
+        CHECK(own);
+        // ... and with five of its own, its bots carry only those.
+        for (RosterKit& kit : special.sides[2].kits) kit.only = {"suit_one"};
+        RosterKit stranger = special.sides[2].kits[0];
+        stranger.name = "Anyone's";
+        stranger.only.clear();
+        stranger.weight = 1000;
+        special.sides[2].kits.push_back(stranger);
+        CHECK(check_bot_roster(special, nullptr).empty());
+        for (const BotProfileEntry& b : build_bot_roster(special, 2)) {
+            std::set<std::string> names;
+            for (const BotLoadoutPlan& plan : b.plans) {
+                CHECK(plan.name != "Anyone's");
+                names.insert(plan.name);
+            }
+            CHECK(names.size() == 5);
+        }
     }
 
     return swbfo::test::finish("roster_test");
