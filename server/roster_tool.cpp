@@ -4,12 +4,13 @@
 //
 //   swbfo_roster check <roster.ini> [--game <dir>] [--catalog items/swg_catalog.ini]
 //                      [--bf2-items imported_assets/items]
-//   swbfo_roster dump <roster.ini> [same] [--seed 1] [--out <file>]
+//   swbfo_roster dump <roster.ini> [same] [--out <file>]
 //
 // `check` prints what's wrong, a line each, and exits 1 if anything is.
-// `dump` writes JSON: {"problems": [...], "sides": [{faction, bots, hand,
-// looks: [{suit, count}], pool: [bot...]}], "items": {suits, weapons,
-// shields, armor}}; a file it can't read gives {"error": "..."} and exit 1.
+// `dump` writes JSON: {"problems": [...], "worn": {bot name: [each loadout's
+// worn models]}, "items": {suits, weapons, shields, wearables}, "species":
+// [...], "grades": [...]}; a file it can't read gives {"error": "..."} and
+// exit 1.
 // "-" reads the roster built into this program. Paths are relative to the
 // game folder (default: the current directory).
 #include "swbfo/core/bot_roster.h"
@@ -24,7 +25,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <map>
 #include <sstream>
 #include <string>
 
@@ -35,7 +35,7 @@ using nlohmann::json;
 
 int usage() {
     std::cerr << "usage: swbfo_roster check|dump <roster.ini | -> [--game <dir>] [--catalog items/swg_catalog.ini]\n"
-                 "                    [--bf2-items imported_assets/items] [--seed 1] [--out <file>]\n";
+                 "                    [--bf2-items imported_assets/items] [--out <file>]\n";
     return 2;
 }
 
@@ -72,7 +72,7 @@ double sustained_dps(const core::WeaponDef& w) {
 }
 
 json items_json(const core::ItemCatalog& catalog) {
-    json suits = json::object(), weapons = json::object(), shields = json::object(), armor = json::object();
+    json suits = json::object(), weapons = json::object(), shields = json::object(), wearables = json::object();
     for (const core::ItemDef& def : catalog.all()) {
         switch (def.kind) {
         case core::ItemKind::bodysuit:
@@ -106,38 +106,23 @@ json items_json(const core::ItemCatalog& catalog) {
         case core::ItemKind::deflector_shield:
             shields[def.id] = {{"name", def.display_name}, {"faction", def.faction}};
             break;
-        case core::ItemKind::armor:
-            armor[def.id] = {{"name", def.display_name}, {"slot", def.slot}};
-            break;
         default:
             break;
         }
+        // What can be worn (armor for its worth, or shown as a look).
+        if (core::is_worn_slot(def.slot)) {
+            const bool gear = core::item_fits_slot(def, def.slot, false);
+            const bool look = core::item_fits_slot(def, def.slot, true) && !def.model_path.empty();
+            if (gear || look) {
+                json species = json::array();
+                for (const core::Species sp : def.species) species.push_back(core::species_def(sp).id);
+                wearables[def.id] = {{"name", def.display_name}, {"faction", def.faction},
+                                     {"kind", core::item_kind_name(def.kind)}, {"slot", def.slot},
+                                     {"gear", gear}, {"look", look}, {"species", species}};
+            }
+        }
     }
-    return {{"suits", suits}, {"weapons", weapons}, {"shields", shields}, {"armor", armor}};
-}
-
-json bot_json(const core::BotProfileEntry& b) {
-    json loadouts = json::array();
-    for (const core::BotLoadoutPlan& p : b.plans) {
-        loadouts.push_back({{"name", p.name}, {"weapons", p.weapons}, {"shield", p.shield}, {"armor", p.armor}});
-    }
-    double height = 0.5, muscle = 0.5;
-    try {
-        const json a = json::parse(b.appearance);
-        height = a.value("height", 0.5);
-        muscle = a.value("muscle", 0.5);
-    } catch (const json::exception&) {
-    }
-    return {{"name", b.name},
-            {"look", b.look},
-            {"species", core::species_def(b.species).id},
-            {"gender", b.gender == core::Gender::female ? "female" : "male"},
-            {"height", height},
-            {"muscle", muscle},
-            {"gear_tier", b.gear_tier},
-            {"hand_made", b.hand_made},
-            {"every_match", b.every_match},
-            {"loadouts", loadouts}};
+    return {{"suits", suits}, {"weapons", weapons}, {"shields", shields}, {"wearables", wearables}};
 }
 
 } // namespace
@@ -148,14 +133,12 @@ int main(int argc, char** argv) {
     const std::string command = argv[1], roster_path = argv[2];
     if (command != "check" && command != "dump") return usage();
     std::string game = ".", catalog_path = "items/swg_catalog.ini", bf2_items = "imported_assets/items", out_path;
-    uint32_t seed = 1;
     for (int i = 3; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
         if (arg == "--game" && has) game = argv[++i];
         else if (arg == "--catalog" && has) catalog_path = argv[++i];
         else if (arg == "--bf2-items" && has) bf2_items = argv[++i];
-        else if (arg == "--seed" && has) seed = uint32_t(std::stoul(argv[++i]));
         else if (arg == "--out" && has) out_path = argv[++i];
         else return usage();
     }
@@ -189,24 +172,19 @@ int main(int argc, char** argv) {
         return problems.empty() ? 0 : 1;
     }
 
-    const std::vector<core::BotProfileEntry> roster = core::build_bot_roster(def, seed);
-    json sides = json::array();
-    for (const core::RosterSide& side : def.sides) {
-        json pool = json::array();
-        std::map<std::string, int> counts;
-        for (const core::BotProfileEntry* b : core::roster_for_faction(roster, side.faction)) {
-            pool.push_back(bot_json(*b));
-            if (!b->hand_made) ++counts[b->look];
-        }
-        json looks = json::array();
-        for (const core::RosterLook& look : side.looks) looks.push_back({{"suit", look.suit}, {"count", counts[look.suit]}});
-        sides.push_back({{"faction", side.faction},
-                         {"bots", side.bots},
-                         {"hand", side.hand.size()},
-                         {"looks", looks},
-                         {"pool", pool}});
+    // Each bot's worn models, loadout by loadout: what a battle shows it in.
+    json worn = json::object();
+    for (const core::BotProfileEntry& b : core::build_bot_roster(def)) {
+        worn[b.name] = core::build_bot_loadouts(b, &catalog).worn;
     }
-    const json out = {{"problems", problems}, {"sides", sides}, {"items", items_json(catalog)}};
+    json species = json::array();
+    for (const core::SpeciesDef& sp : core::all_species()) {
+        species.push_back({{"id", sp.id}, {"name", sp.display_name}});
+    }
+    json grades = json::array();
+    for (int g = 0; g < core::item_grade_count; ++g) grades.push_back(core::item_grade_name(core::ItemGrade(g)));
+    const json out = {{"problems", problems}, {"worn", worn}, {"items", items_json(catalog)}, {"species", species},
+                      {"grades", grades}};
     if (!emit(out.dump() + "\n")) {
         std::cerr << "couldn't write " << out_path << "\n";
         return 1;

@@ -248,6 +248,26 @@ std::string text_at(sqlite3_stmt* stmt, int column) {
 
 // --- One battle ----------------------------------------------------------
 
+// A bot's gear on the 0..1 scale its grade was drawn on before bots were
+// written out (Flawed under 0.4, Standard to 0.6, Fine to 0.8): the mean of
+// its items' grades, each at the middle of its band.
+double gear_tier_of(const core::BotProfileEntry& e) {
+    double sum = 0;
+    int n = 0;
+    const auto add = [&](const core::BotItem& it) {
+        if (it.id.empty()) return;
+        constexpr double mid[] = {0.325, 0.5, 0.7, 0.875, 0.95};
+        sum += mid[std::min<size_t>(size_t(it.grade), 4)];
+        ++n;
+    };
+    for (const core::BotLoadoutPlan& p : e.plans) {
+        for (const core::BotItem& w : p.weapons) add(w);
+        add(p.shield);
+        for (const core::BotItem& a : p.armor) add(a);
+    }
+    return n ? sum / n : 0.5;
+}
+
 struct Participant {
     std::string name;
     int team = -1;
@@ -1093,8 +1113,9 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 part.name = p.name;
                 part.team = p.team;
                 if (const auto it = by_name.find(p.name); it != by_name.end() && it->second->entry) {
-                    part.look = it->second->entry->look;
-                    part.gear_tier = it->second->entry->gear_tier;
+                    const core::BotProfileEntry& e = *it->second->entry;
+                    part.look = e.plans.empty() ? std::string() : e.plans.front().suit;
+                    part.gear_tier = gear_tier_of(e);
                 }
                 part.kills = p.kills;
                 part.deaths = p.deaths;

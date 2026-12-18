@@ -1,20 +1,47 @@
-# Writes the bot roster (game/items/bot_roster.ini) into a C++ source as bytes,
-# so the game and server carry the roster they were built with
+# Writes the bot roster (game/items/bot_roster.ini) into a C++ source, so the
+# game and server carry the roster they were built with
 # (core/src/bot_roster.cpp: stock_roster_text). Run by core/CMakeLists.txt's
 # custom command whenever the file changes:
 #   cmake -DINPUT=<bot_roster.ini> -DOUTPUT=<bot_roster_data.cpp> -P embed_roster.cmake
-file(READ "${INPUT}" hex HEX)
-string(LENGTH "${hex}" hex_length)
-math(EXPR size "${hex_length} / 2")
-string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
-# (Lines of 16 bytes.)
-string(REGEX REPLACE "(0x[0-9a-f][0-9a-f],(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],))" "\\1\n" bytes "${bytes}")
-set(text "// Written by core/embed_roster.cmake from game/items/bot_roster.ini: don't edit.\n#include <cstddef>\n\nnamespace swbfo::core {\nextern const unsigned char bot_roster_ini[];\nextern const size_t bot_roster_ini_size;\nconst unsigned char bot_roster_ini[] = {\n${bytes}0x00};\nconst size_t bot_roster_ini_size = ${size};\n} // namespace swbfo::core\n")
+# The file is a couple of megabytes: it goes in as raw string literals of
+# whole lines, each under 12000 bytes (MSVC takes no literal over 16380).
+file(READ "${INPUT}" text)
+string(FIND "${text}" ")swbfo\"" clash)
+if(NOT clash EQUAL -1)
+  message(FATAL_ERROR "${INPUT} holds )swbfo\", which ends the literal it's written in")
+endif()
+string(LENGTH "${text}" size)
+set(pos 0)
+set(count 0)
+set(parts "")
+while(pos LESS size)
+  math(EXPR left "${size} - ${pos}")
+  if(left GREATER 12000)
+    string(SUBSTRING "${text}" ${pos} 12000 piece)
+    string(FIND "${piece}" "\n" cut REVERSE)
+    if(cut LESS 0)
+      set(len 12000)
+    else()
+      math(EXPR len "${cut} + 1")
+    endif()
+  else()
+    set(len ${left})
+  endif()
+  string(SUBSTRING "${text}" ${pos} ${len} piece)
+  string(APPEND parts "R\"swbfo(${piece})swbfo\",\n")
+  math(EXPR pos "${pos} + ${len}")
+  math(EXPR count "${count} + 1")
+endwhile()
+if(count EQUAL 0)
+  set(parts "\"\",\n")
+  set(count 1)
+endif()
+set(out "// Written by core/embed_roster.cmake from game/items/bot_roster.ini: don't edit.\n#include <cstddef>\n\nnamespace swbfo::core {\nextern const char* const bot_roster_parts[];\nextern const size_t bot_roster_part_count;\nconst char* const bot_roster_parts[] = {\n${parts}};\nconst size_t bot_roster_part_count = ${count};\n} // namespace swbfo::core\n")
 # Only when it changed: an unchanged file doesn't rebuild what includes it.
 if(EXISTS "${OUTPUT}")
   file(READ "${OUTPUT}" old)
-  if(old STREQUAL text)
+  if(old STREQUAL out)
     return()
   endif()
 endif()
-file(WRITE "${OUTPUT}" "${text}")
+file(WRITE "${OUTPUT}" "${out}")

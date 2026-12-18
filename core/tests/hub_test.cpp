@@ -887,9 +887,9 @@ void test_stock_bot_roster() {
     }
     ItemCatalog catalog;
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
-    const auto roster = build_stock_bot_roster(7);
-    size_t pool_bots = 0;  // (each side's generated bots and its hand-made ones)
-    for (const RosterSide& side : stock_roster_def().sides) pool_bots += size_t(side.bots) + side.hand.size();
+    const auto roster = build_stock_bot_roster();
+    size_t pool_bots = 0;  // (every bot, written out)
+    for (const RosterSide& side : stock_roster_def().sides) pool_bots += side.bots.size();
     CHECK(roster.size() == pool_bots);
     std::set<std::string> names;
     for (const BotProfileEntry& b : roster) names.insert(b.name);
@@ -904,7 +904,7 @@ void test_stock_bot_roster() {
     for (std::string_view faction : playable_factions) {
         const auto pool = roster_for_faction(roster, faction);
         const RosterSide* side = stock_roster_def().side(faction);
-        CHECK(side != nullptr && pool.size() == size_t(side->bots) + side->hand.size());
+        CHECK(side != nullptr && pool.size() == side->bots.size());
         std::set<std::string> looks;
         int blades = 0;
         for (const BotProfileEntry* b : pool) {
@@ -912,23 +912,25 @@ void test_stock_bot_roster() {
             const BotLoadouts built = build_bot_loadouts(*b, &catalog);
             CHECK(built.loadouts.size() == size_t(max_character_loadouts));
             CHECK(built.worn.size() == size_t(max_character_loadouts));
-            // Its side's bodysuit, the same on every loadout: never plain
-            // clothes (a stormtrooper in a brown tunic) or bare armor.
-            const ItemDef* suit = catalog.find(b->look);
-            CHECK(suit != nullptr && suit->slot == "full_body" && suit->faction == b->faction);
-            looks.insert(b->look);
             for (size_t i = 0; i < built.worn.size(); ++i) {
-                const std::string& worn = built.worn[i];
-                CHECK(worn == built.worn[0]);
-                CHECK(suit != nullptr && worn == "override:" + suit->model_path);
-                CHECK(built.loadouts[i].name == b->plans[i].name);
+                const BotLoadoutPlan& plan = b->plans[i];
+                // In its bodysuit, where it has one (its side's).
+                if (!plan.suit.empty()) {
+                    const ItemDef* suit = catalog.find(plan.suit);
+                    CHECK(suit != nullptr && suit->slot == "full_body" && suit->faction == b->faction);
+                    CHECK(suit != nullptr && built.worn[i] == "override:" + suit->model_path);
+                    looks.insert(plan.suit);
+                }
+                CHECK(!built.worn[i].empty());
+                CHECK(built.loadouts[i].name == plan.name);
                 CHECK(built.loadouts[i].unified_standard_ammo < 0);
                 CHECK(built.loadouts[i].unified_heavy_ammo < 0);
                 // Every weapon there, and its side's.
                 for (size_t slot = 0; slot < 3; ++slot) {
+                    if (plan.weapons[slot].id.empty()) continue;
                     CHECK(weapon_in_slot(built.loadouts[i], int(slot)) != nullptr);
-                    const ItemDef* def = catalog.find(b->plans[i].weapons[slot]);
-                    // A melee kit's blade: Galaxies' own, anyone's (its primary).
+                    const ItemDef* def = catalog.find(plan.weapons[slot].id);
+                    // A melee loadout's blade: Galaxies' own, anyone's (its primary).
                     if (def != nullptr && slot == 0 && is_melee_archetype(def->archetype)) {
                         ++blades;
                         continue;
@@ -948,55 +950,22 @@ void test_stock_bot_roster() {
         CHECK(looks.size() >= 4);  // a mix of Battlefront's looks
         CHECK(blades > 0);  // some carry a melee weapon as their main one (the user's, 2026-12-16)
     }
-    // A B1 in a Battlefront class's markings carries that class's kit first.
-    {
-        const std::map<std::string, std::string> class_kit{{"suit_cis_assault_droid", "Rocket Droid"},
-                                                           {"suit_cis_assassin_droid", "Assassin Droid"},
-                                                           {"suit_cis_engineer_droid", "Engineer Droid"}};
-        std::set<std::string> seen;
-        for (const BotProfileEntry* b : roster_for_faction(roster, "separatists")) {
-            if (const auto it = class_kit.find(b->look); it != class_kit.end()) {
-                seen.insert(b->look);
-                CHECK(!b->plans.empty() && b->plans[0].name == it->second);
-            }
-        }
-        CHECK(seen.size() == class_kit.size());
-    }
-    // A droideka carries only its own kits (never a B1's rifle) and its own
-    // shield, five different ones as everyone has.
+    // A droideka carries its own twin blasters and shield.
     {
         size_t droidekas = 0;
         for (const BotProfileEntry* b : roster_for_faction(roster, "separatists")) {
-            if (b->look != "suit_cis_droideka") continue;
-            ++droidekas;
             for (const BotLoadoutPlan& plan : b->plans) {
-                CHECK(plan.name.starts_with("Droideka") && plan.weapons[0] == "wp_bf2_cis_droideka_repeater");
-                CHECK(plan.shield == "psg_droideka");
+                if (plan.suit != "suit_cis_droideka") continue;
+                ++droidekas;
+                CHECK(plan.weapons[0].id == "wp_bf2_cis_droideka_repeater" && plan.shield.id == "psg_droideka");
             }
         }
         CHECK(droidekas >= 3);
     }
-    // Everyone's five loadouts are all different, and a special unit's all
-    // its own (a Super Battle Droid never carries a B1's rifle).
-    {
-        const std::map<std::string, std::string> own{{"suit_cis_sbdroid", "Super Battle Droid"},
-                                                     {"suit_cis_magnaguard", "MagnaGuard"},
-                                                     {"suit_cis_geonosian", "Geonosian"},
-                                                     {"suit_all_wookiee", "Wookiee"},
-                                                     {"suit_rep_kashyyyk_wookiee", "Wookiee"}};
-        for (const BotProfileEntry& b : roster) {
-            std::set<std::string> kits;
-            for (const BotLoadoutPlan& plan : b.plans) kits.insert(plan.name);
-            CHECK(kits.size() == size_t(max_character_loadouts));
-            if (const auto it = own.find(b.look); it != own.end()) {
-                for (const BotLoadoutPlan& plan : b.plans) CHECK(plan.name.find(it->second) != std::string::npos);
-            }
-        }
-    }
-    // The same seed, the same bots, built the same.
-    const auto again = build_stock_bot_roster(7);
+    // Built the same every time.
+    const auto again = build_stock_bot_roster();
     CHECK(again.size() == roster.size() && again.back().name == roster.back().name &&
-          again.back().look == roster.back().look);
+          again.back().plans == roster.back().plans);
     const BotLoadouts first = build_bot_loadouts(roster.back(), &catalog);
     const BotLoadouts second = build_bot_loadouts(again.back(), &catalog);
     CHECK(first.worn == second.worn && first.loadouts[0].gear.size() == second.loadouts[0].gear.size());
@@ -1024,7 +993,7 @@ void test_stock_bot_roster() {
                     // the launchers, and the jet trooper's EMP launcher (its
                     // ion charges home on vehicles too, though it's no rocket
                     // launcher, so it doesn't count as one here).
-                    const std::string& primary = b->plans[i].weapons[0];
+                    const std::string& primary = b->plans[i].weapons[0].id;
                     const bool anti_vehicle = anti_vehicle_loadout(built.loadouts[i]);
                     const bool rockets = launchers.contains(primary);
                     if (anti_vehicle != (rockets || primary == "wp_bf2_rep_emp_launcher")) {
@@ -1040,7 +1009,7 @@ void test_stock_bot_roster() {
                     ++with;
                 } else {
                     ++without;
-                    CHECK(b->look == "suit_cis_droideka");
+                    CHECK(!b->plans.empty() && b->plans[0].suit == "suit_cis_droideka");
                 }
             }
             std::printf("stock bots, %s: %zu of %zu with a rocket launcher; %zu of %zu loadouts\n",
