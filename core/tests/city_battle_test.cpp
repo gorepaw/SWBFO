@@ -1951,6 +1951,120 @@ void test_enemy_hangar_summon() {
     std::filesystem::remove_all(dir);
 }
 
+// Bug report 87: the health and ammo droids aboard a city battle's capital
+// ships resupply whoever stands by them, any side's, as in a queued battle.
+void test_city_ship_droids() {
+    if (!space_maps()) return;
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    // A rifle with so many clips and grenades: ammunition a droid gives back.
+    Loadout kit;
+    kit.name = "trooper";
+    WeaponDef rifle;
+    rifle.ammo = 5;
+    rifle.rounds_per_clip = 50;
+    WeaponDef grenade;
+    grenade.projectile = Projectile::grenade;
+    grenade.ammo = 3;
+    grenade.rounds_per_clip = 1;
+    kit.weapons[primary_slot] = rifle;
+    kit.weapons[secondary_slot] = grenade;
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.loadout = kit;
+    GameServer server{server_link, world, config, &store};
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    ClientConfig cc{.server = server_at, .name = "Pip"};
+    cc.loadout = kit;
+    GameClient pip{link, world, cc};
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            pip.update(now);
+        }
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    // Their droids, aboard each (Battlefront's space maps put them in the hangars).
+    std::optional<PowerupStation> ammo, health;
+    int ammo_side = -1;
+    for (const CityShip& ship : ships) {
+        int a = 0, h = 0;
+        for (const PowerupStation& d : ship.powerups) {
+            CHECK(ship.ship.contains(d.position + Vec3{0, 1, 0}));
+            a += d.ammo > 0;
+            h += d.health > 0;
+            if (d.ammo > 0 && !ammo && ship.side != 3) {
+                ammo = d;
+                ammo_side = ship.side;
+            }
+            if (d.health > 0 && !health) health = d;
+        }
+        std::printf("  city ship %d: %zu droids (%d ammo, %d health)\n", ship.side, ship.powerups.size(), a, h);
+    }
+    CHECK(ammo.has_value() && health.has_value());
+    if (!ammo) return;
+    server.start_city_battle(setup, std::move(ships));
+    run(1.5);
+    // Pip fights for the Separatists; by another side's ammo droid, spent.
+    pip.service(net::ServiceRequest::battle_side, "", 3, 0);
+    run(0.5);
+    pip.request_spawn(0, city_hangar_spawn);
+    run(0.5);
+    CHECK(server.alive(pip.entity_id()));
+    MoveState spent = *server.state_of(pip.entity_id());
+    spent.position = ammo->position + Vec3{0.8, 0.2, 0};
+    spent.velocity = {};
+    spent.combat.weapons[primary_slot].reserve = 0;
+    spent.combat.weapons[secondary_slot].rounds = 0;
+    spent.combat.weapons[secondary_slot].reserve = 0;
+    server.set_state(pip.entity_id(), spent);
+    run(0.1);
+    const int start = server.state_of(pip.entity_id())->combat.weapons[primary_slot].reserve;
+    run(ammo->delay * 2 + 0.5);
+    const MoveState* topped = server.state_of(pip.entity_id());
+    CHECK(topped != nullptr);
+    if (topped == nullptr) return;
+    std::printf("  by side %d's ammo droid (every %.1f s): reserve %d -> %d, grenades %d\n", ammo_side, ammo->delay, start,
+                topped->combat.weapons[primary_slot].reserve,
+                topped->combat.weapons[secondary_slot].rounds + topped->combat.weapons[secondary_slot].reserve);
+    CHECK(topped->combat.weapons[primary_slot].reserve > start);
+    CHECK(topped->combat.weapons[secondary_slot].rounds + topped->combat.weapons[secondary_slot].reserve > 0);
+    // Away from it: nothing more.
+    MoveState away = *topped;
+    away.position = ammo->position + Vec3{40, 0.2, 0};
+    away.combat.weapons[primary_slot].reserve = 0;
+    server.set_state(pip.entity_id(), away);
+    run(ammo->delay * 2 + 0.5);
+    {
+        const Vec3 at = server.state_of(pip.entity_id())->position;
+        bool reached = false;
+        for (const CityShip& ship : server.city_ships()) {
+            for (const PowerupStation& d : ship.powerups) reached = reached || (d.ammo > 0 && d.reaches(at));
+        }
+        if (!reached) CHECK(server.state_of(pip.entity_id())->combat.weapons[primary_slot].reserve == 0);
+    }
+    server.end_city_battle();
+    run(0.5);
+}
+
 class TestNetwork : public HubNetwork {
 public:
     explicit TestNetwork(net::LoopbackHub& hub) : hub_(hub) {}
@@ -2653,6 +2767,7 @@ int main() {
     test_town_city_ships();
     test_city_ship_server();
     test_enemy_hangar_summon();
+    test_city_ship_droids();
     test_city_fleet();
     test_hub_schedule();
     test_hub_next_battle();

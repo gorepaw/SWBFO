@@ -364,6 +364,7 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
         if (field.vehicles[size_t(c)].kind != VehicleKind::turret) continue;
         out.turrets.push_back({spawn.name, field.vehicles[size_t(c)].name, spawn.position, spawn.yaw});
     }
+    out.powerups = field.powerups;  // (placed with it by lift_capital_ship)
     out.collision.reserve(collision.triangles.size());
     for (MapCollision::Triangle t : collision.triangles) {
         if (t.part != 0) {

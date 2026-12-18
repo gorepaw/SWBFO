@@ -2557,6 +2557,9 @@ private:
     double next_city_changed_at_ = -1e9;     // perk_clock(); never set: not sent
     // Anyone aboard a city ship as it goes, set down on the ground under it.
     void land_city_ship_riders();
+    // The city ships' health and ammo droids (bug report 87): a match's
+    // rules (Conquest's PowerupStation), each tick.
+    void resupply_at_city_droids(double dt);
     std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)
     std::map<uint64_t, int> city_sides_;     // its players' characters -> the side each fought for (no rejoining)
     void city_bot_joined(Client& joined, Vec3& spawn);

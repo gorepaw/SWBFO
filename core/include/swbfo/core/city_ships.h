@@ -74,6 +74,9 @@ struct CityShip {
     std::vector<TurretMainframe> turret_mainframes, destroy_turrets;
     // Its automated guns (step 2): the space map's turrets aboard it.
     std::vector<CityTurret> turrets;
+    // Its health and ammo droids (bug report 87), in game space: the space
+    // map's aboard it, resupplying whoever stands by them as in a match.
+    std::vector<PowerupStation> powerups;
 };
 
 // Lifts `side`'s ship out of `space` (city_ship_battlefield's, loaded) to

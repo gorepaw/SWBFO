@@ -866,6 +866,30 @@ void GameServer::update_city_battle(double dt) {
     city_battle_->set_fighters(fighters);
     if (city_fleet_ && live) city_fleet_->mend(dt);  // (shields growing back)
     city_battle_events(city_battle_->step(dt, units));
+    if (city_battle_) resupply_at_city_droids(dt);
 }
+
+// Bug report 87: the health and ammo droids aboard a city battle's capital
+// ships work as in a queued battle (GameServer::update's match loop): every
+// `delay` seconds (each droid its own), whoever stands within its reach, any
+// side's (Battlefront's droids serve everyone), gets its health and a step
+// of their ammunition (droid_ammo_step of the full load) back. A spectator
+// gets nothing. (They can't be shot down here: a match's droid health isn't
+// kept for the open world.)
+void GameServer::resupply_at_city_droids(double dt) {
+    for (const CityShip& ship : city_ships_) {
+        for (const PowerupStation& station : ship.powerups) {
+            if (station.delay <= 0) continue;
+            const double now = tick_ * dt / station.delay;
+            if (std::floor(now) == std::floor(now - dt / station.delay)) continue;
+            for (Client& c : clients_) {
+                if (c.life != Life::alive || c.spectating || !station.reaches(c.state.position)) continue;
+                heal(c, station.health);
+                resupply(c.state, loadout_of(c), std::min(station.ammo, droid_ammo_step));
+            }
+        }
+    }
+}
+
 
 }  // namespace swbfo::core
