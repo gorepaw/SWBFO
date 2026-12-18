@@ -119,7 +119,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.damage = 65;
         w.vehicle_factor = 0.1;
         w.building_factor = 0.1;  // (Battlefront's BuildingScale)
-        w.shield_factor = 0.25;
+        shield_trade(w, 0.25);  // (Battlefront's ShieldScale)
         w.bolt_speed = 2000;
         w.bolt_life = 0.1;
         w.damage_transition_period = 0.1;
@@ -257,7 +257,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.damage = 25;
         w.vehicle_factor = 0.1;
         w.building_factor = 0.1;  // (Battlefront's BuildingScale)
-        w.shield_factor = 0.25;
+        shield_trade(w, 0.25);  // (Battlefront's ShieldScale)
         w.bolt_speed = 20000;
         w.bolt_gravity = 0.1;
         w.bolt_life = 0.05;
@@ -894,28 +894,97 @@ void apply_bolt_color(WeaponDef& target, std::string_view color_name) {
     }
 }
 
-// What an item (a weapon, or the ammo it fires) adds to a weapon beyond its
-// damage, rate, heat and spread: bolt speed, headshots and crits, damage to
-// vehicles and shields, handling, and its hits' effect.
-void apply_item_extras(WeaponDef& w, const ItemDef& def, const HitEffect* effect) {
-    if (const double v = std::max(0.1, def.velocity_mult); v != 1.0 && w.projectile != Projectile::grenade &&
-                                                         w.projectile != Projectile::melee) {
-        w.bolt_speed *= v;
-        w.bolt_life /= v;  // as far as before, sooner
-        w.damage_transition_delay /= v;
-        w.damage_transition_period /= v;
-    }
-    w.headshot_multiplier *= std::max(0.0, def.headshot_mult);
-    w.crit_chance = std::clamp(w.crit_chance + def.crit_chance, 0.0, 1.0);
-    if (def.crit_mult > 0) w.crit_multiplier = def.crit_mult;
-    w.vehicle_factor *= std::max(0.0, def.vehicle_mult);
-    w.explosion_vehicle_factor *= std::max(0.0, def.vehicle_mult);
-    w.shield_factor *= std::max(0.0, def.shield_mult);
-    w.swap_time *= std::max(0.0, def.swap_mult);
-    if (def.recoil >= 0) w.recoil = def.recoil;
-    w.aim_speed *= std::max(0.1, def.aim_speed_mult);
-    if (effect != nullptr) w.hit_effect = *effect;
+void scale_damage(WeaponDef& w, double v) {
+    w.damage *= v;
+    if (w.damage_final > 0) w.damage_final *= v;
+    w.explosion_damage *= v;
+    w.cone_max_damage *= v;
 }
+
+using Knob = WeaponKnob;
+using Combine = WeaponKnob::Combine;
+// In the order resolve_weapon applies them: what's set outright first (a
+// Spread before SpreadMult scales it, a MeleeRange before RangeMult).
+const std::array knobs{
+    Knob{"Spread", "Spread (degrees)", &ItemDef::spread, Combine::set, -1, 0, false,
+         [](WeaponDef& w, double v) { w.yaw_spread = w.pitch_spread = std::max(0.0, v); }},
+    Knob{"SpreadPerShot", "Spread per shot (degrees)", &ItemDef::spread_per_shot, Combine::set, -1, 0, false,
+         [](WeaponDef& w, double v) { w.spread_per_shot = std::max(0.0, v); }},
+    Knob{"MeleeRange", "Reach (m)", &ItemDef::melee_range, Combine::set, 0, 0, true,
+         [](WeaponDef& w, double v) { w.melee_range = v; }},
+    Knob{"MeleeArc", "Swing arc (degrees)", &ItemDef::melee_arc, Combine::set, 0, 0, true,
+         [](WeaponDef& w, double v) { w.melee_arc = v; }},
+    Knob{"MeleeLunge", "Lunge (m)", &ItemDef::melee_lunge, Combine::set, 0, 0, true,
+         [](WeaponDef& w, double v) { w.melee_lunge = v; }},
+    Knob{"MeleeStagger", "Stagger (s)", &ItemDef::melee_stagger, Combine::set, 0, 0, true,
+         [](WeaponDef& w, double v) { w.melee_stagger = v; }},
+    Knob{"ShieldDisrupt", "Shield disruption (s)", &ItemDef::shield_disrupt, Combine::set, 0, 0, true,
+         [](WeaponDef& w, double v) { w.shield_disrupt = v; }},
+    Knob{"CritMult", "Critical damage", &ItemDef::crit_mult, Combine::set, 0, 0, true,
+         [](WeaponDef& w, double v) { w.crit_multiplier = v; }},
+    Knob{"Recoil", "Recoil (degrees)", &ItemDef::recoil, Combine::set, -1, 0, false,
+         [](WeaponDef& w, double v) { w.recoil = std::max(0.0, v); }},
+    Knob{"DamageMult", "Damage", &ItemDef::damage_mult, Combine::multiply, 1, 1, true, scale_damage},
+    Knob{"RateMult", "Fire rate", &ItemDef::rate_mult, Combine::multiply, 1, 1, true,
+         [](WeaponDef& w, double v) { w.shot_delay /= std::max(0.1, v); }},
+    Knob{"HeatMult", "Heat per shot", &ItemDef::heat_mult, Combine::multiply, 1, -0.3, false,
+         [](WeaponDef& w, double v) { w.heat_per_shot *= v; }},
+    Knob{"SpreadMult", "Spread", &ItemDef::spread_mult, Combine::multiply, 1, -0.35, false,
+         [](WeaponDef& w, double v) {
+             w.yaw_spread *= v;
+             w.pitch_spread *= v;
+             w.spread_per_shot *= v;
+         }},
+    Knob{"RangeMult", "Range", &ItemDef::range_mult, Combine::multiply, 1, 0.35, true,
+         [](WeaponDef& w, double v) {
+             if (w.projectile == Projectile::grenade) {
+                 // A thrown or placed explosive goes off by its fuse or
+                 // trigger: its range is its blast's.
+                 w.explosion_inner *= v;
+                 w.explosion_outer *= v;
+                 w.push_inner *= v;
+                 w.push_outer *= v;
+             } else if (w.projectile == Projectile::cone) {
+                 w.cone_length *= v;  // a cone's reach
+             } else {
+                 w.bolt_life *= v;
+             }
+             if (w.projectile == Projectile::melee) w.melee_range *= v;
+             w.damage_transition_delay *= v;
+         }},
+    Knob{"ClipMult", "Clip", &ItemDef::clip_mult, Combine::multiply, 1, 0.15, true,
+         [](WeaponDef& w, double v) {
+             if (w.rounds_per_clip > 0) w.rounds_per_clip = std::max(1, int(std::lround(w.rounds_per_clip * v)));
+         }},
+    Knob{"ReloadMult", "Reload time", &ItemDef::reload_mult, Combine::multiply, 1, -0.15, false,
+         [](WeaponDef& w, double v) { w.reload_time *= v; }},
+    Knob{"VelocityMult", "Bolt speed", &ItemDef::velocity_mult, Combine::multiply, 1, 0.1, true,
+         [](WeaponDef& w, double v) {
+             if (w.projectile == Projectile::grenade || w.projectile == Projectile::melee) return;
+             v = std::max(0.1, v);  // faster bolts, as far
+             w.bolt_speed *= v;
+             w.bolt_life /= v;
+             w.damage_transition_delay /= v;
+             w.damage_transition_period /= v;
+         }},
+    Knob{"HeadshotMult", "Headshots", &ItemDef::headshot_mult, Combine::multiply, 1, 0.25, true,
+         [](WeaponDef& w, double v) { w.headshot_multiplier *= std::max(0.0, v); }},
+    Knob{"CritChance", "Critical chance", &ItemDef::crit_chance, Combine::add, 0, 0, true,
+         [](WeaponDef& w, double v) { w.crit_chance = std::clamp(w.crit_chance + v, 0.0, 1.0); }},
+    Knob{"VehicleMult", "Vs vehicles", &ItemDef::vehicle_mult, Combine::multiply, 1, 0.1, true,
+         [](WeaponDef& w, double v) {
+             w.vehicle_factor *= std::max(0.0, v);
+             w.explosion_vehicle_factor *= std::max(0.0, v);
+         }},
+    Knob{"ShieldMult", "Vs shields", &ItemDef::shield_mult, Combine::multiply, 1, 0.15, true,
+         [](WeaponDef& w, double v) { w.shield_factor *= std::max(0.0, v); }},
+    Knob{"ArmorMult", "Vs armor", &ItemDef::armor_mult, Combine::multiply, 1, 0.15, true,
+         [](WeaponDef& w, double v) { w.armor_factor *= std::max(0.0, v); }},
+    Knob{"SwapMult", "Swap time", &ItemDef::swap_mult, Combine::multiply, 1, -0.05, false,
+         [](WeaponDef& w, double v) { w.swap_time *= std::max(0.0, v); }},
+    Knob{"AimSpeedMult", "Aim speed", &ItemDef::aim_speed_mult, Combine::multiply, 1, 0.05, true,
+         [](WeaponDef& w, double v) { w.aim_speed *= std::max(0.1, v); }},
+};
 
 } // namespace
 
@@ -1227,18 +1296,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             if (*m != "front") throw std::runtime_error(where + " (" + def.id + "): ModelMuzzle is front");
             def.model_add_muzzle = true;
         }
-        def.damage_mult = s.number("DamageMult", 1.0);
-        def.rate_mult = s.number("RateMult", 1.0);
-        def.heat_mult = s.number("HeatMult", 1.0);
-        def.spread_mult = s.number("SpreadMult", 1.0);
-        def.range_mult = s.number("RangeMult", 1.0);
-        def.clip_mult = s.number("ClipMult", 1.0);
-        def.reload_mult = s.number("ReloadMult", 1.0);
-        def.melee_range = s.number("MeleeRange", 0.0);
-        def.melee_arc = s.number("MeleeArc", 0.0);
-        def.melee_lunge = s.number("MeleeLunge", 0.0);
-        def.melee_stagger = s.number("MeleeStagger", 0.0);
-        def.shield_disrupt = s.number("ShieldDisrupt", 0.0);
+        for (const WeaponKnob& k : knobs) def.*k.field = s.number(k.key, k.neutral);  // (weapon_knobs)
         def.trap_shots = std::max(0, int(s.number("TrapShots", 0)));
         def.gadget = s.get("Gadget").value_or("");
         if (def.kind == ItemKind::weapon && def.archetype == WeaponArchetype::gadget &&
@@ -1246,15 +1304,6 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             throw std::runtime_error(where + " (" + def.id + "): a gadget needs Gadget = detpack, timebomb, turret, "
                                      "drone, dispenser, repair or cloak");
         }
-        def.velocity_mult = s.number("VelocityMult", 1.0);
-        def.headshot_mult = s.number("HeadshotMult", 1.0);
-        def.crit_chance = s.number("CritChance", 0.0);
-        def.crit_mult = s.number("CritMult", 0.0);
-        def.vehicle_mult = s.number("VehicleMult", 1.0);
-        def.shield_mult = s.number("ShieldMult", 1.0);
-        def.swap_mult = s.number("SwapMult", 1.0);
-        def.recoil = s.number("Recoil", -1.0);
-        def.aim_speed_mult = s.number("AimSpeedMult", 1.0);
         def.hit_effect = s.get("OnHit").value_or("");
         if (const auto sp = s.get("Species")) {
             std::stringstream names(*sp);
@@ -1949,21 +1998,7 @@ ItemDef ItemCatalog::tuned(const ItemDef& def, const ItemInstance& inst) const {
     }
     if (mods.empty()) return out;
     if (def.kind == ItemKind::weapon) {
-        for (const ItemDef* m : mods) {
-            out.damage_mult *= m->damage_mult;
-            out.rate_mult *= m->rate_mult;
-            out.heat_mult *= m->heat_mult;
-            out.spread_mult *= m->spread_mult;
-            out.range_mult *= m->range_mult;
-            out.clip_mult *= m->clip_mult;
-            out.reload_mult *= m->reload_mult;
-            out.velocity_mult *= m->velocity_mult;
-            out.headshot_mult *= m->headshot_mult;
-            out.vehicle_mult *= m->vehicle_mult;
-            out.shield_mult *= m->shield_mult;
-            out.swap_mult *= m->swap_mult;
-            out.aim_speed_mult *= m->aim_speed_mult;
-        }
+        for (const ItemDef* m : mods) combine_knobs(out, *m);
     } else if (def.kind == ItemKind::armor) {
         // Each module moves a share of the piece's typed resistance to its
         // own spread: the class budget stays whole.
@@ -2025,21 +2060,53 @@ bool species_can_use(const ItemDef& def, Species species) {
     return def.species.empty() || std::find(def.species.begin(), def.species.end(), species) != def.species.end();
 }
 
+std::span<const WeaponKnob> weapon_knobs() { return knobs; }
+
+const WeaponKnob& weapon_knob(std::string_view key) {
+    for (const WeaponKnob& k : knobs) {
+        if (k.key == key) return k;
+    }
+    throw std::runtime_error("no weapon knob " + std::string(key));
+}
+
+bool knob_set(const ItemDef& def, const WeaponKnob& knob) { return def.*knob.field != knob.neutral; }
+
+void combine_knobs(ItemDef& into, const ItemDef& layer) {
+    for (const WeaponKnob& k : knobs) {
+        switch (k.combine) {
+        case WeaponKnob::Combine::multiply: into.*k.field *= layer.*k.field; break;
+        case WeaponKnob::Combine::add: into.*k.field += layer.*k.field; break;
+        case WeaponKnob::Combine::set:
+            if (knob_set(layer, k)) into.*k.field = layer.*k.field;
+            break;
+        }
+    }
+}
+
+void apply_knobs(WeaponDef& weapon, const ItemDef& def) {
+    for (const WeaponKnob& k : knobs) {
+        if (knob_set(def, k)) k.apply(weapon, def.*k.field);
+    }
+}
+
+void apply_weapon_knob(WeaponDef& weapon, std::string_view key, double value) {
+    const WeaponKnob& k = weapon_knob(key);
+    if (value != k.neutral) k.apply(weapon, value);
+}
+
 bool is_generic_ammo(const ItemDef& def) {
     return def.kind == ItemKind::ammo && def.hit_effect.empty() && !def.damage_type && def.bolt_color_name.empty() &&
-           def.damage_mult == 1.0 && def.rate_mult == 1.0 && def.heat_mult == 1.0 && def.spread_mult == 1.0 &&
-           def.velocity_mult == 1.0 && def.headshot_mult == 1.0 && def.vehicle_mult == 1.0 &&
-           def.shield_mult == 1.0 && def.crit_chance == 0.0;
+           std::none_of(knobs.begin(), knobs.end(), [&](const WeaponKnob& k) { return knob_set(def, k); });
 }
 
 double sidegrade_score(const ItemDef& d) {
     const auto pw = [](double v, double e) { return std::pow(std::max(v, 0.01), e); };
+    double s = 1;
+    for (const WeaponKnob& k : knobs) {
+        if (k.score_weight != 0) s *= pw(d.*k.field, k.score_weight);
+    }
     const double crit_mult = d.crit_mult > 0 ? d.crit_mult : WeaponDef{}.crit_multiplier;
-    double s = d.damage_mult * (1 + d.crit_chance * (crit_mult - 1)) * d.rate_mult;
-    s *= pw(d.spread_mult, -0.35) * pw(d.range_mult, 0.35) * pw(d.heat_mult, -0.3);
-    s *= pw(d.clip_mult, 0.15) * pw(d.reload_mult, -0.15) * pw(d.velocity_mult, 0.1);
-    s *= pw(d.headshot_mult, 0.25) * pw(d.vehicle_mult, 0.1) * pw(d.shield_mult, 0.15);
-    s *= pw(d.swap_mult, -0.05) * pw(d.aim_speed_mult, 0.05);
+    s *= 1 + d.crit_chance * (crit_mult - 1);
     if (d.recoil > 0) s /= 1 + 0.1 * d.recoil;
     if (!d.hit_effect.empty()) s *= 1.1;
     if (is_melee_archetype(d.archetype)) {  // its overrides, against the archetype's
@@ -2083,39 +2150,13 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     w.archetype = weapon_archetype_info(def.archetype).id;
     w.saber_color = def.blade_color;
 
-    // Its grade moves damage by -8% to +16% within its level; its mark scales
-    // it along the level curve (x1 at Mk 0 to x2 at Mk X).
+    apply_knobs(w, def);
+    // Its grade moves damage by -8% to +16% within its level (and cools it a
+    // little); its mark scales damage along the level curve (x1 at Mk 0 to x2
+    // at Mk X).
     const double g_mult = grade_stat_mult(def.grade.value_or(grade));
-    const double power = def.damage_mult * g_mult * mark_scale(mark);
-
-    w.damage *= power;
-    if (w.damage_final > 0) {
-        w.damage_final *= power;
-    }
-    w.explosion_damage *= power;
-    w.cone_max_damage *= power;
-    w.shot_delay /= std::max(0.1, def.rate_mult);
-    w.heat_per_shot *= def.heat_mult / (1.0 + (g_mult - 1.0) * 0.5);
-    w.yaw_spread *= def.spread_mult;
-    w.pitch_spread *= def.spread_mult;
-    w.spread_per_shot *= def.spread_mult;
-    if (w.projectile == Projectile::grenade) {
-        // A thrown or placed explosive goes off by its fuse or trigger: its
-        // range is its blast's.
-        w.explosion_inner *= def.range_mult;
-        w.explosion_outer *= def.range_mult;
-        w.push_inner *= def.range_mult;
-        w.push_outer *= def.range_mult;
-    } else if (w.projectile == Projectile::cone) {
-        w.cone_length *= def.range_mult;  // a cone's reach
-    } else {
-        w.bolt_life *= def.range_mult;
-    }
-    w.damage_transition_delay *= def.range_mult;
-    if (w.rounds_per_clip > 0) {
-        w.rounds_per_clip = std::max(1, int(std::lround(w.rounds_per_clip * def.clip_mult)));
-    }
-    w.reload_time *= def.reload_mult;
+    scale_damage(w, g_mult * mark_scale(mark));
+    w.heat_per_shot /= 1.0 + (g_mult - 1.0) * 0.5;
     // Rifles, carbines, snipers and shotguns run on heat as Battlefront II's
     // pistols do, not clips: a cold gun fires its clip's worth of shots
     // non-stop before it overheats, and cools from overheated to firing
@@ -2132,11 +2173,6 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         if (w.overheat_sound.empty()) w.overheat_sound = "com_weap_energy_depleted";
         if (w.overheat_stop_sound.empty()) w.overheat_stop_sound = "com_weap_energy_refilled";
     }
-    if (def.melee_range > 0.0) w.melee_range = def.melee_range;
-    if (def.melee_arc > 0.0) w.melee_arc = def.melee_arc;
-    if (def.melee_lunge > 0.0) w.melee_lunge = def.melee_lunge;
-    if (def.melee_stagger > 0.0) w.melee_stagger = def.melee_stagger;
-    if (def.shield_disrupt > 0.0) w.shield_disrupt = def.shield_disrupt;
     if (def.trap_shots > 0 && w.trigger_radius > 0) {
         // A trap: it covers more ground than a mine (some 8 m), firing a
         // bolt every 0.3 s instead of exploding.
@@ -2157,9 +2193,6 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     if (def.archetype == WeaponArchetype::gadget) {
         if (def.carried > 0 && w.rounds_per_clip > 0) w.ammo = def.carried;
         w.heal *= g_mult * mark_scale(mark);  // (a fusion cutter's mending, as a weapon's damage)
-    }
-    if (w.projectile == Projectile::melee) {
-        w.melee_range *= def.range_mult;
     }
     if (def.ammo_class != AmmoClass::none) {
         w.ammo_class = def.ammo_class;
@@ -2183,7 +2216,7 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         w.ordnance_model = def.model_path;
     }
     apply_bolt_color(w, def.bolt_color_name);
-    apply_item_extras(w, def, def.hit_effect.empty() ? nullptr : hit_effect(def.hit_effect));
+    if (const HitEffect* effect = def.hit_effect.empty() ? nullptr : hit_effect(def.hit_effect)) w.hit_effect = *effect;
     w.modifiers = def.modifiers;
     return w;
 }
@@ -2222,17 +2255,53 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         return nullptr;
     };
 
+    // Ammo stacks (standard & heavy): an effect or sidegrade ammo is spent
+    // from its stack (the pool), and it's part of every gun firing it (its
+    // knobs folded into the gun's, its damage type, bolts and hit effect in
+    // place of the gun's); plain ammo, or none, isn't counted (-1).
+    out.unified_standard_ammo = -1;
+    out.unified_heavy_ammo = -1;
+    const auto ammo_in = [&](std::string_view slot_key, AmmoClass expected_ac) -> const ItemDef* {
+        const auto git = cl.gear_ids.find(std::string(slot_key));
+        if (git == cl.gear_ids.end() || git->second == 0) return nullptr;
+        const ItemInstance* inst = find_inst(git->second);
+        if (inst == nullptr) return nullptr;
+        const ItemDef* adef = find(inst->def_id);
+        if (adef == nullptr || adef->kind != ItemKind::ammo || adef->ammo_class != expected_ac ||
+            is_generic_ammo(*adef)) {
+            return nullptr;
+        }
+        out.set_unified_ammo(expected_ac,
+                             std::clamp(inst->quantity, 0, int(max_ammo_for(expected_ac) * max_ammo_capacity)));
+        return adef;
+    };
+    const ItemDef* standard_ammo = ammo_in("ammo_standard", AmmoClass::standard);
+    const ItemDef* heavy_ammo = ammo_in("ammo_heavy", AmmoClass::heavy);
+
     const std::array<uint64_t, weapon_slots> w_ids{cl.primary_id, cl.sidearm_id, cl.secondary_id};
     for (size_t s = 0; s < weapon_slots; ++s) {
         if (const ItemInstance* inst = find_inst(w_ids[s])) {
             if (const ItemDef* def = find(inst->def_id); def && species_can_use(*def, species)) {
-                out.weapons[s] = resolve_weapon(tuned(*def, *inst), inst->grade, inst->mark);
+                ItemDef item = tuned(*def, *inst);
+                WeaponDef w = resolve_weapon(item, inst->grade, inst->mark);
+                const ItemDef* ammo = w.ammo_class == AmmoClass::standard ? standard_ammo
+                                      : w.ammo_class == AmmoClass::heavy  ? heavy_ammo
+                                                                          : nullptr;
+                if (ammo != nullptr) {
+                    combine_knobs(item, *ammo);
+                    if (ammo->damage_type) item.damage_type = ammo->damage_type;
+                    if (!ammo->bolt_color_name.empty()) item.bolt_color_name = ammo->bolt_color_name;
+                    if (!ammo->hit_effect.empty()) item.hit_effect = ammo->hit_effect;
+                    w = resolve_weapon(item, inst->grade, inst->mark);
+                }
+                out.weapons[s] = std::move(w);
             }
         }
     }
 
     std::vector<std::string> armor_classes;
     double marked_weight = 0;  // the slots' weights times their pieces' marks
+    double armor_health = 0;   // what the armor worn adds (its classes' budgets)
     for (const auto& [slot, item_id] : cl.gear_ids) {
         if (const ItemInstance* inst = find_inst(item_id)) {
             if (const ItemDef* def = find(inst->def_id); def && item_fits_slot(*def, slot, false)) {
@@ -2252,6 +2321,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                 // Clothing is worn too: it counts toward being unarmored.
                 if (def->kind == ItemKind::armor) {
                     armor_classes.push_back(def->armor_class);
+                    armor_health += armor_budget(def->armor_class).health * armor_slot_share(slot);
                 } else if (def->kind == ItemKind::clothing) {
                     if (slot != back_slot) armor_classes.emplace_back("none");
                     // A Tailor's graded clothing: stamina back faster (or slower).
@@ -2264,6 +2334,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
     }
     out.armor_class = loadout_armor_class(armor_classes);
     out.armor_pieces = armor_classes;
+    out.armor_weight = std::clamp(armor_health / armor_budget("heavy").health, 0.0, 1.0);
 
     // Item sets (docs/DUNGEONS.md, E5): the different pieces of each worn,
     // and every bonus that many reach.
@@ -2296,40 +2367,6 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         if (!out.weapons[s]) out.weapons[s] = unarmed_weapon();
     }
 
-    // Ammo stacks (standard & heavy): an effect or sidegrade ammo is spent
-    // from its stack (the pool); plain ammo, or none, isn't counted (-1).
-    out.unified_standard_ammo = -1;
-    out.unified_heavy_ammo = -1;
-    const auto apply_ammo_slot = [&](std::string_view slot_key, AmmoClass expected_ac) {
-        const auto git = cl.gear_ids.find(std::string(slot_key));
-        if (git == cl.gear_ids.end() || git->second == 0) return;
-        const ItemInstance* inst = find_inst(git->second);
-        if (inst == nullptr) return;
-        const ItemDef* adef = find(inst->def_id);
-        if (adef == nullptr || adef->kind != ItemKind::ammo || adef->ammo_class != expected_ac ||
-            is_generic_ammo(*adef)) {
-            return;
-        }
-        out.set_unified_ammo(expected_ac,
-                             std::clamp(inst->quantity, 0, int(max_ammo_for(expected_ac) * max_ammo_capacity)));
-        for (auto& opt_w : out.weapons) {
-            if (!opt_w || opt_w->ammo_class != expected_ac) continue;
-            opt_w->damage *= adef->damage_mult;
-            opt_w->damage_final *= adef->damage_mult;
-            opt_w->explosion_damage *= adef->damage_mult;
-            opt_w->shot_delay /= std::max(0.1, adef->rate_mult);
-            opt_w->heat_per_shot *= adef->heat_mult;
-            opt_w->yaw_spread *= adef->spread_mult;
-            opt_w->pitch_spread *= adef->spread_mult;
-            opt_w->spread_per_shot *= adef->spread_mult;
-            if (adef->damage_type) opt_w->damage_type = *adef->damage_type;
-            apply_bolt_color(*opt_w, adef->bolt_color_name);
-            // Burning, cryo, ion: the ammo's effect is every gun's firing it.
-            apply_item_extras(*opt_w, *adef, adef->hit_effect.empty() ? nullptr : hit_effect(adef->hit_effect));
-        }
-    };
-    apply_ammo_slot("ammo_standard", AmmoClass::standard);
-    apply_ammo_slot("ammo_heavy", AmmoClass::heavy);
     return out;
 }
 

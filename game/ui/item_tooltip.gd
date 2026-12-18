@@ -194,21 +194,10 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			lines.append({"text": "%s Ammo: %d / %d rounds" % [ac, int(inst.get("quantity", 1)), cap], "color": Bf2Screen.ACCENT})
 		else:
 			lines.append({"text": "%s Ammo Pack: x%d (Max %d)" % [ac, int(def.get("ammo_batch", 100)), cap], "color": Bf2Screen.ACCENT})
-		var dm := float(def.get("damage_mult", 1.0))
-		var rm := float(def.get("rate_mult", 1.0))
-		var hm := float(def.get("heat_mult", 1.0))
-		var sm := float(def.get("spread_mult", 1.0))
 		var dt_s := str(def.get("damage_type", ""))
 		if dt_s != "":
 			lines.append({"text": "Damage Type: %s" % dt_s.capitalize(), "color": Bf2Screen.TEXT})
-		if absf(dm - 1.0) > 1e-3:
-			lines.append({"text": "Shot Damage: %+d%%" % roundi((dm - 1.0) * 100.0), "color": GOOD if dm > 1.0 else BAD})
-		if absf(rm - 1.0) > 1e-3:
-			lines.append({"text": "Fire Rate: %+d%%" % roundi((rm - 1.0) * 100.0), "color": GOOD if rm > 1.0 else BAD})
-		if absf(hm - 1.0) > 1e-3:
-			lines.append({"text": "Heat / Shot: %+d%%" % roundi((hm - 1.0) * 100.0), "color": GOOD if hm < 1.0 else BAD})
-		if absf(sm - 1.0) > 1e-3:
-			lines.append({"text": "Spread: %+d%%" % roundi((sm - 1.0) * 100.0), "color": GOOD if sm < 1.0 else BAD})
+		lines.append_array(knob_lines(def))
 		if def.has("hit_effect"):
 			lines.append(effect_line(def["hit_effect"]))
 	if kind == "instrument":
@@ -222,6 +211,8 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			var m := float(def.get(bonus[0], 1.0))
 			if absf(m - 1.0) > 1e-3:
 				lines.append({"text": "%s: %+d%%" % [bonus[1], roundi((m - 1.0) * 100.0)], "color": GOOD if m > 1.0 else BAD})
+	if kind == "enhancement":
+		lines.append_array(knob_lines(def))  # (what crafting it into a weapon does)
 	if kind == "supply":
 		var heal := float(def.get("heal_amount", 0.0))
 		if heal > 0.0:
@@ -354,6 +345,21 @@ static func effect_line(e: Dictionary) -> Dictionary:
 	return {"text": txt, "color": Bf2Screen.ACCENT}
 
 
+# What an item tunes a weapon by (its "knobs", items.h weapon_knobs): ammo's,
+# an enhancement module's. "Fire Rate: +10%"; one set outright, "Recoil: 1.5".
+static func knob_lines(def: Dictionary) -> Array:
+	var out: Array = []
+	for k: Dictionary in def.get("knobs", []):
+		var v := float(k.get("value", 1.0))
+		var label := str(k.get("label", k.get("key", "")))
+		if not bool(k.get("multiply", true)):
+			out.append({"text": "%s: %s" % [label, String.num(v, 2)], "color": Bf2Screen.TEXT})
+			continue
+		var good: bool = (v > 1.0) == bool(k.get("higher_better", true))
+		out.append({"text": "%s: %+d%%" % [label, roundi((v - 1.0) * 100.0)], "color": GOOD if good else BAD})
+	return out
+
+
 # A weapon's handling beyond damage, where it isn't standard.
 static func _handling_lines(stats: Dictionary) -> Array:
 	var out: Array = []
@@ -368,6 +374,11 @@ static func _handling_lines(stats: Dictionary) -> Array:
 		var f := float(stats.get(entry[0], 1.0))
 		if absf(f - 1.0) > 1e-3:
 			out.append({"text": "%s: %+d%%" % [entry[1], roundi((f - 1.0) * 100.0)], "color": GOOD if f > 1.0 else BAD})
+	# Against armor: in full on a whole heavy kit, less on lighter armor.
+	var armor := float(stats.get("armor_factor", 1.0))
+	if absf(armor - 1.0) > 1e-3:
+		out.append({"text": "Vs Heavy Armor: %+d%% (less vs lighter)" % roundi((armor - 1.0) * 100.0),
+				"color": GOOD if armor > 1.0 else BAD})
 	var swap := float(stats.get("swap_time", 0.4))
 	if absf(swap - 0.4) > 1e-3:
 		out.append({"text": "Swap: %.2fs" % swap, "color": GOOD if swap < 0.4 else BAD})

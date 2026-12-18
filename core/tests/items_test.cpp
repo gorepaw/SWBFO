@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <regex>
+#include <set>
 #include <cmath>
 
 #include "test.h"
@@ -608,6 +609,8 @@ int main() {
             CHECK(near(st.mitigation, mb.mitigation) && near(st.mitigation_by_type[size_t(DamageType::laser)], mb.typed));
             CHECK(near(st.max_health, CharacterStats{}.max_health + mb.health));
             CHECK(near(st.move.run_speed, MoveParams{}.run_speed * mb.run_speed));
+            // How armored, for a weapon's armor_factor: a medium kit's health over a heavy one's.
+            CHECK(near(full.armor_weight, mb.health / armor_budget("heavy").health));
 
             // A bodysuit gives nothing, wherever it's put (and changes
             // nothing about the kit). In the cosmetic override, nothing counts.
@@ -630,6 +633,7 @@ int main() {
             CHECK(real.build_loadout(mixed_lo, mixed, Species::human).armor_class == "none");
             mixed_lo.gear_ids.erase("leggings");
             CHECK(real.build_loadout(mixed_lo, mixed, Species::human).armor_class == "heavy");  // a tie: the heavier
+            CHECK(near(real.build_loadout(mixed_lo, mixed, Species::human).armor_weight, armor_slot_share("helmet")));
 
             // What goes where: worn things in either panel, the rest in the gear.
             const ItemDef* helm = real.find("armor_ubese_helmet");
@@ -867,6 +871,68 @@ int main() {
         ProfessionBook book;
         book.load("game/professions/professions.ini");
         CHECK(book.for_archetype("lightsaber") && book.for_archetype("lightsaber")->id == "force");
+    }
+
+    {
+        // The weapon knobs (weapon_knobs): one list every layer works from.
+        std::set<std::string_view> keys;
+        for (const WeaponKnob& k : weapon_knobs()) CHECK(keys.insert(k.key).second && !k.label.empty() && k.apply);
+        ItemDef plain;
+        for (const WeaponKnob& k : weapon_knobs()) CHECK(!knob_set(plain, k));  // an item's defaults change nothing
+        CHECK(&weapon_knob("ArmorMult") != nullptr);
+        bool threw = false;
+        try {
+            (void)weapon_knob("NoSuchKnob");
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+
+        // Modules and ammo fold in by each knob's Combine: multipliers
+        // multiply, chances add, what's set outright is the later layer's.
+        ItemDef gun, module;
+        gun.damage_mult = 1.1;
+        gun.crit_chance = 0.05;
+        gun.recoil = 2;
+        module.damage_mult = 1.2;
+        module.crit_chance = 0.1;
+        module.spread = 0.3;
+        combine_knobs(gun, module);
+        CHECK(near(gun.damage_mult, 1.32) && near(gun.crit_chance, 0.15) && near(gun.recoil, 2) && near(gun.spread, 0.3));
+
+        // Spread set outright before SpreadMult scales it (the droideka's
+        // repeater has none to scale); a perk's spread is the item knob's.
+        WeaponDef w;
+        w.yaw_spread = w.pitch_spread = w.spread_per_shot = 0;
+        ItemDef tuned;
+        tuned.spread = 0.5;
+        tuned.spread_mult = 2;
+        apply_knobs(w, tuned);
+        CHECK(near(w.yaw_spread, 1.0) && near(w.pitch_spread, 1.0) && w.spread_per_shot == 0);
+        apply_weapon_modifier(w, WeaponModifier{WeaponModifier::spread, 0.5});
+        CHECK(near(w.yaw_spread, 0.5));
+        const double delay = w.shot_delay;
+        apply_weapon_modifier(w, WeaponModifier{WeaponModifier::speed, 0.8});  // 20% less time between shots
+        CHECK(near(w.shot_delay, delay * 0.8));
+
+        // Battlefront II's ShieldScale 0.25 (its shotguns, chaingun and
+        // bowcasters): half against Deflector Shields, x1.6 against heavy armor.
+        WeaponDef z6;
+        shield_trade(z6, 0.25);
+        CHECK(near(z6.shield_factor, 0.5) && near(z6.armor_factor, 1.6));
+        shield_trade(z6, 1.0);
+        CHECK(z6.shield_factor == 1.0 && z6.armor_factor == 1.0);
+        shield_trade(z6, 4.0);  // (an arccaster's: strong on shields, nothing on armor)
+        CHECK(z6.shield_factor == 4.0 && z6.armor_factor == 1.0);
+        std::filesystem::path root = std::filesystem::current_path();
+        ItemCatalog real;
+        real.load(root / "game" / "items" / "swg_catalog.ini", root / "game" / "imported_assets" / "items");
+        if (const ItemDef* chaingun = real.find("wp_bf2_rep_chaingun")) {
+            const WeaponDef cw = real.resolve_weapon(*chaingun);
+            CHECK(near(cw.shield_factor, 0.5) && near(cw.armor_factor, 1.6));
+        } else {
+            CHECK(false);
+        }
     }
 
     return swbfo::test::finish("items_test");

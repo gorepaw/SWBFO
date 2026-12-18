@@ -3231,7 +3231,8 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     damage(target,
                            perk_shot_damage(&shooter, shot.weapon, weapon, hit_damage, false, share,
                                             from_behind(target_pos - shooter.state.position, target.state.yaw), riposte),
-                           DamageType::melee, shooter.entity, weapon.shield_disrupt, weapon.shield_factor);
+                           DamageType::melee, shooter.entity, weapon.shield_disrupt, weapon.shield_factor,
+                           weapon.armor_factor);
                     stagger(target, weapon.melee_stagger * combo(target.entity));
                     if (weapon.knockback > 0 && target.life == Life::alive) {
                         knock_back(target, shooter.state.position, weapon.knockback);  // Sweeping Blows
@@ -3906,7 +3907,7 @@ void GameServer::advance_bolts() {
             damage(*victim,
                    perk_shot_damage(shooter, bolt.weapon, def, bolt_damage(def, flown), headshot, share,
                                     from_behind(bolt.velocity, victim->state.yaw)),
-                   def.damage_type, bolt.owner, 0.0, def.shield_factor);
+                   def.damage_type, bolt.owner, 0.0, def.shield_factor, def.armor_factor);
             give_hit_effect(def, bolt.owner, *victim);
             bolt_special_hit(bolt, victim->entity, at);  // (an NPC special it carries)
             if (shooter != nullptr) {
@@ -4302,7 +4303,7 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
                               (target.entity == bolt.owner && !blast.droid ? target.stats.self_blast : 1.0);
         if (amount > 0) {
             const DamageType blast_type = def.damage_type == DamageType::electro ? DamageType::electro : DamageType::explosive;
-            damage(target, amount, blast_type, bolt.owner, 0.0, def.shield_factor);
+            damage(target, amount, blast_type, bolt.owner, 0.0, def.shield_factor, def.armor_factor);
             give_hit_effect(def, bolt.owner, target);
             if (bolt.special) special_states(target, bolt.special->special, bolt.special->base, bolt.owner, blast.at);
             if (Client* shooter = find(bolt.owner); shooter != nullptr && shooter != &target) {
@@ -4452,7 +4453,7 @@ void GameServer::damage_target(RangeTarget& target, double raw, DamageType, uint
 // Damage after the victim's mitigation (its armor, mostly), absorbed by any
 // active Deflector Shield before reaching health.
 void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t attacker, double shield_disrupt,
-                        double shield_factor) {
+                        double shield_factor, double armor_factor) {
     if (victim.life != Life::alive || victim.gm || victim.spectating) {  // (a Game Master takes no harm, nor a spectator)
         return;
     }
@@ -4461,6 +4462,11 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     }
     raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim) *
            intimidated_factor(attacker);
+    if (armor_factor != 1.0) {
+        // A weapon made for armor (or poor against it): its factor in full on
+        // a whole heavy kit, in part on lighter or less armor.
+        raw *= std::max(0.0, 1.0 + (armor_factor - 1.0) * loadout_of(victim).armor_weight);
+    }
     const bool perks = !loadout_of(victim).triggered.empty();
     double amount = mitigated_damage(perks ? active_stats(victim) : victim.stats, raw, type);
     if (amount <= 0) {

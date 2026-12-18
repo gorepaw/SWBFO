@@ -123,7 +123,8 @@ int main(int argc, char** argv) {
           << ",\"heat\":" << (w.rounds_per_clip == 0 && w.heat_per_shot > 0 ? "true" : "false")
           << ",\"range\":" << num(range) << ",\"bolt_speed\":" << num(w.bolt_speed)
           << ",\"spread\":" << num(w.yaw_spread) << ",\"headshot\":" << num(w.headshot_multiplier)
-          << ",\"crit_chance\":" << num(w.crit_chance) << ",\"vs_vehicles\":" << num(w.vehicle_factor) << "}";
+          << ",\"crit_chance\":" << num(w.crit_chance) << ",\"vs_vehicles\":" << num(w.vehicle_factor)
+          << ",\"vs_shields\":" << num(w.shield_factor) << ",\"vs_armor\":" << num(w.armor_factor) << "}";
     }
     o << "},\"armor\":{";
     // Armor: what each piece does worn alone, through the game's own path (resolve_gear's grade-scaled
@@ -148,6 +149,15 @@ int main(int argc, char** argv) {
           << ",\"run_speed\":" << num(s.move.run_speed / bare.move.run_speed - 1.0)
           << ",\"sprint\":" << num(s.move.sprint_factor / bare.move.sprint_factor - 1.0)
           << ",\"stamina\":" << num(s.move.energy_restore / bare.move.energy_restore - 1.0) << "}";
+    }
+    // The knobs items tune weapons by (items.h weapon_knobs), by catalog key:
+    // their names for people, and whether layers multiply them.
+    o << "},\"knobs\":{";
+    first = true;
+    for (const swbfo::core::WeaponKnob& k : swbfo::core::weapon_knobs()) {
+        o << (first ? "" : ",") << json_string(k.key) << ":{\"label\":" << json_string(k.label)
+          << ",\"multiply\":" << (k.combine == swbfo::core::WeaponKnob::Combine::multiply ? "true" : "false") << "}";
+        first = false;
     }
     o << "}}\n";
     if (out_path.empty()) {

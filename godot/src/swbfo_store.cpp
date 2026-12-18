@@ -292,10 +292,20 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["vendor_sells"] = core::gear_vendor_sells(d);  // what a gear vendor offers
     out["ammo_class"] = godot::String::utf8(std::string(core::ammo_class_name(d.ammo_class)).c_str());
     out["ammo_batch"] = int64_t(d.ammo_batch);
-    out["damage_mult"] = d.damage_mult;
-    out["rate_mult"] = d.rate_mult;
-    out["heat_mult"] = d.heat_mult;
-    out["spread_mult"] = d.spread_mult;
+    // What it tunes a weapon by (ammo, an enhancement module, a weapon's own;
+    // items.h weapon_knobs): the knobs it sets, named.
+    godot::Array knobs;
+    for (const core::WeaponKnob& k : core::weapon_knobs()) {
+        if (!core::knob_set(d, k)) continue;
+        godot::Dictionary kd;
+        kd["key"] = godot::String::utf8(k.key.data(), int(k.key.size()));
+        kd["label"] = godot::String::utf8(k.label.data(), int(k.label.size()));
+        kd["value"] = d.*k.field;
+        kd["multiply"] = k.combine == core::WeaponKnob::Combine::multiply;
+        kd["higher_better"] = k.higher_better;
+        knobs.push_back(kd);
+    }
+    out["knobs"] = knobs;
     if (d.damage_type) {
         const std::string_view dt = core::damage_type_name(*d.damage_type);
         out["damage_type"] = godot::String::utf8(dt.data(), int(dt.size()));
@@ -995,6 +1005,7 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
         out["crit_multiplier"] = w.crit_multiplier;
         out["vehicle_factor"] = w.vehicle_factor;
         out["shield_factor"] = w.shield_factor;
+        out["armor_factor"] = w.armor_factor;
         out["swap_time"] = w.swap_time;
         out["recoil"] = w.recoil;
         out["aim_speed"] = w.aim_speed;

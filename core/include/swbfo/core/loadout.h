@@ -372,6 +372,10 @@ struct WeaponDef {
     double crit_multiplier = 1.5;
     // Damage to a Deflector Shield (PSG) times this (vehicles: vehicle_factor).
     double shield_factor = 1;
+    // Damage to someone in armor times this, in full against a whole heavy
+    // kit and in part against less (Loadout::armor_weight): what a weapon
+    // poor against shields makes up on the heavily armored (shield_trade).
+    double armor_factor = 1;
     // Seconds to bring it up from the other held weapon (combat.h's weapon_switch_time).
     double swap_time = 0.4;
     // Degrees a shot kicks the shooter's aim up (a player's camera; 0: none).
@@ -489,6 +493,16 @@ struct WeaponModifier {
 };
 void apply_weapon_modifier(WeaponDef& weapon, const WeaponModifier& modifier);
 
+// A ShieldScale below 1, Battlefront II's on its shotguns, chaingun and
+// bowcasters (0.25), was made against its droidekas' shields; against the
+// Deflector Shield anyone wears it keeps two thirds of that shortfall
+// (0.25: 0.5), and the weapon gets as much again against armor (0.25: x1.6 on
+// a whole heavy kit). Weak on shields, not useless; strong on heavy armor.
+inline constexpr double shield_shortfall_kept = 2.0 / 3.0;
+inline constexpr double armor_per_shortfall = 0.8;
+// Sets `weapon`'s shield_factor and armor_factor from a ShieldScale.
+void shield_trade(WeaponDef& weapon, double shield_scale);
+
 // Triggered perks (docs/PERKS.md, Triggers): a trainer perk that works only
 // on something. Stances the shared simulation sees (crouched, crouched and
 // still, a pause in firing, rolling) hold while they last; events (a roll
@@ -563,6 +577,10 @@ struct Loadout {
     // Each worn piece's class (clothing's "none"): the armor professions'
     // shares of the experience hits earn. Not sent to clients.
     std::vector<std::string> armor_pieces;
+    // The health its armor adds over a whole heavy kit's (0 unarmored, 1 in
+    // full heavy armor, about 0.7 in full medium): how much of a weapon's
+    // armor_factor its hits get.
+    double armor_weight = 0;
     // Stage 12 (specialist.h), filled from the character's professions so a
     // match a hub hands the loadout to knows them: the abilities it brings
     // (world and match ones), the levels of its specialist and companion

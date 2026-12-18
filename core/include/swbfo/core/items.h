@@ -371,6 +371,10 @@ struct ItemDef {
     double rate_mult = 1.0;    // >1 fires faster (divides shot_delay)
     double heat_mult = 1.0;    // >1 builds more heat per shot
     double spread_mult = 1.0;  // >1 wider spread
+    // Spread set outright, before spread_mult (degrees; negative: the base's).
+    // For a base with none to multiply, as the droideka's repeater has none.
+    double spread = -1;           // Spread: yaw and pitch spread
+    double spread_per_shot = -1;  // SpreadPerShot: what each shot adds
     double range_mult = 1.0;   // >1 longer bolt_life / transition delay
     double clip_mult = 1.0;    // >1 more rounds_per_clip
     double reload_mult = 1.0;  // >1 longer reload_time
@@ -391,6 +395,7 @@ struct ItemDef {
     double crit_mult = 0.0;      // the crit multiplier, if > 0
     double vehicle_mult = 1.0;   // damage to vehicles
     double shield_mult = 1.0;    // damage to Deflector Shields
+    double armor_mult = 1.0;     // its armor_factor (damage to the armored)
     double swap_mult = 1.0;      // >1 slower to bring up
     double recoil = -1;          // degrees of kick a shot (-1: the archetype's)
     double aim_speed_mult = 1.0; // >1 faster to aim down
@@ -472,6 +477,42 @@ struct ItemDef {
     double tips_mult = 1.0;
     int drop_level = 0;
 };
+
+// A number an item tunes a weapon by: the weapon's own catalog key, an
+// enhancement module's, or its ammo's. Every layer works from the one list,
+// weapon_knobs(): the catalog reads the keys, modules and ammo fold theirs in
+// (combine_knobs), resolve_weapon applies them in the list's order, perks
+// reuse those that mean the same (apply_weapon_knob), and the sidegrade
+// budget, tooltips and the wiki weigh and name them from it. A new knob is
+// its ItemDef field and an entry in the list (items.cpp).
+struct WeaponKnob {
+    enum class Combine : uint8_t {
+        multiply,  // layers multiply (1 changes nothing)
+        add,       // layers add (0 changes nothing)
+        set,       // the last layer to set it wins (its `neutral`: unset)
+    };
+    std::string_view key;    // its catalog key, "DamageMult"
+    std::string_view label;  // for people, "Damage"
+    double ItemDef::*field;
+    Combine combine;
+    double neutral;  // the value that changes nothing
+    // Its weight in sidegrade_score, which is times value^weight (0: weighed
+    // by a rule of its own there, or not at all).
+    double score_weight;
+    bool higher_better;  // for tooltips: whether more is better
+    // What it does to a weapon (never called with `neutral`).
+    void (*apply)(WeaponDef& weapon, double value);
+};
+std::span<const WeaponKnob> weapon_knobs();
+const WeaponKnob& weapon_knob(std::string_view key);  // throws on an unknown key
+// Whether `def` holds something other than the knob's neutral value.
+bool knob_set(const ItemDef& def, const WeaponKnob& knob);
+// `layer`'s knobs (a module's, ammo's) folded into `into`'s, by each's Combine.
+void combine_knobs(ItemDef& into, const ItemDef& layer);
+// Every knob `def` sets, applied to `weapon` in the list's order.
+void apply_knobs(WeaponDef& weapon, const ItemDef& def);
+// One knob by its key, as an item's would be (perks that mean the same).
+void apply_weapon_knob(WeaponDef& weapon, std::string_view key, double value);
 
 // The gear slot an instrument goes in.
 inline constexpr std::string_view instrument_slot = "instrument";

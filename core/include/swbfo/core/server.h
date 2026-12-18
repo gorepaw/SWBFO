@@ -1539,8 +1539,10 @@ private:
     void advance_pickups();
     void drop_pickup(Vec3 at);
     double random_unit();
+    // (`shield_factor`, `armor_factor`: the weapon's, against a Deflector
+    // Shield and against armor, WeaponDef.)
     void damage(Client& victim, double raw, DamageType type, uint32_t attacker, double shield_disrupt = 0.0,
-                double shield_factor = 1.0);
+                double shield_factor = 1.0, double armor_factor = 1.0);
     void damage_npc(Npc& npc, double raw, DamageType type, uint32_t attacker);
     Npc* find_npc(uint32_t entity);
     const Npc* find_npc(uint32_t entity) const;

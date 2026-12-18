@@ -57,7 +57,7 @@ LABELS = {
     "CreditsMin": "Credits from", "CreditsMax": "Credits to", "JunkMin": "Junk from", "JunkMax": "Junk to",
     "DamageMult": "Damage ×", "RateMult": "Fire rate ×", "RangeMult": "Range ×", "SpreadMult": "Spread ×",
     "HeatMult": "Heat ×", "ClipMult": "Clip ×", "VelocityMult": "Bolt speed ×", "SwapMult": "Swap speed ×",
-    "AimSpeedMult": "Aim speed ×", "ReloadMult": "Reload ×", "ShieldMult": "Vs shields ×", "VehicleMult": "Vs vehicles ×",
+    "AimSpeedMult": "Aim speed ×", "ReloadMult": "Reload ×", "ShieldMult": "Vs shields ×", "ArmorMult": "Vs armor ×", "VehicleMult": "Vs vehicles ×",
     "HeadshotMult": "Headshot ×", "TipsMult": "Tips ×", "InspireMult": "Inspiration ×", "TeamSize": "Players a side",
     "TeamSize.ctf": "Players a side (CTF)", "TeamSize.deathmatch": "Players a side (Deathmatch)",
     "Tickets.orbital": "Tickets (Orbital Assault)", "MinPlayers": "Players to start",
@@ -84,7 +84,8 @@ LABELS = {
     "Dps": "DPS", "SustainedDps": "Sustained DPS", "ShotDamage": "Damage", "Pellets": "Pellets",
     "DamageFar": "Damage at range", "BlastDamage": "Blast damage", "BlastRadius": "Blast radius (m)",
     "FireRate": "Shots/s", "Clip": "Clip", "ReloadTime": "Reload / cool (s)", "Range": "Range (m)",
-    "HeadshotX": "Headshot ×", "CritChance": "Crit chance", "VsVehicles": "Vs vehicles ×", "HitType": "Hits as",
+    "HeadshotX": "Headshot ×", "CritChance": "Crit chance", "VsVehicles": "Vs vehicles ×", "VsShields": "Vs shields ×",
+    "VsArmor": "Vs heavy armor ×", "HitType": "Hits as",
 }
 for _t in DAMAGE_TYPES:
     LABELS["Resist" + _t.title()] = "Resist " + _t + " (share)"
@@ -704,7 +705,7 @@ def content_of(f, line=None, park=None, town="Open world"):
 STATS = {"dps": "Dps", "sustained_dps": "SustainedDps", "damage": "ShotDamage", "pellets": "Pellets",
          "damage_far": "DamageFar", "blast": "BlastDamage", "blast_radius": "BlastRadius", "rate": "FireRate",
          "clip": "Clip", "reload": "ReloadTime", "range": "Range", "headshot": "HeadshotX", "crit_chance": "CritChance",
-         "vs_vehicles": "VsVehicles", "damage_type": "HitType"}
+         "vs_vehicles": "VsVehicles", "vs_shields": "VsShields", "vs_armor": "VsArmor", "damage_type": "HitType"}
 
 
 # Armor stats from the same export ("armor": per piece, worn alone at Standard grade, Mk 0): its key -> our
@@ -731,6 +732,10 @@ def load_stats(path=None, exe=None, game=".", bf2_items=None):
             doc = json.load(f)
     else:
         return {}
+    # The weapon knobs' names come from the game's own list (items.h weapon_knobs); LABELS has them too,
+    # for when no export is at hand.
+    for key, k in doc.get("knobs", {}).items():
+        LABELS[key] = k["label"] + (" ×" if k.get("multiply") else "")
     return {**doc.get("weapons", {}), **{i: {"armor": 1, **st} for i, st in doc.get("armor", {}).items()}}
 
 

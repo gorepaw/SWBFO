@@ -113,7 +113,8 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
             damage(target,
                    perk_shot_damage(&shooter, shot.weapon, weapon, amount, false, share,
                                     from_behind(target.state.position - shooter.state.position, target.state.yaw)),
-                   weapon.damage_type, shooter.entity, weapon.shield_disrupt, weapon.shield_factor);
+                   weapon.damage_type, shooter.entity, weapon.shield_disrupt, weapon.shield_factor,
+                   weapon.armor_factor);
             give_hit_effect(weapon, shooter.entity, target);
             perk_hit(shooter, shot.weapon, {target.entity, &target, nullptr, hit.dist, false, target.life != Life::alive});
         } else if (hit.npc != nullptr) {

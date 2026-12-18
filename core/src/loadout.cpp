@@ -8,6 +8,7 @@
 
 #include "swbfo/core/aim_assist.h"
 #include "swbfo/core/ini.h"
+#include "swbfo/core/items.h"
 
 namespace swbfo::core {
 
@@ -145,27 +146,33 @@ std::vector<StatModifier> read_modifiers(const Ini::Section& section, const std:
 
 } // namespace
 
+void shield_trade(WeaponDef& w, double shield_scale) {
+    const double shortfall = std::clamp(1.0 - shield_scale, 0.0, 1.0);
+    w.shield_factor = shield_scale < 1.0 ? 1.0 - shortfall * shield_shortfall_kept : shield_scale;
+    w.armor_factor = 1.0 + shortfall * armor_per_shortfall;
+}
+
 void apply_weapon_modifier(WeaponDef& w, const WeaponModifier& m) {
+    // Those that mean what an item's knob does go through it (items.h,
+    // weapon_knobs): one definition of what "spread * 0.9" does to a weapon.
     switch (m.field) {
-    case WeaponModifier::spread:
-        w.yaw_spread *= m.multiply;
-        w.pitch_spread *= m.multiply;
-        w.spread_per_shot *= m.multiply;
+    case WeaponModifier::spread: apply_weapon_knob(w, "SpreadMult", m.multiply); break;
+    case WeaponModifier::heat: apply_weapon_knob(w, "HeatMult", m.multiply); break;
+    case WeaponModifier::reload: apply_weapon_knob(w, "ReloadMult", m.multiply); break;
+    case WeaponModifier::speed:  // (times the time between shots: a fire rate of its inverse)
+        apply_weapon_knob(w, "RateMult", 1.0 / std::max(0.1, m.multiply));
         break;
-    case WeaponModifier::heat:
-        w.heat_per_shot *= m.multiply;
-        break;
-    case WeaponModifier::reload:
-        w.reload_time *= m.multiply;
-        break;
+    case WeaponModifier::velocity: apply_weapon_knob(w, "VelocityMult", m.multiply); break;
+    case WeaponModifier::headshot: apply_weapon_knob(w, "HeadshotMult", m.multiply); break;
+    case WeaponModifier::vehicle: apply_weapon_knob(w, "VehicleMult", m.multiply); break;
+    case WeaponModifier::shield: apply_weapon_knob(w, "ShieldMult", m.multiply); break;
+    case WeaponModifier::swap: apply_weapon_knob(w, "SwapMult", m.multiply); break;
+    case WeaponModifier::aim: apply_weapon_knob(w, "AimSpeedMult", m.multiply); break;
     case WeaponModifier::recovery:
         w.spread_recover_rate *= m.multiply;
         break;
     case WeaponModifier::range:
         w.damage_transition_delay *= m.multiply;
-        break;
-    case WeaponModifier::speed:
-        w.shot_delay *= m.multiply;
         break;
     case WeaponModifier::lunge:
         w.melee_lunge *= m.multiply;
@@ -173,34 +180,11 @@ void apply_weapon_modifier(WeaponDef& w, const WeaponModifier& m) {
     case WeaponModifier::disrupt:
         w.shield_disrupt *= m.multiply;
         break;
-    case WeaponModifier::velocity:  // faster bolts, as far
-        if (w.projectile == Projectile::bolt || w.projectile == Projectile::missile) {
-            w.bolt_speed *= m.multiply;
-            w.bolt_life /= std::max(0.1, m.multiply);
-            w.damage_transition_delay /= std::max(0.1, m.multiply);
-        }
-        break;
-    case WeaponModifier::headshot:
-        w.headshot_multiplier *= m.multiply;
-        break;
     case WeaponModifier::crit:  // the chance
         w.crit_chance = std::clamp(w.crit_chance * m.multiply, 0.0, 1.0);
         break;
-    case WeaponModifier::vehicle:
-        w.vehicle_factor *= m.multiply;
-        w.explosion_vehicle_factor *= m.multiply;
-        break;
-    case WeaponModifier::shield:
-        w.shield_factor *= m.multiply;
-        break;
-    case WeaponModifier::swap:
-        w.swap_time *= m.multiply;
-        break;
     case WeaponModifier::recoil:
         w.recoil *= m.multiply;
-        break;
-    case WeaponModifier::aim:
-        w.aim_speed *= m.multiply;
         break;
     case WeaponModifier::reach:
         w.melee_range *= m.multiply;
@@ -583,7 +567,7 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.headshot_multiplier = std::max(1.0, s.number("HeadshotMultiplier", w.headshot_multiplier));
     w.crit_chance = std::clamp(s.number("CritChance", w.crit_chance), 0.0, 1.0);
     w.crit_multiplier = std::max(1.0, s.number("CritMultiplier", w.crit_multiplier));
-    w.shield_factor = std::max(0.0, s.number("ShieldScale", w.shield_factor));
+    shield_trade(w, std::max(0.0, s.number("ShieldScale", w.shield_factor)));
     w.swap_time = std::max(0.0, s.number("SwapTime", w.swap_time));
     w.recoil = std::max(0.0, s.number("Recoil", w.recoil));
     w.aim_speed = std::max(0.1, s.number("AimSpeed", w.aim_speed));
