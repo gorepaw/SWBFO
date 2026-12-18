@@ -84,7 +84,7 @@ struct TerrainPatch {
     double min_x = 0, min_z = 0, max_x = 0, max_z = 0;  // its box, structure space
     double feather = 4;                              // meters
     // How the blend eases: Galaxies' feather functions (0 linear, 1 ease
-    // in, 2 ease out, 3 ease in and out).
+    // in (t^2), 2 square root, 3 ease in and out).
     int feather_kind = 3;
     double height = 0;  // game space
 

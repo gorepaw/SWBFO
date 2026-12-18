@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <vector>
 
 #include "swg/terrain.h"
 
@@ -31,9 +32,12 @@ void test_circle() {
     circle.feather_amount = 0.5;  // feather over the outer 50 m
     CHECK(near(circle.amount(0, 0), 1));
     CHECK(near(circle.amount(40, 0), 1));
-    CHECK(near(circle.amount(75, 0), 0.5));  // halfway through the feather, linear
+    // Linear in the squared distance: at 75 m, 1 - (75^2 - 50^2) / (100^2 - 50^2).
+    CHECK(near(circle.amount(75, 0), 1 - (75.0 * 75 - 2500) / 7500));
     CHECK(near(circle.amount(100, 0), 0));
     CHECK(near(circle.amount(0, 150), 0));
+    circle.feather = Feather::square_root;
+    CHECK(near(circle.amount(75, 0), std::sqrt(1 - (75.0 * 75 - 2500) / 7500)));
 }
 
 void test_polygon() {
@@ -47,9 +51,30 @@ void test_polygon() {
 }
 
 void test_fractal() {
+    // Galaxies' random sequence: the minimal standard generator (16807 x
+    // mod 2^31 - 1) through its shuffle table. Seed 0 starts the generator
+    // at 1; reference values worked out by hand from that definition.
+    {
+        Fractal::Random random(0);
+        int64_t x = 1;
+        std::vector<int64_t> table(322);
+        for (int i = 329; i >= 0; --i) {
+            x = x * 16807 % 2147483647;
+            if (i < 322) table[size_t(i)] = x;
+        }
+        int64_t last = table[0];
+        for (int k = 0; k < 1000; ++k) {
+            x = x * 16807 % 2147483647;
+            const size_t slot = size_t(double(last) / 6669205.0);
+            last = table[slot];
+            table[slot] = x;
+            CHECK(random.next() == last);
+        }
+    }
     Fractal f;
     f.seed = 1234;
     f.octaves = 3;
+    f.octave_frequency = 2;
     f.frequency_x = f.frequency_z = 0.01f;
     f.initialize();
     double lo = 1, hi = 0;
@@ -58,10 +83,31 @@ void test_fractal() {
         lo = std::min(lo, v);
         hi = std::max(hi, v);
     }
-    CHECK(lo >= 0 && hi <= 1 && hi - lo > 0.2);  // in range, and not constant
+    CHECK(lo > -0.1 && hi < 1.1 && hi - lo > 0.2);  // about [0, 1], and not constant
+    CHECK(near(f.noise(7, -3), 0));  // gradient noise is 0 on its lattice
     Fractal same = f;
     same.initialize();
     CHECK(near(f.sample(123.4, 567.8), same.sample(123.4, 567.8)));  // deterministic
+    // Turbulence (|n|) never falls below 0.
+    f.combination = 3;
+    for (int i = 0; i < 500; ++i) CHECK(f.sample(i * 11.1, i * 5.3) >= 0);
+}
+
+void test_terrace() {
+    // 10 m steps, flat for the first 40% of each: 3 m stays at the foot (0),
+    // 7 m is halfway up the ramp from 4 m to 10 m (5 m).
+    const auto terraced = [](double h) {
+        ProceduralTerrain t;
+        TerrainLayer layer;
+        layer.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = h}});
+        layer.steps.push_back(
+            {.affector = {.kind = TerrainAffector::Kind::height_terrace, .value = 10, .terrace_fraction = 0.4}});
+        t.layers = {layer};
+        return bake_terrain(t, 0, 0, 3, 1.0).heights[4];
+    };
+    CHECK(near(terraced(3), 0, 1e-4));
+    CHECK(near(terraced(7), 5, 1e-4));
+    CHECK(near(terraced(14), 10, 1e-4));
 }
 
 void test_layers() {
@@ -167,7 +213,7 @@ void test_pad_ramps() {
     TerrainLayer high;  // flat top within 18 m of x 0 (its outer 2 m feathered)
     high.boundaries.push_back(circle_at(0, 20, 0.1));
     high.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 10}});
-    TerrainLayer low;  // a pad at ground level, its top 9 m off the high one's (x 27..37)
+    TerrainLayer low;  // a pad at ground level, its top 8 m off the high one's (x 26..38)
     low.boundaries.push_back(circle_at(32, 6, 0));
     low.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 0}});
     TerrainLayer road_layer;  // 12 m off the high one's top
@@ -188,9 +234,9 @@ void test_pad_ramps() {
     CHECK(near(grid.sample_world(-40, 0), 0));                     // past the ramp's foot (32 m)
     CHECK(near(grid.sample_world(32, 0), 0));                      // the low pad's top
     CHECK(near(grid.sample_world(0, -30), 0));                     // the road
-    // 6 m from the high top, 3 m from the low (its top starts at 27: a
-    // circle's edge is outside it): halfway between the ramps.
-    CHECK(near(grid.sample_world(24, 0), (10 - slope * 6 + slope * 3) / 2, 0.05));
+    // 6 m from the high top, 2 m from the low (its top starts at 26: an
+    // unfeathered circle's edge is inside it): halfway between the ramps.
+    CHECK(near(grid.sample_world(24, 0), (10 - slope * 6 + slope * 2) / 2, 0.05));
     CHECK(ramps.pads == 2 && ramps.samples > 0 && ramps.left == 0);
 
     // A pad 30 m under a mesa's top: the mesa (30 m off it) isn't cut down.
@@ -388,6 +434,7 @@ void test_trace_flora() {
 int main() {
     test_trace_flora();
     test_circle();
+    test_terrace();
     test_polygon();
     test_fractal();
     test_layers();

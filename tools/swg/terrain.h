@@ -19,33 +19,56 @@ namespace swbfo::swg {
 // (which family grows where, and how thickly). Color, environment, and river
 // affectors are parsed but ignored.
 
-enum class Feather { linear = 0, ease_in = 1, ease_out = 2, ease_in_out = 3 };
+// How a boundary's or filter's edge eases from 0 to 1 (t its linear
+// progress): linear t, ease in t^2, square root sqrt(t), and smoothstep
+// t^2 (3 - 2t). Any other value in a file gives 0.
+enum class Feather { linear = 0, ease_in = 1, square_root = 2, ease_in_out = 3, none = 4 };
 
-// A fractal family (MFRC 0001): multi-octave noise mapped to [0, 1].
-//
-// APPROXIMATE: the parameters are decoded from the file, but the underlying
-// noise function is a standard seeded gradient noise, not SWG's own, so
-// fine detail differs from the original game. Everything built from
-// boundaries, filters, and constant/terrace affectors is unaffected.
+// A fractal family (MFRC 0001): Galaxies' own multi-octave noise, the same
+// values its client computes. Each family seeds its own random sequence (a
+// Park-Miller minimal standard generator, read through a 322-entry shuffle
+// table), which fills a classic 2D gradient-noise lattice: 256 gradient
+// directions, each from two draws in [-1, 1) normalized, and a permutation
+// shuffled with further draws. Octaves are summed at `octave_frequency`
+// times the previous frequency and `octave_amplitude` times its weight,
+// then scaled by the sum of the weights; the combination rule decides what
+// each octave contributes. The result is not clamped (a plain sum maps
+// [-1, 1] to [0, 1] but strays slightly outside it); bias and gain then
+// reshape it, as the file asks.
 struct Fractal {
     int32_t seed = 0;
     bool use_bias = false;
     float bias = 0.5f;
     bool use_gain = false;
-    float gain = 0.5f;
-    int32_t octaves = 1;
-    float octave_frequency = 2.0f;  // frequency multiplier per octave
+    float gain = 0.7f;
+    int32_t octaves = 2;
+    float octave_frequency = 0;     // frequency multiplier per octave
     float octave_amplitude = 0.5f;  // amplitude multiplier per octave
-    float frequency_x = 1, frequency_z = 1;
+    float frequency_x = 0.01f, frequency_z = 0.01f;
     float offset_x = 0, offset_z = 0;
-    int32_t combination = 0;  // 0 add, 1 multiply, 2 crest, 3 turbulence, 4 crest clamp, 5 turbulence clamp
+    // What an octave adds (n its noise, about [-0.7, 0.7]): 0 and 1 n (the
+    // sum mapped from [-1, 1] to [0, 1]), 2 1 - |n|, 3 |n|, 4 1 - n clamped
+    // to [0, 1] first, 5 n clamped to [0, 1].
+    int32_t combination = 0;
 
-    void initialize();  // builds the permutation table from the seed
+    void initialize();  // builds the noise lattice from the seed
     double sample(double x, double z) const;
 
+    // The lattice: Galaxies' random sequence for `seed`, drawn as its client
+    // draws it. Public for tests.
+    struct Random {
+        explicit Random(int32_t seed);
+        int32_t next();
+
+    private:
+        int32_t state_ = 0, last_ = 0;
+        std::array<int32_t, 322> shuffle_{};
+    };
+    double noise(double x, double z) const;  // one octave, about [-0.7, 0.7]
+
 private:
-    double noise(double x, double z) const;  // gradient noise, roughly [-1, 1]
-    std::array<uint8_t, 512> permutation_{};
+    std::array<int32_t, 514> permutation_{};
+    std::array<std::array<float, 2>, 514> gradients_{};
 };
 
 // A ground texture family (SFAM in the shader group): interchangeable
@@ -173,10 +196,9 @@ struct TerrainAffector {
         road,
         flora,
     } kind = Kind::height_constant;
-    // 0 replace, 1 add, 2 subtract, 3 multiply. Inferred from Tatooine's layer
-    // names: op 0 is used to flatten ("START-flat" 195, "Dune_Seas" 0), op 1 to
-    // raise ("Xelric Raise" 200, "Top_Mesa" 70), op 2 to cut ("Ebe_subtract"
-    // 100, "Craters" 3). Op 3 is unused on Tatooine; multiply is a guess.
+    // 0 replace, 1 add, 2 subtract, 3 multiply, as Galaxies' own terrain
+    // code has them (Tatooine's layer names agree: "START-flat" replaces,
+    // "Xelric Raise" adds, "Ebe_subtract" cuts).
     int32_t operation = 0;
     double value = 0;       // constant height, fractal scale, or terrace step
     int32_t fractal_id = 0;
@@ -287,18 +309,17 @@ struct TerrainGrid {
 };
 
 // Ramps up to building pads. A pad is a layer under 400 m across that
-// flattens (a height constant, op 0): Galaxies' pads meet its ground about
-// level, but the fractal noise here only stands in for its own, so a pad's
-// feathered edge can be a cliff (Bestine's military outpost, flattened to
-// 98 m, over ground at 85-91 m: a 52-64 degree climb to its gate, which no
-// one walks up; the snapshot's gate columns stand at 95.7 m). With `degrees`
+// flattens (a height constant, op 0). Galaxies' pads meet its ground about
+// level, and with its own noise ours do too; this was for the stand-in
+// noise used before, which could leave a pad's feathered edge a cliff
+// (Bestine's military outpost on a 52-64 degree climb to its gate). Kept
+// for a pad that needs it; no planet's bake uses it now. With `degrees`
 // above 0, ground within `reach` m of a pad's flat top is brought to within
 // that slope of the pad's height; another pad's flat top and a road's bed keep
-// their heights. Only land about as far off the pad's height as the noise
-// errs is ramped: in full within `full` m of it, less and less beyond, not at
-// all from `none` m, so the plateaus, mesas and valleys beside towns (Bestine's
-// plateau, 170 m over it; the valley south of its outpost) stay as they are.
-// Where the ground already meets the pad, nothing changes.
+// their heights. Only land near the pad's height is ramped: in full within
+// `full` m of it, less and less beyond, not at all from `none` m, so the
+// plateaus, mesas and valleys beside a pad stay as they are. Where the
+// ground already meets the pad, nothing changes.
 struct PadRamps {
     double degrees = 0;  // 0: none
     double reach = 60;   // m
@@ -320,11 +341,12 @@ struct GroundMark {
     std::vector<std::array<std::array<double, 3>, 3>> deck;  // a span's; empty for an object on the ground
 };
 
-// Brings the bake to Galaxies' ground where its objects say the stand-in
-// noise put it elsewhere: Kor Vella's mesa holed down to 5 m under its
-// buildings at 84-86 m, Tyrena's west side in a valley 23 m under its
-// walls, Nym's Stronghold's walls buried in a hill 50-80 m high, a ridge
-// over Deeja Peak's walkway to its shuttleport. An object counts only
+// Brings the bake to Galaxies' ground where its objects say it lies
+// elsewhere. Made for the stand-in noise used before (Kor Vella's mesa holed
+// down to 5 m under its buildings, Nym's Stronghold's walls buried in a
+// hill); with Galaxies' own noise the bake already meets its objects, and
+// the fit would fill the gorges its bridges cross, so no planet's bake uses
+// it now. An object counts only
 // among others (`least` within `cluster` m, itself included) and only if
 // within `agree` m of their median height: a flagpole on a tower, plates on
 // a table or a pier sunk in a canyon tells nothing of the ground. Where
@@ -347,8 +369,8 @@ struct GroundMark {
 // is raised to the deck, level for `land` m (or as far as the ground ahead,
 // within `end_reach`, comes back up to it) and then falling away no steeper
 // than `degrees` (beside it too), so the deck lands on ground: the same
-// walkway's other end stops 30 m short of its shuttleport's pad, over a dip
-// the stand-in noise sinks 10 m.
+// walkway's other end stopped 30 m short of its shuttleport's pad, over a
+// dip the stand-in noise sank 10 m.
 struct ObjectFit {
     double cluster = 16, agree = 3;
     size_t least = 3;
@@ -366,15 +388,15 @@ struct ObjectFit {
 
 void fit_to_objects(TerrainGrid& grid, const std::vector<GroundMark>& marks, ObjectFit& fit);
 
-// A trail laid where the stand-in noise leaves a place no one can walk to
-// (the Droid Factory's bunker, which Galaxies' servers spawned on what our
-// noise makes a knoll ringed by 55-70 degree slopes): a polyline (x, z, and
+// A trail laid where the bake leaves a place no one can walk to (made for
+// the stand-in noise used before, which put the Droid Factory's bunker on a
+// knoll ringed by 55-70 degree slopes): a polyline (x, z, and
 // a height, NaN for the ground's there) `width` m wide, level across, its
 // height along it the ground's but rising and falling no steeper than
 // `degrees`, pinned at the points given a height (and between two such
-// points a straight run from one to the other: a causeway, as from Endor's
-// Gondula Lakeside Village's pier over the water our noise widens to its
-// shore); the land beside it banked no steeper than `bank_degrees`, out to
+// points a straight run from one to the other: a causeway, as from a
+// pier over water to its shore); the land beside it banked no steeper
+// than `bank_degrees`, out to
 // `reach` m. Last, after the fit.
 struct TerrainTrail {
     std::vector<std::array<double, 3>> points;

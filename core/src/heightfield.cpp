@@ -24,7 +24,7 @@ double terrain_patch_amount(const TerrainPatch& patch, double outside) {
     const double t = 1 - outside / patch.feather;
     switch (patch.feather_kind) {
     case 1: return t * t;
-    case 2: return 1 - (1 - t) * (1 - t);
+    case 2: return std::sqrt(t);
     case 3: return t * t * (3 - 2 * t);
     default: return t;
     }

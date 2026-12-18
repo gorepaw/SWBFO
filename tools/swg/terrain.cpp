@@ -7,7 +7,6 @@
 #include <numbers>
 #include <numeric>
 #include <optional>
-#include <random>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -24,19 +23,20 @@ double feathered(Feather feather, double t) {
     switch (feather) {
     case Feather::linear: return t;
     case Feather::ease_in: return t * t;
-    case Feather::ease_out: return 1 - (1 - t) * (1 - t);
+    case Feather::square_root: return std::sqrt(t);
     case Feather::ease_in_out: return t * t * (3 - 2 * t);
+    case Feather::none: return 0;
     }
     return t;
 }
 
 Feather to_feather(int32_t value) {
-    return value >= 0 && value <= 3 ? Feather(value) : Feather::linear;
+    return value >= 0 && value <= 3 ? Feather(value) : Feather::none;
 }
 
 // 1 inside [lo, hi], feathered to 0 at the edges over `fraction` of the range.
 double range_amount(double value, double lo, double hi, Feather feather, double fraction) {
-    if (value < lo || value > hi) {
+    if (!(value > lo && value < hi)) {
         return 0;
     }
     const double width = (hi - lo) * fraction * 0.5;
@@ -53,14 +53,6 @@ double distance_to_segment(double px, double pz, const std::array<double, 2>& a,
     t = std::clamp(t, 0.0, 1.0);
     const double cx = a[0] + t * dx - px, cz = a[1] + t * dz - pz;
     return std::sqrt(cx * cx + cz * cz);
-}
-
-double bias_function(double b, double t) {
-    return t <= 0 ? 0 : std::pow(t, std::log(std::max(b, 1e-6)) / std::log(0.5));
-}
-
-double gain_function(double g, double t) {
-    return t < 0.5 ? bias_function(1 - g, 2 * t) / 2 : 1 - bias_function(1 - g, 2 - 2 * t) / 2;
 }
 
 // --- parsing --------------------------------------------------------------
@@ -139,6 +131,9 @@ bool parse_boundary(const IffNode& node, TerrainBoundary& out) {
     }
     out.feather = to_feather(r.i32());
     out.feather_amount = r.f32();
+    if (out.kind == TerrainBoundary::Kind::circle || out.kind == TerrainBoundary::Kind::rectangle) {
+        out.feather_amount = std::clamp(out.feather_amount, 0.0, 1.0);  // a fraction of its size
+    }
     if (out.kind == TerrainBoundary::Kind::polyline) {
         out.width = r.f32();
     }
@@ -350,7 +345,7 @@ Fractal parse_fractal(const IffNode& mfrc) {
     f.bias = r.f32();
     f.use_gain = r.i32() != 0;
     f.gain = r.f32();
-    f.octaves = std::max(1, r.i32());
+    f.octaves = std::max(0, r.i32());
     f.octave_frequency = r.f32();
     f.octave_amplitude = r.f32();
     f.frequency_x = r.f32();
@@ -715,20 +710,23 @@ private:
                         continue;
                     }
                     const double x = world_x(column), z = world_z(row);
-                    if (!layer.boundaries.empty()) {
-                        double b = 0;
-                        for (const TerrainBoundary& boundary : layer.boundaries) {
-                            b = std::max(b, boundary.amount(x, z));
-                        }
-                        amount[i] *= float(layer.invert_boundaries ? 1 - b : b);
+                    // The layer's own amount: its nearest boundary's (1
+                    // with none), inverted if it says so; then no more than
+                    // any filter passes, inverted if it says so. What its
+                    // affectors and sub-layers get is that times its parent's.
+                    double own = layer.boundaries.empty() ? 1 : 0;
+                    for (const TerrainBoundary& boundary : layer.boundaries) {
+                        own = std::max(own, boundary.amount(x, z));
                     }
-                    if (!layer.filters.empty() && amount[i] > 0) {
-                        double f = 1;
+                    if (layer.invert_boundaries) own = 1 - own;
+                    if (own != 0) {
                         for (const TerrainFilter& filter : layer.filters) {
-                            f = std::min(f, filter_amount(filter, column, row, x, z));
+                            own = std::min(own, filter_amount(filter, column, row, x, z));
+                            if (own == 0) break;
                         }
-                        amount[i] *= float(layer.invert_filters ? 1 - f : f);
+                        if (layer.invert_filters) own = 1 - own;
                     }
+                    amount[i] = float(amount[i] * own);
                 }
             }
         };
@@ -761,13 +759,18 @@ private:
             }
             trace_->push_back(std::format("layer {}  amount {:.3f}", path, amount[trace_index_]));
         }
-        for (const TerrainLayer::Step& step : layer.steps) {
-            if (step.is_layer) {
-                process(layer.children[step.layer], amount);
-            } else {
-                apply(step.affector, amount);
-                if (trace_ && amount[trace_index_] > 0) {
-                    trace_step(step.affector);
+        // A layer's affectors act first, in order, then its sub-layers.
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const TerrainLayer::Step& step : layer.steps) {
+                if (pass == 0 && step.is_layer) continue;
+                if (pass == 1 && !step.is_layer) continue;
+                if (step.is_layer) {
+                    process(layer.children[step.layer], amount);
+                } else {
+                    apply(step.affector, amount);
+                    if (trace_ && amount[trace_index_] > 0) {
+                        trace_step(step.affector);
+                    }
                 }
             }
         }
@@ -794,12 +797,20 @@ private:
         switch (filter.kind) {
         case TerrainFilter::Kind::height:
             return range_amount(grid_.at(column, row), filter.min, filter.max, filter.feather, filter.feather_amount);
-        case TerrainFilter::Kind::slope:
-            return range_amount(slope_degrees(column, row), filter.min, filter.max, filter.feather,
-                                filter.feather_amount);
+        case TerrainFilter::Kind::slope: {
+            // Galaxies tests the ground's normal (its upward part, the
+            // cosine of the slope) between the cosines of the two angles,
+            // each angle held to 0-90 degrees, and feathers in that measure.
+            // (Level ground passes a range from 0 degrees.)
+            const auto up = [](double degrees) { return std::cos(std::clamp(degrees, 0.0, 90.0) * pi / 180); };
+            const double top = up(filter.min) + (filter.min <= 0 ? 1e-6 : 0.0);
+            return range_amount(up(slope_degrees(column, row)), up(filter.max), top, filter.feather,
+                                std::clamp(filter.feather_amount, 0.0, 1.0));
+        }
         case TerrainFilter::Kind::fractal: {
             const Fractal* f = fractal(filter.fractal_id);
-            const double value = f ? f->sample(x, z) * filter.fractal_scale : 0;
+            if (!f) return 1;  // a missing family filters nothing out
+            const double value = float(f->sample(x, z) * filter.fractal_scale);
             return range_amount(value, filter.min, filter.max, filter.feather, filter.feather_amount);
         }
         case TerrainFilter::Kind::direction:
@@ -830,6 +841,9 @@ private:
         }
         const int n = grid_.samples;
         const Fractal* f = affector.kind == TerrainAffector::Kind::height_fractal ? fractal(affector.fractal_id) : nullptr;
+        if (affector.kind == TerrainAffector::Kind::height_fractal && !f) {
+            return;  // a missing family changes nothing
+        }
         const double clamp = feather_clamp(affector);
         auto apply_rows = [&](int r0, int r1) {
             for (int row = r0; row < r1; ++row) {
@@ -851,12 +865,19 @@ private:
                     const double h = grid_.heights[i];
                     double target = h;
                     if (affector.kind == TerrainAffector::Kind::height_terrace) {
-                        const double step = affector.value;
+                        // Steps `value` m high: flat for the first `terrace_fraction`
+                        // of each (from the step's foot), then a ramp to the next
+                        // foot. The foot is h less fmod(h, step), as Galaxies takes
+                        // it (toward zero, so below 0 the steps turn over).
+                        const float step = float(affector.value);
                         if (step > 0) {
-                            const double base = std::floor(h / step) * step;
-                            const double t = (h - base) / step;
-                            const double edge = std::max(affector.terrace_fraction, 1e-6);
-                            target = base + step * std::clamp((t - (1 - edge)) / edge, 0.0, 1.0);
+                            const float hf = float(h);
+                            float rest = std::fmod(hf, step);
+                            if (hf == 0) rest += step;
+                            const float foot = hf - rest;
+                            const float flat_end = step * float(affector.terrace_fraction) + foot;
+                            const float top = step + foot;
+                            target = hf > flat_end ? (hf - flat_end) / (top - flat_end) * (top - foot) + foot : foot;
                         }
                     } else {
                         const double value = affector.kind == TerrainAffector::Kind::height_fractal
@@ -950,81 +971,128 @@ private:
 
 } // namespace
 
+// Park-Miller "minimal standard" steps (16807 x mod 2^31 - 1), read
+// through a shuffle table that the first draw fills after a warm-up.
+Fractal::Random::Random(int32_t seed) : state_(-seed) {}
+
+int32_t Fractal::Random::next() {
+    constexpr int64_t modulus = 2147483647;
+    const auto step = [](int32_t x) { return int32_t(int64_t(x) * 16807 % modulus); };
+    if (state_ <= 0 || last_ == 0) {
+        state_ = std::max(-state_, 1);
+        for (int i = 329; i >= 0; --i) {  // 8 discarded, then the table from its far end
+            state_ = step(state_);
+            if (i < int(shuffle_.size())) shuffle_[size_t(i)] = state_;
+        }
+        last_ = shuffle_[0];
+    }
+    state_ = step(state_);
+    const size_t slot = size_t(double(last_) / 6669205.0);  // spreads [0, 2^31) over the 322 slots
+    last_ = shuffle_[slot];
+    shuffle_[slot] = state_;
+    return last_;
+}
+
 void Fractal::initialize() {
-    std::array<uint8_t, 256> values;
-    std::iota(values.begin(), values.end(), uint8_t(0));
-    std::mt19937 rng(static_cast<uint32_t>(seed));
-    std::shuffle(values.begin(), values.end(), rng);
-    for (size_t i = 0; i < 512; ++i) {
-        permutation_[i] = values[i & 255];
+    Random random(seed);
+    constexpr int size = 256;
+    const auto draw = [&] { return float(double(random.next() % (2 * size) - size) / size); };
+    for (int i = 0; i < size; ++i) {
+        permutation_[size_t(i)] = i;
+        draw();  // a 1D gradient, unused in 2D but drawn all the same
+        float gx = draw(), gz = draw();
+        const double length = std::sqrt(double(gx) * gx + double(gz) * gz);
+        gradients_[size_t(i)] = {float(gx / length), float(gz / length)};
+    }
+    for (int i = size - 1; i > 0; --i) {
+        const int j = random.next() % size;
+        std::swap(permutation_[size_t(i)], permutation_[size_t(j)]);
+    }
+    for (int i = 0; i < size + 2; ++i) {
+        permutation_[size_t(size + i)] = permutation_[size_t(i)];
+        gradients_[size_t(size + i)] = gradients_[size_t(i)];
     }
 }
 
 double Fractal::noise(double x, double z) const {
-    const double fx = std::floor(x), fz = std::floor(z);
-    const int xi = int(int64_t(fx) & 255), zi = int(int64_t(fz) & 255);
-    const double dx = x - fx, dz = z - fz;
-    auto fade = [](double t) { return t * t * t * (t * (t * 6 - 15) + 10); };
-    auto grad = [](int hash, double gx, double gz) {
-        switch (hash & 7) {
-        case 0: return gx + gz;
-        case 1: return gx - gz;
-        case 2: return -gx + gz;
-        case 3: return -gx - gz;
-        case 4: return gx;
-        case 5: return -gx;
-        case 6: return gz;
-        default: return -gz;
-        }
+    // Lattice cell and offsets; the 4096 shift keeps the usual inputs positive.
+    const auto cell = [](double v, int& i0, int& i1, double& r0, double& r1) {
+        const double t = v + 4096.0;
+        const double whole = std::floor(t);
+        i0 = int(int64_t(whole) & 255);
+        i1 = (i0 + 1) & 255;
+        r0 = t - whole;
+        r1 = r0 - 1;
     };
-    const int aa = permutation_[size_t(permutation_[size_t(xi)] + zi)];
-    const int ab = permutation_[size_t(permutation_[size_t(xi)] + zi + 1)];
-    const int ba = permutation_[size_t(permutation_[size_t(xi + 1)] + zi)];
-    const int bb = permutation_[size_t(permutation_[size_t(xi + 1)] + zi + 1)];
-    const double u = fade(dx), v = fade(dz);
-    const double x0 = grad(aa, dx, dz) + u * (grad(ba, dx - 1, dz) - grad(aa, dx, dz));
-    const double x1 = grad(ab, dx, dz - 1) + u * (grad(bb, dx - 1, dz - 1) - grad(ab, dx, dz - 1));
-    return x0 + v * (x1 - x0);
+    int x0, x1, z0, z1;
+    double rx0, rx1, rz0, rz1;
+    cell(x, x0, x1, rx0, rx1);
+    cell(z, z0, z1, rz0, rz1);
+    const int a = permutation_[size_t(x0)], b = permutation_[size_t(x1)];
+    const auto dot = [&](int corner, double rx, double rz) {
+        const auto& g = gradients_[size_t(corner)];
+        return rx * g[0] + rz * g[1];
+    };
+    const auto ease = [](double t) { return t * t * (3 - 2 * t); };
+    const double sx = ease(rx0), sz = ease(rz0);
+    const double low = dot(permutation_[size_t(a + z0)], rx0, rz0);
+    const double low_x = dot(permutation_[size_t(b + z0)], rx1, rz0);
+    const double high = dot(permutation_[size_t(a + z1)], rx0, rz1);
+    const double high_x = dot(permutation_[size_t(b + z1)], rx1, rz1);
+    const double near = low + sx * (low_x - low), far = high + sx * (high_x - high);
+    return float(near + sz * (far - near));
 }
 
 double Fractal::sample(double x, double z) const {
-    const double sx = x * frequency_x + offset_x, sz = z * frequency_z + offset_z;
-    double total = combination == 1 ? 1.0 : 0.0;
-    double amplitude = 1, frequency = 1, max_amplitude = 0;
+    // Galaxies works in floats here: positions, the scaled coordinates and the sum.
+    const float sx = float(x) * frequency_x + offset_x, sz = float(z) * frequency_z + offset_z;
+    float weight_sum = 0, w = 1;
     for (int32_t o = 0; o < octaves; ++o) {
-        const double n = std::clamp(noise(sx * frequency, sz * frequency), -1.0, 1.0);
-        switch (combination) {
-        case 1: total *= 1 + amplitude * n; break;
-        case 2:
-        case 4: total += amplitude * (1 - 2 * std::abs(n)); break;
-        case 3:
-        case 5: total += amplitude * (2 * std::abs(n) - 1); break;
-        default: total += amplitude * n; break;
-        }
-        max_amplitude += amplitude;
-        amplitude *= octave_amplitude;
-        frequency *= octave_frequency;
+        weight_sum += w;
+        w *= octave_amplitude;
     }
-    double value = combination == 1 ? total * 0.5 : (total / std::max(max_amplitude, 1e-9) + 1) * 0.5;
-    value = std::clamp(value, 0.0, 1.0);
+    const float scale = weight_sum != 0 ? 1.0f / weight_sum : 0.0f;
+    float total = 0, frequency = 1, weight = 1;
+    for (int32_t o = 0; o < octaves; ++o) {
+        const float n = float(noise(double(sx * frequency), double(sz * frequency)));
+        switch (combination) {
+        case 2: total += (1 - std::fabs(n)) * weight; break;
+        case 3: total += std::fabs(n) * weight; break;
+        case 4: total += (1 - std::clamp(n, 0.0f, 1.0f)) * weight; break;
+        case 5: total += std::clamp(n, 0.0f, 1.0f) * weight; break;
+        default: total += n * weight; break;
+        }
+        frequency *= octave_frequency;
+        weight *= octave_amplitude;
+    }
+    double value = combination == 2 || combination == 3 || combination == 4 || combination == 5
+                       ? double(total * scale)
+                       : (double(total * scale) + 1.0) * 0.5;
     if (use_bias) {
-        value = bias_function(bias, value);
+        value = std::pow(value, std::log(double(bias)) / std::log(0.5));
     }
     if (use_gain) {
-        value = gain_function(gain, value);
+        if (value < 0.001) return 0;
+        if (value > 0.999) return 1;
+        const double power = std::log(1.0 - gain) / std::log(0.5);
+        value = value < 0.5 ? std::pow(value * 2, power) * 0.5 : 1.0 - std::pow((1.0 - value) * 2, power) * 0.5;
     }
-    return value;
+    return float(value);
 }
 
 double TerrainBoundary::amount(double x, double z) const {
     switch (kind) {
     case Kind::circle: {
-        const double d = std::hypot(x - center_x, z - center_z);
-        if (d >= radius) {
+        // Galaxies feathers a circle over its outer `feather_amount` of the
+        // radius, linearly in the squared distance from its center.
+        const double d2 = (x - center_x) * (x - center_x) + (z - center_z) * (z - center_z);
+        const double r2 = radius * radius;
+        if (d2 > r2) {
             return 0;
         }
-        const double feather_width = radius * feather_amount;
-        return feather_width > 0 ? feathered(feather, (radius - d) / feather_width) : 1;
+        const double inner = (1 - feather_amount) * radius;
+        const double inner2 = inner * inner;
+        return d2 > inner2 && r2 > inner2 ? feathered(feather, 1 - (d2 - inner2) / (r2 - inner2)) : feathered(feather, 1);
     }
     case Kind::rectangle: {
         if (x < min_x || x > max_x || z < min_z || z > max_z) {
