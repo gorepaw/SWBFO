@@ -1202,7 +1202,25 @@ std::optional<World::RayHit> World::cast(Vec3 a, Vec3 b, uint8_t blocks, bool fr
 
 Vec3 World::resolve_walls(Vec3 from, Vec3 position, double radius, double height, double step_up, Vec3& velocity,
                           uint8_t blocks, std::span<const uint64_t> locked) const {
-    return push_out(from, position, radius, height, step_up, velocity, true, blocks, locked);
+    // A move longer than the body's radius could carry its middle past a
+    // wall's thin face in one go, and the face then pushes it on out the far
+    // side (a grenade's throw on top of a sprint went through Tantive IV's
+    // hull, bug report 75). So in steps shorter than that, each pushed out
+    // from where the last one settled: a body can't get past a face it was
+    // settled clear of. (A soldier's run is one step, a sprint two.)
+    const double dx = position.x - from.x, dz = position.z - from.z;
+    const double longest = std::max(radius * 0.9, 0.05);
+    const int steps = int(std::min(64.0, std::ceil(std::hypot(dx, dz) / longest)));
+    if (steps <= 1) {
+        return push_out(from, position, radius, height, step_up, velocity, true, blocks, locked);
+    }
+    Vec3 at = from;
+    for (int i = 1; i <= steps; ++i) {
+        const double t = double(i) / steps;
+        const Vec3 next{at.x + dx / steps, from.y + (position.y - from.y) * t, at.z + dz / steps};
+        at = push_out(at, next, radius, height, step_up, velocity, true, blocks, locked);
+    }
+    return at;
 }
 
 bool World::overlaps_walls(Vec3 feet, double radius, double height, double step_up) const {

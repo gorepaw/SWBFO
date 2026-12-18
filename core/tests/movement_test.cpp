@@ -796,6 +796,46 @@ void test_cellar_under_a_hole() {
     CHECK(cut_world.fallen_out({-10, -30, 20}));
 }
 
+// Bug report 75: thrown by a grenade, a body goes no further through a thin
+// wall than it would walking (Tantive IV's hull is a skin, one face thick).
+// A throw on top of a sprint carried it further in a tick than its radius,
+// its middle past the face, and the face pushed it on out the other side.
+void test_thrown_into_a_thin_wall() {
+    const Heightfield flat = make_ground([](double, double) { return 0.0; });
+    // One face across z = 50, x -100..0, y 0..5, facing -z (toward the body).
+    MapCollision skin;
+    skin.triangles.push_back({{-100, 0, 50}, {0, 5, 50}, {0, 0, 50}, blocks_characters | blocks_shots});
+    skin.triangles.push_back({{-100, 0, 50}, {-100, 5, 50}, {0, 5, 50}, blocks_characters | blocks_shots});
+    World world(flat);
+    world.add_map_collision(skin);
+    CHECK(world.walk_blocked({-50, 1, 49}, {-50, 1, 51}));  // (it faces the body)
+    const MoveParams params;
+    for (const Vec3 throw_velocity : {Vec3{0, 3.5, 25}, Vec3{0, 3.5, 12}, Vec3{9, 3, 20}, Vec3{-4, 1, 40}}) {
+        MoveState state;
+        state.position = {-50, 0, 49.5};
+        state.velocity = throw_velocity;
+        state.grounded = false;
+        double furthest = state.position.z;
+        for (int i = 0; i < 45; ++i) {
+            state = simulate_move(state, MoveInput{}, world, params, dt);
+            furthest = std::max(furthest, state.position.z);
+        }
+        CHECK(furthest <= 50 - params.radius + 1e-6);
+        CHECK(state.grounded && near(state.position.y, 0));
+    }
+    // Any long move does: 4 m in one go stops a radius short of the face,
+    // and slides along it; one that stays clear goes all the way.
+    Vec3 velocity{0, 0, 120};
+    const Vec3 moved = world.resolve_walls({-50, 0, 49}, {-50, 0, 53}, 0.3, 1.8, 0.5, velocity);
+    CHECK(near(moved.z, 49.7, 1e-6) && near(velocity.z, 0));
+    velocity = {60, 0, 60};
+    const Vec3 slid = world.resolve_walls({-50, 0, 49}, {-48, 0, 51}, 0.3, 1.8, 0.5, velocity);
+    CHECK(near(slid.z, 49.7, 1e-6) && slid.x > -48.1 && near(velocity.z, 0) && near(velocity.x, 60));
+    velocity = {0, 0, -120};
+    const Vec3 away = world.resolve_walls({-50, 0, 49}, {-50, 0, 45}, 0.3, 1.8, 0.5, velocity);
+    CHECK(near(away.z, 45, 1e-9));
+}
+
 // A body standing over a seam in a floor narrower than itself (one in
 // Mygeeto's, under a spawn point) stands on the floor both sides of it;
 // over a wider gap, or just past a ledge's edge, it falls.
@@ -930,6 +970,7 @@ int main() {
     test_tunnel_past_a_cut();
     test_terrain_holes();
     test_cellar_under_a_hole();
+    test_thrown_into_a_thin_wall();
     test_seams();
     test_water();
     test_determinism();

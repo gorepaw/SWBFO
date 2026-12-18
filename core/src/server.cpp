@@ -2760,9 +2760,6 @@ void GameServer::step() {
     perf_.worst_tick = std::max(perf_.worst_tick, took);
 }
 
-// How far below the lowest terrain a falling soldier dies.
-constexpr double fall_depth = 50;
-
 void GameServer::run_match() {
     const double dt = 1 / config_.tick_rate;
     const Battlefield& field = conquest_->battlefield();
@@ -2778,8 +2775,11 @@ void GameServer::run_match() {
         // soldiers and killed by the soldiers' bounds.)
         const bool in_flyer = client.state.vehicle >= 0 && size_t(client.state.vehicle) < classes.size() &&
                               classes[size_t(client.state.vehicle)].kind == VehicleKind::flyer;
-        const double death_y =
-            (in_flyer && field.is_space()) ? field.min_fly_y - 50.0 : world_.terrain().lowest() - fall_depth;
+        // Under a space battle's floor, a flyer dies. Anyone else fallen that
+        // far under a map (out through a hole or a wall where no death
+        // region waits) is brought back to the spawn screen with nothing
+        // lost (rescue_fallen: no fall kills).
+        const double death_y = (in_flyer && field.is_space()) ? field.min_fly_y - 50.0 : -1e18;
         // (Not Orbital Assault's pilots: its maps' death regions are walls
         // against soldiers climbing out, Yavin 4's 175 m tall, and pilots have
         // the sky to the FlyBounds.)

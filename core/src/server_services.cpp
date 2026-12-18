@@ -778,6 +778,12 @@ void GameServer::rescue_fallen(double dt) {
     // (A space battle's flyers have its floor instead, min_fly_y: run_match.)
     if (conquest_ && conquest_->battlefield().is_space()) return;
     const auto classes = vehicle_classes();
+    // A battle's map: anyone under its lowest ground by this much is out of
+    // it for good, through one of its cuts or out through a wall, where no
+    // death region of its own caught them (Battlefront II's ships and
+    // interiors have one under their decks; not every map does).
+    constexpr double battle_fall_depth = 50;
+    std::optional<double> battle_floor;
     // Whether a body in `state` is fallen out of the world now: falling (a
     // hover vehicle's body rides `altitude` over its feet).
     const auto fallen = [&](const MoveState& state) {
@@ -786,6 +792,10 @@ void GameServer::rescue_fallen(double dt) {
         if (state.vehicle >= 0 && size_t(state.vehicle) < classes.size() &&
             classes[size_t(state.vehicle)].kind == VehicleKind::hover) {
             feet.y -= classes[size_t(state.vehicle)].altitude;
+        }
+        if (conquest_) {
+            if (!battle_floor) battle_floor = world_.terrain().lowest() - battle_fall_depth;
+            if (feet.y < *battle_floor) return true;
         }
         return world_.fallen_out(feet);
     };

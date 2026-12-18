@@ -506,6 +506,39 @@ void test_fallen_out_of_a_match() {
     CHECK(a.alive() && a.self().deaths == 0 && a.predicted().position.y > -0.01);
 }
 
+// Bug report 75: down one of a Battlefront map's terrain cuts with nothing
+// under it and no death region (or out through a wall), a soldier falls
+// until 50 m under the map's lowest ground, and is then brought back to the
+// spawn screen with nothing lost: no death, no ticket (it used to die
+// there). Higher up it's left falling, for the map's own death regions.
+void test_fallen_under_a_map() {
+    Field field(three_posts());
+    // A shaft through the ground at x -30..-20, z -10..10, nothing below.
+    field.ground.set_cuts({TerrainCut{{-25, -2, 0}, 15, {{1, 0, 0, 20}, {-1, 0, 0, -30}, {0, 0, 1, -10},
+                                                         {0, 0, -1, -10}, {0, 1, 0, -1}, {0, -1, 0, -5}}}});
+    CHECK(field.ground.cut_at(-25, 0) && !field.world.fallen_out({-25, -80, 0}));
+    GameClient& a = field.join("a");
+    field.run(1.5);
+    a.request_spawn(0, 0);
+    field.run(0.5);
+    CHECK(a.alive());
+    const double tickets = a.match()->tickets[0];
+    MoveState down = *field.server->state_of(a.entity_id());
+    down.position = {-25, -20, 0};
+    down.velocity = {};
+    down.grounded = false;
+    field.server->set_state(a.entity_id(), down);
+    field.run(1);
+    CHECK(a.alive() && field.server->state_of(a.entity_id())->position.y < -20);  // still falling
+    down.position.y = -52;
+    field.server->set_state(a.entity_id(), down);
+    field.run(0.1);
+    CHECK(a.alive());  // (not at once: rescue_fallen waits a moment)
+    field.run(0.6);
+    CHECK(a.self().life == Life::waiting && a.self().deaths == 0 && a.match()->tickets[0] == tickets);
+    CHECK(a.player_status().notice.find("fell out of the world") != std::string::npos);
+}
+
 // A soldier standing in a damage region loses health at its rate, and dies
 // once it's gone; not at once.
 void test_damage_region() {
@@ -1498,6 +1531,7 @@ int main() {
     test_reinforcements_cap_the_field();
     test_death_region();
     test_fallen_out_of_a_match();
+    test_fallen_under_a_map();
     test_damage_region();
     test_health_droid();
     test_destructible_droids();
