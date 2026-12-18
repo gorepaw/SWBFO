@@ -3,7 +3,8 @@
 # place for a name is under its post; where that's taken, the name moves
 # above it, beside it or off a corner, and failing all of those a step
 # further out with a thin line back to its post, and only then is it cut
-# short. A name never covers another name or a post, stays inside the map,
+# short. A name never covers another name or a post (nor the ring round one
+# chosen, its own included), stays inside the map,
 # and sits nearer its own post than any other (one further out has its line).
 # The most crowded posts are placed first (then, a few times over, those left
 # worst off); which post is chosen doesn't move anything, so the names stay
@@ -122,17 +123,18 @@ static func _candidates(a: Vector2, size: Vector2, r: float, ring: int, line_h: 
 	var h := size.y
 	var e := ring * (line_h + 4.0 * u)
 	var g := 2.0 * u
-	var d := r * 0.75 + e * 0.7  # off a corner
+	var ring_r := r * HALO  # (clear of its own ring too, when it's chosen)
+	var d := ring_r * 0.75 + e * 0.7  # off a corner
 	var out: Array[Rect2] = []
-	var below := a.y + r + g + e
-	var above := a.y - r - g - h - e
+	var below := a.y + ring_r + g + e
+	var above := a.y - ring_r - g - h - e
 	for y in [below, above]:
 		# Centered, then slid along: at the ends, from its left edge (one at
 		# the map's left) or to its right edge.
 		for t: float in SLIDES:
 			out.append(Rect2(a.x - r - t * (w - 2.0 * r), y, w, h) if w > 2.0 * r else Rect2(a.x - w * 0.5, y, w, h))
-	out.append(Rect2(a.x + r + 3.0 * u + e, a.y - h * 0.5, w, h))
-	out.append(Rect2(a.x - r - 3.0 * u - w - e, a.y - h * 0.5, w, h))
+	out.append(Rect2(a.x + ring_r + 3.0 * u + e, a.y - h * 0.5, w, h))
+	out.append(Rect2(a.x - ring_r - 3.0 * u - w - e, a.y - h * 0.5, w, h))
 	out.append(Rect2(a.x + d, a.y + d, w, h))
 	out.append(Rect2(a.x - d - w, a.y + d, w, h))
 	out.append(Rect2(a.x + d, a.y - d - h, w, h))
@@ -152,7 +154,8 @@ static func _leader(a: Vector2, rect: Rect2, r: float, u: float) -> Array:
 static func _score(rect: Rect2, own: int, anchors: Array, placed: Array[Rect2], lines: Array, r: float,
 		bounds: Rect2, gap: float) -> float:
 	var score := 0.0
-	var room := rect.grow(gap)
+	# (Wider at the ends: two names a few pixels apart on a line read as one.)
+	var room := rect.grow_individual(gap * 4.0, gap, gap * 4.0, gap)
 	for other: Rect2 in placed:
 		var cover := room.intersection(other)
 		if cover.has_area():
@@ -163,7 +166,7 @@ static func _score(rect: Rect2, own: int, anchors: Array, placed: Array[Rect2], 
 	for j in anchors.size():
 		var a: Vector2 = anchors[j]
 		var dist := a.distance_to(_nearest_point(rect, a))
-		var clear := r if j == own else r * HALO  # (clear of another's ring, were it chosen)
+		var clear := r * HALO  # (clear of its ring, its own or another's, were it chosen)
 		if dist < clear:
 			score += 1.0 + (clear - dist) * r * 2.0
 	if not bounds.encloses(rect):
@@ -226,6 +229,6 @@ static func overlaps(layout_out: Array, anchors: Array, r: float, bounds: Rect2)
 				found.append([i, j])
 		for k in anchors.size():
 			var p: Vector2 = anchors[k]
-			if p.distance_to(_nearest_point(a, p)) < r * 0.95:
+			if p.distance_to(_nearest_point(a, p)) < r * HALO * 0.95:  # (its ring, were it chosen)
 				found.append([i, "post %d" % k])
 	return found

@@ -4,7 +4,8 @@
 # staging point and capital ship hangar as the screen adds them), laid out
 # as ui/spawn_screen.gd lays them, at 1600x900. Prints each map's names
 # overlapping another name, a post or the map's edge, as the screen used to
-# put them (all under their posts) and as it does now, and exits 1 if any
+# put them (all under their posts) and as it does now (clear of the ring
+# round a chosen post too, its own included), and exits 1 if any
 # still do.
 #
 #   godot --headless --path game --script res://tools/spawn_map_labels.gd
@@ -150,7 +151,7 @@ func _check(setup: Dictionary) -> Dictionary:
 		var l: Dictionary = labels[i]
 		var at: Vector2 = anchors[i]
 		moved += 1 if not is_equal_approx((l["rect"] as Rect2).get_center().x, at.x) \
-				or not is_equal_approx((l["rect"] as Rect2).position.y, at.y + r + 2 * u) else 0
+				or not is_equal_approx((l["rect"] as Rect2).position.y, at.y + r * MapLabels.HALO + 2 * u) else 0
 		leader += 1 if l["leader"] else 0
 		cut += 1 if l["cut"] else 0
 	return {"before": MapLabels.overlaps(naive, anchors, r, area).size(),
