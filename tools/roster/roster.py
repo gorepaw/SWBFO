@@ -410,6 +410,8 @@ def make_handler(editor, port, token):
                     self.send_error(404)
             except Refused as e:
                 self.json_reply({"refused": str(e)}, 409)
+            except Exception as e:  # say what broke, not a dropped connection
+                self.json_reply({"refused": "the editor failed: %s: %s" % (type(e).__name__, e)}, 500)
 
         def do_POST(self):
             if not self.guard():
@@ -438,6 +440,8 @@ def make_handler(editor, port, token):
                 self.json_reply({"refused": str(e)}, 409)
             except rosterfile.RosterFileError as e:
                 self.json_reply({"refused": "the roster file: %s" % e}, 409)
+            except Exception as e:
+                self.json_reply({"refused": "the editor failed: %s: %s" % (type(e).__name__, e)}, 500)
 
     return Handler
 
