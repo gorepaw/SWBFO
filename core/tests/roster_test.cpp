@@ -154,6 +154,22 @@ int run() {
         const WeaponDef* rifle = weapon_in_slot(plain.loadouts[0], 0);
         CHECK(fine_rifle != nullptr && rifle != nullptr && fine_rifle->damage > rifle->damage);
 
+        // Its gear's Mk: on its weapons and what it wears, as a player's.
+        BotProfileEntry marked = standard;
+        marked.mark = 5;
+        const BotLoadouts mk5 = build_bot_loadouts(marked, &catalog);
+        const WeaponDef* mk5_rifle = weapon_in_slot(mk5.loadouts[0], 0);
+        CHECK(mk5_rifle != nullptr && rifle != nullptr && mk5_rifle->damage > rifle->damage * 1.4);
+        const auto health_mult = [](const Loadout& l) {
+            for (const Gear& g : l.gear) {
+                if (g.name != "marks") continue;
+                for (const StatModifier& m : g.modifiers) if (m.stat == Stat::max_health) return m.multiply;
+            }
+            return 1.0;
+        };
+        CHECK(health_mult(mk5.loadouts[0]) > health_mult(plain.loadouts[0]));
+        CHECK(mk5.worn[0] == plain.worn[0]);  // (the same look)
+
         // No bodysuit: its body in what it wears, a look in place of a piece.
         BotProfileEntry bare = e;
         bare.plans[0].suit.clear();
@@ -224,6 +240,14 @@ int run() {
             "[side]\nFaction = empire\n[bot]\nName = x\n[loadout]\nWeapons = wp_a, none, none\nSuit = none\n");
         const BotLoadoutPlan& lo = def.sides[0].bots[0].loadouts[0];
         CHECK(lo.weapons[0].id == "wp_a" && lo.weapons[1].id.empty() && lo.weapons[2].id.empty() && lo.suit.empty());
+        CHECK(def.sides[0].bots[0].mark == 0);
+        CHECK(lo.weight == default_loadout_weight);
+        const RosterDef weighted = parse_bot_roster(
+            "[side]\nFaction = empire\n[bot]\nName = x\n[loadout]\nName = a\nWeight = 60\n[loadout]\nName = b\n"
+            "[loadout]\nName = c\nWeight = 0\n");
+        CHECK(bot_loadout_weights(build_bot_roster(weighted)[0]) == (std::vector<double>{60, 10, 0}));
+        CHECK(parse_bot_roster("[side]\nFaction = empire\n[bot]\nName = x\nMk = 7\n").sides[0].bots[0].mark == 7);
+        CHECK(build_bot_roster(parse_bot_roster("[side]\nFaction = empire\n[bot]\nName = x\nMk = 7\n"))[0].mark == 7);
     }
 
     // What the check finds.
@@ -233,6 +257,9 @@ int run() {
         rebels.bots[1].name = "Bot 1";                  // two of one name
         rebels.bots[1].loadouts.resize(3);              // short of five
         rebels.bots[1].body.height = 120;               // off the slider
+        rebels.bots[1].mark = 11;                       // past Mk X
+        rebels.bots[0].loadouts[2].weight = 1001;       // past the most
+        for (BotLoadoutPlan& l : def.sides[1].bots[0].loadouts) l.weight = 0;  // never any
         BotLoadoutPlan& lo = rebels.bots[0].loadouts[0];
         lo.weapons[0].id = "wp_pistol_dl44";            // a sidearm in the primary's place
         lo.weapons[2].id = "wp_bf2_imp_thermal";        // the Empire's
@@ -246,6 +273,9 @@ int run() {
         CHECK(says(problems, "two bots are called Bot 1"));
         CHECK(says(problems, "has 3 loadouts; a bot has 5"));
         CHECK(says(problems, "Height runs 0..100"));
+        CHECK(says(problems, "Mk runs 0..10"));
+        CHECK(says(problems, "Weight runs 0..1000"));
+        CHECK(says(problems, "every loadout's Weight is 0"));
         CHECK(says(problems, "its primary wp_pistol_dl44 is a sidearm"));
         CHECK(says(problems, "wp_bf2_imp_thermal is the empire's"));
         CHECK(says(problems, "armor_rebel_battle_helmet isn't a bodysuit"));

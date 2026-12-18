@@ -1049,6 +1049,15 @@ void test_bot_spawn_loadouts() {
     CHECK((weights(BotDeath::by_vehicle) == std::vector<double>{6, 1, rocket_weight_after_vehicle_death, 1, 1}));
     static_assert(rocket_weight_after_vehicle_death >= rocket_weight_after_death && rocket_weight_after_death >= 1);
     CHECK(spawn_loadout_weights(std::span<const Loadout>{}, BotDeath::killed).empty());
+    // A roster bot's own weights (its [loadout]s' Weight), its launcher still weighed up when killed.
+    {
+        const std::vector<double> own = {10, 0, 30, 10, 50};
+        CHECK((spawn_loadout_weights(five, BotDeath::none, own) == own));
+        CHECK((spawn_loadout_weights(five, BotDeath::killed, own) ==
+               std::vector<double>{10, 0, 30 * rocket_weight_after_death, 10, 50}));
+        CHECK((spawn_loadout_weights(five, BotDeath::none, std::vector<double>{1, 2}) ==
+               std::vector<double>{6, 1, 1, 1, 1}));  // (not one each: its own rule)
+    }
     // Its first a launcher too (a Vanguard's): that, weighed up as well.
     {
         std::vector<Loadout> vanguard = five;

@@ -540,10 +540,15 @@ bool anti_vehicle_loadout(const Loadout& loadout) {
            (primary->lock_on_range > 0 || !primary->ai_people);
 }
 
-std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last) {
+std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last,
+                                          std::span<const double> base) {
     std::vector<double> weights(loadouts.size(), 1.0);
     if (weights.empty()) return weights;
-    weights[0] = double(loadouts.size() + 1);
+    if (base.size() == loadouts.size()) {
+        for (size_t i = 0; i < weights.size(); ++i) weights[i] = std::max(0.0, base[i]);
+    } else {
+        weights[0] = double(loadouts.size() + 1);
+    }
     const double rockets = last == BotDeath::by_vehicle ? rocket_weight_after_vehicle_death
                            : last == BotDeath::killed   ? rocket_weight_after_death
                                                         : 1.0;
@@ -742,7 +747,7 @@ int Bot::choose_loadout(const GameClient& client) {
     if (loadouts.empty() && client.config().battlefield) {
         loadouts = client.config().battlefield->team(client.self().team).loadouts;
     }
-    const std::vector<double> weights = spawn_loadout_weights(loadouts, last_death_);
+    const std::vector<double> weights = spawn_loadout_weights(loadouts, last_death_, client.config().loadout_weights);
     return int(pick_weighted(weights, random()));
 }
 
@@ -751,7 +756,8 @@ void Bot::choose_spawn(GameClient& client) {
     const MatchState& match = *client.match();
     const int team = client.self().team;
     guard_post_ = -1;  // (rolled again below, on the ground)
-    // Mostly the first loadout, the rest evenly; killed, its rocket launcher
+    // By its loadouts' weights (a roster bot's own; else mostly the first, the
+    // rest evenly); killed, its rocket launcher
     // more often (bug report 65: spawn_loadout_weights).
     const size_t loadout = size_t(choose_loadout(client));
     if (team == natives_team) {

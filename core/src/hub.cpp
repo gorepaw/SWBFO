@@ -155,6 +155,7 @@ std::vector<DraftedBot> draft_battle_bots(const std::vector<BotProfileEntry>& ro
             bot.entry = picked;
             bot.profile = PlayerProfile{picked->species, picked->gender, picked->appearance};
             bot.loadouts = build_bot_loadouts(*picked, catalog);
+            bot.config.loadout_weights = bot_loadout_weights(*picked);
         } else {
             bot.config.name = std::format("Bot {}", i + 1);
         }

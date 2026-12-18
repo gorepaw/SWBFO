@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "swbfo/core/crafting.h"
 #include "swbfo/core/ini.h"
 
 namespace swbfo::core {
@@ -207,6 +208,8 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
                     bot->body.colors = rd.pairs(k, v);
                 } else if (same(k, "Hair")) {
                     bot->body.hair = trim(v);
+                } else if (same(k, "Mk")) {
+                    bot->mark = rd.integer(k, v);
                 } else if (same(k, "EveryBattle")) {
                     bot->every_battle = rd.flag(k, v);
                 } else {
@@ -219,6 +222,8 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
             for (const auto& [k, v] : sec.values) {
                 if (same(k, "Name")) {
                     lo.name = trim(v);
+                } else if (same(k, "Weight")) {
+                    lo.weight = rd.integer(k, v);
                 } else if (same(k, "Weapons")) {
                     const auto e = entries(v);
                     if (e.size() != 3) rd.fail(std::format("Weapons = {}: three, primary, sidearm, secondary (none for none)", v));
@@ -269,6 +274,11 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
                 if (v < 0 || v > 100) say(std::format("{}: {} runs 0..100", what, key));
             };
             percent("Height", b.body.height);
+            if (b.mark < 0 || b.mark > max_mark) say(std::format("{}: Mk runs 0..{}", what, max_mark));
+            if (!b.loadouts.empty() && std::none_of(b.loadouts.begin(), b.loadouts.end(),
+                                                    [](const BotLoadoutPlan& lo) { return lo.weight > 0; })) {
+                say(what + ": every loadout's Weight is 0; one at least must be more");
+            }
             for (const auto& [k, v] : b.body.shape) percent(k, v);
             for (const auto& [k, v] : b.body.colors) {
                 if (v < 0) say(std::format("{}: color {} can't be below 0", what, k));
@@ -282,6 +292,9 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
                 const std::string lw =
                     std::format("{}, loadout {}{}", what, li + 1, lo.name.empty() ? "" : " (" + lo.name + ")");
                 if (lo.name.empty()) say(lw + " has no Name");
+                if (lo.weight < 0 || lo.weight > max_loadout_weight) {
+                    say(std::format("{}: Weight runs 0..{}", lw, max_loadout_weight));
+                }
                 constexpr const char* slots[] = {"primary", "sidearm", "secondary"};
                 if (lo.weapons[0].id.empty()) say(lw + " has no primary");
                 if (catalog == nullptr) continue;
@@ -412,6 +425,7 @@ std::vector<BotProfileEntry> build_bot_roster(const RosterDef& def) {
             e.appearance = bot_appearance_json(b.body);
             e.plans = b.loadouts;
             e.fallback = override_of(side.fallback);
+            e.mark = b.mark;
             e.every_match = b.every_battle;
         }
     }
@@ -441,7 +455,9 @@ BotLoadouts build_bot_loadouts(const BotProfileEntry& bot, const ItemCatalog* ca
         const auto add_item = [&](const std::string& id, ItemGrade grade) -> std::pair<uint64_t, const ItemDef*> {
             const ItemDef* def = id.empty() ? nullptr : catalog->find(id);
             if (def == nullptr) return {0, nullptr};
-            inv.push_back({next_id, 1, id, grade, "", painted_color_json(*def, bot.faction), 1});
+            // Its Mk on whatever takes one (a suit or a look doesn't).
+            const int mark = item_takes_marks(*def) ? clamp_mark(bot.mark) : 0;
+            inv.push_back({next_id, 1, id, grade, "", painted_color_json(*def, bot.faction), 1, mark});
             return {next_id++, def};
         };
 
@@ -481,6 +497,13 @@ BotLoadouts build_bot_loadouts(const BotProfileEntry& bot, const ItemCatalog* ca
         out.loadouts.push_back(std::move(built));
         out.worn.push_back(std::move(worn));
     }
+    return out;
+}
+
+std::vector<double> bot_loadout_weights(const BotProfileEntry& bot) {
+    std::vector<double> out;
+    out.reserve(bot.plans.size());
+    for (const BotLoadoutPlan& plan : bot.plans) out.push_back(double(std::max(0, plan.weight)));
     return out;
 }
 

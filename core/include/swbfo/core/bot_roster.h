@@ -38,8 +38,15 @@ struct BotItem {
 // so far (a flamer), and only a grenade or mine as the secondary. A melee
 // loadout carries a two-handed blade and a pistol: the pistol at range, the
 // blade once a foe is near (Bot's blade_main).
+inline constexpr int default_loadout_weight = 10;  // a [loadout] without a Weight
+inline constexpr int max_loadout_weight = 1000;
+
 struct BotLoadoutPlan {
     std::string name;
+    // How often it's the one a life takes, against its bot's other loadouts'
+    // (0..1000; a share of their sum: Bot::choose_loadout,
+    // spawn_loadout_weights). 0: never.
+    int weight = default_loadout_weight;
     std::array<BotItem, 3> weapons;  // primary, sidearm, secondary (an empty id: none)
     BotItem shield;                  // its deflector shield (an empty id: none)
     std::vector<BotItem> armor;      // what it wears, a piece a slot: what it's worth
@@ -69,6 +76,9 @@ struct RosterBot {
     Species species = Species::human;
     Gender gender = Gender::male;
     BotBody body;
+    // Its gear's Mk (items.h, Mk tiers: 0..max_mark): every item of its
+    // loadouts that takes a Mk (item_takes_marks: weapons, armor, shields).
+    int mark = 0;
     bool every_battle = false;  // drafted first, into every battle its side fights
     std::vector<BotLoadoutPlan> loadouts;  // max_character_loadouts (5)
 };
@@ -92,7 +102,7 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where = "bot_
 
 // What's wrong with a roster, in words, for the editor and the tests: a side
 // missing, two bots with one name, a bot without five loadouts, a slider out
-// of 0..100; with a catalog, items it hasn't got, or of the wrong kind, slot
+// of 0..100, a Mk out of 0..10; with a catalog, items it hasn't got, or of the wrong kind, slot
 // or side, and what a bot can't use (see BotLoadoutPlan).
 std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalog* catalog);
 
@@ -112,6 +122,7 @@ struct BotProfileEntry {
     // Loadout is some 10 KB, and a roster is a thousand bots).
     std::vector<BotLoadoutPlan> plans;
     std::string fallback;      // "override:<its side's soldier's gltf>"
+    int mark = 0;              // its gear's Mk (RosterBot::mark)
     bool every_match = false;  // drafted into every battle its side fights
 };
 
@@ -133,6 +144,8 @@ std::vector<BotProfileEntry> build_stock_bot_roster();
 // Its loadouts from its plans (the same every time); with no catalog, named
 // and empty, in its side's soldier's look.
 BotLoadouts build_bot_loadouts(const BotProfileEntry& bot, const ItemCatalog* catalog);
+// Its loadouts' weights, in order (ClientConfig::loadout_weights).
+std::vector<double> bot_loadout_weights(const BotProfileEntry& bot);
 
 // Filters `roster` down to characters matching normalized `faction`.
 std::vector<const BotProfileEntry*> roster_for_faction(const std::vector<BotProfileEntry>& roster,

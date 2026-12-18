@@ -64,7 +64,9 @@ BotNavigation prepare_bot_navigation(const World& world, const Battlefield& fiel
 // kit first, and nearly always a rocket launcher among them; a plain bot's,
 // its team's Battlefront II classes). It spawns with the first one most
 // often, the rest evenly: the first has weight (loadouts + 1), each other 1
-// (with five, the first 60% of the time, each other 10%).
+// (with five, the first 60% of the time, each other 10%), unless it has
+// weights of its own (`base`: a roster bot's, its [loadout]s' Weights;
+// ClientConfig::loadout_weights).
 //
 // Killed, it's more likely to come back with its rocket launcher: its
 // anti-vehicle loadouts' weights are multiplied by one of these. THE TWO
@@ -86,7 +88,8 @@ enum class BotDeath : uint8_t {
 // battle droid's wrist rocket).
 bool anti_vehicle_loadout(const Loadout& loadout);
 // Each loadout's weight for a spawn after `last` (the rules above).
-std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last);
+std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last,
+                                          std::span<const double> base = {});
 // The loadout `weights` pick for `roll` (0..1); 0 with none.
 size_t pick_weighted(std::span<const double> weights, double roll);
 

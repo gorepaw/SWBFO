@@ -324,6 +324,7 @@ void Hub::start_city_bots() {
                 if (city_bot_profiles_.contains(config.name)) continue;
                 city_bot_profiles_[config.name] = {PlayerProfile{entry.species, entry.gender, entry.appearance},
                                                    build_bot_loadouts(entry, server_.catalog())};
+                config.loadout_weights = bot_loadout_weights(entry);
             }
             server_.add_city_bot(config.name, side);
             configs.push_back(std::move(config));

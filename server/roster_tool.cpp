@@ -8,7 +8,8 @@
 //
 // `check` prints what's wrong, a line each, and exits 1 if anything is.
 // `dump` writes JSON: {"problems": [...], "worn": {bot name: [each loadout's
-// worn models]}, "items": {suits, weapons, shields, wearables}, "species":
+// worn models]}, "appearance": {bot name: its body's JSON}, "items": {suits,
+// weapons, shields, wearables}, "marks": [{mark, name, level}], "species":
 // [...], "grades": [...]}; a file it can't read gives {"error": "..."} and
 // exit 1.
 // "-" reads the roster built into this program. Paths are relative to the
@@ -172,10 +173,13 @@ int main(int argc, char** argv) {
         return problems.empty() ? 0 : 1;
     }
 
-    // Each bot's worn models, loadout by loadout: what a battle shows it in.
+    // Each bot's worn models, loadout by loadout: what a battle shows it in;
+    // and its body as the client reads it (for the editor's pictures).
     json worn = json::object();
+    json appearance = json::object();
     for (const core::BotProfileEntry& b : core::build_bot_roster(def)) {
         worn[b.name] = core::build_bot_loadouts(b, &catalog).worn;
+        appearance[b.name] = b.appearance;
     }
     json species = json::array();
     for (const core::SpeciesDef& sp : core::all_species()) {
@@ -183,8 +187,13 @@ int main(int argc, char** argv) {
     }
     json grades = json::array();
     for (int g = 0; g < core::item_grade_count; ++g) grades.push_back(core::item_grade_name(core::ItemGrade(g)));
-    const json out = {{"problems", problems}, {"worn", worn}, {"items", items_json(catalog)}, {"species", species},
-                      {"grades", grades}};
+    json marks = json::array();
+    for (int m = 0; m <= core::max_mark; ++m) {
+        marks.push_back({{"mark", m}, {"name", m == 0 ? std::string("Mk 0") : core::mark_name(m)},
+                         {"level", core::mark_level(m)}});
+    }
+    const json out = {{"problems", problems}, {"worn", worn}, {"appearance", appearance},
+                      {"items", items_json(catalog)}, {"species", species}, {"grades", grades}, {"marks", marks}};
     if (!emit(out.dump() + "\n")) {
         std::cerr << "couldn't write " << out_path << "\n";
         return 1;
