@@ -408,6 +408,11 @@ class Aimer extends SkeletonModifier3D:
 	var _right_arm := -1
 	var _right_forearm := -1
 	var _hold_left := -1
+	# Where the left palm grips, in the left wrist's frame, for a body with no
+	# hold_l (Battlefront's bodies, Galaxies' droids): the right hand's hold
+	# point mirrored. Without it the wrist joint went onto the fore-grip and
+	# the hand past it, the rifle lying across the forearm (bug report 67).
+	var _palm_left: Variant = null
 	var _hold_right := -1
 	var _root := -1
 	var _head := -1
@@ -433,6 +438,18 @@ class Aimer extends SkeletonModifier3D:
 		_right_forearm = skeleton.find_bone("rForeArm")
 		_hold_left = skeleton.find_bone("hold_l")
 		_hold_right = skeleton.find_bone("hold_r")
+		var right_wrist := skeleton.find_bone("rWrist")
+		if _hold_left < 0 and _left_wrist >= 0 and right_wrist >= 0 and _hold_right >= 0:
+			var mirror := Transform3D(Basis.from_scale(Vector3(-1, 1, 1)))
+			var palm := mirror * skeleton.get_bone_global_rest(_hold_right).origin
+			# Only as far from the wrist as the right one is (a mirror off a
+			# body not quite symmetric at rest would put it elsewhere).
+			var reach := (skeleton.get_bone_global_rest(_hold_right).origin
+					- skeleton.get_bone_global_rest(right_wrist).origin).length()
+			var wrist_rest := skeleton.get_bone_global_rest(_left_wrist)
+			var local := wrist_rest.affine_inverse() * palm
+			if local.length() > 1e-4:
+				_palm_left = local.normalized() * reach
 		# The thumb closes less than the fingers (ASSUMPTION: by eye).
 		for side: String in ["r", "l"]:
 			for finger: Array in [["Index", 1.0], ["Ring", 1.0], ["Thumb", 0.45]]:
@@ -518,6 +535,8 @@ class Aimer extends SkeletonModifier3D:
 		if _hold_left >= 0:
 			# Where the palm grips, not the wrist.
 			target -= skeleton.get_bone_global_pose(_hold_left).origin - wrist
+		elif _palm_left != null:
+			target -= skeleton.get_bone_global_pose(_left_wrist) * (_palm_left as Vector3) - wrist
 		var a := skeleton.get_bone_global_pose(_left_arm).origin
 		var b := skeleton.get_bone_global_pose(_left_forearm).origin
 		var upper := (b - a).length()
