@@ -92,6 +92,13 @@ struct VehicleClass {
     Vec3 bounds_min{-0.6, 0, -1.2};
     Vec3 bounds_max{0.6, 1.4, 1.2};
     double step_up = 0.6;  // m: the highest ledge it goes up (StepUp; else from its altitude or height)
+    // m: the step its body has against walls (resolve_walls): its altitude's
+    // step, whatever StepUp says. A wall stops a body only between its feet
+    // and its height less its step, so a StepUp near its height (the swoop's
+    // 1.3 m on its 1.1 m hull) let it through every wall (bug report 83).
+    // Negative: its step_up (walls_step()).
+    double wall_step = -1;
+    double walls_step() const { return wall_step >= 0 ? wall_step : step_up; }
     // Where its guns fire from (EyePointOffset over its middle) and how far
     // they turn from straight ahead (YawLimits, PitchLimits: degrees as the
     // file has them, radians here).

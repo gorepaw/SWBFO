@@ -1314,6 +1314,28 @@ void test_world_vehicles() {
         if (c.model.generic_string().find("swg_vehicles/") == std::string::npos) continue;
         CHECK(c.follow_ground && c.altitude <= 0.25 && c.step_up >= 1.1);
     }
+    // Every one of them driven at a building's wall (3 m, from the ground
+    // up) stops at it. Bug report 83: the swoop's StepUp (1.3 m, over its
+    // 1.1 m hull) let it through every wall.
+    {
+        Heightfield ground{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+        World walled(ground);
+        BuildingCollision wall;
+        wall.walls.push_back({{-20, 0, -10}, {20, 0, -10}, 3});
+        walled.add_building(wall, {});
+        for (const VehicleClass& c : classes) {
+            if (c.kind != VehicleKind::hover) continue;
+            MoveState s;
+            s.position = {0, c.altitude, 0};
+            s.grounded = true;
+            s.vehicle = 0;
+            MoveInput in;
+            in.forward = 127;  // (yaw 0: toward -z, the wall)
+            for (int i = 0; i < 120; ++i) simulate_vehicle(s, in, walled, c, dt);
+            if (s.position.z <= -10) std::printf("  %s went through the wall to z %.2f\n", c.name.c_str(), s.position.z);
+            CHECK(s.position.z > -10);
+        }
+    }
 
     MemoryCharacterStore store;
     const PersistentId owner = store.create("Rider", {0, 0, 0}, 0).id;

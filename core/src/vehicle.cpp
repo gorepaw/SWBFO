@@ -152,8 +152,12 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
     // A walker steps over a third of its height (ASSUMPTION); a hover
     // vehicle glides over what's under its altitude and a bit.
     v.step_up = v.kind == VehicleKind::walker ? std::max(0.6, v.bounds_max.y / 3) : std::max(0.6, v.altitude + 0.4);
+    v.wall_step = v.step_up;
     // Or as its file has it: Galaxies' speeders ride lower than they did
-    // (bug report 77) and keep the step they had.
+    // (bug report 77) and keep the step they had over the ground. Not
+    // against walls: there the step from its own altitude keeps the walls
+    // it's stopped by the ones it was (a wall low enough to be passed over
+    // before, under its old altitude, now stops its lower hull).
     v.step_up = std::max(0.0, s.number("StepUp", v.step_up));
     v.eye = read_vec3(s, "EyePointOffset", v.eye);
     if (v.eye.y <= 0) {
@@ -650,7 +654,7 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
     // Hovering: its altitude over the ground (or a floor) under it; off a
     // ledge, it falls (GravityScale times gravity) until it's back over it.
     Vec3 position = world.clamp(before.position + Vec3{velocity.x, 0, velocity.z} * dt);
-    position = world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(), vehicle.step_up,
+    position = world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(), vehicle.walls_step(),
                                    velocity, blocks_vehicles);
     const double feet = before.position.y - vehicle.altitude;
     // The ground under it there, or a rise of the terrain more than a step
@@ -685,7 +689,7 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
                 move = move - downhill * into;
                 Vec3 along_face = world.clamp(before.position + move);
                 along_face = world.resolve_walls(before.position, along_face, vehicle.radius(), vehicle.height(),
-                                                 vehicle.step_up, velocity, blocks_vehicles);
+                                                 vehicle.walls_step(), velocity, blocks_vehicles);
                 const World::Ground g = reach_ground(along_face.x, along_face.z);
                 if (!too_steep(g)) {
                     position.x = along_face.x;
