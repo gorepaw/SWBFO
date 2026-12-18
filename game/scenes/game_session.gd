@@ -2588,7 +2588,8 @@ func _ghost_character(character: Dictionary, ghost: bool) -> void:
 		(soldier as Soldier).ghost = ghost
 
 
-# Every mesh under `node` see-through with a pale blue glow, or as it was.
+# Every mesh under `node` see-through with a pale blue glow and no shadow,
+# or as it was.
 static func set_ghost_look(node: Node3D, ghost: bool) -> void:
 	if ghost and _ghost_overlay == null:
 		var shader := Shader.new()
@@ -2601,6 +2602,13 @@ static func set_ghost_look(node: Node3D, ghost: bool) -> void:
 	for found: Node in meshes:
 		var mesh := found as MeshInstance3D
 		mesh.transparency = GHOST_TRANSPARENCY if ghost else 0.0
+		# (A ghost casts no shadow; its own comes back after.)
+		if ghost and not mesh.has_meta("ghost_shadow"):
+			mesh.set_meta("ghost_shadow", mesh.cast_shadow)
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif not ghost and mesh.has_meta("ghost_shadow"):
+			mesh.cast_shadow = mesh.get_meta("ghost_shadow")
+			mesh.remove_meta("ghost_shadow")
 		# (No glow on one with surfaces hidden, a Wookiee's fur under armor:
 		# it would outline them.)
 		var glow := ghost and not mesh.has_meta("hidden_surfaces")
