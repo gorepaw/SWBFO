@@ -291,18 +291,26 @@ private:
     uint32_t next_client_ = 1000;
 };
 
-// --shuttleports: the towns' own shuttleports (Hub's civic shuttleports, for
-// towns without a travel point), put up as the hub puts them up (its server's
-// world then holds their walls and flattened ground), and from each spot a
-// shuttle sets players down at (GameServer::travel_set_down, all twelve), a
-// way out: walked to 40 m or more off, toward one of the spots on a ring 60 m
-// round it. Reported: NO SHUTTLEPORT (none went up) and SHUT IN (with the
-// farthest it gets); with --town, a shut in one's ground is drawn.
+// --shuttleports: every travel point of a planet (its shuttleports' and
+// starports' ticket terminals, and a zone's camp flights), with its towns'
+// own shuttleports (Hub's civic shuttleports, for towns without a travel
+// point) put up as the hub puts them up (its server's world then holds
+// their walls and flattened ground). For each (bug reports 57 and 58):
+//  - from each spot a shuttle sets players down at (GameServer::
+//    travel_set_down, all twelve), a way out: walked to 40 m or more off,
+//    toward one of the spots on a ring 60 m round it (SHUT IN, with the
+//    farthest it gets);
+//  - its terminal used from there: a way from the first spot to where it
+//    answers (within its radius; TERMINAL UNREACHABLE, with how close);
+//  - one prompt there: no other travel point within 1 m of it (DUPLICATE),
+//    and no player structure's terminal answering over it (a town's own
+//    shuttleport's doesn't: scenes/hub_ui.gd at_service);
+//  - NO SHUTTLEPORT: a town's that didn't go up.
+// With --town, a shut in one's ground is drawn.
 int audit_shuttleports(const core::PlanetConfig& planet, const std::string& only_town, double clearance) {
     core::HubConfig hub = core::load_hub(planet.hub);
     hub.planet = planet.stem();
     const std::shared_ptr<const core::StructureBook> book = hub.structures;
-    if (!book) return 0;
     const auto world = core::load_world(planet.bake);
     core::ServerConfig config;
     config.planet = planet.name;
@@ -326,15 +334,11 @@ int audit_shuttleports(const core::PlanetConfig& planet, const std::string& only
     settings.clearance = clearance;
     const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
     const core::MoveParams move;
-    for (const core::PlacedStructure& s : server.structures()) {
-        const core::StructureType& t = book->types()[size_t(s.type)];
-        if (!s.town || t.function != "shuttleport") continue;
-        const std::string town = s.name.substr(0, s.name.size() - std::string(" Shuttleport").size());
-        if (!only_town.empty() && !same_name(only_town, town)) continue;
-        const auto v = std::find_if(server.vendors().begin(), server.vendors().end(), [&](const core::net::Vendor& x) {
-            return x.kind == "travel" && x.detail == town;
-        });
-        if (v == server.vendors().end()) continue;
+    const std::vector<core::net::Vendor>& vendors = server.vendors();
+    for (size_t i = 0; i < vendors.size(); ++i) {
+        const core::net::Vendor& v = vendors[i];
+        if (v.kind != "travel" && v.kind != "starport" && v.kind != "camp_travel") continue;
+        if (!only_town.empty() && v.name.find(only_town) == std::string::npos && !same_name(only_town, v.detail)) continue;
         // How far out a way from `down` gets (40 m or more: out).
         const auto gets_out = [&](core::Vec3 down) {
             double farthest = 0;
@@ -347,20 +351,60 @@ int audit_shuttleports(const core::PlanetConfig& planet, const std::string& only
             }
             return farthest;
         };
-        const core::Vec3 first = server.travel_set_down(*v, move, 0);
+        const core::Vec3 first = server.travel_set_down(v, move, 0);
         int shut = 0;
         double least = 1e9;
         for (uint32_t slot = 0; slot < 12; ++slot) {
-            const double got = gets_out(server.travel_set_down(*v, move, slot));
+            const double got = gets_out(server.travel_set_down(v, move, slot));
             if (got < 40) ++shut;
             least = std::min(least, got);
         }
-        if (shut > 0) ++problems;
-        std::cout << std::format("  {:<30} {} at {:.1f} {:.1f} (quarter {}), set down at {:.1f} {:.1f} {:.1f}: {}\n", town,
-                                 t.id, -s.placement.position.x, s.placement.position.z,
-                                 core::structure_quarter(s.placement.yaw), -first.x, first.y, first.z,
-                                 shut == 0 ? std::string("ok")
-                                           : std::format("SHUT IN at {} of 12 spots (gets {:.0f} m out)", shut, least));
+        // Its terminal, from where the shuttle sets down: the nearest a way
+        // gets to it (its floor: the terminal's height).
+        double reach_gap = 1e9;
+        {
+            const std::vector<core::Vec3> path = grid.find_path(first, v.position);
+            if (!path.empty()) reach_gap = std::hypot(path.back().x - v.position.x, path.back().z - v.position.z);
+            if (std::hypot(first.x - v.position.x, first.z - v.position.z) < reach_gap) {
+                reach_gap = std::hypot(first.x - v.position.x, first.z - v.position.z);
+            }
+        }
+        const bool reached = reach_gap <= v.radius;
+        int duplicates = 0;
+        for (size_t j = 0; j < vendors.size(); ++j) {
+            const core::net::Vendor& o = vendors[j];
+            if (j == i || (o.kind != "travel" && o.kind != "starport" && o.kind != "camp_travel")) continue;
+            if (std::hypot(o.position.x - v.position.x, o.position.z - v.position.z) < 1.0 &&
+                std::abs(o.position.y - v.position.y) < 2.0) {
+                ++duplicates;
+            }
+        }
+        // A player structure's terminal answering where this one does (a
+        // town's own doesn't: the client skips ids from town_structure_ids).
+        int structure_prompts = 0;
+        std::string civic;
+        for (const core::PlacedStructure& s : server.structures()) {
+            if (!book) break;
+            const core::StructureType& t = book->types()[size_t(s.type)];
+            const double d = std::hypot(s.placement.position.x - v.position.x, s.placement.position.z - v.position.z);
+            if (s.town && t.function == "shuttleport" && s.name == v.name) {
+                civic = std::format(" ({} at {:.1f} {:.1f}, quarter {})", t.id, -s.placement.position.x,
+                                    s.placement.position.z, core::structure_quarter(s.placement.yaw));
+            }
+            if (s.town) continue;
+            const double extent = std::max({std::abs(t.min_x), std::abs(t.max_x), std::abs(t.min_z), std::abs(t.max_z)});
+            if (d <= extent + 3.5 + v.radius) ++structure_prompts;
+        }
+        const bool bad = shut > 0 || !reached || duplicates > 0 || structure_prompts > 0;
+        if (bad) ++problems;
+        std::string result;
+        if (shut > 0) result += std::format("SHUT IN at {} of 12 spots (gets {:.0f} m out); ", shut, least);
+        if (!reached) result += std::format("TERMINAL UNREACHABLE (closest {:.1f} m, radius {:.1f}); ", reach_gap, v.radius);
+        if (duplicates > 0) result += std::format("DUPLICATE ({} more here); ", duplicates);
+        if (structure_prompts > 0) result += std::format("{} structure terminal(s) answer here too; ", structure_prompts);
+        if (result.empty()) result = "ok";
+        std::cout << std::format("  {:<34} {:<11} at {:.1f} {:.1f}{}, set down at {:.1f} {:.1f} {:.1f}: {}\n", v.name,
+                                 v.kind, -v.position.x, v.position.z, civic, -first.x, first.y, first.z, result);
         if (only_town.empty() || shut == 0) continue;
         // The ground 30 m round the first spot, a character a meter, north at
         // the top: '.' walked to from it, 'x' walkable but not, '#' not; 'o' it.
