@@ -132,7 +132,7 @@ Groups loot as World of Warcraft's group loot does (`core/include/swbfo/core/gro
 
 ## Open questions
 
-- Space: Battlefront II's space battles are planned as queued battles ([Roadmap](ROADMAP.md) Stage 8). Open-world space flight is out of scope.
+- Space: settled. Battlefront II's space battles are queued battles (Space Assault, from a War Terminal), [Orbital Assault](ORBITAL_ASSAULT.md) puts space over the large ground maps, and in the open world your own ship flies anywhere over a planet, from the starports' pads up to a 1,500 m ceiling ([City Battles](CITY_BATTLES.md)). Flight is planetary: starships carry you between planets.
 - Jedi / Force users: planned in [Player Jedi](JEDI.md) (2026-12-15): a Force profession opened by any two professions at 100 and a quest, Battlefront II's heroes' animations.
 - Death and penalties: cloning, item decay on death, PvP loss rules.
 - Population target per planet and per server.
