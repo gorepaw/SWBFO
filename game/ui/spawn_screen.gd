@@ -8,6 +8,7 @@
 extends "res://ui/bf2_screen.gd"
 
 const CarouselStage = preload("res://ui/carousel_stage.gd")
+const MapLabels = preload("res://ui/map_labels.gd")
 
 signal spawn_requested
 signal loadout_chosen(index: int)
@@ -51,10 +52,16 @@ func _paint() -> void:
 	var panel_h := 470.0
 	var top := (size.y / u - panel_h) * 0.5 + 10
 	var units := Rect2(Vector2(size.x * 0.5 - 400 * u, top * u), Vector2(300, panel_h) * u)
-	var map_box := Rect2(Vector2(size.x * 0.5 - 85 * u, top * u), Vector2(485, panel_h) * u)
 	text("gamefont_large", title, Vector2(size.x * 0.5, (top - 44) * u), "Center", ACCENT)
 	_paint_units(units)
-	_paint_map(map_box)
+	_paint_map(map_box())
+
+
+# The map's frame on the screen.
+func map_box() -> Rect2:
+	var panel_h := 470.0
+	var top := (size.y / u - panel_h) * 0.5 + 10
+	return Rect2(Vector2(size.x * 0.5 - 85 * u, top * u), Vector2(485, panel_h) * u)
 
 
 func _paint_units(box: Rect2) -> void:
@@ -105,12 +112,76 @@ func _paint_model(view: Rect2, chosen: Dictionary) -> void:
 
 func _paint_map(box: Rect2) -> void:
 	frame(box)
+	var layout := map_layout(box)
+	var view: Rect2 = layout["view"]
+	var r: float = layout["r"]
+	if not minimap.is_empty():
+		draw_texture_rect(minimap["texture"], view, false, Color(1, 1, 1, 0.92))
+	var anchors: Array = layout["anchors"]
+	var labels: Array = layout["labels"]
+	var flash: Texture2D = art.texture("hud_icon_flash")
+	for i in posts.size():
+		var p: Dictionary = posts[i]
+		var at: Vector2 = anchors[i]
+		if i == post and flash != null:
+			draw_texture_rect(flash, Rect2(at - Vector2(r, r) * 1.9, Vector2(r, r) * 3.8), false, Color(1, 1, 1, 0.9))
+		var icon: Texture2D = art.texture("hud_flag_icon")  # the posts' map icon
+		if p.get("mobile", false):
+			draw_circle(at, r * 0.95, Color(0, 0, 0, 0.6))
+			draw_rect(Rect2(at - Vector2(r, r) * 0.65, Vector2(r, r) * 1.3), p["color"])
+		elif icon != null:
+			draw_circle(at, r * 0.9, Color(0, 0, 0, 0.5))
+			draw_texture_rect(icon, Rect2(at - Vector2(r, r), Vector2(r, r) * 2), false, p["color"])
+		else:
+			draw_circle(at, r, p["color"])
+		if p.get("ours", false):
+			region(Rect2(at - Vector2(r, r) * 1.6, Vector2(r, r) * 3.2), "post:%d" % i)
+	# The names (bug report 78: laid out so none runs into another), each
+	# with its line back to its post if it had to go further out; one cut
+	# short shown whole while its post is chosen or pointed at.
+	var area: Rect2 = layout["area"]
+	var full := -1
+	for i in labels.size():
+		var label: Dictionary = labels[i]
+		if label["leader"]:
+			draw_line(label["leader_from"], label["leader_to"], Color(TEXT, 0.55), maxf(1.0, u))
+		if label["cut"] and (i == post or _hover == "post:%d" % i):
+			full = i
+			continue
+		text("gamefont_tiny", label["text"], (label["rect"] as Rect2).position, "Left", TEXT)
+	if full >= 0:
+		var name := map_name(str(posts[full]["name"]))
+		var w: float = art.text_width("gamefont_tiny", name, u)
+		var at: Rect2 = labels[full]["rect"]
+		var x := clampf(at.get_center().x - w * 0.5, area.position.x, maxf(area.position.x, area.end.x - w))
+		var back := Rect2(Vector2(x, at.position.y), Vector2(w, at.size.y)).grow(2 * u)
+		draw_rect(back, Color(0, 0, 0, 0.75))
+		text("gamefont_tiny", name, Vector2(x, at.position.y), "Left", TEXT)
+
+
+# A post's name on the map: without the battle's own name before it, the
+# screen's title ("Mos Eisley West" in Mos Eisley: "West").
+func map_name(name: String) -> String:
+	var prefix := title + " "
+	return name.substr(prefix.length()) if title != "" and name.length() > prefix.length() \
+			and name.begins_with(prefix) else name
+
+
+# The map's layout in `box`: {area (inside its frame), view (the map's
+# square), r (a post icon's radius), anchors (each post's middle), labels
+# (MapLabels.layout's, for each post)}. Worked out again only when the posts,
+# their names or the screen change.
+var _layout_key := 0
+var _layout := {}
+
+
+func map_layout(box: Rect2) -> Dictionary:
 	var area := Rect2(box.position + Vector2(14, 14) * u, box.size - Vector2(28, 28) * u)
 	var square := minf(area.size.x, area.size.y)
 	var view := Rect2(area.get_center() - Vector2(square, square) * 0.5, Vector2(square, square))
+	var r := 11.0 * u
 	var to_view := func(p: Vector2) -> Vector2: return view.get_center()
 	if not minimap.is_empty():
-		draw_texture_rect(minimap["texture"], view, false, Color(1, 1, 1, 0.92))
 		var left := float(minimap["left_x"])
 		var top := float(minimap["top_z"])
 		var span := Vector2(float(minimap["right_x"]) - left, float(minimap["bottom_z"]) - top)
@@ -125,27 +196,23 @@ func _paint_map(box: Rect2) -> void:
 		var extent := maxf(bounds.size.x, bounds.size.y)
 		to_view = func(p: Vector2) -> Vector2:
 			return view.position + (p - bounds.get_center() + Vector2(extent, extent) * 0.5) / extent * view.size
-	var flash: Texture2D = art.texture("hud_icon_flash")
-	for i in posts.size():
-		var p: Dictionary = posts[i]
+	var anchors: Array = []
+	var names: Array = []
+	for p: Dictionary in posts:
 		var at: Vector2 = to_view.call(p["position"])
-		var r := 11.0 * u
 		if p.get("aboard", false):  # a capital ship's hangar, off the map: at its edge, toward the ship
 			at = _pin_inside(view, at, r)
-		if i == post and flash != null:
-			draw_texture_rect(flash, Rect2(at - Vector2(r, r) * 1.9, Vector2(r, r) * 3.8), false, Color(1, 1, 1, 0.9))
-		var icon: Texture2D = art.texture("hud_flag_icon")  # the posts' map icon
-		if p.get("mobile", false):
-			draw_circle(at, r * 0.95, Color(0, 0, 0, 0.6))
-			draw_rect(Rect2(at - Vector2(r, r) * 0.65, Vector2(r, r) * 1.3), p["color"])
-		elif icon != null:
-			draw_circle(at, r * 0.9, Color(0, 0, 0, 0.5))
-			draw_texture_rect(icon, Rect2(at - Vector2(r, r), Vector2(r, r) * 2), false, p["color"])
-		else:
-			draw_circle(at, r, p["color"])
-		text("gamefont_tiny", str(p["name"]), at + Vector2(0, r + 2 * u), "Center", TEXT)
-		if p.get("ours", false):
-			region(Rect2(at - Vector2(r, r) * 1.6, Vector2(r, r) * 3.2), "post:%d" % i)
+		anchors.append(at)
+		names.append(map_name(str(p["name"])))
+	var key := [anchors, names, area].hash()  # (the names say the title too)
+	if key != _layout_key or _layout.is_empty():
+		_layout_key = key
+		var width_of := func(value: String) -> float: return art.text_width("gamefont_tiny", value, u)
+		var cut_to := func(value: String, width: float) -> String: return fit_text("gamefont_tiny", value, width)
+		_layout = {"area": area, "view": view, "r": r, "anchors": anchors,
+				"labels": MapLabels.layout(anchors, names, r, area, width_of, cut_to,
+						art.line_height("gamefont_tiny", u), u)}
+	return _layout
 
 
 # `at` drawn within the map: on the line from its center toward `at`, kept in
