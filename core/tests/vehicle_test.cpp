@@ -253,6 +253,8 @@ BuildingScale = 0.5
 )";
     const VehicleClass v = load_vehicle_class(dir / "test_bike" / "test_bike.ini");
     CHECK(v.label == "Speederbike" && v.max_health == 80 && near(v.altitude, 0.85));
+    // No StepUp: from its altitude; not drawn tilted to the ground.
+    CHECK(near(v.step_up, 1.25) && !v.follow_ground);
     CHECK(near(v.yaw_max, 15 * std::numbers::pi / 180) && near(v.bounds_min.z, -1.6) && near(v.bounds_min.y, -0.2));
     CHECK(v.model == dir / "test_bike" / "test_bike.gltf");
     CHECK(v.loadout.weapons[0] && v.loadout.weapons[0]->name == "test_bike_cannon");
@@ -1305,6 +1307,13 @@ void test_world_vehicles() {
     // Destroyed, Galaxies' explosion; badly hurt, its sparks.
     CHECK(bike_class != classes.end() && bike_class->swg_explosion == "e3_explode_atst" &&
           bike_class->swg_damage_effect == "veh_thruster_damage_1");
+    // Galaxies' speeders (bug report 77): their models already hover over
+    // their ground point, so they ride a little over it, drawn tilted with the
+    // ground, and step what they did when they rode 0.7-0.9 m up.
+    for (const VehicleClass& c : classes) {
+        if (c.model.generic_string().find("swg_vehicles/") == std::string::npos) continue;
+        CHECK(c.follow_ground && c.altitude <= 0.25 && c.step_up >= 1.1);
+    }
 
     MemoryCharacterStore store;
     const PersistentId owner = store.create("Rider", {0, 0, 0}, 0).id;

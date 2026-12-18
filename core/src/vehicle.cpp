@@ -132,6 +132,7 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
         v.turn_rate = s.number("TurnRate", v.turn_rate);
         v.altitude = s.number("SetAltitude", v.altitude);
         v.gravity_scale = s.number("GravityScale", v.gravity_scale);
+        v.follow_ground = s.number("FollowGround", 0) != 0;
     }
     if (const auto bounds = s.get("Bounds")) {
         std::istringstream in(*bounds);
@@ -151,6 +152,9 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
     // A walker steps over a third of its height (ASSUMPTION); a hover
     // vehicle glides over what's under its altitude and a bit.
     v.step_up = v.kind == VehicleKind::walker ? std::max(0.6, v.bounds_max.y / 3) : std::max(0.6, v.altitude + 0.4);
+    // Or as its file has it: Galaxies' speeders ride lower than they did
+    // (bug report 77) and keep the step they had.
+    v.step_up = std::max(0.0, s.number("StepUp", v.step_up));
     v.eye = read_vec3(s, "EyePointOffset", v.eye);
     if (v.eye.y <= 0) {
         // None (an AT-ST's is zero): from high on its body, ahead of its

@@ -83,11 +83,15 @@ struct VehicleClass {
     double turn_rate = 1.5;
     double altitude = 1;  // SetAltitude: how high a hover vehicle rides over the ground, m
     double gravity_scale = 1;  // GravityScale: how fast it falls off a ledge
+    // FollowGround: drawn pitched and rolled with the ground under it, as
+    // Galaxies' speeders ride (the client's look only: its box, guns and
+    // handling stay level, as the server has them).
+    bool follow_ground = false;
     // Its body (the box round its collision, its model's space: +z
     // forward), for walls and hits.
     Vec3 bounds_min{-0.6, 0, -1.2};
     Vec3 bounds_max{0.6, 1.4, 1.2};
-    double step_up = 0.6;  // m: the highest ledge it goes up
+    double step_up = 0.6;  // m: the highest ledge it goes up (StepUp; else from its altitude or height)
     // Where its guns fire from (EyePointOffset over its middle) and how far
     // they turn from straight ahead (YawLimits, PitchLimits: degrees as the
     // file has them, radians here).

@@ -2409,6 +2409,7 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
         entry["model"] = godot::String::utf8(v.model.generic_string().c_str());  // absolute or game-relative path
         entry["max_health"] = v.max_health;
         entry["altitude"] = v.altitude;
+        entry["follow_ground"] = v.follow_ground;  // drawn tilted with the ground (vehicles.gd)
         entry["eye"] = to_godot(v.eye);
         // Its guns' reach round its heading (radians; core vehicle_aim), for the reticle.
         entry["yaw_min"] = v.yaw_min;

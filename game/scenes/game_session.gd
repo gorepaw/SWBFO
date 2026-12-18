@@ -485,6 +485,7 @@ func start_session(config: Dictionary) -> bool:
 	_fleet.build(_world, _battlefield, _game_path)  # Orbital Assault's capital ships (before their droids are bound)
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
+	_vehicles.ground_height = _terrain_height
 	_vehicles.looks = _action_looks
 	_vehicles.space = bool(_battlefield.get("is_space", false))
 	_clear_pads()
@@ -2731,8 +2732,13 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 			else:
 				seated["crouched"] = true  # (without a pose of its own)
 				seated["ride_clip"] = str(vclass.get("rider_pose", ""))
-				seated["position"] = Vehicles.to_world(state["position"], float(state["yaw"]),
-						vclass.get("rider_seat", RIDER_SEAT))
+				# Tilted with a Galaxies speeder drawn tilted to the ground
+				# (bug report 77), its seat and its rider with it.
+				var tilt := _vehicles.ground_tilt(vehicle, state["position"], float(state["yaw"]))
+				seated["position"] = (state["position"] as Vector3) + tilt * Vehicles.to_world(Vector3.ZERO,
+						float(state["yaw"]), vclass.get("rider_seat", RIDER_SEAT))
+				if tilt != Quaternion.IDENTITY:
+					seated["tilt"] = tilt
 			soldier.set_weapon("")
 			soldier.pose(seated, _delta)
 		return
@@ -3583,6 +3589,12 @@ func _add_building(path: String, galaxies_position: Vector3, yaw_degrees: float)
 	return true
 
 
+# The drawn terrain's height at game (x, z), NAN with none drawn (a
+# Battlefront map's, or between worlds): what Vehicles tilts speeders to.
+func _terrain_height(x: float, z: float) -> float:
+	return float(_terrain_streamer.get_terrain().height_at(x, z)) if _terrain_streamer != null else NAN
+
+
 func _add_terrain(bake: String, meta: Dictionary, use_terrain3d: bool) -> void:
 	# (A void, Galaxies' dungeon1 where the Corvettes are: no ground drawn.)
 	if meta.get("hidden", false) or meta.get("void", false):
@@ -4033,6 +4045,7 @@ func _arrive() -> void:
 	_fleet.build(_world, _battlefield, _game_path)  # Orbital Assault's capital ships (before their droids are bound)
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
+	_vehicles.ground_height = _terrain_height
 	_vehicles.looks = _action_looks
 	_vehicles.space = bool(_battlefield.get("is_space", false))
 	_clear_pads()

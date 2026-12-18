@@ -39,6 +39,13 @@ const SWG_SPARK_TIME := 0.6  # s each spark burst keeps coming (ASSUMPTION)
 const FALLEN_LINGER := 10.0  # s one fallen without a wreck or chunks lies there (a tauntaun; ASSUMPTION)
 const WRECK_CLEARED := 2.5  # m: a vehicle put this near a wreck (its turret back) takes it away
 const WALKER_RIDER_BONE := "bone_root"  # an open walker's pilot node (walker_rider_seat)
+# A FollowGround vehicle (Galaxies' speeders) is drawn pitched and rolled with
+# the ground under its hull, at most this far (ASSUMPTION: past it the ground
+# is a cliff face), and level once it's this much further off the ground than
+# it rides (off a crest, on a floor, over deep water). Bug report 77: drawn
+# level on a hillside, one side was in the slope and the other over 2 m up.
+const TILT_MAX := deg_to_rad(40.0)
+const TILT_FADE := Vector2(0.3, 1.3)  # m off its ride height: tilted up to x, level from y
 
 var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_battlefield)
 var _root: Node3D
@@ -55,6 +62,9 @@ var _dying: Array = []       # fallen, falling: {node, class, age, until, landed
 var _wrecks: Array = []      # turrets' wrecks left standing: Node3D
 var _wreck_templates := {}   # file -> Node3D (null: it failed)
 var _clock := 0.0
+# The drawn terrain's height at game (x, z), NAN where there's none (the
+# session's SwbfoTerrain; not set: nothing is tilted to the ground).
+var ground_height: Callable
 
 
 func setup(root: Node3D, vehicle_classes: Array, effects: RefCounted = null, audio: RefCounted = null) -> void:
@@ -104,6 +114,51 @@ func class_of(index: int) -> Dictionary:
 # at `position` with heading `yaw`.
 static func to_world(position: Vector3, yaw: float, local: Vector3) -> Vector3:
 	return position + Basis(Vector3.UP, yaw + PI) * local
+
+
+# How a FollowGround vehicle of class `index` at `position` heading `yaw` is
+# drawn tilted (applied over its heading, about its middle at the ground): the
+# ground's slope across its hull, along and across it, as the drawn terrain
+# has it. Identity for any other, and level off the terrain (TILT_FADE). The
+# server keeps it level: its box, its guns and its handling don't tilt.
+func ground_tilt(index: int, position: Vector3, yaw: float) -> Quaternion:
+	var c := class_of(index)
+	if not bool(c.get("follow_ground", false)) or not ground_height.is_valid():
+		return Quaternion.IDENTITY
+	var under := _ground_y(position)
+	if is_nan(under):
+		return Quaternion.IDENTITY
+	var off := absf(position.y - float(c.get("altitude", 0.0)) - under)
+	var weight := 1.0 - clampf((off - TILT_FADE.x) / (TILT_FADE.y - TILT_FADE.x), 0.0, 1.0)
+	if weight <= 0.0:
+		return Quaternion.IDENTITY
+	var lo: Vector3 = c.get("bounds_min", Vector3(-0.5, 0.0, -1.0))
+	var hi: Vector3 = c.get("bounds_max", Vector3(0.5, 1.0, 1.0))
+	var turn := Basis(Vector3.UP, yaw + PI)
+	var middle := position + turn * Vector3((lo.x + hi.x) * 0.5, 0.0, (lo.z + hi.z) * 0.5)
+	var along := turn * Vector3(0.0, 0.0, maxf(0.5, (hi.z - lo.z) * 0.45))
+	var across := turn * Vector3(maxf(0.3, (hi.x - lo.x) * 0.45), 0.0, 0.0)
+	var heights := [_ground_y(middle + along), _ground_y(middle - along),
+			_ground_y(middle + across), _ground_y(middle - across)]
+	for h: float in heights:
+		if is_nan(h):
+			return Quaternion.IDENTITY
+	var t1 := along * 2.0 + Vector3.UP * (float(heights[0]) - float(heights[1]))
+	var t2 := across * 2.0 + Vector3.UP * (float(heights[2]) - float(heights[3]))
+	var normal := t1.cross(t2).normalized()
+	if normal.y < 0.0:
+		normal = -normal
+	var angle := acos(clampf(normal.y, -1.0, 1.0))
+	if angle < 1e-4:
+		return Quaternion.IDENTITY
+	var tilt := Quaternion(Vector3.UP, normal)
+	if angle > TILT_MAX:
+		tilt = Quaternion.IDENTITY.slerp(tilt, TILT_MAX / angle)
+	return Quaternion.IDENTITY.slerp(tilt, weight)
+
+
+func _ground_y(at: Vector3) -> float:
+	return float(ground_height.call(at.x, at.z))
 
 
 # A vehicle's drawn model (null: not drawn, or its end under way).
@@ -165,10 +220,14 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 		node.visible = true
 		var driver := int(v["driver"])
 		var flyer := str(class_of(index).get("kind", "")) == "flyer"
+		# Its heading as drawn, kept apart from the node's rotation, which
+		# a FollowGround vehicle's tilt mixes into.
+		var heading := float(entry.get("heading", node.rotation.y))
 		if driver != 0 and shown.has(driver):
 			var at: Dictionary = shown[driver]
 			node.position = at["position"]
-			node.rotation.y = float(at["yaw"]) + PI
+			heading = float(at["yaw"]) + PI
+			node.rotation.y = heading
 			if flyer:
 				node.rotation.x = -float(at.get("pitch", 0.0))  # its nose, up or down
 				node.rotation.z = float(at.get("roll", 0.0))
@@ -178,13 +237,21 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 		else:
 			var t := minf(1.0, EASE * delta)
 			node.position = node.position.lerp(v["position"], t)
-			node.rotation.y = lerp_angle(node.rotation.y, float(v["yaw"]) + PI, t)
+			heading = lerp_angle(heading, float(v["yaw"]) + PI, t)
+			node.rotation.y = heading
 			if flyer:
 				node.rotation.x = lerp_angle(node.rotation.x, -float(v.get("pitch", 0.0)), t)
 				node.rotation.z = lerp_angle(node.rotation.z, float(v.get("bank", 0.0)), t)
 			else:
 				node.rotation.x = 0.0
 				node.rotation.z = 0.0
+		entry["heading"] = heading
+		entry.erase("tilt")
+		if not flyer:
+			var tilt := ground_tilt(index, node.position, heading - PI)
+			if tilt != Quaternion.IDENTITY:
+				node.quaternion = tilt * Quaternion(Vector3.UP, heading)
+				entry["tilt"] = tilt
 		if str(class_of(index).get("kind", "")) == "walker":
 			_step(entry, bool(v["alive"]), delta)
 		elif entry["walk"]["player"] != null and (entry["walk"]["player"] as AnimationPlayer).has_animation("walk"):
@@ -618,7 +685,10 @@ func segment_hit(a: Vector3, b: Vector3, entity: int, team: int) -> float:
 		if not cls.has("bounds_min") or not cls.has("bounds_max"):
 			continue
 		var node: Node3D = entry["node"]
-		var to_local := node.global_transform.affine_inverse()
+		var drawn := node.global_transform
+		if entry.has("tilt"):  # (its box as the server has it: level)
+			drawn.basis = Basis((entry["tilt"] as Quaternion).inverse()) * drawn.basis
+		var to_local := drawn.affine_inverse()
 		var t := _box_hit(to_local * a, to_local * b, cls["bounds_min"], cls["bounds_max"])
 		if t >= 0.0 and (best < 0.0 or t < best):
 			best = t

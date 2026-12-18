@@ -1161,7 +1161,11 @@ func pose(state: Dictionary, delta: float) -> void:
 	model.visible = true
 	model.position = state["position"]
 	var yaw := float(state["yaw"])
-	model.rotation.y = yaw + PI  # the model faces +Z; yaw 0 faces -Z
+	var tilt: Variant = state.get("tilt")  # riding a speeder drawn tilted with the ground (Vehicles.ground_tilt)
+	if tilt is Quaternion:
+		model.quaternion = (tilt as Quaternion) * Quaternion(Vector3.UP, yaw + PI)
+	else:
+		model.rotation = Vector3(0.0, yaw + PI, 0.0)  # the model faces +Z; yaw 0 faces -Z
 	var ride := StringName(str(state.get("ride_clip", "")))
 	if ride != _ride_clip:
 		_set_ride(ride)
