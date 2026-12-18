@@ -5,8 +5,9 @@
 # CaptureDisplay class (swbf2decomp, src/Battlefront2/Source/CaptureDisplay.cpp):
 #
 #   - The command post icon, hud_flag_timer (64 x 64, white on clear), at the
-#     right edge of the screen, its top 30 px over the middle (64 and 30 px
-#     of a 480-high screen), with a drop shadow.
+#     right of the screen, its top 30 px over the middle (64 and 30 px of a
+#     480-high screen), with a drop shadow. Bug report 54: it stands a HUD
+#     margin in from the edge (EDGE_GAP), not flush against it.
 #   - Cut across at a height: the part above in one color, the part below in
 #     another. A neutral post being captured: the capturer's color fills it
 #     from the bottom as the charge grows, neutral above (its top flashing,
@@ -26,7 +27,8 @@ const TEXTURE := "hud_flag_timer"
 const SIZE := 64.0             # px of a 480-high screen
 const RAISE := 30.0            # px its top sits over the screen's middle
 const REFERENCE_HEIGHT := 480.0
-const FRIEND := Color8(1, 86, 213)
+const EDGE_GAP := 24.0 / 600.0 # its gap from the screen's right edge, in screen heights (the HUD's 600-high units; bug report 54)
+const FRIEND :=Color8(1, 86, 213)
 const ENEMY := Color8(223, 32, 32)
 const NEUTRAL := Color8(192, 192, 192)
 const FLASH_RATE := 2.0        # halves of a second: the contested flash
@@ -66,7 +68,7 @@ static func paint(canvas: CanvasItem, art: RefCounted, screen: Vector2, shown: D
 		return
 	var px := screen.y / REFERENCE_HEIGHT
 	var side := SIZE * px
-	var origin := Vector2(screen.x - side, screen.y * 0.5 - RAISE * px)
+	var origin := Vector2(screen.x - side - EDGE_GAP * screen.y, screen.y * 0.5 - RAISE * px)
 	var split := clampf(float(shown.get("split", 1.0)), 0.0, 1.0)
 	var tex := texture.get_size()
 	var shadow := Vector2(1, 1) * maxf(1.0, px)
