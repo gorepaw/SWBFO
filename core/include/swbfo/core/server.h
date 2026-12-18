@@ -1141,6 +1141,10 @@ private:
         double health = 0;
         Life life = Life::alive;
         uint32_t respawn_tick = 0;
+        // Where it died: where it comes back from (its body may be thrown
+        // on from there by the blast that killed it: bug report 80), and when.
+        Vec3 died_at;
+        uint32_t died_tick = 0;
         bool held_for_reinforcements = false;  // told their side's reinforcements are all in the field
         uint8_t spawn_count = 0;
         int team = -1;
@@ -1503,6 +1507,8 @@ private:
         // it's brought back to if it falls out of the world (rescue_fallen).
         Vec3 home;
         double fallen = 0;  // seconds fallen out of the world (World::fallen_out)
+        Vec3 died_at;       // where it died (its body thrown on from there: bug report 80)
+        uint32_t died_tick = 0;
         Loadout loadout;
         std::string weapon_model;
         std::string anim_set;

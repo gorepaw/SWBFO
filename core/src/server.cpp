@@ -49,6 +49,17 @@ bool from_behind(Vec3 way, float yaw) {
     return facing > 0.5;
 }
 
+// Thrown away from a blast at `from` at `speed` m/s, and off its feet:
+// alive or killed by it (bug report 80: the dead were left where they fell).
+void fling(MoveState& state, Vec3 from, double speed) {
+    if (speed <= 0) return;
+    Vec3 away = state.position + Vec3{0, 1.0, 0} - from;
+    away = away.length() > 1e-3 ? away * (1 / away.length()) : Vec3{0, 1, 0};
+    away.y = std::max(away.y, 0.35);
+    state.velocity += away * (speed / away.length());
+    state.grounded = false;
+}
+
 } // namespace
 
 GameServer::GameServer(net::Link& link, const World& world, ServerConfig config, CharacterStore* store)
@@ -2073,6 +2084,18 @@ void GameServer::step() {
     const auto tick_started = std::chrono::steady_clock::now();
     const double dt = 1 / config_.tick_rate;
     const bool seats_taken = bot_seats != nullptr && !bot_seats->empty();
+    // A dead body (bug report 80): whether it's still flying or sliding from
+    // what killed it, and one that fell out of the world back where it died.
+    const auto corpse_moving = [](const MoveState& s) {
+        return !s.grounded || s.velocity.x != 0 || s.velocity.z != 0;
+    };
+    const auto corpse_kept_in_world = [&](MoveState& s, Vec3 died_at) {
+        if (!s.grounded && world_.fallen_out(s.position)) {
+            s.position = died_at;
+            s.velocity = {};
+            s.grounded = true;
+        }
+    };
     for (Client& client : clients_) {
         if (!client.seat && client.bot_ticketed && seats_taken) {
             client.seat = bot_seats->find(client.entity);
@@ -2145,6 +2168,7 @@ void GameServer::step() {
             }
         }
         const size_t per_tick = client.bot ? 1 : config_.max_inputs_per_tick;
+        bool stepped = false;
         for (size_t i = 0; i < per_tick && !client.queue.empty(); ++i) {
             MoveInput input = client.queue.front();
             client.queue.pop_front();
@@ -2168,6 +2192,7 @@ void GameServer::step() {
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
                                                  loadout_of(client), client.stats, dt, vehicle_classes(), field);
             client.stats.move.locked_structures = {};
+            stepped = true;
             update_targeting(client, input, dt);
             if (shot) {
                 fire(client, *shot, input.view_tick);
@@ -2179,6 +2204,16 @@ void GameServer::step() {
                 use_vehicle(client);
             }
             client.use_held = use;
+        }
+        if (client.life == Life::dead && client.state.vehicle < 0) {
+            // A body thrown by what killed it (bug report 80) flies on and
+            // lands, though no input comes for it (a dead bot sends none).
+            if (!stepped && corpse_moving(client.state)) {
+                MoveInput idle;
+                idle.yaw = client.state.yaw;
+                simulate_character(client.state, idle, false, world_, loadout_of(client), client.stats, dt);
+            }
+            corpse_kept_in_world(client.state, client.died_at);
         }
         sync_gadgets(client);
     }
@@ -2200,6 +2235,19 @@ void GameServer::step() {
                 continue;
             }
             if (npc.actor_kind >= 2 && npc.life != Life::alive) {
+                // Its body, thrown by what killed it (bug report 80), flies on
+                // and lands; its loot goes with it.
+                if (corpse_moving(npc.state)) {
+                    own = stats;
+                    own.move.radius = npc.radius > 0 ? npc.radius : stats.move.radius;
+                    MoveInput idle;
+                    idle.yaw = npc.state.yaw;
+                    simulate_character(npc.state, idle, false, world_, config_.loadout, own, dt);
+                    corpse_kept_in_world(npc.state, npc.died_at);
+                    for (CorpseLoot& c : corpse_loots_) {
+                        if (c.npc_entity == npc.entity) c.position = npc.state.position;
+                    }
+                }
                 continue;
             }
             if (freeze_far && !player_grid_.any_near(npc.state.position, config_.npc_sim_radius)) {
@@ -3344,7 +3392,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                            DamageType::melee, shooter.entity, weapon.shield_disrupt, weapon.shield_factor,
                            weapon.armor_factor);
                     stagger(target, weapon.melee_stagger * combo(target.entity));
-                    if (weapon.knockback > 0 && target.life == Life::alive) {
+                    if (weapon.knockback > 0) {  // (killed by it too: bug report 80)
                         knock_back(target, shooter.state.position, weapon.knockback);  // Sweeping Blows
                     }
                     give_hit_effect(weapon, shooter.entity, target);
@@ -3370,7 +3418,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     if (const double c = combo(npc.entity); c > 1 && npc.life == Life::alive) {
                         npc.state.stagger = std::max(npc.state.stagger, float(weapon.melee_stagger * c));
                     }
-                    if (weapon.knockback > 0 && npc.life == Life::alive) {
+                    if (weapon.knockback > 0 && npc.pose != surrendered_pose) {  // (killed by it too: bug report 80)
                         Vec3 away{npc.state.position.x - shooter.state.position.x, 0,
                                   npc.state.position.z - shooter.state.position.z};
                         const double len = std::hypot(away.x, away.z);
@@ -4396,7 +4444,11 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     for (Client& target : clients_) {
         const bool teammate = !blast.droid && allied(bolt.team, target.team) &&
                               target.entity != bolt.owner && !config_.friendly_fire;
-        if (target.life != Life::alive || shielded_by_vehicle(target) || target.spectating) {
+        // Killed a moment ago (by the shot's own hit, a rocket's, before its
+        // blast): thrown all the same, though it takes no more harm (bug
+        // report 80: its body dropped where it stood).
+        const bool just_killed = target.life == Life::dead && tick_ - target.died_tick <= 1;
+        if ((target.life != Life::alive && !just_killed) || shielded_by_vehicle(target) || target.spectating) {
             continue;  // (a driver inside: its vehicle takes it; a city battle's spectator, nothing)
         }
         const Vec3 target_pos = target.state.vehicle >= 0 ? body_at(target, double(tick_))
@@ -4412,13 +4464,9 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
                             (1.0 - std::clamp(push_resist, 0.0, max_mitigation));
         const bool hunted = pvp_blocked && pvp_allowed(bolt.owner, target.entity);  // Stage 12
         if (push > 0 && !(pvp_blocked && !hunted && target.entity != bolt.owner)) {
-            Vec3 away = target.state.position + Vec3{0, 1.0, 0} - blast.at;
-            away = away.length() > 1e-3 ? away * (1 / away.length()) : Vec3{0, 1, 0};
-            away.y = std::max(away.y, 0.35);  // and off its feet
-            target.state.velocity += away * (push / away.length());
-            target.state.grounded = false;
+            fling(target.state, blast.at, push);  // (killed by it too: its body flies on, bug report 80)
         }
-        if (teammate || (pvp_blocked && !hunted && target.entity != bolt.owner)) {
+        if (just_killed || teammate || (pvp_blocked && !hunted && target.entity != bolt.owner)) {
             continue;
         }
         // Its own blast (a perk's: Danger Close, less).
@@ -4438,11 +4486,27 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     }
     if (bolt.team != hostile_npc_team) {
         for (Npc& npc : npcs_) {
-            if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || sheltered(npc.state.position)) continue;
+            // Killed by it, or by the shot's own hit a moment ago: its body
+            // thrown as a soldier's is (bug report 80; a big creature's less,
+            // by its girth against a person's; not one that gave up).
+            const bool just_killed = npc.life == Life::dead && tick_ - npc.died_tick <= 1;
+            if (npc.hidden || npc.actor_kind < 2 || (npc.life != Life::alive && !just_killed) ||
+                sheltered(npc.state.position)) {
+                continue;
+            }
+            const double girth = npc.radius > 0 ? npc.radius / config_.base_stats.move.radius : 1.0;
+            const double thrown = explosion_push(def, blast.at, npc.state.position) / std::max(1.0, girth);
+            if (just_killed) {
+                if (npc.pose != surrendered_pose) fling(npc.state, blast.at, thrown);
+                continue;
+            }
             const double amount = explosion_damage(def, blast.at, npc.state.position);
             if (amount > 0) {
                 const bool was_alive = npc.life == Life::alive;
                 damage_npc(npc, amount, DamageType::explosive, bolt.owner);
+                if (was_alive && npc.life == Life::dead && npc.pose != surrendered_pose) {
+                    fling(npc.state, blast.at, thrown);
+                }
                 give_hit_effect(def, bolt.owner, npc);
                 if (Client* shooter = find(bolt.owner)) {
                     perk_hit(*shooter, bolt.weapon,
@@ -4547,7 +4611,10 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
         npc.life = Life::dead;
         npc.pose = npc.surrenders ? surrendered_pose : 0;  // (kneeling, not fallen)
         npc.input = MoveInput{};
-        npc.state.velocity = {};
+        npc.died_at = npc.state.position;
+        npc.died_tick = tick_;
+        // It stops where it stands; thrown already, it flies on (bug report 80).
+        if (npc.state.grounded) npc.state.velocity = {};
         events_.push_back({net::CombatEvent::kill, attacker, npc.entity, 0});
         if (on_npc_killed) {
             on_npc_killed(npc.entity, attacker);
@@ -4707,6 +4774,8 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
     victim.health = 0;
     victim.shield = 0;
     victim.life = Life::dead;
+    victim.died_at = victim.state.position;
+    victim.died_tick = tick_;
     perk_life_ended(victim);
     victim.respawn_tick = tick_ + uint32_t(std::lround(config_.respawn_delay * config_.tick_rate));
     ++victim.deaths;
@@ -4851,13 +4920,15 @@ Vec3 GameServer::spawn_point(uint32_t index) const {
 void GameServer::respawn(Client& client) {
     sync_client_ammo(client, true);
     take_spawn_loadout(client);  // (a city battle's fighter's pick)
+    const bool was_dead = client.life == Life::dead;
     client.life = Life::alive;
     client.health = client.stats.max_health;
     client.shield = client.stats.shield_capacity;
     client.shield_recharge_timer = 0;
     client.shield_disrupt_timer = 0;
     const float yaw = client.state.yaw;
-    const Vec3 fell_at = client.state.position;
+    // Where it died, not where its body was thrown to (bug report 80).
+    const Vec3 fell_at = was_dead ? client.died_at : client.state.position;
     client.state = MoveState{};
     std::string facility;
     const std::optional<Vec3> clone_at = clone_bay(client, fell_at, facility);

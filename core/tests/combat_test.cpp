@@ -633,6 +633,160 @@ void test_walls_and_push() {
           explosion_push(thermal, {0, 1, 0}, {7, 0, 0}) == 0);
 }
 
+// Bug report 80: a blast that kills throws the body as one that doesn't. A
+// grenade (450 damage, all push within 6.5 m) at B's feet, B silent from
+// the throw on (a dead bot sends no input): its body flies off away from
+// the blast and lands, seen so by A, and by B again once it's heard from;
+// B comes back at its spawn, not where its body went. An NPC killed by it
+// is thrown too, its loot going where it lands. Against a wall, the body
+// stops at it.
+void test_lethal_blast_throws_body() {
+    const double pitch = *ballistic_pitch(25, 1.25 * 9.8, 11.0, -eye_height) - 0.21;
+    const auto throw_at_b = [&](Arena& arena, const auto& each) {
+        bool thrown = false;
+        for (const double end = arena.now + 4.0; arena.now < end; arena.now += 1.0 / 120) {
+            GameClient::Controls controls;
+            controls.yaw = -std::numbers::pi / 2;
+            controls.pitch = pitch;
+            controls.secondary = !thrown;
+            thrown = true;
+            arena.a.set_input(controls);
+            arena.server.update(arena.now);
+            arena.a.update(arena.now);  // (B: not a word)
+            each();
+        }
+    };
+    {
+        Arena arena(0, 0.5, {}, thermal_thrower(450));
+        arena.run(0.5, [] {});
+        const uint32_t b = arena.b.entity_id();
+        const Vec3 b_spawn = arena.server.state_of(b)->position;
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        spec.max_health = 50;
+        const uint32_t npc = arena.server.add_combat_npc("Thug", b_spawn + Vec3{0, 0, 3}, 0.0, 1, spec);
+        Vec3 npc_died{};
+        arena.server.on_npc_killed = [&](uint32_t entity, uint32_t killer) {
+            npc_died = arena.server.npc_info(entity)->state.position;
+            arena.server.set_corpse_loot(entity, killer, "Thug", npc_died, {{0, "junk_broken_blaster"}});
+        };
+        std::optional<Vec3> died, blast;
+        double highest = 0, seen_farthest = 0;
+        throw_at_b(arena, [&] {
+            for (const auto& e : arena.a.take_explosions()) blast = e.position;
+            const MoveState& s = *arena.server.state_of(b);
+            if (!arena.server.alive(b) && !died) died = s.position;
+            if (!died) return;
+            highest = std::max(highest, s.position.y);
+            for (const auto& r : arena.a.remotes()) {
+                if (r.id == b) seen_farthest = std::max(seen_farthest, std::hypot(r.state.position.x - died->x,
+                                                                                      r.state.position.z - died->z));
+            }
+        });
+        CHECK(died.has_value() && blast.has_value());
+        if (!died || !blast) return;
+        // Away from the blast (along the line from it, on the ground).
+        const auto away = [&](Vec3 from, Vec3 to) {
+            return (to.x - from.x) * (from.x - blast->x) + (to.z - from.z) * (from.z - blast->z) > 0;
+        };
+        const MoveState& s = *arena.server.state_of(b);
+        const double went = std::hypot(s.position.x - died->x, s.position.z - died->z);
+        std::printf("lethal grenade: B's body thrown %.1f m (up to %.1f m high), landed %s; A saw it go %.1f m\n", went,
+                    highest, s.grounded && s.velocity.length() == 0 ? "and still" : "NOT still", seen_farthest);
+        CHECK(!arena.server.alive(b) && went > 2 && went < 12 && highest > 0.3);
+        CHECK(away(*died, s.position));
+        CHECK(s.grounded && s.velocity.length() == 0 && near(s.position.y, 0, 0.01));
+        CHECK(seen_farthest > went - 0.5);
+        const auto info = arena.server.npc_info(npc);
+        CHECK(info && info->life == Life::dead);
+        if (info) {
+            const double npc_went = std::hypot(info->state.position.x - npc_died.x, info->state.position.z - npc_died.z);
+            std::printf("lethal grenade: the NPC's body thrown %.1f m\n", npc_went);
+            CHECK(npc_went > 2 && info->state.grounded && info->state.velocity.length() == 0);
+            CHECK(away(npc_died, info->state.position));
+            // Its loot where it lies (A sees it there, and takes it there).
+            bool at_body = false;
+            for (const auto& c : arena.a.corpses()) {
+                at_body |= c.entity_id == npc && (c.position - info->state.position).length() < 0.01;
+            }
+            CHECK(at_body);
+        }
+        // B heard from again (a player's client, dead): its own view of its body is the server's.
+        arena.run(0.5, [&] { arena.b.set_input({}); });
+        CHECK((arena.b.predicted().position - arena.server.state_of(b)->position).length() < 0.05);
+        // Back at its spawn after the respawn delay, not where the body went.
+        arena.run(5.0, [&] { arena.b.set_input({}); });
+        CHECK(arena.server.alive(b) && near(arena.server.state_of(b)->position.x, b_spawn.x, 0.01) &&
+              near(arena.server.state_of(b)->position.z, b_spawn.z, 0.01));
+    }
+    {
+        // A rocket straight into B's chest: its hit (500) kills before its
+        // blast goes off, and the blast throws the body all the same (the
+        // report's own case); then one into an NPC's.
+        const auto dir = write_items("rocket_push");
+        std::ofstream(dir / "items" / "launcher.ini")
+            << "[weapon]\nName = launcher\nProjectile = missile\nWeaponAmmo = 3\nRoundsPerClip = 1\n"
+               "ReloadTime = 1.0\nShotDelay = 0.0\nYawSpread = 0.0\nPitchSpread = 0.0\n"
+               "MaxDamage = 500.0\nVelocity = 100.0\nAcceleration = 80.0\nGravity = 0.0\nLifeSpan = 10.0\n"
+               "ExplosionDamage = 400.0\nExplosionRadiusInner = 1.0\nExplosionRadiusOuter = 3.0\n"
+               "ExplosionPush = 10.0\nExplosionPushRadiusInner = 4.0\nExplosionPushRadiusOuter = 4.0\n";
+        std::ofstream(dir / "loadouts" / "rocketeer.ini") << "[loadout]\nName = rocketeer\nPrimary = launcher\n";
+        Loadout launcher = load_loadout(dir / "loadouts" / "rocketeer.ini");
+        std::filesystem::remove_all(dir);
+        Arena arena(0, 0.5, {}, launcher);
+        arena.run(0.5, [] {});
+        const uint32_t b = arena.b.entity_id();
+        const Vec3 died = arena.server.state_of(b)->position;
+        bool fired = false;
+        arena.run(3.0, [&] {
+            arena.a.set_input(arena.a_aims_at_b(!fired));
+            fired = true;
+        });
+        const MoveState& s = *arena.server.state_of(b);
+        std::printf("lethal rocket hit: B's body thrown %.1f m along x (from A)\n", s.position.x - died.x);
+        CHECK(!arena.server.alive(b) && s.position.x - died.x > 1.5 && s.grounded && s.velocity.length() == 0);
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        spec.max_health = 50;
+        const Vec3 npc_at{0, 0, -15};
+        const uint32_t npc = arena.server.add_combat_npc("Thug", npc_at, 0.0, 1, spec);
+        arena.run(0.5, [] {});
+        fired = false;
+        arena.run(3.0, [&] {
+            const Vec3 to = npc_at + Vec3{0, 1.0, 0} - (arena.a.predicted().position + Vec3{0, eye_height, 0});
+            arena.a.set_input({.yaw = float(std::atan2(-to.x, -to.z)), .pitch = float(std::atan2(to.y, std::hypot(to.x, to.z))),
+                               .fire = fired && arena.server.npc_info(npc)->life == Life::alive, .reload = !fired});
+            fired = true;
+        });
+        const auto info = arena.server.npc_info(npc);
+        CHECK(info && info->life == Life::dead);
+        if (info) {
+            std::printf("lethal rocket hit: the NPC's body thrown %.1f m along -z (from A)\n", npc_at.z - info->state.position.z);
+            CHECK(npc_at.z - info->state.position.z > 1.5 && info->state.grounded);
+        }
+    }
+    {
+        // A wall 1.6 m past an NPC beside B (away from the blast, off the
+        // grenade's way): its body stops at it, this side.
+        BuildingCollision wall;
+        wall.walls.push_back({{4, 0, 4.6}, {20, 0, 4.6}, 3});
+        Arena arena(0, 0.5, wall, thermal_thrower(450));
+        arena.run(0.5, [] {});
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        spec.max_health = 50;
+        const uint32_t npc = arena.server.add_combat_npc("Thug", arena.server.state_of(arena.b.entity_id())->position + Vec3{0, 0, 3},
+                                                         0.0, 1, spec);
+        throw_at_b(arena, [] {});
+        const auto info = arena.server.npc_info(npc);
+        CHECK(info && info->life == Life::dead);
+        if (info) {
+            std::printf("lethal grenade by a wall at z 4.6: the NPC's body came to rest at z %.2f\n", info->state.position.z);
+            CHECK(info->state.position.z > 3.2 && info->state.position.z < 4.6 && info->state.grounded);
+        }
+    }
+}
+
 void test_rocket_splash() {
     // A rocket into the ground 2 m short of B: only the explosion reaches it.
     Arena arena(0, 0.5, {}, rocketeer());
@@ -1949,6 +2103,7 @@ int main() {
     test_explosion_falloff();
     test_grenade_and_rocket_kills();
     test_rocket_splash();
+    test_lethal_blast_throws_body();
     test_armor_in_combat();
     test_deflector_shield();
     test_melee_combat();

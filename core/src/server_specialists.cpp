@@ -1850,10 +1850,11 @@ void GameServer::force_shove(const Client& user, uint32_t victim, double speed, 
         return std::min(speed, std::sqrt(gap * gravity / (2 * 0.35)));
     };
     const auto mirrored = [&](Vec3 at) { return Vec3{2 * at.x - from.x, at.y, 2 * at.z - from.z}; };
+    // (Killed by its harm: the body thrown all the same, bug report 80.)
     if (Client* c = find(victim)) {
-        if (c->life != Life::alive) return;
+        if (c->life == Life::waiting) return;
         knock_back(*c, pull ? mirrored(c->state.position) : from, pull ? toward_user(c->state.position) : speed);
-        if (down > 0) {
+        if (down > 0 && c->life == Life::alive) {
             stagger(*c, down);
             TimedEffect e;
             e.id = "npc:knockdown";
@@ -1864,7 +1865,7 @@ void GameServer::force_shove(const Client& user, uint32_t victim, double speed, 
             give_effect(*c, std::move(e));
         }
     } else if (Npc* n = find_npc(victim)) {
-        if (n->life != Life::alive) return;
+        if (n->hidden || (n->life != Life::alive && n->pose == surrendered_pose)) return;
         const Vec3 at = n->state.position;
         const Vec3 origin = pull ? mirrored(at) : from;
         const double v = pull ? toward_user(at) : speed;

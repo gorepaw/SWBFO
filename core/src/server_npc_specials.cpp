@@ -341,7 +341,13 @@ void GameServer::bolt_special_hit(const Bolt& bolt, uint32_t victim, Vec3 at) {
 }
 
 void GameServer::special_states(Client& v, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from) {
-    if (v.life != Life::alive) return;
+    if (v.life != Life::alive) {
+        // Killed by the hit: thrown all the same, if it throws (bug report 80).
+        if (v.life == Life::dead && s.knockback > 0 && (s.chance >= 1 || random_unit() < s.chance)) {
+            knock_back(v, from, s.knockback);
+        }
+        return;
+    }
     const double now = perk_clock();
     const auto rested = [&](int kind) {
         const auto it = special_rest_.find({v.entity, kind});
@@ -389,7 +395,9 @@ void GameServer::special_states(Client& v, const NpcSpecial& s, double base, uin
 }
 
 void GameServer::special_states(Npc& v, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from) {
-    if (v.life != Life::alive) return;
+    // Killed by the hit: thrown all the same, if it throws (bug report 80).
+    const bool killed = v.life == Life::dead && v.pose != GameServer::surrendered_pose;
+    if (v.life != Life::alive && !killed) return;
     const auto effect = [&](std::string id, double seconds, double speed, double dps, DamageType type) {
         if (speed < 1) npc_base_speed_.try_emplace(v.entity, v.walk_speed, v.run_speed);
         for (NpcEffect& e : npc_effects_) {
@@ -411,6 +419,7 @@ void GameServer::special_states(Npc& v, const NpcSpecial& s, double base, uint32
             v.state.velocity += away * s.knockback;
             v.state.grounded = false;
         }
+        if (killed) return;
         const double down = s.knockback > 0 ? std::max(0.6, s.stagger) : s.stagger;
         if (down > 0) {
             v.state.stagger = std::max(v.state.stagger, float(down));

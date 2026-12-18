@@ -1148,13 +1148,17 @@ func pose(state: Dictionary, delta: float) -> void:
 		_alive = alive
 		_dead_time = 0.0
 		if not alive:
-			_die()
+			_die(state)
 		elif _tree != null:
 			_player.stop()  # the death clip; the tree drives it again
 			_tree.active = true
 	if not alive:
 		_dead_time += delta
 		model.visible = _dead_time < CORPSE_TIME
+		# Where the server has the body: thrown by what killed it, it flies
+		# and lands (bug report 80: it stayed where it died).
+		if state.has("position"):
+			model.position = state["position"]
 		if _astromech:
 			_r2_tip()
 		return
@@ -1850,7 +1854,7 @@ func flinch() -> void:
 		_tree.set("parameters/flinch/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
-func _die() -> void:
+func _die(state: Dictionary = {}) -> void:
 	if _astromech:
 		_r2_die()
 		return
@@ -1861,6 +1865,14 @@ func _die() -> void:
 		_aimer.pitch = 0.0
 		_aimer.leg_yaw = 0.0
 	var death: StringName = DEATHS[randi() % DEATHS.size()]
+	# Thrown (a blast's, a knockback's), it falls the way it flies: on its
+	# back thrown backward, on its face thrown forward.
+	var velocity: Vector3 = state.get("velocity", Vector3.ZERO)
+	var flat := Vector2(velocity.x, velocity.z)
+	if flat.length() > 2.0:
+		var yaw := float(state.get("yaw", 0.0))
+		var ahead := flat.dot(Vector2(-sin(yaw), -cos(yaw))) >= 0.0
+		death = DEATHS[0] if ahead else DEATHS[1]
 	if _player.has_animation(death):
 		_player.play(death, 0.1)
 		_player.speed_scale = 1.0
