@@ -914,10 +914,12 @@ void GameServer::handle_lift(Client& client, int64_t direction) {
 
 // The pause menu's Report Bug: stamped with who sent it and where they stood,
 // kept (by the hub, from a battle; else in the store) and always logged. One a
-// minute per player; a refusal or a store failure is told to them.
+// minute per player, except an admin's account (bug report 78: theirs are the
+// reports acted on), as its join token or hub ticket says, never the client;
+// a refusal or a store failure is told to them.
 void GameServer::handle_bug_report(Client& client, const net::BugReportSend& report, double now) {
     if (report.text.find_first_not_of(" \t\r\n") == std::string::npos) return;
-    if (now - client.bug_reported_at < 60) {
+    if (!client.admin && now - client.bug_reported_at < 60) {
         notify(client.entity, "Bug report: one a minute, please; wait a moment and send it again");
         return;
     }

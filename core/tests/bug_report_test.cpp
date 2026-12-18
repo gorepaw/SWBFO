@@ -104,6 +104,10 @@ void test_through_a_server() {
     ServerConfig config;
     config.planet = "Tatooine";
     GameServer server(server_link, world, config, &store);
+    // A player, not an admin (without an auth key every player is one).
+    server.admit = [](const auto&, auto, auto) {
+        return std::optional<GameServer::Admission>(GameServer::Admission{.credentials = {.account = 42}});
+    };
     GameClient a(a_link, world, ClientConfig{.server = {1, 1}, .name = "Ahsoka"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -152,6 +156,63 @@ void test_through_a_server() {
     a.disconnect();
     run(0.5);
     CHECK(!a.send_bug_report("Gone", ""));
+}
+
+// Bug report 78: an admin's account (its join token's or hub ticket's word,
+// never the client's) may send them one after another; a player beside them
+// still sends one a minute.
+void test_admin_not_limited() {
+    const Heightfield ground(33, 4.0, -64.0, -64.0, std::vector<float>(33 * 33, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink server_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    LoopbackLink b_link(hub, {3, 1});
+    MemoryCharacterStore store;
+    ServerConfig config;
+    config.planet = "Tatooine";
+    GameServer server(server_link, world, config, &store);
+    server.admit = [](const std::string& name, auto, auto) {
+        GameServer::Admission admission;
+        admission.credentials.account = name == "Lando" ? 2 : 42;
+        admission.credentials.admin = name == "Lando";
+        return std::optional<GameServer::Admission>(admission);
+    };
+    GameClient owner(a_link, world, ClientConfig{.server = {1, 1}, .name = "Lando"});
+    GameClient player(b_link, world, ClientConfig{.server = {1, 1}, .name = "Bossk"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            owner.update(now);
+            player.update(now);
+            server.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(owner.status() == GameClient::Status::connected && player.status() == GameClient::Status::connected);
+    CHECK(owner.player_status().admin && !player.player_status().admin);
+    const auto from = [&](const std::string& who) {
+        const auto all = store.list_bugs(100);
+        return std::count_if(all.begin(), all.end(), [&](const BugReport& r) { return r.reporter == who; });
+    };
+    // The admin: three, seconds apart, all kept.
+    for (const char* text : {"Labels overlap", "And another", "And a third"}) {
+        CHECK(owner.send_bug_report(text, ""));
+        run(2.0);
+        CHECK(notice_of(owner) == "Bug report sent. Thank you!");
+    }
+    CHECK(from("Lando") == 3);
+    // The player: the second within the minute refused, as ever.
+    CHECK(player.send_bug_report("First", ""));
+    run(2.0);
+    CHECK(notice_of(player) == "Bug report sent. Thank you!");
+    CHECK(player.send_bug_report("Second", ""));
+    run(2.0);
+    CHECK(notice_of(player).starts_with("Bug report: one a minute") && from("Bossk") == 1);
+    run(60.0);
+    CHECK(player.send_bug_report("A minute on", ""));
+    run(1.0);
+    CHECK(from("Bossk") == 2 && from("Lando") == 3);
 }
 
 // Bug report 40: a report with a screenshot. It goes up in parts, each once
@@ -505,6 +566,7 @@ int main() {
     test_sqlite_store();
     test_memory_store_cap();
     test_through_a_server();
+    test_admin_not_limited();
     test_screenshot();
     test_site_shot();
     test_player_report_wire_and_text();
