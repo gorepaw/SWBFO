@@ -762,7 +762,9 @@ void test_player_bumps_bot() {
     field.vehicle_spawns = {spawn};
     Field f(field);
     f.server->bot_ticket = 77;
-    f.server->admit = [](const std::string&, uint64_t, int team) -> std::optional<int> { return team; };
+    f.server->admit = [](const std::string&, uint64_t, int team) -> std::optional<GameServer::Admission> {
+        return GameServer::Admission{team};
+    };
     GameClient& driver_bot = f.join("driver_bot", 0, 77);
     GameClient& gunner_bot = f.join("gunner_bot", 0, 77);
     GameClient& a = f.join("a", 0);
@@ -1009,8 +1011,8 @@ void test_tow_cable() {
     field.vehicle_spawns = {speeder_spawn, walker_spawn};
     Field f(field);
     // As a hub's battle admits its players: on the side they were sent for.
-    f.server->admit = [](const std::string&, uint64_t, int asked) -> std::optional<int> {
-        return asked >= 0 ? asked : 0;
+    f.server->admit = [](const std::string&, uint64_t, int asked) -> std::optional<GameServer::Admission> {
+        return GameServer::Admission{asked >= 0 ? asked : 0};
     };
     GameClient& empire = f.join("empire", 0);  // holds the snowfield: the walker is the Empire's
     GameClient& a = f.join("pilot", 1);        // the Rebellion's pilot

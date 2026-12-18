@@ -5,11 +5,14 @@
 #include <monocypher-ed25519.h>
 
 #include <chrono>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "swbfo/core/auth.h"
 #include "swbfo/core/client.h"
+#include "swbfo/core/hub.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/server.h"
@@ -362,6 +365,133 @@ void test_fresh_character_replaces_old() {
     CHECK(new_record && store.find_by_name("Mara") && store.find_by_name("Mara")->id == new_record->id);
 }
 
+// A queued battle's players are who the hub checked them in as (its ticket
+// carries their account and an admin's rights; the battle takes no join
+// token): their bug and player reports carry their accounts, a player isn't
+// an admin there, and a character off in a battle counts against the
+// account's one character at a time.
+void test_battles_keep_the_hubs_accounts() {
+    const Heightfield ground(2, 200.0, -100, -100, std::vector<float>(4, 0.0f));
+    const World world(ground);
+    Signer signer;
+    MemoryCharacterStore store;
+
+    Battlefield field;
+    field.name = "Dunes";
+    field.min_x = field.min_z = -90;
+    field.max_x = field.max_z = 90;
+    Loadout trooper;
+    trooper.name = "Trooper";
+    field.teams = {Team{"Rebellion", {trooper}}, Team{"Empire", {trooper}}};
+    field.posts = {{"North", {0, 0, -20}, 5, 0, true}, {"South", {0, 0, 20}, 5, 1, true}};
+    HubConfig hub_cfg;
+    hub_cfg.name = "Mos Eisley";
+    hub_cfg.sides = {"Rebellion", "Empire"};
+    hub_cfg.battlefields = {{"dunes", field, {0, 1}}};
+    hub_cfg.recruiters = {{"Terminal", {0, 0, 0}, 10}};
+    hub_cfg.team_size = 1;
+    hub_cfg.queue_time = 0.05;
+    hub_cfg.return_delay = 0.1;
+
+    // Players from another machine (not 127.0.0.1): the hub wants their tokens.
+    struct LoopNet : HubNetwork {
+        LoopbackHub hub;
+        uint16_t next_port = 100;
+        std::unique_ptr<Link> open_server(uint16_t& port) override {
+            port = next_port++;
+            return std::make_unique<LoopbackLink>(hub, Endpoint{1, port});
+        }
+        std::unique_ptr<Link> open_client() override {
+            return std::make_unique<LoopbackLink>(hub, Endpoint{2, next_port++});
+        }
+        Endpoint local(uint16_t port) const override { return {1, port}; }
+    } network;
+    uint16_t hub_port = 0;
+    auto hub_link = network.open_server(hub_port);
+    ServerConfig config;
+    config.auth_key = signer.key;
+    config.server_id = "galaxy-1";
+    GameServer hub_server(*hub_link, world, config, &store);
+    Hub hub(hub_server, hub_port, world, hub_cfg, network);
+    hub.load_battle_world = [](const Battlefield&) { return std::shared_ptr<const World>{}; };
+
+    // Jan (a player's account) for the Rebellion, Landon (an admin's) for the Empire.
+    const auto session_config = [&](const std::string& name, uint64_t account, bool admin) {
+        ClientConfig c{.server = {1, hub_port}, .name = name};
+        c.join_token = signer.sign(account, name, "galaxy-1", unix_now() + 600, admin);
+        return c;
+    };
+    const auto finder = [&](const std::string&) -> std::optional<Battlefield> { return field; };
+    auto jan_link = network.open_client();
+    auto landon_link = network.open_client();
+    ClientSession jan(*jan_link, world, session_config("Jan", 7, false), finder);
+    ClientSession landon(*landon_link, world, session_config("Landon", 2, true), finder);
+    std::vector<GameClient*> others;
+    double now = 0;
+    const auto run = [&](double seconds, const std::function<bool()>& done = {}) {
+        // (A millisecond of real time a tick: the hub loads the battle's world on another thread.)
+        for (const double end = now + seconds; now < end; now += 1.0 / 60) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            jan.update(now);
+            landon.update(now);
+            for (GameClient* c : others) c->update(now);
+            hub_server.update(now);
+            hub.update(now);
+            if (done && done()) return;
+        }
+    };
+    bool jan_queued = false, landon_queued = false;
+    const auto in_battle = [](ClientSession& s) {
+        return s.generation() == 1 && s.client().match() && s.client().status() == GameClient::Status::connected;
+    };
+    run(10.0, [&] {
+        if (jan.generation() == 0 && jan.client().spawned() && !jan_queued) {
+            jan.client().queue(0);
+            jan_queued = true;
+        }
+        if (landon.generation() == 0 && landon.client().spawned() && !landon_queued) {
+            landon.client().queue(1);
+            landon_queued = true;
+        }
+        return in_battle(jan) && in_battle(landon);
+    });
+    CHECK(in_battle(jan) && in_battle(landon) && hub.battle_servers().size() == 1);
+    if (!in_battle(jan) || !in_battle(landon) || hub.battle_servers().size() != 1) return;
+    run(0.5);
+    const GameServer& battle = *hub.battle_servers()[0];
+    CHECK(battle.account_of("Jan") == 7 && battle.account_of("Landon") == 2);
+    // An admin there only if the hub knew them as one (a battle has no --auth of its own).
+    CHECK(!jan.client().player_status().admin && landon.client().player_status().admin);
+
+    // Their reports from the battle: in the hub's store, with their accounts.
+    CHECK(landon.client().send_bug_report("In a battle", ""));
+    run(0.5);
+    const std::vector<BugReport> bugs = store.list_bugs(10);
+    CHECK(bugs.size() == 1 && bugs[0].reporter == "Landon" && bugs[0].account == 2 &&
+          bugs[0].location == "battle Dunes");
+    CHECK(jan.client().send_player_report("Landon", int(ReportReason::cheating), "Flying"));
+    run(0.5);
+    const std::vector<PlayerReport> reports = store.list_player_reports(10);
+    CHECK(reports.size() == 1 && reports[0].reporter == "Jan" && reports[0].account == 7 &&
+          reports[0].target == "Landon" && reports[0].target_account == 2);
+
+    // Another of Jan's characters while Jan fights (gone from the hub's
+    // server): refused at the hub (one character at a time). An admin's
+    // account may play two.
+    run(3.5);
+    CHECK(!hub_server.entity_named("Jan") && !hub_server.entity_named("Landon"));
+    auto kota_link = network.open_client();
+    GameClient kota(*kota_link, world, session_config("Kota", 7, false));
+    auto rahm_link = network.open_client();
+    GameClient rahm(*rahm_link, world, session_config("Rahm", 2, true));
+    others = {&kota, &rahm};
+    run(0.5);
+    CHECK(kota.status() == GameClient::Status::refused);
+    CHECK(kota.refusal().find("Jan on your account is still in the game") != std::string::npos);
+    CHECK(!store.find_by_name("Kota"));
+    CHECK(rahm.status() == GameClient::Status::connected);
+}
+
 } // namespace
 
 int main() {
@@ -370,5 +500,6 @@ int main() {
     test_server_admits_token_holders();
     test_game_masters_need_an_admin();
     test_fresh_character_replaces_old();
+    test_battles_keep_the_hubs_accounts();
     return swbfo::test::finish("auth_test");
 }

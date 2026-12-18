@@ -220,6 +220,12 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
             for (const auto& q : planets_) all.push_back(q->server);
             return all;
         };
+        // One character at a time per account: those in an instance count too.
+        p->server->galaxy_instances = [this] {
+            std::vector<GameServer*> all;
+            for (const auto& instance : instances_) all.push_back(instance->server.get());
+            return all;
+        };
     }
 }
 
@@ -228,6 +234,7 @@ Galaxy::~Galaxy() {
         planet->server->on_offworld_travel = nullptr;
         planet->server->on_wrong_planet = nullptr;
         planet->server->galaxy_servers = nullptr;
+        planet->server->galaxy_instances = nullptr;
         planet->server->on_enter_instance = nullptr;
         planet->server->on_trip_answer = nullptr;
     }

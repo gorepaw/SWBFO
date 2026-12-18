@@ -319,6 +319,14 @@ private:
         int team = 0;
         double since = 0;
         std::string pick;  // an admin's pick of battlefield (its id): no other battle of the queue takes them
+        GameServer::Credentials credentials;  // as the hub's server checked them: their tickets carry it
+    };
+    // A player's ticket into a battle: who it admits, on which team, and who
+    // they are (their account and an admin's rights, as the hub checked them).
+    struct Ticket {
+        std::string name;
+        int team = 0;
+        GameServer::Credentials credentials;
     };
     // A queue (Stage 11): the two sides it's between (an era: Galactic
     // Civil War or Clone Wars), ground or space battles, and the game mode
@@ -337,7 +345,7 @@ private:
         std::unique_ptr<net::Link> link;
         std::unique_ptr<GameServer> server;
         std::unique_ptr<BotPlayers> bots;
-        std::map<uint64_t, std::pair<std::string, int>> tickets;  // -> player and team
+        std::map<uint64_t, Ticket> tickets;
         std::map<std::string, PlayerProfile> profiles;            // player name -> species & appearance
         std::map<std::string, std::vector<Loadout>> player_loadouts;
         std::map<std::string, std::vector<std::string>> player_worn;

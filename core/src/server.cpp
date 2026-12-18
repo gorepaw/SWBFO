@@ -453,6 +453,20 @@ const GameServer::Client* GameServer::find(uint32_t entity) const {
     return it == clients_.end() ? nullptr : &*it;
 }
 
+std::optional<GameServer::Credentials> GameServer::credentials_of(uint32_t entity) const {
+    const Client* client = find(entity);
+    if (client == nullptr) return std::nullopt;
+    return Credentials{client->account, client->admin};
+}
+
+std::string GameServer::playing_on_account(uint64_t account, const std::string& name) const {
+    if (account == 0) return {};
+    for (const Client& c : clients_) {
+        if (c.account == account && c.name != name && !c.bot_ticketed) return c.name;
+    }
+    return playing_in_battles ? playing_in_battles(account, name) : std::string();
+}
+
 uint64_t GameServer::account_of(const std::string& name) const {
     for (const Client& c : clients_) {
         if (c.name == name && c.account != 0) return c.account;
@@ -1690,28 +1704,39 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
         }
         account = checked.token->account;
         admin = checked.token->admin;
-        // One character at a time per account (no multiboxing: swbfo.com/rules).
-        // A character moving between planets is the same name; an admin's
-        // account may run several to test with.
-        if (!admin && !admit) {
-            for (GameServer* g : all_servers()) {
-                for (const Client& c : g->clients_) {
-                    if (c.account == account && c.name != name && !c.bot_ticketed) {
-                        return refuse(std::format("{} on your account is still in the game: one character at a "
-                                                  "time. If it just left, try again in a minute.",
-                                                  c.name));
-                    }
+        // One character at a time per account (no multiboxing: swbfo.com/rules):
+        // on any planet, in any of their hubs' battles, in any instance. A
+        // character moving between them is the same name; an admin's account
+        // may run several to test with.
+        if (!admin) {
+            std::vector<GameServer*> servers = all_servers();
+            if (galaxy_instances) {
+                for (GameServer* g : galaxy_instances()) {
+                    if (std::find(servers.begin(), servers.end(), g) == servers.end()) servers.push_back(g);
+                }
+            }
+            for (const GameServer* g : servers) {
+                if (const std::string other = g->playing_on_account(account, name); !other.empty()) {
+                    return refuse(std::format("{} on your account is still in the game: one character at a "
+                                              "time. If it just left, try again in a minute.",
+                                              other));
                 }
             }
         }
         known_accounts_[name] = {account, unix_now + 12 * 3600};
     }
-    std::optional<int> admitted_team = -1;
+    int admitted_team = -1;
     if (admit) {
-        admitted_team = admit(name, ticket, team);
-        if (!admitted_team) {
+        const std::optional<Admission> admission = admit(name, ticket, team);
+        if (!admission) {
             return refuse("this match only admits players sent by its hub");
         }
+        admitted_team = admission->team;
+        // Who they are, as their hub checked them in (its ticket's): their
+        // account (their reports' and the one-character rule's) and an
+        // admin's rights, never anything the client says.
+        account = admission->credentials.account;
+        admin = admission->credentials.admin;
     }
     Client joined;
     joined.endpoint = from;
@@ -1730,7 +1755,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 ++sizes[size_t(c.team)];
             }
         }
-        joined.team = *admitted_team >= 0 ? std::min(*admitted_team, 1) : sizes[1] < sizes[0] ? 1 : 0;
+        joined.team = admitted_team >= 0 ? std::min(admitted_team, 1) : sizes[1] < sizes[0] ? 1 : 0;
         // A native (a bot asking), while the battlefield has room for one.
         const auto& natives = conquest_->battlefield().natives;
         if (team == natives_team && natives && sizes[natives_team] < natives->count) {

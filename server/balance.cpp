@@ -417,12 +417,13 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         for (const core::DraftedBot& bot : drafted) by_name[bot.config.name] = &bot;
 
         std::array<int, 2> soldiers{};
-        server.admit = [&](const std::string&, uint64_t ticket, int asked) -> std::optional<int> {
+        server.admit = [&](const std::string&, uint64_t ticket,
+                           int asked) -> std::optional<core::GameServer::Admission> {
             if (ticket != bot_ticket) return std::nullopt;
-            if (asked == core::natives_team) return core::natives_team;
+            if (asked == core::natives_team) return core::GameServer::Admission{core::natives_team};
             const int team = (asked == 0 || asked == 1) ? asked : (soldiers[0] <= soldiers[1] ? 0 : 1);
             ++soldiers[size_t(team)];
-            return team;
+            return core::GameServer::Admission{team};
         };
         server.on_join = [&](uint32_t entity, const std::string& name) {
             const auto it = by_name.find(name);

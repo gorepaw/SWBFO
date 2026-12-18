@@ -130,7 +130,8 @@ struct ServerConfig {
     // Accounts (docs/BACKEND.md): with a key, players must join with a join
     // token the accounts API signed for `server_id` (auth.h), and their
     // characters belong to their account. Matches a hub launched (admit) take
-    // the hub's tickets instead, and 127.0.0.1 (the server's own machine: the
+    // the hub's tickets instead (which carry the account the hub checked),
+    // and 127.0.0.1 (the server's own machine: the
     // deploy probe, in-process bots) needs none.
     std::optional<PublicKey> auth_key;
     std::string server_id;
@@ -508,8 +509,8 @@ public:
     // Its store, if it saves (Stage 11: hubs record match telemetry there).
     CharacterStore* store() const { return store_; }
     // The account a character joined here with (connected, or lately: off in
-    // a battle the hub sent them to); 0 if none. A battle's players come by
-    // ticket, so their bug reports are stamped with it here.
+    // a battle the hub sent them to); 0 if none. What a battle's report
+    // falls back on, for a character it doesn't know the account of.
     uint64_t account_of(const std::string& name) const;
     // A connected player's experience in each profession; nullptr if not connected.
     const std::vector<ProfessionProgress>* professions_of(uint32_t entity) const;
@@ -812,6 +813,9 @@ public:
     // included): structure terminals reach structures on all of them.
     // Unset: only this one.
     std::function<std::vector<GameServer*>()> galaxy_servers;
+    // The galaxy's instances' servers (docs/DUNGEONS.md), for the
+    // one-character rule (playing_on_account). Unset: none.
+    std::function<std::vector<GameServer*>()> galaxy_instances;
     // Vendors (docs/HOUSING.md, Part 7, H9; server_vendors.cpp): the stock of
     // this planet's selling vendors whose name, seller or vendor's name
     // matches `query` (listing_matches), as bazaar listings with their
@@ -954,11 +958,33 @@ public:
                     double seconds);
     // A player's entity, by name; nullopt if they're not here.
     std::optional<uint32_t> entity_named(const std::string& name) const;
+    // Who a player is, as the server checked when they joined: their account
+    // (0: none) and whether it's an admin's. Their join token's, or the
+    // ticket's their hub gave them for a battle.
+    struct Credentials {
+        uint64_t account = 0;
+        bool admin = false;
+    };
+    // A connected player's (nullopt: no such player). A hub puts them on the
+    // ticket it sends them to a battle with.
+    std::optional<Credentials> credentials_of(uint32_t entity) const;
+    // Let in by `admit`: their team (-1: the smaller one), and who they are
+    // (the hub's ticket's, never what the client says).
+    struct Admission {
+        int team = -1;
+        Credentials credentials;
+    };
     // Decides who may join, given the team they ask for (-1: any;
-    // natives_team: a native, a bot): their team (-1: the smaller one), or
-    // nullopt to refuse. Unset: anyone, on the smaller team (natives on
-    // theirs, while there's room).
-    std::function<std::optional<int>(const std::string& name, uint64_t ticket, int team)> admit;
+    // natives_team: a native, a bot), or nullopt to refuse. Its servers take
+    // no join token: who a player is comes from here. Unset: anyone, on the
+    // smaller team (natives on theirs, while there's room).
+    std::function<std::optional<Admission>(const std::string& name, uint64_t ticket, int team)> admit;
+    // One character at a time per account (no multiboxing): the name of a
+    // player of `account` other than `name` on this server or in its hub's
+    // battles (playing_in_battles); "" if none, or for account 0.
+    std::string playing_on_account(uint64_t account, const std::string& name) const;
+    // Set by a hub: the same, in its battles.
+    std::function<std::string(uint64_t account, const std::string& name)> playing_in_battles;
     // The ticket the hub's in-process bots join with (0: none). Their inputs
     // come in bursts when their thread is slow (one long route holds up all
     // of them): a bot's are played one a tick (a player's catch up), every
@@ -1065,7 +1091,7 @@ private:
         std::string name;
         uint32_t entity = 0;
         PersistentId character = 0;  // 0 without a store
-        uint64_t account = 0;        // with --auth: the account it joined as
+        uint64_t account = 0;        // with --auth: the account it joined as (in a battle: its hub's ticket's)
         Species species = Species::human;
         Gender gender = Gender::male;
         std::string location = "Mos Eisley";
@@ -1179,8 +1205,9 @@ private:
         Vec3 target_aim{0, 0, -1};
         bool bot = false;                   // the hub's in-process bot (bot_ticket)
         bool bot_ticketed = false;          // joined with bot_ticket (from anywhere): may take a seat
-        // An admin: their join token says so, or (no accounts: a server on
-        // someone's own machine) anyone but bots.
+        // An admin: their join token says so (in a battle: their hub's
+        // ticket), or (no accounts: a server on someone's own machine) anyone
+        // but bots.
         bool admin = false;
         // A Game Master character (docs/GM.md): an admin's, made as one
         // (extra "gm"). It can't die, buys from NPC vendors for nothing, and

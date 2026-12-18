@@ -1189,6 +1189,16 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     load_battle_world = [](const Battlefield& field) { return core::load_battle_world(field); };
     server_.on_queue = [this](uint32_t entity, int team, uint8_t mode, uint8_t terminal,
                               const std::string& battlefield) { queue(entity, team, mode, terminal, battlefield); };
+    // One character at a time per account: those off in its battles count too
+    // (they came by ticket, with the account the hub checked).
+    server_.playing_in_battles = [this](uint64_t account, const std::string& name) {
+        for (const auto& battle : battles_) {
+            std::lock_guard server_lock(battle->server_mutex);
+            if (!battle->server) continue;
+            if (std::string other = battle->server->playing_on_account(account, name); !other.empty()) return other;
+        }
+        return std::string();
+    };
     server_.on_join = [this](uint32_t entity, const std::string& name) {
         // A city battle's bot (docs/CITY_BATTLES.md, C4): its roster look and loadouts.
         if (const auto bot = city_bot_profiles_.find(name); bot != city_bot_profiles_.end()) {
@@ -1580,6 +1590,7 @@ void Hub::walk_people() {
 Hub::~Hub() {
     server_.set_companion_navigation(nullptr);
     server_.on_queue = nullptr;
+    server_.playing_in_battles = nullptr;
     server_.on_join = nullptr;
     server_.on_spawn_mark = nullptr;
     server_.on_spawn_squad = nullptr;
@@ -1701,7 +1712,8 @@ void Hub::queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal, const
                 say(std::format("{} (admin) picked {} for the next battle", name, it->field.name));
             }
         }
-        queues_[key].push_back({entity, name, side, now_, battlefield});
+        queues_[key].push_back({entity, name, side, now_, battlefield,
+                                server_.credentials_of(entity).value_or(GameServer::Credentials{})});
         say(std::format("{} queued for the {} ({}, {})", name, config_.sides[size_t(side)],
                         key.space ? "space" : "ground",
                         key.mode == net::QueueRequest::any_mode ? std::string_view("any mode")
@@ -1727,7 +1739,7 @@ bool Hub::players_connected(const Battle& battle) const {
     for (const uint32_t entity : battle.server->entities()) {
         const std::string name = battle.server->name_of(entity);
         for (const auto& [ticket, player] : battle.tickets) {
-            if (player.first == name) {
+            if (player.name == name) {
                 return true;
             }
         }
@@ -1747,7 +1759,7 @@ void Hub::send(Battle& battle, const Queued& player, Battle* from) {
         ticket = random_();
     }
     const int team = player.team == battle.field.sides[1] ? battle.field.teams[1] : battle.field.teams[0];
-    battle.tickets[ticket] = {player.name, team};
+    battle.tickets[ticket] = {player.name, team, player.credentials};
     ++battle.soldiers[size_t(team)];
     ++battle.players[size_t(team)];
     // Into a battle going on: they take a bot's place on their side, as many
@@ -1975,25 +1987,28 @@ void Hub::start_battle(const QueueKey& key) {
     // On the chat: its players (their tickets'), not its bots.
     b->server->chat_member = [b](const std::string& name) {
         return std::any_of(b->tickets.begin(), b->tickets.end(),
-                           [&](const auto& ticket) { return ticket.second.first == name; });
+                           [&](const auto& ticket) { return ticket.second.name == name; });
     };
     // Players with their ticket, on their side; bots wherever there's room.
     b->server->bot_ticket = b->bot_ticket;
     // ... each in a seat at it (BotSeat): shown its snapshots as built, and
     // moved with the controls it holds, every tick.
     b->server->bot_seats = std::make_shared<BotSeats>();
-    b->server->admit = [b](const std::string& name, uint64_t ticket, int asked) -> std::optional<int> {
+    // A player comes in as the hub checked them (their ticket's account and
+    // rights); a bot as nobody.
+    b->server->admit = [b](const std::string& name, uint64_t ticket,
+                           int asked) -> std::optional<GameServer::Admission> {
         if (ticket == b->bot_ticket && asked == natives_team) {
-            return natives_team;  // a native: not a side's soldier
+            return GameServer::Admission{natives_team};  // a native: not a side's soldier
         }
         if (ticket == b->bot_ticket) {
             const int team = (asked == 0 || asked == 1) ? asked : (b->soldiers[0] <= b->soldiers[1] ? 0 : 1);
             ++b->soldiers[size_t(team)];
-            return team;
+            return GameServer::Admission{team};
         }
         const auto it = b->tickets.find(ticket);
-        if (it != b->tickets.end() && it->second.first == name) {
-            return it->second.second;
+        if (it != b->tickets.end() && it->second.name == name) {
+            return GameServer::Admission{it->second.team, it->second.credentials};
         }
         return std::nullopt;
     };
@@ -2001,7 +2016,7 @@ void Hub::start_battle(const QueueKey& key) {
     b->server->on_leave_match = [this, b, later](uint32_t entity) {
         const std::string name = b->server->name_of(entity);
         if (std::any_of(b->tickets.begin(), b->tickets.end(),
-                        [&](const auto& t) { return t.second.first == name; })) {
+                        [&](const auto& t) { return t.second.name == name; })) {
             b->server->transfer(entity, net::Transfer{0, port_, 0, "", config_.planet});
             later([this, name, id = b->id] { say(std::format("{} left battle {}", name, id)); });
         }
@@ -2048,7 +2063,7 @@ void Hub::start_battle(const QueueKey& key) {
         }
     };
     const auto sent_here = [b](const std::string& name) {
-        return std::any_of(b->tickets.begin(), b->tickets.end(), [&](const auto& t) { return t.second.first == name; });
+        return std::any_of(b->tickets.begin(), b->tickets.end(), [&](const auto& t) { return t.second.name == name; });
     };
     // Leaving before the end (Leave Match, quitting): the ammo spent is spent,
     // and the kills and captures (and the professions' xp) are kept.
@@ -2060,7 +2075,8 @@ void Hub::start_battle(const QueueKey& key) {
         });
     };
     // A battle keeps nothing: its players' bug reports go in the hub's store,
-    // marked as this server's.
+    // marked as this server's. (Their account is their ticket's; one it
+    // lacks, the hub's server knows by name.)
     b->server->on_bug_report = [this, b, later](const BugReport& report) -> int64_t {
         CharacterStore* store = server_.store();
         if (store == nullptr) return -1;  // nowhere to keep it: the log is its record
@@ -2083,8 +2099,9 @@ void Hub::start_battle(const QueueKey& key) {
         });
         return -1;
     };
-    // Likewise its players' reports on players: stamped with the accounts the hub
-    // knows (a battle's players came by ticket), and kept in the hub's store.
+    // Likewise its players' reports on players, kept in the hub's store: the
+    // reporter's account their ticket's, a target's it doesn't know (one not
+    // in the battle) the hub's server's.
     b->server->on_player_report = [this, b, later](const PlayerReport& report) -> int64_t {
         CharacterStore* store = server_.store();
         if (store == nullptr) return -1;  // nowhere to keep it: the log is its record
@@ -2263,7 +2280,7 @@ void Hub::record_telemetry(const Battle& battle, const MatchResult& result) {
         p.name = player.name;
         p.team = player.team;
         p.bot = !std::any_of(battle.tickets.begin(), battle.tickets.end(),
-                             [&](const auto& ticket) { return ticket.second.first == player.name; });
+                             [&](const auto& ticket) { return ticket.second.name == player.name; });
         p.kills = player.kills;
         p.deaths = player.deaths;
         p.captures = player.captures;
@@ -2452,11 +2469,11 @@ void Hub::update(double now) {
             for (const uint32_t entity : battle->server->entities()) {
                 const std::string name = battle->server->name_of(entity);
                 const auto ticket = std::find_if(battle->tickets.begin(), battle->tickets.end(),
-                                                 [&](const auto& t) { return t.second.first == name; });
+                                                 [&](const auto& t) { return t.second.name == name; });
                 if (ticket == battle->tickets.end()) continue;  // a bot
-                const int team = ticket->second.second;
+                const int team = ticket->second.team;
                 const int side = battle->field.teams[1] == team ? battle->field.sides[1] : battle->field.sides[0];
-                battle->carry.push_back({entity, name, side, now});
+                battle->carry.push_back({entity, name, side, now, {}, ticket->second.credentials});
             }
             say(std::format("battle {} is over: {} player(s) on to the next", battle->id, battle->carry.size()));
         }
