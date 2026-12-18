@@ -740,12 +740,19 @@ def run(steps, log_dir):
 # --drawn-walls gives a model the walls it draws where Battlefront's
 # collision has none (Tantive IV's escape pods and front deck: soldiers
 # walked through them off the ship, bug report 75).
+# swgtool bake-terrain 2: Galaxies' own terrain noise (c998634). Without it
+# six planets' bake steps came back to argv they had run with on Nov 28 (the
+# old ground's --pad-ramps, --fit-objects and --trails gone), so their keys
+# were already in installs' extracted.txt and those installs kept drawing the
+# old ground while the server stood everyone on the new (bug reports 77, 81,
+# 82). swgtool export-city 11, export-people 5, export-flora 5: what stands on
+# a bake (holes, floors, people, ground cover) exported again on the new one.
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
-                   "swgtool export-city": 10, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 3, "swgtool export-decor": 1, "swgtool export-people": 4,
-                   "swgtool export-effects": 2, "swgtool export-flora": 4}
+                   "swgtool export-city": 11, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 3, "swgtool export-decor": 1, "swgtool export-people": 5,
+                   "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole
 # catalog: swg_catalog.ini and every file its Path lines pull in (see
 # implicit_inputs), so a worn item added to dungeons.ini exports again.
