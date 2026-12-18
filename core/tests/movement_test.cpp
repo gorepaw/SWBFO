@@ -716,6 +716,86 @@ void test_terrain_holes() {
     }
 }
 
+// A house's cellar 10 m down, reaching out a meter past the floor over it,
+// and its hole with it (Tatooine's medium house: TK-9656 fell for good off
+// a speeder by one). The strip at the terrain's level holds; ramps still go
+// down into a sunken room; the cellar's edge, under solid ground, stops a
+// body as a wall would; and only a body deep under the terrain with
+// nothing below it has fallen out of the world (World::fallen_out).
+void test_cellar_under_a_hole() {
+    Heightfield flat = make_ground([](double, double) { return 0.0; });
+    TerrainHoles holes;
+    holes.x0 = -50;
+    holes.z0 = 40;
+    holes.cell = 0.25;
+    holes.width = 40;   // x -50..-40
+    holes.height = 80;  // z 40..60
+    holes.cells.assign(size_t(holes.width * holes.height), 1);
+    flat.set_holes(holes);
+    MapCollision house;
+    add_box(house, {-50, -1, 40}, {-41, 0, 50});      // the ground floor, a meter short of the hole's edge
+    add_box(house, {-50, -11, 40}, {-40, -10, 60});   // the cellar, under the whole hole
+    // A ramp down into a sunken room (z 52..58), 0 at x -41 to -4 at x -49.
+    const Vec3 r0{-41, 0, 52}, r1{-49, -4, 52}, r2{-49, -4, 58}, r3{-41, 0, 58};
+    house.triangles.push_back({r0, r1, r2, blocks_characters | blocks_shots});
+    house.triangles.push_back({r0, r2, r3, blocks_characters | blocks_shots});
+    World world(flat);
+    world.add_map_collision(house);
+
+    // The strip over the cellar alone holds at the terrain's level, and a
+    // body walking along it, or falling onto it, stays there.
+    CHECK(near(world.ground_at(-40.5, 45, 0, 0.5).height, 0));
+    CHECK(near(world.ground_at(-40.5, 45, 5, 0.5).height, 0));
+    CHECK(near(world.ground_at(-45, 45, 0, 0.5).height, 0));  // the ground floor
+    MoveState start;
+    start.position = {-40.5, 0, 41};
+    MoveInput along;
+    along.forward = 127;
+    along.yaw = float(std::numbers::pi);  // facing +Z
+    MoveState walked = run(start, along, world, 60);
+    CHECK(walked.grounded && near(walked.position.y, 0, 0.01) && walked.position.z > 50);
+    start.position = {-40.5, 6, 45};
+    start.grounded = false;
+    CHECK(near(run(start, MoveInput{}, world, 60).position.y, 0, 0.01));
+
+    // Down the ramp into the sunken room, a little at a time: its floor.
+    MoveState down;
+    down.position = {-40.5, 0, 55};
+    MoveInput west;
+    west.forward = 127;
+    west.yaw = float(std::numbers::pi / 2);  // facing -X
+    down = run(down, west, world, 30);
+    CHECK(down.grounded && down.position.x < -46 && down.position.y < -2.5 &&
+          near(down.position.y, (down.position.x + 41) * 0.5, 0.05));
+
+    // In the cellar, out toward solid ground: stopped at its edge, on its floor.
+    MoveState cellar;
+    cellar.position = {-44, -10, 45};
+    MoveInput east;
+    east.forward = 127;
+    east.yaw = float(-std::numbers::pi / 2);  // facing +X
+    cellar = run(cellar, east, world, 60);
+    CHECK(cellar.grounded && near(cellar.position.y, -10, 0.01) && cellar.position.x < -39.5);
+    CHECK(!world.fallen_out(cellar.position));
+
+    // Fallen out of the world: deep under the terrain, nothing below.
+    CHECK(world.fallen_out({-30, -15, 45}));
+    CHECK(world.fallen_out({-45, -15, 45}));  // under the cellar, in its hole
+    CHECK(!world.fallen_out({-30, -5, 45}));  // not yet deep enough to be sure
+    CHECK(!world.fallen_out({-30, 200, 45}));  // a long drop onto the ground
+    CHECK(!world.fallen_out({-45, -9, 45}));
+    // Nor down a Battlefront terrain cut with nothing under it: off its map.
+    Heightfield cut_ground = make_ground([](double, double) { return 0.0; });
+    TerrainCut cut;
+    cut.center = {-20, 0, 20};
+    cut.radius = 5;
+    cut.planes = {{1, 0, 0, 17}, {-1, 0, 0, -23}, {0, 0, 1, -23}, {0, 0, -1, 17}, {0, 1, 0, -1}, {0, -1, 0, -1}};
+    cut_ground.set_cuts({cut});
+    const World cut_world(cut_ground);
+    CHECK(cut_ground.cut_at(-20, 20) && !cut_world.fallen_out({-20, -30, 20}));
+    CHECK(cut_world.fallen_out({-10, -30, 20}));
+}
+
 // A body standing over a seam in a floor narrower than itself (one in
 // Mygeeto's, under a spawn point) stands on the floor both sides of it;
 // over a wider gap, or just past a ledge's edge, it falls.
@@ -849,6 +929,7 @@ int main() {
     test_terrain_cuts();
     test_tunnel_past_a_cut();
     test_terrain_holes();
+    test_cellar_under_a_hole();
     test_seams();
     test_water();
     test_determinism();

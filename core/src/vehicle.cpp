@@ -607,6 +607,14 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
                 ground = world.support_at(position.x, position.z, before.position.y, params.step_up);
             }
         }
+        // Into the void under the terrain: stopped, as by a wall (movement.cpp).
+        if ((position.x != before.position.x || position.z != before.position.z) &&
+            world.under_ground(position.x, position.z, ground)) {
+            position.x = before.position.x;
+            position.z = before.position.z;
+            velocity.x = velocity.z = 0;
+            ground = world.support_at(position.x, position.z, before.position.y, params.step_up);
+        }
         if (state.grounded && position.y - ground.height <= params.snap_down) {
             position.y = ground.height;
             velocity.y = 0;
@@ -684,6 +692,14 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
             velocity.x = velocity.z = 0;
             ground = world.support_at(position.x, position.z, feet, vehicle.step_up);
         }
+    }
+    // Into the void under the terrain: stopped, as by a wall (movement.cpp).
+    if ((position.x != before.position.x || position.z != before.position.z) &&
+        world.under_ground(position.x, position.z, ground)) {
+        position.x = before.position.x;
+        position.z = before.position.z;
+        velocity.x = velocity.z = 0;
+        ground = world.support_at(position.x, position.z, feet, vehicle.step_up);
     }
     // Over deep water, it hovers over the surface (not a swimmer's depth).
     const double ride = ground.height + (ground.water ? World::swim_depth : 0.0) + vehicle.altitude;

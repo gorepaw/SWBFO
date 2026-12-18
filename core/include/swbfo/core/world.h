@@ -198,6 +198,23 @@ public:
     // end its step under the ground and fall through it (bug report 30). Not
     // where the terrain is cut away.
     std::optional<Ground> terrain_rise(Vec3 from, double x, double z, double reach) const;
+    // ground_at's height with nothing under a point at all: falling.
+    static constexpr double void_height = -1e9;
+    // Whether `ground` (ground_at's or support_at's at x, z) is the void
+    // under the terrain: nothing beneath, and the terrain over it not cut
+    // away. Nobody legitimately goes there (out of a building's hole
+    // sideways, under the ground, they'd fall for good), so movers meet the
+    // earth there as a wall.
+    bool under_ground(double x, double z, const Ground& ground) const;
+    // Whether feet at `feet` have fallen out of the world: more than
+    // `depth` under the terrain there with nothing at all beneath them
+    // (ground_at's void: no terrain, floor or water to land on), so nothing
+    // will ever catch them. Never so for a drop, however long, onto
+    // anything: a fall from a cliff is over the terrain, and one down a
+    // shaft into a cave or a cellar has its floor below. Nor down a
+    // Battlefront terrain cut (a way off its map, as Battlefront II had it).
+    static constexpr double fallen_depth = 10;
+    bool fallen_out(Vec3 feet, double depth = fallen_depth) const;
 
     // Pushes a character's body (an upright cylinder of `radius` and
     // `height`, feet at position.y) out of the walls it overlaps after moving

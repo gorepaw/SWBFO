@@ -2276,6 +2276,9 @@ void GameServer::step() {
     for (Npc& npc : npcs_) {
         if (npc.life == Life::alive && !npc.hidden) record(npc.history, npc.state);
     }
+    // Fallen out of the world (under the terrain with nothing below): brought
+    // back, at no cost; empty vehicles taken away (server_services.cpp).
+    rescue_fallen(1 / config_.tick_rate);
     update_vehicles(1 / config_.tick_rate);
     update_tow_cables(1 / config_.tick_rate);  // Stage 11
     advance_bolts();

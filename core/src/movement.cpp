@@ -235,6 +235,15 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
         next.velocity.x = next.velocity.z = 0;
         ground = world.support_at(position.x, position.z, state.position.y, params.step_up);
     }
+    // Into the void under the terrain (out of a building's cellar sideways,
+    // off a cave floor's edge): the earth stops it, as a wall would.
+    if ((position.x != state.position.x || position.z != state.position.z) &&
+        world.under_ground(position.x, position.z, ground)) {
+        position.x = state.position.x;
+        position.z = state.position.z;
+        next.velocity.x = next.velocity.z = 0;
+        ground = world.support_at(position.x, position.z, state.position.y, params.step_up);
+    }
     const double floor = ground.height;
 
     if (next.grounded) {

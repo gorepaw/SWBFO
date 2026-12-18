@@ -364,6 +364,10 @@ bool item_equipped_in_loadouts(const std::vector<CharacterLoadout>& loadouts, ui
 // Seconds after being hurt or landing a hit that a character is still in a
 // fight: food (a supply that heals) waits for them to pass; a medpack doesn't.
 inline constexpr double out_of_combat_delay = 10.0;
+// Seconds someone stays fallen out of the world (World::fallen_out: deep
+// under the terrain with nothing below) before they're brought back
+// (GameServer::rescue_fallen). No fall hurts: Galaxies' drops are for fun.
+inline constexpr double fall_rescue_time = 0.5;
 
 // Authoritative game server. Clients send inputs; the server simulates every
 // character from those inputs alone and sends each client a snapshot of the
@@ -1107,6 +1111,7 @@ private:
         CharacterStats stats;        // with the loadout's gear
         std::optional<net::SpawnRequest> wants_spawn;
         double outside = 0;  // seconds out of bounds
+        double fallen = 0;   // seconds fallen out of the world (World::fallen_out): rescued at fall_rescue_time
         int remote_chair = -1;
         uint16_t kills = 0, deaths = 0, captures = 0;
         std::map<std::string, uint16_t> weapon_kills;  // in a match: kills by weapon name (telemetry)
@@ -1391,6 +1396,7 @@ private:
         uint32_t owner = 0;                       // in the world: who called it (only they ride it)
         double hull = 1;                          // ...its item's: damage it takes is times this (vehicle_hull_factor)
         double away = 0;        // seconds empty away from its spawn
+        double fallen = 0;      // seconds fallen out of the world, empty (World::fallen_out)
         // A ship's shield (docs/SHIPS.md) and the seconds until it grows
         // back; a summoned ship's pad (an index into the hangar plan's).
         double shield = 0, shield_wait = 0;
@@ -1584,6 +1590,15 @@ private:
     // A rescue beacon used: off to the clone bay, once every
     // rescue_beacon_cooldown (it isn't used up).
     void use_rescue_beacon(Client& client);
+    // Where the clone bay (clone_bay) puts `client`: their slot beside it,
+    // on the floor or ground there; nullopt with none (its name in `facility`).
+    std::optional<Vec3> clone_bay_spot(const Client& client, Vec3 near, std::string& facility) const;
+    // Fallen out of the world (World::fallen_out) for fall_rescue_time:
+    // players and bots are brought back as from a death but with nothing a
+    // death costs, counts or sets off (rescue_fallen), and empty vehicles
+    // go, not blown up, their spawns' next after the usual wait.
+    void rescue_fallen(double dt);
+    void rescue_fallen(Client& client);
     bool is_mobile_spawn(const Vehicle& vehicle, int team, const Battlefield& field,
                          std::span<const VehicleClass> classes) const;
     bool can_spawn_at(int team, size_t post) const;

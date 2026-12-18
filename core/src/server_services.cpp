@@ -737,17 +737,12 @@ void GameServer::use_rescue_beacon(Client& client) {
         return;
     }
     std::string facility;
-    const std::optional<Vec3> bay = clone_bay(client, client.state.position, facility);
+    const std::optional<Vec3> bay = clone_bay_spot(client, client.state.position, facility);
     if (!bay) {
         notify(client.entity, "No clone bay answers your beacon here.");
         return;
     }
-    const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
-    Vec3 pos = world_.clamp(*bay + Vec3{1.5 * double(slot % 4), 0, 0});
-    const double ground = world_.terrain().height_at(pos.x, pos.z);
-    pos.y = world_.support_at(pos.x, pos.z, ground + 1.0, client.stats.move.step_up).height;
-    if (pos.y < -1e8) pos.y = ground;
-    client.state.position = pos;
+    client.state.position = *bay;
     client.state.velocity = {};
     client.history.clear();
     ++client.spawn_count;  // clients jump there rather than glide
@@ -757,6 +752,112 @@ void GameServer::use_rescue_beacon(Client& client) {
     notify(client.entity, client.bound ? std::string("Your rescue beacon brought you to your cloning terminal.")
                                        : std::format("Your rescue beacon brought you to {}.", facility));
     say(std::format("{} used a rescue beacon", client.name));
+}
+
+std::optional<Vec3> GameServer::clone_bay_spot(const Client& client, Vec3 near, std::string& facility) const {
+    const std::optional<Vec3> bay = clone_bay(client, near, facility);
+    if (!bay) return std::nullopt;
+    const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
+    Vec3 pos = world_.clamp(*bay + Vec3{1.5 * double(slot % 4), 0, 0});
+    const double ground = world_.terrain().height_at(pos.x, pos.z);
+    pos.y = world_.support_at(pos.x, pos.z, ground + 1.0, client.stats.move.step_up).height;
+    if (pos.y < -1e8) pos.y = ground;
+    return pos;
+}
+
+void GameServer::rescue_fallen(double dt) {
+    // (A space battle's flyers have its floor instead, min_fly_y: run_match.)
+    if (conquest_ && conquest_->battlefield().is_space()) return;
+    const auto classes = vehicle_classes();
+    // Whether a body in `state` is fallen out of the world now: falling (a
+    // hover vehicle's body rides `altitude` over its feet).
+    const auto fallen = [&](const MoveState& state) {
+        if (state.grounded) return false;
+        Vec3 feet = state.position;
+        if (state.vehicle >= 0 && size_t(state.vehicle) < classes.size() &&
+            classes[size_t(state.vehicle)].kind == VehicleKind::hover) {
+            feet.y -= classes[size_t(state.vehicle)].altitude;
+        }
+        return world_.fallen_out(feet);
+    };
+    for (Client& client : clients_) {
+        if (client.life != Life::alive) {
+            client.fallen = 0;
+            continue;
+        }
+        // A gunner rides where its vehicle is (kept grounded there): the vehicle's fall is theirs.
+        const Vehicle* gunned = client.state.vehicle >= 0 && client.state.seat > 0 ? vehicle_gunned_by(client.entity) : nullptr;
+        client.fallen = fallen(gunned != nullptr ? gunned->state : client.state) ? client.fallen + dt : 0;
+        if (client.fallen >= fall_rescue_time) rescue_fallen(client);
+    }
+    // Empty vehicles fallen out (their riders brought back, or none aboard):
+    // gone, not blown up, as one left empty too long goes.
+    for (Vehicle& v : vehicles_) {
+        const bool manned = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(), [](uint32_t g) { return g != 0; });
+        if (v.dead_for >= 0 || manned) {
+            v.fallen = 0;
+            continue;
+        }
+        v.fallen = fallen(v.state) ? v.fallen + dt : 0;
+        if (v.fallen < fall_rescue_time) continue;
+        constexpr double wreck_time = 3;  // as server_vehicles.cpp's: taken away at once
+        v.dead_for = wreck_time;
+        if (conquest_ && v.spawn >= 0 && size_t(v.spawn) < spawn_wait_.size()) {
+            spawn_wait_[size_t(v.spawn)] = conquest_->battlefield().vehicle_spawns[size_t(v.spawn)].respawn_time;
+        }
+        if (v.city_spawn >= 0 && size_t(v.city_spawn) < city_spawn_wait_.size()) {
+            city_spawn_wait_[size_t(v.city_spawn)] = city_vehicle_respawn;
+        }
+        say(std::format("a {} fell out of the world at ({:.1f}, {:.1f}, {:.1f}): taken away",
+                        size_t(v.cls) < classes.size() ? classes[size_t(v.cls)].label : std::string("vehicle"),
+                        v.state.position.x, v.state.position.y, v.state.position.z));
+    }
+}
+
+void GameServer::rescue_fallen(Client& client) {
+    // Under the world with nothing below, they'd fall for good (through a
+    // seam in the ground, or out of a building's cellar under the terrain).
+    // Brought back where a death would bring them, but it's no death: no
+    // credits, experience, durability, insurance, reinforcement or ticket
+    // lost, nothing counted on the scoreboard, no medal's life ended, and
+    // their health, shields, ammo and effects as they were (a battle's
+    // spawn screen gives the fresh ones any spawn does).
+    const Vec3 fell_at = client.state.position;
+    say(std::format("{} fell out of the world at ({:.1f}, {:.1f}, {:.1f}): brought back", client.name, fell_at.x,
+                    fell_at.y, fell_at.z));
+    client.fallen = 0;
+    if (client.state.vehicle >= 0) leave_vehicle(client);  // (it follows, empty: rescue_fallen(dt))
+    client.extract_started = -1.0;
+    if (conquest_ || city_spawn_screen(client)) {
+        // A battle's fighter: back to the spawn screen, as the warmup's end
+        // sends everyone (bots pick a post again at once).
+        return_to_waiting(client);
+        notify(client.entity, "You fell out of the world: choose where to spawn again (no reinforcement lost).");
+        return;
+    }
+    std::string facility;
+    std::string where;
+    if (const std::optional<Vec3> post = city_battle_respawn(client, fell_at)) {
+        // A city battle's bot fighter (at a post its side holds, or its
+        // staging point), or someone kept out of its area: as respawn().
+        Vec3 pos = world_.clamp(*post);
+        const double terrain = world_.terrain().height_at(pos.x, pos.z);
+        pos.y = world_.support_at(pos.x, pos.z, std::max(terrain, post->y) + 1.0, client.stats.move.step_up).height;
+        if (pos.y < -1e8) pos.y = terrain;
+        client.state.position = pos;
+        where = "back";
+    } else if (const std::optional<Vec3> bay = clone_bay_spot(client, fell_at, facility)) {
+        client.state.position = *bay;
+        where = client.bound ? std::string("to your cloning terminal") : "to " + facility;
+    } else {
+        client.state.position = spawn_point(client.entity > 0 ? client.entity - 1 : 0);
+        where = "back";
+    }
+    client.state.velocity = {};
+    client.state.grounded = true;
+    client.history.clear();
+    ++client.spawn_count;  // clients jump there rather than glide
+    notify(client.entity, std::format("You fell out of the world and were brought {}. Nothing was lost.", where));
 }
 
 void GameServer::handle_lift(Client& client, int64_t direction) {

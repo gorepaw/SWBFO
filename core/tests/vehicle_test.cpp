@@ -151,6 +151,58 @@ void test_hover_into_a_rise() {
     CHECK(!under && state.position.z > -21.5 && state.position.y < 6);
 }
 
+// A house's cellar 10 m down, reaching a meter past the floor over it, and
+// its hole with it (Tatooine's medium house, at Mos Taike: a city battle's
+// bot, TK-9656, rode a speeder bike by one and fell for good). Riding along
+// the house's side, over that strip, the bike keeps to the terrain's level;
+// down in the cellar, driving out under solid ground, it stops at its edge.
+void test_hover_by_a_cellar() {
+    Heightfield ground{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    TerrainHoles holes;
+    holes.x0 = -10;
+    holes.z0 = -10;
+    holes.cell = 0.25;
+    holes.width = 40;   // x -10..0
+    holes.height = 80;  // z -10..10
+    holes.cells.assign(size_t(holes.width * holes.height), 1);
+    ground.set_holes(holes);
+    MapCollision house;
+    const auto slab = [&](Vec3 low, Vec3 high) {  // a box's top: a floor
+        house.triangles.push_back({{low.x, high.y, low.z}, {low.x, high.y, high.z}, {high.x, high.y, high.z}});
+        house.triangles.push_back({{low.x, high.y, low.z}, {high.x, high.y, high.z}, {high.x, high.y, low.z}});
+    };
+    slab({-10, -1, -10}, {-1, 0, 10});    // the ground floor, a meter short of the hole's edge
+    slab({-10, -11, -10}, {0, -10, 10});  // the cellar
+    World world(ground);
+    world.add_map_collision(house);
+    CHECK(world.ground_at(-5, 0, 0, 0.5).height > -0.01);  // (floors, facing up)
+    const VehicleClass v = bike();
+    MoveInput input;
+    input.forward = 127;
+    input.buttons = MoveInput::sprint;
+    MoveState state;
+    state.position = {-0.5, 0.85, 15};
+    state.velocity = {0, 0, -40};
+    state.grounded = true;
+    state.vehicle = 0;
+    double lowest = 1e9;
+    for (int i = 0; i < 30; ++i) {
+        simulate_vehicle(state, input, world, v, dt);
+        lowest = std::min(lowest, state.position.y - v.altitude);
+    }
+    CHECK(lowest > -0.01 && state.position.z < -10);
+    // In the cellar, driven out toward solid ground: stopped at its edge.
+    state = MoveState{};
+    state.position = {-6, -10 + 0.85, 0};
+    state.yaw = float(-std::numbers::pi / 2);  // facing +X
+    state.grounded = true;
+    state.vehicle = 0;
+    input.yaw = state.yaw;
+    for (int i = 0; i < 60; ++i) simulate_vehicle(state, input, world, v, dt);
+    CHECK(state.grounded && near(state.position.y, -10 + 0.85, 0.01) && state.position.x < 0.5);
+    CHECK(!world.fallen_out(state.position));
+}
+
 void test_walker() {
     Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
     World world(flat);
@@ -641,6 +693,54 @@ void test_vehicle_in_damage_region() {
             CHECK(!a.alive() && a.self().deaths == 1);
         }
     }
+}
+
+// A bike's driver fallen out of the world with it (through the ground, deep
+// under it with nothing below): back to the spawn screen, no death; the bike
+// taken away, not blown up, and its spawn's next given after its wait.
+void test_fallen_out_with_a_vehicle() {
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {60, 0, 0}, .owner = 1}};
+    field.warmup = 100;
+    field.vehicles = {bike()};
+    VehicleSpawn spawn;
+    spawn.name = "bikes";
+    spawn.position = {-55, 0, 10};
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    spawn.respawn_time = 2;
+    field.vehicle_spawns = {spawn};
+    Field f(field);
+    GameClient& a = f.join("a");
+    f.run(0.3);
+    a.request_spawn(0, 0);
+    f.run(0.5);
+    CHECK(a.alive() && a.vehicles().size() == 1);
+    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    const uint32_t first = a.vehicles().empty() ? 0 : a.vehicles()[0].id;
+    f.run(4, [&] {
+        const Vec3 d = at - a.predicted().position;
+        a.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
+    });
+    f.run(0.1, [&] { a.set_input({.use = true}); });
+    f.run(0.3, [&] { a.set_input({}); });
+    CHECK(a.self().state.vehicle == 0);
+    MoveState under = *f.server->state_of(a.entity_id());
+    under.position.y -= 30;
+    under.grounded = false;
+    f.server->set_state(a.entity_id(), under);
+    f.run(1.5, [&] { a.set_input({}); });
+    CHECK(a.self().life == Life::waiting && a.self().deaths == 0 && a.self().state.vehicle < 0);
+    CHECK(std::none_of(a.vehicles().begin(), a.vehicles().end(), [&](const net::VehicleState& v) { return v.id == first; }));
+    a.request_spawn(0, 0);
+    f.run(2.5, [&] { a.set_input({}); });
+    CHECK(a.alive() && a.vehicles().size() == 1 && a.vehicles()[0].id != first && a.vehicles()[0].alive &&
+          near(a.vehicles()[0].position.y, 0.85, 1e-6));
 }
 
 // A gunner's seat: a teammate gets in behind the driver, rides where the
@@ -1525,10 +1625,12 @@ void test_bot_flies_round_rocks() {
 int main() {
     test_hover();
     test_hover_into_a_rise();
+    test_hover_by_a_cellar();
     test_walker();
     test_vehicle_file();
     test_match_vehicles();
     test_vehicle_in_damage_region();
+    test_fallen_out_with_a_vehicle();
     test_gunner_seat();
     test_player_bumps_bot();
     test_bot_drives();

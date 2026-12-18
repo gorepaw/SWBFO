@@ -454,6 +454,69 @@ void test_rescue_beacon() {
     std::filesystem::remove(db_path);
 }
 
+// Fallen out of the world (deep under the ground with nothing below, as
+// through a seam or out of a cellar under the terrain): brought to the
+// nearest clone bay, with nothing a death costs (no credits lost, no death),
+// and told so. A long fall onto the ground is just a fall.
+void test_fall_rescue() {
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_fall_rescue_test.sqlite";
+    std::filesystem::remove(db_path);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        std::vector<std::string> said;
+        server.log = [&](const std::string& line) { said.push_back(line); };
+        const Vec3 near_bay{-120, 0, 80}, far_bay{150, 0, -150};
+        server.set_cloning_facilities({{"Near Cloning Facility", near_bay}, {"Far Cloning Facility", far_bay}});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Faller"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const int64_t credits = client.player_status().credits;
+        const auto distance_to = [&](Vec3 p) {
+            const Vec3 at = server.state_of(client.entity_id())->position;
+            return std::hypot(at.x - p.x, at.z - p.z);
+        };
+        // From 300 m up: a long fall, onto the ground, and nothing more.
+        MoveState state = *server.state_of(client.entity_id());
+        state.position = {-20, 300, 20};
+        state.grounded = false;
+        server.set_state(client.entity_id(), state);
+        run(9);
+        CHECK(server.state_of(client.entity_id())->grounded && distance_to({-20, 0, 20}) < 1);
+        // Through the ground, 20 m under it: brought to the clone bay.
+        state = *server.state_of(client.entity_id());
+        state.position = {-20, -20, 20};
+        state.grounded = false;
+        server.set_state(client.entity_id(), state);
+        run(1);
+        CHECK(distance_to(near_bay) < 8 && server.state_of(client.entity_id())->position.y > -0.01);
+        CHECK(server.alive(client.entity_id()) && client.self().deaths == 0);
+        CHECK(client.player_status().credits == credits);
+        CHECK(client.player_status().notice.find("fell out of the world") != std::string::npos);
+        CHECK(std::any_of(said.begin(), said.end(), [](const std::string& l) { return l.find("fell out of the world") != std::string::npos; }));
+        CHECK(std::none_of(said.begin(), said.end(), [](const std::string& l) { return l.find(" died") != std::string::npos; }));
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 // A lift (an elevator cell, World::lift_at) between the ground and a floor
 // 8 m up: the player rides it up and down, and nowhere past its floors.
 void test_lift() {
@@ -1066,6 +1129,7 @@ int main() {
     test_services();
     test_travel();
     test_rescue_beacon();
+    test_fall_rescue();
     test_gates();
     test_forge();
     test_keypads();

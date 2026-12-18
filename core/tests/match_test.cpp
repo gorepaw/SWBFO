@@ -480,6 +480,32 @@ void test_death_region() {
     CHECK(died && a.self().deaths == 1 && seconds < 3);
 }
 
+// A soldier fallen out of the world (through the ground, deep under it with
+// nothing below) goes back to the spawn screen: no death, no reinforcement
+// lost, and they spawn again as after any wait.
+void test_fallen_out_of_a_match() {
+    Field field(three_posts());
+    GameClient& a = field.join("a");
+    field.run(1.5);
+    CHECK(a.match()->phase == Phase::live);
+    a.request_spawn(0, 0);
+    field.run(0.5);
+    CHECK(a.alive());
+    const double tickets = a.match()->tickets[0];
+    MoveState under = *field.server->state_of(a.entity_id());
+    under.position.y -= 30;
+    under.grounded = false;
+    field.server->set_state(a.entity_id(), under);
+    field.run(0.3);
+    CHECK(a.alive());  // (not at once: World::fallen_out must hold a moment)
+    field.run(0.5);
+    CHECK(a.self().life == Life::waiting && a.self().deaths == 0 && a.match()->tickets[0] == tickets);
+    CHECK(a.player_status().notice.find("fell out of the world") != std::string::npos);
+    a.request_spawn(0, 0);
+    field.run(0.5);
+    CHECK(a.alive() && a.self().deaths == 0 && a.predicted().position.y > -0.01);
+}
+
 // A soldier standing in a damage region loses health at its rate, and dies
 // once it's gone; not at once.
 void test_damage_region() {
@@ -1471,6 +1497,7 @@ int main() {
     test_match_server();
     test_reinforcements_cap_the_field();
     test_death_region();
+    test_fallen_out_of_a_match();
     test_damage_region();
     test_health_droid();
     test_destructible_droids();

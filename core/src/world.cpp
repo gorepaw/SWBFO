@@ -928,6 +928,21 @@ World::Ground World::ground_at(double x, double z, double y, double step_up) con
             found = true;
         }
     });
+    // A building's hole met at the terrain's own level (feet within a step
+    // under it, or over it), with no floor under it but a lower level's,
+    // more than `lower_level` down: the ground there holds, as if uncut. A
+    // basement reaches out past the rooms over it (Tatooine's medium house:
+    // its cellar, 10 m down, a meter wider than the house), and its hole
+    // with it, so anyone walking, riding or falling by the house's outside
+    // wall dropped through that strip into the cellar's edge and drifted on
+    // out under the terrain, falling for good. Ramps and stairs down into a
+    // sunken room go a little at a time, so their floor is always found
+    // first; inside, a room's walls keep anyone off its drops.
+    constexpr double lower_level = 2;
+    if (cut && terrain <= reach && (!found || best.height < terrain - lower_level) && terrain_.hole_at(x, z)) {
+        best = {terrain, terrain_.normal_at(x, z), false};
+        found = true;
+    }
     if (!found) {
         // A little under the terrain: back up onto it. Deep under it (in a
         // cave or a bunker, over a seam in its floor) or through a hole in
@@ -938,7 +953,7 @@ World::Ground World::ground_at(double x, double z, double y, double step_up) con
         // uncut. A Battlefront cut (a bunker's door) has a room under it.
         constexpr double resurface = 2;
         const bool open_below = cut && !terrain_.hole_at(x, z);
-        best = open_below || terrain - y > resurface ? Ground{-1e9, {0, 1, 0}, false}
+        best = open_below || terrain - y > resurface ? Ground{void_height, {0, 1, 0}, false}
                                                      : Ground{terrain, terrain_.normal_at(x, z), false};
     }
     return best;
@@ -965,6 +980,18 @@ World::Ground World::support_at(double x, double z, double y, double step_up, do
         }
     }
     return best;
+}
+
+bool World::under_ground(double x, double z, const Ground& ground) const {
+    return ground.height <= void_height && !terrain_.cut_at(x, z);
+}
+
+bool World::fallen_out(Vec3 feet, double depth) const {
+    if (feet.y > terrain_.height_at(feet.x, feet.z) - depth) return false;  // (cheap: nearly always)
+    // Down a Battlefront terrain cut with nothing under it: off the map as
+    // Battlefront II had it, where its death regions and depth see to them.
+    if (terrain_.cut_at(feet.x, feet.z) && !terrain_.hole_at(feet.x, feet.z)) return false;
+    return ground_at(feet.x, feet.z, feet.y, 0).height <= void_height;
 }
 
 std::optional<World::Ground> World::terrain_rise(Vec3 from, double x, double z, double reach) const {
