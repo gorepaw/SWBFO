@@ -33,6 +33,7 @@ var _root: Node
 var _dir := ""
 var _sounds: Dictionary = {}
 var _wav_cache: Dictionary = {}  # rel_path -> AudioStreamWAV
+var _engine_loops: Dictionary = {}  # an engine clip -> its seamless steady loop
 var _players_3d: Array[AudioStreamPlayer3D] = []
 var _players_3d_age: PackedFloat64Array = PackedFloat64Array()
 var _players_2d: Array[AudioStreamPlayer] = []
@@ -397,13 +398,13 @@ func start_engine(sound_name: String, node: Node3D) -> Dictionary:
 		return {}
 	var layers := []
 	for layer: Dictionary in spec.get("layers", []):
-		var stream := _pick_stream(layer, true)
-		if stream == null:
+		var clip := _pick_stream(layer, true)
+		if clip == null:
 			continue
-		if stream.loop_mode != AudioStreamWAV.LOOP_FORWARD:
-			stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-			stream.loop_begin = 0
-			stream.loop_end = int(stream.get_length() * stream.mix_rate)
+		var stream: AudioStreamWAV = _engine_loops.get(clip)
+		if stream == null:
+			stream = steady_loop(clip)
+			_engine_loops[clip] = stream
 		var p := AudioStreamPlayer3D.new()
 		p.bus = &"SFX"
 		p.stream = stream
@@ -441,6 +442,77 @@ func update_engine(engine: Dictionary, parameters: Dictionary) -> void:
 				pitch *= y
 		p.volume_db = linear_to_db(clampf(gain, 0.0001, 1.0))
 		p.pitch_scale = clampf(pitch, 0.1, 4.0)
+
+
+# An engine clip as a loop that holds one tone. Battlefront's engine clips are
+# cut from a run and swell or fade at their ends, so looping one whole replays
+# that swell every few seconds, as if the engine were revving up again and
+# again. This takes the clip's steadiest stretch (the least change in loudness,
+# at least 60% of it, unless it pulses) and crossfades its tail into its head (equal power, 0.3 s
+# at most) so the seam is no step in loudness. A clip it can't read (not 16-bit
+# mono, or very short) loops whole.
+static func steady_loop(clip: AudioStreamWAV) -> AudioStreamWAV:
+	var out := AudioStreamWAV.new()
+	out.format = clip.format
+	out.mix_rate = clip.mix_rate
+	out.stereo = clip.stereo
+	out.data = clip.data
+	out.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	out.loop_begin = 0
+	var n := clip.data.size() / 2
+	out.loop_end = n
+	var rate := clip.mix_rate
+	if clip.format != AudioStreamWAV.FORMAT_16_BITS or clip.stereo or n < rate / 2:
+		return out
+	var win := maxi(1, rate / 20)  # 50 ms
+	var count := n / win
+	var level := PackedFloat64Array()  # each window's RMS
+	for w in count:
+		var sum := 0.0
+		for i in range(w * win, (w + 1) * win):
+			var v := float(clip.data.decode_s16(i * 2))
+			sum += v * v
+		level.append(sqrt(sum / win))
+	var cum := PackedFloat64Array([0.0])
+	var cum2 := PackedFloat64Array([0.0])
+	for w in count:
+		cum.append(cum[w] + level[w])
+		cum2.append(cum2[w] + level[w] * level[w])
+	var least := maxi(2, int(count * 0.6))
+	var best_from := 0
+	var best_to := count
+	var best_score := INF
+	for from in range(0, count - least + 1):
+		for to in range(from + least, count + 1):
+			var span := float(to - from)
+			var mean := (cum[to] - cum[from]) / span
+			if mean < 1.0:
+				continue
+			var variance := maxf(0.0, (cum2[to] - cum2[from]) / span - mean * mean)
+			var score := sqrt(variance) / mean + 0.15 * (1.0 - span / count)  # (longer is better)
+			if score < best_score:
+				best_score = score
+				best_from = from
+				best_to = to
+	if best_score > 0.6:  # (a pulsing clip, not a sustained tone: its whole run is its rhythm)
+		best_from = 0
+		best_to = count
+	var start := best_from * win
+	var seg := (best_to - best_from) * win
+	var fade := mini(int(rate * 0.3), seg / 4)
+	var total := seg - fade
+	var bytes := PackedByteArray()
+	bytes.resize(total * 2)
+	for i in total:
+		var v := float(clip.data.decode_s16((start + i) * 2))
+		if i < fade:
+			var t := (i + 0.5) / fade
+			var tail := float(clip.data.decode_s16((start + seg - fade + i) * 2))
+			v = tail * cos(t * PI * 0.5) + v * sin(t * PI * 0.5)
+		bytes.encode_s16(i * 2, clampi(roundi(v), -32768, 32767))
+	out.data = bytes
+	out.loop_end = total
+	return out
 
 
 func stop_engine(engine: Dictionary) -> void:

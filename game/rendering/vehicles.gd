@@ -31,6 +31,8 @@ const EASE := 12.0  # 1/s: how fast an empty vehicle's drawn place catches up
 const WALKING := 0.4  # m/s: a walker going slower is standing
 const TURNING := 0.35  # rad/s: a standing walker turning faster turns on the spot
 const ENGINE_OFF := 4.0  # s: an engine turned off this long is silent
+const ENGINE_BAND := 0.03  # of top speed: a change in speed smaller than this doesn't move an engine's pitch
+const ENGINE_EASE := 6.0  # 1/s: how fast an engine's pitch follows its speed
 const SWG_EFFECTS := "res://imported_assets/effects/swg_vehicles/"  # swgtool export-effects
 const SPARK_BELOW := 50.0  # % health: a Galaxies vehicle under it sparks (ASSUMPTION)
 const SPARK_WAIT := Vector2(1.5, 4.0)  # s between its sparks (ASSUMPTION)
@@ -406,7 +408,8 @@ func _update_engine(entry: Dictionary, v: Dictionary, delta: float) -> void:
 			return
 	var node: Node3D = entry["node"]
 	var top := maxf(1.0, float(c.get("top_speed", 20.0)))
-	var speed := (v["velocity"] as Vector3).dot(node.global_basis.z.normalized()) / top  # models face +z
+	var raw := (v["velocity"] as Vector3).dot(node.global_basis.z.normalized()) / top  # models face +z
+	var speed := engine_speed(state, raw, delta)
 	var change := clampf((speed - float(state["speed"])) / delta * 2.0, -1.0, 1.0)
 	state["acceleration"] = lerpf(float(state["acceleration"]), change, minf(1.0, 4.0 * delta))
 	state["speed"] = speed
@@ -417,6 +420,28 @@ func _update_engine(entry: Dictionary, v: Dictionary, delta: float) -> void:
 		"turn_off_time": 0.0 if bool(state["on"]) else float(state["off_time"]),
 		"health": float(v["health"]) / maxf(1.0, float(v["max_health"])),
 	})
+
+
+# The speed (of top speed) an engine's pitch follows: the real one with its
+# jitter taken out. A dead band (ENGINE_BAND) holds it level while the real
+# speed wobbles within it (snapshots, turning against a velocity a moment
+# old), so a craft at its top speed holds its top pitch; a real change moves
+# it, and it eases (ENGINE_EASE a second) so speeding up and slowing down
+# ramp the pitch and never step it. Its state is `state`'s "held" and "eased".
+func engine_speed(state: Dictionary, raw: float, delta: float) -> float:
+	if not state.has("held"):
+		state["held"] = raw
+		state["eased"] = raw
+		return raw
+	var held := float(state["held"])
+	if raw > held + ENGINE_BAND:
+		held = raw - ENGINE_BAND
+	elif raw < held - ENGINE_BAND:
+		held = raw + ENGINE_BAND
+	state["held"] = held
+	var eased := lerpf(float(state["eased"]), held, 1.0 - exp(-ENGINE_EASE * delta))
+	state["eased"] = eased
+	return eased
 
 
 func entry_engine(entry: Dictionary) -> Dictionary:
