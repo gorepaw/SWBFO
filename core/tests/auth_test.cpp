@@ -490,6 +490,28 @@ void test_battles_keep_the_hubs_accounts() {
     CHECK(kota.refusal().find("Jan on your account is still in the game") != std::string::npos);
     CHECK(!store.find_by_name("Kota"));
     CHECK(rahm.status() == GameClient::Status::connected);
+
+    // Jan leaves the battle for the hub: the ticket he came with lets nobody
+    // back in (a client keeping it can't fight there as Jan while the
+    // account plays another character in the world).
+    others.clear();
+    const ClientConfig in_battle_as = jan.client().config();
+    CHECK(in_battle_as.ticket != 0);
+    jan.client().service(ServiceRequest::leave_match, "", 0, 0);
+    run(10.0, [&] {
+        return jan.generation() == 2 && jan.client().status() == GameClient::Status::connected &&
+               !jan.client().match();
+    });
+    CHECK(jan.generation() == 2 && jan.client().status() == GameClient::Status::connected);
+    run(3.5);
+    CHECK(battle.account_of("Jan") == 0 && battle.account_of("Landon") == 2);  // gone; the battle goes on
+    auto again_link = network.open_client();
+    GameClient again(*again_link, world, in_battle_as);
+    others = {&again};
+    run(0.5);
+    CHECK(again.status() == GameClient::Status::refused);
+    CHECK(again.refusal().find("only admits players sent by its hub") != std::string::npos);
+    CHECK(battle.account_of("Jan") == 0);
 }
 
 } // namespace

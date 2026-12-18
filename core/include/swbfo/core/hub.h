@@ -323,10 +323,15 @@ private:
     };
     // A player's ticket into a battle: who it admits, on which team, and who
     // they are (their account and an admin's rights, as the hub checked them).
+    // It admits once: after they've left, or the battle has ended, it lets
+    // nobody back in (a client keeping it can't fight there as one character
+    // while their account plays another in the world). Kept, used, for what
+    // the battle's end and their leaving need to know of them.
     struct Ticket {
         std::string name;
         int team = 0;
         GameServer::Credentials credentials;
+        bool used = false;
     };
     // A queue (Stage 11): the two sides it's between (an era: Galactic
     // Civil War or Clone Wars), ground or space battles, and the game mode

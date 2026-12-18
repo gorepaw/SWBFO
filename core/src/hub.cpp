@@ -1995,7 +1995,7 @@ void Hub::start_battle(const QueueKey& key) {
     // moved with the controls it holds, every tick.
     b->server->bot_seats = std::make_shared<BotSeats>();
     // A player comes in as the hub checked them (their ticket's account and
-    // rights); a bot as nobody.
+    // rights), once; a bot as nobody.
     b->server->admit = [b](const std::string& name, uint64_t ticket,
                            int asked) -> std::optional<GameServer::Admission> {
         if (ticket == b->bot_ticket && asked == natives_team) {
@@ -2007,7 +2007,8 @@ void Hub::start_battle(const QueueKey& key) {
             return GameServer::Admission{team};
         }
         const auto it = b->tickets.find(ticket);
-        if (it != b->tickets.end() && it->second.name == name) {
+        if (it != b->tickets.end() && it->second.name == name && !it->second.used) {
+            it->second.used = true;
             return GameServer::Admission{it->second.team, it->second.credentials};
         }
         return std::nullopt;
