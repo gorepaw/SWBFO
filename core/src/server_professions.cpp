@@ -186,7 +186,8 @@ void GameServer::send_profession_sync(Client& client) {
 }
 
 int64_t GameServer::award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned,
-                                        int64_t routed, bool battle, std::vector<std::string>* level_ups) {
+                                        int64_t routed, bool battle, std::vector<std::string>* level_ups,
+                                        const std::vector<std::string>* routed_to) {
     const ProfessionBook* book = config_.professions;
     if (book == nullptr || store_ == nullptr || (earned.empty() && routed <= 0)) {
         return 0;
@@ -197,7 +198,14 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
             for (const auto& [id, xp] : earned) {
                 got += earn_profession_xp(client, id, xp, true, battle);
             }
-            got += route_xp(client, routed, true, battle);
+            if (routed_to != nullptr) {
+                if (routed > 0 && !routed_to->empty()) {
+                    const int64_t share = std::max<int64_t>(1, routed / int64_t(routed_to->size()));  // (as route_xp's)
+                    for (const std::string& id : *routed_to) got += earn_profession_xp(client, id, share, true, battle);
+                }
+            } else {
+                got += route_xp(client, routed, true, battle);
+            }
             save_professions(client);
             return got;
         }
@@ -224,7 +232,14 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
         for (const auto& [id, xp] : earned) {
             earn(id, xp);
         }
-        if (routed > 0 && config_.catalog != nullptr) {
+        const auto route = [&](const std::vector<std::string>& ids) {
+            if (ids.empty()) return;
+            const int64_t share = std::max<int64_t>(1, routed / int64_t(ids.size()));  // (as route_xp's)
+            for (const std::string& id : ids) earn(id, share);
+        };
+        if (routed > 0 && routed_to != nullptr) {
+            route(*routed_to);
+        } else if (routed > 0 && config_.catalog != nullptr) {
             const std::vector<CharacterLoadout> loadouts = store_->list_loadouts(saved->id);
             const auto active = std::find_if(loadouts.begin(), loadouts.end(), [&](const CharacterLoadout& cl) {
                 return cl.slot_index == saved->active_loadout;
@@ -232,11 +247,7 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
             if (active != loadouts.end()) {
                 const Species species = species_from_name(saved->species).value_or(Species::human);
                 const Loadout lo = config_.catalog->build_loadout(*active, store_->list_items(saved->id), species);
-                const std::vector<std::string> ids = routed_professions(*book, lo);
-                if (!ids.empty()) {
-                    const int64_t share = std::max<int64_t>(1, routed / int64_t(ids.size()));  // (as route_xp's)
-                    for (const std::string& id : ids) earn(id, share);
-                }
+                route(routed_professions(*book, lo));
             }
         }
         store_->save_professions(saved->id, progress);

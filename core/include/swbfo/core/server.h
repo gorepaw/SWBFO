@@ -342,6 +342,10 @@ struct PlayerResult {
     uint16_t headshots = 0, vehicles_destroyed = 0;
     int points = 0, best_life_points = 0, best_streak = 0;
     std::map<std::string, uint16_t> medals;
+    // The professions the loadout they're fighting with routes the battle's
+    // reward experience to (routed_professions: its weapon's and its armor's),
+    // not the character's active loadout's back at the hub (bug report 85).
+    std::vector<std::string> routed;
 };
 
 // A player's credits, Faction Points, experience and professions as their
@@ -536,9 +540,12 @@ public:
     // battle's, at the curve's BattlePace (otherwise its Pace). Returns what
     // went to the professions in all (paced, perks applied, licensed only).
     // Away (in a battle), their level-ups' lines go to `level_ups` if given,
-    // for the server they're on to show.
+    // for the server they're on to show. `routed_to`, if given: the
+    // professions `routed` goes to (a battle's loadout's, PlayerResult::routed),
+    // not their active loadout's.
     int64_t award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned, int64_t routed,
-                             bool battle = false, std::vector<std::string>* level_ups = nullptr);
+                             bool battle = false, std::vector<std::string>* level_ups = nullptr,
+                             const std::vector<std::string>* routed_to = nullptr);
     // A battle's part in a player's career (their Statistics), saved, and
     // shown if they're here.
     void record_career(const std::string& name, const CareerMatch& match);

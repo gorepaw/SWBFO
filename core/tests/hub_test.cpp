@@ -1293,6 +1293,8 @@ void test_battle_rewards_saved_as_earned() {
                                  [](const PlayerResult& p) { return p.name == "alice"; });
     CHECK(it != result.players.end());
     if (it == result.players.end()) return;
+    // (Its reward's share for the rifle they fought with: bug report 85.)
+    CHECK(std::find(it->routed.begin(), it->routed.end(), "rifles") != it->routed.end());
     const BattleReward whole = compute_battle_reward(result.winner == it->team, result.winner < 0, it->kills, it->captures);
     const auto saved = store.find_by_name("alice");
     std::printf("hub: alice %d kills, %d captures: +%lld Cr, +%lld FP, +%lld XP\n", it->kills, it->captures,
@@ -1319,6 +1321,8 @@ void test_battle_pay_keeps_perks_and_licences() {
     {
         std::ofstream out(catalog_path);
         out << "[item]\nId = wp_rifle_e11\nName = E-11\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\n"
+            << "Faction = neutral\nCostFactionPoints = 0\nCostCredits = 100\n"
+            << "[item]\nId = wp_carbine_e5\nName = E-5\nKind = weapon\nArchetype = carbine_burst\nSlot = primary\n"
             << "Faction = neutral\nCostFactionPoints = 0\nCostCredits = 100\n";
     }
     ItemCatalog catalog;
@@ -1369,6 +1373,35 @@ void test_battle_pay_keeps_perks_and_licences() {
     const auto enough = int64_t(std::ceil(double(book.xp_to_next(65)) / book.battle_pace())) + 1;
     server.award_profession_xp("away", {{"surveying", enough}}, 0, true, &level_ups);
     CHECK(level_ups.size() == 1 && level_ups[0].starts_with("Surveying & Mining reached level 6"));
+
+    // Bug report 85: a battle's reward experience goes to the loadout they
+    // fought with (PlayerResult::routed: a rifle's, unarmored), not their
+    // active loadout's at the hub (a carbine's), which got it before.
+    for (const char* name : {"away", "here"}) {
+        const auto record = store.find_by_name(name);
+        CHECK(record.has_value());
+        if (!record) continue;
+        const ItemInstance carbine = store.grant_item(ItemInstance{.owner_id = record->id, .def_id = "wp_carbine_e5"});
+        store.save_loadout(record->id, CharacterLoadout{.slot_index = 0, .name = "Carbine", .primary_id = carbine.id});
+    }
+    const auto routed_xp = [&](const char* name, const char* id) {
+        const auto record = store.find_by_name(name);
+        return record ? profession_xp(store.list_professions(record->id), id) : -1;
+    };
+    // (Without the battle's loadout, the active one's: the carbine's.)
+    const int64_t carbines_before = routed_xp("away", "carbines");
+    server.award_profession_xp("away", {}, 100, true);
+    CHECK(routed_xp("away", "carbines") > carbines_before);
+    const std::vector<std::string> fought_with{"rifles", "unarmored"};
+    for (const char* name : {"away", "here"}) {
+        const int64_t carbines = routed_xp(name, "carbines"), rifles = routed_xp(name, "rifles");
+        const int64_t got = server.award_profession_xp(name, {}, 100, true, nullptr, &fought_with);
+        const int64_t share = std::llround(50 * book.battle_pace());
+        std::printf("battle pay routed (%s): +%lld, rifles +%lld, carbines +%lld\n", name, (long long)got,
+                    (long long)(routed_xp(name, "rifles") - rifles), (long long)(routed_xp(name, "carbines") - carbines));
+        CHECK(got == 2 * share);
+        CHECK(routed_xp(name, "rifles") == rifles + share && routed_xp(name, "carbines") == carbines);
+    }
 }
 
 int main() {

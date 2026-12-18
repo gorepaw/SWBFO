@@ -4995,6 +4995,7 @@ PlayerResult GameServer::player_result(const Client& client) {
     out.best_life_points = client.best_life_points;
     out.best_streak = client.best_streak;
     out.medals = client.medals;
+    if (config_.professions != nullptr) out.routed = routed_professions(*config_.professions, lo);
     return out;
 }
 

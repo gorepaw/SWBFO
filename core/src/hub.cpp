@@ -2092,7 +2092,8 @@ void Hub::start_battle(const QueueKey& key) {
         // the end; a level reached, told in the battle, as it would be here.)
         std::vector<std::string> level_ups;
         b->paid[player.name].profession_total +=
-            server_.award_profession_xp(player.name, due.earned, due.routed, true, &level_ups);
+            server_.award_profession_xp(player.name, due.earned, due.routed, true, &level_ups,
+                                        player.routed.empty() ? nullptr : &player.routed);
         if (!level_ups.empty()) {
             std::lock_guard server_lock(b->server_mutex);
             for (const std::string& line : level_ups) b->server->notify_player(player.name, line);
