@@ -357,7 +357,7 @@ enum class GameMode : uint8_t {
     conquest = 0,       // hold posts, bleed the other side's reinforcements
     space_assault = 1,  // points for kills and ship systems (a space battlefield's)
     ctf = 2,            // two flags: carry theirs to your home region
-    one_flag = 3,       // one neutral flag: carry it to their capture region
+    one_flag = 3,       // one neutral flag: carry it home to your own base
     deathmatch = 4,     // spawn-only posts, first side to the kill limit wins
     // 5 was XL (Battlefront's bigger-team deathmatch), dropped from the game:
     // never reused (old telemetry may hold it).

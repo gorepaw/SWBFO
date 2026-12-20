@@ -1674,6 +1674,12 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         if (field.flags.size() != 1 || field.flags[0].owner >= 0 || field.flag_captures.size() < 2) {
             throw std::runtime_error(where + ": 1-Flag CTF needs one neutral flag and a capture region per side");
         }
+        // Battlefront scores the flag at the other side's base (its
+        // TeamNFlagCapture region stands there); ours brings it home, as
+        // two-flag CTF does: each side scores in the region at its own base.
+        for (FlagCapture& capture : field.flag_captures) {
+            capture.team = 1 - capture.team;
+        }
     } else {
         field.flags.clear();
         field.flag_captures.clear();

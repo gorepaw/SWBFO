@@ -226,9 +226,13 @@ void test_one_flag_and_return(const std::filesystem::path& dir) {
         match.step(dt, std::vector<Conquest::Unit>{}, 1);
     }
     CHECK(match.state().flags[0].home);
-    // Team 0 scores at its capture region (game x -100).
+    // Team 0 brings it home: the file's team 1 region (game x -100) stands at
+    // the other side's base, as Battlefront's does, so it doesn't score there
+    // but at its own (x 100, by its post A).
     match.step(dt, std::vector<Conquest::Unit>{{0, {0, 0, 0}, 4}}, 1);
     match.step(dt, std::vector<Conquest::Unit>{{0, {-100, 0, 0}, 4}}, 1);
+    CHECK(match.state().scores[0] == 0);
+    match.step(dt, std::vector<Conquest::Unit>{{0, {100, 0, 0}, 4}}, 1);
     CHECK(match.state().scores[0] == 1);
 }
 

@@ -31,7 +31,7 @@ const ERAS := ["Galactic Civil War", "Clone Wars"]
 const GROUND_MODES := [
 	["conquest", "Conquest", "Hold command posts; holding more bleeds their reinforcements."],
 	# Both flag modes, one queue (core::queue_mode): two flags or one, as the battlefield has it.
-	["ctf", "Capture the Flag", "Carry a flag into their base: theirs, or the one in the middle. 5 captures win."],
+	["ctf", "Capture the Flag", "Bring a flag home to your base: theirs, or the one in the middle. 5 captures win."],
 	# Deathmatch: Battlefront II's Hunt.
 	["deathmatch", "Deathmatch", "No posts to take: the first side to the kill limit wins."],
 	# Ground and sky at once (docs/ORBITAL_ASSAULT.md): on the large maps that offer it.
