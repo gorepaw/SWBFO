@@ -14,9 +14,10 @@ extends RefCounted
 # the hazed hull): an unlit surface's color goes toward the fog's, an
 # additive one's fades, a lit one's own glow goes toward the fog's.
 #
-# A city battle's ships hang over the fight: from inside its area they're
+# A city battle's ships hang over the fight: from inside its area, or aboard
+# or beside one of its ships (within HAZE_SHIP_RANGE of its middle), they're
 # hazed far less (HAZE_MAX_IN_BATTLE), their hulls' detail showing, the haze
-# back to HAZE_MAX over HAZE_BATTLE_FADE past the area's edge.
+# back to HAZE_MAX over HAZE_BATTLE_FADE farther out.
 
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const WorkerTasks = preload("res://rendering/worker_tasks.gd")
@@ -26,6 +27,7 @@ const HAZE_REACH := 4.0   # ASSUMPTION: k is HAZE_MAX this many fog ends away
 const HAZE_STEP := 0.02   # k changes smaller than this aren't worth repainting
 const HAZE_MAX_IN_BATTLE := 0.15  # ASSUMPTION: a hint of distance, the hull's detail plain
 const HAZE_BATTLE_FADE := 300.0   # meters past a city battle's area to HAZE_MAX
+const HAZE_SHIP_RANGE := 1000.0   # ASSUMPTION: aboard or around a ship (a Star Destroyer is 1.6 km long)
 
 var _root: Node3D = null
 var _ships: Array[Dictionary] = []  # {box: AABB (space map's), inverse: Transform3D, materials: Array, k, holder}
@@ -263,10 +265,15 @@ func _update_sinking(camera: Vector3) -> void:
 
 
 # The most haze for a camera at `camera`, a city battle's area being `radius`
-# about `center` (flat distance): HAZE_MAX_IN_BATTLE inside it, rising to
-# HAZE_MAX over HAZE_BATTLE_FADE past its edge.
-static func battle_haze_max(camera: Vector3, center: Vector3, radius: float) -> float:
+# about `center` (flat distance) and its ships' middles `ships` (each "at"):
+# HAZE_MAX_IN_BATTLE inside the area or within HAZE_SHIP_RANGE of a ship
+# (in its own hangar, the battle's in range too), rising to HAZE_MAX over
+# HAZE_BATTLE_FADE farther out.
+static func battle_haze_max(camera: Vector3, center: Vector3, radius: float, ships: Array = []) -> float:
 	var out := Vector2(camera.x - center.x, camera.z - center.z).length() - radius
+	for ship: Dictionary in ships:
+		if not bool(ship.get("gone", false)) and ship.get("at") is Vector3:
+			out = minf(out, camera.distance_to(ship["at"]) - HAZE_SHIP_RANGE)
 	return lerpf(HAZE_MAX_IN_BATTLE, HAZE_MAX, clampf(out / HAZE_BATTLE_FADE, 0.0, 1.0))
 
 
