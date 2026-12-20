@@ -630,6 +630,9 @@ func step_frame(delta: float) -> void:
 			print("spawned as character %d at Galaxies (%.2f, %.2f, %.2f)" % [
 					_client.get_character_id(), -at.x, at.y, at.z])
 		_refresh_weapons()
+		_cloaked.clear()
+		for cloaked_id: int in _client.get_field().get("cloaked", PackedInt64Array()):
+			_cloaked[cloaked_id] = true
 		_pose(_own, own, _client.get_entity_id())
 		_update_remotes(int(own["team"]))
 		var shown := {_client.get_entity_id(): {"position": own["position"], "yaw": float(own["yaw"]),
@@ -2374,6 +2377,9 @@ void fragment() {
 }
 """
 static var _ghost_overlay: ShaderMaterial
+# Who's camouflaged and still seen by us (the field's "cloaked", this frame):
+# drawn as ghosts too (bug report 117).
+var _cloaked := {}
 
 
 func _update_remotes(own_team: int) -> void:
@@ -2877,7 +2883,9 @@ static func load_bf2_person(look: String) -> Node3D:
 
 func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void:
 	var soldier := character["soldier"] as Soldier
-	_ghost_character(character, bool(state.get("ghost", false)))
+	# Camouflaged (a Ranger's cloak, a stealth field: bug report 117), as
+	# those who still see them do: a ghost too.
+	_ghost_character(character, bool(state.get("ghost", false)) or _cloaked.has(entity_id))
 	var vehicle := int(state.get("vehicle", -1))
 	var vclass: Dictionary = _vehicles.class_of(vehicle) if vehicle >= 0 else {}
 	var vkind := str(vclass.get("kind", ""))
