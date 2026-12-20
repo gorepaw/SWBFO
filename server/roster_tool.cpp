@@ -14,9 +14,26 @@
 // exit 1.
 // "-" reads the roster built into this program. Paths are relative to the
 // game folder (default: the current directory).
+//
+//   swbfo_roster check-game <game dir>
+//
+// reads every data file as the server does (the galaxy, each planet's and
+// instance's hub with its towns, quests and spawns, the item catalog, the
+// roster, professions, specialists, crafting, vehicles, battlefields) and
+// prints what can't be read, a line each; exit 1 if anything can't. The Data
+// Pond (tools/pond) and the Roster Editor run it on a copy of game/ with their
+// drafts in before they commit.
 #include "swbfo/core/bot_roster.h"
+#include "swbfo/core/conquest.h"
+#include "swbfo/core/crafting.h"
+#include "swbfo/core/galaxy.h"
+#include "swbfo/core/hub.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/loadout.h"
+#include "swbfo/core/profession.h"
+#include "swbfo/core/ships.h"
+#include "swbfo/core/specialist.h"
+#include "swbfo/core/vehicle.h"
 
 #include <nlohmann/json.hpp>
 
@@ -26,6 +43,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -36,7 +54,8 @@ using nlohmann::json;
 
 int usage() {
     std::cerr << "usage: swbfo_roster check|dump <roster.ini | -> [--game <dir>] [--catalog items/swg_catalog.ini]\n"
-                 "                    [--bf2-items imported_assets/items] [--out <file>]\n";
+                 "                    [--bf2-items imported_assets/items] [--out <file>]\n"
+                 "       swbfo_roster check-game <game dir>\n";
     return 2;
 }
 
@@ -46,6 +65,83 @@ std::string read_file(const std::filesystem::path& path) {
     std::ostringstream text;
     text << in.rdbuf();
     return text.str();
+}
+
+// check-game: each of the game's data files read as the server reads them,
+// from the game folder (its loaders' paths are relative to it, as the
+// server's are when it runs there). A line for each that can't be.
+int check_game(const std::filesystem::path& game) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::current_path(game, ec);
+    if (ec) {
+        std::cout << "can't open the game folder " << game.string() << ": " << ec.message() << "\n";
+        return 1;
+    }
+    int bad = 0;
+    const auto attempt = [&](const std::string& what, const auto& load) {
+        try {
+            load();
+        } catch (const std::exception& e) {
+            std::cout << what << ": " << e.what() << "\n";
+            ++bad;
+        }
+    };
+    core::ItemCatalog catalog;
+    bool have_catalog = false;
+    attempt("items/swg_catalog.ini", [&] {
+        catalog.load("items/swg_catalog.ini", "imported_assets/items");
+        have_catalog = true;
+    });
+    attempt("items/bot_roster.ini", [&] {
+        const core::RosterDef def = core::parse_bot_roster(read_file("items/bot_roster.ini"), "items/bot_roster.ini");
+        for (const std::string& p : core::check_bot_roster(def, have_catalog ? &catalog : nullptr)) {
+            std::cout << "items/bot_roster.ini: " << p << "\n";
+            ++bad;
+        }
+    });
+    std::optional<core::GalaxyConfig> galaxy;
+    attempt("hubs/galaxy.ini", [&] { galaxy = core::load_galaxy("hubs/galaxy.ini"); });
+    if (galaxy) {
+        for (const core::PlanetConfig& planet : galaxy->planets) {
+            attempt(planet.name + " (" + planet.hub.lexically_normal().generic_string() + ")",
+                    [&] { (void)core::load_hub(planet.hub); });
+        }
+        for (const core::InstanceConfig& instance : galaxy->instances) {
+            attempt(instance.name + " (" + instance.hub.lexically_normal().generic_string() + ")",
+                    [&] { (void)core::load_hub(instance.hub); });
+        }
+    }
+    attempt("professions/professions.ini", [&] {
+        core::ProfessionBook professions;
+        professions.load("professions/professions.ini");
+    });
+    attempt("professions/specialists.ini", [&] {
+        core::SpecialistBook specialists;
+        specialists.load("professions/specialists.ini");
+    });
+    attempt("crafting/resources.ini", [&] {
+        core::CraftingBook crafting;
+        crafting.load_resources("crafting/resources.ini");
+        crafting.load_schematics("crafting/schematics.ini");
+    });
+    attempt("vehicles/", [&] {
+        (void)core::load_vehicle_classes("vehicles");
+        (void)core::load_world_ships(core::world_ships_dir("vehicles"));
+        (void)core::load_world_ground_vehicles(core::world_ships_dir("vehicles"));
+        (void)core::load_world_turrets(core::world_ships_dir("vehicles"));
+    });
+    if (fs::is_directory("battlefields")) {
+        std::vector<fs::path> fields;
+        for (const auto& entry : fs::directory_iterator("battlefields")) {
+            if (entry.path().extension() == ".ini") fields.push_back(entry.path());
+        }
+        std::sort(fields.begin(), fields.end());
+        for (const fs::path& field : fields) {
+            attempt(field.generic_string(), [&] { (void)core::load_battlefield(field); });
+        }
+    }
+    return bad ? 1 : 0;
 }
 
 double finite(double v) {
@@ -132,6 +228,7 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc < 3) return usage();
     const std::string command = argv[1], roster_path = argv[2];
+    if (command == "check-game") return argc == 3 ? check_game(roster_path) : usage();
     if (command != "check" && command != "dump") return usage();
     std::string game = ".", catalog_path = "items/swg_catalog.ini", bf2_items = "imported_assets/items", out_path;
     for (int i = 3; i < argc; ++i) {

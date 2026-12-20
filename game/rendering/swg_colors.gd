@@ -63,7 +63,8 @@ static func load_colors(model_path: String) -> Dictionary:
 # Colors a model (an instance of the character): its look's own colors for
 # seed 0, else varied by the seed.
 static func apply(model: Node, colors: Dictionary, seed: int) -> void:
-	_apply_impl(model, colors, seed, {})
+	# (A planet's fixed colours for the look, PeopleLooks': they win over the seed.)
+	_apply_impl(model, colors, seed, colors.get("fixed", {}))
 
 
 # Colors a model using explicit customization variable overrides
@@ -112,10 +113,11 @@ static func _apply_impl(model: Node, colors: Dictionary, seed: int, overrides: D
 			material.set_shader_parameter("albedo_texture", albedo)
 			material.set_shader_parameter("roughness", original.roughness)
 			material.set_shader_parameter("metallic", original.metallic)
-			material.set_shader_parameter("main_color", _color(entry.get("MAIN", "ffffff"), item, seed, palettes, overrides))
+			var own := String(original.resource_name)  # (a worn piece's own variables: "<material>/<variable>")
+			material.set_shader_parameter("main_color", _color(entry.get("MAIN", "ffffff"), item, seed, palettes, overrides, own))
 			if entry.has("HUEB"):
 				material.set_shader_parameter("two_colors", true)
-				material.set_shader_parameter("hueb_color", _color(entry["HUEB"], item, seed, palettes, overrides))
+				material.set_shader_parameter("hueb_color", _color(entry["HUEB"], item, seed, palettes, overrides, own))
 			mesh_instance.set_surface_override_material(surface, material)
 
 
@@ -183,9 +185,10 @@ static func _texture(colors: Dictionary, file: String) -> Texture2D:
 	return cache[file]
 
 
-# A factor's color: fixed ("rrggbb"), or a palette's entry by its variable.
+# A factor's color: fixed ("rrggbb"), or a palette's entry by its variable
+# (an override for "<material>/<variable>" before one for the variable).
 static func _color(factor: Variant, item: String, seed: int, palettes: Dictionary,
-		overrides: Dictionary = {}) -> Color:
+		overrides: Dictionary = {}, material: String = "") -> Color:
 	if factor is String:
 		return Color.html(factor)
 	var palette: PackedByteArray = palettes.get(factor["palette"], PackedByteArray())
@@ -194,7 +197,9 @@ static func _color(factor: Variant, item: String, seed: int, palettes: Dictionar
 		return Color.WHITE
 	var variable := String(factor["variable"])
 	var index := int(factor["index"])
-	if overrides.has(variable):
+	if not material.is_empty() and overrides.has(material + "/" + variable):
+		index = int(overrides[material + "/" + variable])
+	elif overrides.has(variable):
 		index = int(overrides[variable])
 	elif seed != 0 and count >= SMALLEST_VARIED:
 		var key := variable if bool(factor["shared"]) else item + "/" + variable

@@ -12,6 +12,11 @@ outside the repository) and checked through the game's own code
 (swbfo_roster, server/roster_tool.cpp), which also says what each loadout
 shows (its worn models).
 
+Its Civilians tab edits each planet's townspeople's looks (tools/roster/
+civilians.py): which Galaxies model each [npc] and [crowd] of the hub files
+wears, and colours fixed for a look on a planet (game/hubs/people_looks.ini).
+Those are drafts of their files, committed on their own (tools/pond/inidraft.py).
+
 Commit writes one commit on main holding only the roster file, built from HEAD
 in a temporary index (commit-tree, then update-ref against the HEAD it was
 built on: a peer's commit landing meanwhile makes it try again on the new HEAD,
@@ -53,13 +58,14 @@ EXE_CANDIDATES = [
 SPECIES_DIR = os.path.join(GAME, "imported_assets", "species")
 
 sys.path.insert(0, HERE)
+import civilians  # noqa: E402
 import describe as describing  # noqa: E402
 import rosterfile  # noqa: E402
 import species  # noqa: E402
 
 
-class Refused(Exception):
-    """Something the editor won't do, said to the user as it is."""
+# Something the editor won't do, said to the user as it is (the Civilians tab's too).
+Refused = civilians.Refused
 
 
 # ------------------------------------------------------------------ git
@@ -237,6 +243,8 @@ class Editor:
     def __init__(self, exe):
         self.checker = Checker(exe)
         self.lock = threading.Lock()
+        self.civ = civilians.Civilians(STATE, exe, pictures)
+        self.civ_lock = threading.Lock()
         self._committed = (None, None)  # (blob, model)
         self._catalog = None
 
@@ -400,6 +408,20 @@ def make_handler(editor, port, token):
                 elif url.path == "/api/pictures":
                     keys = [k for k in q.get("keys", [""])[0].split(",") if k]
                     self.json_reply({"missing": [k for k in keys if not Pictures.ready(k)], "why": pictures.why})
+                elif url.path.startswith("/api/civ"):
+                    planet = q.get("planet", [""])[0]
+                    with editor.civ_lock:
+                        editor.civ.fresh()
+                        if url.path == "/api/civ":
+                            self.json_reply(editor.civ.state(planet))
+                        elif url.path == "/api/civ/catalog":
+                            self.json_reply(editor.civ.catalog())
+                        elif url.path == "/api/civ/model":
+                            self.json_reply(editor.civ.model(planet, q.get("t", [""])[0]))
+                        elif url.path == "/api/civ/preview":
+                            self.json_reply(editor.civ.preview(planet, q.get("t", [""])[0]))
+                        else:
+                            self.send_error(404)
                 elif url.path == "/api/version":
                     self.json_reply({"model": editor.version(q.get("sha", [""])[0])})
                 elif url.path.startswith("/thumb/") and url.path.endswith(".png"):
@@ -438,6 +460,17 @@ def make_handler(editor, port, token):
                     self.json_reply(editor.discard())
                 elif path == "/api/commit":
                     self.json_reply(editor.commit(str(body.get("message") or ""), bool(body.get("force"))))
+                elif path.startswith("/api/civ/"):
+                    with editor.civ_lock:
+                        editor.civ.fresh()
+                        if path == "/api/civ/edit":
+                            self.json_reply(editor.civ.edit(body))
+                        elif path == "/api/civ/discard":
+                            self.json_reply(editor.civ.discard(body.get("planet")))
+                        elif path == "/api/civ/commit":
+                            self.json_reply(editor.civ.commit(str(body.get("message") or ""), body.get("planet")))
+                        else:
+                            self.send_error(404)
                 else:
                     self.send_error(404)
             except Refused as e:
@@ -459,7 +492,8 @@ class Pictures:
     render_jobs into thumbs: made from Battlefront II's and Galaxies' models, so
     never in the repository. A picture's name is its look's (a suit's id, else
     a hash of the body and what's worn), so each look is drawn once."""
-    GODOT = r"E:\godot\godot-4.7.2\bin\godot.windows.editor.double.x86_64.exe"
+    # (SWBFO_GODOT: another Godot, or "none" for no pictures, as the tests run it.)
+    GODOT = os.environ.get("SWBFO_GODOT") or r"E:\godot\godot-4.7.2\bin\godot.windows.editor.double.x86_64.exe"
     JOBS = os.path.join(STATE, "render_jobs")
 
     def __init__(self):

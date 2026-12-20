@@ -34,6 +34,7 @@ const WorkerTasks = preload("res://rendering/worker_tasks.gd")
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
 const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
 const SwgCity = preload("res://rendering/swg_city.gd")
+const PeopleLooks = preload("res://rendering/people_looks.gd")  # civilians' fixed colours (the Roster Editor's)
 const StructuresView = preload("res://rendering/structures_view.gd")  # player structures (docs/HOUSING.md)
 const PlacementMode = preload("res://ui/placement_mode.gd")  # a deed being placed
 const DecorView = preload("res://rendering/decor_view.gd")  # decor in player structures (docs/HOUSING.md, Part 2)
@@ -2985,12 +2986,37 @@ static func _load_person_file(name: String, bake: String) -> Dictionary:
 	# The planet's own people (its export's): after a starport took you to
 	# Naboo they were looked for in Tatooine's, and none were drawn.
 	var path := "res://" + bake + "_city/people/" + stem + ".gltf"
+	# A look the planet's export hasn't drawn yet (given in the Roster Editor
+	# since the last town export): the same Galaxies model from another
+	# planet's export.
+	if not FileAccess.file_exists(path):
+		path = _person_elsewhere(bake, stem, path)
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	if document.append_from_file(path, state) != OK:
 		printerr("no person exported for ", name, " (", path, ")")
 		return {}
-	return {"model": document.generate_scene(state) as Node3D, "colors": SwgColors.load_colors(path)}
+	var colors := SwgColors.load_colors(path)
+	# Its colours fixed on this planet (game/hubs/people_looks.ini): what
+	# SwgColors.apply gives every person of the look, the rest still varied.
+	var fixed := PeopleLooks.fixed(bake, name)
+	if not fixed.is_empty() and not colors.is_empty():
+		colors["fixed"] = fixed
+	return {"model": document.generate_scene(state) as Node3D, "colors": colors}
+
+
+# Another planet's export of a person (`stem`), else `fallback`.
+static func _person_elsewhere(bake: String, stem: String, fallback: String) -> String:
+	var terrain := "res://" + bake.get_base_dir()
+	var dir := DirAccess.open(terrain)
+	if dir == null:
+		return fallback
+	for sub: String in dir.get_directories():
+		if sub.ends_with("_city"):
+			var path := terrain.path_join(sub).path_join("people").path_join(stem + ".gltf")
+			if FileAccess.file_exists(path):
+				return path
+	return fallback
 
 
 # A Battlefront II character as one of the hub's people (bug report 116: the

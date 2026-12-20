@@ -160,6 +160,40 @@ mark { background: rgba(255, 194, 74, .3); color: inherit; }
 .toast b { color: var(--gold); letter-spacing: .1em; font-size: 10.5px; text-transform: uppercase; display: block; }
 .changes li { margin-bottom: 6px; }
 ul.plain { margin: 0; padding-left: 18px; }
+
+/* ---------- editing */
+.draftbtn { font: 600 11.5px var(--display); letter-spacing: .18em; padding: 6px 12px; border: 1px solid var(--edge); background: var(--panel); color: var(--text2); text-decoration: none !important; white-space: nowrap; }
+.draftbtn.has { color: var(--bg); background: var(--gold); border-color: var(--gold); box-shadow: 0 0 12px rgba(255, 194, 74, .45); }
+.edbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.chip.draft { color: var(--bg); background: var(--gold); border-color: var(--gold); }
+table.fields.ed td.ev { cursor: text; }
+table.fields.ed td.ev:hover { background: rgba(255, 194, 74, .07); outline: 1px dashed rgba(255, 194, 74, .35); }
+table.fields.ed td.ek { cursor: text; }
+table.fields .x { width: 1%; white-space: nowrap; text-align: right; }
+.xbtn { font: 12px var(--display); color: var(--text3); background: none; border: 1px solid transparent; cursor: pointer; padding: 0 5px; }
+.xbtn:hover { color: var(--crit); border-color: var(--crit); }
+.edin { width: 100%; font: 12.5px var(--mono); color: var(--text); background: rgba(0, 0, 0, .55); border: 1px solid var(--gold); padding: 3px 6px; outline: none; }
+textarea.edin { min-height: 64px; resize: vertical; }
+.addrow td { padding-top: 8px; border-bottom: none; }
+.addrow input { font: 12.5px var(--mono); color: var(--text); background: rgba(0, 0, 0, .4); border: 1px solid var(--edge); padding: 3px 6px; outline: none; width: 100%; }
+.addrow input:focus { border-color: var(--edge-hi); }
+.modal { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 20px; }
+.modal .card { width: min(980px, 100%); max-height: 86vh; display: flex; flex-direction: column; }
+.modal textarea { flex: 1; min-height: 50vh; width: 100%; font: 12.5px/1.45 var(--mono); color: var(--text); background: rgba(0, 0, 0, .5); border: 1px solid var(--edge); padding: 10px; outline: none; resize: none; tab-size: 4; }
+.modal textarea:focus { border-color: var(--edge-hi); }
+.modal .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.btn { font: 600 12px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--text); background: var(--panel2); border: 1px solid var(--edge-hi); padding: 6px 14px; cursor: pointer; }
+.btn:hover { box-shadow: 0 0 12px rgba(79, 216, 255, .3); }
+.btn.gold { color: var(--bg); background: var(--gold); border-color: var(--gold); }
+.btn.warn { color: var(--crit); border-color: var(--crit); background: none; }
+.btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
+.diff { font: 12px/1.45 var(--mono); white-space: pre; overflow-x: auto; background: rgba(0, 0, 0, .35); border: 1px solid var(--grid); padding: 8px 10px; max-height: 420px; overflow-y: auto; }
+.diff .add { color: var(--good); } .diff .del { color: var(--crit); } .diff .hunk { color: var(--edge-hi); } .diff .meta { color: var(--text3); }
+.msgbox { width: 100%; min-height: 110px; font: 12.5px/1.45 var(--mono); color: var(--text); background: rgba(0, 0, 0, .45); border: 1px solid var(--edge); padding: 8px 10px; outline: none; resize: vertical; }
+.checkline { padding: 6px 10px; border-left: 3px solid var(--text3); background: var(--panel2); margin-bottom: 10px; }
+.checkline.ok { border-color: var(--good); } .checkline.bad { border-color: var(--crit); } .checkline.wait { border-color: var(--warn); }
+body.saving main { opacity: .7; pointer-events: none; }
+.toast.bad { border-color: var(--crit); } .toast.bad b { color: var(--crit); }
 </style>
 </head>
 <body>
@@ -190,7 +224,7 @@ const CATS = [
   ["Items & gear", ["item", "set", "species_armor", "gear"]],
   ["Looks & effects", ["dye", "dye_item", "dye_palette", "action", "state", "spit", "hit_effect", "prop", "chunk"]],
   ["Vendors & blueprints", ["blueprint", "offer", "sabacc_offer", "basic", "group"]],
-  ["NPCs & services", ["npc", "service", "vendor", "quartermaster", "recruiter", "mission_terminal", "workbench", "target", "crowd"]],
+  ["NPCs & services", ["npc", "service", "vendor", "quartermaster", "recruiter", "mission_terminal", "workbench", "target", "crowd", "people_look"]],
   ["Creatures & enemies", ["creature_type", "bandit_type", "npc_special", "lair", "camp", "loot_table"]],
   ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion", "curve"]],
   ["Crafting & resources", ["schematic", "family", "resource", "class", "spawns"]],
@@ -208,7 +242,7 @@ const LABEL = {
   hit_effect: "Hit effects", prop: "Held props", chunk: "Wreck chunks",
   blueprint: "Blueprints", offer: "City offers", sabacc_offer: "Sabacc offers", basic: "Basic blueprints", group: "Guild factions",
   npc: "NPCs", service: "Trainers & services", vendor: "Vendors", quartermaster: "Quartermasters", recruiter: "Recruiters",
-  mission_terminal: "Mission terminals", workbench: "Workbenches", target: "Training targets", crowd: "Crowds",
+  mission_terminal: "Mission terminals", workbench: "Workbenches", target: "Training targets", crowd: "Crowds", people_look: "Civilian colours",
   creature_type: "Creatures", bandit_type: "Bandits & humanoids", npc_special: "NPC specials", lair: "Lairs", camp: "Camps", loot_table: "Loot tables",
   profession: "Professions", perk: "Perks", ability: "Abilities", inspiration: "Inspirations", slice: "Slices", droid_module: "Droid modules",
   companion: "Companions & pets", curve: "XP curve", schematic: "Schematics", family: "Schematic families",
@@ -233,6 +267,7 @@ const NAME_REFS = ["Giver", "Npc", "DoneFrom"];
 const NAMED = new Set(["npc", "service", "vendor", "quartermaster", "recruiter", "town", "hub", "planet", "camp", "site", "profession", "target"]);
 
 // ------------------------------------------------------------ helpers
+const TOKEN = "__POND_TOKEN__";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (n, d = 0) => n == null || isNaN(n) ? "–" : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -448,7 +483,8 @@ function linkValue(r, k, v, opts = {}) {
 function renderSide(active) {
   let h = `<a href="#/" class="${active === "home" ? "on" : ""}">Overview</a>
     <a href="#/loose" class="${active === "loose" ? "on" : ""}">Loose ends <span class="n">${loose.reduce((a, l) => a + l.list.length, 0)}</span></a>
-    <a href="#/files" class="${active === "files" ? "on" : ""}">Files <span class="n">${Object.keys(D.files).length}</span></a>`;
+    <a href="#/files" class="${active === "files" ? "on" : ""}">Files <span class="n">${Object.keys(D.files).length}</span></a>
+    <a href="#/drafts" class="${active === "drafts" ? "on" : ""}">Drafts &amp; commit <span class="n">${Object.values(D.files).filter((f) => f.draft).length}</span></a>`;
   const listed = new Set();
   for (const [cat, kinds] of CATS) {
     const present = kinds.filter((k) => byKind.has(k));
@@ -467,7 +503,9 @@ function renderSide(active) {
 let relayLost = false;
 function renderLive() {
   const last = D?.changes?.length ? D.changes[D.changes.length - 1].t : null;
-  $("#live").innerHTML = `<span class="lampbox ${relayLost ? "lost" : ""}"><span class="lamp"></span>${relayLost ? "RELAY LOST" : "LIVE"}
+  const nd = D ? Object.values(D.files).filter((f) => f.draft).length : 0;
+  $("#live").innerHTML = `<a class="draftbtn ${nd ? "has" : ""}" href="#/drafts" title="Your edits, not committed yet">${nd ? `DRAFTS · ${nd} FILE${nd > 1 ? "S" : ""}` : "NO DRAFTS"}</a>
+    <span class="lampbox ${relayLost ? "lost" : ""}"><span class="lamp"></span>${relayLost ? "RELAY LOST" : "LIVE"}
     <span class="sub">${D ? `${num(R.length)} records · ${last ? "changed " + ago(last) : "watching " + Object.keys(D.files).length + " files"}` : ""}</span></span>`;
 }
 
@@ -998,6 +1036,17 @@ function computedCard(r) {
 function fieldsTable(r, fields) {
   return `<table class="fields"><tbody>${fields.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${linkValue(r, k, v)}</td></tr>`).join("")}</tbody></table>`;
 }
+// A section's fields, editable: click a value (or a name) to change it, ✕ to remove, the last row adds one.
+// `l` is the section's line in its file, as the pond shows the file (the draft over the working tree).
+function editTable(r, fields, l) {
+  const f = r.f;
+  return `<table class="fields ed" data-f="${esc(f)}" data-l="${l}"><tbody>${fields.map(([k, v], i) => `<tr data-i="${i}">
+      <td class="ek" title="click to rename">${esc(k)}</td><td class="ev" title="click to edit">${v === "" ? '<span class="faint">(empty)</span>' : linkValue(r, k, v)}</td>
+      <td class="x"><button class="xbtn" data-act="del" title="Remove this field">✕</button></td></tr>`).join("")}
+    <tr class="addrow"><td><input data-add="k" placeholder="Field" spellcheck="false"></td><td><input data-add="v" placeholder="value · Enter adds it" spellcheck="false"></td><td class="x"><button class="xbtn" data-act="add" title="Add this field">＋</button></td></tr>
+    </tbody></table>`;
+}
+const editable = (r) => D.files[r.f]?.ed;
 function refsBlock(r) {
   if (!r.refs.length) return `<div class="faint">Nothing refers to this.</div>`;
   const groups = new Map();
@@ -1092,22 +1141,32 @@ function viewRecord(key) {
     return `<div class="card"><h3>Not in the pond</h3><p class="muted">No record <code>${esc(key)}</code> right now${alt.length ? `; perhaps ${alt.map((x) => rlink(x, x.n + " (" + x.f + ")")).join(", ")}` : ""}. It may have been renamed or removed.</p></div>`;
   }
   const parent = r.pk && byKey.get(r.pk);
-  const children = (r.ch || []).filter((c) => !(r.k === "quest" && c.k === "step"));
-  const shownByQuest = r.k === "quest";
+  const ed = editable(r), fm = D.files[r.f] || {};
+  const children = (r.ch || []).filter((c) => ed || !(r.k === "quest" && c.k === "step"));
+  const shownByQuest = r.k === "quest" && !ed;
   const fields = shownByQuest ? r.v.filter(([k]) => !["Summary", "Done"].includes(k)) : r.v;
+  const edbar = ed ? `<div class="edbar">${fm.draft ? `<a class="chip draft" href="#/drafts" title="This file has edits not committed yet">draft</a>` : ""}
+      <button class="tbtn" data-act="block" data-f="${esc(r.f)}" data-l="${r.l}" title="Edit this section as text: its notes, [header] and fields">Edit text</button>
+      <button class="tbtn" data-act="copy" data-f="${esc(r.f)}" data-l="${r.l}" data-id="${esc(r.i || "")}" title="A copy of this section${r.ch?.length ? " and its own sections" : ""}, after it">Copy</button>
+      <button class="tbtn" data-act="newafter" data-f="${esc(r.f)}" data-l="${r.l}" title="Type a new section, after this one">New after</button>
+      <button class="tbtn" data-act="delete" data-f="${esc(r.f)}" data-l="${r.l}" data-n="${esc(r.n)}" title="Remove this section${r.ch?.length ? " and its own sections" : ""}">Delete</button></div>`
+    : r.src === "game" && fm.why ? `<div class="edbar"><span class="chip">${esc(fm.why)}</span></div>` : "";
   return `<div class="pagehead"><div>
       <div class="meta"><a class="kind" href="#/k/${r.k}" style="text-decoration:none">${esc(ONE(r.k))}</a>${ctxChip(r)}${r.p && r.p !== r.c ? `<a class="chip" href="#/k/${enc(r.k)}?p=${enc(r.p)}" title="every ${esc((LABEL[r.k] || r.k).toLowerCase())} on this planet">${esc(r.p)}</a>` : ""}${r.src === "imported" ? '<span class="chip">imported BF2 data</span>' : ""}${parent ? `<span>of ${rlink(parent)}</span>` : ""}</div>
       <h2>${esc(r.n)}</h2>
-      <div class="meta">${r.i ? `<code>${esc(r.i)}</code>` : ""}<span>${flink(r.f, r.l)}</span></div></div></div>
+      <div class="meta">${r.i ? `<code>${esc(r.i)}</code>` : ""}<span>${flink(r.f, r.l)}</span></div>${edbar}</div></div>
     ${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}
     ${special(r)}
     ${computedCard(r)}
     <div class="grid2">
-      <div class="card"><h3>Fields <small>${r.v.length}</small></h3>${fieldsTable(r, fields)}</div>
+      <div class="card"><h3>Fields <small>${r.v.length}${ed ? " · click a value to edit it" : ""}</small></h3>${ed ? editTable(r, r.v, r.l) : fieldsTable(r, fields)}</div>
       <div class="card"><h3>Referenced by <small>${new Set(r.refs.map((x) => x.r.key)).size}</small></h3>${refsBlock(r)}</div>
     </div>
     ${children.length ? `<div class="card"><h3>Sections inside <small>${children.length}</small></h3>${children.map((c, i) => `<div style="margin-bottom:12px"><span class="kind gold">${esc(c.k)} ${i + 1}</span>
-      ${c.note ? `<div class="note" style="margin:6px 0">${esc(c.note)}</div>` : ""}${fieldsTable(r, c.v)}</div>`).join("")}</div>` : ""}`;
+      ${ed ? ` <button class="tbtn mini" data-act="block" data-f="${esc(r.f)}" data-l="${c.l}" title="Edit this ${esc(c.k)} as text">Edit text</button>
+        <button class="tbtn mini" data-act="copy" data-f="${esc(r.f)}" data-l="${c.l}" data-id="" title="A copy of this ${esc(c.k)}, after it">Copy</button>
+        <button class="tbtn mini" data-act="delete" data-f="${esc(r.f)}" data-l="${c.l}" data-n="${esc(c.k + " " + (i + 1))}" title="Remove this ${esc(c.k)}">Delete</button>` : ""}
+      ${c.note ? `<div class="note" style="margin:6px 0">${esc(c.note)}</div>` : ""}${ed ? editTable(r, c.v, c.l) : fieldsTable(r, c.v)}</div>`).join("")}</div>` : ""}`;
 }
 
 function viewFile(f) {
@@ -1121,8 +1180,9 @@ function viewFile(f) {
     { label: "Id", get: (r) => r.i, fmt: (r) => `<span class="faint mono">${esc(r.i || "")}</span>` },
     { label: "Refs", get: (r) => r.refs.length, num: true },
   ], recs, 0, false));
-  return `<div class="pagehead"><div><div class="meta"><span class="kind">File</span>${m.src === "imported" ? '<span class="chip">imported BF2 data</span>' : ""}</div>
-    <h2>${esc(f.replace(/^.*\//, ""))}</h2><div class="meta"><code>game/${esc(f)}</code><a href="${esc(vscode(f, 1))}">open in VS Code ↗</a><span>${num(m.size)} bytes · edited ${ago(m.mtime)}</span></div></div></div>
+  return `<div class="pagehead"><div><div class="meta"><span class="kind">File</span>${m.src === "imported" ? '<span class="chip">imported BF2 data</span>' : ""}${m.draft ? `<a class="chip draft" href="#/drafts">draft</a>` : ""}${!m.ed && m.why ? `<span class="chip">${esc(m.why)}</span>` : ""}</div>
+    <h2>${esc(f.replace(/^.*\//, ""))}</h2><div class="meta"><code>game/${esc(f)}</code><a href="${esc(vscode(f, 1))}">open in VS Code ↗</a><span>${num(m.size)} bytes · edited ${ago(m.mtime)}</span></div>
+    ${m.ed ? `<div class="edbar"><button class="tbtn" data-act="newend" data-f="${esc(f)}" title="Type a new section at the end of this file">New section</button></div>` : ""}</div></div>
     ${m.error ? `<div class="note" style="border-color:var(--crit)">Couldn't read it: ${esc(m.error)}</div>` : ""}
     ${m.doc ? `<div class="note">${esc(m.doc)}</div>` : ""}
     <div class="card"><h3>Records <small>${recs.length}</small></h3><div id="ft"></div></div>`;
@@ -1205,6 +1265,7 @@ function route() {
   else if (a === "f") html = viewFile(arg);
   else if (a === "files") { html = viewFiles(); active = "files"; }
   else if (a === "loose") { html = viewLoose(); active = "loose"; }
+  else if (a === "drafts") { html = viewDrafts(); active = "drafts"; }
   else if (a === "s") { html = viewSearch(arg); if (document.activeElement !== $("#q")) $("#q").value = arg; }
   else { html = viewHome(); active = "home"; }
   if (a !== "s" && document.activeElement !== $("#q")) $("#q").value = "";
@@ -1254,6 +1315,7 @@ async function load() {
   const y = scrollY;
   route(); renderLive();
   scrollTo(0, y);
+  if (location.hash.startsWith("#/drafts")) loadDrafts();
 }
 async function poll() {
   let version = -1;
@@ -1271,6 +1333,204 @@ async function poll() {
   }
 }
 setInterval(renderLive, 15000);
+
+// ------------------------------------------------------------ editing
+// Every edit is a draft of its file (kept by the pond, outside the repository) until Commit.
+function say(title, text, bad) {
+  const el = document.createElement("div");
+  el.className = "toast" + (bad ? " bad" : "");
+  el.innerHTML = `<b>${esc(title)}</b>${esc(text)}`;
+  $("#toast").appendChild(el);
+  setTimeout(() => el.remove(), bad ? 14000 : 6000);
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? { cache: "no-store" } : {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Pond-Token": TOKEN }, body: JSON.stringify(body) });
+  let d = null;
+  try { d = await r.json(); } catch (e) { throw new Error("the pond answered " + r.status); }
+  if (d && d.refused) throw new Error(d.refused);
+  return d;
+}
+async function edit(body) {
+  body.rev = D.files[body.f]?.rev;
+  document.body.classList.add("saving");
+  const viewing = location.hash.startsWith("#/r/") ? byKey.get(decodeURIComponent(location.hash.slice(4))) : null;
+  try {
+    const res = await api("/api/edit", body);  // (the pond has read the draft by the time it answers)
+    await load();
+    // A record without an Id is known by its line: follow it if the edit moved it.
+    if (viewing && !byKey.has(viewing.key) && viewing.f === body.f) {
+      const line = viewing.l === body.l ? res.l : viewing.l;
+      const now = (byFile.get(body.f) || []).find((r) => r.l === line && r.k === viewing.k) ||
+        (byFile.get(body.f) || []).find((r) => r.k === viewing.k && r.n === viewing.n);
+      if (now) { history.replaceState(null, "", "#/r/" + enc(now.key)); route(); }
+    }
+    return true;
+  } catch (e) {
+    say("Not saved", e.message, true);
+    if (/CHANGED/.test(e.message)) load();
+    return false;
+  } finally {
+    document.body.classList.remove("saving");
+  }
+}
+const KEYRE = /^[A-Za-z_][\w.]*$/;
+function editCell(td) {
+  if (td.querySelector(".edin")) return;
+  const tbl = td.closest("table.ed"), tr = td.closest("tr"), i = +tr.dataset.i;
+  const f = tbl.dataset.f, l = +tbl.dataset.l;
+  const sec = sectionAt(f, l);
+  if (!sec) return;
+  const [k, v] = sec.v[i];
+  const isKey = td.classList.contains("ek");
+  const cur = isKey ? k : v;
+  const long = !isKey && (cur.length > 90 || PROSE.has(k));
+  td.innerHTML = long ? `<textarea class="edin" spellcheck="true"></textarea>` : `<input class="edin" spellcheck="false">`;
+  const inp = td.querySelector(".edin");
+  inp.value = cur;
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const nv = long ? inp.value.replace(/\s*\n\s*/g, " ").trim() : inp.value.trim();
+    if (!save || nv === cur) { route(); return; }
+    if (isKey && !KEYRE.test(nv)) { say("Not saved", "a field's name is letters, digits and _", true); route(); return; }
+    if (!(await edit({ op: "set", f, l, i, k: isKey ? nv : k, v: isKey ? v : nv }))) route();
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === "Escape") finish(false);
+    else if (e.key === "Enter" && (!long || !e.shiftKey)) { e.preventDefault(); finish(true); }
+  };
+  inp.onblur = () => finish(true);
+}
+// The record or child section at a file's line, as the page has it.
+function sectionAt(f, l) {
+  for (const r of byFile.get(f) || []) {
+    if (r.l === l) return r;
+    for (const c of r.ch || []) if (c.l === l) return c;
+  }
+  return null;
+}
+async function addField(tbl) {
+  const k = tbl.querySelector('[data-add="k"]').value.trim(), v = tbl.querySelector('[data-add="v"]').value.trim();
+  if (!KEYRE.test(k)) { say("Not added", "give the field a name: letters, digits and _", true); return; }
+  await edit({ op: "add", f: tbl.dataset.f, l: +tbl.dataset.l, k, v });
+}
+function modal(title, sub, text, onSave, saveLabel = "Save draft") {
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div class="card"><h3>${esc(title)} <small>${esc(sub)}</small></h3><textarea spellcheck="false"></textarea>
+    <div class="row"><button class="btn gold" data-m="save">${esc(saveLabel)}</button><button class="btn" data-m="cancel">Cancel</button>
+    <span class="faint">Ctrl+Enter saves · Esc cancels · leave it empty to remove the section</span></div></div>`;
+  document.body.appendChild(m);
+  const ta = m.querySelector("textarea");
+  ta.value = text;
+  ta.focus();
+  const close = () => m.remove();
+  const save = async () => { if (await onSave(ta.value)) close(); };
+  m.querySelector('[data-m="save"]').onclick = save;
+  m.querySelector('[data-m="cancel"]').onclick = close;
+  m.onkeydown = (e) => { if (e.key === "Escape") close(); if (e.key === "Enter" && e.ctrlKey) save(); };
+  ta.onkeydown = (e) => {
+    if (e.key === "Tab") { e.preventDefault(); const p = ta.selectionStart; ta.setRangeText("    ", p, ta.selectionEnd, "end"); }
+  };
+}
+async function onAct(b) {
+  const act = b.dataset.act, f = b.dataset.f, l = +b.dataset.l;
+  if (act === "del") {
+    const tbl = b.closest("table.ed"), i = +b.closest("tr").dataset.i;
+    const sec = sectionAt(tbl.dataset.f, +tbl.dataset.l);
+    if (sec && confirm(`Remove ${sec.v[i][0]} = ${sec.v[i][1]}?`)) await edit({ op: "del", f: tbl.dataset.f, l: +tbl.dataset.l, i });
+  } else if (act === "add") addField(b.closest("table.ed"));
+  else if (act === "block") {
+    let blk;
+    try { blk = await api(`/api/block?f=${enc(f)}&l=${l}`); } catch (e) { say("Can't edit", e.message, true); return; }
+    modal("Edit as text", `game/${f}, line ${l}`, blk.text, (t) => edit({ op: "block", f, l, text: t }));
+  } else if (act === "copy") {
+    const id = b.dataset.id;
+    const nid = id ? prompt(`The copy's Id (it has to differ from ${id}):`, id + "_copy") : "";
+    if (nid === null) return;
+    if (id && nid.trim() === id) { say("Not copied", "the copy needs its own Id", true); return; }
+    await edit({ op: "copy", f, l, id: nid.trim() });
+  } else if (act === "delete") {
+    if (confirm(`Remove ${b.dataset.n} from game/${f}? (A draft: nothing is lost until you commit.)`)) {
+      if (await edit({ op: "delete", f, l }) && location.hash.startsWith("#/r/")) location.hash = "#/f/" + enc(f);
+    }
+  } else if (act === "newafter" || act === "newend") {
+    const kinds = new Map();
+    for (const r of byFile.get(f) || []) kinds.set(r.k, (kinds.get(r.k) || 0) + 1);
+    const top = [...kinds.entries()].sort((x, y) => y[1] - x[1])[0];
+    const like = act === "newafter" ? sectionAt(f, l) : (byFile.get(f) || []).find((r) => top && r.k === top[0]);
+    const header = like ? (await api(`/api/block?f=${enc(f)}&l=${like.l}`).catch(() => null))?.text.split("\n").find((x) => /^\s*\[/.test(x)) || "[section]" : "[section]";
+    const keys = like ? [...new Set(like.v.map((x) => x[0]))] : ["Id", "Name"];
+    modal("New section", `game/${f}${act === "newafter" ? ", after line " + l : ", at the end"}`, header.trim() + "\n" + keys.map((k) => k + " = ").join("\n") + "\n",
+      (t) => t.trim() ? edit({ op: "new", f, l: act === "newafter" ? l : 0, text: t }) : true, "Add draft");
+  }
+}
+$("#main").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (b) { e.preventDefault(); onAct(b); return; }
+  const td = e.target.closest("table.ed td.ev, table.ed td.ek");
+  if (td && !e.target.closest("a")) editCell(td);
+});
+$("#main").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches(".addrow input")) { e.preventDefault(); addField(e.target.closest("table.ed")); }
+});
+
+// ------------------------------------------------------------ drafts & commit
+let DR = null, drSeq = 0;
+function viewDrafts() {
+  setTimeout(loadDrafts, 0);
+  return `<div class="pagehead"><div><span class="kind gold">Drafts</span><h2>Drafts &amp; commit</h2>
+    <div class="meta">Your edits, kept outside the repository until you commit them. Commit makes one commit on main with just these files, in your name; the release loop pushes it with the rest.</div></div></div>
+    <div id="drafts"><div class="empty">reading the drafts…</div></div>`;
+}
+async function loadDrafts() {
+  const seq = ++drSeq;
+  try { DR = await api("/api/drafts"); } catch (e) { if ($("#drafts")) $("#drafts").innerHTML = `<div class="card"><div class="note" style="border-color:var(--crit)">${esc(e.message)}</div></div>`; return; }
+  if (seq !== drSeq || !$("#drafts")) return;
+  const msgEl = $("#dmsg"), typed = msgEl && msgEl.dataset.typed ? msgEl.value : null;
+  const ck = DR.check || {};
+  const checkLine = !DR.files.length ? "" : ck.ok === true ? `<div class="checkline ok">The game's loaders read every drafted file (checked in ${ck.secs}s${ck.already ? `; ${ck.already} problems were already at HEAD` : ""}).</div>`
+    : ck.ok === false ? `<div class="checkline bad"><b>The game can't read the drafts:</b><ul class="plain">${ck.problems.map((p) => `<li><code>${esc(p)}</code></li>`).join("")}</ul></div>`
+    : ck.why ? `<div class="checkline wait">${esc(ck.why)}</div>` : `<div class="checkline wait">Checking the drafts with the game's loaders…</div>`;
+  const diffHtml = (d) => d.split("\n").map((x) => `<span class="${x.startsWith("+++") || x.startsWith("---") ? "meta" : x.startsWith("+") ? "add" : x.startsWith("-") ? "del" : x.startsWith("@@") ? "hunk" : ""}">${esc(x)}</span>`).join("\n");
+  $("#drafts").innerHTML = (DR.files.length ? `<div class="card"><h3>Commit <small>${DR.files.length} file${DR.files.length > 1 ? "s" : ""}</small></h3>${checkLine}
+      <textarea class="msgbox" id="dmsg" spellcheck="true"></textarea>
+      <div class="row" style="display:flex;gap:8px;margin-top:8px;align-items:center"><button class="btn gold" id="dcommit" ${ck.ok === false ? "disabled" : ""}>Commit</button>
+        <button class="btn warn" id="ddiscard">Discard all drafts</button><span class="faint">The message says what changed; edit it as you like.</span></div></div>`
+    : `<div class="card"><div class="empty">no drafts: open any record of the game's own data and click a value to edit it</div></div>`)
+    + DR.files.map((x) => `<div class="card"><h3><a href="#/f/${enc(x.f)}">game/${esc(x.f)}</a> <small>${x.changes.length} change${x.changes.length === 1 ? "" : "s"}</small>
+        <button class="tbtn mini" data-dis="${esc(x.f)}" style="float:right">Discard this file's draft</button></h3>
+        ${x.stuck ? `<div class="note" style="border-color:var(--crit)">A commit since changed the same lines: discard this file's draft and edit it again.</div>` : ""}
+        <ul class="plain" style="margin-bottom:8px">${x.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+        <details><summary class="faint" style="cursor:pointer">the lines</summary><div class="diff">${diffHtml(x.diff)}</div></details></div>`).join("")
+    + `<div class="card"><h3>Committed from the pond <small>newest first</small></h3>${DR.history.length ? `<table><tbody>${DR.history.map((h) => `<tr><td class="mono faint">${esc(h.sha.slice(0, 8))}</td><td>${esc(h.subject)}</td><td class="faint">${esc(h.author)}</td><td class="faint">${new Date(h.when).toLocaleString()}</td><td>${h.unpushed ? '<span class="chip" title="On main here; the release loop pushes it">waiting for release</span>' : '<span class="chip">pushed</span>'}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">nothing yet</div>`}</div>`;
+  const m = $("#dmsg");
+  if (m) {
+    m.value = typed ?? DR.message;
+    if (typed != null) m.dataset.typed = "1";
+    m.oninput = () => m.dataset.typed = "1";
+    $("#dcommit").onclick = async () => {
+      const btn = $("#dcommit");
+      btn.disabled = true; btn.textContent = "Checking and committing…";
+      try {
+        const r = await api("/api/commit", { message: m.dataset.typed ? m.value : "" });
+        say("Committed", `${r.committed_sha.slice(0, 8)} on main${r.unchecked ? " (not checked: no swbfo_roster with check-game built)" : ""}. The release loop pushes it.`);
+        load();
+      } catch (e) { say("Not committed", e.message, true); btn.disabled = false; btn.textContent = "Commit"; }
+    };
+    $("#ddiscard").onclick = async () => {
+      if (!confirm("Discard every draft? Your edits are lost.")) return;
+      try { await api("/api/discard", {}); load(); } catch (e) { say("Not discarded", e.message, true); }
+    };
+  }
+  document.querySelectorAll("[data-dis]").forEach((b) => b.onclick = async () => {
+    if (!confirm(`Discard your edits to game/${b.dataset.dis}?`)) return;
+    try { await api("/api/discard", { f: b.dataset.dis }); load(); } catch (e) { say("Not discarded", e.message, true); }
+  });
+  if (DR.files.length && ck.ok == null && !ck.why) setTimeout(() => { if (location.hash.startsWith("#/drafts")) loadDrafts(); }, 2000);
+}
 
 // ------------------------------------------------------------ starfield
 function stars() {

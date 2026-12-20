@@ -160,6 +160,23 @@ td.pics { white-space: nowrap; }
 .modal ul { margin: 6px 0 10px; padding-left: 18px; color: var(--text2); max-height: 300px; overflow: auto; }
 .modal li::first-letter { text-transform: uppercase; }
 .flex { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+/* civilians */
+.civgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.civcard { padding: 6px; border: 1px solid var(--grid); background: rgba(0, 0, 0, .2); cursor: pointer; font-size: 12px; min-width: 0; }
+.civcard:hover { border-color: var(--edge-hi); } .civcard.open { border-color: var(--gold); box-shadow: 0 0 12px rgba(255, 194, 74, .3); }
+.civcard .pic { width: 100%; height: 150px; }
+.civname { margin-top: 4px; line-height: 1.25; overflow-wrap: anywhere; }
+.pic.big { width: 184px; height: 264px; flex: none; }
+.civvar { margin: 8px 0; } .civvarl { font-size: 12px; color: var(--text2); margin-bottom: 3px; text-transform: capitalize; }
+.swatches { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+.swatch { width: 18px; height: 18px; border: 1px solid rgba(255, 255, 255, .15); padding: 0; cursor: pointer; }
+.swatch.dflt { outline: 1px dashed rgba(255, 255, 255, .45); outline-offset: 1px; }
+.swatch.on { outline: 2px solid var(--gold); outline-offset: 1px; }
+.swatch.rnd { background: var(--panel2); color: var(--text2); font: 600 11px var(--display); }
+.civrow { padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.civlist { max-height: 52vh; overflow: auto; margin-top: 8px; border: 1px solid var(--grid); }
+.civli { padding: 3px 8px; cursor: pointer; font-size: 12.5px; border-bottom: 1px solid var(--grid); }
+.civli:hover { background: rgba(79, 216, 255, .06); } .civli.on { background: rgba(255, 194, 74, .16); }
 </style>
 </head>
 <body>
@@ -376,7 +393,9 @@ function renderHeader() {
   $("#redo").disabled = !redoStack.length;
   $("#discard").disabled = !S.is_draft;
   $("#commit").disabled = !draft || !!problems || !!saving || !!saveTimer;
-  const tabs = FACTIONS.map(([f, label]) => [f, label, ((model.sides[sideIndex(f)] || {}).bots || []).length]).concat([["history", "History", ""]]);
+  const tabs = FACTIONS.map(([f, label]) => [f, label, ((model.sides[sideIndex(f)] || {}).bots || []).length]).concat([["civilians", "Civilians", ""], ["history", "History", ""]]);
+  // (The header's buttons are the roster's: the Civilians tab has its own.)
+  for (const id of ["undo", "redo", "discard", "commit"]) $("#" + id).style.display = tab === "civilians" ? "none" : "";
   $("#tabs").innerHTML = tabs.map(([k, label, n]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${label}${n !== "" ? `<span class="n">${n}</span>` : ""}</button>`).join("");
 }
 
@@ -598,6 +617,7 @@ function render() {
   let html = notes();
   if (FACTIONS.some(([f]) => f === tab)) html += renderSide(tab);
   else if (tab === "history") html += renderHistory();
+  else if (tab === "civilians") html = renderCivilians();
   const main = $("#main");
   const y = window.scrollY;
   main.innerHTML = html;
@@ -731,7 +751,7 @@ document.addEventListener("input", (ev) => {
 document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("[data-act],[data-tab]");
   if (!el) return;
-  if (el.dataset.tab) { tab = el.dataset.tab; location.hash = tab; openBot = null; selected.clear(); bulkFrom = ""; if (tab === "history") historyRows = null; render(); window.scrollTo(0, 0); return; }
+  if (el.dataset.tab) { tab = el.dataset.tab; location.hash = tab; openBot = null; selected.clear(); bulkFrom = ""; if (tab === "history") historyRows = null; if (tab === "civilians") CIV = null; render(); window.scrollTo(0, 0); return; }
   const act = el.dataset.act;
   if (act === "openBot") {
     if (ev.target.closest("input,select,button") && ev.target.closest("[data-act]") !== el) return;
@@ -824,6 +844,221 @@ document.addEventListener("click", async (ev) => {
       edit((m) => { Object.keys(m).forEach((k) => delete m[k]); Object.assign(m, r.model); });
       toast("Loaded " + el.dataset.sha.slice(0, 7) + " as your draft: commit it to bring it back.");
     } catch (e) { toast(e.message, true); }
+  }
+});
+
+// ------------------------------------------------------------ civilians
+// Each planet's townspeople (tools/roster/civilians.py): which Galaxies model
+// each [npc] and [crowd] of its hub files wears, and colours fixed for a look.
+// Their own drafts and commit, apart from the roster's.
+let CIV = null, civPlanet = localStorage.getItem("civ.planet") || "", civOpen = null, civModel = null, civCatalog = null;
+let civTimer = null, civPick = null, civShowAll = {};
+const civPic = (key, cls = "pic") => key && !(CIV.missing || []).includes(key)
+  ? `<div class="${cls}"><img src="/thumb/${esc(key)}.png" alt=""></div>`
+  : `<div class="${cls}">${silhouette}${key ? `<span class="drawing">${CIV.pictures_why ? "no picture" : "drawing…"}</span>` : `<span class="drawing">no model</span>`}</div>`;
+async function civLoad(planet) {
+  try {
+    CIV = await api("/api/civ?planet=" + encodeURIComponent(planet ?? civPlanet));
+    civPlanet = CIV.planet; localStorage.setItem("civ.planet", civPlanet);
+    if (civOpen && !CIV.models[civOpen]) { civOpen = null; civModel = null; }
+    if (civOpen && (!civModel || civModel.template !== civOpen)) civModel = await api(`/api/civ/model?planet=${encodeURIComponent(civPlanet)}&t=${encodeURIComponent(civOpen)}`);
+    render();
+    civWatch();
+  } catch (e) { toast(e.message, true); }
+}
+function civWatch() {
+  clearTimeout(civTimer);
+  if (tab !== "civilians" || !CIV) return;
+  const want = [...(CIV.missing || [])];
+  if (civModel && civModel.pic) want.push(civModel.pic);
+  if (civPick && civPick.key && !civPick.drawn) want.push(civPick.key);
+  const checking = CIV.drafts.files.length && CIV.drafts.check && CIV.drafts.check.pending;
+  if (!want.length && !checking) return;
+  civTimer = setTimeout(async () => {
+    try {
+      if (want.length && !CIV.pictures_why) {
+        const r = await api("/api/pictures?keys=" + encodeURIComponent([...new Set(want)].join(",")));
+        const gone = want.filter((k) => !r.missing.includes(k));
+        if (gone.length) {
+          CIV.missing = (CIV.missing || []).filter((k) => r.missing.includes(k));
+          if (civPick && gone.includes(civPick.key)) civPick.drawn = true;
+          if (civModel && gone.includes(civModel.pic)) civModel.drawn = true;
+          render();
+        }
+      }
+      if (checking) { const st = await api("/api/civ?planet=" + encodeURIComponent(civPlanet)); CIV.drafts = st.drafts; render(); }
+    } catch (e) { /* asked again next time */ }
+    civWatch();
+  }, 1500);
+}
+// Edits go one after another (one made while the last is still landing waits for it).
+let civQueue = Promise.resolve();
+function civEdit(body) {
+  civQueue = civQueue.then(async () => {
+    try {
+      body.planet = civPlanet;
+      if (body.f && body.rev !== undefined) body.rev = CIV.revs[body.f];  // (the file as the last edit left it)
+      if (body.op === "colors") {  // (from the colours as the last edit left them)
+        body.rev = CIV.revs["game/hubs/people_looks.ini"];
+        const fixed = Object.assign({}, (civModel && civModel.template === body.t && civModel.fixed) || CIV.fixed[body.t] || {});
+        if (body.value === null) delete fixed[body.key]; else fixed[body.key] = body.value;
+        body.colors = fixed;
+      }
+      CIV = await api("/api/civ/edit", body);
+      if (civOpen) civModel = await api(`/api/civ/model?planet=${encodeURIComponent(civPlanet)}&t=${encodeURIComponent(civOpen)}`);
+      render(); civWatch();
+    } catch (e) { toast(e.message, true); if (/CHANGED/.test(e.message)) civLoad(); }
+  });
+  return civQueue;
+}
+function civUses(t) {
+  const npcs = CIV.npcs.filter((n) => n.t === t);
+  const crowds = CIV.crowds.filter((c) => c.t.some(([x]) => x === t));
+  return { npcs, crowds };
+}
+function renderCivilians() {
+  if (!CIV) { civLoad(); return `<div class="card muted">Reading the planets' townspeople…</div>`; }
+  const d = CIV.drafts, ck = d.check || {};
+  let html = `<div class="card"><div class="toolbar">${CIV.worlds.map((w) => `<button class="btn mini ${w.id === civPlanet ? "go" : ""}" data-civ="planet" data-p="${esc(w.id)}" title="${esc(w.kind)}">${esc(w.name)}</button>`).join("")}</div>
+    <div class="muted">Each town's people are Galaxies models: every NPC wears one, every crowd takes turns through several, and each person's colours are rolled within the model's palettes unless you fix them here. A look from another planet's export shows at once; the next town export draws it for this planet too.</div></div>`;
+  if (d.files.length) {
+    const checkLine = ck.ok === true ? `<span class="chip on">the game's loaders read it</span>` : ck.ok === false ? `<span class="chip warn">the game can't read it</span>`
+      : ck.why ? `<span class="chip warn" title="${esc(ck.why)}">not checked</span>` : `<span class="chip">checking…</span>`;
+    html += `<div class="note"><div class="flex"><b>Civilians draft</b> ${checkLine}<span class="grow" style="flex:1"></span>
+        <button class="btn danger mini" data-civ="discard">Discard civilians draft</button><button class="btn go mini" data-civ="commit"${ck.ok === false ? " disabled" : ""}>Commit civilians</button></div>
+      <ul>${d.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+      ${ck.ok === false ? `<div class="problems"><b>Fix these first:</b><ul>${ck.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ck.why ? `<div class="faint">${esc(ck.why)}</div>` : ""}</div>`;
+  }
+  const looks = Object.keys(CIV.models);
+  html += `<div class="card"><h3>Looks on ${esc((CIV.worlds.find((w) => w.id === civPlanet) || {}).name || civPlanet)} <small>${looks.length} models · ${CIV.npcs.length} NPCs · ${CIV.crowds.length} crowds · click one to see who wears it and fix its colours</small></h3>
+    <div class="civgrid">${looks.map((t) => {
+      const m = CIV.models[t], u = civUses(t), nfix = Object.keys(CIV.fixed[t] || {}).length;
+      return `<div class="civcard ${civOpen === t ? "open" : ""}" data-civ="open" data-t="${esc(t)}">${civPic(CIV.pics[t])}
+        <div class="civname">${esc(m.label)}</div>
+        <div class="faint">${u.npcs.length ? `${u.npcs.length} NPC${u.npcs.length > 1 ? "s" : ""}` : ""}${u.npcs.length && u.crowds.length ? " · " : ""}${u.crowds.length ? `${u.crowds.length} crowd${u.crowds.length > 1 ? "s" : ""}` : ""}</div>
+        ${nfix ? `<span class="chip gold">${nfix} colour${nfix > 1 ? "s" : ""} fixed</span>` : ""}${!m.own ? `<span class="chip" title="Drawn from another planet's export until the next town export">other export</span>` : ""}${!m.drawn ? `<span class="chip warn">no model</span>` : ""}</div>`;
+    }).join("")}</div></div>`;
+  if (civOpen && CIV.models[civOpen]) html += renderCivModel(civOpen);
+  html += `<div class="card"><h3>Crowds <small>each takes its looks in turn</small></h3>${CIV.crowds.map((c, ci) => `<div class="civrow"><b>${esc(c.town)}</b> <span class="faint">${esc(c.count)} people · ${esc(c.f.replace("game/hubs/", ""))}:${c.l}</span>
+      <div class="flex" style="margin-top:4px">${c.t.map(([t, i]) => `<span class="chip ${civOpen === t ? "on" : ""}"><a data-civ="open" data-t="${esc(t)}" style="cursor:pointer">${esc(CIV.models[t] ? CIV.models[t].label : t)}</a>
+        <a data-civ="crowdRemove" data-f="${esc(c.f)}" data-l="${c.l}" data-i="${i}" title="Take this look out of the crowd" style="cursor:pointer;margin-left:4px">✕</a></span>`).join("")}
+        <button class="btn mini" data-civ="crowdAdd" data-f="${esc(c.f)}" data-l="${c.l}">+ Add a look</button></div></div>`).join("") || `<div class="faint">No crowds here.</div>`}</div>`;
+  html += `<div class="card"><h3>People <small>every NPC the hub files place here</small></h3><div class="toolbar"><input type="search" id="civFilter" placeholder="Find people: a name, a town, a look…" value="${esc(civFilterText)}"></div>
+    <div class="tablewrap" style="max-height:none"><table><thead><tr><th>Name</th><th>Town</th><th>Look</th><th></th></tr></thead><tbody>
+    ${CIV.npcs.filter((n) => !civFilterText || (n.name + " " + n.town + " " + (CIV.models[n.t] || {}).label).toLowerCase().includes(civFilterText.toLowerCase())).map((n) => `<tr>
+      <td><b>${esc(n.name)}</b></td><td class="muted">${esc(n.town)}</td>
+      <td><a data-civ="open" data-t="${esc(n.t)}" style="cursor:pointer">${esc((CIV.models[n.t] || {}).label || n.t)}</a></td>
+      <td><button class="btn mini" data-civ="npcChange" data-f="${esc(n.f)}" data-l="${n.l}" data-name="${esc(n.name)}">Change look</button></td></tr>`).join("")}
+    </tbody></table></div></div>`;
+  return html;
+}
+let civFilterText = "";
+function renderCivModel(t) {
+  const m = CIV.models[t], u = civUses(t), M = civModel && civModel.template === t ? civModel : null;
+  const fixed = (M && M.fixed) || CIV.fixed[t] || {};
+  let html = `<div class="card civdetail"><div class="flex" style="align-items:flex-start;gap:16px">${civPic(M ? M.pic : CIV.pics[t], "pic big")}
+    <div style="flex:1;min-width:0"><h3>${esc(m.label)} <small><code>${esc(t)}</code></small></h3>
+      ${!m.own ? `<div class="note">This planet's town export hasn't drawn this model: the game draws it from another planet's export until the next town export.</div>` : ""}
+      <div class="muted" style="margin-bottom:6px">Worn by ${u.npcs.length ? u.npcs.map((n) => `<b>${esc(n.name)}</b> <span class="faint">(${esc(n.town)})</span>`).join(", ") : "no NPC"}${u.crowds.length ? `; in the crowd${u.crowds.length > 1 ? "s" : ""} of ${u.crowds.map((c) => esc(c.town)).join(", ")}` : ""}.</div>
+      <div class="flex"><button class="btn mini" data-civ="replace" data-t="${esc(t)}">Replace it everywhere on this planet…</button><button class="btn mini" data-civ="close">Close</button></div>`;
+  if (!M) html += `<div class="faint" style="margin-top:10px">Reading its colours…</div>`;
+  else if (!M.vars.length) html += `<div class="faint" style="margin-top:10px">${t.startsWith("characters/") ? "A Battlefront II character: its colours are its own." : "This model has no colours to choose."}</div>`;
+  else {
+    html += `<h3 style="margin-top:14px">Colours <small>pick one to fix it for everyone in this look here; Random rolls it per person</small></h3>`;
+    for (const v of M.vars) {
+      const cur = fixed[v.key];
+      const all = civShowAll[v.key];
+      const shown = all ? v.palette.length : (v.varies ? v.range : Math.min(v.palette.length, 64));
+      html += `<div class="civvar"><div class="civvarl">${esc(v.label)} <span class="faint">${esc(v.palette_name)}</span>${!v.varies ? ` <span class="faint">(never rolled: its own colour unless fixed)</span>` : ""}</div>
+        <div class="swatches"><button class="swatch rnd ${cur === undefined ? "on" : ""}" data-civ="color" data-k="${esc(v.key)}" data-v="" title="${v.varies ? "Random: rolled per person" : "Its own colour"}">${v.varies ? "?" : "·"}</button>
+        ${v.palette.slice(0, shown).map((c, i) => `<button class="swatch ${cur === i ? "on" : ""} ${i === v.default ? "dflt" : ""}" style="background:${c}" data-civ="color" data-k="${esc(v.key)}" data-v="${i}" title="${i}${i === v.default ? " (the model's own)" : ""}"></button>`).join("")}
+        ${v.palette.length > shown ? `<button class="btn mini" data-civ="allColors" data-k="${esc(v.key)}">+${v.palette.length - shown} dyes</button>` : ""}</div></div>`;
+    }
+  }
+  return html + `</div></div></div>`;
+}
+// The model picker: every model the game has (each planet's town export, and Battlefront II's characters).
+async function civChoose(title, onPick) {
+  if (!civCatalog) { try { civCatalog = (await api("/api/civ/catalog")).models; } catch (e) { toast(e.message, true); return; } }
+  civPick = { title, onPick, q: "", t: null, key: "", drawn: false };
+  civDrawPicker();
+}
+function civDrawPicker() {
+  if (!civPick) { $("#modal").innerHTML = ""; return; }
+  const q = civPick.q.toLowerCase();
+  const here = (r) => r[2].includes(civPlanet) || r[2].includes("*");
+  const rows = civCatalog.filter((r) => !q || r[1].toLowerCase().includes(q) || r[0].toLowerCase().includes(q))
+    .sort((a, b) => (here(b) - here(a)) || a[1].localeCompare(b[1])).slice(0, 400);
+  const keepFocus = document.activeElement && document.activeElement.id === "civQ";
+  $("#modal").innerHTML = `<div class="modal"><div class="card"><h3>${esc(civPick.title)}</h3>
+    <div class="flex" style="align-items:flex-start;gap:14px"><div style="flex:1;min-width:0">
+      <input type="search" id="civQ" placeholder="Search ${civCatalog.length} models: commoner, rodian, stormtrooper, female…" value="${esc(civPick.q)}" style="width:100%">
+      <div class="civlist">${rows.map((r) => `<div class="civli ${civPick.t === r[0] ? "on" : ""}" data-civ="pickRow" data-t="${esc(r[0])}">${esc(r[1])}<span class="faint">${here(r) ? "" : " · from " + esc(r[2].slice(0, 3).join(", "))}</span></div>`).join("")}
+        ${rows.length === 400 ? `<div class="faint">first 400: search to narrow</div>` : ""}</div></div>
+      <div style="width:190px">${civPick.t ? civPic(civPick.key, "pic big") : `<div class="pic big">${silhouette}</div>`}
+        <div class="muted" style="margin:6px 0">${civPick.t ? esc((civCatalog.find((r) => r[0] === civPick.t) || [])[1] || civPick.t) : "Pick a model to see it."}</div>
+        <button class="btn go" data-civ="pickUse"${civPick.t ? "" : " disabled"}>Use this look</button> <button class="btn" data-civ="pickCancel">Cancel</button></div></div></div></div>`;
+  if (keepFocus) { const i = $("#civQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+document.addEventListener("input", (ev) => {
+  if (ev.target.id === "civQ" && civPick) { civPick.q = ev.target.value; civDrawPicker(); }
+  if (ev.target.id === "civFilter") { civFilterText = ev.target.value; clearTimeout(civFilterText.t); setTimeout(() => { if (civFilterText === ev.target.value) { render(); const f = $("#civFilter"); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } } }, 200); }
+});
+document.addEventListener("click", async (ev) => {
+  const el = ev.target.closest("[data-civ]");
+  if (!el) return;
+  const a = el.dataset.civ;
+  if (a === "planet") { civOpen = null; civModel = null; CIV = null; civPlanet = el.dataset.p; render(); civLoad(el.dataset.p); }
+  else if (a === "open") {
+    const t = el.dataset.t;
+    if (civOpen === t) { civOpen = null; civModel = null; render(); return; }
+    civOpen = t; civModel = null; render();
+    try { civModel = await api(`/api/civ/model?planet=${encodeURIComponent(civPlanet)}&t=${encodeURIComponent(t)}`); render(); civWatch(); } catch (e) { toast(e.message, true); }
+    const d = document.querySelector(".civdetail"); if (d) d.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  else if (a === "close") { civOpen = null; civModel = null; render(); }
+  else if (a === "allColors") { civShowAll[el.dataset.k] = true; render(); }
+  else if (a === "color") civEdit({ op: "colors", t: civOpen, key: el.dataset.k, value: el.dataset.v === "" ? null : Number(el.dataset.v) });
+  else if (a === "npcChange") {
+    const f = el.dataset.f, l = Number(el.dataset.l);
+    civChoose(`A look for ${el.dataset.name}`, (t) => civEdit({ op: "npc", f, l, t, rev: CIV.revs[f] }));
+  }
+  else if (a === "crowdAdd") {
+    const f = el.dataset.f, l = Number(el.dataset.l);
+    civChoose("A look to add to the crowd", (t) => civEdit({ op: "crowd_add", f, l, t, rev: CIV.revs[f] }));
+  }
+  else if (a === "crowdRemove") civEdit({ op: "crowd_remove", f: el.dataset.f, l: Number(el.dataset.l), i: Number(el.dataset.i), rev: CIV.revs[el.dataset.f] });
+  else if (a === "replace") {
+    const from = el.dataset.t;
+    civChoose(`Replace ${(CIV.models[from] || {}).label || from} everywhere on this planet with…`, (t) => civEdit({ op: "replace", from, t }));
+  }
+  else if (a === "pickRow") {
+    civPick.t = el.dataset.t; civPick.key = ""; civPick.drawn = false; civDrawPicker();
+    try { const r = await api(`/api/civ/preview?planet=${encodeURIComponent(civPlanet)}&t=${encodeURIComponent(civPick.t)}`); if (civPick && civPick.t === el.dataset.t) { civPick.key = r.key; civPick.drawn = r.drawn; if (!r.drawn) CIV.missing = [...(CIV.missing || []), r.key]; civDrawPicker(); civWatch(); } } catch (e) { toast(e.message, true); }
+  }
+  else if (a === "pickUse") { const p = civPick; civPick = null; civDrawPicker(); if (p && p.t) p.onPick(p.t); }
+  else if (a === "pickCancel") { civPick = null; civDrawPicker(); }
+  else if (a === "discard") {
+    if (!confirm("Discard every change to the civilians and go back to them as committed?")) return;
+    try { CIV = await api("/api/civ/discard", { planet: civPlanet }); render(); toast("Civilians draft discarded."); } catch (e) { toast(e.message, true); }
+  }
+  else if (a === "commit") {
+    const msg = "Civilians: " + CIV.drafts.changes.join("; ") + ".";
+    $("#modal").innerHTML = `<div class="modal"><div class="card"><h3>Commit the civilians</h3>
+      <div class="muted">One commit on main holding only ${CIV.drafts.files.map((f) => `<code>${esc(f)}</code>`).join(", ")}, under your name. It isn't pushed now: it goes out with the next release.</div>
+      <ul>${CIV.drafts.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+      <textarea id="civMsg">${esc(msg)}</textarea>
+      <div id="civWhy" class="note problems" style="display:none;margin-top:10px"></div>
+      <div class="flex" style="margin-top:10px;justify-content:flex-end"><button class="btn" data-civ="commitCancel">Cancel</button><button class="btn go" data-civ="commitGo">Commit</button></div></div></div>`;
+  }
+  else if (a === "commitCancel") $("#modal").innerHTML = "";
+  else if (a === "commitGo") {
+    el.disabled = true; el.textContent = "Checking and committing…";
+    try {
+      CIV = await api("/api/civ/commit", { message: $("#civMsg").value, planet: civPlanet });
+      $("#modal").innerHTML = ""; historyRows = null; render();
+      toast(`Committed ${CIV.committed_sha.slice(0, 7)}${CIV.unchecked ? " (not checked: build swbfo_roster)" : ""}. It goes out with the next release.`);
+    } catch (e) { const w = $("#civWhy"); w.style.display = "block"; w.textContent = e.message; el.disabled = false; el.textContent = "Commit"; }
   }
 });
 

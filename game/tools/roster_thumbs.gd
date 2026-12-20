@@ -8,8 +8,11 @@
 #
 # A worker: it draws each <key>.json in jobs_dir as it appears ({"species",
 # "gender", "appearance": a player's appearance JSON, "worn": core's worn
-# models, "override:<gltf>" for a bodysuit}) into <output_dir>/<key>.png,
-# 184 x 264, deletes the job, and quits after IDLE_QUIT seconds with none.
+# models, "override:<gltf>" for a bodysuit}; or a town's civilian: {"person":
+# its exported model (res://...gltf, or "characters/<name>" for a Battlefront
+# II one), "fixed": its fixed colours, people_looks.gd's}) into
+# <output_dir>/<key>.png, 184 x 264, deletes the job, and quits after
+# IDLE_QUIT seconds with none.
 # Needs a real window: the editor opens it off the screen.
 extends SceneTree
 
@@ -98,6 +101,17 @@ func _take_job() -> void:
 		if not (job is Dictionary):
 			printerr("not a job: ", path)
 			continue
+		if (job as Dictionary).has("person"):
+			var person := _person(str(job["person"]), job.get("fixed", {}))
+			if person.is_empty():
+				printerr("cannot draw ", key)
+				continue
+			root.add_child(person["model"])
+			_character = person
+			_job = key
+			_time = 0.0
+			_idle = 0.0
+			return
 		var worn := str(job.get("worn", ""))
 		var character := Appearance.load_character(str(job.get("species", "human")), str(job.get("gender", "male")),
 				str(job.get("appearance", "")), "", Appearance.override_path_from_worn(worn))
@@ -112,6 +126,34 @@ func _take_job() -> void:
 		_time = 0.0
 		_idle = 0.0
 		return
+
+
+# A civilian's model as the hub's people are drawn (game_session.gd), in its
+# fixed colours (the rest as the look's own), idling, facing +z.
+func _person(look: String, fixed: Variant) -> Dictionary:
+	var path := look
+	var galaxies := not look.begins_with("characters/")
+	if not galaxies:
+		path = "res://imported_assets/%s/%s.gltf" % [look, look.get_file()]
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(path, state) != OK:
+		return {}
+	var model := document.generate_scene(state) as Node3D
+	if model == null:
+		return {}
+	if galaxies:
+		var colors := SwgColors.load_colors(path)
+		if fixed is Dictionary and not (fixed as Dictionary).is_empty() and not colors.is_empty():
+			colors["fixed"] = fixed
+		SwgColors.apply(model, colors, 0)
+	var player := model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if player != null:
+		for clip: StringName in [&"idle", &"all_b_idl_breathe_normally"]:
+			if player.has_animation(clip):
+				player.play(clip)
+				break
+	return {"model": model, "faces_z": true}  # (a Battlefront II character drawn bare faces +z too)
 
 
 func _save() -> void:
@@ -153,6 +195,7 @@ func _frame() -> void:
 	var center := box.get_center()
 	var tall := maxf(box.size.y, maxf(box.size.x, box.size.z) * 0.75)
 	var distance := tall * 0.5 / tan(deg_to_rad(_camera.fov * 0.5)) * 1.12
-	# (The soldier faces -Z.)
-	var from := center + Vector3(-0.45, 0.12, -1.0).normalized() * distance
+	# (The soldier faces -Z; a Galaxies person +Z.)
+	var toward := Vector3(0.45, 0.12, 1.0) if _character.get("faces_z", false) else Vector3(-0.45, 0.12, -1.0)
+	var from := center + toward.normalized() * distance
 	_camera.look_at_from_position(from, center)

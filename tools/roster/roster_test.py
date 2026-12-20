@@ -315,5 +315,138 @@ class Commits(unittest.TestCase):
         self.assertIn("not main", str(e.exception))
 
 
+class Civilians(unittest.TestCase):
+    """The Civilians tab's edits and commit, on a throwaway repository with one
+    planet (a hub and a town) and a stand-in town export."""
+    GALAXY = "[planet]\nName = Testworld\nBake = ../imported_assets/terrain/testworld\nHub = hub.ini\n"
+    HUB = ("[hub]\nName = Capital\nTown = town.ini\n\n[npc]\nName = Banker\nTemplate = object/mobile/shared_dressed_a.iff\n"
+           "Position = 1 2\n\n[crowd]\nCount = 4\nArea = 0 0 9\nTemplate = object/mobile/shared_dressed_a.iff\n"
+           "Template = object/mobile/shared_dressed_b.iff\n")
+    TOWN = "[town]\nName = Outpost\n\n[npc]\nName = Guard\nTemplate = object/mobile/shared_dressed_b.iff\n"
+    COLORS = {"palettes": {"palette/skin.pal": "ff0000" * 16, "palette/cloth.pal": "00ff00" * 4},
+              "materials": {"a_body": {"MAIN": {"variable": "index_color_skin", "shared": True, "palette": "palette/skin.pal", "index": 2}},
+                            "shirt_s01": {"MAIN": {"variable": "index_color_1", "shared": False, "palette": "palette/cloth.pal", "index": 1}}}}
+
+    class NoPictures:
+        why = None
+
+        @staticmethod
+        def ready(key):
+            return True
+
+        def request(self, jobs):
+            pass
+
+    def setUp(self):
+        import json
+        sys.path.insert(0, os.path.join(HERE, "..", "pond"))
+        import civilians
+        import inidraft
+        self.civ_mod, self.inidraft = civilians, inidraft
+        self.dir = tempfile.mkdtemp()
+        d = self.dir
+        run("git", "init", "-q", "-b", "main", cwd=d)
+        run("git", "config", "user.name", "Tester", cwd=d)
+        run("git", "config", "user.email", "t@example.invalid", cwd=d)
+        run("git", "config", "core.autocrlf", "false", cwd=d)
+        hubs = os.path.join(d, "game", "hubs")
+        os.makedirs(hubs)
+        for name, text in (("galaxy.ini", self.GALAXY), ("hub.ini", self.HUB), ("town.ini", self.TOWN),
+                           ("people_looks.ini", "; fixed colours\n")):
+            with open(os.path.join(hubs, name), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        run("git", "add", ".", cwd=d)
+        run("git", "commit", "-q", "-m", "start", cwd=d)
+        terrain = os.path.join(d, "game", "imported_assets", "terrain")
+        for planet, stems in (("testworld", ["dressed_a", "dressed_b"]), ("other", ["dressed_c"])):
+            people = os.path.join(terrain, planet + "_city", "people")
+            os.makedirs(people)
+            for stem in stems:
+                open(os.path.join(people, stem + ".gltf"), "w").close()
+                with open(os.path.join(people, stem + ".colors.json"), "w") as f:
+                    json.dump(self.COLORS, f)
+        self.saved = (civilians.ROOT, civilians.GAME, civilians.TERRAIN, civilians.CHARACTERS, inidraft.ROOT)
+        civilians.ROOT, civilians.GAME = d, os.path.join(d, "game")
+        civilians.TERRAIN, civilians.CHARACTERS = terrain, os.path.join(d, "none")
+        inidraft.ROOT = d
+        self.civ = civilians.Civilians(d + "_state", None, self.NoPictures())
+
+    def tearDown(self):
+        c = self.civ_mod
+        c.ROOT, c.GAME, c.TERRAIN, c.CHARACTERS, self.inidraft.ROOT = self.saved
+        shutil.rmtree(self.dir, ignore_errors=True)
+        shutil.rmtree(self.dir + "_state", ignore_errors=True)
+
+    def state(self):
+        self.civ.fresh()
+        return self.civ.state("testworld")
+
+    def edit(self, **b):
+        self.civ.fresh()
+        return self.civ.edit(b)
+
+    def test_who_wears_what(self):
+        st = self.state()
+        self.assertEqual([w["id"] for w in st["worlds"]], ["testworld"])
+        self.assertEqual([(n["name"], n["town"]) for n in st["npcs"]], [("Banker", "Capital"), ("Guard", "Outpost")])
+        self.assertEqual(len(st["crowds"]), 1)
+        self.assertEqual(set(st["models"]), {"object/mobile/shared_dressed_a.iff", "object/mobile/shared_dressed_b.iff"})
+        self.assertEqual(st["models"]["object/mobile/shared_dressed_a.iff"]["label"], "A")
+
+    def test_change_an_npcs_look_from_another_export(self):
+        st = self.state()
+        guard = st["npcs"][1]
+        st = self.edit(op="npc", f=guard["f"], l=guard["l"], t="object/mobile/shared_dressed_c.iff", rev=st["revs"][guard["f"]])
+        self.assertEqual(st["npcs"][1]["t"], "object/mobile/shared_dressed_c.iff")
+        self.assertFalse(st["models"]["object/mobile/shared_dressed_c.iff"]["own"])  # drawn from "other"'s export
+        self.assertTrue(st["models"]["object/mobile/shared_dressed_c.iff"]["drawn"])
+        self.assertEqual(st["drafts"]["changes"], ["Outpost's Guard is C (was B)"])
+        with self.assertRaises(self.inidraft.Refused):  # no model for it anywhere
+            self.edit(op="npc", f=guard["f"], l=guard["l"], t="object/mobile/shared_nothing.iff", rev=None)
+
+    def test_crowds(self):
+        st = self.state()
+        c = st["crowds"][0]
+        st = self.edit(op="crowd_add", f=c["f"], l=c["l"], t="object/mobile/shared_dressed_c.iff", rev=st["revs"][c["f"]])
+        self.assertEqual([t for t, _ in st["crowds"][0]["t"]][-1], "object/mobile/shared_dressed_c.iff")
+        c = st["crowds"][0]
+        st = self.edit(op="crowd_remove", f=c["f"], l=c["l"], i=c["t"][0][1], rev=st["revs"][c["f"]])
+        self.assertEqual([t for t, _ in st["crowds"][0]["t"]], ["object/mobile/shared_dressed_b.iff", "object/mobile/shared_dressed_c.iff"])
+        self.assertIn("Capital's crowd: + C, - A", st["drafts"]["changes"])
+
+    def test_replace_everywhere(self):
+        st = self.edit(op="replace", planet="testworld", **{"from": "object/mobile/shared_dressed_b.iff"}, t="object/mobile/shared_dressed_a.iff")
+        self.assertEqual([n["t"] for n in st["npcs"]], ["object/mobile/shared_dressed_a.iff"] * 2)
+        self.assertEqual([t for t, _ in st["crowds"][0]["t"]], ["object/mobile/shared_dressed_a.iff"])  # not twice
+
+    def test_fixed_colours(self):
+        t = "object/mobile/shared_dressed_a.iff"
+        self.civ.fresh()
+        m = self.civ.model("testworld", t)
+        self.assertEqual([v["key"] for v in m["vars"]], ["index_color_skin", "shirt_s01/index_color_1"])
+        self.assertTrue(m["vars"][0]["varies"])
+        self.assertFalse(m["vars"][1]["varies"])  # 4 entries: never rolled
+        st = self.state()
+        st = self.edit(op="colors", planet="testworld", t=t, colors={"index_color_skin": 5, "shirt_s01/index_color_1": 3},
+                       rev=st["revs"]["game/hubs/people_looks.ini"])
+        self.assertEqual(st["fixed"][t], {"index_color_skin": 5, "shirt_s01/index_color_1": 3})
+        text = self.civ.drafts.load()["game/hubs/people_looks.ini"]["text"]
+        self.assertIn("[people_look]\nPlanet = testworld\nTemplate = %s\nColors = index_color_skin=5 shirt_s01/index_color_1=3" % t, text)
+        st = self.edit(op="colors", planet="testworld", t=t, colors={})
+        self.assertEqual(st["fixed"][t], {})
+        self.assertEqual(st["drafts"]["files"], [])  # back as committed: no draft
+
+    def test_commit(self):
+        st = self.state()
+        guard = st["npcs"][1]
+        self.edit(op="npc", f=guard["f"], l=guard["l"], t="object/mobile/shared_dressed_a.iff", rev=st["revs"][guard["f"]])
+        self.civ.fresh()
+        st = self.civ.commit("", "testworld")
+        self.assertEqual(run("git", "log", "-1", "--format=%s", cwd=self.dir), "Civilians: Outpost's Guard is A (was B).")
+        self.assertEqual(run("git", "diff", "--name-only", "HEAD~1", "HEAD", cwd=self.dir), "game/hubs/town.ini")
+        self.assertTrue(st["unchecked"])
+        self.assertEqual(st["drafts"]["files"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
