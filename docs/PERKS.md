@@ -362,7 +362,7 @@ A licence at 1 (you can't do the profession without samples); one button at most
 
 | Level | A | B |
 |---|---|---|
-| 1 | **DNA Sampling** *(button)*: sample a creature, living or dead | **Field Harvester**: no button; half the creatures you kill give a sample, 10% lower in quality |
+| 1 | **DNA Sampling** *(button)*: sample a creature, living or dead | **Field Harvester**: no button; half the creatures you kill give a sample, its quality the worse of two rolls (the best still possible, only rarer) |
 | 25 | **Hybrid Vigor**: a spliced egg +10% health and damage | **Twin Clutch**: one egg in five comes as two |
 | 45 | **Gene Splicer**: a two-sample egg takes the better quality | **Tissue Culture**: crafted tissues and additives two at a time |
 | 65 | **Mutation**: one egg in seven +15% health, damage or speed | **Geneticist's Notes**: 25% more Bio-Engineer experience |

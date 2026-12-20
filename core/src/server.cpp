@@ -809,6 +809,7 @@ void GameServer::award_xp(uint32_t entity, int64_t xp, bool paced) {
     client->experience += xp;
     if (const std::string held = credit_profession(*client); !held.empty()) {
         earn_profession_xp(*client, held, xp, paced);
+        companion_share_xp(*client, held, xp, paced);  // (bug report 129)
     } else {
         route_xp(*client, xp, paced);
     }
@@ -4810,6 +4811,7 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
         if (conquest_ && !allied(killer->team, victim.team)) {
             if (const std::string held = credit_profession(*killer); !held.empty()) {
                 earn_profession_xp(*killer, held, match_kill_profession_xp);
+                companion_share_xp(*killer, held, match_kill_profession_xp, true);  // (bug report 129)
             }
         }
     }

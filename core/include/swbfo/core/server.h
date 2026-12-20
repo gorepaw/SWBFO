@@ -1789,6 +1789,10 @@ private:
     static std::string level_up_line(const ProfessionDef& def, int before, int after);
     // Experience for what isn't one profession's: to the active loadout's routed professions.
     int64_t route_xp(Client& client, int64_t xp, bool paced = true, bool battle = false);  // (what they got)
+    // Bug report 129: `xp` just given to `profession`, a weapon's (a kill's,
+    // a quest's or a mission's), with a companion out: half of it to the
+    // companion's profession too (Creature Handler, Droid Operations).
+    void companion_share_xp(Client& client, const std::string& profession, int64_t xp, bool paced);
     void save_professions(Client& client);
     void send_profession_sync(Client& client);
     void apply_professions(const Client& client, const CharacterLoadout& cl, Loadout& loadout) const;

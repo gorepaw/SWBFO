@@ -3324,6 +3324,15 @@ void test_bio_engineer(const SpecialistBook& book, const ProfessionBook& profess
         if (pet && e.id == pet->entity) small = e.scale < 100 && e.scale >= 50;
     }
     CHECK(small);
+    // Bug report 129: with it out, a kill's weapon experience (the open
+    // world's, unpaced) gives half as much Creature Handler experience too.
+    const auto xp_in = [&](const char* id) {
+        const auto* p = server.professions_of(client.entity_id());
+        return p ? profession_xp(*p, id) : 0;
+    };
+    const int64_t handler_before = xp_in("creature_handler");
+    server.award_xp(client.entity_id(), 100, false);
+    CHECK(xp_in("creature_handler") - handler_before == 50);
 }
 
 // Pilots on speeder bikes: a Hotshot's goes faster, Afterburner boosts on no

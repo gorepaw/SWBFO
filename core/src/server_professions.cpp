@@ -134,8 +134,23 @@ int64_t GameServer::route_xp(Client& client, int64_t xp, bool paced, bool battle
     int64_t got = 0;
     for (const std::string& id : ids) {
         got += earn_profession_xp(client, id, share, paced, battle);
+        if (!battle) companion_share_xp(client, id, share, paced);  // (a battle's reward: its companions aren't out here)
     }
     return got;
+}
+
+void GameServer::companion_share_xp(Client& client, const std::string& profession, int64_t xp, bool paced) {
+    const ProfessionDef* def = config_.professions != nullptr ? config_.professions->find(profession) : nullptr;
+    if (def == nullptr || def->category != ProfessionCategory::weapon || xp / 2 <= 0) return;
+    // Each kind out once (The Pack's two creatures earn it once; a droid
+    // beside a creature, each its own).
+    bool creature = false, droid = false;
+    for (const ActiveCompanion& c : companions_) {
+        if (c.owner != client.entity) continue;
+        (c.template_id.starts_with("droid_") ? droid : creature) = true;
+    }
+    if (creature) earn_profession_xp(client, "creature_handler", xp / 2, paced);
+    if (droid) earn_profession_xp(client, "droid_operations", xp / 2, paced);
 }
 
 int GameServer::combat_level_of(const Client& client) const {

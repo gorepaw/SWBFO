@@ -724,9 +724,13 @@ double GameServer::vehicle_damage_factor(uint32_t driver) const {
 }
 
 double GameServer::sample_quality(Client& client, bool harvested) {
-    double q = dna_quality(specialist_level(client, "bio_engineer"), random_unit());
+    // A Field Harvester's (from a kill): the worse of two rolls. Its best is
+    // as good as a sample taken by hand, only rarer (bug report 128: a flat
+    // 10% off put the top tenth out of reach).
+    double luck = random_unit();
+    if (harvested) luck = std::min(luck, random_unit());
+    double q = dna_quality(specialist_level(client, "bio_engineer"), luck);
     if (granted(client, "bio_engineer", "master_geneticist")) q += 0.05;
-    if (harvested) q -= 0.1;
     return std::clamp(q, 0.05, 1.0);
 }
 
