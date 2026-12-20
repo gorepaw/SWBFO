@@ -237,6 +237,10 @@ public:
         int destructible = -1;  // the standing destructible it hit (index), or -1
     };
     std::optional<RayHit> raycast_hit(Vec3 a, Vec3 b, uint8_t blocks = blocks_shots) const;
+    // The same against a city battle's ships only (set_battle_collision):
+    // a flyer's path over a planet, which the floors and walls it moves
+    // among don't stop from above or below (bug report 95).
+    std::optional<RayHit> battle_hit(Vec3 a, Vec3 b, uint8_t blocks = blocks_vehicles) const;
     std::optional<double> raycast(Vec3 a, Vec3 b) const;
     // Whether something stops a character going straight from a to b: the
     // terrain, a building, or a map triangle that stops characters, met

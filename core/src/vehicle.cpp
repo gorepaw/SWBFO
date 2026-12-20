@@ -471,6 +471,23 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
             // The open world's (docs/CITY_BATTLES.md, Part 3).
             position.y = std::min(position.y, world.terrain().height_at(position.x, position.z) + open_world_flight_ceiling);
         }
+        // A city battle's capital ships, met along the way, as a space
+        // battle meets its hulls (below). Their decks, roofs and undersides
+        // are floors and ceilings, which resolve_walls leaves alone, so a
+        // fighter went in through the hull and out the other side, or down
+        // through it onto the hangar's deck (bug report 95).
+        if (const Vec3 delta = position - before.position; delta.length() > 1e-4) {
+            if (const auto hit = world.battle_hit(before.position + Vec3{0, 0.5, 0}, position + Vec3{0, 0.5, 0})) {
+                const double approach = velocity.x * hit->normal.x + velocity.y * hit->normal.y +
+                                        velocity.z * hit->normal.z;
+                position = before.position + delta * std::max(0.0, hit->t - 0.05) + hit->normal * 0.5;
+                if (approach < -next * 0.55) {
+                    velocity = {};  // head on: stopped (the server reckons the damage)
+                } else if (approach < 0) {
+                    velocity = velocity - hit->normal * approach;
+                }
+            }
+        }
         const double floor = world.ground_at(position.x, position.z, position.y, 0.5).height;
         const double low = floor + vehicle.takeoff_height;
         // Low (skimming), slow and level with the throttle back: it lands.
@@ -531,8 +548,8 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
         }
     }
     const Vec3 incoming = velocity;
-    const Vec3 moved = world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(),
-                                           vehicle.step_up, velocity, blocks_vehicles);
+    Vec3 moved = world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(),
+                                     vehicle.step_up, velocity, blocks_vehicles);
     // Ran into something: head on, stopped (the server reckons the damage);
     // glancing, it slides along it (resolve_walls took off what went into
     // it), as off a hull above. (Stopped dead by any touch, fighters leaving
@@ -544,6 +561,17 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
         if (approach < -incoming.length() * 0.55) {
             velocity = {};
             next = 0;
+        }
+    }
+    if (!space) {
+        // However the hull check above and the walls moved it, its move
+        // never ends past a capital ship's hull: pushed half a meter off one
+        // face of a ship's underside, it could go through the next one in a
+        // corner (bug report 95). It stops short, sliding along it.
+        if (const auto hit = world.battle_hit(before.position + Vec3{0, 0.5, 0}, moved + Vec3{0, 0.5, 0})) {
+            moved = before.position + (moved - before.position) * std::max(0.0, hit->t - 0.05);
+            const double into = velocity.x * hit->normal.x + velocity.y * hit->normal.y + velocity.z * hit->normal.z;
+            if (into < 0) velocity = velocity - hit->normal * into;
         }
     }
     state.position = world.clamp(moved);

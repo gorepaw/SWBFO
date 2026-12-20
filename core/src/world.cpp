@@ -1006,6 +1006,24 @@ std::optional<World::RayHit> World::raycast_hit(Vec3 a, Vec3 b, uint8_t blocks) 
     return cast(a, b, blocks, false);
 }
 
+std::optional<World::RayHit> World::battle_hit(Vec3 a, Vec3 b, uint8_t blocks) const {
+    const StructureLayer* battle = battle_.load(std::memory_order_acquire);
+    if (battle == nullptr) return std::nullopt;
+    std::optional<RayHit> best;
+    const Vec3 d = b - a;
+    battle->visit_along(a, b, [&](const Solid& s) {
+        if (!(s.blocks & blocks) || !present(s)) return;
+        const auto t = segment_triangle(a, d, s.a, s.b, s.c);
+        if (!t || *t < 0 || *t > 1 || (best && *t >= best->t)) return;
+        Vec3 normal = s.normal;
+        const double len = normal.length();
+        normal = len > 1e-9 ? normal * (1.0 / len) : Vec3{0, 1, 0};
+        if (dot(normal, d) > 0) normal = normal * -1.0;
+        best = RayHit{*t, normal, s.part > 0 && s.part < moved_part ? s.part - 1 : -1};
+    });
+    return best;
+}
+
 std::optional<double> World::raycast(Vec3 a, Vec3 b) const {
     if (const auto hit = cast(a, b, blocks_shots, false)) {
         return hit->t;

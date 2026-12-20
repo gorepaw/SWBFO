@@ -12,6 +12,8 @@
 #include <numbers>
 
 #include "swbfo/core/bot.h"
+#include "swbfo/core/city_battle.h"
+#include "swbfo/core/city_ships.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/heightfield.h"
@@ -1622,6 +1624,162 @@ void add_box(MapCollision& out, Vec3 lo, Vec3 hi) {
     }
 }
 
+// Bug report 95: over a planet, a city battle's capital ship (its
+// collision, set_battle_collision) stops a starfighter from every side: it
+// dives onto its roof, climbs into its belly and flies into its side without
+// getting in through the hull; and braking (S) comes off the boost.
+void test_flyer_city_hull() {
+    VehicleClass v;
+    v.name = "test_fighter";
+    v.kind = VehicleKind::flyer;
+    v.min_speed = 15;
+    v.max_speed = v.forward_speed = 95;
+    v.boost_speed = 150;
+    v.acceleration = v.boost_acceleration = 30;
+    v.turn_rate = 1;
+    v.pitch_rate = 1.25;
+    v.takeoff_height = 1.5;
+    v.landed_height = 0.5;
+    v.bounds_min = {-3, -1, -3};
+    v.bounds_max = {3, 1.5, 7};
+    Heightfield flat{801, 1.0, -400, -400, std::vector<float>(801 * 801, 0.0f)};
+    World world(flat);
+    // A hull 200 m square, 40 m deep, 600 m up (a thin roof: the triangles only).
+    const Vec3 lo{-100, 600, -100}, hi{100, 640, 100};
+    MapCollision hull;
+    add_box(hull, lo, hi);
+    world.set_battle_collision(hull.triangles);
+    const auto inside = [&](Vec3 p) {
+        return p.x > lo.x && p.x < hi.x && p.z > lo.z && p.z < hi.z && p.y > lo.y - 0.01 && p.y < hi.y + 0.01;
+    };
+    // Flying at it at full boost from (x, y, z), nose `pitch`, heading -z.
+    const auto fly_at = [&](Vec3 from, float pitch, const char* what) {
+        MoveState state;
+        state.grounded = false;
+        state.position = from;
+        state.pitch = pitch;
+        state.energy = 100;
+        state.velocity = Vec3{0, std::sin(double(pitch)), -std::cos(double(pitch))} * 150.0;
+        MoveInput in;
+        in.forward = 127;
+        in.pitch = pitch;
+        in.buttons = MoveInput::sprint;
+        bool got_in = false;
+        double nearest = 1e9;
+        for (int i = 0; i < 6 * 30; ++i) {
+            simulate_vehicle(state, in, world, v, dt);
+            got_in |= inside(state.position);
+            const Vec3 p = state.position;
+            const Vec3 out{std::max({lo.x - p.x, 0.0, p.x - hi.x}), std::max({lo.y - p.y, 0.0, p.y - hi.y}),
+                           std::max({lo.z - p.z, 0.0, p.z - hi.z})};
+            nearest = std::min(nearest, out.length());
+        }
+        std::printf("flyer city hull: %s: in %d, at (%.0f, %.0f, %.0f)\n", what, int(got_in), state.position.x,
+                    state.position.y, state.position.z);
+        CHECK(!got_in);
+        CHECK(nearest < 5);  // (it did reach the hull)
+    };
+    fly_at({0, 700, 60}, -1.0f, "diving onto the roof");
+    fly_at({0, 520, 60}, 1.0f, "climbing into the belly");
+    fly_at({0, 620, 250}, 0.0f, "level into the side");
+    // Boosting, then S with the boost key still held: it slows to its least.
+    MoveState state;
+    state.grounded = false;
+    state.position = {0, 300, 0};
+    state.energy = 100;
+    state.velocity = {0, 0, -150};
+    MoveInput brake;
+    brake.forward = -127;
+    brake.buttons = MoveInput::sprint;
+    for (int i = 0; i < 6 * 30; ++i) simulate_vehicle(state, brake, world, v, dt);
+    CHECK(near(state.velocity.length(), 15, 1e-6));
+    CHECK(!state.sprinting && near(state.energy, 100));
+}
+
+// Bug report 95 on the real ships: a city battle's four capital ships over
+// a plain, and a starfighter at full boost diving onto them and climbing
+// into them from below at columns all over each hull: no tick's move ever
+// crosses their collision.
+void test_flyer_real_city_hulls() {
+    if (!std::filesystem::exists("game/battlefields/space_yavin.ini") ||
+        !std::filesystem::exists("game/battlefields/space_kashyyyk.ini") ||
+        !std::filesystem::exists("game/imported_assets/maps/spa1/spa1.collision") ||
+        !std::filesystem::exists("game/imported_assets/maps/spa3/spa3.collision")) {
+        std::printf("flyer real city hulls: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    const World world{ground};
+    const std::array<Vec3, city_battle_sides> staging{Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900},
+                                                      Vec3{-900, 0, 0}};
+    const auto ships = lift_city_ships(plan_city_ships(world, {0, 0, 0}, city_area_radius(500), staging, space), space);
+    CHECK(ships.size() == 4);
+    world.set_battle_collision(city_ships_collision(ships));
+    VehicleClass v;
+    v.name = "test_fighter";
+    v.kind = VehicleKind::flyer;
+    v.min_speed = 15;
+    v.max_speed = v.forward_speed = 95;
+    v.boost_speed = 150;
+    v.acceleration = v.boost_acceleration = 30;
+    v.turn_rate = 1;
+    v.pitch_rate = 1.25;
+    v.takeoff_height = 1.5;
+    v.landed_height = 0.5;
+    v.bounds_min = {-3, -1, -3};
+    v.bounds_max = {3, 1.5, 7};
+    int runs = 0, crossings = 0;
+    for (const CityShip& ship : ships) {
+        Vec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+        for (const MapCollision::Triangle& t : ship.collision) {
+            for (const Vec3& p : {t.a, t.b, t.c}) {
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+            }
+        }
+        for (int i = 1; i < 8; ++i) {
+            for (int k = 1; k < 8; ++k) {
+                const double x = lo.x + (hi.x - lo.x) * i / 8, z = lo.z + (hi.z - lo.z) * k / 8;
+                // Only where there's hull in the column.
+                if (!world.battle_hit({x, hi.y + 50, z}, {x, lo.y - 50, z})) continue;
+                for (const double pitch : {-1.0, 1.0}) {
+                    MoveState state;
+                    state.grounded = false;
+                    state.position = {x, pitch < 0 ? hi.y + 120 : lo.y - 120, z};
+                    state.pitch = float(pitch);
+                    state.energy = 100;
+                    state.velocity = Vec3{0, std::sin(pitch), -std::cos(pitch)} * 150.0;
+                    MoveInput in;
+                    in.forward = 127;
+                    in.pitch = float(pitch);
+                    in.buttons = MoveInput::sprint;
+                    ++runs;
+                    for (int tick = 0; tick < 5 * 30; ++tick) {
+                        const Vec3 from = state.position;
+                        simulate_vehicle(state, in, world, v, dt);
+                        if (const auto h = world.battle_hit(from + Vec3{0, 0.5, 0}, state.position + Vec3{0, 0.5, 0})) {
+                            std::printf("  through side %d's hull, pitch %.0f, tick %d: (%.2f %.2f %.2f) to (%.2f %.2f %.2f), "
+                                        "t %.3f, its normal (%.2f %.2f %.2f), velocity (%.1f %.1f %.1f)\n",
+                                        ship.side, pitch, tick, from.x, from.y, from.z, state.position.x, state.position.y,
+                                        state.position.z, h->t, h->normal.x, h->normal.y, h->normal.z, state.velocity.x,
+                                        state.velocity.y, state.velocity.z);
+                            ++crossings;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::printf("flyer real city hulls: %d dives and climbs, %d through a hull\n", runs, crossings);
+    CHECK(runs > 100);
+    CHECK(crossings == 0);
+}
+
 // Geonosis' gunships flew into its tall rocks: a bot in one, with a mesa
 // (flat-topped, far taller than it cruises) and two spires in its way to the
 // enemy beyond, goes over or round them all and still strafes the enemy.
@@ -1721,6 +1879,8 @@ int main() {
     test_bot_flies_round_rocks();
     test_turret();
     test_flyer();
+    test_flyer_city_hull();
+    test_flyer_real_city_hulls();
     test_tilted_box();
     test_vehicle_lag_compensation();
     test_shot_off_a_bike();
