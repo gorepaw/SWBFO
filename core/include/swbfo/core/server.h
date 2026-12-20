@@ -2193,6 +2193,10 @@ private:
     // from it once they've picked (false: not yet: no pick, or a post lost).
     bool city_spawn_screen(const Client& client) const;
     bool spawn_city_fighter(Client& client);
+    // Bug report 94: a player on the spawn screen whose side has every
+    // reinforcement it has left already in the field sits the rest of the
+    // battle out, told so, as a spectator (city_sat_out_), not left waiting.
+    void sit_out_city_battle(Client& client);
     // A fighter's spawn takes the loadout its request names (the spawn
     // screen's pick, a bot's), its stats with it; anyone else, nothing.
     void take_spawn_loadout(Client& client);
@@ -2571,6 +2575,7 @@ private:
     bool aboard_city_ship(Vec3 p) const;
     std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)
     std::map<uint64_t, int> city_sides_;     // its players' characters -> the side each fought for (no rejoining)
+    std::map<uint64_t, int> city_sat_out_;   // bug report 94: players' characters with no reinforcement left -> their side
     void city_bot_joined(Client& joined, Vec3& spawn);
     double pvp_tick_wait_ = 0;
     double match_live_time_ = 0;    // Stage 11: seconds the current match has been live

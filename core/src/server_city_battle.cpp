@@ -120,6 +120,12 @@ int GameServer::city_out_side(const Client& client) const {
     // The side they fought for in it (a bot's, a player's character's: kept
     // through a relog, so their flag running out doesn't let them pick
     // again), else the side they're flagged for: out, theirs is out.
+    // Sat out (bug report 94): no reinforcement was left for them, so
+    // they're out as though their side were.
+    if (const auto it = city_sat_out_.find(client.character);
+        client.character != 0 && !client.bot && !client.bot_ticketed && it != city_sat_out_.end()) {
+        return it->second;
+    }
     int side = -1;
     if (client.bot || client.bot_ticketed) {
         if (const auto it = city_bots_.find(client.name); it != city_bots_.end()) side = it->second;
@@ -279,6 +285,7 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
         client.spectating = false;
     }
     city_sides_.clear();
+    city_sat_out_.clear();
     city_battle_.emplace(std::move(setup));
     // A big town's capital ships (Part 6): solid in the world, and their
     // hangars' pads after the starports'.
@@ -351,6 +358,7 @@ void GameServer::end_city_battle() {
     city_battle_.reset();
     city_bots_.clear();
     city_sides_.clear();
+    city_sat_out_.clear();
 }
 
 void GameServer::set_next_city_battle(const std::string& town, Vec3 center, double area_radius, int64_t starts_at) {
@@ -625,6 +633,29 @@ bool GameServer::spawn_city_fighter(Client& client) {
     return true;
 }
 
+// Bug report 94: they waited on "Spawning..." with nothing said but a notice
+// that had gone by (hold_for_reinforcements). A side whose reinforcements
+// are all in the field never has one to spare again but for a fighter who
+// leaves without dying (each death costs one and frees one), so they're out
+// now, as the side's fighters will be once it's knocked out: no side, no
+// rejoining (city_out_side), and back in the area (at its staging point) a
+// spectator.
+void GameServer::sit_out_city_battle(Client& client) {
+    if (!city_battle_ || client.battle_side < 0 || client.character == 0) return;
+    const int side = client.battle_side;
+    city_sat_out_[client.character] = side;
+    client.battle_side = -1;
+    client.city_out = side;
+    client.pick_deadline = -1;
+    client.wants_spawn.reset();
+    client.held_for_reinforcements = false;
+    notify(client.entity,
+           std::format("Out of the battle for {}: {} has no reinforcements left to send in (every one it has is "
+                       "already in the field), so you can't spawn. You'll watch the rest of it as a spectator.",
+                       city_battle_->setup().town_name, pvp_side_name(side)));
+    say(std::format("city battle: {} sat out, {} out of reinforcements for them", client.name, pvp_side_name(side)));
+}
+
 void GameServer::take_spawn_loadout(Client& client) {
     // A city battle's fighter's: the loadout picked on the spawn screen (a
     // player's), or asked for with its spawn (a bot's, bug report 65: before,
@@ -701,6 +732,16 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
             near = post < posts.size() ? posts[post].position : city_battle_->state().staging[size_t(client.battle_side)];
         }
         return city_battle_->respawn_point(client.battle_side, near, client.entity);
+    }
+    // Sat out (bug report 94): back at their side's staging point, inside,
+    // where they watch as a spectator.
+    if (const auto it = city_sat_out_.find(client.character); client.character != 0 && it != city_sat_out_.end() &&
+                                                              city_battle_->state().phase == CityPhase::live) {
+        Vec3 at = city_battle_->state().staging[size_t(it->second)];
+        const double angle = double((client.entity + client.spawn_count) % 16) * (std::numbers::pi / 8);
+        at.x += std::cos(angle) * 4.0;
+        at.z += std::sin(angle) * 4.0;
+        return at;
     }
     // Anyone else who'd come back inside the area (fell there, or cloned
     // in the town): at its edge, the way they fell.

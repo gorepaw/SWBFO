@@ -139,10 +139,14 @@ func is_spectating() -> bool:
 
 
 func _spectating() -> bool:
+	return str(_battle.get("phase", "")) == "live" and (_side_out() or bool(_status.get("spectating", false)))
+
+
+# Whether your side is out of the battle (no reinforcements left).
+func _side_out() -> bool:
 	var side := int(_status.get("pvp_side", -1))
 	var tickets: Array = _battle.get("tickets", [])
-	return str(_battle.get("phase", "")) == "live" and side >= 0 and side < tickets.size() \
-			and float(tickets[side]) <= 0.0
+	return side >= 0 and side < tickets.size() and float(tickets[side]) <= 0.0
 
 
 
@@ -221,9 +225,11 @@ func status_lines() -> Array:
 		if _spectating():
 			var c: Vector3 = _battle["center"]
 			var in_area := Vector2(_own.x - c.x, _own.z - c.z).length() <= float(_battle["area_radius"])
-			out.append({"text": ("SPECTATING: %s is out of the battle" if in_area
-					else "%s is out of the battle: you can't rejoin it") % side_name(int(_status.get("pvp_side", -1))),
-					"color": Color(1.0, 0.45, 0.35)})
+			# (Its side still in it: no reinforcement was left for you, bug report 94.)
+			var text := ("SPECTATING: %s is out of the battle" if in_area
+					else "%s is out of the battle: you can't rejoin it") if _side_out() \
+					else "SPECTATING: %s had no reinforcements left for you"
+			out.append({"text": text % side_name(int(_status.get("pvp_side", -1))), "color": Color(1.0, 0.45, 0.35)})
 	elif str(_battle.get("phase", "")) != "ended":
 		out.append({"text": "Battle for %s%s" % [_battle["town"], "" if str(_battle["phase"]) == "live" else " soon"],
 				"color": ACCENT})

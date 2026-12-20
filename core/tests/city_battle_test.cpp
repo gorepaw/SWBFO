@@ -496,7 +496,9 @@ void test_side_out() {
 // Bug report 48: an out side's bots leave the field (they came back at the
 // area's edge, killable, again and again, with no reinforcements left), and
 // no side spawns past the reinforcements it has left. The battle ends, and
-// its players' snapshots say so, the moment one side is left.
+// its players' snapshots say so, the moment one side is left. Bug report
+// 94: a player whose side has none to spare is told so and watches as a
+// spectator at once (they waited on "Spawning..." till it went out).
 void test_out_side_bots() {
     Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
     World world{ground};
@@ -582,14 +584,26 @@ void test_out_side_bots() {
     deploy({&ann, &cy, &dee});
     CHECK(bot.status() == GameClient::Status::connected && server.alive(bot.entity_id()));
     // Bob can't deploy: the bot's in the field, the Rebellion's one
-    // reinforcement.
+    // reinforcement. He's told so (the knock-out's banner), and is back at
+    // once at its staging point, a spectator, on no side; the Rebellion
+    // still fights.
     bob.request_spawn(0, int(setup.posts.size()));
     run(1.0);
-    CHECK(!server.alive(bob.entity_id()) && bob.self().life == Life::waiting);
+    CHECK(bob.player_status().notice.find("no reinforcements left to send in") != std::string::npos);
+    CHECK(bob.player_status().notice.starts_with("Out of the battle for"));
+    CHECK(server.alive(bob.entity_id()) && server.spectating(bob.entity_id()));
+    CHECK(setup.in_area(server.state_of(bob.entity_id())->position));
+    CHECK(server.city_battle()->fighting(0));
     put(bot, {-50, 0, 50});
     run(1.0);
-    CHECK(server.city_battle()->state().fighters[0] == 2);  // (the bot, and Bob on the spawn screen)
-    CHECK(sees(ann, bot.entity_id()));
+    CHECK(server.city_battle()->state().fighters[0] == 1);  // (the bot; Bob sat out)
+    CHECK(sees(ann, bot.entity_id()) && !sees(ann, bob.entity_id()));
+    // He can't pick a side again, nor be put on one.
+    bob.service(net::ServiceRequest::battle_side, "", 0, 0);
+    bob.service(net::ServiceRequest::battle_side, "", 1, 0);
+    run(11.0);  // (past a pick's 10 s)
+    CHECK(server.city_battle()->state().fighters[0] == 1 && server.city_battle()->state().fighters[1] == 1);
+    CHECK(server.spectating(bob.entity_id()));
     // The others take a post each; the Rebellion, none, bleeds out, its bot
     // alive. It leaves the field at once: not moved to the edge, unseen, and
     // never back while the battle runs.
@@ -602,8 +616,8 @@ void test_out_side_bots() {
     run(respawn * 3 + 2);
     CHECK(!server.alive(bot.entity_id()) && !sees(ann, bot.entity_id()) && !sees(cy, bot.entity_id()));
     CHECK(server.city_battle()->state().fighters[0] == 0);
-    // Bob, who was waiting to deploy, is set down outside it (bug report 43).
-    CHECK(server.alive(bob.entity_id()) && !setup.in_area(server.state_of(bob.entity_id())->position));
+    // Bob, sat out already, watches on where he is.
+    CHECK(server.alive(bob.entity_id()) && server.spectating(bob.entity_id()));
     // 48.3: the Republic out, then the Separatists: the Empire's left, and
     // the battle's over that tick, its players told so in their snapshots.
     kill(cy);

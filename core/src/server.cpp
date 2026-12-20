@@ -2413,6 +2413,8 @@ void GameServer::step() {
                 if (!city_spawn_screen(client)) {
                     client.wants_spawn.reset();
                     respawn(client);
+                } else if (reinforcements_fielded(client)) {
+                    sit_out_city_battle(client);  // (none left for them: a spectator now, bug report 94)
                 } else if (!hold_for_reinforcements(client)) {
                     spawn_city_fighter(client);
                 }
