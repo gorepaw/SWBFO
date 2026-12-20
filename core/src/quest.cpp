@@ -753,8 +753,29 @@ const QuestDef* QuestBook::find(std::string_view id) const {
     if (id.starts_with("mission:")) {
         return mission(id);
     }
-    const auto it = index_.find(id);
-    return it == index_.end() ? nullptr : &quests_[it->second];
+    if (const auto it = index_.find(id); it != index_.end()) return &quests_[it->second];
+    for (const auto& quests : elsewhere_) {
+        if (const auto it = quests->find(id); it != quests->end()) return &it->second;
+    }
+    return nullptr;
+}
+
+QuestBook::Elsewhere QuestBook::elsewhere_of(const QuestBook& other, std::string_view planet) {
+    const std::string tag = normalize_planet(planet);
+    Elsewhere out;
+    for (const QuestDef& def : other.quests_) {
+        QuestDef copy = def;
+        if (copy.planet.empty()) copy.planet = tag;
+        for (QuestStep& step : copy.steps) {
+            if (step.planet.empty()) step.planet = tag;
+        }
+        out.emplace(copy.id, std::move(copy));
+    }
+    return out;
+}
+
+void QuestBook::add_elsewhere(std::shared_ptr<const Elsewhere> quests) {
+    if (quests != nullptr && !quests->empty()) elsewhere_.push_back(std::move(quests));
 }
 
 std::vector<std::string> QuestBook::givers() const {

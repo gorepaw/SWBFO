@@ -7,6 +7,9 @@
 #include <numbers>
 #include <format>
 #include <limits>
+#include <map>
+#include <mutex>
+#include <set>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -91,6 +94,79 @@ Ini load_hub_ini(const std::filesystem::path& path) {
         }
     }
     return Ini::parse(own + text);
+}
+
+std::string file_key(const std::filesystem::path& path) {
+    std::error_code ec;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+    return (ec ? path.lexically_normal() : canonical).generic_string();
+}
+
+// A quest file's (or folder's) quests as another planet's (QuestBook::
+// elsewhere_of), one copy for every book that knows them while any does.
+std::shared_ptr<const QuestBook::Elsewhere> shared_elsewhere(const std::filesystem::path& path,
+                                                            const std::string& planet) {
+    static std::mutex mutex;
+    static std::map<std::string, std::weak_ptr<const QuestBook::Elsewhere>> cache;
+    const std::lock_guard lock(mutex);
+    std::weak_ptr<const QuestBook::Elsewhere>& kept = cache[file_key(path) + "|" + planet];
+    if (auto quests = kept.lock()) return quests;
+    QuestBook book;
+    book.load(path);
+    auto quests = std::make_shared<const QuestBook::Elsewhere>(QuestBook::elsewhere_of(book, planet));
+    kept = quests;
+    return quests;
+}
+
+// Bug report 147: the quests every other planet's hub loads, known to this
+// hub's book (QuestBook::add_elsewhere), so a journal's quests from any
+// planet show in the quest log here, with their steps and planets. A hub
+// only knew its own planet's and the shared ones (the Legacy's), so on Naboo
+// Getting Started's were left out of the log (and counted in the wrong
+// pool), though kept and saved. The planets are galaxy.ini's beside the hub
+// (or, for an instance's, in instances/, a folder up); a file only one
+// planet loads is its own, its untagged quests on that planet (Bake's name,
+// as Hub's set_planet has it). `own`: the files this hub loaded itself.
+void add_galaxy_quests(QuestBook& book, const std::filesystem::path& hub_path,
+                       const std::vector<std::filesystem::path>& own) {
+    std::filesystem::path galaxy_path = hub_path.parent_path() / "galaxy.ini";
+    if (!std::filesystem::exists(galaxy_path)) galaxy_path = hub_path.parent_path().parent_path() / "galaxy.ini";
+    if (!std::filesystem::exists(galaxy_path)) return;
+    struct Source {
+        std::string planet;
+        std::vector<std::filesystem::path> files;
+    };
+    std::vector<Source> sources;
+    std::map<std::string, int> planets_loading;  // file_key -> how many planets load it
+    const std::string self = file_key(hub_path);
+    const Ini galaxy = Ini::load(galaxy_path);
+    for (const Ini::Section& s : galaxy.sections()) {
+        const auto hub_file = s.get("Hub");
+        const auto bake = s.get("Bake");
+        if (s.name != "planet" || !hub_file || !bake) continue;
+        const std::filesystem::path other = galaxy_path.parent_path() / *hub_file;
+        if (!std::filesystem::exists(other)) continue;
+        const Ini other_ini = Ini::load(other);
+        const Ini::Section* main = other_ini.section("hub");
+        if (main == nullptr) continue;
+        Source source{std::filesystem::path(*bake).filename().string(), {}};
+        for (const auto& [key, value] : main->values) {
+            if (!same_name(key, "Quests")) continue;
+            const std::filesystem::path file = other.parent_path() / value;
+            ++planets_loading[file_key(file)];
+            source.files.push_back(file);
+        }
+        if (file_key(other) != self) sources.push_back(std::move(source));
+    }
+    std::set<std::string> known;
+    for (const std::filesystem::path& file : own) known.insert(file_key(file));
+    for (const Source& source : sources) {
+        for (const std::filesystem::path& file : source.files) {
+            const std::string key = file_key(file);
+            if (!known.insert(key).second) continue;
+            book.add_elsewhere(shared_elsewhere(file, planets_loading[key] == 1 ? source.planet : std::string()));
+        }
+    }
 }
 
 } // namespace
@@ -843,11 +919,15 @@ HubConfig load_hub(const std::filesystem::path& path) {
     }
     // Quests = a file or a folder of them, repeated (a planet's own, and the
     // Legacy's, which every planet loads: docs/LEGACY.md).
+    std::vector<std::filesystem::path> quest_files;
     for (const auto& [key, value] : main->values) {
         if (same_name(key, "Quests")) {
             hub.quests.load(path.parent_path() / value);
+            quest_files.push_back(path.parent_path() / value);
         }
     }
+    // And every other planet's, known but not offered here (bug report 147).
+    add_galaxy_quests(hub.quests, path, quest_files);
     if (hub.spawns) {
         hub.quests.fit_spawns(*hub.spawns, &hub.spawns_grown);  // the hub's own (untagged) quests; Hub fits its planet's
     }

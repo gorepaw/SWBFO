@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -445,7 +446,22 @@ public:
     // is described from the nearest ("north of Anchorhead").
     void set_towns(std::vector<std::pair<std::string, Vec3>> towns);
 
-    // A quest, or a mission by its id; nullptr if there's none.
+    // Quests another planet's hub knows and this one doesn't (bug report
+    // 147): a journal carries quests from planet to planet, and each is
+    // found (find) wherever its owner is, so it shows in the quest log and
+    // counts in its own pool (Getting Started's), with its steps' planets.
+    // Never offered here (quests() doesn't list them), and nothing here
+    // advances them but steps that are here. elsewhere_of copies `other`'s
+    // quests, tagging those that don't say their planet (a planet's own
+    // file doesn't) with `planet` ("": left as they are); add_elsewhere
+    // adds such a set, those this book has itself left out.
+    using Elsewhere = std::map<std::string, QuestDef, std::less<>>;
+    static Elsewhere elsewhere_of(const QuestBook& other, std::string_view planet);
+    void add_elsewhere(std::shared_ptr<const Elsewhere> quests);
+    const std::vector<std::shared_ptr<const Elsewhere>>& elsewhere() const { return elsewhere_; }
+
+    // A quest, or a mission by its id; nullptr if there's none. Another
+    // planet's (add_elsewhere) after this book's own.
     const QuestDef* find(std::string_view id) const;
     const std::vector<QuestDef>& quests() const { return quests_; }
     // Names of the people who give quests here (local quests'), and who
@@ -690,6 +706,7 @@ private:
 
     std::vector<QuestDef> quests_;
     std::map<std::string, size_t, std::less<>> index_;
+    std::vector<std::shared_ptr<const Elsewhere>> elsewhere_;  // add_elsewhere
     std::string planet_;
     const WorldSpawns* spawns_ = nullptr;
     Vec3 origin_;

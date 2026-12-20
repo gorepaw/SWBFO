@@ -1420,8 +1420,17 @@ void GameServer::send_quest_sync(Client& client) {
         }
     }
     if (quest_book_ != nullptr) {
-        // Every collection this hub knows, open or not (docs/THEMEPARKS.md, T6).
-        for (const QuestDef& def : quest_book_->quests()) {
+        // Every collection this hub knows, open or not (docs/THEMEPARKS.md, T6),
+        // other planets' too (an instance's hub has none of its own: bug report 147).
+        std::vector<const QuestDef*> known;
+        for (const QuestDef& def : quest_book_->quests()) known.push_back(&def);
+        for (const auto& elsewhere : quest_book_->elsewhere()) {
+            for (const auto& [id, def] : *elsewhere) {
+                if (quest_book_->find(id) == &def) known.push_back(&def);
+            }
+        }
+        for (const QuestDef* known_def : known) {
+            const QuestDef& def = *known_def;
             if (def.collection.empty()) continue;
             net::CollectionInfo c;
             c.quest = describe_quest(client, def, nullptr);

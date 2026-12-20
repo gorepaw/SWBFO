@@ -2899,6 +2899,55 @@ void test_naboo_quests() {
     CHECK(hub.quests.open_to(*spy, {}, &imperial_standing));
 }
 
+// Bug report 147: every planet's hub knows the other planets' quests (Getting
+// Started's, each planet's own file's), so a journal's quests from anywhere
+// are in the quest log there, their steps on their planet, and in their own
+// pool; never offered or advanced there. An instance's hub, with none of its
+// own, knows them all.
+void test_other_planets_quests() {
+    const auto root = repo_root();
+    HubConfig theed = load_hub(root / "game" / "hubs" / "theed.ini");
+    theed.quests.set_planet("naboo");  // (as Hub has it)
+    const QuestBook& book = theed.quests;
+    const QuestDef* offworld = book.find("gs_offworld");
+    CHECK(offworld != nullptr && offworld->line == "starter" && offworld->planet == "tatooine" && !book.local(*offworld));
+    if (offworld != nullptr) {
+        for (const QuestStep& step : offworld->steps) CHECK(step.planet == "tatooine" && !book.here(step));
+    }
+    const QuestDef* ledger = book.find("the_valarian_ledger");  // (tatooine_quests.ini's)
+    CHECK(ledger != nullptr && ledger->planet == "tatooine");
+    const QuestDef* arrival = book.find("theed_arrival");  // its own, as they were
+    CHECK(arrival != nullptr && arrival->planet.empty() && book.local(*arrival));
+    CHECK(std::none_of(book.quests().begin(), book.quests().end(),
+                       [](const QuestDef& def) { return def.id == "gs_offworld"; }));
+    const std::vector<std::string> givers = book.givers();
+    CHECK(std::find(givers.begin(), givers.end(), "Ilsa Marn") == givers.end());
+    CHECK(book.offered_by("Ilsa Marn", {}).empty());
+    // Getting Started's under way count in their own pool here too, not
+    // against the journal's twelve.
+    std::vector<QuestProgress> journal;
+    for (const char* id : {"gs_offworld", "gs_architect", "gs_chef", "gs_junk_and_credits", "gs_mission_board"}) {
+        journal.push_back({id, 0, 0, false});
+        CHECK(book.find(id) != nullptr && book.find(id)->line == "starter");
+    }
+    for (int i = 0; i + 1 < max_active_quests; ++i) journal.push_back({std::format("elsewhere_{}", i), 0, 0, false});
+    CHECK(arrival != nullptr && book.can_accept(*arrival, journal));
+    // Nothing here advances a step that's on Tatooine.
+    std::vector<QuestProgress> going = {{"gs_offworld", 1, 0, false}};
+    CHECK(!book.on_event(going, "travel", "offworld").changed && going[0].step == 1);
+    // A copy knows them too (hub_audit's, the tests').
+    const QuestBook copy = book;
+    CHECK(copy.find("gs_offworld") != nullptr && copy.find("gs_offworld")->planet == "tatooine");
+
+    HubConfig ship = load_hub(root / "game" / "hubs" / "instances" / "corvette_rebel.ini");
+    ship.quests.set_planet("dungeon1");
+    CHECK(ship.quests.quests().empty());
+    const QuestDef* first_step = ship.quests.find("legacy_1_the_first_step");
+    CHECK(first_step != nullptr && first_step->planet == "tatooine");
+    const QuestDef* theed_there = ship.quests.find("theed_arrival");
+    CHECK(theed_there != nullptr && theed_there->planet == "naboo" && ship.quests.find("gs_offworld") != nullptr);
+}
+
 // Corellia's quests (Coronet's hub loads the planet's towns and every Legacy
 // file): Part 6, Working for CorSec. The Naboo hand-over names it as Next;
 // each space leg's Skip leads to its ground version, and both versions hand
@@ -4322,6 +4371,7 @@ int main() {
     test_clearing_is_enough();
     test_tatooine_quests();
     test_naboo_quests();
+    test_other_planets_quests();
     test_corellia_quests();
     test_talus_quests();
     test_rori_quests();
