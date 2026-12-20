@@ -57,6 +57,7 @@ constexpr const char* usage = R"(usage:
   bf2tool export-weapon <_lvl_pc dir> <side> <weapon class> -o <imported_assets dir>
   bf2tool export-vehicle <_lvl_pc dir> <side> <vehicle class> -o <out dir> [--map <map>]...
   bf2tool export-map <_lvl_pc dir> <map> -o <out dir> [--mode conquest] [--sky <planet>] [--skip <layer>]...
+                     [--skip-sublevel <name>]...
                      [--death <region>]... [--landing <region>]... [--open <object>]... [--team <post>=<n>]...
                      [--disable <barrier>]... [--drop-boundary <path>]... [--set <object>.<property>=<value>]...
                      [--layer <layer>] [--flag <object>=<0|1|2>]... [--flag-capture <region>=<1|2>]...
@@ -1534,6 +1535,10 @@ int cmd_export_map(const std::vector<std::string>& args) {
     std::string mode_layer;  // --layer: the mode's sublevel by its layer's exact name (lowercase)
     std::string sky_code;
     std::vector<std::string> skipped;
+    // --skip-sublevel: another mode's sublevel by the name its mission script
+    // reads (spa3_campaign), whose layers' names don't say so (spa3_c_turrets,
+    // spa3_swing_camp: bug report 97, kept as era props).
+    std::vector<std::string> skipped_sublevels;
     std::vector<std::string> deaths;
     std::vector<std::string> landings;
     std::vector<std::string> opened;
@@ -1589,6 +1594,8 @@ int cmd_export_map(const std::vector<std::string>& args) {
             sky_code = lowercase(args[i + 1]);
         } else if (args[i] == "--skip") {
             skipped.push_back(args[i + 1]);
+        } else if (args[i] == "--skip-sublevel") {
+            skipped_sublevels.push_back(args[i + 1]);
         } else if (args[i] == "--death") {
             deaths.push_back(args[i + 1]);
         } else if (args[i] == "--landing") {
@@ -2205,6 +2212,9 @@ int cmd_export_map(const std::vector<std::string>& args) {
         if (post_sublevels.contains(hash) || std::any_of(layers.begin(), layers.end(), named_for_other_mode)) {
             modes.insert(hash);
         }
+    }
+    for (const std::string& name : skipped_sublevels) {
+        if (sublevel_hash(name) != mode_sublevel) modes.insert(sublevel_hash(name));
     }
     const auto included_in = [&](const std::string& layer, uint32_t sublevel) {
         if (std::find(skipped.begin(), skipped.end(), layer) != skipped.end()) {
