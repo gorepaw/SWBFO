@@ -3667,6 +3667,12 @@ double SwbfoClient::get_swim_floor(double x, double z, double y) const {
     return floor ? *floor : std::numeric_limits<double>::quiet_NaN();
 }
 
+double SwbfoClient::get_view_floor(double x, double z, double below) const {
+    // For keeping a camera out of the ground and the water: the water is drawn
+    // from above only, so from under its surface a lake looked drained.
+    return world() ? world()->view_floor_at(x, z, below) : 0;
+}
+
 double SwbfoClient::raycast(const godot::Vector3& from, const godot::Vector3& to) const {
     if (!world()) {
         return -1;
@@ -3878,6 +3884,7 @@ void SwbfoClient::_bind_methods() {
                          DEFVAL(1e9));
     ClassDB::bind_method(D_METHOD("get_swim_floor", "x", "z", "y"), &SwbfoClient::get_swim_floor,
                          DEFVAL(std::numeric_limits<double>::infinity()));
+    ClassDB::bind_method(D_METHOD("get_view_floor", "x", "z", "below"), &SwbfoClient::get_view_floor);
     ClassDB::bind_method(D_METHOD("raycast", "from", "to"), &SwbfoClient::raycast);
     ClassDB::bind_method(D_METHOD("lift_at", "feet"), &SwbfoClient::lift_at);
 }

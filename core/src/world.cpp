@@ -862,6 +862,17 @@ std::optional<double> World::swim_floor_at(double x, double z, double y) const {
     return std::nullopt;
 }
 
+double World::view_floor_at(double x, double z, double below) const {
+    const double ground = ground_at(x, z, below, 0).height;
+    double floor = ground > void_height / 2 ? ground : terrain_.height_at(x, z);
+    if (const std::optional<double> surface = terrain_.water_at(x, z)) {
+        if (!terrain_.cut_at(x, z) && below >= terrain_.height_at(x, z) - under_bed) {
+            floor = std::max(floor, *surface);
+        }
+    }
+    return floor;
+}
+
 World::Ground World::ground_at(double x, double z, double y, double step_up) const {
     const double reach = y + step_up;
     Ground best;

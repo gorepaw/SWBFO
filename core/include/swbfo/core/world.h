@@ -179,6 +179,14 @@ public:
     static constexpr double under_bed = 2;
     std::optional<double> swim_floor_at(double x, double z,
                                         double y = std::numeric_limits<double>::infinity()) const;
+    // The lowest a viewpoint (a camera) may be at (x, z) from `below` down:
+    // the highest surface under `below` (as ground_at, the terrain if
+    // nothing), or the water's surface over it, deep or shallow. The water is
+    // drawn from above only, so a camera under its surface sees none: it
+    // sat a swimmer's swim_depth over the swim floor, under the surface, and
+    // swimmers were seen lying on a dry lake bed. Not in a cave deep under the
+    // bed (as swim_floor_at), nor where the terrain's cut away.
+    double view_floor_at(double x, double z, double below) const;
     // The surface a character with feet at `y` stands on at (x, z): the
     // highest floor or terrain at most `step_up` above its feet, or the
     // swim floor of deep water over the terrain (which holds up anyone under

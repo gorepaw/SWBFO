@@ -3200,7 +3200,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		var pivot := target + Vector3.UP * height
 		var at := pivot + look * Vector3(0, 0.3, distance)
 		if not bool(_battlefield.get("is_space", false)):
-			at.y = maxf(at.y, _client.get_ground_height(at.x, at.z, pivot.y) + 0.5)
+			at.y = maxf(at.y, _view_floor(at.x, at.z, pivot.y) + 0.5)
 		_camera.global_position = at
 		_camera.look_at(pivot + look * Vector3(0, 0, -10), Vector3.UP)
 		return
@@ -3236,9 +3236,19 @@ func _update_camera(target: Vector3, delta: float) -> void:
 	var offset := Vector3(CAMERA_SHOULDER, 0.3, CAMERA_DISTANCE) * (_camera_distance / CAMERA_DISTANCE)
 	var position := pivot + basis * offset
 	if not bool(_battlefield.get("is_space", false)):
-		position.y = maxf(position.y, _client.get_ground_height(position.x, position.z, pivot.y) + 0.4)
+		position.y = maxf(position.y, _view_floor(position.x, position.z, pivot.y) + 0.4)
 	_camera.global_position = position
 	_camera.look_at(pivot + basis * Vector3(CAMERA_SHOULDER, 0, -10), Vector3.UP)
+
+
+# The lowest the camera may be at (x, z): over the ground under `below`, and
+# over the water's surface there, which is drawn from above only (from under
+# it a lake looked drained, swimmers lying on its bed, as when looking up
+# while swimming).
+func _view_floor(x: float, z: float, below: float) -> float:
+	if _client.has_method("get_view_floor"):
+		return float(_client.get_view_floor(x, z, below))
+	return float(_client.get_ground_height(x, z, below))
 
 
 # A shot's recoil: the weapon's degrees kick the player's aim up (a little

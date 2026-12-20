@@ -428,6 +428,9 @@ public:
     // The ground at (x, z) under height `below` (by default, the highest).
     double get_ground_height(double x, double z, double below) const;
     double get_swim_floor(double x, double z, double y = std::numeric_limits<double>::infinity()) const;
+    // The lowest a camera may be at (x, z) under `below`: the ground there or the
+    // water's surface over it (World::view_floor_at).
+    double get_view_floor(double x, double z, double below) const;
     // Where along from..to (0..1) the segment first hits the world (terrain,
     // buildings, a map's props), as a shot would; -1 if nothing.
     double raycast(const godot::Vector3& from, const godot::Vector3& to) const;

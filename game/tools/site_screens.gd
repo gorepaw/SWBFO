@@ -476,6 +476,11 @@ func _battle_shot(client: Object) -> void:
 		var ground := float(client.get_ground_height(eye.x, eye.z, eye.y + 0.5))
 		if eye.y - ground < 0.6:
 			continue
+		# Over the water's surface: it's drawn from above only, and from a
+		# swimmer's chest height, under it, the lake looked drained, its
+		# swimmers lying on the bed.
+		if client.has_method("get_view_floor"):
+			eye.y = maxf(eye.y, float(client.get_view_floor(eye.x, eye.z, eye.y + 0.5)) + 0.6)
 		if not _clear(client, eye, chest) or not _clear(client, chest, eye):
 			continue
 		if c[3] and foe != null and not _clear(client, eye, (foe as Vector3) + Vector3.UP * 1.2):

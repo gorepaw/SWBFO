@@ -906,6 +906,30 @@ void test_water() {
     const World::Ground g = world.ground_at(-60, 50, -2, 0.5);  // on the bed: floats up
     CHECK(g.water && near(g.height, 3 - World::swim_depth));
     CHECK(!world.ground_at(-20, 50, 2, 0.5).water && near(world.ground_at(-20, 50, 2, 0.5).height, 2));
+    // Swimming is exactly where the water's drawn (its surface over the
+    // ground, as the client draws both) at least swim_depth deep: across the
+    // shore, each 0.25 m, the swimmer's feet swim_depth under that surface.
+    int swum_points = 0;
+    for (double x = 0; x >= -100; x -= 0.25) {
+        const std::optional<double> surface = lake.water_at(x, 50);
+        const std::optional<double> feet = world.swim_floor_at(x, 50);
+        CHECK(feet.has_value() == (surface && *surface - lake.height_at(x, 50) > World::swim_depth));
+        if (feet) {
+            ++swum_points;
+            CHECK(near(*surface - *feet, World::swim_depth, 1e-9));
+        }
+    }
+    CHECK(swum_points > 100);
+    // A camera keeps over the water's surface, deep or shallow, which is drawn
+    // from above only: at a swimmer's chest (1.15 m over its feet, a camera's
+    // height over the ground it was kept from) it was under the surface, and
+    // saw swimmers lying on a dry lake bed.
+    CHECK(near(world.view_floor_at(-5, 50, 10), 3.5));       // dry: the ground
+    CHECK(near(world.view_floor_at(-20, 50, 10), 3));        // wading: the surface, not the bed
+    CHECK(near(world.view_floor_at(-60, 50, 10), 3));        // deep: the surface, not the swim floor
+    CHECK(*swim + 1.15 < world.view_floor_at(-60, 50, *swim + 1.6));
+    CHECK(near(world.view_floor_at(-94, 11, 10), 5));        // the pond's higher surface
+    CHECK(world.view_floor_at(-60, 50, -10) < 0);            // a cave deep under the bed: not the lake's
 
     // Walking in from the shore (facing game -x: yaw +90 degrees), sprinting:
     // in deep water it swims at the swim floor, at swim speed, not sprinting.

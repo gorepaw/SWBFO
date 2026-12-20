@@ -1,8 +1,10 @@
 # Stage 13 check: Naboo's water. A hosted session on Naboo (Theed's hub)
-# with a new character on Lake Paonga's shore south-east of Moenia, walking
+# with a new character on Lake Paonga's shore south of Moenia, walking
 # west into it: the lake (its terrain's water table at 3 m) is drawn, and
 # the character swims in it, its feet core::World::swim_depth under the
-# surface, slower than it walks, rather than walking the riverbed.
+# surface, slower than it walks, rather than walking the riverbed. Looking
+# up while it swims, the camera stays over the surface (the water is drawn
+# from above only: from under it the lake looked drained).
 # Screenshots go to the path in SWBFO_SHOTS (if set), as <path>NN.png.
 #
 #   <godot> --path game --script res://tests/stage13_water_test.gd
@@ -10,8 +12,8 @@ extends SceneTree
 
 const GameSession = preload("res://scenes/game_session.gd")
 
-const SHORE := Vector2(5362, -5520)  # Galaxies x z: dry, a gentle slope down to the west
-const LAKE := Vector2(5300, -5520)   # 3 m and more of water over the bed
+const SHORE := Vector2(4952, -5836)  # Galaxies x z: dry, a gentle slope down to the west
+const LAKE := Vector2(4890, -5836)   # 3 m and more of water over the bed
 const SURFACE := 3.0
 const SWIM_DEPTH := 1.3  # core::World::swim_depth
 
@@ -89,6 +91,14 @@ func _process(_delta: float) -> bool:
 			elif _frames - _phase_frame > 1200:
 				_fail("never swam; at (%.1f, %.2f, %.1f), swim floor %s" % [at.x, pos.y, at.y, str(floor_y)])
 		2:
+			# Looking up as far as it goes: the camera swings down toward the water.
+			_session._pitch = 0.6
+			if _frames - _phase_frame > 20:
+				var eye: Vector3 = _session._camera.global_position
+				if eye.y < SURFACE + 0.3:
+					_fail("looking up, the camera at %.2f m: under the surface (%.1f m)" % [eye.y, SURFACE])
+				if _frames - _phase_frame == 21:
+					print("Looking up while swimming: the camera at %.2f m, over the %.1f m surface" % [eye.y, SURFACE])
 			if _frames - _phase_frame == 30 or _frames - _phase_frame == 90:
 				_screenshot()
 			if _frames - _phase_frame > 100:
