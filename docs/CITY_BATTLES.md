@@ -1,6 +1,6 @@
 # City Battles: Conquest in the Open World
 
-**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client), C4 (bots), C5 (ships on the ground), C6 (ground vehicles at the posts), C7 (bot pilots), C8 (capital ships over the big cities: placed, solid, drawn, their hangars spawn points) and C9 (their systems, turrets and bot strikers) are in. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). On each planet, one Galaxies town at a time is always a four-way battlefield, the next starting as one ends (bug report 63; it was every half hour). Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
+**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client), C4 (bots), C5 (ships on the ground), C6 (ground vehicles at the posts), C7 (bot pilots), C8 (capital ships over the big cities: placed, solid, drawn, their hangars spawn points) and C9 (their systems, turrets and bot strikers) are in. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield (back to that on 2026-12-20, after a few days of back-to-back battles from bug report 63). Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
 
@@ -10,7 +10,7 @@ Anything marked **proposal** is a number or rule of ours: a starting value, to b
 
 The user's choices (2026-12-13):
 
-1. **A battle every half hour on each planet,** at :00 and :30, in one of its towns at random. Since bug report 63 (2026-12-18): **always one on each planet,** the next starting as one ends.
+1. **A battle every half hour on each planet,** at :00 and :30, in one of its towns at random. Bug report 63 (2026-12-18) made it **always one on each planet,** the next starting as one ends; the user put it back to every half hour on 2026-12-20.
 2. **The town's people and terminals disappear** for the battle and come back after.
 3. **Eight command posts,** in and around the town.
 4. **Four sides,** each against the other three: Rebellion, Empire, Republic, Separatists. **150 reinforcements each.**
@@ -52,10 +52,11 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 
 ### Schedule
 
-- **Always one on** (bug report 63; it was at every :00 and :30 UTC, on a planet with a player on it): each planet with city battles (`CityBattleInterval` above 0; the number is no longer a period) starts one at start-up, players on or not, and the next as soon as one ends, its results shown (`Hub::update_city_battle`). Working out a town's posts takes a few seconds on a thread; a town where none can be placed is passed over for a minute. A battle starts with a 30 s warning to the planet ("A battle for Theed begins in 30 seconds!"; `city_battle_warning`, it was 60 s). Its posts appear and its people leave when it goes live. The town that was fought for opens again as its battle ends (its people back, its services working), and the next town's close as its battle is announced.
-- **The town:** any of the planet's hub towns at random, not the last one again where the planet has more than one; a planet with one has it again and again. Its posts and staging points are the same every time, the sides handed round them.
-- **The next one on the map** (bug report 24): the next battle's town is picked as one starts (not the one being fought for), and every client on the planet is told it (a snapshot field sent every 5 s), as starting when the one on ends. While no battle is on (only the seconds between two, now), the map rings its area faintly and names it ("Next battle: Coronet, starting"; with a start more than a minute off, its time on the player's clock, "Next battle: Coronet, 14:30"), and lists it with the battle terminals.
-- **Abandoned:** with no player in the battle area for 10 minutes, the fighting dies down: the battle ends with no winner, and the next starts (in another town, where there is one). Without this, a battle nobody visits would never end, and no other could start on its planet. **proposal**
+- On the wall clock (UTC), at every :00 and :30, each planet with at least one player on it and no battle going starts one (`CityBattleInterval`, 1800 s; `Hub::update_city_battle`). It was back to back from bug report 63 (2026-12-18) to 2026-12-20, when the user put the half hour back. A battle starts with a 60 s warning to the planet ("A battle for Theed begins in 60 seconds!"). Its posts appear and its people leave when it goes live, and they come back as it ends.
+- **The town:** any of the planet's hub towns at random, not the last one again where the planet has more than one. Its posts and staging points are the same every time, the sides handed round them.
+- **The next one on the map** (bug report 24): the next slot's town is picked as the slot before passes (not the one being fought for), and every client on the planet is told it and how long until the slot (a snapshot field sent every 5 s). While no battle is on, the map rings its area faintly and names it with its start time on the player's clock ("Next battle: Coronet, 14:30"), and lists it with the battle terminals. A battle still going at the slot holds it.
+- **Abandoned:** with no player in the battle area for 10 minutes, the fighting dies down: the battle ends with no winner. Without this, a battle nobody visits would never end, and no other could start on its planet. **proposal**
+- **Called off by an admin:** an admin's End key (asked first, "End the city battle?") sends `/citybattle cancel`, which ends the battle at once as an abandoned one ends: no winner, its results shown, then the town opens again. The next waits for its slot.
 
 ### The area
 

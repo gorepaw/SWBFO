@@ -5077,6 +5077,8 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
             tell(knock_out_city_side(command.text.substr(4)));  // (bug report 88: trying a side's knock-out)
         } else if (command.text.starts_with("hold ")) {
             tell(hold_planet_command(command.text.substr(5)));  // (bug report 127: trying planet control)
+        } else if (command.text == "cancel") {
+            tell(cancel_city_battle());  // (the End key's, after its confirmation)
         } else if (!on_city_battle_request) {
             tell("There are no city battles here.");
         } else {

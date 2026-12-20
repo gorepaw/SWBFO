@@ -25,6 +25,7 @@ const BankScreen = preload("res://ui/bank_screen.gd")
 const KeypadScreen = preload("res://ui/keypad_screen.gd")
 const InfoTerminalScreen = preload("res://ui/info_terminal_screen.gd")
 const WelcomeScreen = preload("res://ui/welcome_screen.gd")
+const ConfirmScreen = preload("res://ui/confirm_screen.gd")
 const SlotMachineScreen = preload("res://ui/slot_machine_screen.gd")
 const RouletteScreen = preload("res://ui/roulette_screen.gd")
 const SabaccScreen = preload("res://ui/sabacc_screen.gd")
@@ -135,6 +136,9 @@ var _info_screen: InfoTerminalScreen
 # A new character's welcome (once a character: _maybe_welcome), and its name
 # (game_session sets it), and how long it's been in the world this time.
 var _welcome_screen: WelcomeScreen
+# A yes-or-no question (open_confirm): what Yes does, while it's up.
+var _confirm_screen: ConfirmScreen
+var _on_confirm := Callable()
 var character_name := ""
 var _welcome_wait := 0.0
 const WELCOMED_FILE := "user://welcomed.cfg"
@@ -411,6 +415,16 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_welcome_screen.closed.connect(close_all_screens)
 	layer.add_child(_welcome_screen)
 
+	_confirm_screen = ConfirmScreen.new(art)
+	_confirm_screen.visible = false
+	_confirm_screen.confirmed.connect(func() -> void:
+		var then := _on_confirm
+		_on_confirm = Callable()
+		if then.is_valid():
+			then.call())
+	_confirm_screen.closed.connect(close_all_screens)
+	layer.add_child(_confirm_screen)
+
 	_slot_screen = SlotMachineScreen.new(art)
 	_slot_screen.visible = false
 	_slot_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
@@ -642,6 +656,7 @@ func is_any_screen_open() -> bool:
 			or (_keypad_screen != null and _keypad_screen.visible) \
 			or (_info_screen != null and _info_screen.visible) \
 			or (_welcome_screen != null and _welcome_screen.visible) \
+			or (_confirm_screen != null and _confirm_screen.visible) \
 			or (_slot_screen != null and _slot_screen.visible) \
 			or (_roulette_screen != null and _roulette_screen.visible) \
 			or (_sabacc_screen != null and _sabacc_screen.visible) \
@@ -997,6 +1012,14 @@ func _maybe_welcome(client: Object, delta: float) -> void:
 	_welcome_screen.open_welcome()
 
 
+# A yes-or-no question over everything else (ConfirmScreen); `on_yes` is
+# called if Yes is picked. The caller frees the mouse.
+func open_confirm(title: String, message: String, yes_label: String, on_yes: Callable) -> void:
+	_hide_all_screens()
+	_on_confirm = on_yes
+	_confirm_screen.open_confirm(title, message, yes_label)
+
+
 # The professions a player sees (the planner's): not one with an Unlock
 # quest (the Force, docs/JEDI.md) till it's open to them, so a new player
 # isn't shown it (the user's rule, 2026-12-16). Open: its pool is there
@@ -1349,6 +1372,8 @@ func _hide_all_screens() -> bool:
 		_info_screen.visible = false
 	if _welcome_screen != null:
 		_welcome_screen.visible = false
+	if _confirm_screen != null:
+		_confirm_screen.visible = false
 	if _slot_screen != null:
 		_slot_screen.visible = false
 	if _roulette_screen != null:

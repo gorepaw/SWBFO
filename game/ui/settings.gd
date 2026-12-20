@@ -79,6 +79,8 @@ const ACTIONS := [
 	# admin's screen saved full size and sent for the website (no one else's).
 	["hide_hud", "Hide HUD", KEY_F10],
 	["site_screenshot", "Website Screenshot (admins)", KEY_F11],
+	# An admin calls off the planet's city battle (asked first; the server checks too).
+	["end_city_battle", "End City Battle (admins)", KEY_END],
 ]
 
 var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"

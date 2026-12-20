@@ -520,6 +520,20 @@ std::string GameServer::knock_out_city_side(const std::string& wanted) {
     return std::format("{} is out of reinforcements.", name);
 }
 
+std::string GameServer::cancel_city_battle() {
+    if (!city_battle_) return "There's no city battle on.";
+    if (city_battle_->state().phase == CityPhase::ended) return "That battle is over already.";
+    const std::string town = city_battle_->setup().town_name;
+    say(std::format("city battle: {} called off by an admin", town));
+    for (const Client& c : clients_) {
+        if (is_player(c)) notify(c.entity, std::format("The battle for {} has been called off.", town));
+    }
+    std::vector<CityBattleEvent> events;
+    city_battle_->abandon(events);
+    city_battle_events(events);
+    return std::format("The battle for {} is called off.", town);
+}
+
 bool GameServer::aboard_city_ship(Vec3 p) const {
     return std::any_of(city_ships_.begin(), city_ships_.end(), [&](const CityShip& s) { return !s.gone && s.ship.contains(p); });
 }

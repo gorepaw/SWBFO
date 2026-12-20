@@ -919,6 +919,10 @@ func _input(event: InputEvent) -> void:
 		_site_screenshot()
 		get_viewport().set_input_as_handled()
 		return
+	if event.is_action_pressed("end_city_battle") and not event.is_echo() and not rebinding \
+			and (_pause_menu == null or not _pause_menu.visible) and _ask_end_city_battle():
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("bug_screenshot") and not event.is_echo() and _pause_menu != null \
 			and not _pause_menu.visible:
 		var shot := _bug_screenshot()  # (before the menu covers it)
@@ -1669,6 +1673,25 @@ func _keep_hud_hidden() -> void:
 	if camera != null and (camera.cull_mask & TeamTags.LAYER) != 0:
 		camera.cull_mask &= ~TeamTags.LAYER
 		_hud_cameras.append(camera)
+
+
+# End (an admin's): the planet's city battle called off, asked first (the
+# server checks they're an admin too). Anyone else's does nothing. True if
+# it was an admin's.
+func _ask_end_city_battle() -> bool:
+	if _client == null or _hub_ui == null or _client.get_status() != "connected" \
+			or not bool(_client.get_player_status().get("admin", false)):
+		return false
+	var battle: Dictionary = ClientLists.dict(_client, &"get_city_battle") if _client.get_match().is_empty() else {}
+	if battle.is_empty() or str(battle.get("phase", "")) == "ended":
+		_local_notice("There's no city battle on to end.")
+		return true
+	var town := str(battle.get("town", ""))
+	_hub_ui.open_confirm("END THE CITY BATTLE?",
+			"The battle for %s ends now, with no winner. The next one starts at the next :00 or :30." % town,
+			"End Battle", func() -> void: _client.send_chat("/citybattle cancel"))
+	_capture_mouse(false)
+	return true
 
 
 # F11: the screen as it is, full size: saved as a PNG in the user folder,

@@ -126,9 +126,9 @@ struct HubConfig {
     std::vector<HubTown> towns;  // the hub's own town first
     std::vector<MapZone> zones;  // T9: [zone]s (the Quarantine Zone)
     std::vector<MapGate> gates;  // docs/DUNGEONS.md: [gate]s (the Death Watch Bunker's doors)
-    // City battles (docs/CITY_BATTLES.md): CityBattleInterval above 0, the
-    // planet always has one on, in a town at random, the next starting as
-    // one ends (bug report 63: no longer every this many seconds). 0: none.
+    // City battles (docs/CITY_BATTLES.md): one starts in a town at random
+    // every this many seconds of the wall clock (CityBattleInterval; 1800:
+    // at :00 and :30), on a planet with players and none going. 0: none.
     double city_battle_interval = 0;
     // An instance's hub (Instance = yes, docs/DUNGEONS.md, E1: the Corvette's
     // ship): no war terminal needed.
@@ -556,9 +556,9 @@ private:
     };
     std::optional<CityPlanning> city_planning_;
     size_t last_city_town_ = SIZE_MAX;
-    double city_retry_at_ = 0;  // a town's posts not worked out: none set up till then
-    // The next battle's town (bug report 24), picked as one starts and shown
-    // on the map; SIZE_MAX: none yet.
+    int64_t city_slot_ = -1;
+    // The next slot's town (bug report 24), picked as the last slot passes
+    // and shown on the map; SIZE_MAX: none yet.
     size_t next_city_town_ = SIZE_MAX;
     void plan_next_city_battle();
     void update_city_battle();

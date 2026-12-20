@@ -2452,10 +2452,12 @@ private:
     uint32_t next_client_ = 1000;
 };
 
-// The hub's schedule (bug report 63): a battle always on, players or not,
-// the next as soon as one ends (a planet with one town: that one again),
-// announced under a minute ahead; the town's people gone for it and back
-// after; a battle going holding the next however long it runs.
+// The hub's schedule (every half hour again, 2026-12-20, after bug report
+// 63's back-to-back ones): none at start-up or on a planet without players,
+// one on the next half hour with a player on (a minute's warning), the
+// town's people gone for it and back after, a battle going holding the next
+// slot, and none between slots once it's over. An admin's cancel ends it
+// with no winner, and the next waits for its slot.
 void test_hub_schedule() {
     Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
     World world{ground};
@@ -2504,16 +2506,14 @@ void test_hub_schedule() {
             run(0.1);
         }
     };
-    // At start-up, with no players: a battle for Alpha all the same (once
-    // its posts are worked out, on a thread of their own), with no wait for
-    // a slot, announced under a minute ahead.
-    run(0.2);
-    wait_for_battle();
-    CHECK(server.city_battle() && server.city_battle()->setup().town_name == "Alpha");
-    if (!server.city_battle()) return;
-    CHECK(server.city_battle()->setup().posts.size() == 8);
-    CHECK(server.city_battle()->setup().warning > 0 && server.city_battle()->setup().warning < 60);
-    CHECK(server.war_zone({0, 0, 0}) && !server.war_zone({190, 0, 190}));
+    // At start-up: none. No players: the half hour passes with none.
+    run(0.5);
+    CHECK(server.city_battle() == nullptr);
+    wall += 1800;
+    run(0.5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    run(0.5);
+    CHECK(server.city_battle() == nullptr);
     player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
     run(1.0);
     CHECK(player->status() == GameClient::Status::connected);
@@ -2521,30 +2521,54 @@ void test_hub_schedule() {
         const auto remotes = player->remotes();  // (a copy: one, not two, to walk)
         return std::any_of(remotes.begin(), remotes.end(), [](const net::EntityState& r) { return r.look > 0; });
     };
+    CHECK(sees_vendor());
+    // The next half hour: a battle for Alpha (once its posts are worked
+    // out, on a thread of their own), a minute's warning, its people gone.
+    wall += 1800;
+    run(0.2);
+    wait_for_battle();
+    CHECK(server.city_battle() && server.city_battle()->setup().town_name == "Alpha");
+    if (!server.city_battle()) return;
+    CHECK(server.city_battle()->setup().posts.size() == 8);
+    CHECK(near(server.city_battle()->setup().warning, 60));
+    CHECK(server.war_zone({0, 0, 0}) && !server.war_zone({190, 0, 190}));
+    run(0.5);
     CHECK(!sees_vendor() && player->city_battle() && player->city_battle()->phase == CityPhase::forming);
-    // Still going hours on: none other starts, and an admin can't start one.
+    // Still going at the next half hour, and hours on: none other starts,
+    // and an admin can't start one.
     const CityBattle* first = server.city_battle();
     wall += 3 * 1800;
     run(0.5);
     CHECK(server.city_battle() == first);
     CHECK(server.on_city_battle_request && server.on_city_battle_request("").starts_with("A battle is on"));
-    // Over: the next is set up at once, for Alpha again (the planet's only
-    // town). Between the two its people are back and its services open.
+    // Over: its people come back, and no other starts till the next slot.
     const CityBattleSetup first_setup = first->setup();
     server.end_city_battle();
-    run(0.01);  // (one tick)
+    run(0.5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    run(0.5);
     CHECK(server.city_battle() == nullptr && !server.war_zone({0, 0, 0}));
-    CHECK(server.on_city_battle_request("").starts_with("A battle for Alpha is being set up"));
-    for (int i = 0; i < 15; ++i) {  // (the server and the player, not the hub: the next not begun)
-        now += 1.0 / 30.0;
-        server.update(now);
-        player->update(now);
-    }
     CHECK(sees_vendor() && !player->city_battle());
+    wall += 1800;
     wait_for_battle();
     CHECK(server.city_battle() && server.city_battle()->setup().town_name == "Alpha");
-    run(0.5);
-    CHECK(!sees_vendor() && player->city_battle());
+    // An admin's cancel: ended at once with no winner (its results shown,
+    // then taken down); the next not till the slot after.
+    CHECK(server.cancel_city_battle().starts_with("The battle for Alpha is called off"));
+    CHECK(server.city_battle() && server.city_battle()->state().phase == CityPhase::ended &&
+          server.city_battle()->state().winner == -1);
+    CHECK(server.cancel_city_battle().starts_with("That battle is over"));
+    for (int i = 0; i < 40 && server.city_battle() != nullptr; ++i) run(1.0);
+    CHECK(server.city_battle() == nullptr);
+    CHECK(server.cancel_city_battle().starts_with("There's no city battle"));
+    run(1.0);
+    CHECK(server.city_battle() == nullptr && sees_vendor());
+    // An admin starts one by name; a name that isn't a town's, none.
+    CHECK(server.on_city_battle_request("nowhere").starts_with("No town"));
+    CHECK(server.on_city_battle_request("alp").starts_with("A battle for Alpha"));
+    CHECK(server.on_city_battle_request("").starts_with("A battle for Alpha is being set up"));
+    wait_for_battle();
+    CHECK(server.city_battle() && server.city_battle()->setup().town_name == "Alpha");
     // Bug report 41: every battle for a town has the same posts, where they
     // were, named the same, and the same four staging points (only which
     // side starts from which may change). Alpha's file places none: both
@@ -2562,17 +2586,16 @@ void test_hub_schedule() {
                               [&](const Vec3& was) { return same_spot(point, was); }));
         }
         server.end_city_battle();
-        run(0.01);
+        run(0.5);
+        CHECK(server.on_city_battle_request("alp").starts_with("A battle for Alpha"));
         wait_for_battle();
         CHECK(server.city_battle() && server.city_battle()->setup().town_name == "Alpha");
     }
 }
 
-// Bug reports 24 and 63: the next battle's town picked ahead (not the one
-// being fought for) and sent for the map, starting as the one on ends. One
-// ending on its own, its results shown,
-// the next starts at once in the other town: the old town's services open
-// again and the new one's close; and the one after is back in the first.
+// Bug report 24: the next slot's town picked ahead and sent for the map;
+// the slot's battle is for it, and the one after for another, a half hour
+// on.
 void test_hub_next_battle() {
     Heightfield ground{1201, 1.0, -600, -600, std::vector<float>(1201 * 1201, 0.0f)};
     World world{ground};
@@ -2617,51 +2640,27 @@ void test_hub_next_battle() {
             if (player) player->update(now);
         }
     };
-    const auto wait_for_battle = [&] {
-        for (int i = 0; i < 600 && server.city_battle() == nullptr; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            run(0.1);
-        }
-    };
     player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
-    run(1.0);
-    CHECK(player->status() == GameClient::Status::connected);
-    wait_for_battle();
-    CHECK(server.city_battle() != nullptr);
-    if (!server.city_battle()) return;
-    const std::string first = server.city_battle()->setup().town_name;
-    const bool is_alpha = first == "Alpha";
-    const std::string other = is_alpha ? "Beta" : "Alpha";
-    const Vec3 here = is_alpha ? alpha.center : beta.center;
-    const Vec3 there = is_alpha ? beta.center : alpha.center;
-    CHECK(server.war_zone(here) && !server.war_zone(there));
     run(6.0);  // (sent every 5 s)
-    const auto next = player->next_city_battle();
-    CHECK(next && next->town == other);
-    CHECK(next && near(next->center.x, there.x) && next->area_radius >= 200);
-    CHECK(next && next->starts_in < 60);  // (as the one on ends)
-    // Its warning, then the fight left to itself till it's over (the posts'
-    // holders bleeding the others out, or ten minutes with nobody near).
-    for (int i = 0; i < 800 && server.city_battle()->state().phase != CityPhase::ended; ++i) run(1.0);
-    CHECK(server.city_battle()->state().phase == CityPhase::ended);
-    // Its results shown (the town still closed), then it's over and the
-    // town opens again; the next is in the other town, at once.
-    run(5.0);
-    CHECK(server.city_battle() && server.city_battle()->state().phase == CityPhase::ended && server.war_zone(here));
-    for (int i = 0; i < 900 && server.city_battle() && server.city_battle()->setup().town_name == first; ++i) {
-        run(1.0 / 30.0);
+    CHECK(player->status() == GameClient::Status::connected);
+    CHECK(server.city_battle() == nullptr);
+    const auto first = player->next_city_battle();
+    CHECK(first && (first->town == "Alpha" || first->town == "Beta"));
+    if (!first) return;
+    const bool is_alpha = first->town == "Alpha";
+    CHECK(near(first->center.x, is_alpha ? -150 : 150) && first->area_radius >= 200);
+    CHECK(first->starts_in >= 1690 && first->starts_in <= 1700);  // (to the next half hour)
+    // The half hour: its battle is there, and the next is elsewhere, in a half hour.
+    wall += 1700;
+    for (int i = 0; i < 600 && server.city_battle() == nullptr; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        run(0.1);
     }
-    CHECK(!server.war_zone(here));
-    wait_for_battle();
-    CHECK(server.city_battle() && server.city_battle()->setup().town_name == other);
-    CHECK(server.war_zone(there) && !server.war_zone(here));
-    // And the one after that is back in the first (not the last one again).
-    server.end_city_battle();
-    run(0.01);
-    CHECK(!server.war_zone(here) && !server.war_zone(there));
-    wait_for_battle();
-    CHECK(server.city_battle() && server.city_battle()->setup().town_name == first);
-    CHECK(server.war_zone(here) && !server.war_zone(there));
+    CHECK(server.city_battle() && server.city_battle()->setup().town_name == first->town);
+    run(0.5);
+    const auto second = player->next_city_battle();
+    CHECK(second && second->town == (is_alpha ? "Beta" : "Alpha"));
+    CHECK(second && second->starts_in >= 1790 && second->starts_in <= 1800);
 }
 
 // C4, the bots: eight a side join once a battle's live with a player near,

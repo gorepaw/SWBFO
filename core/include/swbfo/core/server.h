@@ -946,6 +946,11 @@ public:
     // the side's reinforcements gone, so it's knocked out (and its ship
     // with it). Says what it did.
     std::string knock_out_city_side(const std::string& side);
+    // An admin's `/citybattle cancel` (the End key, with a confirmation):
+    // the battle called off, ended with no winner as an abandoned one is
+    // (its results shown, then the hub takes it down; the next in the next
+    // half hour's slot). Everyone on the planet is told. Says what it did.
+    std::string cancel_city_battle();
     // Over and its result shown (CityBattle::finished): the hub takes it down.
     void end_city_battle();
     // The next one (bug report 24), as the hub has picked it: its town
