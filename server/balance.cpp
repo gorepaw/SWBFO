@@ -704,6 +704,83 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             }
         };
 
+        // --space-trace, 20 times a second: each fighter flown off a pad in
+        // its own capital ship until it's out of the ship's box (bug reports
+        // 100 and 111: bots scraped along their hangar's walls and left it at
+        // a tenth of their health, or blew up): what it kept of its health,
+        // how long it took, and the pads that cost the most.
+        struct Launch {
+            float start = 0, least = 0;
+            core::Vec3 pad{};
+            double at = 0;
+        };
+        struct LaunchTally {
+            int launches = 0, cleared = 0, lost = 0, scraped = 0;  // scraped: cleared with under 90% left
+            double kept = 0, least_kept = 1, seconds = 0;          // over `cleared`
+            std::map<std::pair<int, int>, std::pair<int, double>> pads;  // pad x z -> launches, health lost
+        };
+        std::array<LaunchTally, 2> launch_tally{};
+        std::map<uint32_t, Launch> launching;  // vehicle -> its launch, under way
+        const auto trace_launches = [&] {
+            const auto& classes = field.vehicles;
+            std::set<uint32_t> seen;
+            for (const core::net::VehicleState& v : server.vehicles()) {
+                if ((v.team != 0 && v.team != 1) || size_t(v.vehicle) >= classes.size() ||
+                    classes[v.vehicle].kind != core::VehicleKind::flyer) {
+                    continue;
+                }
+                const auto ship = std::find_if(field.space_ships.begin(), field.space_ships.end(),
+                                               [&](const core::CapitalShip& s) { return s.team == v.team; });
+                if (ship == field.space_ships.end()) continue;
+                LaunchTally& t = launch_tally[size_t(v.team)];
+                const auto it = launching.find(v.id);
+                if (it == launching.end()) {
+                    if (v.alive && v.driver != 0 && (v.flags & core::net::VehicleState::flag_grounded) &&
+                        ship->contains(v.position)) {
+                        launching[v.id] = {v.health, v.health, v.position, trace_clock};
+                        seen.insert(v.id);
+                    }
+                    continue;
+                }
+                seen.insert(v.id);
+                Launch& l = it->second;
+                auto& pad = t.pads[{int(std::lround(l.pad.x)), int(std::lround(l.pad.z))}];
+                if (!v.alive || v.health <= 0) {
+                    ++t.launches;
+                    ++t.lost;
+                    ++pad.first;
+                    pad.second += 1;
+                    launching.erase(it);
+                    continue;
+                }
+                if (v.driver == 0) {  // (got out: not a launch)
+                    launching.erase(it);
+                    continue;
+                }
+                l.least = std::min(l.least, v.health);
+                if (!ship->contains(v.position)) {
+                    const double kept = l.start > 0 ? double(v.health) / l.start : 1;
+                    ++t.launches;
+                    ++t.cleared;
+                    t.kept += kept;
+                    t.least_kept = std::min(t.least_kept, kept);
+                    t.seconds += trace_clock - l.at;
+                    t.scraped += kept < 0.9;
+                    ++pad.first;
+                    pad.second += 1 - kept;
+                    launching.erase(it);
+                }
+            }
+            // A ship gone from the list mid-launch (destroyed and cleared away).
+            for (auto it = launching.begin(); it != launching.end();) {
+                if (seen.contains(it->first)) {
+                    ++it;
+                    continue;
+                }
+                it = launching.erase(it);
+            }
+        };
+
         // The hub's bots think 120 times a second; its server ticks at its own rate.
         constexpr double step = 1.0 / 120;
         double now = 0;
@@ -1018,6 +1095,10 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 trace_clock = now;
                 trace_space();
             }
+            if (shared.space_trace && field.is_space() && ticks % 6 == 0) {
+                trace_clock = now;
+                trace_launches();
+            }
             if (shared.orbital_trace && field.mode == core::GameMode::orbital_assault && ticks % 120 == 0) {
                 trace_orbital();
             }
@@ -1086,6 +1167,26 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                     team == 0 ? "" : " | ", field.teams[size_t(team)].name, t.flying / n, t.stuck / n, t.in_own / n, t.landed / n, t.gunning / n, t.hangar / n, t.aboard / n,
                     t.seated / n, t.dead / n, t.idle_ships / n, t.ship_deaths, t.ship_outside, t.ship_region,
                     t.ship_in_hangar, t.ship_life / std::max(1, t.ship_deaths), t.foot_deaths, t.gap_across / std::max(1.0, t.waiting), t.gap_up / std::max(1.0, t.waiting));
+            }
+        }
+        if (shared.space_trace && field.is_space()) {
+            for (int team = 0; team < 2; ++team) {
+                const LaunchTally& t = launch_tally[size_t(team)];
+                std::vector<std::pair<double, std::string>> worst;
+                for (const auto& [at, n] : t.pads) {
+                    worst.push_back({n.second / std::max(1, n.first),
+                                     std::format("{} {} ({}x, {:.0f}%)", at.first, at.second, n.first,
+                                                 100 * n.second / std::max(1, n.first))});
+                }
+                std::sort(worst.begin(), worst.end(), std::greater<>());
+                std::string pads;
+                for (size_t k = 0; k < worst.size() && k < 4; ++k) pads += " " + worst[k].second;
+                out.space_trace += std::format(
+                    "{}launches ({}): {}, lost {}, out of its ship {} keeping {:.0f}% of their health on average "
+                    "(least {:.0f}%), {} under 90%, {:.1f} s out; worst pads (x z, health lost):{}",
+                    out.space_trace.empty() ? "" : " | ", field.teams[size_t(team)].name, t.launches, t.lost,
+                    t.cleared, 100 * t.kept / std::max(1, t.cleared), 100 * (t.cleared ? t.least_kept : 0.0),
+                    t.scraped, t.seconds / std::max(1, t.cleared), pads.empty() ? std::string(" none") : pads);
             }
         }
         if (!result) {

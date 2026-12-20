@@ -300,6 +300,12 @@ private:
     // enemy's to board it, or at its systems; sets the client's controls.
     // False: none of those, it fights the battle below (ride's ground flyer).
     bool orbital_flight(GameClient& client, const World& world, double now);
+    // Out of its own capital ship's hangar (Space Assault, Orbital Assault):
+    // a way out its hull clears (hangar_launch, from where it lifts to),
+    // turned to it on the pad before lifting off, then flown along that
+    // line, held to it, not speeding up until its nose is on it, out past
+    // the ship's box. False once it's out (or not in its hangar).
+    bool leave_hangar(GameClient& client, const World& world, const CapitalShip& own, Vec3 out, double now);
     // Space Assault, flying a flyer: a boarder into the enemy's hangar and
     // out on its deck; a striker (and any bomber) at its systems outside its
     // shields no longer cover, its frigates from the start; sets the
@@ -414,8 +420,10 @@ private:
     Vec3 board_spot_;        // ... and where it fires from (its center, if it found nowhere)
     Vec3 launch_dir_;        // out of its own hangar: a way clear of the hull (zero: not chosen)
     Vec3 bay_mouth_;         // Space Assault: the way out of the enemy's hangar (zero: not worked out)
-    Vec3 launch_exit_;       // Space Assault: where it left its own hangar's landing region
-    double launch_hold_ = 0; // Space Assault: until when it flies on along launch_dir_, clear of its hull
+    Vec3 launch_from_;       // ... from where it lifted to (the line it flies out along)
+    double launch_end_ = 0;  // ... how far along it that's out past its ship's box
+    double launch_since_ = 0;  // ... when it was chosen
+    bool launch_done_ = false;  // ... out of the hangar this flight
     double hangar_since_ = -1;  // on foot in its own capital ship's hangar since (no ship yet), or -1
     double boarded_since_ = -1;     // on foot aboard the enemy's capital ship since, or -1
     double board_idle_since_ = -1;  // ... with nothing left there to fire on since, or -1

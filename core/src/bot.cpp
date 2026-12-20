@@ -258,9 +258,13 @@ std::optional<World::RayHit> hull_ahead(const World& world, Vec3 eye, Vec3 fwd, 
 
 // Out of a capital ship's hangar (bot.h).
 Vec3 hangar_launch(const World& world, const CapitalShip& ship, Vec3 from, Vec3 out, const VehicleClass& cls) {
-    const double radius = cls.radius() + 1.0;
     const double height = std::max(1.0, cls.height());
     const Vec3 middle = from + Vec3{0, height * 0.5 + 0.5, 0};
+    // With twice its width to spare each side if there's such a way (bug
+    // reports 100 and 111: with a metre, Mygeeto's fighters scraped the
+    // hangar's sides going out), else a metre.
+    for (const double spare : {cls.radius() + 2.0, 1.0}) {
+    const double radius = cls.radius() + spare;
     Vec3 best = out;
     double best_score = -1e9;
     for (const double pitch : {0.0, 0.12, -0.12, 0.25, -0.25}) {
@@ -295,7 +299,9 @@ Vec3 hangar_launch(const World& world, const CapitalShip& ship, Vec3 from, Vec3 
             }
         }
     }
-    return best;
+    if (best_score > -1e9) return best;
+    }
+    return out;
 }
 
 namespace {
@@ -1619,6 +1625,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         powerup_ = -1;
         board_system_ = -1;
         launch_dir_ = {};
+        launch_done_ = false;
         cover_.reset();
         retreat_until_ = 0;
         pickup_ = 0;
@@ -2864,43 +2871,29 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         // Space flyer AI: fly straight out the hangar bay, then dogfight enemy
         // flyers or strafe unshielded enemy critical ship systems & frigates.
         // (A boarder's or striker's run first.)
-        // Just out of its hangar's mouth: on along the way out until 120 m
-        // clear of it, not turned at once for the enemy along its own hull
-        // (Hoth's Rebels left the cruiser's mouth and flew into its side
-        // turning, some 80 a battle, the Imperials into their mouth's walls).
-        if (!me.grounded && launch_dir_.length() > 0.5 && now < launch_hold_ &&
-            !field.in_landing_region(me.position) && (me.position - launch_exit_).length() < 120) {
-            controls.forward = 1;
-            controls.yaw = float(yaw_toward(launch_dir_));
-            controls.pitch = float(std::clamp(std::asin(std::clamp(launch_dir_.y, -1.0, 1.0)), -0.35, 0.35));
-            controls.sprint = me.energy > 50.0;
-            client.set_input(controls);
-            return;
+        // Out of its own hangar by a way its hull clears, toward the enemy's
+        // ship (as Orbital Assault's pilots): straight ahead off some pads it
+        // flew into the mouth's lip and was stopped dead, the stop's damage
+        // its death, the Rebel cruisers' on Hoth and Tatooine some 30 a
+        // battle (Hoth's over 200); and on along it until clear of the
+        // ship, not turned at once for the enemy along its own hull (Hoth's
+        // Rebels left the cruiser's mouth and flew into its side turning,
+        // some 80 a battle, the Imperials into their mouth's walls).
+        if (const CapitalShip* own = capital_ship(field, self.team)) {
+            const CapitalShip* other = capital_ship(field, 1 - self.team);
+            if (leave_hangar(client, world, *own, hangar_out(*own, other != nullptr ? other->at : field.center()),
+                             now)) {
+                return;
+            }
         }
         if (space_mission_flight(client, world, now)) return;
         if (me.grounded || field.in_landing_region(me.position)) {
-            launch_exit_ = me.position;
-            launch_hold_ = now + 4;
-            // Out of its own hangar by a way its hull clears, toward the
-            // enemy's ship (as Orbital Assault's pilots): straight ahead off
-            // some pads it flew into the mouth's lip and was stopped dead,
-            // the stop's damage its death, the Rebel cruisers' on Hoth and
-            // Tatooine some 30 a battle (Hoth's over 200).
-            const CapitalShip* own = capital_ship(field, self.team);
+            // Off another's pads (a boarder's, in the enemy's hangar):
+            // straight ahead.
             controls.forward = 1;
             controls.jump = me.grounded;  // take off
             controls.yaw = me.yaw;
             controls.pitch = me.grounded ? 0.12f : 0.05f;
-            if (own != nullptr && own->contains(me.position)) {
-                if (me.grounded || launch_dir_.length() < 0.5) {
-                    const CapitalShip* other = capital_ship(field, 1 - self.team);
-                    launch_dir_ = hangar_launch(world, *own, me.position,
-                                                hangar_out(*own, other != nullptr ? other->at : field.center()), cls);
-                }
-                controls.yaw = float(yaw_toward(launch_dir_));
-                controls.pitch = float(std::clamp(std::asin(std::clamp(launch_dir_.y, -1.0, 1.0)), -0.35, 0.35));
-                if (me.grounded) controls.pitch = std::max(float(controls.pitch), 0.12f);
-            }
             controls.sprint = !me.grounded && me.energy > 50.0;
             client.set_input(controls);
             return;
@@ -3071,6 +3064,68 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     client.set_input(controls);
 }
 
+bool Bot::leave_hangar(GameClient& client, const World& world, const CapitalShip& own, Vec3 out, double now) {
+    const Battlefield& field = *client.config().battlefield;
+    const MoveState& me = client.predicted();
+    const auto classes = client.vehicle_classes();
+    if (me.vehicle < 0 || size_t(me.vehicle) >= classes.size()) return false;
+    const VehicleClass& cls = classes[size_t(me.vehicle)];
+    if (me.grounded) launch_done_ = false;  // (on a pad: a new way out)
+    if (launch_done_) return false;
+    const bool lifting = !me.grounded && me.velocity.y > 0 && std::hypot(me.velocity.x, me.velocity.z) < 0.01;
+    if (me.grounded && launch_dir_.length() > 0.5 && (me.position - launch_from_).length() > 30) {
+        launch_dir_ = {};  // (a pad elsewhere since)
+    }
+    if (launch_dir_.length() < 0.5) {
+        if (!own.contains(me.position) ||
+            !(me.grounded || lifting || field.in_landing_region(me.position))) {
+            return false;
+        }
+        // The line out starts where it lifts to: off the pad, that's its
+        // take-off height up.
+        launch_from_ = me.position;
+        if (me.grounded) launch_from_.y += std::max(0.0, cls.takeoff_height - cls.landed_height);
+        launch_dir_ = hangar_launch(world, own, launch_from_, out, cls);
+        double reach = 0;
+        while (reach < 5000 && own.contains(launch_from_ + launch_dir_ * reach)) reach += 10;
+        launch_end_ = reach + 40;
+        launch_since_ = now;
+    }
+    GameClient::Controls controls;
+    controls.yaw = float(yaw_toward(launch_dir_));
+    controls.pitch = 0;
+    if (me.grounded || lifting) {
+        // Turned to the way out on the pad (it turns there; taking off at
+        // once, it came off the lift still turning and its arc ran it into
+        // the hangar's side), then up.
+        const double off = std::abs(wrap_angle(yaw_toward(launch_dir_) - double(me.yaw)));
+        controls.jump = me.grounded && (off < 0.06 || now - launch_since_ > 6);
+        client.set_input(controls);
+        return true;
+    }
+    const double along = (me.position - launch_from_).dot(launch_dir_);
+    if (along > launch_end_ || now - launch_since_ > 30) {
+        launch_done_ = true;
+        return false;
+    }
+    // Held to the line: toward a point on it ahead, not speeding up until
+    // its nose is on that. (Not throttled back: low, slow and throttled back
+    // a flyer settles and lands, and it sat down again on the hangar floor.)
+    const double speed = me.velocity.length();
+    Vec3 to = launch_from_ + launch_dir_ * (std::max(along, 0.0) + std::max(25.0, speed)) - me.position;
+    const double to_length = to.length();
+    to = to_length > 1e-6 ? to * (1.0 / to_length) : launch_dir_;
+    controls.yaw = float(yaw_toward(to));
+    controls.pitch = float(std::clamp(std::asin(std::clamp(to.y, -1.0, 1.0)), -0.5, 0.5));
+    const double cp = std::cos(double(me.pitch));
+    const Vec3 nose{-std::sin(double(me.yaw)) * cp, std::sin(double(me.pitch)), -std::cos(double(me.yaw)) * cp};
+    const double off = std::acos(std::clamp(nose.dot(to), -1.0, 1.0));
+    controls.forward = off < 0.2 ? 1 : 0;
+    controls.sprint = off < 0.1 && !own.contains(me.position) && me.energy > 50.0;
+    client.set_input(controls);
+    return true;
+}
+
 bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
     const Battlefield& field = *client.config().battlefield;
     const MatchState& match = *client.match();
@@ -3085,22 +3140,10 @@ bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
     GameClient::Controls controls;
     controls.yaw = me.yaw;
 
-    // Out of its own hangar: lifted off its pad, then out of the hangar's
-    // mouth by a way its hull clears, at full throttle. (Not simply toward the
-    // battle: a Mon Calamari cruiser's mouth is narrower than its bay, and
-    // fighters from its side pads flew into its lip.)
-    if (own != nullptr && own->contains(me.position) && (me.grounded || field.in_landing_region(me.position))) {
-        if (me.grounded || launch_dir_.length() < 0.5) {
-            launch_dir_ = hangar_launch(world, *own, me.position, hangar_out(*own, middle), cls);
-        }
-        controls.forward = 1;
-        controls.jump = me.grounded;
-        controls.yaw = float(yaw_toward(launch_dir_));
-        controls.pitch = float(std::clamp(std::asin(std::clamp(launch_dir_.y, -1.0, 1.0)), -0.35, 0.35));
-        if (me.grounded) controls.pitch = std::max(float(controls.pitch), 0.12f);
-        client.set_input(controls);
-        return true;
-    }
+    // Out of its own hangar (leave_hangar). (Not simply toward the battle:
+    // a Mon Calamari cruiser's mouth is narrower than its bay, and fighters
+    // from its side pads flew into its lip.)
+    if (own != nullptr && leave_hangar(client, world, *own, hangar_out(*own, middle), now)) return true;
     launch_dir_ = {};
     if (enemy == nullptr) return false;
 
