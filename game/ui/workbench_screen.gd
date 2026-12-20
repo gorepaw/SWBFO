@@ -76,7 +76,9 @@ const STAT_SORTS := [
 	["purity", "Purity"],
 	["amount", "Amount"],
 ]
+const VAULT_COUNT_W := 72.0  # a vault row's count, before its stats ("x2000" and a gap)
 const ItemGrade = preload("res://ui/item_grade.gd")
+const ItemTooltip = preload("res://ui/item_tooltip.gd")
 const GOOD := Color(0.45, 0.9, 0.5)
 const WARN := Color(0.95, 0.72, 0.25)
 const BAD := Color(0.95, 0.4, 0.35)
@@ -130,6 +132,7 @@ var _vault_cat := "all"
 var _vault_sort := "quality"
 var _vault_scroll := 0
 var _salvage_scroll := 0
+var _mouse := Vector2.ZERO  # the cursor, for a schematic's tooltip
 var _res_by_id: Dictionary = {}
 var _cat_by_id: Dictionary = {}
 
@@ -552,6 +555,29 @@ func _paint() -> void:
 				line = cand
 		if line != "":
 			text("gamefont_tiny", line, Vector2(size.x * 0.5, fb_y), "Center", ACCENT)
+	if _tab == "workbench" and _picking < 0 and _hover.begins_with("sch:"):
+		_paint_schematic_tooltip(_hover.substr(4))
+
+
+# What a schematic makes, by the cursor (bug report 130): the item's tooltip,
+# as a shop's or the inventory's, at Standard and the Mk it would be made at.
+func _paint_schematic_tooltip(sid: String) -> void:
+	var sch := {}
+	for s: Dictionary in schematics:
+		if str(s.get("id", "")) == sid:
+			sch = s
+			break
+	var def: Dictionary = _cat_by_id.get(str(sch.get("output_item", "")), {})
+	if def.is_empty():
+		return
+	var mark := 0
+	if bool(sch.get("marks", false)):
+		mark = _current_mark(sch) if sid == _selected_schematic else _prof_top_mark(str(sch.get("profession", "")))
+	var inst := {"def_id": str(def.get("id", "")), "grade": 1, "mark": mark}
+	var lines := ItemTooltip.build_lines(def, inst, store)
+	if bool(def.get("graded", false)) and int(def.get("grade", -1)) < 0:
+		lines.append({"text": "Shown at Standard: its grade is rolled when it's made", "color": DIM})
+	ItemTooltip.draw(self, _mouse, ItemTooltip.item_name(def, inst), lines, ItemTooltip.name_color(def, inst))
 
 
 func _paint_workbench(rect: Rect2) -> void:
@@ -957,14 +983,18 @@ func _paint_vault(rect: Rect2) -> void:
 		var ry := list_r.position.y + 4 * u + (i - _vault_scroll) * row_h
 		var row := Rect2(list_r.position.x + 6 * u, ry, list_r.size.x - (22.0 if rows_data.size() > rows else 12.0) * u, row_h - 3 * u)
 		draw_rect(row, Color(0.1, 0.14, 0.2, 0.5))
-		text("gamefont_small", "%s  (%s)" % [str(r.get("name", entry["id"])), str(r.get("category_label", ""))],
-				row.position + Vector2(10, 6) * u, "Left", ACCENT)
-		text("gamefont_small", "x%d" % int(entry["amount"]), Vector2(row.position.x + 310 * u, row.position.y + 6 * u),
-				"Left", GOOD)
-		text("gamefont_tiny", "Qual %d | Cond %d | Tough %d | Mall %d | Purity %d" % [
+		# The stats at the row's right, the count before them, and the name in
+		# what's left (bug report 109: a long one ran under the count).
+		var line := "Qual %d | Cond %d | Tough %d | Mall %d | Purity %d" % [
 				int(stats.get("quality", 0)), int(stats.get("conductivity", 0)), int(stats.get("toughness", 0)),
-				int(stats.get("malleability", 0)), int(stats.get("purity", 0))],
-				Vector2(row.position.x + 380 * u, row.position.y + 9 * u), "Left", TEXT)
+				int(stats.get("malleability", 0)), int(stats.get("purity", 0))]
+		var stats_x: float = row.end.x - 12 * u - art.text_width("gamefont_tiny", line, u)
+		var count_x := stats_x - VAULT_COUNT_W * u
+		text("gamefont_small", fit_text("gamefont_small", "%s  (%s)" % [str(r.get("name", entry["id"])),
+				str(r.get("category_label", ""))], count_x - row.position.x - 22 * u),
+				row.position + Vector2(10, 6) * u, "Left", ACCENT)
+		text("gamefont_small", "x%d" % int(entry["amount"]), Vector2(count_x, row.position.y + 6 * u), "Left", GOOD)
+		text("gamefont_tiny", line, Vector2(stats_x, row.position.y + 9 * u), "Left", TEXT)
 
 
 func _paint_salvage(rect: Rect2) -> void:
@@ -995,7 +1025,8 @@ func _paint_salvage(rect: Rect2) -> void:
 				rect.size.x - 20 * u, row_h - 4 * u)
 		frame(row, "border_3_pieces", Color(0.85, 0.85, 0.9))
 		var grade_label := ItemGrade.label(def, inst)
-		text("gamefont_small", "%s%s" % [str(def.get("name", inst.get("def_id", ""))),
+		# With its Mk (bug report 135: two of a part at different Mks read the same).
+		text("gamefont_small", "%s%s" % [ItemTooltip.item_name(def, inst),
 				"  (" + grade_label + ")" if grade_label != "" else ""], row.position + Vector2(12, 10) * u, "Left",
 				ItemGrade.color(def, inst))
 		button(Rect2(row.end.x - 116 * u, row.position.y + 6 * u, 102 * u, row.size.y - 12 * u),
@@ -1238,6 +1269,10 @@ func _droid_record(item: Dictionary) -> PackedStringArray:
 
 
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_mouse = (event as InputEventMouseMotion).position
+		if _hover.begins_with("sch:"):
+			queue_redraw()  # (its tooltip follows the cursor)
 	# The wheel scrolls the tab's list.
 	if event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
