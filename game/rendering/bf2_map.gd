@@ -205,6 +205,7 @@ static func add_objects(parent: Node, prefix: String, cut := {}, loaded := {}) -
 			node.set_meta("keep", wreck_file == model)
 			node.set_meta("standing", -1)  # not known yet
 			node.add_to_group(DESTRUCTIBLES)
+			_destructibles_placed += 1
 		parent.add_child(node)
 		count += 1
 	for file: String in models:
@@ -290,6 +291,8 @@ static func _cut_object(object: Dictionary, cut: Dictionary) -> Dictionary:
 # what was already gone when first seen.
 static func update_destructibles(tree: SceneTree, health: PackedFloat32Array) -> Array[Dictionary]:
 	var explosions: Array[Dictionary] = []
+	if not _destructibles_changed(tree, health, _standing_seen):
+		return explosions
 	for node: Node3D in tree.get_nodes_in_group(DESTRUCTIBLES):
 		var spec: Dictionary = node.get_meta("bf2_destructible")
 		var index := int(spec["index"])
@@ -320,6 +323,9 @@ static func update_destructibles(tree: SceneTree, health: PackedFloat32Array) ->
 static func update_damage_effects(tree: SceneTree, health: PackedFloat32Array, effects: RefCounted) -> void:
 	if effects == null:
 		return
+	_damage_seen["effects"] = effects.get_instance_id()
+	if not _destructibles_changed(tree, health, _damage_seen):
+		return
 	for node: Node3D in tree.get_nodes_in_group(DESTRUCTIBLES):
 		var spec: Dictionary = node.get_meta("bf2_destructible")
 		var list: Array = spec.get("damage_effects", [])
@@ -348,6 +354,33 @@ static func update_damage_effects(tree: SceneTree, health: PackedFloat32Array, e
 				elif is_instance_valid(trail):
 					trail.queue_free()
 		node.set_meta("damage_running", running)
+
+
+# What update_destructibles and update_damage_effects last went through
+# (bug report 99: a city battle's four ships' hundred-odd destructibles, each
+# frame): the health they were given, how many destructibles there were and
+# add_objects' count of placings (and the effects drawing the damage). Each
+# does only what a change in those asks, so unchanged, nothing's to be done.
+static var _standing_seen := {}
+static var _damage_seen := {}
+static var _destructibles_placed := 0
+
+
+# Whether `health` or the destructibles differ from what `seen` last
+# recorded (and records them). No health: nothing to show either way.
+static func _destructibles_changed(tree: SceneTree, health: PackedFloat32Array, seen: Dictionary) -> bool:
+	if health.is_empty():
+		return false
+	var count := tree.get_node_count_in_group(DESTRUCTIBLES)
+	if seen.get("health") == health and int(seen.get("count", -1)) == count \
+			and int(seen.get("placed", -1)) == _destructibles_placed \
+			and seen.get("effects") == seen.get("drawn_by"):
+		return false
+	seen["health"] = health.duplicate()
+	seen["count"] = count
+	seen["placed"] = _destructibles_placed
+	seen["drawn_by"] = seen.get("effects")
+	return true
 
 
 static var _chunks: Array[Dictionary] = []  # flying: {node, velocity, age, resting}, and a vehicle's extras

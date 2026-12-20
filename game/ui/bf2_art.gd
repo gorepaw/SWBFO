@@ -145,24 +145,44 @@ func draw_text(canvas: CanvasItem, font_name: String, text: String, at: Vector2,
 		return
 	var width := text_width(font_name, text, scale)
 	var x := at.x - (width * 0.5 if align == "Center" else (width if align == "Right" else 0.0))
+	# Each glyph's page, region and placing, worked out once a font (bug
+	# report 99: the HUD's text, every frame, worked them out glyph by glyph).
+	var placed: Dictionary = font.get("placed", {})
+	if placed.is_empty():
+		font["placed"] = placed
 	for pass_index in (2 if shadow else 1):
 		var offset := Vector2(1, 1) * maxf(1.0, scale) if shadow and pass_index == 0 else Vector2.ZERO
 		var tone := Color(0, 0, 0, color.a * 0.8) if shadow and pass_index == 0 else color
 		var pen := x
 		for c in text:
-			var glyph: Array = font["glyphs"].get(c.unicode_at(0), [])
+			var code := c.unicode_at(0)
+			var found: Variant = placed.get(code)
+			if found == null:
+				found = _placed_glyph(font, code)
+				placed[code] = found
+			var glyph: Array = found
 			if glyph.is_empty():
 				continue
-			var page: Texture2D = font["pages"][int(glyph[1])]
-			if page == null:
-				continue
-			var page_size := page.get_size()
-			var region := Rect2(float(glyph[7]) * page_size.x, float(glyph[9]) * page_size.y,
-					(float(glyph[8]) - float(glyph[7])) * page_size.x, (float(glyph[10]) - float(glyph[9])) * page_size.y)
-			var rect := Rect2(Vector2(pen + float(glyph[3]) * scale, at.y + float(glyph[5]) * scale) + offset,
+			var region: Rect2 = glyph[1]
+			var rect := Rect2(Vector2(pen + float(glyph[2]) * scale, at.y + float(glyph[3]) * scale) + offset,
 					region.size * scale)
-			canvas.draw_texture_rect_region(page, rect, region, tone)
-			pen += float(glyph[2]) * scale
+			canvas.draw_texture_rect_region(glyph[0], rect, region, tone)
+			pen += float(glyph[4]) * scale
+
+
+# A glyph of `font` as draw_text draws it: [page, its region on the page, x
+# offset, y offset, advance] (unscaled); [] for none (no glyph, no page).
+static func _placed_glyph(font: Dictionary, code: int) -> Array:
+	var glyph: Array = font["glyphs"].get(code, [])
+	if glyph.is_empty():
+		return []
+	var page: Texture2D = font["pages"][int(glyph[1])]
+	if page == null:
+		return []
+	var page_size := page.get_size()
+	var region := Rect2(float(glyph[7]) * page_size.x, float(glyph[9]) * page_size.y,
+			(float(glyph[8]) - float(glyph[7])) * page_size.x, (float(glyph[10]) - float(glyph[9])) * page_size.y)
+	return [page, region, float(glyph[3]), float(glyph[5]), float(glyph[2])]
 
 
 # A panel: Battlefront's metal border around a dark fill (border_3_pieces,

@@ -632,7 +632,7 @@ func city_spawn(client: Object) -> Dictionary:
 	if client == null or not _battlefield.is_empty() or not client.has_method("get_city_battle") \
 			or not client.is_spawned() or not client.get_match().is_empty():
 		return _city
-	var battle: Dictionary = client.get_city_battle()
+	var battle: Dictionary = ClientLists.dict(client, &"get_city_battle")
 	var side := int(client.get_player_status().get("pvp_side", -1))
 	var tickets: Array = battle.get("tickets", [])
 	if battle.is_empty() or str(battle.get("phase", "")) != "live" or side < 0 or side >= tickets.size() \
@@ -1266,7 +1266,7 @@ func _update_hub_minimap(client: Object) -> void:
 	_bf2_hud.bindings["player1.map.enable"] = true
 	_bf2_hud.map_markers.append_array(hub_markers)
 	# A city battle's posts (docs/CITY_BATTLES.md), in their owners' colors.
-	var city: Dictionary = client.get_city_battle() if client != null and client.has_method("get_city_battle") else {}
+	var city: Dictionary = ClientLists.dict(client, &"get_city_battle") if client != null and client.has_method("get_city_battle") else {}
 	for p: Dictionary in city.get("posts", []):
 		var at: Vector3 = p["position"]
 		_bf2_hud.map_markers.append({"position": Vector2(at.x, at.z), "kind": "post",
@@ -1587,7 +1587,7 @@ func _world_vehicle_candidates(client: Object, vehicles: Array, own_side: int, f
 func _city_ship_candidates(client: Object, own_side: int, out: Array) -> void:
 	if not client.has_method("get_city_battle"):
 		return
-	var battle: Dictionary = client.get_city_battle()
+	var battle: Dictionary = ClientLists.dict(client, &"get_city_battle")
 	var systems: Array = battle.get("systems", [])
 	var health: PackedFloat32Array = battle.get("destructibles", PackedFloat32Array())
 	for sys: Dictionary in systems:

@@ -685,7 +685,7 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 	if not person.is_empty():
 		# A turn-in waiting with them: this press hands it in, and that's all
 		# (talking to them, their offers or shop, takes another press).
-		var turning_in := _giver_state(client.get_quests(), str(person["name"])) == GIVER_TURNIN
+		var turning_in := _giver_state(ClientLists.dict(client, &"get_quests"), str(person["name"])) == GIVER_TURNIN
 		client.talk_to(int(person["entity"]))
 		if turning_in:
 			return false
@@ -710,7 +710,7 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 				# A trainer with Getting Started work for you offers it first;
 				# the next press, the training (as a turn-in comes first above).
 				if _quest_screen != null and not person.is_empty() \
-						and _giver_state(client.get_quests(), str(service["name"])) == GIVER_READY:
+						and _giver_state(ClientLists.dict(client, &"get_quests"), str(service["name"])) == GIVER_READY:
 					_await_offers(client, str(service["name"]))
 					return true
 				if _trainer_screen != null:
@@ -721,7 +721,7 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 					_trainer_client = client
 					_trainer_entity = int(person["entity"]) if not person.is_empty() else -1
 					var gives := not person.is_empty() and (bool(person.get("giver", false)) \
-							or _giver_state(client.get_quests(), _trained_by) != GIVER_DONE)
+							or _giver_state(ClientLists.dict(client, &"get_quests"), _trained_by) != GIVER_DONE)
 					_trainer_screen.quests = "Quests" if gives else ""
 					_trainer_screen.open_trainer()
 					return true
@@ -941,7 +941,7 @@ func _maybe_welcome(client: Object, delta: float) -> void:
 	seen.load(WELCOMED_FILE)
 	if seen.has_section_key("welcomed", character_name):
 		return
-	var quests: Dictionary = client.get_quests()
+	var quests: Dictionary = ClientLists.dict(client, &"get_quests")
 	var fresh: bool = (quests.get("active", []) as Array).is_empty() and (quests.get("completed", []) as Array).is_empty()
 	var near_ilsa := false
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
@@ -992,7 +992,7 @@ func _open_trainer_quests() -> void:
 
 func _await_offers(client: Object, from: String) -> void:
 	_hide_all_screens()
-	_offer_serial = int(client.get_quests().get("offer_serial", 0))
+	_offer_serial = int(ClientLists.dict(client, &"get_quests").get("offer_serial", 0))
 	_offer_at = client.get_presented()["position"]
 	_quest_screen.player_position = _offer_at
 	_quest_screen.open_offers(from)
@@ -1117,7 +1117,7 @@ func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too :
 	for q: Dictionary in ClientLists.of(client, &"get_quartermasters"):
 		if not far.call(q["position"]):
 			out.append({"position": q["position"], "name": str(q["name"]), "kind": "shop", "color": WorldMapScreen.SHOP})
-	var quests: Dictionary = client.get_quests() if quests_too else {}
+	var quests: Dictionary = ClientLists.dict(client, &"get_quests") if quests_too else {}
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs") if quests_too else []:
 		if bool(npc.get("giver", false)) and not far.call(npc["position"]):
 			var state := _giver_state(quests, str(npc["name"]))
@@ -1758,7 +1758,7 @@ func at_quest_npc(client: Object) -> Dictionary:
 # planet's export has), a position, whether that has a height, and the reach.
 func _usable_objects(client: Object) -> Array:
 	var out: Array = []
-	var quests: Dictionary = client.get_quests()
+	var quests: Dictionary = ClientLists.dict(client, &"get_quests")
 	# (A collection's slot on a use step has its objects in the world too.)
 	for q: Dictionary in quests.get("active", []) + quests.get("collection_objects", []):
 		for o: Dictionary in q.get("objects", []):
@@ -1796,7 +1796,7 @@ func at_apply_target(client: Object) -> Dictionary:
 	var remotes: Array = ClientLists.of(client, &"get_remotes")
 	var best := {}
 	var best_d := INF  # (the least aim cost, in talking reach)
-	for q: Dictionary in client.get_quests().get("active", []):
+	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
 		var item := str(q.get("apply_item", ""))
 		if item == "":
 			continue
@@ -1893,7 +1893,7 @@ func _sync_statistics(client: Object) -> void:
 # The quest journal into the quest screen; tracks a quest that's new, or
 # the first when the tracked one is gone.
 func _sync_quests(client: Object) -> Dictionary:
-	var quests: Dictionary = client.get_quests()
+	var quests: Dictionary = ClientLists.dict(client, &"get_quests")
 	var active: Array = quests.get("active", [])
 	var ids := {}
 	for q: Dictionary in active:
@@ -1935,7 +1935,7 @@ func _sync_quests(client: Object) -> Dictionary:
 
 
 func tracked_quest(client: Object) -> Dictionary:
-	for q: Dictionary in client.get_quests().get("active", []):
+	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
 		if str(q["id"]) == _tracked:
 			return q
 	return {}
@@ -1973,14 +1973,14 @@ func radar_markers(client: Object) -> Array:
 func _radar_markers_near(client: Object, own: Vector2) -> Array:
 	var out: Array = []
 	var reach := RADAR_REACH * RADAR_REACH
-	for q: Dictionary in client.get_quests().get("active", []):
+	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
 		if not q.has("waypoint"):
 			continue
 		var at: Vector3 = q["waypoint"]
 		var tracked := str(q["id"]) == _tracked
 		out.append({"position": Vector2(at.x, at.z), "kind": "waypoint", "icon": "hud_objective_icon",
 				"color": Color(GIVER_COLOR, 1.0 if tracked else 0.45)})
-	var quests: Dictionary = client.get_quests()
+	var quests: Dictionary = ClientLists.dict(client, &"get_quests")
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
 		var at: Vector3 = npc["position"]
 		if not bool(npc.get("giver", false)) or Vector2(at.x, at.z).distance_squared_to(own) > reach:
@@ -2171,7 +2171,7 @@ func _update_objective_markers(client: Object) -> void:
 		_single_chevron.region = Rect2(8, 1, 48, 22)  # the icon's top chevron
 	var people := {}
 	var wanted: Array = []
-	for q: Dictionary in client.get_quests().get("active", []):
+	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
 		if str(q.get("step_npc", "")) != "":
 			people[str(q["step_npc"])] = true
 		var names: PackedStringArray = q.get("targets", PackedStringArray())
@@ -2628,7 +2628,7 @@ func _place_holograms(client: Object) -> void:
 		var wkey := "workbench:%d" % wbi
 		_place_hologram(wkey, wb["position"], "wrench", CRAFT_COLOR, seen,
 				_height_over_prop(wkey, wb["position"], HOLO_OVER_PROP, STATION_HOLO_HEIGHT))
-	var quests: Dictionary = client.get_quests()
+	var quests: Dictionary = ClientLists.dict(client, &"get_quests")
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
 		if bool(npc.get("giver", false)) and (npc["position"] as Vector3).distance_squared_to(eye) <= far:
 			var state := _giver_state(quests, str(npc["name"]))

@@ -2444,7 +2444,7 @@ func _update_city_battle(delta: float) -> void:
 	_city_hud.update(_client, own)
 	if _hub_ui != null:
 		_hub_ui.set_status_lines(_city_hud.status_lines())
-	var battle: Dictionary = _client.get_city_battle() if _client != null and _client.get_match().is_empty() else {}
+	var battle: Dictionary = ClientLists.dict(_client, &"get_city_battle") if _client != null and _client.get_match().is_empty() else {}
 	if _hub_ui != null:
 		_hub_ui.war_zone = {} if battle.is_empty() or str(battle.get("phase", "")) == "ended" else \
 				{"center": battle["center"], "radius": float(battle["area_radius"])}
@@ -2495,8 +2495,9 @@ func _update_city_fleet(battle: Dictionary) -> void:
 		_city_fleet.update(_camera.global_position, _camera.get_world_3d().environment)
 	var health: PackedFloat32Array = battle.get("destructibles", PackedFloat32Array())
 	if not health.is_empty():
+		# (Their chunks fly with the rest, in step_frame: moved here too, they
+		# went twice as fast.)
 		Bf2Map.update_damage_effects(get_tree(), health, _effects)
-		Bf2Map.update_chunks(get_process_delta_time(), _client.raycast)
 		_show_destroyed(Bf2Map.update_destructibles(get_tree(), health))
 
 

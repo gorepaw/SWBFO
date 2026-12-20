@@ -78,6 +78,18 @@ var _cards := {}               # texture file -> Mesh (crossed cards)
 var _blocks := {}              # Vector3i(kind, bx, bz) -> Node3D
 var _wanted: Array[Vector3i] = []
 var _last_focus := Vector2(INF, INF)
+var _last_focus_y := INF
+var _last_over := 0.0  # how high over the ground the focus was then
+
+# Bug report 99: a ship flying high over the ground built blocks it was too
+# far over to see, three a frame. Higher than ALOFT m over the ground, a
+# block's distance takes in the height: one past its visibility range (and
+# its margin, VIEW_MARGIN of it) isn't built. FLORA_TOP: how far over its
+# sampled ground a block's middle may be (the tallest trees, the ground
+# between samples).
+const ALOFT := 40.0
+const FLORA_TOP := 60.0
+const VIEW_MARGIN := 0.1
 # <bake>.trees (core::FloraTrunks), or {}: its bytes, grid and models, and
 # where its offsets and instances begin.
 var _trees := {}
@@ -178,9 +190,14 @@ func update_focus(focus: Vector3, builds := BUILDS_PER_FRAME) -> void:
 		return
 	# Galaxies x is the game's mirrored.
 	var at := Vector2(-focus.x, focus.z)
-	if at.distance_to(_last_focus) > 8.0:
+	# (Up or down 8 m counts too while high over the ground.)
+	var over := focus.y - float(_terrain.height_at(focus.x, focus.z)) if _terrain != null else 0.0
+	var climbed := absf(focus.y - _last_focus_y) > 8.0 and maxf(over, _last_over) > ALOFT
+	if at.distance_to(_last_focus) > 8.0 or climbed:
 		_last_focus = at
-		_plan(at)
+		_last_focus_y = focus.y
+		_last_over = over
+		_plan(at, focus.y if over > ALOFT else -INF)
 	var built := 0
 	while built < builds and not _wanted.is_empty():
 		var key: Vector3i = _wanted.pop_back()
@@ -190,7 +207,11 @@ func update_focus(focus: Vector3, builds := BUILDS_PER_FRAME) -> void:
 
 
 # Which blocks each kind wants around `at` (nearest built first); the rest go.
-func _plan(at: Vector2) -> void:
+# `height` (the focus's, game y; -INF: near the ground): high over the
+# ground (a ship flying), a block too far below to be drawn (its visibility
+# range) isn't wanted.
+func _plan(at: Vector2, height := -INF) -> void:
+	var aloft := height > -INF and _terrain != null
 	var keep := {}
 	var wanted: Array = []
 	for kind in 4:
@@ -210,6 +231,8 @@ func _plan(at: Vector2) -> void:
 				var farthest := maxf(absf(at.x - (lo.x + size * 0.5)), absf(at.y - (lo.y + size * 0.5))) + size * 0.71
 				if nearest.distance_to(at) > reach or farthest < near:
 					continue
+				if aloft and not _within_view(at, height, nearest, lo, size, reach):
+					continue
 				var key := Vector3i(kind, bx, bz)
 				keep[key] = true
 				if not _blocks.has(key):
@@ -224,6 +247,20 @@ func _plan(at: Vector2) -> void:
 	_wanted.clear()
 	for w: Array in wanted:
 		_wanted.append(w[1])
+
+
+# Whether a block (Galaxies x, z from `lo`, `size` across; `nearest` its
+# point nearest the focus at `at`, `height` up) could be in its visibility
+# range (`reach`, and its margin): its distance counted from its highest
+# ground we sample (its corners, middle and nearest point) and what grows
+# there (FLORA_TOP), so nothing that would be drawn is left out.
+func _within_view(at: Vector2, height: float, nearest: Vector2, lo: Vector2, size: float, reach: float) -> bool:
+	var top := -INF
+	for p: Vector2 in [nearest, lo, lo + Vector2(size, 0.0), lo + Vector2(0.0, size), lo + Vector2(size, size),
+			lo + Vector2(size, size) * 0.5]:
+		top = maxf(top, float(_terrain.height_at(-p.x, p.y)))
+	var gap := maxf(0.0, height - top - FLORA_TOP)
+	return Vector2(nearest.distance_to(at), gap).length() <= reach * (1.0 + VIEW_MARGIN)
 
 
 # The flora entry (an index into the kind's entries) at a Galaxies x, z; -1 none.
@@ -341,7 +378,7 @@ func _build_block(key: Vector3i) -> Node3D:
 		var instance := MultiMeshInstance3D.new()
 		instance.multimesh = multi
 		instance.visibility_range_end = REACH[kind]
-		instance.visibility_range_end_margin = REACH[kind] * 0.1
+		instance.visibility_range_end_margin = REACH[kind] * VIEW_MARGIN
 		instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		if kind >= KIND_RADIAL:
 			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

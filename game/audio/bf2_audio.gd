@@ -34,6 +34,8 @@ var _dir := ""
 var _sounds: Dictionary = {}
 var _wav_cache: Dictionary = {}  # rel_path -> AudioStreamWAV
 var _engine_loops: Dictionary = {}  # an engine clip -> its seamless steady loop
+var _loop_tasks: Dictionary = {}    # an engine clip -> [task id, {loop}]: its steady loop being made
+var _whole_loops: Dictionary = {}   # an engine clip -> it looped whole (played till its steady loop's made)
 var _players_3d: Array[AudioStreamPlayer3D] = []
 var _players_3d_age: PackedFloat64Array = PackedFloat64Array()
 var _players_2d: Array[AudioStreamPlayer] = []
@@ -401,10 +403,11 @@ func start_engine(sound_name: String, node: Node3D) -> Dictionary:
 		var clip := _pick_stream(layer, true)
 		if clip == null:
 			continue
-		var stream: AudioStreamWAV = _engine_loops.get(clip)
+		var stream := _steady(clip)
+		var entry := {"layer": layer}
 		if stream == null:
-			stream = steady_loop(clip)
-			_engine_loops[clip] = stream
+			stream = _whole_loop(clip)
+			entry["pending"] = clip
 		var p := AudioStreamPlayer3D.new()
 		p.bus = &"SFX"
 		p.stream = stream
@@ -414,8 +417,55 @@ func start_engine(sound_name: String, node: Node3D) -> Dictionary:
 		p.volume_db = -80.0
 		node.add_child(p)
 		p.play(randf() * stream.get_length())  # (engines side by side don't beat)
-		layers.append({"player": p, "layer": layer})
+		entry["player"] = p
+		layers.append(entry)
 	return {"layers": layers} if not layers.is_empty() else {}
+
+
+# An engine clip's steady loop (steady_loop): made already, else made on a
+# worker thread, null till it's done (bug report 99: made on the spot, each
+# new engine clip held the frame some hundreds of ms, as a city battle's
+# turrets and ships came into hearing).
+func _steady(clip: AudioStreamWAV) -> AudioStreamWAV:
+	var made: AudioStreamWAV = _engine_loops.get(clip)
+	if made != null:
+		return made
+	if not _loop_tasks.has(clip):
+		var holder := {}
+		var task := WorkerThreadPool.add_task(func() -> void: holder["loop"] = steady_loop(clip), false, "engine loop")
+		_loop_tasks[clip] = [task, holder]
+		return null
+	var pending: Array = _loop_tasks[clip]
+	if not WorkerThreadPool.is_task_completed(int(pending[0])):
+		return null
+	WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+	_loop_tasks.erase(clip)
+	made = (pending[1] as Dictionary).get("loop")
+	if made == null:
+		made = _whole_loop(clip)
+	_engine_loops[clip] = made
+	return made
+
+
+# The clip looped whole (what steady_loop gives a clip it can't read).
+func _whole_loop(clip: AudioStreamWAV) -> AudioStreamWAV:
+	var whole: AudioStreamWAV = _whole_loops.get(clip)
+	if whole == null:
+		whole = clip.duplicate() as AudioStreamWAV
+		whole.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		whole.loop_begin = 0
+		whole.loop_end = clip.data.size() / (4 if clip.stereo else 2) if clip.format == AudioStreamWAV.FORMAT_16_BITS \
+				else clip.data.size() / (2 if clip.stereo else 1)
+		_whole_loops[clip] = whole
+	return whole
+
+
+# (The steady loops being made are waited for: a task is never left running.)
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for pending: Array in _loop_tasks.values():
+			WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+		_loop_tasks.clear()
 
 
 # Each layer's pitch and gain from the vehicle's state, `parameters`: speed
@@ -428,6 +478,13 @@ func update_engine(engine: Dictionary, parameters: Dictionary) -> void:
 		var p: AudioStreamPlayer3D = entry["player"]
 		if not is_instance_valid(p):
 			continue
+		if entry.has("pending"):
+			# Its steady loop made: that in place of the clip looped whole.
+			var steady := _steady(entry["pending"])
+			if steady != null:
+				entry.erase("pending")
+				p.stream = steady
+				p.play(randf() * steady.get_length())
 		var layer: Dictionary = entry["layer"]
 		var gain := float(layer.get("gain", 1.0))
 		var pitch := float(layer.get("pitch", 1.0))

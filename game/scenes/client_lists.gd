@@ -6,6 +6,7 @@
 #
 #   ClientLists.next_step()                       # the session, after each client.update()
 #   for v in ClientLists.of(client, &"get_vendors"): ...
+#   var quests: Dictionary = ClientLists.dict(client, &"get_quests")
 #
 # What comes back is shared with the frame's other readers: read it, don't
 # change it (a caller that adds to its list asks the client itself).
@@ -22,6 +23,17 @@ static func next_step() -> void:
 
 
 static func of(client: Object, getter: StringName) -> Array:
+	return _fetch(client, getter)
+
+
+# The same for a getter whose answer is a Dictionary (get_quests: every
+# quest, done ones too; get_city_battle: its posts, ships and systems), asked
+# for many times a frame (bug report 99).
+static func dict(client: Object, getter: StringName) -> Dictionary:
+	return _fetch(client, getter)
+
+
+static func _fetch(client: Object, getter: StringName) -> Variant:
 	# (Another client's, or a frame no session stepped: built again.)
 	var frame := Engine.get_process_frames()
 	if client.get_instance_id() != _client_id or frame != _frame:
