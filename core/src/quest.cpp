@@ -530,6 +530,14 @@ void QuestBook::load(const std::filesystem::path& path) {
             }
             step.timeout_step = int(s.number("Timeout", 0)) - 1;  // checked once the quest's steps are all read
             step.timeout_text = s.get("TimeoutText").value_or("");
+            // Dying on it (bug report 120): Death = the step to go back to, or no.
+            if (const auto death = s.get("Death")) {
+                step.death_step = same_ci(*death, "no") ? quest_no_death_step : int(s.number("Death", 0)) - 1;
+                if (step.death_step != quest_no_death_step && step.death_step < 0) {
+                    throw std::runtime_error(where + ": " + current->id + ": bad Death '" + *death +
+                                             "' (a step number, or no)");
+                }
+            }
             using Key = std::pair<const char*, QuestAmbush*>;
             for (const auto& [key, ambush] : {Key{"Ambush", &step.ambush}, Key{"TimeoutAmbush", &step.timeout_ambush}}) {
                 if (const auto text = s.get(key); text && !parse_ambush(*text, *ambush)) {
@@ -671,6 +679,9 @@ void QuestBook::load(const std::filesystem::path& path) {
             if (step.timeout_step > int(i)) {
                 throw std::runtime_error(where + ": " + def.id + ": Timeout must name a step at or before its own");
             }
+            if (step.death_step > int(i)) {
+                throw std::runtime_error(where + ": " + def.id + ": Death must name a step at or before its own");
+            }
         }
     }
 }
@@ -796,8 +807,8 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     def.giver = "Mission Terminal";
     def.mission = true;
     if (!planet.empty() && !planet_.empty() && planet != planet_) {
-        // Another planet's: its lairs aren't known here. Its two steps wait
-        // for it (so progress keeps its place), and it's rebuilt there.
+        // Another planet's: its lairs aren't known here. Its step waits for
+        // it (so progress keeps its place), and it's rebuilt there.
         std::string shown = planet;
         if (!shown.empty()) shown[0] = char(std::toupper(static_cast<unsigned char>(shown[0])));
         if (!shown.empty() && std::isdigit(static_cast<unsigned char>(shown.back()))) {
@@ -806,16 +817,12 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
         def.planet = planet;
         def.title = std::format("Destroy: a {} on {}", lair ? "lair" : "camp", shown);
         def.summary = std::format("A mission taken on {}: finish it there.", shown);
-        QuestStep travel;
-        travel.kind = QuestStepKind::go_to;
-        travel.planet = planet;
-        travel.text = std::format("Travel to the {} on {}", lair ? "lair" : "camp", shown);
         QuestStep clear;
         clear.kind = QuestStepKind::kill;
         clear.planet = planet;
         clear.target = lair ? "lair" : "camp";
-        clear.text = std::format("Clear it (on {})", shown);
-        def.steps = {travel, clear};
+        clear.text = std::format("Travel to the {} on {} and clear it", lair ? "lair" : "camp", shown);
+        def.steps = {clear};
         def.done_text = "Mission complete. Payment has been transferred to your account.";
         return &missions_.emplace(text, std::move(def)).first->second;
     }
@@ -880,11 +887,9 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
                                      name, direction, town, name)
                        : std::format("{} have set up camp {} of {}. Break it up: {} of them.", name, direction, town,
                                      count);
-    QuestStep travel;
-    travel.kind = QuestStepKind::go_to;
-    travel.where = position;
-    travel.radius = radius + 15;
-    travel.text = std::format("Travel to the {} ({})", lair ? "lair" : "camp", direction);
+    // One step, its waypoint the place: a step to reach it first (it had
+    // one) came only once its defenders, who come at a player well before
+    // that, were dead (bug report 139).
     QuestStep clear;
     clear.kind = QuestStepKind::kill;
     // A lair: its den, as Galaxies' (its creatures come back while it stands).
@@ -892,8 +897,9 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     clear.count = lair ? 1 : count;
     clear.where = position;
     clear.radius = radius + 45;
-    clear.text = lair ? "Destroy the lair" : "Break up the camp: kill " + name;
-    def.steps = {travel, clear};
+    clear.text = lair ? std::format("Destroy the lair ({})", direction)
+                      : std::format("Break up the camp ({}): kill {}", direction, name);
+    def.steps = {clear};
     // Paid by danger and distance (ASSUMPTION: tuned against the creatures'
     // and bandits' own loot, so a mission is worth a few lairs' worth). The
     // danger is its level (planets climb to Galaxies' ranges: Naboo 15-30,
@@ -969,11 +975,11 @@ bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>
             ++starter;
             continue;
         }
-        ++active;
-        missions += p.id.starts_with("mission:") ? 1 : 0;
+        (p.id.starts_with("mission:") ? missions : active) += 1;  // (missions, a pool of their own)
     }
     if (def.line == "starter") return starter < max_active_starter;
-    return active < max_active_quests && (!def.mission || missions < max_active_missions + std::max(0, more_missions));
+    if (def.mission) return missions < max_active_missions + std::max(0, more_missions);
+    return active < max_active_quests;
 }
 
 bool QuestBook::has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal,
@@ -1291,6 +1297,7 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
         if (p.done) continue;
         const QuestDef* other = find(p.id);
         if (other != nullptr && collection_part(*other)) continue;
+        if (p.id.starts_with("mission:")) continue;  // (missions, a pool of their own)
         (other != nullptr && other->line == "starter" ? starter : active) += 1;
     }
     bool offers_starter = false, offers_other = false;
@@ -1379,6 +1386,55 @@ bool QuestBook::in_area(const QuestStep& step, const KillTags& tags, Vec3 at) {
            (tags.home && flat_distance(*step.where, *tags.home) <= step.radius + tags.home_radius);
 }
 
+// Whether a kill at `at` (of one living at tags.home) is about a step's
+// place: in its area, or within quest_camp_reach round it.
+static bool near_spot(const QuestStep& step, const KillTags& tags, Vec3 at) {
+    return step.where && (flat_distance(*step.where, at) <= step.radius + quest_camp_reach ||
+                          (tags.home && flat_distance(*step.where, *tags.home) <=
+                                            step.radius + tags.home_radius + quest_camp_reach));
+}
+
+bool QuestBook::guards(const QuestDef& def, int step, const KillTags& tags, Vec3 at) {
+    if (step < 0 || step + 1 >= int(def.steps.size())) return false;
+    const QuestStep& go = def.steps[size_t(step)];
+    const QuestStep& next = def.steps[size_t(step) + 1];
+    if (go.kind != QuestStepKind::go_to || !go.instance.empty() || next.planet != go.planet ||
+        !near_spot(go, tags, at)) {
+        return false;
+    }
+    return matches(next, tags, at) || early(def, step + 1, tags, at) || drops_early(def, step + 1, tags, at) >= 0 ||
+           (next.kind == QuestStepKind::collect && !next.drop_from.empty() && target_matches(next.drop_from, tags) &&
+            in_area(next, tags, at));
+}
+
+int QuestBook::drops_early(const QuestDef& def, int step, const KillTags& tags, Vec3 at) {
+    if (step < 0 || step + 1 >= int(def.steps.size())) return -1;
+    const QuestStep& now = def.steps[size_t(step)];
+    // (Past another kill step of the fight: the gang, then its officers.)
+    int c = step + 1;
+    if (def.steps[size_t(c)].kind == QuestStepKind::kill && c + 1 < int(def.steps.size()) &&
+        def.steps[size_t(c)].planet == now.planet) {
+        ++c;
+    }
+    const QuestStep& next = def.steps[size_t(c)];
+    if (now.kind != QuestStepKind::kill || next.kind != QuestStepKind::collect || next.drop_from.empty() ||
+        next.planet != now.planet || !target_matches(next.drop_from, tags) || !in_area(next, tags, at)) {
+        return -1;
+    }
+    return next.where || !now.where || near_spot(now, tags, at) ? c : -1;
+}
+
+bool QuestBook::early(const QuestDef& def, int step, const KillTags& tags, Vec3 at) {
+    if (step < 0 || step + 1 >= int(def.steps.size())) return false;
+    const QuestStep& now = def.steps[size_t(step)];
+    const QuestStep& next = def.steps[size_t(step) + 1];
+    if (now.kind != QuestStepKind::kill || next.kind != QuestStepKind::kill || next.planet != now.planet ||
+        matches(now, tags, at) || !matches(next, tags, at)) {
+        return false;
+    }
+    return next.where || !now.where || near_spot(now, tags, at);
+}
+
 int QuestBook::timer_start(const QuestDef& def, int step) {
     for (int i = std::min(step, int(def.steps.size()) - 1); i >= 0; --i) {
         const QuestStep& s = def.steps[size_t(i)];
@@ -1396,7 +1452,9 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
         effects.boarding.emplace_back(def.id, def.steps[size_t(progress.step)].instance);
     }
     ++progress.step;
-    progress.count = 0;
+    // Kills made for it already (early): where its count starts.
+    progress.count = progress.ahead;
+    progress.ahead = 0;
     effects.changed = true;
     // A Timed step carries the countdown on; anything else stops it (a new
     // Time starts its own, from tick).
@@ -1419,6 +1477,11 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
         if (!step.ambush.empty() && step.kind != QuestStepKind::escort) {
             effects.ambushes.push_back({def.id, step.ambush});
         }
+        if (step.kind == QuestStepKind::kill && progress.count > 0 && progress.count >= step.count) {
+            advance(progress, def, effects);  // done already, early
+        } else if (progress.count > 0) {
+            effects.notes.push_back({def.id, std::format("{}: {}/{}", step.text, progress.count, step.count)});
+        }
     }
 }
 
@@ -1433,6 +1496,21 @@ std::string QuestBook::instance_of(const QuestDef& def, int step) {
     return {};
 }
 
+bool QuestBook::fit_saved(std::vector<QuestProgress>& journal) const {
+    bool any = false;
+    for (QuestProgress& p : journal) {
+        const QuestDef* def = p.done ? nullptr : find(p.id);
+        if (def == nullptr || def->steps.empty() || !def->reward.choices.empty() ||
+            p.step < int(def->steps.size())) {
+            continue;
+        }
+        p.step = int(def->steps.size()) - 1;
+        p.deadline = 0;
+        any = true;
+    }
+    return any;
+}
+
 bool QuestBook::rewind_instances(std::vector<QuestProgress>& journal, std::string_view keep) const {
     bool any = false;
     for (QuestProgress& p : journal) {
@@ -1444,6 +1522,7 @@ bool QuestBook::rewind_instances(std::vector<QuestProgress>& journal, std::strin
             if (def->steps[size_t(i)].instance.empty()) continue;
             p.step = i;
             p.count = 0;
+            p.ahead = 0;
             p.deadline = 0;
             any = true;
             break;
@@ -1509,8 +1588,18 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
     for (QuestProgress& p : journal) {
         const QuestDef* def = p.done ? nullptr : find(p.id);
         if (def == nullptr || p.step >= int(def->steps.size())) continue;
+        if (!here(def->steps[size_t(p.step)])) continue;
+        // One of the guards of the spot it's on the way to: there (guards).
+        if (guards(*def, p.step, tags, at)) advance(p, *def, effects);
+        const int was = p.step;
         const QuestStep& step = def->steps[size_t(p.step)];
-        if (!here(step)) continue;
+        // What the collect step after it wants from this one (the ledger its
+        // boss carries, felled among his gang): given now, so the collect is
+        // done as it starts (on_inventory).
+        if (const int c = drops_early(*def, was, tags, at);
+            c >= 0 && short_of(def->steps[size_t(c)].target, def->steps[size_t(c)].count)) {
+            effects.grant.push_back(def->steps[size_t(c)].target);
+        }
         if (matches(step, tags, at)) {
             ++p.count;
             effects.changed = true;
@@ -1531,6 +1620,10 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
                 effects.grant.push_back(item);
                 break;
             }
+        } else if (early(*def, p.step, tags, at) && p.ahead < def->steps[size_t(p.step) + 1].count) {
+            // The next step's (its boss before the gang): kept for it.
+            ++p.ahead;
+            effects.changed = true;
         }
     }
     tidy(journal, *this);
@@ -1693,6 +1786,7 @@ QuestEffects QuestBook::tick(std::vector<QuestProgress>& journal, double now) co
         // Out of time.
         p.deadline = 0;
         p.count = 0;
+        p.ahead = 0;
         effects.changed = true;
         if (!timer.timeout_ambush.empty()) effects.ambushes.push_back({def->id, timer.timeout_ambush, true});
         if (step.kind == QuestStepKind::race) {
@@ -1710,6 +1804,52 @@ QuestEffects QuestBook::tick(std::vector<QuestProgress>& journal, double now) co
         effects.notes.push_back(
             {def->id, (!timer.timeout_text.empty() ? timer.timeout_text : def->title + ": out of time") + ". " +
                           (back.text.empty() ? std::string("Try again") : back.text)});
+    }
+    return effects;
+}
+
+int QuestBook::death_step(const QuestDef& def, int step) {
+    if (step < 0 || step >= int(def.steps.size())) return -1;
+    const QuestStep& s = def.steps[size_t(step)];
+    if (s.death_step == quest_no_death_step) return -1;
+    if (s.death_step >= 0) return s.death_step;
+    if (s.kind == QuestStepKind::escort) return -1;  // (its person waits at the start again: on_escort)
+    const int start = timer_start(def, step);
+    int back = start >= 0 ? (def.steps[size_t(start)].timeout_step >= 0 ? def.steps[size_t(start)].timeout_step : start)
+               : !s.ambush.empty() ? step
+                                   : -1;
+    if (back < 0) return -1;
+    // A step's own Ambush springs only as it starts: from the step before
+    // it (a talk, a use, a place reached), done again, it springs again.
+    const QuestStep& at = def.steps[size_t(back)];
+    if (!at.ambush.empty() && at.kind != QuestStepKind::escort) {
+        const QuestStep* before = back > 0 ? &def.steps[size_t(back - 1)] : nullptr;
+        if (before != nullptr && before->ambush.empty() &&
+            (before->kind == QuestStepKind::talk_to || before->kind == QuestStepKind::use ||
+             before->kind == QuestStepKind::go_to)) {
+            return back - 1;
+        }
+    }
+    // (Back to the very step: nothing would start again, so its foes, count
+    // and clock are left as they are.)
+    return back == step ? -1 : back;
+}
+
+QuestEffects QuestBook::on_death(std::vector<QuestProgress>& journal) const {
+    QuestEffects effects;
+    for (QuestProgress& p : journal) {
+        const QuestDef* def = p.done ? nullptr : find(p.id);
+        if (def == nullptr || p.step >= int(def->steps.size()) || !here(def->steps[size_t(p.step)])) continue;
+        const int back = death_step(*def, p.step);
+        if (back < 0) continue;
+        p.step = back;
+        p.count = 0;
+        p.ahead = 0;
+        p.deadline = 0;
+        effects.changed = true;
+        effects.rewound.push_back(def->id);
+        const QuestStep& to = def->steps[size_t(back)];
+        effects.notes.push_back({def->id, def->title + ": you died. " + (to.text.empty() ? std::string("Try again") : to.text)});
     }
     return effects;
 }

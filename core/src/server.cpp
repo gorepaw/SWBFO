@@ -1966,6 +1966,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 quest_book_->rewind_instances(joined.quests, config_.instance ? config_.instance->id : std::string())) {
                 save_journal(joined);
             }
+            if (quest_book_ != nullptr && quest_book_->fit_saved(joined.quests)) save_journal(joined);
             joined.quest_rev = 1;
             joined.professions = store_->list_professions(joined.character);
             joined.profession_rev = 1;
@@ -4833,6 +4834,11 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             save_economy(victim);
             notify(victim.entity, std::format("Died in the wild: lost {} credits ({}%)", lost, int(std::lround(share * 100))));
         }
+    }
+    // A quest's fight lost (bug report 120): back to the step that starts
+    // it (QuestBook::death_step), its foes taken away (apply_quests).
+    if (!conquest_ && !victim.bot && quest_book_ != nullptr && !victim.quests.empty()) {
+        if (QuestEffects died = quest_book_->on_death(victim.quests); died.changed) apply_quests(victim, std::move(died));
     }
     say(killer != nullptr ? std::format("{} killed {}", killer->name, victim.name)
                           : std::format("{} died", victim.name));

@@ -178,6 +178,17 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             }
         }
         hear(effects.comms);
+        // Sent back by a death (QuestBook::on_death): what its steps sprang
+        // goes (a turned person stands again), to spring anew when it starts.
+        for (const std::string& id : effects.rewound) {
+            std::erase_if(client.ambushes, [&](const AmbushRun& run) {
+                if (run.quest_id != id) return false;
+                if (on_retire_mark) on_retire_mark(run.entities);
+                if (run.hidden_npc != 0) std::erase(client.hidden_npcs, run.hidden_npc);
+                return true;
+            });
+            client.quest_clock_at.erase(id);
+        }
         for (const QuestEffects::Ambush& ambush : effects.ambushes) {
             if (ambush.timeout) {
                 const auto at = client.quest_clock_at.find(ambush.quest_id);
@@ -397,7 +408,10 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         if (!effects.changed && !inventory && !granted) {
             break;
         }
-        QuestEffects more = quest_book_->on_position(client.quests, client.state.position);
+        // (Not the dead's: sent back by a death to a place they lie in, it
+        // would move on, its ambush springing on no one.)
+        QuestEffects more = client.life == Life::alive ? quest_book_->on_position(client.quests, client.state.position)
+                                                       : QuestEffects{};
         QuestEffects held = quest_book_->on_inventory(
             client.quests, [&](const std::string& item) { return held_count(client, item); });
         more.notes.insert(more.notes.end(), held.notes.begin(), held.notes.end());

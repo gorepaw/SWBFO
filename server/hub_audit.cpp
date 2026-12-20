@@ -155,7 +155,9 @@ core::Vec3 on_terminal_floor(const core::World& world, core::Vec3 p) {
 // holding enough). Reported: SHORT (fewer than QuestBook::clear_need, even
 // fitted: only bosses of the kind there, or none in its area), NONE (no camp
 // or lair has them, and no ambush brings enough), LOOT (a Track step whose
-// item isn't in every kill's loot).
+// item isn't in every kill's loot), GUARDED (a go_to step whose spot a
+// later step's foes guard, the fight starting before that step: fine only
+// for the step right after it, QuestBook::guards).
 int audit_kills(const core::HubConfig& hub, const std::string& slug) {
     if (!hub.spawns) return 0;
     core::QuestBook book = hub.quests;
@@ -265,6 +267,86 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
                 ++problems;
                 std::cout << std::format("  {} {}: {} of {} at the most{}\n", most == 0 ? "NONE " : "SHORT", label,
                                          most, need, most == 0 ? " (no camp or lair has them)" : "");
+            }
+        }
+        // GUARDED (bug reports 110 and 139): a go_to step whose spot the
+        // quest's own later foes stand guard over (a camp or lair holding
+        // them, its spread plus how far its members come at a player): the
+        // fight starts before the step that asks for it, so the kills come
+        // too early. The step right after it is fine as a kill (or a
+        // DropFrom collect), a kill step (or DropFrom collect) after that
+        // kill step, and a DropFrom collect after two: QuestBook::guards,
+        // early and drops_early count those kills. Any later one needs
+        // moving up.
+        for (size_t s = 0; s < def.steps.size(); ++s) {
+            const core::QuestStep& go = def.steps[s];
+            if (go.kind != core::QuestStepKind::go_to || !go.where || !book.here(go) ||
+                (go.planet.empty() && !def.planet.empty() && def.planet != slug)) {
+                continue;
+            }
+            for (size_t t = s + 1; t < def.steps.size(); ++t) {
+                const core::QuestStep& later = def.steps[t];
+                const std::string& prey = core::quest_step_prey(later);
+                if (prey.empty() || prey == "any" || prey == "creature" || prey == "bandit") continue;
+                if (t == s + 1 && go.instance.empty() && later.planet == go.planet &&
+                    (later.kind == core::QuestStepKind::kill ||
+                     (later.kind == core::QuestStepKind::collect && !later.drop_from.empty()))) {
+                    continue;  // (QuestBook::guards)
+                }
+                const auto fight = [&](size_t i) {
+                    return def.steps[i].kind == core::QuestStepKind::kill && def.steps[i].planet == go.planet;
+                };
+                if (t == s + 2 && go.instance.empty() && later.planet == go.planet && fight(s + 1) &&
+                    (later.kind == core::QuestStepKind::kill ||
+                     (later.kind == core::QuestStepKind::collect && !later.drop_from.empty()))) {
+                    continue;  // (QuestBook::early, drops_early)
+                }
+                if (t == s + 3 && go.instance.empty() && later.planet == go.planet && fight(s + 1) && fight(s + 2) &&
+                    later.kind == core::QuestStepKind::collect && !later.drop_from.empty()) {
+                    continue;  // (QuestBook::drops_early, past the officers' step)
+                }
+                const auto reach = [&](const std::string& member) {
+                    for (const core::CreatureArchetype& c : spawns.creatures) {
+                        if (c.id != member) continue;
+                        return c.behavior == core::CreatureBehavior::aggressive    ? c.aggro_radius
+                               : c.behavior == core::CreatureBehavior::territorial ? std::min(12.0, c.aggro_radius)
+                                                                                   : -1.0;
+                    }
+                    for (const core::BanditArchetype& b : spawns.bandits) {
+                        if (b.id == member) return b.aggro_radius;
+                    }
+                    return -1.0;
+                };
+                std::string guard;
+                for (const core::LairSpawn& lair : spawns.lairs) {
+                    const auto tags = tags_of(lair.type_id);
+                    const double r = reach(lair.type_id);
+                    if (tags && r >= 0 && core::target_matches(prey, *tags) &&
+                        std::hypot(lair.position.x - go.where->x, lair.position.z - go.where->z) <=
+                            go.radius + lair.radius + r) {
+                        guard = "lair of " + lair.type_id;
+                    }
+                }
+                for (const core::CampSpawn& camp : spawns.camps) {
+                    // (Indoors, a bunker's room: its members need to see a
+                    // player to come at them, through no walls or floors.)
+                    if (camp.height) continue;
+                    double r = -1;
+                    for (const std::string& m : camp.members) {
+                        const auto tags = tags_of(m);
+                        if (tags && core::target_matches(prey, *tags)) r = std::max(r, reach(m));
+                    }
+                    if (r >= 0 && std::hypot(camp.position.x - go.where->x, camp.position.z - go.where->z) <=
+                                      go.radius + camp.radius + r) {
+                        guard = "camp " + camp.name;
+                    }
+                }
+                if (!guard.empty()) {
+                    ++problems;
+                    std::cout << std::format("  GUARDED {} step {} (go to {:.0f} {:.0f}): step {}'s {} at the {}\n",
+                                             def.id, s + 1, -go.where->x, go.where->z, t + 1, prey, guard);
+                    break;
+                }
             }
         }
     }

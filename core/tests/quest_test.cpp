@@ -275,22 +275,26 @@ void test_missions() {
     CHECK(offered.size() == 3);
     CHECK(offered.size() == 3 && offered[0]->id == "mission:lair:1");  // nearest first
     const QuestDef* east = book.find("mission:lair:2");
-    CHECK(east != nullptr && east->mission && east->steps.size() == 2);
+    // One step, its waypoint the lair: no step to reach it first, which its
+    // creatures, defending it, made come only once they were dead (bug report 139).
+    CHECK(east != nullptr && east->mission && east->steps.size() == 1);
     // A lair's: its den destroyed (Galaxies'), once.
-    CHECK(east && east->steps[1].kind == QuestStepKind::kill && east->steps[1].count == 1 &&
-          east->steps[1].target == "lair:womp_rat" && east->steps[1].text == "Destroy the lair");
+    CHECK(east && east->steps[0].kind == QuestStepKind::kill && east->steps[0].count == 1 &&
+          east->steps[0].target == "lair:womp_rat" && east->steps[0].text == "Destroy the lair (1.5 km east)" &&
+          east->steps[0].where && east->steps[0].where->x == -1500);
     CHECK(east && east->summary.find("Destroy it") != std::string::npos);
     CHECK(book.target_names("lair:womp_rat") == std::vector<std::string>{"Lesser Womp Rat Lair"});
     CHECK(east && east->summary.find("1.5 km east") != std::string::npos);
     CHECK(east && east->reward.credits == 30 * 1 * 5 + 375);
     const QuestDef* camp = book.find("mission:camp:0");
-    CHECK(camp && camp->steps[1].target == "Thugs" && camp->steps[1].count == 3);
+    CHECK(camp && camp->steps[0].target == "Thugs" && camp->steps[0].count == 3 &&
+          camp->steps[0].text.starts_with("Break up the camp (") && camp->steps[0].text.ends_with("): kill Thugs"));
     CHECK(camp && camp->summary.find("south-west") != std::string::npos);
     CHECK(book.find("mission:lair:99") == nullptr && book.find("mission:junk") == nullptr);
     CHECK(describe_direction({0, 0, 0}, {0, 0, 300}) == "300 m north");
 
-    // Up to max_active_missions (5) at once; a finished one leaves the journal.
-    CHECK(max_active_missions == 5);
+    // Up to max_active_missions (25, bug report 137) at once; a finished one leaves the journal.
+    static_assert(max_active_missions == 25);
     book.accept(journal, *book.find("mission:lair:1"));
     book.accept(journal, *east);
     CHECK(book.can_accept(*camp, journal));  // a third: room for it
@@ -309,6 +313,17 @@ void test_missions() {
     CHECK(!target_matches("womp_rat", {lair_target("womp_rat"), "", false, true}));
     CHECK(target_matches("lair", {lair_target("womp_rat"), "", false, true}));
     CHECK(book.can_accept(*camp, journal));
+    // Missions are a pool of their own: they leave the journal's room to
+    // quests, as quests leave theirs to them (bug report 137).
+    {
+        std::vector<QuestProgress> full;
+        for (int i = 0; i < max_active_quests; ++i) full.push_back({"quest" + std::to_string(i), 0, 0, false});
+        CHECK(book.can_accept(*camp, full));
+        for (int i = 0; i < max_active_missions; ++i) {
+            full.push_back({"mission:lair:" + std::to_string(100 + i), 0, 0, false});
+        }
+        CHECK(!book.can_accept(*camp, full) && book.can_accept(*camp, full, nullptr, 0, 1));  // (a Courier's one more)
+    }
 
     // Named with their planet: one carried to another planet isn't its lair 2.
     QuestBook naboo;
@@ -316,7 +331,7 @@ void test_missions() {
     naboo.set_planet("naboo");
     const auto there = naboo.missions(0, {});
     CHECK(!there.empty() && there[0]->id == "mission:lair:naboo:1");
-    CHECK(naboo.find("mission:lair:naboo:2") != nullptr && naboo.find("mission:lair:naboo:2")->steps[1].target ==
+    CHECK(naboo.find("mission:lair:naboo:2") != nullptr && naboo.find("mission:lair:naboo:2")->steps[0].target ==
                                                                "lair:womp_rat");
     CHECK(naboo.find("mission:lair:2") != nullptr);  // (saved before: this planet's)
     CHECK(naboo.find("mission:lair:naboo:x2") == nullptr);
@@ -324,9 +339,11 @@ void test_missions() {
     dathomir.set_world(&spawns, {0, 0, 0});
     dathomir.set_planet("dathomir");
     const QuestDef* away = dathomir.find("mission:lair:naboo:2");
-    CHECK(away != nullptr && away->steps.size() == 2 && away->planet == "naboo" &&
-          away->steps[0].text == "Travel to the lair on Naboo" && !dathomir.here(away->steps[1]));
-    std::vector<QuestProgress> carried = {{"mission:lair:naboo:2", 1, 0, false}};
+    CHECK(away != nullptr && away->steps.size() == 1 && away->planet == "naboo" &&
+          away->steps[0].text == "Travel to the lair on Naboo and clear it" && !dathomir.here(away->steps[0]));
+    // Saved when it had two steps (a place to reach, then the kill): on its kill step again.
+    std::vector<QuestProgress> carried = {{"mission:lair:naboo:2", 1, 3, false}};
+    CHECK(dathomir.fit_saved(carried) && carried[0].step == 0 && carried[0].count == 3 && !dathomir.fit_saved(carried));
     dathomir.on_kill(carried, {lair_target("womp_rat"), "", false, true}, {-1500, 0, 0});
     CHECK(carried.size() == 1 && !carried[0].done);  // a Dathomir lair doesn't count
     CHECK(dathomir.find("mission:camp:yavin4:0")->title == "Destroy: a camp on Yavin 4");
@@ -2047,6 +2064,192 @@ void test_ambush_steps() {
     bool threw = false;
     try {
         load("[quest]\nId = a\n[step]\nKind = talk_to\nNpc = X\nAmbush = gundark\n");  // no count
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    std::filesystem::remove_all(dir);
+}
+
+// Dying on a quest's fight (bug report 120): back to the step that starts
+// it, as Lar's Homestead's bomb clock goes back to talking to Zef.
+// Bug reports 110 and 139: the foes guarding a go_to step's spot come at a
+// player before they reach it; those kills reach it and count for the kill
+// step right after it (QuestBook::guards). Not a later step's, nor far off.
+void test_guarded_spots() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_guard_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "q.ini")
+        << "[quest]\nId = ridge\nTitle = Ridge\n"
+           "[step]\nKind = go_to\nPosition = 0 0\nRadius = 10\nText = Find the camp\n"
+           "[step]\nKind = kill\nTarget = raider\nCount = 3\nAmbush = raider 2\nText = Kill the raiders\n"
+           "[quest]\nId = later\nTitle = Later\n"
+           "[step]\nKind = go_to\nPosition = 0 0\nRadius = 10\n"
+           "[step]\nKind = talk_to\nNpc = Cale\n"
+           "[step]\nKind = kill\nTarget = raider\nCount = 1\n"
+           "[quest]\nId = camp\nTitle = Camp\n"
+           "[step]\nKind = go_to\nPosition = 0 0\nRadius = 10\n"
+           "[step]\nKind = kill\nTarget = raider\nCount = 2\nPosition = 0 0\nRadius = 40\n"
+           "[step]\nKind = kill\nTarget = raider_boss\nCount = 1\n"
+           "[quest]\nId = ledger\nTitle = Ledger\n"
+           "[step]\nKind = go_to\nPosition = 0 0\nRadius = 10\n"
+           "[step]\nKind = kill\nTarget = raider\nCount = 2\nArea = 0 0 40\n"
+           "[step]\nKind = collect\nItem = ledger\nCount = 1\nDropFrom = raider_boss\n"
+           "[quest]\nId = officers\nTitle = Officers\n"
+           "[step]\nKind = go_to\nPosition = 0 0\nRadius = 10\n"
+           "[step]\nKind = kill\nTarget = raider\nCount = 2\nArea = 0 0 40\n"
+           "[step]\nKind = kill\nTarget = raider_boss\nCount = 1\nArea = 0 0 40\n"
+           "[step]\nKind = collect\nItem = computer\nCount = 2\nDropFrom = raider\nArea = 0 0 40\n";
+    QuestBook book;
+    book.load(dir / "q.ini");
+    const QuestDef* ridge = book.find("ridge");
+    const QuestDef* later = book.find("later");
+    if (ridge == nullptr || later == nullptr) {
+        CHECK(false);
+        return;
+    }
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *ridge);
+    book.accept(journal, *later);
+    const KillTags raider{"raider", "", true};
+    // Far off: nothing.
+    CHECK(!book.on_kill(journal, raider, {0, 0, 300}).changed && journal[0].step == 0);
+    CHECK(!QuestBook::guards(*ridge, 0, {"womp_rat", "", false}, {0, 0, 20}));
+    // Coming at the player 60 m out: the spot's reached, the kill counted.
+    QuestEffects near = book.on_kill(journal, raider, {0, 0, 60});
+    CHECK(near.changed && journal[0].step == 1 && journal[0].count == 1);
+    CHECK(near.ambushes.size() == 1 && near.ambushes[0].quest_id == "ridge");
+    // A later step's (a talk between): not its kill.
+    CHECK(journal[1].step == 0 && !QuestBook::guards(*later, 0, raider, {0, 0, 5}));
+    // Living there, felled farther off: its home counts.
+    KillTags homed = raider;
+    homed.home = Vec3{0, 0, 40};
+    homed.home_radius = 10;
+    CHECK(QuestBook::guards(*ridge, 0, homed, {0, 0, 200}));
+
+    // A camp's boss felled first, on the way there or among his gang: kept
+    // for his step, which is done as the gang's is.
+    const QuestDef* camp = book.find("camp");
+    if (camp == nullptr) {
+        CHECK(false);
+        return;
+    }
+    std::vector<QuestProgress> book2;
+    book.accept(book2, *camp);
+    const KillTags boss{"raider_boss", "", true};
+    CHECK(book.on_kill(book2, boss, {0, 0, 30}).changed && book2[0].step == 1 && book2[0].count == 0 &&
+          book2[0].ahead == 1);
+    book.on_kill(book2, boss, {0, 0, 30});  // (a second: he's wanted once)
+    CHECK(book2[0].ahead == 1);
+    book.on_kill(book2, raider, {0, 0, 30});
+    QuestEffects last = book.on_kill(book2, raider, {0, 0, 30});
+    CHECK(book2[0].done && last.completed == (std::vector<std::string>{"camp"}));
+    // There first, the same.
+    std::vector<QuestProgress> book3;
+    book.accept(book3, *camp);
+    book.on_position(book3, {0, 0, 0});
+    book.on_kill(book3, boss, {0, 0, 5});
+    CHECK(book3[0].step == 1 && book3[0].ahead == 1);
+    // Far off (his step has no area; the gang's is 40 m round): not his.
+    std::vector<QuestProgress> book4;
+    book.accept(book4, *camp);
+    book.on_position(book4, {0, 0, 0});
+    book.on_kill(book4, boss, {0, 0, 400});
+    CHECK(book4[0].step == 1 && book4[0].ahead == 0);
+
+    // The boss carrying the collect step's ledger, felled before it: his
+    // ledger then (and only while it's still wanted).
+    const QuestDef* ledger = book.find("ledger");
+    if (ledger == nullptr) {
+        CHECK(false);
+        return;
+    }
+    std::vector<QuestProgress> book5;
+    book.accept(book5, *ledger);
+    QuestEffects dropped = book.on_kill(book5, boss, {0, 0, 20});
+    CHECK(book5[0].step == 1 && dropped.grant == (std::vector<std::string>{"ledger"}));
+    CHECK(book.on_kill(book5, boss, {0, 0, 20}, [](std::string_view) { return 1; }).grant.empty());
+    book.on_kill(book5, raider, {0, 0, 20});
+    book.on_kill(book5, raider, {0, 0, 20});
+    CHECK(book5[0].step == 2);
+    book.on_inventory(book5, [](const std::string& item) { return item == "ledger" ? 1 : 0; });
+    CHECK(book5[0].done);
+    // Past the officers' step: the gang's computers drop in the gang's.
+    const QuestDef* officers = book.find("officers");
+    CHECK(officers != nullptr && QuestBook::drops_early(*officers, 1, raider, {0, 0, 20}) == 3 &&
+          QuestBook::drops_early(*officers, 2, raider, {0, 0, 20}) == 3 &&
+          QuestBook::drops_early(*officers, 1, raider, {0, 0, 900}) == -1 &&
+          QuestBook::drops_early(*ledger, 1, raider, {0, 0, 20}) == -1);
+    std::filesystem::remove_all(dir);
+}
+
+void test_death_steps() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_death_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    QuestBook book = load(
+        // The Frame's: an assassin, against the clock, back to the talk.
+        "[quest]\nId = frame\nTitle = The Frame\n"
+        "[step]\nKind = talk_to\nNpc = Lady Valarian\nText = Demand the credits\n"
+        "[step]\nKind = kill\nTarget = titus\nAmbush = titus 1\nTime = 600\nTimeout = 1\n"
+        "[step]\nKind = talk_to\nNpc = Cale\n"
+        // An ambush with no clock: back to the place that springs it.
+        "[quest]\nId = cave\nTitle = Cave\n"
+        "[step]\nKind = go_to\nPosition = 0 0\nRadius = 10\nText = Go to the cave\n"
+        "[step]\nKind = kill\nTarget = gundark\nCount = 3\nAmbush = gundark 3\n"
+        // Against the clock, no Timeout: back to itself, nothing to start
+        // again (no change); Death = no, whatever its Timeout: nothing.
+        "[quest]\nId = hunt\nTitle = Hunt\n"
+        "[step]\nKind = kill\nTarget = womp_rat\nCount = 5\nTime = 300\n"
+        "[step]\nKind = kill\nTarget = womp_rat\nCount = 5\nTime = 300\nTimeout = 1\nDeath = no\n"
+        // Named: Death = 1; and an ambush first, nothing before it to spring it again.
+        "[quest]\nId = named\nTitle = Named\n"
+        "[step]\nKind = kill\nTarget = gundark\nAmbush = gundark 1\n"
+        "[step]\nKind = collect\nItem = hide\nCount = 1\nDeath = 1\n");
+    const QuestDef* frame = book.find("frame");
+    const QuestDef* cave = book.find("cave");
+    const QuestDef* hunt = book.find("hunt");
+    const QuestDef* named = book.find("named");
+    if (frame == nullptr || cave == nullptr || hunt == nullptr || named == nullptr) {
+        CHECK(false);
+        return;
+    }
+    CHECK(QuestBook::death_step(*frame, 1) == 0 && QuestBook::death_step(*frame, 0) == -1 &&
+          QuestBook::death_step(*frame, 2) == -1);
+    CHECK(QuestBook::death_step(*cave, 1) == 0 && QuestBook::death_step(*cave, 0) == -1);
+    CHECK(QuestBook::death_step(*hunt, 0) == -1 && QuestBook::death_step(*hunt, 1) == -1);
+    CHECK(QuestBook::death_step(*named, 0) == -1 && QuestBook::death_step(*named, 1) == 0);
+
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *frame);
+    book.on_talk(journal, "Lady Valarian", {});
+    book.tick(journal, 10);
+    CHECK(journal[0].step == 1 && journal[0].deadline > 0);
+    book.accept(journal, *cave);
+    book.on_position(journal, {0, 0, 0});
+    book.on_kill(journal, {"gundark", "", false}, {0, 0, 0});
+    CHECK(journal[1].step == 1 && journal[1].count == 1);
+    QuestEffects died = book.on_death(journal);
+    CHECK(died.changed && died.rewound == (std::vector<std::string>{"frame", "cave"}));
+    CHECK(journal[0].step == 0 && journal[0].deadline == 0 && journal[1].step == 0 && journal[1].count == 0);
+    CHECK(died.notes.size() == 2 && died.notes[0].text == "The Frame: you died. Demand the credits");
+    // Started again, the assassin comes again.
+    QuestEffects again = book.on_talk(journal, "Lady Valarian", {});
+    CHECK(journal[0].step == 1 && again.ambushes.size() == 1 && again.ambushes[0].ambush.type == "titus");
+    // Nothing to send back: no change.
+    std::vector<QuestProgress> calm = {{"frame", 2, 0, false}};
+    CHECK(!book.on_death(calm).changed && calm[0].step == 2);
+
+    bool threw = false;
+    try {
+        load("[quest]\nId = a\n[step]\nKind = talk_to\nNpc = X\nDeath = 2\n");  // after its own
     } catch (const std::runtime_error&) {
         threw = true;
     }
@@ -4140,6 +4343,8 @@ int main() {
     test_emote_steps();
     test_server_apply();
     test_ambush_steps();
+    test_death_steps();
+    test_guarded_spots();
     test_chain_regivers();
     test_server_ambush();
     test_server_turns();

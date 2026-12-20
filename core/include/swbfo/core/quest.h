@@ -69,6 +69,8 @@ struct QuestAmbush {
 
 // A use step's most objects (its progress is a mask of those used).
 inline constexpr int max_quest_objects = 16;
+// A step's Death = no (QuestStep::death_step): dying on it changes nothing.
+inline constexpr int quest_no_death_step = -2;
 
 std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name);
 std::string_view quest_step_kind_name(QuestStepKind kind);
@@ -139,6 +141,12 @@ struct QuestStep {
     bool timed = false;
     int timeout_step = -1;
     std::string timeout_text;
+    // Dying on it (bug report 120): the quest goes back to step `death_step`
+    // (Death, 1-based in the ini) to start the fight again, as the Lars
+    // Homestead's bomb clock goes back to talking to Zef. -1 (none given):
+    // QuestBook::death_step's default; quest_no_death_step (Death = no):
+    // dying changes nothing.
+    int death_step = -1;
     // An apply step's (Legacy phase 1e: Galaxies' "drag the item onto"):
     // what it's used on when that's creatures or bandits (On), and whether
     // each use takes the item (Consume) or defeats the one used on (Defeats).
@@ -323,6 +331,9 @@ struct QuestProgress {
     // When it was completed (Unix seconds, QuestBook's clock): a repeatable
     // quest with a Cooldown is kept done until it's offered again. 0: unknown.
     int64_t finished = 0;
+    // Kills already made for the kill step after this one, in the same fight
+    // (QuestBook::early): its count starts there. Not saved.
+    int ahead = 0;
 
     friend bool operator==(const QuestProgress&, const QuestProgress&) = default;
 };
@@ -356,6 +367,9 @@ struct QuestEffects {
     // Instances to send the player to (quest id, instance id): a step with
     // an Instance just done.
     std::vector<std::pair<std::string, std::string>> boarding;
+    // Quests sent back to an earlier step by the player's death (on_death):
+    // the foes their steps brought (ambushes) are taken away.
+    std::vector<std::string> rewound;
     bool changed = false;  // the journal changed (sync and save it)
 };
 
@@ -394,9 +408,12 @@ inline constexpr double quest_camp_reach = 100.0;
 // wp_pistol_d18") has a step's Detail among them.
 bool detail_matches(std::string_view wanted, std::string_view tags);
 
-inline constexpr int max_active_quests = 12;  // not counting Getting Started's
+inline constexpr int max_active_quests = 12;  // not counting Getting Started's, nor missions
 inline constexpr int max_active_starter = 5;   // Getting Started quests under way at once
-inline constexpr int max_active_missions = 5;  // (Galaxies' terminals allowed 2: docs/notes.md wants more)
+// Terminal missions under way at once, a pool of their own (bug report 137:
+// was 5, and they filled the journal against quests; Galaxies' terminals
+// allowed 2).
+inline constexpr int max_active_missions = 25;
 
 // The quests a hub offers (game/hubs/*_quests.ini) and the missions its
 // terminals generate. Missions are named by what they're about and where
@@ -522,6 +539,20 @@ public:
     // The clock (`now` in server seconds): starts the countdown of steps
     // against it, and sends back those out of time.
     QuestEffects tick(std::vector<QuestProgress>& journal, double now) const;
+    // The player died (bug report 120): each quest whose current step
+    // death_step sends back goes there, its count and clock cleared, saying
+    // so (and its step's comm and ambush again only when the step is
+    // started again: a talk, a use or a place reached moves on to it).
+    QuestEffects on_death(std::vector<QuestProgress>& journal) const;
+    // Where dying on step `step` of `def` sends the quest (0-based; -1:
+    // nowhere, nothing changes). Its Death if it has one; else a step
+    // against the clock goes where running out of time would (its Timeout,
+    // else the step whose Time it is: a race, its start), and a step whose
+    // own Ambush brought the foes goes back to the step before it when
+    // that's a talk, a use or a place to reach (doing it again springs the
+    // ambush again); an escort step keeps its own rules (on_escort), and
+    // one that would go back to itself stays as it is.
+    static int death_step(const QuestDef& def, int step);
     // The step whose Time the current step `step` runs against (itself, or
     // the one a Timed chain started from); -1: no clock.
     static int timer_start(const QuestDef& def, int step);
@@ -536,6 +567,10 @@ public:
     // ran out, the server went, they logged off). Not those of instance
     // `keep` (the one the player is in). True if any did.
     bool rewind_instances(std::vector<QuestProgress>& journal, std::string_view keep = {}) const;
+    // Saved progress past a quest's last step, not done and no reward to
+    // choose (a destroy mission saved when it had a step to reach the place
+    // first, bug report 139): on its last step again. True if any was.
+    bool fit_saved(std::vector<QuestProgress>& journal) const;
     // The instance step `step` of `def` happens in ("" outside any).
     static std::string instance_of(const QuestDef& def, int step);
     QuestEffects on_talk(std::vector<QuestProgress>& journal, std::string_view npc,
@@ -612,6 +647,24 @@ public:
 
     // Whether a kill counts for a step's target.
     static bool matches(const QuestStep& step, const KillTags& tags, Vec3 at);
+    // Whether a kill made on go_to step `step` is of the foes guarding its
+    // spot (bug reports 110 and 139): the next step's prey (a kill, or a
+    // collect's DropFrom), or (that a kill step) the one after's (early),
+    // felled within quest_camp_reach of the spot, or living there. Such a
+    // kill reaches the spot and counts, as the fight starts before the
+    // player gets there.
+    static bool guards(const QuestDef& def, int step, const KillTags& tags, Vec3 at);
+    // Whether a kill made on kill step `step` is, not its own, but the next
+    // kill step's (a camp's boss felled before its gang): banked for that
+    // step (QuestProgress::ahead), where the area allows (the next step's,
+    // else this one's, with quest_camp_reach; neither: anywhere).
+    static bool early(const QuestDef& def, int step, const KillTags& tags, Vec3 at);
+    // Whether a kill made on kill step `step` is of what the collect step
+    // after it (or after the next kill step) takes its item from (DropFrom):
+    // that step, -1 if none. The item is given then, so the collect is done
+    // as it starts (its carrier felled in the fight before it). The areas
+    // as early's.
+    static int drops_early(const QuestDef& def, int step, const KillTags& tags, Vec3 at);
     // Whether a kill at `at` is in a step's area (none: anywhere): it fell
     // there, or its home's spread reaches into it.
     static bool in_area(const QuestStep& step, const KillTags& tags, Vec3 at);

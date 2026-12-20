@@ -39,7 +39,7 @@ These are existing Galaxies pieces whose names already say who they're for. Each
 | Labor Jacket (`cloth_jacket_s15`) | chest | gatherers, Salvaging | **Heads Down**: while you extract, harvest or salvage (a channel), creatures and outlaws notice you only from 5 m. | channels, `notice` |
 | Bristle Hide Belt (`cloth_belt_s18`) | belt | anyone in the wilds, Creature Handler | **Beast Friend**: creatures up to your highest profession level (at most 90) don't attack you first (outlaws still do). Hitting one, or your companion attacking one, ends it for that creature. | creature aggro |
 | Cloak (`cloth_robe_s05`) | chest | travellers | **Traveller's Cloak**: shuttle, starport and camp-flight tickets cost nothing. A player city's own shuttle fee is still paid. | `travel_fare`, offworld fares |
-| Cargo Vest (`cloth_vest_s09`) | chest | anyone | **Courier**: six terminal missions at once, not five. | `max_active_missions` |
+| Cargo Vest (`cloth_vest_s09`) | chest | anyone | **Courier**: 26 terminal missions at once, not 25. | `max_active_missions` |
 | Decorative Headdress (`cloth_hat_s13`) | helmet | Entertainer | **Parade**: moving doesn't stop a performance; sprinting still does. (There's no walk: players move at run speed.) | performance stop on moving |
 | Flared Jacket (`cloth_jacket_s26`) | chest | Entertainer | **Holo-Star**: a holo-emitter records your performance at full speed, not half. | holo-emitter |
 | Suit Jacket (`cloth_jacket_s11`) | chest | Merchant | **Fixer's Suit**: any vendor buys from you what a junk dealer would, at the junk dealer's price. Convenience only: nothing new can be sold. | vendor sell |
