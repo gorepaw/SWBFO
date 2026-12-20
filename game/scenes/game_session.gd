@@ -50,6 +50,7 @@ const RIDER_SEAT := Vector3(0, -0.5, -0.25)
 const WALKER_RIDER_FALLBACK := "human_drive"  # an open walker's rider whose body lacks its pose
 const SHIP_TAG_OVER := 2.0  # m over a starfighter's top its insignia stands (ASSUMPTION)
 const VEHICLE_TAG_OVER := 1.0  # ...and any other vehicle's (bug report 126; ASSUMPTION)
+const VEHICLE_TAG_LOWEST := 3.3  # m: a ground vehicle's at least, over an open seat's rider's head (a soldier's is 2.25)
 const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
@@ -1204,6 +1205,8 @@ func _update_ship_tags(own_team: int) -> void:
 		var top: Vector3 = cls.get("bounds_max", Vector3.ONE)
 		var flyer := str(cls.get("kind", "")) == "flyer"
 		var over := top.y + (SHIP_TAG_OVER if flyer else VEHICLE_TAG_OVER)
+		if not flyer:
+			over = maxf(over, VEHICLE_TAG_LOWEST)  # (a speeder bike's sat on its rider's head)
 		var health := _vital(v, "health", "max_health")
 		var shield := _vital(v, "shield", "max_shield")
 		if not in_world:
