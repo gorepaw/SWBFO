@@ -91,6 +91,10 @@ var auto_target := true
 # enemy ship their aim is near (core/src/aim_assist.cpp). On, as at
 # Battlefront's Normal difficulty.
 var aim_assist := true
+# Toggle Sprint (bug report 98): a press of Sprint starts it and the next
+# stops it (so does Move Back, and on foot stopping). Off: Sprint is held, as
+# in Battlefront II. On foot it's the run; in a vehicle or starfighter, the boost.
+var toggle_sprint := false
 var field_of_view := 65.0    # degrees, vertical
 var first_person := false
 var fullscreen := false
@@ -121,6 +125,7 @@ func load_file() -> void:
 		invert_mouse = bool(file.get_value("mouse", "invert", invert_mouse))
 		auto_target = bool(file.get_value("controls_options", "auto_target", auto_target))
 		aim_assist = bool(file.get_value("controls_options", "aim_assist", aim_assist))
+		toggle_sprint = bool(file.get_value("controls_options", "toggle_sprint", toggle_sprint))
 		field_of_view = float(file.get_value("view", "field_of_view", field_of_view))
 		first_person = bool(file.get_value("view", "first_person", first_person))
 		fullscreen = bool(file.get_value("display", "fullscreen", fullscreen))
@@ -149,6 +154,7 @@ func save_file() -> void:
 	file.set_value("mouse", "invert", invert_mouse)
 	file.set_value("controls_options", "auto_target", auto_target)
 	file.set_value("controls_options", "aim_assist", aim_assist)
+	file.set_value("controls_options", "toggle_sprint", toggle_sprint)
 	file.set_value("controls_options", "version", CONTROLS_VERSION)
 	file.set_value("view", "field_of_view", field_of_view)
 	file.set_value("view", "first_person", first_person)

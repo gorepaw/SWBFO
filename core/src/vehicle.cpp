@@ -444,7 +444,10 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
     const double pitch = double(before.pitch) + std::clamp(pitch_to - double(before.pitch),
                                                            -vehicle.pitch_rate * dt, vehicle.pitch_rate * dt);
     state.pitch = float(pitch);
-    const bool boosting = vehicle.boost_speed > 0 && input.held(MoveInput::sprint) && state.energy > 0;
+    // Not with the throttle back (bug reports 95 and 98): braking comes off
+    // the boost, as a ground vehicle's and a soldier's sprint need forward.
+    // (With it held, S did nothing: the boost won.)
+    const bool boosting = vehicle.boost_speed > 0 && input.held(MoveInput::sprint) && f >= -0.1 && state.energy > 0;
     state.sprinting = boosting;
     state.energy = boosting ? std::max(0.0, state.energy - vehicle.energy_boost_drain * boost_drain * dt)
                             : std::min(100.0, state.energy + vehicle.energy_restore * dt);

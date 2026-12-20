@@ -155,6 +155,8 @@ var _weapons: Array = []
 var _weapons_key := ""  # the held weapons' names, to see a loadout change (_refresh_weapons)
 var _weapon := 0
 var _stowed := false  # its weapon put away (the Stow / Draw key): can't fire until drawn again
+var _sprint_on := false  # Toggle Sprint's (Settings.toggle_sprint): started by a press, till the next
+var _sprint_forward := false  # moving forward last frame (on foot, stopping ends a toggled sprint)
 var _battlefield: Dictionary = {}
 var _crouch_view := 0.0
 var _zoom_step := 0
@@ -1932,10 +1934,12 @@ func _controls() -> Dictionary:
 					"fire": distance < BOT_FIRE_RANGE and bool(target["alive"])}
 	if _client != null and not bool(_client.get_presented().get("alive", true)):
 		_stowed = false  # back drawn at the next spawn
+		_sprint_on = false
 	if not _mouse_captured:
 		return {"yaw": _yaw, "weapon": _weapon, "stowed": _stowed, "scanner": _scanner_code()}
 	var forward := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 	var right := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
+	var sprint := _sprint_held(forward)
 	var aim := _aim()
 	_battle_ui.pilot_aim = aim
 	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful() \
@@ -1953,7 +1957,7 @@ func _controls() -> Dictionary:
 		is_melee = false
 	var blocking := is_melee and (Input.is_action_pressed("block") or Input.is_action_pressed("grenade"))
 	return {"forward": forward, "right": right, "yaw": aim.x, "pitch": aim.y,
-			"sprint": Input.is_action_pressed("sprint"), "jump": Input.is_action_pressed("jump"),
+			"sprint": sprint, "jump": Input.is_action_pressed("jump"),
 			"fire": Input.is_action_pressed("fire") and can_fire, "reload": Input.is_action_pressed("reload") and _scanner_code() == 0,
 			"secondary": false if blocking else Input.is_action_pressed("grenade"),
 			"crouch": Input.is_action_pressed("crouch"),
@@ -1963,6 +1967,22 @@ func _controls() -> Dictionary:
 			"stowed": _stowed,
 			"scanner": _scanner_code(),
 			"weapon": _weapon}
+
+
+# Sprint (a vehicle's boost) this frame: the key held, or with Toggle Sprint
+# (bug report 98) on from a press of it to the next. Move Back ends a toggled
+# one (a ship braking comes off its boost), and on foot so does stopping.
+func _sprint_held(forward: float) -> bool:
+	if _settings == null or not _settings.toggle_sprint:
+		_sprint_on = false
+		return Input.is_action_pressed("sprint")
+	var driving := _client != null and int(_client.get_presented().get("vehicle", -1)) >= 0
+	if forward < 0.0 or (not driving and forward <= 0.0 and _sprint_forward):
+		_sprint_on = false
+	if Input.is_action_just_pressed("sprint"):
+		_sprint_on = not _sprint_on
+	_sprint_forward = forward > 0.0
+	return _sprint_on
 
 
 # The vehicle classes in play: the battlefield's in a match, else the world's.
