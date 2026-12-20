@@ -886,7 +886,16 @@ void test_stock_bot_roster() {
         root = parent;
     }
     ItemCatalog catalog;
-    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    // (Battlefront's own numbers where they're imported, as the game's: a
+    // super battle droid's tactical wrist rocket fires its class's homing
+    // missile, bug report 105.)
+    const auto bf2_items = root / "game" / "imported_assets" / "items";
+    const bool imported = std::filesystem::exists(bf2_items);
+    if (imported) {
+        catalog.load(root / "game" / "items" / "swg_catalog.ini", bf2_items);
+    } else {
+        catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    }
     const auto roster = build_stock_bot_roster();
     size_t pool_bots = 0;  // (every bot, written out)
     for (const RosterSide& side : stock_roster_def().sides) pool_bots += side.bots.size();
@@ -997,9 +1006,18 @@ void test_stock_bot_roster() {
                     // the launchers, and the jet trooper's EMP launcher (its
                     // ion charges home on vehicles too, though it's no rocket
                     // launcher, so it doesn't count as one here).
+                    // (A super battle droid's wrist rocket is tactical since bug
+                    // report 105: its secondary.)
                     const std::string& primary = b->plans[i].weapons[0].id;
                     const bool anti_vehicle = anti_vehicle_loadout(built.loadouts[i]);
-                    const bool rockets = launchers.contains(primary);
+                    const bool wrist_rocket = b->plans[i].weapons[2].id == "wp_bf2_cis_wrist_rocket";
+                    const bool rockets = launchers.contains(primary) || wrist_rocket;
+                    if (wrist_rocket && !imported) {  // (its missile is its imported class's)
+                        has = true;
+                        ++rocket_loadouts;
+                        ++loadouts;
+                        continue;
+                    }
                     if (anti_vehicle != (rockets || primary == "wp_bf2_rep_emp_launcher")) {
                         std::printf("  %s: %s (%s) %s anti-vehicle\n", b->name.c_str(), b->plans[i].name.c_str(),
                                     primary.c_str(), anti_vehicle ? "is" : "isn't");

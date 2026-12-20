@@ -328,7 +328,7 @@ const markOptions = (value) => marks().map((m) =>
 function weaponOk(w, slot, f) {
   if (!w || w.slot !== slot || !ours(w, f)) return false;
   if (slot === "primary" && w.charged) return false;
-  if (slot === "secondary" && w.archetype !== "grenade" && w.archetype !== "placed") return false;
+  if (slot === "secondary" && !["grenade", "placed", "utility"].includes(w.archetype)) return false;
   return true;
 }
 function optionList(entries, value, blank) {

@@ -321,8 +321,10 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
                             say(std::format("{}: its primary {} reaches too short for a bot's", lw, id));
                         }
                     } else if (i == 2 && d->archetype != WeaponArchetype::grenade &&
-                               d->archetype != WeaponArchetype::placed) {
-                        say(std::format("{}: its secondary {} isn't a grenade or a mine, all a bot throws", lw, id));
+                               d->archetype != WeaponArchetype::placed && d->archetype != WeaponArchetype::utility) {
+                        // (A tactical shot, a wrist rocket's say: bug report 105.)
+                        say(std::format("{}: its secondary {} isn't a grenade, a mine or a tactical shot, all a bot uses",
+                                        lw, id));
                     }
                 }
                 if (!lo.shield.id.empty()) {

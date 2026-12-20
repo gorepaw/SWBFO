@@ -84,8 +84,9 @@ enum class BotDeath : uint8_t {
 };
 
 // Whether a loadout is for vehicles: its primary a launcher whose missiles
-// home on vehicles (Battlefront's rocket and torpedo launchers, a super
-// battle droid's wrist rocket).
+// home on vehicles (Battlefront's rocket and torpedo launchers), or its
+// tactical slot a rocket that does (a super battle droid's wrist rocket,
+// tactical since bug report 105).
 bool anti_vehicle_loadout(const Loadout& loadout);
 // Each loadout's weight for a spawn after `last` (the rules above).
 std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last,

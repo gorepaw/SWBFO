@@ -2371,9 +2371,13 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
     const ItemDef* heavy_ammo = ammo_in("ammo_heavy", AmmoClass::heavy);
 
     const std::array<uint64_t, weapon_slots> w_ids{cl.primary_id, cl.sidearm_id, cl.secondary_id};
+    // Each only where it fits now: one saved in a slot it has since left (a
+    // wrist rocket, a primary until bug report 105 made it tactical) is out.
+    constexpr std::array<std::string_view, weapon_slots> w_slots{"primary", "sidearm", "secondary"};
     for (size_t s = 0; s < weapon_slots; ++s) {
         if (const ItemInstance* inst = find_inst(w_ids[s])) {
-            if (const ItemDef* def = find(inst->def_id); def && species_can_use(*def, species)) {
+            if (const ItemDef* def = find(inst->def_id);
+                def && species_can_use(*def, species) && item_fits_slot(*def, w_slots[s], false)) {
                 ItemDef item = tuned(*def, *inst);
                 WeaponDef w = resolve_weapon(item, inst->grade, inst->mark);
                 const ItemDef* ammo = w.ammo_class == AmmoClass::standard ? standard_ammo

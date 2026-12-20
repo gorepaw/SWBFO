@@ -536,8 +536,12 @@ bool over_edge(const World& world, const Battlefield* field, const NavGrid* nav,
 
 bool anti_vehicle_loadout(const Loadout& loadout) {
     const WeaponDef* primary = weapon_in_slot(loadout, 0);
-    return primary != nullptr && primary->projectile == Projectile::missile &&
-           (primary->lock_on_range > 0 || !primary->ai_people);
+    if (primary != nullptr && primary->projectile == Projectile::missile &&
+        (primary->lock_on_range > 0 || !primary->ai_people)) {
+        return true;
+    }
+    const WeaponDef* tactical = weapon_in_slot(loadout, secondary_slot);
+    return tactical != nullptr && tactical->projectile == Projectile::missile && tactical->lock_on_range > 0;
 }
 
 std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last,
@@ -1792,6 +1796,13 @@ void Bot::update(GameClient& client, const World& world, double now) {
     const WeaponDef* primary = weapon_in_slot(loadout, primary_slot);
     const WeaponDef* sidearm = weapon_in_slot(loadout, sidearm_slot);
     const bool armor_gun = primary != nullptr && !primary->ai_people && sidearm != nullptr && !is_unarmed(*sidearm);
+    // A tactical rocket that homes on vehicles (a super battle droid's wrist
+    // rocket, bug report 105), one left and ready: vehicles in range first
+    // too, for it (below, the tactical shot).
+    const WeaponDef* tactical = weapon_in_slot(loadout, secondary_slot);
+    const bool armor_tactical = tactical != nullptr && tactical->projectile == Projectile::missile &&
+                                tactical->lock_on_range > 0 && me.combat.weapons[secondary_slot].rounds > 0 &&
+                                now >= next_grenade_;
     const GameClient::Remote* armor = nullptr;
     double armor_distance = skill_.fire_range;
     const GameClient::Remote* target = nullptr;
@@ -1811,7 +1822,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
             destination = other.state.position;
         }
         const Vec3 chest = other.state.position + Vec3{0, 1.2, 0};
-        if (armor_gun && other.state.vehicle >= 0 && distance < armor_distance && !world.raycast(eye, chest)) {
+        if ((armor_gun || armor_tactical) && other.state.vehicle >= 0 && distance < armor_distance &&
+            !world.raycast(eye, chest)) {
             armor_distance = distance;
             armor = &other;
         }
