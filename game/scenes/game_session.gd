@@ -1305,7 +1305,14 @@ func _update_world_pads() -> void:
 	var pads: Array = _client.get_hangar_pads()
 	# (A city battle's capital ships' hangars' pads after them: anyone's to
 	# summon from, whichever side's hangar, bug reports 32 and 86.)
-	var key := "" if pads.is_empty() else "%d %s" % [pads.size(), str(pads[0]["position"])]
+	# Drawn anew when any pad moves, not only when how many there are or
+	# the first (a starport's, always the same) changes: Tatooine's every
+	# big-town battle has 27 hangar pads, so the next battle's ships left the
+	# last one's pads in the sky and their own hangars bare (bug reports 106
+	# and 136).
+	var key := ""
+	for pad: Dictionary in pads:
+		key += "%s %.2f;" % [str(pad["position"]), float(pad.get("yaw", 0.0))]
 	var drawn := _pad_root != null and is_instance_valid(_pad_root)
 	if key == _world_pads_key and drawn == not pads.is_empty():
 		return
