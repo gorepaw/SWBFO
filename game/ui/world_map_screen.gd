@@ -4,8 +4,9 @@
 # shop, who gives quests, where to craft, the terminals, your quest's
 # waypoint and you. A list beside it names them (nearest first in each kind),
 # and hovering one rings it on the map; hovering a marker on the map names it
-# in a tooltip. The mouse wheel zooms: 300 m, 700 m,
-# 1.6 km across, then the whole planet (its ground preview, as the radar's).
+# in a tooltip. The mouse wheel zooms, a step a notch (bug report 107: there
+# were four): 150 m to 1.6 km across of the town, then wider views of the
+# planet's ground preview (the radar's), then the whole planet.
 # In Battlefront II's frames and fonts.
 #
 #   map.places = [{position, name, kind: "battle" | "quest" | "shop" | "craft" | "service" | "terminal", color}]
@@ -30,7 +31,8 @@ const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 signal closed
 signal own_waypoint_changed(waypoint: Dictionary)  # {position, name}, or {} when cleared
 
-const ZOOMS := [300.0, 700.0, 1600.0]  # meters across, rendered from overhead; then the planet
+const ZOOMS := [150.0, 220.0, 300.0, 450.0, 700.0, 1000.0, 1600.0]  # meters across, rendered from overhead
+const PLANET_ZOOMS := [3000.0, 6000.0]  # ...then of the planet's preview, those narrower than it; then all of it
 const RENDER_SIZE := 1024
 # The render layer (its bit) of what's drawn over the world for the player
 # (names, holograms, markers): the overhead picture leaves it out.
@@ -48,6 +50,7 @@ const KINDS := [["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "S
 # meters, the last everything. 1 km keeps it to the town you're in.
 const LIST_RANGES := [100.0, 200.0, 300.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0, 3000.0, 5000.0, 10000.0, INF]
 const LIST_RANGE_DEFAULT := 5
+const SCROLLBAR_ROOM := 14.0  # the list's scroll bar and the gap before it
 
 var list_range := LIST_RANGE_DEFAULT  # an index into LIST_RANGES (kept while the game runs)
 
@@ -64,7 +67,7 @@ var city_battle := {}
 var next_city_battle := {}
 var own_side := -1  # the side the player is flagged for (its posts' colors: CityBattleHud.side_color)
 
-var _zoom := 0
+var _zoom := 2  # an index into _zooms(): 300 m, where the map opened before there were more
 var _list_scroll := 0      # the list's first line shown (it scrolls with the wheel)
 var _list_rect := Rect2()  # where the list is, this frame
 var _mouse := Vector2.ZERO
@@ -160,14 +163,40 @@ func _free_render() -> void:
 	_rendering = null
 
 
+# Every zoom's meters across, nearest first: the town's, then the planet's.
+func _zooms() -> Array:
+	if planet.is_empty():
+		return ZOOMS
+	var out: Array = ZOOMS.duplicate()
+	var whole := _planet_extent()
+	for extent: float in PLANET_ZOOMS:
+		if extent < whole * 0.8:
+			out.append(extent)
+	out.append(whole)
+	return out
+
+
+func _planet_extent() -> float:
+	return absf(float(planet["right_x"]) - float(planet["left_x"]))
+
+
+func _planet_center() -> Vector2:
+	return Vector2((float(planet["left_x"]) + float(planet["right_x"])) * 0.5,
+			(float(planet["top_z"]) + float(planet["bottom_z"])) * 0.5)
+
+
+# Whether the view is all of the planet (nothing to drag).
+func _whole_planet() -> bool:
+	return not planet.is_empty() and _zoom >= _zooms().size() - 1
+
+
 # What's shown: its middle (game x, z) and how many meters across.
 func _view() -> Dictionary:
-	if _zoom >= ZOOMS.size() and not planet.is_empty():
-		return {"center": Vector2((float(planet["left_x"]) + float(planet["right_x"])) * 0.5,
-				(float(planet["top_z"]) + float(planet["bottom_z"])) * 0.5),
-				"extent": absf(float(planet["right_x"]) - float(planet["left_x"]))}
+	if _whole_planet():
+		return {"center": _planet_center(), "extent": _planet_extent()}
 	var center := _pan_center()
-	return {"center": Vector2(center.x, center.z), "extent": float(ZOOMS[mini(_zoom, ZOOMS.size() - 1)])}
+	var zooms := _zooms()
+	return {"center": Vector2(center.x, center.z), "extent": float(zooms[mini(_zoom, zooms.size() - 1)])}
 
 
 # A game position on the map: north (+z) up, east (Galaxies' +x, the game's
@@ -193,18 +222,14 @@ func _paint() -> void:
 	var planet_view := _zoom >= ZOOMS.size() and not planet.is_empty()
 	if planet_view:
 		# The planet's ground preview: north up, its columns run west to east
-		# (Galaxies' +x), so as it is puts east on the right.
-		draw_texture_rect(planet["texture"], map_rect, false)
+		# (Galaxies' +x), so as it is puts east on the right. Zoomed in on it,
+		# the part in view.
+		var center := _planet_center()
+		_draw_part(planet["texture"], Vector3(center.x, 0.0, center.y), _planet_extent(), view, map_rect)
 	elif _picture != null:
 		# Where the picture's ground falls in the view (dragged, or rendered at
 		# another zoom), the part inside the map drawn (a new one's on its way).
-		var shown := map_rect.size.x * _picture_extent / float(view["extent"])
-		var picture_rect := Rect2(_to_map(_picture_center, view, map_rect) - Vector2(shown, shown) * 0.5, Vector2(shown, shown))
-		var inside := picture_rect.intersection(map_rect)
-		if inside.has_area():
-			var texels := _picture.get_size() / picture_rect.size
-			draw_texture_rect_region(_picture, inside,
-					Rect2((inside.position - picture_rect.position) * texels, inside.size * texels))
+		_draw_part(_picture, _picture_center, _picture_extent, view, map_rect)
 		if _rendering != null:
 			text("gamefont_tiny", "Surveying...", map_rect.position + Vector2(8, 6) * u, "Left", DIM)
 	else:
@@ -329,6 +354,13 @@ func _paint() -> void:
 		below += heights[last_top]
 		last_top -= 1
 	_list_scroll = clampi(_list_scroll, 0, maxi(0, last_top + 1))
+	# Longer than the map: a scroll bar down its right (bug report 133), the
+	# distances moved in from it. (As many lines shown as fit at its end, so
+	# the bar's end is the list's.)
+	if last_top >= 0:
+		width -= SCROLLBAR_ROOM * u
+		scrollbar(Rect2(x + width + (SCROLLBAR_ROOM - 8.0) * u, map_rect.position.y, 8.0 * u, map_rect.size.y),
+				"_list_scroll", lines.size() - (last_top + 1), lines.size())
 	var y := map_rect.position.y
 	var shown_to := _list_scroll
 	for n in range(_list_scroll, lines.size()):
@@ -363,7 +395,7 @@ func _paint() -> void:
 
 	var span := float(view["extent"])
 	var scale := "%d m across" % roundi(span) if span < 1000 else "%.1f km across" % (span / 1000.0)
-	text("gamefont_tiny", ("The planet" if planet_view else scale + "    Drag: move") +
+	text("gamefont_tiny", ("The planet" if _whole_planet() else scale + "    Drag: move") +
 			"    Wheel: zoom    Right-click: waypoint    M / Esc: close",
 			Vector2(map_rect.position.x, map_rect.end.y + 4 * u), "Left", DIM)
 
@@ -377,6 +409,18 @@ func _paint() -> void:
 				kind_label = str(kind[1])
 		_tooltip(str(place.get("name", "")), "%s  -  %s" % [kind_label,
 				"%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)], place.get("color", TEXT))
+
+
+# `texture`, `extent` m across round `center`, where its ground falls in the
+# view: the part inside the map.
+func _draw_part(texture: Texture2D, center: Vector3, extent: float, view: Dictionary, map_rect: Rect2) -> void:
+	var shown := map_rect.size.x * extent / float(view["extent"])
+	var picture_rect := Rect2(_to_map(center, view, map_rect) - Vector2(shown, shown) * 0.5, Vector2(shown, shown))
+	var inside := picture_rect.intersection(map_rect)
+	if inside.has_area():
+		var texels := texture.get_size() / picture_rect.size
+		draw_texture_rect_region(texture, inside,
+				Rect2((inside.position - picture_rect.position) * texels, inside.size * texels))
 
 
 # A city battle's name on the map and in its list: the town and its phase.
@@ -557,8 +601,8 @@ func _on_click(id: String, at: Vector2) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		_mouse = (event as InputEventMouseMotion).position
-	# Dragging the town's map moves it (the planet's shows it all already).
-	var town_view := _zoom < ZOOMS.size() or planet.is_empty()
+	# Dragging the map moves it (all of the planet shows it all already).
+	var town_view := not _whole_planet()
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var press := event as InputEventMouseButton
 		if press.pressed and town_view and _map_rect.has_point(press.position):
@@ -597,9 +641,12 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		var last := ZOOMS.size() if not planet.is_empty() else ZOOMS.size() - 1
+		var last := _zooms().size() - 1
 		var step := -1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1
+		var was_planet := _zoom >= ZOOMS.size()
 		_zoom = clampi(_zoom + step, 0, last)
+		if was_planet and _zoom < ZOOMS.size():
+			_pan = Vector2.ZERO  # (back on the town round you: only the world near you is drawn)
 		_request_picture()
 		queue_redraw()
 		accept_event()
