@@ -2256,7 +2256,7 @@ func _capture_mouse(captured: bool) -> void:
 func _nearest_remote() -> Dictionary:
 	var own_position: Vector3 = _client.get_presented()["position"]
 	var best: Dictionary = {}
-	for remote: Dictionary in _client.get_remotes():
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		if int(remote.get("look", 0)) > 0:
 			continue
 		if best.is_empty() or own_position.distance_to(remote["position"]) < own_position.distance_to(best["position"]):
@@ -2267,7 +2267,7 @@ func _nearest_remote() -> Dictionary:
 func _nearest_enemy() -> Dictionary:
 	var own: Dictionary = _client.get_presented()
 	var best: Dictionary = {}
-	for remote: Dictionary in _client.get_remotes():
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var enemy: bool = int(own["team"]) < 0 or not _client.is_allied(int(own["team"]), int(remote["team"]))
 		if not enemy or not remote["alive"] or int(remote.get("look", 0)) > 0:
 			continue
@@ -3242,7 +3242,7 @@ func _update_zoom(delta: float) -> bool:
 func _entity_team(id: int) -> int:
 	if id == _client.get_entity_id():
 		return int(_client.get_presented().get("team", -1))
-	for remote: Dictionary in _client.get_remotes():
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		if int(remote["id"]) == id:
 			return int(remote.get("team", -1))
 	return -1
@@ -3409,7 +3409,7 @@ func _melee_hit_sound(attacker: int, victim: int) -> String:
 			return ""
 		kind = MeleeSounds.kind_of(str(weapon.get("held_model", "")), str(weapon.get("anim_set", "")))
 	else:
-		for remote: Dictionary in _client.get_remotes():
+		for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 			if int(remote["id"]) != attacker:
 				continue
 			if int(remote.get("actor_kind", 0)) == 2:
@@ -3468,7 +3468,7 @@ func _who(id: int) -> String:
 		var rname := str(_remotes[id].get("name", ""))
 		if rname != "":
 			return rname
-	for remote: Dictionary in _client.get_remotes():
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		if int(remote["id"]) == id:
 			var rname := str(remote.get("name", ""))
 			if rname != "":
