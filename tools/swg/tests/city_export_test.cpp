@@ -842,6 +842,56 @@ void test_trim_solids_to_drawn() {
     CHECK(ell.size() == ell_size);
 }
 
+// The far ends of `triangles` along x and z, and their lowest y.
+struct Extent {
+    float x = -1e30f, z = -1e30f, low = 1e30f;
+};
+Extent extent_of(const std::vector<std::array<Vec3, 3>>& triangles) {
+    Extent e;
+    for (const auto& t : triangles) {
+        for (const Vec3& v : t) {
+            e.x = std::max(e.x, std::abs(v.x));
+            e.z = std::max(e.z, std::abs(v.z));
+            e.low = std::min(e.low, v.y);
+        }
+    }
+    return e;
+}
+
+// Bug report 143's trim, follow-up: Galaxies draws pillars and walls as open
+// shells (nothing under the ground, nothing at a wall's ends where the next
+// meets it), with their boxes set just inside. Only the shell's top crossed
+// the box, so the box was cut to a sheet there: Coronet's arches' pillars
+// kept a sliver at their tops and nothing below. What's inside the drawn
+// shell is drawn, and keeps its collision.
+void test_trim_keeps_enclosed() {
+    // box()'s triangles: bottom 0-1, top 2-3, sides z0 4-5, x1 6-7, z1 8-9, x0 10-11.
+    const auto faces_of = [](const std::vector<std::array<Vec3, 3>>& all, std::initializer_list<int> keep) {
+        std::vector<std::array<Vec3, 3>> out;
+        for (const int i : keep) out.push_back(all[size_t(i)]);
+        return out;
+    };
+    // A pillar 2 m square, 5 m high from 1 m underground, no bottom; its box
+    // 1.6 by 1 m, reaching 0.2 m over its top.
+    const DrawnPoints pillar(drawn_mesh(faces_of(box(-1, 1, -1, 5, -1, 1), {2, 3, 4, 5, 6, 7, 8, 9, 10, 11})));
+    std::vector<std::array<Vec3, 3>> solid = box(-0.8f, 0.8f, -1, 5.2f, -0.5f, 0.5f);
+    clip_solids_to_drawn(solid, pillar);
+    const Extent kept = extent_of(solid);
+    CHECK(kept.low <= 0);  // all of it over the ground (was a sheet at 5 m)
+    CHECK(kept.x >= 0.79f && kept.z >= 0.49f);
+    CHECK(std::abs(top_at(solid, 0, 0) - 5.2f) < 0.05f);
+
+    // A wall 16 m long, its sides and top only; its box 0.8 m thick.
+    const DrawnPoints wall(drawn_mesh(faces_of(box(-8, 8, -1, 4, -0.5f, 0.5f), {2, 3, 4, 5, 8, 9})));
+    std::vector<std::array<Vec3, 3>> wall_solid = box(-8, 8, -1, 4.2f, -0.4f, 0.4f);
+    clip_solids_to_drawn(wall_solid, wall);
+    const Extent wall_kept = extent_of(wall_solid);
+    CHECK(wall_kept.low <= 0 && wall_kept.x >= 7.99f && wall_kept.z >= 0.39f);
+    for (const float x : {-7.0f, 0.0f, 7.0f}) {
+        CHECK(std::abs(top_at(wall_solid, x, 0) - 4.2f) < 0.05f);
+    }
+}
+
 int main() {
     test_room_terrain_holes();
     test_outside_floor_left();
@@ -856,6 +906,7 @@ int main() {
     test_clip_walls_to_drawn();
     test_clip_solids_to_drawn();
     test_trim_solids_to_drawn();
+    test_trim_keeps_enclosed();
     if (failures == 0) {
         std::printf("city_export_test: all passed\n");
     }

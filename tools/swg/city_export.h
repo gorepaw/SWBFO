@@ -207,6 +207,13 @@ public:
     // The directions its drawn triangles face, both ways (each within about
     // a degree of another left out).
     const std::vector<Vec3>& normals() const { return normals_; }
+    // Whether p lies inside what's drawn: of 14 rays from it (the axes and
+    // the cube's diagonals, skewed a little), at most 3 get away without
+    // meeting a drawn triangle. Galaxies draws solids as shells, left open
+    // where nothing shows (a wall's buried foot, its ends where the next one
+    // meets it, a plinth's top under its column), so a few rays out through
+    // those still count as inside.
+    bool enclosed(Vec3 p) const;
 
 private:
     static constexpr float cell = 0.5f, spacing = 0.25f;
@@ -229,6 +236,7 @@ private:
     }
     std::unordered_map<int64_t, std::vector<Vec3>> grid_;
     std::vector<Vec3> normals_;
+    std::vector<std::array<Vec3, 3>> triangles_;
 };
 
 // Bug reports 54 and 57: a model's collision cut to what's drawn of it, so
@@ -252,9 +260,11 @@ size_t clip_walls_to_drawn(std::vector<std::array<Vec3, 3>>& walls, const DrawnP
 // reaching more than 0.3 m past what's drawn inside it, any way (a
 // cylinder round a tapering engine, which a tilted placement turns into a
 // ledge in the air), is cut back to it: to the planes, through the drawn
-// points inside it, facing its own faces' ways, its drawn triangles' and 64
-// more. Nothing drawn inside it is ever cut away. Returns how many pieces
-// it cut.
+// points inside it and the points of it inside what's drawn (enclosed: a
+// box inside a pillar drawn as an open shell), facing its own faces' ways,
+// its drawn triangles' and 64 more. Nothing drawn inside it, and none of it
+// that's inside what's drawn, is ever cut away. Returns how many pieces it
+// cut.
 size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const DrawnPoints& drawn);
 
 } // namespace swbfo::swg

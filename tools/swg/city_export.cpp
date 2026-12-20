@@ -563,6 +563,7 @@ DrawnPoints::DrawnPoints(const StaticMesh& drawn) {
             const Vec3 c = to_gltf(part.positions[part.indices[i + 2]]);
             const Vec3 normal = cross(b - a, c - a);
             if (length(normal) > 1e-8f) {
+                triangles_.push_back({a, b, c});
                 for (const Vec3 m : {normalized(normal), normalized(normal) * -1.0f}) {
                     const int64_t k = (std::lround(m.x / 0.02f) + 64) * 129 * 129 +
                                       (std::lround(m.y / 0.02f) + 64) * 129 + (std::lround(m.z / 0.02f) + 64);
@@ -580,6 +581,55 @@ DrawnPoints::DrawnPoints(const StaticMesh& drawn) {
             }
         }
     }
+}
+
+bool DrawnPoints::enclosed(Vec3 p) const {
+    static const std::vector<Vec3> rays = [] {
+        // Skewed a little, so no ray runs along a face or an edge.
+        const auto skew = [](Vec3 v) {
+            return normalized(Vec3{0.9998f * v.x - 0.0152f * v.y + 0.0131f * v.z,
+                                   0.0154f * v.x + 0.9998f * v.y - 0.0117f * v.z,
+                                   -0.0129f * v.x + 0.0119f * v.y + 0.9998f * v.z});
+        };
+        std::vector<Vec3> out;
+        for (const Vec3 axis : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
+            out.push_back(skew(axis));
+            out.push_back(skew(axis * -1.0f));
+        }
+        for (const float x : {1.0f, -1.0f}) {
+            for (const float y : {1.0f, -1.0f}) {
+                for (const float z : {1.0f, -1.0f}) out.push_back(skew(Vec3{x, y, z}));
+            }
+        }
+        return out;
+    }();
+    constexpr int may_miss = 3;
+    int hits = 0, misses = 0;
+    for (const Vec3& d : rays) {
+        bool hit = false;
+        for (const auto& t : triangles_) {  // (Moller and Trumbore's)
+            const Vec3 e1 = t[1] - t[0], e2 = t[2] - t[0];
+            const Vec3 pv = cross(d, e2);
+            const float det = dot(e1, pv);
+            if (std::abs(det) < 1e-10f) continue;
+            const Vec3 tv = p - t[0];
+            const float u = dot(tv, pv) / det;
+            if (u < 0 || u > 1) continue;
+            const Vec3 qv = cross(tv, e1);
+            const float v = dot(d, qv) / det;
+            if (v < 0 || u + v > 1) continue;
+            if (dot(e2, qv) / det > 1e-4f) {
+                hit = true;
+                break;
+            }
+        }
+        if (hit) {
+            if (++hits >= int(rays.size()) - may_miss) return true;
+        } else if (++misses > may_miss) {
+            return false;
+        }
+    }
+    return false;
 }
 
 // A model's floor-edge walls (add_floor_collision's: each uncrossable edge
@@ -701,7 +751,8 @@ const std::vector<Vec3>& spread_directions() {
 // piece is cut by the planes through the farthest drawn point inside it
 // facing its own faces' ways, its drawn triangles' (both ways) and 64 ways
 // besides, where it reaches past them: about the hull of what's drawn
-// inside it, and never inside that hull. Nothing (left as it is) if it's
+// inside it, and of what of it is inside what's drawn (DrawnPoints::
+// enclosed), and never inside that hull. Nothing (left as it is) if it's
 // open, not convex, has under four drawn points inside, or needs no cut.
 std::optional<std::vector<std::array<Vec3, 3>>> trim_convex_to_drawn(std::vector<std::array<Vec3, 3>> piece,
                                                                      const DrawnPoints& drawn) {
@@ -767,23 +818,67 @@ std::optional<std::vector<std::array<Vec3, 3>>> trim_convex_to_drawn(std::vector
     for (size_t i = 0; i < facing.size(); i += step) directions.push_back(facing[i]);
     for (const Vec3& d : spread_directions()) directions.push_back(d);
 
-    std::vector<Face> faces;
-    for (const auto& t : piece) faces.push_back({t[0], t[1], t[2]});
-    bool cut = false;
-    for (const Vec3& d : directions) {
-        float reach = -1e30f, drawn_to = -1e30f;
-        for (const Face& face : faces) {
-            for (const Vec3& v : face) reach = std::max(reach, dot(d, v));
+    std::vector<Face> whole;
+    for (const auto& t : piece) whole.push_back({t[0], t[1], t[2]});
+    // The piece cut back to about the hull of `keep`; nothing if no cut.
+    const auto cut_to = [&](const std::vector<Vec3>& keep) -> std::optional<std::vector<Face>> {
+        std::vector<Face> faces = whole;
+        bool cut = false;
+        for (const Vec3& d : directions) {
+            float reach = -1e30f, drawn_to = -1e30f;
+            for (const Face& face : faces) {
+                for (const Vec3& v : face) reach = std::max(reach, dot(d, v));
+            }
+            for (const Vec3& p : keep) drawn_to = std::max(drawn_to, dot(d, p));
+            if (reach - drawn_to <= 0.3f) continue;
+            faces = cut_polyhedron(faces, d, drawn_to);
+            cut = true;
+            if (faces.size() < 4) return std::nullopt;  // (can't be: what's kept stays)
         }
-        for (const Vec3& p : inside) drawn_to = std::max(drawn_to, dot(d, p));
-        if (reach - drawn_to <= 0.3f) continue;
-        faces = cut_polyhedron(faces, d, drawn_to);
-        cut = true;
-        if (faces.size() < 4) return std::nullopt;  // (can't be: what's drawn inside stays)
+        if (!cut) return std::nullopt;
+        return faces;
+    };
+    std::optional<std::vector<Face>> faces = cut_to(inside);
+    if (!faces) return std::nullopt;
+    // What that takes away, sampled: any of it inside what's drawn is kept
+    // too. Galaxies draws a pillar as an open shell (no faces where its
+    // plinth meets the ground or its shaft meets the plinth), and a box set
+    // just inside it has only that shell's crossing edges drawn inside it:
+    // cut to those alone, Coronet's arches' pillars were left a sliver at
+    // their tops and their columns' plinths none.
+    {
+        std::vector<Plane> left;  // the cut piece's faces
+        for (const Face& face : *faces) {
+            Vec3 n{};  // (its triangles' together: a face may start along a straight edge)
+            for (size_t i = 1; i + 1 < face.size(); ++i) n = n + cross(face[i] - face[0], face[i + 1] - face[0]);
+            if (length(n) > 1e-6f) left.push_back({normalized(n), dot(normalized(n), face[0])});
+        }
+        const Vec3 size = hi - lo;
+        const float spacing = std::max(0.15f, std::cbrt(std::max(size.x * size.y * size.z, 1e-3f) / 20000.0f));
+        std::vector<Vec3> held;
+        for (float x = lo.x + spacing * 0.5f; x < hi.x; x += spacing) {
+            for (float y = lo.y + spacing * 0.5f; y < hi.y; y += spacing) {
+                for (float z = lo.z + spacing * 0.5f; z < hi.z; z += spacing) {
+                    const Vec3 p{x, y, z};
+                    const auto beyond = [&](const std::vector<Plane>& of, float by) {
+                        for (const Plane& plane : of) {
+                            if (dot(plane.n, p) - plane.h > by) return true;
+                        }
+                        return false;
+                    };
+                    if (beyond(planes, -0.01f) || !beyond(left, 0.01f)) continue;  // not in it, or kept
+                    if (drawn.enclosed(p)) held.push_back(p);
+                }
+            }
+        }
+        if (!held.empty()) {
+            inside.insert(inside.end(), held.begin(), held.end());
+            faces = cut_to(inside);
+            if (!faces) return std::nullopt;
+        }
     }
-    if (!cut) return std::nullopt;
     std::vector<std::array<Vec3, 3>> out;
-    for (const Face& face : faces) {
+    for (const Face& face : *faces) {
         for (size_t i = 1; i + 1 < face.size(); ++i) {
             std::array<Vec3, 3> t{face[0], face[i], face[i + 1]};
             if (length(cross(t[1] - t[0], t[2] - t[0])) <= 2e-6f) continue;  // a sliver along a straight edge
