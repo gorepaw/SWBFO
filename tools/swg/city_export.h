@@ -189,11 +189,30 @@ public:
         });
         return found;
     }
+    // Every drawn point with x in [lo_x, hi_x] and z in [lo_z, hi_z].
+    template <class F>
+    void each_in(float lo_x, float hi_x, float lo_z, float hi_z, F&& visit) const {
+        const int64_t x0 = int64_t(std::floor(lo_x / cell)), x1 = int64_t(std::floor(hi_x / cell));
+        const int64_t z0 = int64_t(std::floor(lo_z / cell)), z1 = int64_t(std::floor(hi_z / cell));
+        for (int64_t cx = x0; cx <= x1; ++cx) {
+            for (int64_t cz = z0; cz <= z1; ++cz) {
+                const auto found = grid_.find(cell_key(cx, cz));
+                if (found == grid_.end()) continue;
+                for (const Vec3& d : found->second) {
+                    if (d.x >= lo_x && d.x <= hi_x && d.z >= lo_z && d.z <= hi_z) visit(d);
+                }
+            }
+        }
+    }
+    // The directions its drawn triangles face, both ways (each within about
+    // a degree of another left out).
+    const std::vector<Vec3>& normals() const { return normals_; }
 
 private:
     static constexpr float cell = 0.5f, spacing = 0.25f;
+    static int64_t cell_key(int64_t cx, int64_t cz) { return (cx << 32) ^ int64_t(uint32_t(int32_t(cz))); }
     static int64_t key(float x, float z) {
-        return (int64_t(std::floor(x / cell)) << 32) ^ int64_t(uint32_t(int32_t(std::floor(z / cell))));
+        return cell_key(int64_t(std::floor(x / cell)), int64_t(std::floor(z / cell)));
     }
     template <class F>
     void each_near(float x, float z, float r, F&& visit) const {
@@ -209,6 +228,7 @@ private:
         }
     }
     std::unordered_map<int64_t, std::vector<Vec3>> grid_;
+    std::vector<Vec3> normals_;
 };
 
 // Bug reports 54 and 57: a model's collision cut to what's drawn of it, so
@@ -228,7 +248,13 @@ size_t clip_walls_to_drawn(std::vector<std::array<Vec3, 3>>& walls, const DrawnP
 // corners: a box, a cylinder, a hull) that stand more than 0.3 m over the
 // highest point drawn over their own footprint brought down to it, and
 // taken away with nothing drawn over them. One with no footprint (a lone
-// upright face) stays. Returns how many pieces it cut.
+// upright face) stays. Then (bug report 143) each closed convex piece
+// reaching more than 0.3 m past what's drawn inside it, any way (a
+// cylinder round a tapering engine, which a tilted placement turns into a
+// ledge in the air), is cut back to it: to the planes, through the drawn
+// points inside it, facing its own faces' ways, its drawn triangles' and 64
+// more. Nothing drawn inside it is ever cut away. Returns how many pieces
+// it cut.
 size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const DrawnPoints& drawn);
 
 } // namespace swbfo::swg

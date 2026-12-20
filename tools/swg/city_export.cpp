@@ -12,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "swg/appearance.h"
 #include "swg/appearance_collision.h"
@@ -554,11 +555,20 @@ double plane_height(const std::array<Vec3, 3>& t, double x, double z) {
 } // namespace
 
 DrawnPoints::DrawnPoints(const StaticMesh& drawn) {
+    std::unordered_set<int64_t> facing;  // normals_, to about a degree (0.02 a component)
     for (const StaticMesh::Part& part : drawn.parts) {
         for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
             const Vec3 a = to_gltf(part.positions[part.indices[i]]);
             const Vec3 b = to_gltf(part.positions[part.indices[i + 1]]);
             const Vec3 c = to_gltf(part.positions[part.indices[i + 2]]);
+            const Vec3 normal = cross(b - a, c - a);
+            if (length(normal) > 1e-8f) {
+                for (const Vec3 m : {normalized(normal), normalized(normal) * -1.0f}) {
+                    const int64_t k = (std::lround(m.x / 0.02f) + 64) * 129 * 129 +
+                                      (std::lround(m.y / 0.02f) + 64) * 129 + (std::lround(m.z / 0.02f) + 64);
+                    if (facing.insert(k).second) normals_.push_back(m);
+                }
+            }
             const float longest = std::max({length(b - a), length(c - b), length(a - c)});
             const int n = std::clamp(int(std::ceil(longest / spacing)), 1, 400);
             for (int u = 0; u <= n; ++u) {
@@ -619,6 +629,173 @@ size_t clip_walls_to_drawn(std::vector<std::array<Vec3, 3>>& walls, const DrawnP
     return clipped;
 }
 
+namespace {
+
+// A convex polyhedron's face: its corners, counter-clockwise from outside.
+using Face = std::vector<Vec3>;
+
+// A closed convex polyhedron (its faces) cut by the plane dot(n, p) = s:
+// what's under it, closed by a face of its own along the cut.
+std::vector<Face> cut_polyhedron(const std::vector<Face>& faces, Vec3 n, float s) {
+    constexpr float eps = 1e-5f;
+    std::vector<Face> out;
+    std::vector<Vec3> on;  // corners along the cut
+    for (const Face& face : faces) {
+        Face kept;
+        for (size_t i = 0; i < face.size(); ++i) {
+            const Vec3 a = face[i], b = face[(i + 1) % face.size()];
+            const float da = dot(n, a) - s, db = dot(n, b) - s;
+            if (da <= eps) {
+                kept.push_back(a);
+                if (da >= -eps) on.push_back(a);
+            }
+            if ((da < -eps && db > eps) || (da > eps && db < -eps)) {
+                const Vec3 p = a + (b - a) * (da / (da - db));
+                kept.push_back(p);
+                on.push_back(p);
+            }
+        }
+        if (kept.size() >= 3) out.push_back(std::move(kept));
+    }
+    if (on.size() >= 3) {
+        // The cut's face: its corners round their middle, counter-clockwise
+        // seen from n's side (u, w, n right-handed).
+        Vec3 middle{};
+        for (const Vec3& p : on) middle = middle + p;
+        middle = middle * (1.0f / float(on.size()));
+        const Vec3 u = normalized(cross(n, std::abs(n.x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 1, 0}));
+        const Vec3 w = cross(n, u);
+        const auto angle = [&](const Vec3& p) { return std::atan2(dot(p - middle, w), dot(p - middle, u)); };
+        std::sort(on.begin(), on.end(), [&](const Vec3& p, const Vec3& q) { return angle(p) < angle(q); });
+        Face cap;
+        for (const Vec3& p : on) {
+            if (cap.empty() || length(p - cap.back()) > 1e-4f) cap.push_back(p);
+        }
+        if (cap.size() > 1 && length(cap.front() - cap.back()) <= 1e-4f) cap.pop_back();
+        if (cap.size() >= 3) out.push_back(std::move(cap));
+    }
+    return out;
+}
+
+// 64 directions spread evenly over the sphere (a Fibonacci spiral).
+const std::vector<Vec3>& spread_directions() {
+    static const std::vector<Vec3> directions = [] {
+        std::vector<Vec3> out;
+        constexpr int count = 64;
+        const double turn = std::numbers::pi * (3 - std::sqrt(5.0));
+        for (int i = 0; i < count; ++i) {
+            const double y = 1 - 2 * (i + 0.5) / count, r = std::sqrt(1 - y * y);
+            out.push_back({float(std::cos(turn * i) * r), float(y), float(std::sin(turn * i) * r)});
+        }
+        return out;
+    }();
+    return directions;
+}
+
+// Bug report 143: a solid piece cut back to what's drawn inside it, any
+// way, if it's closed and convex (Galaxies' boxes and cylinders, a convex
+// hull) and reaches more than 0.3 m past it. The Lucky Despot's engines
+// lying in Mos Eisley have a cylinder each, round the drawn engine but full
+// width to its end, where the engine tapers to a point: placed tilted, its
+// rim stood as a ledge in the air beside it, which people stood on. The
+// piece is cut by the planes through the farthest drawn point inside it
+// facing its own faces' ways, its drawn triangles' (both ways) and 64 ways
+// besides, where it reaches past them: about the hull of what's drawn
+// inside it, and never inside that hull. Nothing (left as it is) if it's
+// open, not convex, has under four drawn points inside, or needs no cut.
+std::optional<std::vector<std::array<Vec3, 3>>> trim_convex_to_drawn(std::vector<std::array<Vec3, 3>> piece,
+                                                                     const DrawnPoints& drawn) {
+    if (piece.size() < 4) return std::nullopt;
+    // Facing in (as some test boxes are): turned out, and back at the end.
+    double volume = 0;
+    for (const auto& t : piece) volume += dot(t[0], cross(t[1], t[2])) / 6.0;
+    const bool inward = volume < 0;
+    if (inward) {
+        for (auto& t : piece) std::swap(t[1], t[2]);
+    }
+    // Closed: each edge met once each way (corners to the millimetre).
+    const auto corner = [](const Vec3& v) {
+        return std::format("{} {} {}", std::lround(v.x * 1000), std::lround(v.y * 1000), std::lround(v.z * 1000));
+    };
+    std::map<std::pair<std::string, std::string>, int> edges;
+    for (const auto& t : piece) {
+        for (size_t i = 0; i < 3; ++i) ++edges[{corner(t[i]), corner(t[(i + 1) % 3])}];
+    }
+    for (const auto& [edge, count] : edges) {
+        const auto back = edges.find({edge.second, edge.first});
+        if (back == edges.end() || back->second != count) return std::nullopt;
+    }
+    // Convex: every corner behind every face (to a centimetre).
+    struct Plane {
+        Vec3 n;
+        float h;
+    };
+    std::vector<Plane> planes;
+    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (const auto& t : piece) {
+        const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+        if (length(n) > 1e-6f) planes.push_back({normalized(n), dot(normalized(n), t[0])});
+        for (const Vec3& v : t) {
+            lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+            hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+        }
+    }
+    if (planes.size() < 4) return std::nullopt;
+    for (const Plane& plane : planes) {
+        for (const auto& t : piece) {
+            for (const Vec3& v : t) {
+                if (dot(plane.n, v) - plane.h > 0.01f) return std::nullopt;
+            }
+        }
+    }
+    // What's drawn inside it (to 5 cm).
+    constexpr float within = 0.05f;
+    std::vector<Vec3> inside;
+    drawn.each_in(lo.x - within, hi.x + within, lo.z - within, hi.z + within, [&](const Vec3& d) {
+        if (d.y < lo.y - within || d.y > hi.y + within) return;
+        for (const Plane& plane : planes) {
+            if (dot(plane.n, d) - plane.h > within) return;
+        }
+        inside.push_back(d);
+    });
+    if (inside.size() < 4) return std::nullopt;
+
+    std::vector<Vec3> directions;
+    for (const Plane& plane : planes) directions.push_back(plane.n);
+    const std::vector<Vec3>& facing = drawn.normals();
+    const size_t step = std::max<size_t>(1, (facing.size() + 1023) / 1024);  // at most 1024 of them
+    for (size_t i = 0; i < facing.size(); i += step) directions.push_back(facing[i]);
+    for (const Vec3& d : spread_directions()) directions.push_back(d);
+
+    std::vector<Face> faces;
+    for (const auto& t : piece) faces.push_back({t[0], t[1], t[2]});
+    bool cut = false;
+    for (const Vec3& d : directions) {
+        float reach = -1e30f, drawn_to = -1e30f;
+        for (const Face& face : faces) {
+            for (const Vec3& v : face) reach = std::max(reach, dot(d, v));
+        }
+        for (const Vec3& p : inside) drawn_to = std::max(drawn_to, dot(d, p));
+        if (reach - drawn_to <= 0.3f) continue;
+        faces = cut_polyhedron(faces, d, drawn_to);
+        cut = true;
+        if (faces.size() < 4) return std::nullopt;  // (can't be: what's drawn inside stays)
+    }
+    if (!cut) return std::nullopt;
+    std::vector<std::array<Vec3, 3>> out;
+    for (const Face& face : faces) {
+        for (size_t i = 1; i + 1 < face.size(); ++i) {
+            std::array<Vec3, 3> t{face[0], face[i], face[i + 1]};
+            if (length(cross(t[1] - t[0], t[2] - t[0])) <= 2e-6f) continue;  // a sliver along a straight edge
+            if (inward) std::swap(t[1], t[2]);
+            out.push_back(t);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 // A model's solid pieces (its extents: boxes, cylinders, hulls) cut down to
 // what's drawn over them (bug reports 54 and 57). Some of Galaxies' extents
 // stand well over what they bound (a box round a low wall, a plinth's round
@@ -627,7 +804,9 @@ size_t clip_walls_to_drawn(std::vector<std::array<Vec3, 3>>& walls, const DrawnP
 // its own footprint has its corners above that brought down to it, and one
 // with nothing drawn over its bottom is taken away; one with no footprint
 // (a lone upright face) is left as it is. Never lower than anything drawn
-// over it. Returns how many pieces were cut.
+// over it. Then each closed convex piece is cut back to what's drawn inside
+// it any way, not only from above (trim_convex_to_drawn, bug report 143).
+// Returns how many pieces were cut.
 size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const DrawnPoints& drawn) {
     const size_t n = solids.size();
     if (n == 0) return 0;
@@ -651,6 +830,7 @@ size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const Draw
     for (size_t i = 0; i < n; ++i) pieces[root(i)].push_back(i);
     std::vector<bool> dropped(n, false);
     size_t cut = 0;
+    std::unordered_set<size_t> lowered;  // pieces cut so far, by their first triangle
     for (const auto& [_, tris] : pieces) {
         float lo_x = 1e30f, hi_x = -1e30f, lo_y = 1e30f, hi_y = -1e30f, lo_z = 1e30f, hi_z = -1e30f;
         for (const size_t t : tris) {
@@ -690,6 +870,7 @@ size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const Draw
         }
         if (!footprint || top >= hi_y - 0.3f) continue;
         ++cut;
+        lowered.insert(tris.front());
         if (top < lo_y + 0.15f) {  // nothing drawn over it
             for (const size_t t : tris) dropped[t] = true;
             continue;
@@ -698,10 +879,29 @@ size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const Draw
             for (Vec3& v : solids[t]) v.y = std::min(v.y, top);
         }
     }
+    // Then each piece left cut back to what's drawn inside it, any way
+    // (bug report 143), in place of its triangles.
+    std::unordered_map<size_t, std::vector<std::array<Vec3, 3>>> trimmed;  // by its first triangle
+    for (const auto& [_, tris] : pieces) {
+        if (dropped[tris.front()]) continue;
+        std::vector<std::array<Vec3, 3>> piece;
+        for (const size_t t : tris) piece.push_back(solids[t]);
+        if (auto cut_back = trim_convex_to_drawn(std::move(piece), drawn)) {
+            trimmed.emplace(tris.front(), std::move(*cut_back));
+            if (!lowered.contains(tris.front())) ++cut;
+        }
+    }
     std::vector<std::array<Vec3, 3>> kept;
     kept.reserve(n);
     for (size_t i = 0; i < n; ++i) {
-        if (!dropped[i]) kept.push_back(solids[i]);
+        if (dropped[i]) continue;
+        const size_t first = pieces.at(root(i)).front();
+        const auto found = trimmed.find(first);
+        if (found == trimmed.end()) {
+            kept.push_back(solids[i]);
+        } else if (i == first) {
+            kept.insert(kept.end(), found->second.begin(), found->second.end());
+        }
     }
     solids = std::move(kept);
     return cut;

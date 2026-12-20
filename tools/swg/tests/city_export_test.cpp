@@ -786,6 +786,62 @@ void test_clip_solids_to_drawn() {
     CHECK(solids.back()[2].y == 3);
 }
 
+// The height of the highest of `triangles` over (x, z); -1e30 if none.
+float top_at(const std::vector<std::array<Vec3, 3>>& triangles, float x, float z) {
+    float best = -1e30f;
+    for (const auto& [a, b, c] : triangles) {
+        const float d = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+        if (std::abs(d) < 1e-6f) continue;
+        const float u = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / d;
+        const float v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / d;
+        if (u >= -1e-4f && v >= -1e-4f && u + v <= 1 + 1e-4f) {
+            best = std::max(best, a.y + u * (b.y - a.y) + v * (c.y - a.y));
+        }
+    }
+    return best;
+}
+
+// Bug report 143: a Lucky Despot engine's cylinder ran full width to the
+// end of an engine tapering to a point; placed tilted, its rim was a ledge
+// in the air in Mos Eisley. Solids reaching past what's drawn inside them
+// sideways or aslant (not only over it) are cut back to it.
+void test_trim_solids_to_drawn() {
+    // Drawn: a slab 1 m thick along the x = 0 side of a 4 m box, and a wedge
+    // in another 4 m box, its top sloping from 4 m (x = 10) to 0 (x = 14).
+    std::vector<std::array<Vec3, 3>> drawn_tris = box(0, 1, 0, 4, 0, 4);
+    const Vec3 w[6] = {{10, 0, 0}, {14, 0, 0}, {10, 4, 0}, {10, 0, 4}, {14, 0, 4}, {10, 4, 4}};
+    const std::array<Vec3, 3> wedge[8] = {{w[0], w[2], w[1]}, {w[3], w[4], w[5]}, {w[0], w[1], w[4]},
+                                          {w[0], w[4], w[3]}, {w[0], w[3], w[5]}, {w[0], w[5], w[2]},
+                                          {w[1], w[2], w[5]}, {w[1], w[5], w[4]}};
+    for (const auto& t : wedge) drawn_tris.push_back(t);
+    const DrawnPoints drawn(drawn_mesh(drawn_tris));
+
+    std::vector<std::array<Vec3, 3>> solids = box(0, 4, 0, 4, 0, 4);
+    for (const auto& t : box(10, 14, 0, 4, 0, 4)) solids.push_back(t);
+    CHECK(clip_solids_to_drawn(solids, drawn) == 2);
+    std::vector<std::array<Vec3, 3>> slab, slope;
+    for (const auto& t : solids) (t[0].x < 7 ? slab : slope).push_back(t);
+    float slab_x = -1e30f;
+    for (const auto& t : slab) {
+        for (const Vec3& v : t) slab_x = std::max(slab_x, v.x);
+    }
+    CHECK(std::abs(slab_x - 1) < 0.05f);  // was 4
+    CHECK(std::abs(top_of(slab) - 4) < 0.05f);
+    CHECK(top_at(slab, 3, 2) < -1e29f);  // nothing left over x = 3
+    for (const float x : {10.5f, 12.0f, 13.5f}) {
+        CHECK(std::abs(top_at(slope, x, 2) - (14 - x)) < 0.05f);  // was 4 everywhere
+    }
+
+    // A solid as drawn, or not convex (an L of two boxes): left as it is.
+    std::vector<std::array<Vec3, 3>> same = box(0, 1, 0, 4, 0, 4);
+    CHECK(clip_solids_to_drawn(same, drawn) == 0 && same.size() == 12);
+    std::vector<std::array<Vec3, 3>> ell = box(10, 14, 0, 4, 0, 1);
+    for (const auto& t : box(10, 11, 0, 4, 1, 4)) ell.push_back(t);
+    const size_t ell_size = ell.size();
+    clip_solids_to_drawn(ell, drawn);
+    CHECK(ell.size() == ell_size);
+}
+
 int main() {
     test_room_terrain_holes();
     test_outside_floor_left();
@@ -799,6 +855,7 @@ int main() {
     test_floor_collision();
     test_clip_walls_to_drawn();
     test_clip_solids_to_drawn();
+    test_trim_solids_to_drawn();
     if (failures == 0) {
         std::printf("city_export_test: all passed\n");
     }
