@@ -3571,6 +3571,13 @@ std::optional<World::RayHit> GameServer::shot_hit(Vec3 a, Vec3 b) const {
             const double length = d.length();
             hit = World::RayHit{*t, length > 1e-9 ? d * (-1.0 / length) : Vec3{0, 1, 0}};
         }
+    } else if (!city_ships_.empty()) {
+        // A city battle's ships' doors shut (bug report 96), as a match's.
+        if (const auto t = city_door_hit(city_ships_, city_doors_, a, b); t && (!hit || *t < hit->t)) {
+            const Vec3 d = b - a;
+            const double length = d.length();
+            hit = World::RayHit{*t, length > 1e-9 ? d * (-1.0 / length) : Vec3{0, 1, 0}};
+        }
     }
     return hit;
 }

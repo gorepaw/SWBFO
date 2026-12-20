@@ -163,6 +163,12 @@ public:
     // empty outside a match.
     godot::Dictionary get_match() const;
     godot::Dictionary get_city_battle() const;  // docs/CITY_BATTLES.md
+    // A city battle's ships' doors (bug report 96), moved `delta` seconds for
+    // `people` (where each one we see stands) as the server moves them
+    // (core::move_city_doors): how open each is, 0..1, by the battle's door
+    // numbers (its ships' "doors" map them), for Bf2Map.animate_doors. Empty
+    // with no ships.
+    godot::PackedFloat32Array move_city_doors(double delta, const godot::PackedVector3Array& people);
     godot::Dictionary get_next_city_battle() const;  // bug report 24
     // Asks to spawn with one of our team's loadouts at a command post (indexes into
     // get_battlefield()), until the character spawns.
@@ -450,6 +456,7 @@ private:
 
     std::chrono::steady_clock::time_point start_time_ = std::chrono::steady_clock::now();
     core::net::ImpairedLink::Settings impairment_;
+    std::vector<float> city_doors_;  // move_city_doors'
     core::Heightfield ground_;
     std::vector<std::pair<core::BuildingCollision, core::Placement>> buildings_;
     core::Loadout loadout_;

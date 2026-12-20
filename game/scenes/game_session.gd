@@ -207,6 +207,8 @@ var _explosions_seen := 0
 var _vehicles := Vehicles.new()
 var _fleet := CapitalShips.new()  # Orbital Assault's capital ships, drawn
 var _city_fleet := CapitalShips.new()  # a city battle's (docs/CITY_BATTLES.md, Part 6)
+var _city_doors := PackedFloat32Array()  # how open its ships' doors are (_move_city_doors)
+const CITY_DOOR_REACH := 150.0  # m from us someone still opens a door we'd see
 var _city_fleet_key := ""  # what's drawn: each ship's side and place
 var _own_bolts: Array = []
 var _remote_bolts := {}
@@ -641,7 +643,9 @@ func step_frame(delta: float) -> void:
 		var game: Dictionary = _client.get_match()
 		_battle_ui.update_posts(game, int(own["team"]), _elapsed)
 		_update_powerups(game, delta)
-		for door_snd: Dictionary in Bf2Map.animate_doors(get_tree(), game.get("doors", PackedFloat32Array())):
+		var doors: PackedFloat32Array = game.get("doors", PackedFloat32Array()) if not game.is_empty() \
+				else _move_city_doors(own, delta)
+		for door_snd: Dictionary in Bf2Map.animate_doors(get_tree(), doors):
 			if _audio != null:
 				_audio.play_3d(str(door_snd["sound"]), door_snd["position"], _camera.global_position)
 		Bf2Map.animate_world(get_tree(), delta, game.get("destructibles", PackedFloat32Array()), float(game.get("clock", -1.0)))
@@ -2458,6 +2462,30 @@ func _update_remotes(own_team: int) -> void:
 static func _vital(d: Dictionary, key: String, max_key: String) -> float:
 	var most := float(d.get(max_key, 0.0))
 	return clampf(float(d.get(key, 0.0)) / most, 0.0, 1.0) if most > 0.0 else -1.0
+
+
+# A city battle's ships' doors (bug report 96: they stayed shut), opening for
+# whoever we see walk up to them (and us, not spectating), as the server opens
+# them for shots: how open each is (SwbfoClient.move_city_doors). Nobody's
+# gathered with no ships.
+func _move_city_doors(own: Dictionary, delta: float) -> PackedFloat32Array:
+	if _client == null or not _client.has_method("move_city_doors"):
+		return PackedFloat32Array()
+	if _city_doors.is_empty():
+		_city_doors = _client.move_city_doors(delta, PackedVector3Array())
+		return _city_doors
+	var at: Vector3 = own["position"]
+	var people := PackedVector3Array()
+	if bool(own["alive"]) and str(own.get("life", "alive")) == "alive" \
+			and not (_city_hud != null and _city_hud.is_spectating()):
+		people.append(at)
+	var reach := CITY_DOOR_REACH * CITY_DOOR_REACH
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+		if bool(remote["alive"]) and int(remote.get("actor_kind", 0)) == 0 and not bool(remote.get("ghost", false)) \
+				and (remote["position"] as Vector3).distance_squared_to(at) <= reach:
+			people.append(remote["position"])
+	_city_doors = _client.move_city_doors(delta, people)
+	return _city_doors
 
 
 # A city battle (docs/CITY_BATTLES.md) on the HUD and in the world, each

@@ -77,6 +77,12 @@ struct CityShip {
     // Its health and ammo droids (bug report 87), in game space: the space
     // map's aboard it, resupplying whoever stands by them as in a match.
     std::vector<PowerupStation> powerups;
+    // Its doors (bug report 96), in game space: the space map's aboard it,
+    // opening for whoever walks up to them as in a match. `ship.doors` maps
+    // the space map's to the battle's numbers: lift_city_ships numbers them
+    // across a battle's ships, one after another, `first_door` on.
+    std::vector<Door> doors;
+    size_t first_door = 0;
     // Blown up and gone (bug report 88): its side was knocked out of the
     // battle (city_ship_sunk). Nothing of it is left for the rest of the
     // battle: no collision, guns, systems, hangar or droids.
@@ -136,6 +142,18 @@ std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, 
 // Every ship's collision, for World::set_battle_collision; a ship gone (bug
 // report 88) left out.
 std::vector<MapCollision::Triangle> city_ships_collision(std::span<const CityShip> ships);
+
+// A battle's ships' doors (bug report 96), as Conquest::move_doors moves a
+// match's: each opens while someone's in its trigger (Door::triggered_by:
+// `people`, where each stands) and shuts when no one is, taking its
+// open_time either way. `open`: one each, by the battle's numbers, 0 (shut)
+// .. 1, sized to them. The server moves them for the living fighters there,
+// and each client for those it sees, to draw them.
+void move_city_doors(std::span<const CityShip> ships, std::vector<float>& open, double dt,
+                     std::span<const Vec3> people);
+// Where along a..b (0..1) it first meets a door shut more than halfway on a
+// ship still there, as Conquest::door_hit: shots and blasts stop on one.
+std::optional<double> city_door_hit(std::span<const CityShip> ships, std::span<const float> open, Vec3 a, Vec3 b);
 
 // The ship whose hangar is `side`'s, if any (an index into `ships`).
 std::optional<size_t> city_ship_of(std::span<const CityShip> ships, int side);

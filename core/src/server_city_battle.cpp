@@ -300,6 +300,7 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
         }
     }
     city_ships_ = std::move(ships);
+    city_doors_.clear();  // (all shut)
     city_fleet_.reset();
     city_fleet_changed_at_ = -1e9;
     if (!city_ships_.empty()) {
@@ -354,6 +355,7 @@ void GameServer::end_city_battle() {
     }
     city_fleet_.reset();
     city_ships_.clear();
+    city_doors_.clear();
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     city_battle_.reset();
     city_bots_.clear();
@@ -981,6 +983,15 @@ void GameServer::update_city_battle(double dt) {
     if (city_fleet_ && live) city_fleet_->mend(dt);  // (shields growing back)
     city_battle_events(city_battle_->step(dt, units));
     if (city_battle_) resupply_at_city_droids(dt);
+    if (city_battle_ && !city_ships_.empty()) {
+        // Their doors open for whoever walks up to them (bug report 96: they
+        // stayed shut), any side's, as in a match; not for a spectator.
+        std::vector<Vec3> people;
+        for (const Client& c : clients_) {
+            if (c.life == Life::alive && !c.spectating && !c.transfer) people.push_back(c.state.position);
+        }
+        move_city_doors(city_ships_, city_doors_, dt, people);
+    }
 }
 
 // Bug report 87: the health and ammo droids aboard a city battle's capital

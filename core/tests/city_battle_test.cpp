@@ -1728,6 +1728,26 @@ void test_city_ship_server() {
     const auto vitals = [&](uint32_t id) { return server.health_of(id) + server.shield_of(id); };
     const double ann_health = vitals(ann.entity_id());
     const double bo_health = vitals(bo.entity_id());
+    {
+        // (The gun that sees him does so through a doorway: its door,
+        // shut, stops its shots, bug report 96. Ann holds it open.)
+        const Vec3 at = server.state_of(bo.entity_id())->position + Vec3{0, 1, 0};
+        std::optional<Vec3> hold;
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (!v.alive || v.team != 1 || world.raycast_hit(v.position + Vec3{0, 1, 0}, at)) continue;
+            for (const CityShip& s : server.city_ships()) {
+                for (const Door& d : s.doors) {
+                    if (!hold && d.hit(v.position + Vec3{0, 1, 0}, at)) hold = d.trigger + Vec3{0, 0.1, 0};
+                }
+            }
+        }
+        if (hold) {
+            MoveState s = *server.state_of(ann.entity_id());
+            s.position = *hold;
+            s.velocity = {};
+            server.set_state(ann.entity_id(), s);
+        }
+    }
     // (Their scatter: one gun sees him, 70 m off; up to two minutes for a hit.)
     for (int i = 0; i < 240 && vitals(bo.entity_id()) >= bo_health; ++i) run(0.5);
     std::printf("  in the Empire's hangar: Ann %.0f of %.0f, Bo %.0f of %.0f\n", vitals(ann.entity_id()),
@@ -2099,6 +2119,117 @@ void test_city_ship_droids() {
     }
     server.end_city_battle();
     run(0.5);
+}
+
+// Bug report 96: the doors aboard a city battle's capital ships open for
+// whoever walks up to them, as a match's (they stayed shut). Every ship has
+// its space map's, numbered one ship after another; one opens for someone at
+// its trigger and shuts when they've gone (move_city_doors), and stops shots
+// while shut, not open (city_door_hit); the server opens it for Pip.
+void test_city_ship_doors() {
+    if (!space_maps()) return;
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    GameServer server{server_link, world, config, &store};
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    GameClient pip{link, world, ClientConfig{.server = server_at, .name = "Pip"}};
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            pip.update(now);
+        }
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    size_t next = 0;
+    for (const CityShip& ship : ships) {
+        std::printf("  city ship %d: %zu doors, numbered from %zu\n", ship.side, ship.doors.size(), ship.first_door);
+        CHECK(!ship.doors.empty());
+        CHECK(ship.first_door == next);
+        size_t mapped = 0;
+        for (const int i : ship.ship.doors) {
+            if (i < 0) continue;
+            ++mapped;
+            CHECK(size_t(i) >= ship.first_door && size_t(i) < ship.first_door + ship.doors.size());
+        }
+        CHECK(mapped == ship.doors.size());
+        next += ship.doors.size();
+    }
+    // One alone: open in its open_time with someone at its trigger, shut again
+    // once they've gone.
+    const CityShip& on = ships[3];
+    const size_t k = on.first_door;
+    const Door door = on.doors[0];
+    const Vec3 feet = door.trigger + Vec3{0, 0.1, 0};
+    std::vector<float> open;
+    const std::vector<Vec3> at{feet};
+    for (double t = 0; t < door.open_time + 0.1; t += 1.0 / 30.0) move_city_doors(ships, open, 1.0 / 30.0, at);
+    CHECK(open.size() == next);
+    CHECK(k < open.size() && open[k] == 1.0f);
+    // A shot through it, across its thinnest side: on through it open,
+    // stopped shut.
+    const auto& m = door.box.basis;
+    const double half[3] = {door.box.size.x, door.box.size.y, door.box.size.z};
+    const size_t thin = half[0] <= half[1] && half[0] <= half[2] ? 0 : half[1] <= half[2] ? 1 : 2;
+    const Vec3 across{m[thin], m[3 + thin], m[6 + thin]};
+    const Vec3 a = door.box.center - across * (half[thin] + 1.0), b = door.box.center + across * (half[thin] + 1.0);
+    const std::vector<float> shut(open.size(), 0.0f);
+    CHECK(city_door_hit(ships, shut, a, b).has_value());
+    std::vector<float> only = shut;
+    for (size_t i = 0; i < only.size(); ++i) only[i] = open[i];
+    const auto through = city_door_hit(ships, only, a, b);
+    std::printf("  door %zu (open in %.2f s): a shot across it shut stopped, open %s\n", k, door.open_time,
+                through ? "stopped (another door)" : "on through");
+    for (double t = 0; t < door.open_time + 0.1; t += 1.0 / 30.0) move_city_doors(ships, open, 1.0 / 30.0, {});
+    CHECK(open[k] == 0.0f);
+    // On the server: it opens for Pip standing at it, any side's, and shuts
+    // once she's gone.
+    server.start_city_battle(setup, std::move(ships));
+    run(1.5);
+    pip.service(net::ServiceRequest::battle_side, "", 1, 0);
+    run(0.5);
+    pip.request_spawn(0, city_hangar_spawn);
+    run(0.5);
+    CHECK(server.alive(pip.entity_id()));
+    const auto hold = [&](Vec3 p, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            MoveState s = *server.state_of(pip.entity_id());
+            s.position = p;
+            s.velocity = {};
+            server.set_state(pip.entity_id(), s);
+            server.update(now);
+            pip.update(now);
+        }
+    };
+    hold(feet, door.open_time + 0.5);
+    const std::span<const float> served = server.city_doors();
+    CHECK(served.size() == next);
+    CHECK(k < served.size() && served[k] > 0.99f);
+    std::printf("  on the server: door %zu %.2f open with Pip at it\n", k, k < served.size() ? served[k] : -1.0f);
+    hold(feet + Vec3{0, 0, 60}, door.open_time + 0.5);
+    CHECK(server.city_doors()[k] < 0.01f);
+    server.end_city_battle();
+    run(0.5);
+    CHECK(server.city_doors().empty());
 }
 
 // Bug report 88: a side knocked out of a city battle, its capital ship blows
@@ -2965,6 +3096,7 @@ int main() {
     test_city_ship_server();
     test_enemy_hangar_summon();
     test_city_ship_droids();
+    test_city_ship_doors();
     test_knocked_out_ship_goes();
     test_city_fleet();
     test_hub_schedule();

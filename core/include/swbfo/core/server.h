@@ -920,6 +920,7 @@ public:
     void start_city_battle(CityBattleSetup setup, std::vector<CityShip> ships = {});
     const CityBattle* city_battle() const { return city_battle_ ? &*city_battle_ : nullptr; }
     std::span<const CityShip> city_ships() const { return city_ships_; }
+    std::span<const float> city_doors() const { return city_doors_; }  // bug report 96: how open, 0..1
     // Their parts as the battle has them (C9: systems, shields), or null.
     const CityFleet* city_fleet() const { return city_fleet_ ? &*city_fleet_ : nullptr; }
     // A hit of `amount` from `attacker` on part `index` of them, as a shot's
@@ -2556,6 +2557,7 @@ private:
     std::optional<Conquest> conquest_;
     std::optional<CityBattle> city_battle_;  // docs/CITY_BATTLES.md
     std::vector<CityShip> city_ships_;       // its capital ships (Part 6; their collision in the world)
+    std::vector<float> city_doors_;          // how open their doors are, 0..1 (move_city_doors: bug report 96)
     std::optional<CityFleet> city_fleet_;    // their parts (C9), while they're in the world
     std::vector<uint8_t> city_fleet_health_, city_fleet_shields_;  // as last sent (CityFleet::wire)
     double city_fleet_changed_at_ = -1e9;    // perk_clock() they last changed

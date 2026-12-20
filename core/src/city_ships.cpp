@@ -365,6 +365,7 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
         out.turrets.push_back({spawn.name, field.vehicles[size_t(c)].name, spawn.position, spawn.yaw});
     }
     out.powerups = field.powerups;  // (placed with it by lift_capital_ship)
+    out.doors = std::move(field.doors);  // (bug report 96: placed with it too)
     out.collision.reserve(collision.triangles.size());
     for (MapCollision::Triangle t : collision.triangles) {
         if (t.part != 0) {
@@ -537,7 +538,7 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
 std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, const CityShipSpace& space,
                                       std::string* error) {
     std::vector<CityShip> out;
-    size_t first = 0;
+    size_t first = 0, doors = 0;
     for (const CityShipPlacement& at : ships) {
         const Battlefield* field = space ? space(at.side) : nullptr;
         if (field == nullptr) {
@@ -547,6 +548,11 @@ std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, 
         try {
             out.push_back(lift_city_ship(*field, at, first));
             first += out.back().parts.size();
+            // Its doors after the ships' before (bug report 96).
+            CityShip& lifted = out.back();
+            lifted.first_door = doors;
+            for (int& i : lifted.ship.doors) i = i >= 0 ? i + int(doors) : i;
+            doors += lifted.doors.size();
         } catch (const std::exception& e) {
             if (error != nullptr) *error = e.what();
         }
@@ -563,6 +569,36 @@ std::vector<MapCollision::Triangle> city_ships_collision(std::span<const CityShi
         if (!s.gone) out.insert(out.end(), s.collision.begin(), s.collision.end());
     }
     return out;
+}
+
+void move_city_doors(std::span<const CityShip> ships, std::vector<float>& open, double dt,
+                     std::span<const Vec3> people) {
+    size_t n = 0;
+    for (const CityShip& s : ships) n = std::max(n, s.first_door + s.doors.size());
+    open.resize(n, 0.0f);
+    for (const CityShip& s : ships) {
+        for (size_t i = 0; i < s.doors.size(); ++i) {
+            const Door& door = s.doors[i];
+            const bool near = !s.gone && std::any_of(people.begin(), people.end(),
+                                                     [&](Vec3 feet) { return door.triggered_by(feet); });
+            const double step = dt / std::max(door.open_time, 1e-3);
+            float& amount = open[s.first_door + i];
+            amount = float(std::clamp(double(amount) + (near ? step : -step), 0.0, 1.0));
+        }
+    }
+}
+
+std::optional<double> city_door_hit(std::span<const CityShip> ships, std::span<const float> open, Vec3 a, Vec3 b) {
+    std::optional<double> nearest;
+    for (const CityShip& s : ships) {
+        if (s.gone) continue;
+        for (size_t i = 0; i < s.doors.size(); ++i) {
+            const size_t k = s.first_door + i;
+            if (k < open.size() && open[k] >= 0.5f) continue;  // (open: as a match's, Conquest::door_shut)
+            if (const auto t = s.doors[i].hit(a, b); t && (!nearest || *t < *nearest)) nearest = t;
+        }
+    }
+    return nearest;
 }
 
 bool city_ship_sunk(const CityBattleState& state, int side) {

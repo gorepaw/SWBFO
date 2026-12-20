@@ -2733,6 +2733,20 @@ bool SwbfoClient::is_allied(int a, int b) const {
 // "ended"), time_left, elapsed, tickets and fighters (4 each, side order),
 // staging (4 points), winner, and posts (name, position, radius, owner,
 // holder, charge, contested).
+godot::PackedFloat32Array SwbfoClient::move_city_doors(double delta, const godot::PackedVector3Array& people) {
+    godot::PackedFloat32Array out;
+    if (!client() || client()->city_ships().empty()) {
+        city_doors_.clear();
+        return out;
+    }
+    std::vector<core::Vec3> feet;
+    feet.reserve(size_t(people.size()));
+    for (const godot::Vector3& p : people) feet.push_back({p.x, p.y, p.z});
+    core::move_city_doors(client()->city_ships(), city_doors_, delta, feet);
+    for (const float open : city_doors_) out.push_back(open);
+    return out;
+}
+
 godot::Dictionary SwbfoClient::get_city_battle() const {
     godot::Dictionary out;
     if (!client() || !client()->city_battle()) return out;
@@ -3797,6 +3811,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_allied", "a", "b"), &SwbfoClient::is_allied);
     ClassDB::bind_method(D_METHOD("get_match"), &SwbfoClient::get_match);
     ClassDB::bind_method(D_METHOD("get_city_battle"), &SwbfoClient::get_city_battle);
+    ClassDB::bind_method(D_METHOD("move_city_doors", "delta", "people"), &SwbfoClient::move_city_doors);
     ClassDB::bind_method(D_METHOD("get_next_city_battle"), &SwbfoClient::get_next_city_battle);
     ClassDB::bind_method(D_METHOD("request_spawn", "loadout", "post"), &SwbfoClient::request_spawn);
     ClassDB::bind_method(D_METHOD("set_input", "controls"), &SwbfoClient::set_input);
