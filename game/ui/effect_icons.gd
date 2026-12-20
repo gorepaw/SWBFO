@@ -212,7 +212,23 @@ static func lead_icon(effect: Dictionary, parts: Array) -> String:
 		return status
 	if not parts.is_empty():
 		return str(parts[0]["icon"])
-	return "generic_down" if bool(effect.get("debuff", false)) else "generic"
+	return "generic_down" if is_debuff(effect, parts) else "generic"
+
+
+# Whether the HUD shows an effect as a debuff (red): flagged one (its
+# "debuff", or flags' bit 1), damage over time (burning, poisoned,
+# bleeding...: a hit's needn't be flagged), or every change it makes bad.
+static func is_debuff(effect: Dictionary, parts: Array = []) -> bool:
+	if bool(effect.get("debuff", false)) or (int(effect.get("flags", 0)) & 1) != 0:
+		return true
+	if float(effect.get("damage_per_second", 0.0)) > 0.0:
+		return true
+	if parts.is_empty():
+		return false
+	for p: Dictionary in parts:
+		if bool(p.get("good", true)):
+			return false
+	return true
 
 
 # An icon's texture (white, to tint), or null where Galaxies' atlas isn't

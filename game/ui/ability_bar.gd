@@ -112,8 +112,8 @@ func _paint() -> void:
 	var col_left := col_right
 	var ey := 10 * u
 	# Debuffs first, at the top: the ones to act on.
-	var listed := effects.filter(func(e: Dictionary) -> bool: return bool(e.get("debuff", false))) \
-			+ effects.filter(func(e: Dictionary) -> bool: return not bool(e.get("debuff", false)))
+	var listed := effects.filter(func(e: Dictionary) -> bool: return EffectIcons.is_debuff(e, EffectIcons.describe(e))) \
+			+ effects.filter(func(e: Dictionary) -> bool: return not EffectIcons.is_debuff(e, EffectIcons.describe(e)))
 	for e: Dictionary in listed:
 		# (A medal's bonus lasts the life: no time shown. awards.h award_effect_seconds.)
 		var left := float(e.get("remaining", 0.0))
@@ -129,7 +129,7 @@ func _paint() -> void:
 			ey = 10 * u
 		var pill := Rect2(col_right - w, ey, w, h)
 		col_left = minf(col_left, pill.position.x)
-		var tone: Color = DEBUFF if bool(e.get("debuff", false)) else BUFF
+		var tone: Color = DEBUFF if EffectIcons.is_debuff(e, parts) else BUFF
 		draw_rect(pill, Color(tone.r * 0.2, tone.g * 0.2, tone.b * 0.2, 0.8))
 		draw_rect(pill, tone, false, 1.0)
 		var lead := EffectIcons.texture(EffectIcons.lead_icon(e, parts))
