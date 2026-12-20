@@ -2746,6 +2746,19 @@ func _update_person(id: int, state: Dictionary) -> void:
 	var clip := "sit" if int(state.get("pose", 0)) == 1 else ("walk" if speed > 0.3 else "idle")
 	if int(state.get("pose", 0)) == DEAD_PERSON_POSE:
 		clip = "dead"  # (a quest's body: core/hub.h's hub_pose_dead)
+	# A bandit killed lies dead (bug report 108: its corpse stood on in its
+	# idle, waiting to be looted): Galaxies' death pose, or a droid's or a
+	# small folk's fall (their exports' "die") where it has no "dead".
+	var killed := actor_kind == 3 and not (bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive")
+	if killed:
+		clip = "dead" if player.has_animation("dead") else "die"
+	if killed and player.has_animation(clip):
+		# (Once: held at its end, not begun again when it's played out.)
+		if player.assigned_animation != clip:
+			player.get_animation(clip).loop_mode = Animation.LOOP_NONE
+			player.play(clip, 0.25)
+		player.speed_scale = 1.0
+		return
 	if player.current_animation != clip and player.has_animation(clip):
 		var anim := player.get_animation(clip)
 		anim.loop_mode = Animation.LOOP_LINEAR
