@@ -1,6 +1,7 @@
 #include "swbfo/core/client.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <numbers>
 #include <random>
@@ -24,6 +25,12 @@ constexpr size_t max_received_snapshots = 40;
 namespace {
 
 constexpr size_t max_pending = 120;  // inputs the server hasn't acknowledged; older ones are dropped
+
+// GameClient::places_version's numbers, shared by every client.
+uint64_t next_places_version() {
+    static std::atomic<uint64_t> last{0};
+    return ++last;
+}
 
 double lerp(double a, double b, double t) {
     return a + (b - a) * t;
@@ -812,6 +819,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
             town_vendors_ = vendors_ = welcome->vendors;
             quest_npcs_ = welcome->quest_npcs;
             mission_terminals_ = welcome->mission_terminals;
+            places_version_ = next_places_version();
             workbenches_ = welcome->workbenches;
             factions_ = welcome->factions;
             battles_ = welcome->battles;
@@ -999,6 +1007,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 // Cities' civic services (H8b) after the towns'.
                 vendors_ = town_vendors_;
                 vendors_.insert(vendors_.end(), structures_.services.begin(), structures_.services.end());
+                places_version_ = next_places_version();
                 locked_structures_.clear();
                 for (const net::StructureEntry& e : structures_.structures) {
                     if (e.locked) locked_structures_.push_back(e.id);

@@ -280,6 +280,10 @@ public:
     // (by entity), use a terminal (by index), or accept or abandon a quest.
     const std::vector<net::QuestNpc>& quest_npcs() const { return quest_npcs_; }
     const std::vector<net::MissionTerminal>& mission_terminals() const { return mission_terminals_; }
+    // A new number whenever vendors(), quest_npcs() or mission_terminals()
+    // change (never the same twice, across clients; 0 before any came): what's
+    // built from them is good while it's the same (bug report 99).
+    uint64_t places_version() const { return places_version_; }
     const net::QuestSync& quests() const { return quests_; }
     // Seconds since the journal last came (QuestInfo::time_left counts down from then).
     double quests_age() const;
@@ -541,6 +545,7 @@ private:
     std::map<std::string, double, std::less<>> resource_asked_;  // an unknown id's last ask (update's clock)
     uint32_t resources_rev_ = 0;  // the server's active_rev we hold
     uint32_t resources_version_ = 0;
+    uint64_t places_version_ = 0;
     double resources_asked_ = -1e9;
     // Asks for the planet's resources every 10 s, and sooner for ones the
     // vault or presets name that we don't know.

@@ -460,6 +460,10 @@ godot::Array SwbfoClient::get_vendors() const {
         // isn't open to (no pool yet): no star, no Train, no profession shown;
         // the user's rule, 2026-12-16. (He stands there all the same.)
         const bool force_open = client()->character_stats().move.max_force > 0;
+        PlacesList& kept = vendors_list_;
+        if (kept.client == client() && kept.version == client()->places_version() && kept.flag == force_open) {
+            return kept.list.duplicate();
+        }
         for (const core::net::Vendor& v : client()->vendors()) {
             if (v.kind == "trainer" && v.detail == "force" && !force_open) continue;
             godot::Dictionary entry;
@@ -470,6 +474,7 @@ godot::Array SwbfoClient::get_vendors() const {
             entry["detail"] = godot::String::utf8(v.detail.c_str());
             out.push_back(entry);
         }
+        kept = {client(), client()->places_version(), force_open, out.duplicate()};
     }
     return out;
 }
@@ -991,6 +996,10 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q, double age = 0
 godot::Array SwbfoClient::get_quest_npcs() const {
     godot::Array out;
     if (client()) {
+        PlacesList& kept = quest_npcs_list_;
+        if (kept.client == client() && kept.version == client()->places_version()) {
+            return kept.list.duplicate();
+        }
         for (const core::net::QuestNpc& n : client()->quest_npcs()) {
             godot::Dictionary entry;
             entry["entity"] = int64_t(n.entity);
@@ -999,6 +1008,7 @@ godot::Array SwbfoClient::get_quest_npcs() const {
             entry["giver"] = n.giver;
             out.push_back(entry);
         }
+        kept = {client(), client()->places_version(), false, out.duplicate()};
     }
     return out;
 }
@@ -1030,6 +1040,10 @@ godot::Array SwbfoClient::get_gate_panels() const {
 godot::Array SwbfoClient::get_mission_terminals() const {
     godot::Array out;
     if (client()) {
+        PlacesList& kept = terminals_list_;
+        if (kept.client == client() && kept.version == client()->places_version()) {
+            return kept.list.duplicate();
+        }
         const auto& terminals = client()->mission_terminals();
         for (size_t i = 0; i < terminals.size(); ++i) {
             godot::Dictionary entry;
@@ -1040,6 +1054,7 @@ godot::Array SwbfoClient::get_mission_terminals() const {
             entry["radius"] = terminals[i].radius;
             out.push_back(entry);
         }
+        kept = {client(), client()->places_version(), false, out.duplicate()};
     }
     return out;
 }

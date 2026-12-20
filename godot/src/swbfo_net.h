@@ -460,6 +460,17 @@ private:
     std::chrono::steady_clock::time_point start_time_ = std::chrono::steady_clock::now();
     core::net::ImpairedLink::Settings impairment_;
     std::vector<float> city_doors_;  // move_city_doors'
+    // get_vendors', get_quest_npcs' and get_mission_terminals' lists as last
+    // built (bug report 99: a town's hundreds, built anew every frame), kept
+    // while the client and its places_version (and what else they read) are
+    // the same; each call gets its own copy of the list.
+    struct PlacesList {
+        const void* client = nullptr;
+        uint64_t version = ~uint64_t(0);
+        bool flag = false;
+        godot::Array list;
+    };
+    mutable PlacesList vendors_list_, quest_npcs_list_, terminals_list_;
     core::Heightfield ground_;
     std::vector<std::pair<core::BuildingCollision, core::Placement>> buildings_;
     core::Loadout loadout_;
