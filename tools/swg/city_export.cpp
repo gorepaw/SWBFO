@@ -313,6 +313,9 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
     const core::Ini hub = core::Ini::load(city.hub);
     std::vector<std::pair<std::string, bool>> looks;
     const auto add_look = [&](const std::string& tpl, bool is_bandit) {
+        // (A Battlefront II character, "characters/<name>": drawn from its own
+        // export, not Galaxies'. Bug report 116's clone quartermaster.)
+        if (tpl.starts_with("characters/")) return;
         for (auto& [existing, flag] : looks) {
             if (existing == tpl) {
                 flag = flag || is_bandit;

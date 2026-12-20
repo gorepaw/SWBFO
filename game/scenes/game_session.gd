@@ -2839,6 +2839,8 @@ func _load_person(look: int) -> Node3D:
 	var looks: PackedStringArray = _client.get_looks()
 	if look < 1 or look > looks.size():
 		return null
+	if looks[look - 1].begins_with("characters/"):
+		return load_bf2_person(looks[look - 1])
 	var stem := looks[look - 1].get_file().get_basename().trim_prefix("shared_")
 	# The planet's own people (its export's): after a starport took you to
 	# Naboo they were looked for in Tatooine's, and none were drawn.
@@ -2850,6 +2852,27 @@ func _load_person(look: int) -> Node3D:
 		return null
 	_people_colors[look] = SwgColors.load_colors(path)
 	return document.generate_scene(state) as Node3D
+
+
+# A Battlefront II character as one of the hub's people (bug report 116: the
+# Republic Quartermaster, a clone trooper, as Galaxies has none): its export
+# under imported_assets/characters/, Galaxies' idle and its jog as the
+# people's "idle" and "walk".
+static func load_bf2_person(look: String) -> Node3D:
+	var path := "res://imported_assets/%s/%s.gltf" % [look, look.get_file()]
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(path, state) != OK:
+		printerr("no character exported for ", look, " (", path, ")")
+		return null
+	var model := document.generate_scene(state) as Node3D
+	var player := model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if player != null and player.has_animation_library(&""):
+		var library := player.get_animation_library(&"")
+		for pair: Array in [[&"idle", &"all_b_idl_breathe_normally"], [&"walk", &"all_b_loc_jog"]]:
+			if not player.has_animation(pair[0]) and player.has_animation(pair[1]):
+				library.add_animation(pair[0], player.get_animation(pair[1]))
+	return model
 
 
 func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void:
