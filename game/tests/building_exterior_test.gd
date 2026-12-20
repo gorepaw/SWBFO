@@ -8,6 +8,7 @@ extends SceneTree
 
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const FILE := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_cloning_s01.gltf"
+const STARPORT := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_starport_s01_u01.gltf"
 
 var _failures := 0
 
@@ -16,6 +17,54 @@ func _check(ok: bool, what: String) -> void:
 	print(("ok   " if ok else "FAIL ") + what)
 	if not ok:
 		_failures += 1
+
+
+# The Mos Eisley starport's foyer (open to the street) wraps round its front
+# door, so its bounds take in the doorway: from inside, the door's jambs, the
+# wall over it and half the porch's side wall were cut away with the rest of
+# what's in the foyer's bounds (bug report 148). They're out past the door,
+# over none of the foyer's floor: drawn. What's over its floor stays cut.
+func _starport_front_door() -> void:
+	var building := SwgBuilding.load_lit(STARPORT)
+	_check(building != null, "the starport loads")
+	if building == null:
+		return
+	root.add_child(building)
+	var exterior := building.get_node(building.get_meta(SwgBuilding.EXTERIOR)) as MeshInstance3D
+	var floors: Array = building.get_meta(SwgBuilding.FLOORS)
+	var rooms: Array = building.get_meta(SwgBuilding.ROOMS)
+	var exits: Array = building.get_meta(SwgBuilding.ROOM_EXITS)
+	var at := Vector3(-3.71, 0.64 + 1.7, 75.97)  # in the foyer, by the door (the report's spot)
+	var room := SwgBuilding.room_at(building, building.global_transform * at)
+	_check(room == 0, "by the front door: in the foyer (room 0, got %d)" % room)
+	_check(room >= 0 and (exits[room] as Array).size() == 1, "the foyer has one doorway out")
+	var list: Array[Node3D] = [building]
+	SwgBuilding.update_exteriors(list, building.global_transform * at)
+	var seen := exterior.mesh
+	_check(exterior.visible and seen != building.get_meta(SwgBuilding.SHELL), "in the foyer: its shell drawn, cut")
+	if room < 0:
+		return
+	var to_building := SwgBuilding._in_building(building, exterior)
+	# Triangles' middles, building space: the west jamb's, the wall over
+	# the door (outside), the porch's east side wall's upper half.
+	var wanted := {"west jamb": Vector3(-3.05, 1.64, 78.54), "over the door": Vector3(1.32, 4.75, 79.0),
+			"porch wall": Vector3(4.26, 3.4, 80.65)}
+	var found := {}
+	var over_floor := 0
+	var faces := seen.get_faces()
+	for i in range(0, faces.size() - 2, 3):
+		if faces[i] == faces[i + 1]:
+			continue
+		var middle := to_building * ((faces[i] + faces[i + 1] + faces[i + 2]) / 3.0)
+		for what: String in wanted:
+			if middle.distance_to(wanted[what]) < 0.6:
+				found[what] = true
+		var flat := absf((faces[i + 1] - faces[i]).cross(faces[i + 2] - faces[i]).normalized().y) > 0.8
+		if (rooms[room] as AABB).has_point(middle) and not flat and SwgBuilding._over_floor(floors[room], middle):
+			over_floor += 1
+	for what: String in wanted:
+		_check(found.has(what), "from the foyer, the front door's %s drawn" % what)
+	_check(over_floor == 0, "none of the shell over the foyer's floor drawn (%d)" % over_floor)
 
 
 func _process(_delta: float) -> bool:
@@ -98,5 +147,6 @@ func _process(_delta: float) -> bool:
 	_check(inside_left == 0 and faces.size() > 0, "none of it in the foyer (%d faces drawn)" % (faces.size() / 3))
 	SwgBuilding.update_exteriors(list, building.global_transform * on)
 	_check(not exterior.visible and (exterior as MeshInstance3D).mesh == whole, "in the spawn room: hidden, whole")
+	_starport_front_door()
 	quit(1 if _failures > 0 else 0)
 	return true

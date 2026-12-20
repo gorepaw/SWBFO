@@ -24,6 +24,7 @@ static func load_lit(path: String) -> Node3D:
 	var floors: Array[PackedVector3Array] = []  # and their floors' triangles
 	var room_lights: Array = []  # and their cells' lights (RoomLights lights who's in them)
 	var open_rooms: Array[bool] = []  # and whether each sees its outside (Galaxies' can_see_parent)
+	var exits: Array = []  # and the planes of their doorways out to the street (Array[Plane])
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
@@ -33,6 +34,7 @@ static func load_lit(path: String) -> Node3D:
 			floors.append(_floor_of(building, cell["name"]))
 			room_lights.append(cell["lights"])
 			open_rooms.append(bool(cell.get("can_see_parent", false)))
+			exits.append(_exits_of(layout, cell, floors.back(), rooms.back()))
 		elif mesh != null:
 			building.set_meta(EXTERIOR, building.get_path_to(mesh))
 		for suffix in ["_floor", "_walls"]:
@@ -45,6 +47,7 @@ static func load_lit(path: String) -> Node3D:
 		building.set_meta(FLOORS, floors)
 		building.set_meta(ROOM_LIGHTS, room_lights)
 		building.set_meta(OPEN_ROOMS, open_rooms)
+		building.set_meta(ROOM_EXITS, exits)
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
@@ -58,6 +61,36 @@ const ROOMS_REACH := "swg_rooms_reach"  # m from its origin that all of them lie
 const FLOORS := "swg_floors"      # its interior cells' floors (triangles, in its space)
 const ROOM_LIGHTS := "swg_room_lights"  # its interior cells' lights (the sidecar's), as ROOMS
 const OPEN_ROOMS := "swg_open_rooms"  # whether each of ROOMS sees its outside whole (can_see_parent)
+const ROOM_EXITS := "swg_room_exits"  # each of ROOMS' doorways out (portals to cell 0), planes facing out
+
+
+# The planes of a room's portals to the outside (cell 0), in the building's
+# space (the sidecar's portals are), each turned to face away from the room.
+static func _exits_of(layout: Dictionary, cell: Dictionary, floor: PackedVector3Array, bounds: AABB) -> Array[Plane]:
+	var out: Array[Plane] = []
+	var portals: Array = layout.get("portals", [])
+	# The room's middle: its floor's, by area (its bounds' if it has none).
+	var middle := bounds.get_center()
+	var area := 0.0
+	var sum := Vector3.ZERO
+	for t in range(0, floor.size() - 2, 3):
+		var a := (floor[t + 1] - floor[t]).cross(floor[t + 2] - floor[t]).length()
+		area += a
+		sum += (floor[t] + floor[t + 1] + floor[t + 2]) * (a / 3.0)
+	if area > 1e-4:
+		middle = Vector3(sum.x / area, middle.y, sum.z / area)
+	for portal: Dictionary in cell.get("portals", []):
+		if int(portal.get("target_cell", -1)) != 0:
+			continue
+		var index := int(portal.get("portal", -1))
+		if index < 0 or index >= portals.size() or (portals[index] as Array).size() < 3:
+			continue
+		var quad: Array = portals[index]
+		var plane := Plane(vec3(quad[0]), vec3(quad[1]), vec3(quad[2]))
+		if plane.normal.is_zero_approx():
+			continue
+		out.append(-plane if plane.is_point_over(middle) else plane)
+	return out
 
 
 # A cell's floor (its <cell>_floor collision mesh: Galaxies' own, which says
@@ -138,7 +171,13 @@ const SHELL_BY_ROOM := "swg_shell_by_room"  # and without what's in each room (r
 
 # The shell as seen from a room that sees out (`room`; -1: from anywhere
 # else, whole): without its triangles whose middle is in the room's bounds
-# (made once a room).
+# (made once a room), but for those out past one of its doorways to the
+# street that reach nowhere over its floor: the doorway's own sides, lintel
+# and the porch round it, which Galaxies draws through the portal. A room's
+# bounds take in what's beyond its doorway where the room wraps round it:
+# from the Mos Eisley starport's foyer the front door's jambs, the wall over
+# it and half the porch's side wall were gone, showing the street through
+# the wall (bug report 148).
 static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: int) -> Mesh:
 	var whole := building.get_meta(SHELL) as ArrayMesh
 	if room < 0 or whole == null:
@@ -147,6 +186,10 @@ static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: i
 	if made.has(room):
 		return made[room]
 	var bounds: AABB = (building.get_meta(ROOMS) as Array)[room]
+	var floors: Array = building.get_meta(FLOORS, [])
+	var floor: PackedVector3Array = floors[room] if room < floors.size() else PackedVector3Array()
+	var all_exits: Array = building.get_meta(ROOM_EXITS, [])
+	var exits: Array = all_exits[room] if room < all_exits.size() else []
 	var to_building := _in_building(building, exterior)
 	var out := ArrayMesh.new()
 	for s in whole.get_surface_count():
@@ -157,8 +200,11 @@ static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: i
 			indices = PackedInt32Array(range(vertices.size()))
 		var kept := PackedInt32Array()
 		for t in range(0, indices.size() - 2, 3):
-			var middle := to_building * ((vertices[indices[t]] + vertices[indices[t + 1]] + vertices[indices[t + 2]]) / 3.0)
-			if not bounds.has_point(middle):
+			var a := to_building * vertices[indices[t]]
+			var b := to_building * vertices[indices[t + 1]]
+			var c := to_building * vertices[indices[t + 2]]
+			var middle := (a + b + c) / 3.0
+			if not bounds.has_point(middle) or _out_the_door(a, b, c, exits, floor, bounds):
 				kept.append(indices[t])
 				kept.append(indices[t + 1])
 				kept.append(indices[t + 2])
@@ -170,6 +216,36 @@ static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: i
 	made[room] = out
 	building.set_meta(SHELL_BY_ROOM, made)
 	return out
+
+
+# Whether a triangle of the outside (building space) lies out past one of a
+# room's doorways (`exits`, planes facing out) and nowhere over its floor:
+# not its middle, nor points of it near its corners and edges' middles a
+# hand (0.3 m) or more inside the floor's edge and in the room's bounds.
+static func _out_the_door(a: Vector3, b: Vector3, c: Vector3, exits: Array, floor: PackedVector3Array,
+		bounds: AABB) -> bool:
+	if floor.is_empty():
+		return false
+	var middle := (a + b + c) / 3.0
+	var past := false
+	for plane: Plane in exits:
+		if plane.distance_to(middle) > 0.01:
+			past = true
+			break
+	if not past or _over_floor(floor, middle):
+		return false
+	for q in [a, b, c, (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5]:
+		var p: Vector3 = middle + ((q as Vector3) - middle) * 0.8
+		if not bounds.has_point(p):
+			continue
+		var within := true
+		for step in [Vector3.ZERO, Vector3(0.3, 0, 0), Vector3(-0.3, 0, 0), Vector3(0, 0, 0.3), Vector3(0, 0, -0.3)]:
+			if not _over_floor(floor, p + (step as Vector3)):
+				within = false
+				break
+		if within:
+			return false
+	return true
 
 
 const SPLIT := "swg_exterior_split"  # its outside's shell and surroundings are apart
