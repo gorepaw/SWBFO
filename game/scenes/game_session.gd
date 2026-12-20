@@ -1603,6 +1603,11 @@ func _keep_hud_hidden() -> void:
 # and an admin's on a server sent for the website (encoded off the main
 # thread; see _watch_site_shot).
 func _site_screenshot() -> void:
+	# The owner's key only: an admin on a server (the server checks too).
+	# Anyone else's F11 does nothing, not even a local save.
+	if _server != null or _client == null or _client.get_status() != "connected" \
+			or not bool(_client.get_player_status().get("admin", false)):
+		return
 	if _site_shot_task >= 0:
 		_local_notice("Still saving the last screenshot.")
 		return
@@ -1613,8 +1618,7 @@ func _site_screenshot() -> void:
 	DirAccess.make_dir_recursive_absolute("user://screenshots")
 	_site_shot_path = ProjectSettings.globalize_path("user://screenshots/swbfo_%s.png"
 			% Time.get_datetime_string_from_system(false).replace(":", "-"))
-	_site_shot_send = _server == null and _client != null and _client.get_status() == "connected" \
-			and bool(_client.get_player_status().get("admin", false))
+	_site_shot_send = true  # (an admin's, on a server: checked above)
 	_site_shot_context = _shot_context()
 	_site_shot_image = image
 	_site_shot_bytes = PackedByteArray()

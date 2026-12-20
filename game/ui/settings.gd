@@ -75,10 +75,10 @@ const ACTIONS := [
 	["roll_pass", "Loot Roll: Pass / Decline Invite", KEY_F8],
 	# A screenshot, then Report Bug with it attached (bug report 40).
 	["bug_screenshot", "Report Bug with Screenshot", KEY_F9],
-	# Screenshots: the HUD hidden (until pressed again or a menu opens), and the
-	# screen saved full size (an admin's also sent for the website).
+	# Screenshots: the HUD hidden (until pressed again or a menu opens), and an
+	# admin's screen saved full size and sent for the website (no one else's).
 	["hide_hud", "Hide HUD", KEY_F10],
-	["site_screenshot", "Screenshot", KEY_F11],
+	["site_screenshot", "Website Screenshot (admins)", KEY_F11],
 ]
 
 var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"
