@@ -306,7 +306,7 @@ func _process(_delta: float) -> bool:
 				return true
 			return false
 		assert(client.get_quartermasters().filter(func(q: Dictionary) -> bool: return str(q.get("town", "")) == "").size() == 4, "expected 4 faction quartermasters in Mos Eisley")
-		assert(client.get_quartermasters().filter(func(q: Dictionary) -> bool: return str(q.get("town", "")) != "" and not str(q["town"]).begins_with("group:")).size() == 7, "expected a city quartermaster in each of Tatooine's 7 towns (guilds' apart)")
+		assert(client.get_quartermasters().filter(func(q: Dictionary) -> bool: return str(q.get("town", "")) != "" and not str(q["town"]).begins_with("group:") and not str(q["town"]).begins_with("tokens:")).size() == 7, "expected a city quartermaster in each of Tatooine's 7 towns (guilds' and token vendors' apart)")
 		assert(client.get_factions().size() == 4, "expected 4 factions in Mos Eisley")
 		assert(client.get_targets().size() == 4, "expected 4 range targets in Mos Eisley")
 		# Every slot (max_character_loadouts): the starter kit's, then empty ones.
