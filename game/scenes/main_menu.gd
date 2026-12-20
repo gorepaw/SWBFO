@@ -14,6 +14,7 @@ const CharacterStage = preload("res://rendering/character_stage.gd")
 const TerrainTool = preload("res://tools/render_terrain.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
+const MusicPlayer = preload("res://audio/music_player.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
 const GameSession = preload("res://scenes/game_session.gd")
 const DISCORD_URL := "https://discord.gg/8amYCakcZR"
@@ -71,6 +72,9 @@ func _ready() -> void:
 	_audio = Bf2Audio.new(self, AUDIO_DIR)
 	UiSounds.setup(_audio)
 	_audio.apply_volumes(_settings)
+	# The title screen's music (both games' title themes), or what was playing
+	# coming back from the game, faded into them.
+	MusicPlayer.of(get_tree()).set_context({"kind": "title"})
 	var args := OS.get_cmdline_user_args()
 	var connect_at := args.find("--connect")
 	var token_at := args.find("--token-file")

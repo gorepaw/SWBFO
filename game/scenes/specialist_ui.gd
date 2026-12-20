@@ -210,6 +210,11 @@ func _wears_garb(client: Object, garb: String) -> bool:
 	return false
 
 
+# How near a Musician's song is (FieldEffects.song_nearness): 0..1.
+func song_nearness(at: Vector3) -> float:
+	return _field.song_nearness(at) if _field != null else 0.0
+
+
 func has_ui() -> bool:
 	return (_datapad != null and _datapad.visible) or (_bazaar != null and _bazaar.visible)
 

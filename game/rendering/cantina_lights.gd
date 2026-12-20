@@ -15,6 +15,7 @@ const SPOT := "pt_light_round.png"
 # layout: the balls in its space, [middle, floor height under it]. Under
 # their ceilings (4.26 m over the floor before the stage, 3.25 m over it).
 const CANTINAS := ["thm_tato_cantina", "thm_corl_cantina", "thm_nboo_cantina"]
+const CANTINA := &"swg_cantina"  # meta on a cantina's building node
 const BALLS := [[Vector3(7.0, 3.55, -9.0), -0.9], [Vector3(8.4, 2.6, -18.0), -0.9]]
 # The colored lights' colors (pt_entertainer_colorlights_a1's bulbs).
 const COLORS := [Color(1.0, 0.25, 0.25), Color(0.35, 1.0, 0.8), Color(0.35, 0.55, 1.0),
@@ -38,6 +39,7 @@ var _step := -1
 static func hang(building: Node3D, model: String) -> void:
 	if not model.get_file().get_basename() in CANTINAS:
 		return
+	building.set_meta(CANTINA, true)  # (inside one, the music's the cantina band's: game_session.gd)
 	if _ball == null:
 		if not FileAccess.file_exists(DIR + BALL):
 			return

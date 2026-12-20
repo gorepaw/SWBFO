@@ -428,6 +428,18 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			_tags.erase(key)
 
 
+# How near the nearest Musician's song is to `at` (the camera): 1 within its
+# full-volume reach, falling to 0 at SONG_REACH. The background music ducks
+# under it (game/audio/music_player.gd's duck).
+func song_nearness(at: Vector3) -> float:
+	var near := 0.0
+	for player: AudioStreamPlayer3D in _songs.values():
+		if is_instance_valid(player) and player.is_inside_tree():
+			var d := player.global_position.distance_to(at)
+			near = maxf(near, clampf((SONG_REACH - d) / (SONG_REACH - SONG_UNIT * 2.0), 0.0, 1.0))
+	return near
+
+
 # The sample a Musician's song is played from: the song (a song id, else the
 # first) and their instrument's part.
 static func song_file(song: String, instrument: String) -> String:

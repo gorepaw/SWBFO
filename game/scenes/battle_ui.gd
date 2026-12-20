@@ -72,6 +72,7 @@ signal post_selected(idx: int)
 
 var _world_root: Node3D
 var _audio: Bf2Audio
+var music: Node  # the music player (audio/music_player.gd), the session's: a match's cues go to it
 var _bf2_hud: Bf2Hud
 var _scope: ScopeOverlay
 var _spawn_screen: SpawnScreen
@@ -835,7 +836,7 @@ func update_match_audio(game: Dictionary, own: Dictionary) -> void:
 		return
 	if game.is_empty():
 		if _prev_phase != "":
-			_audio.stop_music()
+			_stop_music()
 			_prev_phase = ""
 		return
 	var posts: Array = game.get("posts", [])
@@ -2315,15 +2316,41 @@ func _map_code() -> String:
 	return "dag"
 
 
+# A match's music: to the music player (game/audio/music_player.gd), which
+# fades it in from whatever played; Bf2Audio's own without one (tools). A
+# sting (victory, defeat) plays once, then the map's opening music again.
 func _play_music_cue(side: String, planet: String, cue: String, loop: bool) -> void:
-	var primary := "%s_%s_amb_%s" % [side, planet, cue]
-	if _audio.has_sound(primary):
-		_audio.set_music(primary, loop)
+	var cue_name := _music_cue_name(side, planet, cue)
+	if cue_name == "":
 		return
-	var fallback_planet := "dag" if side in ["all", "imp"] else "geo"
-	var fallback := "%s_%s_amb_%s" % [side, fallback_planet, cue]
-	if _audio.has_sound(fallback):
-		_audio.set_music(fallback, loop)
+	if music != null:
+		music.set_match_cue(cue_name, loop, "" if loop else _music_cue_name(side, planet, "start"))
+	else:
+		_audio.set_music(cue_name, loop)
+
+
+func _stop_music() -> void:
+	if music != null:
+		music.clear_match_cue()
+	else:
+		_audio.stop_music()
+
+
+# The cue for a side on a map, or the nearest there is: the other side of the
+# same war's on that map (Battlefront has no Rebel space music: the Empire's),
+# then the side's own on Dagobah or Geonosis. A victory or defeat sting is
+# always the side's own.
+func _music_cue_name(side: String, planet: String, cue: String) -> String:
+	var other := {"all": "imp", "imp": "all", "rep": "cis", "cis": "rep"}
+	var home := "dag" if side in ["all", "imp"] else "geo"
+	var names := ["%s_%s_amb_%s" % [side, planet, cue]]
+	if cue != "victory" and cue != "defeat":
+		names.append("%s_%s_amb_%s" % [other.get(side, side), planet, cue])
+	names.append("%s_%s_amb_%s" % [side, home, cue])
+	for n: String in names:
+		if _audio.has_sound(n):
+			return n
+	return ""
 
 
 func _message_color(event: Dictionary, client: Object) -> Color:

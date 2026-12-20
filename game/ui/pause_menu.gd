@@ -1,10 +1,12 @@
 # The pause menu (Esc) and its options, in Battlefront II's style: resume,
-# options (OptionsView's pages: settings, keybinds), report a bug or a player,
-# leave, exit to desktop. Settings apply as they change and are saved on leaving the options.
+# options (OptionsView's pages: settings, keybinds), the jukebox
+# (JukeboxView), report a bug or a player, leave a match, exit to the title
+# screen, exit to desktop. Settings apply as they change and are saved on
+# leaving the options.
 extends "res://ui/bf2_screen.gd"
 
 signal resumed
-signal leave_requested
+signal leave_requested   # Exit to Title Screen
 signal return_requested  # Leave Match: back to the world, at the terminal
 signal quit_requested    # Exit to Desktop
 # Report Bug's Send: the session sends it (bug_report_sent) or saves it
@@ -25,11 +27,13 @@ const REPORT_REASONS: PackedStringArray = ["Harassment or hate speech", "Offensi
 
 const Settings = preload("res://ui/settings.gd")
 const OptionsView = preload("res://ui/options_view.gd")
+const JukeboxView = preload("res://ui/jukebox_view.gd")
 
 var settings: Settings
-var in_match := false        # "Leave Battle" rather than "Quit"
+var music: Node              # the music player (audio/music_player.gd): the jukebox's; null, no jukebox
+var in_match := false        # in a match
 var can_return := false      # a match a hub sent us to: "Leave Match" goes back there
-var _page := "main"         # "main", "settings" or "keybinds"
+var _page := "main"         # "main", "settings", "keybinds", "jukebox", "bug" or "report"
 var _rebinding := ""         # action waiting for a key
 var _scroll := 0             # the keybinds' first row shown
 var _bug_edit: TextEdit      # Report Bug's text
@@ -46,6 +50,14 @@ var _rep_feedback := ""
 var _rep_client: Object      # waiting for its server's answer (a notice), else null
 var _rep_notice := 0
 var _rep_wait := 0.0
+# The jukebox's page (JukeboxView keeps its state here).
+var _jb_selected := "auto"   # the playlist shown: "auto", "group:<group>", "own:<name>"
+var _jb_tab := "list"        # one of your own's: its pieces ("list"), or Galaxies' or Battlefront's to add
+var _jb_scroll := 0          # the pieces' first row shown
+var _jb_lists_scroll := 0    # the playlists' first row shown
+var _jb_name: LineEdit       # a new playlist's name
+var _jb_feedback := ""
+var _jb_redraw := 0.0        # (the time played, drawn again now and then)
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -74,6 +86,23 @@ func _init(shared_art: RefCounted = null) -> void:
 			_show_page("main"))
 	add_child(_bug_edit)
 	_init_report_edits()
+	_jb_name = LineEdit.new()
+	_jb_name.visible = false
+	_jb_name.max_length = 32
+	_jb_name.placeholder_text = "New playlist's name"
+	_jb_name.context_menu_enabled = false
+	_jb_name.add_theme_stylebox_override("normal", box)
+	_jb_name.add_theme_stylebox_override("focus", box)
+	_jb_name.add_theme_color_override("font_color", TEXT)
+	_jb_name.text_changed.connect(func(_t: String) -> void: queue_redraw())
+	_jb_name.text_submitted.connect(func(_t: String) -> void: JukeboxView.click(self, "jb_make"))
+	_jb_name.gui_input.connect(func(event: InputEvent) -> void:
+		# Esc in the box: back to the menu (the session leaves typed keys alone).
+		if event is InputEventKey and event.pressed and not event.echo \
+				and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+			_jb_name.accept_event()
+			_show_page("main"))
+	add_child(_jb_name)
 
 
 # The frame of a text box on these pages.
@@ -148,6 +177,7 @@ func _show_page(page: String) -> void:
 	_bug_edit.visible = page == "bug"
 	_rep_name.visible = page == "report"
 	_rep_text.visible = page == "report"
+	_jb_name.visible = page == "jukebox"
 	if page == "bug":
 		_bug_edit.grab_focus()
 	elif page == "report":
@@ -213,6 +243,11 @@ func bug_report_done(message: String, sent := true) -> void:
 
 
 func _process(delta: float) -> void:
+	if visible and _page == "jukebox":
+		_jb_redraw -= delta
+		if _jb_redraw <= 0.0:
+			_jb_redraw = 0.25
+			queue_redraw()
 	if _rep_client != null:
 		var rep_status: Dictionary = _rep_client.get_player_status()
 		var answer := str(rep_status.get("notice", ""))
@@ -243,27 +278,39 @@ func _paint() -> void:
 		_paint_bug()
 	elif _page == "report":
 		_paint_report()
+	elif _page == "jukebox":
+		_paint_jukebox()
 	else:
 		_paint_options()
 
 
 func _paint_main() -> void:
-	var box := centered(300, 450 if can_return else 400)
+	var box := centered(300, 500 if can_return else 450)
 	frame(box)
 	text("gamefont_large", "Paused", Vector2(box.get_center().x, box.position.y + 18 * u), "Center", ACCENT)
 	var row := Rect2(box.position + Vector2(40, 70) * u, Vector2(220, 36) * u)
 	button(row, art.localize("common.resume"), "resume")
 	button(Rect2(row.position + Vector2(0, 50) * u, row.size), "Options", "options")
-	button(Rect2(row.position + Vector2(0, 100) * u, row.size), "Report Bug", "bug")
-	button(Rect2(row.position + Vector2(0, 150) * u, row.size), "Report Player", "report")
-	var next_y := 200.0
+	button(Rect2(row.position + Vector2(0, 100) * u, row.size), "Jukebox", "jukebox", false, false, music != null)
+	button(Rect2(row.position + Vector2(0, 150) * u, row.size), "Report Bug", "bug")
+	button(Rect2(row.position + Vector2(0, 200) * u, row.size), "Report Player", "report")
+	var next_y := 250.0
 	if can_return:
 		button(Rect2(row.position + Vector2(0, next_y) * u, row.size), "Leave Match", "return")
 		next_y += 50.0
-	button(Rect2(row.position + Vector2(0, next_y) * u, row.size),
-			("Quit to Main Menu" if can_return else "Leave Battle") if in_match else art.localize("common.quit"),
-			"leave", false, true)
+	# Back to the title screen (to pick another character); the next quits the game.
+	button(Rect2(row.position + Vector2(0, next_y) * u, row.size), "Exit to Title Screen", "leave", false, true)
 	button(Rect2(row.position + Vector2(0, next_y + 50) * u, row.size), "Exit to Desktop", "desktop", false, true)
+
+
+func _paint_jukebox() -> void:
+	# The name box in Battlefront's own font, like the rest of the page.
+	var font: Font = art.godot_font("gamefont_small") if art != null else null
+	if font != null and not _jb_name.has_theme_font_override("font"):
+		_jb_name.add_theme_font_override("font", font)
+	_jb_name.add_theme_font_size_override("font_size",
+			roundi(art.line_height("gamefont_small", u)) if font != null else roundi(14 * u))
+	JukeboxView.paint(self)
 
 
 func _paint_bug() -> void:
@@ -414,6 +461,14 @@ func _on_click(id: String, at: Vector2) -> void:
 		"options":
 			_show_page("settings")
 			_scroll = 0
+		"jukebox":
+			if music != null:
+				# Opened on what's playing.
+				_jb_selected = music.playlist if music.playlist_playing() else "auto"
+				_jb_tab = "list"
+				_jb_scroll = 0
+				_jb_feedback = ""
+				_show_page("jukebox")
 		"bug":
 			if _bug_client == null:
 				_bug_feedback = ""
@@ -436,7 +491,7 @@ func _on_click(id: String, at: Vector2) -> void:
 		"desktop":
 			quit_requested.emit()
 		"back":
-			if _page != "bug" and _page != "report":
+			if _page == "settings" or _page == "keybinds":
 				settings.save_file()
 			_show_page("main")
 		_:
@@ -453,6 +508,8 @@ func _on_click(id: String, at: Vector2) -> void:
 			elif id.begins_with("page:"):
 				_page = id.substr(5)
 				_rebinding = ""
+			elif JukeboxView.click(self, id):
+				pass
 			elif OptionsView.click(self, id, at, settings):
 				pass
 			elif id.begins_with("bind:"):
@@ -475,10 +532,16 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 			queue_redraw()
 			return
-	if _page == "keybinds" and event is InputEventMouseButton and event.pressed:
+	if (_page == "keybinds" or _page == "jukebox") and event is InputEventMouseButton and event.pressed:
 		var wheel := (event as InputEventMouseButton).button_index
 		if wheel == MOUSE_BUTTON_WHEEL_UP or wheel == MOUSE_BUTTON_WHEEL_DOWN:
-			_scroll += -1 if wheel == MOUSE_BUTTON_WHEEL_UP else 1
+			var step := -1 if wheel == MOUSE_BUTTON_WHEEL_UP else 1
+			if _page == "keybinds":
+				_scroll += step
+			elif (event as InputEventMouseButton).position.x < JukeboxView.box(self).position.x + (24.0 + JukeboxView.LEFT) * u:
+				_jb_lists_scroll += step * 3
+			else:
+				_jb_scroll += step * 3
 			queue_redraw()
 			accept_event()
 			return

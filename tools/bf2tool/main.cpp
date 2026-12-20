@@ -4209,14 +4209,20 @@ int cmd_export_audio(const std::vector<std::string>& args) {
         }
     }
 
-    // Per-planet/faction music cues.
+    // Per-planet/faction music cues ("spa": the space maps', as their mission
+    // scripts' SetAmbientMusic name them), and the menus' own music: the
+    // title screen's (ScriptCB_SetShellMusic) and Galactic Conquest's. The
+    // game's music player and jukebox play them (game/audio/music_catalog.gd).
     for (const char* side : {"all", "imp", "rep", "cis"}) {
         for (const char* planet : {"cor", "dag", "dea", "end", "fel", "geo", "hot", "kam", "kas", "mus", "myg",
-                                   "nab", "pol", "tan", "tat", "uta", "yav"}) {
+                                   "nab", "pol", "tan", "tat", "uta", "yav", "spa"}) {
             for (const char* cue : {"start", "middle", "end", "victory", "defeat"}) {
                 names.insert(std::string(side) + "_" + planet + "_amb_" + cue);
             }
         }
+    }
+    for (const char* menu_music : {"shell_soundtrack", "metagame_menu_music"}) {
+        names.insert(menu_music);
     }
 
     struct ExportedClip {

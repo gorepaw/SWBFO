@@ -59,6 +59,8 @@ const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
 const MeleeSounds = preload("res://audio/melee_sounds.gd")
 const WorldAudio = preload("res://audio/world_audio.gd")
+const MusicPlayer = preload("res://audio/music_player.gd")  # the music, for the whole run
+const CantinaLights = preload("res://rendering/cantina_lights.gd")
 const Settings = preload("res://ui/settings.gd")
 const PauseMenu = preload("res://ui/pause_menu.gd")
 const HubUI = preload("res://scenes/hub_ui.gd")
@@ -193,7 +195,8 @@ var _site_shot_sent_at := -1e9
 var _pickups: Pickups
 var _effects: Bf2Effects
 var _audio: Bf2Audio
-var _world_audio: WorldAudio  # Galaxies' ambience and music, out in the world
+var _world_audio: WorldAudio  # Galaxies' ambience, out in the world
+var _music: MusicPlayer  # the music (told where we are each frame); null for a bot
 var _prev_reloading := false
 var _prev_overheated := false
 var _prev_weapon := -1
@@ -760,9 +763,14 @@ func step_frame(delta: float) -> void:
 
 	if _audio != null:
 		_audio.update(delta, _camera.global_position)
+	var in_match: bool = not _battlefield.is_empty() or (_client != null and not _client.get_match().is_empty())
 	if _world_audio != null:
-		var in_match: bool = not _battlefield.is_empty() or (_client != null and not _client.get_match().is_empty())
 		_world_audio.update(delta, _world_bake.get_file().get_slice("_", 0), _client, in_match)
+	if _music != null:
+		var here := _music_context(in_match)
+		if not here.is_empty():  # (loading: what plays plays on)
+			_music.set_context(here)
+		_music.duck = _specialist_ui.song_nearness(_camera.global_position) if _specialist_ui != null else 0.0
 	if _sky_dome != null:
 		_sky_dome.global_position = _camera.global_position
 	_weather.update(_camera.global_position, delta, _indoors)
@@ -1520,7 +1528,10 @@ func _dispose_resources() -> void:
 		_world_audio = null
 
 
-func _finish(forced_exit: int, to_desktop := false) -> void:
+# Leaving the session: back to whoever started it (a tool, a test), or the
+# title screen (`to_title`, the pause menu's Exit to Title Screen, or a
+# session the title screen began); `to_desktop` quits the game.
+func _finish(forced_exit: int, to_desktop := false, to_title := false) -> void:
 	if _exiting:
 		return
 	_exiting = true
@@ -1546,7 +1557,38 @@ func _finish(forced_exit: int, to_desktop := false) -> void:
 		# Exit to Desktop: left the server like any leaving (saved), then gone.
 		get_tree().quit(code)
 		return
-	_emit_or_menu(code)
+	_emit_or_menu(code, to_title)
+
+
+# Where we are, for the music player (MusicCatalog.pool_key's contexts): a
+# match, a dungeon, a city battle round us, a cantina, a town or the wilds
+# of the planet. {} while we're not in the world yet (still loading).
+func _music_context(in_match: bool) -> Dictionary:
+	if in_match:
+		return {"kind": "match"}
+	if _client == null or not _client.is_spawned():
+		return {}
+	var planet := _world_bake.get_file().get_slice("_", 0).to_lower()
+	if planet.begins_with("dungeon"):
+		return {"kind": "dungeon", "planet": planet}
+	var battle: Dictionary = ClientLists.dict(_client, &"get_city_battle")
+	if not battle.is_empty() and str(battle.get("phase", "")) != "ended":
+		var at: Vector3 = _client.get_presented()["position"]
+		var center: Vector3 = battle.get("center", Vector3.ZERO)
+		if Vector2(at.x - center.x, at.z - center.z).length() <= float(battle.get("area_radius", 0.0)):
+			return {"kind": "battle", "planet": planet}
+	if _indoors and _in_cantina():
+		return {"kind": "cantina", "planet": planet}
+	var kind := "town" if _world_audio != null and _world_audio.in_town() else "world"
+	return {"kind": kind, "planet": planet, "hour": Lighting.hour()}
+
+
+func _in_cantina() -> bool:
+	for building in _near_rooms:
+		if is_instance_valid(building) and building.has_meta(CantinaLights.CANTINA) \
+				and SwgBuilding.room_at(building, _camera.global_position) >= 0:
+			return true
+	return false
 
 
 # The pause menu's Report Bug: to the server we play on, which keeps it with
@@ -1820,9 +1862,9 @@ func _bug_context() -> String:
 	return "; ".join(parts)
 
 
-func _emit_or_menu(code: int) -> void:
+func _emit_or_menu(code: int, to_title := false) -> void:
 	_capture_mouse(false)
-	if bool(_config.get("return_to_menu", false)):
+	if to_title or bool(_config.get("return_to_menu", false)):
 		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 	else:
 		finished.emit(code)
@@ -3574,6 +3616,9 @@ func _update_events() -> void:
 		if event["kind"] == "hit":
 			if _hub_ui != null:
 				_hub_ui.record_target_event(event)
+			# A blow we gave or took: a fight's music (out in the world; a match has its own).
+			if _music != null and (mine or int(event["victim"]) == me) and int(event["victim"]) != int(event["attacker"]):
+				_music.note_combat()
 			var vid := int(event["victim"])
 			var victim := _soldier_of(vid)
 			if victim != null:
@@ -4227,6 +4272,7 @@ func _setup_scene() -> void:
 	UiSounds.setup(_audio)
 	if _bot == "":
 		_world_audio = WorldAudio.new(self)
+		_music = MusicPlayer.of(get_tree()) as MusicPlayer
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -4236,6 +4282,7 @@ func _setup_scene() -> void:
 		_battle_ui.set_structures(_world.get_meta(SwgCity.FOOTPRINTS, []))
 	add_child(_battle_ui)
 	_battle_ui.setup(layer, self, _audio, HUD_DIR)
+	_battle_ui.music = _music
 	Bf2Art.apply_cursor(_battle_ui.art())
 	_battle_ui.spawn_requested.connect(func(_l: int, _p: int) -> void: _request_spawn())
 	_battle_ui.ship_picked.connect(func(slot: int) -> void: _client.summon_ship(slot))
@@ -4244,9 +4291,10 @@ func _setup_scene() -> void:
 	if _battle_ui.has_bf2_hud():
 		_pause_menu = PauseMenu.new(_battle_ui.art())
 		_pause_menu.settings = _settings
+		_pause_menu.music = _music  # (its jukebox)
 		_pause_menu.visible = false
 		_pause_menu.resumed.connect(_resume)
-		_pause_menu.leave_requested.connect(func() -> void: _finish(0))
+		_pause_menu.leave_requested.connect(func() -> void: _finish(0, false, true))
 		_pause_menu.quit_requested.connect(func() -> void: _finish(0, true))
 		_pause_menu.bug_report_requested.connect(_report_bug)
 		_pause_menu.player_report_requested.connect(_report_player)
