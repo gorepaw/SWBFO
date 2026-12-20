@@ -65,10 +65,13 @@ static func _skeleton_of(root: Node) -> Skeleton3D:
 
 # Gives `player` (of `model`) its species' emote clips, loading them first
 # (off the main thread) if they aren't yet: whether it has `clip` now.
-static func give(player: AnimationPlayer, model: Node, clip: StringName, kind := "emotes") -> bool:
+# `borrow`: another file's instead (a town's person, drawn from the city
+# export without them: a playable species' on the same Galaxies skeleton,
+# its hips moved to where this body's stand).
+static func give(player: AnimationPlayer, model: Node, clip: StringName, kind := "emotes", borrow := "") -> bool:
 	if player.has_animation(clip):
 		return true
-	var file := file_for(model, kind)
+	var file := borrow if borrow != "" else file_for(model, kind)
 	if file == "" or not FileAccess.file_exists(file):
 		return false
 	if not _clips.has(file):
@@ -98,11 +101,11 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 		return false
 	var to := str(root.get_path_to(skeleton))
 	var key := file + "|" + to
-	# The shared Battlefront file on another Battlefront body: its hips where
-	# this body's stand (the file's soldier's legs are its own length).
+	# The shared Battlefront file on another Battlefront body, or a borrowed
+	# file: its hips where this body's stand (the file's legs are its own length).
 	var shift := Vector3.ZERO
 	var hips := skeleton.find_bone(HIPS)
-	if file == BF2_MELEE and _hips.get(file) is Vector3 and hips >= 0:
+	if (file == BF2_MELEE or borrow != "") and _hips.get(file) is Vector3 and hips >= 0:
 		shift = skeleton.get_bone_rest(hips).origin - (_hips[file] as Vector3)
 		key += "|" + str(shift.snapped(Vector3.ONE * 0.001))
 	if not _onto.has(key):

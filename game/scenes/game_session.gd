@@ -9,6 +9,7 @@ const Terrain3DBake = preload("res://tools/terrain3d_bake.gd")
 const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const SwgFlora = preload("res://rendering/swg_flora.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
+const GigAudience = preload("res://rendering/gig_audience.gd")  # a gig's person applauds (bug reports 114, 115)
 const ForceLightning = preload("res://rendering/force_lightning.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")  # (its LAYER: F10 hides what's on it)
 const ThrownSabers = preload("res://rendering/thrown_sabers.gd")
@@ -134,6 +135,7 @@ var _mouse_captured := false
 var _own: Dictionary = {}
 var _remotes: Dictionary = {}
 var _face_target := {}      # this frame's hub_ui.talk_face: who turns to face us
+var _audience := {}         # this frame's hub_ui.gig_audience: who watches us perform (and applauds)
 var _face_own := Vector3.ZERO
 var _delta := 0.0
 var _saw_remote := false
@@ -2382,6 +2384,8 @@ func _update_remotes(own_team: int) -> void:
 	# The person we're talking to faces us (hub_ui.talk_face; _update_person).
 	_face_own = _client.get_presented()["position"]
 	_face_target = _hub_ui.talk_face(_delta, _face_own) if _hub_ui != null and _client.get_match().is_empty() else {}
+	_audience = _hub_ui.gig_audience(_client, _own_performing()) \
+			if _hub_ui != null and _client.get_match().is_empty() else {}
 	var drivers := _vehicle_drivers()
 	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var id: int = remote["id"]
@@ -2618,6 +2622,8 @@ func _talk_facing(id: int, person: Dictionary, at: Vector3, own_turn: float) -> 
 		var entity := int(_face_target["entity"])
 		var spot: Vector3 = _face_target["at"]
 		talking = id == entity if entity >= 0 else Vector2(at.x - spot.x, at.z - spot.z).length() < 1.5
+	if not talking and not _audience.is_empty():
+		talking = id == int(_audience["entity"])  # (a gig's person, watching us perform)
 	var blend := move_toward(float(person.get("face_blend", 0.0)), 1.0 if talking else 0.0, _delta * 3.0)
 	person["face_blend"] = blend
 	if talking:
@@ -2795,6 +2801,16 @@ func _update_person(id: int, state: Dictionary) -> void:
 		player.speed_scale = spd
 		return
 	var clip := "sit" if int(state.get("pose", 0)) == 1 else ("walk" if speed > 0.3 else "idle")
+	# A gig's person watches, applauding now and then (GigAudience).
+	if clip == "idle" and not _audience.is_empty() and id == int(_audience["entity"]):
+		var looks: PackedStringArray = _client.get_looks()
+		var look := int(state.get("look", 0))
+		var cheer := GigAudience.cheer(person, model, player, looks[look - 1] if look >= 1 and look <= looks.size() else "",
+				_delta)
+		if cheer != "":
+			clip = cheer
+	elif person.has("cheer_t"):
+		GigAudience.stop(person)
 	if int(state.get("pose", 0)) == DEAD_PERSON_POSE:
 		clip = "dead"  # (a quest's body: core/hub.h's hub_pose_dead)
 	# A bandit killed lies dead (bug report 108: its corpse stood on in its

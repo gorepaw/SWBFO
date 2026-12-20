@@ -3945,6 +3945,12 @@ net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool
     }
     net::QuestInfo info = describe_quest(client, j.quest, taken ? &p : nullptr);
     if (j.kind == JobKind::pvp_mark) info.bounty_target = j.target_name;
+    // A gig's: who it's played for (bug reports 114 and 115: a person there
+    // turns to watch and applauds while the player performs).
+    if (j.kind == JobKind::gig && !j.target_name.empty()) {
+        info.targets = {j.target_name};
+        info.area_radius = float(j.radius);
+    }
     if (step == nullptr || step->kind != QuestStepKind::kill) return info;
     info.targets.clear();
     if (taken) {

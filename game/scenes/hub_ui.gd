@@ -588,6 +588,42 @@ func talk_face(delta: float, own: Vector3) -> Dictionary:
 	return _talk_face
 
 
+# Who watches the player perform (bug reports 114 and 115): while they
+# perform within an Entertainer gig's area (a terminal gig: its targets name
+# who it's for; its waypoint is where they stand), that person: a quest
+# person of the name there, else the townsperson standing on the waypoint (a
+# trainer's or a shopkeeper's: the town's people go unnamed). {"entity",
+# "at"}, or {} when there's none.
+const GIG_STANDS := 1.0  # m: how near the gig's waypoint its person stands
+func gig_audience(client: Object, performing: bool) -> Dictionary:
+	if not performing or client == null or not client.is_spawned():
+		return {}
+	var own: Vector3 = client.get_presented()["position"]
+	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
+		var names: PackedStringArray = q.get("targets", PackedStringArray())
+		var area := float(q.get("area_radius", 0.0))
+		if not bool(q.get("mission", false)) or names.is_empty() or area <= 0.0 or not q.has("waypoint"):
+			continue
+		var center: Vector3 = q["waypoint"]
+		if Vector2(own.x - center.x, own.z - center.z).length() > area:
+			continue
+		for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
+			var at: Vector3 = npc["position"]
+			if names.has(str(npc["name"])) and Vector2(at.x - center.x, at.z - center.z).length() <= area:
+				return {"entity": int(npc["entity"]), "at": at}
+		var best := {}
+		var best_d := GIG_STANDS
+		for r: Dictionary in ClientLists.of(client, &"get_remotes"):
+			var at: Vector3 = r["position"]
+			var d := Vector2(at.x - center.x, at.z - center.z).length()
+			if int(r.get("actor_kind", 0)) == 1 and d <= best_d:
+				best = {"entity": int(r["id"]), "at": at}
+				best_d = d
+		if not best.is_empty():
+			return best
+	return {}
+
+
 func is_any_screen_open() -> bool:
 	return (_terminal_screen != null and _terminal_screen.visible) \
 			or (_qm_screen != null and _qm_screen.visible) \
