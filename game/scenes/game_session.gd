@@ -291,6 +291,8 @@ var _room_lights := RoomLights.new()
 var _room_wait := 0.0
 var _people := {}
 var _people_colors := {}
+var _people_loading := {}  # look -> [task id, {model, colors}]: its model loading (_person_loaded)
+var _bodies_loading := {}  # remote id -> [task id, {scene}, model file]: its body loading (_body_loaded)
 var _shot_delay := 0
 var _loading_screen: LoadingScreen
 var _first_load_wait := 0.0          # s waited for the first spawn under the loading screen
@@ -1491,6 +1493,7 @@ func _exit_tree() -> void:
 
 
 func _dispose_resources() -> void:
+	_drop_people_loading()
 	for person: Variant in _people.values():
 		if person != null and is_instance_valid(person):
 			(person as Node).free()
@@ -2294,13 +2297,14 @@ func _nearest_enemy() -> Dictionary:
 # A battlefield's native (team 2), by the battlefield's natives' look: a
 # character exported to imported_assets/characters/<look>/, or
 # "species:<id>", one of the playable species' bodies.
-func _spawn_native_model() -> Dictionary:
+# (`loaded`: its model file's scene, loaded ahead: _body_loaded.)
+func _spawn_native_model(loaded: Node3D = null) -> Dictionary:
 	var natives: Dictionary = _client.get_battlefield().get("natives", {})
 	var look := str(natives.get("look", ""))
 	if look.begins_with("species:"):
-		return _spawn_character_model(look.trim_prefix("species:"), "male", "")
+		return _spawn_character_model(look.trim_prefix("species:"), "male", "", "", loaded)
 	var path := "res://imported_assets/characters/%s/%s.gltf" % [look, look]
-	var character := PlayerAppearance.load_character("native_" + look, "male", "", path)
+	var character := PlayerAppearance.load_character("native_" + look, "male", "", path, "", loaded)
 	if not character.is_empty():
 		# Its eyes (and the name over it) by its own height: an Ewok's or a
 		# Jawa's is half a human's.
@@ -2315,9 +2319,10 @@ func _spawn_native_model() -> Dictionary:
 	return character
 
 
-func _spawn_character_model(species_id: String, gender: String, appearance_json: String, worn_csv := "") -> Dictionary:
+func _spawn_character_model(species_id: String, gender: String, appearance_json: String, worn_csv := "",
+		loaded: Node3D = null) -> Dictionary:
 	var ov := PlayerAppearance.override_path_from_worn(worn_csv)
-	var character := PlayerAppearance.load_character(species_id, gender, appearance_json, _character_path, ov)
+	var character := PlayerAppearance.load_character(species_id, gender, appearance_json, _character_path, ov, loaded)
 	if not character.is_empty():
 		character["worn_override"] = ov
 		add_child(character["model"])
@@ -2362,6 +2367,7 @@ func _ensure_character_appearance(character: Dictionary, state: Dictionary, is_o
 # making them all in one frame held it for seconds, long enough for the
 # server to drop the player (docs/CITY_BATTLES.md). The rest wait a frame.
 const REMOTE_SPAWN_BUDGET_MS := 8.0
+const BODY_LOADS := 3  # soldiers' bodies loading at once (_body_loaded)
 
 # A city battle's spectator (bug report 56), as they see themselves and as
 # everyone who sees them does: a ghost, mostly see-through and glowing pale
@@ -2405,13 +2411,17 @@ func _update_remotes(own_team: int) -> void:
 		if not _remotes.has(id):
 			if spawned > 0 and (Time.get_ticks_usec() - spawn_started) / 1000.0 > REMOTE_SPAWN_BUDGET_MS:
 				continue  # (made in a later frame)
+			var body: Variant = _body_loaded(id, remote)
+			if body == null:
+				continue  # (its body loading on a worker: made once it's in)
+			var loaded: Node3D = body as Node3D if body is Node3D else null
 			spawned += 1
-			var character := _spawn_native_model() if int(remote["team"]) == NATIVES_TEAM else \
+			var character := _spawn_native_model(loaded) if int(remote["team"]) == NATIVES_TEAM else \
 					_spawn_character_model(
 					str(remote.get("species", "human")),
 					str(remote.get("gender", "male")),
 					str(remote.get("appearance", "")),
-					str(remote.get("worn", "")))
+					str(remote.get("worn", "")), loaded)
 			if character.is_empty():
 				continue
 			character["raw_appearance"] = str(remote.get("appearance", ""))
@@ -2470,6 +2480,55 @@ func _update_remotes(own_team: int) -> void:
 			_battle_ui.forget_team_tag(id)
 			if _hub_ui != null:
 				_hub_ui.forget_hologram(id)
+	# (Bodies loading for those gone: dropped once they're in.)
+	for id: int in _bodies_loading.keys():
+		var pending: Array = _bodies_loading[id]
+		if not seen.has(id) and WorkerThreadPool.is_task_completed(int(pending[0])):
+			WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+			_bodies_loading.erase(id)
+			var scene: Variant = (pending[1] as Dictionary).get("scene")
+			if scene != null and is_instance_valid(scene):
+				(scene as Node).free()
+
+
+# Remote `id`'s body (PlayerAppearance.load_scene of the model file it's
+# drawn with, `remote` its state), loaded on a worker thread, BODY_LOADS at
+# once (bug report 99: loaded on the spot, each held the game some hundreds of
+# ms, a city battle's soldiers coming into range): null till it's in, then the
+# scene, once; false if it wouldn't load (load_character tries itself).
+func _body_loaded(id: int, remote: Dictionary) -> Variant:
+	var pending: Variant = _bodies_loading.get(id)
+	if pending != null:
+		if not WorkerThreadPool.is_task_completed(int(pending[0])):
+			return null
+		WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+		_bodies_loading.erase(id)
+		var scene: Variant = (pending[1] as Dictionary).get("scene")
+		if str(pending[2]) == _body_path(remote):
+			return scene if scene != null else false
+		if scene != null and is_instance_valid(scene):
+			(scene as Node).free()  # (its look changed while it loaded: loaded again)
+	if _bodies_loading.size() >= BODY_LOADS:
+		return null
+	var path := _body_path(remote)
+	var holder := {}
+	var task := WorkerThreadPool.add_task(func() -> void: holder["scene"] = PlayerAppearance.load_scene(path), false, "body")
+	_bodies_loading[id] = [task, holder, path]
+	return null
+
+
+# The model file remote `remote`'s body is drawn with (as _spawn_native_model
+# and _spawn_character_model load it).
+func _body_path(remote: Dictionary) -> String:
+	if int(remote["team"]) == NATIVES_TEAM:
+		var look := str((_client.get_battlefield().get("natives", {}) as Dictionary).get("look", ""))
+		if look.begins_with("species:"):
+			return PlayerAppearance.model_path(look.trim_prefix("species:"), "male", "", _character_path)
+		return PlayerAppearance.model_path("native_" + look, "male", "",
+				"res://imported_assets/characters/%s/%s.gltf" % [look, look])
+	return PlayerAppearance.model_path(str(remote.get("species", "human")), str(remote.get("gender", "male")),
+			str(remote.get("appearance", "")), _character_path,
+			PlayerAppearance.override_path_from_worn(str(remote.get("worn", ""))))
 
 
 # How much of `key` is left, 0..1, of `max_key`; -1 with no maximum (a
@@ -2647,8 +2706,8 @@ func _update_person(id: int, state: Dictionary) -> void:
 	var actor_kind := int(state.get("actor_kind", 1))
 	if not _remotes.has(id):
 		var look := int(state["look"])
-		if not _people.has(look):
-			_people[look] = _load_person(look)
+		if not _people.has(look) and not _person_loaded(look):
+			return  # (its model loading on a worker: drawn once it's in)
 		if _people[look] == null:
 			return
 		var model := (_people[look] as Node3D).duplicate() as Node3D
@@ -2843,23 +2902,79 @@ func _update_person(id: int, state: Dictionary) -> void:
 	player.speed_scale = clampf(speed / 1.4, 0.6, 1.6) if clip == "walk" else 1.0
 
 
-func _load_person(look: int) -> Node3D:
+# Whether look `look`'s model is in _people (bug report 99: loaded on the
+# spot, each new look held the frame some tens of ms, flying over a city
+# battle's people): loaded on a worker thread, one look at a time, and
+# false till it's in.
+func _person_loaded(look: int) -> bool:
+	for other: int in _people_loading.keys():
+		var pending: Array = _people_loading[other]
+		if WorkerThreadPool.is_task_completed(int(pending[0])):
+			WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+			_people_loading.erase(other)
+			var loaded: Dictionary = pending[1]
+			_people[other] = loaded.get("model")
+			if loaded.has("colors"):
+				_people_colors[other] = loaded["colors"]
+	if _people.has(look):
+		return true
+	if not _people_loading.is_empty():
+		return false
 	var looks: PackedStringArray = _client.get_looks()
 	if look < 1 or look > looks.size():
-		return null
-	if looks[look - 1].begins_with("characters/"):
-		return load_bf2_person(looks[look - 1])
-	var stem := looks[look - 1].get_file().get_basename().trim_prefix("shared_")
+		_people[look] = null
+		return true
+	var holder := {}
+	var name := looks[look - 1]
+	var bake := _people_bake if _people_bake != "" else _start_bake
+	var task := WorkerThreadPool.add_task(func() -> void: holder.merge(_load_person_file(name, bake)), false, "person")
+	_people_loading[look] = [task, holder]
+	return false
+
+
+# The people's models and soldiers' bodies being loaded are waited for, and
+# dropped (the server or the planet changed: they're the last one's).
+func _drop_people_loading() -> void:
+	for pending: Array in _people_loading.values():
+		_finish_task(int(pending[0]))
+		var model: Variant = (pending[1] as Dictionary).get("model")
+		if model != null and is_instance_valid(model):
+			(model as Node).free()
+	_people_loading.clear()
+	for pending: Array in _bodies_loading.values():
+		_finish_task(int(pending[0]))
+		var scene: Variant = (pending[1] as Dictionary).get("scene")
+		if scene != null and is_instance_valid(scene):
+			(scene as Node).free()
+	_bodies_loading.clear()
+
+
+# Waits for worker task `task` here on the main thread, doing the drawing's
+# queued work meanwhile: a model being made on a worker waits for that, so
+# waiting outright hung the game (leaving while one loaded).
+static func _finish_task(task: int) -> void:
+	while not WorkerThreadPool.is_task_completed(task):
+		RenderingServer.force_sync()
+		OS.delay_usec(500)
+	WorkerThreadPool.wait_for_task_completion(task)
+
+
+# A look's model ({model, colors}; {} if it has none): `name` as the server
+# names it, from the planet `bake`'s people.
+static func _load_person_file(name: String, bake: String) -> Dictionary:
+	if name.begins_with("characters/"):
+		var bf2 := load_bf2_person(name)
+		return {"model": bf2} if bf2 != null else {}
+	var stem := name.get_file().get_basename().trim_prefix("shared_")
 	# The planet's own people (its export's): after a starport took you to
 	# Naboo they were looked for in Tatooine's, and none were drawn.
-	var path := "res://" + (_people_bake if _people_bake != "" else _start_bake) + "_city/people/" + stem + ".gltf"
+	var path := "res://" + bake + "_city/people/" + stem + ".gltf"
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	if document.append_from_file(path, state) != OK:
-		printerr("no person exported for ", looks[look - 1], " (", path, ")")
-		return null
-	_people_colors[look] = SwgColors.load_colors(path)
-	return document.generate_scene(state) as Node3D
+		printerr("no person exported for ", name, " (", path, ")")
+		return {}
+	return {"model": document.generate_scene(state) as Node3D, "colors": SwgColors.load_colors(path)}
 
 
 # A Battlefront II character as one of the hub's people (bug report 116: the
@@ -4243,6 +4358,7 @@ func _arrive() -> void:
 	var bake := _game_path(_client.get_bake())
 	# Each server numbers its people's looks its own way: the models loaded
 	# for the last one's looks aren't this one's.
+	_drop_people_loading()
 	for person: Variant in _people.values():
 		if person != null and is_instance_valid(person):
 			(person as Node).free()

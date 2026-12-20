@@ -68,8 +68,29 @@ static func override_path_from_worn(worn_csv: String) -> String:
 	return ""
 
 
-static func load_character(species_id: String, gender: String, appearance_json: String,
-		fallback_gltf: String = "", override_rel: String = "") -> Dictionary:
+# The model file load_character would load for these (its own arguments),
+# for loading it ahead with load_scene.
+static func model_path(species_id: String, gender: String, appearance_json: String,
+		fallback_gltf: String = "", override_rel: String = "") -> String:
+	return str(_pick(species_id, gender, appearance_json, fallback_gltf, override_rel)["gltf_path"])
+
+
+# A model file's scene, as load_character makes it before dressing it (null if
+# it won't load). Touches nothing else, so it can run on a worker thread (bug
+# report 99: a soldier's body takes some hundreds of ms, and the game held
+# while it loaded, flying over a city battle).
+static func load_scene(gltf_path: String) -> Node3D:
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_file(ProjectSettings.globalize_path(gltf_path), state) != OK:
+		printerr("PlayerAppearance: cannot load ", gltf_path)
+		return null
+	return doc.generate_scene(state) as Node3D
+
+
+# load_character's species, gender and model file, and what picked it.
+static func _pick(species_id: String, gender: String, appearance_json: String,
+		fallback_gltf: String, override_rel: String) -> Dictionary:
 	var sp := species_id.to_lower() if species_id != "" else "human"
 	var gen := "female" if gender.to_lower() == "female" else "male"
 	var sg := "%s_%s" % [sp, gen]
@@ -83,14 +104,24 @@ static func load_character(species_id: String, gender: String, appearance_json: 
 	var gltf_path := override_gltf if has_override else (species_gltf if use_species else (fallback_gltf if fallback_gltf != "" else DEFAULT_FALLBACK))
 	if not FileAccess.file_exists(gltf_path):
 		gltf_path = DEFAULT_FALLBACK
+	return {"sp": sp, "gen": gen, "sg": sg, "painted": painted, "has_override": has_override,
+			"use_species": use_species, "gltf_path": gltf_path}
 
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	var os_gltf := ProjectSettings.globalize_path(gltf_path)
-	if doc.append_from_file(os_gltf, state) != OK:
-		printerr("PlayerAppearance: cannot load ", gltf_path)
-		return {}
-	var model: Node3D = doc.generate_scene(state) as Node3D
+
+# `loaded`: its model file's scene, loaded ahead (load_scene of model_path's
+# file for the same arguments; it's used, not copied); else it's loaded here.
+static func load_character(species_id: String, gender: String, appearance_json: String,
+		fallback_gltf: String = "", override_rel: String = "", loaded: Node3D = null) -> Dictionary:
+	var pick := _pick(species_id, gender, appearance_json, fallback_gltf, override_rel)
+	var sp: String = pick["sp"]
+	var gen: String = pick["gen"]
+	var sg: String = pick["sg"]
+	var painted: Array = pick["painted"]
+	var has_override: bool = pick["has_override"]
+	var use_species: bool = pick["use_species"]
+	var gltf_path: String = pick["gltf_path"]
+
+	var model: Node3D = loaded if loaded != null else load_scene(gltf_path)
 	if model == null:
 		return {}
 	model.set_meta(&"swbfo_gltf", gltf_path)  # (its species' emotes: emote_clips.gd)

@@ -430,21 +430,22 @@ func _steady(clip: AudioStreamWAV) -> AudioStreamWAV:
 	var made: AudioStreamWAV = _engine_loops.get(clip)
 	if made != null:
 		return made
-	if not _loop_tasks.has(clip):
-		var holder := {}
-		var task := WorkerThreadPool.add_task(func() -> void: holder["loop"] = steady_loop(clip), false, "engine loop")
-		_loop_tasks[clip] = [task, holder]
-		return null
-	var pending: Array = _loop_tasks[clip]
-	if not WorkerThreadPool.is_task_completed(int(pending[0])):
-		return null
-	WorkerThreadPool.wait_for_task_completion(int(pending[0]))
-	_loop_tasks.erase(clip)
-	made = (pending[1] as Dictionary).get("loop")
-	if made == null:
-		made = _whole_loop(clip)
-	_engine_loops[clip] = made
-	return made
+	# One made at a time (a town's worth at once held up the rest of the
+	# game); the others wait, asked for again each frame.
+	for other: AudioStreamWAV in _loop_tasks.keys():
+		var pending: Array = _loop_tasks[other]
+		if WorkerThreadPool.is_task_completed(int(pending[0])):
+			WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+			_loop_tasks.erase(other)
+			var loop: AudioStreamWAV = (pending[1] as Dictionary).get("loop")
+			_engine_loops[other] = loop if loop != null else _whole_loop(other)
+	made = _engine_loops.get(clip)
+	if made != null or not _loop_tasks.is_empty():
+		return made
+	var holder := {}
+	var task := WorkerThreadPool.add_task(func() -> void: holder["loop"] = steady_loop(clip), false, "engine loop")
+	_loop_tasks[clip] = [task, holder]
+	return null
 
 
 # The clip looped whole (what steady_loop gives a clip it can't read).
