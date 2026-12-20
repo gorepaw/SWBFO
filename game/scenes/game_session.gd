@@ -30,6 +30,7 @@ const CityBattlePosts = preload("res://rendering/city_battle_posts.gd")
 const ChatBubbles = preload("res://ui/chat_bubbles.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const CapitalShips = preload("res://rendering/capital_ships.gd")  # Orbital Assault's
+const WorkerTasks = preload("res://rendering/worker_tasks.gd")
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
 const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
 const SwgCity = preload("res://rendering/swg_city.gd")
@@ -2936,27 +2937,17 @@ func _person_loaded(look: int) -> bool:
 # dropped (the server or the planet changed: they're the last one's).
 func _drop_people_loading() -> void:
 	for pending: Array in _people_loading.values():
-		_finish_task(int(pending[0]))
+		WorkerTasks.finish(int(pending[0]))
 		var model: Variant = (pending[1] as Dictionary).get("model")
 		if model != null and is_instance_valid(model):
 			(model as Node).free()
 	_people_loading.clear()
 	for pending: Array in _bodies_loading.values():
-		_finish_task(int(pending[0]))
+		WorkerTasks.finish(int(pending[0]))
 		var scene: Variant = (pending[1] as Dictionary).get("scene")
 		if scene != null and is_instance_valid(scene):
 			(scene as Node).free()
 	_bodies_loading.clear()
-
-
-# Waits for worker task `task` here on the main thread, doing the drawing's
-# queued work meanwhile: a model being made on a worker waits for that, so
-# waiting outright hung the game (leaving while one loaded).
-static func _finish_task(task: int) -> void:
-	while not WorkerThreadPool.is_task_completed(task):
-		RenderingServer.force_sync()
-		OS.delay_usec(500)
-	WorkerThreadPool.wait_for_task_completion(task)
 
 
 # A look's model ({model, colors}; {} if it has none): `name` as the server

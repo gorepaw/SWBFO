@@ -10,6 +10,7 @@
 #   audio.set_music("imp_dag_amb_start")
 extends RefCounted
 
+const WorkerTasks = preload("res://rendering/worker_tasks.gd")
 const SFX_POOL_3D := 32
 const SFX_POOL_2D := 12
 const DEDUP_WINDOW := 0.035
@@ -465,7 +466,7 @@ func _whole_loop(clip: AudioStreamWAV) -> AudioStreamWAV:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		for pending: Array in _loop_tasks.values():
-			WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+			WorkerTasks.finish(int(pending[0]))
 		_loop_tasks.clear()
 
 

@@ -13,7 +13,10 @@ extends SceneTree
 #   same chunks wanted at the same details as looking at every one each time
 #   (SwgTerrainStreamer.update_focus), along a flight;
 # - a far emitter worked out less often, a near one every frame
-#   (Bf2Effects.pace_fps); a long-lived one on the graphics card (to_gpu).
+#   (Bf2Effects.pace_fps); a long-lived one on the graphics card (to_gpu);
+# - a worker's task that asks the drawing something, as making a model does,
+#   waited for on the main thread without hanging (WorkerTasks.finish), and
+#   a city battle's capital ships freed while theirs runs.
 # Run:
 #   godot --headless --path game --script res://tests/city_battle_frame_test.gd
 
@@ -22,6 +25,8 @@ const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const Bf2Effects = preload("res://rendering/bf2_effects.gd")
+const WorkerTasks = preload("res://rendering/worker_tasks.gd")
+const CapitalShips = preload("res://rendering/capital_ships.gd")
 
 var _failures := 0
 var _ran := false
@@ -77,6 +82,7 @@ func _run() -> void:
 	_flora()
 	await _terrain_chunks()
 	_pacing()
+	_waits()
 	print("city_battle_frame_test: ", "FAIL (%d)" % _failures if _failures > 0 else "OK")
 	quit(1 if _failures > 0 else 0)
 
@@ -296,3 +302,23 @@ func _pacing() -> void:
 			"on the GPU: the same emitter")
 	_check(gpu.visibility_aabb.size.x >= 2.0 * (2.0 * 3.0 + 6.0), "on the GPU: bounds round all it reaches")
 	gpu.free()
+
+
+# (Here, inside a frame, the main thread doesn't do the drawing's queued
+# work till it's over: waiting outright for these hung.)
+func _waits() -> void:
+	var mesh := BoxMesh.new()
+	var rid := mesh.get_rid()
+	var asked := {}
+	var task := WorkerThreadPool.add_task(func() -> void:
+		OS.delay_msec(30)
+		asked["surfaces"] = RenderingServer.mesh_get_surface_count(rid), false, "test drawing question")
+	WorkerTasks.finish(task)
+	_check(int(asked.get("surfaces", 0)) == 1, "a worker's drawing question waited for: %s" % asked)
+	var ships := CapitalShips.new()
+	var loading := {}
+	ships._task = WorkerThreadPool.add_task(func() -> void:
+		OS.delay_msec(30)
+		loading["surfaces"] = RenderingServer.mesh_get_surface_count(rid), false, "test capital ships")
+	ships = null  # (freed here, its task still running)
+	_check(int(loading.get("surfaces", 0)) == 1, "capital ships freed while loading: their task waited for")

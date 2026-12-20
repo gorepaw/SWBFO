@@ -15,6 +15,7 @@ extends RefCounted
 # additive one's fades, a lit one's own glow goes toward the fog's.
 
 const Bf2Map = preload("res://rendering/bf2_map.gd")
+const WorkerTasks = preload("res://rendering/worker_tasks.gd")
 
 const HAZE_MAX := 0.6     # ASSUMPTION: far ships still read as ships, not sky
 const HAZE_REACH := 4.0   # ASSUMPTION: k is HAZE_MAX this many fog ends away
@@ -148,7 +149,7 @@ static func _free_loaded(loaded: Dictionary) -> void:
 func _free_stale(all: bool) -> void:
 	for stale: Array in _stale.duplicate():
 		if all or WorkerThreadPool.is_task_completed(int(stale[0])):
-			WorkerThreadPool.wait_for_task_completion(int(stale[0]))
+			WorkerTasks.finish(int(stale[0]))
 			_free_loaded(stale[1])
 			_stale.erase(stale)
 
@@ -173,7 +174,7 @@ func _notification(what: int) -> void:
 		if _task >= 0:
 			_stale.append([_task, _loaded])
 		for stale: Array in _stale:
-			WorkerThreadPool.wait_for_task_completion(int(stale[0]))
+			WorkerTasks.finish(int(stale[0]))  # (not waiting outright: that hung, freed while loading)
 			for entry: Dictionary in (stale[1] as Dictionary).values():
 				Bf2Map.free_models(entry)
 		_stale.clear()
