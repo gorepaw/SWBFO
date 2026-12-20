@@ -773,6 +773,7 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 						elif kind == "travel_offworld" and str(service["kind"]) == "starport":
 							points.append(v)
 					var status: Dictionary = client.get_player_status()
+					_travel_screen.planet_control = client.get_specialist().get("planet_control", [])  # (bug report 127)
 					_travel_screen.open_travel(str(service["name"]), points, int(status.get("credits", 0)))
 					return true
 			"structure":
@@ -1074,6 +1075,10 @@ func toggle_map(client: Object) -> bool:
 	var city: Dictionary = client.get_city_battle() if client.has_method("get_city_battle") else {}
 	_map_screen.city_battle = city
 	_map_screen.own_side = int(client.get_player_status().get("pvp_side", -1))
+	# Who holds each planet, and whose buffs you have (bug report 127).
+	var spec: Dictionary = client.get_specialist() if client.has_method("get_specialist") else {}
+	_map_screen.planet_control = spec.get("planet_control", [])
+	_map_screen.planet_buffed = WorldMapScreen.GalaxyControl.buffed(spec)
 	if not city.is_empty():
 		_map_screen.places.append({"position": city["center"], "name": WorldMapScreen.battle_label(city),
 				"kind": "battle", "color": WorldMapScreen.BATTLE, "always": true})

@@ -92,6 +92,8 @@ struct StatModifier {
     Stat stat = Stat::max_health;
     double add = 0;
     double multiply = 1;
+
+    friend bool operator==(const StatModifier&, const StatModifier&) = default;
 };
 
 // A character's statistics with everything carried applied. Defaults are

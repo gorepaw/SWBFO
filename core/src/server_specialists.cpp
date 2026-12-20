@@ -3659,13 +3659,14 @@ void GameServer::finish_wreck(Client& client, uint64_t job_id) {
     j->progress = 1;  // (update_jobs pays it)
 }
 
-void GameServer::earn_faction_standing(Client& client, const std::string& faction, int64_t points) {
+void GameServer::earn_faction_standing(Client& client, const std::string& faction, int64_t points, int64_t reputation) {
     const std::string side = normalize_faction(faction);
     if (side.empty() || side == "neutral" || points <= 0) return;
     client.faction_points += int64_t(std::llround(double(points) * client.stats.faction_gain));
-    client.reputation[side] = clamp_reputation(client.reputation[side] + points);
+    const int64_t rep = reputation >= 0 ? reputation : points;
+    client.reputation[side] = clamp_reputation(client.reputation[side] + rep);
     if (const std::string enemy = opposing_faction(side); !enemy.empty()) {
-        client.reputation[enemy] = clamp_reputation(client.reputation[enemy] - points / 2);
+        client.reputation[enemy] = clamp_reputation(client.reputation[enemy] - rep / 2);
     }
     save_economy(client);
     if (store_ != nullptr && client.character != 0) store_->save_reputation(client.character, client.reputation);
@@ -4782,7 +4783,13 @@ void GameServer::send_specialist_sync(Client& client) {
         sync.abilities.push_back({id, float(left)});
     }
     for (const TimedEffect& e : spec.effects) {
-        sync.effects.push_back({e.id, e.name, float(e.remaining), float(e.duration), e.flags});
+        sync.effects.push_back({e.id, e.name, float(e.remaining), float(e.duration), e.flags, e.modifiers,
+                                float(e.heal_per_second), float(e.damage_per_second), uint8_t(e.damage_type)});
+    }
+    for (const PlanetHold& h : galaxy_holds_) {  // (bug report 127: the maps show them)
+        const PlanetBuff* buff = planet_buff(h.planet);
+        sync.planet_control.push_back(
+            {h.planet, int8_t(h.side), buff ? buff->name : std::string(), buff ? buff->detail : std::string()});
     }
     sync.companions = spec.companions;
     if (conquest_ && !loadout_of(client).companion.empty()) {

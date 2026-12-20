@@ -2425,6 +2425,7 @@ void GameServer::step() {
     if (!conquest_) {
         update_city_battle(1 / config_.tick_rate);  // docs/CITY_BATTLES.md
         update_pvp(1 / config_.tick_rate);
+        if (tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) update_planet_control();  // bug report 127
     }
     if (tick_ % 15 == 0) {
         check_quest_positions();
@@ -5054,6 +5055,8 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
             tell(sink_city_ship(command.text.substr(5), client.entity));  // (C9: trying a ship's loss)
         } else if (command.text.starts_with("out ")) {
             tell(knock_out_city_side(command.text.substr(4)));  // (bug report 88: trying a side's knock-out)
+        } else if (command.text.starts_with("hold ")) {
+            tell(hold_planet_command(command.text.substr(5)));  // (bug report 127: trying planet control)
         } else if (!on_city_battle_request) {
             tell("There are no city battles here.");
         } else {

@@ -27,6 +27,7 @@
 extends "res://ui/bf2_screen.gd"
 
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
+const GalaxyControl = preload("res://ui/galaxy_control.gd")
 
 signal closed
 signal own_waypoint_changed(waypoint: Dictionary)  # {position, name}, or {} when cleared
@@ -66,6 +67,12 @@ var cities: Array = []
 var city_battle := {}
 var next_city_battle := {}
 var own_side := -1  # the side the player is flagged for (its posts' colors: CityBattleHud.side_color)
+# Planet control (bug report 127): every planet's holder and buff (the
+# client's get_specialist().planet_control), and the planets whose buff you
+# have now; Galaxy (by Close) shows them all in place of the list.
+var planet_control: Array = []
+var planet_buffed: Array = []
+var _galaxy := false
 
 var _zoom := 2  # an index into _zooms(): 300 m, where the map opened before there were more
 var _list_scroll := 0      # the list's first line shown (it scrolls with the wheel)
@@ -213,7 +220,15 @@ func _paint() -> void:
 	frame(box)
 	text("gamefont_medium", title, box.position + Vector2(18, 12) * u)
 	button(Rect2(box.end.x - 110 * u, box.position.y + 10 * u, 92 * u, 28 * u), "Close", "close", false, true)
-	_paint_range_slider(Vector2(box.end.x - 400 * u, box.position.y + 14 * u))
+	button(Rect2(box.end.x - 210 * u, box.position.y + 10 * u, 92 * u, 28 * u), "Places" if _galaxy else "Galaxy",
+			"galaxy", false, true)
+	if not _galaxy:
+		_paint_range_slider(Vector2(box.end.x - 510 * u, box.position.y + 14 * u))
+	# Who holds this planet, and its buff (bug report 127).
+	var held := GalaxyControl.of_title(planet_control, title)
+	if not held.is_empty():
+		text("gamefont_tiny", fit_text("gamefont_tiny", GalaxyControl.holder_text(held), 290 * u, 0.8),
+				box.position + Vector2(18, 33) * u, "Left", CityBattleHud.side_color(int(held.get("side", -1)), own_side), 0.8)
 
 	var map_rect := Rect2(box.position + Vector2(18, 48) * u, Vector2(490, 490) * u)
 	_map_rect = map_rect
@@ -326,7 +341,7 @@ func _paint() -> void:
 	var width := box.end.x - 18 * u - x
 	var row := 14.0 * u
 	var lines: Array = []  # [kind header label] or place index
-	for kind: Array in KINDS:
+	for kind: Array in ([] if _galaxy else KINDS):  # (the Galaxy page: none)
 		var mine: Array = []
 		for i in places.size():
 			if str(places[i].get("kind", "")) == kind[0] \
@@ -392,6 +407,10 @@ func _paint() -> void:
 	if _list_scroll > 0 or shown_to < lines.size():
 		text("gamefont_tiny", "%d-%d of %d  (wheel)" % [_list_scroll + 1, shown_to, lines.size()],
 				Vector2(x + width, map_rect.end.y + 4 * u), "Right", DIM)
+
+	if _galaxy:
+		GalaxyControl.paint_list(self, Rect2(x, map_rect.position.y, width, map_rect.size.y), planet_control,
+				GalaxyControl.of_title(planet_control, title), planet_buffed, own_side)
 
 	var span := float(view["extent"])
 	var scale := "%d m across" % roundi(span) if span < 1000 else "%.1f km across" % (span / 1000.0)
@@ -594,6 +613,9 @@ func _set_own_waypoint(wp: Dictionary) -> void:
 func _on_click(id: String, at: Vector2) -> void:
 	if id == "close":
 		closed.emit()
+	elif id == "galaxy":
+		_galaxy = not _galaxy
+		UiSounds.play(&"click")
 	elif id == "range":
 		_set_range_from(at)
 

@@ -5,7 +5,10 @@
 #
 #   screen.open_travel("Mos Eisley Shuttleport", destinations, credits)
 #   destinations: [{name, detail (its town), position}], this one included
+#   screen.planet_control = client.get_specialist().planet_control   # who holds each (bug report 127)
 extends "res://ui/bf2_screen.gd"
+
+const GalaxyControl = preload("res://ui/galaxy_control.gd")
 
 signal service_requested(action: int, id: String, amount: int, item_id: int)
 signal closed
@@ -19,6 +22,7 @@ var credits := 0
 var _destinations: Array = []  # the others, by town then name
 var _selected := 0
 var _first := 0  # the first row shown (the list scrolls)
+var planet_control: Array = []
 
 
 func open_travel(p_here: String, destinations: Array, p_credits: int) -> void:
@@ -102,6 +106,12 @@ func _paint() -> void:
 		text("gamefont_small", str(d.get("name", "")), row.position + Vector2(10, 6) * u, "Left", ACCENT if i == _selected else TEXT)
 		var where := str(d["planet"]) if str(d["planet"]) != "" else "%s   %.1f km" % [
 				str(d.get("detail", "")), float(d["distance"]) / 1000.0]
+		# Another planet: who holds it, and its buff (bug report 127).
+		var held := GalaxyControl.find(planet_control, str(d["planet"])) if str(d["planet"]) != "" else {}
+		if not held.is_empty():
+			where += "  -  " + GalaxyControl.holder_text(held, false)
+			if int(held.get("side", -1)) >= 0:
+				where += ": " + str(held.get("buff", ""))
 		var fare := int(d["fare"])
 		text("gamefont_tiny", "%s   %d Cr" % [where, fare], Vector2(row.end.x - 10 * u, row.position.y + 9 * u),
 				"Right", DIM if credits >= fare else Color(1.0, 0.45, 0.35))

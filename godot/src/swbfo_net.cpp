@@ -1927,6 +1927,20 @@ godot::Dictionary SwbfoClient::get_specialist() const {
         d["remaining"] = double(e.remaining);
         d["duration"] = double(e.duration);
         d["flags"] = int64_t(e.flags);
+        // What it does (bug report 127): its stats by name, its heal and damage a second.
+        godot::Array mods;
+        for (const core::StatModifier& m : e.modifiers) {
+            godot::Dictionary md;
+            md["stat"] = godot::String::utf8(std::string(core::stat_name(m.stat)).c_str());
+            md["add"] = m.add;
+            md["multiply"] = m.multiply;
+            mods.push_back(md);
+        }
+        d["modifiers"] = mods;
+        d["heal_per_second"] = double(e.heal_per_second);
+        d["damage_per_second"] = double(e.damage_per_second);
+        d["damage_type"] = godot::String::utf8(std::string(core::damage_type_name(core::DamageType(
+            std::min<int>(e.damage_type, int(core::damage_type_count) - 1)))).c_str());
         effects.push_back(d);
     }
     out["effects"] = effects;
@@ -1982,6 +1996,16 @@ godot::Dictionary SwbfoClient::get_specialist() const {
     }
     out["slice_jobs"] = jobs;
     out["channel_remaining"] = double(s.channel_remaining);
+    godot::Array planets;  // who holds each planet, and its buff (bug report 127)
+    for (const core::net::PlanetControlStatus& p : s.planet_control) {
+        godot::Dictionary d;
+        d["planet"] = godot::String::utf8(p.planet.c_str());
+        d["side"] = int64_t(p.side);
+        d["buff"] = godot::String::utf8(p.buff.c_str());
+        d["detail"] = godot::String::utf8(p.detail.c_str());
+        planets.push_back(d);
+    }
+    out["planet_control"] = planets;
     return out;
 }
 

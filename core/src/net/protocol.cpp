@@ -1915,6 +1915,16 @@ struct Encoder {
             out.put(m.effects[i].remaining);
             out.put(m.effects[i].duration);
             out.put(m.effects[i].flags);
+            const std::vector<StatModifier>& mods = m.effects[i].modifiers;
+            out.put(uint8_t(std::min<size_t>(mods.size(), 16)));
+            for (size_t k = 0; k < mods.size() && k < 16; ++k) {
+                out.put(uint8_t(mods[k].stat));
+                out.put(float(mods[k].add));
+                out.put(float(mods[k].multiply));
+            }
+            out.put(m.effects[i].heal_per_second);
+            out.put(m.effects[i].damage_per_second);
+            out.put(m.effects[i].damage_type);
         }
         out.put(uint8_t(std::min<size_t>(m.companions.size(), 64)));
         for (size_t i = 0; i < m.companions.size() && i < 64; ++i) put_companion(out, m.companions[i]);
@@ -1960,6 +1970,13 @@ struct Encoder {
             out.put_string(j.slice);
             out.put(j.fee);
             out.put(j.expires);
+        }
+        out.put(uint8_t(std::min<size_t>(m.planet_control.size(), 32)));
+        for (size_t i = 0; i < m.planet_control.size() && i < 32; ++i) {
+            out.put_string(m.planet_control[i].planet);
+            out.put(m.planet_control[i].side);
+            out.put_string(m.planet_control[i].buff);
+            out.put_string(m.planet_control[i].detail);
         }
     }
     void operator()(const SpecialistAck& m) {
@@ -3445,6 +3462,20 @@ Message decode(std::span<const uint8_t> packet) {
             e.remaining = in.get<float>();
             e.duration = in.get<float>();
             e.flags = in.get<uint16_t>();
+            const size_t mods = in.get<uint8_t>();
+            if (mods > 16) throw PacketError("too many effect modifiers");
+            for (size_t k = 0; k < mods; ++k) {
+                const uint8_t stat = in.get<uint8_t>();
+                if (stat > uint8_t(last_stat)) throw PacketError("bad effect stat");
+                StatModifier mod;
+                mod.stat = Stat(stat);
+                mod.add = in.get<float>();
+                mod.multiply = in.get<float>();
+                e.modifiers.push_back(mod);
+            }
+            e.heal_per_second = in.get<float>();
+            e.damage_per_second = in.get<float>();
+            e.damage_type = in.get<uint8_t>();
             m.effects.push_back(std::move(e));
         }
         const size_t cn = in.get<uint8_t>();
@@ -3501,6 +3532,16 @@ Message decode(std::span<const uint8_t> packet) {
             j.fee = in.get<int64_t>();
             j.expires = in.get<double>();
             m.slice_jobs.push_back(std::move(j));
+        }
+        const size_t planets = in.get<uint8_t>();
+        if (planets > 32) throw PacketError("too many planets");
+        for (size_t i = 0; i < planets; ++i) {
+            PlanetControlStatus p;
+            p.planet = in.get_string();
+            p.side = in.get<int8_t>();
+            p.buff = in.get_string();
+            p.detail = in.get_string();
+            m.planet_control.push_back(std::move(p));
         }
         message = std::move(m);
         break;

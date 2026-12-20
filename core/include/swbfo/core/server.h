@@ -33,6 +33,7 @@
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
+#include "swbfo/core/planet_control.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/pvp.h"
 #include "swbfo/core/quest.h"
@@ -860,6 +861,17 @@ public:
     // The galaxy's instances' servers (docs/DUNGEONS.md), for the
     // one-character rule (playing_on_account). Unset: none.
     std::function<std::vector<GameServer*>()> galaxy_instances;
+    // Planet control (docs/PLANET_CONTROL.md; server_planet_control.cpp):
+    // who holds this planet (the last side to win a city battle here; kept
+    // in the store as world state), handing it to `side` (saved, announced),
+    // and every planet's holder, the galaxy's (each planet's server's
+    // planet_hold). Unset: this planet's alone. Its holders' players get the
+    // planets' buffs in the open world and instances, never in a match.
+    PlanetHold planet_hold();
+    void hold_planet(int side);
+    // An admin's /citybattle hold <side> (1-4, a name, or none), for trying it.
+    std::string hold_planet_command(const std::string& wanted);
+    std::function<std::vector<PlanetHold>()> galaxy_control;
     // Vendors (docs/HOUSING.md, Part 7, H9; server_vendors.cpp): the stock of
     // this planet's selling vendors whose name, seller or vendor's name
     // matches `query` (listing_matches), as bazaar listings with their
@@ -1933,7 +1945,9 @@ private:
     void save_economy(Client& client);
     // A faction mission's standing: faction points, `points` with the side
     // and half that off its enemy's (as a battle's rewards are), saved.
-    void earn_faction_standing(Client& client, const std::string& faction, int64_t points);
+    // `reputation` at 0 or more: that much with the side instead (a city
+    // battle's set amount, bug report 127).
+    void earn_faction_standing(Client& client, const std::string& faction, int64_t points, int64_t reputation = -1);
     const Loadout& loadout_of(const Client& client) const;
     net::EntityState describe(const Client& client) const;
     Vec3 spawn_point(uint32_t index) const;
@@ -2124,6 +2138,15 @@ private:
     void give_hit_effect(const WeaponDef& weapon, uint32_t attacker, Npc& victim);
     void update_effects(Client& client, double dt);
     void update_npc_effects(double dt);
+    // Planet control (server_planet_control.cpp): about once a second, the
+    // galaxy's holders (galaxy_holds_; a change told to everyone here and
+    // re-sent with SpecialistSync), and each player's planet buffs matched
+    // to them (planet_buff_side).
+    void update_planet_control();
+    void match_planet_buffs(Client& client);
+    std::optional<PlanetHold> planet_hold_;  // loaded from the store at first use
+    std::vector<PlanetHold> galaxy_holds_;
+    bool galaxy_holds_known_ = false;
     // NPC specials (server_npc_specials.cpp): their states on a character
     // or an NPC hit from `from` (`base`: the plain hit a dot is a share of),
     // a bolt's carried one where it lands, whom an attacker's area takes in,

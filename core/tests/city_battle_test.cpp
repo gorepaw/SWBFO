@@ -1023,11 +1023,16 @@ void test_spectators() {
         const auto it = c.reputation().find(side);
         return it == c.reputation().end() ? int64_t(0) : it->second;
     };
-    CHECK(rep(ann, "rebellion") == 400);
-    CHECK(rep(bob, "empire") == 300);
-    CHECK(rep(cy, "republic") == 200);
-    CHECK(rep(dee, "separatists") == 100 && rep(eve, "separatists") == 100);
+    // Reputation, a set amount beside the Faction Points (bug report 127):
+    // 500 with the winners, 300 with any other side fought for, and half
+    // that off the side's enemy (the Empire's, the Rebellion's...).
+    CHECK(rep(ann, "rebellion") == city_battle_win_reputation && rep(ann, "empire") == -city_battle_win_reputation / 2);
+    CHECK(rep(bob, "empire") == city_battle_reputation && rep(bob, "rebellion") == -city_battle_reputation / 2);
+    CHECK(rep(cy, "republic") == city_battle_reputation);
+    CHECK(rep(dee, "separatists") == city_battle_reputation && rep(eve, "separatists") == city_battle_reputation);
     CHECK(told(bob, "finished 2nd") && told(ann, "1st place"));
+    CHECK(told(ann, "400 Faction Points and 500 reputation with the Rebellion") &&
+          told(cy, "200 Faction Points and 300 reputation with the Republic"));
     server.end_city_battle();
 }
 

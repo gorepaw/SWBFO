@@ -7,6 +7,7 @@
 extends "res://ui/bf2_screen.gd"
 
 const AbilityIcons = preload("res://ui/ability_icons.gd")
+const EffectIcons = preload("res://ui/effect_icons.gd")
 
 const SLOT := 40.0          # units, a slot's side
 const ICON := 29.0          # ... and its icon's
@@ -38,7 +39,7 @@ var slots: Array = []
 # The ally the crosshair is on while an ally ability is on the bar: where they
 # are on screen, {at, name, health (0..1), down}; empty: none.
 var ally_mark := {}
-var effects: Array = []      # [{name, remaining, debuff}]
+var effects: Array = []      # [{name, remaining, debuff, id, flags, modifiers, heal_per_second, damage_per_second, damage_type}]
 var companion := {}          # {name, health, max_health, mode, cooldown}; empty: none
 var channel := {}            # {name, progress (0..1)}; empty: none
 var hint := ""               # e.g. "Aim at an ally: Z heals" (the last ability used, or a target prompt)
@@ -117,17 +118,26 @@ func _paint() -> void:
 		# (A medal's bonus lasts the life: no time shown. awards.h award_effect_seconds.)
 		var left := float(e.get("remaining", 0.0))
 		var label := str(e.get("name", "")) if left > 86400.0 else "%s %ds" % [str(e.get("name", "")), ceili(left)]
-		var w: float = art.text_width("gamefont_tiny", label, u * 0.9) + 14 * u
-		if ey + 18 * u > size.y * EFFECTS_BOTTOM:
+		# What it does (bug report 127): the condition's icon before its name,
+		# and under it each change, by an icon for what it touches.
+		var parts := EffectIcons.describe(e)
+		var w: float = art.text_width("gamefont_tiny", label, u * 0.9) + 30 * u
+		w = maxf(w, _effect_parts_width(parts) + 14 * u)
+		var h := (31.0 if not parts.is_empty() else 18.0) * u
+		if ey + h > size.y * EFFECTS_BOTTOM and ey > 10 * u:
 			col_right = col_left - 6 * u
 			ey = 10 * u
-		var pill := Rect2(col_right - w, ey, w, 18 * u)
+		var pill := Rect2(col_right - w, ey, w, h)
 		col_left = minf(col_left, pill.position.x)
 		var tone: Color = DEBUFF if bool(e.get("debuff", false)) else BUFF
 		draw_rect(pill, Color(tone.r * 0.2, tone.g * 0.2, tone.b * 0.2, 0.8))
 		draw_rect(pill, tone, false, 1.0)
-		text("gamefont_tiny", label, Vector2(pill.position.x + 7 * u, ey + 2 * u), "Left", tone, 0.9)
-		ey += 22 * u
+		var lead := EffectIcons.texture(EffectIcons.lead_icon(e, parts))
+		if lead != null:
+			draw_texture_rect(lead, Rect2(pill.position.x + 5 * u, ey + 2.5 * u, 13 * u, 13 * u), false, tone)
+		text("gamefont_tiny", label, Vector2(pill.position.x + (23 if lead != null else 7) * u, ey + 2 * u), "Left", tone, 0.9)
+		_paint_effect_parts(parts, Vector2(pill.position.x + 7 * u, ey + 17 * u))
+		ey += h + 4 * u
 	# "Performing" just over the bar, or over the "Press E to ..." bar when
 	# that's up (it sits where this would).
 	var perform_y := size.y - 120 * u if prompt_up else top - 30 * u
@@ -175,6 +185,33 @@ func _paint() -> void:
 	if hint != "":
 		var hint_y := minf(top - 48 * u, perform_y - 24 * u) if performing else top - 48 * u
 		text("gamefont_tiny", hint, Vector2(size.x * 0.5, hint_y), "Center", DIM)
+
+
+# An effect's changes in a row (EffectIcons.describe): each its icon, tinted
+# green for good and red for bad, and its words.
+const PART_ICON := 10.0
+const PART_GAP := 7.0
+const PART_SCALE := 0.75
+
+
+func _effect_parts_width(parts: Array) -> float:
+	var w := 0.0
+	for p: Dictionary in parts:
+		w += (PART_ICON + 2.0) * u + art.text_width("gamefont_tiny", str(p["text"]), u * PART_SCALE) + PART_GAP * u
+	return maxf(0.0, w - PART_GAP * u)
+
+
+func _paint_effect_parts(parts: Array, at: Vector2) -> void:
+	var x := at.x
+	for p: Dictionary in parts:
+		var color: Color = BUFF if bool(p.get("good", true)) else DEBUFF
+		var icon := EffectIcons.texture(str(p["icon"]))
+		if icon != null:
+			draw_texture_rect(icon, Rect2(x, at.y + 0.5 * u, PART_ICON * u, PART_ICON * u), false, color)
+		x += (PART_ICON + 2.0) * u
+		var words := str(p["text"])
+		text("gamefont_tiny", words, Vector2(x, at.y), "Left", color.lerp(TEXT, 0.35), PART_SCALE)
+		x += art.text_width("gamefont_tiny", words, u * PART_SCALE) + PART_GAP * u
 
 
 # Over the ally the crosshair is on (an ally ability's target): corner

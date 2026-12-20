@@ -112,6 +112,10 @@ public:
         return out;
     }
     GameServer* instance_server(const std::string& id) const;
+    // Who holds each planet (docs/PLANET_CONTROL.md), in galaxy.ini's
+    // order: every planet's server's planet_hold. Each server (planets' and
+    // instances') reads it through its galaxy_control.
+    std::vector<PlanetHold> control() const;
     // Seconds each instance gives its players to say yes to a trip, and how
     // far from the one going they may be to be asked.
     static constexpr double trip_offer_seconds = 60;

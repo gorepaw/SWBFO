@@ -220,6 +220,8 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
             for (const auto& q : planets_) all.push_back(q->server);
             return all;
         };
+        // Who holds each planet (bug report 127): the galaxy's buffs.
+        p->server->galaxy_control = [this] { return control(); };
         // One character at a time per account: those in an instance count too.
         p->server->galaxy_instances = [this] {
             std::vector<GameServer*> all;
@@ -235,6 +237,7 @@ Galaxy::~Galaxy() {
         planet->server->on_wrong_planet = nullptr;
         planet->server->galaxy_servers = nullptr;
         planet->server->galaxy_instances = nullptr;
+        planet->server->galaxy_control = nullptr;
         planet->server->on_enter_instance = nullptr;
         planet->server->on_trip_answer = nullptr;
     }
@@ -247,6 +250,12 @@ Galaxy::~Galaxy() {
     for (const auto& planet : planets_) {
         planet->hub.reset();
     }
+}
+
+std::vector<PlanetHold> Galaxy::control() const {
+    std::vector<PlanetHold> out;
+    for (const auto& planet : planets_) out.push_back(planet->server->planet_hold());
+    return out;
 }
 
 void Galaxy::update(double now) {
@@ -347,6 +356,7 @@ Galaxy::Instance* Galaxy::start(const InstanceConfig& config) {
             say(std::format("{} ({}): {}", name, port, line));
         };
         instance->server->on_leave_instance = [this, raw](uint32_t entity) { leave(*raw, entity); };
+        instance->server->galaxy_control = [this] { return control(); };  // (its players keep their planet buffs)
         // Somebody not sent in (straight to its port): out to its exit.
         instance->server->on_wrong_planet = [this, raw](uint32_t entity, const std::string&) {
             leave(*raw, entity);

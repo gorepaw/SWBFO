@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 142;
+inline constexpr uint16_t protocol_version = 143;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1010,8 +1010,25 @@ struct EffectStatus {
     float remaining = 0;
     float duration = 0;
     uint16_t flags = 0;  // effect_flag
+    // What it does (bug report 127: the HUD shows it): its stat changes, and
+    // any heal or damage a second (of damage_type, a DamageType).
+    std::vector<StatModifier> modifiers;
+    float heal_per_second = 0;
+    float damage_per_second = 0;
+    uint8_t damage_type = 0;
 
     friend bool operator==(const EffectStatus&, const EffectStatus&) = default;
+};
+
+// Who holds a planet (docs/PLANET_CONTROL.md; bug report 127): its
+// holder's side (pvp.h; -1: no one) and the buff its holder's players get.
+struct PlanetControlStatus {
+    std::string planet;
+    int8_t side = -1;
+    std::string buff;    // its name
+    std::string detail;  // what it does
+
+    friend bool operator==(const PlanetControlStatus&, const PlanetControlStatus&) = default;
 };
 
 // Server -> client, repeated until acknowledged: a character's kit, effects,
@@ -1038,6 +1055,7 @@ struct SpecialistSync {
     std::string channel;            // an ability being channeled (empty: none)
     float channel_remaining = 0;
     std::vector<SliceJob> slice_jobs;  // a Smuggler's: asks from others (expires: seconds left)
+    std::vector<PlanetControlStatus> planet_control;  // every planet's holder (none in a match)
 
     friend bool operator==(const SpecialistSync&, const SpecialistSync&) = default;
 };

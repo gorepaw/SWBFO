@@ -844,6 +844,7 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
         }
         case CityBattleEvent::ended: {
             say(std::format("city battle: {} won by {}", s.town_name, pvp_side_name(e.side)));
+            if (e.side >= 0) hold_planet(e.side);  // bug report 127: the winner holds the planet
             static constexpr std::array<const char*, 5> places{"", "1st", "2nd", "3rd", "4th"};
             for (Client& c : clients_) {
                 if (!is_player(c)) continue;
@@ -858,19 +859,27 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                     // By where their side finished (bug report 43): 400, 300, 200, 100.
                     const int place = city_battle_->placement(side);
                     const int64_t points = city_placement_reward(place);
-                    earn_faction_standing(c, std::string(pvp_side_key(side)), points);
+                    // And a set amount of reputation with it (bug report 127).
+                    const std::string key(pvp_side_key(side));
+                    const int64_t rep = city_reputation_reward(place);
+                    const RepTier was = reputation_tier(c.reputation[key]);
+                    earn_faction_standing(c, key, points, rep);
+                    const RepTier now = reputation_tier(c.reputation[key]);
+                    const std::string earned =
+                        now != was ? std::format("{} Faction Points and {} reputation with {} (now {})", points, rep,
+                                                 pvp_side_name(side), reputation_tier_name(now))
+                                   : std::format("{} Faction Points and {} reputation with {}", points, rep,
+                                                 pvp_side_name(side));
                     notify(c.entity, place == 1
-                                         ? std::format("{} won the battle for {}. You earned {} Faction Points "
-                                                       "for 1st place.",
-                                                       pvp_side_name(e.side), s.town_name, points)
+                                         ? std::format("{} won the battle for {}. You earned {} for 1st place.",
+                                                       pvp_side_name(e.side), s.town_name, earned)
                                      : place > 1
-                                         ? std::format("{} won the battle for {}; {} finished {}. You earned {} "
-                                                       "Faction Points.",
+                                         ? std::format("{} won the battle for {}; {} finished {}. You earned {}.",
                                                        pvp_side_name(e.side), s.town_name, pvp_side_name(side),
-                                                       places[size_t(place)], points)
-                                         : std::format("{} won the battle for {}. You earned {} Faction Points.",
+                                                       places[size_t(place)], earned)
+                                         : std::format("{} won the battle for {}. You earned {}.",
                                                        e.side >= 0 ? pvp_side_name(e.side) : "No one", s.town_name,
-                                                       points));
+                                                       earned));
                 } else {
                     notify(c.entity, e.side >= 0
                                          ? std::format("{} won the battle for {}.", pvp_side_name(e.side), s.town_name)

@@ -13,3 +13,7 @@ texture/ui_new_icons_temp.dds
 texture/ui_new_icons_temp2.dds
 texture/ui_new_icons_temp3.dds
 texture/ui_new_icons_temp4.dds
+#
+# Galaxies' white state and buff glyphs: the HUD's buffs and debuffs, what each
+# does and the condition it is (bug report 127), cut out by game/ui/effect_icons.gd.
+texture/ui_rebel_icons.dds

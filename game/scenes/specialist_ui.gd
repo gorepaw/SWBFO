@@ -345,7 +345,11 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	for e: Dictionary in _spec.get("effects", []):
 		var left := float(e.get("remaining", 0.0)) - (_clock - _synced_at)
 		if left > 0:
-			effects.append({"name": str(e.get("name", "")), "remaining": left, "debuff": int(e.get("flags", 0)) & 1})
+			# (All of it: the bar shows what it does, bug report 127.)
+			var shown := e.duplicate()
+			shown["remaining"] = left
+			shown["debuff"] = (int(e.get("flags", 0)) & 1) != 0
+			effects.append(shown)
 	_bar.effects = effects
 	# A flashbang: the screen white, fading out over its last second.
 	var blind := 0.0

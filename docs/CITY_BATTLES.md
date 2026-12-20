@@ -96,6 +96,7 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 ### Rewards
 
 - Every player who fought (in the area for at least 2 minutes of it) earns Faction Points with their side by where it placed (bug report 43): **1st 400, 2nd 300, 3rd 200, 4th 100** (`city_placement_points`, city_battle.h). Sides place in the order they went out: the winner 1st, the last out 2nd, the first out 4th. A battle that ends with no winner (abandoned) gives 100. The winning side also gets the battle standing; kills earn profession experience as a match's do.
+- **Reputation** (bug report 127): a set amount with the side fought for beside the points, **500** for the winners, **300** for the others, 100 with no winner (half of it off the side's enemy), named with the points in the end-of-battle message. **The winner holds the planet** until another side wins a battle there, and the side holding a planet gets its buff across the galaxy: [Planet Control](PLANET_CONTROL.md).
 
 ### Bots
 
