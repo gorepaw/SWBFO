@@ -528,8 +528,10 @@ int bike_hits(double max_rewind) {
 // Bug report 38: B shoots at A's chest, A sitting still on a bike. A rider
 // in the open is shot off it: the bolts hurt A, not the bike, though the
 // bike's box closes round them. A rider closed in: the bike takes them.
-// Whether A was hurt, and whether the bike was.
-std::pair<bool, bool> shot_at_rider(bool exposed) {
+// Whether A was hurt, and whether the bike was. Bug report 102, `turret`: A
+// at a minigun turret's gun (Kamino's), standing in its pit with head and
+// shoulders over its walls, B shooting at A's head there.
+std::pair<bool, bool> shot_at_rider(bool exposed, bool turret = false) {
     Loadout steady;
     WeaponDef rifle;
     rifle.yaw_spread = rifle.pitch_spread = rifle.spread_per_shot = 0;
@@ -545,8 +547,14 @@ std::pair<bool, bool> shot_at_rider(bool exposed) {
     VehicleClass b_bike = bike();
     b_bike.max_health = 100000;
     b_bike.bounds_max.y = 1.4;  // (its box over the rider's chest)
+    if (turret) {  // tur_weap_built_gunturret's
+        b_bike.kind = VehicleKind::turret;
+        b_bike.bounds_min = {-1.207, 0, -1.207};
+        b_bike.bounds_max = {1.207, 1.909, 1.896};
+        b_bike.rider_seat = {0, 0.262, -0.152};
+    }
     b_bike.exposed_rider = exposed;
-    b_bike.rider_pose = exposed ? "human_barc_9pose" : "";
+    b_bike.rider_pose = !exposed ? "" : turret ? "human_minigun_9pose" : "human_barc_9pose";
     field.vehicles = {b_bike};
     VehicleSpawn spawn;
     spawn.name = "bikes";
@@ -575,7 +583,7 @@ std::pair<bool, bool> shot_at_rider(bool exposed) {
     f.run(1.0, [&] {
         GameClient::Controls controls;
         if (!a.vehicles().empty() && a.alive()) {
-            const Vec3 chest = a.vehicles()[0].position + Vec3{0, 0.9, 0};
+            const Vec3 chest = a.vehicles()[0].position + Vec3{0, turret ? 0.262 + 1.65 : 0.9, 0};
             const Vec3 d = chest - (b.predicted().position + Vec3{0, eye_height, 0});
             controls.yaw = std::atan2(-d.x, -d.z);
             controls.pitch = std::atan2(d.y, std::hypot(d.x, d.z));
@@ -644,6 +652,10 @@ void test_shot_off_a_bike() {
     CHECK(open_rider && !open_bike);
     const auto [closed_rider, closed_bike] = shot_at_rider(false);
     CHECK(!closed_rider && closed_bike);
+    // Bug report 102: over the turret's walls, the gunner's head is hit (as
+    // a seated rider's 1.5 m, the body ended below the walls' top).
+    const auto [gunner, gun] = shot_at_rider(true, true);
+    CHECK(gunner && !gun);
 }
 
 void test_vehicle_lag_compensation() {

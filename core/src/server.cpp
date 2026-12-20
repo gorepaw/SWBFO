@@ -3805,10 +3805,22 @@ void GameServer::advance_bolts() {
                 continue;  // (a driver inside: its vehicle takes the hit; a spectator blocks nothing)
             }
             // Its posture now (not rewound: ASSUMPTION, close enough). A
-            // rider in the open (a bike's, a turret's gunner): seated, on it.
+            // rider in the open: seated on a bike; standing at a turret's
+            // gun (bug report 102: a minigun turret's gunner, cut off at a
+            // seated rider's height, had head and shoulders over its walls
+            // that no shot touched).
             const bool riding = target.state.vehicle >= 0;
             const Vec3 feet = body_at(target, double(tick_) - bolt.rewind);
-            const double height = riding ? rider_hit_height : target.state.crouched ? crouched_hit_height : hit_height;
+            bool at_turret = false;
+            if (riding && size_t(target.state.vehicle) < vehicles_.size()) {
+                const int cls = vehicles_[size_t(target.state.vehicle)].cls;
+                const auto kinds = vehicle_classes();
+                at_turret = cls >= 0 && size_t(cls) < kinds.size() && kinds[size_t(cls)].kind == VehicleKind::turret;
+            }
+            const double height = at_turret ? hit_height
+                                  : riding  ? rider_hit_height
+                                  : target.state.crouched ? crouched_hit_height
+                                                          : hit_height;
             const auto t = segment_hits_cylinder(from, to, feet, hit_radius, height);
             if (t && (!nearest || *t < *nearest)) {
                 nearest = t;
