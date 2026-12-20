@@ -919,10 +919,13 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             if (hash == odf_hash("TurretNodeName") && !value.empty()) library.unturn_bone(geometry, value);
         }
     }
-    // The driver's seat's values: those before a second Flyer- or
-    // WalkerSection (a gunner's seat: the jungle AT-ST's TURRET1 has its own
-    // limits and eye). The rest are the whole vehicle's wherever they stand
-    // (the jungle AT-ST's MaxHealth comes after its TURRET1).
+    // The driver's seat's values: those before any Flyer- or WalkerSection
+    // or in its BODY one, not in a gunner's (the jungle AT-ST's TURRET1 has
+    // its own limits and eye; the Y-wing has no BODY section, only its tail
+    // gun's TURRET1, whose 4.0 turn and pitch rates made the ship itself turn
+    // five times as fast as Battlefront's 0.75 and 1.0). The rest are the
+    // whole vehicle's wherever they stand (the jungle AT-ST's MaxHealth comes
+    // after its TURRET1).
     const auto body_value = [&](std::string_view key) -> std::optional<std::string> {
         static constexpr std::array<std::string_view, 10> seat_keys{
             "TrackCenter", "TrackOffset", "EyePointOffset", "PitchLimits", "YawLimits",
@@ -931,11 +934,11 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             return vehicle.get(key);
         }
         std::optional<std::string> found;
-        int sections = 0;
+        bool body = true;
         for (const auto& [hash, value] : vehicle.properties) {
             if (hash == odf_hash("FlyerSection") || hash == odf_hash("WalkerSection")) {
-                ++sections;
-            } else if (sections <= 1 && hash == odf_hash(key)) {
+                body = lowercase(first_token(value)) == "body";
+            } else if (body && hash == odf_hash(key)) {
                 found = value;
             }
         }
