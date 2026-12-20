@@ -6,6 +6,7 @@
 #include <numbers>
 #include <optional>
 
+#include "swbfo/core/movement.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -41,6 +42,62 @@ bool CityBattle::fighting(int side) const {
 bool CityBattle::can_spawn(int side, size_t post) const {
     return fighting(side) && post < state_.posts.size() && state_.posts[post].owner == side &&
            !state_.posts[post].contested;
+}
+
+Vec3 CityBattle::respawn_middle(int side, Vec3 near, double& ring) const {
+    int best = -1;
+    double best_d = 1e30;
+    for (size_t i = 0; i < state_.posts.size(); ++i) {
+        if (!can_spawn(side, i)) continue;
+        const Vec3 d = state_.posts[i].position - near;
+        const double dd = d.x * d.x + d.z * d.z;
+        if (dd < best_d) best_d = dd, best = int(i);
+    }
+    ring = best >= 0 ? setup_.posts[size_t(best)].spawn_radius : 4.0;
+    return best >= 0 ? state_.posts[size_t(best)].position
+                     : state_.staging[size_t(std::clamp(side, 0, city_battle_sides - 1))];
+}
+
+namespace {
+// On what's at p's x z, as GameServer::respawn stands a fighter: the floor or
+// ground under a meter over `above` (or the terrain there).
+Vec3 stood_spawn(const World& world, Vec3 p, double above, double step_up) {
+    p = world.clamp(p);
+    const double terrain = world.terrain().height_at(p.x, p.z);
+    p.y = world.support_at(p.x, p.z, std::max(terrain, above) + 1.0, step_up).height;
+    if (p.y < -1e8) p.y = terrain;
+    return p;
+}
+}  // namespace
+
+Vec3 city_spawn_spot(const World& world, Vec3 middle, double ring, uint32_t salt, double step_up) {
+    const Vec3 mid = stood_spawn(world, middle, middle.y, step_up);
+    const Vec3 chest{0, 1.0, 0}, knee{0, 0.6, 0};
+    // First as strictly as bots' routes judge ground (within a meter of the
+    // middle's level, under 40 degrees, half a meter clear of walls and props
+    // all round); where nothing round passes, as loosely as one can still
+    // stand there (1.5 m, 55 degrees), before everyone on the middle.
+    for (const bool strict : {true, false}) {
+        const double level = strict ? 1.0 : 1.5;  // m off the middle's ground, at most
+        const double min_normal_y = std::cos((strict ? 40 : MoveParams{}.max_slope_degrees) * std::numbers::pi / 180);
+        constexpr double body = 0.5;
+        for (uint32_t k = 0; k < 16; ++k) {
+            const double angle = double((salt + k) % 16) * (std::numbers::pi / 8);
+            const Vec3 p = stood_spawn(
+                world, {middle.x + std::cos(angle) * ring, middle.y, middle.z + std::sin(angle) * ring}, middle.y, step_up);
+            const World::Ground g = world.ground_at(p.x, p.z, p.y, 0.05);
+            if (g.water || std::abs(p.y - mid.y) > level) continue;
+            if (!g.on_floor && g.normal.y < min_normal_y) continue;
+            if (world.walk_blocked(mid + chest, p + chest)) continue;
+            bool clear = true;
+            for (int d = 0; d < 8 && clear && strict; ++d) {
+                const double a = d * (std::numbers::pi / 4);
+                clear = !world.walk_blocked(p + knee, p + knee + Vec3{std::cos(a) * body, 0, std::sin(a) * body});
+            }
+            if (clear) return p;
+        }
+    }
+    return mid;
 }
 
 Vec3 CityBattle::respawn_point(int side, Vec3 near, uint32_t salt) const {

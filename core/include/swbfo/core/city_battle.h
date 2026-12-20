@@ -139,6 +139,9 @@ public:
     // Where a fighter of `side` respawns, dead at `near`: the nearest post
     // its side holds (not contested), else its staging point.
     Vec3 respawn_point(int side, Vec3 near, uint32_t salt = 0) const;
+    // The same post or staging point (its middle), and the ring m round it
+    // fighters are spread on: city_spawn_spot picks their spot on it.
+    Vec3 respawn_middle(int side, Vec3 near, double& ring) const;
     // Every fighter count, for the state (the server's tally).
     void set_fighters(const std::array<uint16_t, city_battle_sides>& fighters) { state_.fighters = fighters; }
     // Over and its result shown: the server takes it down.
@@ -237,6 +240,16 @@ inline bool city_pad_in_reach(const CityBattleState& battle, Vec3 pad) {
 // town's grid, and planning a hilly town took minutes. A route not found in
 // them counts as none: the post is tried somewhere else.
 inline constexpr size_t city_post_route_most = 250000;
+// Where a fighter coming back round `middle` (a post, a staging point) on a
+// `ring` m ring stands: the spot `salt` turns it to (one of 16 round), on
+// what's there as GameServer::respawn stands it, if that's ground to stand
+// on at the middle's level (not deep water, not down a bank or up on a roof,
+// not a slope steeper than 40 degrees, nothing solid between it and the
+// middle nor within half a meter of it); else the next round that is; else
+// the same, judged as loosely as one can still stand (1.5 m off level, 55
+// degrees, no clearance); else the middle itself. Spots off its level put
+// fighters on Theed's channel banks and on ledges under Deeja Peak's posts.
+Vec3 city_spawn_spot(const World& world, Vec3 middle, double ring, uint32_t salt, double step_up);
 CityPostPlan plan_city_posts(const World& world, const std::string& town_name, Vec3 center, double radius,
                              double turn, const PostReachable& reachable = {},
                              const std::vector<CommandPost>& placed = {},

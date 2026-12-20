@@ -88,7 +88,9 @@ void GameServer::city_bot_joined(Client& joined, Vec3& spawn) {
     joined.pvp = PvpFlag{};
     pvp_battle_flag(joined.pvp, side);
     if (city_battle_) {
-        spawn = city_battle_->respawn_point(side, city_battle_->setup().center, joined.entity);
+        double ring = 0;
+        const Vec3 middle = city_battle_->respawn_middle(side, city_battle_->setup().center, ring);
+        spawn = city_spawn_spot(world_, middle, ring, joined.entity, joined.stats.move.step_up);
     }
 }
 
@@ -697,6 +699,17 @@ bool GameServer::city_battle_death(Client& victim) {
 std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at) {
     if (!city_battle_) return std::nullopt;
     const CityBattleSetup& s = city_battle_->setup();
+    // Round a post or a staging point, on ground to stand on there (not in
+    // the water beside it, nor down a bank or up on a roof).
+    const uint32_t salt = client.entity + client.spawn_count;
+    const auto round_post = [&](int side, Vec3 near) {
+        double ring = 0;
+        const Vec3 middle = city_battle_->respawn_middle(side, near, ring);
+        return city_spawn_spot(world_, middle, ring, salt, client.stats.move.step_up);
+    };
+    const auto staged = [&](int side) {
+        return city_spawn_spot(world_, city_battle_->state().staging[size_t(side)], 4.0, salt, client.stats.move.step_up);
+    };
     if (client.battle_side >= 0 && city_battle_->fighting(client.battle_side)) {
         // Its side's hangar, asked for (Part 6), where its ship hangs.
         if (client.wants_spawn && client.wants_spawn->post == city_hangar_spawn) {
@@ -714,15 +727,9 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
             const CityBattleState& st = city_battle_->state();
             const size_t post = client.wants_spawn->post;
             if (post < st.posts.size() && city_battle_->can_spawn(client.battle_side, post)) {
-                return city_battle_->respawn_point(client.battle_side, st.posts[post].position, client.entity);
+                return round_post(client.battle_side, st.posts[post].position);
             }
-            if (post == st.posts.size()) {
-                Vec3 at = st.staging[size_t(client.battle_side)];
-                const double angle = double((client.entity + client.spawn_count) % 16) * (std::numbers::pi / 8);
-                at.x += std::cos(angle) * 4.0;
-                at.z += std::sin(angle) * 4.0;
-                return at;
-            }
+            if (post == st.posts.size()) return staged(client.battle_side);
         }
         // A bot pilot asks for the post nearest its pad (Part 5; a request's
         // post past the posts: its staging point).
@@ -733,17 +740,13 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
             const size_t post = client.wants_spawn->post;
             near = post < posts.size() ? posts[post].position : city_battle_->state().staging[size_t(client.battle_side)];
         }
-        return city_battle_->respawn_point(client.battle_side, near, client.entity);
+        return round_post(client.battle_side, near);
     }
     // Sat out (bug report 94): back at their side's staging point, inside,
     // where they watch as a spectator.
     if (const auto it = city_sat_out_.find(client.character); client.character != 0 && it != city_sat_out_.end() &&
                                                               city_battle_->state().phase == CityPhase::live) {
-        Vec3 at = city_battle_->state().staging[size_t(it->second)];
-        const double angle = double((client.entity + client.spawn_count) % 16) * (std::numbers::pi / 8);
-        at.x += std::cos(angle) * 4.0;
-        at.z += std::sin(angle) * 4.0;
-        return at;
+        return staged(it->second);
     }
     // Anyone else who'd come back inside the area (fell there, or cloned
     // in the town): at its edge, the way they fell.

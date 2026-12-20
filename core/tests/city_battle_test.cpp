@@ -162,6 +162,42 @@ void test_battle_rules() {
     CHECK(has(events, CityBattleEvent::ended, -1) && quiet.state().winner == -1);
 }
 
+// Fighters come back on ground at their post's level (city_spawn_spot): a
+// post 3 m from a 6 m bank down to a channel's bed (Theed's) sends none of
+// them over it, each on the ring where it stays level, and a post with no
+// level ground round it keeps them on itself.
+void test_spawn_spots() {
+    std::vector<float> heights(101 * 101, 6.0f);
+    for (int row = 0; row < 101; ++row) {
+        for (int col = 0; col < 101; ++col) {
+            // Galaxies x >= 3 (game x <= -3: the columns run the other way): the bed.
+            if (-50 + col * 1.0 >= 3) heights[size_t(row * 101 + col)] = 0.0f;
+        }
+    }
+    Heightfield ground{101, 1.0, -50, -50, heights};
+    World world{ground};
+    int moved = 0;
+    for (uint32_t salt = 0; salt < 16; ++salt) {
+        const double angle = double(salt) * (std::numbers::pi / 8);
+        const Vec3 p = city_spawn_spot(world, {0, 6, 0}, 6.0, salt, 0.5);
+        CHECK(std::abs(p.y - 6) < 0.01 && p.x > -2);
+        CHECK(std::abs(std::hypot(p.x, p.z) - 6.0) < 0.01);  // (on its ring)
+        const bool own = std::abs(p.x - std::cos(angle) * 6) < 0.01 && std::abs(p.z - std::sin(angle) * 6) < 0.01;
+        CHECK(own == (std::cos(angle) * 6 > -2));  // its own spot when that's level ground
+        moved += !own;
+    }
+    CHECK(moved > 0);
+    // A pillar: 6 m up, 2 m round, the ground 0 all round it.
+    std::vector<float> low(101 * 101, 0.0f);
+    for (int row = 48; row <= 52; ++row) {
+        for (int col = 48; col <= 52; ++col) low[size_t(row * 101 + col)] = 6.0f;
+    }
+    Heightfield pillar_ground{101, 1.0, -50, -50, low};
+    World pillar{pillar_ground};
+    const Vec3 kept = city_spawn_spot(pillar, {0, 6, 0}, 6.0, 3, 0.5);
+    CHECK(std::abs(kept.x) < 0.01 && std::abs(kept.z) < 0.01 && std::abs(kept.y - 6) < 0.01);
+}
+
 void test_post_placement() {
     Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
     World world{ground};
@@ -3086,6 +3122,7 @@ void test_hub_shuttleports() {
 int main() {
     test_flag_rules();
     test_battle_rules();
+    test_spawn_spots();
     test_post_placement();
     test_wire();
     test_server();

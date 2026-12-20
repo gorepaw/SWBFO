@@ -823,6 +823,74 @@ int main(int argc, char** argv) {
                     }
                     std::cout << std::format("    staging reached: {} of {}\n", core::city_battle_sides - stranded,
                                              core::city_battle_sides);
+                    // Where fighters come back: round each post (its spawn
+                    // ring) and each staging point (4 m), the spot each of 16
+                    // fighters gets (core::city_spawn_spot, as the server
+                    // picks them). Each must be walkable ground (not deep
+                    // water, not a cliff's face) and walk to its middle.
+                    // Then the straight way from each staging point to its
+                    // nearest post (where a fighter heads first): no drop on
+                    // it more than 20 m under both ends (Theed's
+                    // north point ran a fighter off the falls' cliff, 60 m).
+                    const double step_up = core::MoveParams{}.step_up;
+                    const auto stood = [&](core::Vec3 spot, double middle_y) {
+                        core::Vec3 pos = world->clamp(spot);
+                        const double terrain = world->terrain().height_at(pos.x, pos.z);
+                        pos.y = world->support_at(pos.x, pos.z, std::max(terrain, middle_y) + 1.0, step_up).height;
+                        if (pos.y < -1e8) pos.y = terrain;
+                        return pos;
+                    };
+                    int bad_spots = 0;
+                    const auto ring_check = [&](const std::string& what, core::Vec3 middle, double ring) {
+                        const core::Vec3 mid = stood(middle, middle.y);
+                        std::string faults;
+                        int on_middle = 0;
+                        for (uint32_t k = 0; k < 16; ++k) {
+                            const core::Vec3 p = core::city_spawn_spot(*world, middle, ring, k, step_up);
+                            on_middle += std::hypot(p.x - mid.x, p.z - mid.z) < 0.01;
+                            const core::World::Ground g = world->ground_at(p.x, p.z, p.y, 0.05);
+                            const char* fault = g.water                  ? "in deep water"
+                                                : !area_grid.walkable(p) ? "not walkable"
+                                                : !walks(p, mid)         ? "no way to its middle"
+                                                                         : nullptr;
+                            if (fault == nullptr) continue;
+                            ++bad_spots, ++unreachable;
+                            faults += std::format("\n      fighter {:2} {:8.1f} {:8.1f} {:6.1f} m (middle {:.1f} m): {}", k,
+                                                  -p.x, p.z, p.y, mid.y, fault);
+                        }
+                        if (on_middle == 16) faults += "\n      (no ground round it: every fighter on its middle)";
+                        if (!faults.empty()) std::cout << std::format("    {} spawn ring:{}\n", what, faults);
+                    };
+                    for (const core::CommandPost& post : plan.posts) {
+                        ring_check(post.shown_name(), post.position, post.spawn_radius);
+                    }
+                    for (int s = 0; s < core::city_battle_sides && !plan.posts.empty(); ++s) {
+                        const core::Vec3 st = plan.staging[size_t(s)];
+                        ring_check(std::format("staging {}", s + 1), st, 4.0);
+                        const auto nearest = std::min_element(plan.posts.begin(), plan.posts.end(), [&](const auto& a, const auto& b) {
+                            return std::hypot(a.position.x - st.x, a.position.z - st.z) <
+                                   std::hypot(b.position.x - st.x, b.position.z - st.z);
+                        });
+                        const core::Vec3 from = stood(st, st.y), to = stood(nearest->position, nearest->position.y);
+                        const double length = std::hypot(to.x - from.x, to.z - from.z);
+                        double lowest = 1e300;
+                        core::Vec3 low_at = from;
+                        for (double d = 0; d <= length; d += 2) {
+                            const double t = length > 0 ? d / length : 0;
+                            core::Vec3 p = from + (to - from) * t;
+                            p.y = std::max(from.y, to.y);
+                            const core::Vec3 q = stood(p, p.y);
+                            if (q.y < lowest) lowest = q.y, low_at = q;
+                        }
+                        const double drop = std::min(from.y, to.y) - lowest;
+                        if (drop > 20) {
+                            ++bad_spots, ++unreachable;
+                            std::cout << std::format("    staging {}: the straight way to {} drops {:.0f} m, at {:.0f} {:.0f}\n",
+                                                     s + 1, nearest->shown_name(), drop, -low_at.x, low_at.z);
+                        }
+                    }
+                    std::cout << std::format("    spawn spots: {}\n", bad_spots == 0 ? std::string("all on the ground")
+                                                                                     : std::format("{} FAULTS", bad_spots));
                     if (!fixed) {
                         ++unreachable;
                         std::cout << std::format("    for {}'s [town] (or [hub]) section:\n", town.name);
