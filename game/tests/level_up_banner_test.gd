@@ -65,6 +65,16 @@ func _initialize() -> void:
 	_check(_banners(hub).size() == 2, "level 2 and level 25 are two banners (%s)" % [_banners(hub)])
 	hub.free()
 
+	# Bug report 118: the server's notice shares its line with another's from
+	# the same tick: still the one banner, the rest left for the feed.
+	hub = _fresh()
+	hub._queue_level_up("PROFESSION LEVEL UP", SHORT)
+	var rest: String = hub._take_level_ups("Healed Kaa for 120  |  " + FULL + "  |  +40 Cr")
+	_check(_banners(hub) == [FULL], "a shared line: one banner (%s)" % [_banners(hub)])
+	_check(rest == "Healed Kaa for 120  |  +40 Cr", "the rest kept for the feed (%s)" % rest)
+	_check(hub._take_level_ups("Doctor reached level 22") == "", "a level up alone: nothing left")
+	hub.free()
+
 
 func _process(_delta: float) -> bool:
 	print("level_up_banner_test: ", "all passed" if _failures == 0 else "%d failed" % _failures)

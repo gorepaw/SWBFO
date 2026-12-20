@@ -19,6 +19,9 @@ var queue := {}       # {side, mode, icon, battlefield, starts_in, in_queue, lea
 var notice := ""      # e.g. "Victory at Endor: 3 kills, 1 deaths, 2 captures"
 var notice_alpha := 0.0
 var level_up := {}    # {title, detail, alpha}: BF2-style profession level-up banner
+# Screen heights covered at the top (a city battle's panel): the level-up
+# banner goes under it (bug report 122).
+var top_cover := 0.0
 var info := {}        # {credits, fp, xp, loadout_name, inv_key}
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
 var tracker := {}     # the tracked quest: {title, step, line, progress, distance, log_key, timer {text, urgent}}; empty: none
@@ -428,7 +431,7 @@ func _paint_level_up() -> void:
 	var lines := _wrap_line(detail_txt, max_w - 28 * u, "gamefont_small")
 	var lh: float = art.line_height("gamefont_small", u) + 2 * u
 	var box_h := (44 + maxi(1, lines.size()) * 20) * u
-	var box := Rect2(Vector2((size.x - max_w) * 0.5, 86 * u), Vector2(max_w, box_h))
+	var box := Rect2(Vector2((size.x - max_w) * 0.5, maxf(86 * u, top_cover * size.y + RAIL_GAP * u)), Vector2(max_w, box_h))
 	frame(box, "border_3_pieces", Color(1.0, 0.95, 0.8, alpha))
 	text("gamefont_medium", title_txt, Vector2(box.get_center().x, box.position.y + 10 * u),
 			"Center", Color(ACCENT, alpha))

@@ -211,6 +211,7 @@ var _prof_levels := {}              # profession id -> last seen level (for leve
 var _level_up_queue: Array = []     # [{title, detail}]
 var _level_up_active: Dictionary = {}
 var _level_up_time := 0.0
+var top_cover := 0.0  # screen heights a city battle's panel covers at the top (game_session sets it each frame)
 var _catalog: Array = []
 var _store: Object = null
 var _crafting_store: Object = null
@@ -3172,16 +3173,17 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if int(status.get("notice_id", 0)) != _notice_id:
 		_notice_id = int(status["notice_id"])
 		var incoming := str(status.get("notice", ""))
-		if incoming.contains(" reached level "):
-			_queue_level_up("PROFESSION LEVEL UP", incoming)
-		elif _is_outcome(incoming):
-			_notice = incoming
+		var rest := _take_level_ups(incoming)
+		if rest == "":
+			pass
+		elif _is_outcome(rest):
+			_notice = rest
 			_notice_time = 10.0
 			UiSounds.play(&"notice")
-		elif _popup_for(incoming):
+		elif _popup_for(rest):
 			UiSounds.play(&"notice")
-		elif incoming != "":
-			_push_feed(incoming)
+		else:
+			_push_feed(rest)
 		if incoming != "":
 			print("notice: ", incoming)
 			_notice_lines.append(incoming)
@@ -3393,6 +3395,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		"detail": _level_up_active.get("detail", ""),
 		"alpha": clampf(_level_up_time, 0.0, 1.0),
 	}
+	_hub_hud.top_cover = top_cover  # (under a city battle's panel: bug report 122)
+	_feed_hud.top_cover = top_cover
 	if _scanner != null and _hub_hud != null:
 		if in_hub and _scanner.active:
 			var scan: Dictionary = _scanner.update_scanner(client, _crafting_store, client.get_presented()["position"], delta, status)
@@ -3596,6 +3600,20 @@ func _queue_level_up(title: String, detail: String) -> void:
 		UiSounds.play(&"level_up")
 	else:
 		_level_up_queue.append({"title": title, "detail": detail})
+
+
+# A notice's level ups to the banner, each alone (bug report 118: several
+# notices in one tick share a line, "  |  " between them, and a level up's
+# with a heal's or a reward's was a second banner after our own count's);
+# what's left of it, "" for none.
+func _take_level_ups(msg: String) -> String:
+	var rest := PackedStringArray()
+	for part: String in msg.split("  |  ", false):
+		if part.contains(" reached level "):
+			_queue_level_up("PROFESSION LEVEL UP", part)
+		else:
+			rest.append(part)
+	return "  |  ".join(rest)
 
 
 # One level up's banner text and another's: the same, or one of them the
