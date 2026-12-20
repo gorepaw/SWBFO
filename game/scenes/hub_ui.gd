@@ -106,6 +106,9 @@ signal item_salvaged(item_id: int)
 # A station's Gene Lab egg, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal service_requested(action: int, id: String, amount: int, item_id: int)
+# Opens the Galactic Bazaar's screen (SpecialistUI.open_bazaar): (client,
+# title) -> whether it opened. Unset, a bazaar terminal shows its stub.
+var bazaar_opener := Callable()
 const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
 const SERVICE_DONATE_FP := 27  # ServiceRequest::donate_faction_points (amount: FP, in hundreds)
 const SERVICE_PVP_FLAG := 28    # ServiceRequest::pvp_flag (at a faction's quartermaster: its side)
@@ -767,6 +770,9 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 					_bank_screen.open_bank(str(service["name"]))
 					return true
 			"bazaar", "newsnet", "gambling", "data_terminal":
+				if str(service["kind"]) == "bazaar" and bazaar_opener.is_valid() and bool(bazaar_opener.call(client,
+						str(service.get("detail", service.get("name", "Galactic Bazaar"))))):
+					return true
 				# A slot machine plays (the Lugjack), a roulette wheel (the
 				# Jubilee Wheel) and a Sabacc table.
 				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Slot") \

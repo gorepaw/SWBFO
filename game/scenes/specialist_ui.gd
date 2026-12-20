@@ -463,14 +463,6 @@ func _equipped(client: Object) -> Dictionary:
 	return out
 
 
-func _near(own: Vector3, list: Array, extra := 1.5) -> Dictionary:
-	for t: Dictionary in list:
-		var p: Vector3 = t["position"]
-		if Vector2(p.x - own.x, p.z - own.z).length() <= float(t.get("radius", 3.0)) + extra:
-			return t
-	return {}
-
-
 # A full-screen white over everything (the HUD too), for a flashbang.
 func _blind_overlay() -> ColorRect:
 	if _blind == null:
@@ -753,21 +745,23 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 				return true
 			client.specialist(SUMMON, "", 0, Vector3.ZERO, id, 0, "")
 		return true
-	if pressed.call("interact") and client.get_match().is_empty() and _bazaar != null:
-		var own := _own(client)
-		var bazaars: Array = []
-		for v: Dictionary in client.get_vendors():
-			if str(v.get("kind", "")) == "bazaar":
-				bazaars.append(v)
-		var at := _near(own["position"], bazaars) if not own.is_empty() else {}
-		if not at.is_empty():
-			_fill_bazaar(client)
-			_bazaar.open_bazaar(str(at.get("detail", at.get("name", "Galactic Bazaar"))))
-			if client.has_method("report_screen_opened"):
-				client.report_screen_opened("bazaar")
-			screen_opened.emit()
-			return true
 	return false
+
+
+# The Galactic Bazaar, from a bazaar terminal the interact key used (hub_ui's
+# try_open_terminal, through its bazaar_opener: the one aimed at). Bug report
+# 119: this took the key itself within 5 m of any bazaar terminal, before
+# hub_ui looked at what was aimed at, so a trainer beside one (Councilor
+# Dresh) opened the bazaar instead.
+func open_bazaar(client: Object, title: String) -> bool:
+	if _bazaar == null or not client.get_match().is_empty():
+		return false
+	_fill_bazaar(client)
+	_bazaar.open_bazaar(title)
+	if client.has_method("report_screen_opened"):
+		client.report_screen_opened("bazaar")
+	screen_opened.emit()
+	return true
 
 
 func clear() -> void:
