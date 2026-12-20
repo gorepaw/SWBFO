@@ -2645,7 +2645,9 @@ func _update_city_fleet(battle: Dictionary) -> void:
 		if bool((ships[i] as Dictionary).get("gone", false)):
 			_city_fleet.sink(i, _effects, _audio, false, _vehicles.clear_wrecks_where)
 	if not ships.is_empty() and _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
-		_city_fleet.update(_camera.global_position, _camera.get_world_3d().environment)
+		var cam := _camera.global_position
+		_city_fleet.update(cam, _camera.get_world_3d().environment,
+				CapitalShips.battle_haze_max(cam, battle.get("center", cam), float(battle.get("area_radius", 0.0))))
 	var health: PackedFloat32Array = battle.get("destructibles", PackedFloat32Array())
 	if not health.is_empty():
 		# (Their chunks fly with the rest, in step_frame: moved here too, they

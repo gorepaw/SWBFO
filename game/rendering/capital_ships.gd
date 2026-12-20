@@ -13,6 +13,10 @@ extends RefCounted
 # glows takes it too (bug report 35: engines and lit systems stood out of
 # the hazed hull): an unlit surface's color goes toward the fog's, an
 # additive one's fades, a lit one's own glow goes toward the fog's.
+#
+# A city battle's ships hang over the fight: from inside its area they're
+# hazed far less (HAZE_MAX_IN_BATTLE), their hulls' detail showing, the haze
+# back to HAZE_MAX over HAZE_BATTLE_FADE past the area's edge.
 
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const WorkerTasks = preload("res://rendering/worker_tasks.gd")
@@ -20,6 +24,8 @@ const WorkerTasks = preload("res://rendering/worker_tasks.gd")
 const HAZE_MAX := 0.6     # ASSUMPTION: far ships still read as ships, not sky
 const HAZE_REACH := 4.0   # ASSUMPTION: k is HAZE_MAX this many fog ends away
 const HAZE_STEP := 0.02   # k changes smaller than this aren't worth repainting
+const HAZE_MAX_IN_BATTLE := 0.15  # ASSUMPTION: a hint of distance, the hull's detail plain
+const HAZE_BATTLE_FADE := 300.0   # meters past a city battle's area to HAZE_MAX
 
 var _root: Node3D = null
 var _ships: Array[Dictionary] = []  # {box: AABB (space map's), inverse: Transform3D, materials: Array, k, holder}
@@ -256,9 +262,17 @@ func _update_sinking(camera: Vector3) -> void:
 			_sinking.erase(entry)
 
 
+# The most haze for a camera at `camera`, a city battle's area being `radius`
+# about `center` (flat distance): HAZE_MAX_IN_BATTLE inside it, rising to
+# HAZE_MAX over HAZE_BATTLE_FADE past its edge.
+static func battle_haze_max(camera: Vector3, center: Vector3, radius: float) -> float:
+	var out := Vector2(camera.x - center.x, camera.z - center.z).length() - radius
+	return lerpf(HAZE_MAX_IN_BATTLE, HAZE_MAX, clampf(out / HAZE_BATTLE_FADE, 0.0, 1.0))
+
+
 # Each frame: the haze on each ship for the camera at `camera`, under
-# `environment`'s fog.
-func update(camera: Vector3, environment: Environment) -> void:
+# `environment`'s fog, at most `most` (battle_haze_max's, for a city battle).
+func update(camera: Vector3, environment: Environment, most := HAZE_MAX) -> void:
 	if _task >= 0 or not _stale.is_empty():
 		_draw_pending()
 	if _ships.is_empty():
@@ -275,7 +289,7 @@ func update(camera: Vector3, environment: Environment) -> void:
 			var local := (ship["inverse"] as Transform3D) * camera
 			var box: AABB = ship["box"]
 			var d := local.distance_to(local.clamp(box.position, box.end))
-			k = HAZE_MAX * clampf((d - begin) / (reach - begin), 0.0, 1.0)
+			k = most * clampf((d - begin) / (reach - begin), 0.0, 1.0)
 		if absf(k - float(ship["k"])) < HAZE_STEP:
 			continue
 		ship["k"] = k

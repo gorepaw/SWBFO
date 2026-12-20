@@ -81,6 +81,17 @@ func _process(_delta: float) -> bool:
 		_check(u.is_equal_approx(Color(0.2, 0.4, 1.0, 0.9)), "near, an unlit surface is as it was")
 		_check(g.emission.is_equal_approx(Color(1.0, 0.0, 0.0)) and is_equal_approx(g.emission_energy_multiplier, 4.0),
 				"near, a glow is as it was")
+		# A city battle's, from inside its area: far less haze, back to the
+		# most past its edge.
+		var c := Vector3(5000, 0, 0)
+		var inside := CapitalShips.battle_haze_max(Vector3(5100, 300, 0), c, 400.0)
+		var past := CapitalShips.battle_haze_max(Vector3(5000, 0, 400.0 + CapitalShips.HAZE_BATTLE_FADE + 1.0), c, 400.0)
+		_check(is_equal_approx(inside, CapitalShips.HAZE_MAX_IN_BATTLE) and is_equal_approx(past, CapitalShips.HAZE_MAX),
+				"a city battle's haze: %f inside, %f past its edge" % [inside, past])
+		ships.update(Vector3(5000, 0, 0), environment, inside)
+		k = CapitalShips.HAZE_MAX_IN_BATTLE
+		_check((by_look["lit"] as BaseMaterial3D).albedo_color.is_equal_approx(Color(0.8 * (1.0 - k), 0.8 * (1.0 - k), 0.8 * (1.0 - k))),
+				"in a city battle, a far ship hazes only so much")
 	holder.free()
 	if _failures == 0:
 		print("capital_ship_haze_test: all passed")
