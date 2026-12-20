@@ -28,6 +28,7 @@
 #include "retarget/retarget.h"
 #include "swg/body_clips.h"
 #include "swg/character_export.h"
+#include "swg/gltf.h"
 #include "swg/image.h"
 #include "swg/keyframe_animation.h"
 #include "swg/tre_library.h"
@@ -3398,6 +3399,132 @@ void collect_strings(const HudNode& node, std::set<std::string>& out) {
     }
 }
 
+// Battlefront's cloth ("CLTH": a capture-the-flag flag's banner, which the
+// game simulates hanging from its pole) as a still mesh, as it rests:
+// `<model_dir>/<name>.gltf`, double-sided and alpha-tested, its texture
+// written to `texture_dir` if it isn't yet. Its chunks: INFO (the model it
+// hangs from), NAME, PRNT, XFRM, then DATA: the texture's name, the vertex
+// count, positions, uvs, the fixed (pinned) vertex count, a weight count,
+// the triangle count and the triangles (then the simulation's constraints).
+// False if it can't be read.
+bool export_cloth(const AssetLibrary& library, const UcfbNode& clth, const std::filesystem::path& model_dir,
+                  const std::filesystem::path& texture_dir, std::set<std::string>& textures,
+                  std::string& name) {
+    std::span<const uint8_t> data;
+    for (size_t at = 0; at + 8 <= clth.data.size();) {
+        const std::string tag(reinterpret_cast<const char*>(clth.data.data() + at), 4);
+        uint32_t size = 0;
+        std::memcpy(&size, clth.data.data() + at + 4, 4);
+        if (at + 8 + size > clth.data.size()) {
+            return false;
+        }
+        const auto payload = clth.data.subspan(at + 8, size);
+        if (tag == "NAME") {
+            name = lowercase(std::string(reinterpret_cast<const char*>(payload.data()),
+                                         strnlen(reinterpret_cast<const char*>(payload.data()), payload.size())));
+        } else if (tag == "DATA") {
+            data = payload;
+        }
+        at += 8 + ((size + 3) & ~3u);
+    }
+    if (name.empty() || data.empty()) {
+        return false;
+    }
+    size_t at = 0;
+    const auto u32 = [&](uint32_t& out) {
+        if (at + 4 > data.size()) {
+            return false;
+        }
+        std::memcpy(&out, data.data() + at, 4);
+        at += 4;
+        return true;
+    };
+    const size_t text_end = std::find(data.begin(), data.end(), uint8_t(0)) - data.begin();
+    if (text_end >= data.size()) {
+        return false;
+    }
+    const std::string texture = lowercase(std::string(reinterpret_cast<const char*>(data.data()), text_end));
+    at = text_end + 1;
+    uint32_t count = 0;
+    if (!u32(count) || count == 0 || at + size_t(count) * 20 > data.size()) {
+        return false;
+    }
+    std::vector<swbfo::Vec3> positions(count);
+    std::vector<std::array<float, 2>> uvs(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        std::memcpy(&positions[i], data.data() + at + size_t(i) * 12, 12);
+    }
+    at += size_t(count) * 12;
+    for (uint32_t i = 0; i < count; ++i) {
+        std::memcpy(uvs[i].data(), data.data() + at + size_t(i) * 8, 8);
+    }
+    at += size_t(count) * 8;
+    uint32_t fixed = 0, weights = 0, triangles = 0;
+    if (!u32(fixed) || !u32(weights)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < weights; ++i) {  // bone names (none in the flags')
+        const auto end = std::find(data.begin() + at, data.end(), uint8_t(0));
+        if (end == data.end()) {
+            return false;
+        }
+        at = size_t(end - data.begin()) + 1;
+    }
+    if (!u32(triangles) || triangles == 0 || at + size_t(triangles) * 12 > data.size()) {
+        return false;
+    }
+    std::vector<uint32_t> indices(size_t(triangles) * 3);
+    std::memcpy(indices.data(), data.data() + at, indices.size() * 4);
+    if (*std::max_element(indices.begin(), indices.end()) >= count) {
+        return false;
+    }
+    // Smooth normals from the faces.
+    std::vector<swbfo::Vec3> normals(count);
+    for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+        const swbfo::Vec3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
+        const swbfo::Vec3 u{b.x - a.x, b.y - a.y, b.z - a.z}, v{c.x - a.x, c.y - a.y, c.z - a.z};
+        const swbfo::Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+        for (size_t k = 0; k < 3; ++k) {
+            swbfo::Vec3& out = normals[indices[t + k]];
+            out = {out.x + n.x, out.y + n.y, out.z + n.z};
+        }
+    }
+    for (swbfo::Vec3& n : normals) {
+        const float length = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+        n = length > 1e-6f ? swbfo::Vec3{n.x / length, n.y / length, n.z / length} : swbfo::Vec3{0, 0, 1};
+    }
+
+    swg::Gltf gltf;
+    swg::Gltf::Primitive primitive;
+    primitive.attributes["POSITION"] = gltf.add_vec3(positions, true);
+    primitive.attributes["NORMAL"] = gltf.add_vec3(normals, false);
+    primitive.attributes["TEXCOORD_0"] = gltf.add_vec2(uvs);
+    primitive.indices = gltf.add_indices(indices);
+    swg::Gltf::Material material;
+    material.name = texture.empty() ? "untextured" : texture;
+    if (!texture.empty() && !textures.contains(texture) &&
+        export_texture(library, texture, texture_dir / (texture + ".png"))) {
+        textures.insert(texture);
+    }
+    if (textures.contains(texture)) {
+        material.texture = int(gltf.images.size());
+        gltf.images.push_back(
+            (std::filesystem::relative(texture_dir, model_dir) / (texture + ".png")).generic_string());
+    }
+    material.alpha_mode = "MASK";
+    material.double_sided = true;
+    primitive.material = 0;
+    gltf.materials.push_back(material);
+    gltf.meshes.push_back({name, {primitive}, {}});
+    swg::Gltf::Node node;
+    node.name = name;
+    node.mesh = 0;
+    gltf.nodes.push_back(node);
+    gltf.scene_nodes = {0};
+    gltf.write(model_dir / (name + ".gltf"));
+    return true;
+}
+
 // Writes Battlefront II's HUD for the game's UI: its layouts (hud.json:
 // "layouts", each a tree of elements and properties), its fonts ("fonts":
 // glyph metrics; pages as PNG), and the textures and models the layouts name
@@ -3477,6 +3604,19 @@ int cmd_export_hud(const std::vector<std::string>& args) {
             if (const auto geom = resolved.get("GeometryName")) {
                 maybe_export_model(*geom);
             }
+        }
+    }
+    // Capture the flag's flags: each side's pole, standing and as carried
+    // (com_item_flag's and the modes' GeometryName / CarriedGeometryName),
+    // and their banners, which are cloth (export_cloth).
+    for (const char* side : {"neutral", "alliance", "imperial", "republic", "cis"}) {
+        maybe_export_model(std::string("com_icon_") + side + "_flag");
+        maybe_export_model(std::string("com_icon_") + side + "_flag_carried");
+    }
+    for (const UcfbNode& child : roots[0].children) {
+        std::string cloth;
+        if (child.tag == "CLTH" && export_cloth(library, child, model_dir, texture_dir, textures, cloth)) {
+            models.push_back(cloth);
         }
     }
     // Every texture of ingame.lvl (icons, markers, the stats screens') and

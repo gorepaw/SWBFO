@@ -2587,6 +2587,9 @@ godot::Dictionary SwbfoClient::get_battlefield() const {
         entry["radius"] = post.radius;
         entry["capturable"] = post.capturable;
         entry["aboard"] = post.aboard;  // Orbital Assault's hangars
+        if (post.console) {  // where its console (Battlefront's post object) stands
+            entry["console"] = to_godot(*post.console);
+        }
         posts.push_back(entry);
     }
     out["posts"] = posts;

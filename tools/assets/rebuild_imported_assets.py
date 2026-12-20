@@ -756,8 +756,10 @@ def run(steps, log_dir):
 # every small Tatooine house: bug report 92).
 # swgtool export-city 13: the Lucky Despot's gangway has no walls along its
 # sides (swg/building_patch.h; bug report 138).
+# bf2tool export-hud 4: capture the flag's flags, Battlefront's own: each
+# side's pole, standing and carried, and their cloth banners (bug report 104).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 7,
-                   "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
+                   "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
                    "swgtool export-city": 13, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 3, "swgtool export-decor": 1, "swgtool export-people": 5,

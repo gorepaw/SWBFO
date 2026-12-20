@@ -22,6 +22,7 @@ var loadout := 0
 var posts: Array = []      # [{name, position: Vector2 (game x, z), color, ours}]
 var post := -1             # chosen, or -1 if the side holds none
 var minimap := {}          # {texture, left_x, top_z, right_x, bottom_z}; empty: posts on a plain panel
+var markers: Array = []    # [{position: Vector2 (game x, z), color, icon}]: a flag mode's flags and capture regions
 var waiting := false       # asked to spawn, not spawned yet
 var notice := ""           # e.g. "No reinforcements left"
 
@@ -119,6 +120,15 @@ func _paint_map(box: Rect2) -> void:
 		draw_texture_rect(minimap["texture"], view, false, Color(1, 1, 1, 0.92))
 	var anchors: Array = layout["anchors"]
 	var labels: Array = layout["labels"]
+	var to_view: Callable = layout["to_view"]
+	for marker: Dictionary in markers:
+		var spot := _pin_inside(view, to_view.call(marker["position"]), r)
+		var mark: Texture2D = art.texture(str(marker.get("icon", "")))
+		if mark != null:
+			draw_texture_rect(mark, Rect2(spot - Vector2(r, r) * 1.3, Vector2(r, r) * 2.6), false, Color(0, 0, 0, 0.6))
+			draw_texture_rect(mark, Rect2(spot - Vector2(r, r), Vector2(r, r) * 2), false, marker["color"])
+		else:
+			draw_circle(spot, r * 0.6, marker["color"])
 	var flash: Texture2D = art.texture("hud_icon_flash")
 	for i in posts.size():
 		var p: Dictionary = posts[i]
@@ -212,6 +222,7 @@ func map_layout(box: Rect2) -> Dictionary:
 		_layout = {"area": area, "view": view, "r": r, "anchors": anchors,
 				"labels": MapLabels.layout(anchors, names, r, area, width_of, cut_to,
 						art.line_height("gamefont_tiny", u), u)}
+	_layout["to_view"] = to_view  # (game x, z -> the screen: for markers)
 	return _layout
 
 

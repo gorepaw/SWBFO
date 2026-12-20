@@ -119,6 +119,8 @@ var _map_meta: Dictionary = {}
 var top_cover := 0.0        # screen heights the open world's HUD covers at the top (a city battle's panel), set before each update
 var hub_ui_ref: Object      # the hub's UI, for its practice targets' readouts (null in a match)
 var remotes_ref: Dictionary = {}  # game_session's drawn people and creatures by id ({model, body: its AABB})
+var own_ref: Dictionary = {}      # game_session's drawn self ({model, ...}), set before each update
+var own_id := 0                   # our soldier's id, set with own_ref
 var hub_markers: Array = []  # a hub's radar markers (HubUI.radar_markers), set before each update
 var driving := {}            # the vehicle we drive ({label, health, max_health, ...}), set before each update
 var pilot_aim := Vector2.INF  # the look (yaw, pitch) last sent: a pilot's guns fire its way, within their limits
@@ -320,7 +322,8 @@ func clear_posts() -> void:
 	for post: Dictionary in _posts:
 		var nodes: Array = post.get("nodes", [])
 		if post.has("hologram"):
-			nodes = [post["hologram"]["pivot"], post["hologram"]["light"], post["hologram"]["cone"]]
+			nodes = [post["hologram"]["pivot"], post["hologram"]["light"], post["hologram"]["cone"],
+					post.get("base")]
 		for node: Node in nodes:
 			if is_instance_valid(node):
 				node.queue_free()
@@ -362,10 +365,28 @@ func add_posts() -> void:
 		var insignia := _insignia_elsewhere()
 		if not insignia.is_empty():
 			_team_tags = TeamTags.new("res://" + str(_map_meta["dir"]), {"images": insignia})
+	var any_hologram := {}  # (one to copy for a post the map's objects don't have)
+	for entry: Dictionary in holograms.values():
+		if not (entry["hologram"].get("images", {}) as Dictionary).is_empty():
+			any_hologram = entry["hologram"]
+			break
 	for post: Dictionary in _battlefield["posts"]:
-		var model: Dictionary = holograms.get(str(post["name"]).to_lower(), {})
+		var model := _post_model(holograms, post)
 		if not model.is_empty() and not ((model["hologram"] as Dictionary).get("images", {}) as Dictionary).is_empty():
 			_posts.append({"hologram": _add_hologram(model)})
+			continue
+		# A post of the mode's own (a flag mode's, which Battlefront keeps in
+		# the mode's layer, not the conquest one the map's objects come
+		# from): Battlefront's post there, its console and hologram, as the
+		# map's others (bug report 101: it was a beam, a ring and its name).
+		if not any_hologram.is_empty() and not bool(_battlefield.get("is_space", false)) \
+				and not bool(post.get("aboard", false)):
+			var at: Vector3 = post.get("console", post["position"])
+			var base := _post_console()
+			if base != null:
+				base.position = at
+				_world_root.add_child(base)
+			_posts.append({"hologram": _add_hologram({"position": at, "hologram": any_hologram}), "base": base})
 			continue
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -408,7 +429,7 @@ func add_posts() -> void:
 		label.layers = TeamTags.LAYER  # (over the world: F10 hides it)
 		_world_root.add_child(label)
 		_posts.append({"material": material, "label": label, "nodes": [beam, ring, label]})
-	_flag_view.build(_world_root, _battlefield)
+	_flag_view.build(_world_root, _battlefield, [_side_code(0), _side_code(1)])
 
 
 func show_team_tag(id: int, model: Node3D, team: int, own_team: int, alive: bool, friend := false,
@@ -748,7 +769,7 @@ func spawn_post_position(client: Object, post_index: int) -> Vector3:
 func update_posts(game: Dictionary, own_team: int, elapsed: float) -> void:
 	if game.is_empty():
 		return
-	_flag_view.update(game, own_team, elapsed)
+	_flag_view.update(game, own_team, elapsed, _drawn_model)
 	for i in mini(_posts.size(), (game["posts"] as Array).size()):
 		var state: Dictionary = game["posts"][i]
 		if _posts[i].has("hologram"):
@@ -1127,6 +1148,8 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		_spawn_screen.loadouts = loadouts
 		_spawn_screen.loadout = spawn_loadout
 		_spawn_screen.posts = posts
+		_spawn_screen.markers = _flag_view.map_markers(game, team, _battlefield,
+				func(id: int) -> int: return _soldier_team(client, id))
 		_spawn_screen.post = spawn_post
 		_spawn_screen.minimap = _bf2_hud.minimap
 		_spawn_screen.waiting = spawn_requested_flag
@@ -1326,6 +1349,9 @@ func _update_minimap(client: Object, team: int, game: Dictionary) -> void:
 			var at: Vector3 = post["position"]
 			_bf2_hud.map_markers.append({"position": Vector2(at.x, at.z), "kind": "post",
 					"color": _post_color(int(game["posts"][i]["owner"]), team)})
+		# A flag mode's flags, and where yours scores while your side carries one.
+		_bf2_hud.map_markers.append_array(_flag_view.map_markers(game, team, _battlefield,
+				func(id: int) -> int: return _soldier_team(client, id)))
 		var dest_health: PackedFloat32Array = game.get("destructibles", PackedFloat32Array())
 		for sys: Dictionary in _battlefield.get("space_systems", []):
 			var d_idx := int(sys.get("destructible", -1))
@@ -2152,6 +2178,40 @@ func _post_models() -> Dictionary:
 	return out
 
 
+# Post `post`'s console and hologram among the map's (_post_models): the
+# one of its name where it stands, else the one standing at its console (a
+# mode's post may be a conquest one under another name: Kamino 1-flag's cp22
+# is conquest's cp2); {} if none.
+func _post_model(holograms: Dictionary, post: Dictionary) -> Dictionary:
+	var at: Vector3 = post.get("console", post["position"])
+	var flat := Vector2(at.x, at.z)
+	var named: Dictionary = holograms.get(str(post["name"]).to_lower(), {})
+	if not named.is_empty() and flat.distance_to(Vector2(named["position"].x, named["position"].z)) < 40.0:
+		return named
+	var best := {}
+	var best_d := 4.0
+	for entry: Dictionary in holograms.values():
+		var d := flat.distance_to(Vector2(entry["position"].x, entry["position"].z))
+		if d < best_d:
+			best = entry
+			best_d = d
+	return best
+
+
+# Battlefront's post console (com_bldg_controlzone, as the map's posts are
+# drawn), new; null if the map's export hasn't it.
+func _post_console() -> Node3D:
+	var file := ProjectSettings.globalize_path("res://" + str(_map_meta["dir"]).path_join(
+			"models/com_bldg_controlzone.gltf"))
+	if not FileAccess.file_exists(file):
+		return null
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(file, state) != OK:
+		return null
+	return document.generate_scene(state) as Node3D
+
+
 # Each side's insignia model from an exported map that has all four (as a
 # post hologram's images: relative to this map's folder).
 func _insignia_elsewhere() -> Dictionary:
@@ -2209,6 +2269,23 @@ func _team_icon(team: int) -> String:
 	if tname.contains("separatist") or tname.contains("cis"):
 		return "cis_icon"
 	return "all_icon" if team == 0 else "imp_icon"
+
+
+# A soldier's drawn model by their id (ours too), or null.
+func _drawn_model(id: int) -> Node3D:
+	var drawn: Dictionary = own_ref if id == own_id and own_id != 0 else remotes_ref.get(id, {})
+	var model: Variant = drawn.get("model")
+	return model as Node3D if is_instance_valid(model) and model is Node3D else null
+
+
+# A soldier's team by their id (ours too), or -1.
+func _soldier_team(client: Object, id: int) -> int:
+	if id == client.get_entity_id():
+		return int(client.get_presented().get("team", -1))
+	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
+		if int(remote["id"]) == id:
+			return int(remote["team"])
+	return -1
 
 
 func _side_code(team: int) -> String:

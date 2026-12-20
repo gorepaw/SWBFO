@@ -647,6 +647,8 @@ func step_frame(delta: float) -> void:
 		_vehicles.update(ClientLists.of(_client, &"get_vehicles"), shown, delta)
 		_update_ship_tags(int(own["team"]))
 		var game: Dictionary = _client.get_match()
+		_battle_ui.own_ref = _own
+		_battle_ui.own_id = _client.get_entity_id()
 		_battle_ui.update_posts(game, int(own["team"]), _elapsed)
 		_update_powerups(game, delta)
 		var doors: PackedFloat32Array = game.get("doors", PackedFloat32Array()) if not game.is_empty() \
