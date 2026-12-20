@@ -276,7 +276,9 @@ const SWAY := 0.012              # radians of lag per radian a second of turning
 const SWAY_LIMIT := 0.05
 const STEP_SNAP := 0.06          # m: a height change in one frame this big is a step
 const STEP_SETTLE := 12.0        # per second, a step smoothed out
-const VIEW_OFFSET := Vector3(-0.015, -0.045, 0.0)  # m the arms sit lower and to the right in first person
+const VIEW_OFFSET := Vector3(-0.015, -0.015, 0.0)  # m the arms sit lower and to the right in first person
+# (3 cm higher than they were, so the left hand on the fore-grip shows at
+# the bottom of the view rather than just below it: bug report 140.)
 # ... and a Battlefront body's (a bodysuit's) lower again, and nearer: its
 # clips hold the rifle 6 cm closer under the eyes than a Galaxies body's
 # copies of them do, where it and the forearm filled the lower view.
@@ -505,6 +507,11 @@ class Aimer extends SkeletonModifier3D:
 	# point mirrored. Without it the wrist joint went onto the fore-grip and
 	# the hand past it, the rifle lying across the forearm (bug report 67).
 	var _palm_left: Variant = null
+	# How far out toward the mirrored hold point the palm is: a weapon's hold
+	# point sits out where the fingers close round its grip (a B1's at the
+	# tip of its claw), while a fore-grip rests across the middle of the hand
+	# (bug report 113: on the whole way, only the claw's tip touched the gun).
+	const PALM_SHARE := 0.5
 	var _hold_right := -1
 	var _root := -1
 	var _head := -1
@@ -549,7 +556,7 @@ class Aimer extends SkeletonModifier3D:
 			var wrist_rest := skeleton.get_bone_global_rest(_left_wrist)
 			var local := wrist_rest.affine_inverse() * palm
 			if local.length() > 1e-4:
-				_palm_left = local.normalized() * reach
+				_palm_left = local.normalized() * reach * PALM_SHARE
 		# The thumb closes less than the fingers (ASSUMPTION: by eye).
 		for side: String in ["r", "l"]:
 			for finger: Array in [["Index", 1.0], ["Ring", 1.0], ["Thumb", 0.45]]:
@@ -632,6 +639,13 @@ class Aimer extends SkeletonModifier3D:
 			return
 		var target: Vector3 = skeleton.get_bone_global_pose(_hold_right) * (grip as Vector3)
 		var wrist := skeleton.get_bone_global_pose(_left_wrist).origin
+		# The hand stays turned against the gun as the animation turns it
+		# (under the fore-grip, across it), not as the arm's turning leaves
+		# it: the palm is put where it grips with the hand turned so, and
+		# turned so again after. Turned with the arm, the palm landed off the
+		# grip: a B1's claw beside the barrel with only its tip on the gun, a
+		# species' hand a few cm under it (bug reports 113 and 140).
+		var hand := skeleton.get_bone_global_pose(_left_wrist).basis
 		if _hold_left >= 0:
 			# Where the palm grips, not the wrist.
 			target -= skeleton.get_bone_global_pose(_hold_left).origin - wrist
@@ -643,6 +657,19 @@ class Aimer extends SkeletonModifier3D:
 		var lower := (wrist - b).length()
 		if upper < 1e-4 or lower < 1e-4:
 			return
+		# Out of the arm's reach (a long rifle's fore-grip, in first person
+		# where the arms sit nearer the eyes): the hand slides back along the
+		# barrel to where it reaches, no further back than the right hand,
+		# rather than stopping short of the gun with the arm held out at it
+		# (bug report 113).
+		var longest := upper + lower - 0.01
+		var from_shoulder := target - a
+		if from_shoulder.length() > longest:
+			var along := skeleton.get_bone_global_pose(_hold_right).basis.z.normalized()
+			var ahead := from_shoulder.dot(along)
+			var room := ahead * ahead - (from_shoulder.length_squared() - longest * longest)
+			var back := ahead - sqrt(room) if room >= 0.0 else ahead
+			target -= along * clampf(back, 0.0, maxf(0.0, (grip as Vector3).z))
 		var reach := clampf((target - a).length(), absf(upper - lower) + 1e-3, upper + lower - 1e-3)
 		# The elbow: open or close it to the reach.
 		var normal := (a - b).cross(wrist - b)
@@ -663,6 +690,7 @@ class Aimer extends SkeletonModifier3D:
 		var to := (target - a).normalized()
 		if from.cross(to).length() > 1e-6:
 			_rotate_global(skeleton, _left_arm, Basis(Quaternion(from, to)))
+		_set_global(skeleton, _left_wrist, Transform3D(hand, skeleton.get_bone_global_pose(_left_wrist).origin))
 
 	# Closes a hand's fingers toward its hold point (where the weapon sits in
 	# the palm): each finger's two joints turn the same way, about the axis
@@ -2045,9 +2073,72 @@ func _set_grip() -> void:
 		_aimer.grip = null
 		return
 	var reach := clampf(_muzzle.position.z * 0.55, 0.12, 0.42)
-	_aimer.grip = Vector3(0.0, _muzzle.position.y * 0.6, reach)
+	# The palm goes against the gun's underside there, the gun resting on
+	# it, rather than up at 60% of the muzzle's height, which held a B1's
+	# claw beside the gun and a hand under a slim barrel a few cm below it
+	# (bug reports 113 and 140).
+	var height := _underside(reach)
+	if height == INF:
+		height = _muzzle.position.y * 0.6
+	_aimer.grip = Vector3(0.0, height, reach)
 	# The left hand under the barrel: cupped, not closed round it.
 	_aimer.left_curl = 0.6
+
+
+# The underside of the weapon in hand, `z` along it (its hold point's frame,
+# as the muzzle's): the lowest point of its model where it crosses there and
+# 2 cm either way along the barrel, within 5 cm of its middle; INF if none.
+static var _undersides := {}  # "<model path>@<z>" -> height
+
+
+func _underside(z: float) -> float:
+	var weapon: Node3D = _weapon if _weapon != null else _baked_weapon()
+	if weapon == null or weapon.get_parent() == null:
+		return INF
+	# (A body's own weapon, the one it was exported holding: by its mesh.)
+	var model_key: String = _weapon_path if _weapon != null else \
+			"baked %d" % ((weapon as MeshInstance3D).mesh.get_instance_id() if weapon is MeshInstance3D and (weapon as MeshInstance3D).mesh != null else weapon.get_instance_id())
+	var key := "%s@%.3f" % [model_key, z]
+	if _undersides.has(key):
+		return _undersides[key]
+	var lowest := INF
+	var frame := weapon.get_parent()
+	var meshes: Array[Node] = weapon.find_children("*", "MeshInstance3D", true, false)
+	if weapon is MeshInstance3D:
+		meshes.append(weapon)
+	for node: Node in meshes:
+		var mesh := (node as MeshInstance3D).mesh
+		if mesh == null:
+			continue
+		var to_frame := Transform3D()
+		var up: Node = node
+		while up != frame and up is Node3D:
+			to_frame = (up as Node3D).transform * to_frame
+			up = up.get_parent()
+		for surface in mesh.get_surface_count():
+			if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var arrays := mesh.surface_get_arrays(surface)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			var count := indices.size() if not indices.is_empty() else vertices.size()
+			# Where each triangle's edges cross the three planes across the
+			# barrel (a long barrel's sides have no vertices along it).
+			for i in range(0, count - 2, 3):
+				var corners: Array[Vector3] = []
+				for k in 3:
+					corners.append(to_frame * vertices[indices[i + k] if not indices.is_empty() else i + k])
+				for k in 3:
+					var p := corners[k]
+					var q := corners[(k + 1) % 3]
+					for plane: float in [z - 0.02, z, z + 0.02]:
+						if (p.z - plane) * (q.z - plane) > 0.0 or is_equal_approx(p.z, q.z):
+							continue
+						var at := p.lerp(q, (plane - p.z) / (q.z - p.z))
+						if absf(at.x) < 0.05:
+							lowest = minf(lowest, at.y)
+	_undersides[key] = lowest
+	return lowest
 
 
 # The catalog's instruments (game/items/instruments.ini), by item id: [model
