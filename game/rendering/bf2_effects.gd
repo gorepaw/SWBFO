@@ -36,6 +36,18 @@ var _bursts: Array = []    # [{node, age, duration}]
 var _flashes: Array = []   # [{node, light, age, mesh_life, light_life, light_energy}]
 var _scorches: Array = []  # [{node, material, age}]
 var _trails: Array = []    # detached trails fading out: [{node, age, duration}]
+var _attached: Array = []  # attached trails (attach_trail's holders), paced by _pace
+var _pace_wait := 0.0
+
+# Bug report 99: a city battle's capital ships smoke and burn from hundreds of
+# emitters, each worked out every frame. One far enough off is worked out
+# less often: as often as keeps its particles' every step under PACE_PIXELS
+# on screen (by its speed, its distance and the view's zoom), at least
+# PACE_MIN_FPS; near, every frame as before. Looked at every PACE_EVERY s.
+const PACE_EVERY := 0.25
+const PACE_PIXELS := 0.5
+const PACE_MIN_FPS := 10
+const PACE_FULL_FPS := 30  # (needing this many or more: every frame)
 
 
 func _init(parent: Node, effects_dir: String) -> void:
@@ -99,6 +111,66 @@ func update(delta: float) -> void:
 			if is_instance_valid(node):
 				node.queue_free()
 			_trails.remove_at(i)
+	_pace_wait -= delta
+	if _pace_wait <= 0.0:
+		_pace_wait = PACE_EVERY
+		_pace()
+
+
+# An emitter on the graphics card (attach_trail's on_gpu), in place of `cpu`
+# (freed): its settings, and bounds that hold everywhere its particles go
+# (else it'd be left out of the view while they're still in it).
+static func to_gpu(cpu: CPUParticles3D) -> GPUParticles3D:
+	var gpu := GPUParticles3D.new()
+	if not String(cpu.name).is_empty():
+		gpu.name = cpu.name
+	gpu.convert_from_particles(cpu)
+	var life := cpu.lifetime
+	var reach := cpu.emission_sphere_radius + cpu.initial_velocity_max * life \
+			+ 0.5 * cpu.gravity.length() * life * life + cpu.scale_amount_max
+	if cpu.particle_flag_align_y and cpu.mesh is QuadMesh:
+		reach += cpu.scale_amount_max * (cpu.mesh as QuadMesh).size.y
+	gpu.visibility_aabb = AABB(-Vector3.ONE * reach, Vector3.ONE * reach * 2.0)
+	gpu.transparency = cpu.transparency
+	gpu.cast_shadow = cpu.cast_shadow
+	cpu.free()
+	return gpu
+
+
+# Each attached trail's emitters paced (pace_fps) for the camera now.
+func _pace() -> void:
+	var viewport := _parent.get_viewport() if _parent != null and _parent.is_inside_tree() else null
+	var camera := viewport.get_camera_3d() if viewport != null else null
+	if camera == null:
+		return
+	var eye := camera.global_position
+	var pixels_per_m := viewport.get_visible_rect().size.y / (2.0 * tan(deg_to_rad(camera.fov) * 0.5))
+	for i in range(_attached.size() - 1, -1, -1):
+		var holder: Variant = _attached[i]
+		if not is_instance_valid(holder):
+			_attached.remove_at(i)
+			continue
+		if not (holder as Node3D).is_inside_tree():
+			continue
+		var distance := eye.distance_to((holder as Node3D).global_position)
+		for child: Node in (holder as Node).get_children():
+			if child is CPUParticles3D:
+				var p := child as CPUParticles3D
+				p.fixed_fps = pace_fps(p, distance, pixels_per_m)
+
+
+# How often (fixed_fps: 0 every frame) an emitter `distance` m away is worked
+# out, the view showing `pixels_per_m` pixels a meter at a meter away.
+static func pace_fps(p: CPUParticles3D, distance: float, pixels_per_m: float) -> int:
+	# How fast its particles change, in m/s: moving (thrown, then pulled),
+	# growing, and their corners turning.
+	var spin := deg_to_rad(maxf(absf(p.angular_velocity_min), absf(p.angular_velocity_max)))
+	var rate := p.initial_velocity_max + p.gravity.length() * p.lifetime \
+			+ p.scale_amount_max / maxf(0.05, p.lifetime) + spin * p.scale_amount_max * 0.7
+	var needed := rate * pixels_per_m / maxf(1.0, distance) / PACE_PIXELS
+	if needed >= PACE_FULL_FPS:
+		return 0
+	return maxi(PACE_MIN_FPS, ceili(needed))
 
 
 func clear() -> void:
@@ -248,7 +320,12 @@ func place_projectile(pivot: Node3D, position: Vector3, velocity: Vector3, delta
 # Attaches a continuous Battlefront trail effect (rocket smoke, grenade glow)
 # to a projectile node. Call detach_trail() before freeing the projectile so
 # existing smoke puffs finish fading cleanly.
-func attach_trail(pivot: Node3D, effect_name: String) -> Node3D:
+# With `on_gpu`, its emitters are worked out on the graphics card (bug
+# report 99: a city battle's capital ships' hundreds of damage effects, each
+# worked out every frame, took several ms of it): the same emitters
+# (GPUParticles3D.convert_from_particles), for an effect that stays put a
+# long while (a destructible's).
+func attach_trail(pivot: Node3D, effect_name: String, on_gpu := false) -> Node3D:
 	var data := _effect(effect_name)
 	if data.is_empty():
 		return null
@@ -257,10 +334,11 @@ func attach_trail(pivot: Node3D, effect_name: String) -> Node3D:
 	var max_life := 0.5
 	for e: Dictionary in data.get("emitters", []):
 		var p := _make_emitter(e, true)
-		holder.add_child(p)
+		holder.add_child(to_gpu(p) if on_gpu else p)
 		max_life = maxf(max_life, float(e.get("lifetime", 1.0)))
 	holder.set_meta("fade_time", max_life + 0.15)
 	pivot.add_child(holder)
+	_attached.append(holder)
 	if bool(pivot.get_meta("ghost", false)):
 		ghost(holder)
 	return holder
@@ -279,6 +357,8 @@ func detach_trail(trail: Node3D) -> void:
 	for child: Node in trail.get_children():
 		if child is CPUParticles3D:
 			(child as CPUParticles3D).emitting = false
+		elif child is GPUParticles3D:
+			(child as GPUParticles3D).emitting = false
 	_trails.append({"node": trail, "age": 0.0, "duration": float(trail.get_meta("fade_time", 1.5))})
 
 

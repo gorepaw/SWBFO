@@ -342,7 +342,7 @@ static func update_damage_effects(tree: SceneTree, health: PackedFloat32Array, e
 				var holder := Node3D.new()
 				holder.position = Vector3(at[0], at[1], at[2])
 				node.add_child(holder)
-				var trail: Node3D = effects.attach_trail(holder, str(e["effect"]))
+				var trail: Node3D = effects.attach_trail(holder, str(e["effect"]), true)  # (on the GPU: it stays a while)
 				running[i] = trail if trail != null else holder
 			elif not on and running.has(i):
 				var trail: Node3D = running[i]
