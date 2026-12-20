@@ -140,6 +140,20 @@ void add_galaxy_quests(QuestBook& book, const std::filesystem::path& hub_path,
     std::map<std::string, int> planets_loading;  // file_key -> how many planets load it
     const std::string self = file_key(hub_path);
     const Ini galaxy = Ini::load(galaxy_path);
+    // What its planets and instances are called, for the quest log's hints
+    // ("Yavin 4", not "Yavin4"; "Corellian Corvette" for a step aboard).
+    std::map<std::string, std::string> names;
+    for (const Ini::Section& s : galaxy.sections()) {
+        const auto name = s.get("Name");
+        if (!name) continue;
+        if (s.name == "planet") {
+            names[normalize_planet(*name)] = *name;
+            if (const auto bake = s.get("Bake")) names[normalize_planet(std::filesystem::path(*bake).filename().string())] = *name;
+        } else if (s.name == "instance") {
+            if (const auto id = s.get("Id")) names[normalize_planet(*id)] = *name;
+        }
+    }
+    book.set_place_names(std::move(names));
     for (const Ini::Section& s : galaxy.sections()) {
         const auto hub_file = s.get("Hub");
         const auto bake = s.get("Bake");

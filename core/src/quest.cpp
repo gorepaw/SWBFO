@@ -266,6 +266,21 @@ bool QuestBook::here(const QuestStep& step) const {
     return planet_.empty() || step.planet.empty() || step.planet == planet_;
 }
 
+std::string QuestBook::place_name(std::string_view place) const {
+    if (const auto it = place_names_.find(normalize_planet(place)); it != place_names_.end()) return it->second;
+    std::string shown(place);
+    if (!shown.empty()) shown[0] = char(std::toupper(static_cast<unsigned char>(shown[0])));
+    const size_t digits = shown.find_last_not_of("0123456789");
+    if (digits != std::string::npos && digits + 1 < shown.size() && shown[digits] != ' ' && shown[digits] != '_') {
+        shown.insert(digits + 1, " ");  // "yavin4" -> "Yavin 4"
+    }
+    return shown;
+}
+
+std::string QuestBook::where_name(const QuestStep& step) const {
+    return place_name(step.aboard.empty() ? step.planet : step.aboard);
+}
+
 void QuestBook::load(const std::filesystem::path& path) {
     if (std::filesystem::is_directory(path)) {
         std::vector<std::filesystem::path> files;
@@ -841,11 +856,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     if (!planet.empty() && !planet_.empty() && planet != planet_) {
         // Another planet's: its lairs aren't known here. Its step waits for
         // it (so progress keeps its place), and it's rebuilt there.
-        std::string shown = planet;
-        if (!shown.empty()) shown[0] = char(std::toupper(static_cast<unsigned char>(shown[0])));
-        if (!shown.empty() && std::isdigit(static_cast<unsigned char>(shown.back()))) {
-            shown.insert(shown.size() - 1, " ");  // "yavin4" -> "Yavin 4"
-        }
+        const std::string shown = place_name(planet);
         def.planet = planet;
         def.title = std::format("Destroy: a {} on {}", lair ? "lair" : "camp", shown);
         def.summary = std::format("A mission taken on {}: finish it there.", shown);

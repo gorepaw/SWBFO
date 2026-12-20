@@ -446,6 +446,15 @@ public:
     // whatever planet its quest is on (its giver's).
     void set_instance(std::string_view id) { instance_ = std::string(id); }
     const std::string& instance() const { return instance_; }
+    // What places are called, for players: galaxy.ini's names ("yavin4" ->
+    // "Yavin 4", the instance "corvette_rebel" -> "Corellian Corvette"),
+    // keyed as normalize_planet has them. One without a name: its key with
+    // a capital, a number at its end set apart ("yavin4" -> "Yavin 4").
+    void set_place_names(std::map<std::string, std::string> names) { place_names_ = std::move(names); }
+    std::string place_name(std::string_view place) const;
+    // Where a step is done, for its hint in the quest log ("(Yavin 4)"):
+    // aboard an instance, its name; else its planet's.
+    std::string where_name(const QuestStep& step) const;
     // Whether a quest's giver is here, and whether a step can advance here.
     bool local(const QuestDef& def) const;
     bool here(const QuestStep& step) const;
@@ -719,6 +728,7 @@ private:
     std::vector<std::shared_ptr<const Elsewhere>> elsewhere_;  // add_elsewhere
     std::string planet_;
     std::string instance_;  // set_instance
+    std::map<std::string, std::string> place_names_;  // set_place_names
     const WorldSpawns* spawns_ = nullptr;
     Vec3 origin_;
     std::vector<std::pair<std::string, Vec3>> towns_;  // Stage 13

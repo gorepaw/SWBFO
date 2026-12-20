@@ -2939,6 +2939,17 @@ void test_other_planets_quests() {
     const QuestBook copy = book;
     CHECK(copy.find("gs_offworld") != nullptr && copy.find("gs_offworld")->planet == "tatooine");
 
+    // Its hints name places as the galaxy does: "(Yavin 4)", "(Tatooine)",
+    // and a step aboard an instance by the instance's name.
+    CHECK(book.place_name("yavin4") == "Yavin 4" && book.place_name("tatooine") == "Tatooine" &&
+          book.place_name("Yavin 4") == "Yavin 4" && QuestBook().place_name("yavin4") == "Yavin 4");
+    if (offworld != nullptr) CHECK(book.where_name(offworld->steps[0]) == "Tatooine");
+    if (const QuestDef* corvette = book.find("corvette_rebel_destroy"); corvette != nullptr) {
+        CHECK(book.where_name(corvette->steps[3]) == "Corellian Corvette");
+    } else {
+        CHECK(corvette != nullptr);
+    }
+
     HubConfig ship = load_hub(root / "game" / "hubs" / "instances" / "corvette_rebel.ini");
     ship.quests.set_planet("dungeon1");
     CHECK(ship.quests.quests().empty());

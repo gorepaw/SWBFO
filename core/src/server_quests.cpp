@@ -1216,9 +1216,7 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
         std::string text = step_text(def.steps[i]);
         // A step on another planet says which (it can't be done, or shown, here).
         if (quest_book_ != nullptr && !quest_book_->here(def.steps[i])) {
-            std::string planet = def.steps[i].planet;
-            planet[0] = char(std::toupper(uint8_t(planet[0])));
-            text += " (" + planet + ")";
+            text += " (" + quest_book_->where_name(def.steps[i]) + ")";  // galaxy.ini's name: "Yavin 4"
         }
         info.steps.push_back(std::move(text));
     }
