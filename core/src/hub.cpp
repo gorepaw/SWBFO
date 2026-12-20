@@ -1454,7 +1454,8 @@ double yaw_to(Vec3 d) {
 void Hub::add_people() {
     if (config_.people.empty() && config_.crowds.empty() && !config_.spawns) {
         // Nobody here, but quests' steps may still be (an instance's escape).
-        if (!config_.quests.quests().empty() || !config_.mission_terminals.empty()) {
+        if (!config_.quests.quests().empty() || !config_.quests.elsewhere().empty() ||
+            !config_.mission_terminals.empty()) {
             server_.set_quests(&config_.quests, {}, config_.mission_terminals);
         }
         return;

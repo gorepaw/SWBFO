@@ -260,6 +260,9 @@ bool QuestBook::local(const QuestDef& def) const {
 }
 
 bool QuestBook::here(const QuestStep& step) const {
+    // Aboard an instance: only there (its planet is its giver's). A book on
+    // no planet (one planet only) takes every step as here.
+    if (!step.aboard.empty() && !(planet_.empty() && instance_.empty())) return same_ci(step.aboard, instance_);
     return planet_.empty() || step.planet.empty() || step.planet == planet_;
 }
 
@@ -667,6 +670,11 @@ void QuestBook::load(const std::filesystem::path& path) {
         def.steps.clear();
     }
     for (QuestDef& slot : slots) add(std::move(slot));
+    // Which steps happen aboard an instance (QuestStep::aboard).
+    for (size_t q = first; q < quests_.size(); ++q) {
+        QuestDef& def = quests_[q];
+        for (size_t i = 0; i < def.steps.size(); ++i) def.steps[i].aboard = instance_of(def, int(i));
+    }
     for (const QuestDef& def : quests_) {
         if (def.steps.empty() && def.collection.empty()) {
             throw std::runtime_error(where + ": " + def.id + " has no [step]s");
@@ -689,6 +697,9 @@ void QuestBook::load(const std::filesystem::path& path) {
 void QuestBook::add(QuestDef def) {
     if (index_.contains(def.id)) {
         throw std::runtime_error("quest " + def.id + " is defined twice");
+    }
+    for (size_t i = 0; i < def.steps.size(); ++i) {
+        if (def.steps[i].aboard.empty()) def.steps[i].aboard = instance_of(def, int(i));
     }
     index_[def.id] = quests_.size();
     quests_.push_back(std::move(def));

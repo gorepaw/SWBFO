@@ -323,6 +323,7 @@ Galaxy::Instance* Galaxy::start(const InstanceConfig& config) {
     try {
         HubConfig hub = load_hub(config.hub);
         hub.planet = config.stem();
+        hub.quests.set_instance(config.id);  // its quests' steps aboard it are done here
         hub.bot_skill = BotSkill::preset("hard");
         std::shared_ptr<const World>& world = instance_worlds_[config.stem()];
         if (!world) {

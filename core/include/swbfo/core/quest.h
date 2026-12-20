@@ -177,6 +177,10 @@ struct QuestStep {
     // The steps after it happen there, up to its first event "escape" step
     // (the escape pod, QuestBook::rewind_instances).
     std::string instance;
+    // The instance this step happens in (QuestBook::instance_of: after a
+    // step with an Instance, up to and with its escape step); "" outside
+    // any. Filled in by QuestBook::load.
+    std::string aboard;
 };
 
 // What an apply step's On names to mean the towns' wandering people.
@@ -436,6 +440,12 @@ public:
     // them and their people aren't looked for here. Empty: one planet only.
     void set_planet(std::string_view planet);
     const std::string& planet() const { return planet_; }
+    // The instance this book's hub is (galaxy.ini's [instance] Id, as
+    // steps' Instance names it); "": a planet's. A step aboard an instance
+    // (QuestStep::aboard) is here in that instance and nowhere else,
+    // whatever planet its quest is on (its giver's).
+    void set_instance(std::string_view id) { instance_ = std::string(id); }
+    const std::string& instance() const { return instance_; }
     // Whether a quest's giver is here, and whether a step can advance here.
     bool local(const QuestDef& def) const;
     bool here(const QuestStep& step) const;
@@ -708,6 +718,7 @@ private:
     std::map<std::string, size_t, std::less<>> index_;
     std::vector<std::shared_ptr<const Elsewhere>> elsewhere_;  // add_elsewhere
     std::string planet_;
+    std::string instance_;  // set_instance
     const WorldSpawns* spawns_ = nullptr;
     Vec3 origin_;
     std::vector<std::pair<std::string, Vec3>> towns_;  // Stage 13

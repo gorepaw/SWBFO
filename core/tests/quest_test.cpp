@@ -4209,6 +4209,51 @@ void test_corvette_missions() {
          });
 }
 
+// The Corvette as it really runs (bug report 147's follow-up): its giver's
+// quest book on Naboo, the ship's on dungeon1 as galaxy.ini's instance
+// (Galaxy::start), each with the quests its hub loads. The steps aboard are
+// done aboard and only there, though their quest is on Naboo; a save aboard
+// is as if out (docs/DUNGEONS.md, E1: leaving mid-run, they board again).
+void test_corvette_aboard() {
+    const auto root = repo_root();
+    HubConfig naboo_hub = load_hub(root / "game" / "hubs" / "theed.ini");
+    naboo_hub.quests.set_planet("naboo");
+    HubConfig ship_hub = load_hub(root / "game" / "hubs" / "instances" / "corvette_imperial.ini");
+    ship_hub.quests.set_planet("dungeon1");
+    ship_hub.quests.set_instance("corvette_imperial");
+    const QuestBook& naboo = naboo_hub.quests;
+    const QuestBook& ship = ship_hub.quests;
+    const QuestDef* def = naboo.find("corvette_imperial_destroy");
+    CHECK(def != nullptr && def->planet == "naboo" && def->steps.size() == 6 && ship.find("corvette_imperial_destroy"));
+    if (def == nullptr || def->steps.size() != 6) return;
+    CHECK(def->steps[2].aboard.empty() && def->steps[3].aboard == "corvette_imperial" &&
+          def->steps[4].aboard == "corvette_imperial" && def->steps[5].aboard.empty());
+    CHECK(naboo.here(def->steps[2]) && !naboo.here(def->steps[3]) && !naboo.here(def->steps[4]) &&
+          naboo.here(def->steps[5]));
+    CHECK(!ship.here(def->steps[2]) && ship.here(def->steps[3]) && ship.here(def->steps[4]) && !ship.here(def->steps[5]));
+    std::map<std::string, int> held{{"corvette_pass_imperial", 1}};
+    const auto have = [&](const std::string& item) { return held.contains(item) ? held[item] : 0; };
+    std::vector<QuestProgress> journal{{.id = "corvette_imperial_destroy", .step = 2}};
+    QuestEffects fx = naboo.on_talk(journal, "DS-297", have);
+    CHECK(journal[0].step == 3 && fx.boarding.size() == 1 && fx.boarding[0].second == "corvette_imperial");
+    naboo.on_event(journal, "corvette_engines", "corvette_imperial");  // (not on Naboo)
+    CHECK(journal[0].step == 3);
+    std::vector<QuestProgress> saved = journal;  // saved aboard: back to the pilot
+    CHECK(ship.rewind_instances(saved) && saved[0].step == 2);
+    ship.on_event(journal, "corvette_engines", "corvette_rebel");  // (another ship's)
+    CHECK(journal[0].step == 3);
+    ship.on_event(journal, "corvette_engines", "corvette_imperial");
+    CHECK(journal[0].step == 4);
+    ship.on_talk(journal, "Lt. Velso", have);  // (he's on Naboo)
+    CHECK(journal[0].step == 4);
+    ship.on_event(journal, "escape", "corvette_imperial");
+    CHECK(journal[0].step == 5);
+    saved = journal;  // escaped: kept, aboard and back on Naboo
+    CHECK(!ship.rewind_instances(saved) && !naboo.rewind_instances(saved) && saved[0].step == 5);
+    naboo.on_talk(journal, "Lt. Velso", have);
+    CHECK(journal[0].done);
+}
+
 // Bug report 44: a quest more than 10 levels above a character's combat
 // level isn't open to them yet, as one whose prerequisites aren't done.
 void test_level_gate() {
@@ -4360,6 +4405,7 @@ int main() {
     test_book_steps();
     test_instance_steps();
     test_corvette_missions();
+    test_corvette_aboard();
     test_axkva_min_quests();
     test_exar_kun_quests();
     test_tusken_king_quests();
