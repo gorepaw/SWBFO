@@ -19,8 +19,9 @@ namespace swbfo::swg {
 // places its doors), in SWG building space. So far Tatooine's starport: the
 // two gates painted on its back wall, under its rear towers, open, and a
 // tunnel from each runs through the tower to the courtyard, the ships' pad,
-// which Galaxies let you reach only through the terminal halls; and the
-// Geonosian Bio-Lab's end cave, whose sill we couldn't walk over.
+// which Galaxies let you reach only through the terminal halls; the
+// Geonosian Bio-Lab's end cave, whose sill we couldn't walk over; and the
+// Lucky Despot's gangway, walled along its sides (bug report 138).
 struct BuildingPatch {
     // A cell added after Galaxies' own: drawn, walked, lit by its lights.
     struct Cell {

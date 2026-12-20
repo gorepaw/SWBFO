@@ -560,6 +560,43 @@ std::optional<BuildingPatch> patch_bio_lab(TreLibrary& library, const PortalLayo
     return std::nullopt;
 }
 
+// The Lucky Despot (Mos Eisley's, Tatooine's others too): its gangway, up
+// from the yard to the deck 9 m over it, has walls along both sides, its
+// outside floor's edges that can't be crossed (bug report 138: invisible
+// walls on the sides of the ramp). They open, so anyone may step or jump off
+// its sides; the deck at its top keeps its own. Its drawn ramp has no rail.
+std::optional<BuildingPatch> patch_lucky_despot(TreLibrary& library, const PortalLayout& layout, std::ostream& log) {
+    if (layout.cells.empty() || layout.cells[0].floor.empty()) {
+        log << "  lucky despot patch: no outside floor; left as Galaxies made it\n";
+        return std::nullopt;
+    }
+    BuildingPatch patch;
+    patch.has_outside = true;
+    patch.outside = load_static_appearance(library, layout.cells[0].appearance);
+    patch.outside_floor = parse_floor(library.read(layout.cells[0].floor));
+    // The gangway's two sides, from the yard (y 0) up to the deck (y 9.02),
+    // building space, as Galaxies' floor has them.
+    const std::array<std::array<Vec3, 4>, 2> sides{{
+        {Vec3{-49.86f, 0.0f, 21.13f}, Vec3{-44.76f, 2.02f, 25.68f}, Vec3{-32.92f, 4.02f, 28.60f}, Vec3{-19.00f, 9.02f, 29.60f}},
+        {Vec3{-46.15f, 0.0f, 17.85f}, Vec3{-42.00f, 2.02f, 22.00f}, Vec3{-32.00f, 4.02f, 24.00f}, Vec3{-18.94f, 9.02f, 25.00f}},
+    }};
+    float opened = 0, expected = 0;
+    for (const auto& side : sides) {
+        for (size_t i = 0; i + 1 < side.size(); ++i) {
+            expected += length(side[i + 1] - side[i]);
+            opened += open_floor_edge(patch.outside_floor, side[i], side[i + 1]);
+        }
+    }
+    if (std::abs(opened - expected) > 0.1f) {
+        log << std::format("  lucky despot patch: its gangway's sides opened {:.2f} m of {:.2f}; left as Galaxies made "
+                           "it\n",
+                           opened, expected);
+        return std::nullopt;
+    }
+    log << std::format("  lucky despot patch: its gangway's sides opened ({:.2f} m)\n", opened);
+    return patch;
+}
+
 } // namespace
 
 std::optional<BuildingPatch> patch_building(TreLibrary& library, const std::string& pob_path,
@@ -569,6 +606,9 @@ std::optional<BuildingPatch> patch_building(TreLibrary& library, const std::stri
     }
     if (std::filesystem::path(pob_path).filename() == "poi_all_bunker_mad_bio_s01.pob") {
         return patch_bio_lab(library, layout, log);
+    }
+    if (std::filesystem::path(pob_path).filename() == "thm_tato_lucky_despot.pob") {
+        return patch_lucky_despot(library, layout, log);
     }
     return std::nullopt;
 }
