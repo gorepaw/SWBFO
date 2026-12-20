@@ -305,6 +305,7 @@ int main() {
         std::ofstream out(ammo_ini);
         out << "[item]\nId = r1\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\n"
             << "[item]\nId = h1\nKind = weapon\nArchetype = heavy_launcher\nSlot = primary\n"
+            << "[item]\nId = wb\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\nBoltColor = blue\n"
             << "[item]\nId = a_burn\nKind = ammo\nAmmoClass = standard\nAmmoBatch = 100\n"
             << "DamageMult = 1.15\nRateMult = 0.87\nDamageType = laser\nBoltColor = red\n"
             << "OnHit = burn\n"
@@ -362,6 +363,15 @@ int main() {
     // A weapon's handling keys, over the archetype's.
     const WeaponDef base = ammo_cat.resolve_weapon(*ammo_cat.find("r1"));
     const WeaponDef tuned = ammo_cat.resolve_weapon(*ammo_cat.find("r2"));
+    // A BoltColor weapon's muzzle flash and lights are its bolt's colour, not its archetype's red (bug report 142).
+    {
+        const WeaponDef blue = ammo_cat.resolve_weapon(*ammo_cat.find("wb"));
+        CHECK(blue.bolt_texture == "com_sfx_laser_blue");
+        CHECK(blue.flash_color[2] > blue.flash_color[0] && blue.flash_color[2] > 0.99);
+        CHECK(blue.flash_light_color[2] > blue.flash_light_color[0]);
+        CHECK(blue.light_color[2] > blue.light_color[0]);
+        CHECK(base.flash_color[0] > base.flash_color[2]);
+    }
     CHECK(std::abs(tuned.bolt_speed - base.bolt_speed * 2) < 1e-6);
     CHECK(std::abs(tuned.bolt_speed * tuned.bolt_life - base.bolt_speed * base.bolt_life) < 1e-6);  // as far
     CHECK(std::abs(tuned.headshot_multiplier - base.headshot_multiplier * 1.5) < 1e-6);

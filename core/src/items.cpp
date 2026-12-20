@@ -878,19 +878,41 @@ int64_t reputation_threshold(RepTier tier) {
 
 namespace {
 
+// A BoltColor item's bolt, and with it the bolt's light and the muzzle flash
+// and its light: bug report 142 (a blue Laser Carbine's flash was red, its
+// archetype's). Flash tints follow Battlefront's pairing, e.g. the Republic
+// rifle's FlashColor 100 100 255 and FlashLightColor 220 220 255 against its
+// blue bolt, with the red rifle's 255 100 100 / 255 220 220.
 void apply_bolt_color(WeaponDef& target, std::string_view color_name) {
+    std::array<double, 3> flash{};
+    std::array<double, 3> flash_light{};
     if (color_name == "blue") {
         target.bolt_color = {0.25, 0.55, 1.0, 0.85};
         target.bolt_texture = "com_sfx_laser_blue";
+        flash = {100 / 255.0, 100 / 255.0, 1.0};
+        flash_light = {220 / 255.0, 220 / 255.0, 1.0};
     } else if (color_name == "green") {
         target.bolt_color = {0.25, 0.95, 0.35, 0.85};
         target.bolt_texture = "com_sfx_laser_green";
+        flash = {100 / 255.0, 1.0, 100 / 255.0};
+        flash_light = {220 / 255.0, 1.0, 220 / 255.0};
     } else if (color_name == "yellow") {
         target.bolt_color = {1.0, 0.85, 0.2, 0.85};
         target.bolt_texture = "com_sfx_laser_yellow";
+        flash = {1.0, 1.0, 100 / 255.0};
+        flash_light = {1.0, 1.0, 220 / 255.0};
     } else if (color_name == "red") {
         target.bolt_color = {1.0, 0.25, 0.25, 0.85};
         target.bolt_texture = "com_sfx_laser_red";
+        flash = {1.0, 100 / 255.0, 100 / 255.0};
+        flash_light = {1.0, 220 / 255.0, 220 / 255.0};
+    } else {
+        return;
+    }
+    for (int i = 0; i < 3; ++i) {
+        target.light_color[i] = target.bolt_color[i];  // the bolt's own light (alpha stays)
+        target.flash_color[i] = flash[i];
+        target.flash_light_color[i] = flash_light[i];
     }
 }
 
