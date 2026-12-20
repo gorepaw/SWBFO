@@ -938,7 +938,11 @@ void test_stock_bot_roster() {
                     // One of Battlefront II's (its class, or a mine's models: Bf2Weapon).
                     CHECK(def != nullptr && (!def->bf2_base.empty() || def->battlefront));
                     if (def == nullptr) continue;
-                    bool ours = def->faction == b->faction;
+                    // Its side's, or anyone's: a neutral Battlefront II weapon by its side's
+                    // class prefix, a neutral Galaxies one (not a Battlefront weapon) for anyone,
+                    // as the roster check allows (the Roster Editor puts them on bots).
+                    bool ours = def->faction == b->faction ||
+                                ((def->faction.empty() || def->faction == "neutral") && !def->battlefront);
                     for (const std::string& prefix : prefixes.at(b->faction)) {
                         ours |= def->faction == "neutral" && def->bf2_base.starts_with(prefix);
                     }
