@@ -2485,6 +2485,21 @@ func show_combat_hologram(id: int, model: Node3D, side: String, friend: bool, al
 	return true
 
 
+# A manned vehicle's (bug report 126): its driver's, `height` straight up
+# over it, a starfighter's (`far`) drawn as big as a space battle's ships'.
+func show_vehicle_hologram(id: int, vehicle: Node3D, side: String, friend: bool, height: float, far: bool,
+		tint := Color(0, 0, 0, 0)) -> bool:
+	if vehicle == null or _world_holograms() == null:
+		return false
+	_holograms.show_upright(id, vehicle, side, friend, true, height, VEHICLE_HOLO_FAR_SCALE if far else 1.0,
+			VEHICLE_HOLO_FAR_SIZE if far else TeamTags.MAX_SIZE, tint)
+	return true
+
+
+const VEHICLE_HOLO_FAR_SCALE := 1.5  # (battle_ui's SHIP_TAG_SCALE and SHIP_TAG_MAX_SIZE)
+const VEHICLE_HOLO_FAR_SIZE := 16.0
+
+
 # Health and shield left (0..1; < 0: not shown) on `id`'s hologram (PvP's).
 func set_hologram_vitals(id: int, health: float, shield: float) -> void:
 	if _holograms != null:

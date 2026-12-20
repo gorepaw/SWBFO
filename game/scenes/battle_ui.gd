@@ -53,6 +53,16 @@ const PART_NAMES := {"wood": "Barricade", "gatepanel": "Gate Panel", "libcase": 
 # of the screen, where a match's banner is: moved down under it.
 const TARGET_READOUT := "player1targetnamegroup"
 const TARGET_READOUT_TOP := 0.014  # its name's top, in screen heights (Battlefront's: its group's -0.051 and the name's 0.065 in it)
+# ...and its health bar (bug report 112): under the name, so it went under a
+# city battle's panel with it; a match's banner goes under it instead.
+const TARGET_BAR := "player1targethealthbar"
+const TARGET_BAR_TOP := 0.036  # its back's top, in screen heights (its group's -0.012, its back's 0.058 there less half its 0.021)
+const TARGET_BAR_TALL := 0.021
+const TARGET_BAR_AT_TOP := 0.006  # where its back's top goes over a match's banner
+const BANNER_TOP := 8.0  # px: a match's banner's top, with no bar over it
+# A soldier's or player's name is read this far (bug report 124: a sniper's
+# scope saw a city battle's bots well past TARGET_RANGE), on foot.
+const COMBATANT_RANGE := 400.0
 
 signal ship_picked(slot: int)  # a ship loadout to summon (docs/SHIPS.md)
 signal ship_picker_toggled(open: bool)
@@ -420,13 +430,15 @@ func show_team_tag(id: int, model: Node3D, team: int, own_team: int, alive: bool
 # soldier's on the ground, `height` over it. Pilots fly their own ships of
 # any side's chassis for theirs (docs/SHIPS.md), so the ship's look doesn't
 # say whose it is: this does.
-func show_ship_tag(id: int, ship: Node3D, team: int, own_team: int, friend: bool, height: float) -> bool:
-	if _team_tags == null or own_team < 0 or team < 0 or team > 1:
+# Any other vehicle (`far` false: bug report 126) wears one as a soldier's.
+func show_ship_tag(id: int, ship: Node3D, team: int, own_team: int, friend: bool, height: float, far := true) -> bool:
+	if _team_tags == null or own_team < 0 or team < 0 or team > 1 or ship == null:
 		return false
 	var side := _holo_side(team)
 	if side == "":
 		return false
-	_team_tags.show_upright(id, ship, side, friend or team == own_team, true, height, SHIP_TAG_SCALE, SHIP_TAG_MAX_SIZE)
+	_team_tags.show_upright(id, ship, side, friend or team == own_team, true, height,
+			SHIP_TAG_SCALE if far else 1.0, SHIP_TAG_MAX_SIZE if far else TeamTags.MAX_SIZE)
 	return true
 
 
@@ -484,17 +496,29 @@ static func _part_name(name: String) -> String:
 # Battlefront's target readout moved down under the match's banner (bug
 # report 27: in Orbital Assault the shields' lines covered it) or a city
 # battle's panel (top_cover), back up with neither.
+#
+# Its health bar (bug report 112): over a match's banner at the very top (the
+# banner a bar's height lower: it covered the capital ships' lines), and
+# under a city battle's panel with the name, under the name as ever.
 func _place_target_readout() -> void:
 	if _bf2_hud == null:
 		return
 	var screen_h := maxf(1.0, _match_label.get_viewport_rect().size.y)
+	var banner := _match_label.text != ""
+	_match_label.position.y = (TARGET_BAR_AT_TOP + TARGET_BAR_TALL) * screen_h + 4.0 if banner else BANNER_TOP
 	var bottom := (_match_label.position.y + _match_label.get_content_height() + 6.0) / screen_h \
-			if _match_label.text != "" else 0.0
+			if banner else 0.0
 	bottom = maxf(bottom, top_cover)  # under a city battle's panel too (bug report 79)
 	if bottom > TARGET_READOUT_TOP:
 		_bf2_hud.nudges[TARGET_READOUT] = Vector2(0.0, bottom - TARGET_READOUT_TOP)
 	else:
 		_bf2_hud.nudges.erase(TARGET_READOUT)
+	if banner:
+		_bf2_hud.nudges[TARGET_BAR] = Vector2(0.0, TARGET_BAR_AT_TOP - TARGET_BAR_TOP)
+	elif top_cover > TARGET_READOUT_TOP:
+		_bf2_hud.nudges[TARGET_BAR] = Vector2(0.0, top_cover - TARGET_READOUT_TOP)
+	else:
+		_bf2_hud.nudges.erase(TARGET_BAR)
 
 
 # Health and shield left (0..1; < 0: not shown) on `id`'s insignia: its
@@ -980,7 +1004,8 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 					var mine := int(client.get_player_status().get("combat_level", 1))
 					b["player1.weapon1.target.className.suffix"] = "  [Lv %d]" % level
 					b["player1.weapon1.target.className.suffixColor"] = QuestScreen.level_color(level, mine)
-			if (bool(target["hostile"]) or bool(target.get("part", false))) and float(target["max_health"]) > 0.0:
+			if (bool(target["hostile"]) or bool(target.get("part", false)) or bool(target.get("vitals", false))) \
+					and float(target["max_health"]) > 0.0:
 				b["player1.weapon1.target.healthFraction"] = maxf(0.001,
 						clampf(float(target["health"]) / float(target["max_health"]), 0.0, 1.0))
 		b["player1.weapon1.target.teamColor"] = tint
@@ -1382,21 +1407,39 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 	var own_side := int(client.get_player_status().get("pvp_side", -1)) if in_world else -1
 	var from := camera.global_position
 	var forward := -camera.global_basis.z
+	# A player's companion (bug reports 131, 132): an ally's, its health bar
+	# blue; red only if its owner may fight us.
+	var field: Dictionary = client.get_field() if in_world and client.has_method("get_field") else {}
+	var companions: Dictionary = field.get("companions", {})
+	var hostile_companions: PackedInt64Array = field.get("hostile_companions", PackedInt64Array())
+	# The world's vehicles (bug report 126: aimed at one, its driver's health
+	# showed, never the vehicle's): named and read as the vehicle, its driver
+	# not. (Not from a starfighter: its guns are laid by what the reticle's on.)
+	var on_foot := driving.is_empty()
+	var vehicles: Array = ClientLists.of(client, &"get_vehicles") \
+			if in_world and str(driving.get("kind", "")) != "flyer" else []
+	var drivers := {}
+	for v: Dictionary in vehicles:
+		if bool(v.get("alive", false)) and int(v.get("driver", 0)) != 0:
+			drivers[int(v["driver"])] = true
 	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
-		if not bool(remote["alive"]):
+		if not bool(remote["alive"]) or drivers.has(int(remote["id"])):
 			continue
 		var person := int(remote.get("look", 0)) > 0
 		if person and (not in_world or str(remote.get("name", "")) == ""):
 			continue  # (a shop's keeper is named by their shop, below)
 		var kind := int(remote.get("actor_kind", 0))
+		# A soldier or player is named further off on foot (bug report 124).
+		var reach := COMBATANT_RANGE if on_foot and kind == 0 and not person else TARGET_RANGE
 		# Its drawn body, in the world (a creature's whole length, not a point by its legs).
 		var drawn: Dictionary = remotes_ref.get(int(remote["id"]), {}) if in_world else {}
 		var model: Node3D = drawn.get("model") if drawn.has("body") else null
 		if model != null and not is_instance_valid(model):
 			model = null
-		if not _can_aim(from, forward, (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1), in_world) \
+		if not _can_aim(from, forward, (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1), in_world,
+						reach) \
 				and not (_shot_time > 0.0 and _shot_target == "e%d" % int(remote["id"])) \
-				and not (model != null and from.distance_to(remote["position"]) < TARGET_RANGE + 10.0 \
+				and not (model != null and from.distance_to(remote["position"]) < reach + 10.0 \
 						and _ray_body(from, forward, model, drawn["body"]) >= 0.0):
 			continue
 		var friend: bool = not person and team >= 0 and client.is_allied(team, int(remote["team"]))
@@ -1407,17 +1450,26 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 		if in_world and not person and own_side >= 0 and their_side >= 0:
 			friend = their_side == own_side
 			foe = not friend
+		var hostile := kind >= 2 or foe or (not person and not friend)
+		var companion := companions.has(int(remote["id"]))
+		if companion:
+			hostile = hostile_companions.has(int(remote["id"]))
+			friend = not hostile
 		# A creature's, bandit's or lair's combat level, shown by its name (the open world's).
 		var level := int(remote.get("level", 0)) if in_world and kind in [2, 3, 5] else 0
 		var entry := {"key": "e%d" % int(remote["id"]), "name": str(remote.get("name", "")), "level": level,
 				"at": (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1),
 				"team": int(remote["team"]), "friend": friend,
-				"hostile": kind >= 2 or foe or (not person and not friend), "peaceful": person and kind < 2,
+				"hostile": hostile, "peaceful": person and kind < 2, "vitals": companion,
 				"health": float(remote.get("health", 0.0)), "max_health": float(remote.get("max_health", 0.0))}
+		if reach != TARGET_RANGE:
+			entry["range"] = reach
 		if model != null:
 			entry["body_model"] = model
 			entry["body"] = drawn["body"]
 		out.append(entry)
+	if not vehicles.is_empty():
+		_world_vehicle_candidates(client, vehicles, own_side, from, forward, out)
 	if not in_world:
 		var classes: Array = _battlefield.get("vehicles", [])
 		var own_id := int(client.get_entity_id())
@@ -1494,6 +1546,39 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 	return out
 
 
+# The world's vehicles (bug report 126), but ours: a city battle's tanks and
+# speeders, a player's speeder. Named by their class (and who drives), their
+# health the vehicle's, whose they are their driver's PvP side.
+func _world_vehicle_candidates(client: Object, vehicles: Array, own_side: int, from: Vector3, forward: Vector3,
+		out: Array) -> void:
+	var own_id := int(client.get_entity_id())
+	var classes: Array = client.get_vehicle_classes() if client.has_method("get_vehicle_classes") else []
+	var people := {}
+	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
+		people[int(remote["id"])] = remote
+	for v: Dictionary in vehicles:
+		var driver := int(v.get("driver", 0))
+		if not bool(v.get("alive", false)) or driver == own_id or (v.get("gunners", []) as Array).has(own_id):
+			continue
+		var at: Vector3 = v["position"]
+		if not _can_aim(from, forward, at, true, COMBATANT_RANGE if driving.is_empty() else TARGET_RANGE) \
+				and not (_shot_time > 0.0 and _shot_target == "v%d" % int(v["id"])):
+			continue
+		var cls_idx := int(v.get("vehicle", -1))
+		var label := "Vehicle"
+		if cls_idx >= 0 and cls_idx < classes.size():
+			label = str((classes[cls_idx] as Dictionary).get("label", label))
+		var who: Dictionary = people.get(driver, {})
+		if str(who.get("name", "")) != "":
+			label += "  (%s)" % str(who["name"])
+		var side := int(who.get("pvp_side", -1))
+		var friend := own_side >= 0 and side == own_side
+		out.append({"key": "v%d" % int(v["id"]), "name": label, "at": at, "team": side,
+				"friend": friend, "hostile": own_side >= 0 and side >= 0 and not friend, "peaceful": false,
+				"health": float(v.get("health", 0.0)), "max_health": float(v.get("max_health", 0.0)),
+				"range": COMBATANT_RANGE if driving.is_empty() else TARGET_RANGE, "margin": 4.0})
+
+
 # A city battle's capital ships' systems (bug report 79: their state was a
 # match's only), as Orbital Assault's: aimed into one's bounds, Battlefront's
 # readout names it (the shield over it, what it costs its side) with its
@@ -1565,10 +1650,10 @@ func _places_in_range(client: Object, from: Vector3) -> Array:
 # cone is a candidate's at half a meter, 1.2 radians, and one is taken within
 # its own cone, 0.6 / its distance, of the best so far; in a match a
 # vehicle's margin opens it all the way round).
-func _can_aim(from: Vector3, forward: Vector3, at: Vector3, in_world: bool) -> bool:
+func _can_aim(from: Vector3, forward: Vector3, at: Vector3, in_world: bool, reach := TARGET_RANGE) -> bool:
 	var to := at - from
 	var distance := to.length()
-	if distance > TARGET_RANGE or distance < 0.5:
+	if distance > reach or distance < 0.5:
 		return false
 	return not in_world or forward.angle_to(to) < 1.2 + 0.6 / distance
 

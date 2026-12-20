@@ -49,6 +49,7 @@ const Vehicles = preload("res://rendering/vehicles.gd")
 const RIDER_SEAT := Vector3(0, -0.5, -0.25)
 const WALKER_RIDER_FALLBACK := "human_drive"  # an open walker's rider whose body lacks its pose
 const SHIP_TAG_OVER := 2.0  # m over a starfighter's top its insignia stands (ASSUMPTION)
+const VEHICLE_TAG_OVER := 1.0  # ...and any other vehicle's (bug report 126; ASSUMPTION)
 const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
@@ -1177,31 +1178,73 @@ func _play_stow_sound() -> void:
 # soldiers do on the ground: a pilot flies their own ship of any side's
 # chassis for theirs, so its look doesn't say whose it is. Not the one we're
 # aboard; an empty one has none (a loaner in its hangar).
+#
+# Every manned vehicle does now, in a match or the world (bug report 126),
+# its driver's insignia over it, filled with the vehicle's health and ringed
+# with its shield, the driver's own put away (_vehicle_drivers).
 func _update_ship_tags(own_team: int) -> void:
 	var seen := {}
-	if bool(_battlefield.get("has_fleet", false)):
-		var me := int(_client.get_entity_id())
-		for v: Dictionary in ClientLists.of(_client, &"get_vehicles"):
-			var id := int(v["id"])
-			var team := int(v.get("team", -1))
-			var driver := int(v.get("driver", 0))
-			var cls := _vehicles.class_of(int(v["vehicle"]))
-			if not bool(v["alive"]) or driver == 0 or driver == me or str(cls.get("kind", "")) != "flyer":
-				continue
-			if Array(v.get("gunners", [])).has(me):
-				continue
-			var ship := _vehicles.node_of(id)
-			if ship == null:
-				continue
-			var top: Vector3 = cls.get("bounds_max", Vector3.ONE)
+	var in_world: bool = _client.get_match().is_empty()
+	var own_pvp_side := int(_client.get_player_status().get("pvp_side", -1)) if in_world else -1
+	var people := {}
+	if in_world:
+		for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+			people[int(remote["id"])] = remote
+	for v: Dictionary in _vehicle_drivers().values():
+		var id := int(v["id"])
+		var team := int(v.get("team", -1))
+		var cls := _vehicles.class_of(int(v["vehicle"]))
+		var ship := _vehicles.node_of(id)
+		var top: Vector3 = cls.get("bounds_max", Vector3.ONE)
+		var flyer := str(cls.get("kind", "")) == "flyer"
+		var over := top.y + (SHIP_TAG_OVER if flyer else VEHICLE_TAG_OVER)
+		var health := _vital(v, "health", "max_health")
+		var shield := _vital(v, "shield", "max_shield")
+		if not in_world:
 			var friend: bool = own_team >= 0 and _client.is_allied(own_team, team)
-			if _battle_ui.show_ship_tag(id, ship, team, own_team, friend, top.y + SHIP_TAG_OVER):
+			if _battle_ui.show_ship_tag(id, ship, team, own_team, friend, over, flyer):
 				seen[id] = true
-				_battle_ui.set_team_tag_vitals(id, _vital(v, "health", "max_health"), _vital(v, "shield", "max_shield"))
+				_battle_ui.set_team_tag_vitals(id, health, shield)
+		elif _hub_ui != null and people.has(int(v["driver"])):
+			# Its driver's hologram, as on foot (_update_remotes): a city
+			# battle side's insignia in its color, else their faction's.
+			var who: Dictionary = people[int(v["driver"])]
+			var side := int(who.get("pvp_side", -1))
+			var shown := false
+			if side >= 0:
+				shown = _hub_ui.show_vehicle_hologram(id, ship, CityBattleHud.insignia(side), side == own_pvp_side,
+						over, flyer, CityBattleHud.side_color(side, own_pvp_side))
+			else:
+				var factions: PackedStringArray = _client.get_factions()
+				var their := int(who["team"])
+				var faction := factions[their].to_lower() if their >= 0 and their < factions.size() else ""
+				var insignia := "alliance" if faction.contains("rebel") \
+						else ("empire" if faction.contains("imp") or faction.contains("empire") else "neutral")
+				shown = _hub_ui.show_vehicle_hologram(id, ship, insignia,
+						own_team < 0 or _client.is_allied(own_team, their), over, flyer)
+			if shown:
+				seen[id] = true
+				_hub_ui.set_hologram_vitals(id, health, shield)
 	for id: int in _ship_tags:
 		if not seen.has(id):
 			_battle_ui.forget_team_tag(id)
+			if _hub_ui != null:
+				_hub_ui.forget_hologram(id)
 	_ship_tags = seen
+
+
+# The vehicles wearing a hologram (_update_ship_tags), by their drivers:
+# manned (not by us, nor with us at a gun), drawn and whole.
+func _vehicle_drivers() -> Dictionary:
+	var out := {}
+	var me := int(_client.get_entity_id())
+	for v: Dictionary in ClientLists.of(_client, &"get_vehicles"):
+		var driver := int(v.get("driver", 0))
+		if not bool(v["alive"]) or driver == 0 or driver == me or Array(v.get("gunners", [])).has(me):
+			continue
+		if _vehicles.node_of(int(v["id"])) != null:
+			out[driver] = v
+	return out
 
 
 # Ships (docs/SHIPS.md): in the hub, the ship loadouts resolved now and then
@@ -2305,6 +2348,7 @@ func _update_remotes(own_team: int) -> void:
 	# The person we're talking to faces us (hub_ui.talk_face; _update_person).
 	_face_own = _client.get_presented()["position"]
 	_face_target = _hub_ui.talk_face(_delta, _face_own) if _hub_ui != null and _client.get_match().is_empty() else {}
+	var drivers := _vehicle_drivers()
 	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var id: int = remote["id"]
 		seen[id] = true
@@ -2336,9 +2380,15 @@ func _update_remotes(own_team: int) -> void:
 		var friend: bool = own_team >= 0 and _client.is_allied(own_team, int(remote["team"]))
 		# Natives' holograms over their own heads (soldiers': the usual height).
 		var holo_height := float(_remotes[id]["eye_height"]) + 0.65 if int(remote["team"]) == NATIVES_TEAM else 2.25
-		var shown_holo := _battle_ui.show_team_tag(id, _remotes[id]["model"], int(remote["team"]), own_team,
+		# Driving: their vehicle wears it (_update_ship_tags, bug report 126).
+		var riding := drivers.has(id)
+		if riding:
+			_battle_ui.forget_team_tag(id)
+			if _hub_ui != null:
+				_hub_ui.forget_hologram(id)
+		var shown_holo := riding or _battle_ui.show_team_tag(id, _remotes[id]["model"], int(remote["team"]), own_team,
 				bool(remote["alive"]), friend, holo_height)
-		if shown_holo:  # (bug report 26: health and shield, as PvP's)
+		if shown_holo and not riding:  # (bug report 26: health and shield, as PvP's)
 			_battle_ui.set_team_tag_vitals(id, _vital(remote, "health", "max_health"),
 					_vital(remote, "shield", "max_shield"))
 		var pvp_side := int(remote.get("pvp_side", -1))
