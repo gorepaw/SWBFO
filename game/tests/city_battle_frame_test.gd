@@ -8,13 +8,20 @@ extends SceneTree
 # - an engine clip's steady loop made on a worker thread: the clip looped
 #   whole till it's done, then the same loop steady_loop makes;
 # - the ground cover not built under a ship flying too high over it to see
-#   it (SwgFlora._within_view), and built as before near the ground.
+#   it (SwgFlora._within_view), and built as before near the ground;
+# - the terrain's chunks: looked at again only near a change of detail, the
+#   same chunks wanted at the same details as looking at every one each time
+#   (SwgTerrainStreamer.update_focus), along a flight;
+# - a far emitter worked out less often, a near one every frame
+#   (Bf2Effects.pace_fps); a long-lived one on the graphics card (to_gpu).
 # Run:
 #   godot --headless --path game --script res://tests/city_battle_frame_test.gd
 
 const ClientLists = preload("res://scenes/client_lists.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
+const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
+const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 
 var _failures := 0
 var _ran := false
@@ -32,6 +39,13 @@ class FakeClient:
 	func get_city_battle() -> Dictionary:
 		battles_built += 1
 		return {"phase": "live"}
+
+
+class FakeTerrain:
+	extends Object
+
+	func build_chunk(_c0: int, _r0: int, _cells: int, _step: int, _skirt: float) -> ArrayMesh:
+		return ArrayMesh.new()
 
 
 class FlatGround:
@@ -61,6 +75,8 @@ func _run() -> void:
 	_destructibles()
 	await _engine_loops()
 	_flora()
+	await _terrain_chunks()
+	_pacing()
 	print("city_battle_frame_test: ", "FAIL (%d)" % _failures if _failures > 0 else "OK")
 	quit(1 if _failures > 0 else 0)
 
@@ -144,6 +160,8 @@ func _engine_loops() -> void:
 	var clip := _tone(3.0)
 	var first: AudioStreamWAV = audio._steady(clip)
 	_check(first == null, "the first time: being made (not on the spot)")
+	var other := _tone(2.0)
+	_check(audio._steady(other) == null and audio._loop_tasks.size() == 1, "one made at a time: the next waits")
 	var whole: AudioStreamWAV = audio._whole_loop(clip)
 	_check(whole.data == clip.data and whole.loop_mode == AudioStreamWAV.LOOP_FORWARD and whole.loop_end == clip.data.size() / 2,
 			"meanwhile the clip loops whole")
@@ -158,6 +176,13 @@ func _engine_loops() -> void:
 		var direct := Bf2Audio.steady_loop(clip)
 		_check(made.data == direct.data and made.loop_end == direct.loop_end, "the same loop steady_loop makes")
 		_check(audio._steady(clip) == made, "kept once made")
+	var next: AudioStreamWAV = null
+	for i in 600:
+		await process_frame
+		next = audio._steady(other)
+		if next != null:
+			break
+	_check(next != null and audio._loop_tasks.is_empty(), "then the next is made")
 
 
 func _flora() -> void:
@@ -177,3 +202,97 @@ func _flora() -> void:
 	_check(flora._within_view(at, 700.0, at, lo, 96.0, 260.0), "trees on a mesa 200 m under: built")
 	ground.free()
 	flora.free()
+
+
+# What the old update_focus wanted (every chunk looked at): key -> detail.
+func _wanted_by_all(streamer: SwgTerrainStreamer, focus: Vector2) -> Dictionary:
+	var out := {}
+	for cz in streamer._grid_chunks:
+		for cx in streamer._grid_chunks:
+			var key := Vector2i(cx, cz)
+			var dist := focus.distance_to(streamer._chunk_center(cx, cz))
+			var cur := int(streamer._chunks[key]["lod"]) if streamer._chunks.has(key) else -1
+			if cur >= 0 and dist > SwgTerrainStreamer.UNLOAD_DISTANCE + SwgTerrainStreamer.HYSTERESIS:
+				cur = -1
+			var want := streamer._target_lod(dist, cur)
+			if want >= 0 and want != cur:
+				out[key] = want
+	return out
+
+
+func _terrain_chunks() -> void:
+	var streamer := SwgTerrainStreamer.new()
+	root.add_child(streamer)
+	var terrain := FakeTerrain.new()
+	streamer._terrain = terrain
+	streamer._samples = 32 * 128 + 1
+	streamer._spacing = 1.0  # (a 4 km planet of 128 m chunks: the bands' edges crossed often)
+	streamer._origin = Vector2(-2048.0, -2048.0)
+	streamer._grid_chunks = 32
+	streamer._centers.resize(32 * 32)
+	for cz in 32:
+		for cx in 32:
+			streamer._centers[cz * 32 + cx] = streamer._chunk_center(cx, cz)
+	streamer._recheck.resize(32 * 32)
+	streamer._recheck.fill(-INF)
+	# Bands scaled to the small planet.
+	var path: Array[Vector2] = []
+	var at := Vector2(0, 0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var heading := 0.0
+	for i in 400:
+		heading += rng.randf_range(-0.4, 0.4)
+		at += Vector2(cos(heading), sin(heading)) * rng.randf_range(0.0, 60.0)
+		if i == 200:
+			at = Vector2(1500, -1500)  # (a jump: a starport's trip)
+		path.append(at)
+	var same := true
+	var looked := 0
+	for focus in path:
+		var expected := _wanted_by_all(streamer, focus)
+		var moved := streamer._last_focus.x == INF or focus.distance_to(streamer._last_focus) >= SwgTerrainStreamer.RECHECK_DISTANCE
+		streamer.update_focus(Vector3(focus.x, 0.0, focus.y), 0)
+		if moved:
+			looked += 1
+			var got := {}
+			for item: Dictionary in streamer._pending:
+				got[item["key"]] = int(item["lod"])
+			if got != expected:
+				same = false
+				printerr("at ", focus, ": wanted ", expected.size(), ", got ", got.size())
+				break
+		streamer._build_pending(6)
+	_check(same and looked > 100, "the same chunks wanted at the same details along a flight (%d looks)" % looked)
+	_check(not streamer._chunks.is_empty(), "chunks built")
+	streamer.free()
+	terrain.free()
+	await process_frame
+
+
+func _pacing() -> void:
+	var smoke := CPUParticles3D.new()
+	smoke.initial_velocity_max = 2.0
+	smoke.lifetime = 3.0
+	smoke.scale_amount_max = 6.0
+	smoke.gravity = Vector3.ZERO  # (drifting up at its own speed)
+	var per_m := 1080.0 / (2.0 * tan(deg_to_rad(75.0) * 0.5))
+	_check(Bf2Effects.pace_fps(smoke, 100.0, per_m) == 0, "smoke 100 m off: every frame")
+	var far := Bf2Effects.pace_fps(smoke, 2000.0, per_m)
+	_check(far == Bf2Effects.PACE_MIN_FPS, "smoke 2 km off: %d a second (at least %d)" % [far, Bf2Effects.PACE_MIN_FPS])
+	# Each step's change on screen stays under PACE_PIXELS.
+	var mid := Bf2Effects.pace_fps(smoke, 400.0, per_m)
+	var rate := 2.0 + 6.0 / 3.0
+	_check(mid > 0 and rate / mid * per_m / 400.0 <= Bf2Effects.PACE_PIXELS + 0.001, "smoke 400 m off: under half a pixel a step")
+	# Through a scope (the view 4x narrower): faster again.
+	var scoped := 1080.0 / (2.0 * tan(atan(tan(deg_to_rad(75.0) * 0.5) / 4.0)))
+	var zoomed := Bf2Effects.pace_fps(smoke, 2000.0, scoped)
+	_check(zoomed == 0 or zoomed > far, "zoomed in: worked out more often")
+	# On the graphics card: the same emitter, its bounds holding its reach.
+	smoke.amount = 37
+	smoke.emitting = true
+	var gpu := Bf2Effects.to_gpu(smoke)
+	_check(gpu.amount == 37 and gpu.lifetime == 3.0 and gpu.emitting and gpu.process_material is ParticleProcessMaterial,
+			"on the GPU: the same emitter")
+	_check(gpu.visibility_aabb.size.x >= 2.0 * (2.0 * 3.0 + 6.0), "on the GPU: bounds round all it reaches")
+	gpu.free()

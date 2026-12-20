@@ -29,6 +29,17 @@ var _chunks := {}  # Vector2i -> {"node": MeshInstance3D, "lod": int, "center": 
 var _last_focus := Vector2(INF, INF)
 var _settled := false  # nothing left to build for where the focus last was
 var _pending: Array = []  # chunks still to build for there, farthest first (built from the back): {key, lod, center, dist}
+# Bug report 99: flying, every chunk was looked through every frame (a
+# thousand, each 8 m flown). The focus's path is summed (_odometer); a chunk
+# looked at that stays at its detail is looked at again only once the focus
+# has gone as far as it then was from the nearest distance its detail would
+# change at (_recheck, by chunk index: the same answers, a fraction of the
+# looking). Its center's kept (_centers).
+var _odometer := 0.0
+var _odometer_at := Vector2(INF, INF)
+var _recheck := PackedFloat64Array()
+var _centers := PackedVector2Array()
+var _next_recheck := -INF  # the soonest of _recheck (-INF: one's due now)
 
 
 func setup(bake_prefix: String, meta: Dictionary) -> bool:
@@ -42,6 +53,14 @@ func setup(bake_prefix: String, meta: Dictionary) -> bool:
 	_spacing = float(_terrain.get_spacing())
 	_origin = _terrain.get_origin()
 	_grid_chunks = (_samples - 1 + CHUNK_CELLS - 1) / CHUNK_CELLS
+	_centers.resize(_grid_chunks * _grid_chunks)
+	for cz in _grid_chunks:
+		for cx in _grid_chunks:
+			_centers[cz * _grid_chunks + cx] = _chunk_center(cx, cz)
+	_recheck.resize(_grid_chunks * _grid_chunks)
+	_recheck.fill(-INF)
+	_next_recheck = -INF
+	_odometer_at = Vector2(INF, INF)
 	_material = TerrainTool.build_material(bake_prefix, meta)
 	return true
 
@@ -97,29 +116,38 @@ func update_focus(focus: Vector3, max_builds := 8) -> void:
 		_build_pending(max_builds)
 		return
 	_last_focus = focus_xz
-
-	var to_unload: Array[Vector2i] = []
-	for key: Vector2i in _chunks:
-		var entry: Dictionary = _chunks[key]
-		var dist := focus_xz.distance_to(entry["center"])
-		if dist > UNLOAD_DISTANCE + HYSTERESIS:
-			to_unload.append(key)
-	for key in to_unload:
-		var node: MeshInstance3D = _chunks[key]["node"]
-		if is_instance_valid(node):
-			node.queue_free()
-		_chunks.erase(key)
+	if _odometer_at.x != INF:
+		_odometer += focus_xz.distance_to(_odometer_at)
+	_odometer_at = focus_xz
+	if _odometer < _next_recheck:
+		_build_pending(max_builds)
+		return  # (none could want another detail: nothing pending, none near a change)
 
 	_pending.clear()
-	for cz in _grid_chunks:
-		for cx in _grid_chunks:
-			var key := Vector2i(cx, cz)
-			var center := _chunk_center(cx, cz)
-			var dist := focus_xz.distance_to(center)
-			var cur_lod := int(_chunks[key]["lod"]) if _chunks.has(key) else -1
-			var want_lod := _target_lod(dist, cur_lod)
-			if want_lod >= 0 and want_lod != cur_lod:
-				_pending.append({"key": key, "lod": want_lod, "center": center, "dist": dist})
+	var soonest := INF
+	for i in _centers.size():
+		if _recheck[i] > _odometer:
+			soonest = minf(soonest, _recheck[i])
+			continue
+		var key := Vector2i(i % _grid_chunks, i / _grid_chunks)
+		var center := _centers[i]
+		var dist := focus_xz.distance_to(center)
+		var cur_lod := int(_chunks[key]["lod"]) if _chunks.has(key) else -1
+		if cur_lod >= 0 and dist > UNLOAD_DISTANCE + HYSTERESIS:
+			var node: MeshInstance3D = _chunks[key]["node"]
+			if is_instance_valid(node):
+				node.queue_free()
+			_chunks.erase(key)
+			cur_lod = -1
+		var want_lod := _target_lod(dist, cur_lod)
+		if want_lod >= 0 and want_lod != cur_lod:
+			_pending.append({"key": key, "lod": want_lod, "center": center, "dist": dist})
+			_recheck[i] = -INF
+			soonest = -INF
+		else:
+			_recheck[i] = _odometer + _slack(dist, cur_lod)
+			soonest = minf(soonest, _recheck[i])
+	_next_recheck = soonest
 	# (Farthest first in the array: built from its back.)
 	_pending.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist"]) > float(b["dist"]))
 	_build_pending(max_builds)
@@ -170,6 +198,17 @@ func _chunk_center(cx: int, cz: int) -> Vector2:
 	return Vector2(-(_origin.x + mid_c * _spacing), _origin.y + mid_r * _spacing)
 
 
+# How much `dist` can change before _target_lod(dist, lod) isn't `lod` (a
+# little less, for the sums' rounding).
+static func _slack(dist: float, lod: int) -> float:
+	var lo := UNLOAD_DISTANCE
+	var hi := INF
+	if lod >= 0:
+		lo = float(LOD_LEVELS[lod - 1][0]) - HYSTERESIS if lod > 0 else -INF
+		hi = float(LOD_LEVELS[lod][0]) + HYSTERESIS
+	return maxf(0.0, minf(dist - lo, hi - dist) - 0.01)
+
+
 func _target_lod(dist: float, current_lod: int) -> int:
 	if dist > UNLOAD_DISTANCE + (HYSTERESIS if current_lod >= 0 else 0.0):
 		return -1
@@ -199,6 +238,10 @@ func _build_chunk(key: Vector2i, lod: int, center: Vector2) -> void:
 	var mesh: ArrayMesh = _terrain.build_chunk(c0, r0, CHUNK_CELLS, step, skirt)
 	if mesh == null:
 		return
+	var index := key.y * _grid_chunks + key.x
+	if index >= 0 and index < _recheck.size() and (not _chunks.has(key) or int(_chunks[key]["lod"]) != lod):
+		_recheck[index] = -INF  # (its detail changed: looked at again next time)
+		_next_recheck = -INF
 	if _chunks.has(key):
 		var entry: Dictionary = _chunks[key]
 		var node: MeshInstance3D = entry["node"]
