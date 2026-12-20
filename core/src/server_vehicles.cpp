@@ -566,7 +566,8 @@ void GameServer::update_city_guns(double) {
 // within reach with a free seat: its driver's if free, else its first free
 // gunner's (only beside one's own side). In a battle a player takes a seat
 // from a bot of their side the same way, and the bot gets out; never from a
-// player.
+// player. A city battle's fighter too, from a bot of their side (bug report
+// 141: only a queued battle's could).
 void GameServer::use_vehicle(Client& client) {
     const auto classes = vehicle_classes();
     if (client.state.vehicle >= 0) {
@@ -619,12 +620,15 @@ void GameServer::use_vehicle(Client& client) {
         return;
     }
     // In a battle a player (never a bot) may put a bot of their side out of
-    // its seat: the bot sitting there, if one is.
+    // its seat: the bot sitting there, if one is. In a city battle, a bot
+    // fighting for the player's side (bug report 141).
     const bool player = !client.bot && !client.bot_ticketed;
+    const bool city_fighter = !conquest_ && city_battle_ && client.battle_side >= 0;
     auto bot_in = [&](uint32_t entity) -> Client* {
-        if (!conquest_ || !player || entity == 0) return nullptr;
+        if ((!conquest_ && !city_fighter) || !player || entity == 0) return nullptr;
         Client* c = find(entity);
-        return c != nullptr && (c->bot || c->bot_ticketed) ? c : nullptr;
+        if (c == nullptr || !(c->bot || c->bot_ticketed)) return nullptr;
+        return !city_fighter || c->battle_side == client.battle_side ? c : nullptr;
     };
     Vehicle* best = nullptr;
     int best_seat = -1;
@@ -649,7 +653,7 @@ void GameServer::use_vehicle(Client& client) {
         int seat = -1;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
-        const bool ours = city ? client.battle_side == v.team : allied(v.team, client.team);
+        const bool ours = city || city_fighter ? client.battle_side == v.team : allied(v.team, client.team);
         // The driver's seat, free or a bot's; else a free gunner's; else a
         // bot's gunner seat.
         if (!others && (v.driver == 0 || (ours && bot_in(v.driver) != nullptr))) {

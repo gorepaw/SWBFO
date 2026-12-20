@@ -298,6 +298,7 @@ void test_city_vehicles() {
         config.world_vehicles.push_back(v);
     }
     GameServer server{server_link, world, config, &store};
+    server.bot_ticket = 77;
     std::vector<std::unique_ptr<net::LoopbackLink>> links;
     std::vector<std::unique_ptr<GameClient>> clients;
     for (const char* name : {"Ann", "Bob"}) {
@@ -333,6 +334,12 @@ void test_city_vehicles() {
     setup.posts = {post_at(40, 0), post_at(-40, 0)};
     setup.vehicle_spawns = {CityVehicleSpawn{{40, 0, 20}, 0, 0, false}};
     server.start_city_battle(setup);
+    // An Empire bot, as a hub drafts one (bug report 141).
+    server.add_city_bot("EB-1", 1);
+    links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+    clients.push_back(std::make_unique<GameClient>(*links.back(), world,
+                                                   ClientConfig{.server = server_at, .name = "EB-1", .ticket = 77}));
+    GameClient& eb = *clients.back();
     put(ann, {60, 0, 60});
     put(bob, {-60, 0, 60});
     run(1.5);
@@ -395,11 +402,26 @@ void test_city_vehicles() {
     press_use(bob);
     CHECK(server.state_of(bob.entity_id())->vehicle < 0 && !driven_by(bob));
     put(bob, {-60, 0, 60});
+    // Bug report 141: the Empire's bot in it, Ann takes its seat from it as
+    // in a queued battle (the bot out on foot); Bob, of another side, can't.
+    CHECK(server.alive(eb.entity_id()));
+    put(eb, {41.5, 0, 20});
+    run(0.2);
+    press_use(eb);
+    CHECK(driven_by(eb) && driven_by(eb)->team == 1);
+    put(bob, {41.5, 0, 20});
+    run(0.2);
+    press_use(bob);
+    CHECK(server.state_of(bob.entity_id())->vehicle < 0 && driven_by(eb));
+    put(bob, {-60, 0, 60});
     put(ann, {41.5, 0, 20});
     run(0.2);
     press_use(ann);
     CHECK(server.state_of(ann.entity_id())->vehicle >= 0);
     CHECK(driven_by(ann) && driven_by(ann)->team == 1);
+    CHECK(server.state_of(eb.entity_id()) && server.state_of(eb.entity_id())->vehicle < 0 && !driven_by(eb));
+    eb.disconnect();
+    run(0.5);
     // Riding out past the area (bug report 29): still the Empire's fighter;
     // killed there, back at the post it holds, not a cloning bay.
     put(ann, {200, 0, 20});
