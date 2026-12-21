@@ -218,6 +218,13 @@ var _city_fleet := CapitalShips.new()  # a city battle's (docs/CITY_BATTLES.md, 
 var _city_doors := PackedFloat32Array()  # how open its ships' doors are (_move_city_doors)
 const CITY_DOOR_REACH := 150.0  # m from us someone still opens a door we'd see
 var _city_fleet_key := ""  # what's drawn: each ship's side and place
+# Bug report 186: the world its ships were drawn in, the battle as last seen
+# ({phase, time_left}: whether they're leaving as it goes) and since when no
+# battle's been on in this world (ms, -1: there is one; whether they come in).
+var _city_fleet_world: Node3D = null
+var _city_battle_was := {}
+var _city_quiet_since := -1
+var _city_quiet_world: Node3D = null
 var _own_bolts: Array = []
 var _remote_bolts := {}
 var _remote_beams := {}  # others' beams drawn, by bolt id (each once: _remote_beam)
@@ -2730,18 +2737,32 @@ func _show_destroyed(blasts: Array[Dictionary]) -> void:
 # A big town's capital ships (docs/CITY_BATTLES.md, Part 6): drawn as
 # Orbital Assault's, from the battle's ships (lifted by the client as the
 # server lifts them), while it's on; their parts smoking as they're hurt and
-# wrecked once destroyed (C9), as a match's.
+# wrecked once destroyed (C9), as a match's. They jump to hyperspace as the
+# battle's taken down at its end, and come out of it as one's announced (bug
+# report 186); otherwise (a planet change, a match, joining late) they're
+# just gone, or there.
 func _update_city_fleet(battle: Dictionary) -> void:
 	var ships: Array = battle.get("ships", [])
+	var in_match := _client != null and not _client.get_match().is_empty()
+	var now := Time.get_ticks_msec()
+	var same_world := _world != null and is_instance_valid(_city_fleet_world) and _city_fleet_world == _world
 	var key := ""
 	for ship: Dictionary in ships:
 		key += "%d %s %s;" % [int(ship["side"]), str(ship["at"]), str(ship["yaw"])]
 	if key != _city_fleet_key:
+		var had := _city_fleet_key != ""
 		_city_fleet_key = key
 		if ships.is_empty():
-			_city_fleet.clear()
+			if had and battle.is_empty() and not in_match and same_world and CapitalShips.leaving(_city_battle_was):
+				_city_fleet.depart(_vehicles.clear_wrecks_where)
+			else:
+				_city_fleet.clear()
 		elif _world != null:
-			_city_fleet.build_async(_world, {"capital_ships": ships}, _game_path)
+			var arrive := not had and not in_match and str(battle.get("phase", "")) == "forming" \
+					and _city_quiet_since >= 0 and is_instance_valid(_city_quiet_world) and _city_quiet_world == _world \
+					and now - _city_quiet_since >= int(CapitalShips.ARRIVE_QUIET * 1000.0)
+			_city_fleet.build_async(_world, {"capital_ships": ships}, _game_path, arrive)
+			_city_fleet_world = _world
 			# One already gone as it's drawn (joined late) just isn't there.
 			for i in ships.size():
 				if bool((ships[i] as Dictionary).get("gone", false)):
@@ -2750,6 +2771,15 @@ func _update_city_fleet(battle: Dictionary) -> void:
 	for i in ships.size():
 		if bool((ships[i] as Dictionary).get("gone", false)):
 			_city_fleet.sink(i, _effects, _audio, false, _vehicles.clear_wrecks_where)
+	if battle.is_empty() and not in_match and _world != null:
+		if _city_quiet_since < 0 or not is_instance_valid(_city_quiet_world) or _city_quiet_world != _world:
+			_city_quiet_since = now
+			_city_quiet_world = _world
+	else:
+		_city_quiet_since = -1
+	_city_battle_was = {} if battle.is_empty() else \
+			{"phase": str(battle.get("phase", "")), "time_left": float(battle.get("time_left", 0.0))}
+	_city_fleet.animate()
 	if not ships.is_empty() and _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
 		var cam := _camera.global_position
 		_city_fleet.update(cam, _camera.get_world_3d().environment,
