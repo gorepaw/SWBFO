@@ -1,6 +1,13 @@
 [
   {
     "date": "2026-12-21",
+    "title": "Patch notes: 2026.12.21.3",
+    "tag": "patch",
+    "version": "2026.12.21.3",
+    "body_html": "<p>The launcher re-runs one setup step once with this update: every planet's towns. Its first start takes a few minutes longer than usual.</p><h3>Fixes</h3><ul><li><strong>Solo play no longer times out at start-up.</strong> On a slower machine a solo game could end with \"connection timed out\" before it began, because its own server was still populating the galaxy. The game now waits for it, and the loading screen says \"Populating the galaxy...\" meanwhile. Joining the live server is unchanged.</li><li><strong>Starport landing pads</strong> lie on the ground and are lit like it. They were flat, unlit sheets at knee height that glowed pale blue at night, looking like water around some command posts (Dathomir Science Outpost, Endor Research Outpost, Yavin 4 Mining Outpost).</li><li><strong>Dead banthas</strong> lie with their bodies under their loot beams, not a quarter of a metre off.</li><li><strong>City battle capital ships</strong> now always hang at least 60 m above the tallest building, prop or tree under them, not only the ground.</li><li><strong>Stray objects removed:</strong> a Mos Entha wall that Galaxies placed 3,093 km up, and a bank terminal in Talus's Imperial Outpost placed far outside its building, are no longer exported. Nothing visible changes, but they upset anything that measured the planet's tallest point.</li></ul>"
+  },
+  {
+    "date": "2026-12-21",
     "title": "Patch notes: 2026.12.21.2",
     "tag": "patch",
     "version": "2026.12.21.2",
