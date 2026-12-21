@@ -24,6 +24,8 @@
 #include "swg/texture_renderer.h"
 #include "swg/tre_archive.h"
 #include "swg/tre_library.h"
+#include "swg/world_snapshot.h"
+#include "swbfo/core/world.h"
 
 using namespace swbfo;
 using namespace swbfo::swg;
@@ -1031,7 +1033,80 @@ void test_shell_wall_left() {
     CHECK(outside_only && area(half) > 6 - 0.75 && area(half) < 6 + 0.75);
 }
 
+// Galaxies' snapshots place a few objects off any planet (off_world): Mos
+// Entha's wall at 3,093,066 m beside its row's at 3.93 m, a Talus bank
+// terminal 35,000 km out of its cell. export_city leaves them out, so none of
+// their collision reaches the bake's (it made World::top() on Tatooine
+// 3,093 km); objects on the planet are placed as before.
+void test_off_world_objects() {
+    CHECK(off_world(Vec3{1393.67f, 3093066.0f, 3225.0f}));                  // Mos Entha's wall
+    CHECK(off_world(Vec3{-2175.5f + 23854024.0f, 20.1f, 2352.5f - 25687476.0f}));  // the Talus terminal, moved with its shed
+    CHECK(off_world(Vec3{-8464.68f, 20170.98f, -5617.58f}));               // Rori's weld sparks, 20 km up
+    CHECK(off_world(Vec3{0, std::nanf(""), 0}));
+    CHECK(!off_world(Vec3{1397.15f, 3.93f, 3225.0f}));                     // the wall beside it
+    CHECK(!off_world(Vec3{4894.01f, 6.26f, -8461.15f}));                   // a Tatooine beam just past 8 km out
+    CHECK(!off_world(Vec3{-1000.0f, 643.9f, 2000.0f}));                    // Talus's highest ground
+
+    // A 2 m crate colliding as its box, drawn as a box a little bigger (so
+    // none of its collision is cut away as drawn nowhere).
+    const std::string crate = "appearance/crate.msh";
+    std::vector<float> corners;
+    for (int i = 0; i < 8; ++i) {
+        for (const int bit : {1, 2, 4}) corners.push_back(i & bit ? 1.05f : -1.05f);
+    }
+    Bytes info, indices;
+    put_u32(info, 1);  // positions only
+    put_u32(info, 8);
+    put_u32(indices, 36);
+    for (const int i : {0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,
+                        2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3}) {
+        indices.push_back(uint8_t(i));
+        indices.push_back(0);
+    }
+    const Bytes drawn = form("SPS ", {form("0001", {form("0001", {chunk("NAME", text("shader/crate.sht")),
+                                                                   form("0000", {form("VTXA", {form("0003", {chunk("INFO", info),
+                                                                                                             chunk("DATA", floats(corners))})}),
+                                                                                 chunk("INDX", indices)})})})});
+    const Bytes crate_mesh = form(
+        "MESH", {form("0005", {form("APPR", {form("0003", {box_extent(-5, 5), box_extent(-1, 1), form("HPTS", {})})}), drawn})});
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_city_export_off_world_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    write_tre(dir / "test.tre", {
+                                    {"object/shared_crate.iff", object_template("", &crate, nullptr)},
+                                    {crate, crate_mesh},
+                                });
+    const auto exported = [&](const std::vector<Vec3>& at) {
+        CityExport city;
+        city.use_nodes = true;
+        city.radius = 100;
+        city.bake = dir / "town";
+        city.models_dir = dir / "models";
+        int32_t id = 1;
+        for (const Vec3& p : at) {
+            SnapshotNode node;
+            node.id = id++;
+            node.template_name = "object/shared_crate.iff";
+            node.position = p;
+            city.nodes.push_back(node);
+        }
+        TreLibrary library(dir);
+        std::ostringstream log;
+        export_city(library, city, log);
+        return core::load_map_collision(core::map_collision_path(city.bake));
+    };
+    const core::MapCollision one = exported({Vec3{0, 0, 0}});
+    const core::MapCollision both = exported({Vec3{0, 0, 0}, Vec3{0, 3093066.0f, 0}});
+    double top = -1e30;
+    for (const auto& t : both.triangles) top = std::max({top, t.a.y, t.b.y, t.c.y});
+    CHECK(!one.triangles.empty());
+    CHECK(both.triangles.size() == one.triangles.size());
+    CHECK(top < 10);
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
+    test_off_world_objects();
     test_room_terrain_holes();
     test_outside_floor_left();
     test_outside_floor_grounded();

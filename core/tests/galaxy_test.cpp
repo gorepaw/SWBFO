@@ -703,8 +703,44 @@ void test_heroic(const char* id, size_t count, const char* done) {
 }
 } // namespace
 
+// Every planet's and instance world's collision (with the assets made) lies on
+// it: each triangle's corners within 16 km of its middle along x and z and
+// 8 km of 0 in height, and World::top() under 4 km, so it bounds what's
+// built there. A wall Galaxies' Tatooine snapshot placed 3,093 km up, in Mos
+// Entha, made Tatooine's top() 3,093,074 m; a Talus bank terminal 35,000 km
+// out of its shed's cell put triangles there too.
+void test_worlds_in_bounds() {
+    const auto root = repo_root();
+    const GalaxyConfig galaxy = load_galaxy(root / "game" / "hubs" / "galaxy.ini");
+    std::set<std::filesystem::path> bakes;
+    for (const PlanetConfig& planet : galaxy.planets) bakes.insert(planet.bake);
+    for (const InstanceConfig& instance : galaxy.instances) bakes.insert(instance.bake);
+    for (const std::filesystem::path& bake : bakes) {
+        const std::filesystem::path file = map_collision_path(bake);
+        if (!std::filesystem::exists(file) || !std::filesystem::exists(bake.string() + ".r32")) {
+            std::printf("(%s: not made here: unchecked)\n", bake.filename().string().c_str());
+            continue;
+        }
+        size_t off = 0;
+        for (const MapCollision::Triangle& t : load_map_collision(file).triangles) {
+            for (const Vec3& v : {t.a, t.b, t.c}) {
+                if (!(std::abs(v.x) <= 16384 && std::abs(v.z) <= 16384 && std::abs(v.y) <= 8192)) {
+                    if (off++ < 3) std::printf("%s: a triangle at (%g, %g, %g)\n", bake.filename().string().c_str(), v.x, v.y, v.z);
+                    break;
+                }
+            }
+        }
+        if (off > 0) std::printf("%s: %zu triangles off the world\n", bake.filename().string().c_str(), off);
+        CHECK(off == 0);
+        const double top = load_world(bake)->top();
+        if (!(top < 4000)) std::printf("%s: top() %g m\n", bake.filename().string().c_str(), top);
+        CHECK(top < 4000);
+    }
+}
+
 int main() {
     try {
+        test_worlds_in_bounds();
         test_port_range();
         test_starships_between_planets();
         test_instances();

@@ -771,6 +771,10 @@ def run(steps, log_dir):
 # the air, over 0.3 m above the terrain with nothing drawn under it
 # (outside_floor_grounded): Jabba's palace's 400 x 610 m floor held people up
 # to 40 m over the dunes round it (bug report 180).
+# swgtool export-city 18: snapshot objects placed off the planet by mistakes
+# in Galaxies' data (swg::off_world: Mos Entha's wall 3,093 km up, a Talus
+# bank terminal 35,000 km out of its shed) are left out; Tatooine's collision
+# had the wall's box, so World::top() there was 3,093,074 m.
 # bf2tool export-vehicle 10: Battlefront's beams (the spider droid's, the
 # fighter tanks' and gunships' turrets, the space maps' ship turrets) written
 # as beams out to their ordnance's Range, with BeamTime (bug report 168).
@@ -786,7 +790,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 11, "bf2tool export-effects": 7,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 5, "swgtool": 1,
-                   "swgtool export-city": 17, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 18, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 4, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole

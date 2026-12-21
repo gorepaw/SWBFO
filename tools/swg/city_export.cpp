@@ -1531,6 +1531,14 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         });
     };
     const auto place = [&](const SnapshotNode& node, bool recruiter, int inside, int cell) -> bool {
+        // Placed off the planet by a mistake in Galaxies' data (off_world):
+        // left out. Its collision made World::top() on Tatooine 3,093 km.
+        if (off_world(node.position)) {
+            ++skipped["placed off the world"];
+            log << std::format("  off the world: {} {} at ({}, {}, {})\n", node.id, node.template_name,
+                               node.position.x, node.position.y, node.position.z);
+            return false;
+        }
         SharedObjectTemplate look;
         try {
             look = templates.shared(node.template_name);

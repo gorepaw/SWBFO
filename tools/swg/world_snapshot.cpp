@@ -1,5 +1,6 @@
 #include "swg/world_snapshot.h"
 
+#include <cmath>
 #include <stdexcept>
 
 #include "swg/iff.h"
@@ -60,6 +61,14 @@ std::vector<SnapshotNode> parse_world_snapshot(std::span<const uint8_t> bytes) {
         }
     }
     return nodes;
+}
+
+bool off_world(Vec3 position) {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
+        return true;
+    }
+    return std::abs(position.x) > snapshot_world_reach || std::abs(position.z) > snapshot_world_reach ||
+           std::abs(position.y) > snapshot_height_reach;
 }
 
 } // namespace swbfo::swg
