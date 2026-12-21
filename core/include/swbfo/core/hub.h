@@ -357,6 +357,9 @@ public:
     // The last battles' telemetry, oldest first (also recorded in the
     // server's store, if it has one).
     const std::vector<MatchTelemetry>& telemetry() const { return telemetry_; }
+    // The city battle's ground being worked out ahead of its bots, from its
+    // warning on (null: no battle).
+    const NavWarmup* city_warmup() const { return city_run_ ? city_run_->warmup.get() : nullptr; }
 
     std::function<void(const std::string&)> log;
     // Loads the world a battle on a battlefield is fought in, on another
@@ -569,10 +572,18 @@ private:
         std::shared_ptr<NavGrid> ground;  // its area's (posts reached)
         std::unique_ptr<CityBots> bots;
         double players_near_at = -1e9;  // now_ a player was last near it
+        // Its bots' ground worked out ahead, from its warning on (on threads
+        // of its own; their grids share it, bots started again too), and
+        // whether that's been told to the log.
+        std::unique_ptr<NavWarmup> warmup;
+        bool warmup_told = false;
     };
     // The bots' looks and loadouts, given each as it joins (server_.on_join).
     std::map<std::string, std::pair<PlayerProfile, BotLoadouts>> city_bot_profiles_;
     std::optional<CityRun> city_run_;
+    // Warmups of battles over before they were done (NavWarmup::stop), let
+    // go once they are: waiting would hold up the hub's loop for a route.
+    std::vector<std::unique_ptr<NavWarmup>> city_warmups_ending_;
     // The next one's posts being worked out on a thread of their own (its
     // town, its area's grid, the plan, and what calls it off).
     struct CityPlanning {

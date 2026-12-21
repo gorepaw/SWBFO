@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <atomic>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -131,8 +132,23 @@ public:
     // it), and every pocket and climb it found anywhere: something there
     // changed (was destroyed, or stands again). Worked out again as needed.
     void forget(double min_x, double max_x, double min_z, double max_z) const;
-    // Tiles worked out so far.
+    // Tiles worked out so far (here, or copied: from its store, or installed).
     size_t tiles_built() const { return built_; }
+    // Tiles it worked out itself (not copied), its guide's too.
+    size_t tiles_worked_out() const { return worked_out_ + (guide_ ? guide_->tiles_worked_out() : 0); }
+
+    // Ground worked out once for grids made alike (the same world,
+    // battlefield, body and settings: a city battle's planner, its bots'
+    // grid, and the warming before it goes live, NavWarmup): the tiles one
+    // works out, the others copy, and the climbs one finds (walks_up), the
+    // others know; its guide's too. Safe to share between threads.
+    class Store;
+    static std::shared_ptr<Store> make_store();
+    // Shares `store` from now on (none: shares nothing). The first grid to
+    // share a store makes it its own kind; one unlike that (another
+    // battlefield's, or other settings) isn't let in: false. A grid that
+    // builds apart (build_apart) or forgets (forget) leaves its store.
+    bool share(std::shared_ptr<Store> store) const;
 
     // From now on it works nothing out itself, and may be read from several
     // threads at once (a battle's bots, thinking on a few): where it hasn't
@@ -180,7 +196,10 @@ private:
     Tile& tile(int x, int z) const;  // the tile holding cell (x, z), worked out if it isn't yet
     void want_tile(size_t index) const;
     Tile& tile_of(Node node) const;
-    void build(Tile& tile, int tile_x, int tile_z) const;
+    void build(Tile& tile, int tile_x, int tile_z) const;  // its ground (no search scratch space)
+    std::vector<double> likeness() const;  // what grids sharing a store must have alike
+    NavGrid& guide() const;  // guide_, made if it isn't yet
+    std::shared_ptr<Store> guide_store() const;  // its store's guide's (none without a store)
     float height(Node node) const;
     uint8_t flags(Node node) const;
     Cell cell_of(Node node) const;
@@ -188,6 +207,11 @@ private:
     // (x, z) from cell `source`: the highest it can reach (a step up, or up
     // a slope rising toward it, or any way down). -1 if none.
     Node land(int x, int z, float from, Cell source) const;
+    // land, for a soldier on surface `source` (in cell `at`) stepping
+    // (dx, dz) (each -1 to 1): remembered (but not on a grid that builds
+    // apart). A search asks it the same of each surface again and again,
+    // and a drop's checks look at the world all round.
+    Node land_from(Node source, Cell at, int dx, int dz) const;
     // Whether a soldier at height `from` in cell `source`, walking toward
     // the middle of cell (x, z), gets there at `to_height` (remembered).
     bool walks_up(Cell source, double from, int x, int z, double to_height) const;
@@ -234,6 +258,8 @@ private:
     mutable std::unordered_map<uint64_t, bool> climbs_;  // walks_up's answers
     mutable std::unordered_map<uint64_t, bool> leads_back_;  // landings found to lead back, by 2 m square and height
     mutable size_t built_ = 0;
+    mutable size_t worked_out_ = 0;
+    mutable std::shared_ptr<Store> store_;  // shared (share), if any
     mutable uint32_t search_ = 0;
     // build_apart: what its readers share besides the tiles.
     mutable bool apart_ = false;
@@ -254,8 +280,10 @@ class RoutePlanner {
 public:
     // `world` must outlive the planner. `threads`: workers (at least one),
     // each grid's `settings` those of the grid its routes are for.
+    // With `store`, its grids share it (NavGrid::share): ground worked out
+    // ahead (NavWarmup), or by grids before.
     RoutePlanner(const World& world, const Battlefield& field, int threads = 1,
-                 const NavGrid::Settings& settings = {});
+                 const NavGrid::Settings& settings = {}, std::shared_ptr<NavGrid::Store> store = nullptr);
     ~RoutePlanner();
     RoutePlanner(const RoutePlanner&) = delete;
     RoutePlanner& operator=(const RoutePlanner&) = delete;
@@ -306,6 +334,7 @@ private:
     const World& world_;
     Battlefield field_;
     NavGrid::Settings settings_;
+    std::shared_ptr<NavGrid::Store> store_;
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Request> waiting_;
@@ -336,6 +365,44 @@ private:
     uint32_t forgets_ = 0;  // how many times forget() was called
     Perf perf_;
     bool stop_ = false;
+    std::vector<std::thread> threads_;
+};
+
+// A battlefield's ground worked out ahead of its bots (a city battle's, in
+// its minute's warning, so their first routes don't wait seconds on it),
+// on threads of its own, into a store their grids share (NavGrid::share):
+// the routes asked for (each staging point to each post: the first they'll
+// want), longest first, as find_path works them out, for the tiles they
+// cross (their guide's too) and the climbs on them. Not every tile: a big
+// town's guide tiles alone took 40 s on two threads, most never searched.
+// A route from a grid sharing the store is the one a grid of its own finds.
+// Destroyed, it stops, after the routes being worked out then.
+class NavWarmup {
+public:
+    // `world` must outlive it.
+    NavWarmup(const World& world, const Battlefield& field, const NavGrid::Settings& settings,
+              std::vector<std::pair<Vec3, Vec3>> routes, int threads = 2);
+    ~NavWarmup();
+    NavWarmup(const NavWarmup&) = delete;
+    NavWarmup& operator=(const NavWarmup&) = delete;
+
+    const std::shared_ptr<NavGrid::Store>& store() const { return store_; }
+    bool done() const { return finished_.load() == threads_.size(); }
+    // Starts no more routes (done once those being worked out are).
+    void stop() { stop_ = true; }
+    // When done: how long it took (s), and the routes worked out.
+    double seconds() const { return seconds_.load(); }
+    size_t routes_done() const { return routes_done_.load(); }
+
+private:
+    void work(const World& world, const Battlefield& field, const NavGrid::Settings& settings);
+
+    std::shared_ptr<NavGrid::Store> store_;
+    std::vector<std::pair<Vec3, Vec3>> routes_;
+    std::atomic<bool> stop_{false};
+    std::atomic<size_t> next_{0}, routes_done_{0}, finished_{0};
+    std::atomic<double> seconds_{0};
+    std::chrono::steady_clock::time_point began_;
     std::vector<std::thread> threads_;
 };
 

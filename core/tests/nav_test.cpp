@@ -909,6 +909,91 @@ void test_keren_keeps_dry_if_present() {
     }
 }
 
+// A city battle's ground worked out ahead (NavWarmup, in its minute's
+// warning): a grid sharing its store plans Tyrena's far routes with
+// nothing left to work out but the search, and finds the same routes as a
+// grid of its own, cold. (Cold, a town's first far route took 7 to 20 s,
+// two thirds of it building tiles, on the planner's one thread.) A bot
+// spawning a few meters off its staging point works out next to nothing
+// either. A grid of another battlefield isn't let in. Skipped without
+// Corellia's terrain.
+void test_warmed_routes_if_present() {
+    if (!std::filesystem::exists("game/hubs/galaxy.ini")) {
+        std::printf("warmed: no galaxy here, skipped\n");
+        return;
+    }
+    const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
+    const PlanetConfig* corellia = galaxy.find("Corellia");
+    if (corellia == nullptr || !std::filesystem::exists(corellia->bake.string() + ".r32")) {
+        std::printf("warmed: no Corellia terrain here, skipped\n");
+        return;
+    }
+    const HubConfig hub = load_hub(corellia->hub);
+    const auto tyrena = std::find_if(hub.towns.begin(), hub.towns.end(), [](const HubTown& t) { return t.name == "Tyrena"; });
+    CHECK(tyrena != hub.towns.end());
+    if (tyrena == hub.towns.end()) return;
+    const auto world = load_world(corellia->bake);
+    const Vec3 center{tyrena->center.x, world->terrain().height_at(tyrena->center.x, tyrena->center.z), tyrena->center.z};
+    const CityPostPlan plan = plan_city_posts(*world, tyrena->name, center, tyrena->radius, 0, {}, tyrena->battle_posts,
+                                              tyrena->battle_staging);
+    const Battlefield ground = city_battle_ground(center, city_area_radius(tyrena->radius), {});
+    // The staging point north of the river to the posts across it, west
+    // and north-west (Galaxies x z), each by a bridge.
+    const auto staging = std::find_if(plan.staging.begin(), plan.staging.end(),
+                                      [](const Vec3& v) { return std::abs(v.x - 5269) < 1 && std::abs(v.z + 2153) < 1; });
+    CHECK(staging != plan.staging.end());
+    if (staging == plan.staging.end()) return;
+    std::vector<std::pair<Vec3, Vec3>> routes;
+    for (const CommandPost& post : plan.posts) {
+        if (post.shown_name() == "Tyrena West" || post.shown_name() == "Tyrena North-West Outskirts") {
+            routes.push_back({*staging, post.position});
+        }
+    }
+    CHECK(routes.size() == 2);
+    const auto timed = [](const NavGrid& grid, Vec3 from, Vec3 to, double& seconds) {
+        const auto began = std::chrono::steady_clock::now();
+        auto path = grid.find_path(from, to);
+        seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return path;
+    };
+    const auto same = [](const std::vector<Vec3>& a, const std::vector<Vec3>& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](Vec3 p, Vec3 q) {
+                   return p.x == q.x && p.y == q.y && p.z == q.z;
+               });
+    };
+    NavWarmup warmup(*world, ground, city_navigation_settings(), routes, 2);
+    for (int i = 0; i < 6000 && !warmup.done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(warmup.done() && warmup.routes_done() == routes.size());
+    std::printf("warmed: Tyrena's two routes worked out ahead in %.2f s\n", warmup.seconds());
+    for (const auto& [from, to] : routes) {
+        const NavGrid cold(*world, ground, MoveParams{}, city_navigation_settings());
+        const NavGrid warm(*world, ground, MoveParams{}, city_navigation_settings());
+        CHECK(warm.share(warmup.store()));
+        double cold_s = 0, warm_s = 0;
+        const auto cold_path = timed(cold, from, to, cold_s);
+        const auto warm_path = timed(warm, from, to, warm_s);
+        std::printf("warmed: %.0f m away, cold %.2f s (%zu tiles worked out), warmed %.2f s (%zu of %zu)\n",
+                    std::hypot(to.x - from.x, to.z - from.z), cold_s, cold.tiles_worked_out(), warm_s,
+                    warm.tiles_worked_out(), warm.tiles_built());
+        CHECK(same(cold_path, warm_path));
+        CHECK(cold.tiles_worked_out() > 100 && warm.tiles_worked_out() == 0);
+        CHECK(warm_s < cold_s * 0.6);
+        // Spawned 3 m off it: its route's tiles are all there, near enough.
+        const NavGrid beside(*world, ground, MoveParams{}, city_navigation_settings());
+        beside.share(warmup.store());
+        const auto path = beside.find_path(from + Vec3{3, 0, 0}, to);
+        CHECK(!path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) < 1);
+        CHECK(beside.tiles_worked_out() * 10 < cold.tiles_worked_out());
+    }
+    // Another battlefield's grid (the same ground, bigger), or other settings: not let in.
+    Battlefield wider = ground;
+    wider.max_x += 50;
+    const NavGrid other(*world, wider, MoveParams{}, city_navigation_settings());
+    CHECK(!other.share(warmup.store()));
+    const NavGrid plain(*world, ground, MoveParams{}, NavGrid::Settings{.clearance = 0.3});
+    CHECK(!plain.share(warmup.store()));
+}
+
 } // namespace
 
 // A grid that builds apart (the one a battle's bots think with, on a few
@@ -1013,5 +1098,6 @@ int main() {
     test_theed_keeps_dry_if_present();
     test_tyrena_keeps_dry_if_present();
     test_keren_keeps_dry_if_present();
+    test_warmed_routes_if_present();
     return swbfo::test::finish("nav_test");
 }

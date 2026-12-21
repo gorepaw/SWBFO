@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -18,7 +20,11 @@ namespace swbfo::core {
 // A tile's cells, rows along +Z, and their surfaces: cell i's are
 // [first[i], first[i + 1]), top down. Then the search scratch space for the
 // surfaces: `visit` says which search last touched one; g, parent and closed
-// are only meaningful when it's the current one.
+// are only meaningful when it's the current one. And where a soldier on
+// each lands stepping each of the 8 ways (land_from), as found: the
+// surface's place in the cell there, -1 none, -2 not looked yet (made when
+// first wanted). Shared: the ground is its store's tile (copied from it, or
+// the one it took), whose landings it shares (`landings`, once looked up).
 struct NavGrid::Tile {
     static constexpr int count = tile_size * tile_size;
     std::array<uint16_t, count + 1> first{};
@@ -29,9 +35,82 @@ struct NavGrid::Tile {
     std::vector<int64_t> parent;
     std::vector<uint32_t> visit;
     std::vector<uint8_t> closed;
+    std::vector<int8_t> lands;
+    bool shared = false;
+    std::atomic<int8_t>* landings = nullptr;
+};
+
+// Shared ground (NavGrid::share): what the grids sharing it have alike
+// (empty: none has shared it yet), each tile as worked out (ground only, no
+// scratch space), where each tile's surfaces land each way (Tile::lands)
+// as any grid found it (read and written by several at once, without a
+// lock: an answer is the same whoever finds it), the climbs found, and the
+// guide's own store.
+class NavGrid::Store {
+public:
+    std::mutex mutex;
+    std::vector<double> likeness;
+    std::vector<std::shared_ptr<const Tile>> tiles;
+    std::unique_ptr<std::atomic<std::atomic<int8_t>*>[]> landings;
+    std::unordered_map<uint64_t, bool> climbs;
+    std::shared_ptr<Store> guide;
+
+    ~Store() {
+        for (size_t i = 0; landings && i < tiles.size(); ++i) {
+            delete[] landings[i].load();
+        }
+    }
+    // Tile `index`'s landings (made, none found yet, if they weren't).
+    std::atomic<int8_t>* landings_of(size_t index) {
+        std::atomic<int8_t>* known = landings[index].load(std::memory_order_acquire);
+        if (known != nullptr) {
+            return known;
+        }
+        const size_t count = find(index)->height.size() * 8;
+        auto* made = new std::atomic<int8_t>[count];
+        for (size_t i = 0; i < count; ++i) {
+            made[i].store(-2, std::memory_order_relaxed);
+        }
+        if (landings[index].compare_exchange_strong(known, made, std::memory_order_acq_rel)) {
+            return made;
+        }
+        delete[] made;  // (another grid's came first)
+        return known;
+    }
+
+    std::shared_ptr<const Tile> find(size_t index) {
+        std::lock_guard lock(mutex);
+        return index < tiles.size() ? tiles[index] : nullptr;
+    }
+    // Whether it took it (it hadn't one).
+    bool put(size_t index, const Tile& built) {
+        auto ground = std::make_shared<Tile>();
+        ground->first = built.first;
+        ground->height = built.height;
+        ground->flags = built.flags;
+        ground->cell = built.cell;
+        for (uint8_t& f : ground->flags) {
+            f &= uint8_t(~pocket_bit);
+        }
+        std::lock_guard lock(mutex);
+        if (index < tiles.size() && !tiles[index]) {
+            tiles[index] = std::move(ground);
+            return true;
+        }
+        return false;
+    }
 };
 
 namespace {
+
+// A tile's search scratch space, for its surfaces.
+void add_scratch(std::vector<float>& g, std::vector<int64_t>& parent, std::vector<uint32_t>& visit,
+                 std::vector<uint8_t>& closed, size_t nodes) {
+    g.resize(nodes);
+    parent.resize(nodes);
+    visit.assign(nodes, 0);
+    closed.resize(nodes);
+}
 
 // The part of a battlefield the grid needs: where soldiers may be.
 Battlefield area_of(const Battlefield& field) {
@@ -119,9 +198,13 @@ void NavGrid::forget(double min_x, double max_x, double min_z, double max_z) con
         for (uint8_t& f : tiles_[idx]->flags) {
             f &= uint8_t(~pocket_bit);
         }
+        tiles_[idx]->lands.clear();  // (some into tiles worked out again)
+        tiles_[idx]->shared = false;
+        tiles_[idx]->landings = nullptr;
     }
     climbs_.clear();
     leads_back_.clear();
+    store_.reset();  // (the others' ground is the old ground)
     if (guide_) guide_->forget(min_x, max_x, min_z, max_z);
     if (apart_) {
         // Asked for again, as they're wanted.
@@ -133,6 +216,7 @@ void NavGrid::forget(double min_x, double max_x, double min_z, double max_z) con
 
 void NavGrid::build_apart() const {
     apart_ = true;
+    store_.reset();
     asked_.assign(tiles_.size(), 0);
 }
 
@@ -219,11 +303,111 @@ NavGrid::Tile& NavGrid::tile(int x, int z) const {
     }
     if (!slot) {
         slot = std::make_unique<Tile>();
-        build(*slot, tx, tz);
+        if (const std::shared_ptr<const Tile> ground = store_ ? store_->find(idx) : nullptr) {
+            slot->first = ground->first;
+            slot->height = ground->height;
+            slot->flags = ground->flags;
+            slot->cell = ground->cell;
+            slot->shared = true;
+        } else {
+            build(*slot, tx, tz);
+            ++worked_out_;
+            if (store_) {
+                slot->shared = store_->put(idx, *slot);
+            }
+        }
+        add_scratch(slot->g, slot->parent, slot->visit, slot->closed, slot->height.size());
         built_indices_.push_back(idx);
         ++built_;
     }
     return *slot;
+}
+
+std::shared_ptr<NavGrid::Store> NavGrid::make_store() { return std::make_shared<Store>(); }
+
+std::vector<double> NavGrid::likeness() const {
+    std::vector<double> out{x0_,
+                            z0_,
+                            double(width_),
+                            double(depth_),
+                            settings_.cell,
+                            settings_.clearance,
+                            settings_.slope_margin,
+                            settings_.inside_reach,
+                            move_.radius,
+                            move_.height,
+                            move_.step_up,
+                            move_.headroom,
+                            move_.max_slope_degrees,
+                            move_.run_speed,
+                            move_.ground_accel,
+                            move_.gravity,
+                            area_.min_x,
+                            area_.max_x,
+                            area_.min_z,
+                            area_.max_z,
+                            double(area_.boundaries.size()),
+                            double(area_.capital_ships.size()),
+                            double(area_.death_regions.size()),
+                            double(area_.damage_regions.size()),
+                            double(barriers_.size())};
+    for (const Barrier& b : barriers_) {
+        for (const Vec3& c : b.corners) {
+            out.push_back(c.x);
+            out.push_back(c.z);
+        }
+    }
+    return out;
+}
+
+bool NavGrid::share(std::shared_ptr<Store> store) const {
+    if (store && !apart_) {
+        const std::vector<double> mine = likeness();
+        std::lock_guard lock(store->mutex);
+        if (store->likeness.empty()) {
+            store->likeness = mine;
+            store->tiles.resize(tiles_.size());
+            store->landings = std::make_unique<std::atomic<std::atomic<int8_t>*>[]>(tiles_.size());
+        } else if (store->likeness != mine) {
+            store.reset();  // another kind of grid's
+        }
+    } else {
+        store.reset();
+    }
+    if (store != store_) {
+        for (const size_t idx : built_indices_) {  // (another store's ground, or none)
+            tiles_[idx]->shared = false;
+            tiles_[idx]->landings = nullptr;
+        }
+    }
+    store_ = std::move(store);
+    if (guide_) {
+        guide_->share(guide_store());
+    }
+    return store_ != nullptr;
+}
+
+std::shared_ptr<NavGrid::Store> NavGrid::guide_store() const {
+    if (!store_) {
+        return nullptr;
+    }
+    std::lock_guard lock(store_->mutex);
+    if (!store_->guide) {
+        store_->guide = make_store();
+    }
+    return store_->guide;
+}
+
+NavGrid& NavGrid::guide() const {
+    if (!guide_) {
+        Settings coarse = settings_;
+        coarse.cell = guide_cell;
+        Battlefield ground = area_;
+        ground.barriers = barriers_;
+        guide_ = std::make_unique<NavGrid>(world_, ground, move_, coarse);
+        guide_->share(guide_store());
+    }
+    return *guide_;
 }
 
 NavGrid::Tile& NavGrid::tile_of(Node node) const {
@@ -362,11 +546,6 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
         }
     }
     tile.first[Tile::count] = uint16_t(tile.height.size());
-    const size_t nodes = tile.height.size();
-    tile.g.resize(nodes);
-    tile.parent.resize(nodes);
-    tile.visit.assign(nodes, 0);
-    tile.closed.resize(nodes);
 }
 
 NavGrid::Node NavGrid::land(int x, int z, float from, Cell source) const {
@@ -472,6 +651,53 @@ NavGrid::Node NavGrid::land(int x, int z, float from, Cell source) const {
     return -1;
 }
 
+NavGrid::Node NavGrid::land_from(Node source, Cell at, int dx, int dz) const {
+    const int x = at.x + dx, z = at.z + dz;
+    Tile& st = tile_of(source);
+    const size_t s = size_t(source & ((1 << node_bits) - 1));
+    if (apart_ || !inside(x, z)) {
+        return land(x, z, st.height[s], at);  // (read from several threads: nothing written)
+    }
+    if (st.lands.empty()) {
+        st.lands.assign(st.height.size() * 8, int8_t(-2));
+    }
+    const int way = (dz + 1) * 3 + (dx + 1);
+    int8_t& known = st.lands[s * 8 + size_t(way > 4 ? way - 1 : way)];
+    if (known == -1) {
+        return -1;
+    }
+    const int tx = x >> tile_bits, tz = z >> tile_bits;
+    const int i = local(x, z, tile_bits);
+    if (known >= 0) {
+        // (Its tile there: worked out when this was found, and not
+        // forgotten since, or this would be too.)
+        return make_node(tx, tz, tiles_[size_t(tz) * size_t(tiles_x_) + size_t(tx)]->first[size_t(i)] + known);
+    }
+    // Found by a grid sharing its store, from and into the same ground.
+    std::atomic<int8_t>* theirs = nullptr;
+    if (store_ && st.shared) {
+        if (st.landings == nullptr) {
+            st.landings = store_->landings_of(size_t(source >> node_bits));
+        }
+        const Tile& there = tile(x, z);
+        if (there.shared) {
+            theirs = &st.landings[s * 8 + size_t(way > 4 ? way - 1 : way)];
+            const int8_t found = theirs->load(std::memory_order_relaxed);
+            if (found != -2) {
+                known = found;
+                return found < 0 ? -1 : make_node(tx, tz, there.first[size_t(i)] + found);
+            }
+        }
+    }
+    const Node landed = land(x, z, st.height[s], at);
+    known = landed < 0 ? int8_t(-1)
+                       : int8_t(int(landed & ((1 << node_bits) - 1)) - int(tile_of(landed).first[size_t(i)]));
+    if (theirs != nullptr) {
+        theirs->store(known, std::memory_order_relaxed);
+    }
+    return landed;
+}
+
 bool NavGrid::walks_up(Cell source, double from, int x, int z, double to_height) const {
     // Remembered by the cells, the way and the starting height (1/16 m).
     const uint64_t key = (uint64_t(uint16_t(source.x)) << 48) | (uint64_t(uint16_t(source.z)) << 32) |
@@ -483,6 +709,13 @@ bool NavGrid::walks_up(Cell source, double from, int x, int z, double to_height)
             lock.lock();  // (read from several threads)
         }
         if (const auto known = climbs_.find(key); known != climbs_.end()) {
+            return known->second;
+        }
+    }
+    if (store_) {  // (not building apart: it left its store)
+        std::lock_guard lock(store_->mutex);
+        if (const auto known = store_->climbs.find(key); known != store_->climbs.end()) {
+            climbs_.emplace(key, known->second);
             return known->second;
         }
     }
@@ -502,6 +735,10 @@ bool NavGrid::walks_up(Cell source, double from, int x, int z, double to_height)
         state = simulate_move(state, input, world_, move_, 1.0 / 30);
         made_it = std::hypot(end.x - state.position.x, end.z - state.position.z) < 0.25 &&
                   std::abs(state.position.y - to_height) < 0.3;
+    }
+    if (store_) {
+        std::lock_guard lock(store_->mutex);
+        store_->climbs.emplace(key, made_it);
     }
     std::unique_lock lock(apart_mutex_, std::defer_lock);
     if (apart_) {
@@ -620,8 +857,7 @@ bool NavGrid::clear_line(Vec3 a, Vec3 b) const {
         if (c.x == at.x && c.z == at.z) {
             continue;
         }
-        const float from = height(previous);
-        const Node next = land(c.x, c.z, from, at);
+        const Node next = land_from(previous, at, c.x - at.x, c.z - at.z);
         const uint8_t f = flags(next);
         if (!(f & walkable_bit) || ((f & barrier_bit) && !(flags(previous) & barrier_bit))) {
             return false;
@@ -637,8 +873,8 @@ bool NavGrid::clear_line(Vec3 a, Vec3 b) const {
             return false;
         }
         const bool diagonal = c.x != at.x && c.z != at.z;
-        if (diagonal && (!(flags(land(c.x, at.z, from, at)) & walkable_bit) ||
-                         !(flags(land(at.x, c.z, from, at)) & walkable_bit))) {
+        if (diagonal && (!(flags(land_from(previous, at, c.x - at.x, 0)) & walkable_bit) ||
+                         !(flags(land_from(previous, at, 0, c.z - at.z)) & walkable_bit))) {
             return false;
         }
         previous = next;
@@ -763,13 +999,7 @@ std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
 }
 
 std::optional<std::vector<Vec3>> NavGrid::guided_route(Vec3 from, Vec3 to, size_t most, bool* ran_out_too) const {
-    if (!guide_) {
-        Settings coarse = settings_;
-        coarse.cell = guide_cell;
-        Battlefield ground = area_;
-        ground.barriers = barriers_;
-        guide_ = std::make_unique<NavGrid>(world_, ground, move_, coarse);
-    }
+    guide();
     // (Its route's corners, straight lines between them clear on its cells:
     // stretches this grid walks out with little search, a long one in
     // pieces.)
@@ -951,7 +1181,6 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most,
                 return result;
             }
             const float g = t.g[slot(current)];
-            const float level = t.height[slot(current)];
             const auto reach = [&](Node next, Node parent, Cell at, double step, uint8_t entered) {
                 Tile& nt = touch(next);
                 if (nt.closed[slot(next)]) {
@@ -983,13 +1212,12 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most,
                             continue;
                         }
                         const Node previous = (index << node_bits) | n;
-                        const float there = pt.height[size_t(n)];
                         const Cell source{px, pz};
-                        if (land(here.x, here.z, there, source) != current) {
+                        if (land_from(previous, source, -dx, -dz) != current) {
                             continue;
                         }
-                        if (diagonal && (!(flags(land(here.x, pz, there, source)) & walkable_bit) ||
-                                         !(flags(land(px, here.z, there, source)) & walkable_bit))) {
+                        if (diagonal && (!(flags(land_from(previous, source, -dx, 0)) & walkable_bit) ||
+                                         !(flags(land_from(previous, source, 0, -dz)) & walkable_bit))) {
                             continue;
                         }
                         reach(previous, current, source, step, flags(current));
@@ -1004,14 +1232,14 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most,
                     const int nx = here.x + dx, nz = here.z + dz;
                     const bool diagonal = dx != 0 && dz != 0;
                     const double step = diagonal ? cell * std::numbers::sqrt2 : cell;
-                    const Node next = land(nx, nz, level, here);
+                    const Node next = land_from(current, here, dx, dz);
                     const uint8_t f = flags(next);
                     if (!(f & walkable_bit)) {
                         continue;
                     }
                     // No cutting corners past a blocked cell.
-                    if (diagonal && (!(flags(land(nx, here.z, level, here)) & walkable_bit) ||
-                                     !(flags(land(here.x, nz, level, here)) & walkable_bit))) {
+                    if (diagonal && (!(flags(land_from(current, here, dx, 0)) & walkable_bit) ||
+                                     !(flags(land_from(current, here, 0, dz)) & walkable_bit))) {
                         continue;
                     }
                     reach(next, current, Cell{nx, nz}, step, f);
@@ -1192,8 +1420,9 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most,
     return path;
 }
 
-RoutePlanner::RoutePlanner(const World& world, const Battlefield& field, int threads, const NavGrid::Settings& settings)
-    : world_(world), field_(field), settings_(settings) {
+RoutePlanner::RoutePlanner(const World& world, const Battlefield& field, int threads, const NavGrid::Settings& settings,
+                           std::shared_ptr<NavGrid::Store> store)
+    : world_(world), field_(field), settings_(settings), store_(std::move(store)) {
     const size_t count = size_t(std::max(1, threads));
     threads_.reserve(count);
     for (size_t i = 0; i < count; ++i) {
@@ -1303,6 +1532,7 @@ RoutePlanner::Perf RoutePlanner::take_perf() {
 void RoutePlanner::work(size_t) {
     // Its own grid, worked out where its searches go.
     NavGrid grid(world_, field_, MoveParams{}, settings_);
+    grid.share(store_);
     uint32_t forgotten = 0;
     bool tiles_turn = true;  // tiles and routes in turn, when both wait
     for (;;) {
@@ -1404,6 +1634,48 @@ void RoutePlanner::work(size_t) {
             done_[request.ticket] = std::move(path);
         }
     }
+}
+
+NavWarmup::NavWarmup(const World& world, const Battlefield& field, const NavGrid::Settings& settings,
+                     std::vector<std::pair<Vec3, Vec3>> routes, int threads)
+    : store_(NavGrid::make_store()), routes_(std::move(routes)), began_(std::chrono::steady_clock::now()) {
+    // Longest first: those likeliest to need the guide, and the slowest.
+    std::stable_sort(routes_.begin(), routes_.end(), [](const auto& a, const auto& b) {
+        return std::hypot(a.second.x - a.first.x, a.second.z - a.first.z) >
+               std::hypot(b.second.x - b.first.x, b.second.z - b.first.z);
+    });
+    const int count = std::max(1, threads);
+    threads_.reserve(size_t(count));
+    for (int i = 0; i < count; ++i) {
+        threads_.emplace_back([this, &world, field, settings] { work(world, field, settings); });
+    }
+}
+
+NavWarmup::~NavWarmup() {
+    stop_ = true;
+    for (std::thread& thread : threads_) {
+        thread.join();
+    }
+}
+
+void NavWarmup::work(const World& world, const Battlefield& field, const NavGrid::Settings& settings) {
+    try {
+        for (size_t i = next_++; i < routes_.size() && !stop_; i = next_++) {
+            // A grid for each (its tiles copied from the store, or worked
+            // out into it): no more kept here than one route's.
+            const NavGrid grid(world, field, MoveParams{}, settings);
+            grid.share(store_);
+            grid.find_path(routes_[i].first, routes_[i].second);
+            ++routes_done_;
+        }
+    } catch (const std::exception&) {
+        // Nothing more worked out ahead, then: the grids work it out as they go.
+    }
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count();
+    double was = seconds_.load();
+    while (took > was && !seconds_.compare_exchange_weak(was, took)) {
+    }
+    ++finished_;
 }
 
 } // namespace swbfo::core

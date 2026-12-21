@@ -3861,10 +3861,13 @@ BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& w
     }
 }
 
-void BotPlayers::navigate_on(const Battlefield& field, const NavGrid::Settings& settings) {
+void BotPlayers::navigate_on(const Battlefield& field, const NavGrid::Settings& settings,
+                             std::shared_ptr<NavGrid::Store> store) {
     field_ = field;
     nav_settings_ = settings;
+    nav_store_ = std::move(store);
     navigation_ = std::make_shared<NavGrid>(world_, field, MoveParams{}, settings);
+    navigation_->share(nav_store_);
     grids_.assign(1, navigation_);
     for (const auto& player : players_) player->bot.set_navigation(navigation_);
 }
@@ -3908,7 +3911,7 @@ void BotPlayers::plan_routes_apart(int threads) {
     if (!field_ || simulated_clock_ || planner_) {
         return;
     }
-    planner_ = std::make_shared<RoutePlanner>(world_, *field_, threads, nav_settings_);
+    planner_ = std::make_shared<RoutePlanner>(world_, *field_, threads, nav_settings_, nav_store_);
     // One grid for all their thinking, its tiles from the planner: around
     // the posts first, where they'll look as soon as they've spawned.
     navigation_->build_apart();
@@ -3930,7 +3933,9 @@ void BotPlayers::think_on(int threads) {
     }
     const bool one_grid = navigation_ && navigation_->builds_apart();
     while (!one_grid && grids_.size() < count) {
-        grids_.push_back(field_ ? std::make_shared<NavGrid>(world_, *field_, MoveParams{}, nav_settings_) : nullptr);
+        auto grid = field_ ? std::make_shared<NavGrid>(world_, *field_, MoveParams{}, nav_settings_) : nullptr;
+        if (grid) grid->share(nav_store_);
+        grids_.push_back(std::move(grid));
     }
     for (size_t i = 0; i < players_.size(); ++i) {
         players_[i]->group = i % count;

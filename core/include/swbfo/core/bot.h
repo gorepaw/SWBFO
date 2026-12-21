@@ -530,7 +530,11 @@ public:
     // ground they walk and route over, `field`'s (the battle's area), as a
     // match's bots do theirs, routed with `settings` (a city battle's:
     // city_navigation_settings). Call before plan_routes_apart and think_on.
-    void navigate_on(const Battlefield& field, const NavGrid::Settings& settings = {});
+    // With `store`, their grids share it (NavGrid::share): the ground worked
+    // out before they came (NavWarmup, in the battle's warning), or by bots
+    // before them.
+    void navigate_on(const Battlefield& field, const NavGrid::Settings& settings = {},
+                     std::shared_ptr<NavGrid::Store> store = nullptr);
     void update(double now);
     void disconnect();
     // A player taking a bot's place (a battle of their queue already going):
@@ -585,6 +589,7 @@ private:
     const World& world_;
     std::optional<Battlefield> field_;           // the battlefield's (for grids of the thinking threads')
     NavGrid::Settings nav_settings_;             // ... and how they route (navigate_on's)
+    std::shared_ptr<NavGrid::Store> nav_store_;  // ... and the ground their grids share, if any
     std::shared_ptr<BotSeats> seats_;
     std::shared_ptr<RoutePlanner> planner_;
     std::vector<std::shared_ptr<const NavGrid>> grids_;  // each thinking thread's (the first: navigation_)

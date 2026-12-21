@@ -35,6 +35,11 @@ double area_radius_for(const HubTown& town) { return city_area_radius(town.radiu
 constexpr int city_bots_per_side = 8;
 constexpr double city_bots_margin = 300;
 constexpr double city_bots_linger = 120;
+// Threads working out a battle's ground ahead of its bots (NavWarmup): two
+// get a big town's (Theed's) done in 37 to 49 s of its minute's warning.
+constexpr int city_warmup_threads = 2;
+// Threads working out their routes once they've come (RoutePlanner).
+constexpr int city_planner_threads = 2;
 
 std::string lower(std::string_view text) {
     std::string out(text);
@@ -56,6 +61,7 @@ Hub::CityPlanning::~CityPlanning() {
 }
 
 void Hub::update_city_battle() {
+    std::erase_if(city_warmups_ending_, [](const std::unique_ptr<NavWarmup>& w) { return w->done(); });
     if (city_planning_ && city_planning_->plan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         begin_city_battle();
     }
@@ -70,6 +76,11 @@ void Hub::update_city_battle() {
             if (now_ - city_run_->looked >= 1.0) {
                 city_run_->looked = now_;
                 hide_city_people();  // the crowd wandering in
+                if (city_run_->warmup && !city_run_->warmup_told && city_run_->warmup->done()) {
+                    city_run_->warmup_told = true;
+                    say(std::format("city battle: ground worked out ahead in {:.1f} s ({} routes)",
+                                    city_run_->warmup->seconds(), city_run_->warmup->routes_done()));
+                }
             }
             update_city_bots();
         }
@@ -244,6 +255,21 @@ void Hub::begin_city_battle() {
         grid = std::make_shared<NavGrid>(world_, ground);
     }
     city_run_ = CityRun{index, {}, -1e9, std::move(grid)};
+    if (const CityBattle* battle = server_.city_battle()) {
+        // Its bots' ground (as start_city_bots has it), worked out in the
+        // minute's warning: the routes from each staging point to each
+        // post, the first they'll want. Cold, a town's first far route took
+        // 7 to 20 s on the planner's one thread, and the bots stood waiting.
+        const CityBattleSetup& s = battle->setup();
+        Battlefield ground = city_battle_ground(s.center, s.area_radius, server_.city_ships());
+        ground.name = s.town_name + " battle";
+        std::vector<std::pair<Vec3, Vec3>> routes;
+        for (const Vec3& from : s.staging) {
+            for (const CommandPost& post : s.posts) routes.push_back({from, post.position});
+        }
+        city_run_->warmup =
+            std::make_unique<NavWarmup>(world_, ground, city_navigation_settings(), std::move(routes), city_warmup_threads);
+    }
     last_city_town_ = index;
     plan_next_city_battle();  // (an admin's, in the next slot's town: another for that)
     hide_city_people();
@@ -340,14 +366,17 @@ void Hub::start_city_bots() {
     // Their ground (city_battle_ground), deep water dear on it.
     Battlefield ground = city_battle_ground(setup.center, setup.area_radius, server_.city_ships());
     ground.name = setup.town_name + " battle";
-    bots->players->navigate_on(ground, city_navigation_settings());
+    bots->players->navigate_on(ground, city_navigation_settings(),
+                               city_run_->warmup ? city_run_->warmup->store() : nullptr);
     // In the hub's own loop (links that don't stand alone: tests), its clock
     // is theirs: a slow pass caught them up by the real seconds it took, and
     // a test runs far faster than that, so they all timed out.
     if (!network_.independent_links()) bots->players->set_simulated_clock(true);
     if (network_.independent_links()) {
-        // On a thread of their own, routes worked out apart, as a battle's.
-        bots->players->plan_routes_apart(1);
+        // On a thread of their own, routes worked out apart, as a battle's,
+        // on two threads: all 32 asking at once as it goes live, Theed's
+        // warmed routes were all worked out in 5.5 s (10.4 s on one).
+        bots->players->plan_routes_apart(city_planner_threads);
         CityBots* shared = bots.get();
         bots->thread = std::thread([shared, began = now_] {
             using clock = std::chrono::steady_clock;
@@ -382,6 +411,10 @@ void Hub::restore_city_people() {
     city_run_->bots.reset();
     city_bot_profiles_.clear();
     for (const uint32_t entity : city_run_->hidden) server_.set_npc_hidden(entity, false);
+    if (city_run_->warmup && !city_run_->warmup->done()) {
+        city_run_->warmup->stop();
+        city_warmups_ending_.push_back(std::move(city_run_->warmup));
+    }
     say(std::format("city battle: {} people back in {}", city_run_->hidden.size(),
                     config_.towns[std::min(city_run_->town, config_.towns.size() - 1)].name));
     city_run_.reset();

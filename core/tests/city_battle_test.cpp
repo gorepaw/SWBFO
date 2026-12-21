@@ -2938,7 +2938,18 @@ void test_hub_bots() {
         for (const uint16_t f : server.city_battle()->state().fighters) n += f;
         return n;
     };
-    // Forming: no bots yet.
+    // Forming: no bots yet, but their ground worked out for them, on
+    // threads of its own: each staging point's route to each post (in a
+    // real town, the minute's warning is about what that takes).
+    CHECK(hub.city_warmup() != nullptr);
+    if (hub.city_warmup() == nullptr) return;
+    for (int i = 0; i < 3000 && !hub.city_warmup()->done(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(server.city_battle()->state().phase == CityPhase::forming);
+    CHECK(hub.city_warmup()->done());
+    CHECK(hub.city_warmup()->routes_done() ==
+          server.city_battle()->setup().staging.size() * server.city_battle()->setup().posts.size());
     run(5);
     CHECK(fighters() == 0);
     // Live: eight a side, fighting (Pat on a side too, picked for them).
