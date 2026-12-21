@@ -273,6 +273,15 @@ struct WeaponDef {
     double bolt_speed = 300;         // ordnance Velocity, m/s
     double bolt_gravity = 1;         // ordnance Gravity, a multiple of world gravity
     double bolt_life = 0.8;          // ordnance LifeSpan, seconds
+    // A Battlefront beam (BeamTime: its ordnance's LifeSpan; the spider
+    // droid's, the hover tanks' turret lasers, the beam turrets'): a bolt
+    // that reaches bolt_speed * bolt_life in a moment and no further, drawn
+    // from its gun to what it hit for this many seconds. 0: not a beam.
+    double beam_time = 0;
+    // How far bots and automated guns shoot it, where that's short of its
+    // reach: a beam's MaxRange (Battlefront's AI range, 150 m for the
+    // vehicles' beams, which reach 500 m). 0: as far as it reaches.
+    double ai_range = 0;
     // Damage falling off with flight time: after DamageTransitionDelay
     // seconds it falls, over DamageTransitionPeriod, to DamageFinalDamage
     // (times PersonScale). The E-11's: 60 to 40 after 0.4 s (some 120 m);

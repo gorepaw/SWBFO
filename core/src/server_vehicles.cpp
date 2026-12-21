@@ -217,7 +217,7 @@ void GameServer::update_vehicles(double dt) {
                 if (!disabled && cls.loadout.weapons[0]) {
                     const WeaponDef& w = *cls.loadout.weapons[0];
                     const Vec3 eye = vehicle_to_world(v.state.position, v.state.yaw, cls.eye);
-                    const double w_range = w.bolt_speed * w.bolt_life;
+                    const double w_range = w.ai_range > 0 ? w.ai_range : w.bolt_speed * w.bolt_life;
                     // Automated guns are a hazard, not a wall (playnotes: no
                     // getting close to a capital ship): a shorter reach than
                     // a manned gun's, a scatter, a slower rate and lighter bolts.
@@ -284,6 +284,7 @@ void GameServer::update_vehicles(double dt) {
                             bolt.velocity = dir * w.bolt_speed;
                             bolt.life = w.bolt_life;
                             bolt.gravity = 0;
+                            bolt.fresh = w.beam_time > 0;
                             bolts_.push_back(bolt);
                             v.auto_cooldown = std::max(auto_turret_min_delay, w.shot_delay * auto_turret_delay_factor);
                         }

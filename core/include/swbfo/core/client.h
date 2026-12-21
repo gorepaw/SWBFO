@@ -397,6 +397,8 @@ public:
     // Other characters' bolts in flight, moved on from the newest snapshot.
     // (Own bolts come from take_shots(), the moment they're fired.)
     std::vector<net::BoltState> bolts(double now) const;
+    // The same, where the newest snapshot had them (a beam's start).
+    const std::vector<net::BoltState>& sent_bolts() const { return bolts_; }
     // Shots this client fired since the last call, predicted: draw them now.
     std::vector<Shot> take_shots();
     // Hits and kills since the last call.

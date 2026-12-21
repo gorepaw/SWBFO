@@ -1052,6 +1052,72 @@ MaxDamage = 1000
     std::filesystem::remove_all(dir);
 }
 
+// Bug report 168: the dwarf spider droid's beam, as export-vehicle writes it
+// (Battlefront's own order: the STAP's cannon on fire, the beam on the
+// secondary). The beam is a beam (BeamTime), reaches its ordnance's 500 m
+// (bots shoot it at its MaxRange, 150), and the secondary fires it.
+void test_beam_weapon() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_beam_test";
+    std::filesystem::create_directories(dir / "test_spider");
+    std::ofstream(dir / "test_spider" / "test_spider.ini") << R"([vehicle]
+Name = test_spider
+Kind = walker
+MaxHealth = 20000.0
+MaxSpeed = 3.0
+EyePointOffset = 0.0 8.0 0.0
+PitchLimits = -20.0 20.0
+YawLimits = -90.0 90.0
+Bounds = -7.8 0 -2.1 7.8 12.5 4.5
+
+[weapon]
+Name = cis_weap_hover_stap_cannon
+Projectile = bolt
+ShotDelay = 0.25
+HeatPerShot = 0.15
+HeatRecoverRate = 0.28
+MaxRange = 60
+MaxDamage = 250
+Velocity = 300
+LifeSpan = 2
+
+[weapon]
+Name = cis_weap_walk_spider_beam
+Projectile = bolt
+ShotDelay = 2.0
+MaxRange = 150
+MaxDamage = 3000
+VehicleScale = 0.5
+Gravity = 1.0
+LifeSpan = 0.75
+Velocity = 5000
+Gravity = 0
+LifeSpan = 0.1000
+BeamTime = 0.75
+)";
+    const VehicleClass spider = load_vehicle_class(dir / "test_spider" / "test_spider.ini");
+    std::filesystem::remove_all(dir);
+    CHECK(spider.loadout.weapons[0] && spider.loadout.weapons[1]);
+    const WeaponDef& cannon = *spider.loadout.weapons[0];
+    const WeaponDef& beam = *spider.loadout.weapons[1];
+    CHECK(cannon.name == "cis_weap_hover_stap_cannon" && cannon.beam_time == 0 && cannon.ai_range == 0);
+    CHECK(beam.name == "cis_weap_walk_spider_beam" && near(beam.beam_time, 0.75) && near(beam.ai_range, 150));
+    CHECK(near(beam.bolt_speed * beam.bolt_life, 500, 1e-6) && beam.bolt_gravity == 0 && near(beam.damage, 3000));
+
+    // The secondary button fires the beam (slot 1), from the spider.
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    World world(flat);
+    MoveState driven;
+    driven.vehicle = 0;
+    reset_loadout(driven, spider.loadout, CharacterStats{});
+    MoveInput press;
+    press.sequence = 1;
+    press.yaw = driven.yaw;
+    press.buttons = MoveInput::secondary;
+    const std::vector<VehicleClass> classes{spider};
+    const auto shot = simulate_character(driven, press, true, world, Loadout{}, CharacterStats{}, dt, classes);
+    CHECK(shot.has_value() && shot->weapon == 1 && (shot->origin - vehicle_muzzle(driven, spider)).length() < 1e-9);
+}
+
 // A flyer: landed, it lifts off with the jump button (not the throttle),
 // flies at its speeds where it's pointed, climbs with its nose up, stays off
 // the ground, and lands low, slow and level with the throttle back, or with
@@ -1890,6 +1956,7 @@ int main() {
     test_bot_flies();
     test_bot_flies_round_rocks();
     test_turret();
+    test_beam_weapon();
     test_flyer();
     test_flyer_city_hull();
     test_flyer_real_city_hulls();

@@ -547,6 +547,8 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.bolt_speed = s.number("Velocity", w.bolt_speed);
     w.bolt_gravity = s.number("Gravity", w.bolt_gravity);
     w.bolt_life = s.number("LifeSpan", w.bolt_life);
+    w.beam_time = w.projectile == Projectile::bolt ? std::max(0.0, s.number("BeamTime", 0)) : 0.0;
+    w.ai_range = w.beam_time > 0 ? std::max(0.0, s.number("MaxRange", 0)) : 0.0;
     w.damage_transition_delay = s.number("DamageTransitionDelay", 0);
     w.damage_transition_period = s.number("DamageTransitionPeriod", 0);
     if (const double final_damage = s.number("DamageFinalDamage", -1); final_damage >= 0) {

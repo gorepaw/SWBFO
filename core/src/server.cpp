@@ -3545,6 +3545,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         bolt.ricochets = weapon.projectile == Projectile::bolt ? weapon.ricochets : 0;
         bolt.pierces = weapon.projectile == Projectile::bolt ? weapon.pierces : 0;
         bolt.aimed = shot.aimed;
+        bolt.fresh = weapon.beam_time > 0;
         bolts_.push_back(bolt);
     }
 }
@@ -3775,6 +3776,10 @@ void GameServer::advance_bolts() {
     });
     std::erase_if(bolts_, [&](Bolt& bolt) {
         const WeaponDef& def = bolt.def;
+        if (bolt.fresh) {
+            bolt.fresh = false;  // (a beam: seen leaving its gun first)
+            return false;
+        }
         bolt.life -= dt;
         // A thrown lightsaber: flown by update_saber_throw (J5c).
         if (bolt.def.projectile == Projectile::saber) return bolt.life <= 0;
@@ -3807,7 +3812,9 @@ void GameServer::advance_bolts() {
                 bolt.velocity += bolt.velocity * (def.bolt_acceleration * dt / speed);
             }
         }
-        const Vec3 to = from + bolt.velocity * dt;
+        // A beam reaches as far as its file says and no further: its last
+        // step only what's left of its life (a bolt's may overshoot a step).
+        const Vec3 to = from + bolt.velocity * (def.beam_time > 0 ? std::clamp(bolt.life + dt, 0.0, dt) : dt);
         // The first thing along the way: the world (shut doors too), someone
         // where the shooter saw them, or a living health/ammo droid.
         // Bouncing grenades pass people by.

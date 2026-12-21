@@ -149,6 +149,10 @@ void add_bolt_look(godot::Dictionary& entry, const core::WeaponDef& w) {
     entry["flash_light_radius"] = w.flash_light_radius;
     entry["flash_light_duration"] = w.flash_light_duration;
     entry["fire_sound"] = godot::String::utf8(w.fire_sound.c_str());
+    // A beam (bug report 168): drawn from its gun to what it hits, for
+    // beam_time seconds, as far as beam_reach.
+    entry["beam_time"] = w.beam_time;
+    entry["beam_reach"] = w.bolt_speed * w.bolt_life;
     entry["ordnance_sound"] = godot::String::utf8(w.ordnance_sound.c_str());
     entry["bounce_sound"] = godot::String::utf8(w.bounce_sound.c_str());
     // What fired it, for how its soldier moves (a throw, a placing, a shot)
@@ -3220,7 +3224,10 @@ godot::Array SwbfoClient::get_bolts() const {
     godot::Array out;
     if (client()) {
         const auto remotes = client()->remotes();
-        for (const core::net::BoltState& bolt : client()->bolts(now())) {
+        const std::vector<core::net::BoltState>& sent = client()->sent_bolts();
+        const std::vector<core::net::BoltState> moved = client()->bolts(now());
+        for (size_t index = 0; index < moved.size(); ++index) {
+            const core::net::BoltState& bolt = moved[index];
             godot::Dictionary entry;
             entry["id"] = int64_t(bolt.id);
             entry["owner"] = int64_t(bolt.owner);
@@ -3262,6 +3269,11 @@ godot::Array SwbfoClient::get_bolts() const {
                                                                      : "grenade";
             const core::WeaponDef* weapon = core::weapon_in_slot(*owner_def, slot);
             add_bolt_look(entry, weapon != nullptr ? *weapon : core::WeaponDef{});
+            if (weapon != nullptr && weapon->beam_time > 0 && index < sent.size()) {
+                // A beam: where it was sent (first, its gun's), not moved on
+                // (at its pace, a frame's guess is metres out).
+                entry["position"] = to_godot(sent[index].position);
+            }
             out.push_back(entry);
         }
     }

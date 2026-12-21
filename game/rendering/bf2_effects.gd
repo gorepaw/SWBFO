@@ -36,6 +36,7 @@ var _bursts: Array = []    # [{node, age, duration}]
 var _flashes: Array = []   # [{node, light, age, mesh_life, light_life, light_energy}]
 var _scorches: Array = []  # [{node, material, age}]
 var _trails: Array = []    # detached trails fading out: [{node, age, duration}]
+var _beams: Array = []     # beams drawn (spawn_beam), thinning away: [{node, age, duration, core, glow}]
 var _attached: Array = []  # attached trails (attach_trail's holders), paced by _pace
 var _pace_wait := 0.0
 
@@ -111,6 +112,21 @@ func update(delta: float) -> void:
 			if is_instance_valid(node):
 				node.queue_free()
 			_trails.remove_at(i)
+	for i in range(_beams.size() - 1, -1, -1):
+		var beam: Dictionary = _beams[i]
+		beam["age"] = float(beam["age"]) + delta
+		var node: Node3D = beam["node"]
+		var left := 1.0 - float(beam["age"]) / float(beam["duration"])
+		if left <= 0.0 or not is_instance_valid(node):
+			if is_instance_valid(node):
+				node.queue_free()
+			_beams.remove_at(i)
+			continue
+		for part: String in ["core", "glow"]:
+			var mesh := node.get_node_or_null(part.capitalize()) as Node3D
+			if mesh != null:
+				var width := float(beam[part]) * sqrt(left)
+				mesh.scale = Vector3(width, width, mesh.scale.z)
 	_pace_wait -= delta
 	if _pace_wait <= 0.0:
 		_pace_wait = PACE_EVERY
@@ -174,7 +190,7 @@ static func pace_fps(p: CPUParticles3D, distance: float, pixels_per_m: float) ->
 
 
 func clear() -> void:
-	for list: Array in [_bursts, _flashes, _scorches, _trails]:
+	for list: Array in [_bursts, _flashes, _scorches, _trails, _beams]:
 		for item: Dictionary in list:
 			for key: String in ["node", "light"]:
 				if item.has(key) and is_instance_valid(item[key]):
@@ -260,6 +276,29 @@ func _make_projectile(look: Dictionary) -> Node3D:
 	style_bolt(pivot, look)
 	_parent.add_child(pivot)
 	return pivot
+
+
+# A beam (bug report 168: the spider droid's, the hover tanks' turret lasers,
+# the beam turrets'): Battlefront's laser drawn whole from its gun to what it
+# hit, there for its ordnance's LifeSpan (beam_time), thinning away.
+func spawn_beam(from: Vector3, to: Vector3, look: Dictionary) -> void:
+	var length := from.distance_to(to)
+	if length < 0.05:
+		return
+	var styled := look.duplicate()
+	styled["kind"] = "bolt"
+	var pivot := make_projectile(styled)
+	pivot.position = (from + to) * 0.5
+	var forward := (to - from) / length
+	pivot.basis = Basis.looking_at(forward, Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT)
+	var widths := {}
+	for part: String in ["core", "glow"]:
+		var mesh := pivot.get_node_or_null(part.capitalize()) as Node3D
+		widths[part] = mesh.scale.x if mesh != null else 0.0
+		if mesh != null:
+			mesh.scale.z = length  # (the mesh is a metre long, about its middle)
+	_beams.append({"node": pivot, "age": 0.0, "duration": maxf(0.05, float(look.get("beam_time", 0.5))),
+			"core": widths["core"], "glow": widths["glow"]})
 
 
 func style_bolt(pivot: Node3D, look: Dictionary) -> void:

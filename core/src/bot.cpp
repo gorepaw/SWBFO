@@ -2529,7 +2529,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     // is a copy: it must outlive the loop (it was a temporary, gone when the
     // loop ended, and its target read freed memory: swbfo_balance crashed).
     const GameClient::Remote* target = nullptr;
-    double target_distance = std::max(skill_.fire_range, weapon.bolt_speed * weapon.bolt_life);
+    double target_distance = std::max(skill_.fire_range, weapon.ai_range > 0 ? weapon.ai_range : weapon.bolt_speed * weapon.bolt_life);
     const std::vector<GameClient::Remote> remotes = client.remotes();
     // A flyer only within 250 m (Battlefront's MaxRange for the ground
     // vehicles' cannons) from a ground vehicle (turrets and flyers are made
@@ -2846,7 +2846,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                 const double off = std::hypot((turn - std::clamp(turn, cls.yaw_min, cls.yaw_max)) * std::cos(double(me.pitch)),
                                               double(aim_pitch_at) - nose_pitch);
                 bears = off * prey_distance < (vehicle ? 4.0 : 1.5) &&
-                        prey_distance < std::min(weapon.bolt_speed * weapon.bolt_life, vehicle ? 1e9 : 120.0) &&
+                        prey_distance < std::min(weapon.ai_range > 0 ? weapon.ai_range : weapon.bolt_speed * weapon.bolt_life, vehicle ? 1e9 : 120.0) &&
                         (marking || now - target_since_ >= skill_.reaction) &&
                         (marking ? clear_to_part(world, eye, prey->state.position + Vec3{0, 1.2, 0},
                                                  client.city_fleet()->field().destructibles[size_t(mark_part)], mark_part)

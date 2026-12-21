@@ -220,6 +220,7 @@ const CITY_DOOR_REACH := 150.0  # m from us someone still opens a door we'd see
 var _city_fleet_key := ""  # what's drawn: each ship's side and place
 var _own_bolts: Array = []
 var _remote_bolts := {}
+var _remote_beams := {}  # others' beams drawn, by bolt id (each once: _remote_beam)
 var _kills := 0
 var _deaths := 0
 var _hits := 0
@@ -3895,7 +3896,13 @@ func _update_bolts(delta: float) -> void:
 			if _audio != null:
 				_audio.play_2d(str(shot.get("fire_sound", "")),
 						shot_volume * (OWN_VEHICLE_FIRE_VOLUME if riding else 1.0))
+		var beam := float(shot.get("beam_time", 0.0)) > 0.0
 		for direction: Vector3 in dirs:
+			if beam:
+				# (From its barrel where the gun has one: the vehicle's eye is in its body.)
+				var barrel: Variant = _vehicles.fire_point(origin, direction) if riding else null
+				_draw_beam(origin, direction, shot, barrel if barrel != null else origin + offset, true)
+				continue
 			var node := _effects.make_projectile(shot)
 			var velocity: Vector3 = direction * float(shot.get("bolt_speed", 300.0))
 			var bolt := {"node": node, "position": origin, "velocity": velocity, "life": float(shot.get("bolt_life", 0.8)),
@@ -3951,6 +3958,11 @@ func _update_bolts(delta: float) -> void:
 			continue
 		var id := int(bolt["id"])
 		seen[id] = true
+		if float(bolt.get("beam_time", 0.0)) > 0.0:
+			if not _remote_beams.has(id):
+				_remote_beams[id] = true
+				_remote_beam(bolt)
+			continue
 		if not _remote_bolts.has(id):
 			var start := _bolt_start(bolt)
 			var node := _effects.make_projectile(bolt)
@@ -3977,6 +3989,9 @@ func _update_bolts(delta: float) -> void:
 		_npc_specials.update_spits(spits, _camera.global_position, _audio, delta)
 	if _thrown_sabers != null:
 		_thrown_sabers.update(sabers, _soldier_of, _audio, delta)
+	for id: int in _remote_beams.keys():
+		if not seen.has(id):
+			_remote_beams.erase(id)
 	for id: int in _remote_bolts.keys():
 		if not seen.has(id):
 			var entry: Dictionary = _remote_bolts[id]
@@ -4033,6 +4048,35 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 	if bolt["kind"] != "grenade":
 		_effects.spawn_muzzle_flash(muzzle, bolt["velocity"], bolt)
 	return {"origin": origin, "offset": muzzle - origin}
+
+
+# A beam (bug report 168: the spider droid's, the hover tanks' turret lasers,
+# the beam turrets'), as Battlefront draws it: at once, from its gun to what
+# it hits along `direction` from `origin` (where the server fires it) or as
+# far as it reaches, held there for its beam_time, not a bolt that's gone in
+# a frame. Ours (`own`) stops at what our bolts would hit as we see it.
+func _draw_beam(origin: Vector3, direction: Vector3, look: Dictionary, from: Vector3, own: bool) -> void:
+	var end := origin + direction * maxf(1.0, float(look.get("beam_reach", 150.0)))
+	var t: float = _client.raycast(origin, end)
+	if own:
+		var hit := _drawn_target_hit(origin, end)
+		if hit >= 0.0 and (t < 0.0 or hit < t):
+			t = hit
+	if t >= 0.0:
+		end = origin + (end - origin) * t
+	_effects.spawn_beam(from, end, look)
+
+
+# Someone else's beam, the first time its bolt is seen (the server sends it
+# where it leaves the gun, then it's gone in a few ticks): its sound and its
+# line from the gun.
+func _remote_beam(bolt: Dictionary) -> void:
+	var velocity: Vector3 = bolt["velocity"]
+	if velocity.length_squared() < 1e-6:
+		return
+	var start := _bolt_start(bolt)
+	var origin: Vector3 = start["origin"]
+	_draw_beam(origin, velocity.normalized(), bolt, origin + (start["offset"] as Vector3), false)
 
 
 # Your own melee swing's sound: a lightsaber's its shot's (its combo's states
@@ -4529,6 +4573,7 @@ func _arrive() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	_remote_bolts.clear()
+	_remote_beams.clear()
 	if _thrown_sabers != null:
 		_thrown_sabers.clear()
 	for bolt: Dictionary in _own_bolts:

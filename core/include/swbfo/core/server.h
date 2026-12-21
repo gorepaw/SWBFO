@@ -1580,6 +1580,10 @@ private:
         double rewind = 0;   // ticks: targets are tested this far in the past
         bool resting = false;  // a grenade that stopped bouncing
         bool touched = false;  // a grenade that's hit something (its timer may start then)
+        // A beam (WeaponDef::beam_time) fired this tick: sent where it
+        // leaves its gun in this tick's snapshot, so others draw it from
+        // there; it moves from the next.
+        bool fresh = false;
         // A placed mine or trap at rest: seconds until it's armed (or a
         // trap's next shot), and the shots its trap has left.
         double wait = 0;

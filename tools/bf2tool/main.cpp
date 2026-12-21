@@ -521,9 +521,22 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
         }
     }
     if (beam) {
-        // Near instant, to its weapon's range (later lines win).
-        const double range = std::atof(weapon.get("MaxRange").value_or("150").c_str());
-        out << std::format("Velocity = 1500\nGravity = 0\nLifeSpan = {:.3f}\n", std::max(50.0, range) / 1500);
+        // Near instant (later lines win). A true beam (Battlefront's "beam"
+        // ordnance: the vehicles' and turrets' beams) reaches its ordnance's
+        // Range (500 m for com_weap_veh_beam_ord; its weapon's MaxRange, 150,
+        // is only how far its AI shoots) in a tenth of a second, and is
+        // drawn from its gun to what it hit for its ordnance's LifeSpan
+        // (BeamTime: 0.75 s); its Gravity is nothing to it. A fat ray (the
+        // Geonosian turret's) goes to its weapon's range as a bolt.
+        const bool true_beam = ordnance.base == "beam";
+        const auto range_text = true_beam ? ordnance.get("Range") : std::nullopt;
+        const double range =
+            std::max(50.0, std::atof(range_text.value_or(weapon.get("MaxRange").value_or("150")).c_str()));
+        const double speed = true_beam ? std::max(1500.0, range / 0.1) : 1500.0;
+        out << std::format("Velocity = {:g}\nGravity = 0\nLifeSpan = {:.4f}\n", speed, range / speed);
+        if (true_beam) {
+            out << "BeamTime = " << std::max(0.05, std::atof(ordnance.get("LifeSpan").value_or("0.5").c_str())) << "\n";
+        }
     }
     for (const char* key : {"OrdnanceSound", "CollisionOtherSound"}) {
         if (const auto value = ordnance.get(key)) {
