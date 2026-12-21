@@ -12,6 +12,8 @@
 #      street E:/shots/me_ imported_assets/terrain/tatooine hubs/mos_eisley.ini 3500 -4800 rodian
 #   godot --path game --script res://tools/site_screens.gd -- scenic <out_prefix> <bake> <hub.ini> <x> <z> [settle_s]
 #   godot --path game --script res://tools/site_screens.gd -- prep <db> <species> <gender> [<bake> <hub.ini> <x> <z>]
+#   godot --path game --script res://tools/site_screens.gd -- city <out_prefix> <bake> <hub.ini> <x> <z> <town> [seconds] [side]
+#      city E:/shots/cor_ imported_assets/terrain/corellia hubs/coronet.ini -150 -4440 coronet 240 1
 #
 # Our character's outfit: `prep` makes it in a database of its own (then
 # quits); dress it there (its items and loadouts), and give that database
@@ -34,6 +36,13 @@
 #         it), kept only where the world's raycast finds the view clear and
 #         the camera off the ground. 26 of them, or SWBFO_SHOTS_FRAMES (the
 #         tour is seeded, so the first N are always the same views).
+# city:   a city battle in the open world (docs/CITY_BATTLES.md): a hosted
+#         world (its host an admin) starts one in `town` (/citybattle; one
+#         word, a town's name or its start), takes `side` once it's live
+#         (0 Rebellion, 1 Empire, 2 Republic, 3 Separatists), then frames its
+#         fights as a battle run does, the capital ships over the town every
+#         fifth shot, and our own soldier with the game's camera and HUD now
+#         and then. Fighters are the battle's (pvp_side), not the townsfolk.
 # street: the game as it's played: third person, the HUD and markers on, a
 #         character of `species` (dressed as SWBFO_SHOTS_DB has it); turns to
 #         face the people around, then around where the view is open.
@@ -59,6 +68,12 @@ var _queued := false
 var _live_at := -1.0
 var _show_hud := false
 var _own_shots := 0
+var _town := ""
+var _asked_at := -1.0
+var _picked := false
+var _here := false  # the planet's battle is in our town
+var _next_try := 0.0
+var _misses := 0  # shots that found no view (the next tries another kind)
 
 
 func _initialize() -> void:
@@ -97,12 +112,20 @@ func _initialize() -> void:
 		_show_hud = true
 		if a.size() > 7:
 			_settle = float(a[7])
-	if _mode == "world" or _mode == "street" or _mode == "scenic":
-		cfg["hub"] = a[3]
+	if _mode == "city":
+		cfg["bot"] = "conquest"  # (the client's bot plays our soldier: it moves, fights)
+		_town = a[6].replace("_", " ")  # (mos_espa: one argument for "Mos Espa")
+		_settle = 20.0
+		if a.size() > 7:
+			_seconds = float(a[7])
+		if a.size() > 8:
+			_side = int(a[8])
+	if _mode == "world" or _mode == "street" or _mode == "scenic" or _mode == "city":
+		cfg["hub"] = a[3] if _mode != "city" else _city_hub(a[3], _town)
 		cfg["spawn"] = Vector2(float(a[4]), float(a[5]))
 		cfg["solo"] = true
 		cfg["db"] = _out + "world.sqlite"  # (its own: runs side by side share nothing)
-		if _mode != "street" and a.size() > 6:
+		if _mode != "street" and _mode != "city" and a.size() > 6:
 			_settle = float(a[6])
 		for suffix: String in ["", "-wal", "-shm"]:
 			if OS.get_environment("SWBFO_SHOTS_DB") == "":
@@ -153,7 +176,7 @@ func _process(delta: float) -> bool:
 		_hide_hud(_session)
 	var client: Object = _session.get_client() if _session else null
 	if client == null or not client.is_spawned():
-		if _t > 180:
+		if _t > (480 if _mode == "city" else 180):  # (a hosted galaxy loads for minutes)
 			print("never spawned")
 			quit(1)
 		return false
@@ -164,7 +187,9 @@ func _process(delta: float) -> bool:
 			print("prepared")
 			quit(0)
 		return false
-	if _mode == "world" or _mode == "street" or _mode == "scenic":
+	if _mode == "city":
+		_city_step(client)
+	elif _mode == "world" or _mode == "street" or _mode == "scenic":
 		if _t >= _settle:
 			_busy = true
 			if _mode == "world":
@@ -194,6 +219,247 @@ func _process(delta: float) -> bool:
 		if _live_at >= 0 and _t > _live_at + _seconds:
 			quit(0)
 	return false
+
+
+# City mode: the planet's hub as a copy of our own beside the shots, its
+# other battle towns left out (dungeons' people stay), so its battle is in
+# ours (or, for a town that isn't the planet's own, in ours or the planet's).
+# Its file paths made absolute (they're the hub file's folder's).
+func _city_hub(hub_rel: String, town: String) -> String:
+	var src := ProjectSettings.globalize_path("res://" + hub_rel)
+	var dir := src.get_base_dir()
+	var keys := ["Town", "Spawns", "LootTables", "Quests", "Resources", "Schematics", "Battlefield"]
+	var want := town.to_lower().replace(" ", "_")
+	var lines: PackedStringArray = []
+	for line: String in FileAccess.get_file_as_string(src).split("\n"):
+		var at := line.find(" = ")
+		var key := line.substr(0, at).strip_edges() if at > 0 else ""
+		if key == "BattlefieldsFrom":
+			# Inlined: the other hub's Battlefield paths are read against this
+			# file's folder (the space battles give a big town its capital ships).
+			var other := dir.path_join(line.substr(at + 3).strip_edges())
+			# (As hub.cpp's load_hub_ini takes them: these keys, in order.)
+			var in_hub := false
+			for o: String in FileAccess.get_file_as_string(other).split("\n"):
+				if o.begins_with("["):
+					in_hub = o.strip_edges() == "[hub]"
+				if not in_hub:
+					continue
+				var o_at := o.find(" = ")
+				var o_key := o.substr(0, o_at).strip_edges() if o_at > 0 else ""
+				if o_key == "Battlefield":
+					lines.append("Battlefield = " + other.get_base_dir().path_join(o.substr(o_at + 3).strip_edges()).simplify_path())
+				elif o_key in ["Sides", "TeamSize", "QueueTime", "ReturnDelay"]:
+					lines.append(o.strip_edges())
+			continue
+		if key in keys:
+			var value := line.substr(at + 3).strip_edges()
+			if key == "Town" and not value.begins_with("dungeons/") and not value.get_file().get_basename().begins_with(want):
+				continue
+			if not value.is_absolute_path():
+				line = "%s = %s" % [key, dir.path_join(value)]
+		lines.append(line)
+	var out := _out + "hub.ini"
+	var f := FileAccess.open(out, FileAccess.WRITE)
+	f.store_string("\n".join(lines))
+	f.close()
+	return out
+
+
+# City mode, each frame: start the battle, take a side once it's live, then a
+# shot every 1.7 s until `seconds` have passed.
+func _city_step(client: Object) -> void:
+	if _t < _settle:
+		return
+	if _asked_at < 0:
+		_asked_at = _t
+	var cb: Dictionary = client.get_city_battle()
+	var phase := str(cb.get("phase", ""))
+	var town := str(cb.get("town", ""))
+	if _t - _asked_at > 900 and not _picked:
+		print("never got a live battle in ", _town, " (", town, " ", phase, ")")
+		quit(1)
+	# A planet always has one battle on: one elsewhere is ended (three sides
+	# knocked out), then ours asked for until it's the one that starts.
+	if not _here:
+		if phase != "ended" and town.to_lower().begins_with(_town.to_lower()):
+			_here = true
+			print("the battle is in ", town)
+		elif _t >= _next_try:
+			_next_try = _t + 3.0
+			if phase == "live" and town != "":
+				print("ending the battle in ", town)
+				for out: String in ["2", "3", "4"]:
+					client.send_chat("/citybattle out " + out)
+				_next_try = _t + 10.0
+			elif phase != "forming":
+				client.send_chat("/citybattle " + _town)
+		return
+	if phase != "live":
+		return
+	if not _picked:
+		_picked = true
+		_live_at = _t
+		client.service(30, "", _side, 0)  # (net::ServiceRequest::battle_side)
+		print("live in ", cb.get("town", "?"), "; picked side ", _side)
+		_next_battle_shot = _t + 12.0  # (the fight under way, and us in it)
+		return
+	# Our soldier in the fight (the spawn screen's choice), again after each death.
+	var bui: Object = _session.get("_battle_ui")
+	if bui != null and bool(bui.call("is_choosing_spawn", client)) and _t >= _next_try:
+		_next_try = _t + 3.0
+		# A post on the ground nearest the battle's middle, not the first held
+		# (often the capital ship's hangar, far from the fight: few fighters
+		# near enough for the client to know of).
+		var mid: Vector3 = cb.get("center", Vector3.ZERO)
+		var city: Dictionary = bui.call("city_spawn", client)
+		var choices: Array = bui.call("_city_choices", city) if not city.is_empty() else []
+		var pick := -1
+		var pick_d := INF
+		for i: int in choices.size():
+			var choice: Dictionary = choices[i]
+			if not bool(choice["held"]) or bool(choice.get("aboard", false)):
+				continue
+			var at: Vector3 = choice["position"]
+			var d := Vector2(at.x - mid.x, at.z - mid.z).length()
+			if d < pick_d:
+				pick_d = d
+				pick = i
+		if pick >= 0:
+			bui.set("spawn_post", pick)
+		_session.call("_request_spawn")
+	if _t >= _next_battle_shot:
+		_next_battle_shot = _t + 1.7
+		_busy = true
+		var k := (_shot + _misses) % 6
+		if k == 5:
+			_ship_shot(client, cb)
+		elif k == 1 or k == 3:
+			_crowd_shot(client, cb)
+		else:
+			_battle_shot(client)
+	if _t > _live_at + _seconds:
+		print("city run done")
+		quit(0)
+
+
+# The capital ships over the town: from a command post (or the battle's
+# middle), up a little, the town between us and a ship.
+func _ship_shot(client: Object, cb: Dictionary) -> void:
+	var ships: Array = (cb.get("ships", []) as Array).filter(func(s: Dictionary) -> bool: return not bool(s.get("gone", false)))
+	var spots: Array = []
+	for p: Dictionary in cb.get("posts", []):
+		spots.append(p["position"])
+	spots.append(cb.get("center", Vector3.ZERO))
+	if ships.is_empty():
+		_misses += 1
+		_busy = false
+		return
+	var cam := _camera()
+	cam.fov = 62.0
+	for attempt in 24:
+		var ship: Dictionary = ships[_rng.randi() % ships.size()]
+		var at: Vector3 = ship["at"]
+		var spot: Vector3 = spots[_rng.randi() % spots.size()]
+		var away := spot - at
+		away.y = 0
+		if away.length() < 1.0:
+			continue
+		away = away.normalized()
+		var eye := spot + away * _rng.randf_range(10.0, 60.0) + away.cross(Vector3.UP) * _rng.randf_range(-25.0, 25.0)
+		eye.y = float(client.get_ground_height(eye.x, eye.z, 100000.0)) + _rng.randf_range(3.0, 30.0)
+		# The view clear for its first stretch (buildings, not the ship, in front).
+		var hit := float(client.raycast(eye, at))
+		if hit >= 0.0 and hit < 0.35:
+			continue
+		cam.look_at_from_position(eye, at.lerp(spot, 0.35), Vector3.UP)
+		await _wait(0.6)
+		await _save("ship")
+		_busy = false
+		return
+	_misses += 1
+	_busy = false
+
+
+# A city battle's fighters (its side as their team), not the townsfolk or a
+# spectator's ghost.
+func _city_fighters(client: Object) -> Array:
+	var out: Array = []
+	for r: Dictionary in client.get_remotes():
+		if not bool(r.get("alive", false)) or int(r.get("vehicle", -1)) >= 0:
+			continue
+		if bool(r.get("ghost", false)) or int(r.get("pvp_side", -1)) < 0:
+			continue
+		r = r.duplicate()
+		r["team"] = int(r["pvp_side"])
+		out.append(r)
+	var me: Dictionary = client.get_presented()
+	if bool(me.get("alive", true)) and int(me.get("vehicle", -1)) < 0 and me.has("position"):
+		me = me.duplicate()
+		me["team"] = int(me.get("pvp_side", _side))
+		out.append(me)
+	return out
+
+
+# The fight where it's thickest: the spot (a command post, or a fighter) with
+# the most fighters of two sides or more within 25 m, from a camera 8-15 m
+# off at about head height with as many of them in sight as can be had. None bunched up:
+# a plain battle shot instead.
+func _crowd_shot(client: Object, cb: Dictionary) -> void:
+	var fighters := _city_fighters(client)
+	var centers: Array = []
+	for p: Dictionary in cb.get("posts", []):
+		centers.append(p["position"])
+	for f: Dictionary in fighters:
+		centers.append(f["position"])
+	var group: Array = []
+	var best := 0.0
+	for c: Vector3 in centers:
+		var near: Array = fighters.filter(func(f: Dictionary) -> bool: return (f["position"] as Vector3).distance_to(c) < 25.0)
+		var teams := {}
+		for f: Dictionary in near:
+			teams[int(f["team"])] = true
+		if near.size() < 3 or teams.size() < 2:
+			continue
+		var score := near.size() + 2.0 * (teams.size() - 1) + _rng.randf()
+		if score > best:
+			best = score
+			group = near
+	if group.is_empty():
+		_battle_shot(client)
+		return
+	var mid := Vector3.ZERO
+	for f: Dictionary in group:
+		mid += f["position"]
+	mid /= group.size()
+	mid.y = float(client.get_ground_height(mid.x, mid.z, mid.y + 3.0)) + 1.2
+	var top: Array = []
+	var top_seen := 2
+	for attempt in 24:
+		var a := _rng.randf() * TAU
+		var eye := mid + Vector3(cos(a), 0, sin(a)) * _rng.randf_range(8.0, 15.0)
+		var ground := float(client.get_ground_height(eye.x, eye.z, eye.y + 4.0))
+		eye.y = ground + _rng.randf_range(1.6, 3.5)
+		if not _clear(client, eye, mid):
+			continue
+		var fwd := (mid - eye).normalized()
+		var seen := 0
+		for f: Dictionary in group:
+			var chest: Vector3 = (f["position"] as Vector3) + Vector3.UP * 1.2
+			if (chest - eye).normalized().dot(fwd) > 0.87 and _clear(client, eye, chest):
+				seen += 1
+		if seen > top_seen:
+			top_seen = seen
+			top = [eye]
+	if top.is_empty():
+		_battle_shot(client)
+		return
+	var cam := _camera()
+	cam.fov = 58.0
+	cam.look_at_from_position(top[0], mid + Vector3.UP * 0.8, Vector3.UP)  # (the horizon in it)
+	await _wait(0.3)
+	await _save("crowd%d" % top_seen)
+	_busy = false
 
 
 func _set_hud(node: Node, on: bool) -> void:
@@ -390,12 +656,29 @@ func _battle_shot(client: Object) -> void:
 	var soldiers: Array = []
 	for r: Dictionary in client.get_remotes():
 		if bool(r.get("alive", false)) and int(r.get("vehicle", -1)) < 0:
+			if _mode == "city":
+				# A city battle's fighters only (its side as their team), not
+				# the townsfolk or a spectator's ghost.
+				if bool(r.get("ghost", false)) or int(r.get("pvp_side", -1)) < 0:
+					continue
+				r = r.duplicate()
+				r["team"] = int(r["pvp_side"])
 			soldiers.append(r)
 	var me: Dictionary = client.get_presented()
 	var my_team := int(me.get("team", client.get_match().get("team", -1)))
-	var kind := _shot % 8
+	var me_in_it := true  # our soldier with an enemy fighter near (city runs: else no shot of it)
+	if _mode == "city":
+		my_team = int(me.get("pvp_side", _side))
+		me_in_it = false
+		# (A fresh character, a bare body with nothing in its hands: none of it.)
+		var armed := str(me.get("weapon_model", "")) != ""
+		for o: Dictionary in soldiers if armed else []:
+			if int(o["team"]) != my_team and (o["position"] as Vector3).distance_to(me.get("position", Vector3.ZERO)) < 40.0:
+				me_in_it = true
+				break
+	var kind := (_shot + _misses) % 8
 	# Now and then the game's own camera on our soldier (half of them with the HUD).
-	if kind == 7 and bool(me.get("alive", true)):
+	if kind == 7 and bool(me.get("alive", true)) and me_in_it:
 		var game_cam: Camera3D = _session.get("_camera")
 		if game_cam:
 			game_cam.make_current()
@@ -411,7 +694,7 @@ func _battle_shot(client: Object) -> void:
 	# The subject: our own soldier on even shots (if alive), else the one with
 	# the most going on around it.
 	var subject: Dictionary = {}
-	if kind % 2 == 0 and bool(me.get("alive", true)) and int(me.get("vehicle", -1)) < 0:
+	if kind % 2 == 0 and bool(me.get("alive", true)) and int(me.get("vehicle", -1)) < 0 and me_in_it:
 		subject = me.duplicate()
 		subject["team"] = my_team
 		subject["_own"] = true
@@ -428,6 +711,7 @@ func _battle_shot(client: Object) -> void:
 				best = score
 				subject = s
 	if subject.is_empty():
+		_misses += 1
 		_busy = false
 		return
 	var pos: Vector3 = subject["position"]
@@ -491,6 +775,7 @@ func _battle_shot(client: Object) -> void:
 		await _save("%s%s" % ["me_" if subject.has("_own") else "", c[0]])
 		_busy = false
 		return
+	_misses += 1
 	_busy = false
 
 
