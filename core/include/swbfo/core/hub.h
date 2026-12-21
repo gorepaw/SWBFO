@@ -544,6 +544,7 @@ private:
     std::unique_ptr<WorldPopulation> population_;
     std::vector<std::unique_ptr<Encounter>> encounters_;
     std::vector<Walker> walkers_;
+    size_t walker_turn_ = 0;  // the walker walk_people starts with: the first left wanting a route
     size_t standing_ = 0;
     // City battles (docs/CITY_BATTLES.md): every person the hub put out (set
     // pieces and crowd), the battle going on (its town, and the people it

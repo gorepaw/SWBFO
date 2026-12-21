@@ -1494,6 +1494,16 @@ constexpr size_t walker_route_budget = 20000;
 // A walker that remembers where it stuck (WalkerBlocks) looks at this many
 // goals for one whose route goes some other way.
 constexpr int walker_goal_tries = 4;
+// New routes are worked out for this long a tick (a tick's first, however
+// long it takes); the walkers still wanting one stand till the next tick,
+// first in line then. A player arriving wakes a town whose every walker
+// wants a route at once, and in one pass Mos Eisley's took 3.5 s and Theed's
+// 4.3 s, the streets' ground worked out as they went: every planet's loop
+// stood still that long, near or past what a client waits
+// (ClientConfig::timeout, 5 s), so one arriving by starship or logging in was
+// dropped as it came. Now a pass takes 1.4 s at most then (one route over
+// ground not yet worked out), the walkers off over a second or two.
+constexpr auto walker_routes_per_tick = std::chrono::milliseconds(10);
 // Given up (WalkerBlocks::give_up_after), it stands this long before it
 // tries again (still keeping off where it stuck).
 constexpr double walker_give_up_wait = 60;  // s
@@ -1735,7 +1745,14 @@ std::optional<Vec3> Hub::ground_point(size_t crowd_index) {
 }
 
 void Hub::walk_people() {
-    for (Walker& walker : walkers_) {
+    const auto routes_until = std::chrono::steady_clock::now() + walker_routes_per_tick;
+    bool routed = false;
+    const size_t count = walkers_.size();
+    const size_t first = count > 0 ? walker_turn_ % count : 0;
+    std::optional<size_t> waiting;  // the first left wanting a route
+    for (size_t k = 0; k < count; ++k) {
+        const size_t index = (first + k) % count;
+        Walker& walker = walkers_[index];
         const MoveState* state = server_.state_of(walker.entity);
         if (state == nullptr) continue;
         if (city_run_ && city_run_->hidden.contains(walker.entity)) {
@@ -1778,6 +1795,14 @@ void Hub::walk_people() {
         // point. Not the way it last got nowhere (WalkerBlocks): of a few
         // goals, the first whose route goes some other way.
         if (walker.next >= walker.path.size()) {
+            // This tick's time for routes used up (walker_routes_per_tick):
+            // it stands, and is first to have one next tick.
+            if (routed && std::chrono::steady_clock::now() >= routes_until) {
+                if (!waiting) waiting = index;
+                server_.steer_npc(walker.entity, input);
+                continue;
+            }
+            routed = true;
             // Waited after giving up: it tries again, giving up again the
             // next time it gets nowhere.
             if (walker.blocks.gave_up()) walker.blocks.in_a_row = WalkerBlocks::give_up_after - 1;
@@ -1853,6 +1878,7 @@ void Hub::walk_people() {
         input.forward = walking;
         server_.steer_npc(walker.entity, input);
     }
+    walker_turn_ = waiting.value_or(first);
 }
 
 Hub::~Hub() {
