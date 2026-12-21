@@ -410,6 +410,32 @@ void test_trail() {
     CHECK(near(causeway.sample_world(-40, 0), 1, 0.01) && near(causeway.sample_world(-10, 0), 2.5, 0.01) &&
           near(causeway.sample_world(20, 0), 4, 0.01));
     CHECK(near(causeway.sample_world(60, 0), -10, 0.01) && causeway.sample_world(30, 0) < 4 - rise * 9);
+
+    // A trail's own Bank and Reach: a rim raised 20 m, banked at 60 degrees
+    // out to 10 m, leaves the ground past that as it was, while a trail
+    // beside it banks at the lay's 35 degrees out to 60 m as before (the
+    // Darklighter cave's back, closed without touching the ground before
+    // its mouth).
+    TerrainGrid rims = level_grid(201, 0);
+    TerrainTrail steep;
+    steep.points = {{-80, -40, 20}, {-10, -40, 20}};
+    steep.width = 2;
+    steep.bank_degrees = 60;
+    steep.reach = 10;
+    TerrainTrail gentle;
+    gentle.points = {{10, -40, 20}, {80, -40, 20}};
+    gentle.width = 2;
+    TrailLay rims_lay;
+    lay_trails(rims, {steep, gentle}, rims_lay);
+    const double steep_bank = std::tan(60 * 3.14159265358979323846 / 180);
+    // (The bed reaches a sample's diagonal past half the width: rows -42 to -38.)
+    CHECK(near(rims.sample_world(-40, -40), 20, 0.01) && near(rims.sample_world(40, -40), 20, 0.01) &&
+          near(rims.sample_world(-40, -38), 20, 0.01));
+    CHECK(near(rims.sample_world(-40, -36), 20 - steep_bank * 2, 0.01) &&
+          near(rims.sample_world(-40, -30), 20 - steep_bank * 8, 0.01));
+    CHECK(near(rims.sample_world(-40, -26), 0, 0.01) && near(rims.sample_world(-40, -20), 0, 0.01));
+    CHECK(near(rims.sample_world(40, -20), 20 - bank * 18, 0.01));
+    CHECK(rims.sample_world(40, -15) > 1);
 }
 
 } // namespace

@@ -1125,7 +1125,9 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
     }
     // Trails the [trail]s in hub files name (a town's, a Legacy site's):
     // Points = x z[ y], x z[ y], ... (Galaxies x z; y pins its height
-    // there), Width. --trails repeats.
+    // there), Width, and optionally Bank (degrees) and Reach (meters): how
+    // steep and how far out the land beside it is banked (default 35, 60).
+    // --trails repeats.
     if (const std::vector<std::string> trail_files = options(args, "--trails"); !trail_files.empty()) {
         std::vector<TerrainTrail> trails;
         for (const std::string& trails_path : trail_files) {
@@ -1145,6 +1147,8 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
                     trail.points.push_back(p);
                 }
                 if (const auto width = section.get("Width")) trail.width = std::stod(*width);
+                if (const auto bank = section.get("Bank")) trail.bank_degrees = std::stod(*bank);
+                if (const auto reach = section.get("Reach")) trail.reach = std::stod(*reach);
                 if (trail.points.size() < 2) {
                     throw std::runtime_error(trails_path + ": a [trail] needs two Points or more");
                 }

@@ -9,11 +9,13 @@
 #include <set>
 
 #include "swbfo/core/client.h"
+#include "swbfo/core/conquest.h"
 #include "swbfo/core/encounter.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/sqlite_store.h"
@@ -738,9 +740,67 @@ void test_worlds_in_bounds() {
     }
 }
 
+// The Darklighter cave (Tatooine, legacy/sites/tatooine.ini) is closed at
+// the back: the outer edge of its rock (its model's r0, placed at Galaxies
+// -320 -6762, 43.57 m) stood 1 to 9 m over the hillside all round its south,
+// from 3 m west of the mouth to 3 m east of it, and the ground under the
+// rock walked straight out there. Now the ground meets the edge everywhere,
+// and nothing south of the mouth walks in from behind; the mouth still
+// leads in from the guard outside it, to the looters in its first tunnel.
+void test_darklighter_cave_closed(const std::filesystem::path& bake) {
+    if (!std::filesystem::exists(bake.string() + ".r32") || !std::filesystem::exists(map_collision_path(bake))) {
+        std::printf("(%s: not made here: the Darklighter cave unchecked)\n", bake.filename().string().c_str());
+        return;
+    }
+    const auto world = load_world(bake);
+    // The edge's corners, west to east round the south (Galaxies x z, height).
+    const double edge[][3] = {{-341.1, -6756.0, 37.7}, {-339.6, -6757.2, 39.9}, {-338.2, -6758.3, 42.0},
+                              {-337.3, -6760.4, 44.6}, {-336.4, -6762.5, 47.0}, {-335.0, -6763.9, 49.0},
+                              {-332.9, -6764.8, 50.5}, {-330.1, -6765.3, 51.4}, {-327.0, -6765.6, 51.8},
+                              {-323.7, -6765.7, 51.2}, {-320.3, -6765.7, 50.6}, {-316.9, -6765.6, 50.5},
+                              {-313.5, -6765.3, 50.7}, {-310.2, -6764.9, 50.6}, {-307.4, -6764.3, 49.9},
+                              {-305.8, -6763.6, 48.0}, {-304.7, -6762.6, 45.6}, {-303.5, -6761.3, 43.6},
+                              {-302.3, -6759.6, 41.8}, {-301.0, -6757.5, 40.0}};
+    double least = 1e9;
+    for (size_t i = 0; i + 1 < std::size(edge); ++i) {
+        for (int k = 0; k <= 10; ++k) {
+            const double t = k / 10.0;
+            const double x = edge[i][0] + (edge[i + 1][0] - edge[i][0]) * t;
+            const double z = edge[i][1] + (edge[i + 1][1] - edge[i][1]) * t;
+            const double y = edge[i][2] + (edge[i + 1][2] - edge[i][2]) * t;
+            least = std::min(least, world->terrain().height_at(-x, z) - y);
+        }
+    }
+    std::printf("Darklighter cave: the ground %.2f m over its rock's back edge at the least\n", least);
+    CHECK(least >= -0.05);
+    // South of the mouth only (the box stops 4 m short of it): from the
+    // hillside behind, no route goes in under the rock (a roof over it) nor
+    // to the first room's floor. One went straight in under it to the ground
+    // beside that room, 40 m up.
+    Battlefield back;
+    back.min_x = 280, back.max_x = 380, back.min_z = -6830, back.max_z = -6748;
+    const NavGrid behind(*world, back);
+    const Vec3 hillside{320, world->terrain().height_at(320, -6790), -6790};
+    bool under = false;
+    for (const Vec3& c : behind.find_path(hillside, Vec3{325.8, 40.1, -6753.8}, 200000)) {
+        under = under || world->floor_between(c.x, c.z, c.y + 0.5, c.y + 60);
+    }
+    CHECK(!under);
+    CHECK(!behind.walks_to(hillside, Vec3{324, 37, -6756}, 200000));
+    // The way in: from the guard (anchorhead.ini) through the mouth to the
+    // looters' camp in the first tunnel (legacy/spawns/tatooine.ini).
+    Battlefield around;
+    around.min_x = 250, around.max_x = 400, around.min_z = -6860, around.max_z = -6690;
+    const NavGrid cave(*world, around);
+    const Vec3 guard{320, world->terrain().height_at(320, -6717), -6717};
+    CHECK(cave.walks_to(guard, Vec3{316, 32.38, -6782}, 200000));
+    CHECK(cave.walks_to(guard, Vec3{324, 37, -6756}, 200000));
+}
+
 int main() {
     try {
         test_worlds_in_bounds();
+        test_darklighter_cave_closed(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
         test_port_range();
         test_starships_between_planets();
         test_instances();

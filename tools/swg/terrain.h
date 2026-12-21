@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <span>
 #include <string>
@@ -397,10 +398,16 @@ void fit_to_objects(TerrainGrid& grid, const std::vector<GroundMark>& marks, Obj
 // points a straight run from one to the other: a causeway, as from a
 // pier over water to its shore); the land beside it banked no steeper
 // than `bank_degrees`, out to
-// `reach` m. Last, after the fit.
+// `reach` m. Last, after the fit. A trail can bank more steeply or less far
+// than TrailLay's (its own `bank_degrees` and `reach`, NaN: the lay's): a
+// raised rim that closes a gap round a model and has to stop short of the
+// ground in front of it (the Darklighter cave's back, Tatooine: its rock
+// stood 7 to 9 m over the ground behind it, open to the outside).
 struct TerrainTrail {
     std::vector<std::array<double, 3>> points;
     double width = 6;
+    double bank_degrees = std::numeric_limits<double>::quiet_NaN();
+    double reach = std::numeric_limits<double>::quiet_NaN();
 };
 struct TrailLay {
     double degrees = 30, bank_degrees = 35, reach = 60;

@@ -1773,7 +1773,10 @@ void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, Trai
     const size_t size = grid.heights.size();
     const double rise = std::tan(lay.degrees * pi / 180);
     std::vector<float> bed(size, unbounded);
-    for (const TerrainTrail& trail : trails) {
+    // Which trail laid each bed sample (the last over it), for its banks.
+    std::vector<int16_t> laid_by(size, -1);
+    for (size_t which = 0; which < trails.size(); ++which) {
+        const TerrainTrail& trail = trails[which];
         if (trail.points.size() < 2) continue;
         // Its line every half sample, the ground's height along it (or the
         // points' own, and between two points given heights a straight run
@@ -1831,25 +1834,50 @@ void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, Trai
                     const double d = std::hypot(p.x - px, p.z - pz);
                     if (d <= best) best = d, nearest = &p;
                 }
-                if (nearest) bed[grid.index(column, row)] = float(nearest->h);
+                if (nearest) {
+                    bed[grid.index(column, row)] = float(nearest->h);
+                    laid_by[grid.index(column, row)] = int16_t(which);
+                }
             }
         }
     }
-    std::vector<float> lower(size, -unbounded), upper(size, unbounded);
     bool any = false;
     for (size_t i = 0; i < size; ++i) {
         if (!std::isfinite(bed[i])) continue;
         grid.heights[i] = bed[i];
-        lower[i] = upper[i] = bed[i];
         ++lay.laid;
         any = true;
     }
     if (!any) return;
-    // Banks: beside it no steeper than `bank_degrees` up or down; where both
-    // can't hold, halfway.
-    const double bank = std::tan(lay.bank_degrees * pi / 180);
-    carry_bounds(n, s, bank, lay.reach, true, lower);
-    carry_bounds(n, s, bank, lay.reach, false, upper);
+    // Banks: beside it no steeper than `bank_degrees` up or down, out to
+    // `reach` (each trail's own, else the lay's; trails banking alike
+    // together); where both can't hold, halfway.
+    const auto bank_of = [&](const TerrainTrail& t) {
+        return std::pair{std::isnan(t.bank_degrees) ? lay.bank_degrees : t.bank_degrees,
+                         std::isnan(t.reach) ? lay.reach : t.reach};
+    };
+    std::vector<float> lower(size, -unbounded), upper(size, unbounded);
+    std::vector<std::pair<double, double>> done;
+    for (const TerrainTrail& trail : trails) {
+        const auto banking = bank_of(trail);
+        if (std::find(done.begin(), done.end(), banking) != done.end()) continue;
+        done.push_back(banking);
+        std::vector<float> low(size, -unbounded), high(size, unbounded);
+        bool some = false;
+        for (size_t i = 0; i < size; ++i) {
+            if (laid_by[i] < 0 || bank_of(trails[size_t(laid_by[i])]) != banking) continue;
+            low[i] = high[i] = bed[i];
+            some = true;
+        }
+        if (!some) continue;
+        const double bank = std::tan(banking.first * pi / 180);
+        carry_bounds(n, s, bank, banking.second, true, low);
+        carry_bounds(n, s, bank, banking.second, false, high);
+        for (size_t i = 0; i < size; ++i) {
+            lower[i] = std::max(lower[i], low[i]);
+            upper[i] = std::min(upper[i], high[i]);
+        }
+    }
     for (size_t i = 0; i < size; ++i) {
         if (std::isfinite(bed[i])) continue;
         const float lo = lower[i], hi = upper[i];
