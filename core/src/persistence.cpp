@@ -307,6 +307,13 @@ bool ensure_standard_ammo_grant(CharacterStore& store, PersistentId char_id) {
     return true;
 }
 
+std::string standard_ammo_grant_notice() {
+    std::string rounds = std::to_string(starting_standard_ammo);
+    for (int i = int(rounds.size()) - 3; i > 0; i -= 3) rounds.insert(size_t(i), ",");
+    return "You've been issued " + rounds +
+           " Standard Tibanna Cells: standard guns need them now (Std Ammo slot, U to swap)";
+}
+
 int64_t MemoryCharacterStore::record_match(const MatchTelemetry& match) {
     MatchTelemetry stored = match;
     stored.id = int64_t(matches_.size()) + 1;

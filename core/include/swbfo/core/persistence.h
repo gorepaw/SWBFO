@@ -347,5 +347,8 @@ void ensure_rescue_beacon(CharacterStore& store, PersistentId char_id);
 // loadout whose Std Ammo slot is empty. Returns whether it gave them.
 inline constexpr const char* standard_ammo_grant_key = "standard_ammo_189";
 bool ensure_standard_ammo_grant(CharacterStore& store, PersistentId char_id);
+// The notice a character is shown once, on the join that gave them the grant:
+// "You've been issued 2,000 Standard Tibanna Cells: ...".
+std::string standard_ammo_grant_notice();
 
 } // namespace swbfo::core

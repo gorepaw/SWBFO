@@ -2109,6 +2109,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             return refuse("the server can't load characters right now");
         }
     }
+    bool ammo_granted = false;  // (the standard ammo grant: told once they're in, below)
     // Stand on whatever is under the spawn point, near its height: a building
     // floor, or the terrain. A saved position may have been mid-jump.
     if (store_ != nullptr && config_.catalog != nullptr && joined.character != 0) {
@@ -2118,6 +2119,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             // Standard ammo needed again (bug report 189): 2,000 rounds, once.
             if (ensure_standard_ammo_grant(*store_, joined.character)) {
                 say(std::format("{} was given {} standard rounds (bug report 189)", name, starting_standard_ammo));
+                ammo_granted = true;
             }
             if (auto refreshed = store_->find(joined.character)) {
                 joined.credits = refreshed->credits;
@@ -2217,6 +2219,8 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     if (!conquest_ && clients_.back().character != 0) restore_jobs(clients_.back());
     // Levels reached while away (a battle's, a match's): a quest they call.
     if (!conquest_ && clients_.back().character != 0) offer_called_quests(clients_.back());
+    // The one-time standard ammo grant, said once (the join that gave it).
+    if (ammo_granted) notify(clients_.back().entity, standard_ammo_grant_notice());
     return &clients_.back();
 }
 

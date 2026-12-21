@@ -1353,6 +1353,58 @@ void test_standard_ammo() {
     }
     std::filesystem::remove(db_path);
 
+    // A character made before bug report 189 is told of the grant once, on
+    // the join that gives it; a new one (whose starter kit has the rounds) and
+    // a second join are not.
+    CHECK(standard_ammo_grant_notice() ==
+          "You've been issued 2,000 Standard Tibanna Cells: standard guns need them now (Std Ammo slot, U to swap)");
+    {
+        uint64_t old_id = 0;
+        {
+            SqliteCharacterStore store(db_path);
+            const CharacterRecord old = store.create("Oldtimer", {0, 0, 0}, 0.0f);
+            store.grant_item({0, old.id, "wp_rifle_e11", ItemGrade::standard, "", "{}"});  // (has items: no starter kit)
+            store.create("Newcomer", {0, 0, 0}, 0.0f);
+            old_id = old.id;
+        }
+        const auto join = [&](const char* name) {
+            SqliteCharacterStore store(db_path);
+            net::LoopbackHub links;
+            net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+            net::LoopbackLink srv_link{links, server_ep};
+            net::LoopbackLink cli_link{links, client_ep};
+            ServerConfig config;
+            config.catalog = &catalog;
+            config.pvp_enabled = false;
+            config.spawn = {0, 0, 0};
+            GameServer server(srv_link, world, config, &store);
+            GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = name});
+            double now = 0;
+            for (; now < 0.5; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+            CHECK(client.status() == GameClient::Status::connected);
+            const std::string notice = client.player_status().notice;
+            client.disconnect();
+            for (const double end = now + 0.2; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+            return notice;
+        };
+        const std::string first = join("Oldtimer");
+        std::printf("old character's first join: \"%s\"\n", first.c_str());
+        CHECK(first.find(standard_ammo_grant_notice()) != std::string::npos);
+        {
+            SqliteCharacterStore store(db_path);
+            CHECK(store.get_extra(old_id, standard_ammo_grant_key) == "1");
+        }
+        CHECK(join("Oldtimer").find("Standard Tibanna Cells") == std::string::npos);
+        CHECK(join("Newcomer").find("Standard Tibanna Cells") == std::string::npos);
+    }
+    std::filesystem::remove(db_path);
+
     // A queued battle.
     {
         Battlefield field;
