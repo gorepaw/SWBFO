@@ -434,6 +434,9 @@ def plan(bf2, swg, scratch):
                 flora += ["--trails", h]
         steps[bake_at] = Step("planets", "bake " + slug, bake)
         steps.append(Step("planets", "city " + slug, city))
+        # After the city step, always: that step writes the people as well,
+        # without the bandits' Battlefront clips this one gives them. Re-run
+        # by hand, run this one after it too (emit_recipe keys it so).
         steps.append(Step("planets", "people " + slug, [tool("swgtool"), "export-people", swg, prefix, "--hub", hub,
                                                         "--bf2-lvl", ingame]))
         # Its ground cover on the bake's samples (SwgFlora): <prefix>.flora,
@@ -941,6 +944,19 @@ def emit_recipe(path, bf2):
             if extra:
                 e["key"] = hashlib.sha256((e["key"] + json.dumps(extra)).encode()).hexdigest()[:16]
             entries.append(e)
+    # export-city writes its hubs' people too (export_city's per-hub
+    # export_people), without the Battlefront rifle clips a bandit's look
+    # gets from the people step after it (--bf2-lvl). So a city step run
+    # again on its own leaves the planet's bandits on Galaxies' clips: drawn
+    # as townspeople, never falling Battlefront's way (Tatooine's, Talus's and
+    # Dathomir's after their city steps were re-run on 2026-12-21, and every
+    # planet's on a launcher after export-city 18). A people step is keyed on
+    # its planet's city step's key as well, so it runs again whenever that does.
+    city_keys = {e["argv"][3]: e["key"] for e in entries
+                 if e["argv"][1:2] == ["export-city"] and len(e["argv"]) > 3}
+    for e in entries:
+        if e["argv"][1:2] == ["export-people"] and len(e["argv"]) > 3 and e["argv"][3] in city_keys:
+            e["key"] = hashlib.sha256((e["key"] + city_keys[e["argv"][3]]).encode()).hexdigest()[:16]
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     except OSError:

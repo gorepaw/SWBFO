@@ -110,7 +110,7 @@ func _on_drawn() -> void:
 
 func _process(delta: float) -> bool:
 	if _fall < 0:
-		if not _galaxies_body():
+		if not _galaxies_body() or not _has_battlefront_clips():
 			return _finish()
 		_fall = 0
 		_begin_fall()
@@ -153,6 +153,23 @@ func _begin_fall() -> void:
 	_session._remotes[10 + _fall] = {"model": _model, "person": true, "actor_kind": 3, "soldier": soldier, "tag": null}
 	_time = 0.0
 	_drawn = Vector2(NAN, NAN)
+
+
+# The thug's export carries Battlefront's rifle clips, so game_session draws
+# it with Soldier. They're retargeted onto bandits' looks by swgtool
+# export-people (--bf2-lvl); export-city writes the same people without
+# them, so a city step re-run without the people step after it leaves the
+# bandits on Galaxies' clips (2026-12-21: Tatooine's, Talus's and
+# Dathomir's), and the falls below can't be checked.
+func _has_battlefront_clips() -> bool:
+	var model := _load()
+	var player := model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	var clips := ["human_rifle_stand_idle_emote_full", "human_rifle_stand_death_forward", "human_rifle_stand_death_backward"]
+	var missing := clips.filter(func(c: String) -> bool: return not player.has_animation(c))
+	model.free()
+	_check(missing.is_empty(), "the thug's export has Battlefront's rifle clips (missing: %s; re-run the planet's "
+			% ", ".join(missing) + "people step after its city step: rebuild_imported_assets.py)")
+	return missing.is_empty()
 
 
 # Drawn as a townsperson (no Soldier): its own death pose, played once and
