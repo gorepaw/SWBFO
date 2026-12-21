@@ -1557,7 +1557,11 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
             const auto it = std::find_if(client->items.begin(), client->items.end(),
                                          [&](const ItemInstance& inst) { return inst.id == del->item_id; });
-            if (it != client->items.end() && store_->remove_item(del->item_id)) {
+            const ItemDef* del_def = it != client->items.end() ? config_.catalog->find(it->def_id) : nullptr;
+            if (del_def != nullptr && (del_def->no_destroy || del_def->id == rescue_beacon_item)) {
+                // (NoDestroy = yes: the rescue beacon; the id check is a belt for a catalog without the flag.)
+                notify(client->entity, std::format("The {} can't be destroyed", del_def->display_name));
+            } else if (it != client->items.end() && store_->remove_item(del->item_id)) {
                 scrub_item_from_loadouts(*client, del->item_id);
                 client->items = store_->list_items(client->character);
                 client->char_loadouts = loadout_slots(*store_, client->character);

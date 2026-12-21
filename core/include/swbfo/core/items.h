@@ -304,6 +304,9 @@ struct ItemDef {
     // vendor stall, house container or sale; their own bank is fine). A
     // token quartermaster's jewelry (item_no_trade).
     bool no_trade = false;
+    // `NoDestroy = yes`: the destroy-item request is refused and the screen
+    // hides its button (the rescue beacon, which everyone must keep).
+    bool no_destroy = false;
     // A Sabacc side-deck card (Kind = sabacc_card): its Card spec, "plus 3",
     // "flip_2_4" ... (sabacc_card_from_spec).
     std::string sabacc_card;

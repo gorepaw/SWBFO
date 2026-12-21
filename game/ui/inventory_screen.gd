@@ -342,6 +342,13 @@ func _current_loadout() -> Dictionary:
 	}
 
 
+## Whether the Destroy Item button is offered for an item definition: not for
+## one marked NoDestroy (the rescue beacon; the id is the fallback for a
+## client library built before the flag was exported).
+static func can_destroy_def(def: Dictionary) -> bool:
+	return not bool(def.get("no_destroy", false)) and str(def.get("id", "")) != "rescue_beacon"
+
+
 func _inst_by_id(id: int) -> Dictionary:
 	if id <= 0:
 		return {}
@@ -872,11 +879,15 @@ func _paint_inventory(box: Rect2) -> void:
 
 	var foot_y := box.end.y - 36 * u
 	if _selected_item_id > 0:
-		var confirming := _confirm_destroy_id == _selected_item_id
-		button(Rect2(x, foot_y, 134 * u, 26 * u),
-				"Confirm Destroy" if confirming else "Destroy Item", "destroy", confirming, confirming)
 		var sel_inst := _inst_by_id(_selected_item_id)
 		var sel_def: Dictionary = _def_by_id.get(str(sel_inst.get("def_id", "")), {})
+		# NoDestroy items (the rescue beacon) have no Destroy button; the action
+		# button then moves into its place so the footer has no gap.
+		var can_destroy := can_destroy_def(sel_def)
+		var confirming := can_destroy and _confirm_destroy_id == _selected_item_id
+		if can_destroy:
+			button(Rect2(x, foot_y, 134 * u, 26 * u),
+					"Confirm Destroy" if confirming else "Destroy Item", "destroy", confirming, confirming)
 		var in_loadouts := _loadout_badges(_selected_item_id).strip_edges()
 		if confirming and in_loadouts != "":
 			text("gamefont_tiny", "In a loadout %s: destroying it takes it out" % in_loadouts,
@@ -884,7 +895,7 @@ func _paint_inventory(box: Rect2) -> void:
 		var sel_kind := str(sel_def.get("kind", ""))
 		if sel_kind in ["supply", "vehicle", "deed", "decor"]:
 			# The verb for what it does (ItemTooltip.use_label); a mount's is the longer one.
-			button(Rect2(x + 142 * u, foot_y, (150 if sel_kind == "vehicle" else 112) * u, 26 * u),
+			button(Rect2(x + (142 * u if can_destroy else 0.0), foot_y, (150 if sel_kind == "vehicle" else 112) * u, 26 * u),
 					ItemTooltip.use_label(sel_def), "use_supply")
 	if _filtered.size() > _rows_visible:
 		text("gamefont_tiny", "%d-%d of %d" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
@@ -1135,7 +1146,9 @@ func _on_click(id: String, _at: Vector2) -> void:
 		else:
 			item_used.emit(_selected_item_id)
 	elif id == "destroy" and _selected_item_id > 0:
-		if _confirm_destroy_id == _selected_item_id:
+		if not can_destroy_def(_def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})):
+			_confirm_destroy_id = 0
+		elif _confirm_destroy_id == _selected_item_id:
 			item_destroyed.emit(_selected_item_id)
 			_confirm_destroy_id = 0
 			_selected_item_id = 0

@@ -181,6 +181,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["cost_credits"] = int64_t(d.cost_credits);
     out["sell_value"] = int64_t(d.sell_value);
     out["no_trade"] = core::item_no_trade(d);  // stays with its owner: no stall, container or sale
+    out["no_destroy"] = d.no_destroy;          // the destroy button is hidden (the rescue beacon)
     // A Tailor's garb (docs/TAILORING.md): trade garb's effect, or the line
     // (doctor, force) whose stats it carries.
     if (const core::GarbEffect* g = core::garb_effect(d.garb)) {

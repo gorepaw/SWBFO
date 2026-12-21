@@ -1423,6 +1423,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                                      "and CostTokens");
         }
         def.no_trade = ascii_lower(s.get("NoTrade").value_or("no")) == "yes";
+        def.no_destroy = ascii_lower(s.get("NoDestroy").value_or("no")) == "yes";
         def.item_set = s.get("Set").value_or("");
         if (!def.item_set.empty() && def.kind != ItemKind::jewelry) {
             throw std::runtime_error(where + " (" + def.id + "): only jewelry is a piece of a Set");

@@ -1172,6 +1172,74 @@ void test_consoles() {
     std::filesystem::remove(db_path);
 }
 
+// The rescue beacon is marked NoDestroy: a destroy request for it (as from a
+// crafted client) is refused with a notice and it stays; an ordinary item is
+// still destroyed. (Bug report 188.)
+void test_beacon_not_destroyable() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_beacon_destroy_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const ItemDef* beacon_def = catalog.find(rescue_beacon_item);
+    CHECK(beacon_def != nullptr && beacon_def->no_destroy);
+    const ItemDef* ordinary_def = catalog.find("doc_antidote");
+    CHECK(ordinary_def != nullptr && !ordinary_def->no_destroy);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        const CharacterRecord rec = store.create("Keeper", {0, 0, 0}, 0.0f);
+        const ItemInstance ordinary = store.grant_item({0, rec.id, "doc_antidote"});
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Keeper"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto held = [&](uint64_t id) {
+            return std::any_of(client.items().begin(), client.items().end(),
+                               [&](const ItemInstance& i) { return i.id == id; });
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        uint64_t beacon = 0;
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == rescue_beacon_item) beacon = i.id;
+        }
+        CHECK(beacon != 0);
+        CHECK(held(ordinary.id));
+
+        // The beacon: refused, told so, still in the pack and in the store.
+        client.destroy_item(beacon);
+        run(0.3);
+        CHECK(held(beacon));
+        CHECK(client.player_status().notice.find("can't be destroyed") != std::string::npos);
+        const auto stored = store.list_items(rec.id);
+        CHECK(std::any_of(stored.begin(), stored.end(), [&](const ItemInstance& i) { return i.id == beacon; }));
+
+        // An ordinary item still goes.
+        client.destroy_item(ordinary.id);
+        run(0.3);
+        CHECK(!held(ordinary.id));
+        CHECK(held(beacon));
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 int main() {
     test_lift();
     test_trivial_quests_grey();
@@ -1179,6 +1247,7 @@ int main() {
     test_services();
     test_travel();
     test_rescue_beacon();
+    test_beacon_not_destroyable();
     test_fall_rescue();
     test_npc_fall_rescue();
     test_gates();
