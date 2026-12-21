@@ -89,6 +89,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 - **Rewards:**
   - Credits come from the guide.
   - XP is a fifth of the guide's (on the 8x curve, about the quests' own levels).
+  - Bug report 150 (2026-12-20) doubled experience everywhere else, the Getting Started questline's included. The Legacy is the exception: its quests (`hubs/legacy/quests`) and the foes they send players after (`hubs/legacy/spawns`) give what they did.
   - Items map onto our catalog. Under the no-cosmetic-only-items rule, hats and costume rewards become equipment (or are dropped).
   - Guild faction rewards (Jabba, the RSF, CorSec, the swoop racers) are `Reputation` and `Rank` (phase 1e): the guide's faction points times 20.
 

@@ -617,7 +617,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Start** and **stop**, as an installation's.
   - **Redeed and pack-up:** redeeding waits until the output is collected and the input unloaded. Any other pack-up puts the input into the owner's vault, and the output and modules into their inventory, wherever they are (into the store if they're offline).
   - **Store:** the SQLite table `structure_factories` (run, with its modules and their stock, and output as text: `factory_run_text`, `factory_output_text`), written only when there's any. `recipe_presets` gains a `mark` column (added to older databases, 255 for their presets).
-  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 600 base experience) is behind blueprints at Honored for 10,000 credits each:
+  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 1200 base experience) is behind blueprints at Honored for 10,000 credits each:
     - the weapon factory at Bestine;
     - the clothing factory at Keren;
     - the food factory at Dantooine's agro outpost;
@@ -687,15 +687,16 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Weekly update:** from when it stood, a rank up or down (weeks missed while the server was down count one each).
     - **Ending:** a hall packed up or redeeded ends its city.
   - **Mayor's experience** (Politician; paced like the rest):
-    - 50 for each citizen moving in;
-    - 250 when the city stands;
-    - 250 times the rank it grows to.
+    - 100 for each citizen moving in;
+    - 500 when the city stands;
+    - 500 times the rank it grows to.
+    - (Doubled 2026-12-20, bug report 150, as every amount here.)
     - When the mayor is offline, it goes to the store (`earn_xp_anywhere`).
   - **The Politician** (`professions.ini`):
     - Specialist category, Pool noncombat, licence at 1. Its own trainers teach it: a Councilor beside each of the 20 Traders (Mos Eisley's Councilor Dresh gives the Getting Started quest).
     - Civic Planner (`civic_upkeep` 0.15, used from H8c) or Campaigner (`campaigner`: 48 hours).
     - The eight specializations at 25 to 85 can be learned now, marked `Needs = mechanic` until H8f.
-  - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 800 base experience).
+  - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 1600 base experience).
     - Blueprints sell at Honored for 12,000: Tatooine's at Mos Eisley, Naboo's at Theed, Corellia's at Coronet.
     - `/deed` hands out city halls too.
   - **Protocol 106:**
@@ -731,7 +732,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - The city's rank is at least the type's `CityRank`: a Village for a bank, cantina or garage; a Township for a cloning facility or medical center; a City for a shuttleport or theater; an Outpost for small gardens (medium: Village; large: Township).
     - Not past the limit.
     - The mayor owns it; it takes no lots. Its upkeep is its own pool (from H8c, topped up from the treasury). It can't be given away.
-    - The mayor earns 100 Politician experience the first time for each kind in a city (and each garden past the count before). Putting one up again earns nothing.
+    - The mayor earns 200 Politician experience the first time for each kind in a city (and each garden past the count before). Putting one up again earns nothing.
   - **Its city** (`civic_city`): the nearest hall within the largest limits (cities' limits never meet).
     - **Supported** (`civic_problem`): its city stands, it's the mayor's, within the limits, the rank is high enough, and it's not over the limit (the latest go first when a rank's limit drops).
   - **What each does** (`civic_service`), standing and supported, as a service point named for its city:
@@ -794,7 +795,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - The hall's rate adds the city's own weekly upkeep (and registration's) once the city stands.
     - Each sweep tops a civic building's pool up from the treasury for what's due, then pays its repairs from it.
     - Short of credits, it decays as a player's building does, and a later deposit repairs it.
-    - The mayor earns a Politician experience point for every 10 credits the treasury spends, away or not.
+    - The mayor earns a Politician experience point for every 5 credits the treasury spends, away or not.
   - **Taxes**, the mayor's to set at the hall (`city_tax`), within the limits:
     - **Income:** at each weekly update, from each citizen, as much as they carry up to the tax. Citizens away pay from their saved credits. Weeks the server missed are charged once.
     - **Property:** a percent on top of the upkeep of every structure in the limits but civic ones, the extra paid into the treasury as it's drawn. A change first settles what's owed at the old rate.
@@ -832,7 +833,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - Only the votes of those who are citizens then count. Candidates who are no longer citizens, or are mayors elsewhere now, are out.
     - The most votes wins (`city_election_winner`): a tie keeps the mayor, else goes to whoever stood first. Nobody voting keeps the mayor.
     - A new mayor (`change_mayor`) takes the hall and the civic buildings, and leaves the militia if in it. Both are told.
-    - The winner earns 500 Politician experience when anyone voted for them.
+    - The winner earns 1000 Politician experience when anyone voted for them.
     - Then a new race: candidates and votes are cleared, and the next term begins.
   - **The militia** (`city_militia_add`, `city_militia_remove`): citizens the mayor names. Each is told. A militia member who stops being a citizen has no powers.
   - **Bans** (`city_ban_add`, `city_ban_remove`): the mayor or the militia ban a character by name, never a citizen. They're told.

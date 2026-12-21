@@ -515,10 +515,11 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     vet_client.specialist_request(cancel);
     run(0.5);
     CHECK(spec && !spec->performing);
-    // The taper: a quarter at first, a twentieth at an hour, 1 a pulse from two.
+    // The taper: a quarter at first, a twentieth at an hour, 2 a pulse from two
+    // (1 before bug report 150 doubled experience).
     CHECK(near(performance_xp(54, 0), 13.5) && near(performance_xp(54, 1800), 8.1) &&
-          near(performance_xp(54, 3600), 2.7) && near(performance_xp(54, 5400), 1.85) &&
-          near(performance_xp(54, 7200), 1.0) && near(performance_xp(54, 20000), 1.0));
+          near(performance_xp(54, 3600), 2.7) && near(performance_xp(54, 5400), 2.35) &&
+          near(performance_xp(54, 7200), 2.0) && near(performance_xp(54, 20000), 2.0));
     CHECK(near(performance_xp(6, 0), 1.5) && near(performance_xp(6, 3600), 0.3) && near(performance_xp(6, 9000), 0.3));
 
     // DNA from the wounded rat, then taming it: Steady Hand drugs it as the bonding begins.

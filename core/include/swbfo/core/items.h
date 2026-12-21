@@ -121,7 +121,7 @@ struct BattleReward {
 };
 
 // What a battle's reward gives each kill in experience.
-inline constexpr int64_t battle_kill_xp = 25;
+inline constexpr int64_t battle_kill_xp = 50;
 BattleReward compute_battle_reward(bool won, bool draw, uint16_t kills, uint16_t captures);
 // The share of a battle's reward experience (`xp`, its Inspirations already
 // in it: `xp_gain`) its kills from a vehicle earned: Pilot's, not the

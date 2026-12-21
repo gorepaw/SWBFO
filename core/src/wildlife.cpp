@@ -284,7 +284,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             a.aggro_radius = std::max(0.0, s.number("AggroRadius", 18));
             a.leash_radius = std::max(20.0, s.number("LeashRadius", 70));
             a.respawn_time = std::max(2.0, s.number("RespawnTime", 25));
-            a.xp_reward = std::max<int64_t>(0, int64_t(s.number("Xp", 25)));
+            a.xp_reward = std::max<int64_t>(0, int64_t(s.number("Xp", 50)));
             a.loot_table = s.get("LootTable").value_or("");
             {
                 const std::string yes = s.get("Boss").value_or("no");
@@ -328,7 +328,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             b.aggro_radius = std::max(5.0, s.number("AggroRadius", 35));
             b.leash_radius = std::max(25.0, s.number("LeashRadius", 85));
             b.respawn_time = std::max(2.0, s.number("RespawnTime", 30));
-            b.xp_reward = std::max<int64_t>(0, int64_t(s.number("Xp", 45)));
+            b.xp_reward = std::max<int64_t>(0, int64_t(s.number("Xp", 90)));
             b.loot_table = s.get("LootTable").value_or("");
             {
                 const std::string yes = s.get("Surrenders").value_or("no");

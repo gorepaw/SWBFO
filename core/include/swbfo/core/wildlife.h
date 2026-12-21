@@ -57,7 +57,7 @@ struct CreatureArchetype {
     double aggro_radius = 18;
     double leash_radius = 70;
     double respawn_time = 25;
-    int64_t xp_reward = 25;
+    int64_t xp_reward = 50;
     std::string loot_table;
     // Boss = yes: a named elite or lair boss, who may carry rare jewelry
     // (roll_jewelry_drop, loot.h).
@@ -98,7 +98,7 @@ struct BanditArchetype {
     double aggro_radius = 35;
     double leash_radius = 85;
     double respawn_time = 30;
-    int64_t xp_reward = 45;
+    int64_t xp_reward = 90;
     std::string loot_table;
     // Surrenders = yes: beaten, it gives up (GameServer::NpcCombatSpec::surrenders).
     bool surrenders = false;

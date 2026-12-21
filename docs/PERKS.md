@@ -346,7 +346,7 @@ A licence at 1 (found a city, stand for mayor, manage one); no buttons. Its othe
 
 ### Pilot
 
-Tiers from 5: anyone drives, so there's no licence. Two buttons at most: one at 25, one at 65. Pilot experience comes from riding on the move (6 a minute: `GameServer::ride_xp`), kills from a vehicle in battle, and the buttons.
+Tiers from 5: anyone drives, so there's no licence. Two buttons at most: one at 25, one at 65. Pilot experience comes from riding on the move (12 a minute: `GameServer::ride_xp`), kills from a vehicle in battle, and the buttons.
 
 | Level | A | B |
 |---|---|---|

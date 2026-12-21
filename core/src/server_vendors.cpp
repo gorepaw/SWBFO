@@ -367,7 +367,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
         refresh_inventory();
         // The price to the seller: here, or kept for their next login.
         const uint64_t seller_id = v->owner;
-        const int64_t xp = std::max<int64_t>(5, sold.price / 20);
+        const int64_t xp = std::max<int64_t>(10, sold.price / 10);
         Client* seller = nullptr;
         for (Client& c : clients_) {
             if (!c.bot && c.character == seller_id) seller = &c;

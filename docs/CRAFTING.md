@@ -232,7 +232,7 @@ A Droid Engineer crafts droids at a Weapon & Droid station the way everything el
 - **The generic crafting rules apply:** a materials perk (Salvage Engineer, Heavy Industry) and a Manufacturing Center city take materials off droids and modules alike, and presets save a droid's materials and modules. A droid is crafted one at a time (each takes its own modules), and a factory doesn't run droid schematics: it would have no record to give the droid (`craft_droid`).
 - **Refit** (a perk): with a droid schematic selected, Make picks a carried droid of that chassis. Its bays then show its own modules. A module item put in a bay is fitted; a module taken out comes back as an item. No materials are spent, and its quality stays its own.
 
-ASSUMPTION: the module schematics' XP (30) and the droids' material weights are a starting point, to tune in play.
+ASSUMPTION: the module schematics' XP (60, 30 before bug report 150 doubled it) and the droids' material weights are a starting point, to tune in play.
 
 ## Dyes ✅
 

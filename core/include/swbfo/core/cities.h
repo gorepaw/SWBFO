@@ -213,15 +213,15 @@ struct City {
 // A mayor's Politician experience (docs/HOUSING.md, The Politician; before
 // the pace): each citizen moving in, the city standing (its first citizens
 // come), and the rank it reaches each time it grows (times that rank).
-inline constexpr int64_t city_citizen_xp = 50;
-inline constexpr int64_t city_founded_xp = 250;
-inline constexpr int64_t city_rank_xp = 250;
-inline constexpr int64_t city_civic_xp = 100;  // each civic building put up (H8b)
+inline constexpr int64_t city_citizen_xp = 100;
+inline constexpr int64_t city_founded_xp = 500;
+inline constexpr int64_t city_rank_xp = 500;
+inline constexpr int64_t city_civic_xp = 200;  // each civic building put up (H8b)
 // H8c: a Politician experience point for every this many credits of the
 // treasury spent on the city's maintenance.
-inline constexpr double city_upkeep_xp_credits = 10;
+inline constexpr double city_upkeep_xp_credits = 5;
 inline constexpr double max_city_treasury = 100'000'000;
-inline constexpr int64_t city_elected_xp = 500;  // H8d: each election won (a re-election too)
+inline constexpr int64_t city_elected_xp = 1000;  // H8d: each election won (a re-election too)
 
 // What a civic building does (StructureType::function, H8b), as a service
 // point (net::Vendor) its city's people use: its kind ("bank", "cloning",

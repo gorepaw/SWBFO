@@ -20,17 +20,18 @@ namespace swbfo::core {
 
 namespace {
 
-// Professions: a point of armor experience for each 10 damage taken
-// (ASSUMPTION), each 20 in a match (dying a dozen times a battle out-earned
+// Professions: a point of armor experience for each 5 damage taken
+// (ASSUMPTION), each 10 in a match (dying a dozen times a battle out-earned
 // every kill: 2026-12-06; both halved again the same day, then doubled
-// back the same day: armor fell behind), and 25 for a weapon's kill of a
-// soldier in a match (as a battle's reward counts a kill).
-constexpr double armor_damage_per_xp = 10;
-constexpr double battle_armor_damage_per_xp = 20;
-constexpr int64_t match_kill_profession_xp = 25;
+// back the same day: armor fell behind; all experience doubled 2026-12-20,
+// bug report 150), and 50 for a weapon's kill of a soldier in a match (as a
+// battle's reward counts a kill).
+constexpr double armor_damage_per_xp = 5;
+constexpr double battle_armor_damage_per_xp = 10;
+constexpr int64_t match_kill_profession_xp = 50;
 // A Tactician's gadget that kills nothing (a dispenser, a repair tool, a
 // stealth field): this much experience a use, at most once this often.
-constexpr int64_t tactician_use_xp = 5;
+constexpr int64_t tactician_use_xp = 10;
 constexpr double tactician_use_every = 5.0;
 // Encoded snapshots kept per client as packing baselines: about a second's worth.
 constexpr size_t max_sent_snapshots = 32;

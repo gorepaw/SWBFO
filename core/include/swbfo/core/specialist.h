@@ -121,7 +121,7 @@ struct AbilityDef {
     std::vector<StatModifier> modifiers;  // a buff's or a snare's
     bool match_only = false;
     bool world_only = false;
-    int64_t xp = 20;  // its profession's experience each time it does something
+    int64_t xp = 40;  // its profession's experience each time it does something
     bool flair = false;  // a buff that's only for show (clients draw a holo-aura)
     bool unmark = false; // a buff that also clears the marks on its user (Smuggler's Getaway)
     // The Force's (docs/JEDI.md, J5): what it takes from the user's Force
@@ -674,7 +674,7 @@ int64_t performance_tips(int entertainer_level, int audience);
 // again (while performing) starts the clock over. `base` is a pulse's
 // experience as it used to be; `seconds` the time since the last press. A
 // quarter of `base` at first, easing down to a twentieth over the first hour,
-// then to 1 a pulse (or less, if a twentieth already is) over the next, and
+// then to 2 a pulse (or less, if a twentieth already is) over the next, and
 // that from then on. Fractional: the caller carries the remainder.
 inline constexpr double performance_taper = 3600;  // s: each leg of the taper, and an empty room's tips
 double performance_xp(double base, double seconds);

@@ -90,7 +90,7 @@ Each park is built the way the [Legacy](LEGACY.md) was, and with its engine:
 - **Research first, kept outside the repo.** A quest-by-quest inventory (giver, steps, coordinates in Galaxies coordinates, rewards, the guides' typos marked) in `E:\swbfo_work\themeparks\<park>.md`. It's compiled from third-party guides, so it stays out of the public repo, as the Legacy's does. Sources in order: our TE strings, swgr.org's and swglegends.com's park and quest pages, then other walkthroughs. swg.fandom.com and the old Stratics archive refuse automated fetches (HTTP 402 and 403), so pages from them come in by hand if needed.
 - **Data layout**, as the Legacy's: `game/hubs/themeparks/quests/<planet>.ini`, `sites/<planet>.ini` (`export-city --site` areas for the strongholds, camps and bunkers) and `spawns/<planet>.ini`, loaded by every hub (`Quests =` repeats). Givers stand in their town's or site's file as `[npc]`s.
 - **Factions and currencies**: each park's patron is a guild faction (`game/items/guild_factions.ini`, `group:<id>`, ranks as titles) with a quartermaster. Galaxies' park currencies (Meatlump Lumps, Nym's tokens, the clans' favor) become that group's standing, spent at its quartermaster.
-- **Rewards**: experience and credits a fifth of the guides', as the Legacy's. Items map to ours. Nothing cosmetic-only: paintings, rugs and graffiti are house decor (the decor exception, [Housing](HOUSING.md)); wearables become equipment with stats; a badge is a completed-quest id plus a rank title.
+- **Rewards**: experience and credits a fifth of the guides', as the Legacy's. Since bug report 150 (2026-12-20) the experience is two fifths: it doubled everywhere but the Legacy. Items map to ours. Nothing cosmetic-only: paintings, rugs and graffiti are house decor (the decor exception, [Housing](HOUSING.md)); wearables become equipment with stats; a badge is a completed-quest id plus a rank title.
 - **Levels**: a park's enemies are its own level, whatever the planet's range (as Jabba's 18-22 court on Tatooine).
 - **Checks**: `quest_test` for each chain; `swbfo_hub_audit --quests` (every spot reached) and `--kills` (each kill step clearable without respawns); `fit_spawns` for camps; a look in game at each stronghold's rooms.
 
@@ -166,7 +166,7 @@ Title = Meatlump Rank
 Requires = ml_first_time         ; open once these are done (and any Standing met)
 PiecesFrom = Meatlump Safe, Meatlump Locked Container   ; each use of such an object gives a piece still needed
 Badge = Meatlump Investigator Badge                     ; optional; any quest may have one too
-Xp = 6000                        ; the reward when the last slot's done
+Xp = 12000                       ; the reward when the last slot's done
 
 [step]                           ; each [step] is a slot, done in any order
 Kind = collect
@@ -247,7 +247,7 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - the 12 side quests;
   - Ran Machado's weeds, as the park's daily (`Cooldown = 20`);
   - Vana Sage's **A Clean Slate**, the record keeper (`Resets = nym`, once Envoy is done).
-- **Rewards:** a fifth of the guides' experience and credits. 1000 `group:nym` standing for each mission and 250 for each errand. Ranks are Fringer, Lok Revenant, Arena Champion and Nym's Emissary. Envoy gives Nym's Slugthrower.
+- **Rewards:** two fifths of the guides' experience (doubled, bug report 150) and a fifth of their credits. 1000 `group:nym` standing for each mission and 250 for each errand. Ranks are Fringer, Lok Revenant, Arena Champion and Nym's Emissary. Envoy gives Nym's Slugthrower.
 - **Ralia Reeven** is Nym's quartermaster. She sells the Slugthrower's blueprint at Honored; it moved there from the town's stock.
 - **Sites:**
   - the Sulfur Lake Pirate Hideout, the Imperial Mine and the Imperial Research Facility (the snapshot's `lok_nymstheme_pirate_cave`, `mining_cave_01` and `lok_nymstheme_mercenary_bunker`);
@@ -293,7 +293,7 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - **Two dailies** (`Cooldown = 20`): Bugging the Meatlumps and Chef Schlump's Wine-O.
   - **Halden Wes's Muddle the Meatlumps** (repeatable), at the Corellia Times. It covers the hideout's two of everything, then each planet's camps and bombs, a step a planet, ending with Dathomir's and Endor's bombs.
 - **Rewards:**
-  - Experience and credits are a fifth of the guides'.
+  - Experience is two fifths of the guides' (doubled, bug report 150), credits a fifth.
   - `group:meatlump` standing is 1000 for each mission, 250 for each errand, and 100 for each of Galaxies' Lumps a quest paid.
   - Ranks are Dunder, Lunk, Donk, Simp and Nerp, given along the story and by Muddle.
 - **The Meatlump Vendor** in the King's hall is the group's quartermaster. It sells the vibroknuckler's blueprint at Friendly, which moved there from Bela Vistal: the street gang's weapon, which our stooges carry.
@@ -355,7 +355,7 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - **Darth Vader:** Darth Vader's Inquiries I-III (the Narmle courier turns; Mara Jade in the Death Watch Bunker; Ahnyx Pollard outside Moenia; Maru, Elrad, the Death Star debris and Magus Jocle on Yavin 4; the force crystal in the Nightsister cave, Kenobi's hut).
 - **Who may take it:** `Standing = empire friendly` on each quest (decision 2), so a player whose side is the Empire, on duty or not. quest_test checks that no standing or a Rebel's doesn't open it.
 - **Rewards:**
-  - Experience a fifth of the guides' (23,200 rising to 28,400); no credits, as in Galaxies.
+  - Experience two fifths of the guides' (46,400 rising to 56,800; doubled, bug report 150); no credits, as in Galaxies.
   - **Imperial Forest Camouflage**: eight new armor pieces in `swg_catalog.ini`. They are scout trooper armor started on the palette's olive (`Paint`), light, with their own resist spread. One piece per quest, as Galaxies gave them. Galaxies' left and right biceps and bracers are one piece each here, so the second biceps quest gives the utility belt and the second bracers quest gives none.
   - The AT-AT and TIE pilots' survival suits are our AT-AT driver and TIE pilot bodysuits (part III of the Emperor's quests, part III of Vader's).
   - Not built: the Lightweight Military Pack (we have no back slot) and the Droidsmith's Tool Set (no tool sets).
@@ -406,7 +406,7 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - **Luke Skywalker:** A Force Crystal (the temple's main floor, possessed Rebel troopers as an ambush), The Altar and the Crystal (the woolamanders, the temple hermit) and A Force for Good (five blueleaf shrubs).
 - **Who may take it:** `Standing = rebellion friendly` on each quest (decision 2), so a player whose side is the Rebellion, on duty or not. quest_test checks that no standing or an Imperial's doesn't open it.
 - **Rewards:**
-  - Experience a fifth of the guides' (8,000 for the errand, then 22,400 rising to 27,500); no credits, as in Galaxies.
+  - Experience two fifths of the guides' (16,000 for the errand, then 44,800 rising to 55,000; doubled, bug report 150); no credits, as in Galaxies.
   - **Rebel Assault Forest Camouflage**: seven new armor pieces in `swg_catalog.ini`, Rebel assault armor started on its palette's dark olive and brown (`Paint`), light, with the Imperial camouflage's resist spread. The assault set has no belt, so neither has this. The guides name only The Spy's Contact List's left biceps (a choice of three camouflages); our biceps are one piece, and the Rebel one is given. The rest come every few quests: gloves (Wedge), bracers (the security codes), boots (Nien Nunb), helmet (the base on Lok), leggings (Mon Mothma), chest (the last).
   - The Rebel fleet trooper's and X-wing pilot's suits (our bodysuits) for the base on Lok and Covering an X-Wing.
 - **The bases** are sites from the snapshot, both the police-station building the Rebels use (12 cells, ground floor 1 m up, upper floor 7 m up):
@@ -509,7 +509,7 @@ The collection feature (a set of found objects, a badge at the end), then the Me
     - Discovering a Remedy and Finishing the Concoction: Endor's beasts and gatherers.
     - Freeing Lizardman: Charal's marauders in four waves, then a choice of three weapons.
   - **Marauder Themepark** (a collection): Battle II, Freeing Meplee and Freeing Lizardman. Badge: Marauder Themepark Badge.
-- **Rewards:** experience and credits a fifth of the guides'. Each main quest gives 1,000 Marauder standing, each side quest 500, and the badge 2,000.
+- **Rewards:** experience two fifths of the guides' (doubled, bug report 150), credits a fifth. Each main quest gives 1,000 Marauder standing, each side quest 500, and the badge 2,000.
 - **Enemies** (levels 80-87, bosses at 6,500-9,000 health that come back in five minutes):
   - Humanoids: the local pirates, the traitor marauders and their leaders, Indar and the warmaster, the crash survivors, and Charal's marauders.
   - Ewoks, all Galaxies' dressed Ewoks with lances, crossbows and the shaman's and warchief's electric polearms: the Bright Tree warriors, the lake village, the shaman's village, the Panshee gatherers, and the raiders.
@@ -585,7 +585,7 @@ The collection feature (a set of found objects, a badge at the end), then the Me
   - The reanimated dead, and the three Kymeri sisters, as Galaxies' Nightsisters.
   - Loot is Dathomir's own tables.
 - **Rewards:**
-  - Experience: no guide gives any. Ours is 6,000 for Rubina's tasks, 9,000-11,000 for the prologue, and 20,000-30,000 for the storylines.
+  - Experience: no guide gives any. Ours is 12,000 for Rubina's tasks, 18,000-22,000 for the prologue, and 40,000-60,000 for the storylines (doubled, bug report 150).
   - Credits only where the guides give them, a fifth: Toil and Trouble 400, and the two group fights 800.
   - Standing: +500 for each stronghold quest.
 - **Changes from Galaxies:**
@@ -672,12 +672,12 @@ The NGE park. Only swgr.org tells it quest by quest; SWG Legends' wiki has an ov
 - **T9b, the zone's rules** (the engine's, under the zone keys above):
   - **No vehicles or mounts** past the gate (the `[zone]`'s box).
   - **The Blackwing Infection:** -15% health and energy and -5% run speed, on anyone in the zone without the inoculation. It lasts 5 minutes after leaving.
-  - **The Rodian Smuggler's flights**, from the starport and between the camps. The fares are Galaxies' 100-2000 credits, a fifth. Each camp is flown to once it's been found on foot (the Quarantine Zone Camps collection: a go_to slot for each camp, 6,000 experience when all five are found).
+  - **The Rodian Smuggler's flights**, from the starport and between the camps. The fares are Galaxies' 100-2000 credits, a fifth. Each camp is flown to once it's been found on foot (the Quarantine Zone Camps collection: a go_to slot for each camp, 12,000 experience when all five are found).
 - **Enemies:**
   - The dead get stronger the deeper in: Infected Prisoners and Convicts by the gate (72-73); Undead Prisoners and Stormtroopers round Gamma and Beta (80-81); Undead Officers and Death Troopers round Delta and Epsilon (85-86).
   - In the facility: Death Troopers on Level 1, Undead Researchers on Level 2, Death Trooper Commanders on Level 3 (88-90). Its bosses are the administrator, the cryogenics scientist and Jin (88-95).
   - Looks are Galaxies' own (decision 5): the prison's prisoners, stormtroopers, an Imperial medic and officers. The death troopers are stormtroopers in black armor.
-- **Rewards:** experience is ours, since the guides give none: 6,000-9,000 for the early quests, rising to 30,000 for Jin and the debrief. Credits are a fifth of the guides' (the debrief's 10,000 is 2,000; Jin 1,000).
+- **Rewards:** experience is ours, since the guides give none: 12,000-18,000 for the early quests, rising to 60,000 for Jin and the debrief (doubled, bug report 150). Credits are a fifth of the guides' (the debrief's 10,000 is 2,000; Jin 1,000).
 - **Changes from Galaxies:**
   - **The facility** is the Warren, not the NGE's own building. Its levels and rooms carry the guides' steps: the command console on Level 1, the cryogenics lab and Jin's office on Level 2, Experimental Lab 2 on Level 3.
   - **The zone's walls** are two lengths at the gate; a wall round 2 km of mountains would hang in the air. The zone's edge is its `[zone]` box.
@@ -748,7 +748,7 @@ After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine,
   - Then two quests from the wife, ruling each other out. Warn her (the Mark), or distract her: the pirates escape, and the park's Honor part resets.
   - **The rancher's house and its walled yard** stand at 180 m, where our terrain dipped to 141 under them. A level pad at the floor's height (a `[trail]`, which the Tatooine bake now lays) puts the ground under them.
 - **The Mark of the Hero:** the Hermit, once all four are done. The ring Mark of the Hero is ring jewelry, with mitigation, effect resistance and 2% health; Galaxies' Restore Life isn't modelled. The badge is Hero of Tatooine.
-- **Rewards:** the guide's 23,530 experience, split across the quests. No credits, as in Galaxies. One badge for each Mark and one for the hero.
+- **Rewards:** twice the guide's 23,530 experience (bug report 150), split across the quests. No credits, as in Galaxies. One badge for each Mark and one for the hero.
 - **Checks:**
   - **hub_audit on Tatooine:** 265 spots checked and nothing to look at for kills.
     - The intercom in the rancher's house reads as shut in: it's behind the house's doors, the audit's known case.
@@ -810,7 +810,7 @@ After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine,
 - **Our places:** Galaxies picked Aldalad's pickup, Maerzen's landing, Tavin Rook's spot and the slaver's meeting spot at random; ours are fixed. The guides' Sennex slave bunker (70 -5256) is inside our Anchorhead, so the slaver is 700 m south-west of the estate.
 - **Left out:** borvo_guard2's opening (fetch Borvo's antique bowl from CorSec's property stash), a variant of the first job.
 - **Rewards:**
-  - Borvo's credits are the guide's 1,000, 2,000, 2,000, 2,000 and 5,000; the experience is near the guide's 4,318 a quest. Huff's credits are ours.
+  - Borvo's credits are the guide's 1,000, 2,000, 2,000, 2,000 and 5,000; the experience is near twice the guide's 4,318 a quest (bug report 150). Huff's credits are ours.
   - The Polished Krayt Dragon Skull came after our snapshot: Galaxies' `skeleton_krayt_head_style_01` stands in (decision 5). It's a real krayt's head, 5 m long.
   - With it comes a Tusken Cycler Rifle, "one of my rifles".
 - **Checks:**

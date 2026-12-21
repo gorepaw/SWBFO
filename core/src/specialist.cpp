@@ -239,7 +239,7 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             const std::string where_used = s.get("Where").value_or("both");
             a.match_only = same(where_used, "match");
             a.world_only = same(where_used, "world");
-            a.xp = int64_t(std::max(0.0, s.number("XP", 20)));
+            a.xp = int64_t(std::max(0.0, s.number("XP", 40)));
             a.flair = truthy(s.get("Flair").value_or("false"));
             a.unmark = truthy(s.get("Unmark").value_or("false"));
             a.force = std::max(0.0, s.number("Force", 0));
@@ -966,7 +966,7 @@ double performance_xp(double base, double seconds) {
     seconds = std::max(0.0, seconds);
     const double hour_mark = base * 0.05;
     if (seconds <= performance_taper) return base * (0.25 + (0.05 - 0.25) * seconds / performance_taper);
-    const double floor = std::min(hour_mark, 1.0);
+    const double floor = std::min(hour_mark, 2.0);
     const double t = std::min(1.0, (seconds - performance_taper) / performance_taper);
     return hour_mark + (floor - hour_mark) * t;
 }

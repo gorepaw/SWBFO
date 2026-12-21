@@ -1143,7 +1143,7 @@ void test_treasury() {
     // + 200 income, + 3 x 168 property, - 500 hall, - 1428 shuttleport.
     CHECK(near(treasury(), t0 + 200 + 504 - 500 - 1428, 2));
     CHECK(server.find_structure(port_id)->condition == 1 && server.find_structure(hall)->condition == 1);
-    CHECK(politician_xp() >= xp0 + 190);
+    CHECK(politician_xp() >= xp0 + 380);  // a point each 5 credits spent (bug report 150)
     // Kept.
     CHECK(near(store.structures()->list_cities("tatooine")[0].treasury, treasury(), 0.01));
     // Its ledger, the mayor's to see (and its militia's), not Pell's: what came

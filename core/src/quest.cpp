@@ -948,7 +948,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     // danger is its level (planets climb to Galaxies' ranges: Naboo 15-30,
     // Dathomir 75-90), as tier 1-4 once paid 30-120 a head at levels 1-10.
     def.reward.credits = int64_t((24 + 6 * level) * count + distance * 0.25);
-    def.reward.experience = xp_each * count / 2 + 10 * tier;
+    def.reward.experience = xp_each * count / 2 + 20 * tier;
     def.done_text = "Mission complete. Payment has been transferred to your account.";
     return &missions_.emplace(text, std::move(def)).first->second;
 }

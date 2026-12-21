@@ -51,7 +51,7 @@ The user's choices (2026-12-13): each the recommendation below, except decision 
 5. **IG-88's compound, built.** **(Recommended)** Not in the TE snapshot: placed at its spot on Lok from Galaxies' walls, gates and factory buildings, a courtyard with four doors and a main gate, as the guides describe.
 6. **The Star Destroyer, boarded in our space game.** **(Recommended)** The group launches into its instance in their own ships, flies to the Blackguard (a Battlefront II Star Destroyer in a space map of ours), lands in its hangar as our space battles already allow, and goes aboard through a door to Galaxies' own Star Destroyer interior, where the seven fights are. To check first: that the interior's `.pob` exports.
 7. **Rewards.** **(Recommended)**
-   - Experience and credits a fifth of the guides', as the [Legacy](LEGACY.md)'s and the [Themeparks](THEMEPARKS.md)'.
+   - Experience and credits a fifth of the guides', as the [Legacy](LEGACY.md)'s and the [Themeparks](THEMEPARKS.md)'. Experience is two fifths since bug report 150 doubled it (2026-12-20); credits stay a fifth.
    - Each heroic's **token** (No Trade): Axkva Min, Mos Espa, Exar Kun, Droid Factory, Black Sun, Echo Base. Sivarra sells the **Heroism set** for tokens of every heroic (our four jewelry slots: neck, wrist, two rings; bonuses at 2, 3 and 4 pieces), the four portraits (house decor), and Jabba's Sail Barge deed (a mount, for 5 of each).
    - Boss drops as the guides list, mapped to ours: weapons, armor and schematics are equipment; paintings and statues house decor; familiars companions; nothing cosmetic-only.
    - The Corvette's nine badges and the Corvette's AV-21 landspeeder schematic; the Death Watch Bunker's Mandalorian armor and jetpack; the Acklay's, the Overlord's and Echo Base's badges.
@@ -130,7 +130,7 @@ Pre-quest **The Nightsister Headdress**: Rohak, the scroll of heraldry and its t
     - Each fight Requires the one before's flag. Sisters hold the rooms between.
   - **Abilities and loot.** The bosses' abilities are in `npc_specials.ini` (`axk_*`, E3's deliveries). The loot is in `hubs/dungeons/axkva_loot.ini`: Dathomir's Nightsister gear, finer from the bosses, with a boss's jewelry chance. Galaxies' own heroic loot waits on its models.
   - **The pre-quest.** The Nightsister Headdress (`hubs/dungeons/quests/axkva_min.ini`) starts with Rohak at the Science Outpost. Its foes are in `hubs/dungeons/spawns/dathomir.ini` and `dantooine.ini`; its people (Rohak, and our Nightsister Exile at the stronghold's door) are in `hubs/dungeons/heroics/dathomir.ini`. It runs: the scroll and its three waves of guards, the four shards (each with its keeper), Mount Chaolt, then Blueleaf Temple. It rewards 30000 XP, 8000 credits and the Nightsister Key of Exile.
-  - **The run.** `axkva_min_heroic` is repeatable once the pre-quest is done, with no lockout. Talking to the Exile takes the group in. Axkva Min's death (the event `axkva_min_defeated`) finishes it: 30000 XP, 8000 credits and the Axkva Min Token of Heroism.
+  - **The run.** `axkva_min_heroic` is repeatable once the pre-quest is done, with no lockout. Talking to the Exile takes the group in. Axkva Min's death (the event `axkva_min_defeated`) finishes it: 60000 XP, 8000 credits and the Axkva Min Token of Heroism.
   - **Tests.** `galaxy_test` runs the six fights in order (each boss on its room's floor). `quest_test` checks the quests.
   - **Engine fixes along the way.**
     - An encounter's win now counts with nobody left in its room: a boss killed from outside it, or dead of a wound after a wipe, no longer comes back at the reset.
@@ -151,7 +151,7 @@ Pre-quest **Tusken Scholar** and **Tusken Relics** (the relic cave west of Fort 
   - **The pre-quests**, in `hubs/dungeons/quests/tusken_king.ini`:
     - Tusken Scholar: from the Tusken Fanatic in Mos Eisley (`hubs/dungeons/heroics/tatooine.ini`) to Srimaur in Mos Espa.
     - Tusken Relics: the Ghastly Baton, the Krayt Skull (its guards ambush; they are in `hubs/dungeons/spawns/tatooine.ini`) and the Chieftain's Skull from the relic cave west of Fort Tusken, back to Srimaur, then a warning for Kav Goldor.
-  - **The run.** `tusken_king_heroic` is repeatable, from Kav Goldor by Mos Espa's University. The King's death (`tusken_king_defeated`) pays 32000 XP, 9000 credits and the Mos Espa Token.
+  - **The run.** `tusken_king_heroic` is repeatable, from Kav Goldor by Mos Espa's University. The King's death (`tusken_king_defeated`) pays 64000 XP, 9000 credits and the Mos Espa Token.
   - **Engine.** Walking wards now find their way over the hub's grid between their points (round buildings), and a point they can't reach is passed once they're as near it as there's a way to. An instance's grid now covers its fights' rooms and ward paths.
   - **Tests.** `galaxy_test` runs the eleven fights; the citizens reach the Hotel and Kav lives. `quest_test` checks the quests and Kav's boarding.
   - **Assumptions and gaps.** Levels, health and ability numbers are ASSUMPTIONs. Not built: the experts sent to staff buildings (Y-wing runs, decoy droids, medics); here the militia alone. Waiting on E2: the sealed rooms.
@@ -178,8 +178,8 @@ Pre-quest **Controlling Spirit** (Tyrena, Talus's silent outpost and Magnus Gren
     - Talus: the silent outpost's datapad and comm terminal, Magnus Grenz's disciples and Grenz himself, his bunker's data terminal (foes in `hubs/dungeons/spawns/talus.ini`).
     - Back to Wagglehorn.
     - Yavin 4: the dig site's Rebel guard (`hubs/dungeons/heroics/yavin4.ini`), the cultists round it and the Keeper of the Medallion (in `hubs/dungeons/spawns/yavin4.ini`).
-    - Back to Wagglehorn: 32000 XP, 9000 credits and the Medallion of Exar Kun.
-  - **The run.** `exar_kun_heroic` is repeatable, from the Rebel guard. Lighting the Ancient Brazier at the dig site takes the group down (a `use` step with `Instance`). The Spirit's end (`exar_kun_defeated`) pays 32000 XP, 9000 credits and the Exar Kun Token.
+    - Back to Wagglehorn: 64000 XP, 9000 credits and the Medallion of Exar Kun.
+  - **The run.** `exar_kun_heroic` is repeatable, from the Rebel guard. Lighting the Ancient Brazier at the dig site takes the group down (a `use` step with `Instance`). The Spirit's end (`exar_kun_defeated`) pays 64000 XP, 9000 credits and the Exar Kun Token.
   - **Tests.** `galaxy_test` runs the eight fights in order (a shared walk with Axkva Min's), each boss on its room's floor. `quest_test` checks the quests and the brazier's boarding.
   - **Assumptions and gaps.** Levels, health and ability numbers are ASSUMPTIONs. Waiting on E2: the sealed chambers, Unquenchable Wrath's rotating ward (here one element), and the Wordbearer leaving at an eighth. Waiting on models: the floating Massassi Blade (a crypt spirit carries it), Walter Emanus's journal pages and the reward box.
 
@@ -204,7 +204,7 @@ Pre-quest **Nym's Slicer** (Kaibe, Tupit and Galody on Endor, the Security Mainf
     - From Kaibe behind Nym's cantina (`hubs/dungeons/heroics/lok.ini`) to Tupit and Galody at Endor's Smuggler Outpost (`hubs/dungeons/heroics/endor.ini`).
     - Their jobs are at the Tao-Ni droid yard north-east of it (`hubs/dungeons/sites/endor.ini`, at the guide's spots). Tupit wants the personnel files, the electronic key and the handheld retinal loader. Galody wants ten security droids' capacitors (the droids are in `hubs/dungeons/spawns/endor.ini`), then the mainframe overloaded and its circuit board.
     - Both jobs done, back to Kaibe, who gives the Handheld Retinal Loader.
-  - **The run.** `ig88_heroic` is repeatable, from Kaibe. The retinal scanner at the compound's gate takes the group in, past the Tao-Ni Security Elite Protectors (`hubs/dungeons/spawns/lok.ini`). IG-88's end (`ig88_defeated`) pays 32000 XP, 9000 credits and the Droid Factory Token.
+  - **The run.** `ig88_heroic` is repeatable, from Kaibe. The retinal scanner at the compound's gate takes the group in, past the Tao-Ni Security Elite Protectors (`hubs/dungeons/spawns/lok.ini`). IG-88's end (`ig88_defeated`) pays 64000 XP, 9000 credits and the Droid Factory Token.
   - **Tests.** `galaxy_test` runs the four fights. `quest_test` checks the quests and the scanner's boarding.
   - **Assumptions and gaps.** Levels, health and ability numbers are ASSUMPTIONs. Waiting on models: the giant flamethrower droids (here super battle droids), the mouse droids (the kick, and the two the giants aim by), and the reward box.
 
@@ -236,7 +236,7 @@ Pre-quest (the escape pod on Yavin 4, the flight recorder's wire puzzle, the Bla
       - Its data port.
       - Ten of the Black Sun at their stronghold on Endor.
       - Back to the giver.
-    - The heroic is repeatable. A space battle with the Blackguard's escort comes first, skippable as the Legacy's are. Then the giver takes the group aboard. Sait's end pays 32000 XP, 9000 credits and the Black Sun Token.
+    - The heroic is repeatable. A space battle with the Blackguard's escort comes first, skippable as the Legacy's are. Then the giver takes the group aboard. Sait's end pays 64000 XP, 9000 credits and the Black Sun Token.
   - **The Black Sun stronghold** (`hubs/dungeons/sites/endor.ini`, `hubs/dungeons/spawns/endor.ini`): the guides' -5197 6962 is a cliff in our ground, so it stands on the plateau at -5262 6955, on a pad at 597 m. It's sheds and crates, not Galaxies' bunker.
   - **Tests.** `galaxy_test` runs the ten fights. `quest_test` checks the six quests, the skipped battle, the boarding and the win.
   - **Assumptions and gaps.**

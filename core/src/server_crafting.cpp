@@ -546,7 +546,7 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    earn_profession_xp(client, prof, 7);
+    earn_profession_xp(client, prof, 14);
     notify(client.entity, std::format("{} {} from {}", salvage ? "Salvaged" : "Harvested", summary, name));
     if (salvage) salvage_treasure(client);
     quest_event(client, "harvest", salvage ? "salvage,corpse,salvaging" : "organic,corpse,foraging");
@@ -657,7 +657,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    const int64_t xp = int64_t(std::llround(3.75 + conc * 6.25));
+    const int64_t xp = int64_t(std::llround(7.5 + conc * 12.5));
     earn_profession_xp(client, prof, xp);
     notify(client.entity, std::format("Extracted {}x {} ({}% concentration){}", qty, res->name, int(conc * 100.0), extra));
     quest_event(client, "extract", std::string(resource_category_name(cat)));
@@ -827,7 +827,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             ++client.crafting_rev;
             client.crafting_sync_tick = 0;
         }
-        if (!req.dye_values.empty()) earn_profession_xp(client, profession, master_dyer ? 40 : 20);
+        if (!req.dye_values.empty()) earn_profession_xp(client, profession, master_dyer ? 80 : 40);
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         show_action(client, "dye", 0, client.state.position);
