@@ -842,13 +842,41 @@ int main() {
                 const CharacterStats same_twice = stats_with({{"ring1", 3}, {"ring2", 5}});
                 const CharacterStats two = stats_with({{"neck", 1}, {"wrist", 2}});
                 const CharacterStats four = stats_with({{"neck", 1}, {"wrist", 2}, {"ring1", 3}, {"ring2", 4}});
+                // Each piece: debuff resist +13% and ability cooldowns -7% (2026-12-21).
                 CHECK(near(one.move.max_energy, none.move.max_energy) &&
-                      near(one.effect_resistance, none.effect_resistance + 0.07));
+                      near(one.effect_resistance, none.effect_resistance + 0.13) &&
+                      near(one.ability_cooldown, none.ability_cooldown * 0.93));
                 CHECK(near(same_twice.move.max_energy, none.move.max_energy));  // (the same piece twice is one)
                 CHECK(near(two.move.max_energy, none.move.max_energy * 1.09, 1e-4));
                 CHECK(near(four.move.max_energy, none.move.max_energy * 1.09 * 1.09 * 1.09, 1e-3) &&
                       near(four.mitigation, none.mitigation + 0.02) &&
-                      near(four.effect_resistance, none.effect_resistance + 0.28));
+                      near(four.effect_resistance, none.effect_resistance + 0.52));
+                // Worth its heroic runs next to Corusca, but not far past it: each
+                // piece's stats a little better than Corusca's best of each (the
+                // Fortune necklace's debuff resist, the Precision necklace's
+                // cooldowns), by at most 2 points.
+                const ItemDef* fortune = real.find("jw_corusca_necklace_fortune");
+                const ItemDef* precision = real.find("jw_corusca_necklace_precision");
+                CHECK(fortune && precision);
+                if (fortune && precision) {
+                    const auto stat_of = [&](const ItemDef& d, Stat s, bool add) {
+                        for (const StatModifier& m : d.modifiers) {
+                            if (m.stat == s) return add ? m.add : m.multiply;
+                        }
+                        return add ? 0.0 : 1.0;
+                    };
+                    for (const char* id : {"jw_heroism_necklace", "jw_heroism_bracelet", "jw_heroism_ring", "jw_heroism_band"}) {
+                        const ItemDef* piece = real.find(id);
+                        CHECK(piece != nullptr);
+                        if (piece == nullptr) continue;
+                        const double resist = stat_of(*piece, Stat::effect_resistance, true);
+                        const double corusca_resist = stat_of(*fortune, Stat::effect_resistance, true);
+                        const double cooldown = stat_of(*piece, Stat::ability_cooldown, false);
+                        const double corusca_cooldown = stat_of(*precision, Stat::ability_cooldown, false);
+                        CHECK(resist > corusca_resist + 1e-9 && resist <= corusca_resist + 0.02 + 1e-9);
+                        CHECK(cooldown < corusca_cooldown - 1e-9 && cooldown >= corusca_cooldown - 0.02 - 1e-9);
+                    }
+                }
             }
             // A stim's buff has its own slot; a meal's is Well Fed.
             const ItemDef* scope = real.find("q_multi_scope");
