@@ -416,6 +416,13 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
     if (req.action == net::GatherRequest::salvage_item) {
         if (config_.catalog == nullptr || store_ == nullptr || client.character == 0) return;
         if (!require_licence(client, "salvaging")) return;
+        // Breaking gear down is done at a crafting station of any kind, from
+        // its Salvage tab or the inventory's Salvage button (bug report 191);
+        // a Field Workshop belt is a bench wherever its wearer stands.
+        if (!wears_garb(client, "field_workshop") && !at_crafting_station(client, "salvaging", "Salvaging", nullptr, true)) {
+            notify(client.entity, "Stand at a crafting station to salvage.");
+            return;
+        }
         const uint64_t item_id = req.target_id;
         if (item_in_any_loadout(client, item_id)) {
             notify(client.entity, "Unequip that item before salvaging it.");

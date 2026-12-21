@@ -296,6 +296,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		loadout_activated.emit(slot)
 		close_all_screens())
 	_inv_screen.item_destroyed.connect(func(iid: int) -> void: item_destroyed.emit(iid))
+	_inv_screen.item_salvaged.connect(func(iid: int) -> void: item_salvaged.emit(iid))  # (bug report 191)
 	_inv_screen.item_used.connect(func(iid: int) -> void: item_used.emit(iid))
 	_inv_screen.deed_used.connect(func(iid: int, structure: String) -> void:
 		close_all_screens()
@@ -2998,6 +2999,9 @@ func _sync_screen_data(client: Object) -> void:
 				worn_lo = lo
 				break
 		_inv_screen.field_workshop = _garb_worn(inv, worn_lo).has("field_workshop")
+		# Within reach of a crafting station (the workbench's own check, any
+		# kind): the Salvage button. Only worked out while the screen's up.
+		_inv_screen.at_bench = _inv_screen.visible and not at_workbench(client).is_empty()
 		if client.has_method("get_ship_loadouts"):
 			_inv_screen.ship_loadouts = client.get_ship_loadouts()
 		_inv_screen.refresh_data()

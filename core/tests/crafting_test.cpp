@@ -291,6 +291,25 @@ void test_server_client_crafting_loopback() {
         CHECK(client.items().size() == inv_before + 2);
         CHECK(profession_xp(client.professions().professions, "salvaging") > 0);
 
+        // Salvaging is done at a station (bug report 191: the inventory's button
+        // asks the same request): out of reach of every one, refused and told.
+        server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {80, 0, 80}, 4.0, "weapon"}});
+        uint64_t far_id = 0;
+        for (const ItemInstance& inst : client.items()) {
+            if (inst.def_id == "wp_pistol_d18") far_id = inst.id;
+        }
+        CHECK(far_id != 0);
+        const size_t items_far = client.items().size();
+        client.salvage_item(far_id);
+        run(0.4);
+        CHECK(client.items().size() == items_far);
+        CHECK(client.player_status().notice.find("crafting station") != std::string::npos);
+        // Back within reach of one (of any kind): it goes.
+        server.set_crafting(&crafting, {{"Armor & Clothing Crafting Station", {3, 0, 3}, 4.0, "clothing"}});
+        client.salvage_item(far_id);
+        run(0.4);
+        CHECK(client.items().size() == items_far - 1);
+
         // Delete the preset.
         client.delete_recipe_preset("D-18 Batch");
         run(0.3);

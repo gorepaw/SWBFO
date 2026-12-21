@@ -14,6 +14,7 @@ signal ship_loadout_saved(loadout: Dictionary)  # {slot_index, name, chassis_id,
 signal loadout_activated(slot_index: int)
 signal loadout_copied(from_slot: int, to_slot: int)  # every slot of one into another (bug report 187)
 signal item_destroyed(item_id: int)
+signal item_salvaged(item_id: int)
 signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)  # a deed to place (docs/HOUSING.md)
 signal decor_used(item_id: int, def_id: String)  # decor to place in a structure (docs/HOUSING.md, Part 2)
@@ -107,6 +108,7 @@ var loadouts: Array = []
 var ship_loadouts: Array = []  # [{slot_index, name, chassis_id, part_ids}]
 var store: Object = null
 var field_workshop := false  # wears a Field Workshop belt: the vault button opens a workbench
+var at_bench := false        # within reach of a crafting station (HubUI.at_workbench): Salvage is offered
 
 var _edit_slot := 0
 var _ship_slot := 0            # the ship loadout being edited (Ships mode)
@@ -492,6 +494,16 @@ func close_popup() -> bool:
 ## client library built before the flag was exported).
 static func can_destroy_def(def: Dictionary) -> bool:
 	return not bool(def.get("no_destroy", false)) and str(def.get("id", "")) != "rescue_beacon"
+
+
+## Whether the inventory offers Salvage for an item definition (bug report 191):
+## at a crafting station (or wearing a Field Workshop), something that has
+## anything in it to break down (core salvageable, exported as "salvageable":
+## never the rescue beacon, quest items, drinks, medicine, deeds or decor), and
+## not in a loadout (the server asks for it unequipped).
+static func can_salvage(def: Dictionary, at_station: bool, in_loadout: bool) -> bool:
+	return at_station and not in_loadout and bool(def.get("salvageable", false)) \
+			and str(def.get("id", "")) != "rescue_beacon"
 
 
 func _inst_by_id(id: int) -> Dictionary:
@@ -1076,16 +1088,26 @@ func _paint_inventory(box: Rect2) -> void:
 		text("gamefont_tiny", sub_txt, Vector2(x + 8 * u, ry + 20 * u), "Left", DIM)
 
 	var foot_y := box.end.y - 36 * u
+	# The footer's buttons run left to right from x, each after the last: Destroy
+	# Item (not for a NoDestroy item), Salvage (at a crafting station, for what
+	# can be broken down), then the item's own action. foot_right is where they end.
+	var foot_right := x
+	var foot_gap := 8.0 * u
 	if _selected_item_id > 0:
 		var sel_inst := _inst_by_id(_selected_item_id)
 		var sel_def: Dictionary = _def_by_id.get(str(sel_inst.get("def_id", "")), {})
-		# NoDestroy items (the rescue beacon) have no Destroy button; the action
-		# button then moves into its place so the footer has no gap.
 		var can_destroy := can_destroy_def(sel_def)
 		var confirming := can_destroy and _confirm_destroy_id == _selected_item_id
+		var bx := x
 		if can_destroy:
-			button(Rect2(x, foot_y, 134 * u, 26 * u),
+			button(Rect2(bx, foot_y, 134 * u, 26 * u),
 					"Confirm Destroy" if confirming else "Destroy Item", "destroy", confirming, confirming)
+			bx += 134 * u + foot_gap
+			foot_right = bx - foot_gap
+		if can_salvage(sel_def, at_bench or field_workshop, _loadout_badges(_selected_item_id) != ""):
+			button(Rect2(bx, foot_y, 88 * u, 26 * u), "Salvage", "salvage")
+			bx += 88 * u + foot_gap
+			foot_right = bx - foot_gap
 		var in_loadouts := _loadout_badges(_selected_item_id).strip_edges()
 		if confirming and in_loadouts != "":
 			text("gamefont_tiny", "In a loadout %s: destroying it takes it out" % in_loadouts,
@@ -1093,9 +1115,11 @@ func _paint_inventory(box: Rect2) -> void:
 		var sel_kind := str(sel_def.get("kind", ""))
 		if sel_kind in ["supply", "vehicle", "deed", "decor"]:
 			# The verb for what it does (ItemTooltip.use_label); a mount's is the longer one.
-			button(Rect2(x + (142 * u if can_destroy else 0.0), foot_y, (150 if sel_kind == "vehicle" else 112) * u, 26 * u),
-					ItemTooltip.use_label(sel_def), "use_supply")
-	if _filtered.size() > _rows_visible:
+			var use_w := (150 if sel_kind == "vehicle" else 112) * u
+			button(Rect2(bx, foot_y, use_w, 26 * u), ItemTooltip.use_label(sel_def), "use_supply")
+			foot_right = bx + use_w
+	# (The count is left out when the buttons run under it.)
+	if _filtered.size() > _rows_visible and foot_right < box.end.x - 100 * u:
 		text("gamefont_tiny", "%d-%d of %d" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.end.x - 16 * u, foot_y + 6 * u), "Right", DIM)
 
@@ -1362,6 +1386,13 @@ func _on_click(id: String, _at: Vector2) -> void:
 			decor_used.emit(_selected_item_id, str(sel_def.get("id", "")))
 		else:
 			item_used.emit(_selected_item_id)
+	elif id == "salvage" and _selected_item_id > 0:
+		# The workbench's own request, no confirmation there either.
+		var salv_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})
+		if can_salvage(salv_def, at_bench or field_workshop, _loadout_badges(_selected_item_id) != ""):
+			item_salvaged.emit(_selected_item_id)
+			_confirm_destroy_id = 0
+			_selected_item_id = 0
 	elif id == "destroy" and _selected_item_id > 0:
 		if not can_destroy_def(_def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})):
 			_confirm_destroy_id = 0
