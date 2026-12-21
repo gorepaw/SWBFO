@@ -863,6 +863,67 @@ void test_quarry_elite() {
           std::abs(small->max_health - 100.0 * (16.0 / 18.0) * quarry_elite_health) < 1e-6);
     // The planet's own creatures are as they were.
     CHECK(level_growth(3, 3) == 1.0);
+    // Bug report 172: a boss, it's bigger, its body with it (its kind 1.2 m
+    // tall, the default: sqrt(6 / 1.2) = 2.24 times).
+    const double grown = std::sqrt(boss_target_size / 1.2);
+    CHECK(std::abs(boss_growth(spawns.creatures[0]) - grown) < 1e-9);
+    CHECK(info && info->scale == uint8_t(std::lround(grown * 100)) && std::abs(info->hit_radius - 0.6 * grown) < 1e-9 &&
+          std::abs(info->hit_height - 1.2 * grown) < 1e-9);
+}
+
+// Bug report 172: boss creatures grow the more, the smaller their kind
+// (boss_growth), within 1.1x and 2.5x and to 16 m at most; out of doors a
+// lair's boss is drawn and hit at that size, in a cave's rooms (a lair with
+// a Height) it keeps its own.
+void test_boss_growth() {
+    const auto sized = [](double height, double radius, double length) {
+        CreatureArchetype c;
+        c.height = height;
+        c.radius = radius;
+        c.length = length;
+        return c;
+    };
+    CHECK(std::abs(boss_growth(sized(0.4, 0.3, 0.4)) - 2.5) < 1e-9);             // a worrt: the most
+    CHECK(std::abs(boss_growth(sized(0.8, 0.3, 2.0)) - std::sqrt(6.0)) < 1e-9);   // a womp rat: 2.45
+    CHECK(std::abs(boss_growth(sized(3.1, 1.18, 6.9)) - std::sqrt(6.0 / 3.45)) < 1e-9);  // a bantha: 1.32
+    CHECK(std::abs(boss_growth(sized(8.0, 2.5, 8.2)) - 1.1) < 1e-9);              // a rancor: the least
+    CHECK(std::abs(boss_growth(sized(8.0, 2.5, 29.2)) - 16.0 / 14.6) < 1e-9);     // a krayt: to 16 m
+    CHECK(boss_growth(sized(40.0, 5.0, 0.0)) == 1.0);                             // past 16 m: not at all
+
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    CreatureArchetype boss = sized(0.4, 0.3, 0.4);
+    boss.id = "worrt_king";
+    boss.name = "Worrt King";
+    boss.template_path = "object/mobile/shared_worrt.iff";
+    boss.boss = true;
+    spawns.creatures.push_back(boss);
+    LairSpawn outside;
+    outside.type_id = boss.id;
+    outside.position = {-100, 0, -100};
+    outside.count = 1;
+    outside.den = false;
+    LairSpawn cave = outside;
+    cave.position = {100, 0, 100};
+    cave.height = 0.0;
+    spawns.lairs = {outside, cave};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{boss.template_path, uint8_t(1)}});
+    pop.spawn_all();
+    int big = 0, kept = 0;
+    for (const uint32_t e : pop.mob_entities()) {
+        const auto info = server.npc_info(e);
+        if (!info) continue;
+        if (info->scale == 250 && std::abs(info->hit_radius - 0.75) < 1e-9 && std::abs(info->hit_height - 1.0) < 1e-9) ++big;
+        if (info->scale == 100 && std::abs(info->hit_radius - 0.3) < 1e-9) ++kept;
+    }
+    CHECK(big == 1 && kept == 1);
 }
 
 // docs/DUNGEONS.md, E2: an encounter. It waits for its Requires flag, its
@@ -1277,6 +1338,7 @@ int main() {
     test_interest_and_dormancy();
     test_ambush();
     test_quarry_elite();
+    test_boss_growth();
     test_encounter();
     test_encounter_wards();
     test_encounter_parsing();

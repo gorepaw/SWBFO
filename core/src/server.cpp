@@ -640,7 +640,8 @@ std::optional<GameServer::NpcInfo> GameServer::npc_info(uint32_t entity) const {
     const Npc* npc = find_npc(entity);
     if (!npc) return std::nullopt;
     return NpcInfo{npc->entity, npc->name, npc->state, npc->health, npc->max_health, npc->life,
-                   npc->actor_kind, npc->last_attacker, npc->last_damaged_tick, npc->hidden};
+                   npc->actor_kind, npc->last_attacker, npc->last_damaged_tick, npc->hidden,
+                   npc->hit_radius, npc->hit_height, npc->scale};
 }
 
 std::vector<KillAssist> GameServer::npc_assists(uint32_t entity, uint32_t killer) const {
@@ -664,6 +665,10 @@ void GameServer::tally_assist(Client& victim, uint32_t attacker, double amount) 
 
 void GameServer::set_npc_pose(uint32_t entity, uint8_t pose) {
     if (Npc* npc = find_npc(entity)) npc->pose = pose;
+}
+
+void GameServer::set_npc_scale(uint32_t entity, double scale) {
+    if (Npc* npc = find_npc(entity)) npc->scale = uint8_t(std::clamp<long>(std::lround(scale * 100), 10, 255));
 }
 
 double GameServer::heal(Client& client, double amount) {

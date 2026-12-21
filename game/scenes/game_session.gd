@@ -2793,9 +2793,10 @@ func _update_person(id: int, state: Dictionary) -> void:
 			return
 		var model := (_people[look] as Node3D).duplicate() as Node3D
 		SwgColors.apply(model, _people_colors.get(look, {}), int(state.get("colors", 0)))
-		# (A Tactical Strain companion is bred small: drawn at its scale.)
+		# (A Tactical Strain companion is bred small, a boss creature big: bug
+		# report 172. Drawn at its scale; its top, body and corpse roll follow.)
 		var drawn := float(state.get("scale", 1.0))
-		if drawn > 0.0 and drawn < 0.999:
+		if drawn > 0.0 and absf(drawn - 1.0) > 0.001:
 			model.scale = Vector3.ONE * drawn
 		add_child(model)
 		var player := model.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -2920,6 +2921,10 @@ func _update_person(id: int, state: Dictionary) -> void:
 		elif speed > 0.3 and player.has_animation("walk"):
 			clip = "walk"
 			spd = clampf(speed / 1.8, 0.6, 1.6)
+		# A boss drawn bigger strides further a step: its legs play slower
+		# by its size, so they keep up with the ground (bug report 172).
+		if clip in ["run", "walk"]:
+			spd /= maxf(1.0, model.scale.x)
 		elif int(state.get("pose", 0)) == 1 and player.has_animation("sit"):
 			clip = "sit"
 		# Hurt (its health fell), it flinches (Galaxies' get_hit clip, where

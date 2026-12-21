@@ -19,6 +19,14 @@ namespace swbfo::core {
 
 namespace {
 
+// A boss's body (boss_growth, bug report 172): where it's hit, and so what it
+// bumps into (its move radius is its hit radius), times `grow`.
+void grow_spec(GameServer::NpcCombatSpec& spec, double grow) {
+    spec.hit_radius *= grow;
+    spec.hit_height *= grow;
+    spec.hit_length *= grow;
+}
+
 bool same_ci(std::string_view a, std::string_view b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                       [](char x, char y) { return std::tolower(uint8_t(x)) == std::tolower(uint8_t(y)); });
@@ -426,12 +434,17 @@ int WorldPopulation::creature_level(const CreatureMob& mob) const {
     return mob.level > 0 ? mob.level : spawns_.creatures[mob.archetype].level;
 }
 
+double WorldPopulation::creature_reach(const CreatureMob& mob, const CreatureArchetype& arch) const {
+    return arch.attack_range + (mob.size - 1.0) * std::max(arch.radius, 0.5 * arch.length);
+}
+
 bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,
                                        double dist, double now) {
     const std::vector<SpecialUse>& uses = creature_specials_[mob.archetype];
     const std::optional<size_t> spit = creature_spit_[mob.archetype];
     const double raw = arch.damage * creature_bite_factor(creature_level(mob)) * mob.damage_scale;
-    const Vec3 mouth = pos + Vec3{0, arch.height * 0.7, 0};
+    const double reach = creature_reach(mob, arch);
+    const Vec3 mouth = pos + Vec3{0, arch.height * mob.size * 0.7, 0};
     const Vec3 chest = target.position + Vec3{0, 1.0, 0};
     const auto special_of = [&](int i) -> const NpcSpecial& {
         return i < 0 ? plain_spit_ : spawns_.specials.specials()[uses[size_t(i)].special];
@@ -449,10 +462,10 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
         case SpecialDelivery::melee:
         case SpecialDelivery::shot:
             // (Stepped or rolled out of its reach meanwhile: a miss.)
-            if (dist <= arch.attack_range + s.reach + 0.6) server_.npc_special_hit(mob.entity, mob.target, s, rank, raw);
+            if (dist <= reach + s.reach + 0.6) server_.npc_special_hit(mob.entity, mob.target, s, rank, raw);
             break;
         case SpecialDelivery::area:
-            server_.npc_special_area(mob.entity, s, rank, raw, arch.radius);
+            server_.npc_special_area(mob.entity, s, rank, raw, arch.radius * mob.size);
             break;
         case SpecialDelivery::ranged:
             if (spit) server_.npc_special_spit(mob.entity, mouth, chest, s, rank, raw, *spit);
@@ -495,8 +508,8 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
             bool in_reach = false;
             switch (s.delivery) {
             case SpecialDelivery::melee:
-            case SpecialDelivery::shot: in_reach = dist <= arch.attack_range + s.reach; break;
-            case SpecialDelivery::area: in_reach = dist <= s.radius + arch.radius; break;
+            case SpecialDelivery::shot: in_reach = dist <= reach + s.reach; break;
+            case SpecialDelivery::area: in_reach = dist <= s.radius + arch.radius * mob.size; break;
             case SpecialDelivery::ranged:
                 in_reach = spit.has_value() && dist <= (s.reach > 0 ? s.reach : 30.0) && sees();
                 break;
@@ -518,7 +531,7 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
     }
     // A spitter's plain attack beyond its bite's reach (Galaxies' creatures
     // armed with a spit fought from range).
-    if (spit && dist > arch.attack_range && dist <= spit_range && now >= mob.next_attack && sees()) {
+    if (spit && dist > reach && dist <= spit_range && now >= mob.next_attack && sees()) {
         mob.next_attack = now + arch.attack_cooldown * 1.5;
         start(-1);
         return true;
@@ -770,10 +783,15 @@ void WorldPopulation::spawn_all() {
             spec.hit_length = arch->length;
             spec.walk_speed = arch->walk_speed;
             spec.run_speed = arch->run_speed;
+            // A boss, out of doors, bigger (bug report 172; a cave's keeps its size).
+            const double grow = arch->boss && !lair.height ? boss_growth(*arch) : 1.0;
+            grow_spec(spec, grow);
             const uint16_t colors = uint16_t((li * 17 + i * 7) % 100 + 1);
             const uint32_t entity = server_.add_combat_npc(arch->name, pos, yaw, look, spec, colors);
+            if (grow != 1.0) server_.set_npc_scale(entity, grow);
             CreatureMob mob;
             mob.entity = entity;
+            mob.size = grow;
             mob.archetype = arch_idx;
             mob.lair = lair_states_.size() - 1;  // lairs of unknown types have no state
             mob.home = pos;
@@ -1202,7 +1220,7 @@ void WorldPopulation::update_creatures(double now) {
                 // (A Beast Friend's: a creature up to their level leaves them be.)
                 if (p.beast_friend >= creature_level(mob)) continue;
                 if (d < best && d < scan * p.notice && d < p.notice_reach &&
-                    !world_.raycast(pos + Vec3{0, arch.height * 0.7, 0}, p.pos + Vec3{0, 1.2, 0})) {
+                    !world_.raycast(pos + Vec3{0, arch.height * mob.size * 0.7, 0}, p.pos + Vec3{0, 1.2, 0})) {
                     best = d;
                     mob.target = p.entity;
                 }
@@ -1236,13 +1254,14 @@ void WorldPopulation::update_creatures(double now) {
             // reach and on), closing to bite only when it can't see its target.
             const bool spitting = creature_spit_[mob.archetype].has_value() &&
                                   dist <= (plain_spit_.reach > 0 ? plain_spit_.reach : 30.0) * 0.6 &&
-                                  dist > arch.attack_range * 3.0 &&
-                                  !world_.raycast(pos + Vec3{0, arch.height * 0.7, 0}, target_st->position + Vec3{0, 1.0, 0});
+                                  dist > creature_reach(mob, arch) * 3.0 &&
+                                  !world_.raycast(pos + Vec3{0, arch.height * mob.size * 0.7, 0},
+                                                  target_st->position + Vec3{0, 1.0, 0});
             if (spitting) {
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
-            if (dist > arch.attack_range) {
+            if (dist > creature_reach(mob, arch)) {
                 input.forward = 127;
                 input.buttons = MoveInput::sprint;
             } else if (now >= mob.next_attack) {
@@ -1609,10 +1628,14 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     spec.hit_length = arch.length;
     spec.walk_speed = arch.walk_speed;
     spec.run_speed = arch.run_speed;
+    // A boss: bigger, the smaller its kind (bug report 172).
+    const double size = boss_growth(arch);
+    grow_spec(spec, size);
     const uint32_t entity = server_.add_combat_npc(std::format("{} the {}", name, arch.name), center,
                                                    random_unit() * 2.0 * std::numbers::pi,
                                                    lit != look_indices_.end() ? lit->second : 0, spec,
                                                    uint16_t(random_unit() * 99.0) + 1);
+    server_.set_npc_scale(entity, size);
     CreatureMob mob;
     mob.entity = entity;
     mob.archetype = arch_idx;
@@ -1623,6 +1646,7 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     mob.level = level;
     mob.damage_scale = grow * quarry_elite_damage;
     mob.xp_scale = grow * quarry_elite_xp;
+    mob.size = size;
     lair_states_.back().mobs.push_back(creatures_.size());
     by_entity_[entity] = {false, creatures_.size()};
     creatures_.push_back(mob);
@@ -1682,12 +1706,18 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             spec.hit_length = arch->length;
             spec.walk_speed = arch->walk_speed;
             spec.run_speed = arch->run_speed;
+            // A boss in a quest's ambush out of doors, bigger (bug report 172);
+            // an encounter's (on_spot, in its rooms) or one indoors keeps its size.
+            const double grow = arch->boss && !on_spot && !indoors ? boss_growth(*arch) : 1.0;
+            grow_spec(spec, grow);
             const Vec3 pos = around();
             const uint32_t entity = server_.add_combat_npc(arch->name, pos, random_unit() * 2.0 * std::numbers::pi,
                                                            lit != look_indices_.end() ? lit->second : 0, spec,
                                                            uint16_t(random_unit() * 99.0) + 1);
+            if (grow != 1.0) server_.set_npc_scale(entity, grow);
             CreatureMob mob;
             mob.entity = entity;
+            mob.size = grow;
             mob.archetype = arch_idx;
             mob.lair = lair_states_.size() - 1;
             mob.home = pos;

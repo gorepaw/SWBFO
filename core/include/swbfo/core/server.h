@@ -635,6 +635,9 @@ public:
         uint32_t last_attacker = 0;
         uint32_t last_damaged_tick = 0;
         bool hidden = false;
+        double hit_radius = 0;   // its hit volume (a boss creature's grown: bug report 172)
+        double hit_height = 0;
+        uint8_t scale = 100;     // EntityState::scale
     };
     uint32_t add_combat_npc(const std::string& name, Vec3 position, double yaw, uint16_t look,
                             const NpcCombatSpec& spec, uint16_t colors = 0);
@@ -643,6 +646,9 @@ public:
     // hurt it enough, lately enough, with what; for its kill's experience.
     std::vector<KillAssist> npc_assists(uint32_t entity, uint32_t killer) const;
     void set_npc_pose(uint32_t entity, uint8_t pose);
+    // How big a combat NPC is drawn, times its look's size (EntityState::scale's
+    // percent, 0.1 to 2.55): a boss creature's (boss_growth, bug report 172).
+    void set_npc_scale(uint32_t entity, double scale);
     void heal_npc(uint32_t entity, double amount);
     // docs/DUNGEONS.md, E2 (encounters, the hub's): a boss shielded takes no
     // harm (its adds alive); the players there are (not bots), alive or not;

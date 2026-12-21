@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -175,6 +176,28 @@ inline int tier_level(int tier) { return 1 + 3 * (tier - 1); }
 // Open-world creature tuning (2026-12-07 playtest: early creatures' bites too
 // soft). A creature's bite is its type's Damage times creature_bite_factor(level):
 // twice it to level 10, easing to 1.25x by level 40 and on.
+// Boss creatures are bigger (bug report 172): a Ranger's quarry, and a type
+// with Boss = yes at an outdoor lair (one with no Height: a cave's rooms keep
+// theirs) or in a quest's ambush out of doors. A dungeon encounter's (placed
+// in its rooms, hand-tuned) keep their size. The smaller the kind, the more
+// it grows: by the square root of boss_target_size over its size (its
+// height, or half its length if that's more), between boss_least_growth and
+// boss_most_growth, and never past boss_largest_size. A worrt (0.4 m) 2.5x,
+// a womp rat (2 m long) 2.45x, a bantha 1.32x, a rancor 1.1x, a krayt (29 m
+// long) 1.1x. Its body grows to match: where it's hit, what it bumps into,
+// its bite's reach and where it bites and spits from, and how it's drawn
+// (EntityState::scale).
+inline constexpr double boss_target_size = 6.0;    // m
+inline constexpr double boss_least_growth = 1.1;
+inline constexpr double boss_most_growth = 2.5;    // (EntityState::scale's percent byte holds up to 2.55)
+inline constexpr double boss_largest_size = 16.0;  // m
+inline double creature_size(const CreatureArchetype& c) { return std::max({c.height, 0.5 * c.length, 0.2}); }
+inline double boss_growth(const CreatureArchetype& c) {
+    const double size = creature_size(c);
+    const double grow = std::clamp(std::sqrt(boss_target_size / size), boss_least_growth, boss_most_growth);
+    return std::min(grow, std::max(1.0, boss_largest_size / size));
+}
+
 // A Ranger's quarry (bug report 170) is an elite of its hunt's level, the
 // hunter's Ranger level: its kind (the planet's toughest wild creature up to
 // that level) grown to it as the planets' creatures grow, its health, bite
@@ -317,6 +340,8 @@ private:
         int level = 0;
         double damage_scale = 1.0;
         double xp_scale = 1.0;
+        // How much bigger than its kind it is (a boss's: boss_growth, bug report 172).
+        double size = 1.0;
         // Its special attacks (npc_special.h): when it may use one next (0:
         // not yet fighting), each one's own cooldown, and the one it's
         // winding up (an index into its type's; -1: none), struck then.
@@ -400,6 +425,9 @@ private:
     void update_creatures(double now);
     // The level a creature fights at: its kind's, or a quarry's own (CreatureMob::level).
     int creature_level(const CreatureMob& mob) const;
+    // How far its bite reaches: its kind's AttackRange, more by what its body
+    // grew (CreatureMob::size: its radius, or half its length, grown).
+    double creature_reach(const CreatureMob& mob, const CreatureArchetype& arch) const;
     // A creature in a fight, in reach of its target `dist` away: whether it
     // starts (or strikes with) a special attack this update.
     bool creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,
