@@ -10,6 +10,7 @@ extends SceneTree
 const GameSession = preload("res://scenes/game_session.gd")
 const InstallationPanel = preload("res://ui/installation_panel.gd")
 const TYPE := "factory_weapon"
+const OWNER := "Foreman"  # the player's name: their structures' owner
 const DEED := "deed_" + TYPE
 
 var _session: GameSession
@@ -42,7 +43,7 @@ func _initialize() -> void:
 		"host": 0,
 		"db": _db,
 		"hub": "hubs/mos_eisley.ini",
-		"name": "Foreman",
+		"name": OWNER,
 		"species": "human",
 		"gender": "female",
 		"appearance": "{}",
@@ -64,7 +65,18 @@ func _chosen() -> Dictionary:
 	return _pad._chosen_structure() if _pad != null else {}
 
 
-func _process(_delta: float) -> bool:
+# A failed assert or a script error stops _frame short of its return (it comes
+# back null): the test ends there, failed, rather than trying the same step
+# again every frame.
+func _process(delta: float) -> bool:
+	var done: Variant = _frame(delta)
+	if done == null:
+		_fail("stopped by the error above, at step %d" % _step)
+		return true
+	return done
+
+
+func _frame(_delta: float):
 	_frames += 1
 	if _started_at == 0:
 		_started_at = Time.get_ticks_msec()
@@ -76,6 +88,9 @@ func _process(_delta: float) -> bool:
 		return false
 	if _spawned_at == 0:
 		_spawned_at = Time.get_ticks_msec()
+	if _gave_up(client):  # (timed out or dropped after spawning: nothing more will come)
+		_fail("the client gave up at step %d%s" % [_step, _status_note(client)])
+		return true
 	if Time.get_ticks_msec() - _spawned_at > RUN_WAIT_MS:
 		_fail("timed out at step %d" % _step)
 		return true
@@ -127,7 +142,7 @@ func _process(_delta: float) -> bool:
 			_step = 4
 		4:
 			# Built (30 s on the server's clock).
-			var standing: Array = client.get_structures()
+			var standing: Array = _own(client)
 			if standing.is_empty() or str(standing[0]["state"]) != "standing":
 				return false
 			_id = int(standing[0]["id"])
@@ -216,3 +231,10 @@ func _gave_up(client: Object) -> bool:
 func _status_note(client: Object) -> String:
 	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
 			client.get_status() if client != null else "null"]
+
+
+# The player's own structures (by owner): the world's list also has each town's civic
+# buildings, its shuttleport among them (the server's, owned by nobody), and
+# one of those can come first.
+func _own(client: Object) -> Array:
+	return client.get_structures().filter(func(s: Dictionary) -> bool: return str(s["owner"]) == OWNER)

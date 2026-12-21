@@ -50,7 +50,18 @@ func _initialize() -> void:
 	root.add_child(_session)
 
 
-func _process(_delta: float) -> bool:
+# A failed assert or a script error stops _frame short of its return (it comes
+# back null): the test ends there, failed, rather than trying the same step
+# again every frame.
+func _process(delta: float) -> bool:
+	var done: Variant = _frame(delta)
+	if done == null:
+		_fail("stopped by the error above, at step %d" % _step)
+		return true
+	return done
+
+
+func _frame(_delta: float):
 	_frames += 1
 	if _started_at == 0:
 		_started_at = Time.get_ticks_msec()
@@ -62,6 +73,9 @@ func _process(_delta: float) -> bool:
 		return false
 	if _spawned_at == 0:
 		_spawned_at = Time.get_ticks_msec()
+	if _gave_up(client):  # (timed out or dropped after spawning: nothing more will come)
+		_fail("the client gave up at step %d%s" % [_step, _status_note(client)])
+		return true
 	if Time.get_ticks_msec() - _spawned_at > RUN_WAIT_MS:
 		_fail("timed out at step %d" % _step)
 		return true
@@ -79,13 +93,10 @@ func _process(_delta: float) -> bool:
 			client.send_chat("/place " + TYPE)
 			_step = 2
 		2:
-			var standing: Array = client.get_structures()
+			var standing: Array = _houses(client)
 			if standing.is_empty():
 				return false
 			_placed = standing[0]
-			if str(_placed["type"]) != TYPE:
-				_fail("placed %s, not %s" % [_placed["type"], TYPE])
-				return true
 			var drawn := 0
 			for node: Node in world.get_children():
 				if node.has_meta(SwgCity.STRUCTURE) and str(node.get_meta(SwgCity.STRUCTURE)) == str(_placed["id"]):
@@ -120,10 +131,11 @@ func _process(_delta: float) -> bool:
 			client.send_chat("/unplace")
 			_step = 4
 		4:
-			if not client.get_structures().is_empty():
+			if not _houses(client).is_empty():
 				return false
 			for node: Node in world.get_children():
-				if node.has_meta(SwgCity.STRUCTURE) and not node.is_queued_for_deletion():
+				if node.has_meta(SwgCity.STRUCTURE) and str(node.get_meta(SwgCity.STRUCTURE)) == str(_placed["id"]) \
+						and not node.is_queued_for_deletion():
 					_fail("the house's objects stayed")
 					return true
 			print("structures_live: all passed")
@@ -158,3 +170,11 @@ func _gave_up(client: Object) -> bool:
 func _status_note(client: Object) -> String:
 	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
 			client.get_status() if client != null else "null"]
+
+
+# The house /place put up, by its type: the world's list also has each town's
+# civic buildings, its shuttleport among them, and one of those can come first.
+# (An admin's /place is owned by nobody, as the towns' buildings are, so its
+# owner can't tell them apart.)
+func _houses(client: Object) -> Array:
+	return client.get_structures().filter(func(s: Dictionary) -> bool: return str(s["type"]) == TYPE)

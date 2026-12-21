@@ -9,6 +9,7 @@ const StructureScreen = preload("res://ui/structure_screen.gd")
 const GameSession = preload("res://scenes/game_session.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 const TYPE := "house_tatooine_small_1"
+const OWNER := "Homesteader"  # the player's name: their structures' owner
 const DEED := "deed_" + TYPE
 
 var _session: GameSession
@@ -38,7 +39,7 @@ func _initialize() -> void:
 		"host": 0,
 		"db": _db,
 		"hub": "hubs/mos_eisley.ini",
-		"name": "Homesteader",
+		"name": OWNER,
 		"species": "human",
 		"gender": "female",
 		"appearance": "{}",
@@ -56,7 +57,18 @@ func _deed_id(client: Object) -> int:
 	return 0
 
 
-func _process(_delta: float) -> bool:
+# A failed assert or a script error stops _frame short of its return (it comes
+# back null): the test ends there, failed, rather than trying the same step
+# again every frame.
+func _process(delta: float) -> bool:
+	var done: Variant = _frame(delta)
+	if done == null:
+		_fail("stopped by the error above, at step %d" % _step)
+		return true
+	return done
+
+
+func _frame(_delta: float):
 	_frames += 1
 	if _started_at == 0:
 		_started_at = Time.get_ticks_msec()
@@ -68,6 +80,9 @@ func _process(_delta: float) -> bool:
 		return false
 	if _spawned_at == 0:
 		_spawned_at = Time.get_ticks_msec()
+	if _gave_up(client):  # (timed out or dropped after spawning: nothing more will come)
+		_fail("the client gave up at step %d%s" % [_step, _status_note(client)])
+		return true
 	if Time.get_ticks_msec() - _spawned_at > RUN_WAIT_MS:
 		_fail("timed out at step %d" % _step)
 		return true
@@ -111,7 +126,7 @@ func _process(_delta: float) -> bool:
 			_step = 4
 		4:
 			# Built (45 s on the server's clock).
-			var standing: Array = client.get_structures()
+			var standing: Array = _own(client)
 			if standing.is_empty() or str(standing[0]["state"]) != "standing":
 				if _frames % 600 == 0 and not standing.is_empty():
 					print("structures_terminal: building, %.0f s to go" % float(standing[0]["ready_in"]))
@@ -166,18 +181,18 @@ func _process(_delta: float) -> bool:
 			_screen._on_submitted("Dune Sea Rest")
 			_step = 7
 		7:
-			var standing: Array = client.get_structures()
+			var standing: Array = _own(client)
 			if standing.is_empty() or str(standing[0]["name"]) != "Dune Sea Rest":
 				return false
 			print("structures_terminal: its sign reads ", standing[0]["name"])
 			_screen._on_click("redeed", Vector2.ZERO)
-			if client.get_structures().is_empty() or not _screen._confirm_redeed:
+			if _own(client).is_empty() or not _screen._confirm_redeed:
 				_fail("one press redeeded it")
 				return true
 			_screen._on_click("redeed", Vector2.ZERO)
 			_step = 8
 		8:
-			if not client.get_structures().is_empty() or _deed_id(client) == 0:
+			if not _own(client).is_empty() or _deed_id(client) == 0:
 				return false
 			print("structures_terminal: redeeded: ", _screen.feedback)
 			print("structures_terminal: all passed")
@@ -212,3 +227,10 @@ func _gave_up(client: Object) -> bool:
 func _status_note(client: Object) -> String:
 	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
 			client.get_status() if client != null else "null"]
+
+
+# The player's own structures (by owner): the world's list also has each town's civic
+# buildings, its shuttleport among them (the server's, owned by nobody), and
+# one of those can come first.
+func _own(client: Object) -> Array:
+	return client.get_structures().filter(func(s: Dictionary) -> bool: return str(s["owner"]) == OWNER)

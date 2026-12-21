@@ -11,6 +11,7 @@ extends SceneTree
 const GameSession = preload("res://scenes/game_session.gd")
 const DecorateMode = preload("res://ui/decorate_mode.gd")
 const TYPE := "house_tatooine_small_1"
+const OWNER := "Decorator"  # the player's name: their structures' owner
 const DEED := "deed_" + TYPE
 const CHEST := "decor_all_toolchest_med_s01"
 const STATION := "decor_station_weapon"
@@ -47,7 +48,7 @@ func _initialize() -> void:
 		"host": 0,
 		"db": _db,
 		"hub": "hubs/mos_eisley.ini",
-		"name": "Decorator",
+		"name": OWNER,
 		"species": "human",
 		"gender": "female",
 		"appearance": "{}",
@@ -93,7 +94,18 @@ func _walk(client: Object, to: Vector3, close := 0.6) -> bool:
 	return false
 
 
-func _process(_delta: float) -> bool:
+# A failed assert or a script error stops _frame short of its return (it comes
+# back null): the test ends there, failed, rather than trying the same step
+# again every frame.
+func _process(delta: float) -> bool:
+	var done: Variant = _frame(delta)
+	if done == null:
+		_fail("stopped by the error above, at step %d" % _step)
+		return true
+	return done
+
+
+func _frame(_delta: float):
 	_frames += 1
 	if _started_at == 0:
 		_started_at = Time.get_ticks_msec()
@@ -105,6 +117,9 @@ func _process(_delta: float) -> bool:
 		return false
 	if _spawned_at == 0:
 		_spawned_at = Time.get_ticks_msec()
+	if _gave_up(client):  # (timed out or dropped after spawning: nothing more will come)
+		_fail("the client gave up at step %d%s" % [_step, _status_note(client)])
+		return true
 	if Time.get_ticks_msec() - _spawned_at > RUN_WAIT_MS:
 		_fail("timed out at step %d" % _step)
 		return true
@@ -142,7 +157,7 @@ func _process(_delta: float) -> bool:
 				return true
 			_step = 4
 		4:
-			var standing: Array = client.get_structures()
+			var standing: Array = _own(client)
 			if standing.is_empty() or str(standing[0]["state"]) != "standing":
 				return false
 			var s: Dictionary = standing[0]
@@ -289,7 +304,7 @@ func _process(_delta: float) -> bool:
 			client.send_chat("/unplace")
 			_step = 18
 		18:
-			if not client.get_structures().is_empty() or _item(client, CHEST) == 0 or _item(client, DEED) == 0:
+			if not _own(client).is_empty() or _item(client, CHEST) == 0 or _item(client, DEED) == 0:
 				return false
 			print("structures_decor: packed up, the chest and the deed back")
 			print("structures_decor: all passed")
@@ -324,3 +339,10 @@ func _gave_up(client: Object) -> bool:
 func _status_note(client: Object) -> String:
 	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
 			client.get_status() if client != null else "null"]
+
+
+# The player's own structures (by owner): the world's list also has each town's civic
+# buildings, its shuttleport among them (the server's, owned by nobody), and
+# one of those can come first.
+func _own(client: Object) -> Array:
+	return client.get_structures().filter(func(s: Dictionary) -> bool: return str(s["owner"]) == OWNER)
