@@ -31,7 +31,7 @@ const SWITCH_FADE := 2.0    # s: somewhere else's music, or a skip
 const STING_FADE := 0.8     # s: into a match's victory or defeat sting
 const BASE_DB := -2.0       # every piece's level under the Music bus (with its own gain)
 const DUCK_DB := -16.0      # under a Musician's song played close by
-const COMBAT_HOLD := 25.0   # s after the last blow that a fight's music goes on
+const COMBAT_HOLD := 22.0   # s after the last blow that a fight's music goes on
 const RECENT := 6           # Automatic doesn't pick one of the last this many again
 
 static var _instance: Node
