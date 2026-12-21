@@ -248,6 +248,7 @@ var _ship_tags := {}  # vehicle id -> true: the starfighters wearing their side'
 var _ship_names := {}  # a chassis's def id -> its name
 var _ship_models := {}  # a Battlefront vehicle -> its glTF (res://), for the summon carousel
 var _def_models := {}   # an item def id -> its model, for the spawn carousel's weapons
+var _def_anim_sets := {}   # an item def id -> its anim set (a launcher's bazooka), as _def_models
 var _pad_root: Node3D
 var _pad_team := -2
 # On a pad with no ship loadout (bug report 86): what the Mount key says.
@@ -1409,18 +1410,22 @@ func _resolve_loadout_looks() -> Array:
 	if _def_models.is_empty():
 		for def: Dictionary in _catalog:
 			_def_models[str(def.get("id", ""))] = str(def.get("model", ""))
+			_def_anim_sets[str(def.get("id", ""))] = str(def.get("anim_set", "rifle"))
 	var species := str(_config.get("species", "human"))
 	var gender := str(_config.get("gender", "male"))
 	var items: Array = _client.get_inventory()
 	var out: Array = []
 	for lo: Dictionary in _client.get_character_loadouts():
 		var weapon := ""
+		var anim_set := "rifle"
 		for item: Dictionary in items:
 			if int(item.get("id", 0)) == int(lo.get("primary_id", 0)):
 				weapon = str(_def_models.get(str(item.get("def_id", "")), ""))
+				anim_set = str(_def_anim_sets.get(str(item.get("def_id", "")), "rifle"))
 		out.append({"name": str(lo.get("name", "")), "species": species, "gender": gender,
 				"appearance": str(_config.get("appearance", "{}")),
-				"worn": str(_catalog_store.worn_models(species, gender, lo, items)), "weapon": weapon})
+				"worn": str(_catalog_store.worn_models(species, gender, lo, items)), "weapon": weapon,
+				"anim_set": anim_set})
 	return out
 
 

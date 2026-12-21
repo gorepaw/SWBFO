@@ -177,7 +177,7 @@ func eye_y() -> float:
 	return base_eye * (model.scale.y if model != null else 1.0)
 
 
-func set_worn_models(worn_paths: Array, weapon_model: String) -> void:
+func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle") -> void:
 	if worn_node != null and is_instance_valid(worn_node):
 		worn_node.queue_free()
 		worn_node = null
@@ -186,7 +186,7 @@ func set_worn_models(worn_paths: Array, weapon_model: String) -> void:
 		weapon_node = null
 	if model == null or _skeleton == null:
 		return
-	_play_idle(weapon_model)  # (bug report 74: held as the soldier holds it)
+	_play_idle(weapon_model, anim_set)  # (bug reports 74, 176: held as the soldier holds it)
 
 	var sp_id := str(species_meta.get("species", "human"))
 	var has_helmet := false
@@ -336,11 +336,11 @@ func _index_meshes() -> void:
 			(_blend_indices[bname] as Array).append({"mesh": mi, "idx": i})
 
 
-func _play_idle(weapon_model := "") -> void:
+func _play_idle(weapon_model := "", anim_set := "rifle") -> void:
 	var player := model.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if player == null:
 		return
-	var clip := str(Soldier.idle_clip_for(weapon_model, player.has_animation))
+	var clip := str(Soldier.idle_clip_for(weapon_model, player.has_animation, anim_set))
 	if player.has_animation(clip):
 		player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 		player.play(clip)

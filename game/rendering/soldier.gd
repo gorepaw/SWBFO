@@ -2030,14 +2030,17 @@ static func melee_kind_of(path: String) -> Array:
 # The standing clip a body idles in with `weapon_path` in its hands, chosen as
 # the soldier chooses it (_restyle: a melee weapon's kind takes Battlefront's
 # stance where the body has it, else Galaxies'; any other weapon the rifle
-# idle): for the loadout and inventory previews (rendering/character_stage.gd,
-# bug report 74). `has_clip` is a Callable(StringName) -> bool.
-static func idle_clip_for(weapon_path: String, has_clip: Callable) -> StringName:
+# idle, or its anim set's own where it has one: the bazooka's shouldered
+# launcher): for the loadout and inventory previews (rendering/character_stage.gd,
+# bug reports 74 and 176). `anim_set` is the weapon's (an item's "anim_set").
+# `has_clip` is a Callable(StringName) -> bool.
+static func idle_clip_for(weapon_path: String, has_clip: Callable, anim_set := "rifle") -> StringName:
 	var kind := str(melee_kind_of(weapon_path)[0])
 	for table: Dictionary in [BF2_MELEE_KINDS, MELEE_KINDS]:
 		if table.has(kind) and has_clip.call(table[kind]["ready"]):
 			return table[kind]["ready"]
-	return IDLE
+	var own: StringName = ANIM_SETS.get(anim_set, {}).get(IDLE, IDLE)
+	return own if has_clip.call(own) else IDLE
 
 
 func _show_weapon(path: String) -> void:

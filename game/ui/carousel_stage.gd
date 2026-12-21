@@ -65,7 +65,8 @@ func rotate_by(radians: float) -> void:
 
 # A character in a loadout: `look` {species, gender, appearance (JSON),
 # worn (core resolve_worn_models' csv, or "override:<gltf>"), weapon (its
-# primary's model)}. Empty: nothing (a Battlefront test loadout).
+# primary's model; anim_set, its stance: a launcher's bazooka). Empty: nothing
+# (a Battlefront test loadout).
 func show_character(look: Dictionary) -> void:
 	_ship_root.visible = false
 	_stage.visible = not look.is_empty()
@@ -96,10 +97,11 @@ func show_character(look: Dictionary) -> void:
 				_stage.set_hair("hairs/" + hair_id + ".gltf", app.get("colors", {}))
 	var worn: Array = [] if ov_rel != "" else Array(worn_csv.split(",", false))
 	var weapon := str(look.get("weapon", ""))
-	var wkey := "|".join(worn) + "::" + weapon
+	var anim_set := str(look.get("anim_set", "rifle"))
+	var wkey := "|".join(worn) + "::" + weapon + "::" + anim_set
 	if wkey != _worn_key:
 		_worn_key = wkey
-		_stage.set_worn_models(worn, weapon)
+		_stage.set_worn_models(worn, weapon, anim_set)
 	_camera.fov = 40.0
 	_camera.position = Vector3(0.0, 1.05, 3.0)
 	_camera.look_at(Vector3(0.0, 0.9, 0.0), Vector3.UP)

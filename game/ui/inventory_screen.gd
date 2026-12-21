@@ -383,18 +383,20 @@ func _sync_stage() -> void:
 	# In the hand: the primary, else the sidearm (as the world draws a real
 	# weapon first); neither, empty hands.
 	var weapon_model := ""
+	var anim_set := "rifle"
 	for hand_key in ["primary_id", "sidearm_id"]:
 		var held := _inst_by_id(int(lo.get(hand_key, 0)))
 		if not held.is_empty():
 			var def: Dictionary = _def_by_id.get(str(held.get("def_id", "")), {})
 			weapon_model = str(def.get("model", ""))
+			anim_set = str(def.get("anim_set", "rifle"))  # (a launcher's bazooka stance)
 			break
 	if weapon_model == "none":
 		weapon_model = ""
-	var wkey := "|".join(worn) + "::" + weapon_model
+	var wkey := "|".join(worn) + "::" + weapon_model + "::" + anim_set
 	if wkey != _stage_worn_key:
 		_stage_worn_key = wkey
-		_stage.set_worn_models(worn, weapon_model)
+		_stage.set_worn_models(worn, weapon_model, anim_set)
 
 
 func _gui_input(event: InputEvent) -> void:
