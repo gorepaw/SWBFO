@@ -315,10 +315,12 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
                 open = !world_.floor_between(c.x + r * std::cos(angle), c.z + r * std::sin(angle),
                                              ground.height + move_.step_up, ground.height + move_.headroom);
             }
-            if (open) {
+            if (open && cell < guide_cell) {
                 // ...and not shut inside a model (the ground under a stepped
                 // pyramid): no one gets in, and a way that drops in from its
-                // top lands on it instead.
+                // top lands on it instead. (Not on a guide: the slowest of
+                // these to work out, and its routes are walked out on the
+                // fine grid, which looks.)
                 open = !world_.inside_solid({c.x, ground.height + 1, c.z}, settings_.inside_reach);
             }
             // At an edge: more than a step down within the (widened) body's
@@ -746,8 +748,11 @@ std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
     bool ran_out = false;
     std::vector<Vec3> path = route(from, to, nullptr, std::min(limit, first_look), -1, &ran_out);
     if (!ran_out) return path;
-    if (auto guided = guided_route(from, to, limit)) return std::move(*guided);
-    if (limit > first_look) {
+    bool guide_ran_out = false;
+    if (auto guided = guided_route(from, to, limit, &guide_ran_out)) return std::move(*guided);
+    // (Not where the guide, looking farther, ran out too: no quicker way
+    // found here, only the same search's 300,000 surfaces again.)
+    if (limit > first_look && !guide_ran_out) {
         path = route(from, to, nullptr, limit, -1, &ran_out);
         if (!ran_out) return path;
     }
@@ -757,7 +762,7 @@ std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
     return path;
 }
 
-std::optional<std::vector<Vec3>> NavGrid::guided_route(Vec3 from, Vec3 to, size_t most) const {
+std::optional<std::vector<Vec3>> NavGrid::guided_route(Vec3 from, Vec3 to, size_t most, bool* ran_out_too) const {
     if (!guide_) {
         Settings coarse = settings_;
         coarse.cell = guide_cell;
@@ -771,28 +776,57 @@ std::optional<std::vector<Vec3>> NavGrid::guided_route(Vec3 from, Vec3 to, size_
     constexpr double longest = 100;     // m a stretch
     constexpr double near_enough = 4;   // m from a corner (or the goal) a stretch (or the guide) may end
     constexpr size_t leg_most = 40000;  // surfaces a stretch's search looks at
+    // (Its cells four times the size, it looks farther out for the same
+    // surfaces, and twice as many again: Keren's way round by a bridge runs
+    // 1 to 1.4 km out of a straight line. Four times as many found no more
+    // and took twice as long, 25 s for Coronet's first far post.)
     bool ran_out = false;
-    const std::vector<Vec3> rough = guide_->route(from, to, nullptr, most, -1, &ran_out);
+    const std::vector<Vec3> rough = guide_->route(from, to, nullptr, most * 2, -1, &ran_out);
+    *ran_out_too = ran_out;
     if (ran_out || rough.empty() || std::hypot(rough.back().x - to.x, rough.back().z - to.z) > near_enough) {
         return std::nullopt;
     }
-    std::vector<Vec3> path;
-    Vec3 at = from, previous = from;
+    // Where its stretches end: each corner (the last the goal itself), a
+    // long way to one in pieces.
+    std::vector<Vec3> aims;
+    Vec3 previous = from;
     for (size_t i = 0; i < rough.size(); ++i) {
         const Vec3 corner = i + 1 == rough.size() ? to : rough[i];
         const int pieces = std::max(1, int(std::ceil(std::hypot(corner.x - previous.x, corner.z - previous.z) / longest)));
         for (int k = 1; k <= pieces; ++k) {
-            const Vec3 aim = k == pieces ? corner : previous + (corner - previous) * (double(k) / pieces);
-            // (Near is enough: a corner of the guide's can be a little
-            // way from anywhere this grid walks, by a wall.)
-            std::vector<Vec3> leg = route(at, aim, nullptr, std::min(most, leg_most));
-            if (leg.empty() || std::hypot(leg.back().x - aim.x, leg.back().z - aim.z) > near_enough) {
-                return std::nullopt;
-            }
-            at = leg.back();
-            path.insert(path.end(), leg.begin(), leg.end());
+            aims.push_back(k == pieces ? corner : previous + (corner - previous) * (double(k) / pieces));
         }
         previous = corner;
+    }
+    const auto reaches = [&](const std::vector<Vec3>& leg, Vec3 aim) {
+        return !leg.empty() && std::hypot(leg.back().x - aim.x, leg.back().z - aim.z) <= near_enough;
+    };
+    std::vector<Vec3> path;
+    Vec3 at = from;
+    for (size_t j = 0; j < aims.size();) {
+        // (Near is enough: a corner of the guide's can be a little way from
+        // anywhere this grid walks, by a wall. One it can't reach at all, dry
+        // or swum (the guide's bigger cells saw a gap these don't), passed
+        // by for the next; Coronet's posts took 15 to 40 s when that sent
+        // it back to the whole search.)
+        constexpr size_t skips = 2;
+        std::vector<Vec3> leg;
+        size_t reached = aims.size();
+        for (size_t k = j; k < std::min(aims.size(), j + 1 + skips) && reached == aims.size(); ++k) {
+            leg = route(at, aims[k], nullptr, std::min(most, leg_most));
+            if (!reaches(leg, aims[k])) {
+                // Not walked out dry (the guide swims here): that stretch
+                // swum, as the guide has it.
+                leg = route(at, aims[k], nullptr, std::min(most, leg_most), 1.0);
+            }
+            if (reaches(leg, aims[k])) reached = k;
+        }
+        if (reached == aims.size()) {
+            return std::nullopt;
+        }
+        at = leg.back();
+        path.insert(path.end(), leg.begin(), leg.end());
+        j = reached + 1;
     }
     return path;
 }

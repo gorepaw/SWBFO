@@ -215,8 +215,9 @@ private:
     // across, a quarter as many to look at; 2 m lost Tyrena's high bridge,
     // narrow and slanting across the cells), then walked out on this grid a
     // stretch at a time between its corners. None if the guide's search
-    // runs out too, or a stretch can't be walked out.
-    std::optional<std::vector<Vec3>> guided_route(Vec3 from, Vec3 to, size_t most) const;
+    // (twice `most`) runs out too (then `ran_out_too`), or a stretch
+    // can't be walked out.
+    std::optional<std::vector<Vec3>> guided_route(Vec3 from, Vec3 to, size_t most, bool* ran_out_too) const;
     static constexpr double guide_cell = 1.0;  // m
 
     const World& world_;

@@ -860,6 +860,55 @@ void test_tyrena_keeps_dry_if_present() {
     }
 }
 
+// Keren's river: its bridges far apart, the dry way from the staging
+// points north and east of the town to the outskirts posts south of the
+// river 600 m to 1.1 km longer than the way swum, and the guide's way round
+// more than its search looked at when it looked no farther than the fine
+// grid's (before, 123 to 359 m of each swum). Skipped without Naboo's
+// terrain.
+void test_keren_keeps_dry_if_present() {
+    if (!std::filesystem::exists("game/hubs/galaxy.ini")) {
+        std::printf("keren: no galaxy here, skipped\n");
+        return;
+    }
+    const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
+    const PlanetConfig* naboo = galaxy.find("Naboo");
+    if (naboo == nullptr || !std::filesystem::exists(naboo->bake.string() + ".r32")) {
+        std::printf("keren: no Naboo terrain here, skipped\n");
+        return;
+    }
+    const HubConfig hub = load_hub(naboo->hub);
+    const auto keren = std::find_if(hub.towns.begin(), hub.towns.end(), [](const HubTown& t) { return t.name == "Keren"; });
+    CHECK(keren != hub.towns.end());
+    if (keren == hub.towns.end()) return;
+    const auto world = load_world(naboo->bake);
+    const Vec3 center{keren->center.x, world->terrain().height_at(keren->center.x, keren->center.z), keren->center.z};
+    const CityPostPlan plan = plan_city_posts(*world, keren->name, center, keren->radius, 0, {}, keren->battle_posts,
+                                              keren->battle_staging);
+    const Battlefield ground = city_battle_ground(center, city_area_radius(keren->radius), {});
+    const NavGrid grid(*world, ground, MoveParams{}, city_navigation_settings());
+    struct Way {
+        double from_x, from_z;  // Galaxies x z
+        const char* post;
+    };
+    for (const Way way : {Way{1775, 3043, "Keren South-East Outskirts"}, Way{1775, 3043, "Keren South-West Outskirts"},
+                          Way{1366, 2691, "Keren South-West Outskirts"}}) {
+        const auto from = std::find_if(plan.staging.begin(), plan.staging.end(), [&](const Vec3& v) {
+            return std::abs(v.x + way.from_x) < 1 && std::abs(v.z - way.from_z) < 1;
+        });
+        const auto post = std::find_if(plan.posts.begin(), plan.posts.end(),
+                                       [&](const CommandPost& p) { return p.shown_name() == way.post; });
+        CHECK(from != plan.staging.end() && post != plan.posts.end());
+        if (from == plan.staging.end() || post == plan.posts.end()) continue;
+        const auto path = grid.find_path(*from, post->position);
+        const double swum = wet_length(*world, path, *from);
+        std::printf("keren: %.0f %.0f to %s, %.0f m, %.0f swum\n", way.from_x, way.from_z, way.post,
+                    length(path, *from), swum);
+        CHECK(!path.empty() && std::hypot(path.back().x - post->position.x, path.back().z - post->position.z) < 1);
+        CHECK(swum < 5);
+    }
+}
+
 } // namespace
 
 // A grid that builds apart (the one a battle's bots think with, on a few
@@ -963,5 +1012,6 @@ int main() {
     test_water();
     test_theed_keeps_dry_if_present();
     test_tyrena_keeps_dry_if_present();
+    test_keren_keeps_dry_if_present();
     return swbfo::test::finish("nav_test");
 }
