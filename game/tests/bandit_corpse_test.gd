@@ -50,6 +50,11 @@ func _process(_delta: float) -> bool:
 			"its death pose is held once played out, not begun again (playing: %s)" % player.is_playing())
 	session._update_person(7, _state(true))
 	_check(player.assigned_animation == "idle", "back alive (respawned), it stands again (%s)" % player.assigned_animation)
+	# Drawn as a Soldier, it falls Battlefront's way, its hips lower than its
+	# own death pose's (bug report 179): its body's lifted by the difference.
+	player.play("human_rifle_stand_death_forward")
+	var lift := GameSession._death_lift(player)
+	_check(lift > 0.05 and lift <= 0.15, "Battlefront's fall is lifted to its own death pose's hips (%.3f m)" % lift)
 	session.free()
 	model.free()
 	print("bandit_corpse_test: %s" % ("FAILED (%d)" % _failures if _failures > 0 else "passed"))

@@ -2933,6 +2933,12 @@ func _update_person(id: int, state: Dictionary) -> void:
 		soldier.set_weapon(str(state.get("weapon_model", "")))
 		soldier.set_anim_set(str(state.get("anim_set", "rifle")))
 		soldier.pose(state, _delta)
+		if not bool(state.get("alive", true)):
+			_lay_soldier_corpse(person, soldier, state["position"])
+		elif person.has("dead_turn"):  # (back alive: pose() stood it up again)
+			person.erase("dead_turn")
+			person.erase("dead_s")
+			person.erase("ground_fit")
 		return
 	var model: Node3D = person["model"]
 	model.position = state["position"]
@@ -2943,7 +2949,8 @@ func _update_person(id: int, state: Dictionary) -> void:
 		return
 	if person.has("dead_s"):  # (back alive: respawned, it stands again)
 		person.erase("dead_s")
-		model.rotation.z = 0.0
+		person.erase("ground_fit")
+		model.rotation = Vector3(0.0, model.rotation.y, 0.0)
 	if player == null:
 		return
 	var velocity: Vector3 = state["velocity"]
@@ -3058,21 +3065,140 @@ func _lay_dead(id: int, person: Dictionary, model: Node3D, player: AnimationPlay
 		# (Rolled one way or the other, by who it is.)
 		person["dead_roll"] = 0.0 if lies else (1.0 if id % 2 == 0 else -1.0)
 	person["dead_s"] = float(person["dead_s"]) + _delta
+	var yaw := model.rotation.y
 	var side := float(person["dead_roll"])
 	var box: AABB = person.get("body", AABB())
-	if side == 0.0 or box.size == Vector3.ZERO:
-		return
-	var roll := side * PI * 0.5 * smoothstep(0.0, 1.0, float(person["dead_s"]) / CORPSE_ROLL_TIME)
-	model.rotation.z = roll
-	# (Its body as it stood, in its own space: rolled about its feet, then
-	# moved back under its middle and up off the ground.)
-	var turn := Basis(Vector3(0, 0, 1), roll)
-	var low := INF
-	for i in 8:
-		low = minf(low, (turn * box.get_endpoint(i)).y)
-	var middle := box.get_center()
-	var shift := Vector3(middle.x - (turn * middle).x, box.position.y - low, 0.0)
-	model.position += Basis(Vector3.UP, model.rotation.y) * (shift * model.scale.x)
+	var roll := 0.0
+	var shift := Vector3.ZERO
+	if side != 0.0 and box.size != Vector3.ZERO:
+		roll = side * PI * 0.5 * smoothstep(0.0, 1.0, float(person["dead_s"]) / CORPSE_ROLL_TIME)
+		# (Its body as it stood, in its own space: rolled about its feet, then
+		# moved back under its middle and up off the ground.)
+		var turn := Basis(Vector3(0, 0, 1), roll)
+		var low := INF
+		for i in 8:
+			low = minf(low, (turn * box.get_endpoint(i)).y)
+		var middle := box.get_center()
+		shift = Vector3(middle.x - (turn * middle).x, box.position.y - low, 0.0)
+	# (How far out to feel the ground: about half its length and breadth.)
+	var reach := Vector2(0.4, 0.9)
+	if box.size != Vector3.ZERO:
+		reach = Vector2(clampf(maxf(box.size.x, box.size.y) * 0.45, 0.3, 2.5),
+				clampf(maxf(box.size.z, box.size.y) * 0.45, 0.5, 3.0)) * model.scale.x
+	_rest_on_ground(person, model, model.position, yaw, Basis(Vector3.UP, yaw) * Basis(Vector3(0, 0, 1), roll),
+			Basis(Vector3.UP, yaw) * (shift * model.scale.x), reach)
+
+
+# A Battlefront-rigged bandit's body (Soldier: Galaxies people given
+# Battlefront's rifle clips, a Desert Demon's), killed in the open world
+# (bug report 179: their loot beams stood out of the sand with no one
+# there). Soldier.pose hides a body CORPSE_TIME after it dies, a match's
+# way; the world's stays drawn till the server takes it away. It's laid on
+# the ground as _rest_on_ground does, and lifted by how much higher its own
+# Galaxies death pose has its hips than Battlefront's fall (retargeted onto
+# the bigger Galaxies body, that put it about 10 cm into the ground).
+func _lay_soldier_corpse(person: Dictionary, soldier: Soldier, at: Vector3) -> void:
+	var model := soldier.model
+	model.visible = true
+	if not person.has("dead_s"):
+		person["dead_s"] = 0.0
+		person["dead_turn"] = model.rotation.y
+		person["dead_lift"] = _death_lift(soldier._player)
+	person["dead_s"] = float(person["dead_s"]) + _delta
+	var yaw := float(person["dead_turn"])
+	_rest_on_ground(person, model, at, yaw, Basis(Vector3.UP, yaw),
+			Vector3.UP * float(person["dead_lift"]) * model.scale.y, Vector2(0.4, 0.9) * model.scale.x)
+
+
+# How much higher (m, 0 to 0.15) the hips are at the end of a body's own
+# Galaxies death pose ("dead") than at the end of the clip it's playing
+# (Soldier's Battlefront death).
+static func _death_lift(player: AnimationPlayer) -> float:
+	if player == null or not player.has_animation("dead"):
+		return 0.0
+	var played := str(player.assigned_animation)
+	if played == "" or played == "dead" or not player.has_animation(played):
+		return 0.0
+	var own := _end_root_y(player.get_animation("dead"))
+	var fall := _end_root_y(player.get_animation(played))
+	if is_nan(own) or is_nan(fall):
+		return 0.0
+	return clampf(own - fall, 0.0, 0.15)
+
+
+# Where a clip leaves its "root" bone's height (the hips'), NAN without it.
+static func _end_root_y(anim: Animation) -> float:
+	for t in anim.get_track_count():
+		if anim.track_get_type(t) == Animation.TYPE_POSITION_3D \
+				and str(anim.track_get_path(t).get_concatenated_subnames()) == "root":
+			return anim.position_track_interpolate(t, anim.length).y
+	return NAN
+
+
+# A body lying dead, laid on the ground drawn under it (bug report 179:
+# bandits' bodies lay under the sand on the Desert Demons' slope). The server
+# has it where it fell, its feet at its own ground's height, level; a lying
+# body is long, so on a slope its uphill half was in the hillside, and where
+# the drawn terrain stands over the server's all of it was. The ground is
+# felt at its middle and `reach` (m, across, along) out each way: the drawn
+# terrain where the server's ground there is its terrain and the two are
+# within a metre, else the server's ground (a floor, a cave, deep water).
+# The body is tilted with that ground (up to 40 degrees) and set on it, no
+# ground point standing over it. `turn` is its own turn, lying, `offset` where
+# its origin goes from the ground point under `at`, both before the tilt. The
+# tilt and the move ease in over CORPSE_ROLL_TIME; worked out again only when
+# the body moves (thrown, it flies and lands).
+func _rest_on_ground(person: Dictionary, model: Node3D, at: Vector3, yaw: float, turn: Basis, offset: Vector3,
+		reach: Vector2) -> void:
+	var fit: Array = person.get("ground_fit", [])
+	if fit.is_empty() or (fit[0] as Vector3).distance_to(at) > 0.05:
+		fit = _ground_fit(at, yaw, reach)
+		person["ground_fit"] = fit
+	var eased := smoothstep(0.0, 1.0, float(person.get("dead_s", CORPSE_ROLL_TIME)) / CORPSE_ROLL_TIME)
+	var tilt_now := Quaternion.IDENTITY.slerp(fit[1] as Quaternion, eased)
+	model.quaternion = (Basis(tilt_now) * turn).get_rotation_quaternion()
+	model.position = Vector3(at.x, lerpf(at.y, float(fit[2]), eased), at.z) + Basis(tilt_now) * offset
+
+
+# _rest_on_ground's fit at `at`: [at, the tilt, the height to set it at].
+func _ground_fit(at: Vector3, yaw: float, reach: Vector2) -> Array:
+	if _client == null:
+		return [at, Quaternion.IDENTITY, at.y]
+	var heading := Basis(Vector3.UP, yaw)
+	var along := heading * Vector3(0, 0, reach.y)
+	var across := heading * Vector3(reach.x, 0, 0)
+	var spots: Array[Vector3] = [at, at + along, at - along, at + across, at - across]
+	var heights: Array[float] = []
+	for spot in spots:
+		var floor_y := float(_client.get_ground_height(spot.x, spot.z, at.y + 1.0))
+		# (Under everything, the server's terrain: its ground is that, not a floor.)
+		var terrain := float(_client.get_ground_height(spot.x, spot.z, -1.0e6))
+		var drawn := _terrain_height(spot.x, spot.z)
+		var y := drawn if not is_nan(drawn) and absf(floor_y - terrain) < 0.05 and absf(drawn - floor_y) < 1.0 \
+				else floor_y
+		if is_nan(y) or absf(y - at.y) > 2.0:
+			heights.clear()
+			break
+		heights.append(y)
+	if heights.size() == spots.size():
+		var normal := (along * 2.0 + Vector3.UP * (heights[1] - heights[2])).cross(
+				across * 2.0 + Vector3.UP * (heights[3] - heights[4])).normalized()
+		if normal.y < 0.0:
+			normal = -normal
+		var steepest := deg_to_rad(40.0)
+		var angle := acos(clampf(normal.y, -1.0, 1.0))
+		var tilt := Quaternion.IDENTITY
+		if angle > 1e-4:
+			tilt = Quaternion.IDENTITY.slerp(Quaternion(Vector3.UP, normal), minf(1.0, steepest / angle))
+			normal = Basis(tilt) * Vector3.UP
+		# (On the plane through its middle's ground, up out of any spot's.)
+		var y := heights[0]
+		for i in range(1, spots.size()):
+			var d := spots[i] - at
+			var plane := heights[0] - (normal.x * d.x + normal.z * d.z) / normal.y
+			y = maxf(y, heights[0] + heights[i] - plane)
+		return [at, tilt, y]
+	return [at, Quaternion.IDENTITY, at.y]
 
 
 # Whether `clip`'s last frame has its body down (_lay_dead): its skeleton's
