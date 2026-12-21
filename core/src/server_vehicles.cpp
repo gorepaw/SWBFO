@@ -925,6 +925,21 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     amount = shield_vehicle(v, amount);         // a ship's shield first (docs/SHIPS.md)
     v.health = std::max(0.0, v.health - amount);
     events_.push_back({net::CombatEvent::hit, attacker, v.id, float(amount)});
+    // Hurting a vehicle hurts its crew toward an assist (assists.h, bug
+    // report 165): the share of its hull it took, of their health.
+    if (conquest_ && amount > 0) {
+        const auto hulls = vehicle_classes();
+        const double most = size_t(v.cls) < hulls.size() ? hulls[size_t(v.cls)].max_health : 0.0;
+        if (most > 0) {
+            const auto crew_hurt = [&](uint32_t entity) {
+                if (Client* crew = entity != 0 ? find(entity) : nullptr) {
+                    tally_assist(*crew, attacker, amount / most * crew->stats.max_health);
+                }
+            };
+            crew_hurt(v.driver);
+            for (const uint32_t g : v.gunners) crew_hurt(g);
+        }
+    }
     if (v.health > 0) {
         return;
     }

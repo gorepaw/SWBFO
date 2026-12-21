@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "swbfo/core/assists.h"
 #include "swbfo/core/auth.h"
 #include "swbfo/core/awards.h"
 #include "swbfo/core/bot_seat.h"
@@ -638,6 +639,9 @@ public:
     uint32_t add_combat_npc(const std::string& name, Vec3 position, double yaw, uint16_t look,
                             const NpcCombatSpec& spec, uint16_t colors = 0);
     std::optional<NpcInfo> npc_info(uint32_t entity) const;
+    // A combat NPC's assists (assists.h, bug report 165): who but `killer`
+    // hurt it enough, lately enough, with what; for its kill's experience.
+    std::vector<KillAssist> npc_assists(uint32_t entity, uint32_t killer) const;
     void set_npc_pose(uint32_t entity, uint8_t pose);
     void heal_npc(uint32_t entity, double amount);
     // docs/DUNGEONS.md, E2 (encounters, the hub's): a boss shielded takes no
@@ -693,8 +697,9 @@ public:
     // effect id: "npc:dizzy"); for tests and the population's choices.
     bool has_special_state(uint32_t entity, std::string_view effect_id) const;
     // `paced`: times the curve's Pace (ProfessionBook::xp_pace); the open
-    // world's kills aren't.
-    void award_xp(uint32_t entity, int64_t xp, bool paced = true);
+    // world's kills aren't. `profession`: the one it's for (an assist's,
+    // KillAssist::profession); empty, the weapon held now (credit_profession).
+    void award_xp(uint32_t entity, int64_t xp, bool paced = true, const std::string& profession = {});
     void award_credits(uint32_t entity, int64_t credits);
     void set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, const std::string& name, Vec3 position,
                          std::vector<net::LootItemEntry> items);
@@ -1320,6 +1325,7 @@ private:
         mutable bool professions_dirty = false;  // not saved since it last changed
         std::map<std::string, int64_t> battle_profession_xp;  // in a match: for the hub to save
         std::map<std::string, double> armor_xp;  // toward each armor profession's next point, from hits taken
+        AssistTally assists;  // in a match: who has hurt it this life (assists.h, bug report 165)
         double shield = 0;
         double shield_recharge_timer = 0;
         double shield_disrupt_timer = 0;
@@ -1549,6 +1555,7 @@ private:
         std::string anim_set;
         uint32_t last_attacker = 0;
         uint32_t last_damaged_tick = 0;
+        AssistTally assists;  // the players who've hurt it this life (assists.h, bug report 165)
         bool hidden = false;
         bool surrenders = false;  // NpcCombatSpec::surrenders
         bool invulnerable = false;  // an encounter's shielded boss (set_npc_invulnerable)
@@ -1673,6 +1680,11 @@ private:
     void damage_powerup(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts);
     void explode(const Blast& blast, std::vector<Blast>& blasts);
     void kill(Client& victim, uint32_t attacker, bool is_flyer = false);
+    // A match's hurt toward an assist (assists.h, bug report 165): `amount`
+    // of `victim`'s health (its shield's too) from `attacker`, a player or
+    // bot of another side, with the profession it's hurting it with.
+    void tally_assist(Client& victim, uint32_t attacker, double amount);
+    uint32_t assist_window_ticks() const;
     void respawn(Client& client);
     // Where a character's clone is kept: their cloning terminal's, else the
     // nearest town's facility to `near` (its name in `facility`); nullopt

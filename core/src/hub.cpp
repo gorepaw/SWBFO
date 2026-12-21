@@ -1372,6 +1372,13 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         for (const uint32_t member : party) {
             server_.award_xp(member, xp_each, false);  // (the open world's kills aren't paced)
         }
+        // Its assists (assists.h, bug report 165): a player outside that party
+        // who hurt it enough, lately enough, earns half a member's share, for
+        // the profession they hurt it with. (The party has its share already.)
+        for (const KillAssist& assist : server_.npc_assists(npc_entity, killer_entity)) {
+            if (std::find(party.begin(), party.end(), assist.entity) != party.end()) continue;
+            server_.award_xp(assist.entity, assist_xp(xp_each), false, assist.profession);
+        }
         // One who gives up (Surrenders) has nothing to loot.
         const bool gave_up = population_->surrenders(npc_entity);
         const std::string table_id = gave_up ? std::string() : population_->loot_table_for(npc_entity);

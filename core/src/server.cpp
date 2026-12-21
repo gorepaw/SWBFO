@@ -29,6 +29,8 @@ namespace {
 constexpr double armor_damage_per_xp = 5;
 constexpr double battle_armor_damage_per_xp = 10;
 constexpr int64_t match_kill_profession_xp = 50;
+// An assist on a match's kill (assists.h, bug report 165): half a kill's.
+constexpr int64_t match_assist_profession_xp = int64_t(match_kill_profession_xp * assist_xp_share);
 // A Tactician's gadget that kills nothing (a dispenser, a repair tool, a
 // stealth field): this much experience a use, at most once this often.
 constexpr int64_t tactician_use_xp = 10;
@@ -641,6 +643,25 @@ std::optional<GameServer::NpcInfo> GameServer::npc_info(uint32_t entity) const {
                    npc->actor_kind, npc->last_attacker, npc->last_damaged_tick, npc->hidden};
 }
 
+std::vector<KillAssist> GameServer::npc_assists(uint32_t entity, uint32_t killer) const {
+    const Npc* npc = find_npc(entity);
+    if (!npc) return {};
+    return npc->assists.assists(killer, tick_, assist_window_ticks(), npc->max_health);
+}
+
+uint32_t GameServer::assist_window_ticks() const {
+    return uint32_t(std::lround(assist_window_seconds * config_.tick_rate));
+}
+
+void GameServer::tally_assist(Client& victim, uint32_t attacker, double amount) {
+    // Only a match's deaths earn weapon experience (an open-world player's
+    // killed by another earns none), so only a match's are tallied.
+    if (!conquest_ || attacker == 0 || attacker == victim.entity || amount <= 0) return;
+    const Client* by = find(attacker);
+    if (by == nullptr || allied(by->team, victim.team)) return;
+    victim.assists.hit(attacker, amount, tick_, credit_profession(*by), assist_window_ticks());
+}
+
 void GameServer::set_npc_pose(uint32_t entity, uint8_t pose) {
     if (Npc* npc = find_npc(entity)) npc->pose = pose;
 }
@@ -704,6 +725,7 @@ void GameServer::respawn_npc(uint32_t entity, Vec3 position, double yaw) {
     npc->pose = 0;
     npc->last_attacker = 0;
     npc->last_damaged_tick = 0;
+    npc->assists.clear();
     npc->state = MoveState{};
     npc->state.position = world_.clamp(position);
     npc->state.position.y = world_.support_at(npc->state.position.x, npc->state.position.z,
@@ -805,11 +827,11 @@ void GameServer::npc_melee(uint32_t attacker_entity, uint32_t victim_entity, dou
     }
 }
 
-void GameServer::award_xp(uint32_t entity, int64_t xp, bool paced) {
+void GameServer::award_xp(uint32_t entity, int64_t xp, bool paced, const std::string& profession) {
     Client* client = find(entity);
     if (!client || xp <= 0) return;
     client->experience += xp;
-    if (const std::string held = credit_profession(*client); !held.empty()) {
+    if (const std::string held = profession.empty() ? credit_profession(*client) : profession; !held.empty()) {
         earn_profession_xp(*client, held, xp, paced);
         companion_share_xp(*client, held, xp, paced);  // (bug report 129)
     } else {
@@ -4641,6 +4663,9 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     specialist_hit(attacker, npc.entity);  // (Spotter)
     npc.last_attacker = attacker;
     npc.last_damaged_tick = tick_;
+    if (const Client* by = find(attacker)) {  // toward an assist (bug report 165)
+        npc.assists.hit(attacker, amount, tick_, credit_profession(*by), assist_window_ticks());
+    }
     events_.push_back({net::CombatEvent::hit, attacker, npc.entity, float(amount)});
     if (npc.health <= 0) {
         npc.life = Life::dead;
@@ -4730,6 +4755,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     const double overkill = std::max(0.0, hit.health_damage - victim.health);
     victim.health = std::max(0.0, victim.health - hit.health_damage);
     events_.push_back({net::CombatEvent::hit, attacker, victim.entity, float(amount)});
+    tally_assist(victim, attacker, amount);  // (bug report 165)
     if (attacker != 0 && attacker != victim.entity) {
         // Shared among the armor professions by the pieces worn (two light
         // pieces of five: two fifths to Light Armor). The hit before the
@@ -4838,6 +4864,19 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             }
         }
     }
+    // Its assists (assists.h, bug report 165): whoever else of another side
+    // hurt it enough, lately enough, earns half a kill's for what they hurt
+    // it with. (Its tally starts again with its next life.)
+    if (conquest_) {
+        for (const KillAssist& assist :
+             victim.assists.assists(attacker, tick_, assist_window_ticks(), victim.stats.max_health)) {
+            Client* helper = find(assist.entity);
+            if (helper == nullptr || helper == &victim || assist.profession.empty()) continue;
+            earn_profession_xp(*helper, assist.profession, match_assist_profession_xp);
+            companion_share_xp(*helper, assist.profession, match_assist_profession_xp, true);
+        }
+    }
+    victim.assists.clear();
     if (conquest_) {
         conquest_->killed(victim.team, is_flyer);
         drop_pickup(victim.state.position);

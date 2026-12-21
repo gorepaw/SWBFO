@@ -810,6 +810,92 @@ void test_server_level_damage() {
     std::filesystem::remove(db_path);
 }
 
+// Bug report 165: a kill's assists (assists.h). Anyone but the killer who
+// dealt the foe a tenth of its most health or more, the last of it within
+// assist_window_seconds of its death, has one, for their last hit's
+// profession; it earns half the kill's experience.
+void test_kill_assists() {
+    CHECK(assist_xp_share == 0.5 && assist_xp(50) == 25 && assist_xp(1) == 1 && assist_xp(0) == 0);
+    const uint32_t window = 450;  // 15 s at 30 ticks a second
+    AssistTally tally;
+    tally.hit(7, 60, 100, "rifles", window);   // 6% of 1000: too little...
+    tally.hit(7, 50, 200, "pistols", window);  // ...till now (11%), with a pistol last
+    tally.hit(8, 300, 100, "carbines", window);
+    tally.hit(9, 500, 300, "rifles", window);  // the killer
+    tally.hit(10, 40, 300, "rifles", window);  // 4%: not enough
+    tally.hit(0, 900, 300, "rifles", window);  // (no one: ignored)
+    auto got = tally.assists(9, 300, window, 1000);
+    CHECK(got.size() == 2);
+    const auto has = [&](uint32_t e, const char* profession) {
+        return std::any_of(got.begin(), got.end(),
+                           [&](const KillAssist& a) { return a.entity == e && a.profession == profession; });
+    };
+    CHECK(has(7, "pistols") && has(8, "carbines"));
+    // Long enough after its last hit, an attacker's hurt no longer counts.
+    got = tally.assists(9, 100 + window + 1, window, 1000);
+    CHECK(got.size() == 1 && got[0].entity == 7);
+    // A hit forgets those not heard from in the window (not the hitter).
+    tally.hit(10, 10, 100 + window + 1, "rifles", window);
+    CHECK(tally.size() == 3);  // 8 gone: 7, 9 and 10 left
+    tally.clear();
+    CHECK(tally.size() == 0 && tally.assists(9, 300, window, 1000).empty());
+
+    // On a server: a combat NPC remembers who hurt it (npc_assists).
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_kill_assists_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook book;
+    book.load(root / "game" / "professions" / "professions.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        for (const char* name : {"Rookie", "Helper", "Tagger"}) {
+            ensure_starter_kit(store, store.create(name, {0, 0, 0}, 0).id);
+        }
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink rookie_link{links, {2, 1}}, helper_link{links, {3, 1}}, tagger_link{links, {4, 1}};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_womp_rat.iff"});
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 2;
+        spec.passive = true;
+        spec.max_health = 1000;
+        const uint32_t rat = server.add_combat_npc("Womp Rat", {30, 0, 30}, 0, 0, spec);
+        GameClient rookie(rookie_link, world, ClientConfig{.server = server_ep, .name = "Rookie"});
+        GameClient helper(helper_link, world, ClientConfig{.server = server_ep, .name = "Helper"});
+        GameClient tagger(tagger_link, world, ClientConfig{.server = server_ep, .name = "Tagger"});
+        double now = 0;
+        for (const double end = now + 0.6; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            rookie.update(now);
+            helper.update(now);
+            tagger.update(now);
+        }
+        CHECK(rookie.status() == GameClient::Status::connected && helper.status() == GameClient::Status::connected &&
+              tagger.status() == GameClient::Status::connected);
+        server.npc_melee(helper.entity_id(), rat, 150, DamageType::melee);  // 15%
+        server.npc_melee(tagger.entity_id(), rat, 50, DamageType::melee);   // 5%
+        server.npc_melee(rookie.entity_id(), rat, 900, DamageType::melee);  // the killing blow
+        const auto info = server.npc_info(rat);
+        CHECK(info && info->life != Life::alive);
+        const std::vector<KillAssist> assists = server.npc_assists(rat, rookie.entity_id());
+        CHECK(assists.size() == 1 && assists[0].entity == helper.entity_id());
+        for (GameClient* c : {&rookie, &helper, &tagger}) c->disconnect();
+        server.update(now += 0.1);
+    }
+    std::filesystem::remove(db_path);
+}
+
 // Step 3's mechanics (docs/PERKS.md) without a server: the data, the weapon
 // fields, the wire, and the shared simulation's (a slide, a second roll,
 // firing while rolling, a reload held up by sprinting, holstered cooling and
@@ -2024,6 +2110,7 @@ int main() {
         test_triggers();
         test_server_triggers();
         test_server_level_damage();
+        test_kill_assists();
         test_mechanics();
         test_server_mechanics();
         test_server_melee();
