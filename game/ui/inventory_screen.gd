@@ -124,7 +124,7 @@ var _drag_origin := Vector2.ZERO
 var _drag_active := false
 var _mouse_pos := Vector2.ZERO
 var _hover_inst: Dictionary = {}
-var _slot_rects: Array = []    # [{rect, slot, is_app}]
+var _slot_rects: Array = []    # [{rect, slot, is_app, item_id}] (item_id: what's in it, 0 for nothing)
 var _filtered: Array = []
 var _def_by_id: Dictionary = {}
 var _hidden_slots: PackedStringArray = []  # worn, but not shown on this species
@@ -142,6 +142,11 @@ var copy_popup_rect := Rect2()   # and its chooser, while open
 var _salvage_ask_id := 0
 var salvage_popup_rect := Rect2()
 var bottom_line_rects: Array[Rect2] = []  # the left panel's foot lines as last drawn
+# The item tooltip as last drawn (the list's, or an equipped slot's: bug
+# report 203), and its title; empty when none showed
+# (game/tests/slot_tooltip_test.gd).
+var tooltip_rect := Rect2()
+var tooltip_title := ""
 const COPY_LABEL := "Copy From..."
 const STATS_LINE_STEP := 18.0    # the second stats line under the first
 
@@ -532,6 +537,16 @@ static func can_salvage(def: Dictionary, at_station: bool, in_loadout: bool) -> 
 			and str(def.get("id", "")) != "rescue_beacon"
 
 
+# The slot under the mouse and the item in it, as last painted: {rect, inst},
+# or {} over an empty slot or none.
+func _hovered_slot_item() -> Dictionary:
+	for sr: Dictionary in _slot_rects:
+		if (sr["rect"] as Rect2).has_point(_mouse_pos):
+			var inst := _inst_by_id(int(sr.get("item_id", 0)))
+			return {} if inst.is_empty() else {"rect": sr["rect"], "inst": inst}
+	return {}
+
+
 func _inst_by_id(id: int) -> Dictionary:
 	if id <= 0:
 		return {}
@@ -691,18 +706,32 @@ func _paint() -> void:
 	_paint_paperdoll(left)
 	_paint_inventory(right)
 
+	tooltip_rect = Rect2()
+	tooltip_title = ""
+	var slot_hover := _hovered_slot_item()
 	if _drag_active and not _dragging_inst.is_empty():
+		# (The ghost, and no tooltip.)
 		var ddef: Dictionary = _def_by_id.get(str(_dragging_inst.get("def_id", "")), {})
 		var ghost := Rect2(_mouse_pos + Vector2(10, 10) * u, Vector2(180, 26) * u)
 		frame(ghost, "border_popup")
 		text("gamefont_tiny", ItemTooltip.item_name(ddef, _dragging_inst), ghost.position + Vector2(8, 6) * u, "Left",
 				ItemTooltip.name_color(ddef, _dragging_inst))
-	elif not _hover_inst.is_empty() and not _popup_open():
+	elif _popup_open():
+		pass  # (nor under a chooser or question)
+	elif not slot_hover.is_empty():
+		# An equipped slot (bug report 203): the list's tooltip for what's in
+		# it, beside the slot. It is the equipped one, so nothing to compare.
+		var sinst: Dictionary = slot_hover["inst"]
+		var sdef: Dictionary = _def_by_id.get(str(sinst.get("def_id", "")), {})
+		tooltip_title = ItemTooltip.item_name(sdef, sinst)
+		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, tooltip_title, ItemTooltip.build_lines(sdef, sinst, store),
+				ItemTooltip.name_color(sdef, sinst), slot_hover["rect"])
+	elif not _hover_inst.is_empty():
 		var hdef: Dictionary = _def_by_id.get(str(_hover_inst.get("def_id", "")), {})
 		var eq := _find_equipped_for_def(hdef)
 		var lines := ItemTooltip.build_lines(hdef, _hover_inst, store, eq.get("def", {}), eq.get("inst", {}))
-		ItemTooltip.draw(self, _mouse_pos, ItemTooltip.item_name(hdef, _hover_inst), lines,
-				ItemTooltip.name_color(hdef, _hover_inst))
+		tooltip_title = ItemTooltip.item_name(hdef, _hover_inst)
+		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, tooltip_title, lines, ItemTooltip.name_color(hdef, _hover_inst))
 	# Over everything, and its clicks before anything under it.
 	if _copy_step != "" and not ships:
 		_paint_copy_popup(left)
@@ -768,9 +797,8 @@ func _paint_paperdoll(box: Rect2) -> void:
 		var valid_drop := _drag_active and _is_compatible(drag_def, s_id, is_app)
 		var tint := Color(0.65, 1.0, 0.7) if valid_drop else Color.WHITE
 		frame(r, "border_3_pieces", tint)
-		_slot_rects.append({"rect": r, "slot": s_id, "is_app": is_app})
-
 		var eq_id := _equipped_id_in_slot(lo, s_id, is_app)
+		_slot_rects.append({"rect": r, "slot": s_id, "is_app": is_app, "item_id": eq_id})
 		var eq_inst := _inst_by_id(eq_id)
 		var eq_name := "(Empty)"
 		var eq_color := DIM
@@ -880,7 +908,7 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 		var tint := Color(0.65, 1.0, 0.7) if _drag_active and _is_compatible(drag_def, "ship:" + s_id, false) \
 				else Color.WHITE
 		frame(r, "border_3_pieces", tint)
-		_slot_rects.append({"rect": r, "slot": "ship:" + s_id, "is_app": false})
+		_slot_rects.append({"rect": r, "slot": "ship:" + s_id, "is_app": false, "item_id": _ship_item_in(ship, s_id)})
 		var eq_inst := _inst_by_id(_ship_item_in(ship, s_id))
 		var pad := maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
 		text("gamefont_tiny", SHIP_SLOTS[i][1], Vector2(r.position.x + 6 * u, r.position.y + pad), "Left", DIM)

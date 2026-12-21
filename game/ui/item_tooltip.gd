@@ -469,10 +469,13 @@ static func _cmp_line(label: String, val: float, eq_val: float, val_str: String,
 	return {"text": txt, "color": col}
 
 
+# Draws the tooltip box: by the mouse at `at`, or, given `beside` (an
+# equipped slot: bug report 203), next to that rect without covering it.
+# Returns the box as drawn (an empty Rect2 when nothing was).
 static func draw(screen: Control, at: Vector2, title: String, lines: Array,
-		title_color: Color = Bf2Screen.ACCENT) -> void:
+		title_color: Color = Bf2Screen.ACCENT, beside: Rect2 = Rect2()) -> Rect2:
 	if screen.art == null or lines.is_empty():
-		return
+		return Rect2()
 	var u: float = screen.u
 	var w := 270.0 * u
 	var line_h := 16.0 * u
@@ -484,13 +487,17 @@ static func draw(screen: Control, at: Vector2, title: String, lines: Array,
 	var title_rows := wrap_rows(screen.art, "gamefont_small", title, w - 20 * u, u)
 	var title_h := 20.0 * title_rows.size() + 8.0
 	var h := (title_h + 6.0 + rows.size() * 16.0) * u
-	var pos := at + Vector2(14, 14) * u
-	if pos.x + w > screen.size.x - 8 * u:
-		pos.x = at.x - w - 10 * u
-	if pos.y + h > screen.size.y - 8 * u:
-		pos.y = screen.size.y - h - 8 * u
-	pos.x = maxf(8 * u, pos.x)
-	pos.y = maxf(8 * u, pos.y)
+	var pos: Vector2
+	if beside.size != Vector2.ZERO:
+		pos = place_beside(screen.size, u, beside, Vector2(w, h))
+	else:
+		pos = at + Vector2(14, 14) * u
+		if pos.x + w > screen.size.x - 8 * u:
+			pos.x = at.x - w - 10 * u
+		if pos.y + h > screen.size.y - 8 * u:
+			pos.y = screen.size.y - h - 8 * u
+		pos.x = maxf(8 * u, pos.x)
+		pos.y = maxf(8 * u, pos.y)
 	var box := Rect2(pos, Vector2(w, h))
 	screen.frame(box, "border_popup")
 	for i in title_rows.size():
@@ -500,6 +507,31 @@ static func draw(screen: Control, at: Vector2, title: String, lines: Array,
 	for row: Array in rows:
 		screen.text("gamefont_tiny", row[0], Vector2(box.position.x + 10 * u, y), "Left", row[1])
 		y += line_h
+	return box
+
+
+# Where a box of `box_size` goes beside `anchor` on a screen of `screen_size`
+# (8 units in from its edges): to its right, else its left, top edges level
+# and kept on screen; where neither side has room, under it, else over it.
+# It never covers the anchor unless the screen is too small for anywhere.
+static func place_beside(screen_size: Vector2, u: float, anchor: Rect2, box_size: Vector2) -> Vector2:
+	var margin := 8.0 * u
+	var gap := 6.0 * u
+	var lo := Vector2(margin, margin)
+	var hi := Vector2(maxf(margin, screen_size.x - box_size.x - margin),
+			maxf(margin, screen_size.y - box_size.y - margin))
+	var y := clampf(anchor.position.y, lo.y, hi.y)
+	var right := anchor.end.x + gap
+	if right <= hi.x:
+		return Vector2(right, y)
+	var left := anchor.position.x - gap - box_size.x
+	if left >= lo.x:
+		return Vector2(left, y)
+	var x := clampf(anchor.position.x, lo.x, hi.x)
+	var below := anchor.end.y + gap
+	if below <= hi.y:
+		return Vector2(x, below)
+	return Vector2(x, clampf(anchor.position.y - gap - box_size.y, lo.y, hi.y))
 
 
 # `text` broken at spaces into rows no wider than `width` (pixels) in a
