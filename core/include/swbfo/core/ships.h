@@ -21,6 +21,7 @@
 namespace swbfo::core {
 
 struct Battlefield;
+class NavGrid;
 class World;
 
 // A part's bonus over stock at a grade: Flawed x0.5, Standard x1, Fine
@@ -233,9 +234,16 @@ bool transport_class(const VehicleClass& cls);
 // on flat, open ground within `reach` m of `starport` (its terminals'
 // middle), the first large enough for every one of `ships`, the rest for
 // all but the transports; each faces away from the starport. Fewer if the
-// ground has no room. Team -1: anyone's.
+// ground has no room. Team -1: anyone's. Only where a soldier walks to
+// from the starport (pad_walked_to): a spot in a yard walled all round
+// (Theed's, by its spaceport) is passed over for the next.
 std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
                                         int count = 4, double reach = 260);
+// Whether a soldier with feet at `from` walks onto `pad` (its height its
+// floor's) over `grid`: its middle walkable, and walked to
+// (NavGrid::walks_to, each search in at most `most` surfaces). A pilot
+// summons a ship there.
+bool pad_walked_to(const NavGrid& grid, Vec3 from, const ShipPad& pad, size_t most = 0);
 // A starport pad's half sizes: a large one's fits every one of `ships`, a
 // small one's all but the transports (pad_margin round them).
 void starport_pad_size(std::span<const VehicleClass> ships, bool large, double& half_width, double& half_length);

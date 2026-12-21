@@ -6,8 +6,10 @@
 #include <format>
 #include <numbers>
 #include <sstream>
+#include <utility>
 
 #include "swbfo/core/conquest.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -768,10 +770,44 @@ bool open_pad_ground(const World& world, const ShipPad& pad, double margin, doub
 
 } // namespace
 
+bool pad_walked_to(const NavGrid& grid, Vec3 from, const ShipPad& pad, size_t most) {
+    return grid.walkable(pad.position) && grid.walks_to(from, pad.position, most);
+}
+
 std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
                                         int count, double reach) {
     std::vector<ShipPad> pads;
     if (ships.empty() || count <= 0) return pads;
+    // Where soldiers walk (a bot's grid, out past the farthest spot looked
+    // at: a pad no one walks to from the starport is no use to a pilot),
+    // worked out as the routes go.
+    Battlefield around;
+    const double out = reach * 1.6 + 80;
+    around.min_x = starport.x - out, around.max_x = starport.x + out;
+    around.min_z = starport.z - out, around.max_z = starport.z + out;
+    const NavGrid grid(world, around);
+    // Spots no one walks to. A spot that walks to one of them (in the same
+    // yard, on the same mesa) is no more walked to itself: told by a short
+    // search, not more long ones (Dathomir's Trade Outpost has mesas' flat
+    // tops in reach, a hundred spots on them).
+    std::vector<Vec3> unwalked;
+    const auto walked_to = [&](const ShipPad& spot) {
+        std::vector<std::pair<double, Vec3>> near;
+        for (const Vec3& p : unwalked) {
+            const double apart = std::hypot(p.x - spot.position.x, p.z - spot.position.z);
+            if (apart < 1.0 && std::abs(p.y - spot.position.y) < 2.0) return false;
+            if (apart <= 150) near.emplace_back(apart, p);
+        }
+        std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (size_t i = 0; i < near.size() && i < 3; ++i) {
+            if (grid.walks_to(spot.position, near[i].second, 20000)) return false;
+        }
+        // (A route to a pad in reach is a few thousand surfaces; one that
+        // isn't sees all this many, twice.)
+        if (pad_walked_to(grid, starport, spot, 100000)) return true;
+        unwalked.push_back(spot.position);
+        return false;
+    };
     // The large pad's box fits every ship; the small ones', all but the transports.
     for (int k = 0; k < count; ++k) {
         ShipPad pad;
@@ -798,6 +834,7 @@ std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::
                     double height = 0;
                     if (!clear || !open_pad_ground(world, pad, 1.0, level, slope, height)) continue;
                     pad.position.y = height;
+                    if (!walked_to(pad)) continue;
                     pads.push_back(pad);
                     placed = true;
                 }

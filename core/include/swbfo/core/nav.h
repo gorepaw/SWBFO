@@ -100,6 +100,13 @@ public:
     // there (a town's walker, a creature after someone), in a loop that
     // can't wait a quarter second for the answer.
     std::vector<Vec3> find_path(Vec3 from, Vec3 to, size_t most = 0) const;
+    // Whether a soldier with feet at `from` walks to `to` (the walkable
+    // surface nearest it, within a few meters). Searched back from `to`
+    // first: a place with no way in (a yard walled all round, a mesa's top)
+    // is told by the little that walks to it, not by a search of everything
+    // round `from`. Each search in at most `most` surfaces (0:
+    // Settings::max_expansions); not found in them, no.
+    bool walks_to(Vec3 from, Vec3 to, size_t most = 0) const;
     // Whether a soldier with feet at a can walk straight to b (and end up at
     // its height) without leaving the walkable surfaces or entering a
     // barrier.
@@ -199,9 +206,10 @@ private:
     // search in at most `most` surfaces (0: Settings::max_expansions).
     // Water's cells cost `water_cost` (below 0: Settings::water_cost). With
     // `ran_out`, whether it stopped short of a goal it may yet reach: out of
-    // surfaces to look at, not out of places to go.
+    // surfaces to look at, not out of places to go. With `walks`, only
+    // walks_to's answer (no route).
     std::vector<Vec3> route(Vec3 from, Vec3 to, bool* shut_in, size_t most = 0, double water_cost = -1,
-                            bool* ran_out = nullptr) const;
+                            bool* ran_out = nullptr, bool* walks = nullptr) const;
 
     const World& world_;
     MoveParams move_;

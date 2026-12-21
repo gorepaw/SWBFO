@@ -631,6 +631,11 @@ int main(int argc, char** argv) {
                     if (placed != nullptr) {
                         std::cout << std::format("  {} ({:.0f} {:.0f}): {} pads, placed by {}'s file\n", name, -middle.x,
                                                  middle.z, placed->landing_pads.size(), placed->name);
+                        // (Walked to from the starport, as a planned one must be.)
+                        core::Battlefield around;
+                        around.min_x = middle.x - 500, around.max_x = middle.x + 500;
+                        around.min_z = middle.z - 500, around.max_z = middle.z + 500;
+                        const core::NavGrid walk(*world, around);
                         for (const core::HubTown::LandingPad& hand : placed->landing_pads) {
                             core::ShipPad p;
                             p.position = hand.position;
@@ -640,6 +645,19 @@ int main(int argc, char** argv) {
                             const char strict = core::pad_ground_fault(*world, p, 1.0, 1.0, 10.0, &height, true);
                             const char loose = core::pad_ground_fault(*world, p, 0.0, 1.5, 15.0, nullptr, true);
                             if (strict != 0 && loose != 0) ++unreachable;
+                            // (Its height as the hub sets it: the terrain, or a town's floor.)
+                            core::ShipPad on = p;
+                            on.position.y = world->ground_at(p.position.x, p.position.z,
+                                                             world->terrain().height_at(p.position.x, p.position.z) +
+                                                                 core::pad_floor_rise,
+                                                             0.45)
+                                                .height;
+                            const bool walked = core::pad_walked_to(walk, middle, on);
+                            if (!walked) {
+                                ++unreachable;
+                                std::cout << std::format("    NOT WALKED TO from the starport: {:.0f} {:.0f}\n", -p.position.x,
+                                                         p.position.z);
+                            }
                             const double rise = height - world->terrain().height_at(p.position.x, p.position.z);
                             std::cout << std::format("    LandingPad = {:.0f} {:.0f} {:.0f} {}  ; {:.0f} m out, {}\n", -p.position.x,
                                                      p.position.z, file_yaw(p.yaw), hand.large ? "large" : "small",

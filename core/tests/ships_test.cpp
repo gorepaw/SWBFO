@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 #include <vector>
 
 #include "swbfo/core/client.h"
@@ -18,6 +19,7 @@
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
@@ -399,6 +401,67 @@ void test_ship_loadout_items() {
         CHECK(kept.size() == 1 && kept[0].name == "Red Five" && kept[0].part_ids.size() == 1);
     }
     std::filesystem::remove_all(dir);
+}
+
+// A starport's pads only where a soldier walks to them from it: the nearest
+// open, level spot in a yard walled all round (Theed's spaceport has one,
+// Galaxies -4916 4258; two pilots stood at its wall for good) is passed over
+// for spots further out.
+void test_starport_pads_walked_to() {
+    // Level ground, but for posts 5 m apart round the starport (walked
+    // between, too close for a pad) from 30 m out to 110, and a yard east
+    // of it walled all round.
+    const auto in_yard = [](double x, double z) { return x >= 38 && x <= 102 && std::abs(z) <= 38; };
+    const Heightfield ground{101, 4.0, -200, -200, std::vector<float>(101 * 101, 0.0f)};
+    MapCollision walls;
+    const auto box = [&](Vec3 low, Vec3 high) {
+        const auto corner = [&](int i) {
+            return Vec3{i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z};
+        };
+        const int faces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+        for (const auto& f : faces) {
+            walls.triangles.push_back({corner(f[0]), corner(f[2]), corner(f[1])});
+            walls.triangles.push_back({corner(f[0]), corner(f[3]), corner(f[2])});
+        }
+    };
+    for (double x = -110; x <= 110; x += 5) {
+        for (double z = -110; z <= 110; z += 5) {
+            const double out = std::hypot(x, z);
+            if (out < 30 || out > 110 || in_yard(x, z)) continue;
+            box({x - 0.5, -1, z - 0.5}, {x + 0.5, 3, z + 0.5});
+        }
+    }
+    box({40, -1, -36}, {42, 5, 36});
+    box({98, -1, -36}, {100, 5, 36});
+    box({40, -1, -36}, {100, 5, -34});
+    box({40, -1, 34}, {100, 5, 36});
+    World world{ground};
+    world.add_map_collision(walls);
+    const std::vector<VehicleClass> ships = {flyer("all_fly_xwing_sc", 5, 8), flyer("all_fly_gunship_sc", 10, 12, true)};
+
+    // The yard would do for the large pad, but no one walks into it.
+    Battlefield around;
+    around.min_x = around.min_z = -200;
+    around.max_x = around.max_z = 200;
+    const NavGrid grid(world, around);
+    ShipPad yard;
+    starport_pad_size(ships, true, yard.half_width, yard.half_length);
+    yard.position = {70, 0, 0};
+    yard.yaw = std::atan2(-70.0, 0.0);
+    const char yard_fault = pad_ground_fault(world, yard, 1.0, 1.0, 10.0);
+    std::printf("  the yard's spot: %s\n", yard_fault == 0 ? "open, level" : std::string(1, yard_fault).c_str());
+    CHECK(yard_fault == 0);
+    CHECK(!pad_walked_to(grid, {0, 0, 0}, yard));
+
+    const std::vector<ShipPad> pads = plan_starport_pads(world, {0, 0, 0}, ships, 4, 180);
+    CHECK(pads.size() == 4);
+    for (const ShipPad& p : pads) {
+        std::printf("  pad at %.0f %.0f, %.0f m out%s\n", p.position.x, p.position.z, std::hypot(p.position.x, p.position.z),
+                    in_yard(p.position.x, p.position.z) ? " (in the yard)" : "");
+        CHECK(!in_yard(p.position.x, p.position.z));
+        CHECK(std::hypot(p.position.x, p.position.z) > 105);
+        CHECK(pad_walked_to(grid, {0, 0, 0}, p));
+    }
 }
 
 // Ships in the open world (docs/CITY_BATTLES.md, Part 3): a starport's
@@ -1331,5 +1394,6 @@ int main() {
     swbfo::core::test_space_telemetry();
     swbfo::core::test_exported_hangars();
     swbfo::core::test_world_ships();
+    swbfo::core::test_starport_pads_walked_to();
     return swbfo::test::finish("ships_test");
 }

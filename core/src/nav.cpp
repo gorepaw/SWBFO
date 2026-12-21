@@ -731,10 +731,17 @@ std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
     return path;
 }
 
+bool NavGrid::walks_to(Vec3 from, Vec3 to, size_t most) const {
+    bool walks = false;
+    route(from, to, nullptr, most, -1, nullptr, &walks);
+    return walks;
+}
+
 std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most, double water_cost,
-                                 bool* ran_out) const {
+                                 bool* ran_out, bool* walks) const {
     if (water_cost < 0) water_cost = settings_.water_cost;
     if (ran_out != nullptr) *ran_out = false;
+    if (walks != nullptr) *walks = false;
     if (apart_) {
         throw std::logic_error("NavGrid: no searches on a grid that builds apart");
     }
@@ -916,6 +923,22 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most,
     };
 
     const size_t limit = most > 0 ? most : settings_.max_expansions;
+    if (walks != nullptr) {
+        if (!goal_walkable) return {};
+        if (goal == start) {
+            *walks = true;
+            return {};
+        }
+        // Back from the goal to where it stands: reached, it walks there;
+        // seen all that walks to the goal without it, no way in.
+        const Search back = search(goal, Target{start, cell_of(start), double(height(start))}, true, limit);
+        if (back.reached || back.exhausted) {
+            *walks = back.reached;
+            return {};
+        }
+        *walks = search(start, to_goal, false, limit).reached;
+        return {};
+    }
     Search found = search(start, to_goal, false, limit);
     if (shut_in != nullptr) {
         // All it saw, closed under walking on, without the goal: a pocket

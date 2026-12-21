@@ -11,6 +11,7 @@
 #include <mutex>
 #include <set>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <stdexcept>
 
@@ -1204,6 +1205,9 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             found->second.push_back(v.position);
         }
         std::vector<ShipPad> pads;
+        // (Each starport's on a thread of its own: the planner walks to its
+        // spots, a second or so each, and a galaxy starts every planet.)
+        std::vector<std::future<std::vector<ShipPad>>> planned;
         for (const auto& [name, at] : ports) {
             Vec3 middle{};
             for (const Vec3& p : at) middle = middle + p * (1.0 / double(at.size()));
@@ -1212,7 +1216,12 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
                        std::hypot(middle.x - town.center.x, middle.z - town.center.z) <= town.radius;
             });
             if (placed) continue;
-            for (ShipPad& pad : plan_starport_pads(world_, middle, ships)) pads.push_back(pad);
+            planned.push_back(std::async(std::launch::async, [this, middle, &ships] {
+                return plan_starport_pads(world_, middle, ships);
+            }));
+        }
+        for (auto& port : planned) {
+            for (ShipPad& pad : port.get()) pads.push_back(pad);
         }
         for (const HubTown& town : ships.empty() ? std::vector<HubTown>{} : config_.towns) {
             for (const HubTown::LandingPad& hand : town.landing_pads) {
