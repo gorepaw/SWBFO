@@ -46,7 +46,7 @@ class AssistTally {
 public:
     void hit(uint32_t attacker, double amount, uint32_t tick, std::string profession, uint32_t window_ticks) {
         if (attacker == 0 || amount <= 0) return;
-        std::erase_if(hurt_, [&](const Hurt& h) { return h.attacker != attacker && tick - h.last_tick > window_ticks; });
+        std::erase_if(hurt_, [&](const Hurt& h) { return h.attacker != attacker && stale(h, tick, window_ticks); });
         auto it = std::find_if(hurt_.begin(), hurt_.end(), [&](const Hurt& h) { return h.attacker == attacker; });
         if (it == hurt_.end()) it = hurt_.insert(hurt_.end(), Hurt{attacker, 0.0, tick, {}});
         it->amount += amount;
@@ -57,7 +57,7 @@ public:
     std::vector<KillAssist> assists(uint32_t killer, uint32_t tick, uint32_t window_ticks, double most_health) const {
         std::vector<KillAssist> out;
         for (const Hurt& h : hurt_) {
-            if (h.attacker == killer || tick - h.last_tick > window_ticks) continue;
+            if (h.attacker == killer || stale(h, tick, window_ticks)) continue;
             if (h.amount < assist_min_damage * most_health) continue;
             out.push_back({h.attacker, h.profession});
         }
@@ -73,6 +73,12 @@ private:
         uint32_t last_tick = 0;
         std::string profession;
     };
+    // Last heard from more than the window before `tick`. A hit stamped
+    // later than `tick` (ticks out of order) is never stale: unsigned
+    // subtraction would wrap it round to "long ago".
+    static bool stale(const Hurt& h, uint32_t tick, uint32_t window_ticks) {
+        return tick > h.last_tick && tick - h.last_tick > window_ticks;
+    }
     std::vector<Hurt> hurt_;
 };
 

@@ -2595,7 +2595,9 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
         quarry_level = level;
         GameServer::NpcCombatSpec spec;
         spec.actor_kind = 2;
-        spec.max_health = 10;
+        // The hunt sets it to the hunt's level (Ranger 80), and this hunter's
+        // combat level is 1: a trap's 80 lands as a tenth (level_factor).
+        spec.max_health = 5;
         quarry = server.add_combat_npc(name + " the Kreetle", {5, 0, 0}, 0, 0, spec);
         return quarry;
     };
