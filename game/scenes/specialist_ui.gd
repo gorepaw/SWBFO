@@ -29,6 +29,9 @@ const DISMISS := 2
 const COMMAND := 3
 const CANCEL_ACTION := 26
 const MODE_NAMES := ["Following", "Attacking", "Guarding"]
+# The channels that hold you still (salvage_channel in specialist.h): their
+# progress bar's label (wreck_channel, droid_channel, creature_channel).
+const HELD_CHANNELS := {"salvage_site": "Salvaging the wreck", "salvage_body": "Salvaging", "harvest_body": "Harvesting"}
 const ABILITY_KEYS := 10
 const DOUBLE_TAP := 0.35
 const READY_TICK_MIN := 3.0  # s: an ability cooling down this long ticks when it's ready (UiSounds)
@@ -403,12 +406,12 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 			_channel_seen = channel
 			_channel_total = maxf(0.1, float(_spec.get("channel_remaining", 1.0)))
 		_channel_left = left
-		# Salvaging out in the world holds you still itself (salvage_channel in
-		# specialist.h); a creature channel only lasts while you keep still.
+		# Salvaging and harvesting out in the world hold you still themselves
+		# (salvage_channel in specialist.h); a creature channel only lasts
+		# while you keep still.
 		var label := str((abilities.get(channel, {}) as Dictionary).get("name", channel)) + ": hold still"
-		if channel == "salvage_site" or channel == "salvage_body":
-			label = "%s (%s to stop)" % ["Salvaging the wreck" if channel == "salvage_site" else "Salvaging",
-					_key_name("cancel_action")]
+		if channel in HELD_CHANNELS:
+			label = "%s (%s to stop)" % [HELD_CHANNELS[channel], _key_name("cancel_action")]
 		_bar.channel = {"name": label, "progress": 1.0 - left / _channel_total, "left": left}
 	else:
 		_channel_seen = ""

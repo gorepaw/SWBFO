@@ -220,7 +220,7 @@ struct LootItemEntry {
 };
 
 // What a body leaves besides its loot: a creature's hide, meat or bone
-// (Foraging's), a droid's alloy and circuits (Salvaging's, a channel), or
+// (Foraging's), a droid's alloy and circuits (Salvaging's), each a channel, or
 // nothing (a humanoid's: its gear, looted and broken down, is its salvage).
 enum class Remains : uint8_t { none = 0, organic = 1, salvage = 2 };
 
@@ -611,7 +611,7 @@ struct FieldPerformer {
 
 // What a character near the viewer is doing or just did, for everyone to
 // see: an ability used (its id), or gathering's and crafting's (survey_<kind>,
-// forage, harvest, salvage_body, salvage, salvage_wreck, craft, dye). Clients
+// forage, harvest_body, salvage_body, salvage, salvage_wreck, craft, dye). Clients
 // play its Galaxies animation and effect (game/professions/action_looks.ini).
 struct FieldAction {
     uint32_t entity = 0;

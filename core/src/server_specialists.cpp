@@ -1892,12 +1892,13 @@ void GameServer::finish_channel(Client& client) {
         finish_wreck(client, job);
         return;
     }
-    if (client.spec.channel == droid_channel) {
+    if (corpse_channel(client.spec.channel)) {
         const uint32_t corpse = client.spec.channel_target;
+        const bool salvage = client.spec.channel == droid_channel;
         client.spec.channel.clear();
         ++client.spec.revision;
         client.spec.sync_tick = 0;
-        finish_droid_salvage(client, corpse);
+        finish_corpse_harvest(client, corpse, salvage);
         return;
     }
     const SpecialistBook* book = config_.specialists;

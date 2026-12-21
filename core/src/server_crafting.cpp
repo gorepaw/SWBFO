@@ -397,27 +397,19 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
             return;
         }
         if (!require_licence(client, salvage ? "salvaging" : "foraging")) return;
-        if (salvage) {
-            // A droid's remains: a while at them, held there (salvage_channel),
-            // a progress bar the while; finish_droid_salvage gives the haul.
-            if (!client.spec.channel.empty() || client.state.vehicle >= 0) return;
-            it->harvested = true;
-            client.spec.channel = std::string(droid_channel);
-            client.spec.channel_target = corpse_id;
-            client.spec.channel_remaining = droid_salvage_time;
-            client.spec.channel_from = client.state.position;
-            ++client.spec.revision;
-            client.spec.sync_tick = 0;
-            show_action(client, std::string(droid_channel), corpse_id, it->position);
-            return;
-        }
+        // A droid's remains salvaged, a creature's harvested: a while at
+        // them, held there (salvage_channel), a progress bar the while;
+        // finish_corpse_harvest gives the haul.
+        if (!client.spec.channel.empty() || client.state.vehicle >= 0) return;
+        const std::string_view channel = salvage ? droid_channel : creature_channel;
         it->harvested = true;
-        show_action(client, "harvest", corpse_id, it->position);
-        const std::string corpse_name = it->name;
-        if (it->items.empty()) {
-            corpse_loots_.erase(it);
-        }
-        harvest_remains(client, corpse_id, corpse_name, false);
+        client.spec.channel = std::string(channel);
+        client.spec.channel_target = corpse_id;
+        client.spec.channel_remaining = corpse_channel_time;
+        client.spec.channel_from = client.state.position;
+        ++client.spec.revision;
+        client.spec.sync_tick = 0;
+        show_action(client, std::string(channel), corpse_id, it->position);
         return;
     }
 
@@ -552,16 +544,16 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     quest_event(client, "harvest", salvage ? "salvage,corpse,salvaging" : "organic,corpse,foraging");
 }
 
-void GameServer::finish_droid_salvage(Client& client, uint32_t corpse) {
+void GameServer::finish_corpse_harvest(Client& client, uint32_t corpse, bool salvage) {
     const auto it = std::find_if(corpse_loots_.begin(), corpse_loots_.end(),
                                  [&](const CorpseLoot& c) { return c.npc_entity == corpse; });
-    const std::string name = it != corpse_loots_.end() ? it->name : std::string("the droid");
+    const std::string name = it != corpse_loots_.end() ? it->name : std::string(salvage ? "the droid" : "the creature");
     if (it != corpse_loots_.end() && it->items.empty()) corpse_loots_.erase(it);
-    harvest_remains(client, corpse, name, true);
+    harvest_remains(client, corpse, name, salvage);
 }
 
 void GameServer::drop_channel(Client& client) {
-    if (client.spec.channel == droid_channel) {
+    if (corpse_channel(client.spec.channel)) {
         for (CorpseLoot& c : corpse_loots_) {
             if (c.npc_entity == client.spec.channel_target) c.harvested = false;
         }

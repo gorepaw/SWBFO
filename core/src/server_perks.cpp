@@ -322,11 +322,10 @@ double GameServer::notice_of(uint32_t entity) const {
 }
 
 double GameServer::notice_reach_of(uint32_t entity) const {
-    // Heads Down (docs/TAILORING.md): while extracting or salvaging.
+    // Heads Down (docs/TAILORING.md): while extracting, harvesting or salvaging.
     const Client* client = find(entity);
     if (client == nullptr || !wears_garb(*client, "heads_down")) return 1e9;
-    const bool channelling = client->extract_started >= 0.0 || client->spec.channel == wreck_channel ||
-                             client->spec.channel == droid_channel;
+    const bool channelling = client->extract_started >= 0.0 || salvage_channel(client->spec.channel);
     return channelling ? heads_down_notice : 1e9;
 }
 

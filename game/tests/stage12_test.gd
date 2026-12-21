@@ -18,7 +18,7 @@ const ActionLooks = preload("res://rendering/action_looks.gd")
 const NpcSpecials = preload("res://rendering/npc_specials.gd")
 const CARRIER = preload("res://rendering/swg_particle_carrier.gd")
 # What the server reports besides abilities (net::FieldAction).
-const OTHER_ACTIONS := ["survey_mineral", "survey_chemical", "survey_gas", "survey_water", "forage", "harvest",
+const OTHER_ACTIONS := ["survey_mineral", "survey_chemical", "survey_gas", "survey_water", "forage", "harvest_body",
 		"salvage_body", "salvage", "salvage_wreck", "craft", "dye"]
 
 var _frames := 0

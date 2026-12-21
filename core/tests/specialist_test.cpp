@@ -904,7 +904,8 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
 
 // A Forager with Quick Hands, Big Game, Harvest Contracts, Lush Patches and
 // Field Dresser: flora in 4 s; kills harvested where they fall, twice from a
-// big one; a harvest mission counting only what's harvested after taking it.
+// big one; a body harvested held still; a harvest mission counting only
+// what's harvested after taking it.
 void test_foraging(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
                    const ItemCatalog& catalog) {
     CraftingBook crafting;
@@ -981,6 +982,40 @@ void test_foraging(const std::filesystem::path& root, const SpecialistBook& book
     hunt(1200);
     const int64_t big = held("") - total;
     CHECK(small > 0 && big == 2 * small);
+
+    // A creature's remains harvested from its body: the droid's salvage
+    // channel (bug report 157), held still, nothing till it's done, then the haul.
+    {
+        const auto flat = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+        GameServer::NpcCombatSpec beast;
+        beast.actor_kind = 2;
+        beast.max_health = 500;
+        const uint32_t rat = server.add_combat_npc("Womp Rat", {150, 0, 150}, 0, 1, beast);
+        const Vec3 here = server.state_of(client.entity_id())->position;
+        server.set_corpse_loot(rat, client.entity_id(), "Womp Rat", here + Vec3{1, 0, 0}, {{0, "wp_rifle_e11"}});
+        run(0.2);
+        total = held("");
+        client.harvest_corpse(rat);
+        run(0.5);
+        CHECK(client.specialist().channel == creature_channel && held("") == total);
+        GameClient::Controls go;
+        go.forward = 1;
+        go.sprint = true;
+        client.set_input(go);
+        run(1.5);
+        CHECK(flat(server.state_of(client.entity_id())->position, here) < 0.5 &&
+              client.specialist().channel == creature_channel);
+        CHECK(held("") == total);
+        run(corpse_channel_time);
+        CHECK(client.specialist().channel.empty() && held("") > total);
+        client.set_input({});
+        run(0.5);
+        MoveState back = *server.state_of(client.entity_id());  // (back by the terminal)
+        back.position = here;
+        back.velocity = {};
+        server.set_state(client.entity_id(), back);
+        run(0.5);
+    }
 
     // The terminal's missions: a flora survey and a harvest, both Foraging's.
     client.use_mission_terminal(0);
@@ -1122,7 +1157,7 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     const Vec3 held = server.state_of(client.entity_id())->position;
     CHECK(flat_distance(held, here) < 0.5 && client.specialist().channel == droid_channel);
     CHECK(vault() == before);
-    run(droid_salvage_time);
+    run(corpse_channel_time);
     CHECK(client.specialist().channel.empty() && vault() > before);
     client.set_input({});
     run(0.5);

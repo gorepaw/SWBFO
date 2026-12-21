@@ -509,14 +509,19 @@ inline constexpr double big_game_health = 1000;
 inline constexpr double wreck_salvage_time = 10;
 inline constexpr double wreck_reach = 6;
 inline constexpr std::string_view wreck_channel = "salvage_site";
-// A droid's remains salvaged (Salvaging): this long, its channel's id the
-// action's (net::FieldAction), so it's shown the while.
-inline constexpr double droid_salvage_time = 4;
+// A body's remains taken where it fell: a droid's salvaged (Salvaging), a
+// creature's harvested (Foraging), the one channel for both (bug report
+// 157): this long, its channel's id the action's (net::FieldAction), so it's
+// shown the while.
+inline constexpr double corpse_channel_time = 4;
 inline constexpr std::string_view droid_channel = "salvage_body";
-// Salvaging out in the world (a wreck, a droid's remains; nodes, if they
-// come, go here too): a progress bar, and held still the while, no moving,
-// firing or using (held_still) until it's done or the Cancel Action key.
-inline bool salvage_channel(std::string_view channel) { return channel == wreck_channel || channel == droid_channel; }
+inline constexpr std::string_view creature_channel = "harvest_body";
+inline bool corpse_channel(std::string_view channel) { return channel == droid_channel || channel == creature_channel; }
+// Salvaging and harvesting out in the world (a wreck, a droid's or a
+// creature's remains; nodes, if they come, go here too): a progress bar, and
+// held still the while, no moving, firing or using (held_still) until it's
+// done or the Cancel Action key.
+inline bool salvage_channel(std::string_view channel) { return channel == wreck_channel || corpse_channel(channel); }
 // Whether an NPC drawn by this look (a Galaxies template path, or a
 // Battlefront override) is a droid or a machine: its remains are
 // Salvaging's. A humanoid's aren't anyone's (its gear is its salvage, once
