@@ -27,6 +27,8 @@ const MESSAGES := [
 ]
 const PARTS := ["reels", "on_you", "this_pull", "bets", "lever", "pays", "record", "message"]
 
+var _passed := false
+
 
 func _initialize() -> void:
 	var art := Bf2Art.load_from("res://imported_assets/hud")
@@ -67,11 +69,14 @@ func _initialize() -> void:
 					for j in range(i + 1, PARTS.size()):
 						var b: Rect2 = lay[PARTS[j]]
 						assert(not a.intersects(b), "%s overlaps %s at %s: %s, %s" % [PARTS[i], PARTS[j], where, a, b])
-				# The bet buttons: inside their row, after the "Bet" label.
+				# The bet buttons: inside their row, after the "Bet" label. (The
+				# last ends at the row's right edge, and summing the buttons'
+				# steps there can come out a rounding past it, 1e-13 px at
+				# 1366x768: a hundredth of a pixel is allowed.)
 				var bets: Rect2 = lay["bets"]
 				var bet_label_end: float = bets.position.x + art.text_width("gamefont_small", "Bet", screen.u)
 				for r: Rect2 in lay["bet_buttons"]:
-					assert(bets.encloses(r) and r.position.x > bet_label_end, "a bet button at %s: %s" % [where, r])
+					assert(bets.grow(0.01).encloses(r) and r.position.x > bet_label_end, "a bet button at %s: %s in %s" % [where, r, bets])
 				# The record's own texts.
 				var area: Rect2 = lay["record"]
 				var texts: Array = screen._record_texts(area)
@@ -105,4 +110,14 @@ func _initialize() -> void:
 	assert(int(screen._record.get("lifetime_pulls", 0)) == 5 and int(screen._record.get("lifetime_paid", 0)) == 5030)
 
 	print("slot_machine_layout_test: all passed (%d layouts)" % checked)
+	_passed = true
 	quit(0)
+
+
+# A failed assert stops _initialize short of its quit, and the test would run
+# on with nothing to do: it ends here, failed.
+func _process(_delta: float) -> bool:
+	if not _passed:
+		print("slot_machine_layout_test: FAILED (see the error above)")
+		quit(1)
+	return true
