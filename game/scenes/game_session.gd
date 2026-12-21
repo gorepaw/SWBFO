@@ -3354,13 +3354,17 @@ func _ground_fit(at: Vector3, yaw: float, reach: Vector2) -> Array:
 
 
 # The drawn body as `clip` leaves it at its end, in its model's own space
-# (unscaled): its skin's points (a sample, at most END_POINTS), posed with
-# the clip's last frame over its skeleton's rest, boxed from the 1st to the
-# 99th percentile each way, so a tuft of fur or a toe through the ground
-# doesn't hold the whole body up or count it far off (_lay_dead). An empty
-# box with nothing to measure (no skeleton, no skin). Worked out once a
-# clip, its look's every body sharing it.
-const END_POINTS := 2000
+# (unscaled): its skin's points (all of them, or past END_POINTS every
+# so-many), posed with the clip's last frame over its skeleton's rest, boxed
+# from the 1st to the 99th percentile each way, so a tuft of fur or a toe
+# through the ground doesn't hold the whole body up or count it far off
+# (_lay_dead). An empty box with nothing to measure (no skeleton, no skin).
+# Worked out once a clip, its look's every body sharing it (about 10 ms for
+# a bantha's 3,000 points). The exports' points are ordered in pairs and runs,
+# so every 2nd point is no fair sample (every 3rd is): the bantha's
+# every 2nd point put its 1st percentile 46 cm further down its tail than all
+# of them do, and its middle 23 cm off its spot. A sample's stride is odd.
+const END_POINTS := 10000
 
 
 static func _clip_end_box(model: Node3D, player: AnimationPlayer, clip: String) -> AABB:
@@ -3417,6 +3421,8 @@ static func _clip_end_box(model: Node3D, player: AnimationPlayer, clip: String) 
 				surfaces.append([mi, arrays])
 				total += (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 		var every := maxi(1, ceili(float(total) / END_POINTS))
+		if every > 1 and every % 2 == 0:
+			every += 1
 		var xs := PackedFloat32Array()
 		var ys := PackedFloat32Array()
 		var zs := PackedFloat32Array()
