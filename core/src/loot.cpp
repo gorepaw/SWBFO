@@ -66,18 +66,20 @@ double sabacc_drop_chance(int level) {
     return 0.03 + 0.07 * t;
 }
 
-std::array<double, 3> sabacc_drop_finish_odds(int level) {
+std::array<double, 3> sabacc_drop_finish_odds(int level, double finer) {
     const double t = std::clamp(double(std::max(level, 1) - 1) / double(sabacc_drop_top_level - 1), 0.0, 1.0);
-    const double gilded = 10.0 + 35.0 * t;
-    const double prismatic = 30.0 * std::max(0.0, t - 0.2) / 0.8;
+    finer = std::clamp(finer, 0.0, 1.0);
+    const double gilded = (10.0 + 35.0 * t) * finer;
+    const double prismatic = 30.0 * std::max(0.0, t - 0.2) / 0.8 * finer;
     const double silvered = std::max(0.0, 100.0 - gilded - prismatic);
     const double total = silvered + gilded + prismatic;
     return {silvered / total, gilded / total, prismatic / total};
 }
 
-std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state) {
+std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state,
+                                               double finer) {
     if (level <= 0 || next_unit(rng_state) >= sabacc_drop_chance(level)) return std::nullopt;
-    const std::array<double, 3> odds = sabacc_drop_finish_odds(level);
+    const std::array<double, 3> odds = sabacc_drop_finish_odds(level, finer);
     double r = next_unit(rng_state);
     size_t finish = odds.size() - 1;
     for (size_t f = 0; f < odds.size(); ++f) {
@@ -206,6 +208,7 @@ void LootTableSet::load(const std::filesystem::path& ini_path) {
         t.junk_rolls_min = std::max(0, int(s.number("JunkMin", 1)));
         t.junk_rolls_max = std::max(t.junk_rolls_min, int(s.number("JunkMax", double(t.junk_rolls_min))));
         t.most_items = std::max(0, int(s.number("MostItems", 0)));
+        t.dungeon = same_ci(s.get("Dungeon").value_or("no"), "yes");
         t.gear_chance = std::clamp(s.number("GearChance", 0.0), 0.0, 1.0);
         if (const auto g = s.get("GearGrades")) {
             // "GearGrades = 35 50 15 0": Flawed, Standard, Fine, Exceptional weights.

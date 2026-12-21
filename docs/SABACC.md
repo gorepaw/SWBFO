@@ -82,9 +82,13 @@ the same and only look finer at the table:
 
 No one sells them: they're **open-world drops from outlaws and troopers**
 (not creatures), more often and finer the higher the foe
-(`roll_sabacc_drop`, loot.h): 2% of kills at level 1 up to 8% at level
-100; Gilded 10% of those at level 1 to about 40% at the top; Prismatic
-none below level 20, about 27% at the top; the rest Silvered. The gold
+(`roll_sabacc_drop`, loot.h): 3% of kills at level 1 up to 10% at level
+100; Gilded 10% of those at level 1 to 45% at the top; Prismatic
+none below level 20, 30% at the top; the rest Silvered. Out in the open
+world (not a dungeon instance, not the Death Watch Bunker or the
+Geonosian Bio-Lab, whose loot tables say `Dungeon = yes`) the Gilded and
+Prismatic shares are half that since bug report 162 (`open_world_card_finer`):
+Gilded 5% to 22.5%, Prismatic up to 15%, the rest Silvered. The gold
 cards drop less than the plain ones (by 1 / sqrt of their price). The
 house plays a copy of your deck, shine and all.
 

@@ -1385,8 +1385,13 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
                     rolled.items.push_back(std::move(*jewel));
                 }
             }
-            // An outlaw or trooper may carry a fine Sabacc card (docs/SABACC.md).
-            if (auto card = roll_sabacc_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
+            // An outlaw or trooper may carry a fine Sabacc card (docs/SABACC.md):
+            // out in the world Gilded and Prismatic ones half as often (bug
+            // report 162), not in an instance or an open-world dungeon.
+            const LootTable* card_table = config_.loot_tables.find(table_id);
+            const bool dungeon = config_.instance || (card_table != nullptr && card_table->dungeon);
+            if (auto card = roll_sabacc_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_,
+                                             dungeon ? 1.0 : open_world_card_finer)) {
                 rolled.items.push_back(std::move(*card));
             }
             // ...or, rarer, an instrument (docs/PROFESSIONS.md, Instruments).

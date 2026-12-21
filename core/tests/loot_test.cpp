@@ -269,16 +269,21 @@ void test_loot_most_items() {
         planet_tables.load(root / "game" / "hubs" / (std::string(planet) + "_loot.ini"));
         for (const LootTable& t : planet_tables.all()) {
             const bool dungeon = t.id.starts_with("loot_dwb_") || t.id.starts_with("loot_geo_");
+            // (Bug report 162: Dungeon = yes on the dungeons' tables only.)
             if (dungeon ? t.most_items != 0 : (t.most_items != 2 || t.junk_rolls_max > 1)) {
                 std::fprintf(stderr, "%s: %s MostItems %d, JunkMax %d\n", planet, t.id.c_str(), t.most_items,
                              t.junk_rolls_max);
+                CHECK(false);
+            }
+            if (t.dungeon != dungeon) {
+                std::fprintf(stderr, "%s: %s Dungeon %s\n", planet, t.id.c_str(), t.dungeon ? "yes" : "no");
                 CHECK(false);
             }
         }
     }
     LootTableSet corvette;
     corvette.load(root / "game" / "hubs" / "dungeons" / "corvette_loot.ini");
-    for (const LootTable& t : corvette.all()) CHECK(t.most_items == 0);
+    for (const LootTable& t : corvette.all()) CHECK(t.most_items == 0 && !t.dungeon);
 
     // Bug report 162: the open world's Fine and Exceptional weights are half
     // what they were, given to Standard (the Desert Demons' 10 40 40 10).
@@ -635,6 +640,13 @@ void test_sabacc_drops() {
     CHECK(low[2] == 0.0 && sabacc_drop_finish_odds(20)[2] == 0.0 && high[2] > 0.2);
     CHECK(high[1] > low[1] && high[0] < low[0]);
     CHECK(std::abs(high[0] + high[1] + high[2] - 1.0) < 1e-9);
+    // Bug report 162: the open world's Gilded and Prismatic shares are half,
+    // the rest Silvered.
+    const auto open_low = sabacc_drop_finish_odds(1, open_world_card_finer);
+    const auto open_high = sabacc_drop_finish_odds(100, open_world_card_finer);
+    CHECK(std::abs(open_low[1] - 0.5 * low[1]) < 1e-9 && open_low[2] == 0.0);
+    CHECK(std::abs(open_high[1] - 0.5 * high[1]) < 1e-9 && std::abs(open_high[2] - 0.5 * high[2]) < 1e-9);
+    CHECK(std::abs(open_high[0] + open_high[1] + open_high[2] - 1.0) < 1e-9);
     const auto count = [&](int level, int kills) {
         std::array<int, 5> by_grade{};
         int doubles = 0, plus_ones = 0;

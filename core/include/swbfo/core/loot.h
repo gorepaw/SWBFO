@@ -50,6 +50,10 @@ struct LootTable {
     // Force garb blueprints): cap_loot. 0: no limit. The open world's tables
     // say 2 (bug report 150); the instances' none.
     int most_items = 0;
+    // Dungeon = yes: an open-world dungeon's table (the Death Watch Bunker's,
+    // the Geonosian Bio-Lab's). Its humanoids' Sabacc cards keep their full
+    // Gilded and Prismatic shares, as an instance's do (open_world_card_finer).
+    bool dungeon = false;
 };
 
 // A dropped item's Mk for a foe of `level`: its level's tens (level 1-9 Mk 0,
@@ -77,12 +81,20 @@ struct RolledLoot {
 // the rest Silvered. Which card: any, the dearer ones (the gold cards)
 // rarer, by 1 / sqrt(its CostCredits).
 inline constexpr int sabacc_drop_top_level = 100;
+// Out in the world (not an instance, not a table marked Dungeon) the Gilded
+// and Prismatic shares are this much of those above, the rest Silvered: bug
+// report 162 (blues and purples too common), so half of each: Gilded 5% at
+// level 1, Prismatic none below level 20. The card's chance is as above.
+inline constexpr double open_world_card_finer = 0.5;
 double sabacc_drop_chance(int level);
-// The odds of each finish (sabacc_finishes' order) for a foe of `level`, summing to 1.
-std::array<double, 3> sabacc_drop_finish_odds(int level);
+// The odds of each finish (sabacc_finishes' order) for a foe of `level`,
+// summing to 1. `finer`: the Gilded and Prismatic shares' part (0..1; the
+// open world's open_world_card_finer), what they lose Silvered's.
+std::array<double, 3> sabacc_drop_finish_odds(int level, double finer = 1.0);
 // A kill's card, if one drops: one roll for the chance, then two for the
 // finish and the card. Nothing for level 0 (not a humanoid foe).
-std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
+std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state,
+                                               double finer = 1.0);
 
 // Instruments from the open world (docs/PROFESSIONS.md, Instruments): every
 // instrument but the tutorial's Slitherhorn drops only from humanoid foes,
