@@ -31,7 +31,15 @@ static func _texture(w: int, h: int) -> Texture2D:
 	return ImageTexture.create_from_image(Image.create(w, h, false, Image.FORMAT_RGBA8))
 
 
-func _initialize() -> void:
+# Run on its first frame, not in _initialize: headless, the root isn't in
+# the tree yet there, so a camera added to it has no viewport.
+func _process(_delta: float) -> bool:
+	quit(1)  # (unless _run gets to its end: a script error stops it short)
+	_run()
+	return true
+
+
+func _run() -> void:
 	# The zoom: the report's 8x from its fields of view.
 	var zoom := TeamTags.zoom_between(UNZOOMED, SCOPED)
 	_check(absf(zoom - 8.0) < 0.1, "fov 65 -> 9.1 is 8x (%.2f)" % zoom)
