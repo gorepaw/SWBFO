@@ -2860,7 +2860,7 @@ func _show_destroyed(blasts: Array[Dictionary]) -> void:
 # just gone, or there.
 func _update_city_fleet(battle: Dictionary) -> void:
 	var ships: Array = battle.get("ships", [])
-	var in_match := _client != null and not _client.get_match().is_empty()
+	var in_match: bool = _client != null and not _client.get_match().is_empty()
 	var now := Time.get_ticks_msec()
 	var same_world := _world != null and is_instance_valid(_city_fleet_world) and _city_fleet_world == _world
 	var key := ""
@@ -2875,7 +2875,7 @@ func _update_city_fleet(battle: Dictionary) -> void:
 			else:
 				_city_fleet.clear()
 		elif _world != null:
-			var arrive := not had and not in_match and str(battle.get("phase", "")) == "forming" \
+			var arrive: bool = not had and not in_match and str(battle.get("phase", "")) == "forming" \
 					and _city_quiet_since >= 0 and is_instance_valid(_city_quiet_world) and _city_quiet_world == _world \
 					and now - _city_quiet_since >= int(CapitalShips.ARRIVE_QUIET * 1000.0)
 			_city_fleet.build_async(_world, {"capital_ships": ships}, _game_path, arrive)
