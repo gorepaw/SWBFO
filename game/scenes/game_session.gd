@@ -273,6 +273,7 @@ var _world_pads_key := ""     # what was drawn: their count and first place
 var _pad_holders := ""     # Orbital Assault: each post's holder + 1, as last drawn on the ground pads
 var _pad_holders_at := -1e9
 var _pad_idle_material: StandardMaterial3D  # a ground pad another side holds, or no one: dim
+var _pad_idle_lit: StandardMaterial3D       # the same for a pad on open ground (lit, as the ground is)
 var _view_setting := false
 var _show_stats := false
 var _map_meta := {}
@@ -1369,8 +1370,9 @@ func _update_ships() -> void:
 				var owner := int(holders.substr(post, 1)) - 1 if post < holders.length() else -1
 				node.visible = true
 				var ours := team >= 0 and owner == team
+				var idle := _pad_idle_lit if bool(node.get_meta("ground", false)) else _pad_idle_material
 				for part: Node in node.get_children():
-					(part as MeshInstance3D).material_override = null if ours else _pad_idle_material
+					(part as MeshInstance3D).material_override = null if ours else idle
 
 
 # The open world's landing pads by its starports (docs/CITY_BATTLES.md,
@@ -1501,6 +1503,15 @@ func _build_pads(pads: Array) -> Node3D:
 	_pad_idle_material = fill.duplicate() as StandardMaterial3D
 	# (Mid-grey, to show on Hoth's snow as on dark ground: a light one vanished there.)
 	_pad_idle_material.albedo_color = Color(0.5, 0.5, 0.5, 0.22)
+	# A pad on open ground (a starport's, Orbital Assault's at a post) is
+	# lit as the ground under it is: unshaded, its plate glowed pale blue
+	# over the dark at night, and read as a pool of water.
+	var ground_fill := fill.duplicate() as StandardMaterial3D
+	ground_fill.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	var ground_edge := edge.duplicate() as StandardMaterial3D
+	ground_edge.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	_pad_idle_lit = _pad_idle_material.duplicate() as StandardMaterial3D
+	_pad_idle_lit.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	const T := 0.25  # m: an edge's width
 	for pad: Dictionary in pads:
 		var hw := float(pad.get("half_width", 1.0))
@@ -1508,13 +1519,30 @@ func _build_pads(pads: Array) -> Node3D:
 		var node := Node3D.new()
 		node.set_meta("team", int(pad.get("team", -1)))
 		node.set_meta("post", int(pad.get("post", -1)))
-		# (A ground pad over terrain that's level only to a meter and a half,
-		# or a starport's to a meter: a little higher.)
-		var lift := 0.06 if int(pad.get("post", -1)) < 0 and int(pad.get("team", -1)) >= 0 else 0.4
-		node.position = (pad["position"] as Vector3) + Vector3(0, lift, 0)
+		# A hangar's pad is on its deck, level; one on open ground (a
+		# starport's, level only to a meter; a post's, to a meter and a half)
+		# follows the ground, just over it: drawn flat and lifted clear of
+		# its bumps, it stood a soldier's knees deep over level ground, plants
+		# through it.
+		var on_ground := not (int(pad.get("post", -1)) < 0 and int(pad.get("team", -1)) >= 0)
+		node.set_meta("ground", on_ground)
+		node.position = (pad["position"] as Vector3) + Vector3(0, 0.0 if on_ground else 0.06, 0)
 		node.rotation.y = float(pad.get("yaw", 0.0))
 		node.visible = false
 		root.add_child(node)
+		if on_ground:
+			var heights := _pad_ground_heights(node.position, node.rotation.y, hw, hl)
+			var plate_g := MeshInstance3D.new()
+			plate_g.mesh = _ground_pad_mesh(heights, hw, hl, Rect2(-hw, -hl, hw * 2.0, hl * 2.0), ground_fill)
+			plate_g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(plate_g)
+			for rect: Rect2 in [Rect2(-hw, hl - T * 0.5, hw * 2.0, T), Rect2(-hw, -hl - T * 0.5, hw * 2.0, T),
+					Rect2(hw - T * 0.5, -hl, T, hl * 2.0), Rect2(-hw - T * 0.5, -hl, T, hl * 2.0)]:
+				var line_g := MeshInstance3D.new()
+				line_g.mesh = _ground_pad_mesh(heights, hw, hl, rect, ground_edge, PAD_EDGE_RISE)
+				line_g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				node.add_child(line_g)
+			continue
 		var plate := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
 		plane.size = Vector2(hw * 2.0, hl * 2.0)
@@ -1533,6 +1561,90 @@ func _build_pads(pads: Array) -> Node3D:
 			line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			node.add_child(line)
 	return root
+
+
+# A pad on open ground: how far over the ground its plate is drawn (clear of
+# the drawn terrain between the points it's felt at), its edges a little
+# higher still, and how far apart those points are.
+const PAD_GROUND_RISE := 0.08
+const PAD_EDGE_RISE := 0.02
+const PAD_GROUND_STEP := 2.0
+
+
+# The ground under a pad on open ground standing at `at` turned `yaw`: its
+# heights (from `at`) every PAD_GROUND_STEP or so over its outline, rows
+# along its length: {"nx", "nz", "y": PackedFloat32Array}. Felt as a lying
+# body is (_ground_fit): the drawn terrain where the server's ground there is
+# its terrain and the two are within a metre, else the server's ground.
+func _pad_ground_heights(at: Vector3, yaw: float, hw: float, hl: float) -> Dictionary:
+	var nx := maxi(1, ceili(hw * 2.0 / PAD_GROUND_STEP))
+	var nz := maxi(1, ceili(hl * 2.0 / PAD_GROUND_STEP))
+	var ys := PackedFloat32Array()
+	ys.resize((nx + 1) * (nz + 1))
+	var turn := Basis(Vector3.UP, yaw)
+	var feel := _client != null and _client.has_method("get_ground_height")
+	for j in nz + 1:
+		for i in nx + 1:
+			var y := 0.0
+			if feel:
+				var p := at + turn * Vector3(-hw + hw * 2.0 * i / nx, 0, -hl + hl * 2.0 * j / nz)
+				var floor_y := float(_client.get_ground_height(p.x, p.z, at.y + 1.0))
+				var terrain := float(_client.get_ground_height(p.x, p.z, -1.0e6))
+				var drawn := _terrain_height(p.x, p.z)
+				var h := drawn if not is_nan(drawn) and absf(floor_y - terrain) < 0.05 and absf(drawn - floor_y) < 1.0 \
+						else floor_y
+				# (Nothing sensible felt there: the pad's own height.)
+				y = h - at.y if not is_nan(h) and absf(h - at.y) < 3.0 else 0.0
+			ys[j * (nx + 1) + i] = y
+	return {"nx": nx, "nz": nz, "y": ys}
+
+
+# The ground's height (from the pad's middle) at pad-local (x, z), between
+# the points _pad_ground_heights felt.
+static func _pad_ground_at(heights: Dictionary, hw: float, hl: float, x: float, z: float) -> float:
+	var nx := int(heights["nx"])
+	var nz := int(heights["nz"])
+	var ys: PackedFloat32Array = heights["y"]
+	var u := clampf((x + hw) / (hw * 2.0) * nx, 0.0, nx)
+	var w := clampf((z + hl) / (hl * 2.0) * nz, 0.0, nz)
+	var i := mini(int(u), nx - 1)
+	var j := mini(int(w), nz - 1)
+	var fu := u - i
+	var fw := w - j
+	var a := ys[j * (nx + 1) + i]
+	var b := ys[j * (nx + 1) + i + 1]
+	var c := ys[(j + 1) * (nx + 1) + i]
+	var d := ys[(j + 1) * (nx + 1) + i + 1]
+	return lerpf(lerpf(a, b, fu), lerpf(c, d, fu), fw)
+
+
+# A piece of a pad on open ground (its plate, or one of its edges: `rect` in
+# its own x, z) laid over the ground felt under it, PAD_GROUND_RISE (and
+# `rise`) over it, facing up.
+static func _ground_pad_mesh(heights: Dictionary, hw: float, hl: float, rect: Rect2, material: Material,
+		rise := 0.0) -> ArrayMesh:
+	var cx := maxi(1, ceili(rect.size.x / PAD_GROUND_STEP))
+	var cz := maxi(1, ceili(rect.size.y / PAD_GROUND_STEP))
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var at := func(i: int, j: int) -> Vector3:
+		var x := rect.position.x + rect.size.x * i / cx
+		var z := rect.position.y + rect.size.y * j / cz
+		return Vector3(x, _pad_ground_at(heights, hw, hl, x, z) + PAD_GROUND_RISE + rise, z)
+	for j in cz:
+		for i in cx:
+			var p00: Vector3 = at.call(i, j)
+			var p10: Vector3 = at.call(i + 1, j)
+			var p01: Vector3 = at.call(i, j + 1)
+			var p11: Vector3 = at.call(i + 1, j + 1)
+			# (Clockwise seen from above, a positive x z cross product: Godot's
+			# front faces, facing up, as SwgWater's.)
+			for v: Vector3 in [p00, p10, p01, p10, p11, p01]:
+				tool.set_normal(Vector3.UP)
+				tool.add_vertex(v)
+	var mesh := tool.commit()
+	mesh.surface_set_material(0, material)
+	return mesh
 
 
 # The Swap Ammo key (bug report 189): the loadout in hand's Std Ammo slot goes
