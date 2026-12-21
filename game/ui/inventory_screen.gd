@@ -879,12 +879,11 @@ func _paint_inventory(box: Rect2) -> void:
 		if confirming and in_loadouts != "":
 			text("gamefont_tiny", "In a loadout %s: destroying it takes it out" % in_loadouts,
 					Vector2(x, foot_y - 16 * u), "Left", Color(1.0, 0.6, 0.35))
-		if str(sel_def.get("kind", "")) == "supply":
-			button(Rect2(x + 142 * u, foot_y, 112 * u, 26 * u), "Use Supply", "use_supply")
-		elif str(sel_def.get("kind", "")) == "vehicle":
-			button(Rect2(x + 142 * u, foot_y, 150 * u, 26 * u), "Call / Put Away", "use_supply")
-		elif str(sel_def.get("kind", "")) == "deed" or str(sel_def.get("kind", "")) == "decor":
-			button(Rect2(x + 142 * u, foot_y, 112 * u, 26 * u), "Place", "use_supply")
+		var sel_kind := str(sel_def.get("kind", ""))
+		if sel_kind in ["supply", "vehicle", "deed", "decor"]:
+			# The verb for what it does (ItemTooltip.use_label); a mount's is the longer one.
+			button(Rect2(x + 142 * u, foot_y, (150 if sel_kind == "vehicle" else 112) * u, 26 * u),
+					ItemTooltip.use_label(sel_def), "use_supply")
 	if _filtered.size() > _rows_visible:
 		text("gamefont_tiny", "%d-%d of %d" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.end.x - 16 * u, foot_y + 6 * u), "Right", DIM)

@@ -1355,6 +1355,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         def.buff_minutes = s.number("BuffMinutes", 0.0);
         def.buff_id = s.get("BuffId").value_or("");
+        def.use_label = s.get("UseLabel").value_or("");
         def.structure = s.get("Structure").value_or("");
         def.structure_radius = s.number("StructureRadius", 0.0);
         def.structure_minutes = s.number("StructureMinutes", 0.0);

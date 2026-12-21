@@ -195,6 +195,10 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["grade"] = d.grade ? int64_t(*d.grade) : int64_t(-1);
     out["heal_amount"] = d.heal_amount;
     out["teaches"] = godot::String::utf8(d.teaches.c_str());
+    // What its Use button says (ItemTooltip.use_label): its own verb, else from what using it does.
+    out["use_label"] = godot::String::utf8(d.use_label.c_str());
+    out["meal"] = core::is_meal(d);
+    out["structure_kit"] = core::is_structure_kit(d);
     out["town"] = godot::String::utf8(d.town.c_str());  // a city quartermaster's blueprint: its town's id
     if (!d.cost_tokens.empty()) {
         // A token quartermaster's price (docs/DUNGEONS.md, E5): [{id, name, count}].

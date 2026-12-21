@@ -47,6 +47,31 @@ static func slot_label(slot: String) -> String:
 		return "Ring"
 	return slot.replace("_", " ").capitalize()
 
+
+# The word on an item's inventory button, for what using it does (bug report
+# 173). Every button and tooltip that names the action asks here. An item's own
+# `UseLabel =` (its def's "use_label") wins; else it comes from what the use
+# does, as the server's UseItemRequest handler runs it; "Use" for anything
+# else (a buff stim, an egg, a droid). Mounts (kind "vehicle") keep "Call / Put
+# Away", the button the inventory draws wider for it.
+static func use_label(def: Dictionary) -> String:
+	var own := str(def.get("use_label", ""))
+	if own != "":
+		return own
+	match str(def.get("kind", "")):
+		"vehicle":
+			return "Call / Put Away"
+		"deed", "decor":
+			return "Place"  # (a deed or decor piece: pick where it stands)
+		"supply":
+			if str(def.get("teaches", "")) != "":
+				return "Learn"  # (a blueprint's schematics, a dye formula's color)
+			if bool(def.get("structure_kit", false)):
+				return "Place"  # (an Architect's camp, barricade or rest spot)
+			if float(def.get("heal_amount", 0.0)) > 0.0:
+				return "Eat" if bool(def.get("meal", false)) else "Heal"
+	return "Use"
+
 const Bf2Screen = preload("res://ui/bf2_screen.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
 const GOOD := Color(0.45, 0.95, 0.5)

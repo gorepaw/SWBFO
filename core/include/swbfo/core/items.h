@@ -279,6 +279,10 @@ struct ItemDef {
     // owner learns those `Blueprint = yes` schematics (docs/CRAFTING.md). A
     // [blueprint] section makes one (a city or faction quartermaster's).
     std::string teaches;
+    // The inventory button's verb for using it (`UseLabel = Drink`): empty,
+    // the client picks one from what using it does (use_label in
+    // game/ui/item_tooltip.gd). Only for a supply whose default verb is wrong.
+    std::string use_label;
     // A dyeable piece's own colors (game/items/dye_palettes.ini's [dye_item]):
     // each customization variable the Dye tab offers, its palette and its
     // default entry. Empty: no dye data (its model wasn't exported), any dye goes.
