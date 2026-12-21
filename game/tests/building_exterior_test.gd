@@ -9,6 +9,7 @@ extends SceneTree
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const FILE := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_cloning_s01.gltf"
 const STARPORT := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_starport_s01_u01.gltf"
+const CANTINA := "res://imported_assets/terrain/tatooine_mos_eisley_city/thm_tato_cantina.gltf"
 
 var _failures := 0
 
@@ -65,6 +66,38 @@ func _starport_front_door() -> void:
 	for what: String in wanted:
 		_check(found.has(what), "from the foyer, the front door's %s drawn" % what)
 	_check(over_floor == 0, "none of the shell over the foyer's floor drawn (%d)" % over_floor)
+
+
+# The cantina's second foyer (open to the street) has an arch into the main
+# room, cut through the outer wall of the cantina's dome. Drawn from the
+# foyer, that wall closed the arch, though you walked through it (bug report
+# 181, Wayfar). It runs through the doorway between the rooms: not drawn.
+func _cantina_arch() -> void:
+	var building := SwgBuilding.load_lit(CANTINA)
+	_check(building != null, "the cantina loads")
+	if building == null:
+		return
+	root.add_child(building)
+	var exterior := building.get_node(building.get_meta(SwgBuilding.EXTERIOR)) as MeshInstance3D
+	var open: Array = building.get_meta(SwgBuilding.OPEN_ROOMS)
+	var at := Vector3(-31.3, 0.1 + 1.7, 0.45)  # in the second foyer, before the arch (the report's spot)
+	var room := SwgBuilding.room_at(building, building.global_transform * at)
+	_check(room == 1 and bool(open[room]), "before the arch: in the second foyer (room 1, got %d), open" % room)
+	var list: Array[Node3D] = [building]
+	SwgBuilding.update_exteriors(list, building.global_transform * at)
+	_check(exterior.visible and exterior.mesh != building.get_meta(SwgBuilding.SHELL),
+			"in the second foyer: its shell drawn, cut")
+	var to_building := SwgBuilding._in_building(building, exterior)
+	var faces := exterior.mesh.get_faces()
+	var blocking := 0
+	for y in [0.6, 1.8, 3.0]:
+		for z in [-1.0, 1.5, 4.0]:
+			var to := Vector3(-26.8, y, z)  # through the arch, just into the main room
+			for i in range(0, faces.size() - 2, 3):
+				if Geometry3D.segment_intersects_triangle(at, to, to_building * faces[i],
+						to_building * faces[i + 1], to_building * faces[i + 2]) != null:
+					blocking += 1
+	_check(blocking == 0, "nothing of the shell in the arch (%d hits)" % blocking)
 
 
 func _process(_delta: float) -> bool:
@@ -148,5 +181,6 @@ func _process(_delta: float) -> bool:
 	SwgBuilding.update_exteriors(list, building.global_transform * on)
 	_check(not exterior.visible and (exterior as MeshInstance3D).mesh == whole, "in the spawn room: hidden, whole")
 	_starport_front_door()
+	_cantina_arch()
 	quit(1 if _failures > 0 else 0)
 	return true

@@ -48,6 +48,7 @@ static func load_lit(path: String) -> Node3D:
 		building.set_meta(ROOM_LIGHTS, room_lights)
 		building.set_meta(OPEN_ROOMS, open_rooms)
 		building.set_meta(ROOM_EXITS, exits)
+		building.set_meta(INNER_DOORWAYS, _inner_doorways(layout))
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
@@ -62,6 +63,89 @@ const FLOORS := "swg_floors"      # its interior cells' floors (triangles, in it
 const ROOM_LIGHTS := "swg_room_lights"  # its interior cells' lights (the sidecar's), as ROOMS
 const OPEN_ROOMS := "swg_open_rooms"  # whether each of ROOMS sees its outside whole (can_see_parent)
 const ROOM_EXITS := "swg_room_exits"  # each of ROOMS' doorways out (portals to cell 0), planes facing out
+const INNER_DOORWAYS := "swg_inner_doorways"  # its doorways between rooms ([{box, planes}]: _inner_doorways)
+const DOORWAY_DEPTH := 1.5  # m either side of an inner doorway's portal that its passage reaches
+const DOORWAY_INSET := 0.2  # m in from its portal's edges (the walls round it stay)
+
+
+# The building's doorways between two rooms (portals with no outside on
+# either side), each as the passage through it: its portal's outline swept
+# DOORWAY_DEPTH m either way, DOORWAY_INSET m in from its edges, as planes
+# facing out (a point is in it under them all) and their bounds.
+static func _inner_doorways(layout: Dictionary) -> Array:
+	var out: Array = []
+	var portals: Array = layout.get("portals", [])
+	var cells: Array = layout.get("cells", [])
+	for i in range(1, cells.size()):
+		for portal: Dictionary in (cells[i] as Dictionary).get("portals", []):
+			var index := int(portal.get("portal", -1))
+			# Each once (from the lower cell), none to the outside (cell 0).
+			if int(portal.get("target_cell", -1)) <= i or index < 0 or index >= portals.size() \
+					or (portals[index] as Array).size() < 3:
+				continue
+			var corners := PackedVector3Array()
+			for v: Array in portals[index]:
+				corners.append(vec3(v))
+			var normal := (corners[1] - corners[0]).cross(corners[2] - corners[0])
+			if normal.is_zero_approx():
+				continue
+			normal = normal.normalized()
+			var center := Vector3.ZERO
+			for c in corners:
+				center += c
+			center /= corners.size()
+			var planes: Array[Plane] = [Plane(normal, normal.dot(center) + DOORWAY_DEPTH),
+					Plane(-normal, -normal.dot(center) + DOORWAY_DEPTH)]
+			var box := AABB(corners[0], Vector3.ZERO)
+			for j in corners.size():
+				var a := corners[j]
+				var b := corners[(j + 1) % corners.size()]
+				box = box.expand(a + normal * DOORWAY_DEPTH).expand(a - normal * DOORWAY_DEPTH)
+				var side := (b - a).cross(normal)
+				if side.is_zero_approx():
+					continue
+				side = side.normalized()
+				if side.dot(center - a) > 0.0:
+					side = -side
+				planes.append(Plane(side, side.dot(a) - DOORWAY_INSET))
+			out.append({"box": box, "planes": planes})
+	return out
+
+
+# Whether a triangle (building space) runs through one of `doorways`
+# (_inner_doorways): some of it, more than a sliver, is in its passage.
+static func _through_doorway(a: Vector3, b: Vector3, c: Vector3, doorways: Array) -> bool:
+	var box := AABB(a, Vector3.ZERO).expand(b).expand(c).grow(0.01)
+	for doorway: Dictionary in doorways:
+		if not (doorway["box"] as AABB).intersects(box):
+			continue
+		var polygon := PackedVector3Array([a, b, c])
+		for plane: Plane in doorway["planes"]:
+			polygon = _clip_under(polygon, plane)
+			if polygon.size() < 3:
+				break
+		if polygon.size() >= 3:
+			var sum := Vector3.ZERO
+			for k in range(1, polygon.size() - 1):
+				sum += (polygon[k] - polygon[0]).cross(polygon[k + 1] - polygon[0])
+			if sum.length() * 0.5 > 1e-3:
+				return true
+	return false
+
+
+# A convex polygon's part under `plane` (its distance_to <= 0).
+static func _clip_under(polygon: PackedVector3Array, plane: Plane) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for i in polygon.size():
+		var a := polygon[i]
+		var b := polygon[(i + 1) % polygon.size()]
+		var da := plane.distance_to(a)
+		var db := plane.distance_to(b)
+		if da <= 0.0:
+			out.append(a)
+		if (da < 0.0) != (db < 0.0) and da != db:
+			out.append(a + (b - a) * (da / (da - db)))
+	return out
 
 
 # The planes of a room's portals to the outside (cell 0), in the building's
@@ -178,6 +262,13 @@ const SHELL_BY_ROOM := "swg_shell_by_room"  # and without what's in each room (r
 # from the Mos Eisley starport's foyer the front door's jambs, the wall over
 # it and half the porch's side wall were gone, showing the street through
 # the wall (bug report 148).
+# Nor is what runs through a doorway between two rooms (_inner_doorways)
+# drawn, unless it's out past the room's doorway to the street as above.
+# Galaxies draws the outside from a room under the rooms seen through its
+# portals, so an outer wall that a room's arch is cut through never shows in
+# the arch; drawn, the wall of the cantina's dome closed the arch from its
+# foyer into the main room, which you walked through as if it were open
+# (bug report 181, Wayfar).
 static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: int) -> Mesh:
 	var whole := building.get_meta(SHELL) as ArrayMesh
 	if room < 0 or whole == null:
@@ -190,6 +281,7 @@ static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: i
 	var floor: PackedVector3Array = floors[room] if room < floors.size() else PackedVector3Array()
 	var all_exits: Array = building.get_meta(ROOM_EXITS, [])
 	var exits: Array = all_exits[room] if room < all_exits.size() else []
+	var doorways: Array = building.get_meta(INNER_DOORWAYS, [])
 	var to_building := _in_building(building, exterior)
 	var out := ArrayMesh.new()
 	for s in whole.get_surface_count():
@@ -204,7 +296,8 @@ static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: i
 			var b := to_building * vertices[indices[t + 1]]
 			var c := to_building * vertices[indices[t + 2]]
 			var middle := (a + b + c) / 3.0
-			if not bounds.has_point(middle) or _out_the_door(a, b, c, exits, floor, bounds):
+			var cut := bounds.has_point(middle) or _through_doorway(a, b, c, doorways)
+			if not cut or _out_the_door(a, b, c, exits, floor, bounds):
 				kept.append(indices[t])
 				kept.append(indices[t + 1])
 				kept.append(indices[t + 2])
@@ -275,7 +368,8 @@ static func room_at(building: Node3D, at: Vector3) -> int:
 # in its mesh, the shell; the rest go to a mesh beside it, always drawn. A
 # flat one not over a room's floor (a walkway along its wall, a step) isn't
 # shell: it cuts through no room, and hidden it left the ground under it bare
-# (the cloning centre's walkway, seen from its foyer).
+# (the cloning centre's walkway, seen from its foyer). One running through a
+# doorway between rooms is shell, wherever its middle is.
 static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 	building.set_meta(SPLIT, true)
 	var source := exterior.mesh as ArrayMesh
@@ -286,6 +380,7 @@ static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 	for room: AABB in building.get_meta(ROOMS):
 		rooms.append(room.grow(1.0))
 	var floors: Array = building.get_meta(FLOORS, [])
+	var doorways: Array = building.get_meta(INNER_DOORWAYS, [])
 	var shell := ArrayMesh.new()
 	var outer := ArrayMesh.new()
 	for s in source.get_surface_count():
@@ -312,6 +407,8 @@ static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 					if _over_floor(floor, middle):
 						round_a_room = true
 						break
+			if not round_a_room and _through_doorway(a, b, c, doorways):
+				round_a_room = true  # (through a doorway between rooms: _shell_seen_from leaves it out)
 			var into := shell_idx if round_a_room else outer_idx
 			into.append(indices[t])
 			into.append(indices[t + 1])
