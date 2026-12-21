@@ -227,6 +227,9 @@ public:
     const std::vector<CharacterLoadout>& char_loadouts() const { return char_loadouts_; }
     const std::vector<Loadout>& custom_loadouts() const { return custom_loadouts_; }
     void save_loadout(const CharacterLoadout& loadout);
+    // Loadout `from`'s every slot into loadout `to`, which keeps its name
+    // (ServiceRequest::copy_loadout; the server checks it and syncs).
+    void copy_loadout(int from, int to);
     // Ships (docs/SHIPS.md): the saved ship loadouts; save one (in a hub);
     // summon one onto the pad you stand on (a space battle's; a bot's flat
     // ship: summon_stock_base + role); a space battle's hangars, as the

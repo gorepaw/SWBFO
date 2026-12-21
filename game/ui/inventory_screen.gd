@@ -12,6 +12,7 @@ const ItemGrade = preload("res://ui/item_grade.gd")
 signal loadout_saved(slot_index: int, loadout: Dictionary)
 signal ship_loadout_saved(loadout: Dictionary)  # {slot_index, name, chassis_id, part_ids}
 signal loadout_activated(slot_index: int)
+signal loadout_copied(from_slot: int, to_slot: int)  # every slot of one into another (bug report 187)
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)  # a deed to place (docs/HOUSING.md)
@@ -125,6 +126,18 @@ var _slot_rects: Array = []    # [{rect, slot, is_app}]
 var _filtered: Array = []
 var _def_by_id: Dictionary = {}
 var _hidden_slots: PackedStringArray = []  # worn, but not shown on this species
+# Copy From (bug report 187): "" closed, "pick" choosing the loadout to copy
+# from, "confirm" asking before it overwrites; the one picked; the line
+# saying it's done, and until when (msec) it shows.
+var _copy_step := ""
+var _copy_from := -1
+var _copy_note := ""
+var _copy_note_until := 0
+var copy_button_rect := Rect2()  # where Copy From... was last drawn (game/tests/loadout_copy_layout_test.gd)
+var copy_popup_rect := Rect2()   # and its chooser, while open
+var bottom_line_rects: Array[Rect2] = []  # the left panel's foot lines as last drawn
+const COPY_LABEL := "Copy From..."
+const STATS_LINE_STEP := 18.0    # the second stats line under the first
 
 var _viewport: SubViewport
 var _stage: CharacterStage
@@ -275,6 +288,8 @@ func open_screen() -> void:
 	_confirm_destroy_id = 0
 	_dragging_inst = {}
 	_drag_active = false
+	_copy_step = ""
+	_copy_note = ""
 	_rebuild_lookup()
 	_sync_stage()
 	if _viewport != null:
@@ -291,6 +306,7 @@ func close_screen() -> void:
 		_search_edit.release_focus()
 	_dragging_inst = {}
 	_drag_active = false
+	_copy_step = ""
 	if _viewport != null:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
@@ -328,18 +344,147 @@ func _rebuild_lookup() -> void:
 
 
 func _current_loadout() -> Dictionary:
+	return _loadout_at(_edit_slot)
+
+
+func _loadout_at(slot: int) -> Dictionary:
 	for lo: Dictionary in loadouts:
-		if int(lo.get("slot_index", -1)) == _edit_slot:
+		if int(lo.get("slot_index", -1)) == slot:
 			return lo
 	return {
-		"slot_index": _edit_slot,
-		"name": "Loadout %d" % (_edit_slot + 1),
+		"slot_index": slot,
+		"name": "Loadout %d" % (slot + 1),
 		"primary_id": 0,
 		"sidearm_id": 0,
 		"secondary_id": 0,
 		"gear_ids": {},
 		"appearance_ids": {},
 	}
+
+
+# A loadout's name in full ("Loadout N" until it's named).
+func _loadout_name(slot: int) -> String:
+	var named := str(_loadout_at(slot).get("name", "")).strip_edges()
+	return named if named != "" else "Loadout %d" % (slot + 1)
+
+
+# How many slots a loadout fills, gear and cosmetic override together.
+static func loadout_item_count(lo: Dictionary) -> int:
+	var n := 0
+	for key in ["primary_id", "sidearm_id", "secondary_id"]:
+		if int(lo.get(key, 0)) > 0:
+			n += 1
+	for panel in ["gear_ids", "appearance_ids"]:
+		for v: Variant in (lo.get(panel, {}) as Dictionary).values():
+			if int(v) > 0:
+				n += 1
+	return n
+
+
+# Loadout `source`'s every slot as loadout `target` (its slot and name kept), as
+# the server copies it (GameServer::copy_character_loadout): the same items,
+# which any number of loadouts can hold at once.
+static func copied_loadout(source: Dictionary, target: Dictionary) -> Dictionary:
+	var out := source.duplicate(true)
+	out["slot_index"] = int(target.get("slot_index", 0))
+	out["name"] = str(target.get("name", "Loadout %d" % (int(target.get("slot_index", 0)) + 1)))
+	return out
+
+
+# "Sniper's", "Rockets'".
+static func _possessive(who: String) -> String:
+	return who + ("'" if who.ends_with("s") else "'s")
+
+
+# Copies the chosen loadout into the one being edited: asked of the server,
+# and shown at once (its copy follows, as a rename's does).
+func _copy_into_current(from_slot: int) -> void:
+	if from_slot < 0 or from_slot > 4 or from_slot == _edit_slot:
+		return
+	var from_name := _loadout_name(from_slot)
+	var to_name := _loadout_name(_edit_slot)
+	var copied := copied_loadout(_loadout_at(from_slot), _current_loadout())
+	var found := false
+	for i in loadouts.size():
+		if int((loadouts[i] as Dictionary).get("slot_index", -1)) == _edit_slot:
+			loadouts[i] = copied
+			found = true
+	if not found:
+		loadouts.append(copied)
+	loadout_copied.emit(from_slot, _edit_slot)
+	_copy_note = "Copied %s gear into %s." % [_possessive(from_name), to_name]
+	_copy_note_until = Time.get_ticks_msec() + 5000
+	_sync_stage()
+
+
+# The Copy From chooser over the left panel, below its header row: first
+# the other four loadouts to copy from, then the question before it
+# overwrites. A click anywhere off it cancels.
+func _paint_copy_popup(left: Rect2) -> void:
+	region(Rect2(Vector2.ZERO, size), "copy:cancel")
+	draw_rect(left, Color(0, 0, 0, 0.55))
+	var pad := 14.0 * u
+	var w := minf(left.size.x - 40 * u, 330 * u)
+	var x0 := left.get_center().x - w * 0.5
+	var top := left.position.y + 48 * u  # (under Rename, Ships, Gear and Cosmetic Override)
+	var row_h := 26.0 * u
+	var gap := 6.0 * u
+	var title_h: float = art.line_height("gamefont_small", u) + 2 * u
+	var tiny_h: float = art.line_height("gamefont_tiny", u) + 2 * u
+	var target := _loadout_name(_edit_slot)
+	if _copy_step == "pick":
+		var h := pad + title_h + gap + 4 * (row_h + gap) + gap + row_h + pad
+		copy_popup_rect = Rect2(x0, top, w, h)
+		draw_rect(copy_popup_rect, Color(0.02, 0.03, 0.06, 0.96))
+		frame(copy_popup_rect, "border_popup")
+		region(copy_popup_rect, "copy:panel")
+		text("gamefont_small", fit_text("gamefont_small", "Copy into %s from:" % target, w - pad * 2),
+				Vector2(copy_popup_rect.get_center().x, top + pad), "Center", ACCENT)
+		var by := top + pad + title_h + gap
+		# (A button's label is drawn at its height over 40: Bf2Art.draw_button.)
+		var label_scale := row_h / 40.0 / u
+		for s in 5:
+			if s == _edit_slot:
+				continue
+			var label := _loadout_name(s) + ("  (empty)" if loadout_item_count(_loadout_at(s)) == 0 else "")
+			button(Rect2(x0 + pad, by, w - pad * 2, row_h),
+					fit_text("gamefont_small", label, w - pad * 2 - row_h - 8 * u, label_scale), "copy:from:%d" % s)
+			by += row_h + gap
+		button(Rect2(copy_popup_rect.get_center().x - 60 * u, by + gap, 120 * u, row_h), "Cancel", "copy:cancel")
+	elif _copy_step == "confirm":
+		var source := _loadout_name(_copy_from)
+		var title := wrap_lines("gamefont_small", "Copy %s gear into %s?" % [_possessive(source), target], w - pad * 2)
+		var body := wrap_lines("gamefont_tiny",
+				"This replaces everything in %s: its gear and Cosmetic Override. %s keeps its own (loadouts share items)."
+				% [target, source], w - pad * 2)
+		var h := pad + title.size() * title_h + gap + body.size() * tiny_h + gap * 2 + row_h + pad
+		copy_popup_rect = Rect2(x0, top, w, h)
+		draw_rect(copy_popup_rect, Color(0.02, 0.03, 0.06, 0.96))
+		frame(copy_popup_rect, "border_popup")
+		region(copy_popup_rect, "copy:panel")
+		var ty := top + pad
+		for line in title:
+			text("gamefont_small", line, Vector2(copy_popup_rect.get_center().x, ty), "Center", ACCENT)
+			ty += title_h
+		ty += gap
+		for line in body:
+			text("gamefont_tiny", line, Vector2(copy_popup_rect.get_center().x, ty), "Center", TEXT)
+			ty += tiny_h
+		var bw := minf(120 * u, (w - pad * 2 - gap) * 0.5)
+		var by := copy_popup_rect.end.y - pad - row_h
+		button(Rect2(copy_popup_rect.get_center().x - gap * 0.5 - bw, by, bw, row_h), "Copy", "copy:yes")
+		button(Rect2(copy_popup_rect.get_center().x + gap * 0.5, by, bw, row_h), "Cancel", "copy:cancel")
+
+
+# Closes the Copy From chooser if it's open (Escape, or a panel key: it
+# goes before the screen does). True if it was.
+func close_popup() -> bool:
+	if _copy_step == "":
+		return false
+	_copy_step = ""
+	_copy_from = -1
+	queue_redraw()
+	return true
 
 
 ## Whether the Destroy Item button is offered for an item definition: not for
@@ -407,6 +552,17 @@ func _sync_stage() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
+	# The Copy From chooser open: only its buttons (a left click; anywhere
+	# off it cancels). No dragging, turning the preview or scrolling under it.
+	if _copy_step != "":
+		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index != MOUSE_BUTTON_LEFT:
+			accept_event()
+			return
+		if event is InputEventMouseMotion:
+			_mouse_pos = event.position
+		_rotating = false
+		super._gui_input(event)
+		return
 	if event is InputEventMouseMotion:
 		_mouse_pos = event.position
 		if _rotating and _stage != null:
@@ -502,12 +658,15 @@ func _paint() -> void:
 		frame(ghost, "border_popup")
 		text("gamefont_tiny", ItemTooltip.item_name(ddef, _dragging_inst), ghost.position + Vector2(8, 6) * u, "Left",
 				ItemTooltip.name_color(ddef, _dragging_inst))
-	elif not _hover_inst.is_empty():
+	elif not _hover_inst.is_empty() and _copy_step == "":
 		var hdef: Dictionary = _def_by_id.get(str(_hover_inst.get("def_id", "")), {})
 		var eq := _find_equipped_for_def(hdef)
 		var lines := ItemTooltip.build_lines(hdef, _hover_inst, store, eq.get("def", {}), eq.get("inst", {}))
 		ItemTooltip.draw(self, _mouse_pos, ItemTooltip.item_name(hdef, _hover_inst), lines,
 				ItemTooltip.name_color(hdef, _hover_inst))
+	# Over everything, and its clicks before anything under it.
+	if _copy_step != "" and not ships:
+		_paint_copy_popup(left)
 
 
 func _paint_paperdoll(box: Rect2) -> void:
@@ -603,26 +762,65 @@ func _paint_paperdoll(box: Rect2) -> void:
 			button(clear_r, "x", "unequip:%s:%s" % ["app" if is_app else "gear", s_id])
 
 	# Bottom stats summary
-	var stats_y := box.end.y - 104 * u
+	bottom_line_rects.clear()
+	var stats_y := _stats_top(box)
 	var st: Dictionary = store.compute_loadout_stats(species, lo, inventory, true) if store != null else {}
 	if not st.is_empty():
 		# Worn as: the class most pieces are (clothing is Unarmored), the
 		# armor profession taking hits levels.
-		text("gamefont_tiny", "Health: %.0f   |   Run: %.1f m/s   |   Energy: %.0f   |   Worn as: %s" % [
+		_bottom_line("Health: %.0f   |   Run: %.1f m/s   |   Energy: %.0f   |   Worn as: %s" % [
 				float(st.get("max_health", 400)), float(st.get("run_speed", 6.5)), float(st.get("max_energy", 100)),
 				ItemTooltip.armor_class_label(str(st.get("armor_class", "none")))],
-				Vector2(x, stats_y), "Left", TEXT)
-		text("gamefont_tiny", "Armor: %d%%   |   Laser: %d%%   |   Ballistic: %d%%   |   Explosive: %d%%" % [
+				Vector2(x, stats_y), TEXT)
+		_bottom_line("Armor: %d%%   |   Laser: %d%%   |   Ballistic: %d%%   |   Explosive: %d%%" % [
 				roundi(float(st.get("mitigation", 0)) * 100),
 				roundi(float(st.get("mitigation_laser", 0)) * 100),
 				roundi(float(st.get("mitigation_ballistic", 0)) * 100),
 				roundi(float(st.get("mitigation_explosive", 0)) * 100)],
-				Vector2(x, stats_y + 18 * u), "Left", DIM)
+				Vector2(x, stats_y + STATS_LINE_STEP * u), DIM)
 	# Two lines: as one it ran past the panel's right edge.
-	text("gamefont_tiny", "Drag items onto slots (or double-click). Right-click or [x] unequips.",
-			Vector2(x, box.end.y - 42 * u), "Left", DIM)
-	text("gamefont_tiny", "Cosmetic Override: worn only for its look.",
-			Vector2(x, box.end.y - 24 * u), "Left", DIM)
+	_bottom_line("Drag items onto slots (or double-click). Right-click or [x] unequips.",
+			Vector2(x, _help_top(box)), DIM)
+	_bottom_line("Cosmetic Override: worn only for its look.", Vector2(x, box.end.y - 24 * u), DIM)
+
+	# Copy From... (bug report 187): in the gap between the stats lines and
+	# the help lines, at the panel's right; what was last copied beside it
+	# for a few seconds.
+	copy_button_rect = copy_button_rect_in(box)
+	button(copy_button_rect, COPY_LABEL, "copy:open", _copy_step != "")
+	if _copy_note != "" and Time.get_ticks_msec() < _copy_note_until:
+		var note_y: float = copy_button_rect.get_center().y - art.line_height("gamefont_tiny", u) * 0.5
+		_bottom_line(fit_text("gamefont_tiny", _copy_note, copy_button_rect.position.x - 10 * u - x),
+				Vector2(x, note_y), ACCENT)
+
+
+# A line of the left panel's foot, kept in bottom_line_rects.
+func _bottom_line(value: String, at: Vector2, color: Color) -> void:
+	text("gamefont_tiny", value, at, "Left", color)
+	bottom_line_rects.append(Rect2(at, Vector2(art.text_width("gamefont_tiny", value, u),
+			art.line_height("gamefont_tiny", u))))
+
+
+# The left panel's foot: the two stats lines from _stats_top, a step apart,
+# the two help lines from _help_top.
+func _stats_top(box: Rect2) -> float:
+	return box.end.y - 104 * u
+
+
+func _help_top(box: Rect2) -> float:
+	return box.end.y - 42 * u
+
+
+# Copy From...: between the second stats line's foot and the first help
+# line, centred in that gap (at most 22 tall), lined up with the right
+# slot column's edge above it, and wide enough for its label.
+func copy_button_rect_in(box: Rect2) -> Rect2:
+	var top: float = _stats_top(box) + STATS_LINE_STEP * u + art.line_height("gamefont_tiny", u) + 3 * u
+	var bottom := _help_top(box) - 3 * u
+	var h := minf(22 * u, bottom - top)
+	# (A button's label is drawn at its height over 40: Bf2Art.draw_button.)
+	var w := maxf(110 * u, art.text_width("gamefont_small", COPY_LABEL, h / 40.0) + h + 16 * u)
+	return Rect2(box.end.x - 10 * u - w, top + (bottom - top - h) * 0.5, w, h)
 
 
 # Ships mode: the ship loadout's slots down the left, what it makes of its
@@ -1137,6 +1335,25 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_unequip_slot(parts[2], parts[1] == "app")
 	elif id == "activate":
 		loadout_activated.emit(_edit_slot)
+	elif id == "copy:open":
+		# (Again while it's open: put away.)
+		_copy_step = "" if _copy_step != "" else "pick"
+		_copy_from = -1
+		_name_edit.visible = false
+		_confirm_destroy_id = 0
+		_dragging_inst = {}
+		_drag_active = false
+	elif id.begins_with("copy:from:"):
+		var from_slot := int(id.substr(10))
+		if from_slot >= 0 and from_slot <= 4 and from_slot != _edit_slot:
+			_copy_from = from_slot
+			_copy_step = "confirm"
+	elif id == "copy:yes":
+		var from_slot := _copy_from
+		close_popup()
+		_copy_into_current(from_slot)
+	elif id == "copy:cancel":
+		close_popup()
 	elif id == "use_supply" and _selected_item_id > 0:
 		var sel_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})
 		if str(sel_def.get("kind", "")) == "deed":

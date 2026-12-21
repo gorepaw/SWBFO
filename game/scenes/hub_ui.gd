@@ -86,6 +86,7 @@ signal item_bought(def_id: String, use_fp: bool)
 signal loadout_saved(slot_index: int, loadout: Dictionary)
 signal ship_loadout_saved(loadout: Dictionary)  # docs/SHIPS.md
 signal loadout_activated(slot_index: int)
+signal loadout_copied(from_slot: int, to_slot: int)  # bug report 187
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)
@@ -290,6 +291,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_inv_screen.visible = false
 	_inv_screen.loadout_saved.connect(func(slot: int, lo: Dictionary) -> void: loadout_saved.emit(slot, lo))
 	_inv_screen.ship_loadout_saved.connect(func(lo: Dictionary) -> void: ship_loadout_saved.emit(lo))
+	_inv_screen.loadout_copied.connect(func(from_slot: int, to_slot: int) -> void: loadout_copied.emit(from_slot, to_slot))
 	_inv_screen.loadout_activated.connect(func(slot: int) -> void:
 		loadout_activated.emit(slot)
 		close_all_screens())
@@ -1335,6 +1337,9 @@ func extract_scanner(client: Object) -> bool:
 
 
 func close_terminal() -> void:
+	# The inventory's Copy From chooser goes first, then the screen.
+	if _inv_screen != null and _inv_screen.visible and _inv_screen.close_popup():
+		return
 	close_all_screens()
 
 

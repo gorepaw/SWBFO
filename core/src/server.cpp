@@ -1080,6 +1080,125 @@ void GameServer::rebuild_client_loadouts(Client& client) {
     }
 }
 
+void GameServer::save_character_loadout(Client& client, CharacterLoadout clean) {
+    if (conquest_ || store_ == nullptr || config_.catalog == nullptr || client.character == 0 ||
+        clean.slot_index < 0 || clean.slot_index >= max_character_loadouts) {
+        return;
+    }
+    // Owned, and (a marked item) at a level the character has reached.
+    const auto owns = [&](uint64_t id) {
+        if (id == 0) return true;
+        const auto it = std::find_if(client.items.begin(), client.items.end(),
+                                     [id](const ItemInstance& inst) { return inst.id == id; });
+        if (it == client.items.end()) return false;
+        const ItemDef* def = config_.catalog->find(it->def_id);
+        if (def != nullptr && !species_can_use(*def, client.species)) {
+            notify(client.entity, std::format("Only a {} can use {}.",
+                                              species_def(def->species.front()).display_name,
+                                              def->display_name));
+            return false;
+        }
+        // A weapon of a profession not open to them (a lightsaber
+        // before the Force is: docs/JEDI.md, J4).
+        if (def != nullptr && def->kind == ItemKind::weapon && config_.professions != nullptr) {
+            const ProfessionDef* line =
+                config_.professions->for_archetype(weapon_archetype_info(def->archetype).id);
+            if (line != nullptr && !profession_open(client, line->id)) {
+                notify(client.entity, std::format("{} needs the {} profession.", def->display_name, line->name));
+                return false;
+            }
+        }
+        if (def == nullptr || config_.professions == nullptr ||
+            can_use_mark(*config_.professions, *def, it->mark, client.professions)) {
+            return true;
+        }
+        notify(client.entity, std::format("{} needs level {}.", item_display_name(*def, it->mark),
+                                          mark_level(it->mark)));
+        return false;
+    };
+    // Stage 12: the Companion Slot keeps a companion from their datapad.
+    if (!clean.companion.empty() &&
+        std::none_of(client.spec.companions.begin(), client.spec.companions.end(), [&](const CompanionRecord& r) {
+            return std::to_string(r.id) == clean.companion;
+        })) {
+        clean.companion.clear();
+    }
+    // Each item only where it fits: the gear, or (worn things) the
+    // cosmetic override.
+    const auto fits = [&](uint64_t item_id, std::string_view slot, bool appearance) {
+        const auto it = std::find_if(client.items.begin(), client.items.end(),
+                                     [&](const ItemInstance& inst) { return inst.id == item_id; });
+        const ItemDef* def = it == client.items.end() ? nullptr : config_.catalog->find(it->def_id);
+        return def == nullptr || item_fits_slot(*def, slot, appearance);
+    };
+    const auto keep_weapon = [&](uint64_t& id, std::string_view slot) {
+        if (!owns(id) || !fits(id, slot, false)) id = 0;
+    };
+    keep_weapon(clean.primary_id, "primary");
+    keep_weapon(clean.sidearm_id, "sidearm");
+    keep_weapon(clean.secondary_id, "secondary");
+    std::set<uint64_t> worn;  // (one ring can't be on both hands)
+    for (auto it = clean.gear_ids.begin(); it != clean.gear_ids.end();) {
+        if (!owns(it->second) || !fits(it->second, it->first, false) || !worn.insert(it->second).second) {
+            it = clean.gear_ids.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = clean.appearance_ids.begin(); it != clean.appearance_ids.end();) {
+        if (!owns(it->second) || !fits(it->second, it->first, true)) {
+            it = clean.appearance_ids.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (clean.name.empty()) {
+        clean.name = "Loadout " + std::to_string(clean.slot_index + 1);
+    }
+    sync_client_ammo(client, true);
+    store_->save_loadout(client.character, clean);
+    client.char_loadouts = loadout_slots(*store_, client.character);
+    rebuild_client_loadouts(client);
+    ++client.inventory_rev;
+    client.last_sync_tick = 0;
+    if (client.loadout < client.char_loadouts.size() &&
+        client.char_loadouts[client.loadout].slot_index == clean.slot_index) {
+        client.stats = stats_for(loadout_of(client), client.species, config_.base_stats);
+        client.health = std::min(client.health, client.stats.max_health);
+        reset_loadout(client.state, loadout_of(client), client.stats);
+    }
+    loadout_quest_events(client, clean);
+}
+
+void GameServer::copy_character_loadout(Client& client, int64_t from, int64_t to) {
+    if (conquest_ || store_ == nullptr || config_.catalog == nullptr || client.character == 0) return;
+    if (from < 0 || to < 0 || from >= max_character_loadouts || to >= max_character_loadouts) return;
+    if (from == to) {
+        notify(client.entity, "A loadout can't be copied onto itself.");
+        return;
+    }
+    // Each by its slot (an unsaved one: empty, "Loadout N").
+    const auto saved = [&](int64_t slot) {
+        for (const CharacterLoadout& cl : client.char_loadouts) {
+            if (cl.slot_index == int(slot)) return cl;
+        }
+        CharacterLoadout blank;
+        blank.slot_index = int(slot);
+        blank.name = "Loadout " + std::to_string(slot + 1);
+        return blank;
+    };
+    // Every slot of the source, under the target's own name. An item can
+    // be in any number of loadouts at once (only a ring on both hands of
+    // one is refused), so nothing moves: both now refer to the same items.
+    CharacterLoadout copy = saved(from);
+    const std::string source_name = copy.name;
+    const std::string target_name = saved(to).name;
+    copy.slot_index = int(to);
+    copy.name = target_name;
+    save_character_loadout(client, std::move(copy));
+    notify(client.entity, std::format("Copied {}'s gear into {}.", source_name, target_name));
+}
+
 void GameServer::send_inventory_sync(Client& client) {
     net::InventorySync sync;
     sync.revision = client.inventory_rev;
@@ -1317,6 +1436,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             if (conquest_ && on_leave_match && !client->transfer) on_leave_match(client->entity);
         } else if (service->action == net::ServiceRequest::lift) {
             handle_lift(*client, service->amount);
+        } else if (service->action == net::ServiceRequest::copy_loadout) {
+            copy_character_loadout(*client, int64_t(service->item_id), service->amount);  // bug report 187
         } else if (service->action == net::ServiceRequest::save_ship_loadout) {
             save_ship_loadout(*client, service->id);  // docs/SHIPS.md
         } else if (service->action == net::ServiceRequest::summon_ship) {
@@ -1331,93 +1452,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             client->spec.acked = spec_ack->revision;
         }
     } else if (const auto* save_lo = std::get_if<net::SaveLoadoutRequest>(&message)) {
-        if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0 &&
-            save_lo->loadout.slot_index >= 0 && save_lo->loadout.slot_index < max_character_loadouts) {
-            // Owned, and (a marked item) at a level the character has reached.
-            const auto owns = [&](uint64_t id) {
-                if (id == 0) return true;
-                const auto it = std::find_if(client->items.begin(), client->items.end(),
-                                             [id](const ItemInstance& inst) { return inst.id == id; });
-                if (it == client->items.end()) return false;
-                const ItemDef* def = config_.catalog->find(it->def_id);
-                if (def != nullptr && !species_can_use(*def, client->species)) {
-                    notify(client->entity, std::format("Only a {} can use {}.",
-                                                       species_def(def->species.front()).display_name,
-                                                       def->display_name));
-                    return false;
-                }
-                // A weapon of a profession not open to them (a lightsaber
-                // before the Force is: docs/JEDI.md, J4).
-                if (def != nullptr && def->kind == ItemKind::weapon && config_.professions != nullptr) {
-                    const ProfessionDef* line =
-                        config_.professions->for_archetype(weapon_archetype_info(def->archetype).id);
-                    if (line != nullptr && !profession_open(*client, line->id)) {
-                        notify(client->entity, std::format("{} needs the {} profession.", def->display_name, line->name));
-                        return false;
-                    }
-                }
-                if (def == nullptr || config_.professions == nullptr ||
-                    can_use_mark(*config_.professions, *def, it->mark, client->professions)) {
-                    return true;
-                }
-                notify(client->entity, std::format("{} needs level {}.", item_display_name(*def, it->mark),
-                                                   mark_level(it->mark)));
-                return false;
-            };
-            CharacterLoadout clean = save_lo->loadout;
-            // Stage 12: the Companion Slot keeps a companion from their datapad.
-            if (!clean.companion.empty() &&
-                std::none_of(client->spec.companions.begin(), client->spec.companions.end(), [&](const CompanionRecord& r) {
-                    return std::to_string(r.id) == clean.companion;
-                })) {
-                clean.companion.clear();
-            }
-            // Each item only where it fits: the gear, or (worn things) the
-            // cosmetic override.
-            const auto fits = [&](uint64_t item_id, std::string_view slot, bool appearance) {
-                const auto it = std::find_if(client->items.begin(), client->items.end(),
-                                             [&](const ItemInstance& inst) { return inst.id == item_id; });
-                const ItemDef* def = it == client->items.end() ? nullptr : config_.catalog->find(it->def_id);
-                return def == nullptr || item_fits_slot(*def, slot, appearance);
-            };
-            const auto keep_weapon = [&](uint64_t& id, std::string_view slot) {
-                if (!owns(id) || !fits(id, slot, false)) id = 0;
-            };
-            keep_weapon(clean.primary_id, "primary");
-            keep_weapon(clean.sidearm_id, "sidearm");
-            keep_weapon(clean.secondary_id, "secondary");
-            std::set<uint64_t> worn;  // (one ring can't be on both hands)
-            for (auto it = clean.gear_ids.begin(); it != clean.gear_ids.end();) {
-                if (!owns(it->second) || !fits(it->second, it->first, false) || !worn.insert(it->second).second) {
-                    it = clean.gear_ids.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            for (auto it = clean.appearance_ids.begin(); it != clean.appearance_ids.end();) {
-                if (!owns(it->second) || !fits(it->second, it->first, true)) {
-                    it = clean.appearance_ids.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            if (clean.name.empty()) {
-                clean.name = "Loadout " + std::to_string(clean.slot_index + 1);
-            }
-            sync_client_ammo(*client, true);
-            store_->save_loadout(client->character, clean);
-            client->char_loadouts = loadout_slots(*store_, client->character);
-            rebuild_client_loadouts(*client);
-            ++client->inventory_rev;
-            client->last_sync_tick = 0;
-            if (client->loadout < client->char_loadouts.size() &&
-                client->char_loadouts[client->loadout].slot_index == clean.slot_index) {
-                client->stats = stats_for(loadout_of(*client), client->species, config_.base_stats);
-                client->health = std::min(client->health, client->stats.max_health);
-                reset_loadout(client->state, loadout_of(*client), client->stats);
-            }
-            loadout_quest_events(*client, clean);
-        }
+        save_character_loadout(*client, save_lo->loadout);
     } else if (const auto* sw = std::get_if<net::SwitchLoadoutRequest>(&message)) {
         if (!conquest_ && client->life == Life::alive && sw->slot < client->custom_loadouts.size() &&
             sw->slot != client->loadout) {

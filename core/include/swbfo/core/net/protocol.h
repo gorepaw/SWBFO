@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 143;
+inline constexpr uint16_t protocol_version = 144;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -772,6 +772,9 @@ struct ServiceRequest {
         pvp_flag = 28,
         pvp_unflag = 29,
         battle_side = 30,
+        // Copy saved loadout `item_id`'s every slot into loadout `amount`
+        // (both 0..4), which keeps its name (bug report 187).
+        copy_loadout = 31,
     };
     uint8_t action = 0;
     std::string id;

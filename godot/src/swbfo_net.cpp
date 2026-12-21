@@ -755,6 +755,12 @@ void SwbfoClient::save_loadout(int64_t slot_index, const godot::Dictionary& load
     client()->save_loadout(lo);
 }
 
+// Loadout `from_slot`'s every slot into loadout `to_slot` (it keeps its
+// name): the server copies it and syncs.
+void SwbfoClient::copy_loadout(int64_t from_slot, int64_t to_slot) {
+    if (client()) client()->copy_loadout(int(from_slot), int(to_slot));
+}
+
 void SwbfoClient::switch_loadout(int64_t slot_index) {
     if (client()) {
         client()->switch_loadout(int(slot_index));
@@ -3778,6 +3784,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_character_loadouts"), &SwbfoClient::get_character_loadouts);
     ClassDB::bind_method(D_METHOD("get_custom_loadouts"), &SwbfoClient::get_custom_loadouts);
     ClassDB::bind_method(D_METHOD("save_loadout", "slot_index", "loadout"), &SwbfoClient::save_loadout);
+    ClassDB::bind_method(D_METHOD("copy_loadout", "from_slot", "to_slot"), &SwbfoClient::copy_loadout);
     ClassDB::bind_method(D_METHOD("get_ship_loadouts"), &SwbfoClient::get_ship_loadouts);
     ClassDB::bind_method(D_METHOD("save_ship_loadout", "loadout"), &SwbfoClient::save_ship_loadout);
     ClassDB::bind_method(D_METHOD("summon_ship", "slot"), &SwbfoClient::summon_ship);

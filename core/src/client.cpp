@@ -168,6 +168,12 @@ void GameClient::save_loadout(const CharacterLoadout& loadout) {
     }
 }
 
+void GameClient::copy_loadout(int from, int to) {
+    if (from >= 0 && to >= 0 && from < max_character_loadouts && to < max_character_loadouts && from != to) {
+        service(net::ServiceRequest::copy_loadout, {}, to, uint64_t(from));
+    }
+}
+
 void GameClient::switch_loadout(int slot) {
     if (status_ == Status::connected && slot >= 0 && slot < max_character_loadouts) {
         link_.send(config_.server, net::encode(net::SwitchLoadoutRequest{uint8_t(slot)}));

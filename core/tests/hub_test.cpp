@@ -898,6 +898,60 @@ void test_stage4_hub_loop() {
     CHECK(session.client().player_status().active_loadout == 1);
     CHECK(session.client().loadout().name == "Heavy");
 
+    // Bug report 187: one loadout copied over another. Every slot comes
+    // over (the gear, the cosmetic override), the target keeps its name, and
+    // nothing moves: an item can be in any number of loadouts at once, so
+    // both refer to the same items.
+    {
+        // (Read afresh after each step: every sync replaces the list.)
+        const auto los = [&]() -> const std::vector<CharacterLoadout>& { return session.client().char_loadouts(); };
+        uint64_t uniform_id = 0;
+        for (const ItemInstance& inst : session.client().items()) {
+            if (inst.def_id == "cloth_imp_uniform") uniform_id = inst.id;
+        }
+        CHECK(uniform_id != 0);
+        CharacterLoadout lo0 = los().at(0);
+        CHECK(lo0.primary_id != 0 && !lo0.gear_ids.empty());
+        lo0.appearance_ids["chest"] = uniform_id;
+        session.client().save_loadout(lo0);
+        step_for(0.35);
+        CHECK(los().at(0).appearance_ids.count("chest") == 1);
+        const size_t carried = session.client().items().size();
+
+        session.client().copy_loadout(0, 3);
+        step_for(0.35);
+        const CharacterLoadout& from = los().at(0);
+        const CharacterLoadout& copied = los().at(3);
+        CHECK(copied.slot_index == 3 && copied.name == "Loadout 4");
+        CHECK(copied.primary_id == from.primary_id && copied.sidearm_id == from.sidearm_id &&
+              copied.secondary_id == from.secondary_id);
+        CHECK(copied.gear_ids == from.gear_ids);
+        CHECK(copied.appearance_ids == from.appearance_ids && copied.appearance_ids.at("chest") == uniform_id);
+        CHECK(from.name == lo0.name && from.primary_id == lo0.primary_id);  // the source is untouched
+        CHECK(session.client().items().size() == carried);  // shared, not duplicated
+        CHECK(session.client().player_status().notice.find("Copied") != std::string::npos);
+
+        // Over a loadout with gear of its own: its name stays, its gear goes.
+        session.client().copy_loadout(1, 3);
+        step_for(0.35);
+        CHECK(los().at(3).name == "Loadout 4" && los().at(3).primary_id == hq_t21.id);
+        CHECK(los().at(3).gear_ids.empty() && los().at(3).appearance_ids.empty());
+        CHECK(los().at(1).primary_id == hq_t21.id && los().at(1).name == "Heavy");  // in both now
+
+        // Never onto itself, nor from or to a slot that isn't one (sent
+        // as is: the client refuses them before they go).
+        session.client().service(net::ServiceRequest::copy_loadout, {}, 3, 3);
+        step_for(0.35);
+        CHECK(los().at(3).primary_id == hq_t21.id);
+        CHECK(session.client().player_status().notice.find("onto itself") != std::string::npos);
+        session.client().service(net::ServiceRequest::copy_loadout, {}, 3, uint64_t(max_character_loadouts));
+        session.client().service(net::ServiceRequest::copy_loadout, {}, -1, 0);
+        step_for(0.35);
+        CHECK(los().at(3).primary_id == hq_t21.id && los().at(0).primary_id == lo0.primary_id);
+        // The loadout in hand (Heavy) still has its Fine T-21.
+        CHECK(session.client().loadout().name == "Heavy");
+    }
+
     // Queue -> the match counts its grade: Fine's +8%.
     session.client().queue(0);
     bool checked_gear = false;

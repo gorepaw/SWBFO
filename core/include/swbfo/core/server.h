@@ -1731,6 +1731,15 @@ private:
     void spawn_at_post(Client& client, size_t loadout, size_t post);
     void return_to_waiting(Client& client);
     void rebuild_client_loadouts(Client& client);
+    // A saved loadout from the client (SaveLoadoutRequest), checked (owned,
+    // usable, each item where it fits) and kept; the loadout in hand takes
+    // it at once.
+    void save_character_loadout(Client& client, CharacterLoadout clean);
+    // ServiceRequest::copy_loadout: loadout `from`'s every slot (gear,
+    // cosmetic override, Companion Slot) into loadout `to`, keeping `to`'s
+    // name. Items are shared between loadouts, so the copy refers to the
+    // same items; a loadout is never copied onto itself.
+    void copy_character_loadout(Client& client, int64_t from, int64_t to);
     void scrub_item_from_loadouts(Client& client, uint64_t item_id);
     ItemInstance grant_stacked_item(Client& client, const ItemDef& def, int delta_qty,
                                     ItemGrade grade = ItemGrade::standard);

@@ -213,6 +213,7 @@ public:
     godot::Array get_character_loadouts() const;
     godot::Array get_custom_loadouts() const;
     void save_loadout(int64_t slot_index, const godot::Dictionary& loadout);
+    void copy_loadout(int64_t from_slot, int64_t to_slot);  // bug report 187
     // Ships (docs/SHIPS.md): the ship loadouts ([{slot_index, name,
     // chassis_id, part_ids: {slot: item id}}]); save one (in a hub); summon
     // ship loadout `slot` onto the pad we stand on (a space battle's).

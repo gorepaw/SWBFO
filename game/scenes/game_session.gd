@@ -4850,6 +4850,10 @@ func _setup_scene() -> void:
 	_hub_ui.item_bought.connect(func(def_id: String, use_fp: bool) -> void: _client.buy_item(def_id, use_fp))
 	_hub_ui.loadout_saved.connect(func(slot: int, lo: Dictionary) -> void: _client.save_loadout(slot, lo))
 	_hub_ui.ship_loadout_saved.connect(func(lo: Dictionary) -> void: _client.save_ship_loadout(lo))
+	_hub_ui.loadout_copied.connect(func(from_slot: int, to_slot: int) -> void:
+		if _client != null and _client.has_method("copy_loadout"):  # (not a library from before bug report 187)
+			_client.copy_loadout(from_slot, to_slot)
+	)
 	_hub_ui.loadout_activated.connect(func(slot: int) -> void: _client.switch_loadout(slot))
 	_hub_ui.item_destroyed.connect(func(iid: int) -> void: _client.destroy_item(iid))
 	_hub_ui.item_used.connect(_use_item)
