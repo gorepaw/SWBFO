@@ -43,7 +43,7 @@ Not crafted:
 
 **Hand-written `[schematic]`s** cover:
 
-- ammunition;
+- ammunition, among it **Standard Tibanna Cells** (`sch_ammo_tibanna_standard`, back with bug report 189 now that standard rounds are spent): any Weaponsmith from level 1, 2 gas and 1 mineral for 200 rounds (Ammo Press doubles it), 28 experience (on bug report 190's halved scale), no modules; conductivity (60%) and quality (40%) weigh the grade. Bought instead, they're 25 credits for 100 from gear vendors and the bazaar's General Store, so a craft's 200 rounds are worth 50 credits;
 - modules;
 - food, medicine, camp kits and droid parts;
 - the first few weapons, whose ids tests and presets use.
@@ -109,6 +109,7 @@ One item in each crafting group stays craftable from level 1 by anyone holding t
 | Medium Armor | Padded |
 | Heavy Armor | Composite |
 | Deflector Shields | Personal Shield Generator |
+| Ammunition | Standard Tibanna Cells (bug report 189: needed again, so the General Store sells them; never a blueprint) |
 
 Where they're bought:
 

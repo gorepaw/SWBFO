@@ -145,7 +145,7 @@ Overhaul loadouts, queues, factions, currency progression, ammo logistics, and b
 **Unified Ammo System (Open World First → BF2 Matches)**
 - [x] **Equipped Ammo Pool & Stackable Ammo Items:**
   - Replace per-weapon ammo counts with equipped ammo inventory items keyed by **ammo type**.
-  - Cap equipped/stored ammo at **999** rounds for standard weapons and **99** for heavy weapons (`WeaponDef` / `core::Loadout`).
+  - Cap equipped/stored ammo at **999** rounds for standard weapons and **99** for heavy weapons (`WeaponDef` / `core::Loadout`). *(Bug report 189: standard stacks now hold 9,999, characters start with 2,000 and plain standard rounds are spent again; see [Design](DESIGN.md).)*
   - Add Weaponsmith schematics so players craft standard and future specialty ammo types (e.g., burning, cryo) as horizontal sidegrades—explicitly avoiding raw DPS power-scaling or expensive endgame ammo.
 - [x] **Open-World Tactical/Secondary Recharge:**
   - In the open world, tactical/secondary weapons (grenades, etc.) regenerate **1 charge every 20 seconds** (reducible by gear/stats/perks later) up to normal BF2 carry caps (unless increased by perks/abilities).
