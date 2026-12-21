@@ -16,9 +16,16 @@ const GameSession = preload("res://scenes/game_session.gd")
 
 var _session: GameSession
 var _e2e_db := ""
-var _frames := 0
 var _step := 0
+var _started_at := 0  # ms: when the e2e session was started
+var _spawned_at := 0  # ms: when Stage4Hero spawned
 var _saved_at := 0  # ms: when the e2e step saved its loadout
+
+# How long each e2e wait may take, timed rather than counted in frames: the
+# hosted solo server populates all its planets before it lets anyone in (11 of
+# them, several seconds each), and a frame count ran out with 2 done.
+const SPAWN_WAIT_MS := 240000
+const SYNC_WAIT_MS := 30000
 
 
 func _initialize() -> void:
@@ -35,8 +42,11 @@ func _initialize() -> void:
 	var map_meta: Dictionary = (meta as Dictionary).duplicate()
 	map_meta["dir"] = "imported_assets/maps/hot1"
 	map_meta["bake"] = "imported_assets/maps/hot1/hot1"
+	# (As SwbfoClient.get_battlefield gives it: add_posts names each side's
+	# insignia for the flags from its teams.)
 	var bf := {
 		"name": "Hoth",
+		"teams": [{"name": "Rebellion"}, {"name": "Empire"}],
 		"posts": [
 			{"name": "CP3", "position": Vector3(213.0, -4.7, 192.0), "radius": 10.0},
 			{"name": "CP4", "position": Vector3(326.0, -0.8, -52.2), "radius": 10.0},
@@ -282,25 +292,41 @@ func _initialize() -> void:
 	}
 	_session = gs_packed.instantiate() as GameSession
 	root.add_child(_session)
+	_started_at = Time.get_ticks_msec()
 
 
 func _process(_delta: float) -> bool:
 	if _session == null:
-		return false
-	_frames += 1
+		# (A failed assert stopped _initialize before the session started.)
+		printerr("FAIL: stage4_test's setup failed (see the error above)")
+		quit(1)
+		return true
+	if Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS + 2 * SYNC_WAIT_MS:
+		# (A failed assert below stops its frame short, and the next tries again.)
+		printerr("FAIL: stage4_test's e2e didn't finish (step %d)" % _step)
+		_cleanup_fail()
+		return true
 	var client: Object = _session.get_client()
 	if client == null or not client.is_spawned():
-		if _frames > 240:
-			printerr("FAIL: Stage4Hero did not spawn (status=%s refusal=%s)" % [
+		# (Given up on: no use waiting the rest out. A hosted solo client that
+		# finishes loading its world over 5 s before the server's planets are
+		# populated times out, unanswered, while connecting.)
+		var given_up := client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+		if given_up or Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS:
+			printerr("FAIL: Stage4Hero did not spawn (after %.1f s, status=%s refusal=%s)" % [
+					(Time.get_ticks_msec() - _started_at) / 1000.0,
 					client.get_status() if client != null else "null",
 					client.get_refusal() if client != null else ""])
 			_cleanup_fail()
 			return true
 		return false
+	if _spawned_at == 0:
+		_spawned_at = Time.get_ticks_msec()
+		print("Stage4Hero spawned after %.1f s" % ((_spawned_at - _started_at) / 1000.0))
 
 	if _step == 0:
 		if client.get_inventory().size() < 7:
-			if _frames > 240:
+			if Time.get_ticks_msec() - _spawned_at > SYNC_WAIT_MS:
 				printerr("FAIL: inventory did not sync")
 				_cleanup_fail()
 				return true
@@ -328,11 +354,10 @@ func _process(_delta: float) -> bool:
 		return false
 
 	if _step == 1:
-		# Slot 4 comes back as saved (timed from the save: _frames counts the
-		# whole session, and the inventory's sync can take longer than this).
+		# Slot 4 comes back as saved (timed from the save).
 		if not client.get_character_loadouts().any(func(lo: Dictionary) -> bool:
 				return int(lo["slot_index"]) == 4 and str(lo["name"]) == "Recon"):
-			if Time.get_ticks_msec() - _saved_at > 30000:
+			if Time.get_ticks_msec() - _saved_at > SYNC_WAIT_MS:
 				printerr("FAIL: loadout 1 save did not sync: %s" % [client.get_character_loadouts().map(
 						func(lo: Dictionary) -> String: return "%d %s" % [int(lo["slot_index"]), lo["name"]])])
 				_cleanup_fail()
