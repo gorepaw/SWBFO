@@ -65,13 +65,17 @@ godot::Dictionary to_dictionary(const core::MoveState& state) {
     out["heat"] = double(c.weapons[c.weapon].heat);
     out["overheated"] = c.weapons[c.weapon].overheated;
     out["reloading"] = c.reload > 0;
-    // Every slot's (a vehicle's two weapons both on the HUD at once).
+    // Every slot's (a vehicle's two weapons both on the HUD at once), with
+    // its own refire left (each of a vehicle's weapons has its own timer: the
+    // held one's in the combat state, the other's in its slot).
     godot::Array slots;
-    for (const core::WeaponState& w : c.weapons) {
+    for (size_t i = 0; i < c.weapons.size(); ++i) {
+        const core::WeaponState& w = c.weapons[i];
         godot::Dictionary slot;
         slot["rounds"] = int64_t(w.rounds);
         slot["reserve"] = int64_t(w.reserve);
         slot["heat"] = double(w.heat);
+        slot["cooldown"] = i == c.weapon ? c.cooldown : double(w.cooldown);
         slots.push_back(slot);
     }
     out["slots"] = slots;
@@ -3613,6 +3617,7 @@ godot::Array SwbfoClient::get_weapons() const {
         entry["melee_lunge"] = w.melee_lunge;
         entry["melee_stagger"] = w.melee_stagger;
         entry["heat_per_shot"] = w.heat_per_shot;
+        entry["shot_delay"] = w.shot_delay;  // s between shots (its refire)
         entry["bolt_speed"] = w.bolt_speed;
         entry["bolt_life"] = w.bolt_life;
         entry["bolt_gravity"] = w.bolt_gravity;  // times the world's gravity (a shell's arc)

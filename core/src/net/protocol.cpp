@@ -262,6 +262,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
         out.put(w.heat);
         out.put(uint8_t(uint8_t(w.overheated) | (uint8_t(w.out) << 1)));
         out.put(w.reload);
+        out.put(w.cooldown);  // a vehicle's weapon not in hand: its own refire left
     }
     // Triggered perks' timers (the trailing zeros left off) and stillness.
     size_t timers = state.perk_time.size();
@@ -388,6 +389,7 @@ MoveState get_state(ByteReader& in) {
         w.overheated = (flags & 1) != 0;
         w.out = (flags & 2) != 0;
         w.reload = in.get<float>();
+        w.cooldown = in.get<float>();
     }
     const size_t timers = in.get<uint8_t>();
     if (timers > state.perk_time.size()) throw PacketError("too many perk timers");

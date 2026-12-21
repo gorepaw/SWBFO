@@ -45,6 +45,8 @@ void test_protocol() {
     snapshot.entities.back().state.combat.combo_held = 0x1;
     snapshot.entities.back().state.combat.combo_buffered = 0x4;
     snapshot.entities.back().state.combat.combo_pressed[2] = 0.125f;
+    // A vehicle's weapon not in hand, with its own refire left.
+    snapshot.entities.back().state.combat.weapons[1].cooldown = 1.25f;
     snapshot.entities.push_back({8, {}});
     snapshot.entities.back().full_state = false;
     snapshot.entities.back().state.combat.combo = 1;

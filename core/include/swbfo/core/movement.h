@@ -76,6 +76,11 @@ struct WeaponState {
     float heat = 0;        // 0..1
     bool overheated = false;
     float reload = 0;      // holstered: seconds of reloading itself left (a perk's: WeaponDef::holster_reload)
+    // A vehicle's weapon not in hand: seconds till it can fire again. Each
+    // of a vehicle's weapons keeps its own refire timer, as Battlefront II's
+    // do (the one in hand runs in CombatState::cooldown), so firing one
+    // never holds the other back. A soldier's swapped weapons share one.
+    float cooldown = 0;
     // A tactical gadget that's out until the next press: a detpack waiting
     // to be set off, a recon droid flying, a stealth field on.
     bool out = false;
@@ -85,7 +90,7 @@ struct WeaponState {
 
 struct CombatState {
     uint8_t weapon = 0;   // held slot: primary or sidearm
-    double cooldown = 0;  // seconds until it can fire
+    double cooldown = 0;  // seconds until the held weapon can fire (a vehicle's others: WeaponState::cooldown)
     double reload = 0;    // seconds of reloading left
     double spread = 0;    // degrees of bloom from recent shots
     float idle = 0;       // seconds since it last fired (a "paused" perk's trigger)

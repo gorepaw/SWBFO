@@ -99,5 +99,21 @@ func _initialize() -> void:
 		return _fail("with one kind there's nothing to swap to")
 	if GameSession.next_standard_ammo(0, [], defs) != 0:
 		return _fail("with no ammo there's nothing to swap to")
+	# A vehicle weapon's bar (BattleUI.refire_or_heat): its heat, or with no
+	# heat and a refire of a second or more (the spider droid's beam, 2 s),
+	# its own refire left, full just fired and empty when it's ready.
+	var beam := {"projectile": "bolt", "rounds_per_clip": 0, "heat_per_shot": 0.0, "shot_delay": 2.0}
+	var cannon := {"projectile": "bolt", "rounds_per_clip": 0, "heat_per_shot": 0.15, "shot_delay": 0.25}
+	var quick := {"projectile": "bolt", "rounds_per_clip": 0, "heat_per_shot": 0.0, "shot_delay": 0.5}
+	if not is_equal_approx(BattleUI.refire_or_heat(beam, 0.0, 2.0), 1.0):
+		return _fail("a beam just fired should show a full bar")
+	if not is_equal_approx(BattleUI.refire_or_heat(beam, 0.0, 0.5), 0.25):
+		return _fail("a beam with 0.5 s of its 2 s left should show a quarter")
+	if BattleUI.refire_or_heat(beam, 0.0, 0.0) != 0.0:
+		return _fail("a ready beam should show an empty bar")
+	if not is_equal_approx(BattleUI.refire_or_heat(cannon, 0.6, 0.2), 0.6):
+		return _fail("a gun with heat should show its heat, not its refire")
+	if BattleUI.refire_or_heat(quick, 0.0, 0.4) != 0.0:
+		return _fail("a quick heatless gun's refire shouldn't flicker on the bar")
 	print("ammo_hud_test: all passed")
 	quit(0)

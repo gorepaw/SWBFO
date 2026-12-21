@@ -1141,6 +1141,76 @@ BeamTime = 0.75
     CHECK(shot.has_value() && shot->weapon == 1 && (shot->origin - vehicle_muzzle(driven, spider)).length() < 1e-9);
 }
 
+// Each of a vehicle's weapons keeps its own refire timer, as in Battlefront
+// II: the spider's beam (one shot every 2 s) doesn't hold its cannon (every
+// 0.25 s) back, the cannon doesn't hold the beam back, and switching to a
+// weapon doesn't skip what's left of its own wait. Held together, both
+// buttons fire both: the beam whenever it's ready, the cannon in between.
+void test_vehicle_weapons_own_refire() {
+    VehicleClass spider;
+    spider.name = "test_spider";
+    spider.kind = VehicleKind::walker;
+    spider.yaw_min = spider.pitch_min = -1;
+    spider.yaw_max = spider.pitch_max = 1;
+    WeaponDef cannon;
+    cannon.name = "cannon";
+    cannon.shot_delay = 0.25;
+    cannon.rounds_per_clip = 0;
+    cannon.ammo = 0;
+    cannon.heat_per_shot = 0.15;
+    cannon.heat_recover_rate = 0.28;
+    cannon.heat_threshold = 0.05;
+    WeaponDef beam = cannon;
+    beam.name = "beam";
+    beam.shot_delay = 2.0;
+    beam.heat_per_shot = beam.heat_recover_rate = beam.heat_threshold = 0;
+    spider.loadout.weapons = {cannon, beam, std::nullopt};
+    const std::vector<VehicleClass> classes{spider};
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    World world(flat);
+    MoveState state;
+    state.vehicle = 0;
+    reset_loadout(state, spider.loadout, CharacterStats{});
+    uint32_t sequence = 0;
+    // One tick with these buttons: the slot fired, or -1.
+    const auto tick = [&](uint8_t buttons) {
+        MoveInput input;
+        input.sequence = ++sequence;
+        input.yaw = state.yaw;
+        input.buttons = buttons;
+        const auto shot = simulate_character(state, input, true, world, Loadout{}, CharacterStats{}, dt, classes);
+        return shot ? shot->weapon : -1;
+    };
+    // The beam, then the cannon at once and every 0.25 s for the next second.
+    CHECK(tick(MoveInput::secondary) == 1);
+    int cannon_shots = 0;
+    for (int i = 0; i < 30; ++i) cannon_shots += tick(MoveInput::fire) == 0;
+    CHECK(cannon_shots == 4);
+    // The beam again: not till 2 s after it last fired, though the cannon
+    // has been in hand since.
+    int waited = 0;
+    while (tick(MoveInput::secondary) != 1 && waited < 120) ++waited;
+    CHECK(waited >= 28 && waited <= 30);  // the 31st tick, 2 s (60 ticks) after the first: 1 + 30 + 29
+    // The cannon at once after the beam, and the beam at once after the cannon.
+    CHECK(tick(MoveInput::fire) == 0);
+    for (int i = 0; i < 70; ++i) tick(0);
+    CHECK(tick(MoveInput::fire) == 0);
+    CHECK(tick(MoveInput::secondary) == 1);
+    // Both held for 3 s (the cannon cooled first): the beam every 2 s, the
+    // cannon every 0.25 s round it.
+    for (int i = 0; i < 120; ++i) tick(0);
+    CHECK(state.combat.weapons[0].heat == 0 && !state.combat.weapons[0].overheated);
+    int beams = 0;
+    cannon_shots = 0;
+    for (int i = 0; i < 90; ++i) {
+        const int fired = tick(MoveInput::fire | MoveInput::secondary);
+        beams += fired == 1;
+        cannon_shots += fired == 0;
+    }
+    CHECK(beams == 2);
+    CHECK(cannon_shots >= 10);
+}
+
 // A flyer: landed, it lifts off with the jump button (not the throttle),
 // flies at its speeds where it's pointed, climbs with its nose up, stays off
 // the ground, and lands low, slow and level with the throttle back, or with
@@ -2018,6 +2088,7 @@ int main() {
     test_bot_flies_round_rocks();
     test_turret();
     test_beam_weapon();
+    test_vehicle_weapons_own_refire();
     test_flyer();
     test_flyer_city_hull();
     test_flyer_real_city_hulls();

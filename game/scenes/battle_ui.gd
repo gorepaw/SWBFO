@@ -1065,6 +1065,10 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			var readout := ammo_readout(weapon, int(own["rounds"]), int(own.get("reserve", -1)))
 			if int(weapon.get("rounds_per_clip", 0)) > 0:
 				b["player1.weapon1.totalClipFraction"] = float(own["rounds"]) / float(weapon["rounds_per_clip"])
+			elif not driving.is_empty():
+				var own_slots: Array = own.get("slots", [])
+				var held: Dictionary = own_slots[slot] if slot < own_slots.size() else {}
+				b["player1.weapon1.heat"] = refire_or_heat(weapon, float(own["heat"]), float(held.get("cooldown", 0.0)))
 			elif str(weapon.get("projectile", "")) != "melee":
 				b["player1.weapon1.heat"] = clampf(float(own["heat"]), 0.0, 1.0)
 			if str(readout) == "":
@@ -2029,6 +2033,20 @@ static func ammo_readout(weapon: Dictionary, rounds: int, reserve: int) -> Strin
 	return "" if reserve < 0 or reserve > AMMO_INFINITE_OVER else str(reserve)
 
 
+# A vehicle weapon's bar with no clip: its heat, or, with no heat and a
+# refire of a second or more (the spider droid's beam, the fighter tanks'
+# missiles, the space maps' ship turrets), how much of its own wait is left
+# (each of a vehicle's weapons has its own refire timer), full just fired.
+const REFIRE_BAR_DELAY := 1.0
+
+
+static func refire_or_heat(weapon: Dictionary, heat: float, cooldown: float) -> float:
+	var delay := float(weapon.get("shot_delay", 0.0))
+	if float(weapon.get("heat_per_shot", 0.0)) <= 0.0 and delay >= REFIRE_BAR_DELAY:
+		return clampf(cooldown / delay, 0.0, 1.0)
+	return clampf(heat, 0.0, 1.0)
+
+
 # A vehicle weapon's HUD panel (weapon1 or weapon2): its name, model, and
 # its own ammo or heat, whichever slot is the active one.
 func _vehicle_weapon_bindings(b: Dictionary, prefix: String, weapon: Dictionary, state: Dictionary) -> void:
@@ -2047,7 +2065,7 @@ func _vehicle_weapon_bindings(b: Dictionary, prefix: String, weapon: Dictionary,
 		b[prefix + ".totalClipFraction"] = float(rounds) / float(weapon["rounds_per_clip"])
 		b[prefix + ".totalAmmoBullets"] = str(rounds) if reserve < 0 else "%d/%d" % [rounds, reserve]
 	else:
-		b[prefix + ".heat"] = clampf(float(state.get("heat", 0.0)), 0.0, 1.0)
+		b[prefix + ".heat"] = refire_or_heat(weapon, float(state.get("heat", 0.0)), float(state.get("cooldown", 0.0)))
 		b[prefix + ".ammoInfinite"] = true
 		b.erase(prefix + ".totalAmmoBullets")
 

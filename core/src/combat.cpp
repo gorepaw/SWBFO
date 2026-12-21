@@ -470,6 +470,10 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         if (w.overheated && w.heat <= def->heat_threshold) {
             w.overheated = false;
         }
+        // A vehicle's weapon not in hand counts down its own refire.
+        if (i != c.weapon && w.cooldown > 0) {
+            w.cooldown = float(std::max(0.0, double(w.cooldown) - dt));
+        }
         if (holstered && w.reload > 0) {
             w.reload = float(std::max(0.0, double(w.reload) - dt));
             if (w.reload <= 0) {
@@ -763,22 +767,60 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
         state.roll_yaw = float(yaw);  // the guns' way, for drawing them
         // Its second weapon (a starfighter's torpedoes, a gunship's
         // missiles) on the secondary button, its first on fire: each fires
-        // its own, switching to it first.
-        if (input.held(MoveInput::secondary) && weapon_in_slot(vehicle.loadout, 1) != nullptr) {
-            aimed.weapon = 1;
-            aimed.buttons |= MoveInput::fire;
-        } else if (input.held(MoveInput::fire)) {
-            aimed.weapon = 0;
+        // its own, switching to it first. Each keeps its own refire timer,
+        // heat and reload, as in Battlefront II, so firing one never holds
+        // the other back. With both buttons held, the second fires whenever
+        // it's ready and the first in between (one shot a tick). A salvo
+        // under way finishes first.
+        CombatState& c = state.combat;
+        // Whether a slot's weapon can fire this tick (its timers counted down by it).
+        const auto ready = [&](int slot) {
+            const WeaponDef* def = weapon_in_slot(vehicle.loadout, slot);
+            if (def == nullptr) {
+                return false;
+            }
+            const WeaponState& w = c.weapons[size_t(slot)];
+            const bool held = slot == c.weapon;
+            const double wait = held ? c.cooldown : double(w.cooldown);
+            const double reloading = held ? c.reload : double(w.reload);
+            const bool spent = def->rounds_per_clip > 0 && w.rounds <= 0 && w.reserve == 0;
+            return wait <= dt && reloading <= dt && !w.overheated && !spent;
+        };
+        const bool second = input.held(MoveInput::secondary) && weapon_in_slot(vehicle.loadout, 1) != nullptr;
+        const bool first = input.held(MoveInput::fire);
+        int slot = -1;
+        if (c.burst > 0) {
+            slot = c.weapon;
+        } else if (second && first) {
+            slot = ready(1) ? 1 : ready(0) ? 0 : c.weapon;
+        } else if (second) {
+            slot = 1;
+        } else if (first) {
+            slot = 0;
+        }
+        if (slot >= 0) {
+            aimed.weapon = uint8_t(slot);
+            if (slot == 1 ? second : first) {
+                aimed.buttons |= MoveInput::fire;
+            } else {
+                aimed.buttons &= uint8_t(~MoveInput::fire);
+            }
         }
         // At once: a soldier's swap time held the first shot back, so a
         // press of the button didn't drop a bomb (it had to be held). The
-        // one put away goes on reloading, as a holstered gun does.
-        if (CombatState& c = state.combat;
-            aimed.weapon != c.weapon && aimed.weapon < hand_slots && weapon_in_slot(vehicle.loadout, aimed.weapon)) {
-            c.weapons[c.weapon].reload = float(c.reload);
+        // one put away goes on reloading and counting down its refire, as a
+        // holstered gun reloads; the one brought up has its own left.
+        if (aimed.weapon != c.weapon && aimed.weapon < hand_slots && weapon_in_slot(vehicle.loadout, aimed.weapon)) {
+            WeaponState& put = c.weapons[c.weapon];
+            put.reload = float(c.reload);
+            put.cooldown = float(c.cooldown);
             c.weapon = uint8_t(aimed.weapon);
-            c.reload = double(c.weapons[c.weapon].reload);
-            c.weapons[c.weapon].reload = 0;
+            WeaponState& brought = c.weapons[c.weapon];
+            c.reload = double(brought.reload);
+            c.cooldown = double(brought.cooldown);
+            brought.reload = 0;
+            brought.cooldown = 0;
+            c.charge = 0;
         }
         aimed.buttons &= uint8_t(~(MoveInput::secondary | MoveInput::crouch | MoveInput::jump));
         std::optional<Shot> shot = simulate_weapons(state, aimed, vehicle.loadout, dt);
