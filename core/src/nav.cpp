@@ -122,6 +122,7 @@ void NavGrid::forget(double min_x, double max_x, double min_z, double max_z) con
     }
     climbs_.clear();
     leads_back_.clear();
+    if (guide_) guide_->forget(min_x, max_x, min_z, max_z);
     if (apart_) {
         // Asked for again, as they're wanted.
         std::lock_guard lock(apart_mutex_);
@@ -307,8 +308,10 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
             // cells: movement stops one stepping under a floor too high to
             // step onto and too low to duck under (a rail's coping along
             // Naboo's terraces, narrower than a cell).
+            // (On a coarse grid, a guide's, as near as on a fine one: a cell
+            // across round, the rails along Tyrena's high bridge shut it.)
             for (int k = 0; open && k < 8; ++k) {
-                const double angle = k * std::numbers::pi / 4, r = cell * 0.6;
+                const double angle = k * std::numbers::pi / 4, r = std::min(cell, 0.5) * 0.6;
                 open = !world_.floor_between(c.x + r * std::cos(angle), c.z + r * std::sin(angle),
                                              ground.height + move_.step_up, ground.height + move_.headroom);
             }
@@ -332,9 +335,20 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
                 edge = edge || beside.height < ground.height - move_.step_up;
                 open = beside.on_floor || beside.height <= ground.height || beside.normal.y >= steepest_y;
             }
+            // A coarse grid's (a guide's, guide_cell across): deep water
+            // anywhere in the cell (its corners, at this surface), not only at
+            // its middle, or its route steps from rock to rock across a river
+            // (Tyrena's) that a fine grid swims.
+            bool wet = ground.water;
+            for (int k = 0; !wet && cell >= guide_cell && k < 4; ++k) {
+                const double half = cell * 0.5;
+                wet = world_.ground_at(c.x + (k & 1 ? half : -half), c.z + (k & 2 ? half : -half), ground.height,
+                                       move_.step_up)
+                          .water;
+            }
             tile.height.push_back(float(ground.height));
             tile.flags.push_back(uint8_t((open ? walkable_bit : 0) | (in_barrier ? barrier_bit : 0) |
-                                         (edge ? edge_bit : 0) | (ground.water ? water_bit : 0)));
+                                         (edge ? edge_bit : 0) | (wet ? water_bit : 0)));
             tile.cell.push_back(uint16_t(i));
             probe = ground.height - move_.headroom - move_.step_up;
             if (ground.water) {
@@ -717,16 +731,68 @@ bool NavGrid::leads_back(Vec3 from, Vec3 landing, size_t most) const {
 }
 
 std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
+    if (settings_.water_cost <= 1 || settings_.cell >= guide_cell) {
+        return route(from, to, nullptr, most);
+    }
+    // Water dear: the way round to a bridge can be more than a search looks
+    // at (Tyrena's river, its bridges a few hundred meters apart: the dry
+    // way from a staging point to a post 250 to 700 m longer than the one
+    // swum). A short look first (most routes need no more); out of
+    // surfaces, found on the coarse guide and walked out on this grid; else
+    // the whole search here; else as water's no dearer than ground,
+    // swimming the river, not standing on its bank for good.
+    constexpr size_t first_look = 30000;
+    const size_t limit = most > 0 ? most : settings_.max_expansions;
     bool ran_out = false;
-    std::vector<Vec3> path = route(from, to, nullptr, most, -1, &ran_out);
-    if (ran_out && settings_.water_cost > 1) {
-        // Water dear, the way round to a bridge can be more than a search
-        // looks at (a Theed street to the far bank, half a town round):
-        // then as water's no dearer than ground, swimming the river, not
-        // standing on its bank for good.
-        bool plain_ran_out = false;
-        std::vector<Vec3> plain = route(from, to, nullptr, most, 1.0, &plain_ran_out);
-        if (!plain_ran_out && !plain.empty()) return plain;
+    std::vector<Vec3> path = route(from, to, nullptr, std::min(limit, first_look), -1, &ran_out);
+    if (!ran_out) return path;
+    if (auto guided = guided_route(from, to, limit)) return std::move(*guided);
+    if (limit > first_look) {
+        path = route(from, to, nullptr, limit, -1, &ran_out);
+        if (!ran_out) return path;
+    }
+    bool plain_ran_out = false;
+    std::vector<Vec3> plain = route(from, to, nullptr, limit, 1.0, &plain_ran_out);
+    if (!plain_ran_out && !plain.empty()) return plain;
+    return path;
+}
+
+std::optional<std::vector<Vec3>> NavGrid::guided_route(Vec3 from, Vec3 to, size_t most) const {
+    if (!guide_) {
+        Settings coarse = settings_;
+        coarse.cell = guide_cell;
+        Battlefield ground = area_;
+        ground.barriers = barriers_;
+        guide_ = std::make_unique<NavGrid>(world_, ground, move_, coarse);
+    }
+    // (Its route's corners, straight lines between them clear on its cells:
+    // stretches this grid walks out with little search, a long one in
+    // pieces.)
+    constexpr double longest = 100;     // m a stretch
+    constexpr double near_enough = 4;   // m from a corner (or the goal) a stretch (or the guide) may end
+    constexpr size_t leg_most = 40000;  // surfaces a stretch's search looks at
+    bool ran_out = false;
+    const std::vector<Vec3> rough = guide_->route(from, to, nullptr, most, -1, &ran_out);
+    if (ran_out || rough.empty() || std::hypot(rough.back().x - to.x, rough.back().z - to.z) > near_enough) {
+        return std::nullopt;
+    }
+    std::vector<Vec3> path;
+    Vec3 at = from, previous = from;
+    for (size_t i = 0; i < rough.size(); ++i) {
+        const Vec3 corner = i + 1 == rough.size() ? to : rough[i];
+        const int pieces = std::max(1, int(std::ceil(std::hypot(corner.x - previous.x, corner.z - previous.z) / longest)));
+        for (int k = 1; k <= pieces; ++k) {
+            const Vec3 aim = k == pieces ? corner : previous + (corner - previous) * (double(k) / pieces);
+            // (Near is enough: a corner of the guide's can be a little
+            // way from anywhere this grid walks, by a wall.)
+            std::vector<Vec3> leg = route(at, aim, nullptr, std::min(most, leg_most));
+            if (leg.empty() || std::hypot(leg.back().x - aim.x, leg.back().z - aim.z) > near_enough) {
+                return std::nullopt;
+            }
+            at = leg.back();
+            path.insert(path.end(), leg.begin(), leg.end());
+        }
+        previous = corner;
     }
     return path;
 }

@@ -57,6 +57,11 @@
 // --shuttleports checks, instead, that a shuttle doesn't set players down
 // shut in at a town's own shuttleport (see audit_shuttleports).
 //
+// --swim measures, instead, how much of each city battle route from a
+// town's staging points to its posts is swum, against the least a route
+// there can swim (see audit_swim); --water-cost <c> and --most <n> route
+// with water that dear and searches that big instead.
+//
 // --kills checks, instead (no terrain needed), that clearing where each
 // quest step sends players is enough, never a wait on respawns: what the
 // hub's fitting grows (QuestBook::fit_spawns) and what it can't fix (see
@@ -80,6 +85,7 @@
 #include <numbers>
 #include <optional>
 
+#include "swbfo/core/bot.h"
 #include "swbfo/core/city_battle.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/galaxy.h"
@@ -101,7 +107,8 @@ int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
-                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports]\n";
+                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports]\n"
+                 "                       [--swim [--water-cost <c>] [--most <n>]]\n";
     return 2;
 }
 
@@ -509,6 +516,122 @@ int audit_shuttleports(const core::PlanetConfig& planet, const std::string& only
     return problems;
 }
 
+// Meters of a route swum: over deep water, at its swim floor (what a
+// soldier there stands on, up to 3 m over the straight line between
+// corners: a bridge's deck, arched over it, isn't).
+double swum_length(const core::World& world, const std::vector<core::Vec3>& path, core::Vec3 from,
+                   std::string* where = nullptr) {
+    double wet = 0, stretch = 0;
+    core::Vec3 began{};
+    // (Each stretch swum 3 m or more: where it starts, Galaxies x z, and how long.)
+    const auto close = [&] {
+        if (where != nullptr && stretch >= 3) *where += std::format(" {:.0f} {:.0f} ({:.0f} m)", -began.x, began.z, stretch);
+        stretch = 0;
+    };
+    core::Vec3 a = from;
+    for (const core::Vec3& b : path) {
+        const double run = std::hypot(b.x - a.x, b.z - a.z);
+        const int steps = std::max(1, int(run / 0.5));
+        for (int i = 0; i < steps; ++i) {
+            const double t = (i + 0.5) / steps;
+            const core::Vec3 p{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+            if (world.ground_at(p.x, p.z, p.y + 3, 0.5).water) {
+                if (stretch == 0) began = p;
+                wet += run / steps;
+                stretch += run / steps;
+            } else {
+                close();
+            }
+        }
+        a = b;
+    }
+    close();
+    return wet;
+}
+
+double route_length(const std::vector<core::Vec3>& path, core::Vec3 from) {
+    double length = 0;
+    core::Vec3 a = from;
+    for (const core::Vec3& b : path) {
+        length += std::hypot(b.x - a.x, b.z - a.z);
+        a = b;
+    }
+    return length;
+}
+
+// --swim: how much of each city battle route a town's fighters take is
+// swum (docs/CITY_BATTLES.md): from each staging point to each post, as the
+// hub's bots plan them (turn 0's posts, the battle's ground and grid
+// settings: city_battle_ground, city_navigation_settings; its capital ships
+// left out), against the least a route there can swim (water fifty times as
+// dear, searched far). `water_cost` (0 or over) prices water instead, and
+// `most` (over 0) caps each search as a bot with no planner's (a player's
+// client's: city_route_budget) instead of the planner's own. A
+// route swimming 20 m or more where one there swims less than half that is a
+// problem; each town's shares are printed, and with --town each route.
+int audit_swim(const core::World& world, const core::HubConfig& hub, const std::string& only_town, double water_cost,
+               size_t most) {
+    int problems = 0;
+    for (const core::HubTown& town : hub.towns) {
+        if (!only_town.empty() && !same_name(only_town, town.name) && !same_name(only_town, town.id)) continue;
+        const core::Vec3 middle{town.center.x, world.terrain().height_at(town.center.x, town.center.z), town.center.z};
+        core::Battlefield area;
+        const double reach_out = core::city_area_radius(town.radius) + core::city_pad_reach + 60;
+        area.min_x = middle.x - reach_out, area.max_x = middle.x + reach_out;
+        area.min_z = middle.z - reach_out, area.max_z = middle.z + reach_out;
+        const core::NavGrid area_grid(world, area);
+        const auto walks = [&](core::Vec3 a, core::Vec3 b) {
+            const std::vector<core::Vec3> path = area_grid.find_path(a, b, core::city_post_route_most);
+            return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
+        };
+        const core::CityPostPlan plan =
+            core::plan_city_posts(world, town.name, middle, town.radius, 0, walks, town.battle_posts, town.battle_staging);
+        const core::Battlefield ground = core::city_battle_ground(middle, core::city_area_radius(town.radius), {});
+        core::NavGrid::Settings settings = core::city_navigation_settings();
+        if (water_cost >= 0) settings.water_cost = water_cost;
+        const core::NavGrid grid(world, ground, core::MoveParams{}, settings);
+        core::NavGrid::Settings driest = core::city_navigation_settings();
+        driest.water_cost = 50;
+        driest.max_expansions = 4'000'000;
+        const core::NavGrid dry(world, ground, core::MoveParams{}, driest);
+        double total = 0, wet = 0, least_wet = 0, dry_total = 0, slowest = 0;
+        int routes = 0, swimming = 0, short_of = 0, needless = 0;
+        for (const core::Vec3& st : plan.staging) {
+            const core::Vec3 from = on_ground(world, st);
+            for (const core::CommandPost& post : plan.posts) {
+                const core::Vec3 to = on_ground(world, post.position);
+                const auto began = std::chrono::steady_clock::now();
+                const std::vector<core::Vec3> path = grid.find_path(from, to, most);
+                const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                slowest = std::max(slowest, took);
+                std::string wet_at;
+                const double length = route_length(path, from), swum = swum_length(world, path, from, &wet_at);
+                const bool arrived = !path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) < 4;
+                const std::vector<core::Vec3> dry_path = dry.find_path(from, to);
+                const double least = swum_length(world, dry_path, from);
+                ++routes;
+                total += length, wet += swum, least_wet += least, dry_total += route_length(dry_path, from);
+                swimming += swum >= 5;
+                short_of += !arrived;
+                const bool problem = swum >= 20 && least < 0.5 * swum;
+                needless += problem;
+                if (!only_town.empty() || problem) {
+                    std::cout << std::format("    {:>8.0f} {:>8.0f} -> {:<30} {:5.0f} m, {:4.0f} swum (least {:4.0f}, {:5.0f} m){}{}, {:.2f} s\n",
+                                             -from.x, from.z, post.shown_name(), length, swum, least,
+                                             route_length(dry_path, from), arrived ? "" : ", SHORT", problem ? ", NEEDLESS" : "",
+                                             took);
+                    if (!wet_at.empty()) std::cout << "      swum at" << wet_at << "\n";
+                }
+            }
+        }
+        problems += needless;
+        std::cout << std::format("  {:<24} {:3} routes, {:6.0f} m, {:5.0f} swum ({:4.1f}%), least {:4.1f}%; {} swim, {} needlessly, {} short; slowest {:.2f} s\n",
+                                 town.name, routes, total, wet, total > 0 ? 100 * wet / total : 0.0,
+                                 dry_total > 0 ? 100 * least_wet / dry_total : 0.0, swimming, needless, short_of, slowest);
+    }
+    return problems;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -524,6 +647,9 @@ int main(int argc, char** argv) {
     bool battle_posts = false;
     bool pads = false, pad_map = false;
     bool shuttleports = false;
+    bool swim = false;
+    double swim_water_cost = -1;  // --water-cost (below 0: the city battles' own)
+    size_t swim_most = 0;         // --most: surfaces a route's search looks at (0: the grid's own)
     double map_x = 0, map_z = 0, map_r = 0;
     bool map_walk = false;  // --walk: walkable only, no path to each cell
     std::optional<std::pair<core::Vec3, core::Vec3>> route;
@@ -571,6 +697,12 @@ int main(int argc, char** argv) {
             pads = pad_map = true;
         } else if (arg == "--shuttleports") {
             shuttleports = true;
+        } else if (arg == "--swim") {
+            swim = true;
+        } else if (arg == "--water-cost" && i + 1 < argc) {
+            swim_water_cost = std::atof(argv[++i]);
+        } else if (arg == "--most" && i + 1 < argc) {
+            swim_most = size_t(std::atoll(argv[++i]));
         } else {
             return usage();
         }
@@ -742,6 +874,10 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
+                continue;
+            }
+            if (swim) {
+                unreachable += audit_swim(*world, hub, only_town, swim_water_cost, swim_most);
                 continue;
             }
             core::Battlefield field;

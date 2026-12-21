@@ -210,6 +210,14 @@ private:
     // walks_to's answer (no route).
     std::vector<Vec3> route(Vec3 from, Vec3 to, bool* shut_in, size_t most = 0, double water_cost = -1,
                             bool* ran_out = nullptr, bool* walks = nullptr) const;
+    // Water dear (Settings::water_cost over 1), a route whose search ran
+    // out: found first on guide_ (the same ground in cells guide_cell
+    // across, a quarter as many to look at; 2 m lost Tyrena's high bridge,
+    // narrow and slanting across the cells), then walked out on this grid a
+    // stretch at a time between its corners. None if the guide's search
+    // runs out too, or a stretch can't be walked out.
+    std::optional<std::vector<Vec3>> guided_route(Vec3 from, Vec3 to, size_t most) const;
+    static constexpr double guide_cell = 1.0;  // m
 
     const World& world_;
     MoveParams move_;
@@ -231,6 +239,7 @@ private:
     mutable std::mutex apart_mutex_;       // wanted_, asked_, and climbs_ then
     mutable std::vector<size_t> wanted_;
     mutable std::vector<uint8_t> asked_;   // per tile: wanted already
+    mutable std::unique_ptr<NavGrid> guide_;  // guided_route's, made when first wanted
 };
 
 // Routes worked out off the thread that asks for them: a battle's bots ask

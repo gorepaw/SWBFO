@@ -670,8 +670,9 @@ double wet_length(const World& world, const std::vector<Vec3>& path, Vec3 from) 
         for (int i = 0; i < steps; ++i) {
             const double t = (i + 0.5) / steps;
             const Vec3 p{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
-            // (What a soldier there stands on: a bridge's deck over it isn't.)
-            if (world.ground_at(p.x, p.z, p.y + 0.5, 0.5).water) wet += run / steps;
+            // (What a soldier there stands on, up to 3 m over the straight line
+            // between corners: a bridge's deck, arched over it, isn't water.)
+            if (world.ground_at(p.x, p.z, p.y + 3, 0.5).water) wet += run / steps;
         }
         a = b;
     }
@@ -734,15 +735,27 @@ void test_water() {
                 std::hypot(climbed.x - to.x, climbed.z - to.z));
     CHECK(std::hypot(climbed.x - to.x, climbed.z - to.z) < 1.0);
     // Far from the bridge, the way round to it more than a search looks at,
-    // the water dearer still: swum, not ended on the bank (the river's
-    // nearer the goal than anything on this side).
+    // the water dearer still: found on the coarse guide and walked out
+    // (before, swum: the search ran out and fell back to cheap water).
     NavGrid::Settings short_sighted = dear;
     short_sighted.water_cost = 20;
-    short_sighted.max_expansions = 1500;
+    short_sighted.max_expansions = 4000;
     const NavGrid hasty(world, open_field(), MoveParams{}, short_sighted);
     const Vec3 far_from{-30, 0, 90}, far_to{-70, 0, 90};
-    const auto swum = hasty.find_path(far_from, far_to);
-    std::printf("water: far from the bridge, %.0f m, %.0f swum\n", length(swum, far_from), wet_length(world, swum, far_from));
+    const auto guided = hasty.find_path(far_from, far_to);
+    std::printf("water: far from the bridge, %.0f m, %.0f swum\n", length(guided, far_from),
+                wet_length(world, guided, far_from));
+    CHECK(!guided.empty() && near(guided.back().x, far_to.x) && near(guided.back().z, far_to.z));
+    CHECK(wet_length(world, guided, far_from) < 0.5 && sound(hasty, guided, far_from));
+    const Vec3 walked = walk(world, guided, far_from, 60);
+    CHECK(std::hypot(walked.x - far_to.x, walked.z - far_to.z) < 0.6);
+    // Beyond even the guide's search: swum, not ended on the bank (the
+    // river's nearer the goal than anything on this side).
+    short_sighted.max_expansions = 300;
+    const NavGrid blind(world, open_field(), MoveParams{}, short_sighted);
+    const auto swum = blind.find_path(far_from, far_to);
+    std::printf("water: past the guide's search too, %.0f m, %.0f swum\n", length(swum, far_from),
+                wet_length(world, swum, far_from));
     CHECK(!swum.empty() && near(swum.back().x, far_to.x) && near(swum.back().z, far_to.z));
     // ... where one looking further goes round by the bridge.
     short_sighted.max_expansions = NavGrid::Settings{}.max_expansions;
@@ -788,6 +801,63 @@ void test_theed_keeps_dry_if_present() {
     std::printf("theed: Rebel staging to Theed North, %.0f m, %.0f swum\n", length(path, from), swum);
     CHECK(!path.empty() && std::hypot(path.back().x - north->position.x, path.back().z - north->position.z) < 1);
     CHECK(swum < 30);
+}
+
+// Tyrena's river (city battle captures tyr_13 to tyr_71: fighters swimming
+// it): its bridges a few hundred meters apart, the dry way from a staging
+// point to a post 250 to 700 m longer than the one swum. With a city
+// battle's grid each of these keeps dry (before, 25 to 61 m of each swum:
+// water at 4 was cheaper than the way round, and dearer, the search ran
+// out and fell back to swimming). Skipped without Corellia's terrain.
+void test_tyrena_keeps_dry_if_present() {
+    if (!std::filesystem::exists("game/hubs/galaxy.ini")) {
+        std::printf("tyrena: no galaxy here, skipped\n");
+        return;
+    }
+    const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
+    const PlanetConfig* corellia = galaxy.find("Corellia");
+    if (corellia == nullptr || !std::filesystem::exists(corellia->bake.string() + ".r32")) {
+        std::printf("tyrena: no Corellia terrain here, skipped\n");
+        return;
+    }
+    const HubConfig hub = load_hub(corellia->hub);
+    const auto tyrena = std::find_if(hub.towns.begin(), hub.towns.end(), [](const HubTown& t) { return t.name == "Tyrena"; });
+    CHECK(tyrena != hub.towns.end());
+    if (tyrena == hub.towns.end()) return;
+    const auto world = load_world(corellia->bake);
+    const Vec3 center{tyrena->center.x, world->terrain().height_at(tyrena->center.x, tyrena->center.z), tyrena->center.z};
+    const CityPostPlan plan = plan_city_posts(*world, tyrena->name, center, tyrena->radius, 0, {}, tyrena->battle_posts,
+                                              tyrena->battle_staging);
+    const Battlefield ground = city_battle_ground(center, city_area_radius(tyrena->radius), {});
+    const NavGrid grid(*world, ground, MoveParams{}, city_navigation_settings());
+    // Galaxies x z: the staging point north of the river and the one east
+    // of the town, to the posts across it to the west.
+    const auto at = [&](const auto& list, double x, double z, auto position) {
+        return std::find_if(list.begin(), list.end(), [&](const auto& p) {
+            const Vec3 v = position(p);
+            return std::abs(v.x + x) < 1 && std::abs(v.z - z) < 1;
+        });
+    };
+    const auto spot = [](const Vec3& v) { return v; };
+    const auto post_spot = [](const CommandPost& p) { return p.position; };
+    struct Way {
+        double from_x, from_z, to_x, to_z;
+    };
+    for (const Way way : {Way{-5269, -2153, -5671, -2127}, Way{-5269, -2153, -5629.2, -2373},
+                          Way{-4921, -2523, -5671, -2127}, Way{-5645, -2511, -5281.9, -2295}}) {
+        const auto from = at(plan.staging, way.from_x, way.from_z, spot);
+        const auto post = at(plan.posts, way.to_x, way.to_z, post_spot);
+        CHECK(from != plan.staging.end() && post != plan.posts.end());
+        if (from == plan.staging.end() || post == plan.posts.end()) continue;
+        const auto began = std::chrono::steady_clock::now();
+        const auto path = grid.find_path(*from, post->position);
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        const double swum = wet_length(*world, path, *from);
+        std::printf("tyrena: %.0f %.0f to %s, %.0f m, %.0f swum, %.2f s\n", way.from_x, way.from_z,
+                    post->shown_name().c_str(), length(path, *from), swum, took);
+        CHECK(!path.empty() && std::hypot(path.back().x - post->position.x, path.back().z - post->position.z) < 1);
+        CHECK(swum < 5);
+    }
 }
 
 } // namespace
@@ -892,5 +962,6 @@ int main() {
     test_tatooine_real_bake_if_present();
     test_water();
     test_theed_keeps_dry_if_present();
+    test_tyrena_keeps_dry_if_present();
     return swbfo::test::finish("nav_test");
 }

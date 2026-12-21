@@ -46,10 +46,11 @@ std::optional<std::pair<int, Vec3>> city_ship_mark(const GameClient& client, Vec
 // across: their searches are capped.
 Battlefield city_battle_ground(Vec3 center, double area_radius, std::span<const CityShip> ships);
 // How they route over it: deep water this many times as dear as ground, so
-// they keep to Theed's bridges and banks rather than swim its river and
-// channels (a soldier swims at half its run, and can't sprint), yet one
-// that falls in still swims out.
-inline constexpr double city_water_cost = 4;
+// they keep to Theed's and Tyrena's bridges and banks rather than swim their
+// rivers and channels (a soldier swims at half its run, and can't sprint),
+// yet one that falls in still swims out. (At 4, Tyrena's fighters swam 25
+// to 60 m across its river rather than walk 200 to 700 m round by a bridge.)
+inline constexpr double city_water_cost = 25;
 NavGrid::Settings city_navigation_settings();
 
 // Each destructible's firing spot for boarders landed on its ship's deck (a
