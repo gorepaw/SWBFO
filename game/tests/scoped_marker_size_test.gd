@@ -4,12 +4,15 @@
 # view. Now (TeamTags.fit_marker, HubUI._place_marker, FieldEffects' marks):
 #  - a chevron is the same height on screen at fov 9.1 as at 65;
 #  - one over a body stands with its point over them, not its middle;
-#  - zoomed in, one by the crosshair fades; away from it, and unzoomed, not.
+#  - zoomed in, one by the crosshair fades; away from it, and unzoomed, not;
+#  - soldiers' name tags and GMs' marks (GameSession) keep their size too
+#    (as do battle posts' names: BattleUI.update_posts).
 #   godot --headless --path game --script res://tests/scoped_marker_size_test.gd
 extends SceneTree
 
 const TeamTags = preload("res://rendering/team_tags.gd")
 const HubUI = preload("res://scenes/hub_ui.gd")
+const GameSession = preload("res://scenes/game_session.gd")
 
 const UNZOOMED := 65.0
 const SCOPED := 9.1  # the report's: zoom 8.00
@@ -100,6 +103,28 @@ func _initialize() -> void:
 	ui._place_marker("m1", full, 0.0009, HubUI.RED_CHEVRON, at, true)
 	_check(placed != null and is_equal_approx(placed.pixel_size, 0.0009), "unzoomed: its pixel size as it was")
 	ui.free()
+
+	# A soldier's name tag and a GM's mark (GameSession): an eighth of their
+	# pixel size at 8x, as they were unzoomed.
+	var session := GameSession.new()  # (kept out of the tree: its own start isn't wanted here)
+	session._camera = camera
+	var body := Node3D.new()
+	world.add_child(body)
+	var soldier := {"model": body, "eye_height": 1.6}
+	camera.fov = SCOPED
+	var tag: Label3D = session._name_tag(soldier)
+	_check(absf(tag.pixel_size - GameSession.TAG_PIXEL_SIZE / TeamTags.zoom_of(camera)) < 1e-7,
+			"a name tag, scoped: an eighth of its pixel size (%s)" % tag.pixel_size)
+	session._gm_tag(soldier, true, 2.7)
+	var gm: Label3D = soldier["gm_tag"]
+	_check(absf(gm.pixel_size - GameSession.TAG_PIXEL_SIZE / TeamTags.zoom_of(camera)) < 1e-7,
+			"a GM's mark, scoped: an eighth of its pixel size (%s)" % gm.pixel_size)
+	camera.fov = UNZOOMED
+	_check(session._name_tag(soldier) == tag and is_equal_approx(tag.pixel_size, GameSession.TAG_PIXEL_SIZE),
+			"a name tag, unzoomed again: its pixel size as it was")
+	session._gm_tag(soldier, true, 2.7)
+	_check(is_equal_approx(gm.pixel_size, GameSession.TAG_PIXEL_SIZE), "a GM's mark, unzoomed: as it was")
+	session.free()
 
 	world.queue_free()
 	print("scoped_marker_size_test: %s" % ("all passed" if _failed == 0 else "%d failed" % _failed))

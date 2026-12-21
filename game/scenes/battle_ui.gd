@@ -35,6 +35,7 @@ var _structure_cells := {}      # Vector2i -> [outline]
 var _structures_cell := Vector2i(1 << 30, 0)  # the cell _structures_shown is for
 var _structures_shown: Array = []
 const POST_BEAM_HEIGHT := 30.0
+const POST_LABEL_PIXEL_SIZE := 0.0015  # a post's name over it, unzoomed (zoomed: update_posts)
 const SHIP_TAG_SCALE := 1.5       # a ship's insignia, times a soldier's size at a distance (ASSUMPTION)
 const SHIP_TAG_MAX_SIZE := 16.0   # m, before SHIP_TAG_SCALE (24 m drawn): it holds its size on screen to about 900 m (ASSUMPTION)
 # What the reticle's on (or was shot lately) that isn't anyone (bug report
@@ -427,7 +428,7 @@ func add_posts() -> void:
 		var label := Label3D.new()
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.fixed_size = true
-		label.pixel_size = 0.0015
+		label.pixel_size = POST_LABEL_PIXEL_SIZE
 		label.font_size = 28
 		label.outline_size = 8
 		label.no_depth_test = true
@@ -776,6 +777,10 @@ func update_posts(game: Dictionary, own_team: int, elapsed: float) -> void:
 	if game.is_empty():
 		return
 	_flag_view.update(game, own_team, elapsed, _drawn_model)
+	# A post's name the same size on screen through a scope as without one
+	# (a fixed-size label isn't made smaller as the view narrows: bug report 184).
+	var zoom := TeamTags.zoom_of(_world_root.get_viewport().get_camera_3d()
+			if _world_root != null and _world_root.is_inside_tree() else null)
 	for i in mini(_posts.size(), (game["posts"] as Array).size()):
 		var state: Dictionary = game["posts"][i]
 		if _posts[i].has("hologram"):
@@ -794,6 +799,7 @@ func update_posts(game: Dictionary, own_team: int, elapsed: float) -> void:
 			text += " %d%%" % roundi(float(state["charge"]) * 100)
 		label.text = text
 		label.modulate = color
+		label.pixel_size = POST_LABEL_PIXEL_SIZE / zoom
 
 
 func update_hud(client: Object, weapons: Array, remotes_count: int, max_health: float,

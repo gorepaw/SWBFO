@@ -2763,15 +2763,21 @@ func _update_city_fleet(battle: Dictionary) -> void:
 
 
 # A soldier's name tag over its head (made the first time, and again should
-# its body have been swapped without it).
+# its body have been swapped without it). Through a scope it's drawn as big
+# on screen as without one (a fixed-size label isn't made smaller as the view
+# narrows: bug report 184), so it's sized for the zoom each time it's asked for.
+const TAG_PIXEL_SIZE := 0.0012  # a name tag's and a GM mark's, unzoomed
+
+
 func _name_tag(character: Dictionary) -> Label3D:
 	var tag: Variant = character.get("tag")
 	if is_instance_valid(tag) and tag is Label3D:
+		(tag as Label3D).pixel_size = TAG_PIXEL_SIZE / TeamTags.zoom_of(_camera)
 		return tag
 	var made := Label3D.new()
 	made.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	made.fixed_size = true
-	made.pixel_size = 0.0012
+	made.pixel_size = TAG_PIXEL_SIZE / TeamTags.zoom_of(_camera)
 	made.font_size = 24
 	made.outline_size = 6
 	made.no_depth_test = true
@@ -2798,7 +2804,6 @@ func _gm_tag(character: Dictionary, gm: bool, height: float) -> void:
 		var made := Label3D.new()
 		made.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		made.fixed_size = true
-		made.pixel_size = 0.0012
 		made.font_size = 30
 		made.outline_size = 8
 		made.outline_modulate = Color(0.2, 0.1, 0.0)
@@ -2810,6 +2815,7 @@ func _gm_tag(character: Dictionary, gm: bool, height: float) -> void:
 		character["gm_tag"] = made
 		mark = made
 	(mark as Label3D).position = Vector3.UP * height
+	(mark as Label3D).pixel_size = TAG_PIXEL_SIZE / TeamTags.zoom_of(_camera)  # (as a name tag: zoomed, as big on screen)
 	(mark as Label3D).visible = true
 
 
