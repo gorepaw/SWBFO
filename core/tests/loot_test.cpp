@@ -279,6 +279,13 @@ void test_loot_most_items() {
     LootTableSet corvette;
     corvette.load(root / "game" / "hubs" / "dungeons" / "corvette_loot.ini");
     for (const LootTable& t : corvette.all()) CHECK(t.most_items == 0);
+
+    // Bug report 162: the open world's Fine and Exceptional weights are half
+    // what they were, given to Standard (the Desert Demons' 10 40 40 10).
+    LootTableSet tatooine;
+    tatooine.load(root / "game" / "hubs" / "tatooine_loot.ini");
+    const LootTable* demons = tatooine.find("loot_desert_demon");
+    CHECK(demons && (demons->gear_grade_weights == std::array<double, 4>{10, 65, 20, 5}));
 }
 
 // Every item a hub's data names is in the catalog: an unknown id drops loot with
