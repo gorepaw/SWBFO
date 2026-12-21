@@ -826,7 +826,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             ++client.crafting_rev;
             client.crafting_sync_tick = 0;
         }
-        if (!req.dye_values.empty()) earn_profession_xp(client, profession, master_dyer ? 80 : 40);
+        if (!req.dye_values.empty()) earn_profession_xp(client, profession, master_dyer ? dye_master_xp : dye_xp);
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         show_action(client, "dye", 0, client.state.position);

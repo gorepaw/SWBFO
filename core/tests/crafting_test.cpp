@@ -1018,9 +1018,15 @@ void test_marks_modules_and_dyes() {
         CHECK(owned("dye_crimson").empty());
         CHECK(std::find(client.crafting().blueprints.begin(), client.crafting().blueprints.end(), "dye:crimson") !=
               client.crafting().blueprints.end());
+        const int64_t tailor_xp = profession_xp(client.professions().professions, "tailor");
         client.dye_item(shirt.id, "index_color_1=12&index_color_2=3");
         run(0.4);
         CHECK(item_json_field(owned("cloth_shirt_s04")[0].color_json, "dye") == "index_color_1=12&index_color_2=3");
+        // A dye's experience: dye_xp (20, halved from 40 on 2026-12-21) at the Pace.
+        const int64_t dyed_xp = profession_xp(client.professions().professions, "tailor") - tailor_xp;
+        std::printf("dye: +%lld Tailor XP\n", (long long)dyed_xp);
+        CHECK(dye_xp == 20 && dye_master_xp == 40);
+        CHECK(dyed_xp == std::llround(double(dye_xp) * professions.xp_pace()));
         int64_t chemical_after = 0;
         for (const MaterialStack& st : client.crafting().materials) {
             if (crafting.find_resource(st.resource_id)->category == ResourceCategory::chemical) chemical_after += st.amount;

@@ -3339,7 +3339,9 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                 j.quest.steps = {step(QuestStepKind::event, std::format("Carry {} to {}", o.what, where), j.waypoint,
                                       j.radius, int(j.needed))};
                 j.quest.reward.credits = job_reward(j.kind, tier, d) * count;
-                j.quest.reward.experience = s.base_xp * count + int64_t(d / 10);
+                // (The distance's share: a metre in 20, half the credits' metre in 10
+                // since 2026-12-21, as crafting's experience was halved.)
+                j.quest.reward.experience = s.base_xp * count + int64_t(d / 20);
                 offer(std::move(j));
             }
         }

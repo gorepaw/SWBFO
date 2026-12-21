@@ -1519,6 +1519,16 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     CHECK(supply.has_value());
     if (!supply) return;
     CHECK(supply->target_name == "Far Artisan Terminal" && supply->quest.reward.credits > 0);
+    // Its experience: the schematic's for each item, and 1 for every 20 m
+    // between the terminals (598 m: 29; it was a metre in 10 until 2026-12-21).
+    {
+        const auto sch = std::find_if(crafting.schematics().begin(), crafting.schematics().end(),
+                                      [&](const SchematicDef& s) { return s.output_item == supply->item && !s.blueprint; });
+        CHECK(sch != crafting.schematics().end());
+        if (sch != crafting.schematics().end()) {
+            CHECK(supply->quest.reward.experience == sch->base_xp * int64_t(supply->needed) + 29);
+        }
+    }
     accept(*supply);
     make(*supply, -1);
     run(0.5);
