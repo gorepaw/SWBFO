@@ -1,0 +1,142 @@
+# Every Battlefront-style screen (ui/bf2_screen.gd) fits the window: at
+# 1024x768 the Gear & Loadouts screen (920 units across, 1178 pixels at that
+# height's 1.28 pixels a unit) was wider than the window, its left edge and
+# part of the left slot column cut off.
+# 1. Each screen, built and painted at 1920x1080, 1600x900, 1366x768,
+#    1280x720, 1280x1024 and 1024x768 (and its other pages where they're
+#    wider), keeps its frames and clickable regions inside the window, and
+#    no two of its buttons overlap (the character creator's bottom bar did,
+#    at 4:3 and 5:4).
+# 2. At 1920x1080 and 1600x900 nothing changes: a unit is still the window's
+#    height / 600.
+# 3. A gambling table docked at the left leaves the docked chat's room at the
+#    right.
+# A screen too wide for the window shrinks to fit (Bf2Screen.fit_width); the
+# ones that did are listed.
+extends SceneTree
+
+const Bf2Art = preload("res://ui/bf2_art.gd")
+const Settings = preload("res://ui/settings.gd")
+const SIZES := [Vector2(1920, 1080), Vector2(1600, 900), Vector2(1366, 768), Vector2(1280, 720),
+		Vector2(1280, 1024), Vector2(1024, 768)]
+const UNCHANGED := [Vector2(1920, 1080), Vector2(1600, 900)]
+const SCREENS := [
+	"ability_bar", "bank_screen", "bazaar_screen", "character_creator_screen", "chat_bubbles", "chat_panel",
+	"city_battle_hud", "confirm_screen", "container_screen", "datapad_screen", "group_hud", "hub_hud",
+	"info_terminal_screen", "inventory_screen", "keypad_screen", "load_character_screen", "loading_screen",
+	"loot_screen", "pause_menu", "profession_screen", "quartermaster_screen", "quest_screen",
+	"reward_choice_screen", "roulette_screen", "sabacc_screen", "score_screen", "settings_screen", "ship_picker",
+	"slot_machine_screen", "spawn_screen", "structure_screen", "trainer_screen", "travel_screen", "vendor_screen",
+	"vendor_stall_screen", "war_terminal_screen", "welcome_screen", "workbench_screen", "world_map_screen",
+]
+# Pages painted besides the default one: [screen, label, {property: value}].
+const PAGES := [
+	["pause_menu", "settings", {"_page": "settings", "settings": SETTINGS}],
+	["pause_menu", "keybinds", {"_page": "keybinds", "settings": SETTINGS}],
+	["pause_menu", "bug report", {"_page": "bug"}],
+	["pause_menu", "player report", {"_page": "report"}],
+	["character_creator_screen", "game master", {"gm_allowed": true}],
+	["settings_screen", "keybinds", {"_page": "keybinds", "settings": SETTINGS}],
+	["vendor_screen", "sell", {"_mode": "sell"}],
+	["roulette_screen", "docked", {"dock_left": true}],
+	["sabacc_screen", "docked", {"dock_left": true}],
+	["slot_machine_screen", "docked", {"dock_left": true}],
+]
+
+const SETTINGS := "<settings>"  # (a Settings in its place)
+
+var _art: RefCounted
+var _settings: RefCounted
+var _failures: PackedStringArray = []
+var _checked := 0
+var _shrunk: PackedStringArray = []
+
+
+func _initialize() -> void:
+	_art = Bf2Art.load_from("res://imported_assets/hud")
+	if _art == null:
+		push_error("screen_fit_test: missing hud art")
+		quit(1)
+		return
+	_settings = Settings.new()
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var cases: Array = []
+	for name: String in SCREENS:
+		cases.append([name, "", {"settings": SETTINGS} if name == "settings_screen" else {}])
+	for page: Array in PAGES:
+		cases.append(page)
+	var menu: GDScript = load("res://scenes/main_menu.gd")
+	for c: Array in cases:
+		var screen: Control = load("res://ui/%s.gd" % c[0]).new(_art)
+		await _check(screen, c[0] + (" (%s)" % c[1] if c[1] != "" else ""), c[2])
+	await _check(menu.JoinServerScreen.new(_art), "main menu: join server", {})
+	await _check(menu.MainMenuOverlay.new(_art), "main menu", {})
+	if not _failures.is_empty():
+		for f in _failures:
+			push_error("screen_fit_test: " + f)
+		print("screen_fit_test: %d FAILED of %d layouts" % [_failures.size(), _checked])
+		quit(1)
+		return
+	print("screen_fit_test: scaled down to fit: %s" % ", ".join(_shrunk))
+	print("screen_fit_test: all passed (%d layouts)" % _checked)
+	quit(0)
+
+
+func _check(screen: Control, label: String, props: Dictionary) -> void:
+	root.add_child(screen)
+	screen.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	screen.position = Vector2.ZERO
+	screen.visible = true
+	for k: String in props:
+		if not k in screen:
+			_failures.append("%s: no %s" % [label, k])
+			screen.queue_free()
+			return
+		screen.set(k, _settings if props[k] is String and props[k] == SETTINGS else props[k])
+	for s: Vector2 in SIZES:
+		screen.size = s
+		screen.queue_redraw()
+		await process_frame
+		await process_frame
+		_checked += 1
+		var where := "%s at %dx%d" % [label, int(s.x), int(s.y)]
+		var tall := s.y / Bf2Art.FONT_REFERENCE
+		var u: float = screen.u
+		var window := Rect2(Vector2.ZERO, s).grow(0.5)
+		if UNCHANGED.has(s) and not is_equal_approx(u, tall):
+			_failures.append("%s: %.3f pixels a unit, not the window's height / 600 (%.3f)" % [where, u, tall])
+		if u < tall - 1e-6:
+			_shrunk.append("%s (x%.2f)" % [where, u / tall])
+		var frames: Array[Rect2] = screen.painted_frames
+		for r: Rect2 in frames:
+			if not window.encloses(r):
+				_failures.append("%s: a frame %s leaves the window (%.0f units across at %.3f pixels a unit)"
+						% [where, r, r.size.x / u, u])
+		for reg: Dictionary in screen._regions:
+			var r: Rect2 = reg["rect"]
+			if not window.encloses(r):
+				_failures.append("%s: \"%s\" %s leaves the window" % [where, reg["id"], r])
+		# No two buttons on top of each other (a layout squeezed past its room).
+		var buttons: Array = []
+		for reg: Dictionary in screen._regions:
+			if screen._buttons.has(reg["id"]):
+				buttons.append([reg["id"], reg["rect"]])
+		for r: Rect2 in screen._dead_buttons:
+			buttons.append(["(disabled)", r])
+		for i in buttons.size():
+			for j in range(i + 1, buttons.size()):
+				var a: Rect2 = buttons[i][1]
+				var b: Rect2 = buttons[j][1]
+				if a.grow(-0.5).intersects(b.grow(-0.5)):
+					_failures.append("%s: buttons \"%s\" %s and \"%s\" %s overlap" % [where, buttons[i][0], a, buttons[j][0], b])
+		if screen.dock_left:
+			# The chat docks at the right, at least DOCK_CHAT full-height units wide.
+			var chat_x: float = s.x - screen.DOCK_CHAT * tall
+			for r: Rect2 in frames:
+				if r.end.x > chat_x + 0.5:
+					_failures.append("%s: a frame %s reaches under the docked chat (from x %.0f)" % [where, r, chat_x])
+	screen.queue_free()
+	await process_frame

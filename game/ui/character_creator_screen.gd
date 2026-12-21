@@ -296,6 +296,9 @@ func _apply_to_stage() -> void:
 
 func _paint() -> void:
 	var sp := _current_species()
+	# The bottom bar's buttons from either end, with Game Master's, need 1032
+	# units across (a 4:3 window is 800): narrower, the screen shrinks to fit.
+	fit_width(1032 - 2.0 * FIT_MARGIN)
 	# Left panel: Species & Gender
 	var left := Rect2(18 * u, 18 * u, 230 * u, 500 * u)
 	frame(left)

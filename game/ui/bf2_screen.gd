@@ -1,7 +1,10 @@
 # Base for screens in Battlefront II's style (pause, options, scores, spawn):
 # a full-window Control that paints itself with Battlefront's art (Bf2Art)
 # and turns clicks on the regions it painted into `clicked(id)`. Sizes are
-# in units of a 600-pixel-high screen (`u`), as Battlefront's menus were.
+# in units of a 600-pixel-high screen (`u`), as Battlefront's menus were,
+# unless the window is too narrow for what the screen paints (a 4:3 or 5:4
+# one is 800 or 750 units across, and the widest screens are 900-940): then
+# a unit is smaller, so that it fits (fit_width).
 extends Control
 
 signal clicked(id: String)
@@ -11,9 +14,16 @@ const UiSounds = preload("res://audio/ui_sounds.gd")
 const TEXT := Color(0.85, 0.9, 1.0)
 const DIM := Color(0.6, 0.66, 0.78)
 const ACCENT := Color(1.0, 0.8, 0.35)
+const FIT_MARGIN := 8.0   # units kept clear at either side of a box as wide as the window (fit_width)
+# A gambling table placed while dock_left: 14 units from the left edge, then
+# 24 units clear before the chat docked at the right, which is at least 180
+# full-height units wide plus its 14 units' margin (game_session's dock_width).
+const DOCK_LEFT := 14.0
+const DOCK_GAP := 24.0
+const DOCK_CHAT := 194.0
 
 var art: RefCounted
-var u := 1.0              # pixels per unit (screen height / 600)
+var u := 1.0              # pixels per unit (screen height / 600, or less in a narrow window: fit_width)
 var dock_left := false    # placed() boxes against the left edge (room for the chat at the right)
 var _regions: Array = []  # [{rect, id}] painted this frame
 var _hover := ""
@@ -23,6 +33,9 @@ var _grab := 0.0          # where on a dragged thumb the press landed (pixels fr
 var click_cue := &"click"  # what a click on a region sounds like (UiSounds; &"": silent)
 var _buttons := {}        # button() ids painted this frame: the highlight ticks moving onto one
 var _dead_buttons: Array[Rect2] = []  # disabled buttons painted this frame: a click on one is refused
+var painted_frames: Array[Rect2] = []  # the frames (panels) painted this frame
+var _fits: Array[Vector2] = []  # what fit_width was asked this frame: [units across, full-height units beside]
+var _painting := false
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -33,13 +46,50 @@ func _init(shared_art: RefCounted = null) -> void:
 
 
 func _draw() -> void:
+	var tall := size.y / Bf2Art.FONT_REFERENCE
+	# At the unit last frame's boxes fit; if this frame's need another (the
+	# first frame, or a page as wide as the window replaced by a wider one),
+	# it's painted again at that one, so nothing ever shows cut off.
+	u = _fitted(tall)
+	_paint_pass()
+	var fit := _fitted(tall)
+	if absf(fit - u) > tall * 1e-4:
+		RenderingServer.canvas_item_clear(get_canvas_item())
+		u = fit
+		_paint_pass()
+
+
+func _paint_pass() -> void:
 	_regions.clear()
 	_scrollbars.clear()
 	_buttons.clear()
 	_dead_buttons.clear()
-	u = size.y / Bf2Art.FONT_REFERENCE
+	painted_frames.clear()
+	_fits.clear()
 	if art != null:
+		_painting = true
 		_paint()
+		_painting = false
+
+
+# Pixels per unit for a window `tall` pixels per unit high: that, or less
+# where the window is too narrow for what fit_width was last asked.
+func _fitted(tall: float) -> float:
+	var fit := tall
+	for need: Vector2 in _fits:
+		fit = minf(fit, (size.x - need.y * tall) / need.x)
+	return maxf(fit, tall * 0.25)
+
+
+# The screen paints something `w` units across, with FIT_MARGIN units clear
+# at either side: in a window narrower than that, units shrink until it fits
+# (the whole screen, so its layout holds, only smaller). `beside` is room
+# kept at its right in full-height units, for something that doesn't shrink
+# with it (the docked chat). centered() and placed() ask it for their boxes;
+# a screen laid out from the window's edges asks it itself.
+func fit_width(w: float, beside := 0.0) -> void:
+	if _painting:
+		_fits.append(Vector2(w + 2.0 * FIT_MARGIN, beside))
 
 
 # Subclasses paint here, registering clickable regions.
@@ -165,6 +215,7 @@ func fit_text(font: String, value: String, max_width: float, scale := 1.0) -> St
 
 
 func frame(rect: Rect2, style := "border_3_pieces", tint := Color.WHITE, margin := 18.0) -> void:
+	painted_frames.append(rect)
 	art.draw_frame(self, rect, style, tint, margin)
 
 
@@ -205,17 +256,21 @@ func confirm_popup(area: Rect2, title: String, body: String, yes_label: String, 
 	return box
 
 
-# A centered rectangle `w` x `h` units, offset by `offset` units.
 # A box as centered() places it, or against the screen's left edge while
 # dock_left (a gambling table beside the chat, docked at the right).
 func placed(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
 	var r := centered(w, h, offset)
 	if dock_left:
-		r.position.x = 14.0 * u
+		if _painting:
+			_fits.append(Vector2(DOCK_LEFT + w + DOCK_GAP, DOCK_CHAT))
+		r.position.x = DOCK_LEFT * u
 	return r
 
 
+# A centered rectangle `w` x `h` units, offset by `offset` units (and the
+# window's units small enough for it to fit: fit_width).
 func centered(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
+	fit_width(w + 2.0 * absf(offset.x))
 	var s := Vector2(w, h) * u
 	return Rect2((size - s) * 0.5 + offset * u, s)
 
