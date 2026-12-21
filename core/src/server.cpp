@@ -1234,6 +1234,27 @@ void GameServer::save_character_loadout(Client& client, CharacterLoadout clean) 
             ++it;
         }
     }
+    // Bug report 189: a blank slot first given a weapon, with nothing in its
+    // Std Ammo slot, takes the biggest plain stack carried, so its guns fire
+    // (a new character's starter kit fills only its first loadout; the
+    // one-time grant filled every slot of those made before). Once a slot
+    // has its weapons, what's in its Std Ammo slot is left as saved.
+    if (!clean.gear_ids.contains("ammo_standard") &&
+        (clean.primary_id != 0 || clean.sidearm_id != 0 || clean.secondary_id != 0)) {
+        const auto before = std::find_if(client.char_loadouts.begin(), client.char_loadouts.end(),
+                                         [&](const CharacterLoadout& cl) { return cl.slot_index == clean.slot_index; });
+        const bool blank = before == client.char_loadouts.end() ||
+                           (before->primary_id == 0 && before->sidearm_id == 0 && before->secondary_id == 0 &&
+                            !before->gear_ids.contains("ammo_standard"));
+        const ItemInstance* plain = nullptr;
+        for (const ItemInstance& inst : client.items) {
+            if (inst.def_id == standard_ammo_item && inst.quantity > 0 &&
+                (plain == nullptr || inst.quantity > plain->quantity)) {
+                plain = &inst;
+            }
+        }
+        if (blank && plain != nullptr) clean.gear_ids["ammo_standard"] = plain->id;
+    }
     if (clean.name.empty()) {
         clean.name = "Loadout " + std::to_string(clean.slot_index + 1);
     }

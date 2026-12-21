@@ -771,6 +771,9 @@ void test_stage4_hub_loop() {
             << "Faction = empire\nCostFactionPoints = 50\nCostCredits = 0\n"
             << "[item]\nId = cloth_pants_cargo\nName = Pants\nKind = clothing\nSlot = leggings\nFaction = neutral\n"
             << "[item]\nId = cloth_boots_leather\nName = Boots\nKind = clothing\nSlot = boots\nFaction = neutral\n"
+            // The starter kit's standard rounds (bug report 189): without them its guns don't fire.
+            << "[item]\nId = ammo_tibanna_standard\nName = Standard Tibanna Cell\nKind = ammo\nAmmoClass = standard\n"
+            << "AmmoBatch = 100\nSlot = ammo_standard\nFaction = neutral\nCostFactionPoints = 0\nCostCredits = 25\n"
             // What a city blueprint teaches is a crafter's, not a gear vendor's (docs/CRAFTING.md).
             << "[blueprint]\nTown = mos_eisley\nItems = wp_pistol_dh17\n";
     }
@@ -883,6 +886,13 @@ void test_stage4_hub_loop() {
     // Every slot is there, each at its own place: the unsaved ones empty.
     CHECK(session.client().char_loadouts().size() == size_t(max_character_loadouts));
     CHECK(session.client().char_loadouts()[1].name == "Heavy");
+    // A blank slot first given a gun takes the starter kit's standard rounds
+    // (bug report 189), so its T-21 fires.
+    const uint64_t kit_ammo = session.client().char_loadouts()[0].gear_ids.contains("ammo_standard")
+                                  ? session.client().char_loadouts()[0].gear_ids.at("ammo_standard")
+                                  : 0;
+    const std::map<std::string, uint64_t> only_ammo{{"ammo_standard", kit_ammo}};
+    CHECK(kit_ammo != 0 && session.client().char_loadouts()[1].gear_ids == only_ammo);
     CHECK(session.client().char_loadouts()[4].slot_index == 4 && session.client().char_loadouts()[4].primary_id == 0);
     // A slot never saved can be equipped: empty hands (fists).
     session.client().switch_loadout(4);
@@ -931,11 +941,13 @@ void test_stage4_hub_loop() {
         CHECK(session.client().items().size() == carried);  // shared, not duplicated
         CHECK(session.client().player_status().notice.find("Copied") != std::string::npos);
 
-        // Over a loadout with gear of its own: its name stays, its gear goes.
+        // Over a loadout with gear of its own: its name stays, its gear goes
+        // (all but the Std Ammo stack Heavy has too).
         session.client().copy_loadout(1, 3);
         step_for(0.35);
         CHECK(los().at(3).name == "Loadout 4" && los().at(3).primary_id == hq_t21.id);
-        CHECK(los().at(3).gear_ids.empty() && los().at(3).appearance_ids.empty());
+        CHECK(los().at(3).gear_ids == los().at(1).gear_ids && los().at(3).gear_ids.size() == 1 &&
+              los().at(3).appearance_ids.empty());
         CHECK(los().at(1).primary_id == hq_t21.id && los().at(1).name == "Heavy");  // in both now
 
         // Never onto itself, nor from or to a slot that isn't one (sent

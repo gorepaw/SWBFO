@@ -1298,6 +1298,31 @@ void test_standard_ammo() {
         const uint32_t me = client.entity_id();
         CHECK(rounds_left(server.state_of(me)) == starting_standard_ammo);
 
+        // A second loadout set up in a blank slot takes the plain stack (the
+        // starter kit filled only the first); once set up, a Std Ammo slot
+        // emptied on purpose stays empty.
+        if (client.char_loadouts().size() >= 2) {
+            CharacterLoadout second = client.char_loadouts()[1];
+            second.primary_id = client.char_loadouts()[0].primary_id;
+            client.save_loadout(second);
+            run(0.3);
+            CHECK(client.char_loadouts()[1].primary_id == second.primary_id &&
+                  client.char_loadouts()[1].gear_ids.contains("ammo_standard") &&
+                  client.char_loadouts()[1].gear_ids.at("ammo_standard") == stack);
+            second = client.char_loadouts()[1];
+            second.gear_ids.erase("ammo_standard");
+            client.save_loadout(second);
+            run(0.3);
+            CHECK(!client.char_loadouts()[1].gear_ids.contains("ammo_standard"));
+            second.name = "Renamed";
+            client.save_loadout(second);
+            run(0.3);
+            CHECK(client.char_loadouts()[1].name == "Renamed" &&
+                  !client.char_loadouts()[1].gear_ids.contains("ammo_standard"));
+        } else {
+            CHECK(client.char_loadouts().size() >= 2);
+        }
+
         // None left: none to fire, and dying doesn't bring any back here.
         client.destroy_item(stack);
         run(0.3);

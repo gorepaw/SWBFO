@@ -764,8 +764,10 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     // At the terminal, holding them: handed in at once.
     CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits);
-    // (Plus the rescue beacon everyone's given on joining.)
-    CHECK(store.list_items(medic.id).size() == held_before + 1 - size_t(needed));
+    // (Plus the rescue beacon everyone's given on joining, and the 2,000
+    // standard rounds a character made before bug report 189 is given once.)
+    CHECK(store.list_items(medic.id).size() == held_before + 2 - size_t(needed));
+    CHECK(store.get_extra(medic.id, standard_ammo_grant_key) == "1");
     const auto* mine = server.professions_of(client.entity_id());
     CHECK(mine && profession_xp(*mine, "doctor") > xp);
 }
@@ -2329,14 +2331,17 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
         for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
             server.update(now);
             m.update(now);
-            a.update(now);
             e.update(now);
+            a.update(now);
         }
     };
     run(0.6);
     CHECK(m.status() == GameClient::Status::connected && a.status() == GameClient::Status::connected &&
           e.status() == GameClient::Status::connected);
     const uint32_t em = m.entity_id(), ea = a.entity_id(), ee = e.entity_id();
+    // (A player without a hub's ticket joins the smaller side, whatever they
+    // asked for: so the Medic, then the Enemy, then the Ally, who evens it.)
+    CHECK(m.self().team == 0 && e.self().team == 1 && a.self().team == 0);
     // The hub's kit: the Healing Dart (the Doctor's licence perk's), no other perks.
     Loadout kit;
     kit.abilities = {"doc_heal_dart"};
