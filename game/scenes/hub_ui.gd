@@ -1338,8 +1338,11 @@ func extract_scanner(client: Object) -> bool:
 
 
 func close_terminal() -> void:
-	# The inventory's Copy From chooser goes first, then the screen.
+	# The inventory's Copy From chooser or Salvage question, or the
+	# workbench's Salvage question, goes first, then the screen.
 	if _inv_screen != null and _inv_screen.visible and _inv_screen.close_popup():
+		return
+	if _workbench_screen != null and _workbench_screen.visible and _workbench_screen.close_popup():
 		return
 	close_all_screens()
 

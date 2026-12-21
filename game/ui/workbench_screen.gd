@@ -132,6 +132,10 @@ var _vault_cat := "all"
 var _vault_sort := "quality"
 var _vault_scroll := 0
 var _salvage_scroll := 0
+# The Salvage tab's question (2026-12-21): the item asked about (0: none
+# open), a green or better one (ItemGrade.salvage_asks); where it was drawn.
+var _salvage_ask_id := 0
+var salvage_popup_rect := Rect2()
 var _mouse := Vector2.ZERO  # the cursor, for a schematic's tooltip
 var _res_by_id: Dictionary = {}
 var _cat_by_id: Dictionary = {}
@@ -139,6 +143,7 @@ var _cat_by_id: Dictionary = {}
 
 # The Material Vault alone, as the inventory's second page.
 func open_vault() -> void:
+	_salvage_ask_id = 0
 	vault_only = true
 	station_kind = "none"
 	station_title = "Material Vault"
@@ -162,6 +167,7 @@ func _tabs() -> Array:
 
 
 func open_screen(kind := "general", title := "") -> void:
+	_salvage_ask_id = 0
 	vault_only = false
 	if not _tabs().any(func(t: Array) -> bool: return t[0] == _tab):
 		_tab = "workbench"
@@ -1014,6 +1020,7 @@ func _paint_salvage(rect: Rect2) -> void:
 	var row_h := (rect.size.y - 12 * u) / rows
 	_salvage_scroll = clampi(_salvage_scroll, 0, maxi(0, list.size() - rows))
 	if list.is_empty():
+		_salvage_ask_id = 0
 		text("gamefont_small", "Nothing unequipped with anything in it to salvage.", rect.get_center(), "Center", DIM)
 		return
 	scrollbar(Rect2(rect.end.x - 9 * u, rect.position.y + 6 * u, 7 * u, rows * row_h - 4 * u), "_salvage_scroll", rows, list.size())
@@ -1030,7 +1037,31 @@ func _paint_salvage(rect: Rect2) -> void:
 				"  (" + grade_label + ")" if grade_label != "" else ""], row.position + Vector2(12, 10) * u, "Left",
 				ItemGrade.color(def, inst))
 		button(Rect2(row.end.x - 116 * u, row.position.y + 6 * u, 102 * u, row.size.y - 12 * u),
-				"Salvage", "salvage:%d" % int(inst.get("id", 0)))
+				"Salvage", "salvage:%d" % int(inst.get("id", 0)), int(inst.get("id", 0)) == _salvage_ask_id)
+	# A green or better item's question, over the list (gone with the item).
+	if _salvage_ask_id != 0:
+		var asked: Dictionary = {}
+		for entry: Dictionary in list:
+			if int((entry["inst"] as Dictionary).get("id", 0)) == _salvage_ask_id:
+				asked = entry
+				break
+		if asked.is_empty():
+			_salvage_ask_id = 0
+		else:
+			var grade := ItemGrade.label(asked["def"], asked["inst"])
+			salvage_popup_rect = confirm_popup(rect, "Salvage %s?" % ItemTooltip.item_name(asked["def"], asked["inst"]),
+					"This %s item is broken down into some of its materials, and it's gone for good."
+					% (grade if grade != "" else "graded"), "Salvage", "salvage_ask")
+
+
+# Closes the Salvage tab's question if it's open (Escape: it goes before the
+# screen does). True if it was.
+func close_popup() -> bool:
+	if _salvage_ask_id == 0:
+		return false
+	_salvage_ask_id = 0
+	queue_redraw()
+	return true
 
 
 # What can be dyed: owned clothing, armor and bodysuits.
@@ -1273,6 +1304,12 @@ func _gui_input(event: InputEvent) -> void:
 		_mouse = (event as InputEventMouseMotion).position
 		if _hover.begins_with("sch:"):
 			queue_redraw()  # (its tooltip follows the cursor)
+	# Salvage's question open: only its buttons (a left click; anywhere off
+	# it cancels), no scrolling under it.
+	if _salvage_ask_id != 0 and event is InputEventMouseButton \
+			and (event as InputEventMouseButton).button_index != MOUSE_BUTTON_LEFT:
+		accept_event()
+		return
 	# The wheel scrolls the tab's list.
 	if event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -1299,8 +1336,10 @@ func _gui_input(event: InputEvent) -> void:
 
 func _on_click(id: String, _at: Vector2) -> void:
 	if id == "close":
+		_salvage_ask_id = 0
 		closed.emit()
 	elif id.begins_with("tab:"):
+		_salvage_ask_id = 0
 		if id == "tab:inventory":
 			inventory_requested.emit()
 			return
@@ -1454,7 +1493,24 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id.begins_with("vsort:"):
 		_vault_sort = id.substr(6)
 	elif id.begins_with("salvage:"):
-		item_salvaged.emit(int(id.substr(8)))
+		# A green or better item asks first (2026-12-21); a white one goes.
+		var sid := int(id.substr(8))
+		var sinst: Dictionary = {}
+		for inst: Dictionary in inventory:
+			if int(inst.get("id", 0)) == sid:
+				sinst = inst
+				break
+		if ItemGrade.salvage_asks(_cat_by_id.get(str(sinst.get("def_id", "")), {}), sinst):
+			_salvage_ask_id = sid
+		else:
+			item_salvaged.emit(sid)
+	elif id == "salvage_ask:yes":
+		var ask_id := _salvage_ask_id
+		_salvage_ask_id = 0
+		if ask_id > 0:
+			item_salvaged.emit(ask_id)
+	elif id == "salvage_ask:cancel":
+		_salvage_ask_id = 0
 	elif id.begins_with("sample:"):
 		var sid := int(id.substr(7))
 		if _sample_a == sid:

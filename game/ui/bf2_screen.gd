@@ -168,6 +168,43 @@ func frame(rect: Rect2, style := "border_3_pieces", tint := Color.WHITE, margin 
 	art.draw_frame(self, rect, style, tint, margin)
 
 
+# A question over `area`, in the style of the inventory's Copy From...
+# question: the area dimmed, a bordered box in its middle with `title` and
+# `body` and two buttons, `yes_label` ("<prefix>:yes") and Cancel
+# ("<prefix>:cancel"). A click anywhere off the box is Cancel too; the box
+# itself is "<prefix>:panel". Paint it last, so its clicks come first.
+# Returns the box.
+func confirm_popup(area: Rect2, title: String, body: String, yes_label: String, prefix: String) -> Rect2:
+	region(Rect2(Vector2.ZERO, size), prefix + ":cancel")
+	draw_rect(area, Color(0, 0, 0, 0.55))
+	var pad := 14.0 * u
+	var w := minf(area.size.x - 40 * u, 330 * u)
+	var row_h := 26.0 * u
+	var gap := 6.0 * u
+	var title_h: float = art.line_height("gamefont_small", u) + 2 * u
+	var tiny_h: float = art.line_height("gamefont_tiny", u) + 2 * u
+	var title_lines := wrap_lines("gamefont_small", title, w - pad * 2)
+	var body_lines := wrap_lines("gamefont_tiny", body, w - pad * 2)
+	var h := pad + title_lines.size() * title_h + gap + body_lines.size() * tiny_h + gap * 2 + row_h + pad
+	var box := Rect2(area.get_center().x - w * 0.5, area.get_center().y - h * 0.5, w, h)
+	draw_rect(box, Color(0.02, 0.03, 0.06, 0.96))
+	frame(box, "border_popup")
+	region(box, prefix + ":panel")
+	var ty := box.position.y + pad
+	for line in title_lines:
+		text("gamefont_small", line, Vector2(box.get_center().x, ty), "Center", ACCENT)
+		ty += title_h
+	ty += gap
+	for line in body_lines:
+		text("gamefont_tiny", line, Vector2(box.get_center().x, ty), "Center", TEXT)
+		ty += tiny_h
+	var bw := minf(120 * u, (w - pad * 2 - gap) * 0.5)
+	var by := box.end.y - pad - row_h
+	button(Rect2(box.get_center().x - gap * 0.5 - bw, by, bw, row_h), yes_label, prefix + ":yes")
+	button(Rect2(box.get_center().x + gap * 0.5, by, bw, row_h), "Cancel", prefix + ":cancel")
+	return box
+
+
 # A centered rectangle `w` x `h` units, offset by `offset` units.
 # A box as centered() places it, or against the screen's left edge while
 # dock_left (a gambling table beside the chat, docked at the right).

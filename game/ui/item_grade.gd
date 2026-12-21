@@ -35,6 +35,13 @@ static func color(def: Dictionary, inst: Dictionary) -> Color:
 	return color_of(shown(def, inst))
 
 
+# Whether salvaging an item asks first (2026-12-21): green and better
+# (Standard, Fine, Exceptional, Legendary). White ones (Flawed, or no grade
+# at all) are salvaged at once.
+static func salvage_asks(def: Dictionary, inst: Dictionary) -> bool:
+	return shown(def, inst) >= 1
+
+
 # "Fine" ("" for an ungraded item).
 static func label(def: Dictionary, inst: Dictionary) -> String:
 	var g := shown(def, inst)

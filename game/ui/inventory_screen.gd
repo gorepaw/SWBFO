@@ -137,6 +137,10 @@ var _copy_note := ""
 var _copy_note_until := 0
 var copy_button_rect := Rect2()  # where Copy From... was last drawn (game/tests/loadout_copy_layout_test.gd)
 var copy_popup_rect := Rect2()   # and its chooser, while open
+# Salvage's question (2026-12-21): the item asked about (0: none open), for a
+# green or better one (ItemGrade.salvage_asks); where it was last drawn.
+var _salvage_ask_id := 0
+var salvage_popup_rect := Rect2()
 var bottom_line_rects: Array[Rect2] = []  # the left panel's foot lines as last drawn
 const COPY_LABEL := "Copy From..."
 const STATS_LINE_STEP := 18.0    # the second stats line under the first
@@ -292,6 +296,7 @@ func open_screen() -> void:
 	_drag_active = false
 	_copy_step = ""
 	_copy_note = ""
+	_salvage_ask_id = 0
 	_rebuild_lookup()
 	_sync_stage()
 	if _viewport != null:
@@ -309,6 +314,7 @@ func close_screen() -> void:
 	_dragging_inst = {}
 	_drag_active = false
 	_copy_step = ""
+	_salvage_ask_id = 0
 	if _viewport != null:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
@@ -478,15 +484,35 @@ func _paint_copy_popup(left: Rect2) -> void:
 		button(Rect2(copy_popup_rect.get_center().x + gap * 0.5, by, bw, row_h), "Cancel", "copy:cancel")
 
 
-# Closes the Copy From chooser if it's open (Escape, or a panel key: it
-# goes before the screen does). True if it was.
+# Closes the Copy From chooser or Salvage's question if one is open
+# (Escape, or a panel key: it goes before the screen does). True if it was.
 func close_popup() -> bool:
-	if _copy_step == "":
+	if _copy_step == "" and _salvage_ask_id == 0:
 		return false
 	_copy_step = ""
 	_copy_from = -1
+	_salvage_ask_id = 0
 	queue_redraw()
 	return true
+
+
+# Whether a chooser or question is open over the screen.
+func _popup_open() -> bool:
+	return _copy_step != "" or _salvage_ask_id != 0
+
+
+# Salvage's question over the item list: "Salvage <item>?", Salvage and
+# Cancel, as Copy From...'s asks. Gone if the item is.
+func _paint_salvage_popup(right: Rect2) -> void:
+	var inst := _inst_by_id(_salvage_ask_id)
+	if inst.is_empty():
+		_salvage_ask_id = 0
+		return
+	var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+	var grade := ItemGrade.label(def, inst)
+	salvage_popup_rect = confirm_popup(right, "Salvage %s?" % ItemTooltip.item_name(def, inst),
+			"This %s item is broken down into some of its materials, and it's gone for good."
+			% (grade if grade != "" else "graded"), "Salvage", "salvage_ask")
 
 
 ## Whether the Destroy Item button is offered for an item definition: not for
@@ -564,9 +590,10 @@ func _sync_stage() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	# The Copy From chooser open: only its buttons (a left click; anywhere
-	# off it cancels). No dragging, turning the preview or scrolling under it.
-	if _copy_step != "":
+	# The Copy From chooser or Salvage's question open: only its buttons (a
+	# left click; anywhere off it cancels). No dragging, turning the preview
+	# or scrolling under it.
+	if _popup_open():
 		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index != MOUSE_BUTTON_LEFT:
 			accept_event()
 			return
@@ -670,7 +697,7 @@ func _paint() -> void:
 		frame(ghost, "border_popup")
 		text("gamefont_tiny", ItemTooltip.item_name(ddef, _dragging_inst), ghost.position + Vector2(8, 6) * u, "Left",
 				ItemTooltip.name_color(ddef, _dragging_inst))
-	elif not _hover_inst.is_empty() and _copy_step == "":
+	elif not _hover_inst.is_empty() and not _popup_open():
 		var hdef: Dictionary = _def_by_id.get(str(_hover_inst.get("def_id", "")), {})
 		var eq := _find_equipped_for_def(hdef)
 		var lines := ItemTooltip.build_lines(hdef, _hover_inst, store, eq.get("def", {}), eq.get("inst", {}))
@@ -679,6 +706,8 @@ func _paint() -> void:
 	# Over everything, and its clicks before anything under it.
 	if _copy_step != "" and not ships:
 		_paint_copy_popup(left)
+	if _salvage_ask_id != 0:
+		_paint_salvage_popup(right)
 
 
 func _paint_paperdoll(box: Rect2) -> void:
@@ -1105,7 +1134,7 @@ func _paint_inventory(box: Rect2) -> void:
 			bx += 134 * u + foot_gap
 			foot_right = bx - foot_gap
 		if can_salvage(sel_def, at_bench or field_workshop, _loadout_badges(_selected_item_id) != ""):
-			button(Rect2(bx, foot_y, 88 * u, 26 * u), "Salvage", "salvage")
+			button(Rect2(bx, foot_y, 88 * u, 26 * u), "Salvage", "salvage", _salvage_ask_id == _selected_item_id)
 			bx += 88 * u + foot_gap
 			foot_right = bx - foot_gap
 		var in_loadouts := _loadout_badges(_selected_item_id).strip_edges()
@@ -1387,12 +1416,31 @@ func _on_click(id: String, _at: Vector2) -> void:
 		else:
 			item_used.emit(_selected_item_id)
 	elif id == "salvage" and _selected_item_id > 0:
-		# The workbench's own request, no confirmation there either.
-		var salv_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})
+		# The workbench's own request. A green or better item asks first
+		# (2026-12-21), as the workbench's Salvage tab does; a white one goes.
+		var salv_inst := _inst_by_id(_selected_item_id)
+		var salv_def: Dictionary = _def_by_id.get(str(salv_inst.get("def_id", "")), {})
+		_confirm_destroy_id = 0
 		if can_salvage(salv_def, at_bench or field_workshop, _loadout_badges(_selected_item_id) != ""):
-			item_salvaged.emit(_selected_item_id)
-			_confirm_destroy_id = 0
-			_selected_item_id = 0
+			if ItemGrade.salvage_asks(salv_def, salv_inst):
+				_salvage_ask_id = _selected_item_id
+				_copy_step = ""
+				_name_edit.visible = false
+				_dragging_inst = {}
+				_drag_active = false
+			else:
+				item_salvaged.emit(_selected_item_id)
+				_selected_item_id = 0
+	elif id == "salvage_ask:yes":
+		var ask_id := _salvage_ask_id
+		_salvage_ask_id = 0
+		var ask_def: Dictionary = _def_by_id.get(str(_inst_by_id(ask_id).get("def_id", "")), {})
+		if ask_id > 0 and can_salvage(ask_def, at_bench or field_workshop, _loadout_badges(ask_id) != ""):
+			item_salvaged.emit(ask_id)
+			if _selected_item_id == ask_id:
+				_selected_item_id = 0
+	elif id == "salvage_ask:cancel":
+		_salvage_ask_id = 0
 	elif id == "destroy" and _selected_item_id > 0:
 		if not can_destroy_def(_def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})):
 			_confirm_destroy_id = 0
