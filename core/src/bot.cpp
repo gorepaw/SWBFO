@@ -189,6 +189,10 @@ constexpr double hangar_patience = 45;
 // A city battle's (docs/CITY_BATTLES.md, Part 5): how near a free vehicle of
 // its side a bot in a fight goes for it, m (ASSUMPTION).
 constexpr double city_vehicle_reach_fighting = 15;
+// A driver that climbed out at a post to take it on foot (a vehicle's riders
+// capture and contest nothing, bug report 195) looks for no vehicle for this
+// long (s): the capture takes 10 s a soldier, a neutralize 12.
+constexpr double post_dismount_wait = 30;
 
 // Orbital Assault: a post on the ground `team` holds and may spawn at, the
 // one nearest a post it doesn't hold (choose_spawn's), or -1.
@@ -2594,6 +2598,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     const WeaponDef& weapon = held != nullptr ? *held : unarmed;
     const double gravity = client.character_stats().move.gravity;
     bool leave = false;
+    bool at_post = false;  // a ground driver at the post it's after: out, to capture it on foot
 
     // Whom to shoot: the nearest enemy in range and in sight (drivers too:
     // their vehicles take the hits). `target` points into `remotes`, which
@@ -3119,13 +3124,33 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         if (riding != nullptr && riding->max_health > 0 && riding->health < 0.12 * riding->max_health) {
             leave = true;  // bailing out before it goes up
         }
-        (void)match;
+        // A vehicle's riders neither take a post nor hold it nor contest it
+        // (Conquest::capture, CityBattle::capture; bug report 195), so a
+        // driver that's reached the post it's after, one its side doesn't
+        // hold (or is losing), gets out to take it on foot, and stays on foot
+        // a while (post_dismount_wait). One it holds, charged and not
+        // contested, it guards from its seat as before.
+        if (in_city) {
+            const CityBattleState& city = *client.city_battle();
+            if (city_post_ >= 0 && size_t(city_post_) < city.posts.size()) {
+                const CityPostState& post = city.posts[size_t(city_post_)];
+                const bool settled = post.owner == self.pvp_side && post.charge >= 1 && !post.contested;
+                at_post = !settled && horizontal_distance(me.position, post.position) <= 0.8 * post.radius;
+            }
+        } else if (objective_ >= 0 && size_t(objective_) < field.posts.size() && size_t(objective_) < match.posts.size()) {
+            const CommandPost& post = field.posts[size_t(objective_)];
+            const PostState& state = match.posts[size_t(objective_)];
+            const bool settled = state.owner >= 0 && field.allied(self.team, state.owner) && state.charge >= 1 &&
+                                 !state.contested;
+            at_post = post.capturable && !settled && post.contains(me.position);
+        }
+        leave = leave || at_post;
     }
     if (leave) {
         controls.forward = 0;
         controls.fire = false;
         stuck_count_ = 0;
-        next_vehicle_ = now + 10;
+        next_vehicle_ = now + (at_post ? post_dismount_wait : 10);
     }
     if (leave && now >= next_use_) {
         use_until_ = now + 0.1;

@@ -124,6 +124,10 @@ public:
     struct Unit {
         int side = -1;
         Vec3 position;
+        // In any seat of a vehicle (a mount or speeder too) it counts for
+        // nothing at a post: it neither captures nor contests one (bug report
+        // 195). It still keeps the battle from being abandoned.
+        bool on_foot = true;
     };
     // Advances by `dt`. `units`: the living fighters in the area.
     std::vector<CityBattleEvent> step(double dt, std::span<const Unit> units);

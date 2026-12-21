@@ -707,7 +707,10 @@ public:
         int team = 0;
         Vec3 position;
         uint32_t id = 0;     // its entity, for carrying flags (0: can't carry)
-        bool on_foot = true; // in a vehicle, it can't take a flag
+        // In any seat of a vehicle (a mount or speeder too) it can't take a
+        // flag, and it counts for nothing at a command post: it neither
+        // captures nor contests one (bug report 195).
+        bool on_foot = true;
     };
     // Advances by `dt` seconds. `units` are the living soldiers; `players`
     // counts everyone in the match, for the warmup's minimum.

@@ -89,7 +89,10 @@ func update(client: Object, own_position: Vector3) -> void:
 	_dead = client.is_spawned() and str(client.get_presented().get("life", "")) != "alive"
 	visible = not _battle.is_empty()
 	_capture = {}
-	if visible and not _dead and str(_battle.get("phase", "")) == "live":
+	# (Riders don't capture, in any seat, bug report 195: the server counts only
+	# soldiers on foot, so the display stays away while you ride.)
+	var riding: bool = client.is_spawned() and int(client.get_presented().get("vehicle", -1)) >= 0
+	if visible and not _dead and not riding and str(_battle.get("phase", "")) == "live":
 		_capture = _capture_state(client)
 	if visible:
 		queue_redraw()
@@ -123,7 +126,8 @@ func _other_side_in(client: Object, p: Dictionary, own_side: int) -> int:
 	var radius := float(p.get("radius", 8.0))
 	for r: Dictionary in client.get_remotes():
 		var side := int(r.get("pvp_side", -1))
-		if side < 0 or side == own_side or not bool(r.get("alive", true)):
+		# (A rider in it doesn't contest it, bug report 195.)
+		if side < 0 or side == own_side or not bool(r.get("alive", true)) or int(r.get("vehicle", -1)) >= 0:
 			continue
 		var there: Vector3 = r["position"]
 		if Vector2(there.x - at.x, there.z - at.z).length() <= radius:

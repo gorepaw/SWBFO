@@ -952,7 +952,7 @@ void GameServer::update_city_battle(double dt) {
         if (c.battle_side >= 0) {
             if (c.life == Life::alive) {
                 c.fought_seconds += dt;
-                units.push_back({c.battle_side, c.state.position});
+                units.push_back({c.battle_side, c.state.position, c.state.vehicle < 0});
             }
             continue;
         }
@@ -1003,7 +1003,7 @@ void GameServer::update_city_battle(double dt) {
         join_city_battle(c, side);
         ++fighters[size_t(side)];
         if (is_player(c)) ++players[size_t(side)];
-        if (c.life == Life::alive) units.push_back({side, c.state.position});  // (a player: on the spawn screen now)
+        if (c.life == Life::alive) units.push_back({side, c.state.position, c.state.vehicle < 0});  // (a player: on the spawn screen now)
     }
     city_battle_->set_fighters(fighters);
     if (city_fleet_ && live) city_fleet_->mend(dt);  // (shields growing back)

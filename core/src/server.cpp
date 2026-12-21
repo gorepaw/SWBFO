@@ -3045,9 +3045,9 @@ void GameServer::run_match() {
         if (client.life == Life::alive) {
             units.push_back({client.team, client.state.position, client.entity, client.state.vehicle < 0});
             // Stage 12: a Smuggler slices command posts as fast as two
-            // (a second unit that can't carry a flag).
+            // (a second unit that can't carry a flag: no entity, on foot).
             if (client.state.vehicle < 0 && granted(client, "smuggler", "post_slicer")) {
-                units.push_back({client.team, client.state.position, 0, false});
+                units.push_back({client.team, client.state.position, 0, true});
             }
         }
     }
@@ -3113,7 +3113,9 @@ void GameServer::run_match() {
         case MatchEvent::neutralized: {
             const CommandPost& post = field.posts[size_t(event.post)];
             for (Client& client : clients_) {
-                if (client.team == event.team && client.life == Life::alive && post.contains(client.state.position)) {
+                // (On foot: a vehicle's riders neither took nor held it, bug report 195.)
+                if (client.team == event.team && client.life == Life::alive && client.state.vehicle < 0 &&
+                    post.contains(client.state.position)) {
                     ++client.captures;
                     award_progress(client, AwardCount::points, points_per_capture);
                 }

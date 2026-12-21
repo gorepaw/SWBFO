@@ -2260,7 +2260,10 @@ void Conquest::capture(double dt, std::span<const Unit> units, std::vector<Match
         PostState& post = state_.posts[i];
         std::array<int, 2> present{};
         for (const Unit& unit : units) {
-            if (unit.team >= 0 && unit.team < 2 && def.contains(unit.position)) {
+            // Only soldiers on foot count (bug report 195): anyone in a vehicle,
+            // in any seat, neither takes a post nor holds it nor contests it,
+            // as in Battlefront II.
+            if (unit.on_foot && unit.team >= 0 && unit.team < 2 && def.contains(unit.position)) {
                 ++present[size_t(unit.team)];
             }
         }

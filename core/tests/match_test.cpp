@@ -272,6 +272,51 @@ void test_capture() {
     CHECK(state.posts[2].owner == 1 && state.tickets[0] == 50 && state.tickets[1] == 50 && state.winner == -1);
 }
 
+// Bug report 195: only soldiers on foot count at a command post. A rider (any
+// seat of any vehicle) takes none, holds none and contests none, as in
+// Battlefront II; the same soldier on foot does all three.
+void test_capture_on_foot_only() {
+    Conquest match(three_posts());
+    const auto& state = match.state();
+    run(match, 1.1, {});
+    CHECK(state.phase == Phase::live && state.posts[1].owner == -1);
+
+    // A soldier in a vehicle in the neutral middle post takes nothing, however long it sits there.
+    Conquest::Unit empire_rider{0, {3, 0, 0}, 5};
+    empire_rider.on_foot = false;
+    auto events = run(match, 15, {empire_rider});
+    CHECK(!has(events, MatchEvent::captured) && state.posts[1].owner == -1);
+    CHECK(state.posts[1].holder == -1 && state.posts[1].charge == 0 && !state.posts[1].contested);
+
+    // The same soldier on foot takes it in CaptureTime.
+    Conquest::Unit empire_walker = empire_rider;
+    empire_walker.on_foot = true;
+    CHECK(has(run(match, 10.2, {empire_walker}), MatchEvent::captured, 0, 1) && state.posts[1].owner == 0);
+    CHECK(state.posts[1].charge == 1.0f);
+
+    // A Rebel in a vehicle in it doesn't neutralize it, nor repair-fight it: the Empire's charge stays whole.
+    Conquest::Unit rebel_rider{1, {2, 0, 0}, 6};
+    rebel_rider.on_foot = false;
+    events = run(match, 15, {rebel_rider});
+    CHECK(!has(events, MatchEvent::neutralized) && state.posts[1].owner == 0 && state.posts[1].charge == 1.0f);
+    // On foot, the same Rebel neutralizes it (NeutralizeTime 12 s).
+    Conquest::Unit rebel_walker = rebel_rider;
+    rebel_walker.on_foot = true;
+    CHECK(has(run(match, 12.2, {rebel_walker}), MatchEvent::neutralized, 1, 1) && state.posts[1].owner == -1);
+
+    // A Rebel in a vehicle doesn't contest an Empire soldier on foot: the post is taken as if it weren't there.
+    // (The Rebel's walker left a sliver of charge past the neutralizing: undone first, so a little longer.)
+    events = run(match, 11.5, {empire_walker, rebel_rider});
+    CHECK(has(events, MatchEvent::captured, 0, 1) && state.posts[1].owner == 0 && !state.posts[1].contested);
+    // Nor does an Empire soldier in a vehicle hold off a Rebel on foot taking it back.
+    events = run(match, 12.2, {empire_rider, rebel_walker});
+    CHECK(has(events, MatchEvent::neutralized, 1, 1) && !state.posts[1].contested);
+    // Two soldiers on foot, one each, do contest it: nothing changes.
+    const float charge = state.posts[1].charge;
+    run(match, 3, {empire_walker, rebel_walker});
+    CHECK(state.posts[1].contested && state.posts[1].charge == charge);
+}
+
 void test_tickets_run_out() {
     Battlefield field = three_posts();
     field.tickets = 3;
@@ -1526,6 +1571,7 @@ int main() {
     test_drop_pace();
     test_battlefield_file();
     test_capture();
+    test_capture_on_foot_only();
     test_tickets_run_out();
     test_match_server();
     test_reinforcements_cap_the_field();

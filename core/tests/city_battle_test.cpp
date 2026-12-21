@@ -162,6 +162,83 @@ void test_battle_rules() {
     CHECK(has(events, CityBattleEvent::ended, -1) && quiet.state().winner == -1);
 }
 
+// Bug report 195: only fighters on foot count at a city battle's post. A
+// rider (any seat of any vehicle) takes none, holds none and contests none;
+// the same fighter on foot does all three. A battle whose only fighters ride
+// is still fought (not abandoned).
+// (Plenty of reinforcements: nobody bleeds out while a side holds a post.)
+CityBattleSetup many_tickets() {
+    CityBattleSetup s = small_setup();
+    s.tickets = 10000;
+    return s;
+}
+
+void test_post_needs_soldiers_on_foot() {
+    CityBattle b{many_tickets()};
+    b.step(1.0, {});
+    CHECK(b.state().phase == CityPhase::live);
+
+    CityBattle::Unit rider{0, {20, 0, 0}};
+    rider.on_foot = false;
+    // In a vehicle in the neutral post: nothing, however long (past the 10 s a soldier takes).
+    std::vector<CityBattleEvent> events;
+    for (int i = 0; i < 150; ++i) {
+        const auto e = b.step(0.1, std::vector<CityBattle::Unit>{rider});
+        events.insert(events.end(), e.begin(), e.end());
+    }
+    CHECK(!has(events, CityBattleEvent::captured) && b.state().posts[0].owner == -1);
+    CHECK(b.state().posts[0].holder == -1 && b.state().posts[0].charge == 0 && !b.state().posts[0].contested);
+    CHECK(b.state().phase == CityPhase::live);  // (a rider is still a fighter: not abandoned)
+
+    // The same fighter on foot takes it.
+    CityBattle::Unit walker = rider;
+    walker.on_foot = true;
+    events.clear();
+    for (int i = 0; i < 101 && b.state().posts[0].owner < 0; ++i) {
+        const auto e = b.step(0.1, std::vector<CityBattle::Unit>{walker});
+        events.insert(events.end(), e.begin(), e.end());
+    }
+    CHECK(has(events, CityBattleEvent::captured, 0) && b.state().posts[0].owner == 0 && b.state().posts[0].charge == 1.0f);
+
+    // Another side's rider doesn't neutralize it.
+    CityBattle::Unit empire_rider{1, {21, 0, 0}};
+    empire_rider.on_foot = false;
+    events.clear();
+    for (int i = 0; i < 150; ++i) {
+        const auto e = b.step(0.1, std::vector<CityBattle::Unit>{empire_rider});
+        events.insert(events.end(), e.begin(), e.end());
+    }
+    CHECK(!has(events, CityBattleEvent::neutralized) && b.state().posts[0].owner == 0 && b.state().posts[0].charge == 1.0f);
+
+    // Nor does it contest: a rider of another side beside a fighter on foot leaves the post
+    // charging as if it weren't there; two on foot do contest.
+    CityBattle c{many_tickets()};
+    c.step(1.0, {});
+    const std::vector<CityBattle::Unit> with_rider{walker, empire_rider};
+    events.clear();
+    for (int i = 0; i < 101 && c.state().posts[0].owner < 0; ++i) {
+        const auto e = c.step(0.1, with_rider);
+        events.insert(events.end(), e.begin(), e.end());
+        CHECK(!c.state().posts[0].contested);
+    }
+    CHECK(has(events, CityBattleEvent::captured, 0) && c.state().posts[0].owner == 0);
+    CityBattle::Unit empire_walker = empire_rider;
+    empire_walker.on_foot = true;
+    c.step(1.0, std::vector<CityBattle::Unit>{walker, empire_walker});
+    CHECK(c.state().posts[0].contested);
+    // A rider on its own side's post (a guard in a tank) doesn't repair it either.
+    CityBattle d{many_tickets()};
+    d.step(1.0, {});
+    for (int i = 0; i < 101 && d.state().posts[0].owner < 0; ++i) d.step(0.1, std::vector<CityBattle::Unit>{walker});
+    CHECK(d.state().posts[0].owner == 0);
+    // (Neutralized part way by a fighter on foot, then only a rider of its owner's in it: stays put.)
+    for (int i = 0; i < 40; ++i) d.step(0.1, std::vector<CityBattle::Unit>{empire_walker});
+    const float eroded = d.state().posts[0].charge;
+    CHECK(eroded < 1.0f);
+    for (int i = 0; i < 40; ++i) d.step(0.1, std::vector<CityBattle::Unit>{rider});
+    CHECK(d.state().posts[0].charge == eroded);
+}
+
 // Fighters come back on ground at their post's level (city_spawn_spot): a
 // post 3 m from a 6 m bank down to a channel's bed (Theed's) sends none of
 // them over it, each on the ring where it stays level, and a post with no
@@ -3255,6 +3332,7 @@ int main() {
     test_client_bot_city_routes();
     test_flag_rules();
     test_battle_rules();
+    test_post_needs_soldiers_on_foot();
     test_spawn_spots();
     test_post_placement();
     test_wire();

@@ -173,7 +173,8 @@ void CityBattle::capture(double dt, std::span<const Unit> units, std::vector<Cit
         CityPostState& post = state_.posts[i];
         std::array<int, city_battle_sides> present{};
         for (const Unit& unit : units) {
-            if (fighting(unit.side) && def.contains(unit.position)) ++present[size_t(unit.side)];
+            // (Soldiers on foot only: a vehicle's riders count for nothing.)
+            if (unit.on_foot && fighting(unit.side) && def.contains(unit.position)) ++present[size_t(unit.side)];
         }
         int sides_in = 0, side = -1;
         for (int s = 0; s < city_battle_sides; ++s) {
