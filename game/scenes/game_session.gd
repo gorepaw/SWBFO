@@ -3100,45 +3100,21 @@ func _lay_dead(id: int, person: Dictionary, model: Node3D, player: AnimationPlay
 # (bug report 179: their loot beams stood out of the sand with no one
 # there). Soldier.pose hides a body CORPSE_TIME after it dies, a match's
 # way; the world's stays drawn till the server takes it away. It's laid on
-# the ground as _rest_on_ground does, and lifted by how much higher its own
-# Galaxies death pose has its hips than Battlefront's fall (retargeted onto
-# the bigger Galaxies body, that put it about 10 cm into the ground).
+# the ground as _rest_on_ground does, its origin on it with no lift: Soldier's
+# Grounder raises a leg the fall leaves under the floor (lying), and the body
+# lies with its chest on the ground as its own Galaxies death pose does (bug
+# report 185: it was lifted by its own death pose's hips over the fall's,
+# about 10 cm, on top of the Grounder lifting the whole body up to 15 cm for
+# that one foot, and floated about 20 cm over the sand).
 func _lay_soldier_corpse(person: Dictionary, soldier: Soldier, at: Vector3) -> void:
 	var model := soldier.model
 	model.visible = true
 	if not person.has("dead_s"):
 		person["dead_s"] = 0.0
 		person["dead_turn"] = model.rotation.y
-		person["dead_lift"] = _death_lift(soldier._player)
 	person["dead_s"] = float(person["dead_s"]) + _delta
 	var yaw := float(person["dead_turn"])
-	_rest_on_ground(person, model, at, yaw, Basis(Vector3.UP, yaw),
-			Vector3.UP * float(person["dead_lift"]) * model.scale.y, Vector2(0.4, 0.9) * model.scale.x)
-
-
-# How much higher (m, 0 to 0.15) the hips are at the end of a body's own
-# Galaxies death pose ("dead") than at the end of the clip it's playing
-# (Soldier's Battlefront death).
-static func _death_lift(player: AnimationPlayer) -> float:
-	if player == null or not player.has_animation("dead"):
-		return 0.0
-	var played := str(player.assigned_animation)
-	if played == "" or played == "dead" or not player.has_animation(played):
-		return 0.0
-	var own := _end_root_y(player.get_animation("dead"))
-	var fall := _end_root_y(player.get_animation(played))
-	if is_nan(own) or is_nan(fall):
-		return 0.0
-	return clampf(own - fall, 0.0, 0.15)
-
-
-# Where a clip leaves its "root" bone's height (the hips'), NAN without it.
-static func _end_root_y(anim: Animation) -> float:
-	for t in anim.get_track_count():
-		if anim.track_get_type(t) == Animation.TYPE_POSITION_3D \
-				and str(anim.track_get_path(t).get_concatenated_subnames()) == "root":
-			return anim.position_track_interpolate(t, anim.length).y
-	return NAN
+	_rest_on_ground(person, model, at, yaw, Basis(Vector3.UP, yaw), Vector3.ZERO, Vector2(0.4, 0.9) * model.scale.x)
 
 
 # A body lying dead, laid on the ground drawn under it (bug report 179:

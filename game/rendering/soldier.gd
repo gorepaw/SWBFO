@@ -422,12 +422,23 @@ var _moves_wait := false     # its melee file loading for them
 # foot on the floor: a crouch on a body whose crouch clips lack the hips' drop
 # (Soldier._crouch_floats). The eyes (the Aimer's eye_local, first person's
 # camera) go with the hips.
+#
+# `lying` (dead): a foot under the floor is raised by turning its leg up at
+# the hip instead, and the body is left lying where its clip puts it (bug
+# report 185: corpses floated). Battlefront's forward fall, retargeted onto a
+# Galaxies body (a Valarian thug's), ends with its left foot 14 cm under the
+# floor; lifting the hips for it held the whole body up, its chest and head
+# 12 to 15 cm over the ground with only that foot touching. Turned up about
+# 11 degrees at the hip, the leg's out, and the body lies with its chest on
+# the ground as its own Galaxies death pose does.
 class Grounder extends SkeletonModifier3D:
 	const SLACK := 0.02  # m a foot may go under its rest height (a heel rolled onto its toe)
 	var plant := 0.0
+	var lying := false
 	var aimer: Aimer = null
 	var _root := -1
 	var _feet: Array[int] = []
+	var _legs: Array = []  # [its thigh, [its ankle, its toe]] a leg
 	var _floor := 0.0
 
 	func setup(skeleton: Skeleton3D) -> void:
@@ -439,10 +450,22 @@ class Grounder extends SkeletonModifier3D:
 		_floor = INF
 		for bone in _feet:
 			_floor = minf(_floor, skeleton.get_bone_global_rest(bone).origin.y)
+		for side: String in ["l", "r"]:
+			var thigh := skeleton.find_bone(side + "Thigh")
+			var ends: Array[int] = []
+			for part: String in ["Ankle", "Toe"]:
+				var bone := skeleton.find_bone(side + part)
+				if bone >= 0:
+					ends.append(bone)
+			if thigh >= 0 and not ends.is_empty():
+				_legs.append([thigh, ends])
 
 	func _process_modification_with_delta(_delta: float) -> void:
 		var skeleton := get_skeleton()
 		if skeleton == null or _root < 0 or _feet.is_empty():
+			return
+		if lying:
+			_raise_legs(skeleton)
 			return
 		var low := INF
 		for bone in _feet:
@@ -455,6 +478,30 @@ class Grounder extends SkeletonModifier3D:
 			Aimer._set_global(skeleton, _root, Transform3D(hips.basis, hips.origin + Vector3.UP * sink))
 			if aimer != null and aimer.eye_local != Vector3.ZERO:
 				aimer.eye_local.y += sink
+
+	# Each leg whose lowest foot joint is under the floor turned up about its
+	# hip, in the upright plane through the hip and that joint, just far
+	# enough to bring the joint to the floor (the hips stay put).
+	func _raise_legs(skeleton: Skeleton3D) -> void:
+		for leg: Array in _legs:
+			var thigh: int = leg[0]
+			var foot := Vector3(0.0, INF, 0.0)
+			for bone: int in leg[1]:
+				var at := skeleton.get_bone_global_pose(bone).origin
+				if at.y < foot.y:
+					foot = at
+			var rise := _floor - SLACK - foot.y
+			if rise <= 0.0:
+				continue
+			var hip := skeleton.get_bone_global_pose(thigh)
+			var reach := foot - hip.origin
+			var flat := Vector3(reach.x, 0.0, reach.z)
+			var length := reach.length()
+			if flat.length() < 0.01 or length < 0.01:
+				continue  # (straight down from the hip: no way to turn it up)
+			var turn := asin(clampf((reach.y + rise) / length, -1.0, 1.0)) - atan2(reach.y, flat.length())
+			var axis := flat.normalized().cross(Vector3.UP)  # (turning by +turn tips `flat` toward up)
+			Aimer._set_global(skeleton, thigh, Transform3D(Basis(axis, turn) * hip.basis, hip.origin))
 
 
 # An astromech's charge arm (R2-D2's), out while it fires, over whatever its
@@ -1195,9 +1242,10 @@ func _upper_body_paths() -> Array[NodePath]:
 
 # state: position, velocity, yaw, pitch, alive, reloading (SwbfoClient).
 func pose(state: Dictionary, delta: float) -> void:
+	var alive := bool(state.get("alive", true))
 	if _grounder != null:
 		_grounder.plant = 0.0  # (crouched only: set with the posture below)
-	var alive := bool(state.get("alive", true))
+		_grounder.lying = not alive  # (dead: a sunk leg's raised, not the whole body)
 	if alive != _alive:
 		_alive = alive
 		_dead_time = 0.0
