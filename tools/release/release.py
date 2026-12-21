@@ -2,11 +2,17 @@
 
   python -I tools/release/release.py --host <server> [--ref HEAD] [--version <v>]
                                      [--no-server] [--server-assets] [--no-portable] [--portable-zip]
-                                     [--no-site]
+                                     [--no-site] [--no-patch-notes]
 
 Clients and server speak one protocol version and drop each other's packets on
 any other, so they ship from the same commit, together:
 
+  0. the commit must carry the release's patch notes: a post in the website's
+     News (web/site/news.json, tag "patch", "version": the release's version).
+     Write it first from `python -I tools/release/patch_notes.py draft`, which
+     prints the version this release will get and every commit going out;
+     commit it, then release that commit (step 5 deploys it with the site).
+     --no-patch-notes skips this, for a fix no player would notice
   1. the release worktree (E:\\swbfo_build\\wt_release) checks out the commit and
      its build dir (E:\\swbfo_build\\release_wt) builds the Release binaries;
      never the shared working tree, whose uncommitted changes aren't released
@@ -181,6 +187,8 @@ def main():
     ap.add_argument("--portable-zip", action="store_true",
                     help="also write SWBFO-portable-full.zip (for a new portable copy; existing ones self-update)")
     ap.add_argument("--no-site", action="store_true", help="don't rebuild the website's wiki or deploy the site")
+    ap.add_argument("--no-patch-notes", action="store_true",
+                    help="release without patch notes in the site's News (a fix no player would notice)")
     args = ap.parse_args()
     args.portable = not args.no_portable
     if args.portable_zip and not args.portable:
@@ -194,6 +202,13 @@ def main():
                       git("show", "%s:core/include/swbfo/core/net/protocol.h" % commit)).group(1)
     print("releasing %s (%s), protocol %s, as %s" % (commit, git("log", "-1", "--format=%s", commit), proto, version),
           flush=True)
+    if not args.no_patch_notes:  # step 0
+        sys.path.insert(0, HERE)
+        from patch_notes import check
+        problem = check(commit, version)
+        if problem:
+            sys.exit("%s: write the patch notes first (python -I tools/release/patch_notes.py draft --ref %s), "
+                     "commit them and release that commit, or pass --no-patch-notes" % (problem, commit))
     url, token = update_url(), publish_token()
 
     if git("status", "--porcelain", "--untracked-files=no", cwd=WORKTREE):
