@@ -281,7 +281,10 @@ const STEADY := ["spine1", "spine2", "spine3", "neck", "Head"]
 const KICK_DECAY := 14.0         # per second, the first-person recoil settling
 const KICK_BACK := 0.025         # m a shot pushes the arms back
 const KICK_UP := deg_to_rad(2.5) # and turns the muzzle up
-const BOB := Vector2(0.007, 0.005)  # m sideways and up at a full run
+# m sideways and up at a full run: a quarter of the 7 and 5 mm it was (bug
+# report 200: the owner asked for less bob; a little is kept so the gun
+# isn't nailed to the view).
+const BOB := Vector2(0.0018, 0.0012)
 const STRIDE := 2.27             # m a full run cycle (two steps) covers, as RUN_SPEED plays it
 const SWAY := 0.012              # radians of lag per radian a second of turning
 const SWAY_LIMIT := 0.05
@@ -322,6 +325,7 @@ var _head := -1
 var _tree: AnimationTree
 var _aimer: Aimer
 var _grounder: Grounder
+var _view_pin: ViewPin
 var _muzzle: Node3D
 var _clip_nodes: Array[Dictionary] = []  # {node, role (the rifle clip), fallback}: what set_anim_set changes
 var _anim_set := "rifle"
@@ -471,8 +475,12 @@ class Grounder extends SkeletonModifier3D:
 		for bone in _feet:
 			low = minf(low, skeleton.get_bone_global_pose(bone).origin.y)
 		var sink := _floor - SLACK - low
-		if sink <= 0.0 and plant > 0.0:
-			sink = minf(0.0, _floor - low) * plant  # (down: the lowest foot over the floor)
+		if sink <= 0.0:
+			# Down only while planting (a B1's crouch): otherwise a body whose
+			# feet are both off the floor (a run's stride in the air, or
+			# standing within SLACK of it) is left where its clip has it, not
+			# pulled down onto its lowest foot (bug report 200).
+			sink = minf(0.0, _floor - low) * plant
 		if sink != 0.0:
 			var hips := skeleton.get_bone_global_pose(_root)
 			Aimer._set_global(skeleton, _root, Transform3D(hips.basis, hips.origin + Vector3.UP * sink))
@@ -502,6 +510,36 @@ class Grounder extends SkeletonModifier3D:
 			var turn := asin(clampf((reach.y + rise) / length, -1.0, 1.0)) - atan2(reach.y, flat.length())
 			var axis := flat.normalized().cross(Vector3.UP)  # (turning by +turn tips `flat` toward up)
 			Aimer._set_global(skeleton, thigh, Transform3D(Basis(axis, turn) * hip.basis, hip.origin))
+
+
+# First person: the arms (and the gun in them) drawn about the eyes where the
+# camera has them. game_session puts the camera at Soldier.eye() during the
+# frame, before the skeleton works out the frame's pose, so the camera is at
+# the eyes as drawn the frame before; the gun, drawn this frame, moved
+# across the view by however far the eyes had gone since (bug report 200).
+# Last of the modifiers, this moves both arms by that much, back to where
+# they are from the eyes the camera is at. The head isn't drawn in first
+# person, and the arms move only by the eyes' last frame of travel (a few
+# millimetres), so the body looks as it did.
+class ViewPin extends SkeletonModifier3D:
+	const MAX_SHIFT := 0.1  # m: a bigger jump (a teleport, a change of body) isn't followed
+	var aimer: Aimer = null
+	var _camera := Vector3.ZERO  # the eyes where the camera has them (as last drawn)
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null or aimer == null:
+			return
+		var eyes := aimer.eye_local
+		if not aimer.first_person or eyes == Vector3.ZERO:
+			_camera = Vector3.ZERO
+			return
+		var shift := _camera - eyes
+		if _camera != Vector3.ZERO and shift.length() < MAX_SHIFT:
+			for bone in aimer._clavicles:
+				var pose := skeleton.get_bone_global_pose(bone)
+				Aimer._set_global(skeleton, bone, Transform3D(pose.basis, pose.origin + shift))
+		_camera = eyes
 
 
 # An astromech's charge arm (R2-D2's), out while it fires, over whatever its
@@ -540,7 +578,12 @@ class AstromechArm extends SkeletonModifier3D:
 
 
 class Aimer extends SkeletonModifier3D:
-	const AVERAGE := 3.0  # per second, the hips' average following them
+	# Per second, each of the two stages of the hips' average following them
+	# (bug report 200): two stages at 6 follow a crouch about as quickly as
+	# the one stage at 3 did, but pass on a third as much of a run's bob
+	# (six times a second) and half as much of its sway (three), so the
+	# chest and the eyes on it ride steadier.
+	const AVERAGE := 6.0
 	const FIRST_PERSON_BEND := 0.3  # of the aim pitch the spine takes in first person
 	var pitch := 0.0      # radians, aim up positive
 	var leg_yaw := 0.0    # radians the legs turn from the aim, left positive
@@ -585,7 +628,8 @@ class Aimer extends SkeletonModifier3D:
 	var _root := -1
 	var _head := -1
 	var _clavicles: Array[int] = []
-	var _average := Transform3D()
+	var _average := Transform3D()   # the hips, followed (the first stage)
+	var _carry := Transform3D()     # the first stage, followed: what the chest rides on
 	var _averaged := false
 
 	func setup(skeleton: Skeleton3D) -> void:
@@ -643,10 +687,13 @@ class Aimer extends SkeletonModifier3D:
 			var hips := skeleton.get_bone_global_pose(_root)
 			if not _averaged:
 				_average = hips
+				_carry = hips
 				_averaged = true
 			var f := minf(1.0, AVERAGE * delta)
 			_average = Transform3D(_average.basis.slerp(hips.basis, f).orthonormalized(),
 					_average.origin.lerp(hips.origin, f))
+			_carry = Transform3D(_carry.basis.slerp(_average.basis, f).orthonormalized(),
+					_carry.origin.lerp(_average.origin, f))
 		# Legs: turn the hips toward the movement; the spine turns back (in
 		# first person the chest is set from the average below instead).
 		if _root >= 0 and absf(leg_yaw) > 0.001:
@@ -655,7 +702,7 @@ class Aimer extends SkeletonModifier3D:
 				_rotate_global(skeleton, _spine[0], Basis(Vector3.UP, -leg_yaw))
 		if steady:
 			# The chest where it sits on the averaged hips.
-			var carried := Transform3D(_average.basis, _average.origin + Vector3.UP * step)
+			var carried := Transform3D(_carry.basis, _carry.origin + Vector3.UP * step)
 			_set_global(skeleton, _spine[0], carried * _local(skeleton, _spine[0]))
 		# Aim: the model faces +Z, so raising the aim turns about -X. In first
 		# person the spine takes only some of it, so the eyes don't drop far
@@ -826,6 +873,9 @@ func _init(scene: Node3D) -> void:
 		_grounder.setup(skeleton)
 		_grounder.aimer = _aimer
 		skeleton.add_child(_grounder)
+		_view_pin = ViewPin.new()
+		_view_pin.aimer = _aimer
+		skeleton.add_child(_view_pin)
 	_crouch_floats = _crouch_lacks_hips()
 	_hold_body_still()
 	if _player == null or not _player.has_animation(SHOOT):
