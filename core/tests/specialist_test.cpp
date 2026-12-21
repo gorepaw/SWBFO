@@ -2590,7 +2590,9 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     server.set_quests(&no_quests, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
     std::vector<std::vector<uint32_t>> retired;
     uint32_t quarry = 0;
-    server.on_spawn_quarry = [&](const std::string& name, Vec3, int) {
+    int quarry_level = 0;
+    server.on_spawn_quarry = [&](const std::string& name, Vec3, int level) {
+        quarry_level = level;
         GameServer::NpcCombatSpec spec;
         spec.actor_kind = 2;
         spec.max_health = 10;
@@ -2636,7 +2638,8 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     run(12.0);
     CHECK(server.health_of(me) > hurt + 30);
 
-    // A hunt: two offered (tier 4 at Ranger 80); taken, its quarry spawns.
+    // A hunt: two offered (tier 4 at Ranger 80); taken, its quarry spawns,
+    // an elite of the Ranger's level, not the combat level (bug report 170).
     client.use_mission_terminal(0);
     run(0.5);
     const std::vector<Job> offers = server.job_offers_of(client.entity_id());
@@ -2644,9 +2647,11 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     CHECK(std::count_if(offers.begin(), offers.end(), [](const Job& c) { return c.kind == JobKind::track; }) == 2);
     CHECK(hunt != offers.end() && hunt->quest.summary.find("tier 4") != std::string::npos && hunt->target_entity == 0);
     if (hunt == offers.end()) return;
+    CHECK(hunt->quest.level == 80 && hunt->quest.summary.find("level 80 elite") != std::string::npos);
     client.accept_quest(job_quest_id(hunt->id));
     run(0.5);
     CHECK(quarry != 0 && server.jobs_of(client.entity_id()).size() == 1 && server.jobs_of(client.entity_id())[0].target_entity == quarry);
+    CHECK(quarry_level == 80);
     CHECK(server.jobs_of(client.entity_id())[0].target_name.find("the Kreetle") != std::string::npos);
     // A Trapper's first trap, out of the way; the second, under the quarry, brings it down.
     trap({-5, 0, 0});

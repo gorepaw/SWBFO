@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -174,6 +175,20 @@ inline int tier_level(int tier) { return 1 + 3 * (tier - 1); }
 // Open-world creature tuning (2026-12-07 playtest: early creatures' bites too
 // soft). A creature's bite is its type's Damage times creature_bite_factor(level):
 // twice it to level 10, easing to 1.25x by level 40 and on.
+// A Ranger's quarry (bug report 170) is an elite of its hunt's level, the
+// hunter's Ranger level: its kind (the planet's toughest wild creature up to
+// that level) grown to it as the planets' creatures grow, its health, bite
+// and experience in proportion to 15 + level (as scale_troops_to_planet's
+// troopers), then times these. A named elite, it rolls a boss's jewelry
+// (boss_level), and its loot's Mk follows its level.
+inline constexpr double quarry_elite_health = 3.0;
+inline constexpr double quarry_elite_damage = 1.5;
+inline constexpr double quarry_elite_xp = 3.0;
+// What a kind of `kind_level` grows by to fight at `level` (15 + level in proportion).
+inline double level_growth(int kind_level, int level) {
+    return (15.0 + std::max(level, 1)) / (15.0 + std::max(kind_level, 1));
+}
+
 inline double creature_bite_factor(int level) {
     constexpr double low = 2.0, high = 1.25;
     constexpr int from = 10, to = 40;
@@ -255,10 +270,12 @@ public:
     // mission), the leader named for his type when `name` is empty.
     std::vector<uint32_t> spawn_mark(const std::string& name, Vec3 center, int tier, int guards,
                                      std::string_view faction = {});
-    // A Ranger's quarry (docs/PROFESSIONS.md): one named creature of a type
-    // up to `tier`, tougher than its kind, that never comes back once dead.
-    // Its entity, or 0 if there are no creatures to make it of.
-    uint32_t spawn_quarry(const std::string& name, Vec3 center, int tier);
+    // A Ranger's quarry (docs/PROFESSIONS.md): one named creature, an elite
+    // of `level` (quarry_elite_health and the rest: bug report 170), of the
+    // toughest wild kind up to that level (the weakest there is, if none
+    // is), that never comes back once dead. Its entity, or 0 if there are no
+    // creatures to make it of.
+    uint32_t spawn_quarry(const std::string& name, Vec3 center, int level);
     // A quest's ambush (Legacy phase 1e): `count` of a creature or bandit
     // type (its id), 15 to 22 m from `center`, already after `target` (a
     // player). Like a mark's, their dead stay dead (retire_mark takes the
@@ -295,6 +312,11 @@ private:
         double progress_since = 0;
         bool dormant = false;  // alive, out of the world while its lair sleeps
         bool gone = false;     // a retired quarry's: out of the world for good
+        // A quarry's (spawn_quarry, bug report 170): the level it fights at,
+        // and its kind's bite and experience times these. 0: its kind's level.
+        int level = 0;
+        double damage_scale = 1.0;
+        double xp_scale = 1.0;
         // Its special attacks (npc_special.h): when it may use one next (0:
         // not yet fighting), each one's own cooldown, and the one it's
         // winding up (an index into its type's; -1: none), struck then.
@@ -376,6 +398,8 @@ private:
     const BanditArchetype* find_bandit_type(const std::string& id, size_t& out_index) const;
     Loadout build_bandit_loadout(const BanditArchetype& arch) const;
     void update_creatures(double now);
+    // The level a creature fights at: its kind's, or a quarry's own (CreatureMob::level).
+    int creature_level(const CreatureMob& mob) const;
     // A creature in a fight, in reach of its target `dist` away: whether it
     // starts (or strikes with) a special attack this update.
     bool creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,

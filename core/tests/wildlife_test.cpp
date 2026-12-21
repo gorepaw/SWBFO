@@ -809,6 +809,62 @@ void test_ambush() {
     for (const uint32_t e : ambush) CHECK(!server.npc_info(e));
 }
 
+// Bug report 170: a Ranger's quarry is an elite of its hunt's level (the
+// Ranger's): of the toughest wild kind up to it (not a boss, not a kind with
+// no lair), grown to that level as the planets' creatures grow (15 + level
+// in proportion), then 3 times the health and experience and 1.5 times the
+// bite; it counts as a named elite (boss_level) and its loot as its level's.
+void test_quarry_elite() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    const auto kind = [&](const char* id, const char* name, int level, double health, int64_t xp, bool boss, bool lair) {
+        CreatureArchetype c;
+        c.id = id;
+        c.name = name;
+        c.template_path = "object/mobile/shared_worrt.iff";
+        c.level = level;
+        c.health = health;
+        c.xp_reward = xp;
+        c.boss = boss;
+        spawns.creatures.push_back(c);
+        if (lair) {
+            LairSpawn l;
+            l.type_id = id;
+            l.position = {150, 0, 150};
+            spawns.lairs.push_back(l);
+        }
+    };
+    kind("worrt", "Worrt", 3, 100, 50, false, true);
+    kind("kreetle", "Kreetle", 8, 200, 80, false, true);
+    kind("greater_worrt", "Greater Worrt", 6, 900, 400, true, true);  // a boss: never a quarry
+    kind("quest_beast", "Quest Beast", 5, 500, 200, false, false);    // no lair: not wild
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{"object/mobile/shared_worrt.iff", uint8_t(1)}});
+    const uint32_t scar = pop.spawn_quarry("Old Scar", {0, 0, 0}, 6);
+    const auto info = server.npc_info(scar);
+    CHECK(info && info->name == "Old Scar the Worrt");
+    CHECK(info && std::abs(info->max_health - 100.0 * (21.0 / 18.0) * quarry_elite_health) < 1e-6);
+    CHECK(quarry_elite_health == 3.0 && quarry_elite_damage == 1.5 && quarry_elite_xp == 3.0);
+    CHECK(pop.xp_for(scar) == 175);  // 50 grown by 21/18, times 3
+    CHECK(pop.mob_level(scar) == 6 && pop.boss_level(scar) == 6);
+    // Higher, the kreetle (level 8), grown to 50; under every kind, the weakest, grown down.
+    const auto big = server.npc_info(pop.spawn_quarry("Ashback", {20, 0, 0}, 50));
+    CHECK(big && big->name == "Ashback the Kreetle" &&
+          std::abs(big->max_health - 200.0 * (65.0 / 23.0) * quarry_elite_health) < 1e-6);
+    const uint32_t low = pop.spawn_quarry("Runt", {40, 0, 0}, 1);
+    const auto small = server.npc_info(low);
+    CHECK(small && small->name == "Runt the Worrt" && pop.mob_level(low) == 1 &&
+          std::abs(small->max_health - 100.0 * (16.0 / 18.0) * quarry_elite_health) < 1e-6);
+    // The planet's own creatures are as they were.
+    CHECK(level_growth(3, 3) == 1.0);
+}
+
 // docs/DUNGEONS.md, E2: an encounter. It waits for its Requires flag, its
 // boss comes, and a player walking into its room starts it: its first wave
 // comes, the boss shielded while they live; at half health another, once
@@ -1220,6 +1276,7 @@ int main() {
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();
     test_ambush();
+    test_quarry_elite();
     test_encounter();
     test_encounter_wards();
     test_encounter_parsing();

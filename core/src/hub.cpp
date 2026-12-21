@@ -1654,8 +1654,8 @@ void Hub::add_people() {
         server_.on_spawn_squad = [this](const std::string& faction, Vec3 at, int tier, int count) {
             return population_->spawn_mark("", at, tier, count, faction);
         };
-        server_.on_spawn_quarry = [this](const std::string& name, Vec3 at, int tier) {
-            return population_->spawn_quarry(name, at, tier);
+        server_.on_spawn_quarry = [this](const std::string& name, Vec3 at, int level) {
+            return population_->spawn_quarry(name, at, level);
         };
         // A quest's ambush.
         server_.on_spawn_ambush = [this](const std::string& type, int count, Vec3 at, uint32_t target, bool on_spot) {

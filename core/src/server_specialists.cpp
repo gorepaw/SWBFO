@@ -2991,14 +2991,15 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
     const size_t before = client.job_offers.size();
     // Each one as the quest log shows it: its terminal, a mission, what it
     // pays (its profession's experience, or a faction's standing).
-    const auto offer = [&](Job j) {
+    // (`at_level`: the mission's own, a hunt's the Ranger's; 0: the taker's combat level.)
+    const auto offer = [&](Job j, int at_level = 0) {
         j.id = next_job_++;
         if (offered_in != nullptr) j.town = offered_in->id;
         QuestDef& q = j.quest;
         q.id = job_quest_id(j.id);
         q.giver = t.name;
         q.mission = true;
-        q.level = level;
+        q.level = at_level > 0 ? at_level : level;
         if (!j.profession.empty()) {
             const ProfessionDef* def = config_.professions ? config_.professions->find(j.profession) : nullptr;
             const std::string name = def ? def->name : j.profession;
@@ -3096,8 +3097,12 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         }
     } else if (t.kind == "scout") {
         // Hunts: a named beast out in the wilds (it's somewhere within 100 m
-        // of the waypoint; tracking finds it), as tough as the Ranger is seasoned.
-        const int tier = std::clamp(1 + specialist_level(client, "ranger") / 25, 1, 5);
+        // of the waypoint; tracking finds it), as tough as the Ranger is
+        // seasoned: an elite of their Ranger level, not their combat level
+        // (bug report 170; spawn_quarry, quarry_elite_health). The pay's tier
+        // is a tier every 25 Ranger levels, as before.
+        const int ranger = std::max(1, specialist_level(client, "ranger"));
+        const int tier = std::clamp(1 + ranger / 25, 1, 5);
         for (int i = 0; i < 2; ++i) {
             const auto spot = bounty_spot(at);
             if (!spot) continue;
@@ -3109,14 +3114,14 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.radius = 100;
             j.tier = tier;
             j.quest.title = std::format("Hunt: {}", j.target_name);
-            j.quest.summary = std::format("A tier {} beast, somewhere within 100 m of the waypoint: track it down "
-                                          "and kill it.",
-                                          tier);
+            j.quest.summary = std::format("A level {} elite beast (tier {}), somewhere within 100 m of the "
+                                          "waypoint: track it down and kill it.",
+                                          ranger, tier);
             j.quest.steps = {step(QuestStepKind::kill, "Track down and kill " + j.target_name, *spot, j.radius)};
             j.quest.steps[0].target = j.target_name;
             j.quest.reward.credits = job_reward(JobKind::npc_mark, tier, flat_distance(*spot, at));
             j.quest.reward.experience = 280 + tier * 80;
-            offer(std::move(j));
+            offer(std::move(j), ranger);
         }
     } else if (t.kind == "entertainer") {
         // Gigs at the town's busy places: by its quest people and service
@@ -3508,7 +3513,7 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
         const double dist = random_unit() * 80.0;
         Vec3 at = world_.clamp(taken.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
         at.y = world_.terrain().height_at(at.x, at.z);
-        uint32_t quarry = on_spawn_quarry ? on_spawn_quarry(taken.target_name, at, taken.tier) : 0;
+        uint32_t quarry = on_spawn_quarry ? on_spawn_quarry(taken.target_name, at, taken.quest.level) : 0;
         if (quarry == 0) {
             NpcCombatSpec spec;
             spec.actor_kind = 2;

@@ -422,11 +422,15 @@ WorldPopulation::WorldPopulation(GameServer& server, const World& world, const N
     }
 }
 
+int WorldPopulation::creature_level(const CreatureMob& mob) const {
+    return mob.level > 0 ? mob.level : spawns_.creatures[mob.archetype].level;
+}
+
 bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,
                                        double dist, double now) {
     const std::vector<SpecialUse>& uses = creature_specials_[mob.archetype];
     const std::optional<size_t> spit = creature_spit_[mob.archetype];
-    const double raw = arch.damage * creature_bite_factor(arch.level);
+    const double raw = arch.damage * creature_bite_factor(creature_level(mob)) * mob.damage_scale;
     const Vec3 mouth = pos + Vec3{0, arch.height * 0.7, 0};
     const Vec3 chest = target.position + Vec3{0, 1.0, 0};
     const auto special_of = [&](int i) -> const NpcSpecial& {
@@ -1196,7 +1200,7 @@ void WorldPopulation::update_creatures(double now) {
             for (const PlayerPos& p : players) {
                 const double d = horiz_dist(pos, p.pos);
                 // (A Beast Friend's: a creature up to their level leaves them be.)
-                if (p.beast_friend >= arch.level) continue;
+                if (p.beast_friend >= creature_level(mob)) continue;
                 if (d < best && d < scan * p.notice && d < p.notice_reach &&
                     !world_.raycast(pos + Vec3{0, arch.height * 0.7, 0}, p.pos + Vec3{0, 1.2, 0})) {
                     best = d;
@@ -1246,7 +1250,8 @@ void WorldPopulation::update_creatures(double now) {
                 mob.pose = 2;
                 mob.attack_pose_until = now + 0.45;
                 server_.set_npc_pose(mob.entity, 2);
-                server_.npc_melee(mob.entity, mob.target, arch.damage * creature_bite_factor(arch.level),
+                server_.npc_melee(mob.entity, mob.target,
+                                  arch.damage * creature_bite_factor(creature_level(mob)) * mob.damage_scale,
                                   DamageType::melee);
             }
             server_.steer_npc(mob.entity, input);
@@ -1558,18 +1563,31 @@ std::vector<uint32_t> WorldPopulation::spawn_mark(const std::string& name, Vec3 
     return out;
 }
 
-uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int tier) {
-    // The toughest kind up to its tier (the weakest there is, if none is).
+uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int level) {
+    level = std::clamp(level, 1, 100);
+    // Of the planet's wild kinds (one with a lair, not a boss; any kind if
+    // there are none), the toughest up to its level (the weakest there is,
+    // if none is).
+    std::vector<size_t> kinds;
+    for (size_t i = 0; i < spawns_.creatures.size(); ++i) {
+        const CreatureArchetype& c = spawns_.creatures[i];
+        const bool wild = std::any_of(spawns_.lairs.begin(), spawns_.lairs.end(),
+                                      [&](const LairSpawn& l) { return l.type_id == c.id; });
+        if (wild && !c.boss) kinds.push_back(i);
+    }
+    if (kinds.empty()) {
+        for (size_t i = 0; i < spawns_.creatures.size(); ++i) kinds.push_back(i);
+    }
     int best = -1;
-    for (const CreatureArchetype& c : spawns_.creatures) {
-        if (c.tier <= tier) best = std::max(best, c.tier);
+    for (const size_t i : kinds) {
+        if (spawns_.creatures[i].level <= level) best = std::max(best, spawns_.creatures[i].level);
     }
     if (best < 0) {
-        for (const CreatureArchetype& c : spawns_.creatures) best = best < 0 ? c.tier : std::min(best, c.tier);
+        for (const size_t i : kinds) best = best < 0 ? spawns_.creatures[i].level : std::min(best, spawns_.creatures[i].level);
     }
     std::vector<size_t> fit;
-    for (size_t i = 0; i < spawns_.creatures.size(); ++i) {
-        if (spawns_.creatures[i].tier == best) fit.push_back(i);
+    for (const size_t i : kinds) {
+        if (spawns_.creatures[i].level == best) fit.push_back(i);
     }
     if (fit.empty()) return 0;
     const size_t arch_idx = fit[size_t(random_unit() * double(fit.size())) % fit.size()];
@@ -1581,9 +1599,11 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     GameServer::NpcCombatSpec spec;
     spec.actor_kind = 2;
     spec.passive = arch.behavior == CreatureBehavior::passive;
-    spec.max_health = arch.health * (2.0 + 0.5 * tier);  // a beast of a kind
+    // An elite of its level (bug report 170): its kind grown to that level, then tougher.
+    const double grow = level_growth(arch.level, level);
+    spec.max_health = arch.health * grow * quarry_elite_health;
     spec.taken = arch.taken;
-    spec.level = arch.level;
+    spec.level = level;
     spec.hit_radius = arch.radius;
     spec.hit_height = arch.height;
     spec.hit_length = arch.length;
@@ -1600,6 +1620,9 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     mob.home = center;
     mob.goal = center;
     mob.wait_until = random_unit() * 4.0;
+    mob.level = level;
+    mob.damage_scale = grow * quarry_elite_damage;
+    mob.xp_scale = grow * quarry_elite_xp;
     lair_states_.back().mobs.push_back(creatures_.size());
     by_entity_[entity] = {false, creatures_.size()};
     creatures_.push_back(mob);
@@ -1749,8 +1772,11 @@ int64_t WorldPopulation::xp_for(uint32_t entity) const {
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end()) return 0;
     const auto [bandit, index] = it->second;
-    return bandit ? spawns_.bandits[bandits_[index].archetype].xp_reward
-                  : spawns_.creatures[creatures_[index].archetype].xp_reward;
+    if (bandit) return spawns_.bandits[bandits_[index].archetype].xp_reward;
+    const CreatureMob& mob = creatures_[index];
+    const int64_t xp = spawns_.creatures[mob.archetype].xp_reward;
+    // (A quarry's, an elite's: its kind's grown and times quarry_elite_xp.)
+    return mob.xp_scale == 1.0 ? xp : int64_t(std::llround(double(xp) * mob.xp_scale / 5.0) * 5);
 }
 
 bool WorldPopulation::surrenders(uint32_t entity) const {
@@ -1776,8 +1802,7 @@ int WorldPopulation::mob_level(uint32_t entity) const {
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end()) return 0;
     const auto [bandit, index] = it->second;
-    return std::max(1, bandit ? spawns_.bandits[bandits_[index].archetype].level
-                              : spawns_.creatures[creatures_[index].archetype].level);
+    return std::max(1, bandit ? spawns_.bandits[bandits_[index].archetype].level : creature_level(creatures_[index]));
 }
 
 int WorldPopulation::boss_level(uint32_t entity) const {
@@ -1788,7 +1813,9 @@ int WorldPopulation::boss_level(uint32_t entity) const {
         const BanditArchetype& b = spawns_.bandits[bandits_[index].archetype];
         return b.boss ? std::max(1, b.level) : 0;
     }
-    const CreatureArchetype& c = spawns_.creatures[creatures_[index].archetype];
+    const CreatureMob& mob = creatures_[index];
+    const CreatureArchetype& c = spawns_.creatures[mob.archetype];
+    if (mob.level > 0) return mob.level;  // a Ranger's quarry: a named elite (bug report 170)
     return c.boss ? std::max(1, c.level) : 0;
 }
 
