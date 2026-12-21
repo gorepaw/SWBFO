@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numbers>
+#include <optional>
 
 #include "swbfo/core/bot.h"
 #include "swbfo/core/client.h"
@@ -247,16 +248,18 @@ struct Arena {
     GameClient a{a_link, world, ClientConfig{.server = {1, 1}, .name = "a", .loadout = loadout}};
     GameClient b{b_link, world, ClientConfig{.server = {1, 1}, .name = "b", .loadout = loadout}};
 
-    Arena(double latency, double max_rewind, BuildingCollision building = {}, Loadout carried = {})
+    Arena(double latency, double max_rewind, BuildingCollision building = {}, Loadout carried = {},
+          std::optional<ServerConfig::Instance> instance = {})
         : a_link(a_raw, {.latency = latency, .seed = 5}, [this] { return now; }),
           loadout(std::move(carried)),
-          server(server_link, world, config(max_rewind, loadout)) {
+          server(server_link, world, config(max_rewind, loadout, std::move(instance))) {
         world.add_building(building, {});
     }
 
-    static ServerConfig config(double max_rewind, const Loadout& loadout) {
+    static ServerConfig config(double max_rewind, const Loadout& loadout, std::optional<ServerConfig::Instance> instance = {}) {
         ServerConfig c;
         c.loadout = loadout;
+        c.instance = std::move(instance);
         c.spawn = {0, 0, 0};
         c.spawn_spacing = 12;
         c.max_rewind = max_rewind;
@@ -289,6 +292,85 @@ struct Arena {
         return controls;
     }
 };
+
+// Bug report 206: the open world's NPCs' ranged attacks do open_world_npc_ranged_damage_scale
+// of their damage. A bandit's shot at a player is that share of what the same
+// gun does fired by a player (a battle's bot is a player's kind of shooter:
+// the same shot, whole); its melee is whole, and so is a dungeon enemy's shot.
+void test_open_world_npc_ranged_damage() {
+    CHECK(near(open_world_npc_ranged_damage_scale, 0.5));
+    WeaponDef gun;
+    gun.archetype = "rifle_auto";
+    gun.damage = 20;
+    gun.shot_delay = 5.0;  // (one shot in the time it takes to land)
+    gun.yaw_spread = gun.pitch_spread = gun.spread_per_shot = 0;
+    gun.bolt_gravity = 0;
+    Loadout lo;
+    lo.name = "Test";
+    lo.weapons[primary_slot] = gun;
+    // How much health B loses, to what `harm` does to it over a second.
+    const auto lost = [&](Arena& arena, const auto& harm) {
+        arena.run(0.5, [] {});
+        const uint32_t b = arena.b.entity_id();
+        const double whole = arena.server.health_of(b);
+        harm(arena, b);
+        arena.run(1.0, [] {});
+        return whole - arena.server.health_of(b);
+    };
+    const auto bandit_shoots = [&](Arena& arena, uint32_t b) {
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        spec.max_health = 1000;
+        spec.loadout = lo;
+        const Vec3 at = arena.server.state_of(b)->position + Vec3{0, 0, 8};
+        const uint32_t bandit = arena.server.add_combat_npc("Bandit", at, 0, 0, spec);
+        MoveInput shoot;
+        shoot.yaw = 0;  // at B, along -z
+        shoot.pitch = -0.1f;  // (at the chest, not a headshot's double)
+        shoot.buttons = MoveInput::fire;
+        arena.server.steer_npc(bandit, shoot);
+        arena.run(0.1, [] {});  // (one shot, then it stands down)
+        arena.server.steer_npc(bandit, MoveInput{});
+    };
+    // What a player's shot of the same gun does (what a battle's bot's would).
+    double player_shot = 0;
+    {
+        Arena arena(0, 0.5, {}, lo);
+        player_shot = lost(arena, [&](Arena& a, uint32_t) {
+            bool fired = false;
+            a.run(1.0, [&] {
+                a.a.set_input(a.a_aims_at_b(!fired));
+                fired = true;
+            });
+        });
+        std::printf("open-world NPC shots: a player's shot hurts %.1f\n", player_shot);
+        CHECK(near(player_shot, 20, 0.5));
+    }
+    {
+        Arena arena(0, 0.5, {}, lo);
+        const double hurt = lost(arena, bandit_shoots);
+        std::printf("open-world NPC shots: a bandit's shot hurts %.1f\n", hurt);
+        CHECK(near(hurt, player_shot * open_world_npc_ranged_damage_scale, 0.5));
+    }
+    {
+        // Its melee is not touched.
+        Arena arena(0, 0.5, {}, lo);
+        const double hurt = lost(arena, [&](Arena& a, uint32_t b) {
+            GameServer::NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            const uint32_t bandit = a.server.add_combat_npc("Bandit", {0, 0, -40}, 0, 0, spec);
+            a.server.npc_melee(bandit, b, 20, DamageType::melee);
+        });
+        CHECK(near(hurt, 20, 0.5));
+    }
+    {
+        // A dungeon's enemy keeps its own tuning.
+        Arena arena(0, 0.5, {}, lo, ServerConfig::Instance{"test_dungeon", "Tatooine", {0, -1e9, 0}});
+        const double hurt = lost(arena, bandit_shoots);
+        std::printf("open-world NPC shots: an instance's enemy's shot hurts %.1f\n", hurt);
+        CHECK(near(hurt, player_shot, 0.5));
+    }
+}
 
 void test_kill_and_respawn() {
     Arena arena(0, 0.5);
@@ -2085,6 +2167,7 @@ void test_bf2_weapons_on_server() {
 }
 
 int main() {
+    test_open_world_npc_ranged_damage();
     test_bot_melee_tactics();
     test_bot_blade_or_gun();
     test_saber_deflects_bolts();

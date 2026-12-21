@@ -282,6 +282,7 @@ void GameServer::npc_special_spit(uint32_t attacker, Vec3 from, Vec3 at, const N
     const double length = d.length();
     if (length < 1e-3 || spit >= max_spits) return;
     d = d * (1.0 / length);
+    raw *= npc_ranged_scale();  // (a spit is a ranged attack: bug report 206)
     const double range = s.reach > 0 ? s.reach : 30.0;
     Bolt bolt;
     bolt.id = next_bolt_++;

@@ -157,6 +157,15 @@ struct ServerConfig {
 
 inline constexpr int hostile_npc_team = 100;
 
+// Bug report 206: the open world's NPCs shoot too hard. Every ranged attack
+// they make (a bandit's, a quest mob's or ambush's, a mission target's gun, a
+// creature's spit) does this share of its damage: the weapon's (and its
+// explosion's), an armed special's and a spit's alike. Melee is whole, and so
+// are queued and city battles' bots (clients, never NPC shooters) and
+// dungeon and heroic instances (docs/DUNGEONS.md), which keep their own
+// tuning. GameServer::npc_ranged_scale.
+inline constexpr double open_world_npc_ranged_damage_scale = 0.5;
+
 // Stage 13: what a server's ticks cost, over a window (GameServer::take_perf).
 struct ServerPerf {
     uint64_t ticks = 0;
@@ -1925,6 +1934,9 @@ private:
     // their combat levels in the open world; 1 in a match, from nobody, to
     // oneself, or for anyone without a level.
     double level_factor(uint32_t attacker, uint32_t victim) const;
+    // What an NPC's ranged shot's damage is times here: the open world's
+    // open_world_npc_ranged_damage_scale; 1 in a match and in an instance.
+    double npc_ranged_scale() const { return conquest_ || config_.instance ? 1.0 : open_world_npc_ranged_damage_scale; }
     void set_npc_level(uint32_t entity, int level);
     void finish_extraction(Client& client, ResourceCategory category);
     // How long an extraction takes this character (a Surveyor's Quick Extraction: 4 s).

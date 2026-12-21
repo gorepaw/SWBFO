@@ -318,7 +318,8 @@ void test_states_on_a_player() {
     }
     CHECK(told);
     a.step(1.0);
-    CHECK(a.server.health_of(me) < whole - 10);  // (30: the spit's plain hit, Damage 1)
+    // (30: the spit's plain hit, Damage 1, half of it in the open world: bug report 206)
+    CHECK(whole - a.server.health_of(me) > 12 && whole - a.server.health_of(me) < 18);
 }
 
 // The population using them: a creature's knockdown (its tell first, its

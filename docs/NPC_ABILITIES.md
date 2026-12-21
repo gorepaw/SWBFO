@@ -22,7 +22,7 @@ Galaxies rolled dice to decide whether a special hit. Here every special has a *
 
 - **Melee** (a creature's blow): the creature stops, faces its target and plays its clip (`special_1`, `special_2` or `attack`) for `Windup` seconds. It lands if the target is still within its reach plus `Reach`.
 - **Area**: the same wind-up. It lands on everyone hostile within `Radius` m of the creature, plus the creature's body radius. Players' companions count.
-- **Ranged** (a spit): the creature plays its `ranged` clip, then fires a server bolt from its mouth at `Speed` m/s, out to `Reach` m. A bolt can be dodged, and cover stops it.
+- **Ranged** (a spit): the creature plays its `ranged` clip, then fires a server bolt from its mouth at `Speed` m/s, out to `Reach` m. A bolt can be dodged, and cover stops it. In the open world a spit, like every open-world NPC's ranged attack, does half its damage (`open_world_npc_ranged_damage_scale`, [Professions](PROFESSIONS.md)); in a dungeon instance it is whole.
 - **Shot** (a humanoid's): the NPC is armed for `Windup` seconds, and its next shot carries the special. Every pellet of a shotgun counts, and so does a melee blow. `Radius` splashes it onto others near where it lands.
 
 Every tell is also sent to clients as a field action, `npc:<Id>`, drawn from `action_looks.ini`.

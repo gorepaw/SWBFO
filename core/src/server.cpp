@@ -3717,6 +3717,14 @@ void GameServer::fire_npc(Npc& shooter, const Shot& shot) {
         return;
     }
     WeaponDef weapon = *def;
+    // Open-world NPCs' guns hit lighter (open_world_npc_ranged_damage_scale,
+    // bug report 206): the bolt, its fall-off and its blast, before an armed
+    // special builds on it.
+    if (const double scale = npc_ranged_scale(); scale != 1.0) {
+        weapon.damage *= scale;
+        if (weapon.damage_final >= 0) weapon.damage_final *= scale;
+        weapon.explosion_damage *= scale;
+    }
     // An armed special (arm_npc_special) rides on this shot: harder, and
     // its states where it lands (each pellet).
     std::shared_ptr<const BoltSpecial> special;
