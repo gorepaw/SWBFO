@@ -1976,8 +1976,30 @@ func _sync_statistics(client: Object) -> void:
 	}
 
 
+# The quest to track when the tracked one is gone (completed, abandoned,
+# failed) or none was yet (on joining): the one whose step's place is nearest
+# us (flat distance to the waypoint the tracker reads its distance from; a step
+# on another planet has none), then those without a place, each in log order
+# (bug report 171). Only ever the automatic pick: a quest chosen with Track
+# stays tracked while it's active. "" when there are none.
+func _nearest_quest(active: Array, own: Vector3) -> String:
+	var best := ""
+	var best_distance := INF
+	for q: Dictionary in active:
+		if not q.has("waypoint"):
+			continue
+		var at: Vector3 = q["waypoint"]
+		var d := Vector2(at.x - own.x, at.z - own.z).length_squared()
+		if d < best_distance:
+			best_distance = d
+			best = str(q["id"])
+	if best != "":
+		return best
+	return str(active[0]["id"]) if not active.is_empty() else ""
+
+
 # The quest journal into the quest screen; tracks a quest that's new, or
-# the first when the tracked one is gone.
+# the nearest one when the tracked one is gone.
 func _sync_quests(client: Object) -> Dictionary:
 	var quests: Dictionary = ClientLists.dict(client, &"get_quests")
 	var active: Array = quests.get("active", [])
@@ -1988,7 +2010,7 @@ func _sync_quests(client: Object) -> Dictionary:
 		if not _known_quests.is_empty() and not _known_quests.has(id):
 			_tracked = id
 	if not ids.has(_tracked):
-		_tracked = str(active[0]["id"]) if not active.is_empty() else ""
+		_tracked = _nearest_quest(active, client.get_presented()["position"])
 	_known_quests = ids if not ids.is_empty() else {"": true}
 	if _quest_screen != null:
 		_quest_screen.active = active
