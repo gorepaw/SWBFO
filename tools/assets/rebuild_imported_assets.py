@@ -420,13 +420,18 @@ def plan(bf2, swg, scratch):
                     a = sv["Area"].split()
                     city += ["--site", sv["Name"], a[0], a[1], a[2]]
                 hubs.append(sites)
+        flora = [tool("swgtool"), "export-flora", swg, prefix, "--trn", "terrain/%s.trn" % slug]
         for h in hubs:
             city += ["--hub", h]
             # Trails its hub files lay: level pads for what we place where
             # the ground has no flat (Dathomir's Quarantine Zone camps, IG-88's
             # compound on Lok), or ways up where the ground walls a place in.
+            # Those with Flora = no are bare (no trees on a ship's pad: the
+            # Trade Outpost's on Dathomir).
             if all_sections(h, "trail"):
                 bake += ["--trails", h]
+            if any(t.get("Flora") == "no" for t in all_sections(h, "trail")):
+                flora += ["--trails", h]
         steps[bake_at] = Step("planets", "bake " + slug, bake)
         steps.append(Step("planets", "city " + slug, city))
         steps.append(Step("planets", "people " + slug, [tool("swgtool"), "export-people", swg, prefix, "--hub", hub,
@@ -435,8 +440,7 @@ def plan(bf2, swg, scratch):
         # .flora.json, the models and sprites in <prefix>_flora/, and the
         # trees and rocks the server collides with (<prefix>.trees). After the
         # city: nothing grows in its buildings.
-        steps.append(Step("planets", "flora " + slug, [tool("swgtool"), "export-flora", swg, prefix, "--trn",
-                                                       "terrain/%s.trn" % slug]))
+        steps.append(Step("planets", "flora " + slug, flora))
     # Instances' own worlds (docs/DUNGEONS.md, E1): a bake no planet has (a
     # void: Galaxies' dungeon1, where the Corvettes are) and its places, one
     # area per instance hub (its [hub] Center and Radius).

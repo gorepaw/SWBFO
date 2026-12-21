@@ -18,6 +18,7 @@
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/world.h"
 #include "test.h"
@@ -797,10 +798,51 @@ void test_darklighter_cave_closed(const std::filesystem::path& bake) {
     CHECK(cave.walks_to(guard, Vec3{324, 37, -6756}, 200000));
 }
 
+// Dathomir's Trade Outpost has room for two landing pads by its starport,
+// both walked to from it: the valley floor south of the outpost, levelled
+// and cleared of its trees (dathomir_trade_outpost.ini's [trail], Flora =
+// no), takes the large one, and a small one stays 400 m out west. Before,
+// the mountainside, the water, the valley's trees and the outpost's own slab
+// left one spot in reach (plan_starport_pads).
+void test_trade_outpost_pads(const std::filesystem::path& bake) {
+    if (!std::filesystem::exists(bake.string() + ".r32") || !std::filesystem::exists(map_collision_path(bake))) {
+        std::printf("(%s: not made here: the Trade Outpost's pads unchecked)\n", bake.filename().string().c_str());
+        return;
+    }
+    const std::vector<VehicleClass> ships = load_world_ships(repo_root() / "game" / "imported_assets" / "vehicles");
+    if (ships.empty()) {
+        std::printf("(no world ships made here: the Trade Outpost's pads unchecked)\n");
+        return;
+    }
+    const auto world = load_world(bake);
+    // Its starport's terminal (dathomir_trade_outpost.ini: 608.56 3099.92, 6.19 m).
+    const Vec3 starport{-608.56, 6.19, 3099.92};
+    const std::vector<ShipPad> pads = plan_starport_pads(*world, starport, ships);
+    double large_w = 0, large_l = 0;
+    starport_pad_size(ships, true, large_w, large_l);
+    for (const ShipPad& pad : pads) {
+        std::printf("Trade Outpost pad at %.0f %.0f (%.1f m), %.0f m out, %s\n", -pad.position.x, pad.position.z,
+                    pad.position.y, std::hypot(pad.position.x - starport.x, pad.position.z - starport.z),
+                    pad.half_width >= large_w - 1e-6 ? "large" : "small");
+    }
+    CHECK(pads.size() >= 2);
+    Battlefield around;
+    around.min_x = starport.x - 500, around.max_x = starport.x + 500;
+    around.min_z = starport.z - 500, around.max_z = starport.z + 500;
+    const NavGrid walk(*world, around);
+    bool levelled = false;
+    for (const ShipPad& pad : pads) {
+        CHECK(pad_walked_to(walk, starport, pad, 200000));
+        levelled = levelled || (std::hypot(-pad.position.x - 614, pad.position.z - 2950) < 25 && pad.half_width >= large_w - 1e-6);
+    }
+    CHECK(levelled);
+}
+
 int main() {
     try {
         test_worlds_in_bounds();
         test_darklighter_cave_closed(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
+        test_trade_outpost_pads(repo_root() / "game" / "imported_assets" / "terrain" / "dathomir");
         test_port_range();
         test_starships_between_planets();
         test_instances();

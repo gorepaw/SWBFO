@@ -1767,6 +1767,22 @@ void fit_to_objects(TerrainGrid& grid, const std::vector<GroundMark>& marks, Obj
     }
 }
 
+double trail_distance(const TerrainTrail& trail, double x, double z) {
+    double best = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < trail.points.size(); ++i) {
+        const auto& a = trail.points[i];
+        const auto& b = trail.points[std::min(i + 1, trail.points.size() - 1)];
+        const double ex = b[0] - a[0], ez = b[1] - a[1], length2 = ex * ex + ez * ez;
+        const double t = length2 > 1e-12 ? std::clamp(((x - a[0]) * ex + (z - a[1]) * ez) / length2, 0.0, 1.0) : 0.0;
+        best = std::min(best, std::hypot(a[0] + ex * t - x, a[1] + ez * t - z));
+    }
+    return best;
+}
+
+double trail_bed_half(const TerrainTrail& trail, double spacing) {
+    return trail.width * 0.5 + spacing * std::numbers::sqrt2;
+}
+
 void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, TrailLay& lay) {
     const int n = int(grid.samples);
     const double s = grid.spacing;
@@ -1818,7 +1834,7 @@ void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, Trai
         // Its bed: each sample within half its width (and a sample's
         // diagonal, so the ground between samples is level too) at the
         // height of the nearest stop.
-        const double half = trail.width * 0.5 + s * std::numbers::sqrt2;
+        const double half = trail_bed_half(trail, s);
         double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
         for (const Stop& p : line) x0 = std::min(x0, p.x), x1 = std::max(x1, p.x), z0 = std::min(z0, p.z), z1 = std::max(z1, p.z);
         const int c0 = std::max(0, int(std::ceil((x0 - half - grid.origin_x) / s)));

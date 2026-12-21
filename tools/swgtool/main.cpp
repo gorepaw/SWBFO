@@ -82,7 +82,7 @@ files byte-identical to the reference's are read.
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
                        [--fit-objects <path.ws>] [--trails <hub.ini>]... [--void <height>]
-  swgtool export-flora <dir> <bake_prefix> --trn <path.trn>
+  swgtool export-flora <dir> <bake_prefix> --trn <path.trn> [--trails <hub.ini>]...
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
   swgtool ground-preview <dir> <bake_prefix> --trn <path.trn>
@@ -1084,6 +1084,42 @@ std::vector<GroundMark> ground_marks(TreLibrary& library, const std::vector<Snap
     return marks;
 }
 
+// The [trail]s in hub files (a town's, a Legacy site's): Points = x z[ y],
+// x z[ y], ... (Galaxies x z; y pins its height there), Width, and
+// optionally Bank (degrees) and Reach (meters): how steep and how far out
+// the land beside it is banked (default 35, 60), and Flora = no (nothing
+// grows on its bed: export-flora).
+std::vector<TerrainTrail> read_trails(const std::vector<std::string>& trail_files) {
+    std::vector<TerrainTrail> trails;
+    for (const std::string& trails_path : trail_files) {
+        const swbfo::core::Ini sites = swbfo::core::Ini::load(trails_path);
+        for (const swbfo::core::Ini::Section& section : sites.sections()) {
+            if (section.name != "trail") continue;
+            TerrainTrail trail;
+            std::istringstream points(section.get("Points").value_or(""));
+            std::string point;
+            while (std::getline(points, point, ',')) {
+                std::istringstream fields(point);
+                std::array<double, 3> p{0, 0, std::numeric_limits<double>::quiet_NaN()};
+                if (!(fields >> p[0] >> p[1])) {
+                    throw std::runtime_error(trails_path + ": a [trail]'s Points are x z[ y], comma-separated");
+                }
+                if (double y = 0; fields >> y) p[2] = y;
+                trail.points.push_back(p);
+            }
+            if (const auto width = section.get("Width")) trail.width = std::stod(*width);
+            if (const auto bank = section.get("Bank")) trail.bank_degrees = std::stod(*bank);
+            if (const auto reach = section.get("Reach")) trail.reach = std::stod(*reach);
+            if (const auto flora = section.get("Flora")) trail.flora = *flora != "no";
+            if (trail.points.size() < 2) {
+                throw std::runtime_error(trails_path + ": a [trail] needs two Points or more");
+            }
+            trails.push_back(std::move(trail));
+        }
+    }
+    return trails;
+}
+
 int cmd_bake_terrain(const std::vector<std::string>& args) {
     const std::string trn = option(args, "--trn");
     const auto center = std::find(args.begin(), args.end(), "--center");
@@ -1123,38 +1159,9 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
                                  fit.used, fit.marks, fit.spans_used, fit.spans, fit.ends, fit.raised, fit.lowered,
                                  fit.landed, fit.cut, fit.ramped);
     }
-    // Trails the [trail]s in hub files name (a town's, a Legacy site's):
-    // Points = x z[ y], x z[ y], ... (Galaxies x z; y pins its height
-    // there), Width, and optionally Bank (degrees) and Reach (meters): how
-    // steep and how far out the land beside it is banked (default 35, 60).
-    // --trails repeats.
+    // Trails the [trail]s in hub files name (read_trails). --trails repeats.
     if (const std::vector<std::string> trail_files = options(args, "--trails"); !trail_files.empty()) {
-        std::vector<TerrainTrail> trails;
-        for (const std::string& trails_path : trail_files) {
-            const swbfo::core::Ini sites = swbfo::core::Ini::load(trails_path);
-            for (const swbfo::core::Ini::Section& section : sites.sections()) {
-                if (section.name != "trail") continue;
-                TerrainTrail trail;
-                std::istringstream points(section.get("Points").value_or(""));
-                std::string point;
-                while (std::getline(points, point, ',')) {
-                    std::istringstream fields(point);
-                    std::array<double, 3> p{0, 0, std::numeric_limits<double>::quiet_NaN()};
-                    if (!(fields >> p[0] >> p[1])) {
-                        throw std::runtime_error(trails_path + ": a [trail]'s Points are x z[ y], comma-separated");
-                    }
-                    if (double y = 0; fields >> y) p[2] = y;
-                    trail.points.push_back(p);
-                }
-                if (const auto width = section.get("Width")) trail.width = std::stod(*width);
-                if (const auto bank = section.get("Bank")) trail.bank_degrees = std::stod(*bank);
-                if (const auto reach = section.get("Reach")) trail.reach = std::stod(*reach);
-                if (trail.points.size() < 2) {
-                    throw std::runtime_error(trails_path + ": a [trail] needs two Points or more");
-                }
-                trails.push_back(std::move(trail));
-            }
-        }
+        const std::vector<TerrainTrail> trails = read_trails(trail_files);
         TrailLay lay;
         lay_trails(grid, trails, lay);
         std::cerr << std::format("trails: {} laid, {} samples on their beds, {} banked\n", trails.size(), lay.laid,
@@ -2287,7 +2294,7 @@ std::pair<float, float> drawn_trunk(const StaticMesh& mesh, float at) {
 int cmd_export_flora(const std::vector<std::string>& args) {
     const std::string trn = option(args, "--trn");
     if (args.size() < 2 || trn.empty()) {
-        std::cerr << "usage: swgtool export-flora <dir> <bake_prefix> --trn <path.trn>\n";
+        std::cerr << "usage: swgtool export-flora <dir> <bake_prefix> --trn <path.trn> [--trails <hub.ini>]...\n";
         return 2;
     }
     const std::filesystem::path prefix = args[1];
@@ -2358,6 +2365,30 @@ int cmd_export_flora(const std::vector<std::string>& args) {
                         }
                     }
                 }
+            }
+        }
+    }
+    // Nor on the bed of a trail with Flora = no (a pad levelled for a ship
+    // in a wood: Dathomir's Trade Outpost).
+    std::vector<TerrainTrail> bare;
+    for (TerrainTrail& t : read_trails(options(args, "--trails"))) {
+        if (!t.flora) bare.push_back(std::move(t));
+    }
+    size_t bared = 0;
+    for (const TerrainTrail& t : bare) {
+        const double half = trail_bed_half(t, spacing);
+        double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+        for (const auto& p : t.points) x0 = std::min(x0, p[0]), x1 = std::max(x1, p[0]), z0 = std::min(z0, p[1]), z1 = std::max(z1, p[1]);
+        const int c0 = std::max(0, int(std::ceil((x0 - half - origin_x) / spacing)));
+        const int c1 = std::min(samples - 1, int(std::floor((x1 + half - origin_x) / spacing)));
+        const int r0 = std::max(0, int(std::ceil((z0 - half - origin_z) / spacing)));
+        const int r1 = std::min(samples - 1, int(std::floor((z1 + half - origin_z) / spacing)));
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                if (trail_distance(t, origin_x + c * spacing, origin_z + r * spacing) > half) continue;
+                uint8_t* at = &out[(size_t(r) * size_t(samples) + size_t(c)) * flora_kinds];
+                if (std::any_of(at, at + flora_kinds, [](uint8_t v) { return v != 255; })) ++bared;
+                std::fill(at, at + flora_kinds, uint8_t(255));
             }
         }
     }
@@ -2569,7 +2600,7 @@ int cmd_export_flora(const std::vector<std::string>& args) {
             h ^= h >> 31;
             return double(h >> 11) / double(1ull << 53);
         };
-        size_t trees_cleared = 0;
+        size_t trees_cleared = 0, trees_bared = 0;
         const int64_t tx0 = int64_t(std::ceil(origin_x / tile)), tx1 = int64_t(std::floor((origin_x + extent) / tile)) - 1;
         const int64_t tz0 = int64_t(std::ceil(origin_z / tile)), tz1 = int64_t(std::floor((origin_z + extent) / tile)) - 1;
         for (int64_t tz = tz0; tz <= tz1; ++tz) {
@@ -2602,6 +2633,14 @@ int cmd_export_flora(const std::vector<std::string>& args) {
                     continue;
                 }
                 const double scale = pick->min_scale + (pick->max_scale - pick->min_scale) * roll(tx, tz, 4);
+                // Nor one whose trunk reaches onto a bare trail's bed.
+                const double trunk = trunks.models[size_t(pick->model)].radius * scale;
+                if (std::any_of(bare.begin(), bare.end(), [&](const TerrainTrail& t) {
+                        return trail_distance(t, x, z) < trail_bed_half(t, spacing) + trunk;
+                    })) {
+                    ++trees_bared;
+                    continue;
+                }
                 const int i = int(std::floor(x / trunks.cell)) - trunks.cell_x0;
                 const int j = int(std::floor(z / trunks.cell)) - trunks.cell_z0;
                 if (i < 0 || j < 0 || i >= trunks.cells_w || j >= trunks.cells_h) continue;
@@ -2620,9 +2659,9 @@ int cmd_export_flora(const std::vector<std::string>& args) {
         }
         swbfo::core::save_flora_trunks(swbfo::core::flora_trunks_path(prefix), trunks);
         std::cerr << std::format("  {} trees and rocks ({} models, {} with a trunk), {} samples and {} trees "
-                                 "cleared near buildings -> {}\n",
+                                 "cleared near buildings, {} samples and {} trees on bare trails -> {}\n",
                                  trunks.instances.size(), trunks.models.size(), solid_models, cleared, trees_cleared,
-                                 swbfo::core::flora_trunks_path(prefix).string());
+                                 bared, trees_bared, swbfo::core::flora_trunks_path(prefix).string());
         for (const auto& m : trunks.models) {
             std::cerr << std::format("    {:44} trunk {:.2f} m, {:.1f} m high\n", m.name, m.radius, m.height);
         }

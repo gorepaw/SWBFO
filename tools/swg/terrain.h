@@ -408,7 +408,16 @@ struct TerrainTrail {
     double width = 6;
     double bank_degrees = std::numeric_limits<double>::quiet_NaN();
     double reach = std::numeric_limits<double>::quiet_NaN();
+    // False (Flora = no): nothing grows on its bed, no ground cover and no
+    // tree or rock (swgtool export-flora --trails): a pad levelled for a
+    // ship in a wood (Dathomir's Trade Outpost).
+    bool flora = true;
 };
+// How far (x, z) is from a trail's line, and the half width of its bed (as
+// lay_trails lays it on samples `spacing` apart: half its width and a
+// sample's diagonal).
+double trail_distance(const TerrainTrail& trail, double x, double z);
+double trail_bed_half(const TerrainTrail& trail, double spacing);
 struct TrailLay {
     double degrees = 30, bank_degrees = 35, reach = 60;
     size_t laid = 0, banked = 0;  // samples set to a trail's bed, and moved by its banks

@@ -436,6 +436,14 @@ void test_trail() {
     CHECK(near(rims.sample_world(-40, -26), 0, 0.01) && near(rims.sample_world(-40, -20), 0, 0.01));
     CHECK(near(rims.sample_world(40, -20), 20 - bank * 18, 0.01));
     CHECK(rims.sample_world(40, -15) > 1);
+
+    // How far a point is from a trail's line (a bare trail's bed, Flora =
+    // no, is cleared by it in export-flora), and its bed's half width: half
+    // its width and a sample's diagonal, as laid above.
+    CHECK(near(trail_distance(gentle, 40, -37), 3, 1e-9) && near(trail_distance(gentle, 0, -40), 10, 1e-9) &&
+          near(trail_distance(gentle, 83, -36), 5, 1e-9));
+    CHECK(near(trail_bed_half(gentle, 4), 1 + 4 * std::sqrt(2.0), 1e-9));
+    CHECK(gentle.flora);
 }
 
 } // namespace
