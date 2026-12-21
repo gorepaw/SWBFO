@@ -3049,9 +3049,21 @@ func _update_person(id: int, state: Dictionary) -> void:
 # or Ewok's), played once and held at its end. Where it has neither, or its
 # "die" leaves it on its feet (the Cu Pa's, the blurrg's and the kwi's are a
 # stagger), it stops where it is and rolls onto its side over
-# CORPSE_ROLL_TIME, its middle staying over where it fell (its loot beam's
-# spot) and its lowest point on the ground.
+# CORPSE_ROLL_TIME.
+#
+# Either way its drawn body ends with its middle over where it fell (its
+# corpse's position: its loot beam's and loot prompt's spot) and its low on
+# the ground (bug report 185's follow-up). The exports' falls leave bodies
+# wherever they end: the bantha's 39 cm into the ground and its middle 1.5 m
+# to one side, a krayt dragon's 87 cm in and 8.6 m off, an AT-AT's 9 m off,
+# and a mite's, a slice hound's or an R2's 0.3 to 0.6 m into it; of 241
+# kinds, 106 sank over 5 cm and 183 ended over 30 cm off their spot. So the
+# body as its clip leaves it is measured once a clip (_clip_end_box: its
+# skin's points posed at the clip's end), and moved so: lying, eased in as
+# the clip plays; rolled, as it rolls. Where there's no clip to measure (none,
+# or no skin), the body as it stood is.
 const CORPSE_ROLL_TIME := 0.6  # s
+const CORPSE_BLEND := 0.25    # s: the death clip blended in from what it was doing
 
 
 func _lay_dead(id: int, person: Dictionary, model: Node3D, player: AnimationPlayer) -> void:
@@ -3061,7 +3073,7 @@ func _lay_dead(id: int, person: Dictionary, model: Node3D, player: AnimationPlay
 		# (Once: held at its end, not begun again when it's played out.)
 		if clip != "" and player.assigned_animation != clip:
 			player.get_animation(clip).loop_mode = Animation.LOOP_NONE
-			player.play(clip, 0.25)
+			player.play(clip, CORPSE_BLEND)
 		elif clip == "" and player.is_playing():
 			player.pause()  # (its walk or idle, stopped where it is)
 		player.speed_scale = 1.0
@@ -3071,21 +3083,32 @@ func _lay_dead(id: int, person: Dictionary, model: Node3D, player: AnimationPlay
 		# (Rolled one way or the other, by who it is.)
 		person["dead_roll"] = 0.0 if lies else (1.0 if id % 2 == 0 else -1.0)
 	person["dead_s"] = float(person["dead_s"]) + _delta
+	var dead_s := float(person["dead_s"])
 	var yaw := model.rotation.y
 	var side := float(person["dead_roll"])
+	# Its body as the clip leaves it (in its own space), else as it stood.
 	var box: AABB = person.get("body", AABB())
+	var end := _clip_end_box(model, player, clip) if clip != "" else AABB()
+	if end.size != Vector3.ZERO:
+		box = end
 	var roll := 0.0
 	var shift := Vector3.ZERO
-	if side != 0.0 and box.size != Vector3.ZERO:
-		roll = side * PI * 0.5 * smoothstep(0.0, 1.0, float(person["dead_s"]) / CORPSE_ROLL_TIME)
-		# (Its body as it stood, in its own space: rolled about its feet, then
-		# moved back under its middle and up off the ground.)
+	if box.size != Vector3.ZERO and (side != 0.0 or end.size != Vector3.ZERO):
+		if side != 0.0:
+			roll = side * PI * 0.5 * smoothstep(0.0, 1.0, dead_s / CORPSE_ROLL_TIME)
+		# (Moved in step with its fall, which takes it from where it stood to
+		# where the clip ends; rolling, raised as it turns, so no corner of it
+		# goes under on the way.)
+		var length := player.get_animation(clip).length if clip != "" else 0.0
+		var settle := smoothstep(0.0, 1.0, dead_s / maxf(length + CORPSE_BLEND, CORPSE_ROLL_TIME))
+		# (Rolled about its feet, then moved so its middle's over its spot and
+		# its low on the ground.)
 		var turn := Basis(Vector3(0, 0, 1), roll)
 		var low := INF
 		for i in 8:
 			low = minf(low, (turn * box.get_endpoint(i)).y)
-		var middle := box.get_center()
-		shift = Vector3(middle.x - (turn * middle).x, box.position.y - low, 0.0)
+		var middle := turn * box.get_center()
+		shift = Vector3(-middle.x * settle, -low * (settle if side == 0.0 else 1.0), -middle.z * settle)
 	# (How far out to feel the ground: about half its length and breadth.)
 	var reach := Vector2(0.4, 0.9)
 	if box.size != Vector3.ZERO:
@@ -3181,6 +3204,125 @@ func _ground_fit(at: Vector3, yaw: float, reach: Vector2) -> Array:
 			y = maxf(y, heights[0] + heights[i] - plane)
 		return [at, tilt, y]
 	return [at, Quaternion.IDENTITY, at.y]
+
+
+# The drawn body as `clip` leaves it at its end, in its model's own space
+# (unscaled): its skin's points (a sample, at most END_POINTS), posed with
+# the clip's last frame over its skeleton's rest, boxed from the 1st to the
+# 99th percentile each way, so a tuft of fur or a toe through the ground
+# doesn't hold the whole body up or count it far off (_lay_dead). An empty
+# box with nothing to measure (no skeleton, no skin). Worked out once a
+# clip, its look's every body sharing it.
+const END_POINTS := 2000
+
+
+static func _clip_end_box(model: Node3D, player: AnimationPlayer, clip: String) -> AABB:
+	var anim := player.get_animation(clip)
+	if anim.has_meta(&"end_box"):
+		return anim.get_meta(&"end_box")
+	var box := AABB()
+	var skeletons := model.find_children("*", "Skeleton3D", true, false)
+	var skeleton: Skeleton3D = null if skeletons.is_empty() else skeletons[0] as Skeleton3D
+	if skeleton != null:
+		# Its bones' poses at the clip's end: its tracks' last values, over the rest.
+		var count := skeleton.get_bone_count()
+		var moved: Array[Vector3] = []
+		var turned: Array[Quaternion] = []
+		var sized: Array[Vector3] = []
+		for b in count:
+			var rest := skeleton.get_bone_rest(b)
+			moved.append(rest.origin)
+			turned.append(rest.basis.get_rotation_quaternion())
+			sized.append(rest.basis.get_scale())
+		for t in anim.get_track_count():
+			var bone := skeleton.find_bone(str(anim.track_get_path(t).get_concatenated_subnames()))
+			if bone < 0 or anim.track_get_key_count(t) == 0:
+				continue
+			match anim.track_get_type(t):
+				Animation.TYPE_POSITION_3D:
+					moved[bone] = anim.position_track_interpolate(t, anim.length)
+				Animation.TYPE_ROTATION_3D:
+					turned[bone] = anim.rotation_track_interpolate(t, anim.length)
+				Animation.TYPE_SCALE_3D:
+					sized[bone] = anim.scale_track_interpolate(t, anim.length)
+		var posed: Array[Transform3D] = []
+		posed.resize(count)
+		var todo := skeleton.get_parentless_bones()
+		while not todo.is_empty():
+			var b := todo[todo.size() - 1]
+			todo.remove_at(todo.size() - 1)
+			var parent := skeleton.get_bone_parent(b)
+			var own := Transform3D(Basis(turned[b]) * Basis.from_scale(sized[b]), moved[b])
+			posed[b] = (posed[parent] if parent >= 0 else Transform3D()) * own
+			todo.append_array(skeleton.get_bone_children(b))
+		# Its skin's points, skinned with those poses.
+		var surfaces: Array = []  # [its mesh instance, its arrays]
+		var total := 0
+		for node: Node in model.find_children("*", "MeshInstance3D", true, false):
+			var mi := node as MeshInstance3D
+			if mi.skin == null or mi.mesh == null:
+				continue
+			for s in mi.mesh.get_surface_count():
+				var arrays := mi.mesh.surface_get_arrays(s)
+				if arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_BONES] == null \
+						or arrays[Mesh.ARRAY_WEIGHTS] == null:
+					continue
+				surfaces.append([mi, arrays])
+				total += (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		var every := maxi(1, ceili(float(total) / END_POINTS))
+		var xs := PackedFloat32Array()
+		var ys := PackedFloat32Array()
+		var zs := PackedFloat32Array()
+		var binds_of := {}  # mesh instance -> its binds, posed
+		for surface: Array in surfaces:
+			var mi: MeshInstance3D = surface[0]
+			var arrays: Array = surface[1]
+			if not binds_of.has(mi):
+				binds_of[mi] = _end_binds(model, mi, skeleton, posed)
+			var binds: Array[Transform3D] = binds_of[mi]
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			if points.is_empty():
+				continue
+			var per := joints.size() / points.size()
+			for v in range(0, points.size(), every):
+				var at := Vector3.ZERO
+				for k in per:
+					var w := weights[v * per + k]
+					var j := joints[v * per + k]
+					if w > 0.0 and j < binds.size():
+						at += (binds[j] * points[v]) * w
+				xs.append(at.x)
+				ys.append(at.y)
+				zs.append(at.z)
+		if xs.size() >= 8:
+			xs.sort()
+			ys.sort()
+			zs.sort()
+			var low := xs.size() / 100
+			var high := xs.size() - 1 - low
+			box = AABB(Vector3(xs[low], ys[low], zs[low]), Vector3(xs[high] - xs[low], ys[high] - ys[low], zs[high] - zs[low]))
+	anim.set_meta(&"end_box", box)
+	return box
+
+
+# _clip_end_box's skin binds of `mi`, with its bones at `posed` (its
+# skeleton's space), into its model's own space.
+static func _end_binds(model: Node3D, mi: MeshInstance3D, skeleton: Skeleton3D, posed: Array[Transform3D]) -> Array[Transform3D]:
+	var to_model := Transform3D()
+	var up: Node = mi
+	while up != model and up is Node3D:
+		to_model = (up as Node3D).transform * to_model
+		up = up.get_parent()
+	var binds: Array[Transform3D] = []
+	var skin := mi.skin
+	for i in skin.get_bind_count():
+		var bone := skin.get_bind_bone(i)
+		if bone < 0:
+			bone = skeleton.find_bone(skin.get_bind_name(i))
+		binds.append(to_model * (posed[bone] if bone >= 0 and bone < posed.size() else Transform3D()) * skin.get_bind_pose(i))
+	return binds
 
 
 # Whether `clip`'s last frame has its body down (_lay_dead): its skeleton's

@@ -4,7 +4,11 @@ extends SceneTree
 # Cu Pa corpses stood on mid-stride or in their idle, a loot beam on them).
 # A bantha's export's "die" has it down, so that's played once and held. The
 # Cu Pa's "die" is a stagger on its feet: it plays that and rolls onto its
-# side, its middle staying over where it fell. Alive again, both stand. Run:
+# side. Either way its drawn body (skinned from its skeleton's pose once the
+# fall's done) lies with its middle over its corpse's spot and its low on the
+# ground (bug report 185's follow-up: the bantha's die left it 39 cm in the
+# ground and its middle 1.5 m to one side, the Cu Pa's middle 0.4 m off).
+# Alive again, both stand. Run:
 #   godot --headless --path game --script res://tests/creature_corpse_test.gd
 
 const GameSession = preload("res://scenes/game_session.gd")
@@ -45,6 +49,55 @@ func _body(model: Node3D) -> AABB:
 	return body
 
 
+# Its drawn body, world space, as skinned from its skeleton's pose now: boxed
+# from the 1st to the 99th percentile of its skin's points each way, as
+# game_session's _clip_end_box measures it.
+static func _drawn_box(model: Node3D) -> AABB:
+	var skeleton := model.find_child("Skeleton3D", true, false) as Skeleton3D
+	var xs := PackedFloat32Array()
+	var ys := PackedFloat32Array()
+	var zs := PackedFloat32Array()
+	for node: Node in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		var skin := mi.skin
+		if skin == null or mi.mesh == null or skeleton == null:
+			continue
+		var binds: Array[Transform3D] = []
+		for b in skin.get_bind_count():
+			var bone := skin.get_bind_bone(b)
+			if bone < 0:
+				bone = skeleton.find_bone(skin.get_bind_name(b))
+			binds.append(mi.global_transform * (skeleton.get_bone_global_pose(bone) if bone >= 0 else Transform3D())
+					* skin.get_bind_pose(b))
+		for s in mi.mesh.get_surface_count():
+			var arrays := mi.mesh.surface_get_arrays(s)
+			if arrays[Mesh.ARRAY_BONES] == null or arrays[Mesh.ARRAY_WEIGHTS] == null:
+				continue
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			if points.is_empty():
+				continue
+			var per := joints.size() / points.size()
+			for v in points.size():
+				var at := Vector3.ZERO
+				for k in per:
+					var w := weights[v * per + k]
+					if w > 0.0:
+						at += (binds[joints[v * per + k]] * points[v]) * w
+				xs.append(at.x)
+				ys.append(at.y)
+				zs.append(at.z)
+	if xs.size() < 8:
+		return AABB()
+	xs.sort()
+	ys.sort()
+	zs.sort()
+	var low := xs.size() / 100
+	var high := xs.size() - 1 - low
+	return AABB(Vector3(xs[low], ys[low], zs[low]), Vector3(xs[high] - xs[low], ys[high] - ys[low], zs[high] - zs[low]))
+
+
 func _creature(session: Node, id: int, name: String, rolls: bool) -> void:
 	var model := _load(name)
 	if model == null:
@@ -57,7 +110,6 @@ func _creature(session: Node, id: int, name: String, rolls: bool) -> void:
 			"body": _body(model)}
 	session._update_person(id, _state(true))
 	_check(player.assigned_animation == "idle", "%s alive stands idle (%s)" % [name, player.assigned_animation])
-	var stood := model.global_transform * _body(model).get_center()
 	_check(GameSession._clip_lies(model, player, "die") != rolls,
 			"%s's die %s" % [name, "leaves it standing" if rolls else "has it down"])
 	for i in 90:  # (a second and a half of frames)
@@ -68,11 +120,17 @@ func _creature(session: Node, id: int, name: String, rolls: bool) -> void:
 	if rolls:
 		_check(absf(absf(model.rotation.z) - PI * 0.5) < 0.01, "%s rolled onto its side (%.2f)" % [name, model.rotation.z])
 		_check(model.position.y > 5.0, "%s lifted off the ground as it lies (%.2f)" % [name, model.position.y])
-		var middle := model.global_transform * _body(model).get_center()
-		var off := Vector2(middle.x - stood.x, middle.z - stood.z).length()
-		_check(off < 0.05, "%s's middle over where it fell (%.2f m off)" % [name, off])
 	else:
 		_check(model.rotation.z == 0.0, "%s's own fall is left alone, not rolled" % name)
+	# (Its corpse is at (0, 5, 0), the ground there at 5 with no client.)
+	var drawn := _drawn_box(model)
+	var low := drawn.position.y - 5.0
+	_check(drawn.size != Vector3.ZERO and absf(low) < 0.06,
+			"%s's body lies on the ground, not in it or over it (its low %.3f m)" % [name, low])
+	var middle := drawn.get_center()
+	var off := Vector2(middle.x, middle.z).length()
+	_check(drawn.size != Vector3.ZERO and off < 0.10,
+			"%s's body's middle is over its corpse's spot, its loot beam's (%.2f m off)" % [name, off])
 	session._update_person(id, _state(true))
 	_check(player.assigned_animation == "idle" and model.rotation.z == 0.0 and model.position.y == 5.0,
 			"%s back alive (respawned) stands again" % name)
