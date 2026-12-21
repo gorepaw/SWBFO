@@ -72,7 +72,18 @@ const ANIM_SETS := {
 		CROUCH_RELOAD: &"human_bazooka_crouch_reload",
 	},
 }
-const CROUCH_WALK_SPEED := 3.5  # m/s the crouch walk plays at its own pace (ASSUMPTION, by eye)
+# m/s the crouch walk plays at its own pace, on a Battlefront body: its
+# dummyroot carries the body 1.94 m over its 0.9 s, and the planted foot goes
+# back at 2.15 m/s, forward and back alike (the clips' data). A Galaxies
+# species' copy (tools/retarget, shorter legs) steps 1.91 m/s. Both were 3.5
+# by eye, so at a crouch's 4.9 m/s (core MoveParams: 7 x 0.70) the legs
+# stepped 3.0 m/s and the body slid ahead of its feet (bug report 159).
+const CROUCH_WALK_SPEED := 2.15
+const SPECIES_CROUCH_WALK_SPEED := 1.91
+# The crouch walk sped up to this at most (a crouch's 4.9 m/s plays it 2.3 to
+# 2.6 times over, as Battlefront matched its clips to the move): the run's 1.5
+# held it at 3.2 m/s of steps.
+const CROUCH_MAX_RATE := 2.8
 # Swimming (deep water: state "swimming"): Galaxies' own clips, which
 # swgtool export-species adds to each species (Battlefront's soldiers don't
 # swim): stroking along, and treading water in place.
@@ -406,8 +417,15 @@ var _moves_wait := false     # its melee file loading for them
 # actions) lower the hips further than their legs bend, on every body: a
 # one-handed vertical slash stood 16 cm in the ground all through, Tatooine
 # jazz 26 cm, the bowie 53 cm. Off while swimming (the legs hang) and riding.
+#
+# `plant` (0..1) also brings the hips down that far toward putting the lowest
+# foot on the floor: a crouch on a body whose crouch clips lack the hips' drop
+# (Soldier._crouch_floats). The eyes (the Aimer's eye_local, first person's
+# camera) go with the hips.
 class Grounder extends SkeletonModifier3D:
 	const SLACK := 0.02  # m a foot may go under its rest height (a heel rolled onto its toe)
+	var plant := 0.0
+	var aimer: Aimer = null
 	var _root := -1
 	var _feet: Array[int] = []
 	var _floor := 0.0
@@ -430,9 +448,13 @@ class Grounder extends SkeletonModifier3D:
 		for bone in _feet:
 			low = minf(low, skeleton.get_bone_global_pose(bone).origin.y)
 		var sink := _floor - SLACK - low
-		if sink > 0.0:
+		if sink <= 0.0 and plant > 0.0:
+			sink = minf(0.0, _floor - low) * plant  # (down: the lowest foot over the floor)
+		if sink != 0.0:
 			var hips := skeleton.get_bone_global_pose(_root)
 			Aimer._set_global(skeleton, _root, Transform3D(hips.basis, hips.origin + Vector3.UP * sink))
+			if aimer != null and aimer.eye_local != Vector3.ZERO:
+				aimer.eye_local.y += sink
 
 
 # An astromech's charge arm (R2-D2's), out while it fires, over whatever its
@@ -755,7 +777,9 @@ func _init(scene: Node3D) -> void:
 		skeleton.add_child(_aimer)
 		_grounder = Grounder.new()
 		_grounder.setup(skeleton)
+		_grounder.aimer = _aimer
 		skeleton.add_child(_grounder)
+	_crouch_floats = _crouch_lacks_hips()
 	_hold_body_still()
 	if _player == null or not _player.has_animation(SHOOT):
 		return  # an older export without the firing clips: run and idle only
@@ -1171,6 +1195,8 @@ func _upper_body_paths() -> Array[NodePath]:
 
 # state: position, velocity, yaw, pitch, alive, reloading (SwbfoClient).
 func pose(state: Dictionary, delta: float) -> void:
+	if _grounder != null:
+		_grounder.plant = 0.0  # (crouched only: set with the posture below)
 	var alive := bool(state.get("alive", true))
 	if alive != _alive:
 		_alive = alive
@@ -1236,14 +1262,17 @@ func pose(state: Dictionary, delta: float) -> void:
 	# Galaxies' clips (stowed, melee) play at their own paces.
 	var galaxies := _style != "" and not _moves
 	var run_pace := (GALAXIES_BACK_SPEED if blend < 0.0 else _stowed_run_pace) if galaxies else RUN_SPEED
-	var crouch_pace := GALAXIES_CROUCH_SPEED if galaxies else CROUCH_WALK_SPEED
+	# (A body drawn bigger or smaller steps that much farther or shorter.)
+	var crouch_pace := (GALAXIES_CROUCH_SPEED if galaxies
+			else CROUCH_WALK_SPEED if _battlefront_body else SPECIES_CROUCH_WALK_SPEED) * maxf(0.25, model.scale.y)
 	var top_rate := GALAXIES_MAX_RATE if galaxies else 1.5
+	var crouch_top := GALAXIES_MAX_RATE if galaxies else CROUCH_MAX_RATE
 	for prefix: String in ["", "legs_"]:
 		_tree.set("parameters/%smove/blend_position" % prefix, blend)
 		_tree.set("parameters/%smove_speed/scale" % prefix, clampf(speed / run_pace, 0.6, top_rate) if speed > 0.5 else 1.0)
 		_tree.set("parameters/%scrouch_move/blend_position" % prefix, blend)
 		_tree.set("parameters/%scrouch_speed/scale" % prefix,
-				clampf(speed / crouch_pace, 0.6, top_rate) if speed > 0.5 else 1.0)
+				clampf(speed / crouch_pace, 0.6, crouch_top) if speed > 0.5 else 1.0)
 	_crouch = move_toward(_crouch, 1.0 if bool(state.get("crouched", false)) else 0.0, CROUCH_BLEND * delta)
 	# A slide (a perk's): down at once, gliding on a crouch, legs still and
 	# turned the way it goes (no crouch walk).
@@ -1256,6 +1285,10 @@ func pose(state: Dictionary, delta: float) -> void:
 			_leg_yaw = clampf(_signed_angle(facing, flat), -MAX_LEG_TURN, MAX_LEG_TURN)
 	for blend_node: String in ["posture", "legs_posture", "shoot_posture", "reload_clip"]:
 		_tree.set("parameters/%s/blend_amount" % blend_node, _crouch)
+	# A B1's crouch, its hips down to its feet (not while it rolls, dances or
+	# plays an action's clip, which put its legs where they want them).
+	if _grounder != null and _crouch_floats and not rolling:
+		_grounder.plant = _crouch * (1.0 - _perform) * (1.0 - _acting)
 	if _can_perform:
 		var style := str(state.get("performing", ""))
 		if style != "" and _perform_clip != null:
@@ -1454,6 +1487,30 @@ func _hold_body_still() -> void:
 			var whole_body := path.get_subname_count() > 0 and str(path.get_subname(0)) == "dummyroot"
 			if whole_body and clip.track_get_type(track) == Animation.TYPE_POSITION_3D:
 				clip.remove_track(track)
+
+
+# The B1 battle droid's bodies (cis_inf_bdroid and its recolours: the
+# engineer, marine, pilot, rocketeer and sniper droids; the MagnaGuard's and
+# the Imperial officer's too) were exported with crouch clips that have no
+# track for the hips ("root"), so crouched the hips stayed at their rest
+# height, 1.16 m, where Battlefront's crouch puts them at 0.67 m still and
+# 0.90 m walking: the body hung with its feet 0.5 m off the ground crouched
+# still and 0.3 m crouch-walking, bobbing between the two as it started and
+# stopped, and rose when it crouched (bug report 159). Such a body's crouch
+# plants its lowest foot on the floor instead (Grounder.plant).
+func _crouch_lacks_hips() -> bool:
+	if _player == null or _skeleton == null or _skeleton.find_bone("root") < 0:
+		return false
+	for clip_name: StringName in [CROUCH_IDLE, CROUCH_WALK]:
+		if not _player.has_animation(clip_name):
+			return false
+		var clip := _player.get_animation(clip_name)
+		for track in clip.get_track_count():
+			var path := clip.track_get_path(track)
+			if clip.track_get_type(track) == Animation.TYPE_POSITION_3D and path.get_subname_count() > 0 \
+					and str(path.get_subname(0)) == "root":
+				return false
+	return true
 
 
 # A Battlefront body's own ride poses (a bot's soldier suit: the "override:"
@@ -1924,6 +1981,7 @@ func eye() -> Vector3:
 static var _weapon_models := {}  # model path -> template (null: none there)
 var _bare := false  # its weapon has no model (Model = none): its hands are empty
 var _battlefront_body := false  # one of Battlefront's own bodies (a bodysuit), not a Galaxies species'
+var _crouch_floats := false     # its crouch clips don't lower its hips (_crouch_lacks_hips)
 var _weapon_path := "<baked>"    # what it holds: "" or "<baked>" the model's own (the E-11 it was exported with)
 var _weapon: Node3D              # the weapon it holds in place of that, if any
 
