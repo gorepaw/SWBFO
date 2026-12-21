@@ -1259,6 +1259,20 @@ func is_scanner_active() -> bool:
 	return _scanner != null and _scanner.active
 
 
+# What's at the bottom that the scanner's panels keep clear of (the
+# companion's frame, the chat: Rect2s in pixels), and where those panels
+# began when last drawn (pixels; 0: not shown). Bug report 149.
+func set_scanner_covers(covers: Array) -> void:
+	if _hub_hud != null:
+		_hub_hud.scanner_covers = covers
+
+
+func scanner_cover_top() -> float:
+	if _hub_hud == null or not _hub_hud.is_visible_in_tree() or _hub_hud.scanner.is_empty():
+		return 0.0
+	return _hub_hud.scanner_top
+
+
 # The scanner as the input sends it (MoveInput::scanner): 0 away, else 1 +
 # its mode (MultiScanner3D.MODES), held in the hand instead of the weapon.
 func scanner_code() -> int:

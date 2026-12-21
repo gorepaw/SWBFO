@@ -37,6 +37,9 @@ var dock_width := WIDTH
 var _edit: LineEdit
 var _open := false
 var _caret := 0.0
+# The box as last drawn (pixels); empty when nothing was: the resource
+# scanner's panels keep clear of it (bug report 149, drawn_rect()).
+var _drawn := Rect2()
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -59,6 +62,14 @@ func _init(shared_art: RefCounted = null) -> void:
 
 func is_open() -> bool:
 	return _open
+
+
+# Where the box is on screen while it shows (not docked beside a gambling
+# table, which fills the right side); empty: not shown.
+func drawn_rect() -> Rect2:
+	if docked or not is_visible_in_tree():
+		return Rect2()
+	return _drawn
 
 
 func open() -> void:
@@ -139,6 +150,7 @@ func _alpha(line: Dictionary) -> float:
 
 
 func _paint() -> void:
+	_drawn = Rect2()
 	var shown: Array = []
 	var most := KEEP if docked else (SHOWN_OPEN if _open else SHOWN)
 	for i in range(_lines.size() - 1, -1, -1):
@@ -176,6 +188,7 @@ func _paint() -> void:
 	if docked:
 		height = size.y - 28 * u
 	var box := Rect2(Vector2(size.x - width - 14 * u, size.y - height - 14 * u), Vector2(width, height))
+	_drawn = box
 	draw_rect(box.grow(-2 * u), Color(0.02, 0.03, 0.05, 0.55 * box_alpha))
 	frame(box, "border_3_pieces", Color(1, 1, 1, box_alpha))
 	var x := box.position.x + 12 * u

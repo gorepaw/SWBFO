@@ -24,6 +24,11 @@ const PAINTED := 35.0  # a Galaxies icon's side (units): most of the slot, as in
 const PET_W := 160.0
 const PET_LEFT := 190.0
 const PET_GAP := 10.0
+# ... and while the resource scanner is out (bug report 149): smaller, its
+# name and health only, at PET_LEFT on the bottom, so the scanner's panels
+# can sit low beside it.
+const PET_W_SMALL := 112.0
+const PET_H_SMALL := 26.0
 # Where the HUD's radar sits (Bf2Hud, by eye at 16:9 and 4:3): its center a
 # share of the screen's width from the left, its edge a share of the height
 # from that; the effects keep left of it, down to EFFECTS_BOTTOM.
@@ -45,6 +50,14 @@ var channel := {}            # {name, progress (0..1)}; empty: none
 var hint := ""               # e.g. "Aim at an ally: Z heals" (the last ability used, or a target prompt)
 var performing := false
 var prompt_up := false       # the hub's "Press E to ..." bar (hub_hud's tooltip, size.y - 92u, 26u tall) is up
+# The resource scanner is out (bug report 149): the slots aren't drawn and the
+# companion's frame is small at the left, the scanner's panels taking the
+# bottom middle. `cover_top`: where those panels begin (pixels; 0: not
+# drawn), the hints and "Performing" going over them (and over the "Press E"
+# bar, which then sits just above them).
+var scanning := false
+var cover_top := 0.0
+var pet_rect := Rect2()      # the companion's frame as last drawn (pixels); empty: none
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -54,17 +67,18 @@ func _init(shared_art: RefCounted = null) -> void:
 
 func _paint() -> void:
 	var bottom := size.y - 5 * u  # (it was 18: low enough to clear the prompts and popups over it)
-	var width := slots.size() * (SLOT + GAP) * u - GAP * u
+	var shown: Array = [] if scanning else slots
+	var width := shown.size() * (SLOT + GAP) * u - GAP * u
 	var x0 := (size.x - width) * 0.5
 	# A companion's frame keeps clear of the status bars; where the bar would
 	# run into it (many keys, a narrow screen), the bar moves right instead.
 	var pet_x := PET_LEFT * u
-	if not companion.is_empty():
+	if not companion.is_empty() and not shown.is_empty():
 		x0 = clampf(maxf(x0, pet_x + (PET_W + PET_GAP) * u), x0, maxf(x0, size.x - width - 8 * u))
 		pet_x = maxf(pet_x, x0 - (PET_W + PET_GAP) * u)
 	var top := bottom - SLOT * u
-	for i in slots.size():
-		var s: Dictionary = slots[i]
+	for i in shown.size():
+		var s: Dictionary = shown[i]
 		var rect := Rect2(x0 + i * (SLOT + GAP) * u, top, SLOT * u, SLOT * u)
 		draw_rect(rect, Color(0.06, 0.08, 0.12, 0.8))
 		frame(rect, "border_popup")
@@ -141,27 +155,41 @@ func _paint() -> void:
 	# "Performing" just over the bar, or over the "Press E to ..." bar when
 	# that's up (it sits where this would).
 	var perform_y := size.y - 120 * u if prompt_up else top - 30 * u
+	var hint_base := top - 48 * u
+	if scanning and cover_top > 0.0:
+		# Over the scanner's panels instead (and the "Press E" bar over them).
+		var ceiling := cover_top - (32 * u if prompt_up else 0.0)
+		perform_y = ceiling - 30 * u
+		hint_base = ceiling - 22 * u
 	if performing:
 		text("gamefont_small", "Performing", Vector2(size.x * 0.5, perform_y), "Center", ACCENT)
-	# A fielded companion, to the left.
+	# A fielded companion, to the left; while scanning, small (its name and
+	# health only) and at its leftmost.
+	pet_rect = Rect2()
 	if not companion.is_empty():
-		var box := Rect2(pet_x, top, PET_W * u, SLOT * u)
+		var box := Rect2(pet_x, bottom - PET_H_SMALL * u, PET_W_SMALL * u, PET_H_SMALL * u) if scanning \
+				else Rect2(pet_x, top, PET_W * u, SLOT * u)
+		pet_rect = box
 		draw_rect(box, Color(0.06, 0.08, 0.12, 0.8))
 		frame(box, "border_popup")
 		var cooldown := float(companion.get("cooldown", 0.0))
 		var inner := box.size.x - 14 * u
 		if str(companion.get("name", "")) != "":
-			text("gamefont_tiny", fit_text("gamefont_tiny", str(companion["name"]), inner, 0.9),
-					Vector2(box.position.x + 7 * u, box.position.y + 3 * u), "Left", TEXT, 0.9)
+			var name_scale := 0.8 if scanning else 0.9
+			text("gamefont_tiny", fit_text("gamefont_tiny", str(companion["name"]), inner, name_scale),
+					Vector2(box.position.x + 7 * u, box.position.y + 3 * u), "Left", TEXT, name_scale)
 			var hp := clampf(float(companion.get("health", 0.0)) / maxf(1.0, float(companion.get("max_health", 1.0))), 0.0, 1.0)
-			var bar := Rect2(box.position.x + 7 * u, box.position.y + 18 * u, inner, 5 * u)
+			var bar := Rect2(box.position.x + 7 * u, box.position.y + 16 * u, inner, 4 * u) if scanning \
+					else Rect2(box.position.x + 7 * u, box.position.y + 18 * u, inner, 5 * u)
 			draw_rect(bar, Color(0.2, 0.05, 0.05, 0.9))
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), Color(0.35, 0.9, 0.4))
-			text("gamefont_tiny", fit_text("gamefont_tiny", str(companion.get("mode", "")), inner, 0.75),
-					Vector2(box.position.x + 7 * u, box.position.y + 25 * u), "Left", DIM, 0.75)
+			if not scanning:
+				text("gamefont_tiny", fit_text("gamefont_tiny", str(companion.get("mode", "")), inner, 0.75),
+						Vector2(box.position.x + 7 * u, box.position.y + 25 * u), "Left", DIM, 0.75)
 		elif cooldown > 0:
-			text("gamefont_tiny", fit_text("gamefont_tiny", "Companion recovering %ds" % ceili(cooldown), inner, 0.85),
-					Vector2(box.position.x + 7 * u, box.position.y + 13 * u), "Left", DIM, 0.85)
+			var wait_scale := 0.75 if scanning else 0.85
+			text("gamefont_tiny", fit_text("gamefont_tiny", "Companion recovering %ds" % ceili(cooldown), inner, wait_scale),
+					Vector2(box.position.x + 7 * u, box.position.y + (7 if scanning else 13) * u), "Left", DIM, wait_scale)
 	# A channel, in the middle: a progress bar filling left to right, the
 	# share done and the seconds left beside it.
 	if not channel.is_empty():
@@ -183,7 +211,7 @@ func _paint() -> void:
 			status += "   %.1fs" % float(channel["left"])
 		text("gamefont_tiny", status, Vector2(size.x * 0.5, bar.end.y + 8 * u), "Center", DIM)
 	if hint != "":
-		var hint_y := minf(top - 48 * u, perform_y - 24 * u) if performing else top - 48 * u
+		var hint_y := minf(hint_base, perform_y - 24 * u) if performing else hint_base
 		text("gamefont_tiny", hint, Vector2(size.x * 0.5, hint_y), "Center", DIM)
 
 

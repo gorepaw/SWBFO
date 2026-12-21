@@ -34,6 +34,11 @@ var status_lines: Array = []
 # angle (radians: which way it lies, off screen), distance}; empty: none.
 var waypoint := {}
 var scanner := {}     # {mode, resource_name, concentration, peak_distance, cooldown, hint}; empty: off
+# What's at the bottom that the scanner's panels keep clear of (bug report
+# 149): the companion's frame, the chat; Rect2s in pixels (empty ones skipped).
+var scanner_covers: Array = []
+# Where the scanner's panels began when last drawn (pixels); 0: not drawn.
+var scanner_top := 0.0
 var comm := {}        # a comm message being shown: {from, text, alpha, waiting (more after it)}; empty: none
 var feed: Array = []  # notices, oldest first: [{text, alpha}], stacked at the left under the comm window
 var floaters: Array = []  # gains floating up by the crosshair: [{text, color, t (0..1 of its life)}]
@@ -55,6 +60,7 @@ func _init(shared_art: RefCounted = null) -> void:
 
 
 func _paint() -> void:
+	scanner_top = 0.0
 	if feed_only:
 		if not feed.is_empty():
 			_paint_feed()
@@ -340,6 +346,8 @@ func _paint_waypoint() -> void:
 func _paint_tooltip() -> void:
 	var width: float = art.text_width("gamefont_tiny", tooltip, u) + 120 * u
 	var bar := Rect2(Vector2((size.x - width) * 0.5, size.y - 92 * u), Vector2(width, 26 * u))
+	if scanner_top > 0.0:
+		bar.position.y = scanner_top - 32 * u  # (just over the scanner's panels, low at the bottom)
 	var t: Texture2D = art.texture("tooltipsborder")
 	if t != null:
 		# The bar is a strip across the middle of its texture.
@@ -441,9 +449,27 @@ func _paint_level_up() -> void:
 		ly += lh
 
 
-# The planet's spawn list sits at the bottom, the scanner just above it.
-# The scanner is as wide as its longest line needs (sized against every
-# spawn of its mode too, so it doesn't jump as the reading changes).
+# Battlefront's status bars and the weapons over them, at the bottom left,
+# end about 166 units in (ability_bar's PET_LEFT): the scanner's panels keep
+# right of them.
+const STATUS_RIGHT := 176.0
+const SCANNER_H := 74.0     # the scanner's panel's height (units)
+const SCANNER_GAP := 6.0    # between its panels, and from the screen's bottom and what they keep clear of
+const SCANNER_MIN_W := 220.0
+const COLUMN_GAP := 20.0    # between a line's left and right parts (a spawn's name and its stats)
+const SPAWNS_SHOWN := 5
+
+var _digit_w := 0.0  # the widest digit's width, this frame (_steady_width)
+
+
+# The scanner (its reading, the concentration's bar, what the keys do) over
+# the planet's resources of its mode (docs/HOUSING.md, Part 3), the two
+# panels as low at the bottom middle as they fit: the ability bar is put
+# away while the scanner is out and the companion's frame is small at the
+# left (bug report 149; _scanner_place). Both are as wide as the wider one's
+# lines need and no wider, each digit counted as the widest so a changing
+# reading doesn't nudge them. Where the screen can't give that, a name is
+# cut short with "..", never run into the text beside it.
 func _paint_scanner() -> void:
 	var mode_str := str(scanner.get("mode_label", scanner.get("mode", "Mineral"))).to_upper()
 	var res_name := str(scanner.get("resource_name", ""))
@@ -454,33 +480,14 @@ func _paint_scanner() -> void:
 		res_name = "PINNED: " + res_name
 	var keys: Dictionary = scanner.get("keys", {})
 	var tail := "[%s] Pin  [Wheel] Mode  [%s] Off" % [str(keys.get("pin", "R")), str(keys.get("off", "G"))]
-	var longest: float = art.text_width("gamefont_tiny", res_name, u)
-	for r in scanner.get("spawns", []):
-		longest = maxf(longest, art.text_width("gamefont_tiny", "PINNED: " + str((r as Dictionary).get("name", "")), u))
-	var head_w: float = art.text_width("gamefont_tiny", "SCANNER [%s]  " % mode_str, u) + longest \
-			+ art.text_width("gamefont_tiny", "100%  |  Peak 99999 m", u) + 24 * u
-	var hint_w := 0.0
-	for h in [str(scanner.get("hint", "")), "Too near buildings to extract  " + tail,
-			"Ground worked out: move 999 m  " + tail, "Generators harvest it  " + tail]:
-		hint_w = maxf(hint_w, art.text_width("gamefont_tiny", h, u))
-	var box_w := minf(maxf(380 * u, maxf(head_w, hint_w) + 24 * u), size.x - 40 * u)
-	var bottom := size.y - 104 * u
-	var list_h := _paint_spawns(bottom)
-	if list_h > 0.0:
-		bottom -= list_h + 6 * u
-	var box := Rect2(Vector2((size.x - box_w) * 0.5, bottom - 74 * u), Vector2(box_w, 74 * u))
-	frame(box)
 	var conc := clampf(float(scanner.get("concentration", 0.0)), 0.0, 1.0)
 	var dist := float(scanner.get("peak_distance", 0.0))
 	var cd := float(scanner.get("cooldown", 0.0))
-	text("gamefont_tiny", "SCANNER [%s]  %s" % [mode_str, res_name], Vector2(box.position.x + 12 * u, box.position.y + 8 * u), "Left", ACCENT)
 	var dist_txt := "Peak %d m" % roundi(dist) if dist >= 0.0 else "No vein"
-	text("gamefont_tiny", "%d%%  |  %s" % [roundi(conc * 100.0), dist_txt], Vector2(box.end.x - 12 * u, box.position.y + 8 * u), "Right", TEXT)
-	var bar_bg := Rect2(Vector2(box.position.x + 12 * u, box.position.y + 28 * u), Vector2(box.size.x - 24 * u, 8 * u))
-	draw_rect(bar_bg, Color(0.12, 0.16, 0.2, 0.85))
-	var bar_col := Color(0.25, 0.92, 0.55) if conc >= 0.6 else (ACCENT if conc >= 0.3 else Color(0.85, 0.45, 0.25))
-	draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * conc, bar_bg.size.y)), bar_col)
-	var hint := str(scanner.get("hint", "[E] Extract  " + tail))
+	var reading := "%d%%  |  %s" % [roundi(conc * 100.0), dist_txt]
+	var head := "SCANNER [%s]  " % mode_str
+	var base_hint := "[E] Extract  " + tail
+	var hint := str(scanner.get("hint", base_hint))
 	var pinned_generator := false
 	for r in scanner.get("spawns", []):
 		if pinned and str((r as Dictionary).get("id", "")) == str(scanner.get("pinned_id", "")):
@@ -488,10 +495,6 @@ func _paint_scanner() -> void:
 	var extracting := float(scanner.get("extract_progress", -1.0))
 	if extracting >= 0.0:
 		hint = "Extracting... hold still  %d%%" % roundi(extracting * 100.0)
-		# Below the hint line and clear of the frame's bottom border.
-		var track := Rect2(Vector2(box.position.x + 12 * u, box.position.y + 60 * u), Vector2(box.size.x - 24 * u, 4 * u))
-		draw_rect(track, Color(0.12, 0.16, 0.2, 0.85))
-		draw_rect(Rect2(track.position, Vector2(track.size.x * extracting, track.size.y)), ACCENT)
 	elif pinned_generator:
 		hint = "Generators harvest it  " + tail
 	elif bool(scanner.get("near_buildings", false)):
@@ -499,34 +502,102 @@ func _paint_scanner() -> void:
 	elif int(scanner.get("worked_out_m", 0)) > 0:
 		hint = "Ground worked out: move %d m  " % int(scanner.get("worked_out_m", 0)) + tail
 	elif cd > 0.05:
-		hint = "[E] Extract  " + tail
-	text("gamefont_tiny", hint, Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)
+		hint = base_hint
+	# How wide each panel's lines need it (the hint never narrower than the
+	# keys' usual line, so extracting doesn't shrink it).
+	_digit_w = 0.0
+	for d in "0123456789":
+		_digit_w = maxf(_digit_w, art.text_width("gamefont_tiny", d, u))
+	var pad := 12 * u
+	var scan_w := maxf(_steady_width(head) + _steady_width(res_name) + COLUMN_GAP * u + _steady_width(reading),
+			maxf(_steady_width(hint), _steady_width(base_hint))) + pad * 2.0
+	var rows := _spawn_rows()
+	var title := "%s ON THIS PLANET" % str(scanner.get("mode_label", "")).to_upper()
+	var name_w := 0.0
+	var stats_w := 0.0
+	for row: Dictionary in rows:
+		name_w = maxf(name_w, _steady_width(str(row["label"])))
+		stats_w = maxf(stats_w, _steady_width(str(row["stats"])))
+	var list_w := 0.0
+	var list_h := 0.0
+	if not rows.is_empty():
+		list_w = maxf(name_w + COLUMN_GAP * u + stats_w, _steady_width(title)) + pad * 2.0
+		list_h = (rows.size() * 17 + 26) * u
+	var w := clampf(maxf(scan_w, list_w), SCANNER_MIN_W * u, maxf(SCANNER_MIN_W * u, size.x - (STATUS_RIGHT + 14) * u))
+	var scan_h := SCANNER_H * u
+	var stack := _scanner_place(w, scan_h + (list_h + SCANNER_GAP * u if list_h > 0.0 else 0.0))
+	scanner_top = stack.position.y
+	var box := Rect2(stack.position, Vector2(w, scan_h))
+	frame(box)
+	var reading_w: float = art.text_width("gamefont_tiny", reading, u)
+	var name_room: float = w - pad * 2.0 - art.text_width("gamefont_tiny", head, u) - COLUMN_GAP * u - reading_w
+	text("gamefont_tiny", head + fit_text("gamefont_tiny", res_name, name_room),
+			Vector2(box.position.x + pad, box.position.y + 8 * u), "Left", ACCENT)
+	text("gamefont_tiny", reading, Vector2(box.end.x - pad, box.position.y + 8 * u), "Right", TEXT)
+	var bar_bg := Rect2(Vector2(box.position.x + pad, box.position.y + 28 * u), Vector2(box.size.x - pad * 2.0, 8 * u))
+	draw_rect(bar_bg, Color(0.12, 0.16, 0.2, 0.85))
+	var bar_col := Color(0.25, 0.92, 0.55) if conc >= 0.6 else (ACCENT if conc >= 0.3 else Color(0.85, 0.45, 0.25))
+	draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * conc, bar_bg.size.y)), bar_col)
+	if extracting >= 0.0:
+		# Below the hint line and clear of the frame's bottom border.
+		var track := Rect2(Vector2(box.position.x + pad, box.position.y + 60 * u), Vector2(box.size.x - pad * 2.0, 4 * u))
+		draw_rect(track, Color(0.12, 0.16, 0.2, 0.85))
+		draw_rect(Rect2(track.position, Vector2(track.size.x * extracting, track.size.y)), ACCENT)
+	text("gamefont_tiny", fit_text("gamefont_tiny", hint, box.size.x - pad * 2.0),
+			Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)
+	if list_h > 0.0:
+		_paint_spawns(Rect2(Vector2(box.position.x, box.end.y + SCANNER_GAP * u), Vector2(w, list_h)), rows, title, stats_w)
 
 
-# Below the scanner, its bottom at `bottom`: the planet's resources of its
-# mode (docs/HOUSING.md, Part 3), best first, each with its class, stats and
-# the time it has left. As wide as its longest row needs. Returns its height
-# (0 when there is nothing to list).
-func _paint_spawns(bottom: float) -> float:
+# How wide `value` is in the HUD's small font, each digit as wide as the
+# widest (_digit_w, set for the frame): 27% to 31% or Peak 1566 m to 1499 m
+# doesn't change it.
+func _steady_width(value: String) -> float:
+	var w: float = art.text_width("gamefont_tiny", value, u)
+	for c in value:
+		if c >= "0" and c <= "9":
+			w += _digit_w - art.text_width("gamefont_tiny", c, u)
+	return w
+
+
+# Where the scanner's panels go, `w` x `h` pixels: as low at the bottom as
+# they can sit, in the middle, right of the status bars, and clear of
+# `scanner_covers` (bug report 149). Beside a cover where there's room
+# between them (moved off the middle as little as it takes), above it where
+# there isn't.
+func _scanner_place(w: float, h: float) -> Rect2:
+	var bottom := size.y - SCANNER_GAP * u
+	var left := STATUS_RIGHT * u
+	var right := size.x - 14 * u
+	for _pass in scanner_covers.size() + 1:
+		left = STATUS_RIGHT * u
+		right = size.x - 14 * u
+		var blocked := false
+		var rise := -INF  # the top of the lowest-reaching cover in the way
+		for c: Rect2 in scanner_covers:
+			if not c.has_area() or c.position.y >= bottom or c.end.y <= bottom - h:
+				continue
+			if c.get_center().x < size.x * 0.5:
+				left = maxf(left, c.end.x + SCANNER_GAP * u)
+			else:
+				right = minf(right, c.position.x - SCANNER_GAP * u)
+			blocked = true
+			rise = maxf(rise, c.position.y)
+		if not blocked or right - left >= w:
+			break
+		# Over the cover reaching least high; the next pass sees what's beside
+		# the panels there.
+		bottom = rise - SCANNER_GAP * u
+	var x := clampf((size.x - w) * 0.5, left, maxf(left, right - w))
+	return Rect2(x, bottom - h, w, h)
+
+
+# The planet's resources of the scanner's mode, best first (at most
+# SPAWNS_SHOWN), as the list shows them: [{label, stats, color}].
+func _spawn_rows() -> Array:
+	var rows: Array = []
 	var spawns: Array = scanner.get("spawns", [])
-	if spawns.is_empty():
-		return 0.0
-	var shown := mini(spawns.size(), 5)
-	var row_w := 0.0
-	for i in shown:
-		var r: Dictionary = spawns[i]
-		var label := "> " + str(r.get("name", "")) + ("  generators only" if bool(r.get("generator", false)) else "")
-		row_w = maxf(row_w, art.text_width("gamefont_tiny", label, u))
-	row_w += art.text_width("gamefont_tiny", "Q1000 C1000 T1000 M1000 P1000   99d left", u) + 20 * u
-	var list_w := minf(maxf(520 * u, row_w + 24 * u), size.x - 40 * u)
-	var list_h := (shown * 17 + 26) * u
-	var list := Rect2(Vector2((size.x - list_w) * 0.5, bottom - list_h), Vector2(list_w, list_h))
-	draw_rect(list, Color(0.03, 0.05, 0.07, 0.72))
-	frame(list)
-	text("gamefont_tiny", "%s ON THIS PLANET" % str(scanner.get("mode_label", "")).to_upper(),
-			Vector2(list.position.x + 12 * u, list.position.y + 6 * u), "Left", ACCENT)
-	var y := list.position.y + 22 * u
-	for i in shown:
+	for i in mini(spawns.size(), SPAWNS_SHOWN):
 		var r: Dictionary = spawns[i]
 		var st: Dictionary = r.get("stats", {})
 		var left := int(r.get("seconds_left", -1))
@@ -542,10 +613,24 @@ func _paint_spawns(bottom: float) -> float:
 		var is_pinned := str(r.get("id", "")) != "" and str(r.get("id", "")) == str(scanner.get("pinned_id", ""))
 		if is_pinned:
 			label = "> " + label
-		text("gamefont_tiny", label, Vector2(list.position.x + 12 * u, y), "Left",
-				ACCENT if is_pinned else (DIM if generator else TEXT))
-		text("gamefont_tiny", "Q%d C%d T%d M%d P%d   %s" % [int(st.get("quality", 0)), int(st.get("conductivity", 0)),
-				int(st.get("toughness", 0)), int(st.get("malleability", 0)), int(st.get("purity", 0)), when],
-				Vector2(list.end.x - 12 * u, y), "Right", DIM)
+		rows.append({"label": label,
+				"stats": "Q%d C%d T%d M%d P%d   %s" % [int(st.get("quality", 0)), int(st.get("conductivity", 0)),
+					int(st.get("toughness", 0)), int(st.get("malleability", 0)), int(st.get("purity", 0)), when],
+				"color": ACCENT if is_pinned else (DIM if generator else TEXT)})
+	return rows
+
+
+# The resources' list in `list`, under the scanner: each row's name at the
+# left (cut short with ".." rather than run into its stats), its class's
+# stats and the time it has left at the right. The same see-through panel as
+# the scanner's (it had a darker fill under its frame: bug report 149).
+func _paint_spawns(list: Rect2, rows: Array, title: String, stats_w: float) -> void:
+	frame(list)
+	text("gamefont_tiny", title, Vector2(list.position.x + 12 * u, list.position.y + 6 * u), "Left", ACCENT)
+	var name_room := list.size.x - 24 * u - COLUMN_GAP * u - stats_w
+	var y := list.position.y + 22 * u
+	for row: Dictionary in rows:
+		text("gamefont_tiny", fit_text("gamefont_tiny", str(row["label"]), name_room),
+				Vector2(list.position.x + 12 * u, y), "Left", row["color"])
+		text("gamefont_tiny", str(row["stats"]), Vector2(list.end.x - 12 * u, y), "Right", DIM)
 		y += 17.0 * u
-	return list_h

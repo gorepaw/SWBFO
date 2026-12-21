@@ -58,6 +58,11 @@ var _blind: ColorRect
 var _bar: AbilityBar
 var covered := false  # a full screen is open over the game (inventory, a terminal, the menu): no bar under it
 var prompt_up := false  # the hub's "Press E to ..." bar is showing: "Performing" goes above it
+# The resource scanner is out (bug report 149): no slots, the companion's
+# frame small at the left; `scanner_top`, where its panels begin (pixels; 0:
+# not drawn), the hints going over them. AbilityBar.scanning.
+var scanning := false
+var scanner_top := 0.0
 var _datapad: DatapadScreen
 var _bazaar: BazaarScreen
 var _field: FieldEffectsScript
@@ -364,6 +369,8 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	_blind_overlay().color = Color(1, 1, 1, clampf(blind, 0.0, 1.0))
 	_bar.performing = bool(_spec.get("performing", false))
 	_bar.prompt_up = prompt_up
+	_bar.scanning = scanning
+	_bar.cover_top = scanner_top
 	# The fielded companion: its health from the snapshot.
 	var companion := {}
 	var pet := int(_spec.get("companion_entity", 0))
@@ -422,6 +429,14 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	if _bazaar.visible:
 		_fill_bazaar(client)
 		_bazaar.queue_redraw()
+
+
+# The companion's frame on screen as last drawn (pixels), for the scanner's
+# panels to keep clear of (bug report 149); empty when none is shown.
+func pet_rect() -> Rect2:
+	if _bar == null or not _bar.is_visible_in_tree() or _bar.companion.is_empty():
+		return Rect2()
+	return _bar.pet_rect
 
 
 func _key_name(action: String) -> String:
