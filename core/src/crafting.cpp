@@ -237,7 +237,7 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         def.required_level = std::clamp(int(s.number("RequiredLevel", 1)), 1, 100);
         def.blueprint = same(s.get("Blueprint").value_or("no"), "yes");
         def.output_count = std::max(1, int(s.number("OutputCount", 1)));
-        def.base_xp = std::max<int64_t>(20, int64_t(s.number("BaseXP", 120)));
+        def.base_xp = std::max<int64_t>(10, int64_t(s.number("BaseXP", 60)));
         def.droid = s.get("Droid").value_or("");
         def.enhancement_slots = std::clamp(int(s.number("Enhancements", 1)), 0, def.droid.empty() ? 2 : 6);
         for (const auto& [k, v] : s.values) {
@@ -337,7 +337,7 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
                 // A piece costs its slot's share of a chest's (as its stats).
                 const double scale = armor_slot_share(item.slot) / armor_slot_share("chest");
                 for (SchematicSlot& sl : def.slots) sl.amount = std::max(1, int(std::lround(sl.amount * scale)));
-                def.base_xp = std::max<int64_t>(20, int64_t(std::llround(double(def.base_xp) * std::max(0.4, scale))));
+                def.base_xp = std::max<int64_t>(10, int64_t(std::llround(double(def.base_xp) * std::max(0.4, scale))));
             }
             made.insert(item.id);
             schematics_.push_back(std::move(def));

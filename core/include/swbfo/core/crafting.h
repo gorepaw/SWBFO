@@ -46,7 +46,7 @@ struct SchematicDef {
     int required_level = 1;
     std::string output_item;
     int output_count = 1;
-    int64_t base_xp = 120;
+    int64_t base_xp = 60;
     int enhancement_slots = 1;  // 0..2 optional enhancement modules (a droid's: its chassis's bays)
     std::vector<SchematicSlot> slots;
     std::vector<StatWeight> weights;

@@ -275,7 +275,7 @@ void test_server_client_crafting_loopback() {
         client.craft_item("sch_wp_pistol_d18", {min_id, gas_id}, {}, 0, 3);
         run(0.4);
         CHECK(client.items().size() == inv_before + 3);
-        CHECK(profession_xp(client.professions().professions, "weaponsmith") >= 450);  // 3 x BaseXP 150, at least
+        CHECK(profession_xp(client.professions().professions, "weaponsmith") >= 225);  // 3 x BaseXP 75, at least
 
         // Salvage the remaining crafted D-18 pistol.
         uint64_t spare_id = 0;

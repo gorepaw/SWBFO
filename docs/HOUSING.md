@@ -617,7 +617,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Start** and **stop**, as an installation's.
   - **Redeed and pack-up:** redeeding waits until the output is collected and the input unloaded. Any other pack-up puts the input into the owner's vault, and the output and modules into their inventory, wherever they are (into the store if they're offline).
   - **Store:** the SQLite table `structure_factories` (run, with its modules and their stock, and output as text: `factory_run_text`, `factory_output_text`), written only when there's any. `recipe_presets` gains a `mark` column (added to older databases, 255 for their presets).
-  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 1200 base experience) is behind blueprints at Honored for 10,000 credits each:
+  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 600 base experience) is behind blueprints at Honored for 10,000 credits each:
     - the weapon factory at Bestine;
     - the clothing factory at Keren;
     - the food factory at Dantooine's agro outpost;
@@ -696,7 +696,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - Specialist category, Pool noncombat, licence at 1. Its own trainers teach it: a Councilor beside each of the 20 Traders (Mos Eisley's Councilor Dresh gives the Getting Started quest).
     - Civic Planner (`civic_upkeep` 0.15, used from H8c) or Campaigner (`campaigner`: 48 hours).
     - The eight specializations at 25 to 85 can be learned now, marked `Needs = mechanic` until H8f.
-  - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 1600 base experience).
+  - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 800 base experience).
     - Blueprints sell at Honored for 12,000: Tatooine's at Mos Eisley, Naboo's at Theed, Corellia's at Coronet.
     - `/deed` hands out city halls too.
   - **Protocol 106:**
