@@ -62,6 +62,9 @@ struct Model {
     std::vector<int> room_of, drawn_room_of;
     std::vector<std::array<Vec3, 3>> outside;        // its outside's walked floor
     std::vector<std::array<Vec3, 3>> drawn_outside;  // and its drawn one (steps, porches, roofs)
+    // A building's outside as drawn, from shell_least up (bug report 175):
+    // what stops anyone over its outside floor's edge walls.
+    BuildingShell shell;
     // Its lifts: each elevator cell's floors (one over another).
     std::vector<std::vector<std::array<Vec3, 3>>> lifts;
     // A building's doors: one per doorway that names a door style.
@@ -1312,6 +1315,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                                      ? patch->outside
                                                      : load_static_appearance(library, cell_layout.appearance);
                         add_drawn_floors(drawn, c > 0 ? model.drawn_rooms : model.drawn_outside);
+                        if (c == 0) {
+                            model.shell = building_shell(drawn);
+                        }
                         if (c > 0) {
                             model.room_shapes.push_back(room_shape(drawn));
                             model.room_of.resize(model.rooms.size(), int(model.room_shapes.size()) - 1);
@@ -1411,7 +1417,10 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 log << std::format("  {} {}: {} solid ({:.1f} m3), {} floor, {} wall triangles{}{}\n",
                                    building ? "building" : "model", source, model.collision.solids.size(), volume,
                                    model.collision.floors.size(), model.collision.walls.size(),
-                                   building ? std::format(", {} doors", model.doors.size()) : "",
+                                   building ? std::format(", {} doors, shell {} roof and {} wall triangles",
+                                                          model.doors.size(), model.shell.roofs.size(),
+                                                          model.shell.walls.size())
+                                            : "",
                                    model.stand_in.empty()
                                        ? ""
                                        : std::format(", {} drawn triangles standing in", model.stand_in.size()));
@@ -1503,6 +1512,19 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     // rest stays.
     size_t over_rooms = 0;
     std::vector<std::array<Vec3, 3>> outside_floors;  // placed, buried ones left out
+    // Buildings' outsides as drawn (bug report 175), placed: kept back as
+    // outside floors are, then each piece standing in a room's air left out.
+    // Those wholly buried (every corner deeper under the terrain than
+    // outside_floor_depth: a cave's rock inside its hill) are left out at once.
+    size_t shell_buried = 0, shell_in_rooms = 0;
+    std::vector<std::array<Vec3, 3>> shell_roofs, shell_walls;
+    const auto buried_shell = [&](const std::array<Vec3, 3>& t) {
+        if (city.use_nodes) return false;  // a structure on its own: no terrain
+        if (!placed_ground) placed_ground = core::load_bake(city.bake);
+        return std::all_of(t.begin(), t.end(), [&](const Vec3& v) {
+            return placed_ground->height_at(v.x, v.z) - v.y > outside_floor_depth;
+        });
+    };
     const auto place = [&](const SnapshotNode& node, bool recruiter, int inside, int cell) -> bool {
         SharedObjectTemplate look;
         try {
@@ -1570,6 +1592,16 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     continue;
                 }
                 collision.triangles.push_back({to_core(t[0]), to_core(t[1]), to_core(t[2])});
+            }
+        }
+        for (const auto* list : {&model.shell.roofs, &model.shell.walls}) {
+            for (const auto& s : *list) {
+                const std::array<Vec3, 3> t{p.apply(s[0]), p.apply(s[1]), p.apply(s[2])};
+                if (buried_shell(t)) {
+                    ++shell_buried;
+                } else {
+                    (list == &model.shell.roofs ? shell_roofs : shell_walls).push_back(t);
+                }
             }
         }
         if (inside < 0 && !model.stand_in.empty()) {
@@ -1766,7 +1798,8 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         }
         std::vector<size_t> seen;
         std::vector<std::array<Vec3, 3>> near;
-        for (const auto& t : outside_floors) {
+        // The rooms' floors in the 16 m cells a triangle reaches into.
+        const auto gather = [&](const std::array<Vec3, 3>& t) {
             seen.clear();
             span(t, [&](int64_t i, int64_t j) {
                 if (const auto found = grid.find(key(i, j)); found != grid.end()) {
@@ -1777,7 +1810,23 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
             near.clear();
             for (const size_t k : seen) near.push_back(*all[k]);
+        };
+        for (const auto& t : outside_floors) {
+            gather(t);
             for (const auto& piece : outside_floor_left(t, near, &over_rooms)) {
+                collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+            }
+        }
+        // Buildings' roofs: floors outside, capping no room either.
+        for (const auto& t : shell_roofs) {
+            gather(t);
+            for (const auto& piece : outside_floor_left(t, near, &shell_in_rooms)) {
+                collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+            }
+        }
+        for (const auto& t : shell_walls) {
+            gather(t);
+            for (const auto& piece : shell_wall_left(t, near, &shell_in_rooms)) {
                 collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
             }
         }
@@ -1807,9 +1856,11 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     }
     log << std::format("placed {} objects ({} inside buildings, {} doors, {} models, {} colliding as drawn) in {} "
                        "town(s) in {}; {} collision triangles (outside floor left out: {} buried, {} pieces over "
-                       "rooms); {} lifts; terrain holes over the rooms{}\n",
+                       "rooms; buildings' outsides from {} m up: {} roof and {} wall triangles, {} buried, {} pieces "
+                       "in rooms left out); {} lifts; terrain holes over the rooms{}\n",
                        placed_count, furniture, doors, models.size(), stood_in, areas.size(), out_dir.string(),
-                       collision.triangles.size(), buried_outside, over_rooms, lifts.size(),
+                       collision.triangles.size(), buried_outside, over_rooms, shell_least, shell_roofs.size(),
+                       shell_walls.size(), shell_buried, shell_in_rooms, lifts.size(),
                        holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {
         log << std::format("  not placed: {} ({})\n", why, count);
@@ -1891,6 +1942,150 @@ std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& w
             return h < cy - under && h > cy - headroom;
         });
         if (over) {
+            if (dropped) ++*dropped;
+            return false;
+        }
+        kept.push_back(t);
+        return true;
+    };
+    keep(whole);
+    return kept;
+}
+
+BuildingShell building_shell(const StaticMesh& drawn) {
+    constexpr float tiny = 0.01f;  // m2: a wall's sliver left out
+    const float walkable = float(std::cos(55 * std::numbers::pi / 180));
+    const float least = float(shell_least);
+    BuildingShell shell;
+    for (const StaticMesh::Part& part : drawn.parts) {
+        const bool normals = part.normals.size() == part.positions.size();
+        for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const uint32_t ia = part.indices[i], ib = part.indices[i + 1], ic = part.indices[i + 2];
+            if (ia >= part.positions.size() || ib >= part.positions.size() || ic >= part.positions.size()) {
+                continue;
+            }
+            const Vec3 a = to_gltf(part.positions[ia]);
+            Vec3 b = to_gltf(part.positions[ib]), c = to_gltf(part.positions[ic]);
+            if (std::max({a.y, b.y, c.y}) <= least) {
+                continue;  // all under it: the outside floor's edge walls' (and the doorways')
+            }
+            Vec3 n = cross(b - a, c - a);
+            const float area2 = length(n);
+            if (area2 < 1e-6f) {
+                continue;
+            }
+            // Facing out: its vertices' normals' way, else as Galaxies winds
+            // a drawn face (the other way round from ours, once mirrored
+            // into glTF space: as the stand-ins' solids turn).
+            Vec3 out = n * -1.0f;
+            if (normals) {
+                const Vec3 drawn_way = to_gltf(part.normals[ia] + part.normals[ib] + part.normals[ic]);
+                if (length(drawn_way) > 1e-3f) out = drawn_way;
+            }
+            if (dot(n, out) < 0) {
+                std::swap(b, c);
+                n = n * -1.0f;
+            }
+            const float up = n.y / area2;
+            if (up <= -walkable) {
+                continue;  // an underside: characters pass it
+            }
+            const bool roof = up >= walkable;
+            // The part of it over shell_least: at most four corners, fanned.
+            const Vec3 corners[3] = {a, b, c};
+            Vec3 kept[4];
+            int count = 0;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3& p = corners[k];
+                const Vec3& q = corners[(k + 1) % 3];
+                if (p.y >= least) kept[count++] = p;
+                if ((p.y >= least) != (q.y >= least)) kept[count++] = p + (q - p) * ((least - p.y) / (q.y - p.y));
+            }
+            for (int k = 1; k + 1 < count; ++k) {
+                const std::array<Vec3, 3> t{kept[0], kept[k], kept[k + 1]};
+                if (roof) {
+                    shell.roofs.push_back(t);
+                } else if (length(cross(t[1] - t[0], t[2] - t[0])) / 2 >= tiny) {
+                    shell.walls.push_back(t);
+                }
+            }
+        }
+    }
+    return shell;
+}
+
+std::vector<std::array<Vec3, 3>> shell_wall_left(const std::array<Vec3, 3>& whole,
+                                                 const std::vector<std::array<Vec3, 3>>& rooms, size_t* dropped) {
+    constexpr double headroom = 4.0;  // m over a room's floor its air reaches (a jump, a rocket jump's start)
+    constexpr double piece = 0.5;     // m: the widest a piece is split down to...
+    constexpr double rise = 1.0;      // ...and the tallest
+    constexpr double aside = 0.3;     // m either side of a piece a room's floor is looked for
+    struct Room {
+        const std::array<Vec3, 3>* t;
+        double lo_x, hi_x, lo_y, hi_y, lo_z, hi_z;
+    };
+    std::vector<Room> near;
+    for (const auto& t : rooms) {
+        near.push_back({&t, std::min({t[0].x, t[1].x, t[2].x}), std::max({t[0].x, t[1].x, t[2].x}),
+                        std::min({t[0].y, t[1].y, t[2].y}), std::max({t[0].y, t[1].y, t[2].y}),
+                        std::min({t[0].z, t[1].z, t[2].z}), std::max({t[0].z, t[1].z, t[2].z})});
+    }
+    const auto side = [](double ax, double az, double bx, double bz, double px, double pz) {
+        return (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+    };
+    // Whether a room's floor lies under (x, z), less than headroom under y.
+    const auto in_room = [&](double x, double z, double y) {
+        return std::any_of(near.begin(), near.end(), [&](const Room& r) {
+            if (x < r.lo_x || x > r.hi_x || z < r.lo_z || z > r.hi_z || r.lo_y > y || r.hi_y < y - headroom) {
+                return false;
+            }
+            const auto& q = *r.t;
+            const double a = side(q[0].x, q[0].z, q[1].x, q[1].z, x, z);
+            const double b = side(q[1].x, q[1].z, q[2].x, q[2].z, x, z);
+            const double c = side(q[2].x, q[2].z, q[0].x, q[0].z, x, z);
+            if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) return false;
+            const double h = plane_height(q, x, z);
+            return h <= y && h > y - headroom;
+        });
+    };
+    std::vector<std::array<Vec3, 3>> kept;
+    std::function<bool(const std::array<Vec3, 3>&)> keep = [&](const std::array<Vec3, 3>& t) -> bool {
+        const double lo_x = std::min({t[0].x, t[1].x, t[2].x}) - aside, hi_x = std::max({t[0].x, t[1].x, t[2].x}) + aside;
+        const double lo_z = std::min({t[0].z, t[1].z, t[2].z}) - aside, hi_z = std::max({t[0].z, t[1].z, t[2].z}) + aside;
+        const double lo_y = std::min({t[0].y, t[1].y, t[2].y}), hi_y = std::max({t[0].y, t[1].y, t[2].y});
+        const bool any = std::any_of(near.begin(), near.end(), [&](const Room& r) {
+            return r.hi_x >= lo_x && r.lo_x <= hi_x && r.hi_z >= lo_z && r.lo_z <= hi_z && r.lo_y <= hi_y &&
+                   r.hi_y > lo_y - headroom;
+        });
+        if (!any) {
+            kept.push_back(t);
+            return true;
+        }
+        const auto flat = [](Vec3 a, Vec3 b) { return std::hypot(double(a.x - b.x), double(a.z - b.z)); };
+        if (std::max({flat(t[0], t[1]), flat(t[1], t[2]), flat(t[2], t[0])}) > piece || hi_y - lo_y > rise) {
+            const Vec3 ab = (t[0] + t[1]) * 0.5f, bc = (t[1] + t[2]) * 0.5f, ca = (t[2] + t[0]) * 0.5f;
+            const size_t from = kept.size();
+            bool all = true;
+            for (const std::array<Vec3, 3>& part : {std::array<Vec3, 3>{t[0], ab, ca}, std::array<Vec3, 3>{ab, t[1], bc},
+                                                    std::array<Vec3, 3>{ca, bc, t[2]}, std::array<Vec3, 3>{ab, bc, ca}}) {
+                all = keep(part) && all;
+            }
+            if (all) {
+                kept.resize(from);
+                kept.push_back(t);
+            }
+            return all;
+        }
+        const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+        const double across = std::hypot(double(n.x), double(n.z));
+        if (across < 1e-9) {
+            kept.push_back(t);
+            return true;
+        }
+        const double nx = n.x / across, nz = n.z / across;
+        const double cx = (t[0].x + t[1].x + t[2].x) / 3.0, cy = (t[0].y + t[1].y + t[2].y) / 3.0,
+                     cz = (t[0].z + t[1].z + t[2].z) / 3.0;
+        if (in_room(cx + nx * aside, cz + nz * aside, cy) && in_room(cx - nx * aside, cz - nz * aside, cy)) {
             if (dropped) ++*dropped;
             return false;
         }

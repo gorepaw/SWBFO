@@ -210,9 +210,13 @@ public:
     static constexpr double void_height = -1e9;
     // Whether `ground` (ground_at's or support_at's at x, z) is the void
     // under the terrain: nothing beneath, and the terrain over it not cut
-    // away. Nobody legitimately goes there (out of a building's hole
-    // sideways, under the ground, they'd fall for good), so movers meet the
-    // earth there as a wall.
+    // away, or taken away by a building's hole (a room's, reaching past its
+    // floor: bug report 175, a rocket jump in a sunken room could carry a
+    // body over its walls, out past its floor's edge deep under the street,
+    // to fall for good). Nobody legitimately goes there (out of a building's
+    // hole sideways, under the ground, they'd fall for good), so movers meet
+    // the earth there as a wall. A Battlefront cut with nothing under it is
+    // a way off its map, as Battlefront II had it, and stays open.
     bool under_ground(double x, double z, const Ground& ground) const;
     // Whether feet at `feet` have fallen out of the world: more than
     // `depth` under the terrain there with nothing at all beneath them

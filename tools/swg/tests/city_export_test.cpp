@@ -900,9 +900,108 @@ void test_trim_keeps_enclosed() {
     }
 }
 
+// Bug report 175: a Mos Eisley house's outside has no collision of its own,
+// only its outside floor's edge walls 3 m high, so a rocket jump went over
+// them and through its roof. Its outside as drawn, from shell_least up:
+// a house 10 m square and 6 m high. Its roof is ground (facing up, at 6 m),
+// its walls reach from 2.5 m to 6 m facing out, and nothing under 2.5 m
+// collides (the doorways, the porch). An awning 3 m up: its top is ground,
+// its underside left out. Facing out comes from the drawn normals when there
+// are any, whichever way a face is wound.
+void test_building_shell() {
+    const std::vector<std::array<Vec3, 3>> house = box(-5, 5, 0, 6, -5, 5);
+    const auto normal = [](const std::array<Vec3, 3>& t) { return cross(t[1] - t[0], t[2] - t[0]); };
+    // Walls out from (cx, cz) and over shell_least, their area; roofs facing up, at `top`.
+    const auto check = [&](const BuildingShell& shell, float cx, float cz, float top, size_t roofs, double area) {
+        double wall_area = 0;
+        bool walls_out = true, walls_over = true, roofs_up = true;
+        for (const auto& t : shell.walls) {
+            const Vec3 n = normal(t);
+            const Vec3 middle = (t[0] + t[1] + t[2]) * (1.0f / 3);
+            walls_over = walls_over && std::min({t[0].y, t[1].y, t[2].y}) >= shell_least - 1e-4;
+            walls_out = walls_out && n.x * (middle.x - cx) + n.z * (middle.z - cz) > 0;
+            wall_area += length(n) / 2;
+        }
+        for (const auto& t : shell.roofs) {
+            const Vec3 n = normal(t);
+            roofs_up = roofs_up && n.y > 0.99f * length(n) && std::abs(t[0].y - top) < 1e-4f &&
+                       std::abs(t[1].y - top) < 1e-4f && std::abs(t[2].y - top) < 1e-4f;
+        }
+        CHECK(walls_out && walls_over && roofs_up);
+        CHECK(shell.roofs.size() == roofs);  // no floor under it, no underside
+        CHECK(std::abs(wall_area - area) < 0.01);
+    };
+    // As Galaxies winds a drawn face, no normals: the four sides from 2.5 to 6 m.
+    check(building_shell(drawn_mesh(house)), 0, 0, 6, 2, 4 * 10 * 3.5);
+    // The awning, 2 by 4 m and 0.2 m thick, 3 m up: its top, and its four edges.
+    check(building_shell(drawn_mesh(box(5, 7, 3, 3.2f, -2, 2))), 6, 0, 3.2f, 2, 2 * (2 + 4) * 0.2);
+    // Wound the other way, with normals out: the normals win.
+    StaticMesh normals;
+    StaticMesh::Part& part = normals.parts.emplace_back();
+    for (const auto& t : house) {
+        const Vec3 out = normal(t) * -1.0f;  // box() winds its faces in
+        for (const Vec3& v : {t[0], t[2], t[1]}) {
+            part.indices.push_back(uint32_t(part.positions.size()));
+            part.positions.push_back(to_gltf(v));
+            part.normals.push_back(to_gltf(out * (1 / length(out))));
+        }
+    }
+    check(building_shell(normals), 0, 0, 6, 2, 4 * 10 * 3.5);
+    // All of it under shell_least: nothing.
+    const BuildingShell low = building_shell(drawn_mesh(box(-5, 5, 0, 2.4f, -5, 5)));
+    CHECK(low.roofs.empty() && low.walls.empty());
+}
+
+// A building's outside wall standing in a room (a cellar reaching past its
+// house's wall, an upper room past its outside): left out where a room's
+// floor is under it on both sides, less than 4 m down; a wall with the room
+// on one side only (its own outer wall), or high over it, stays.
+void test_shell_wall_left() {
+    // A room's floor, x 0..10, z 0..10, at y 0.
+    const std::vector<std::array<Vec3, 3>> room{{Vec3{0, 0, 0}, Vec3{10, 0, 0}, Vec3{10, 0, 10}},
+                                                {Vec3{0, 0, 0}, Vec3{10, 0, 10}, Vec3{0, 0, 10}}};
+    // An upright wall at x, z0..z1, y0..y1, as two triangles facing +x.
+    const auto wall = [](float x, float z0, float z1, float y0, float y1) {
+        return std::vector<std::array<Vec3, 3>>{{Vec3{x, y0, z0}, Vec3{x, y1, z0}, Vec3{x, y1, z1}},
+                                                {Vec3{x, y0, z0}, Vec3{x, y1, z1}, Vec3{x, y0, z1}}};
+    };
+    const auto left = [&](const std::vector<std::array<Vec3, 3>>& triangles, size_t* dropped) {
+        std::vector<std::array<Vec3, 3>> out;
+        for (const auto& t : triangles) {
+            for (const auto& piece : shell_wall_left(t, room, dropped)) out.push_back(piece);
+        }
+        return out;
+    };
+    const auto area = [](const std::vector<std::array<Vec3, 3>>& triangles) {
+        double sum = 0;
+        for (const auto& t : triangles) sum += length(cross(t[1] - t[0], t[2] - t[0])) / 2;
+        return sum;
+    };
+    size_t dropped = 0;
+    // In the room's middle, 2.5 to 3.5 m up: gone.
+    CHECK(left(wall(5, 2, 8, 2.5f, 3.5f), &dropped).empty() && dropped > 0);
+    // Its edge: the room on one side only. Stays whole.
+    dropped = 0;
+    CHECK(left(wall(10, 2, 8, 2.5f, 3.5f), &dropped).size() == 2 && dropped == 0);
+    // Over it, 5 to 7 m up: out of its air. Stays whole.
+    CHECK(left(wall(5, 2, 8, 5, 7), &dropped).size() == 2 && dropped == 0);
+    // No room: stays whole.
+    CHECK(shell_wall_left(wall(5, 2, 8, 2.5f, 3.5f)[0], {}).size() == 1);
+    // Half in the room (z -6..6, 1 m high): what's over its floor goes, the rest stays.
+    const auto half = left(wall(5, -6, 6, 2.5f, 3.5f), &dropped);
+    CHECK(dropped > 0 && !half.empty());
+    bool outside_only = true;
+    for (const auto& t : half) {
+        outside_only = outside_only && std::min({t[0].z, t[1].z, t[2].z}) < 0.0f;
+    }
+    CHECK(outside_only && area(half) > 6 - 0.75 && area(half) < 6 + 0.75);
+}
+
 int main() {
     test_room_terrain_holes();
     test_outside_floor_left();
+    test_building_shell();
+    test_shell_wall_left();
     test_particle_effect();
     test_switching_shader();
     test_shader_colors();

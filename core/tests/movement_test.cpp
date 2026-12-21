@@ -796,6 +796,43 @@ void test_cellar_under_a_hole() {
     CHECK(cut_world.fallen_out({-10, -30, 20}));
 }
 
+// Bug report 175: a rocket jump in a sunken room could carry a body over
+// its walls and on past its floor's edge, still deep under the street,
+// where its building's hole reached on with nothing under it: it fell into
+// the void under the terrain for good. That's the earth there, as under solid
+// ground: the body stops at the floor's edge and comes down on the floor.
+void test_hole_past_a_floor() {
+    Heightfield flat = make_ground([](double, double) { return 0.0; });
+    TerrainHoles holes;
+    holes.x0 = -50;
+    holes.z0 = 40;
+    holes.cell = 0.25;
+    holes.width = 40;   // x -50..-40
+    holes.height = 80;  // z 40..60
+    holes.cells.assign(size_t(holes.width * holes.height), 1);
+    flat.set_holes(holes);
+    MapCollision room;
+    add_box(room, {-50, -5, 40}, {-45, -4, 60});  // its floor, 4 m down, under half the hole
+    World world(flat);
+    world.add_map_collision(room);
+    const World::Ground past = world.ground_at(-42, 50, -3.5, 0.5);
+    CHECK(past.height <= World::void_height && world.under_ground(-42, 50, past));
+    // Thrown east, half a metre over the floor, toward its edge.
+    MoveState thrown;
+    thrown.position = {-46.5, -3.5, 50};
+    thrown.velocity = {8, 0, 0};
+    thrown.grounded = false;
+    thrown = run(thrown, MoveInput{}, world, 60);
+    CHECK(thrown.grounded && near(thrown.position.y, -4, 0.01));
+    CHECK(thrown.position.x <= -45 + 1e-6 && thrown.position.x > -46.5);
+    CHECK(!world.fallen_out(thrown.position));
+    // At the street's level the hole still holds as before (the strip over a
+    // cellar). (A Battlefront cut with nothing under it still opens:
+    // test_cellar_under_a_hole's fallen_out checks.)
+    CHECK(near(world.ground_at(-42, 50, 0, 0.5).height, 0));
+    CHECK(!world.under_ground(-42, 50, world.ground_at(-42, 50, 0, 0.5)));
+}
+
 // Bug report 75: thrown by a grenade, a body goes no further through a thin
 // wall than it would walking (Tantive IV's hull is a skin, one face thick).
 // A throw on top of a sprint carried it further in a tick than its radius,
@@ -994,6 +1031,7 @@ int main() {
     test_tunnel_past_a_cut();
     test_terrain_holes();
     test_cellar_under_a_hole();
+    test_hole_past_a_floor();
     test_thrown_into_a_thin_wall();
     test_seams();
     test_water();

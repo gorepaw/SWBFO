@@ -762,6 +762,11 @@ def run(steps, log_dir):
 # swgtool export-city 15: what of such a piece lies inside what's drawn stays
 # (Galaxies draws pillars, walls, steps and rocks as open shells: cut to the
 # shell's crossing edges alone, Coronet's arches' pillars kept a sliver).
+# swgtool export-city 16, export-structures 4: a building's outside as drawn
+# collides from 2.5 m up, its roofs ground and its upper walls walls (bug
+# report 175: a rocket jump went over Mos Eisley's houses' 3 m floor-edge
+# walls and through their roofs); and the terrain stays over a steep outside
+# floor (a cave's rock skirt: bug report 156).
 # bf2tool export-audio 5: the space maps' music ({side}_spa_amb_*), the title
 # screen's (shell_soundtrack) and Galactic Conquest's (metagame_menu_music),
 # for the music player and its jukebox (game/audio/music_catalog.gd).
@@ -770,8 +775,8 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 7,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 5, "swgtool": 1,
-                   "swgtool export-city": 15, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 3, "swgtool export-decor": 1, "swgtool export-people": 5,
+                   "swgtool export-city": 16, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 4, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole
 # catalog: swg_catalog.ini and every file its Path lines pull in (see

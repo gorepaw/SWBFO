@@ -994,7 +994,9 @@ World::Ground World::support_at(double x, double z, double y, double step_up, do
 }
 
 bool World::under_ground(double x, double z, const Ground& ground) const {
-    return ground.height <= void_height && !terrain_.cut_at(x, z);
+    // A building's hole (TerrainHoles) with nothing under it is the earth
+    // too: only a Battlefront cut opens on a way down off its map.
+    return ground.height <= void_height && (!terrain_.cut_at(x, z) || terrain_.hole_at(x, z));
 }
 
 bool World::fallen_out(Vec3 feet, double depth) const {

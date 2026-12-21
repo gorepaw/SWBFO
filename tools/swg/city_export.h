@@ -45,6 +45,11 @@ inline constexpr double outside_floor_depth = 0.6;
 // cave's rock skirt): a hole on a slope shows the hill's inside from below
 // its upper edge (bug report 156), so the terrain stays over it.
 inline constexpr double outside_floor_slope = 30;
+// Bug report 175: meters over a building's floor (its origin's height) its
+// outside as drawn collides from (building_shell). Under it, its outside
+// floor's edge walls stop people as before (3 m high), and its doorways,
+// porches and steps stay as they were.
+inline constexpr double shell_least = 2.5;
 
 // A building's room (game space, or glTF space in its model): its drawn
 // mesh's triangles that aren't upright (its ceilings among them) and its
@@ -104,8 +109,10 @@ struct CityExport {
 // - <bake>.collision: what they stop (core::MapCollision, which the world
 //   on that bake loads): each model's collision extent (its collision mesh,
 //   boxes and cylinders) and its floors, with walls where floors can't be
-//   left. A building's: its outside's extent, and every cell's floor.
-//   Outside floors (a building's cell 0's, a model's) are left out where
+//   left. A building's: its outside's extent, every cell's floor, and its
+//   outside as drawn from shell_least up (building_shell: its roofs and
+//   upper walls), less what's buried or stands in a room (shell_wall_left,
+//   outside_floor_left). Outside floors (a building's cell 0's, a model's) are left out where
 //   Galaxies wouldn't meet them inside: buried and too steep to stand on (a
 //   cave's skirt under its hillside), and over a building's room lower than
 //   them (outside_floor_left). A model with no collision extent stands in
@@ -171,6 +178,38 @@ double room_ceiling_at(const RoomShape& room, double x, double z, double floor);
 std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& whole,
                                                     const std::vector<std::array<Vec3, 3>>& rooms,
                                                     size_t* dropped = nullptr);
+
+// Bug report 175: a building's outside as drawn, glTF space, from
+// shell_least over its floor up (what reaches under it cut there): `roofs`,
+// its triangles facing up and gentle enough to stand on (55 degrees, as
+// core::World's ground), and `walls`, the steeper ones, both facing out (by
+// the drawn vertices' normals, else as Galaxies winds a drawn face).
+// Undersides are left out (core::World lets characters through them), and
+// so are walls' slivers under 0.01 m2. Galaxies gives most buildings'
+// outsides no collision of their own (Mos Eisley's houses, cantina,
+// guild halls, capitol): only their outside floor's edges stopped anyone,
+// as walls 3 m high, so a rocket jump went over them, through the wall
+// above and the roof, and into the building. Roofs are ground (landing on
+// them from a rocket jump, a ship set down on one); walls stop people,
+// vehicles and shots from outside, and let anyone inside out (core::World
+// pushes a body only from in front of a face).
+struct BuildingShell {
+    std::vector<std::array<Vec3, 3>> roofs, walls;
+};
+BuildingShell building_shell(const StaticMesh& drawn);
+
+// What stays of a building's outside wall's triangle (building_shell's
+// walls, game space) against rooms' floors (any building's), as
+// outside_floor_left does for floors: Galaxies' rooms needn't keep inside
+// their building's outside (a cellar a meter wider than its house), and
+// where one reaches past it, its outside's wall would stand in the room's
+// air. A piece (split to 0.5 m across and 1 m high) with a room's floor
+// under it on both sides (0.3 m off either way), less than 4 m down, goes;
+// a wall with a room on one side only is that room's own outer wall, and
+// stays. `dropped`, if given, counts the pieces left out.
+std::vector<std::array<Vec3, 3>> shell_wall_left(const std::array<Vec3, 3>& whole,
+                                                 const std::vector<std::array<Vec3, 3>>& rooms,
+                                                 size_t* dropped = nullptr);
 
 // A model's drawn surfaces as points about 0.25 m apart on a 0.5 m grid,
 // glTF space: what its collision is measured against.
