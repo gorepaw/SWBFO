@@ -12,6 +12,7 @@ const GameSession = preload("res://scenes/game_session.gd")
 var _session: GameSession
 var _e2e_db := ""
 var _frames := 0
+var _set_up := false  # _initialize ran to its end
 
 
 # How long each wait may take, timed rather than counted in frames: the hosted
@@ -84,9 +85,26 @@ func _initialize() -> void:
 	}
 	_session = gs_packed.instantiate() as GameSession
 	root.add_child(_session)
+	_set_up = true
 
 
-func _process(_delta: float) -> bool:
+# A failed assert stops _initialize short of its end, or _frame short of its
+# return (it comes back null): the test ends there, failed, rather than
+# waiting on nothing or checking again every frame.
+func _process(delta: float) -> bool:
+	if not _set_up:
+		printerr("FAIL: stage5_loot_test's setup failed (see the error above)")
+		quit(1)
+		return true
+	var done: Variant = _frame(delta)
+	if done == null:
+		printerr("FAIL: stage5_loot_test stopped by the error above")
+		_cleanup(1)
+		return true
+	return done
+
+
+func _frame(_delta: float):
 	if _session == null:
 		return false
 	_frames += 1
@@ -108,8 +126,8 @@ func _process(_delta: float) -> bool:
 	assert(kinds.has("junk_dealer") and kinds.has("gear_vendor"), "missing junk_dealer or gear_vendor")
 	assert(client.get_quartermasters().filter(func(q: Dictionary) -> bool: return str(q.get("town", "")) == "").size() == 4, "expected 4 faction quartermasters")
 	var towns: Array = client.get_quartermasters().filter(func(q: Dictionary) -> bool:
-		return str(q.get("town", "")) != "" and not str(q["town"]).begins_with("group:"))
-	assert(towns.size() == 7, "expected a city quartermaster in each of Tatooine's 7 towns, got %d" % towns.size())
+		return str(q.get("town", "")) != "" and not str(q["town"]).begins_with("group:") and not str(q["town"]).begins_with("tokens:"))
+	assert(towns.size() == 7, "expected a city quartermaster in each of Tatooine's 7 towns (guilds' and token vendors' apart), got %d" % towns.size())
 	# (And the guilds' own: Jabba's and the swoop racers'.)
 	assert(client.get_quartermasters().any(func(q: Dictionary) -> bool: return str(q.get("town", "")).begins_with("group:")),
 			"expected a guild quartermaster on Tatooine")
