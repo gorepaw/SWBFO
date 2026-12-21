@@ -2885,6 +2885,12 @@ func _update_person(id: int, state: Dictionary) -> void:
 	model.position = state["position"]
 	model.rotation.y = _talk_facing(id, person, state["position"], float(state["yaw"]) + PI)
 	var player := person["player"] as AnimationPlayer
+	if not (bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive"):
+		_lay_dead(id, person, model, player)
+		return
+	if person.has("dead_s"):  # (back alive: respawned, it stands again)
+		person.erase("dead_s")
+		model.rotation.z = 0.0
 	if player == null:
 		return
 	var velocity: Vector3 = state["velocity"]
@@ -2894,10 +2900,7 @@ func _update_person(id: int, state: Dictionary) -> void:
 		var clip := "idle"
 		var loop := Animation.LOOP_LINEAR
 		var spd := 1.0
-		if not alive and player.has_animation("die"):
-			clip = "die"
-			loop = Animation.LOOP_NONE
-		elif int(state.get("pose", 0)) == 2 and player.has_animation("attack"):
+		if int(state.get("pose", 0)) == 2 and player.has_animation("attack"):
 			clip = "attack"
 			loop = Animation.LOOP_NONE
 		elif CREATURE_SPECIAL_CLIPS.has(int(state.get("pose", 0))):
@@ -2960,19 +2963,6 @@ func _update_person(id: int, state: Dictionary) -> void:
 		GigAudience.stop(person)
 	if int(state.get("pose", 0)) == DEAD_PERSON_POSE:
 		clip = "dead"  # (a quest's body: core/hub.h's hub_pose_dead)
-	# A bandit killed lies dead (bug report 108: its corpse stood on in its
-	# idle, waiting to be looted): Galaxies' death pose, or a droid's or a
-	# small folk's fall (their exports' "die") where it has no "dead".
-	var killed := actor_kind == 3 and not (bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive")
-	if killed:
-		clip = "dead" if player.has_animation("dead") else "die"
-	if killed and player.has_animation(clip):
-		# (Once: held at its end, not begun again when it's played out.)
-		if player.assigned_animation != clip:
-			player.get_animation(clip).loop_mode = Animation.LOOP_NONE
-			player.play(clip, 0.25)
-		player.speed_scale = 1.0
-		return
 	if player.current_animation != clip and player.has_animation(clip):
 		var anim := player.get_animation(clip)
 		anim.loop_mode = Animation.LOOP_LINEAR
@@ -2980,6 +2970,104 @@ func _update_person(id: int, state: Dictionary) -> void:
 		if clip in ["idle", "sit"]:
 			player.seek(anim.length * fposmod(float(id) * 0.618034, 1.0), true)
 	player.speed_scale = clampf(speed / 1.4, 0.6, 1.6) if clip == "walk" else 1.0
+
+
+# The dead lie down till they're gone or back (bug reports 108, 160 and 161:
+# killed, bandits and then creatures stood on in their idle or mid-stride,
+# a Cu Pa with its loot beam on it): Galaxies' death pose ("dead", a
+# person's) or the export's fall ("die": a creature's, a droid's, a Jawa's
+# or Ewok's), played once and held at its end. Where it has neither, or its
+# "die" leaves it on its feet (the Cu Pa's, the blurrg's and the kwi's are a
+# stagger), it stops where it is and rolls onto its side over
+# CORPSE_ROLL_TIME, its middle staying over where it fell (its loot beam's
+# spot) and its lowest point on the ground.
+const CORPSE_ROLL_TIME := 0.6  # s
+
+
+func _lay_dead(id: int, person: Dictionary, model: Node3D, player: AnimationPlayer) -> void:
+	var clip := ""
+	if player != null:
+		clip = "dead" if player.has_animation("dead") else ("die" if player.has_animation("die") else "")
+		# (Once: held at its end, not begun again when it's played out.)
+		if clip != "" and player.assigned_animation != clip:
+			player.get_animation(clip).loop_mode = Animation.LOOP_NONE
+			player.play(clip, 0.25)
+		elif clip == "" and player.is_playing():
+			player.pause()  # (its walk or idle, stopped where it is)
+		player.speed_scale = 1.0
+	if not person.has("dead_s"):
+		person["dead_s"] = 0.0
+		var lies := clip != "" and _clip_lies(model, player, clip)
+		# (Rolled one way or the other, by who it is.)
+		person["dead_roll"] = 0.0 if lies else (1.0 if id % 2 == 0 else -1.0)
+	person["dead_s"] = float(person["dead_s"]) + _delta
+	var side := float(person["dead_roll"])
+	var box: AABB = person.get("body", AABB())
+	if side == 0.0 or box.size == Vector3.ZERO:
+		return
+	var roll := side * PI * 0.5 * smoothstep(0.0, 1.0, float(person["dead_s"]) / CORPSE_ROLL_TIME)
+	model.rotation.z = roll
+	# (Its body as it stood, in its own space: rolled about its feet, then
+	# moved back under its middle and up off the ground.)
+	var turn := Basis(Vector3(0, 0, 1), roll)
+	var low := INF
+	for i in 8:
+		low = minf(low, (turn * box.get_endpoint(i)).y)
+	var middle := box.get_center()
+	var shift := Vector3(middle.x - (turn * middle).x, box.position.y - low, 0.0)
+	model.position += Basis(Vector3.UP, model.rotation.y) * (shift * model.scale.x)
+
+
+# Whether `clip`'s last frame has its body down (_lay_dead): its skeleton's
+# root under 60% of the height it stands at (in its idle, walk or attack), or
+# turned over 45 degrees from how it stands. A clip it can't tell by (no
+# root track, nothing it stands in, a flier's root at its feet) is taken to
+# lie. Worked out once a clip, its look's every body sharing it.
+static func _clip_lies(model: Node3D, player: AnimationPlayer, clip: String) -> bool:
+	var anim := player.get_animation(clip)
+	if anim.has_meta(&"lies"):
+		return bool(anim.get_meta(&"lies"))
+	var lies := true
+	var skeletons := model.find_children("*", "Skeleton3D", true, false)
+	var skeleton: Skeleton3D = null
+	if not skeletons.is_empty():
+		skeleton = skeletons[0] as Skeleton3D
+	# Its root: the topmost bone the clip moves.
+	var track := -1
+	var depth := 1 << 30
+	for t in (anim.get_track_count() if skeleton != null else 0):
+		if anim.track_get_type(t) != Animation.TYPE_POSITION_3D:
+			continue
+		var bone := skeleton.find_bone(str(anim.track_get_path(t).get_concatenated_subnames()))
+		var d := 0
+		var up := bone
+		while up >= 0 and d < depth:
+			up = skeleton.get_bone_parent(up)
+			d += 1
+		if bone >= 0 and d < depth:
+			track = t
+			depth = d
+	for stand: String in ["idle", "walk", "attack"]:
+		if track < 0 or stand == clip or not player.has_animation(stand):
+			continue
+		var path := anim.track_get_path(track)
+		var ref := player.get_animation(stand)
+		var ref_track := ref.find_track(path, Animation.TYPE_POSITION_3D)
+		if ref_track < 0:
+			continue
+		var standing := ref.position_track_interpolate(ref_track, 0.0).y
+		if standing > 0.05:  # (else no height to tell by)
+			var lying := anim.position_track_interpolate(track, anim.length).y
+			var tilt := 0.0
+			var rot := anim.find_track(path, Animation.TYPE_ROTATION_3D)
+			var ref_rot := ref.find_track(path, Animation.TYPE_ROTATION_3D)
+			if rot >= 0 and ref_rot >= 0:
+				tilt = anim.rotation_track_interpolate(rot, anim.length).angle_to(
+						ref.rotation_track_interpolate(ref_rot, 0.0))
+			lies = lying < standing * 0.6 or tilt > deg_to_rad(45.0)
+		break
+	anim.set_meta(&"lies", lies)
+	return lies
 
 
 # Whether look `look`'s model is in _people (bug report 99: loaded on the
