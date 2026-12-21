@@ -33,6 +33,9 @@ const ACTIONS := [
 	["grenade", "Use Tactical", "mouse:2"],
 	["reload", "Reload", KEY_R],
 	["swap_weapon", "Swap Primary / Sidearm", KEY_F],
+	# Bug report 189: the Std Ammo slot between standard rounds and special
+	# (burning, cryo, ion) cells carried. U was free.
+	["swap_ammo", "Swap Ammo: Standard / Special", KEY_U],
 	["stow_weapon", "Stow / Draw Weapon", KEY_B],
 	["toggle_view", "First / Third Person", KEY_V],
 	# Battlefront's: tapped, lock the enemy ship ahead (or the next); held, clear it.

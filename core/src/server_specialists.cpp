@@ -4252,13 +4252,22 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             }
             client.credits -= price;
             save_economy(client);
-            store_->grant_item({0, client.character, def->id, ItemGrade::standard, "", "{}", 1});
+            if (def->kind == ItemKind::ammo) {
+                // A batch of rounds onto the stack (bug report 189), as at a
+                // gear vendor: its guns firing them at once.
+                sync_client_ammo(client, true);
+                grant_stacked_item(client, *def, def->ammo_batch);
+            } else {
+                store_->grant_item({0, client.character, def->id, ItemGrade::standard, "", "{}", 1});
+            }
             client.items = store_->list_items(client.character);
             ++client.inventory_rev;
             client.last_sync_tick = 0;
-            notify(client.entity, price > 0 ? std::format("Bought {} from {} (-{} credits)", def->display_name,
+            const std::string bought =
+                def->kind == ItemKind::ammo ? std::format("{} x{}", def->display_name, def->ammo_batch) : def->display_name;
+            notify(client.entity, price > 0 ? std::format("Bought {} from {} (-{} credits)", bought,
                                                           general_store_seller, price)
-                                            : std::format("Took {} from {}'s stock", def->display_name, general_store_seller));
+                                            : std::format("Took {} from {}'s stock", bought, general_store_seller));
             quest_event(client, "bazaar", "buy,store," + def->id);
             // A vendor's buy, as at a gear vendor: Merchant experience. (A
             // player's listing pays its seller's instead: credits passed
@@ -4297,8 +4306,10 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         ItemInstance bought = sold.item;
         bought.id = 0;
         bought.owner_id = client.character;
-        store_->grant_item(bought);
+        const ItemInstance got = store_->grant_item(bought);
         client.items = store_->list_items(client.character);
+        // Standard rounds into an empty Std Ammo slot (bug report 189).
+        if (got.def_id == standard_ammo_item) equip_standard_ammo(client, got.id);
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         // The seller's share: here, or saved for when they're back.

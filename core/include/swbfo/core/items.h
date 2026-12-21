@@ -701,11 +701,20 @@ bool species_can_use(const ItemDef& def, Species species);
 
 // Whether an ammo is the plain kind (Standard Tibanna Cells, Standard Heavy
 // Warheads): no effect on its hits and none of a sidegrade's multipliers.
-// Plain ammo is never counted: a loadout with it (or none) in an ammo slot
-// carries Battlefront's own load for each gun, unlimited out in the world
-// (unlimited_world_ammo) and a weapon's normal clips in a match. Only an
-// effect or sidegrade ammo is spent from its stack.
 bool is_generic_ammo(const ItemDef& def);
+
+// Whether an ammo in its slot is spent from its stack (bug report 189):
+// every standard ammo, plain or not, and an effect or sidegrade heavy one.
+// Plain heavy warheads aren't counted: a launcher with them (or none)
+// carries Battlefront's own load, unlimited out in the world
+// (unlimited_world_ammo) and its normal clips in a match.
+bool is_counted_ammo(const ItemDef& def);
+
+// The plain standard ammo (bug report 189): what characters start with
+// (2,000, ensure_starter_kit), are given once (ensure_standard_ammo_grant),
+// buy at gear vendors and the bazaar's general store, and craft.
+inline constexpr std::string_view standard_ammo_item = "ammo_tibanna_standard";
+inline constexpr int starting_standard_ammo = 2000;
 
 // The sidegrade budget (docs/WEAPONS.md, Balance): what a weapon's or ammo's
 // multipliers over its archetype add up to, as one number. Damage and rate
@@ -856,10 +865,12 @@ public:
     // its grade's step twice over: docs/TAILORING.md.)
     Gear resolve_gear(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0,
                       bool couture = false) const;
-    // A character loadout as fought with. An ammo slot holding an effect or
-    // sidegrade ammo gives its guns that ammo's pool (its stack's
-    // quantity); empty or plain (is_generic_ammo), the pool is -1: each gun's
-    // own load, as Battlefront's.
+    // A character loadout as fought with. An ammo slot holding a counted
+    // ammo (is_counted_ammo: any standard one, an effect heavy one) gives
+    // its guns that ammo's pool (its stack's quantity); empty or plain
+    // heavy, the pool is -1: each gun's own load, as Battlefront's. (A
+    // player's empty Std Ammo slot is a pool of 0 instead: the server's
+    // require_standard_ammo.)
     Loadout build_loadout(const CharacterLoadout& cl, std::span<const ItemInstance> inventory, Species species) const;
     // An owned item's def, tuned by the modules crafted into it (item_modules;
     // those that don't fit it, or the catalog lacks, do nothing).

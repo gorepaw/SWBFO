@@ -135,6 +135,8 @@ void test_protocol() {
     rifle.saber_color = "violet";
     rl.weapons[0] = rifle;
     rl.weapons[secondary_slot] = gadget_weapon("drone");
+    rl.unified_standard_ammo = 1234;  // its pools (bug report 189, protocol 145)
+    rl.unified_heavy_ammo = -1;
     isync.resolved_loadouts.push_back(rl);
     const Message decoded_sync = decode(encode(isync));
     const auto* ds = std::get_if<InventorySync>(&decoded_sync);
@@ -143,6 +145,7 @@ void test_protocol() {
           ds->resolved_loadouts.size() == 1 && ds->resolved_loadouts[0].name == "Heavy");
     if (ds != nullptr && ds->resolved_loadouts.size() == 1) {
         const Loadout& got = ds->resolved_loadouts[0];
+        CHECK(got.unified_standard_ammo == 1234 && got.unified_heavy_ammo == -1);
         CHECK(got.gear.size() == 2 && got.gear[0].modifiers[0].add == 0.08 &&
               got.gear[1].modifiers[0].multiply == 1.0 / 3.0);
         CHECK(got.weapons[0].has_value() && got.weapons[0]->shot_delay == rifle.shot_delay &&

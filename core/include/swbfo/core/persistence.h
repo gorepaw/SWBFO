@@ -340,4 +340,12 @@ inline constexpr int64_t rescue_beacon_cooldown = 600;
 // character made before there were any).
 void ensure_rescue_beacon(CharacterStore& store, PersistentId char_id);
 
+// Bug report 189: standard ammo is needed again, so every character made
+// before then is given starting_standard_ammo plain rounds once (the extra
+// standard_ammo_grant_key says it's done; a new character's starter kit sets
+// it), added to a plain stack they have or a new one, and put in every
+// loadout whose Std Ammo slot is empty. Returns whether it gave them.
+inline constexpr const char* standard_ammo_grant_key = "standard_ammo_189";
+bool ensure_standard_ammo_grant(CharacterStore& store, PersistentId char_id);
+
 } // namespace swbfo::core

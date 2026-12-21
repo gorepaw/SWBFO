@@ -113,8 +113,25 @@ void unlimited_world_ammo(Loadout& loadout);
 // In a match, an effect ammo's stack run dry (`ac`'s pool at 0): from the
 // next respawn its guns fire plain ammo (the loadout's plain_weapons, with
 // their own Battlefront load), and the stack counts as spent
-// (remaining_unified_ammo: 0). Returns whether it changed anything.
+// (remaining_unified_ammo: 0). Returns whether it changed anything. (Heavy
+// only now: standard rounds run dry get issue_free_standard_ammo.)
 bool fall_back_to_plain_ammo(Loadout& loadout, AmmoClass ac);
+
+// Bug report 189: standard ammo is needed again. A player's loadout with no
+// standard ammo in its Std Ammo slot (its pool -1) has a pool of 0: its
+// standard guns don't fire till some is equipped. (Bots' and NPCs' loadouts
+// never come through here, and fire as before.)
+void require_standard_ammo(Loadout& loadout);
+
+// Back in a queued or city battle with no standard rounds left: this many,
+// free (bug report 189).
+inline constexpr int free_battle_standard_ammo = 99;
+
+// A match's free rounds (free_battle_standard_ammo): the loadout's standard
+// pool set to `rounds`, its standard guns firing plain rounds (its
+// plain_weapons, where it has them: an effect ammo's stack is gone). Returns
+// whether it changed anything (not: no standard pool).
+bool issue_free_standard_ammo(Loadout& loadout, int rounds);
 
 // One tick of a character: movement (with its statistics), then weapons. A
 // dead character stands still with its weapons idle. Driving a vehicle (its

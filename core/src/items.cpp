@@ -2201,6 +2201,10 @@ bool is_generic_ammo(const ItemDef& def) {
            std::none_of(knobs.begin(), knobs.end(), [&](const WeaponKnob& k) { return knob_set(def, k); });
 }
 
+bool is_counted_ammo(const ItemDef& def) {
+    return def.kind == ItemKind::ammo && (def.ammo_class == AmmoClass::standard || !is_generic_ammo(def));
+}
+
 double sidegrade_score(const ItemDef& d) {
     const auto pw = [](double v, double e) { return std::pow(std::max(v, 0.01), e); };
     double s = 1;
@@ -2371,10 +2375,12 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         return nullptr;
     };
 
-    // Ammo stacks (standard & heavy): an effect or sidegrade ammo is spent
-    // from its stack (the pool), and it's part of every gun firing it (its
-    // knobs folded into the gun's, its damage type, bolts and hit effect in
-    // place of the gun's); plain ammo, or none, isn't counted (-1).
+    // Ammo stacks (standard & heavy): a counted ammo (every standard one,
+    // plain too since bug report 189; an effect or sidegrade heavy one) is
+    // spent from its stack (the pool), and it's part of every gun firing it
+    // (its knobs folded into the gun's, its damage type, bolts and hit
+    // effect in place of the gun's); plain heavy warheads, or none, aren't
+    // counted (-1).
     out.unified_standard_ammo = -1;
     out.unified_heavy_ammo = -1;
     const auto ammo_in = [&](std::string_view slot_key, AmmoClass expected_ac) -> const ItemDef* {
@@ -2384,7 +2390,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         if (inst == nullptr) return nullptr;
         const ItemDef* adef = find(inst->def_id);
         if (adef == nullptr || adef->kind != ItemKind::ammo || adef->ammo_class != expected_ac ||
-            is_generic_ammo(*adef)) {
+            !is_counted_ammo(*adef)) {
             return nullptr;
         }
         out.set_unified_ammo(expected_ac,

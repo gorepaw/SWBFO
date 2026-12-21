@@ -204,6 +204,10 @@ var _prev_health := -1.0
 var _prev_reserve := -1
 var _prev_grenades := -1
 var _empty_click_cd := 0.0
+# Bug report 189: out of standard rounds, the trigger says why (and what to
+# do) at most this often, s.
+const NO_AMMO_NOTICE_EVERY := 4.0
+var _no_ammo_notice_at := -100.0
 var _hurt_vo_cd := {}
 var _prev_pickups := {}
 var _fire_lockout := 0.0
@@ -1156,6 +1160,8 @@ func _input(event: InputEvent) -> void:
 		# Primary to sidearm and back (only a primary: it stays, drawn if stowed).
 		_weapon = 0 if _weapon != 0 else mini(1, _weapons.size() - 1)
 		_draw_weapon()
+	elif event.is_action_pressed("swap_ammo") and not event.is_echo():
+		_swap_ammo()  # standard rounds and special ones in the Std Ammo slot (bug report 189)
 	elif escape:
 		if _mouse_captured:
 			_capture_mouse(false)
@@ -1513,6 +1519,117 @@ func _build_pads(pads: Array) -> Node3D:
 			line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			node.add_child(line)
 	return root
+
+
+# The Swap Ammo key (bug report 189): the loadout in hand's Std Ammo slot goes
+# from standard rounds (plain Standard Tibanna Cells) to the special ones
+# carried (burning, cryo, ion cells), a kind a press, and back to standard.
+# Saved as that loadout, so the server checks it and its guns take the new
+# stack's rounds. Out in the world (city battles too); a queued battle's
+# loadouts are what they brought.
+func _swap_ammo() -> void:
+	if _client == null or not _client.is_spawned():
+		return
+	if not _client.get_match().is_empty():
+		_local_notice("Ammo can't be swapped in a queued battle: its loadouts are what you brought.")
+		return
+	var active_idx := int(_client.get_player_status().get("active_loadout", 0))
+	var loadout := {}
+	for lo: Dictionary in _client.get_character_loadouts():
+		if int(lo.get("slot_index", -1)) == active_idx:
+			loadout = lo.duplicate(true)
+			break
+	if loadout.is_empty():
+		return
+	var gear: Dictionary = loadout.get("gear_ids", {})
+	var inventory: Array = _client.get_inventory()
+	var defs := _ammo_defs()
+	var next := next_standard_ammo(int(gear.get("ammo_standard", 0)), inventory, defs)
+	if next <= 0:
+		_local_notice("No other standard ammo to swap to: Standard Tibanna Cells come from gear vendors, the " +
+				"Bazaar's General Store and Weaponsmiths; special cells from Weaponsmiths.")
+		return
+	gear["ammo_standard"] = next
+	loadout["gear_ids"] = gear
+	_client.save_loadout(active_idx, loadout)
+	var label := "?"
+	var count := 0
+	for inst: Dictionary in inventory:
+		if int(inst.get("id", 0)) == next:
+			label = str((defs.get(str(inst.get("def_id", "")), {}) as Dictionary).get("name", inst.get("def_id", "")))
+			count = int(inst.get("quantity", 0))
+	var key := Settings.binding_name(_settings.bindings["swap_ammo"]) if _settings.bindings.has("swap_ammo") else "U"
+	_local_notice("Std Ammo: %s (%d). %s swaps again." % [label, count, key])
+
+
+# Standard ammo defs by id ({} until the catalog's read): what the Swap Ammo
+# key picks among.
+var _ammo_def_cache := {}
+func _ammo_defs() -> Dictionary:
+	if _ammo_def_cache.is_empty():
+		for def: Dictionary in _catalog:
+			if str(def.get("kind", "")) == "ammo" and str(def.get("ammo_class", "")) == "standard":
+				_ammo_def_cache[str(def.get("id", ""))] = def
+	return _ammo_def_cache
+
+
+# What the Swap Ammo key puts in the Std Ammo slot after `current` (an item
+# id; 0 none): of the standard ammo carried (`defs`: by def id, each with
+# generic_ammo), the biggest stack of each kind, plain first and then the
+# special kinds by name, the one after current's kind, round to the first.
+# 0: nothing else to swap to.
+static func next_standard_ammo(current: int, inventory: Array, defs: Dictionary) -> int:
+	var best := {}  # def id -> its biggest stack
+	for inst: Dictionary in inventory:
+		var def_id := str(inst.get("def_id", ""))
+		if not defs.has(def_id) or int(inst.get("quantity", 0)) <= 0:
+			continue
+		if not best.has(def_id) or int(inst.get("quantity", 0)) > int((best[def_id] as Dictionary).get("quantity", 0)):
+			best[def_id] = inst
+	var kinds: Array = best.keys()
+	kinds.sort_custom(func(a: String, b: String) -> bool:
+		var plain_a := bool((defs[a] as Dictionary).get("generic_ammo", false))
+		var plain_b := bool((defs[b] as Dictionary).get("generic_ammo", false))
+		if plain_a != plain_b:
+			return plain_a
+		return str((defs[a] as Dictionary).get("name", a)) < str((defs[b] as Dictionary).get("name", b)))
+	if kinds.is_empty():
+		return 0
+	var at := -1
+	for i in kinds.size():
+		for inst: Dictionary in inventory:
+			if int(inst.get("id", 0)) == current and str(inst.get("def_id", "")) == kinds[i]:
+				at = i
+	var next_id := int((best[kinds[(at + 1) % kinds.size()]] as Dictionary).get("id", 0))
+	return 0 if next_id == current else next_id
+
+
+# Whether the gun in hand is out of rounds (bug report 189): a clip gun's
+# clip and spare empty, or a counted gun on heat (its spare rounds tracked,
+# reserve 0). Unlimited (reserve -1), blades and Battlefront's own guns on
+# heat (no ammo class: their reserve is 0 with nothing counted) never are.
+static func _out_of_ammo(weapon: Dictionary, rounds: int, reserve: int) -> bool:
+	if weapon.is_empty() or str(weapon.get("projectile", "")) == "melee":
+		return false
+	if int(weapon.get("rounds_per_clip", 0)) > 0:
+		return rounds <= 0 and reserve == 0
+	return reserve == 0 and str(weapon.get("ammo_class", "none")) != "none"
+
+
+# What an empty trigger says (bug report 189): where standard rounds come
+# from, and the Swap Ammo key if there's special ammo to swap to.
+func _no_ammo_notice() -> String:
+	var text := "Out of standard ammo: put Standard Tibanna Cells in your Std Ammo slot (gear vendors, the " + \
+			"Bazaar's General Store, or craft them as a Weaponsmith)."
+	var active_idx := int(_client.get_player_status().get("active_loadout", 0))
+	var current := 0
+	for lo: Dictionary in _client.get_character_loadouts():
+		if int(lo.get("slot_index", -1)) == active_idx:
+			current = int((lo.get("gear_ids", {}) as Dictionary).get("ammo_standard", 0))
+	if _client.get_match().is_empty() and next_standard_ammo(current, _client.get_inventory(), _ammo_defs()) > 0:
+		var key := Settings.binding_name(_settings.bindings["swap_ammo"]) if _settings.bindings.has("swap_ammo") else "U"
+		text += " Or press %s to swap to the other ammo you carry." % key
+	return text
 
 
 func _toggle_equipped_mount() -> void:
@@ -4000,10 +4117,16 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 		if _mouse_captured and Input.is_action_pressed("fire") and _fire_lockout <= 0.0 and not _wait_fire_release \
 				and (int(own.get("vehicle", -1)) < 0 or slot == 0) \
 				and not _battle_ui.aiming_at_peaceful() \
-				and int(weapon.get("rounds_per_clip", 0)) > 0 and rounds <= 0 and reserve == 0 and not reloading \
+				and _out_of_ammo(weapon, rounds, reserve) and not reloading \
 				and _empty_click_cd <= 0.0:
 			_audio.play_2d(str(weapon.get("fire_empty_sound", "com_weap_inf_ammo_empty")))
 			_empty_click_cd = 0.28
+			# Out of standard rounds (bug report 189): what to do about it, now
+			# and then while the trigger's pulled.
+			if str(weapon.get("ammo_class", "")) == "standard" and int(own.get("vehicle", -1)) < 0 \
+					and _elapsed - _no_ammo_notice_at >= NO_AMMO_NOTICE_EVERY:
+				_no_ammo_notice_at = _elapsed
+				_local_notice(_no_ammo_notice())
 		var own_pos: Vector3 = own["position"]
 		if _prev_health >= 0.0 and health > _prev_health + 1.0:
 			for node: Node3D in get_tree().get_nodes_in_group(Bf2Map.POWERUPS):

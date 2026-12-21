@@ -1344,6 +1344,9 @@ private:
         double ammo_sync_timer = 0;
         int synced_std_ammo = -1;
         int synced_hvy_ammo = -1;
+        // In a match: given free standard rounds (top_up_battle_ammo), so
+        // their own stack is spent (player_result reports none left).
+        bool free_std_ammo = false;
         std::vector<MaterialStack> materials;
         std::vector<RecipePreset> presets;
         std::vector<std::string> blueprints;  // `Blueprint = yes` schematics learned (CraftingSync)
@@ -1743,6 +1746,18 @@ private:
     void scrub_item_from_loadouts(Client& client, uint64_t item_id);
     ItemInstance grant_stacked_item(Client& client, const ItemDef& def, int delta_qty,
                                     ItemGrade grade = ItemGrade::standard);
+    // Bug report 189: a standard ammo stack (`item_id`, owned) into every
+    // loadout whose Std Ammo slot is empty (or holds one no longer owned),
+    // saved; whether any was.
+    bool equip_standard_ammo(Client& client, uint64_t item_id);
+    // The biggest plain standard stack carried, the same way (special cells
+    // run dry); whether any slot took it.
+    bool equip_plain_standard_ammo(Client& client);
+    // Bug report 189: spawning into a queued or city battle with no standard
+    // rounds left in the loadout in hand (and a gun that fires them):
+    // free_battle_standard_ammo of them. A match's are its alone; a city
+    // battle's are real, the plain stack's.
+    void top_up_battle_ammo(Client& client);
     void sync_client_ammo(Client& client, bool flush_now);
     void send_inventory_sync(Client& client);
     // Vehicles (server_vehicles.cpp).

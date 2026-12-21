@@ -305,6 +305,10 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["vendor_sells"] = core::gear_vendor_sells(d);  // what a gear vendor offers
     out["ammo_class"] = godot::String::utf8(std::string(core::ammo_class_name(d.ammo_class)).c_str());
     out["ammo_batch"] = int64_t(d.ammo_batch);
+    // Plain ammo (no effect, no sidegrade): the Swap Ammo key's "standard"
+    // side, an effect ammo its "special" one (bug report 189).
+    out["generic_ammo"] = d.kind == core::ItemKind::ammo && core::is_generic_ammo(d);
+    out["ammo_cap"] = int64_t(core::max_ammo_for(d.ammo_class));  // a stack's most rounds
     // What it tunes a weapon by (ammo, an enhancement module, a weapon's own;
     // items.h weapon_knobs): the knobs it sets, named.
     godot::Array knobs;

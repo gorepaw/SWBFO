@@ -1054,7 +1054,7 @@ func _paint_inventory(box: Rect2) -> void:
 		elif kind == "supply":
 			sub_txt = "Supply"
 		elif kind == "ammo":
-			var cap := 99 if str(def.get("ammo_class", "")) == "heavy" else 999
+			var cap := int(def.get("ammo_cap", 99 if str(def.get("ammo_class", "")) == "heavy" else 9999))
 			sub_txt = "Ammo | %d / %d rounds %s" % [int(inst.get("quantity", 1)), cap, used_in]
 		elif kind == "quest":
 			sub_txt = "Quest item"

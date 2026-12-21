@@ -1649,6 +1649,10 @@ struct Encoder {
             }
             out.put_string(lo.armor_class);
             put_triggered(out, lo.triggered);
+            // Its ammo pools (-1: not counted), so the client predicts a gun
+            // with none left refusing to fire (bug report 189).
+            out.put(int32_t(lo.unified_standard_ammo));
+            out.put(int32_t(lo.unified_heavy_ammo));
         }
             out.put(m.bank_credits);
         out.put(uint16_t(std::min<size_t>(m.bank_items.size(), 512)));
@@ -3152,6 +3156,8 @@ Message decode(std::span<const uint8_t> packet) {
             }
             lo.armor_class = in.get_string();
             lo.triggered = get_triggered(in);
+            lo.unified_standard_ammo = std::max(-1, in.get<int32_t>());
+            lo.unified_heavy_ammo = std::max(-1, in.get<int32_t>());
             m.resolved_loadouts.push_back(std::move(lo));
         }
         m.bank_credits = in.get<int64_t>();

@@ -197,19 +197,65 @@ int main() {
     ensure_starter_kit(store, bob.id);
     const auto bob_items = store.list_items(bob.id);
     const auto bob_los = store.list_loadouts(bob.id);
-    // (No ammo: plain ammo isn't counted, so an empty ammo slot fires as well.)
-    CHECK(bob_items.size() == 8 && bob_los.size() == 1);
-    CHECK(!bob_los.empty() && bob_los[0].gear_ids.count("ammo_standard") == 0 &&
+    // 2,000 standard rounds in the Std Ammo slot (bug report 189: needed again).
+    CHECK(bob_items.size() == 9 && bob_los.size() == 1);
+    CHECK(!bob_los.empty() && bob_los[0].gear_ids.count("ammo_standard") == 1 &&
           bob_los[0].gear_ids.count("chest") == 1 && bob_los[0].gear_ids.count("leggings") == 1 &&
           bob_los[0].gear_ids.count("boots") == 1 && bob_los[0].appearance_ids.empty());
+    {
+        const auto ammo = std::find_if(bob_items.begin(), bob_items.end(),
+                                       [](const ItemInstance& i) { return i.def_id == standard_ammo_item; });
+        CHECK(ammo != bob_items.end() && ammo->quantity == starting_standard_ammo && !bob_los.empty() &&
+              bob_los[0].gear_ids.at("ammo_standard") == ammo->id);
+        // ...and the one-time grant for older characters never adds to it.
+        CHECK(store.get_extra(bob.id, standard_ammo_grant_key) == "1");
+        CHECK(!ensure_standard_ammo_grant(store, bob.id));
+        CHECK(store.list_items(bob.id).size() == 9);
+    }
     const auto bob_after = *store.find(bob.id);
     CHECK(bob_after.credits == 500 && bob_after.faction_points == 100);
+    // A character made before bug report 189 (no flag): 2,000 rounds once,
+    // onto their old plain stack as far as it holds (9,999), the rest a new
+    // stack, in every loadout slot with an empty Std Ammo slot; a loadout
+    // holding special cells keeps them. Never again.
+    {
+        const auto old = store.create_character({0, "Oldtimer", {0, 0, 0}, 0, "human", "male"});
+        const ItemInstance rifle = store.grant_item({0, old.id, "wp_rifle_e11", ItemGrade::standard, "", "{}"});
+        const ItemInstance burning = store.grant_item({0, old.id, "ammo_tibanna_burning", ItemGrade::standard, "", "{}", 300});
+        const ItemInstance stack = store.grant_item({0, old.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", 9000});
+        CharacterLoadout plain_lo{.slot_index = 0, .name = "Plain", .primary_id = rifle.id};
+        CharacterLoadout hot_lo{.slot_index = 1, .name = "Hot", .primary_id = rifle.id};
+        hot_lo.gear_ids["ammo_standard"] = burning.id;
+        store.save_loadout(old.id, plain_lo);
+        store.save_loadout(old.id, hot_lo);
+        ensure_starter_kit(store, old.id);  // (has items: no kit, and no flag from it)
+        CHECK(store.get_extra(old.id, standard_ammo_grant_key).empty());
+        CHECK(ensure_standard_ammo_grant(store, old.id));
+        const auto items = store.list_items(old.id);
+        int plain_rounds = 0, plain_stacks = 0;
+        for (const ItemInstance& i : items) {
+            if (i.def_id != standard_ammo_item) continue;
+            plain_rounds += i.quantity;
+            ++plain_stacks;
+            if (i.id == stack.id) CHECK(i.quantity == max_standard_ammo);
+        }
+        CHECK(plain_rounds == 9000 + starting_standard_ammo && plain_stacks == 2);
+        const auto slots = loadout_slots(store, old.id);
+        CHECK(slots.size() == size_t(max_character_loadouts));
+        for (const CharacterLoadout& lo : slots) {
+            const auto git = lo.gear_ids.find("ammo_standard");
+            CHECK(git != lo.gear_ids.end());
+            if (git != lo.gear_ids.end()) CHECK(git->second == (lo.slot_index == 1 ? burning.id : stack.id));
+        }
+        CHECK(!ensure_standard_ammo_grant(store, old.id));  // (once)
+        CHECK(store.list_items(old.id).size() == items.size());
+    }
     // A Wookiee starts in its own clothes: no jacket or boots its body hides.
     const auto chewie = store.create_character({0, "Chewie", {0, 0, 0}, 0, "wookiee", "male"});
     ensure_starter_kit(store, chewie.id);
     const auto chewie_items = store.list_items(chewie.id);
     const auto chewie_los = store.list_loadouts(chewie.id);
-    CHECK(chewie_items.size() == 6 && chewie_los.size() == 1);
+    CHECK(chewie_items.size() == 7 && chewie_los.size() == 1);  // (its rounds too, bug report 189)
     const auto worn_def = [&](const std::string& slot) {
         const uint64_t id =
             chewie_los.empty() || !chewie_los[0].gear_ids.contains(slot) ? 0 : chewie_los[0].gear_ids.at(slot);
@@ -299,7 +345,7 @@ int main() {
     CHECK(reputation_tier(9000) == RepTier::honored && reputation_tier(21000) == RepTier::revered);
     CHECK(reputation_tier(42000) == RepTier::exalted);
 
-    // Unified ammo: caps (999 standard / 99 heavy) and horizontal sidegrades
+    // Unified ammo: caps (9,999 standard / 99 heavy) and horizontal sidegrades
     const std::filesystem::path ammo_ini = "swbfo_ammo_test_catalog.ini";
     {
         std::ofstream out(ammo_ini);
@@ -310,6 +356,7 @@ int main() {
             << "DamageMult = 1.15\nRateMult = 0.87\nDamageType = laser\nBoltColor = red\n"
             << "OnHit = burn\n"
             << "[item]\nId = a_hvy\nKind = ammo\nAmmoClass = heavy\nAmmoBatch = 12\n"
+            << "[item]\nId = a_std\nKind = ammo\nAmmoClass = standard\nAmmoBatch = 100\n"
             << "[hit_effect]\nId = burn\nName = Burning\nChance = 0.5\nDuration = 3\nDamagePerSecond = 12\n"
             << "DamageType = laser\nModifier = run_speed * 0.9\n"
             << "[item]\nId = r2\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\nVelocityMult = 2\n"
@@ -321,9 +368,10 @@ int main() {
     std::filesystem::remove(ammo_ini);
     std::vector<ItemInstance> ainv{
         {1, 1, "r1", ItemGrade::standard, "", "{}", 1},
-        {2, 1, "a_burn", ItemGrade::standard, "", "{}", 2500},
+        {2, 1, "a_burn", ItemGrade::standard, "", "{}", 25000},
         {3, 1, "h1", ItemGrade::standard, "", "{}", 1},
         {4, 1, "a_hvy", ItemGrade::standard, "", "{}", 250},
+        {5, 1, "a_std", ItemGrade::standard, "", "{}", 3},
     };
     CharacterLoadout acl;
     acl.primary_id = 1;
@@ -403,9 +451,71 @@ int main() {
     // Plain warheads aren't counted: the launcher carries its own load (-1).
     CHECK(ammo_cat.find("a_hvy") && is_generic_ammo(*ammo_cat.find("a_hvy")));
     CHECK(!is_generic_ammo(*ammo_cat.find("a_burn")));
+    CHECK(!is_counted_ammo(*ammo_cat.find("a_hvy")) && is_counted_ammo(*ammo_cat.find("a_burn")));
     CHECK(hvy_lo.unified_heavy_ammo == -1 && hvy_lo.unified_standard_ammo == -1);
     CHECK(hvy_lo.weapons[primary_slot] && hvy_lo.weapons[primary_slot]->ammo_class == AmmoClass::heavy);
     CHECK(ammo_cat.build_loadout(bare, ainv, Species::human).unified_standard_ammo == -1);
+    // Bug report 189: plain standard rounds are counted again (the stack's
+    // 3), a gun firing them unchanged; a player's empty Std Ammo slot is none
+    // at all (require_standard_ammo), a bot's (never through it) unlimited.
+    {
+        CHECK(ammo_cat.find("a_std") && is_generic_ammo(*ammo_cat.find("a_std")) &&
+              is_counted_ammo(*ammo_cat.find("a_std")));
+        const double base_rifle_damage = ammo_cat.build_loadout(bare, ainv, Species::human).weapons[primary_slot]->damage;
+        CharacterLoadout scl = bare;
+        scl.gear_ids["ammo_standard"] = 5;
+        Loadout plain = ammo_cat.build_loadout(scl, ainv, Species::human);
+        CHECK(plain.unified_standard_ammo == 3);
+        CHECK(std::abs(plain.weapons[primary_slot]->damage - base_rifle_damage) < 1e-6 &&
+              !plain.weapons[primary_slot]->hit_effect);
+        Loadout empty = ammo_cat.build_loadout(bare, ainv, Species::human);
+        require_standard_ammo(empty);
+        CHECK(empty.unified_standard_ammo == 0);
+        require_standard_ammo(plain);  // (has some: left be)
+        CHECK(plain.unified_standard_ammo == 3);
+        Loadout launcher = hvy_lo;
+        require_standard_ammo(launcher);  // (a launcher's heavy load isn't touched)
+        CHECK(launcher.unified_heavy_ammo == -1);
+        unlimited_world_ammo(empty);  // (counted: out in the world too)
+        CHECK(empty.unified_standard_ammo == 0 && empty.weapons[primary_slot]->ammo == plain.weapons[primary_slot]->ammo);
+
+        // Firing spends them, server and client alike (simulate_weapons):
+        // three rounds, three shots, then the trigger does nothing.
+        const auto shots_from = [&](const Loadout& lo) {
+            MoveState gun;
+            reset_loadout(gun, lo, CharacterStats{});
+            MoveInput pull;
+            pull.weapon = primary_slot;
+            pull.buttons = uint8_t(MoveInput::fire | MoveInput::reload);
+            int pellets = 0;
+            for (int i = 0; i < 1800; ++i) {  // (a minute: past any heat or reload)
+                pull.sequence = uint32_t(i);
+                if (const auto shot = simulate_weapons(gun, pull, lo, 1.0 / 30.0)) pellets += int(shot->directions.size());
+            }
+            return std::pair{pellets, remaining_unified_ammo(gun.combat, lo, AmmoClass::standard)};
+        };
+        const auto [fired, left] = shots_from(plain);
+        CHECK(fired == 3 && left == 0);
+        const auto [fired_empty, left_empty] = shots_from(empty);
+        CHECK(fired_empty == 0 && left_empty == 0);
+        Loadout bots = ammo_cat.build_loadout(bare, ainv, Species::human);  // (-1: as before)
+        unlimited_world_ammo(bots);
+        CHECK(shots_from(bots).first > 3);
+
+        // A battle's free rounds: the pool set, an effect gun back to plain
+        // (its stack is gone); nothing for a loadout that doesn't count them.
+        Loadout spent = std_lo;
+        spent.plain_weapons = ammo_cat.build_loadout(bare, ainv, Species::human).weapons;
+        spent.unified_standard_ammo = 0;
+        CHECK(issue_free_standard_ammo(spent, free_battle_standard_ammo));
+        CHECK(spent.unified_standard_ammo == 99 && !spent.weapons[primary_slot]->hit_effect &&
+              std::abs(spent.weapons[primary_slot]->damage - base_rifle_damage) < 1e-6);
+        MoveState respawned;
+        reset_loadout(respawned, spent, CharacterStats{});
+        CHECK(remaining_unified_ammo(respawned.combat, spent, AmmoClass::standard) == 99);
+        Loadout uncounted = hvy_lo;
+        CHECK(!issue_free_standard_ammo(uncounted, free_battle_standard_ammo) && uncounted.unified_standard_ammo == -1);
+    }
     // Out in the world those guns never run dry; a match keeps their load.
     {
         Loadout world = hvy_lo;
@@ -458,6 +568,20 @@ int main() {
         }
         ItemCatalog real;
         real.load(root / "game" / "items" / "swg_catalog.ini");
+        // Bug report 189: Standard Tibanna Cells are plain, counted, a basic
+        // (gear vendors sell them), and the Bazaar's General Store offers them
+        // 100 at a time for their price.
+        {
+            const ItemDef* cells = real.find(standard_ammo_item);
+            CHECK(cells != nullptr && is_generic_ammo(*cells) && is_counted_ammo(*cells) && cells->basic &&
+                  cells->ammo_class == AmmoClass::standard && cells->ammo_batch == 100 && cells->cost_credits == 25 &&
+                  gear_vendor_sells(*cells));
+            const auto stocked = general_store_listings(real);
+            const auto it = std::find_if(stocked.begin(), stocked.end(),
+                                         [](const BazaarListing& l) { return l.item.def_id == standard_ammo_item; });
+            CHECK(it != stocked.end() && it->price == 25 && it->item.quantity == 100 &&
+                  it->id >= general_store_listing_base);
+        }
         for (const ItemDef& def : real.all()) {
             if (def.kind != ItemKind::weapon && def.kind != ItemKind::ammo) continue;
             if (def.battlefront) continue;  // (Battlefront II's own, as it balanced them)

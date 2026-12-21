@@ -169,6 +169,26 @@ bool fall_back_to_plain_ammo(Loadout& loadout, AmmoClass ac) {
     return true;
 }
 
+void require_standard_ammo(Loadout& loadout) {
+    if (loadout.unified_standard_ammo < 0) {
+        loadout.unified_standard_ammo = 0;
+    }
+}
+
+bool issue_free_standard_ammo(Loadout& loadout, int rounds) {
+    if (loadout.unified_standard_ammo < 0 || rounds <= 0) {
+        return false;
+    }
+    loadout.unified_standard_ammo = rounds;
+    for (int s = 0; s < weapon_slots; ++s) {
+        std::optional<WeaponDef>& w = loadout.weapons[size_t(s)];
+        if (w && w->ammo_class == AmmoClass::standard && loadout.plain_weapons[size_t(s)]) {
+            w = loadout.plain_weapons[size_t(s)];
+        }
+    }
+    return true;
+}
+
 void unlimited_world_ammo(Loadout& loadout) {
     for (std::optional<WeaponDef>& w : loadout.weapons) {
         if (w && w->ammo_class != AmmoClass::none && loadout.unified_ammo(w->ammo_class) < 0) {

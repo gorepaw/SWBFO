@@ -842,6 +842,8 @@ std::vector<BazaarListing> general_store_listings(const ItemCatalog& catalog) {
         l.seller_name = std::string(general_store_seller);
         l.shop = std::string(general_store_shop);
         l.item.def_id = def.id;
+        // Ammo a batch at a time (Standard Tibanna Cells: 100), as a gear vendor sells it.
+        l.item.quantity = def.kind == ItemKind::ammo ? def.ammo_batch : 1;
         l.price = def.cost_credits;
         out.push_back(std::move(l));
     }

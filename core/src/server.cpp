@@ -174,6 +174,7 @@ std::vector<Loadout> GameServer::build_player_loadouts(uint32_t entity, std::vec
             apply_professions(*client, plain, plain_lo);
             out.back().plain_weapons = plain_lo.weapons;
         }
+        require_standard_ammo(out.back());  // (none in the Std Ammo slot: none to fire, bug report 189)
         if (out_worn) {
             out_worn->push_back(resolve_worn_models(*config_.catalog, cl, client->items, client->species, client->gender));
         }
@@ -292,6 +293,8 @@ void GameServer::apply_match_ammo_consumption(const std::string& name, int remai
             if (apply_ammo_quantities(store_, live->character, live->items, live->char_loadouts, live->loadout,
                                       remaining_std_ammo, remaining_hvy_ammo, scrubbed)) {
                 rebuild_client_loadouts(*live);
+                // (Special cells spent in the match: plain ones carried in their place, bug report 189.)
+                if (scrubbed && remaining_std_ammo == 0) equip_plain_standard_ammo(*live);
                 live->synced_std_ammo = remaining_std_ammo;
                 live->synced_hvy_ammo = remaining_hvy_ammo;
                 ++live->inventory_rev;
@@ -319,44 +322,104 @@ ItemInstance GameServer::grant_stacked_item(Client& client, const ItemDef& def, 
     if (def.kind == ItemKind::ammo && def.ammo_class != AmmoClass::none) {
         // A stack grows to the standard, or more with a perk's capacity (Ammo Webbing).
         const int cap = int(max_ammo_for(def.ammo_class) * std::clamp(client.stats.ammo_capacity, 1.0, max_ammo_capacity));
+        // The stack in the loadout in hand now holds `qty`: its guns' spare
+        // rounds too. (Plain heavy warheads aren't counted: their guns'
+        // rounds aren't the stack's.)
+        const auto refill_in_hand = [&](const ItemInstance& inst, int qty) {
+            if (client.char_loadouts.empty() || !is_counted_ammo(def)) return;
+            const auto& cl = client.char_loadouts[std::min(client.loadout, client.char_loadouts.size() - 1)];
+            const auto git = cl.gear_ids.find(def.slot);
+            if (git == cl.gear_ids.end() || git->second != inst.id) return;
+            int clip_sum = 0;
+            const Loadout& lo = loadout_of(client);
+            for (int s = 0; s < weapon_slots; ++s) {
+                if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == def.ammo_class) {
+                    clip_sum += std::max<int>(0, client.state.combat.weapons[size_t(s)].rounds);
+                }
+            }
+            const int spare = std::max(0, qty - clip_sum);
+            for (int s = 0; s < weapon_slots; ++s) {
+                if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == def.ammo_class) {
+                    client.state.combat.weapons[size_t(s)].reserve = int16_t(spare);
+                }
+            }
+            if (def.ammo_class == AmmoClass::standard) client.synced_std_ammo = qty;
+            else if (def.ammo_class == AmmoClass::heavy) client.synced_hvy_ammo = qty;
+        };
         for (ItemInstance& inst : client.items) {
             if (inst.def_id == def.id && inst.quantity < cap) {
                 const int next_qty = std::min(cap, inst.quantity + add_qty);
                 inst.quantity = next_qty;
                 store_->update_item_quantity(inst.id, next_qty);
                 rebuild_client_loadouts(client);
-                if (!client.char_loadouts.empty()) {
-                    const auto& cl = client.char_loadouts[std::min(client.loadout, client.char_loadouts.size() - 1)];
-                    const auto git = cl.gear_ids.find(def.slot);
-                    // (Plain ammo isn't counted: its guns' rounds aren't the stack's.)
-                    if (git != cl.gear_ids.end() && git->second == inst.id && !is_generic_ammo(def)) {
-                        int clip_sum = 0;
-                        const Loadout& lo = loadout_of(client);
-                        for (int s = 0; s < weapon_slots; ++s) {
-                            if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == def.ammo_class) {
-                                clip_sum += std::max<int>(0, client.state.combat.weapons[size_t(s)].rounds);
-                            }
-                        }
-                        const int spare = std::max(0, next_qty - clip_sum);
-                        for (int s = 0; s < weapon_slots; ++s) {
-                            if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == def.ammo_class) {
-                                client.state.combat.weapons[size_t(s)].reserve = int16_t(spare);
-                            }
-                        }
-                        if (def.ammo_class == AmmoClass::standard) client.synced_std_ammo = next_qty;
-                        else if (def.ammo_class == AmmoClass::heavy) client.synced_hvy_ammo = next_qty;
-                    }
-                }
+                refill_in_hand(inst, next_qty);
                 return inst;
             }
         }
         ItemInstance created = store_->grant_item({0, client.character, def.id, grade, "", "{}", std::min(cap, add_qty)});
         client.items.push_back(created);
+        // Plain standard rounds bought, crafted or given after the last ran
+        // out (bug report 189): into every loadout's empty Std Ammo slot, so
+        // its guns fire again without a trip to the Gear screen.
+        if (def.id == standard_ammo_item && equip_standard_ammo(client, created.id)) {
+            refill_in_hand(created, created.quantity);
+        }
         return created;
     }
     ItemInstance created = store_->grant_item({0, client.character, def.id, grade, "", "{}", 1});
     client.items.push_back(created);
     return created;
+}
+
+bool GameServer::equip_standard_ammo(Client& client, uint64_t item_id) {
+    if (store_ == nullptr || client.character == 0 || item_id == 0) return false;
+    const auto owned = [&](uint64_t id) {
+        return std::any_of(client.items.begin(), client.items.end(), [&](const ItemInstance& i) { return i.id == id; });
+    };
+    bool changed = false;
+    for (CharacterLoadout& cl : client.char_loadouts) {
+        const auto git = cl.gear_ids.find("ammo_standard");
+        if (git != cl.gear_ids.end() && git->second != 0 && owned(git->second)) continue;  // (it has some)
+        cl.gear_ids["ammo_standard"] = item_id;
+        store_->save_loadout(client.character, cl);
+        changed = true;
+    }
+    if (changed) {
+        rebuild_client_loadouts(client);
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+    }
+    return changed;
+}
+
+void GameServer::top_up_battle_ammo(Client& client) {
+    if (client.bot || client.bot_ticketed || client.custom_loadouts.empty()) return;
+    const Loadout& lo = loadout_of(client);
+    if (lo.unified_standard_ammo != 0) return;  // (rounds left, or not counted: a bot's, a guest's)
+    const bool fires_standard = std::any_of(lo.weapons.begin(), lo.weapons.end(), [](const std::optional<WeaponDef>& w) {
+        return w && w->ammo_class == AmmoClass::standard;
+    });
+    if (!fires_standard) return;  // (a blade, a launcher: nothing to give)
+    if (conquest_) {
+        // A queued battle's: for the match only. What's left of their own
+        // stack is nothing now (player_result), whatever of these is left.
+        for (Loadout& l : client.custom_loadouts) issue_free_standard_ammo(l, free_battle_standard_ammo);
+        client.free_std_ammo = true;
+        ++client.inventory_rev;  // (its pool, and its guns firing plain rounds, to the client)
+        client.last_sync_tick = 0;
+    } else {
+        // A city battle's: real rounds, the plain stack's (equipped where
+        // the Std Ammo slot's empty, grant_stacked_item).
+        const ItemDef* def = config_.catalog ? config_.catalog->find(standard_ammo_item) : nullptr;
+        if (def == nullptr || store_ == nullptr || client.character == 0) return;
+        const ItemInstance got = grant_stacked_item(client, *def, free_battle_standard_ammo);
+        // (Added to a plain stack another loadout holds: in this one too.)
+        equip_standard_ammo(client, got.id);
+        rebuild_client_loadouts(client);
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+    }
+    notify(client.entity, std::format("Out of standard ammo: {} rounds issued for the battle", free_battle_standard_ammo));
 }
 
 void GameServer::sync_client_ammo(Client& client, bool flush_now) {
@@ -391,10 +454,25 @@ void GameServer::sync_client_ammo(Client& client, bool flush_now) {
                               rem_std, rem_hvy, scrubbed)) {
         if (scrubbed) {
             rebuild_client_loadouts(client);
+            // Special cells run dry with plain ones carried: the plain ones
+            // go in the emptied Std Ammo slot (bug report 189).
+            if (rem_std == 0 && equip_plain_standard_ammo(client)) {
+                notify(client.entity, "Out of special ammo: standard rounds equipped");
+            }
             reset_loadout(client.state, loadout_of(client), client.stats);
         }
         ++client.inventory_rev;
     }
+}
+
+bool GameServer::equip_plain_standard_ammo(Client& client) {
+    const ItemInstance* best = nullptr;
+    for (const ItemInstance& inst : client.items) {
+        if (inst.def_id == standard_ammo_item && inst.quantity > 0 && (best == nullptr || inst.quantity > best->quantity)) {
+            best = &inst;
+        }
+    }
+    return best != nullptr && equip_standard_ammo(client, best->id);
 }
 
 net::PlayerStatus* GameServer::status(uint32_t entity) {
@@ -1069,6 +1147,9 @@ void GameServer::rebuild_client_loadouts(Client& client) {
         client.custom_loadouts.push_back(
             config_.catalog->build_loadout(cl, client.items, client.species));
         apply_professions(client, cl, client.custom_loadouts.back());
+        // Standard rounds come from the Std Ammo slot's stack, or there are
+        // none (bug report 189); plain heavy warheads aren't counted.
+        require_standard_ammo(client.custom_loadouts.back());
         if (!conquest_) {
             unlimited_world_ammo(client.custom_loadouts.back());  // (a match keeps Battlefront's loads)
         }
@@ -2012,6 +2093,10 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
         try {
             ensure_starter_kit(*store_, joined.character);
             ensure_rescue_beacon(*store_, joined.character);
+            // Standard ammo needed again (bug report 189): 2,000 rounds, once.
+            if (ensure_standard_ammo_grant(*store_, joined.character)) {
+                say(std::format("{} was given {} standard rounds (bug report 189)", name, starting_standard_ammo));
+            }
             if (auto refreshed = store_->find(joined.character)) {
                 joined.credits = refreshed->credits;
                 joined.faction_points = refreshed->faction_points;
@@ -3252,17 +3337,19 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
         for (Loadout& lo : client.custom_loadouts) {
             if (rem_std >= 0 && lo.unified_standard_ammo >= 0) lo.unified_standard_ammo = rem_std;
             if (rem_hvy >= 0 && lo.unified_heavy_ammo >= 0) lo.unified_heavy_ammo = rem_hvy;
-            // An effect ammo run out last life: plain ammo from this one.
-            if (rem_std == 0) ran_dry |= fall_back_to_plain_ammo(lo, AmmoClass::standard);
+            // An effect heavy ammo run out last life: plain warheads from this
+            // one. (Standard rounds run out get free ones: top_up_battle_ammo.)
             if (rem_hvy == 0) ran_dry |= fall_back_to_plain_ammo(lo, AmmoClass::heavy);
         }
         if (ran_dry) {
             ++client.inventory_rev;  // (its guns as they are now, to the client)
             client.last_sync_tick = 0;
-            notify(client.entity, "Out of special ammo: firing standard rounds");
+            notify(client.entity, "Out of special heavy ammo: firing standard warheads");
         }
     }
     client.loadout = loadout_index;
+    // None of their standard rounds left (or none brought): 99 free, bug report 189.
+    if (conquest_) top_up_battle_ammo(client);
     const Loadout& loadout = loadout_of(client);
     client.stats = stats_for(loadout, client.species, config_.base_stats);
     constexpr double spawn_lift = 1;
@@ -5083,6 +5170,11 @@ void GameServer::respawn(Client& client) {
     }
     client.state.yaw = yaw;
     client.wants_spawn.reset();  // (a city battle's bot pilot's, used)
+    // A city battle's fighter with no standard rounds left: 99 free (bug
+    // report 189), as in a queued battle. (Not cloned out in the world.)
+    if (!conquest_ && city_battle_ && client.battle_side >= 0 && city_battle_->fighting(client.battle_side)) {
+        top_up_battle_ammo(client);
+    }
     reset_loadout(client.state, loadout_of(client), client.stats);
     client.history.clear();
     ++client.spawn_count;
@@ -5112,7 +5204,8 @@ PlayerResult GameServer::player_result(const Client& client) {
     const CombatState own = soldier_combat(client);  // (not a vehicle's guns)
     PlayerResult out{client.name, client.team, client.kills, client.deaths, client.captures,
                      client.battle_profession_xp,
-                     remaining_unified_ammo(own, lo, AmmoClass::standard),
+                     // (On free rounds: their own stack's spent, bug report 189.)
+                     client.free_std_ammo ? 0 : remaining_unified_ammo(own, lo, AmmoClass::standard),
                      remaining_unified_ammo(own, lo, AmmoClass::heavy),
                      format_inspiration(client.spec.inspiration), client.stats.xp_gain,
                      client.stats.faction_gain};

@@ -1240,6 +1240,156 @@ void test_beacon_not_destroyable() {
     std::filesystem::remove(db_path);
 }
 
+// Bug report 189: standard ammo is needed again. A new character starts with
+// 2,000 rounds in the Std Ammo slot, and its client knows its pool (protocol
+// 145); with none, the open world gives nothing back on respawning, and the
+// one-time grant never comes again. A queued battle gives 99 free rounds to
+// a player spawning with none (their own stack then reported spent), and
+// none to one with rounds left.
+void test_standard_ammo() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_standard_ammo_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    const auto rounds_left = [](const MoveState* s) {
+        return s == nullptr ? -1 : std::max<int>(0, s->combat.weapons[primary_slot].rounds) +
+                                       std::max<int>(0, s->combat.weapons[primary_slot].reserve);
+    };
+
+    // The open world.
+    {
+        SqliteCharacterStore store(db_path);
+        store.create("Gunner", {0, 0, 0}, 0.0f);  // (no items yet: the starter kit on joining)
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        config.respawn_delay = 0.5;
+        GameServer server(srv_link, world, config, &store);
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Gunner"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        uint64_t stack = 0;
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == standard_ammo_item) {
+                CHECK(stack == 0 && i.quantity == starting_standard_ammo);
+                stack = i.id;
+            }
+        }
+        CHECK(stack != 0);
+        CHECK(!client.char_loadouts().empty() && client.char_loadouts()[0].gear_ids.contains("ammo_standard") &&
+              client.char_loadouts()[0].gear_ids.at("ammo_standard") == stack);
+        CHECK(!client.custom_loadouts().empty() &&
+              client.custom_loadouts()[0].unified_standard_ammo == starting_standard_ammo);
+        const uint32_t me = client.entity_id();
+        CHECK(rounds_left(server.state_of(me)) == starting_standard_ammo);
+
+        // None left: none to fire, and dying doesn't bring any back here.
+        client.destroy_item(stack);
+        run(0.3);
+        CHECK(!client.custom_loadouts().empty() && client.custom_loadouts()[0].unified_standard_ammo == 0);
+        CHECK(rounds_left(server.state_of(me)) == 0);
+        server.npc_melee(0, me, 1e7, DamageType::explosive);
+        run(0.2);
+        CHECK(!server.alive(me));
+        run(1.0);
+        CHECK(server.alive(me) && rounds_left(server.state_of(me)) == 0);
+        CHECK(std::none_of(client.items().begin(), client.items().end(),
+                           [](const ItemInstance& i) { return i.def_id == standard_ammo_item; }));
+        client.disconnect();
+        run(0.2);
+    }
+    // Back again: the one-time grant isn't given twice.
+    {
+        SqliteCharacterStore store(db_path);
+        const auto rec = store.find_by_name("Gunner");
+        CHECK(rec.has_value());
+        if (rec) {
+            CHECK(store.get_extra(rec->id, standard_ammo_grant_key) == "1");
+            CHECK(!ensure_standard_ammo_grant(store, rec->id));
+            const auto items = store.list_items(rec->id);
+            CHECK(std::none_of(items.begin(), items.end(),
+                               [](const ItemInstance& i) { return i.def_id == standard_ammo_item; }));
+        }
+    }
+    std::filesystem::remove(db_path);
+
+    // A queued battle.
+    {
+        Battlefield field;
+        field.name = "Ammo Field";
+        field.teams[0] = {"Rebellion", {Loadout{}}};
+        field.teams[1] = {"Empire", {Loadout{}}};
+        field.min_x = -100;
+        field.max_x = 100;
+        field.min_z = -60;
+        field.max_z = 60;
+        field.posts = {{.name = "West", .position = {-40, 0, 0}, .owner = 0},
+                       {.name = "East", .position = {40, 0, 0}, .owner = 1}};
+        field.tickets = 50;
+        field.warmup = 0.5;
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink a_link{links, {2, 1}};
+        net::LoopbackLink b_link{links, {3, 1}};
+        ServerConfig config;
+        config.battlefield = field;
+        config.respawn_delay = 0.5;
+        GameServer server(srv_link, world, config);
+        GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Dry", .battlefield = field, .team = 0});
+        GameClient b(b_link, world, ClientConfig{.server = server_ep, .name = "Stocked", .battlefield = field, .team = 1});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+                server.update(now);
+                a.update(now);
+                b.update(now);
+            }
+        };
+        run(0.6);
+        CHECK(a.status() == GameClient::Status::connected && b.status() == GameClient::Status::connected);
+        // What a hub hands over: an E-11, and none in the Std Ammo slot
+        // (require_standard_ammo's 0), or 50 rounds.
+        Loadout dry;
+        dry.name = "Dry";
+        dry.weapons[primary_slot] = catalog.resolve_weapon(*catalog.find("wp_rifle_e11"));
+        dry.unified_standard_ammo = 0;
+        Loadout stocked = dry;
+        stocked.name = "Stocked";
+        stocked.unified_standard_ammo = 50;
+        server.set_player_loadouts(a.entity_id(), {dry});
+        server.set_player_loadouts(b.entity_id(), {stocked});
+        std::map<std::string, int> reported;
+        server.on_match_progress = [&](const PlayerResult& p) { reported[p.name] = p.remaining_std_ammo; };
+        a.request_spawn(0, 0);
+        b.request_spawn(0, 1);
+        run(1.5);
+        CHECK(server.alive(a.entity_id()) && server.alive(b.entity_id()));
+        CHECK(rounds_left(server.state_of(a.entity_id())) == free_battle_standard_ammo);
+        CHECK(rounds_left(server.state_of(b.entity_id())) == 50);  // (rounds left: nothing free)
+        run(2.5);
+        CHECK(reported.contains("Dry") && reported["Dry"] == 0);  // (the free ones aren't their stack's)
+        CHECK(reported.contains("Stocked") && reported["Stocked"] == 50);
+        // The client knows its pool: it predicts the gun refusing at none.
+        CHECK(!a.custom_loadouts().empty() && a.custom_loadouts()[0].unified_standard_ammo == free_battle_standard_ammo);
+    }
+}
+
 int main() {
     test_lift();
     test_trivial_quests_grey();
@@ -1248,6 +1398,7 @@ int main() {
     test_travel();
     test_rescue_beacon();
     test_beacon_not_destroyable();
+    test_standard_ammo();
     test_fall_rescue();
     test_npc_fall_rescue();
     test_gates();

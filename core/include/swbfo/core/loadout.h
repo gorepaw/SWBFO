@@ -183,7 +183,9 @@ struct HitEffect {
 };
 
 enum class AmmoClass : uint8_t { none, standard, heavy };
-inline constexpr int max_standard_ammo = 999;
+// A standard ammo stack's most rounds (bug report 189: 999 until characters
+// started with 2,000 and the HUD showed infinity over 999), a heavy one's.
+inline constexpr int max_standard_ammo = 9999;
 inline constexpr int max_heavy_ammo = 99;
 
 inline constexpr int max_ammo_for(AmmoClass ac) {
@@ -587,8 +589,9 @@ struct Loadout {
     // A match's, with an effect ammo equipped: its guns as they'd be with
     // plain ammo (its ammo slots empty), and which ammo classes' effect
     // stacks ran dry there (by AmmoClass). Out of it, at the next respawn a
-    // class's guns go back to plain (fall_back_to_plain_ammo), and that
-    // stack's left is 0. Not sent to clients.
+    // heavy class's guns go back to plain (fall_back_to_plain_ammo), and
+    // that stack's left is 0; a standard one's get free plain rounds
+    // (issue_free_standard_ammo, bug report 189). Not sent to clients.
     std::array<std::optional<WeaponDef>, weapon_slots> plain_weapons;
     std::array<bool, 3> ammo_spent{};
     std::vector<Gear> gear;
@@ -622,6 +625,8 @@ struct Loadout {
     // max_perk_timers: each one's timer is MoveState::perk_time[its index].
     std::vector<TriggeredPerk> triggered;
     // Unified ammo inventory reserves (-1 = legacy BF2 per-weapon reserves).
+    // Sent to the client with its own loadouts (protocol 145), so it predicts
+    // a gun with none left refusing to fire as the server does.
     int unified_standard_ammo = -1;
     int unified_heavy_ammo = -1;
 

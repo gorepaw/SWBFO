@@ -41,8 +41,12 @@ void test_crafting_book() {
     book.load_schematics(root / "game" / "crafting" / "schematics.ini");
     CHECK(book.resources().size() == 16);
     CHECK(book.schematics().size() > 300);  // the hand-written ones, and the families' (test_families)
-    // (Plain ammo is never spent, so only effect ammo is crafted.)
-    CHECK(book.find_schematic("sch_ammo_tibanna_standard") == nullptr);
+    // Standard rounds are needed again (bug report 189): any licensed
+    // Weaponsmith makes 200 from 2 gas and 1 mineral, no blueprint.
+    const SchematicDef* std_ammo_sch = book.find_schematic("sch_ammo_tibanna_standard");
+    CHECK(std_ammo_sch != nullptr && std_ammo_sch->output_count == 200 && std_ammo_sch->output_item == "ammo_tibanna_standard" &&
+          std_ammo_sch->profession == "weaponsmith" && std_ammo_sch->required_level == 1 && !std_ammo_sch->blueprint &&
+          std_ammo_sch->slots.size() == 2);
     const SchematicDef* burn_ammo_sch = book.find_schematic("sch_ammo_tibanna_burning");
     CHECK(burn_ammo_sch != nullptr && burn_ammo_sch->output_count == 100);
 
@@ -829,7 +833,11 @@ void test_marks_modules_and_dyes() {
         };
         run(0.5);
         CHECK(client.status() == GameClient::Status::connected);
-        CHECK(client.items().size() == 6);  // (and the rescue beacon everyone's given on joining)
+        // (And the rescue beacon everyone's given on joining, and the 2,000
+        // standard rounds given once, bug report 189.)
+        CHECK(client.items().size() == 7);
+        CHECK(owned("ammo_tibanna_standard").size() == 1 &&
+              owned("ammo_tibanna_standard")[0].quantity == starting_standard_ammo);
         // The client asks what its vault's materials are: a class's too, so the
         // workbench lists it for a gas slot.
         run(2.0);

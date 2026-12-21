@@ -3574,6 +3574,9 @@ godot::Array SwbfoClient::get_weapons() const {
         entry["held_model"] = godot::String::utf8(w.model.c_str());  // what's held: imported_assets/-relative (not "model": the ordnance's)
         entry["anim_set"] = godot::String::utf8(w.anim_set.c_str());  // rifle, pistol or bazooka
         entry["rounds_per_clip"] = int64_t(w.rounds_per_clip);
+        // What it fires (none, standard, heavy): the HUD's ammo readout and
+        // the Swap Ammo key's (bug report 189).
+        entry["ammo_class"] = godot::String::utf8(std::string(core::ammo_class_name(w.ammo_class)).c_str());
         entry["zoom_min"] = w.zoom_min;
         entry["zoom_max"] = w.zoom_max;
         entry["zoom_first_person"] = w.zoom_first_person;

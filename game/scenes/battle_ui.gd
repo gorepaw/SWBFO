@@ -29,6 +29,9 @@ const PERK_FLASH := 1.5  # s a perk's name flashes when it fires
 const FRIEND_COLOR := Color(0.35, 0.6, 1.0)
 const ENEMY_COLOR := Color(1.0, 0.3, 0.25)
 const NEUTRAL_COLOR := Color(0.9, 0.9, 0.9)
+# Bug report 189: a gun's ammo shows as a count, and as Battlefront's
+# infinity icon only with more than this many rounds left (or unlimited).
+const AMMO_INFINITE_OVER := 999
 const HUB_MAP_RANGE := 250.0  # meters to the radar's edge in a hub's open world (ASSUMPTION: by eye)
 const STRUCTURE_CELL := 128.0  # m: the radar's structures are filed by cells this big
 var _structure_cells := {}      # Vector2i -> [outline]
@@ -1057,22 +1060,17 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			# Its own model, where it has one (Battlefront's weapons' HUD meshes otherwise).
 			b["player1.weapon1.mesh"] = str(weapon.get("held_model", "")) if str(weapon.get("held_model", "")) != "" \
 					else str(weapon["name"])
+			# Its count, or the infinity icon (ammo_readout: unlimited, or more
+			# than 999 in the Std Ammo slot's stack, bug report 189).
+			var readout := ammo_readout(weapon, int(own["rounds"]), int(own.get("reserve", -1)))
 			if int(weapon.get("rounds_per_clip", 0)) > 0:
 				b["player1.weapon1.totalClipFraction"] = float(own["rounds"]) / float(weapon["rounds_per_clip"])
-				if int(own["reserve"]) < 0:
-					b["player1.weapon1.totalAmmoBullets"] = str(own["rounds"])
-				else:
-					b["player1.weapon1.totalAmmoBullets"] = "%d/%d" % [own["rounds"], own["reserve"]]
-			elif str(weapon.get("projectile", "")) == "melee":
-				b["player1.weapon1.ammoInfinite"] = true  # (no "MELEE" over it: the icon says it)
-			else:
-				# On heat: plain ammo's unlimited (the infinity icon); an equipped
-				# special ammo's stack is counted down instead.
+			elif str(weapon.get("projectile", "")) != "melee":
 				b["player1.weapon1.heat"] = clampf(float(own["heat"]), 0.0, 1.0)
-				if int(own.get("reserve", -1)) >= 0:
-					b["player1.weapon1.totalAmmoBullets"] = str(own["reserve"])
-				else:
-					b["player1.weapon1.ammoInfinite"] = true
+			if str(readout) == "":
+				b["player1.weapon1.ammoInfinite"] = true  # (a blade's: no "MELEE" over it, the icon says it)
+			else:
+				b["player1.weapon1.totalAmmoBullets"] = readout
 		# Driving something with two weapons (a starfighter's cannons and
 		# torpedoes): both always on the HUD, each its own panel, not one
 		# swapping into the other while the secondary's button is held.
@@ -2014,6 +2012,21 @@ static func _locked_marker(camera: Camera3D, at: Vector3, radius: float, view: V
 	var half := middle * (1.0 - 2.0 * MARKER_INSET)
 	var reach := minf(half.x / maxf(absf(way.x), 1e-4), half.y / maxf(absf(way.y), 1e-4))
 	return {"on_screen": false, "at": middle + way * reach, "angle": atan2(way.x, -way.y)}
+
+
+# A held gun's ammo as its HUD panel shows it (bug report 189): "" for the
+# infinity icon (a blade; a gun on heat with unlimited rounds; or more than
+# AMMO_INFINITE_OVER left, clip and spare together), else the count: a gun on
+# heat its rounds left ("412", "0"), one with clips its clip and its spare
+# ("30/170"), or its clip alone with unlimited spare.
+static func ammo_readout(weapon: Dictionary, rounds: int, reserve: int) -> String:
+	if str(weapon.get("projectile", "")) == "melee":
+		return ""
+	if int(weapon.get("rounds_per_clip", 0)) > 0:
+		if reserve < 0:
+			return str(rounds)
+		return "" if rounds + reserve > AMMO_INFINITE_OVER else "%d/%d" % [rounds, reserve]
+	return "" if reserve < 0 or reserve > AMMO_INFINITE_OVER else str(reserve)
 
 
 # A vehicle weapon's HUD panel (weapon1 or weapon2): its name, model, and

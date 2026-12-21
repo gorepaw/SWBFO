@@ -220,6 +220,11 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     const auto sidearm = grant("wp_pistol_dh17");
     const auto grenade = grant("wp_grenade_c22");
     const auto psg = grant("psg_mark1");
+    // Standard rounds for the E-11 and the DH-17 (bug report 189), in the
+    // Std Ammo slot; and so never the one-time grant on top.
+    const auto ammo = store.grant_item({0, char_id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}",
+                                        starting_standard_ammo});
+    store.set_extra(char_id, standard_ammo_grant_key, "1");
     const Species species = species_from_name(ch->species).value_or(Species::human);
     if (species != Species::wookiee && species != Species::ithorian) {
         grant("cloth_jacket_rebel");  // (a spare: their bodies don't show it)
@@ -232,6 +237,7 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     lo.sidearm_id = sidearm.id;
     lo.secondary_id = grenade.id;
     lo.gear_ids["deflector_shield"] = psg.id;
+    lo.gear_ids["ammo_standard"] = ammo.id;
     // Clothes are worn like armor: unarmored. Their species' own, if any.
     static constexpr const char* clothes_slots[] = {"chest", "leggings", "boots"};
     const std::vector<std::string_view> clothes = starter_clothes(species);
@@ -263,6 +269,42 @@ void ensure_rescue_beacon(CharacterStore& store, PersistentId char_id) {
     if (std::none_of(items.begin(), items.end(), [](const ItemInstance& i) { return i.def_id == rescue_beacon_item; })) {
         store.grant_item({0, char_id, rescue_beacon_item, ItemGrade::standard, "", "{}"});
     }
+}
+
+bool ensure_standard_ammo_grant(CharacterStore& store, PersistentId char_id) {
+    if (char_id == 0 || store.get_extra(char_id, standard_ammo_grant_key) == "1" || !store.find(char_id)) {
+        return false;
+    }
+    // Onto a plain stack they have, as far as it holds; the rest a new stack.
+    const std::vector<ItemInstance> items = store.list_items(char_id);
+    uint64_t stack = 0;
+    int left = starting_standard_ammo;
+    for (const ItemInstance& i : items) {
+        if (i.def_id != standard_ammo_item || i.quantity >= max_standard_ammo) continue;
+        const int added = std::min(left, max_standard_ammo - i.quantity);
+        store.update_item_quantity(i.id, i.quantity + added);
+        left -= added;
+        stack = i.id;
+        break;
+    }
+    if (left > 0) {
+        const ItemInstance made =
+            store.grant_item({0, char_id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", left});
+        if (stack == 0) stack = made.id;
+    }
+    // Into every loadout (every slot, saved or not) with nothing in its Std
+    // Ammo slot, or a stack no longer held.
+    const auto owned = [&](uint64_t id) {
+        return id != 0 && std::any_of(items.begin(), items.end(), [&](const ItemInstance& i) { return i.id == id; });
+    };
+    for (CharacterLoadout& lo : loadout_slots(store, char_id)) {
+        const auto git = lo.gear_ids.find("ammo_standard");
+        if (git != lo.gear_ids.end() && owned(git->second)) continue;
+        lo.gear_ids["ammo_standard"] = stack;
+        store.save_loadout(char_id, lo);
+    }
+    store.set_extra(char_id, standard_ammo_grant_key, "1");
+    return true;
 }
 
 int64_t MemoryCharacterStore::record_match(const MatchTelemetry& match) {
