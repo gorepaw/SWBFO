@@ -53,6 +53,18 @@ Battlefield city_battle_ground(Vec3 center, double area_radius, std::span<const 
 inline constexpr double city_water_cost = 25;
 NavGrid::Settings city_navigation_settings();
 
+// Soldiers walk through one another (nothing collides them), so bots that
+// stop at one spot were drawn as one (two clones at Dearic's post in a city
+// battle, two super battle droids and a B1 at Nym's Stronghold). A bot
+// steps out of each soldier on foot within this (m, apart at the feet; a
+// super battle droid's shoulders are about a meter across) of its own, by
+// make_room's push.
+inline constexpr double bot_personal_space = 1.2;
+// The way out of the soldiers on foot within bot_personal_space of `feet`
+// (whoever's `self`, the bot's own id, left out): from each, 1 at its very
+// spot to 0 at the edge, summed. Two on one spot part each its own way.
+Vec3 make_room(uint32_t self, Vec3 feet, std::span<const GameClient::Remote> others);
+
 // Each destructible's firing spot for boarders landed on its ship's deck (a
 // system inside a capital ship; none for the rest): worked out once for a
 // battle, on a grid that routes itself (a battle's bots' grid builds apart).

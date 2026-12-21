@@ -3449,8 +3449,96 @@ void test_client_bot_city_routes() {
     CHECK(std::hypot(pilot.end.x + 60, pilot.end.z - 60) > 25 || pilot.flew);
 }
 
+// Bots of a side that would stop at one spot in a post (soldiers don't
+// collide): they stand apart, not drawn through each other (two clones at
+// Dearic's post, drc_21; two super battle droids and a B1 at Nym's
+// Stronghold, lok_09). The three think alike here (one seed, one start), so
+// without make_room they stood on the very same spot.
+void test_bots_keep_apart() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    const World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    GameServer server{server_link, world, config, &store};
+    constexpr int count = 3;
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (int i = 0; i < count; ++i) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + i), 1}));
+        clients.push_back(std::make_unique<GameClient>(
+            *links.back(), world, ClientConfig{.server = server_at, .name = std::format("Droid {}", i + 1)}));
+    }
+    double now = 0;
+    std::vector<std::optional<Bot>> bots(count);
+    double closest = 1e9;  // between any two, over the last 10 s
+    const auto run = [&](double s, bool watch = false) {
+        for (const double end = now + s; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (int i = 0; i < count; ++i) {
+                if (bots[size_t(i)]) bots[size_t(i)]->update(*clients[size_t(i)], world, now);
+            }
+            for (auto& c : clients) c->update(now);
+            for (int i = 0; watch && i < count; ++i) {
+                for (int j = i + 1; j < count; ++j) {
+                    const Vec3 a = clients[size_t(i)]->predicted().position, b = clients[size_t(j)]->predicted().position;
+                    closest = std::min(closest, std::hypot(a.x - b.x, a.z - b.z));
+                }
+            }
+        }
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.area_radius = 150;
+    setup.tickets = 50;
+    setup.bleed = 0;
+    setup.abandon_after = 1e9;
+    setup.posts = {post_at(30, 0)};
+    server.start_city_battle(setup);
+    run(1.5);
+    for (auto& c : clients) c->service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(0.5);
+    for (auto& c : clients) c->request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    for (auto& c : clients) {
+        MoveState s = *server.state_of(c->entity_id());
+        s.position = {-10, 0, 0};
+        s.velocity = {};
+        server.set_state(c->entity_id(), s);
+    }
+    run(0.5);
+    for (auto& c : clients) CHECK(c->player_status().pvp_side == 0);
+    // One that fights on foot, all alike.
+    uint64_t seed = 1;
+    for (; seed < 200; ++seed) {
+        bots[0].emplace(seed);
+        bots[0]->update(*clients[0], world, now);
+        if (!bots[0]->pilot()) break;
+    }
+    for (int i = 1; i < count; ++i) {
+        bots[size_t(i)].emplace(seed);
+        bots[size_t(i)]->update(*clients[size_t(i)], world, now);
+    }
+    for (auto& b : bots) CHECK(!b->pilot());
+    run(30);
+    run(10, true);
+    std::printf("  bots keep apart: the closest two %.2f m apart over the last 10 s\n", closest);
+    for (auto& c : clients) {
+        const Vec3 at = c->predicted().position;
+        std::printf("    %s at %.2f %.2f, %.1f m from the post\n", c->config().name.c_str(), at.x, at.z,
+                    std::hypot(at.x - 30, at.z));
+        CHECK(std::hypot(at.x - 30, at.z) < 8);
+    }
+    CHECK(closest > 0.8);
+}
+
 int main() {
     test_client_bot_city_routes();
+    test_bots_keep_apart();
     test_flag_rules();
     test_battle_rules();
     test_post_needs_soldiers_on_foot();

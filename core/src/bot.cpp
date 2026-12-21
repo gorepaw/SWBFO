@@ -544,6 +544,31 @@ bool over_edge(const World& world, const Battlefield* field, const NavGrid* nav,
 
 } // namespace
 
+Vec3 make_room(uint32_t self, Vec3 feet, std::span<const GameClient::Remote> others) {
+    Vec3 push;
+    for (const GameClient::Remote& other : others) {
+        // Soldiers on foot (a match's, a city battle's, players): not the
+        // hub's people or creatures, nor anyone riding.
+        if (other.id == self || other.actor_kind != 0 || !other.alive() || other.state.vehicle >= 0) continue;
+        const Vec3 at = other.state.position;
+        if (std::abs(at.y - feet.y) > 1.5) continue;  // (a floor over or under it)
+        const Vec3 d{feet.x - at.x, 0, feet.z - at.z};
+        const double flat = d.length();
+        if (flat >= bot_personal_space) continue;
+        Vec3 away;
+        if (flat > 0.05) {
+            away = d * (1.0 / flat);
+        } else {
+            // On the very spot: a way of the pair's own, each one its end of it.
+            const uint32_t low = std::min(self, other.id), high = std::max(self, other.id);
+            const double angle = double((low * 2654435761u) ^ (high * 40503u)) / 4294967296.0 * 2 * std::numbers::pi;
+            away = Vec3{std::cos(angle), 0, std::sin(angle)} * (self == low ? 1.0 : -1.0);
+        }
+        push = push + away * (1 - flat / bot_personal_space);
+    }
+    return push;
+}
+
 bool anti_vehicle_loadout(const Loadout& loadout) {
     const WeaponDef* primary = weapon_in_slot(loadout, 0);
     if (primary != nullptr && primary->projectile == Projectile::missile &&
@@ -2290,6 +2315,16 @@ void Bot::update(GameClient& client, const World& world, double now) {
             if (!over_edge(world, field, nav, planner, me.position, aside, step_up, leap)) {
                 move = aside;
             }
+        }
+    }
+    // Out of anyone standing in it (make_room): stopped at one spot, two
+    // stood drawn through each other. Not over a deadly edge for it, and
+    // apart from the stuck check (a push into a wall isn't stuck).
+    if (me.grounded && !me.rolling()) {
+        const Vec3 room = make_room(client.entity_id(), me.position, remotes);
+        if (room.length() > 1e-3 && !over_edge(world, field, nav, planner, me.position, room, step_up, 1.0)) {
+            move = move + room * 1.5;
+            if (move.length() > 1) move = move * (1 / move.length());
         }
     }
 
