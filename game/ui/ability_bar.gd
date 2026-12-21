@@ -35,6 +35,18 @@ const PET_H_SMALL := 26.0
 const MAP_CENTER_X := 0.918
 const MAP_EDGE := 0.125
 const EFFECTS_BOTTOM := 0.24
+# The channel's progress bar (bug report 205: it sat just under the middle of
+# the screen, over the character): its size, and where it stands, low in the
+# middle, its name over it and its share under it, the whole of them ending
+# CHANNEL_CLEAR above whatever the bottom HUD takes (the slots and their "You"
+# label, "Press E" bar, or the scanner's panels).
+const CHANNEL_W := 260.0
+const CHANNEL_H := 14.0
+const CHANNEL_NAME_ABOVE := 26.0   # the name's top, over the bar's
+const CHANNEL_STATUS_BELOW := 8.0  # the share's top, under the bar's bottom
+const CHANNEL_CLEAR := 6.0
+const AIM_LABEL_RISE := 14.0       # an ally ability's label's top, over its slot
+const PROMPT_BAR_TOP := 92.0       # the hub's "Press E" bar's top, over the screen's bottom (hub_hud._paint_tooltip)
 
 # Set by SpecialistUI before each redraw:
 # [{key, id, name, cooldown, total, where, aim}]; at most ten. `aim`, on an
@@ -58,6 +70,7 @@ var prompt_up := false       # the hub's "Press E to ..." bar (hub_hud's tooltip
 var scanning := false
 var cover_top := 0.0
 var pet_rect := Rect2()      # the companion's frame as last drawn (pixels); empty: none
+var channel_rect := Rect2()  # the channel's name, bar and share as last drawn (pixels); empty: none
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -161,6 +174,24 @@ func _paint() -> void:
 		var ceiling := cover_top - (32 * u if prompt_up else 0.0)
 		perform_y = ceiling - 30 * u
 		hint_base = ceiling - 22 * u
+	# A channel's bar stands low in the middle, just over the slots (and their
+	# "You" label), the "Press E" bar or the scanner's panels, whichever is
+	# highest; the hints go over it.
+	channel_rect = Rect2()
+	var channel_bar := Rect2()
+	if not channel.is_empty():
+		var status_h: float = art.line_height("gamefont_tiny", u)
+		var below := (CHANNEL_H + CHANNEL_STATUS_BELOW) * u + status_h  # the bar's top to the share's end
+		var channel_floor := top - (AIM_LABEL_RISE + CHANNEL_CLEAR) * u
+		if scanning and cover_top > 0.0:
+			channel_floor = cover_top - (32 * u + CHANNEL_CLEAR * u if prompt_up else CHANNEL_CLEAR * u)
+		elif prompt_up:
+			channel_floor = minf(channel_floor, size.y - (PROMPT_BAR_TOP + CHANNEL_CLEAR) * u)
+		channel_bar = Rect2(size.x * 0.5 - CHANNEL_W * 0.5 * u, channel_floor - below, CHANNEL_W * u, CHANNEL_H * u)
+		var channel_top := channel_bar.position.y - CHANNEL_NAME_ABOVE * u
+		channel_rect = Rect2(channel_bar.position.x - 4 * u, channel_top, channel_bar.size.x + 8 * u, channel_floor - channel_top)
+		perform_y = minf(perform_y, channel_top - 24 * u)
+		hint_base = minf(hint_base, channel_top - 18 * u)
 	if performing:
 		text("gamefont_small", "Performing", Vector2(size.x * 0.5, perform_y), "Center", ACCENT)
 	# A fielded companion, to the left; while scanning, small (its name and
@@ -194,7 +225,7 @@ func _paint() -> void:
 	# share done and the seconds left beside it.
 	if not channel.is_empty():
 		var done := clampf(float(channel.get("progress", 0.0)), 0.0, 1.0)
-		var bar := Rect2(size.x * 0.5 - 130 * u, size.y * 0.62, 260 * u, 14 * u)
+		var bar := channel_bar
 		frame(bar.grow(4 * u), "border_popup")
 		draw_rect(bar, Color(0.03, 0.05, 0.08, 0.92))
 		var fill := Rect2(bar.position, Vector2(bar.size.x * done, bar.size.y))
@@ -205,11 +236,11 @@ func _paint() -> void:
 		for i in range(1, 10):  # tenths
 			var tick_x := bar.position.x + bar.size.x * i / 10.0
 			draw_line(Vector2(tick_x, bar.end.y - 4 * u), Vector2(tick_x, bar.end.y), Color(0, 0, 0, 0.5), 1.0)
-		text("gamefont_small", str(channel.get("name", "")), Vector2(size.x * 0.5, bar.position.y - 26 * u), "Center", TEXT)
+		text("gamefont_small", str(channel.get("name", "")), Vector2(size.x * 0.5, bar.position.y - CHANNEL_NAME_ABOVE * u), "Center", TEXT)
 		var status := "%d%%" % int(round(done * 100.0))
 		if channel.has("left"):
 			status += "   %.1fs" % float(channel["left"])
-		text("gamefont_tiny", status, Vector2(size.x * 0.5, bar.end.y + 8 * u), "Center", DIM)
+		text("gamefont_tiny", status, Vector2(size.x * 0.5, bar.end.y + CHANNEL_STATUS_BELOW * u), "Center", DIM)
 	if hint != "":
 		var hint_y := minf(hint_base, perform_y - 24 * u) if performing else hint_base
 		text("gamefont_tiny", hint, Vector2(size.x * 0.5, hint_y), "Center", DIM)
