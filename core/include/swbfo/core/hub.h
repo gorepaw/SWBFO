@@ -242,6 +242,34 @@ struct BattlePay {
 // won and whether it was a draw, for its share too.
 BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::optional<std::pair<bool, bool>> outcome);
 
+// Where a town's walker couldn't get on (bug report 151: a Twi'lek in
+// Anchorhead climbing at a step her route said she could take, again and
+// again, each new goal's route leading back over it). Kept so its next
+// routes go some other way, with how many times in a row it got nowhere:
+// at give_up_after it gives up, standing a while (and put somewhere new
+// once no one's near) rather than trying the same way for ever.
+struct WalkerBlocks {
+    static constexpr size_t kept = 4;        // spots remembered, the newest
+    static constexpr double ahead = 1.0;     // m on from where it stuck, the way it was going
+    static constexpr double reach = 0.7;     // m: a route passing nearer a spot goes the same way
+    static constexpr int give_up_after = 3;  // times in a row
+    std::vector<Vec3> spots;                 // oldest first
+    int in_a_row = 0;
+
+    // It stood at `at` getting no nearer `toward`: the spot just past it is
+    // remembered (the oldest forgotten past `kept`). Whether it gives up now.
+    bool stuck(Vec3 at, Vec3 toward);
+    // Every route it could take from where it is goes past a spot: as
+    // getting nowhere again. Whether it gives up now.
+    bool boxed_in() { return ++in_a_row >= give_up_after; }
+    // It got where it was going: it's not stuck (the spots are kept).
+    void got_there() { in_a_row = 0; }
+    bool gave_up() const { return in_a_row >= give_up_after; }
+    // Whether walking `path`'s corners in turn from `from` keeps more than
+    // `reach` (across the ground) from every spot.
+    bool avoids(Vec3 from, const std::vector<Vec3>& path) const;
+};
+
 // How a hub opens sockets for the battle servers it launches and their
 // bots: UDP on this machine, or in-memory links in tests.
 class HubNetwork {
@@ -468,6 +496,8 @@ private:
         double pause_until = 0;
         Vec3 checked;                 // where it was when progress was last checked
         double checked_at = 0;
+        size_t checked_next = 0;      // the corner it was making for then
+        WalkerBlocks blocks;          // where it couldn't get on
     };
     void add_people();
     void walk_people();

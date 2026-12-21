@@ -1458,12 +1458,49 @@ constexpr double stuck_after = 4;     // seconds without getting anywhere
 // battle shares, a few times a minute with anyone in town. Without a way in
 // that many, a walker goes as near as it found, and on from there.
 constexpr size_t walker_route_budget = 20000;
+// A walker that remembers where it stuck (WalkerBlocks) looks at this many
+// goals for one whose route goes some other way.
+constexpr int walker_goal_tries = 4;
+// Given up (WalkerBlocks::give_up_after), it stands this long before it
+// tries again (still keeping off where it stuck).
+constexpr double walker_give_up_wait = 60;  // s
 
 double yaw_to(Vec3 d) {
     return std::atan2(-d.x, -d.z);  // 0 faces -Z, positive turns left
 }
 
+// How near the segment a-b passes p, across the ground.
+double ground_distance_to_segment(Vec3 p, Vec3 a, Vec3 b) {
+    const double dx = b.x - a.x, dz = b.z - a.z;
+    const double length2 = dx * dx + dz * dz;
+    double t = length2 > 1e-12 ? ((p.x - a.x) * dx + (p.z - a.z) * dz) / length2 : 0.0;
+    t = std::clamp(t, 0.0, 1.0);
+    return std::hypot(a.x + t * dx - p.x, a.z + t * dz - p.z);
+}
+
 } // namespace
+
+bool WalkerBlocks::stuck(Vec3 at, Vec3 toward) {
+    Vec3 way = toward - at;
+    way.y = 0;
+    const double length = way.length();
+    // (Making for nowhere in particular: where it stands is as good a guess.)
+    const Vec3 spot = length > 1e-6 ? at + way * (ahead / length) : at;
+    spots.push_back(spot);
+    if (spots.size() > kept) spots.erase(spots.begin());
+    return ++in_a_row >= give_up_after;
+}
+
+bool WalkerBlocks::avoids(Vec3 from, const std::vector<Vec3>& path) const {
+    for (const Vec3& spot : spots) {
+        Vec3 a = from;
+        for (const Vec3& b : path) {
+            if (ground_distance_to_segment(spot, a, b) < reach) return false;
+            a = b;
+        }
+    }
+    return true;
+}
 
 void Hub::add_people() {
     if (config_.people.empty() && config_.crowds.empty() && !config_.spawns) {
@@ -1667,11 +1704,33 @@ std::optional<Vec3> Hub::ground_point(size_t crowd_index) {
 void Hub::walk_people() {
     for (Walker& walker : walkers_) {
         const MoveState* state = server_.state_of(walker.entity);
-        if (state == nullptr || (city_run_ && city_run_->hidden.contains(walker.entity))) {
-            continue;  // (gone for a city battle)
+        if (state == nullptr) continue;
+        if (city_run_ && city_run_->hidden.contains(walker.entity)) {
+            // Gone for a city battle (not stuck: back, it's checked from then).
+            walker.checked = state->position;
+            walker.checked_at = now_;
+            continue;
         }
         if (!server_.npc_awake_at(state->position)) {
             // No one near: it stands where it is (unsimulated), and isn't stuck.
+            // One that gave up somewhere it couldn't get on from is put
+            // somewhere new, with no one to see it go: anywhere in its
+            // crowd's area, or a route's next point.
+            if (walker.blocks.gave_up()) {
+                std::optional<Vec3> fresh;
+                if (walker.route.empty()) {
+                    fresh = wander_point(walker.crowd);
+                } else {
+                    fresh = walker.route[walker.route_index % walker.route.size()];
+                }
+                if (fresh) server_.respawn_npc(walker.entity, *fresh, state->yaw);
+                walker.blocks = {};
+                walker.path.clear();
+                walker.next = 0;
+                walker.pause_until = 0;
+                state = server_.state_of(walker.entity);
+                if (state == nullptr) continue;
+            }
             walker.checked = state->position;
             walker.checked_at = now_;
             continue;
@@ -1682,22 +1741,42 @@ void Hub::walk_people() {
             server_.steer_npc(walker.entity, input);
             continue;
         }
-        // Somewhere to go: the crowd anywhere in its area, a route its next point.
+        // Somewhere to go: the crowd anywhere in its area, a route its next
+        // point. Not the way it last got nowhere (WalkerBlocks): of a few
+        // goals, the first whose route goes some other way.
         if (walker.next >= walker.path.size()) {
-            std::optional<Vec3> goal;
-            if (walker.route.empty()) {
-                goal = wander_point(walker.crowd);
-            } else {
-                goal = walker.route[walker.route_index % walker.route.size()];
-                ++walker.route_index;
+            // Waited after giving up: it tries again, giving up again the
+            // next time it gets nowhere.
+            if (walker.blocks.gave_up()) walker.blocks.in_a_row = WalkerBlocks::give_up_after - 1;
+            const int tries = walker.blocks.spots.empty() ? 1 : walker_goal_tries;
+            bool found = false, blocked = false;
+            for (int attempt = 0; attempt < tries && !found; ++attempt) {
+                std::optional<Vec3> goal;
+                if (walker.route.empty()) {
+                    goal = wander_point(walker.crowd);
+                } else {
+                    goal = walker.route[walker.route_index % walker.route.size()];
+                    ++walker.route_index;
+                }
+                walker.path = goal ? streets_->find_path(state->position, *goal, walker_route_budget)
+                                   : std::vector<Vec3>{};
+                if (walker.path.empty()) continue;
+                if (walker.blocks.avoids(state->position, walker.path)) {
+                    found = true;
+                } else {
+                    blocked = true;
+                    walker.path.clear();
+                }
             }
-            walker.path = goal ? streets_->find_path(state->position, *goal, walker_route_budget)
-                               : std::vector<Vec3>{};
             walker.next = 0;
             walker.checked = state->position;
             walker.checked_at = now_;
-            if (walker.path.empty()) {
-                walker.pause_until = now_ + 2;
+            walker.checked_next = 0;
+            if (!found) {
+                // Nowhere to go; or every way on goes where it stuck (shut
+                // in by it): that's getting nowhere too.
+                const bool gave_up = blocked && walker.blocks.boxed_in();
+                walker.pause_until = now_ + (gave_up ? walker_give_up_wait : 2);
                 server_.steer_npc(walker.entity, input);
                 continue;
             }
@@ -1707,6 +1786,7 @@ void Hub::walk_people() {
         if (to.length() < arrived) {
             if (++walker.next >= walker.path.size()) {
                 // There: linger (the crowd longer than a route's walker).
+                walker.blocks.got_there();
                 const double low = walker.route.empty() ? 4 : 2, high = walker.route.empty() ? 15 : 5;
                 walker.pause_until = now_ + std::uniform_real_distribution<double>(low, high)(random_);
                 server_.steer_npc(walker.entity, input);
@@ -1715,16 +1795,26 @@ void Hub::walk_people() {
             to = walker.path[walker.next] - state->position;
             to.y = 0;
         }
-        // Not getting anywhere (someone in the way): try somewhere else soon.
+        // Not getting anywhere (someone in the way, or a step it can't climb
+        // that the streets say it can): no nearer the corner it's making
+        // for. It tries somewhere else soon, keeping off that way; stuck
+        // again and again, it gives up a while.
         if (now_ - walker.checked_at > stuck_after) {
-            Vec3 moved = state->position - walker.checked;
-            moved.y = 0;
-            if (moved.length() < 0.5) {
-                walker.path.clear();
-                walker.pause_until = now_ + 1;
-            }
+            const Vec3 corner = walker.path[walker.next];
+            const auto across = [&](Vec3 p) { return std::hypot(corner.x - p.x, corner.z - p.z); };
+            const bool nearer =
+                walker.next != walker.checked_next || across(state->position) < across(walker.checked) - 0.5;
             walker.checked = state->position;
             walker.checked_at = now_;
+            walker.checked_next = walker.next;
+            if (!nearer) {
+                const bool gave_up = walker.blocks.stuck(state->position, corner);
+                walker.path.clear();
+                walker.next = 0;
+                walker.pause_until = now_ + (gave_up ? walker_give_up_wait : 1);
+                server_.steer_npc(walker.entity, input);
+                continue;
+            }
         }
         input.yaw = float(yaw_to(to));
         input.forward = walking;

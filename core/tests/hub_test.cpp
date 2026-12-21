@@ -516,6 +516,45 @@ void test_people() {
     CHECK(varied == 6);  // the crowd, each in colors of their own; the set pieces in their looks'
 }
 
+// A town walker that gets nowhere (bug report 151: a Twi'lek in Anchorhead
+// climbing at a step her routes kept leading her back to) remembers the spot
+// just past where it stuck, takes routes that keep off it, and after a few
+// times in a row gives up rather than trying for ever.
+void test_walker_blocks() {
+    WalkerBlocks blocks;
+    const Vec3 at{0, 2, 0};
+    // Nothing remembered: every route goes.
+    CHECK(blocks.avoids(at, {{10, 0, 0}}) && !blocks.gave_up());
+    // Stuck at the origin making for (5, 0): the spot is a meter on, at (1, 0).
+    CHECK(!blocks.stuck(at, {5, 7, 0}));
+    CHECK(blocks.spots.size() == 1 && near(blocks.spots[0].x, 1.0) && near(blocks.spots[0].z, 0.0));
+    // The same way again, or past the spot further on, doesn't go; back the
+    // other way, or off to the side, does (across the ground: heights aside).
+    CHECK(!blocks.avoids(at, {{5, 0, 0}}));
+    CHECK(!blocks.avoids(at, {{5, 0, 0.5}}));
+    CHECK(!blocks.avoids(at, {{-3, 0, 0}, {-3, 0, 3}, {1, 0, 3}, {1, 0, -3}}));  // round and back over it
+    CHECK(blocks.avoids(at, {{-5, 0, 0}}));
+    CHECK(blocks.avoids(at, {{0, 0, 5}, {5, 0, 5}}));
+    CHECK(blocks.avoids(at, {{1, 0, 1}}));  // 45 degrees off: passes 0.71 m from it
+    // Nor from somewhere else, ending by it.
+    CHECK(!blocks.avoids({-4, 0, 0}, {{1, 0, 0.3}}));
+    // Getting there between times isn't stuck in a row; three in a row gives up.
+    blocks.got_there();
+    CHECK(blocks.in_a_row == 0 && blocks.spots.size() == 1);
+    CHECK(!blocks.stuck({0, 0, 10}, {0, 0, 20}));
+    CHECK(!blocks.boxed_in());
+    CHECK(blocks.stuck({0, 0, 10}, {0, 0, 0}) && blocks.gave_up());
+    // Only the newest few spots are kept.
+    for (int i = 0; i < 10; ++i) blocks.stuck({double(i) * 10, 0, 50}, {double(i) * 10, 0, 60});
+    CHECK(blocks.spots.size() == WalkerBlocks::kept);
+    CHECK(near(blocks.spots.back().x, 90.0) && near(blocks.spots.back().z, 51.0));
+    CHECK(blocks.avoids(at, {{5, 0, 0}}));  // the first spot's forgotten
+    // Making for where it stands already: the spot is where it stands.
+    WalkerBlocks still;
+    still.stuck({3, 0, 3}, {3, 1, 3});
+    CHECK(still.spots.size() == 1 && near(still.spots[0].x, 3.0) && near(still.spots[0].z, 3.0));
+}
+
 } // namespace
 
 // A creature's body (add_npc's radius) keeps it further from a wall than a
@@ -1411,6 +1450,7 @@ int main() {
     test_queue_battle_and_back();
     test_late_player_takes_a_bots_place();
     test_people();
+    test_walker_blocks();
     test_wookiee_profile_in_battle();
     test_admin_picks_battlefield();
     test_stage4_hub_loop();
