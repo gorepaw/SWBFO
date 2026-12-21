@@ -1069,10 +1069,16 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         // Lingering Bacta (45): 12 health a second for 10 s after.
         const bool lingering = doctor && granted(client, "doctor", "lingering_bacta");
-        double healed = 0;
+        // A Doctor's own wounds pay a quarter (2026-12-21): a heal cast on
+        // themselves earns a quarter of the ability's XP, and the health it
+        // gives back to them counts a quarter towards the share for health
+        // restored. What it restores to others counts in full.
+        constexpr double self_heal_share = 0.25;
+        double healed = 0, healed_for_xp = 0;
         for (const auto& [who, amount] : healed_who) {
             const double h = heal(*who, amount);
             healed += h;
+            healed_for_xp += doctor && who == &client ? h * self_heal_share : h;
             if (lingering) {
                 TimedEffect e{"doc_lingering_bacta", "Lingering Bacta", me, 10, 10, {}};
                 e.heal_per_second = 12;
@@ -1080,7 +1086,9 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             }
             if (h > 0 && who != &client) notify(who->entity, std::format("{} healed you (+{})", client.name, int(h)));
         }
-        earn_specialist_xp(client, profession, healed > 0 ? a.xp + int64_t(healed / 5) : a.xp / 4);
+        const double ability_xp = doctor && t == &client ? double(a.xp) * self_heal_share : double(a.xp);
+        earn_specialist_xp(client, profession,
+                           healed > 0 ? int64_t(ability_xp + healed_for_xp / 5) : int64_t(ability_xp / 4));
         return true;
     }
     case AbilityEffect::blind: {

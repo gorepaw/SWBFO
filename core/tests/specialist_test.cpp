@@ -2407,6 +2407,100 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     const int64_t due = std::llround(double(earned) * professions.battle_pace());
     std::printf("match dart at the hub: +%lld Doctor XP (due %lld)\n", (long long)paid, (long long)due);
     CHECK(paid == due && profession_xp(store.list_professions(medic.id), "doctor") == due);
+
+    // 2026-12-21: the same dart on the Doctor themselves earns a quarter of
+    // what it earned on the ally (both hurt by 200, so both healed in full).
+    run(6.5);  // the dart's cooldown
+    server.npc_melee(0, em, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt_self = server.health_of(em);
+    const int64_t before_self = doctor_xp();
+    dart(em);
+    run(1.5);
+    const int64_t self_earned = doctor_xp() - before_self;
+    std::printf("match self dart: healed %.0f, +%lld Doctor XP (an ally's: %lld)\n", server.health_of(em) - hurt_self,
+                (long long)self_earned, (long long)earned);
+    CHECK(server.health_of(em) > hurt_self + 50);
+    CHECK(self_earned > 0 && std::abs(self_earned * 4 - earned) <= 4);
+}
+
+// 2026-12-21: in the open world too, a Doctor's heal on themselves earns a
+// quarter of the experience the same heal earns on an ally (the ability's XP
+// and the share for health restored), and a heal on an ally is unchanged.
+void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord medic = store.create("Medic", {0, 0, 0}, 0);
+    store.save_professions(medic.id, std::vector<ProfessionProgress>{{"doctor", professions.xp_for_level(50), 0}});
+    store.set_extra(medic.id, "perks:doctor", "doc_perk_heal_dart");
+    store.create("Pal", {6, 0, 0}, 0);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink m_link{links, {2, 1}}, p_link{links, {3, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameClient m(m_link, world, ClientConfig{.server = server_ep, .name = "Medic"});
+    GameClient p(p_link, world, ClientConfig{.server = server_ep, .name = "Pal"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            m.update(now);
+            p.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(m.status() == GameClient::Status::connected && p.status() == GameClient::Status::connected);
+    const uint32_t em = m.entity_id(), ep = p.entity_id();
+    const auto dart = [&](uint32_t at) {
+        net::SpecialistRequest q;
+        q.action = net::SpecialistRequest::use_ability;
+        q.id = "doc_heal_dart";
+        q.target = at;
+        m.specialist_request(q);
+    };
+    const auto doctor_xp = [&] {
+        const std::vector<ProfessionProgress>* pr = server.professions_of(em);
+        return pr ? profession_xp(*pr, "doctor") : int64_t(-1);
+    };
+    // On the ally, hurt by 200 (healed in full): the dart's XP and a fifth of the 90, at the Pace.
+    server.npc_melee(0, ep, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt_pal = server.health_of(ep);
+    int64_t before = doctor_xp();
+    dart(ep);
+    run(0.5);
+    const double healed_pal = server.health_of(ep) - hurt_pal;
+    const int64_t on_ally = doctor_xp() - before;
+    CHECK(healed_pal > 50 && on_ally >= int64_t(std::llround(30 * professions.xp_pace())));
+    run(7.0);  // the dart's cooldown
+    // On themselves, hurt by as much: a quarter of that.
+    server.npc_melee(0, em, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt_self = server.health_of(em);
+    before = doctor_xp();
+    dart(em);
+    run(0.5);
+    const double healed_self = server.health_of(em) - hurt_self;
+    const int64_t on_self = doctor_xp() - before;
+    std::printf("open-world dart: on an ally +%lld Doctor XP (healed %.0f), on themselves +%lld (healed %.0f)\n",
+                (long long)on_ally, healed_pal, (long long)on_self, healed_self);
+    CHECK(healed_self > 50);
+    CHECK(on_self > 0 && std::llabs(on_self * 4 - on_ally) <= int64_t(std::ceil(4 * professions.xp_pace())));
+    run(7.0);
+    // And the ally's again: unchanged.
+    server.npc_melee(0, ep, 200, DamageType::ballistic);
+    run(0.5);
+    before = doctor_xp();
+    dart(ep);
+    run(0.5);
+    CHECK(doctor_xp() - before == on_ally);
 }
 
 // Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a
@@ -4292,6 +4386,7 @@ int main() {
     test_architect(root, book, professions, catalog);
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
+    test_doctor_self_heal_xp(book, professions, catalog);
     test_marked_for_death(book, professions, catalog);
     test_smuggler(book, professions, catalog);
     test_ranger(book, professions, catalog);
