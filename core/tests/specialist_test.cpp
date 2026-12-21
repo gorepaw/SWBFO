@@ -3946,6 +3946,320 @@ void test_match(const SpecialistBook& book, const ProfessionBook& professions) {
 
 } // namespace
 
+// Bug report 199: a profession terminal's jobs (here a gig, a crafting order
+// and a wreck mission) were kept only while their taker stayed on the server,
+// so going to a queued battle (leaving the hub, joining it again after),
+// relogging or a restart dropped them without a word. They're saved with the
+// character and taken up again, their progress and what they put in the
+// world with them; another planet's wait, marked; one that can't go on fails
+// and says why. They don't expire.
+void test_jobs_kept(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
+                    const ItemCatalog& catalog) {
+    // Saved and read back as they were (ids aside), odd characters and all.
+    {
+        Job j;
+        j.id = 7;
+        j.kind = JobKind::salvage_site;
+        j.quest.id = job_quest_id(7);
+        j.quest.title = "Salvage: Odd%Name\t;|,'s Wreck";
+        j.quest.summary = "Line one\nline two";
+        j.quest.giver = "Artisan Terminal";
+        j.quest.level = 12;
+        j.quest.reward.credits = 345;
+        j.quest.reward.experience = 480;
+        QuestStep guards;
+        guards.kind = QuestStepKind::kill;
+        guards.text = "Deal with the gang";
+        guards.target = "Odd";
+        guards.where = Vec3{10.5, 2, -30.25};
+        guards.radius = 30;
+        guards.count = 4;
+        QuestStep salvage;
+        salvage.kind = QuestStepKind::use;
+        salvage.text = "Salvage the wreck";
+        salvage.target = "wreck";
+        salvage.look = std::string(wreck_looks);
+        salvage.spots = {Vec3{10.5, 2, -30.25}};
+        salvage.radius = wreck_reach;
+        j.quest.steps = {guards, salvage};
+        j.target_name = "Odd%Name";
+        j.target_entity = 99;
+        j.waypoint = {10.5, 2, -30.25};
+        j.radius = wreck_reach;
+        j.step = 0;
+        j.progress = 2;
+        j.profession = "salvaging";
+        j.town = "mos_eisley";
+        j.planet = "tatooine";
+        j.tier = 3;
+        j.guards = 3;
+        const std::vector<Job> back = parse_jobs(format_jobs(std::vector<Job>{j}));
+        CHECK(back.size() == 1);
+        if (back.size() == 1) {
+            const Job& k = back[0];
+            CHECK(k.kind == j.kind && k.quest.title == j.quest.title && k.quest.summary == j.quest.summary);
+            CHECK(k.quest.giver == j.quest.giver && k.quest.level == 12 && k.quest.reward.credits == 345 &&
+                  k.quest.reward.experience == 480 && k.quest.mission);
+            CHECK(k.target_name == j.target_name && k.target_entity == 0 && k.id == 0);
+            CHECK(k.waypoint.x == 10.5 && k.waypoint.z == -30.25 && k.radius == wreck_reach && k.progress == 2);
+            CHECK(k.profession == "salvaging" && k.town == "mos_eisley" && k.planet == "tatooine" && k.tier == 3 &&
+                  k.guards == 3);
+            CHECK(k.quest.steps.size() == 2);
+            if (k.quest.steps.size() == 2) {
+                CHECK(k.quest.steps[0].kind == QuestStepKind::kill && k.quest.steps[0].count == 4 &&
+                      k.quest.steps[0].where && k.quest.steps[0].where->z == -30.25 && k.quest.steps[0].target == "Odd");
+                CHECK(k.quest.steps[1].kind == QuestStepKind::use && k.quest.steps[1].look == wreck_looks &&
+                      k.quest.steps[1].spots.size() == 1 && !k.quest.steps[1].where);
+            }
+        }
+        // A job of a kind this server doesn't know is left out, the rest kept.
+        const std::string mixed = "job\t250\ntitle\tFrom the future\ns\t0\ns.text\tGo\n" + format_jobs(std::vector<Job>{j});
+        CHECK(parse_jobs(mixed).size() == 1);
+        CHECK(parse_jobs("").empty() && parse_jobs("garbage\nmore").empty());
+    }
+
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Worker", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"salvaging", professions.xp_for_level(100), 0},
+                                                                   {"entertainer", professions.xp_for_level(100), 0},
+                                                                   {"doctor", professions.xp_for_level(60), 0}});
+    store.set_extra(rec.id, "perks:salvaging", "salvage_tinkerer,salvage_reclaimer,salvage_contracts");
+    store.set_extra(rec.id, "perks:entertainer", "ent_perk_musician,ent_perk_flourish");
+    store.set_extra(rec.id, "trained:doctor", "50");
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    config.planet = "Tatooine";
+    const std::vector<net::MissionTerminal> terminals{{"Artisan Terminal", {2, 0, 0}, 3, "artisan"},
+                                                      {"Entertainer Terminal", {-2, 0, 0}, 3, "entertainer"}};
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {});
+    server.set_quests(&no_quests, {}, terminals);
+    double now = 0;
+    const auto run = [&](GameServer& on, GameClient& client, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            on.update(now);
+            client.update(now);
+        }
+    };
+    const auto gang_up = [&](GameServer& on) {
+        int n = 0;
+        for (const uint32_t e : on.npcs()) {
+            const auto info = on.npc_info(e);
+            if (info && info->life == Life::alive && info->actor_kind == 3) ++n;
+        }
+        return n;
+    };
+    const auto active_jobs = [](const GameClient& client) {
+        std::vector<net::QuestInfo> out;
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (job_of_quest(q.id) != 0) out.push_back(q);
+        }
+        return out;
+    };
+
+    std::string gig_title, order_title, wreck_title;
+    int wreck_count = 0;
+    {
+        net::LoopbackLink link{links, {2, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Worker"});
+        run(server, client, 1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        // A gig at the entertainer terminal.
+        client.use_mission_terminal(1);
+        run(server, client, 0.5);
+        for (const Job& j : server.job_offers_of(client.entity_id())) {
+            if (j.kind == JobKind::gig && gig_title.empty()) {
+                gig_title = j.quest.title;
+                client.accept_quest(j.quest.id);
+            }
+        }
+        run(server, client, 0.5);
+        // A crafting order (nothing to hand in yet) and a wreck mission at the artisan's.
+        client.use_mission_terminal(0);
+        run(server, client, 0.5);
+        std::string order_id, wreck_id;
+        for (const Job& j : server.job_offers_of(client.entity_id())) {
+            if (j.kind == JobKind::craft_order && order_id.empty()) {
+                order_id = j.quest.id;
+                order_title = j.quest.title;
+            }
+            if (j.kind == JobKind::salvage_site && wreck_id.empty()) {
+                wreck_id = j.quest.id;
+                wreck_title = j.quest.title;
+            }
+        }
+        client.accept_quest(order_id);
+        run(server, client, 0.3);
+        client.accept_quest(wreck_id);
+        run(server, client, 0.5);
+        CHECK(!gig_title.empty() && !order_title.empty() && !wreck_title.empty());
+        CHECK(server.jobs_of(client.entity_id()).size() == 3);
+        // One of the wreck's guards down.
+        const int guards = gang_up(server);
+        CHECK(guards >= 3);
+        for (const uint32_t e : server.npcs()) {
+            const auto info = server.npc_info(e);
+            if (info && info->life == Life::alive && info->actor_kind == 3) {
+                server.npc_melee(client.entity_id(), e, 1e6, DamageType::laser);
+                break;
+            }
+        }
+        run(server, client, 1.0);
+        for (const Job& j : server.jobs_of(client.entity_id())) {
+            if (j.kind == JobKind::salvage_site) {
+                CHECK(j.step == 0 && int(j.progress) == 1);
+                wreck_count = j.quest.steps[0].count;
+            }
+        }
+        CHECK(wreck_count == guards);
+        CHECK(active_jobs(client).size() == 3);
+        // Off to a queued battle (the hub sees them leave).
+        client.disconnect();
+        run(server, client, 0.5);
+    }
+    // Saved with the character; the wreck's gang gone with their hunter.
+    const std::string saved = store.get_extra(rec.id, "jobs");
+    CHECK(saved.find(gig_title) != std::string::npos && saved.find(order_title) != std::string::npos);
+    CHECK(parse_jobs(saved).size() == 3);
+    {
+        net::LoopbackLink idle_link{links, {9, 1}};
+        GameClient idle(idle_link, world, ClientConfig{.server = server_ep, .name = "Idler"});
+        run(server, idle, 31.0);  // (a gang whose leader fell lies 30 s, then goes)
+        CHECK(gang_up(server) == 0);
+        idle.disconnect();
+        run(server, idle, 0.3);
+    }
+    // Back from the battle: every job in the journal again, as it was; the
+    // wreck's guards still standing are back, the one down stays down.
+    {
+        net::LoopbackLink link{links, {3, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Worker"});
+        run(server, client, 1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        const std::vector<Job>& jobs = server.jobs_of(client.entity_id());
+        CHECK(jobs.size() == 3);
+        std::set<std::string> titles;
+        for (const Job& j : jobs) titles.insert(j.quest.title);
+        CHECK(titles == std::set<std::string>({gig_title, order_title, wreck_title}));
+        for (const Job& j : jobs) {
+            if (j.kind == JobKind::salvage_site) {
+                CHECK(j.step == 0 && int(j.progress) == 1 && j.fallen_before == 1 && j.quest.steps[0].count == wreck_count);
+            }
+        }
+        CHECK(gang_up(server) == wreck_count - 1);
+        const auto shown = active_jobs(client);
+        CHECK(shown.size() == 3);
+        for (const net::QuestInfo& q : shown) {
+            if (q.title == wreck_title) CHECK(q.count == 1 && q.needed == wreck_count && q.has_waypoint);
+        }
+        // Its guards dealt with: on to the salvage, as before.
+        for (const uint32_t e : server.npcs()) {
+            const auto info = server.npc_info(e);
+            if (info && info->life == Life::alive && info->actor_kind == 3) {
+                server.npc_melee(client.entity_id(), e, 1e6, DamageType::laser);
+            }
+        }
+        run(server, client, 1.0);
+        for (const Job& j : server.jobs_of(client.entity_id())) {
+            if (j.kind == JobKind::salvage_site) CHECK(j.step == 1);
+        }
+        // Logged out and in again: still there (the wreck now at its salvage, no guards).
+        client.disconnect();
+        run(server, client, 0.5);
+    }
+    {
+        net::LoopbackLink link{links, {4, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Worker"});
+        run(server, client, 1.0);
+        CHECK(server.jobs_of(client.entity_id()).size() == 3);
+        CHECK(gang_up(server) == 0);
+        for (const Job& j : server.jobs_of(client.entity_id())) {
+            if (j.kind == JobKind::salvage_site) CHECK(j.step == 1);
+        }
+        client.disconnect();
+        run(server, client, 0.5);
+    }
+    // A restart (a new server over the same store), on another planet: they
+    // wait there, saying where, with no waypoint, and nothing's spawned or failed.
+    {
+        net::LoopbackHub naboo_links;
+        net::LoopbackLink naboo_srv{naboo_links, server_ep};
+        ServerConfig naboo_config = config;
+        naboo_config.planet = "Naboo";
+        GameServer naboo(naboo_srv, world, naboo_config, &store);
+        naboo.set_crafting(&crafting, {});
+        naboo.set_quests(&no_quests, {}, terminals);
+        net::LoopbackLink link{naboo_links, {2, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Worker"});
+        run(naboo, client, 2.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        CHECK(naboo.jobs_of(client.entity_id()).size() == 3);
+        CHECK(gang_up(naboo) == 0);
+        const auto shown = active_jobs(client);
+        CHECK(shown.size() == 3);
+        for (const net::QuestInfo& q : shown) {
+            CHECK(!q.has_waypoint && q.objects.empty() && !q.steps.empty() && q.steps.back().find(" (") != std::string::npos);
+        }
+        client.disconnect();
+        run(naboo, client, 0.5);
+    }
+    CHECK(parse_jobs(store.get_extra(rec.id, "jobs")).size() == 3);
+    // Back on Tatooine: played again.
+    {
+        net::LoopbackLink link{links, {5, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Worker"});
+        run(server, client, 1.0);
+        CHECK(server.jobs_of(client.entity_id()).size() == 3);
+        for (const net::QuestInfo& q : active_jobs(client)) {
+            if (q.title == wreck_title) CHECK(q.has_waypoint && q.objects.size() == 1);
+        }
+        client.disconnect();
+        run(server, client, 0.5);
+    }
+
+    // A player's bounty whose mark isn't about any more: failed, and said so
+    // (nothing vanishes without a word); gone from what's saved.
+    {
+        const CharacterRecord hunter = store.create("Hunter", {0, 0, 0}, 0);
+        store.save_professions(hunter.id, std::vector<ProfessionProgress>{{"bounty_hunter", professions.xp_for_level(50), 0}});
+        Job mark;
+        mark.kind = JobKind::pvp_mark;
+        mark.profession = "bounty_hunter";
+        mark.target_name = "Nobody";
+        mark.planet = "tatooine";
+        mark.quest.title = "Bounty: Nobody";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.text = "Defeat Nobody";
+        kill.target = "Nobody";
+        mark.quest.steps = {kill};
+        store.set_extra(hunter.id, "jobs", format_jobs(std::vector<Job>{mark}));
+        net::LoopbackLink link{links, {6, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Hunter"});
+        run(server, client, 1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        CHECK(server.jobs_of(client.entity_id()).empty());
+        CHECK(client.player_status().notice == "Mission failed: Bounty: Nobody (the mark is gone)");
+        CHECK(active_jobs(client).empty());
+        client.disconnect();
+        run(server, client, 0.5);
+        CHECK(parse_jobs(store.get_extra(hunter.id, "jobs")).empty());
+    }
+}
+
 int main() {
     const auto root = repo_root();
     ProfessionBook professions;
@@ -3964,6 +4278,7 @@ int main() {
     test_foraging(root, book, professions, catalog);
     test_salvaging(root, book, professions, catalog);
     test_wreck_in_city_battle(root, book, professions, catalog);
+    test_jobs_kept(root, book, professions, catalog);
     test_weaponsmith(root, book, professions, catalog);
     test_armorsmith(root, book, professions, catalog);
     test_tailor(root, book, professions, catalog);

@@ -472,7 +472,24 @@ struct Job {
     // ItemGrade); its title says so.
     int min_mark = 0;
     int min_grade = 0;
+    // The planet whose terminal offered it (normalize_planet; empty: a
+    // server on none). Its places are that planet's: elsewhere (another
+    // planet, an instance) it waits, shown but not played.
+    std::string planet;
+    // Of a squad's or a wreck's guards: how many were already down when it
+    // was restored (bug report 199), so only the rest are spawned again and
+    // its count carries on.
+    int fallen_before = 0;
 };
+// Jobs saved with their character (bug report 199: they were kept only in
+// memory, and lost when the player left for a battle, relogged, or the
+// server restarted), in the character extra `job_extra`. Line by line, a
+// key, a tab and its value (escaped); "job" starts one, "s" one of its quest
+// steps. Not saved: its id, its quest id and its target's entity, which the
+// server gives anew when it restores them. One that doesn't read is left out.
+inline constexpr std::string_view job_extra = "jobs";
+std::string format_jobs(std::span<const Job> jobs);
+std::vector<Job> parse_jobs(std::string_view text);
 // A job's quest id ("mission:job:7": a mission, so the journal counts it
 // toward max_active_missions), and the job a quest id names (0: none).
 std::string job_quest_id(uint64_t id);

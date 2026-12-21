@@ -2192,6 +2192,8 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             here.location = config_.planet;
         }
     }
+    // Profession terminal jobs taken before they left (bug report 199).
+    if (!conquest_ && clients_.back().character != 0) restore_jobs(clients_.back());
     // Levels reached while away (a battle's, a match's): a quest they call.
     if (!conquest_ && clients_.back().character != 0) offer_called_quests(clients_.back());
     return &clients_.back();

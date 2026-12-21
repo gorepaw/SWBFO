@@ -535,7 +535,7 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
         summary += std::format("{}{}x {}", summary.empty() ? "" : ", ", n, r->name);
         // An artisan terminal's harvest mission: this resource, harvested since it was taken.
         for (Job& j : client.jobs) {
-            if (j.kind == JobKind::harvest && j.step == 0 && j.item == r->id && j.progress < j.needed) {
+            if (j.kind == JobKind::harvest && j.step == 0 && j.item == r->id && j.progress < j.needed && job_here(j)) {
                 j.progress = std::min(j.needed, j.progress + double(n));
                 ++client.quest_rev;  // (its count in the log)
                 client.quest_sync_tick = 0;
@@ -662,7 +662,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     quest_event(client, "extract", std::string(resource_category_name(cat)));
     // An artisan terminal's survey mission: this kind, rich enough, far enough out.
     for (Job& j : client.jobs) {
-        if (j.kind != JobKind::survey || j.item != resource_category_name(cat)) continue;
+        if (j.kind != JobKind::survey || j.item != resource_category_name(cat) || !job_here(j)) continue;
         if (std::hypot(client.state.position.x - j.waypoint.x, client.state.position.z - j.waypoint.z) < j.radius) {
             notify(client.entity, std::format("Too near the terminal for {}: {} m out at least", j.quest.title, int(j.radius)));
             continue;

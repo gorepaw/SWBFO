@@ -379,6 +379,7 @@ void GameServer::save_specialist_data(const Client& client) const {
             say(std::format("inspiration save error for {}: {}", client.name, error.what()));
         }
     }
+    save_jobs(client);
     if (!client.spec.dirty) return;
     try {
         std::string datapad;
@@ -2751,7 +2752,7 @@ void GameServer::update_specialists(double dt) {
             save_economy(performer);
         }
         for (Job& j : performer.jobs) {
-            if (j.kind == JobKind::gig && flat_distance(performer.state.position, j.waypoint) <= j.radius) {
+            if (j.kind == JobKind::gig && job_here(j) && flat_distance(performer.state.position, j.waypoint) <= j.radius) {
                 j.progress += performance_pulse;
                 ++performer.quest_rev;  // (its count in the log)
                 performer.quest_sync_tick = 0;
@@ -2994,6 +2995,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
     // (`at_level`: the mission's own, a hunt's the Ranger's; 0: the taker's combat level.)
     const auto offer = [&](Job j, int at_level = 0) {
         j.id = next_job_++;
+        j.planet = job_planet();
         if (offered_in != nullptr) j.town = offered_in->id;
         QuestDef& q = j.quest;
         q.id = job_quest_id(j.id);
@@ -3548,84 +3550,7 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
             return;
         }
     }
-    if (taken.kind == JobKind::track) {
-        // The quarry, somewhere within 100 m of the waypoint.
-        const double angle = random_unit() * 2 * std::numbers::pi;
-        const double dist = random_unit() * 80.0;
-        Vec3 at = world_.clamp(taken.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
-        at.y = world_.terrain().height_at(at.x, at.z);
-        uint32_t quarry = on_spawn_quarry ? on_spawn_quarry(taken.target_name, at, taken.quest.level) : 0;
-        if (quarry == 0) {
-            NpcCombatSpec spec;
-            spec.actor_kind = 2;
-            spec.max_health = 150 * (2.0 + 0.5 * taken.tier);
-            quarry = add_combat_npc(taken.target_name, at, 0, 0, spec);
-        }
-        if (const Npc* n = find_npc(quarry)) {
-            taken.target_name = n->name;
-            taken.quest.steps[0].target = n->name;
-            taken.quest.steps[0].text = "Track down and kill " + n->name;
-        }
-        taken.target_entity = quarry;
-        bounty_marks_.push_back({client.entity, taken.id, {quarry}});
-    }
-    if (taken.kind == JobKind::salvage_site) {
-        // The wreck's guards, about it (a bounty gang's wits).
-        const Vec3 camp = taken.waypoint + Vec3{5, 0, 3};
-        std::vector<uint32_t> gang;
-        if (on_spawn_mark) gang = on_spawn_mark(taken.target_name, camp, taken.tier, taken.guards);
-        if (gang.empty()) {
-            NpcCombatSpec spec;
-            spec.actor_kind = 3;
-            for (int g = 0; g <= taken.guards; ++g) {
-                spec.max_health = 220 + 30 * taken.tier;
-                const Vec3 at = camp + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
-                gang.push_back(add_combat_npc(g == 0 ? taken.target_name : "Scavenger", at, 0, 0, spec));
-            }
-        }
-        taken.target_entity = gang.front();
-        taken.quest.steps[0].count = int(gang.size());
-        bounty_marks_.push_back({client.entity, taken.id, std::move(gang)});
-    }
-    if (taken.kind == JobKind::faction_destroy) {
-        // The other side's troopers, where it said.
-        const std::string enemy = taken.item == "imperial" ? "rebel" : "imperial";
-        std::vector<uint32_t> squad;
-        if (on_spawn_squad) squad = on_spawn_squad(enemy, taken.waypoint, taken.tier, taken.guards);
-        if (squad.empty()) {
-            NpcCombatSpec spec;
-            spec.actor_kind = 3;
-            for (int g = 0; g <= taken.guards; ++g) {
-                spec.max_health = 240 + 40 * taken.tier;
-                const Vec3 at = taken.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
-                squad.push_back(add_combat_npc(enemy == "rebel" ? "Rebel Trooper" : "Stormtrooper", at, 0, 0, spec));
-            }
-        }
-        taken.target_entity = squad.front();
-        taken.quest.steps[0].count = int(squad.size());
-        bounty_marks_.push_back({client.entity, taken.id, std::move(squad)});
-    }
-    if (taken.kind == JobKind::npc_mark) {
-        // Its outlaw and gang, where it said (the hub's population gives them wits).
-        std::vector<uint32_t> gang;
-        if (on_spawn_mark) gang = on_spawn_mark(taken.target_name, taken.waypoint, taken.tier, taken.guards);
-        if (gang.empty()) {
-            NpcCombatSpec spec;
-            spec.actor_kind = 3;
-            for (int g = 0; g <= taken.guards; ++g) {
-                spec.max_health = g == 0 ? 220 * (1.5 + 0.25 * taken.tier) : 220;
-                const Vec3 at = g == 0 ? taken.waypoint : taken.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
-                gang.push_back(add_combat_npc(g == 0 ? taken.target_name : "Outlaw", at, 0, 0, spec));
-            }
-        }
-        taken.target_entity = gang.front();
-        bounty_marks_.push_back({client.entity, taken.id, std::move(gang)});
-    }
-    // What it spawned (marks, quarries, squads, a wreck's guards) fights at
-    // the mission's level, the taker's combat level when offered.
-    if (!bounty_marks_.empty() && bounty_marks_.back().job == taken.id) {
-        for (const uint32_t e : bounty_marks_.back().entities) set_npc_level(e, taken.quest.level);
-    }
+    spawn_job_targets(client, taken);
     client.job_offers.erase(it);
     std::erase(client.offers, quest_id);
     client.quests.push_back({taken.quest.id, 0, 0, false, 0});
@@ -3634,6 +3559,173 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
     ++client.quest_rev;
     client.quest_sync_tick = 0;
     quest_event(client, "mission", terminal_kind_of(client.offer_source));
+}
+
+void GameServer::spawn_job_targets(Client& client, Job& job) {
+    // (Restored, bug report 199: of a squad or a wreck's guards, only those
+    // not down yet; a mark's gang and a quarry come back whole.)
+    const int before = job.fallen_before;
+    std::vector<uint32_t> spawned;
+    if (job.kind == JobKind::track) {
+        // The quarry, somewhere within 100 m of the waypoint.
+        const double angle = random_unit() * 2 * std::numbers::pi;
+        const double dist = random_unit() * 80.0;
+        Vec3 at = world_.clamp(job.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
+        at.y = world_.terrain().height_at(at.x, at.z);
+        uint32_t quarry = on_spawn_quarry ? on_spawn_quarry(job.target_name, at, job.quest.level) : 0;
+        if (quarry == 0) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 2;
+            spec.max_health = 150 * (2.0 + 0.5 * job.tier);
+            quarry = add_combat_npc(job.target_name, at, 0, 0, spec);
+        }
+        if (const Npc* n = find_npc(quarry)) {
+            job.target_name = n->name;
+            job.quest.steps[0].target = n->name;
+            job.quest.steps[0].text = "Track down and kill " + n->name;
+        }
+        job.target_entity = quarry;
+        spawned = {quarry};
+    } else if (job.kind == JobKind::salvage_site && job.step == 0) {
+        // The wreck's guards, about it (a bounty gang's wits).
+        const Vec3 camp = job.waypoint + Vec3{5, 0, 3};
+        const int guards = std::max(0, job.guards - before);
+        if (on_spawn_mark) spawned = on_spawn_mark(job.target_name, camp, job.tier, guards);
+        if (spawned.empty()) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            for (int g = 0; g <= guards; ++g) {
+                spec.max_health = 220 + 30 * job.tier;
+                const Vec3 at = camp + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
+                spawned.push_back(add_combat_npc(g == 0 ? job.target_name : "Scavenger", at, 0, 0, spec));
+            }
+        }
+        job.target_entity = spawned.front();
+        job.quest.steps[0].count = before + int(spawned.size());
+    } else if (job.kind == JobKind::faction_destroy) {
+        // The other side's troopers, where it said.
+        const std::string enemy = job.item == "imperial" ? "rebel" : "imperial";
+        const int guards = std::max(0, job.guards - before);
+        if (on_spawn_squad) spawned = on_spawn_squad(enemy, job.waypoint, job.tier, guards);
+        if (spawned.empty()) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            for (int g = 0; g <= guards; ++g) {
+                spec.max_health = 240 + 40 * job.tier;
+                const Vec3 at = job.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
+                spawned.push_back(add_combat_npc(enemy == "rebel" ? "Rebel Trooper" : "Stormtrooper", at, 0, 0, spec));
+            }
+        }
+        job.target_entity = spawned.front();
+        job.quest.steps[0].count = before + int(spawned.size());
+    } else if (job.kind == JobKind::npc_mark) {
+        // Its outlaw and gang, where it said (the hub's population gives them wits).
+        if (on_spawn_mark) spawned = on_spawn_mark(job.target_name, job.waypoint, job.tier, job.guards);
+        if (spawned.empty()) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            for (int g = 0; g <= job.guards; ++g) {
+                spec.max_health = g == 0 ? 220 * (1.5 + 0.25 * job.tier) : 220;
+                const Vec3 at = g == 0 ? job.waypoint : job.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
+                spawned.push_back(add_combat_npc(g == 0 ? job.target_name : "Outlaw", at, 0, 0, spec));
+            }
+        }
+        job.target_entity = spawned.front();
+    }
+    if (spawned.empty()) return;
+    // What it spawned fights at the mission's level, the taker's combat level when offered.
+    for (const uint32_t e : spawned) set_npc_level(e, job.quest.level);
+    bounty_marks_.push_back({client.entity, job.id, std::move(spawned)});
+}
+
+std::string GameServer::job_planet() const {
+    return normalize_planet(config_.planet);
+}
+
+bool GameServer::job_here(const Job& job) const {
+    if (config_.instance) return false;  // (an instance's: no terminal's places)
+    if (job.planet.empty()) return true;
+    const std::string here = job_planet();
+    return here.empty() || here == job.planet;
+}
+
+// Bug report 199: a profession terminal's jobs were kept only while their
+// taker stayed on the server, so going to a queued battle (the player leaves
+// the hub, and joins it again after), relogging or a restart dropped every
+// one without a word. They're saved with the character now, and taken up
+// again here: each with a new id, its progress as it was, and what it put
+// in the world spawned again (a mark's gang, a quarry, a squad's or a
+// wreck's guards still standing). A player's bounty whose mark isn't here
+// any more fails, as it would have had they stayed, and says so. Jobs from
+// another planet's terminal wait in the journal until their taker's there.
+void GameServer::restore_jobs(Client& client) {
+    if (store_ == nullptr || client.character == 0 || conquest_ || client.jobs_loaded) return;
+    // (One being sent on to the planet they're saved on: taken up there.)
+    if (!config_.planet.empty() && client.location != config_.planet) return;
+    std::string text;
+    try {
+        text = store_->get_extra(client.character, std::string(job_extra));
+    } catch (const std::exception& error) {
+        // (Not loaded: not saved either, so what's stored stays.)
+        say(std::format("job load error for {}: {}", client.name, error.what()));
+        return;
+    }
+    client.jobs_loaded = true;
+    client.saved_jobs = text;
+    if (text.empty()) return;
+    std::vector<Job> saved = parse_jobs(text);
+    std::vector<std::pair<uint64_t, std::string>> lost;  // (job, why)
+    for (Job& j : saved) {
+        j.id = next_job_++;
+        j.quest.id = job_quest_id(j.id);
+        j.target_entity = 0;
+        j.fallen_before = 0;
+        if (job_here(j)) {
+            switch (j.kind) {
+            case JobKind::pvp_mark:
+                // The mark, if they're here and still open to it.
+                for (const Client& other : clients_) {
+                    if (&other != &client && other.name == j.target_name && other.spec.bounty_flag) j.target_entity = other.entity;
+                }
+                if (j.target_entity == 0) lost.emplace_back(j.id, "the mark is gone");
+                break;
+            case JobKind::salvage_site:
+            case JobKind::faction_destroy:
+                if (j.step == 0 && !j.quest.steps.empty()) {
+                    j.fallen_before = std::clamp(int(j.progress), 0, std::max(0, j.quest.steps[0].count - 1));
+                }
+                spawn_job_targets(client, j);
+                break;
+            case JobKind::npc_mark:
+            case JobKind::track:
+                spawn_job_targets(client, j);
+                break;
+            case JobKind::contraband:
+                j.ambushed = false;  // (its pirates were gone with their runner: they wait again)
+                break;
+            default:
+                break;
+            }
+        }
+        client.quests.push_back({j.quest.id, 0, 0, false, 0});
+        client.jobs.push_back(std::move(j));
+    }
+    for (const auto& [id, why] : lost) fail_job(client, id, why);
+    ++client.quest_rev;
+    client.quest_sync_tick = 0;
+    say(std::format("{}'s {} terminal job(s) restored", client.name, client.jobs.size()));
+}
+
+void GameServer::save_jobs(const Client& client) const {
+    if (store_ == nullptr || client.character == 0 || conquest_ || !client.jobs_loaded) return;
+    const std::string text = format_jobs(client.jobs);
+    if (text == client.saved_jobs) return;
+    try {
+        store_->set_extra(client.character, std::string(job_extra), text);
+        client.saved_jobs = text;
+    } catch (const std::exception& error) {
+        say(std::format("job save error for {}: {}", client.name, error.what()));
+    }
 }
 
 void GameServer::end_job(Client& client, uint64_t id) {
@@ -3660,7 +3752,7 @@ void GameServer::abandon_job(Client& client, uint64_t id) {
 
 void GameServer::use_job_object(Client& client, Job& job, int index) {
     // A wreck mission's wreck: at it, its guards down, a licensed salvager.
-    if (job.kind != JobKind::salvage_site || index != 0 || client.life != Life::alive || conquest_) return;
+    if (job.kind != JobKind::salvage_site || index != 0 || client.life != Life::alive || conquest_ || !job_here(job)) return;
     if (job.step < 1) {
         notify(client.entity, "Deal with the wreck's guards first");
         return;
@@ -3832,7 +3924,8 @@ void GameServer::pay_job(Client& client, Job& j) {
 void GameServer::update_jobs(Client& client) {
     const ProfessionBook* professions = config_.professions;
     bool changed = false;
-    // How many of a job's spawned NPCs are down (by anyone's hand), of how many.
+    // How many of a job's spawned NPCs are down (by anyone's hand), of how
+    // many (with those already down when it was restored: Job::fallen_before).
     const auto down = [&](const Job& j) {
         int fallen = 0, all = 0;
         for (const BountyMark& m : bounty_marks_) {
@@ -3843,7 +3936,8 @@ void GameServer::update_jobs(Client& client) {
                 fallen += n == nullptr || n->life != Life::alive ? 1 : 0;
             }
         }
-        return std::pair{fallen, all};
+        if (all == 0) return std::pair{j.fallen_before, 0};  // (none out: never done by it)
+        return std::pair{fallen + j.fallen_before, all + j.fallen_before};
     };
     const auto set = [&](Job& j, int step, double progress) {
         if (step != j.step) {
@@ -3857,6 +3951,7 @@ void GameServer::update_jobs(Client& client) {
     std::vector<std::pair<uint64_t, std::string>> failed;  // (job, why)
     std::vector<uint64_t> done_ids;
     for (Job& j : client.jobs) {
+        if (!job_here(j)) continue;  // (another planet's: it waits for them there)
         bool done = false;
         std::string why;
         const bool alive = client.life == Life::alive;
@@ -4000,6 +4095,20 @@ net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool
         p.count = j.kind == JobKind::survey ? (j.progress >= j.needed - 1e-9 ? 1 : 0) : int(j.progress);
     }
     net::QuestInfo info = describe_quest(client, j.quest, taken ? &p : nullptr);
+    if (!job_here(j)) {
+        // Another planet's (or out of an instance): it says where, and has
+        // no waypoint, objects or targets here.
+        const std::string where = j.planet.empty() ? std::string()
+                                  : quest_book_ != nullptr ? quest_book_->place_name(j.planet)
+                                                           : j.planet;
+        if (!info.steps.empty() && !where.empty()) info.steps.back() += " (" + where + ")";
+        info.has_waypoint = false;
+        info.objects.clear();
+        info.targets.clear();
+        info.area_radius = 0;
+        info.course.clear();
+        return info;
+    }
     if (j.kind == JobKind::pvp_mark) info.bounty_target = j.target_name;
     // A gig's: who it's played for (bug reports 114 and 115: a person there
     // turns to watch and applauds while the player performs).

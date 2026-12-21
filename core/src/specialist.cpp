@@ -706,6 +706,147 @@ uint64_t job_of_quest(std::string_view quest_id) {
     return id;
 }
 
+namespace {
+
+std::string job_vec(Vec3 v) {
+    return std::format("{} {} {}", v.x, v.y, v.z);
+}
+
+std::optional<Vec3> parse_job_vec(const std::string& text) {
+    std::istringstream in(text);
+    Vec3 v;
+    if (!(in >> v.x >> v.y >> v.z) || !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) {
+        return std::nullopt;
+    }
+    return v;
+}
+
+} // namespace
+
+std::string format_jobs(std::span<const Job> jobs) {
+    std::string out;
+    const auto put = [&](std::string_view key, std::string_view value) {
+        out += key;
+        out += '\t';
+        out += escape(value);
+        out += '\n';
+    };
+    const auto num = [](const auto value) { return std::format("{}", value); };
+    for (const Job& j : jobs) {
+        put("job", num(int(j.kind)));
+        put("title", j.quest.title);
+        put("summary", j.quest.summary);
+        put("giver", j.quest.giver);
+        put("level", num(j.quest.level));
+        put("credits", num(j.quest.reward.credits));
+        put("xp", num(j.quest.reward.experience));
+        put("target", j.target_name);
+        put("waypoint", job_vec(j.waypoint));
+        put("radius", num(j.radius));
+        put("step", num(j.step));
+        put("progress", num(j.progress));
+        put("needed", num(j.needed));
+        put("profession", j.profession);
+        put("item", j.item);
+        put("town", j.town);
+        put("planet", j.planet);
+        put("tier", num(j.tier));
+        put("guards", num(j.guards));
+        put("ambushed", j.ambushed ? "1" : "0");
+        put("min_mark", num(j.min_mark));
+        put("min_grade", num(j.min_grade));
+        for (const QuestStep& s : j.quest.steps) {
+            put("s", num(int(s.kind)));
+            put("s.text", s.text);
+            if (!s.target.empty()) put("s.target", s.target);
+            put("s.count", num(s.count));
+            if (s.where) put("s.where", job_vec(*s.where));
+            put("s.radius", num(s.radius));
+            if (!s.look.empty()) put("s.look", s.look);
+            for (const Vec3& p : s.spots) put("s.spot", job_vec(p));
+        }
+    }
+    return out;
+}
+
+std::vector<Job> parse_jobs(std::string_view text) {
+    std::vector<Job> out;
+    Job* j = nullptr;
+    QuestStep* s = nullptr;
+    size_t start = 0;
+    while (start < text.size()) {
+        const size_t end = std::min(text.find('\n', start), text.size());
+        const std::string_view line = text.substr(start, end - start);
+        start = end + 1;
+        const size_t tab = line.find('\t');
+        if (tab == std::string_view::npos) continue;
+        const std::string key(line.substr(0, tab));
+        const std::string value = unescape(line.substr(tab + 1));
+        if (key == "job") {
+            const int64_t kind = to_int(value, -1);
+            s = nullptr;
+            if (kind < 0 || kind > int64_t(JobKind::supply_run)) {
+                j = nullptr;  // (one this server doesn't know: its lines are skipped)
+                continue;
+            }
+            j = &out.emplace_back();
+            j->kind = JobKind(kind);
+            j->quest.mission = true;
+            continue;
+        }
+        if (j == nullptr) continue;
+        if (key == "s") {
+            const int64_t kind = to_int(value, -1);
+            if (kind < 0 || kind > int64_t(QuestStepKind::emote)) {
+                j = nullptr;  // (a step it can't play: the job's left out)
+                out.pop_back();
+                s = nullptr;
+                continue;
+            }
+            s = &j->quest.steps.emplace_back();
+            s->kind = QuestStepKind(kind);
+            continue;
+        }
+        if (key.starts_with("s.")) {
+            if (s == nullptr) continue;
+            if (key == "s.text") s->text = value;
+            else if (key == "s.target") s->target = value;
+            else if (key == "s.count") s->count = int(std::max<int64_t>(1, to_int(value, 1)));
+            else if (key == "s.where") s->where = parse_job_vec(value);
+            else if (key == "s.radius") s->radius = std::max(0.0, to_double(value));
+            else if (key == "s.look") s->look = value;
+            else if (key == "s.spot") {
+                if (const auto p = parse_job_vec(value)) s->spots.push_back(*p);
+            }
+            continue;
+        }
+        if (key == "title") j->quest.title = value;
+        else if (key == "summary") j->quest.summary = value;
+        else if (key == "giver") j->quest.giver = value;
+        else if (key == "level") j->quest.level = int(std::clamp<int64_t>(to_int(value, 1), 1, 100));
+        else if (key == "credits") j->quest.reward.credits = std::max<int64_t>(0, to_int(value));
+        else if (key == "xp") j->quest.reward.experience = std::max<int64_t>(0, to_int(value));
+        else if (key == "target") j->target_name = value;
+        else if (key == "waypoint") j->waypoint = parse_job_vec(value).value_or(Vec3{});
+        else if (key == "radius") j->radius = std::max(0.0, to_double(value, 10));
+        else if (key == "step") j->step = int(std::max<int64_t>(0, to_int(value)));
+        else if (key == "progress") j->progress = std::max(0.0, to_double(value));
+        else if (key == "needed") j->needed = std::max(0.0, to_double(value));
+        else if (key == "profession") j->profession = value;
+        else if (key == "item") j->item = value;
+        else if (key == "town") j->town = value;
+        else if (key == "planet") j->planet = value;
+        else if (key == "tier") j->tier = int(std::clamp<int64_t>(to_int(value), 0, 10));
+        else if (key == "guards") j->guards = int(std::clamp<int64_t>(to_int(value), 0, 20));
+        else if (key == "ambushed") j->ambushed = value == "1";
+        else if (key == "min_mark") j->min_mark = int(std::clamp<int64_t>(to_int(value), 0, 10));
+        else if (key == "min_grade") j->min_grade = int(std::clamp<int64_t>(to_int(value), 0, 10));
+    }
+    // (A job with no steps, or past its last, can't be shown or played.)
+    std::erase_if(out, [](const Job& k) { return k.quest.steps.empty() || size_t(k.step) >= k.quest.steps.size(); });
+    return out;
+}
+
 int64_t job_reward(JobKind kind, int tier, double distance) {
     const double d = std::max(0.0, distance);
     switch (kind) {

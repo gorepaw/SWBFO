@@ -1291,6 +1291,11 @@ private:
         // job_quest_id), and the last terminal's offered (in `offers`).
         std::vector<Job> jobs;
         std::vector<Job> job_offers;
+        // The taken ones are saved with the character (job_extra, bug report
+        // 199) once they've been restored on joining (never before: an empty
+        // list mustn't overwrite them); what was saved last.
+        bool jobs_loaded = false;
+        mutable std::string saved_jobs;
         std::vector<net::QuestComm> comms;  // the latest few comm messages (QuestSync::comms)
         uint32_t comm_serial = 0;
         uint32_t notice_tick = UINT32_MAX;  // when the notice was last set
@@ -2591,7 +2596,19 @@ private:
     void fail_job(Client& client, uint64_t id, std::string_view why);
     void abandon_job(Client& client, uint64_t id);
     net::QuestInfo describe_job(const Client& client, const Job& job, bool taken) const;
-    // The journal saved: its jobs left out (they're over when their character leaves).
+    // Jobs kept with their character (bug report 199): restored on joining
+    // (what each put in the world spawned again; one that can't go on is
+    // failed, saying why), saved with the rest (save_specialist_data).
+    void restore_jobs(Client& client);
+    void save_jobs(const Client& client) const;
+    // What a taken or restored job puts in the world: a mark and their gang,
+    // a quarry, a squad, a wreck's guards (those not down yet).
+    void spawn_job_targets(Client& client, Job& job);
+    // This server's planet as a job keeps it, and whether a job is played
+    // here (its planet's server, not an instance).
+    std::string job_planet() const;
+    bool job_here(const Job& job) const;
+    // The journal saved: its jobs left out (saved apart, save_jobs).
     void save_journal(Client& client);
     void bazaar_action(Client& client, const net::SpecialistRequest& request);
     GameServer& bazaar_home();
