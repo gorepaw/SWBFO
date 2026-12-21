@@ -55,6 +55,7 @@ LABELS = {
     "Xp": "XP", "XP": "XP", "BaseXP": "Base XP", "RequiredLevel": "Level needed", "RequiredRank": "Standing needed",
     "LootTable": "Loot", "GearChance": "Gear chance", "GearGrades": "Gear grades", "JewelryChance": "Jewelry chance",
     "CreditsMin": "Credits from", "CreditsMax": "Credits to", "JunkMin": "Junk from", "JunkMax": "Junk to",
+    "MostItems": "Most items a kill",
     "DamageMult": "Damage ×", "RateMult": "Fire rate ×", "RangeMult": "Range ×", "SpreadMult": "Spread ×",
     "HeatMult": "Heat ×", "ClipMult": "Clip ×", "VelocityMult": "Bolt speed ×", "SwapMult": "Swap speed ×",
     "AimSpeedMult": "Aim speed ×", "ReloadMult": "Reload ×", "ShieldMult": "Vs shields ×", "ArmorMult": "Vs armor ×", "VehicleMult": "Vs vehicles ×",

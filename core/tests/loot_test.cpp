@@ -230,6 +230,57 @@ void test_loot_rares() {
     CHECK(jewels > 850 && jewels < 1150);
 }
 
+// MostItems (bug report 150): the most items a kill drops, the last rolled
+// kept (rares before gear, gear before junk); none said, no limit. The open
+// world's tables say 2 and one junk roll, and take half the credits they did;
+// the instances' and the open-world dungeons' say nothing.
+void test_loot_most_items() {
+    const std::filesystem::path ini = "swbfo_loot_most_test.ini";
+    {
+        std::ofstream out(ini);
+        out << "[loot_table]\nId = capped\nJunkMin = 3\nMostItems = 2\nJunk = junk_worrt_hide 1\n"
+            << "GearChance = 1\nGear = wp_rifle_e11\nRare = bp_wp_rifle_e11 1\n"
+            << "[loot_table]\nId = open\nJunkMin = 3\nJunk = junk_worrt_hide 1\nGearChance = 1\nGear = wp_rifle_e11\n";
+    }
+    LootTableSet tables;
+    tables.load(ini);
+    std::filesystem::remove(ini);
+    CHECK(tables.find("capped") && tables.find("capped")->most_items == 2);
+    CHECK(tables.find("open") && tables.find("open")->most_items == 0);
+    uint64_t rng = 99;
+    RolledLoot r = tables.roll("capped", rng);
+    CHECK(r.items.size() == 5);  // (the table's roll isn't capped: the hub's kill is, with its own finds)
+    r.items.push_back({"sabacc_double_gilded"});
+    cap_loot(r, tables.find("capped")->most_items);
+    CHECK(r.items.size() == 2 && r.items[0].def_id == "bp_wp_rifle_e11" && r.items[1].def_id == "sabacc_double_gilded");
+    RolledLoot open = tables.roll("open", rng);
+    cap_loot(open, tables.find("open")->most_items);
+    CHECK(open.items.size() == 4);
+    RolledLoot one{0, {{"junk_worrt_hide"}}};
+    cap_loot(one, 2);
+    CHECK(one.items.size() == 1);
+
+    // The data: every open-world table but the dungeons' drops one junk roll
+    // and at most 2 items; the instances' are as they were.
+    const auto root = repo_root();
+    for (const char* planet : {"corellia", "dantooine", "dathomir", "endor", "lok", "naboo", "rori", "talus",
+                               "tatooine", "yavin4"}) {
+        LootTableSet planet_tables;
+        planet_tables.load(root / "game" / "hubs" / (std::string(planet) + "_loot.ini"));
+        for (const LootTable& t : planet_tables.all()) {
+            const bool dungeon = t.id.starts_with("loot_dwb_") || t.id.starts_with("loot_geo_");
+            if (dungeon ? t.most_items != 0 : (t.most_items != 2 || t.junk_rolls_max > 1)) {
+                std::fprintf(stderr, "%s: %s MostItems %d, JunkMax %d\n", planet, t.id.c_str(), t.most_items,
+                             t.junk_rolls_max);
+                CHECK(false);
+            }
+        }
+    }
+    LootTableSet corvette;
+    corvette.load(root / "game" / "hubs" / "dungeons" / "corvette_loot.ini");
+    for (const LootTable& t : corvette.all()) CHECK(t.most_items == 0);
+}
+
 // Every item a hub's data names is in the catalog: an unknown id drops loot with
 // no definition, and arms a bandit with the fallback blaster instead.
 void test_hub_data_names_known_items() {
@@ -758,6 +809,7 @@ int main() {
     test_tatooine_loot_tables();
     test_loot_marks();
     test_loot_rares();
+    test_loot_most_items();
     test_dyes();
     test_sabacc_drops();
     test_instrument_drops();

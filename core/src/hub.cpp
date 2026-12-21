@@ -1404,6 +1404,8 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             }
             settle_loot(*catalog, rolled);
         }
+        // At most its table's MostItems in all, the rarer kept (bug report 150).
+        if (const LootTable* table = config_.loot_tables.find(table_id)) cap_loot(rolled, table->most_items);
         // (Credits split evenly; what doesn't split is the killer's.)
         const int64_t credits_each = rolled.credits > 0 ? rolled.credits / shares : 0;
         const int64_t killer_credits = rolled.credits - credits_each * (shares - 1);

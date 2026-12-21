@@ -935,6 +935,7 @@ function lootBlock(t) {
   const gc = parseFloat(val(t, "GearChance"));
   return kv([["Credits", val(t, "CreditsMin") ? `${cr(val(t, "CreditsMin"))} – ${cr(val(t, "CreditsMax"))}` : null],
       ["Junk a kill", val(t, "JunkMin") ? `${esc(val(t, "JunkMin"))} – ${esc(val(t, "JunkMax"))}` : null],
+      ["Items a kill, at most", val(t, "MostItems") ? esc(val(t, "MostItems")) : null],
       ["Gear chance", isNaN(gc) ? null : num(gc * 100, 1) + "%"]]) +
     (rows.length ? `<table class="wtable"><thead><tr><th>Drop</th><th>Kind</th><th>Chance within its kind</th></tr></thead><tbody>
     ${rows.map((x) => { const p = sum[x.k] ? 100 * x.w / sum[x.k] : 0; return `<tr><td>${linkValue(t, x.k, x.id)}</td><td class="muted">${x.k === "Gear" ? "gear" : x.k === "Rare" ? "rare" : "junk"}</td><td><span class="bar"><i style="width:${p}%"></i></span> ${num(p, 1)}%</td></tr>`; }).join("")}</tbody></table>` : "");

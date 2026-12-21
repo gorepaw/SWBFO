@@ -184,6 +184,11 @@ void settle_loot(const ItemCatalog& catalog, RolledLoot& loot) {
     }
 }
 
+void cap_loot(RolledLoot& loot, int most) {
+    if (most <= 0 || loot.items.size() <= size_t(most)) return;
+    loot.items.erase(loot.items.begin(), loot.items.end() - most);
+}
+
 void LootTableSet::load(const std::filesystem::path& ini_path) {
     tables_.clear();
     index_.clear();
@@ -200,6 +205,7 @@ void LootTableSet::load(const std::filesystem::path& ini_path) {
         t.credits_max = std::max<int64_t>(t.credits_min, int64_t(s.number("CreditsMax", double(t.credits_min))));
         t.junk_rolls_min = std::max(0, int(s.number("JunkMin", 1)));
         t.junk_rolls_max = std::max(t.junk_rolls_min, int(s.number("JunkMax", double(t.junk_rolls_min))));
+        t.most_items = std::max(0, int(s.number("MostItems", 0)));
         t.gear_chance = std::clamp(s.number("GearChance", 0.0), 0.0, 1.0);
         if (const auto g = s.get("GearGrades")) {
             // "GearGrades = 35 50 15 0": Flawed, Standard, Fine, Exceptional weights.

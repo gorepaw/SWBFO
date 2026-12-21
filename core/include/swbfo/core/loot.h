@@ -45,6 +45,11 @@ struct LootTable {
     // pieces (roll_jewelry_piece), for anyone it's on; a boss's own roll
     // (roll_jewelry_drop) is on top.
     double jewelry_chance = 0.0;
+    // MostItems: the most items a kill drops in all, its junk, gear and rares
+    // and what the hub rolls beside them (Sabacc cards, instruments, jewelry,
+    // Force garb blueprints): cap_loot. 0: no limit. The open world's tables
+    // say 2 (bug report 150); the instances' none.
+    int most_items = 0;
 };
 
 // A dropped item's Mk for a foe of `level`: its level's tens (level 1-9 Mk 0,
@@ -114,6 +119,11 @@ std::optional<RolledLootItem> roll_jewelry_piece(const ItemCatalog& catalog, int
 // Deflector Shields, clothing) keeps a Mk, and only what's graded when it
 // drops (item_takes_grade, not crafted_grade_only) keeps a grade.
 void settle_loot(const ItemCatalog& catalog, RolledLoot& loot);
+
+// A table's MostItems (`most`; 0 or less: no limit): over it, the last rolled
+// are kept. A roll goes junk, gear, rares, then the hub's own finds, so the
+// rarer stay: junk goes first, then gear.
+void cap_loot(RolledLoot& loot, int most);
 
 class LootTableSet {
 public:
