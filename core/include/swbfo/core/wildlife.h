@@ -33,6 +33,22 @@ inline constexpr const char* default_lair_template = "object/tangible/lair/base/
 inline constexpr double lair_health_factor = 6.0;
 inline constexpr int64_t lair_xp_factor = 3;
 inline constexpr double lair_respawn_seconds = 300.0;
+// A lair's den as it's drawn: what a shot (or a blast) meets of it, an
+// upright cylinder round its middle (bug reports 163 and 164: every den was
+// 1.5 m round and 1.5 m high, so the ronto's, bantha's or dewback's pile of
+// boulders, 22 m across and 8.7 m high, took only the shots that found a
+// little spot among its rocks). The sizes are its look's, measured from the
+// exported models (the radius taking in nine tenths of what stands above
+// the ground); `below`, how far it reaches under the ground at its middle,
+// where a slope falls away under its rocks (no more than its radius).
+struct LairDenSize {
+    double radius = 1.5;
+    double height = 1.5;
+    double below = 0;
+};
+// A den's size by its look (an object/tangible/lair template); one not
+// measured, or smaller, is 1.5 m round and high, as every den was before.
+LairDenSize lair_den_size(const std::string& lair_template);
 
 struct CreatureArchetype {
     std::string id;

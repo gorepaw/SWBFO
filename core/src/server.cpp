@@ -553,12 +553,13 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.passive = spec.passive;
     npc.level = std::max(0, spec.level);
     npc.colors = colors;
-    npc.radius = spec.hit_radius;
+    npc.radius = spec.move_radius > 0 ? spec.move_radius : spec.hit_radius;
     npc.max_health = std::max(1.0, spec.max_health);
     npc.health = npc.max_health;
     npc.hit_radius = std::max(0.2, spec.hit_radius);
     npc.hit_height = std::max(0.4, spec.hit_height);
     npc.hit_length = std::max(0.0, spec.hit_length);
+    npc.hit_below = std::max(0.0, spec.hit_below);
     npc.mitigation = std::clamp(spec.mitigation, 0.0, 0.9);
     npc.walk_speed = spec.walk_speed;
     npc.run_speed = spec.run_speed;
@@ -3841,7 +3842,10 @@ void GameServer::advance_bolts() {
                 const double h = npc.state.crouched ? std::min(npc.hit_height, crouched_hit_height) : npc.hit_height;
                 // Where its shooter saw it (bug report 19).
                 const PoseSample seen = pose_at(npc.history, npc.state, double(tick_) - bolt.rewind);
-                const auto t = segment_hits_body(from, to, seen.position, seen.yaw, npc.hit_radius, h, npc.hit_length);
+                // (A lair's den reaches under its middle, where a slope falls
+                // away under its rocks: bug reports 163, 164.)
+                const auto t = segment_hits_body(from, to, seen.position - Vec3{0, npc.hit_below, 0}, seen.yaw,
+                                                 npc.hit_radius, h + npc.hit_below, npc.hit_length);
                 if (t && (!nearest || *t < *nearest)) {
                     nearest = t;
                     victim = nullptr;
@@ -4525,7 +4529,13 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
                 if (npc.pose != surrendered_pose) fling(npc.state, blast.at, thrown);
                 continue;
             }
-            const double amount = explosion_damage(def, blast.at, npc.state.position);
+            // A lair's den (actor kind 5) by its rocks, as a shot finds it
+            // (bug reports 163, 164); everyone else by a soldier's body.
+            const double amount =
+                npc.actor_kind == 5
+                    ? explosion_damage(def, blast.at, npc.state.position - Vec3{0, npc.hit_below, 0}, npc.hit_radius,
+                                       npc.hit_height + npc.hit_below)
+                    : explosion_damage(def, blast.at, npc.state.position);
             if (amount > 0) {
                 const bool was_alive = npc.life == Life::alive;
                 damage_npc(npc, amount, DamageType::explosive, bolt.owner);

@@ -661,6 +661,59 @@ Loadout WorldPopulation::build_bandit_loadout(const BanditArchetype& arch) const
     return lo;
 }
 
+LairDenSize lair_den_size(const std::string& lair_template) {
+    // Its look's name: object/tangible/lair/ronto/shared_lair_ronto.iff -> lair_ronto.
+    std::string_view stem = lair_template;
+    if (const size_t slash = stem.find_last_of('/'); slash != stem.npos) stem.remove_prefix(slash + 1);
+    if (stem.size() >= 7 && same_ci(stem.substr(0, 7), "shared_")) stem.remove_prefix(7);
+    if (stem.size() >= 4 && same_ci(stem.substr(stem.size() - 4), ".iff")) stem.remove_suffix(4);
+    // Measured from game/imported_assets' exports of the looks (m): round,
+    // high, under the ground. The many that share one model are listed by it.
+    struct Shape {
+        double radius, height, below;
+        std::vector<std::string_view> looks;
+    };
+    static const std::vector<Shape> shapes{
+        // A great pile of boulders, 22 m across.
+        {9.1, 8.7, 20.6,
+         {"lair_bantha", "lair_cu_pa", "lair_dewback", "lair_graul", "lair_gronda", "lair_huurton", "lair_kimogila",
+          "lair_krayt_dragon_desert", "lair_malkloc", "lair_rancor", "lair_ronto"}},
+        // A mound of rocks, 14 m across.
+        {6.0, 6.7, 6.9,
+         {"lair_bageraset", "lair_blurrg", "lair_bolma", "lair_brackaset", "lair_corellian_sand_panther",
+          "lair_corellian_slice_hound", "lair_fambaa", "lair_gualama", "lair_gurk", "lair_krayt_dragon"}},
+        {2.3, 3.0, 4.3,
+         {"lair_angler", "lair_bark_mite", "lair_capper_spineflap", "lair_dalyrake", "lair_eopie", "lair_kwi",
+          "lair_merek"}},
+        {1.4, 2.2, 2.3, {"lair_gaping_spider", "lair_ikopi", "lair_kaadu", "lair_kaitok", "lair_murra"}},
+        {1.6, 1.6, 2.1, {"lair_boar_wolf", "lair_gurnaset", "lair_squill"}},
+        {1.4, 1.3, 1.7,
+         {"lair_bol", "lair_bolle_bol", "lair_bordok", "lair_crystal_snake", "lair_falumpaset", "lair_guf_drolg",
+          "lair_gurreck", "lair_kusak"}},
+        {1.1, 1.2, 1.4,
+         {"lair_baz_nitch", "lair_durni", "lair_kima", "lair_kliknik", "lair_mamien", "lair_mott", "lair_worrt"}},
+        {2.5, 3.2, 2.5, {"poi_all_lair_bones_large"}},
+        {0.6, 2.8, 0.9, {"poi_all_lair_insecthill_small"}},
+        {1.1, 1.9, 0.9, {"poi_all_lair_mound_small"}},
+        {2.9, 2.6, 1.2, {"poi_all_lair_nest_large"}},
+        {2.0, 3.2, 1.3, {"poi_all_lair_rock_shelter_large"}},
+        {1.3, 2.6, 1.6, {"poi_all_lair_thicket_small"}},
+        {1.3, 5.9, 1.0, {"poi_all_lair_warren_large"}},
+        {0.6, 2.9, 0.5, {"poi_all_lair_warren_small"}},
+    };
+    LairDenSize size;
+    for (const Shape& shape : shapes) {
+        for (const std::string_view look : shape.looks) {
+            if (!same_ci(look, stem)) continue;
+            size.radius = std::max(size.radius, shape.radius);
+            size.height = std::max(size.height, shape.height);
+            size.below = std::min(shape.below, size.radius);
+            return size;
+        }
+    }
+    return size;
+}
+
 void WorldPopulation::spawn_all() {
     for (size_t li = 0; li < spawns_.lairs.size(); ++li) {
         const LairSpawn& lair = spawns_.lairs[li];
@@ -684,8 +737,13 @@ void WorldPopulation::spawn_all() {
             den.passive = true;
             den.max_health = arch->lair_health > 0 ? arch->lair_health : arch->health * lair_health_factor;
             den.level = arch->level;
-            den.hit_radius = 1.5;
-            den.hit_height = 1.5;
+            // Shot where it's drawn (bug reports 163, 164), but against the
+            // ground a body as it always was: it's set down at its middle.
+            const LairDenSize size = lair_den_size(arch->lair_template);
+            den.hit_radius = size.radius;
+            den.hit_height = size.height;
+            den.hit_below = size.below;
+            den.move_radius = 1.5;
             den.walk_speed = 0.5;
             den.run_speed = 0.5;
             const uint32_t entity = server_.add_combat_npc(arch->name + " Lair", center, random_unit() * 2.0 * std::numbers::pi,

@@ -602,6 +602,11 @@ public:
         double hit_radius = 0.45;
         double hit_height = 1.8;
         double hit_length = 0;  // nose to tail along its facing (a creature's), 0: round
+        // How far its hit volume reaches under its feet (a lair's den, its
+        // rocks sunk into a slope: bug reports 163, 164); 0: from its feet.
+        double hit_below = 0;
+        // Its body's radius against walls and the ground; 0: hit_radius.
+        double move_radius = 0;
         double mitigation = 0.0;
         double walk_speed = 4.0;
         double run_speed = 6.5;
@@ -1527,6 +1532,7 @@ private:
         double hit_radius = 0.45;
         double hit_height = 1.8;
         double hit_length = 0;  // nose to tail along its facing (a creature's), 0: round
+        double hit_below = 0;   // NpcCombatSpec::hit_below
         double mitigation = 0.0;
         double walk_speed = 4.0;
         double run_speed = 6.5;

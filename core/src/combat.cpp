@@ -821,6 +821,33 @@ double explosion_push(const WeaponDef& weapon, Vec3 center, Vec3 feet) {
     return weapon.explosion_push * (weapon.push_outer - distance) / (weapon.push_outer - weapon.push_inner);
 }
 
+namespace {
+
+// An explosion's damage at `distance` from a body.
+double explosion_falloff(const WeaponDef& weapon, double distance) {
+    if (distance <= weapon.explosion_inner) {
+        return weapon.explosion_damage;
+    }
+    if (distance >= weapon.explosion_outer) {
+        return 0;
+    }
+    return weapon.explosion_damage * (weapon.explosion_outer - distance) /
+           (weapon.explosion_outer - weapon.explosion_inner);
+}
+
+}  // namespace
+
+double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet, double radius, double height) {
+    if (weapon.explosion_damage <= 0 || weapon.explosion_outer <= 0) {
+        return 0;
+    }
+    // Distance to the body's nearest point: out from its side, and up (or
+    // down) from its top (or bottom).
+    const double out = std::max(0.0, std::hypot(center.x - feet.x, center.z - feet.z) - radius);
+    const double up = center.y - std::clamp(center.y, feet.y, feet.y + height);
+    return explosion_falloff(weapon, std::hypot(out, up));
+}
+
 double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet) {
     if (weapon.explosion_damage <= 0 || weapon.explosion_outer <= 0) {
         return 0;
@@ -831,14 +858,7 @@ double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet) {
         std::max(0.0, std::sqrt((center.x - feet.x) * (center.x - feet.x) + (center.y - y) * (center.y - y) +
                                 (center.z - feet.z) * (center.z - feet.z)) -
                           hit_radius);
-    if (distance <= weapon.explosion_inner) {
-        return weapon.explosion_damage;
-    }
-    if (distance >= weapon.explosion_outer) {
-        return 0;
-    }
-    return weapon.explosion_damage * (weapon.explosion_outer - distance) /
-           (weapon.explosion_outer - weapon.explosion_inner);
+    return explosion_falloff(weapon, distance);
 }
 
 std::optional<double> segment_hits_body(Vec3 a, Vec3 b, Vec3 feet, double yaw, double radius, double height,

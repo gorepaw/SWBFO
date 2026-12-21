@@ -170,6 +170,10 @@ int remaining_unified_ammo(const CombatState& combat, const Loadout& loadout, Am
 double explosion_push(const WeaponDef& weapon, Vec3 center, Vec3 feet);
 
 double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet);
+// The same to a body `radius` round and `height` high (a lair's den's rocks:
+// bug reports 163, 164), by the distance to its nearest point; the one above
+// is a soldier's (hit_radius, hit_height).
+double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet, double radius, double height);
 
 // Deflector Shield (PSG) damage resolution: absorbs mitigated damage before
 // health, with electro overload (1.75x drain + 3s lockout on break) and melee

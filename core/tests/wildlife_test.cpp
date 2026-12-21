@@ -456,6 +456,94 @@ void test_lair_den() {
     CHECK(server.npc_info(bantha)->life == Life::alive);
 }
 
+// A lair's den is shot where it's drawn (bug reports 163, 164): the ronto's
+// pile of boulders, 22 m across and 8.7 m high, took only the shots that
+// reached a spot 1.5 m round and high in its middle.
+void test_lair_den_shot_where_drawn() {
+    // Its size by its look.
+    const LairDenSize pile = lair_den_size("object/tangible/lair/ronto/shared_lair_ronto.iff");
+    CHECK(std::abs(pile.radius - 9.1) < 1e-9 && std::abs(pile.height - 8.7) < 1e-9);
+    CHECK(std::abs(pile.below - 9.1) < 1e-9);  // (no deeper than it's round)
+    const LairDenSize upper = lair_den_size("OBJECT/TANGIBLE/LAIR/BANTHA/SHARED_LAIR_BANTHA.IFF");
+    CHECK(std::abs(upper.radius - 9.1) < 1e-9);
+    const LairDenSize mound = lair_den_size("object/tangible/lair/krayt_dragon/shared_lair_krayt_dragon.iff");
+    CHECK(std::abs(mound.radius - 6.0) < 1e-9 && std::abs(mound.height - 6.7) < 1e-9);
+    const LairDenSize tower = lair_den_size("object/tangible/lair/base/shared_poi_all_lair_warren_large.iff");
+    CHECK(std::abs(tower.radius - 1.5) < 1e-9 && std::abs(tower.height - 5.9) < 1e-9);  // (never under 1.5 m)
+    const LairDenSize bones = lair_den_size(default_lair_template);
+    CHECK(std::abs(bones.radius - 1.5) < 1e-9 && std::abs(bones.height - 1.5) < 1e-9);
+    const LairDenSize unknown = lair_den_size("object/tangible/lair/nothing/shared_lair_nothing.iff");
+    CHECK(std::abs(unknown.radius - 1.5) < 1e-9 && std::abs(unknown.height - 1.5) < 1e-9 && unknown.below == 0);
+
+    const Heightfield ground(201, 4.0, -400.0, -400.0, std::vector<float>(201 * 201, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 16};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    CreatureArchetype ronto;
+    ronto.id = "ronto";
+    ronto.name = "Bull Ronto";
+    ronto.template_path = "object/mobile/shared_ronto.iff";
+    ronto.lair_template = "object/tangible/lair/ronto/shared_lair_ronto.iff";
+    ronto.behavior = CreatureBehavior::territorial;
+    ronto.health = 750;
+    spawns.creatures.push_back(ronto);
+    spawns.lairs.push_back({"ronto", {0, 0, 0}, 25.0, 0});  // (its den alone)
+    std::map<std::string, uint16_t> looks{{ronto.template_path, uint8_t(1)}, {ronto.lair_template, uint8_t(2)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    const uint32_t den = pop.lair_den(0);
+    CHECK(den != 0);
+
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hunter";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    auto step_sim = [&](double secs, auto&& fn) {
+        const double end = now + secs;
+        for (; now < end; now += 1.0 / 60) {
+            fn();
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    const auto shoot_toward = [&](Vec3 point) {
+        GameClient::Controls ctrl;
+        if (const auto pst = server.state_of(client.entity_id())) {
+            const Vec3 d = point - (pst->position + Vec3{0, 1.6, 0});
+            ctrl.yaw = float(std::atan2(-d.x, -d.z));
+            ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+            ctrl.fire = true;
+        }
+        client.set_input(ctrl);
+    };
+    step_sim(0.6, [] {});
+    CHECK(client.spawned());
+    const double full = server.npc_info(den)->max_health;
+
+    // Past its side, 11 m from its middle at the nearest: nothing.
+    step_sim(1.0, [&] { shoot_toward({16, 1.6, 0}); });
+    step_sim(0.5, [&] { client.set_input({}); });
+    CHECK(server.npc_info(den)->health >= full - 1e-9);
+
+    // At its upper rocks, 6 m up over its middle, from 16 m off: the shots
+    // meet its face 9 m out, 3.5 m up (over a 1.5 m den's top, before).
+    step_sim(1.0, [&] { shoot_toward({0, 6, 0}); });
+    step_sim(0.5, [&] { client.set_input({}); });
+    CHECK(server.npc_info(den)->health < full);
+    std::printf("lair den shot where drawn: %.0f of %.0f left\n", server.npc_info(den)->health, full);
+}
+
 void test_bandit_pvp_disabled_and_cloning() {
     const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
     const World world(ground);
@@ -1128,6 +1216,7 @@ int main() {
     test_grazing_beside_a_wall();
     test_creature_behaviors_leash_and_respawn();
     test_lair_den();
+    test_lair_den_shot_where_drawn();
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();
     test_ambush();

@@ -496,6 +496,12 @@ void test_explosion_falloff() {
     CHECK(explosion_damage(thermal, {0, 1, 0}, {3, 0, 0}) == 450);
     CHECK(near(explosion_damage(thermal, {0, 1, 0}, {5.85, 0, 0}), 225));
     CHECK(explosion_damage(thermal, {0, 1, 0}, {7, 0, 0}) == 0);
+    // A lair's den by its rocks (bug reports 163, 164): 9.1 m round, so a
+    // blast 13 m from its middle, 3.9 m from its face, does it full damage;
+    // over its top (8.7 m), by the distance up to it.
+    CHECK(explosion_damage(thermal, {13, 1, 0}, {0, 0, 0}, 9.1, 8.7) == 450);
+    CHECK(explosion_damage(thermal, {0, 16, 0}, {0, 0, 0}, 9.1, 8.7) == 0);
+    CHECK(explosion_damage(thermal, {13, 1, 0}, {0, 0, 0}) == 0);  // (a soldier there: out of reach)
     WeaponDef blaster;
     CHECK(explosion_damage(blaster, {0, 0, 0}, {0, 0, 0}) == 0);
     // On flat ground, 45 degrees reaches farthest: v^2 / g.
