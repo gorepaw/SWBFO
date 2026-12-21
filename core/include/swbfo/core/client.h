@@ -34,7 +34,7 @@ struct ClientConfig {
     // and everyone ran on straight, then was pulled back).
     double interpolation_delay = 0.15;
     double hello_interval = 0.25;
-    double timeout = 5;                // seconds without packets before giving up
+    double timeout = 5;                // seconds without packets before giving up (of updates: see GameClient::update)
     double smoothing = 10;             // 1/s: how fast a correction's visible jump fades
     Loadout loadout;                   // outside a match; must match the server's
     CharacterStats base_stats;         // before gear; must match the server's
@@ -469,6 +469,10 @@ private:
     double last_update_ = -1;
     double last_hello_ = -1e9;
     double last_heard_ = 0;
+    // The last update's time: a longer gap than unheard_gap between updates
+    // isn't counted as the server's silence (update).
+    double last_listened_ = 0;
+    static constexpr double unheard_gap = 0.5;
     bool started_ = false;
     // Other characters
     uint32_t latest_tick_ = 0;

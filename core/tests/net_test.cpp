@@ -397,6 +397,54 @@ void test_lost_welcome() {
     CHECK(client.status() == GameClient::Status::connected && client.spawned() && server.client_count() == 1);
 }
 
+void test_held_up_client() {
+    // A client not updated a while (its thread held up: a world loading)
+    // doesn't count that time as the server's silence. stage13_planets_test
+    // gave up as it arrived: its thread held up 5.5 s while the server stood
+    // in one pass for 7.8 s, so nothing had come when it was back, and it
+    // timed out at once.
+    double now = 0;
+    std::vector<float> flat(4, 0.0f);
+    const Heightfield ground(2, 10.0, 0, 0, flat);
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink server_link(hub, {1, 1});
+    LoopbackLink client_link(hub, {2, 1});
+    GameServer server(server_link, world, ServerConfig{});
+    GameClient client(client_link, world, ClientConfig{.server = {1, 1}});
+    for (; now < 1; now += 0.01) {
+        client.update(now);
+        server.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::connected && client.spawned());
+    // Held up 5.5 s, the server standing still 7 s from the same moment: back,
+    // it listens on (1.5 s of silence counted, and 0.5 of the gap) and hears
+    // the server once it's going again.
+    const double stalled = now;
+    now += 5.5;
+    for (; now < stalled + 7; now += 0.01) {
+        client.update(now);
+        CHECK(client.status() == GameClient::Status::connected);
+    }
+    for (; now < stalled + 8; now += 0.01) {
+        client.update(now);
+        server.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::connected && server.client_count() == 1);
+    // A server gone while the client was held up still times out, after
+    // ClientConfig::timeout s of listening once it's back.
+    now += 40;
+    const double back = now;
+    for (; now < back + 4; now += 0.01) {
+        client.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::connected);
+    for (; now < back + 5; now += 0.01) {
+        client.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::timed_out);
+}
+
 void test_bot_inputs() {
     // A hub's bot, sending its inputs by hand: each server update below is
     // one tick of its.
@@ -660,6 +708,7 @@ int main() {
     test_protocol();
     test_session();
     test_lost_welcome();
+    test_held_up_client();
     test_bot_inputs();
     test_species_persistence_and_replication();
     return swbfo::test::finish("net_test");

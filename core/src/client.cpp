@@ -682,7 +682,18 @@ void GameClient::update(double now) {
     if (!started_) {
         started_ = true;
         last_heard_ = now;
+    } else if (const double gap = now - last_listened_; gap > unheard_gap) {
+        // Not updated a while (the thread updating it held up: a world
+        // loading, the ground round a starport streaming in): it wasn't
+        // listening then, so that time isn't the server's silence. Only the
+        // time it was updated through counts toward the timeout; else, the
+        // server quiet a moment of that time too, it gave up the moment it
+        // was back, before what it sent or was sent next could arrive. A
+        // server gone meanwhile still times out, config_.timeout s of
+        // listening on.
+        last_heard_ += gap - unheard_gap;
     }
+    last_listened_ = now;
     receive(now);  // also lets a delayed link deliver a Goodbye after disconnect()
     if (seat_ && status_ == Status::connected) {
         // The snapshots the server left in the seat since.
