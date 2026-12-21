@@ -722,6 +722,10 @@ func step_frame(delta: float) -> void:
 		_hub_ui.set_tracker_hidden(_battle_ui.is_screen_up())  # (bug report 55: not over the spawn screen)
 		for line: String in _hub_ui.take_notice_lines():
 			_battle_ui.add_feed_line(line)
+	# However the spawn screen came up (a beacon, a shuttle, a death, the pause
+	# menu shut over it), its pointer is free and the camera still (bug report 174).
+	if _mouse_captured and _bot == "" and _battle_ui.is_spawn_screen_up():
+		_capture_mouse(false)
 	if _specialist_ui != null:
 		_specialist_ui.covered = (_hub_ui != null and _hub_ui.is_any_screen_open()) \
 				or (_pause_menu != null and _pause_menu.visible) or _battle_ui.is_screen_up()
@@ -2333,6 +2337,12 @@ func _resume() -> void:
 
 
 func _capture_mouse(captured: bool) -> void:
+	# The spawn screen up keeps the pointer, whatever asked for it back: a
+	# panel closed over it (the inventory a rescue beacon was used from, a
+	# terminal shut as its user went to spawn), the chat or a specialist's
+	# screen put away (bug report 174).
+	if captured and _battle_ui != null and _battle_ui.is_spawn_screen_up():
+		captured = false
 	if not captured:
 		_set_hud_hidden(false)  # (a menu or screen opening: it needs the HUD)
 	if captured and not _mouse_captured:

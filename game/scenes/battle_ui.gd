@@ -251,6 +251,11 @@ func is_screen_up() -> bool:
 			or is_ship_picker_open()
 
 
+# The spawn screen is up: the pointer is its own (bug report 174).
+func is_spawn_screen_up() -> bool:
+	return _spawn_screen != null and _spawn_screen.visible
+
+
 # A match's end results are up: the pointer is theirs (a click doesn't take the mouse back).
 func is_results_up() -> bool:
 	return _was_results
