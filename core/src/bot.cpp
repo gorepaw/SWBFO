@@ -3190,9 +3190,15 @@ bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
         }
     }
     const Vec3 eye = me.position;
+    // Aimed from where its guns fire (vehicle_muzzle: EyePointOffset over its
+    // middle, a TIE's 6 m up), as the dogfight in ride() is: aimed from its
+    // middle, each bolt flew past that much over a fighter only 3 to 5 m
+    // tall, and TIEs hit next to nothing (the 2026-12-20 swap trial: the
+    // Empire won Space Tatooine flying the Rebels' ships, lost it in its own).
+    const Vec3 muzzle = vehicle_muzzle(me, cls);
     const Vec3 fwd = aim_direction(me.yaw, me.pitch);
     const auto facing = [&](Vec3 point) {
-        const Vec3 d = point - eye;
+        const Vec3 d = point - muzzle;
         const double length = d.length();
         return length > 1e-6 ? (fwd.x * d.x + fwd.y * d.y + fwd.z * d.z) / length : 0.0;
     };
@@ -3216,7 +3222,7 @@ bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
             const Vec3 p = me.position + flat * (speed * t);
             need = std::max(need, world.ground_at(p.x, p.z, me.position.y + 150, 0).height + 15);
         }
-        const Vec3 d = aim - eye;
+        const Vec3 d = aim - muzzle;
         controls.yaw = float(yaw_toward(d));
         double pitch = std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z)));
         if (me.position.y < need) pitch = std::max(pitch, 0.5);
@@ -3344,14 +3350,15 @@ bool Bot::space_mission_flight(GameClient& client, const World& world, double no
         }
     }
     const Vec3 eye = me.position;
+    const Vec3 muzzle = vehicle_muzzle(me, cls);  // aimed from its guns (as orbital_flight)
     const Vec3 fwd = aim_direction(me.yaw, me.pitch);
     const auto facing = [&](Vec3 point) {
-        const Vec3 d = point - eye;
+        const Vec3 d = point - muzzle;
         const double length = d.length();
         return length > 1e-6 ? (fwd.x * d.x + fwd.y * d.y + fwd.z * d.z) / length : 0.0;
     };
     const auto steer = [&](Vec3 aim) {
-        const Vec3 d = aim - eye;
+        const Vec3 d = aim - muzzle;
         controls.yaw = float(yaw_toward(d));
         controls.pitch = float(std::clamp(std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z))), -1.1, 1.1));
     };
