@@ -274,6 +274,11 @@ public:
     // `radius` of a structure. What's there is gathered once for the lot
     // (the Multi-Scanner's grid asks of 289 points a few times a second).
     std::vector<uint8_t> near_structure_grid(double min_x, double min_z, double step, int n, double radius) const;
+    // The highest point of the world's own buildings, map props, trees and
+    // rocks whose bounds reach into the XZ box (-inf with none): a
+    // triangle's top if any of its bounds is in it, so at least as high as
+    // anything there. Not player structures nor a city battle's ships.
+    double static_top(double min_x, double max_x, double min_z, double max_z) const;
 
     // Destructible `index` destroyed (its triangles gone, its wreck's
     // there) or standing (as at first). The server sets this from its match

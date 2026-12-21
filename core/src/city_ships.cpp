@@ -522,6 +522,34 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
                 keel = std::max(keel, terrain.height_at(x, z) + city_ship_ground_clear);
             }
         }
+        // And city_ship_structure_clear over the town's buildings, props and
+        // trees under it or within city_ship_structure_reach of its outline:
+        // the ground alone let Tyrena's towers stand through a Venator's
+        // hull. Its outline grown, in pieces of about 25 m (each piece's flat
+        // box, turned with the hull, a little wider than the piece).
+        const P2 o = rect[0];
+        const P2 du{rect[1].x - o.x, rect[1].z - o.z}, dw{rect[3].x - o.x, rect[3].z - o.z};
+        const double lu = std::hypot(du.x, du.z), lw = std::hypot(dw.x, dw.z);
+        if (lu < 1e-9 || lw < 1e-9) continue;
+        const P2 eu{du.x / lu, du.z / lu}, ew{dw.x / lw, dw.z / lw};
+        const double r = city_ship_structure_reach;
+        const int nu = std::max(1, int(std::ceil((lu + 2 * r) / 25))), nw = std::max(1, int(std::ceil((lw + 2 * r) / 25)));
+        double top = -1e300;
+        for (int i = 0; i < nu; ++i) {
+            for (int j = 0; j < nw; ++j) {
+                const double u0 = -r + (lu + 2 * r) * i / nu, u1 = -r + (lu + 2 * r) * (i + 1) / nu;
+                const double w0 = -r + (lw + 2 * r) * j / nw, w1 = -r + (lw + 2 * r) * (j + 1) / nw;
+                double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+                for (const double u : {u0, u1}) {
+                    for (const double w : {w0, w1}) {
+                        const double x = o.x + eu.x * u + ew.x * w, z = o.z + eu.z * u + ew.z * w;
+                        x0 = std::min(x0, x), x1 = std::max(x1, x), z0 = std::min(z0, z), z1 = std::max(z1, z);
+                    }
+                }
+                top = std::max(top, world.static_top(x0, x1, z0, z1));
+            }
+        }
+        keel = std::max(keel, top + city_ship_structure_clear);
     }
     std::vector<CityShipPlacement> out;
     for (const Ship& ship : ships) {

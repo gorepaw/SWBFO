@@ -1677,6 +1677,101 @@ void test_city_ships() {
     CHECK(plan_city_ships(small_world, {0, 0, 0}, area, staging, space).empty());
 }
 
+// How far a ship's hull bottom hangs over the highest thing the world has
+// (terrain, buildings, props) under its hull's outline grown `reach` each
+// way, up to `enough`: rays straight down every 5 m, from over the hull's
+// top (or everything) to `enough` under the hull (none if nothing in the
+// world is that high). Where the rays meet it (`where`).
+double structure_clearance(const World& world, const CapitalShip& g, double reach, double enough,
+                           Vec3* where = nullptr) {
+    const double bottom = g.place(g.box_min).y;
+    const double to = bottom - enough;
+    if (world.top() < to) return enough;
+    const double from = std::min(world.top(), bottom + (g.box_max.y - g.box_min.y)) + 1;
+    double least = enough;
+    const double lx = g.box_max.x - g.box_min.x + 2 * reach, lz = g.box_max.z - g.box_min.z + 2 * reach;
+    for (double u = 0; u <= lx; u += 5) {
+        for (double w = 0; w <= lz; w += 5) {
+            const Vec3 p = g.place({g.box_min.x - reach + u, 0, g.box_min.z - reach + w});
+            const auto hit = world.raycast_hit({p.x, from, p.z}, {p.x, to, p.z},
+                                               blocks_characters | blocks_shots | blocks_vehicles);
+            if (!hit) continue;
+            const double y = from + (to - from) * hit->t;
+            if (bottom - y < least) {
+                least = bottom - y;
+                if (where != nullptr) *where = {p.x, y, p.z};
+            }
+        }
+    }
+    return least;
+}
+
+// The ships' keel clears a town's buildings as well as its ground (Tyrena's
+// towers stood through a Venator's hull): a tower 600 m tall (over the
+// 400 m keel the plain gives) under one hull, another just past a hull's
+// outline; every hull then hangs city_ship_structure_clear over both.
+void test_city_ships_clear_towers() {
+    if (!space_maps()) {
+        std::printf("test_city_ships_clear_towers: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    const double area = city_area_radius(500);
+    const std::array<Vec3, city_battle_sides> staging{Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900},
+                                                      Vec3{-900, 0, 0}};
+    // Where they hang on the bare plain.
+    const World bare{ground};
+    const auto plain = lift_city_ships(plan_city_ships(bare, {0, 0, 0}, area, staging, space), space);
+    CHECK(plain.size() == 4);
+    if (plain.size() != 4) return;
+    const double plain_keel = plain[0].ship.place(plain[0].ship.box_min).y;
+    MapCollision towers;
+    const auto box = [&](Vec3 low, Vec3 high) {
+        const auto corner = [&](int i) {
+            return Vec3{i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z};
+        };
+        const int faces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+        for (const auto& f : faces) {
+            towers.triangles.push_back({corner(f[0]), corner(f[2]), corner(f[1])});
+            towers.triangles.push_back({corner(f[0]), corner(f[3]), corner(f[2])});
+        }
+    };
+    // One under the first hull's middle, 600 m tall.
+    const CapitalShip& first = plain[0].ship;
+    const Vec3 mid = first.place((first.box_min + first.box_max) * 0.5);
+    box({mid.x - 10, 0, mid.z - 10}, {mid.x + 10, 600, mid.z + 10});
+    // One 500 m tall just past the second hull's outline (20 m out from its
+    // nearest corner, flat), clear of its box but not of a margin round it.
+    const CapitalShip& second = plain[1].ship;
+    const Vec3 corner = second.place({second.box_max.x, 0, second.box_max.z});
+    const Vec3 mid2 = second.place((second.box_min + second.box_max) * 0.5);
+    const double away = std::hypot(corner.x - mid2.x, corner.z - mid2.z);
+    const Vec3 past{corner.x + (corner.x - mid2.x) / away * 20, 0, corner.z + (corner.z - mid2.z) / away * 20};
+    box({past.x - 3, 0, past.z - 3}, {past.x + 3, 500, past.z + 3});
+    World world{ground};
+    world.add_map_collision(towers);
+    const auto ships = lift_city_ships(plan_city_ships(world, {0, 0, 0}, area, staging, space), space);
+    CHECK(ships.size() == 4);
+    std::printf("test_city_ships_clear_towers: keel %.0f m on the plain, %.0f m by the towers\n", plain_keel,
+                ships.empty() ? 0.0 : ships[0].ship.place(ships[0].ship.box_min).y);
+    std::fflush(stdout);
+    for (const CityShip& ship : ships) {
+        const double bottom = ship.ship.place(ship.ship.box_min).y;
+        CHECK(bottom >= 600 + city_ship_structure_clear - 1);
+        CHECK(structure_clearance(world, ship.ship, city_ship_structure_reach - 1, city_ship_structure_clear) >=
+              city_ship_structure_clear - 1);
+    }
+    // (Where they hang flat is as on the plain: only the keel's higher.)
+    for (size_t i = 0; i < ships.size() && i < plain.size(); ++i) {
+        CHECK(std::abs(ships[i].ship.at.x - plain[i].ship.at.x) < 0.01 &&
+              std::abs(ships[i].ship.at.z - plain[i].ship.at.z) < 0.01);
+    }
+}
+
 // Every big town's capital ships on its own planet (bug report 79), placed
 // as its hub places them (its file's posts and staging points, through each
 // turn of the sides round them): in a square with their hangars facing the
@@ -1721,6 +1816,32 @@ void test_town_city_ships() {
                 const auto ships = lift_city_ships(plan_city_ships(*world, center, area, turned.staging, space), space);
                 check_square(std::format("{}, turn {}", town->name, quarters), *world, center, area, turned.staging, ships,
                              space, &off);
+                // Clear of the town's buildings too, not only of the ground
+                // (Tyrena's towers through a Venator's hull).
+                for (const CityShip& ship : ships) {
+                    Vec3 at;
+                    const double clear =
+                        structure_clearance(*world, ship.ship, city_ship_structure_reach - 1, city_ship_structure_clear, &at);
+                    if (clear < city_ship_structure_clear - 1) {
+                        std::printf("  %s, turn %d: ship %d's hull %.0f m over what's under it (at %.0f %.0f %.0f)\n",
+                                    town->name.c_str(), quarters, ship.side, clear, at.x, at.y, at.z);
+                    }
+                    CHECK(clear >= city_ship_structure_clear - 1);
+                }
+                if (quarters == 0 && !ships.empty()) {
+                    // (What stands highest near the hulls, flat boxes round them grown 40 m: for the record.)
+                    double tallest = -1e300;
+                    for (const CityShip& ship : ships) {
+                        double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+                        for (const Vec3& p : outline(ship.ship)) {
+                            x0 = std::min(x0, p.x), x1 = std::max(x1, p.x), z0 = std::min(z0, p.z), z1 = std::max(z1, p.z);
+                        }
+                        tallest = std::max(tallest, world->static_top(x0 - 40, x1 + 40, z0 - 40, z1 + 40));
+                    }
+                    std::printf("  %s: keel %.0f m, the tallest thing near the hulls %.0f m, the planet's %.0f m\n",
+                                town->name.c_str(), ships[0].ship.place(ships[0].ship.box_min).y, tallest, world->top());
+                    std::fflush(stdout);
+                }
             }
             if (off > std::numbers::pi / 4) std::printf("  %s: a ship %.0f degrees off its staging point\n", town->name.c_str(), off * 180 / std::numbers::pi);
             CHECK(off <= std::numbers::pi / 4 || town->name == "Vreni Island");
@@ -3365,3 +3486,4 @@ int main() {
     }
     return swbfo::test::finish("city_battle_test");
 }
+    test_city_ships_clear_towers();

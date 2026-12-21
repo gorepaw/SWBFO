@@ -25,6 +25,11 @@ inline constexpr double city_ship_town = 400;
 inline constexpr double city_ship_clear = 100;
 inline constexpr double city_ship_keel = 400;
 inline constexpr double city_ship_ground_clear = 150;
+// ...and its keel this far over the highest building, prop or tree under
+// its hull or within the second of its outline (Tyrena's towers stood
+// through a Venator's hull).
+inline constexpr double city_ship_structure_clear = 60;
+inline constexpr double city_ship_structure_reach = 40;
 
 // The space battlefield a side's ship comes from (its file's name, without
 // .ini): the Rebellion's Mon Calamari cruiser and the Empire's Star
@@ -124,8 +129,10 @@ Vec3 city_hangar_out(const CapitalShip& ship, Vec3 center);
 // side has which), each ship on the side nearest its own side's staging
 // point (no two on one); its sides as near the middle as keeps every hull
 // city_ship_clear clear of the area and of the others; one keel for all,
-// city_ship_keel over the town's middle and city_ship_ground_clear over the
-// highest ground under any. `space(side)`: the side's space battlefield, or
+// city_ship_keel over the town's middle, city_ship_ground_clear over the
+// highest ground under any and city_ship_structure_clear over the highest
+// building, prop or tree under any or within city_ship_structure_reach of
+// its outline (World::static_top). `space(side)`: the side's space battlefield, or
 // null (no ship). A side whose ship is off the terrain's edge has none.
 using CityShipSpace = std::function<const Battlefield*(int side)>;
 std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, double area_radius,

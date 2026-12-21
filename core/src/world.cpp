@@ -1565,6 +1565,41 @@ bool World::near_structure(Vec3 point, double radius) const {
     return hit;
 }
 
+double World::static_top(double min_x, double max_x, double min_z, double max_z) const {
+    double top = -std::numeric_limits<double>::infinity();
+    const auto overlaps = [&](double x0, double x1, double z0, double z1) {
+        return x1 >= min_x && x0 <= max_x && z1 >= min_z && z0 <= max_z;
+    };
+    for (const Building& b : buildings_) {
+        if (!overlaps(b.min_x, b.max_x, b.min_z, b.max_z)) continue;
+        for (const Floor& f : b.floors) {
+            if (overlaps(f.min_x, f.max_x, f.min_z, f.max_z)) top = std::max({top, f.a.y, f.b.y, f.c.y});
+        }
+        for (const Wall& w : b.walls) {
+            if (overlaps(std::min(w.a.x, w.b.x), std::max(w.a.x, w.b.x), std::min(w.a.z, w.b.z),
+                         std::max(w.a.z, w.b.z))) {
+                top = std::max(top, w.top);
+            }
+        }
+    }
+    if (!grid_start_.empty()) {
+        const int x0 = std::max(0, int(std::floor((min_x - grid_x0_) / grid_cell_)));
+        const int x1 = std::min(grid_w_ - 1, int(std::floor((max_x - grid_x0_) / grid_cell_)));
+        const int z0 = std::max(0, int(std::floor((min_z - grid_z0_) / grid_cell_)));
+        const int z1 = std::min(grid_h_ - 1, int(std::floor((max_z - grid_z0_) / grid_cell_)));
+        for (int gz = z0; gz <= z1; ++gz) {
+            for (int gx = x0; gx <= x1; ++gx) {
+                for (const uint32_t i : grid_cell(gx, gz)) {
+                    const Solid& s = solids_[i];
+                    if (s.max_y > top && overlaps(s.min_x, s.max_x, s.min_z, s.max_z)) top = s.max_y;
+                }
+            }
+        }
+    }
+    for_trunks(min_x, max_x, min_z, max_z, [&](const Trunk& t) { top = std::max(top, trunk_span(t).second); });
+    return top;
+}
+
 std::shared_ptr<const World> load_world(const std::filesystem::path& bake, const MapCollision* extra) {
     struct Owned {
         Heightfield ground;
