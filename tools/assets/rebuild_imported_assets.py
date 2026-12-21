@@ -771,12 +771,15 @@ def run(steps, log_dir):
 # the air, over 0.3 m above the terrain with nothing drawn under it
 # (outside_floor_grounded): Jabba's palace's 400 x 610 m floor held people up
 # to 40 m over the dunes round it (bug report 180).
+# bf2tool export-vehicle 10: Battlefront's beams (the spider droid's, the
+# fighter tanks' and gunships' turrets, the space maps' ship turrets) written
+# as beams out to their ordnance's Range, with BeamTime (bug report 168).
 # bf2tool export-audio 5: the space maps' music ({side}_spa_amb_*), the title
 # screen's (shell_soundtrack) and Galactic Conquest's (metagame_menu_music),
 # for the music player and its jukebox (game/audio/music_catalog.gd).
 # bf2tool export-hud 4: capture the flag's flags, Battlefront's own: each
 # side's pole, standing and carried, and their cloth banners (bug report 104).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 7,
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 10, "bf2tool export-effects": 7,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 5, "swgtool": 1,
                    "swgtool export-city": 17, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
