@@ -940,8 +940,11 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     clear.count = lair ? 1 : count;
     clear.where = position;
     clear.radius = radius + 45;
-    clear.text = lair ? std::format("Destroy the lair ({})", direction)
-                      : std::format("Break up the camp ({}): kill {}", direction, name);
+    // No distance in the step: one measured here (from the town) went stale
+    // as soon as the player moved. The client adds where it is from the
+    // player, live, from the waypoint (quest_screen.gd's step_label; bug
+    // report 183). The summary keeps the town's, a fixed fact.
+    clear.text = lair ? std::string("Destroy the lair") : std::format("Break up the camp: kill {}", name);
     def.steps = {clear};
     // Paid by danger and distance (ASSUMPTION: tuned against the creatures'
     // and bandits' own loot, so a mission is worth a few lairs' worth). The

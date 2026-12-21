@@ -280,7 +280,7 @@ void test_missions() {
     CHECK(east != nullptr && east->mission && east->steps.size() == 1);
     // A lair's: its den destroyed (Galaxies'), once.
     CHECK(east && east->steps[0].kind == QuestStepKind::kill && east->steps[0].count == 1 &&
-          east->steps[0].target == "lair:womp_rat" && east->steps[0].text == "Destroy the lair (1.5 km east)" &&
+          east->steps[0].target == "lair:womp_rat" && east->steps[0].text == "Destroy the lair" &&
           east->steps[0].where && east->steps[0].where->x == -1500);
     CHECK(east && east->summary.find("Destroy it") != std::string::npos);
     CHECK(book.target_names("lair:womp_rat") == std::vector<std::string>{"Lesser Womp Rat Lair"});
@@ -288,7 +288,12 @@ void test_missions() {
     CHECK(east && east->reward.credits == 30 * 1 * 5 + 375);
     const QuestDef* camp = book.find("mission:camp:0");
     CHECK(camp && camp->steps[0].target == "Thugs" && camp->steps[0].count == 3 &&
-          camp->steps[0].text.starts_with("Break up the camp (") && camp->steps[0].text.ends_with("): kill Thugs"));
+          camp->steps[0].text == "Break up the camp: kill Thugs");
+    // No distance baked into a step (measured once, it went stale as the
+    // player moved): the client adds one from the player, live (bug report 183).
+    for (const QuestDef* m : offered) {
+        CHECK(m->steps[0].text.find(" m ") == std::string::npos && m->steps[0].text.find(" km ") == std::string::npos);
+    }
     CHECK(camp && camp->summary.find("south-west") != std::string::npos);
     CHECK(book.find("mission:lair:99") == nullptr && book.find("mission:junk") == nullptr);
     CHECK(describe_direction({0, 0, 0}, {0, 0, 300}) == "300 m north");

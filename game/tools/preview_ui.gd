@@ -267,7 +267,7 @@ func _sample_screens() -> void:
 			"items": [], "mission": false, "line": "starter"}
 	var mission := {"id": "mission:lair:7", "title": "Destroy: Cu Pa Lair", "giver": "Mission Terminal",
 			"summary": "A lair of Cu Pas has been reported 890 m east of the city. Clear it out: all 4 of them.",
-			"steps": ["Travel to the lair (890 m east)"], "step": 0, "count": 0, "needed": 0,
+			"steps": ["Destroy the lair"], "step": 0, "count": 0, "needed": 0,
 			"waypoint": Vector3(-4380, 0, -4780), "credits": 462, "experience": 120, "faction_points": 0,
 			"items": [], "mission": true}
 	_quests.offers = [ledger]

@@ -2134,7 +2134,8 @@ func _update_quest_hud(client: Object) -> void:
 	var own: Vector3 = client.get_presented()["position"]
 	var distance := ""
 	var waypoint := {}
-	var step_text := str(steps.back()) if not steps.is_empty() else ""
+	# (A lair or camp mission's step says where it is from you now: bug report 183.)
+	var step_text := QuestScreen.step_label(quest, steps.size() - 1, own)
 	if bool(quest.get("choosing", false)):
 		step_text = "Done: choose your reward (in the quest log)"
 	elif bool(quest.get("can_skip", false)):
@@ -2143,7 +2144,6 @@ func _update_quest_hud(client: Object) -> void:
 		var at: Vector3 = quest["waypoint"]
 		var meters := Vector2(at.x - own.x, at.z - own.z).length()
 		distance = "%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)
-		step_text = live_step_text(step_text, own, at)
 		var camera := _world_root.get_viewport().get_camera_3d() if _world_root != null else null
 		if camera != null and meters > 3.0:
 			waypoint = _screen_marker(camera, _waypoint_marker(client, at, own), distance)
@@ -2214,32 +2214,6 @@ func _show_own_waypoint(client: Object) -> bool:
 static func clock_text(seconds: float) -> String:
 	var s := ceili(maxf(seconds, 0.0))
 	return "%d:%02d" % [s / 60, s % 60]
-
-
-# A step's "(1.2 km north-east)" was measured when the quest was given (from
-# the mission terminal): measured again from where the player stands now.
-static func live_step_text(text: String, own: Vector3, at: Vector3) -> String:
-	var re := RegEx.create_from_string("\\((\\d+ m|\\d+(\\.\\d+)? km) (north|south|east|west)(-(east|west))?\\)")
-	var found := re.search(text)
-	if found == null:
-		return text
-	return text.substr(0, found.get_start()) + "(" + describe_direction(own, at) + ")" + text.substr(found.get_end())
-
-
-# "1.2 km north-east", from `from` to `to`, as the server words it
-# (describe_direction in quest.cpp; +z is north, -x is east).
-static func describe_direction(from: Vector3, to: Vector3) -> String:
-	var east := -(to.x - from.x)
-	var north := to.z - from.z
-	var meters := Vector2(east, north).length()
-	var bearing := rad_to_deg(atan2(east, north))
-	if bearing < 0.0:
-		bearing += 360.0
-	var names := ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
-	var direction: String = names[roundi(bearing / 45.0) % 8]
-	if meters < 1000.0:
-		return "%d m %s" % [roundi(meters / 10.0) * 10, direction]
-	return "%.1f km %s" % [meters / 1000.0, direction]
 
 
 # Where a place is on screen, or the edge it lies past.

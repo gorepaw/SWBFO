@@ -136,6 +136,32 @@ func _initialize() -> void:
 			"collections by category, open first")
 	screen._on_click("row:2", Vector2.ZERO)
 	screen.queue_redraw()  # (drawn with the frames the live session runs)
+	# Bug report 183: a lair or camp mission's step says where the place is from
+	# where you stand now (+z north, -x east), not from where it was offered,
+	# and an older server's baked "(470 m south-east)" is taken out.
+	var lair := {"id": "mission:lair:3", "steps": ["Destroy the lair"], "step": 0, "waypoint": Vector3(-400, 0, -400)}
+	assert(QuestScreen.step_label(lair, 0, Vector3.ZERO) == "Destroy the lair (570 m south-east)",
+			"a lair step's live direction: %s" % QuestScreen.step_label(lair, 0, Vector3.ZERO))
+	assert(QuestScreen.step_label(lair, 0, Vector3(-400, 0, 1600)) == "Destroy the lair (2.0 km south)",
+			"a lair step's direction didn't follow the player")
+	var old_camp := {"id": "mission:camp:1", "steps": ["Break up the camp (470 m south-east): kill Thugs"], "step": 0,
+			"waypoint": Vector3(0, 0, 300)}
+	assert(QuestScreen.step_label(old_camp, 0, Vector3.ZERO) == "Break up the camp: kill Thugs (300 m north)",
+			"an old baked direction stayed: %s" % QuestScreen.step_label(old_camp, 0, Vector3.ZERO))
+	assert(QuestScreen.strip_direction("Destroy the lair (1.5 km north-west)") == "Destroy the lair", "strip")
+	assert(QuestScreen.step_label(quest, 1, Vector3.ZERO) == "Kill kreetles", "a hub quest's step got a direction")
+	var chose := lair.duplicate()
+	chose["choosing"] = true
+	assert(QuestScreen.step_label(chose, 0, Vector3.ZERO) == "Destroy the lair", "a finished step got a direction")
+	var two := {"id": "mission:camp:2", "steps": ["Destroy the lair (900 m east)", "Then"], "step": 1,
+			"waypoint": Vector3(0, 0, 50)}
+	assert(QuestScreen.step_label(two, 0, Vector3.ZERO) == "Destroy the lair", "a done step got a direction")
+	assert(QuestScreen.step_label(two, 1, Vector3.ZERO) == "Then (50 m north)", "the current step's direction")
+	assert(QuestScreen.step_label({"steps": []}, -1, Vector3.ZERO) == "", "no steps")
+	screen.player_position = Vector3.ZERO
+	screen.active = [lair, quest]
+	screen.open_log()
+	screen.queue_redraw()
 
 	var hud := HubHud.new(art)
 	root.add_child(hud)

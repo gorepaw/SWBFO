@@ -65,6 +65,7 @@ var _confirm_abandon := ""
 var _confirm_skip := ""      # log: the quest whose Skip Battle was clicked once
 var _scroll := 0
 var _names: Dictionary = {}
+static var _direction_re: RegEx  # strip_direction's, compiled once
 
 
 func open_offers(from: String) -> void:
@@ -253,7 +254,7 @@ func _paint() -> void:
 		var sub := ""
 		if mode == "log":
 			var steps: Array = quest.get("steps", [])
-			sub = str(steps.back()) if not steps.is_empty() else ""
+			sub = step_label(quest, steps.size() - 1, player_position)
 			if bool(quest.get("choosing", false)):
 				sub = "Choose your reward"
 			elif int(quest.get("needed", 0)) > 1:
@@ -558,6 +559,52 @@ func _fit(value: String, width: float) -> String:
 	return value + "..."
 
 
+# Step `index` of `quest` as shown in the log, its list and the HUD's tracker
+# (bug report 183). A mission terminal's lair or camp step says where the
+# place is from where you stand now, "(1.2 km north-east)", from the quest's
+# waypoint and `own`, updating as you move. The server once baked one into
+# the text, measured from the town when the mission was offered, which never
+# changed: any such text (an older server's) is taken out first.
+static func step_label(quest: Dictionary, index: int, own: Vector3) -> String:
+	var steps: Array = quest.get("steps", [])
+	if index < 0 or index >= steps.size():
+		return ""
+	var label := strip_direction(str(steps[index]))
+	var id := str(quest.get("id", ""))
+	var located := id.begins_with("mission:lair:") or id.begins_with("mission:camp:")
+	# The waypoint is the current step's (an offer's: its first).
+	if located and quest.has("waypoint") and not bool(quest.get("choosing", false)) \
+			and index == int(quest.get("step", 0)):
+		var at: Vector3 = quest["waypoint"]
+		label += " (" + describe_direction(own, at) + ")"
+	return label
+
+
+# `text` without a "(1.2 km north-east)" or "(470 m south)" in it.
+static func strip_direction(text: String) -> String:
+	if not text.contains(" m ") and not text.contains(" km "):
+		return text  # (most steps: the list asks for each row every frame)
+	if _direction_re == null:
+		_direction_re = RegEx.create_from_string(" ?\\((\\d+ m|\\d+(\\.\\d+)? km) (north|south|east|west)(-(east|west))?\\)")
+	return _direction_re.sub(text, "", true)
+
+
+# "1.2 km north-east", from `from` to `to`, as the server words it
+# (describe_direction in quest.cpp; +z is north, -x is east).
+static func describe_direction(from: Vector3, to: Vector3) -> String:
+	var east := -(to.x - from.x)
+	var north := to.z - from.z
+	var meters := Vector2(east, north).length()
+	var bearing := rad_to_deg(atan2(east, north))
+	if bearing < 0.0:
+		bearing += 360.0
+	var names := ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
+	var direction: String = names[roundi(bearing / 45.0) % 8]
+	if meters < 1000.0:
+		return "%d m %s" % [roundi(meters / 10.0) * 10, direction]
+	return "%.1f km %s" % [meters / 1000.0, direction]
+
+
 func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 	var x := rect.position.x
 	var y := rect.position.y
@@ -590,7 +637,7 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 	var current := int(quest.get("step", 0)) if mode == "log" else -1
 	for i in steps.size():
 		var done := mode == "log" and i < current
-		var label := str(steps[i])
+		var label := step_label(quest, i, player_position)
 		if mode == "log" and i == current and int(quest.get("needed", 0)) > 1:
 			label += "  (%d/%d)" % [int(quest.get("count", 0)), int(quest.get("needed", 0))]
 		var color := DONE_COLOR if done else (TEXT if mode == "offers" or i == current else DIM)
