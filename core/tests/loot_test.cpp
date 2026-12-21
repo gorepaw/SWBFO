@@ -724,7 +724,29 @@ void test_jewelry_drops() {
     }
     CHECK(dropping == 90);  // five tiers, three slots, six attributes
     const ItemDef* ring = catalog.find("jw_corusca_ring_fortitude");
-    CHECK(ring && ring->slot == "ring" && ring->drop_level == 80 && ring->modifiers.size() == 1);
+    CHECK(ring && ring->slot == "ring" && ring->drop_level == 80 && ring->modifiers.size() == 2);
+    // Bug report 177: no jewel is worthless. Every piece's every stat is at
+    // least 1% (a share added) or 2% (a multiplier), so none reads "+0"; a
+    // boss's pieces from Duralloy (DropLevel 40) up have a second stat, and
+    // each suffix's first stat grows with the tier.
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind != ItemKind::jewelry) continue;
+        CHECK(!def.modifiers.empty());
+        for (const StatModifier& m : def.modifiers) {
+            CHECK(std::abs(m.add) >= 0.01 - 1e-9 || std::abs(m.multiply - 1) >= 0.02 - 1e-9);
+        }
+        if (def.drop_level > 0) CHECK(def.modifiers.size() == (def.drop_level >= 40 ? 2u : 1u));
+    }
+    const ItemDef* low_str = catalog.find("jw_bronzium_bracelet_strength");
+    const ItemDef* top_str = catalog.find("jw_corusca_bracelet_strength");
+    CHECK(low_str && top_str && low_str->modifiers.size() == 1 &&
+          low_str->modifiers[0].stat == Stat::stagger_resist && std::abs(low_str->modifiers[0].add - 0.08) < 1e-9 &&
+          top_str->modifiers[0].stat == Stat::stagger_resist && std::abs(top_str->modifiers[0].add - 0.24) < 1e-9 &&
+          top_str->modifiers[1].stat == Stat::explosion_push_resist);
+    const ItemDef* low_agi = catalog.find("jw_bronzium_ring_agility");
+    const ItemDef* top_agi = catalog.find("jw_corusca_ring_agility");
+    CHECK(low_agi && top_agi && low_agi->modifiers[0].stat == Stat::roll_cost &&
+          top_agi->modifiers[0].multiply < low_agi->modifiers[0].multiply);
     const auto count = [&](int level, int kills) {
         std::map<std::string, int> got;
         uint64_t rng = 4242;

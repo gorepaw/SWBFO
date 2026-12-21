@@ -688,8 +688,8 @@ int main() {
                 CharacterLoadout jewel_lo;
                 jewel_lo.gear_ids = {{"ring1", 1}, {"ring2", 2}, {"wrist", 3}};
                 const CharacterStats js = stats_for(real.build_loadout(jewel_lo, worn, Species::human), Species::human);
-                CHECK(near(js.mitigation, 0.0135 + 0.006 + 0.0225) && near(js.stagger_resist, 0.09) &&
-                      near(js.effect_resistance, 0.045));
+                CHECK(near(js.mitigation, 0.02 + 0.01 + 0.03) && near(js.stagger_resist, 0.16) &&
+                      near(js.effect_resistance, 0.12));
                 CHECK(real.build_loadout(jewel_lo, worn, Species::human).armor_class == "none");  // (not armor)
             }
             {
@@ -719,12 +719,12 @@ int main() {
                 const CharacterStats two = stats_with({{"neck", 1}, {"wrist", 2}});
                 const CharacterStats four = stats_with({{"neck", 1}, {"wrist", 2}, {"ring1", 3}, {"ring2", 4}});
                 CHECK(near(one.move.max_energy, none.move.max_energy) &&
-                      near(one.effect_resistance, none.effect_resistance + 0.021));
+                      near(one.effect_resistance, none.effect_resistance + 0.07));
                 CHECK(near(same_twice.move.max_energy, none.move.max_energy));  // (the same piece twice is one)
-                CHECK(near(two.move.max_energy, none.move.max_energy * 1.03, 1e-4));
-                CHECK(near(four.move.max_energy, none.move.max_energy * 1.03 * 1.03 * 1.03, 1e-3) &&
-                      near(four.mitigation, none.mitigation + 0.015) &&
-                      near(four.effect_resistance, none.effect_resistance + 0.084));
+                CHECK(near(two.move.max_energy, none.move.max_energy * 1.09, 1e-4));
+                CHECK(near(four.move.max_energy, none.move.max_energy * 1.09 * 1.09 * 1.09, 1e-3) &&
+                      near(four.mitigation, none.mitigation + 0.02) &&
+                      near(four.effect_resistance, none.effect_resistance + 0.28));
             }
             // A stim's buff has its own slot; a meal's is Well Fed.
             const ItemDef* scope = real.find("q_multi_scope");

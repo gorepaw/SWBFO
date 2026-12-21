@@ -118,6 +118,10 @@ static func stat_label(stat_name: String) -> String:
 		"healing_received": return "Healing Received"
 		"ability_cooldown": return "Ability Cooldowns"
 		"effect_resistance": return "Debuff Resist"
+		"stagger_resist": return "Stagger Resist"
+		"slow_resist": return "Slow Resist"
+		"roll_cost": return "Roll Stamina Cost"
+		"ammo_capacity": return "Ammo Carried"
 		"xp_gain": return "Experience Gained"
 		"faction_gain": return "Faction Points Gained"
 		"damage_taken": return "Damage Taken"
@@ -129,6 +133,35 @@ static func stat_label(stat_name: String) -> String:
 	return stat_name.replace("_", " ").capitalize()
 
 
+# Stats whose additions are shares (0.08: 8%), shown as percents: before bug
+# report 177 a jewel's "stagger_resist + 0.08" showed as "Stagger Resist: +0".
+const SHARE_STATS := ["explosion_push_resist", "effect_resistance", "stagger_resist", "slow_resist",
+		"blast_shield", "shield_overcharge"]
+
+
+static func is_share_stat(raw_name: String) -> bool:
+	return raw_name.begins_with("mitigation") or raw_name in SHARE_STATS
+
+
+# A share or a change as a percent: "+8%", "-6%", to a tenth where it isn't
+# whole ("+1.5%").
+static func percent_text(fraction: float) -> String:
+	var pct := fraction * 100.0
+	var sgn := "+" if pct > 0.0 else ""
+	if absf(pct - roundf(pct)) < 0.05:
+		return "%s%d%%" % [sgn, roundi(pct)]
+	return "%s%.1f%%" % [sgn, pct]
+
+
+# What an addition comes to, in its stat's terms.
+static func add_text(raw_name: String, add: float) -> String:
+	if is_share_stat(raw_name):
+		return percent_text(add)
+	if raw_name == "shield_delay":
+		return "%s%.1fs" % ["+" if add > 0 else "", add]
+	return "%s%.0f" % ["+" if add > 0 else "", add]
+
+
 static func format_modifier(m: Dictionary) -> String:
 	var raw_name := str(m.get("stat_name", ""))
 	var sname := stat_label(raw_name)
@@ -136,15 +169,9 @@ static func format_modifier(m: Dictionary) -> String:
 	var mult := float(m.get("multiply", 1.0))
 	var parts: PackedStringArray = []
 	if absf(add) > 1e-4:
-		if raw_name.begins_with("mitigation") or raw_name in ["explosion_push_resist", "effect_resistance"]:
-			parts.append("%s%d%%" % ["+" if add > 0 else "", roundi(add * 100.0)])
-		elif raw_name == "shield_delay":
-			parts.append("%s%.1fs" % ["+" if add > 0 else "", add])
-		else:
-			parts.append("%s%.0f" % ["+" if add > 0 else "", add])
+		parts.append(add_text(raw_name, add))
 	if absf(mult - 1.0) > 1e-4:
-		var pct := roundi((mult - 1.0) * 100.0)
-		parts.append("%s%d%%" % ["+" if pct > 0 else "", pct])
+		parts.append(percent_text(mult - 1.0))
 	return "%s: %s" % [sname, ", ".join(parts)] if not parts.is_empty() else sname
 
 
@@ -344,9 +371,7 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		if not eq_stats.is_empty() and absf(add) > 1e-4:
 			var diff := add - float(eq_map.get(sname, 0.0))
 			if absf(diff) > 1e-4:
-				var sign_s := "+" if diff > 0 else ""
-				var dtxt := "%s%d%%" % [sign_s, roundi(diff * 100.0)] if sname.begins_with("mitigation") else "%s%.0f" % [sign_s, diff]
-				txt += " (%s)" % dtxt
+				txt += " (%s)" % add_text(sname, diff)
 				col = GOOD if diff > 0 else BAD
 		lines.append({"text": txt, "color": col})
 
