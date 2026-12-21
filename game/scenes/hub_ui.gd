@@ -53,6 +53,9 @@ const GIVER_READY := 2
 const GIVER_TURNIN := 3
 const GIVER_EASY := 4  # work open to you, all of it too easy: grey, outlined in its line's color
 const MARKER_RANGE := 160.0  # m a creature's or bandit's chevron shows from
+# A creature's or bandit's chevron stands with its point this far over the
+# top of its model (bug report 184: centered there, at range it covered them).
+const MARKER_CLEARANCE := 0.3
 const RACE_GATE_RANGE := 600.0  # m a race checkpoint's ring shows from
 const RACE_GATE_HEIGHT := 5.0  # m: its ring of light
 const WHITE_CHEVRON := Color(0.95, 0.95, 0.95)
@@ -252,6 +255,7 @@ var _comm_queue: Array = []
 var _comm_active := {}
 var _comm_time := 0.0
 var _single_chevron: AtlasTexture   # one of the objective icon's chevrons
+var _marker_camera: Camera3D        # this frame's camera, for the chevrons (_place_marker)
 
 
 func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Settings) -> void:
@@ -2251,6 +2255,7 @@ func _update_objective_markers(client: Object) -> void:
 		_single_chevron = AtlasTexture.new()
 		_single_chevron.atlas = full
 		_single_chevron.region = Rect2(8, 1, 48, 22)  # the icon's top chevron
+	_marker_camera = _world_root.get_viewport().get_camera_3d() if _world_root.is_inside_tree() else null
 	var people := {}
 	var wanted: Array = []
 	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
@@ -2285,7 +2290,7 @@ func _update_objective_markers(client: Object) -> void:
 		# Over its drawn model's top (the game's measure of it), else a guess
 		# by its health (an eopie's chevron was down in its body).
 		var top := float(model_top.call(int(r["id"]))) if model_top.is_valid() else 0.0
-		var height := top + 0.6 if top > 0.3 else 1.0 + float(r.get("max_health", 100.0)) / 400.0 + (0.9 if kind == 3 else 0.0)
+		var height := top + MARKER_CLEARANCE if top > 0.3 else 1.0 + float(r.get("max_health", 100.0)) / 400.0 + (0.9 if kind == 3 else 0.0)
 		if field_marked.has(int(r["id"])):
 			continue
 		var key := "m%d" % int(r["id"])
@@ -2295,12 +2300,13 @@ func _update_objective_markers(client: Object) -> void:
 			# A player's companion: an ally's green chevron, red if its owner may
 			# fight us (PvP: a bounty hunt's hunter or mark).
 			_place_marker(key, _single_chevron, 0.0012,
-					RED_CHEVRON if hostile_companions.has(int(r["id"])) else ALLY_CHEVRON, at + Vector3.UP * height)
+					RED_CHEVRON if hostile_companions.has(int(r["id"])) else ALLY_CHEVRON, at + Vector3.UP * height, true)
 		elif _is_quest_prey(str(r["name"]), at, wanted):
 			# The objective's chevrons, red still if it will fight you.
-			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height)
+			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height, true)
 		else:
-			_place_marker(key, _single_chevron, 0.0012, RED_CHEVRON if fights else WHITE_CHEVRON, at + Vector3.UP * height)
+			_place_marker(key, _single_chevron, 0.0012, RED_CHEVRON if fights else WHITE_CHEVRON, at + Vector3.UP * height,
+					true)
 	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals"):
 		var at: Vector3 = t["position"]
 		if at.distance_to(own) <= MARKER_RANGE and not in_war_zone(at):
@@ -2498,7 +2504,12 @@ func _is_quest_prey(entity_name: String, at: Vector3, wanted: Array) -> bool:
 	return false
 
 
-func _place_marker(key: String, texture: Texture2D, pixel_size: float, color: Color, at: Vector3) -> void:
+# A chevron over a person, a creature or a place, the same size on screen at
+# any distance and any zoom (TeamTags.fit_marker: bug report 184).
+# `over_body`: it marks a body under it, and stands with its point at `at`,
+# not its middle, so it never covers them.
+func _place_marker(key: String, texture: Texture2D, pixel_size: float, color: Color, at: Vector3,
+		over_body := false) -> void:
 	var sprite: Sprite3D = _marker_nodes.get(key)
 	if sprite == null or not is_instance_valid(sprite):
 		sprite = Sprite3D.new()
@@ -2508,9 +2519,8 @@ func _place_marker(key: String, texture: Texture2D, pixel_size: float, color: Co
 		_world_root.add_child(sprite)
 		_marker_nodes[key] = sprite
 	sprite.texture = texture
-	sprite.pixel_size = pixel_size
-	sprite.modulate = color
 	sprite.position = at
+	TeamTags.fit_marker(sprite, _marker_camera, pixel_size, color, at, over_body)
 
 
 # The world's holograms (Battlefront's insignia, as over soldiers in a match):

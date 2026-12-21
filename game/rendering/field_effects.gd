@@ -32,6 +32,9 @@ const DecorView = preload("res://rendering/decor_view.gd")
 # Marks and labels are drawn over the world on TeamTags.LAYER's render layer
 # (hidden by F10, left out of the map's overhead pictures).
 const OVERLAY_LAYER := 2  # (team_tags.gd's LAYER)
+const TeamTags = preload("res://rendering/team_tags.gd")  # (fit_marker: a mark's size through a scope)
+const MARK_PIXEL_SIZE := 0.0012   # a mark's chevron, unzoomed (as the hub's over creatures)
+const LABEL_PIXEL_SIZE := 0.0009  # a label's (and a mark's "v" without Battlefront's art)
 const KIT_PIECES := {
 	"rest": [["fieldkit_camp_crate_s1", Vector3.ZERO, 0.0],
 			["fieldkit_camp_chair_s2", Vector3(0, 0, -0.95), 0.0],
@@ -118,7 +121,7 @@ func _label(text_value: String, color: Color, size := 48) -> Label3D:
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
 	label.fixed_size = true
-	label.pixel_size = 0.0009
+	label.pixel_size = LABEL_PIXEL_SIZE
 	label.layers = OVERLAY_LAYER
 	_root.add_child(label)
 	return label
@@ -132,7 +135,7 @@ func _mark_node() -> Node3D:
 	sprite.texture = chevron
 	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	sprite.fixed_size = true
-	sprite.pixel_size = 0.0012
+	sprite.pixel_size = MARK_PIXEL_SIZE
 	sprite.no_depth_test = true
 	sprite.layers = OVERLAY_LAYER
 	_root.add_child(sprite)
@@ -307,6 +310,8 @@ func _mote_texture() -> Texture2D:
 func update(field: Dictionary, positions: Dictionary, own: int, delta: float) -> void:
 	_time += delta
 	# Marks.
+	var camera: Camera3D = _root.get_viewport().get_camera_3d() \
+			if is_instance_valid(_root) and _root.is_inside_tree() else null
 	var seen := {}
 	for m: Dictionary in field.get("marks", []):
 		var e := int(m["entity"])
@@ -317,8 +322,15 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		if node == null:
 			node = _mark_node()
 			_marks[e] = node
-		node.set("modulate", MARK_COLORS[clampi(int(m.get("kind", 0)), 0, 2)])
+		var color: Color = MARK_COLORS[clampi(int(m.get("kind", 0)), 0, 2)]
 		node.global_position = (positions[e] as Vector3) + Vector3(0, 2.6 + 0.12 * sin(_time * 5.0), 0)
+		# The same size on screen through a scope as without, its point over
+		# them, faded by the crosshair while scoped (bug report 184).
+		if node is Sprite3D:
+			TeamTags.fit_marker(node as Sprite3D, camera, MARK_PIXEL_SIZE, color, node.global_position, true)
+		else:
+			node.set("modulate", color)
+			node.set("pixel_size", LABEL_PIXEL_SIZE / TeamTags.zoom_of(camera))
 	for e: int in _marks.keys():
 		if not seen.has(e):
 			(_marks[e] as Node).queue_free()

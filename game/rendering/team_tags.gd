@@ -93,6 +93,74 @@ static var _vitals_shader: Shader
 static var _shield_shader: Shader
 const UNZOOMED_FOV := &"unzoomed_fov"  # camera meta: its field of view (degrees) with no zoom
 
+
+# How many times a scope magnifies the view: the tangents of the unzoomed
+# field of view (degrees) and the one now; never under 1.
+static func zoom_between(base_fov: float, fov: float) -> float:
+	return maxf(1.0, tan(deg_to_rad(base_fov) * 0.5) / maxf(0.001, tan(deg_to_rad(fov) * 0.5)))
+
+
+# The camera's zoom (the game puts its unzoomed field of view on it:
+# UNZOOMED_FOV); 1 for none, or no camera. A fixed-size sprite or label
+# (Sprite3D.fixed_size) is drawn the size it is at any distance but not at
+# any field of view, so through a scope it comes out this many times larger:
+# its pixel_size divided by this keeps it the size on screen it is unzoomed
+# (bug report 184).
+static func zoom_of(camera: Camera3D) -> float:
+	if camera == null or not is_instance_valid(camera):
+		return 1.0
+	return zoom_between(float(camera.get_meta(UNZOOMED_FOV, camera.fov)), camera.fov)
+
+
+# How tall a fixed-size sprite (Sprite3D.fixed_size) of `texture_height`
+# pixels at `pixel_size` stands on a screen `view_height` pixels tall seen
+# through a perspective camera of `fov` (vertical, degrees): Godot scales it
+# by its depth alone, so this is the same at any distance.
+static func fixed_size_screen_height(pixel_size: float, texture_height: float, fov: float, view_height: float) -> float:
+	return pixel_size * texture_height * view_height / (2.0 * tan(deg_to_rad(fov) * 0.5))
+
+
+# Zoomed in (scoped), a marker near the crosshair fades to MARKER_SCOPED_ALPHA,
+# so it never stands over what's being aimed at: faded from MARKER_FADE_OUTER
+# of the view's height from its middle in to MARKER_FADE_INNER.
+const MARKER_SCOPED_ALPHA := 0.25
+const MARKER_FADE_INNER := 0.07
+const MARKER_FADE_OUTER := 0.16
+
+
+# How much of a marker shows, zoomed in by `zoom`, with its middle at `point`
+# on a screen `view` in size: all of it unzoomed or away from the crosshair,
+# MARKER_SCOPED_ALPHA over it (eased in over the first doubling of the zoom).
+static func scoped_alpha(point: Vector2, view: Vector2, zoom: float) -> float:
+	if zoom <= 1.0:
+		return 1.0
+	var off := point.distance_to(view * 0.5) / maxf(1.0, view.y)
+	var near := 1.0 - smoothstep(MARKER_FADE_INNER, MARKER_FADE_OUTER, off)
+	return lerpf(1.0, MARKER_SCOPED_ALPHA, near * clampf(zoom - 1.0, 0.0, 1.0))
+
+
+# A fixed-size marker sprite (one of Battlefront's objective chevrons over a
+# creature, a person or a place; its texture set) fitted to `camera` this
+# frame: its `pixel_size` (unzoomed) divided by the zoom, so a scope doesn't
+# draw it eight times the size (bug report 184); `over_body` (it marks a body
+# under it): its point at its position, not its middle, so it never covers
+# them; `color`, faded near the crosshair while zoomed (scoped_alpha). `at`:
+# where it stands in the world.
+static func fit_marker(sprite: Sprite3D, camera: Camera3D, pixel_size: float, color: Color, at: Vector3,
+		over_body: bool) -> void:
+	var zoom := zoom_of(camera)
+	var tall := float(sprite.texture.get_height()) if sprite.texture != null else 0.0
+	sprite.pixel_size = pixel_size / zoom
+	sprite.offset = Vector2(0.0, tall * 0.5) if over_body else Vector2.ZERO  # (in its pixels, +y up)
+	var alpha := 1.0
+	if zoom > 1.0 and camera.is_inside_tree() and not camera.is_position_behind(at):
+		var view := camera.get_viewport().get_visible_rect().size
+		var point := camera.unproject_position(at)
+		if over_body:
+			point.y -= fixed_size_screen_height(sprite.pixel_size, tall, camera.fov, view.y) * 0.5  # (its middle)
+		alpha = scoped_alpha(point, view, zoom)
+	sprite.modulate = Color(color, color.a * alpha)
+
 var _dir := ""
 var _images := {}     # side -> its model's file
 var _templates := {}  # side -> Node3D (or null: no model)
@@ -290,8 +358,7 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 	# Zoomed in (a scope narrows the view), drawn that much smaller in the
 	# world, so they stay the size on screen they are zoomed out. The game
 	# puts its unzoomed field of view on the camera (UNZOOMED_FOV).
-	var base_fov := float(camera.get_meta(UNZOOMED_FOV, camera.fov))
-	var zoom := maxf(1.0, tan(deg_to_rad(base_fov) * 0.5) / maxf(0.001, tan(deg_to_rad(camera.fov) * 0.5)))
+	var zoom := zoom_of(camera)
 	for id: int in _tags:
 		var tag: Dictionary = _tags[id]
 		var pivot: Node3D = tag["pivot"]
