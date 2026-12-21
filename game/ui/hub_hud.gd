@@ -12,6 +12,12 @@ const VICTORY := Color(0.4, 0.65, 1.0)
 const DEFEAT := Color(1.0, 0.35, 0.3)
 const RAIL_GAP := 6.0      # between the left rail's boxes (and under the loadout box)
 const NOTICE_MAX_W := 520.0  # the middle notice's widest (it was 680: it met the left rail)
+const LEVEL_UP_MAX_W := 460.0  # the level-up banner's widest
+# The free middle's left end: the left rail's narrowest (160, its margin and
+# gaps), and the margin kept from the quest tracker's frame (units; bug report
+# 198: the battle result's line ran across the tracker).
+const COLUMN_LEFT := 206.0
+const COLUMN_MARGIN := 14.0
 
 # Set by the game before each redraw:
 var tooltip := ""     # e.g. "Press E to use the War Terminal"; empty: none
@@ -167,8 +173,9 @@ func _paint_status_lines() -> void:
 		y += _status_line_height()
 
 
-# The tracked quest, at the right: its title, the step it's on and how far.
-func _paint_tracker() -> void:
+# The tracker's frame and its wrapped lines: {box (pixels), lines, titles,
+# extra (the rows a long title adds)}. The middle's messages keep left of box.
+func _tracker_parts() -> Dictionary:
 	var step := str(tracker.get("step", ""))
 	var progress := str(tracker.get("progress", ""))
 	var lines := _wrap_line(step + ("  " + progress if progress != "" else ""), 258 * u)
@@ -179,6 +186,22 @@ func _paint_tracker() -> void:
 	var timer: Dictionary = tracker.get("timer", {})
 	var box := Rect2(Vector2(size.x - 296 * u, _tracker_top()),
 			Vector2(282 * u, (58 + extra + 15 * lines.size() + (24 if not timer.is_empty() else 0)) * u))
+	return {"box": box, "lines": lines, "titles": titles, "extra": extra}
+
+
+# Whether the tracker is on screen (it's drawn by the world's HUD only).
+func _tracker_shown() -> bool:
+	return not feed_only and not tracker.is_empty() and not tracker_hidden
+
+
+# The tracked quest, at the right: its title, the step it's on and how far.
+func _paint_tracker() -> void:
+	var parts := _tracker_parts()
+	var lines: PackedStringArray = parts["lines"]
+	var titles: PackedStringArray = parts["titles"]
+	var extra: int = parts["extra"]
+	var timer: Dictionary = tracker.get("timer", {})
+	var box: Rect2 = parts["box"]
 	# Its questline's emblem and name head it, the frame in the line's color.
 	var quest_line := str(tracker.get("line", ""))
 	var emblem := QuestLines.has_emblem(quest_line)
@@ -226,19 +249,49 @@ func _rail_width() -> float:
 	if not queue.is_empty():
 		middle = minf(middle, size.x * 0.5 - 170 * u)
 	if notice != "" and notice_alpha > 0:
-		middle = minf(middle, (size.x - _notice_width()) * 0.5 - 20 * u)  # (its box's padding)
+		var col := _column(NOTICE_MAX_W * u)
+		middle = minf(middle, col.x - col.y * 0.5 - 20 * u)  # (its box's padding)
 	if not level_up.is_empty() and float(level_up.get("alpha", 0.0)) > 0.0:
-		middle = minf(middle, (size.x - _level_up_width()) * 0.5)
+		var col := _column(LEVEL_UP_MAX_W * u)
+		middle = minf(middle, col.x - col.y * 0.5)
 	return clampf(middle - RAIL_GAP * 2 * u - 14 * u, 160 * u, 340 * u)
 
 
-# How wide the middle's notice and level-up banner are drawn.
+# The free middle of the screen, as x pixels (left, right): from the left
+# rail's narrowest end to the quest tracker's left edge when it's shown (its
+# actual rect, bug report 198), or near the screen's right edge.
+func _middle_bounds() -> Vector2:
+	var left := COLUMN_LEFT * u
+	var right := size.x - 40 * u
+	if _tracker_shown():
+		right = minf(right, (_tracker_parts()["box"] as Rect2).position.x - COLUMN_MARGIN * u)
+	return Vector2(left, maxf(right, left + 120 * u))
+
+
+# Where a message up to `max_w` pixels wide goes in the middle: Vector2(its
+# centre x, its width). The width is the most the free middle gives it. The
+# centre is the screen's middle when `need` (what it actually takes, the
+# full width by default) fits there with room each side, else the free
+# column's middle, nearest the screen's.
+func _column(max_w: float, need := -1.0) -> Vector2:
+	var bounds := _middle_bounds()
+	var mid := size.x * 0.5
+	var width := minf(max_w, bounds.y - bounds.x)
+	var span_left := clampf(mid - width * 0.5, bounds.x, bounds.y - width)
+	var centre := span_left + width * 0.5
+	var sym := 2.0 * minf(mid - bounds.x, bounds.y - mid)
+	if (need if need >= 0.0 else width) <= sym + 0.5:
+		centre = mid
+	return Vector2(centre, width)
+
+
+# How wide the middle's notice and level-up banner may be drawn.
 func _notice_width() -> float:
-	return minf(size.x - 80 * u, NOTICE_MAX_W * u)
+	return _column(NOTICE_MAX_W * u).y
 
 
 func _level_up_width() -> float:
-	return minf(size.x - 100 * u, 460 * u)
+	return _column(minf(size.x - 100 * u, LEVEL_UP_MAX_W * u)).y
 
 
 func _paint_comm() -> void:
@@ -398,37 +451,83 @@ func _paint_popup() -> void:
 
 
 # Back from a battle: Victory, Defeat or Draw, and the rest of the notice.
-func _paint_notice() -> void:
+# Where its text goes (bug report 198: its one long line ran across the quest
+# tracker): wrapped inside the free middle (_column), never cut short.
+# Returns {headline, detail, big (the headline alone is in the small font,
+# in a box), headline_lines, detail_lines, centre (x, pixels), rects (each
+# line's, pixels), rect (all of it: the box's when it has one), box (a Rect2,
+# empty size: none), top (y of the first line)}.
+func _notice_layout() -> Dictionary:
 	var headline := notice
 	var detail := ""
 	for outcome in ["Victory", "Defeat", "Draw"]:
 		if notice.begins_with(outcome + " "):
 			headline = outcome
 			detail = notice.substr(outcome.length() + 1).trim_prefix("at ")
-	var max_w := _notice_width()
-	if detail == "" and art.text_width("gamefont_large", headline, u) > max_w:
-		var lines := _wrap_line(headline, max_w, "gamefont_small")
-		var top_w := size.y * 0.22
-		var lh: float = art.line_height("gamefont_small", u) + 3 * u
+	var max_w := NOTICE_MAX_W * u
+	var width := _column(max_w).y
+	var rects: Array[Rect2] = []
+	if detail == "" and art.text_width("gamefont_large", headline, u) > width:
+		# A long headline alone: small lines in a box that fits the column.
 		var pad_x := 20 * u
-		var box_w := minf(max_w + pad_x * 2.0, size.x - 40 * u)
-		var box := Rect2(Vector2((size.x - box_w) * 0.5, top_w - 10 * u),
-				Vector2(box_w, lines.size() * lh + 20 * u))
+		var small_lines := _wrap_line(headline, maxf(width - pad_x * 2.0, 40 * u), "gamefont_small")
+		var box_top := size.y * 0.22
+		var box_lh: float = art.line_height("gamefont_small", u) + 3 * u
+		var widest := 0.0
+		for line in small_lines:
+			widest = maxf(widest, art.text_width("gamefont_small", line, u))
+		var box_w := widest + pad_x * 2.0
+		var box_centre := _column(max_w, box_w).x
+		var box := Rect2(Vector2(box_centre - box_w * 0.5, box_top - 10 * u), Vector2(box_w, small_lines.size() * box_lh + 20 * u))
+		for i in small_lines.size():
+			var line_w: float = art.text_width("gamefont_small", small_lines[i], u)
+			rects.append(Rect2(Vector2(box_centre - line_w * 0.5, box_top + i * box_lh), Vector2(line_w, box_lh)))
+		return {"headline": headline, "detail": detail, "big": false, "headline_lines": small_lines,
+				"detail_lines": PackedStringArray(), "centre": box_centre, "rects": rects, "rect": box, "box": box, "top": box_top,
+				"lh": box_lh}
+	var head_scale := 1.4 if detail != "" else 1.0
+	var top := size.y * 0.24
+	var head_w: float = art.text_width("gamefont_large", headline, u * head_scale)
+	var head_h: float = art.line_height("gamefont_large", u * head_scale)
+	var dlines := _wrap_line(detail, width, "gamefont_small") if detail != "" else PackedStringArray()
+	var dlh: float = art.line_height("gamefont_small", u) + 3 * u
+	var need := head_w
+	for line in dlines:
+		need = maxf(need, art.text_width("gamefont_small", line, u))
+	var centre := _column(max_w, need).x
+	rects.append(Rect2(Vector2(centre - head_w * 0.5, top), Vector2(head_w, head_h)))
+	var dy := top + 48 * u
+	for i in dlines.size():
+		var lw: float = art.text_width("gamefont_small", dlines[i], u)
+		rects.append(Rect2(Vector2(centre - lw * 0.5, dy + i * dlh), Vector2(lw, dlh)))
+	var whole := rects[0]
+	for r in rects:
+		whole = whole.merge(r)
+	return {"headline": headline, "detail": detail, "big": true, "headline_lines": PackedStringArray([headline]),
+			"detail_lines": dlines, "centre": centre, "rects": rects, "rect": whole, "box": Rect2(), "top": top,
+			"lh": dlh, "dy": dy}
+
+
+func _paint_notice() -> void:
+	var lay := _notice_layout()
+	var headline: String = lay["headline"]
+	var centre: float = lay["centre"]
+	if not bool(lay["big"]):
+		var box: Rect2 = lay["box"]
 		draw_rect(box, Color(0.03, 0.05, 0.09, 0.72 * notice_alpha))
-		for line in lines:
-			text("gamefont_small", line, Vector2(size.x * 0.5, top_w), "Center", Color(ACCENT, notice_alpha))
-			top_w += lh
+		var y: float = lay["top"]
+		for line in lay["headline_lines"]:
+			text("gamefont_small", line, Vector2(centre, y), "Center", Color(ACCENT, notice_alpha))
+			y += float(lay["lh"])
 		return
+	var detail: String = lay["detail"]
 	var color := VICTORY if headline == "Victory" else (DEFEAT if headline == "Defeat" else ACCENT)
 	color.a = notice_alpha
-	var top := size.y * 0.24
-	text("gamefont_large", headline, Vector2(size.x * 0.5, top), "Center", color, 1.4 if detail != "" else 1.0)
-	if detail != "":
-		var dy := top + 48 * u
-		var dlh: float = art.line_height("gamefont_small", u) + 3 * u
-		for line in _wrap_line(detail, max_w, "gamefont_small"):
-			text("gamefont_small", line, Vector2(size.x * 0.5, dy), "Center", Color(TEXT, notice_alpha))
-			dy += dlh
+	text("gamefont_large", headline, Vector2(centre, float(lay["top"])), "Center", color, 1.4 if detail != "" else 1.0)
+	var dy: float = lay["dy"] if detail != "" else 0.0
+	for line in lay["detail_lines"]:
+		text("gamefont_small", line, Vector2(centre, dy), "Center", Color(TEXT, notice_alpha))
+		dy += float(lay["lh"])
 
 
 func _paint_level_up() -> void:
@@ -439,7 +538,8 @@ func _paint_level_up() -> void:
 	var lines := _wrap_line(detail_txt, max_w - 28 * u, "gamefont_small")
 	var lh: float = art.line_height("gamefont_small", u) + 2 * u
 	var box_h := (44 + maxi(1, lines.size()) * 20) * u
-	var box := Rect2(Vector2((size.x - max_w) * 0.5, maxf(86 * u, top_cover * size.y + RAIL_GAP * u)), Vector2(max_w, box_h))
+	var centre := _column(LEVEL_UP_MAX_W * u, max_w).x
+	var box := Rect2(Vector2(centre - max_w * 0.5, maxf(86 * u, top_cover * size.y + RAIL_GAP * u)), Vector2(max_w, box_h))
 	frame(box, "border_3_pieces", Color(1.0, 0.95, 0.8, alpha))
 	text("gamefont_medium", title_txt, Vector2(box.get_center().x, box.position.y + 10 * u),
 			"Center", Color(ACCENT, alpha))
