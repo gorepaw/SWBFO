@@ -139,6 +139,19 @@ std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std:
 // the ship (export-map --drawn-walls).
 std::vector<CollisionTriangle> drawn_walls(const AssetLibrary& library, std::string_view model);
 
+// The materials (export_model's names: lowercase diffuse textures) of what a
+// vehicle's wheel node (OdfWheel::node) draws: segments hanging from it, or
+// skinned to it alone, so a client can scroll them where the node itself
+// isn't a mesh of its own (the snail tank's treads are in its skinned body).
+// None there (the snail tank's tread segment is skinned to baseroot, not to
+// cis_tank_tread_tracks), the texture whose name shares the most words with
+// the node's ("track" and "tracks" alike), if it shares more than the
+// model's primary texture (the one most of its triangles have) does and no
+// other ties it (ASSUMPTION: Battlefront
+// finds that segment by the source model it came from, which munging drops).
+// Empty if neither finds one, or there's no such model.
+std::vector<std::string> wheel_materials(const AssetLibrary& library, std::string_view model, std::string_view node);
+
 // Writes a texture as a PNG. False if the library doesn't have it or no
 // stored format can be decoded.
 bool export_texture(const AssetLibrary& library, std::string_view name, const std::filesystem::path& path);

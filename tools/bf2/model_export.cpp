@@ -276,6 +276,88 @@ std::vector<CollisionTriangle> drawn_walls(const AssetLibrary& library, std::str
     return out;
 }
 
+std::vector<std::string> wheel_materials(const AssetLibrary& library, std::string_view model_name,
+                                         std::string_view node) {
+    std::vector<std::string> out;
+    const UcfbNode* modl = library.model(model_name);
+    if (modl == nullptr || node.empty()) {
+        return out;
+    }
+    const Model model = read_model(*modl);
+    const Skeleton skeleton = library.read_skeleton_of(model.name);
+    const std::string want = lowercase(node);
+    int bone_index = -1;
+    for (size_t i = 0; i < skeleton.bones.size(); ++i) {
+        if (lowercase(skeleton.bones[i].name) == want) bone_index = int(i);
+    }
+    // As export_model names them.
+    const auto material = [](const ModelSegment& s) {
+        return s.textures[0].empty() ? std::string("untextured") : lowercase(s.textures[0]);
+    };
+    std::vector<std::string> all;  // every drawn segment's, in order, once each
+    std::map<std::string, size_t> triangles;
+    for (const ModelSegment& segment : model.segments) {
+        if (segment.positions.empty() || segment.triangles.empty()) {
+            continue;
+        }
+        const std::string name = material(segment);
+        triangles[name] += segment.triangles.size();
+        if (std::find(all.begin(), all.end(), name) == all.end()) all.push_back(name);
+        bool on = lowercase(segment.bone) == want;
+        if (!on && bone_index >= 0 && !segment.vertex_bones.empty() && !segment.bone_map.empty()) {
+            on = std::all_of(segment.vertex_bones.begin(), segment.vertex_bones.end(), [&](uint8_t b) {
+                return b < segment.bone_map.size() && int(segment.bone_map[b]) == bone_index;
+            });
+        }
+        if (on && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+    }
+    if (!out.empty()) {
+        return out;
+    }
+    // Its primary texture: the one most of it is drawn with (its body's; the
+    // snail tank's tread segment comes first).
+    std::string primary;
+    for (const std::string& name : all) {
+        if (name != "untextured" && (primary.empty() || triangles[name] > triangles[primary])) primary = name;
+    }
+    // By name: words split at underscores, a trailing "s" dropped.
+    const auto words = [](const std::string& text) {
+        std::set<std::string> found;
+        size_t start = 0;
+        while (start <= text.size()) {
+            const size_t end = std::min(text.find('_', start), text.size());
+            std::string word = text.substr(start, end - start);
+            if (word.size() > 1 && word.back() == 's') word.pop_back();
+            if (!word.empty()) found.insert(word);
+            start = end + 1;
+        }
+        return found;
+    };
+    const std::set<std::string> node_words = words(want);
+    const auto shared = [&](const std::string& texture) {
+        int n = 0;
+        for (const std::string& w : words(texture)) n += node_words.count(w) ? 1 : 0;
+        return n;
+    };
+    const int baseline = primary.empty() ? 0 : shared(primary);
+    int best = baseline;
+    std::string pick;
+    bool tied = false;
+    for (const std::string& texture : all) {
+        if (texture == primary || texture == "untextured") continue;
+        const int n = shared(texture);
+        if (n > best) {
+            best = n;
+            pick = texture;
+            tied = false;
+        } else if (n == best && n > baseline) {
+            tied = true;
+        }
+    }
+    if (!pick.empty() && !tied) out.push_back(pick);
+    return out;
+}
+
 bool export_texture(const AssetLibrary& library, std::string_view name, const std::filesystem::path& path) {
     const UcfbNode* tex = library.texture(name);
     if (tex == nullptr) {

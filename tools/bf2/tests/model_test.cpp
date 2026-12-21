@@ -75,7 +75,8 @@ Bytes words(std::initializer_list<uint32_t> values) {
 // normal (+Y), static lighting (D3D color), texcoords; preceded by a
 // compressed copy that must be ignored.
 // Upright: the quad stands in the x-y plane instead (a wall, facing +z).
-Bytes model(const char* name = "test_prop", bool upright = false) {
+// Its diffuse texture is `texture`, and it hangs from `bone`.
+Bytes segment_chunk(const char* texture = "Leaf", const char* bone = "child", bool upright = false) {
     Bytes vertices = words({4, 36, 0x322});  // count, stride, position | normal | static lighting | texcoords
     const float corners[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
     for (const auto& c : corners) {
@@ -101,13 +102,17 @@ Bytes model(const char* name = "test_prop", bool upright = false) {
     material.insert(material.end(), 16, 0);
     material.push_back(0);
     Bytes tnam = words({0});
-    const Bytes leaf = text("Leaf");
+    const Bytes leaf = text(texture);
     tnam.insert(tnam.end(), leaf.begin(), leaf.end());
     const Bytes segment = join({chunk("INFO", words({5, 4, 2})), chunk("MTRL", material), chunk("RTYP", text("Normal")),
                                 chunk("TNAM", tnam), chunk("IBUF", indices),
                                 chunk("VBUF", join({words({4, 16, 0x1000 | 0x22}), Bytes(64, 0)})),
-                                chunk("VBUF", vertices), chunk("BNAM", text("child"))});
-    return chunk("modl", join({chunk("NAME", text(name)), chunk("segm", segment)}));
+                                chunk("VBUF", vertices), chunk("BNAM", text(bone))});
+    return chunk("segm", segment);
+}
+
+Bytes model(const char* name = "test_prop", bool upright = false) {
+    return chunk("modl", join({chunk("NAME", text(name)), segment_chunk("Leaf", "child", upright)}));
 }
 
 // root at the origin; child at (2, 2, 3) turned 90 degrees about y (its x
@@ -359,6 +364,50 @@ void test_model() {
     std::filesystem::remove_all(dir);
 }
 
+// Bug report 194: a vehicle's wheels and treads, as Battlefront II scrolls
+// them. Its ODF's WheelSections (the Hailfire's two hoops; one moving nothing
+// left out), and what each wheel node draws: the segments hanging from it,
+// else the texture named most like it (the snail tank's treads, skinned to
+// its body's root bone).
+void test_wheels() {
+    OdfClass hailfire;
+    hailfire.properties = {{odf_hash("WheelSection"), "1"},       {odf_hash("WheelTexture"), "wheel_left"},
+                           {odf_hash("WheelVelocToU"), "0.4"},    {odf_hash("WheelOmegaToU"), "-1.1"},
+                           {odf_hash("WheelSection"), "2"},       {odf_hash("WheelTexture"), "wheel_right"},
+                           {odf_hash("WheelVelocToU"), "0.4"},    {odf_hash("WheelOmegaToU"), "1.1"},
+                           {odf_hash("WheelSection"), "3"},       {odf_hash("WheelTexture"), "still"},
+                           {odf_hash("WeaponSection"), "1"},      {odf_hash("WheelVelocToV"), "0"}};
+    const std::vector<OdfWheel> wheels = vehicle_wheels(hailfire);
+    CHECK(wheels.size() == 2);
+    if (wheels.size() == 2) {
+        CHECK(wheels[0].node == "wheel_left" && wheels[0].veloc_to_u == 0.4 && wheels[0].omega_to_u == -1.1);
+        CHECK(wheels[0].veloc_to_v == 0 && wheels[0].omega_to_v == 0);
+        CHECK(wheels[1].node == "wheel_right" && wheels[1].omega_to_u == 1.1);
+    }
+    OdfClass snail;
+    snail.properties = {{odf_hash("WheelSection"), "1"}, {odf_hash("WheelTexture"), "cis_tank_tread_tracks"},
+                        {odf_hash("WheelVelocToV"), "-0.8333333"}, {odf_hash("WheelOmegaToV"), "0"}};
+    const std::vector<OdfWheel> treads = vehicle_wheels(snail);
+    CHECK(treads.size() == 1 && treads[0].node == "cis_tank_tread_tracks" && std::abs(treads[0].veloc_to_v + 0.8333333) < 1e-9);
+    CHECK(vehicle_wheels(OdfClass{}).empty());
+    CHECK(odf_property_name(odf_hash("WheelVelocToU")) == "WheelVelocToU");
+
+    // A tank: its body (two segments, on "root") and its treads (one, also
+    // on "root", as the snail tank's are skinned to baseroot).
+    const Bytes tank = chunk("modl", join({chunk("NAME", text("test_tank")), segment_chunk("Tank_Body", "root"),
+                                           segment_chunk("tank_body", "root"),
+                                           segment_chunk("Tank_Tread_Track", "root")}));
+    const Bytes file = chunk("ucfb", join({skeleton(), model(), tank}));
+    AssetLibrary library;
+    library.add(file);
+    CHECK(wheel_materials(library, "test_prop", "CHILD") == std::vector<std::string>{"leaf"});
+    CHECK(wheel_materials(library, "test_prop", "tip").empty());  // its only texture is its primary one
+    CHECK(wheel_materials(library, "test_tank", "tank_tread_tracks") == std::vector<std::string>{"tank_tread_track"});
+    CHECK(wheel_materials(library, "test_tank", "turret").empty());
+    CHECK(wheel_materials(library, "test_tank", "root") == (std::vector<std::string>{"tank_body", "tank_tread_track"}));
+    CHECK(wheel_materials(library, "no_such_model", "child").empty());
+}
+
 } // namespace
 
 int main() {
@@ -366,6 +415,7 @@ int main() {
         test_model();
         test_collision();
         test_drawn_walls();
+        test_wheels();
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         ++failures;

@@ -2526,6 +2526,21 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
             damage_effects.push_back(e);
         }
         entry["damage_effects"] = damage_effects;
+        // Its wheels and treads, whose textures scroll as it goes (vehicles.gd).
+        godot::Array wheels;
+        for (const core::VehicleClass::Wheel& w : v.wheels) {
+            godot::Dictionary e;
+            e["node"] = godot::String::utf8(w.node.c_str());
+            godot::PackedStringArray materials;
+            for (const std::string& m : w.materials) materials.push_back(godot::String::utf8(m.c_str()));
+            e["materials"] = materials;
+            e["veloc_to_u"] = w.veloc_to_u;
+            e["veloc_to_v"] = w.veloc_to_v;
+            e["omega_to_u"] = w.omega_to_u;
+            e["omega_to_v"] = w.omega_to_v;
+            wheels.push_back(e);
+        }
+        entry["wheels"] = wheels;
         entry["map_texture"] = godot::String::utf8(v.map_texture.c_str());
         entry["health_texture"] = godot::String::utf8(v.health_texture.c_str());
         entry["is_transport"] = v.is_transport;

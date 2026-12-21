@@ -1401,6 +1401,22 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
                                d.start, d.stop, p[0], p[1], p[2]);
         }
     }
+    // Its wheels and treads (each WheelSection), as [wheel]s: Battlefront
+    // scrolls the texture of what the model node WheelTexture names draws by
+    // the vehicle's speed and turn (OdfWheel); the client scrolls the node's
+    // mesh, else the Materials listed (wheel_materials).
+    for (const OdfWheel& wheel : vehicle_wheels(vehicle)) {
+        const std::vector<std::string> materials = wheel_materials(library, geometry, wheel.node);
+        out << "\n[wheel]\nNode = " << lowercase(wheel.node) << "\n";
+        if (!materials.empty()) {
+            out << "Materials =";
+            for (const std::string& m : materials) out << " " << m;
+            out << "\n";
+        }
+        out << std::format("VelocToU = {:g}\nVelocToV = {:g}\nOmegaToU = {:g}\nOmegaToV = {:g}\n", wheel.veloc_to_u,
+                           wheel.veloc_to_v, wheel.omega_to_u, wheel.omega_to_v);
+        std::cerr << std::format("  wheel {} ({} material(s))\n", wheel.node, materials.size());
+    }
     // Its gunners' seats: each later section (the hover tank's TURRET1) with
     // its eye, aim limits and weapons ([weapon]s with Seat = its number);
     // one without weapons is left out.

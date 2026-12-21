@@ -252,8 +252,30 @@ MaxDamage = 150
 PersonScale = 1
 VehicleScale = 0.1
 BuildingScale = 0.5
+
+[wheel]
+Node = wheel_left
+Materials = hoop_tex hoop_tex2
+VelocToU = 0.4
+VelocToV = 0
+OmegaToU = -1.1
+OmegaToV = 0
+
+[wheel]
+Node = treads
+VelocToV = -0.8333333
 )";
     const VehicleClass v = load_vehicle_class(dir / "test_bike" / "test_bike.ini");
+    // Bug report 194: its wheels and treads, whose textures scroll as it goes
+    // (drawing only); unset rates are 0, and a file without any has none.
+    CHECK(v.wheels.size() == 2);
+    if (v.wheels.size() == 2) {
+        CHECK(v.wheels[0].node == "wheel_left" &&
+              v.wheels[0].materials == (std::vector<std::string>{"hoop_tex", "hoop_tex2"}));
+        CHECK(near(v.wheels[0].veloc_to_u, 0.4) && near(v.wheels[0].omega_to_u, -1.1) && v.wheels[0].veloc_to_v == 0);
+        CHECK(v.wheels[1].node == "treads" && v.wheels[1].materials.empty() && near(v.wheels[1].veloc_to_v, -0.8333333) &&
+              v.wheels[1].veloc_to_u == 0 && v.wheels[1].omega_to_v == 0);
+    }
     CHECK(v.label == "Speederbike" && v.max_health == 80 && near(v.altitude, 0.85));
     // No StepUp: from its altitude; not drawn tilted to the ground.
     CHECK(near(v.step_up, 1.25) && !v.follow_ground);
@@ -317,6 +339,7 @@ Model = test_walker_chunk2.gltf
     CHECK(!v.explosion_offset && v.chunks.empty() && v.destroyed_model.empty());
     CHECK(near(w.boost_acceleration, 20) && near(w.energy_boost_drain, 20));  // no faster than twice its own
     CHECK(near(w.stride_speed, 6.806) && near(w.track_offset.z, 13));
+    CHECK(w.wheels.empty());
     Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
     World world(flat);
     MoveState state;
@@ -1370,6 +1393,44 @@ void test_battlefield_vehicle_spawns() {
                 field.vehicles.size());
 }
 
+// Bug report 194: the exported Hailfire and snail tank carry their wheels
+// (export-vehicle 11): the Hailfire's hoops scroll their own meshes' textures
+// round them, against each other as it turns; the snail tank's treads scroll
+// theirs along them, found by its tread texture (they're in its skinned body).
+void test_exported_wheels() {
+    const auto root = repo_root();
+    const auto vehicles = root / "game" / "imported_assets" / "vehicles";
+    if (!std::filesystem::exists(vehicles / "cis_tread_hailfire" / "cis_tread_hailfire.ini") ||
+        !std::filesystem::exists(vehicles / "cis_tread_snailtank" / "cis_tread_snailtank.ini")) {
+        std::printf("exported wheels: skipped (no exported vehicles)\n");
+        return;
+    }
+    const VehicleClass hailfire = load_vehicle_class(vehicles / "cis_tread_hailfire" / "cis_tread_hailfire.ini");
+    if (hailfire.wheels.empty()) {
+        std::printf("exported wheels: the Hailfire was exported before export-vehicle 11; run "
+                    "tools/assets/rebuild_imported_assets.py\n");
+    }
+    CHECK(hailfire.wheels.size() == 2);
+    if (hailfire.wheels.size() == 2) {
+        CHECK(hailfire.wheels[0].node == "wheel_left" && near(hailfire.wheels[0].veloc_to_u, 0.4) &&
+              near(hailfire.wheels[0].omega_to_u, -1.1));
+        CHECK(hailfire.wheels[1].node == "wheel_right" && near(hailfire.wheels[1].veloc_to_u, 0.4) &&
+              near(hailfire.wheels[1].omega_to_u, 1.1));
+        CHECK(hailfire.wheels[0].materials == std::vector<std::string>{"cis_tread_hailfire_wheel"});
+    }
+    const VehicleClass snail = load_vehicle_class(vehicles / "cis_tread_snailtank" / "cis_tread_snailtank.ini");
+    CHECK(snail.wheels.size() == 1);
+    if (snail.wheels.size() == 1) {
+        CHECK(snail.wheels[0].node == "cis_tank_tread_tracks" && near(snail.wheels[0].veloc_to_v, -0.8333333, 1e-4) &&
+              snail.wheels[0].veloc_to_u == 0 && snail.wheels[0].omega_to_v == 0);
+        CHECK(snail.wheels[0].materials == std::vector<std::string>{"cis_tread_tank_track"});
+    }
+    // Every other (the AAT, the fighter tanks, the walkers): none.
+    if (std::filesystem::exists(vehicles / "cis_hover_aat" / "cis_hover_aat.ini")) {
+        CHECK(load_vehicle_class(vehicles / "cis_hover_aat" / "cis_hover_aat.ini").wheels.empty());
+    }
+}
+
 // In the world: Galaxies' personal vehicles. Using the item calls the
 // vehicle beside its owner; only they ride it; it goes as fast as its class
 // says; using the item again puts it away.
@@ -1967,5 +2028,6 @@ int main() {
     test_tow_cable();
     test_world_vehicles();
     test_battlefield_vehicle_spawns();
+    test_exported_wheels();
     return swbfo::test::finish("vehicle_test");
 }

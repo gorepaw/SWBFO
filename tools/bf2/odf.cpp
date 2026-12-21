@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 
@@ -89,6 +90,8 @@ constexpr std::array known_names = {
     "LockOnAngle", "LockOffAngle", "TargetLockMaxDistanceLose", "TargetPerson", "TargetAnimal", "TargetDroid",
     "TargetVehicle", "TargetBuilding", "AITargetAnimal", "AITargetDroid", "MinSpread", "MaxSpread", "SalvoTime",
     "FireSoundStop",
+    // Wheels and treads (the Hailfire's, the snail tank's), by the same hashing.
+    "WheelSection", "WheelTexture", "WheelVelocToU", "WheelVelocToV", "WheelOmegaToU", "WheelOmegaToV",
 };
 
 const std::map<uint32_t, std::string_view>& name_table() {
@@ -171,6 +174,36 @@ OdfClass OdfLibrary::resolve(std::string_view type) const {
         resolved.properties.insert(resolved.properties.end(), (*it)->properties.begin(), (*it)->properties.end());
     }
     return resolved;
+}
+
+std::vector<OdfWheel> vehicle_wheels(const OdfClass& vehicle) {
+    std::vector<OdfWheel> wheels;
+    const auto number = [](const std::string& text) { return std::atof(text.c_str()); };
+    for (const auto& [hash, value] : vehicle.properties) {
+        if (hash == odf_hash("WheelSection")) {
+            wheels.push_back({});
+        } else if (hash == odf_hash("WheelTexture") || hash == odf_hash("WheelVelocToU") ||
+                   hash == odf_hash("WheelVelocToV") || hash == odf_hash("WheelOmegaToU") ||
+                   hash == odf_hash("WheelOmegaToV")) {
+            if (wheels.empty()) wheels.push_back({});  // (one without a section)
+            OdfWheel& wheel = wheels.back();
+            if (hash == odf_hash("WheelTexture")) {
+                wheel.node = value;
+            } else if (hash == odf_hash("WheelVelocToU")) {
+                wheel.veloc_to_u = number(value);
+            } else if (hash == odf_hash("WheelVelocToV")) {
+                wheel.veloc_to_v = number(value);
+            } else if (hash == odf_hash("WheelOmegaToU")) {
+                wheel.omega_to_u = number(value);
+            } else {
+                wheel.omega_to_v = number(value);
+            }
+        }
+    }
+    std::erase_if(wheels, [](const OdfWheel& w) {
+        return w.node.empty() || (w.veloc_to_u == 0 && w.veloc_to_v == 0 && w.omega_to_u == 0 && w.omega_to_v == 0);
+    });
+    return wheels;
 }
 
 std::vector<OdfClass> read_odf_classes(const UcfbNode& root) {

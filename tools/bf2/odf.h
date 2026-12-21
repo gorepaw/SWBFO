@@ -44,6 +44,22 @@ private:
     std::vector<OdfClass> classes_;
 };
 
+// A vehicle's wheel or tread as Battlefront II animates it: not by turning
+// anything, but by scrolling the texture of the model node WheelTexture names
+// (a WheelSection's), its texture coordinates moving each second by
+// VelocToU/V times its speed ahead (m/s, negative backing up) plus
+// OmegaToU/V times its turn (radians a second, positive to the left). The
+// Hailfire's hoops (wheel_left: U 0.4, omega -1.1; wheel_right: 0.4, 1.1, so
+// they run against each other turning on the spot) and the snail tank's
+// treads (cis_tank_tread_tracks: V -0.833) are the only ones in the game.
+struct OdfWheel {
+    std::string node;  // WheelTexture: a model node (its segments scroll)
+    double veloc_to_u = 0, veloc_to_v = 0, omega_to_u = 0, omega_to_v = 0;
+};
+
+// Its wheels, in file order; one naming no node or moving nothing is left out.
+std::vector<OdfWheel> vehicle_wheels(const OdfClass& vehicle);
+
 // Property name hash: 32-bit FNV-1a over the lowercase name.
 uint32_t odf_hash(std::string_view name);
 

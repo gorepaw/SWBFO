@@ -165,6 +165,19 @@ struct VehicleClass {
         Vec3 at;
     };
     std::vector<DamageEffect> damage_effects;
+    // Its wheels and treads ([wheel]s; drawing only): Battlefront II scrolls
+    // the texture of what a model node draws, its coordinates moving each
+    // second by veloc_to_u/v times the vehicle's speed ahead (m/s, negative
+    // backing up) plus omega_to_u/v times its turn (radians a second,
+    // positive to the left). The client scrolls the node's own mesh, else the
+    // surfaces with one of `materials` (the snail tank's treads are in its
+    // skinned body). An export from before them has none.
+    struct Wheel {
+        std::string node;
+        std::vector<std::string> materials;
+        double veloc_to_u = 0, veloc_to_v = 0, omega_to_u = 0, omega_to_v = 0;
+    };
+    std::vector<Wheel> wheels;
     // Visual effects & transport properties
     std::string wake_effect;
     std::string contrail_effect;

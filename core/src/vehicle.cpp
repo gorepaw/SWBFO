@@ -240,6 +240,18 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
         if (!d.effect.empty()) v.damage_effects.push_back(d);
     }
     for (const Ini::Section& section : ini.sections()) {
+        if (section.name != "wheel") continue;
+        VehicleClass::Wheel w;
+        w.node = section.get("Node").value_or("");
+        std::istringstream materials(section.get("Materials").value_or(""));
+        for (std::string m; materials >> m;) w.materials.push_back(m);
+        w.veloc_to_u = section.number("VelocToU", 0);
+        w.veloc_to_v = section.number("VelocToV", 0);
+        w.omega_to_u = section.number("OmegaToU", 0);
+        w.omega_to_v = section.number("OmegaToV", 0);
+        if (!w.node.empty() || !w.materials.empty()) v.wheels.push_back(std::move(w));
+    }
+    for (const Ini::Section& section : ini.sections()) {
         if (section.name != "chunk") continue;
         const auto model = section.get("Model");
         if (!model || model->empty()) continue;

@@ -11,6 +11,9 @@
 # A gunner's turret (the hover tank's, the combat speeder's missile pod)
 # turns and tilts on the model with the gunner's aim (its seat's TurretNode
 # and PitchNode), about the vehicle's own up and right.
+# Its wheels and treads (the Hailfire's hoops, the snail tank's treads) roll
+# as it goes, as Battlefront II has them: their textures scroll by its speed
+# and turn as drawn (its class's "wheels": spin_wheels), its own and others'.
 # Hurt, a vehicle smokes, sparks and burns as its class's damage effects say;
 # a hover vehicle on the move trails its wake (dust).
 # Its engine runs while someone drives it (its class's EngineSound: loops
@@ -48,6 +51,8 @@ const WALKER_RIDER_BONE := "bone_root"  # an open walker's pilot node (walker_ri
 # level on a hillside, one side was in the slope and the other over 2 m up.
 const TILT_MAX := deg_to_rad(40.0)
 const TILT_FADE := Vector2(0.3, 1.3)  # m off its ride height: tilted up to x, level from y
+const WHEEL_EASE := 10.0  # 1/s: how fast the speed and turn its wheels roll by follow what's drawn
+const WHEEL_JUMP := 150.0  # m/s: drawn moving faster (put somewhere new), it didn't roll there
 
 var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_battlefield)
 var _root: Node3D
@@ -212,7 +217,8 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 			_nodes[id] = {"node": node, "class": index, "walk": {
 				"player": players[0] if not players.is_empty() else null, "state": "", "next": "a",
 				"last": node.position, "yaw": node.rotation.y, "speed": 0.0, "turn": 0.0},
-				"turrets": _find_turrets(node, index)}
+				"turrets": _find_turrets(node, index),
+				"wheels": find_wheels(node, class_of(index).get("wheels", []))}
 		var entry: Dictionary = _nodes[id]
 		entry["state"] = v
 		if not bool(v["alive"]):
@@ -259,6 +265,7 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 		elif entry["walk"]["player"] != null and (entry["walk"]["player"] as AnimationPlayer).has_animation("walk"):
 			_gait(entry, bool(v["alive"]), delta)  # Stage 12: a creature mount
 		_aim_turrets(entry, v, shown)
+		spin_wheels(entry, delta)
 		_update_effects(entry, v)
 		_update_sparks(entry, v)
 		_update_engine(entry, v, delta)
@@ -567,6 +574,139 @@ func _pose_part(root: Node3D, part: Dictionary, turn: Basis) -> void:
 	var rest: Transform3D = part["rest"]
 	var local := to_parent.inverse() * turn * to_parent * rest.basis
 	skeleton.set_bone_pose_rotation(bone, local.get_rotation_quaternion())
+
+
+# --- wheels and treads ---------------------------------------------------------
+# Battlefront II's wheels and treads don't turn: the texture of what a model
+# node draws scrolls (its class's "wheels", from export-vehicle's [wheel]s:
+# Battlefront's WheelSection, WheelTexture, WheelVelocToU/V, WheelOmegaToU/V),
+# its coordinates moving each second by veloc_to_u/v for each m/s it goes
+# ahead (backing up, the other way) and omega_to_u/v for each radian a second
+# it turns (positive to the left; the Hailfire's hoops, -1.1 and +1.1, run
+# against each other turning on the spot). The speed and turn are the drawn
+# model's, so the own vehicle rolls as it's predicted and others' as they're
+# shown. Only the Hailfire and the snail tank have them; a class exported
+# before them has none, and nothing scrolls.
+
+# A new vehicle model's wheels: for each of `wheels`, the surfaces it scrolls
+# (the meshes of its node, a MeshInstance3D so named or held by a
+# BoneAttachment3D so named; none such, the surfaces whose material is one of
+# its "materials" that no wheel before has), each given its own copy of its
+# material, so it scrolls on this vehicle alone. [{wheel, materials, offset}];
+# a wheel with nothing to scroll is left out.
+static func find_wheels(node: Node3D, wheels: Array) -> Array:
+	var out := []
+	if wheels.is_empty() or node == null:
+		return out
+	var meshes := node.find_children("*", "MeshInstance3D", true, false)
+	var claimed := {}  # "<instance id>:<surface>" -> true
+	var picked := []   # per wheel: [[MeshInstance3D, surface], ...]
+	for w: Variant in wheels:
+		var surfaces := []
+		var want := str((w as Dictionary).get("node", "")).to_lower() if w is Dictionary else ""
+		if want != "":
+			for mi: MeshInstance3D in meshes:
+				if mi.mesh == null or not _is_wheel_node(mi, want):
+					continue
+				for s in mi.mesh.get_surface_count():
+					_claim(mi, s, surfaces, claimed)
+		picked.append(surfaces)
+	for i in wheels.size():
+		var w: Variant = wheels[i]
+		if not (w is Dictionary) or not (picked[i] as Array).is_empty():
+			continue
+		var names := {}
+		for m: Variant in (w as Dictionary).get("materials", []):
+			names[str(m).to_lower()] = true
+		if names.is_empty():
+			continue
+		for mi: MeshInstance3D in meshes:
+			if mi.mesh == null:
+				continue
+			for s in mi.mesh.get_surface_count():
+				var material := mi.mesh.surface_get_material(s)
+				if material != null and names.has(material.resource_name.to_lower()):
+					_claim(mi, s, picked[i], claimed)
+	for i in wheels.size():
+		var copies := []
+		var bases := []  # each copy's own offset, which the scroll is added to
+		for pair: Array in picked[i]:
+			var mi: MeshInstance3D = pair[0]
+			var s := int(pair[1])
+			var base := mi.get_surface_override_material(s)
+			if base == null:
+				base = mi.mesh.surface_get_material(s)
+			if not (base is BaseMaterial3D):
+				continue
+			var copy := (base as BaseMaterial3D).duplicate() as BaseMaterial3D
+			mi.set_surface_override_material(s, copy)
+			copies.append(copy)
+			bases.append(copy.uv1_offset)
+		if not copies.is_empty():
+			out.append({"wheel": wheels[i], "materials": copies, "bases": bases, "offset": Vector2.ZERO})
+	return out
+
+
+static func _is_wheel_node(mi: MeshInstance3D, want: String) -> bool:
+	if str(mi.name).to_lower() == want:
+		return true
+	var parent := mi.get_parent()
+	if parent is BoneAttachment3D:
+		return str(parent.name).to_lower() == want or str((parent as BoneAttachment3D).bone_name).to_lower() == want
+	return false
+
+
+static func _claim(mi: MeshInstance3D, s: int, surfaces: Array, claimed: Dictionary) -> void:
+	var key := "%d:%d" % [mi.get_instance_id(), s]
+	if claimed.has(key) or mi.material_override != null:
+		return
+	claimed[key] = true
+	surfaces.append([mi, s])
+
+
+# A wheel's texture offset after `delta` s going `speed` m/s ahead (negative
+# backing up) and turning `turn` radians a second (positive to the left),
+# kept within 0..1 (its texture repeats).
+static func wheel_scroll(offset: Vector2, wheel: Dictionary, speed: float, turn: float, delta: float) -> Vector2:
+	var rate := Vector2(
+			float(wheel.get("veloc_to_u", 0.0)) * speed + float(wheel.get("omega_to_u", 0.0)) * turn,
+			float(wheel.get("veloc_to_v", 0.0)) * speed + float(wheel.get("omega_to_v", 0.0)) * turn)
+	return Vector2(fposmod(offset.x + rate.x * delta, 1.0), fposmod(offset.y + rate.y * delta, 1.0))
+
+
+# Rolls a drawn vehicle's wheels by how its model moved since last frame: its
+# speed along its nose (models face +z) and its heading's turn, eased
+# (WHEEL_EASE) so a snapshot's wobble doesn't jerk them; put somewhere new
+# (faster than WHEEL_JUMP), it didn't roll.
+func spin_wheels(entry: Dictionary, delta: float) -> void:
+	var wheels: Array = entry.get("wheels", [])
+	if wheels.is_empty() or delta <= 0.0:
+		return
+	var node: Node3D = entry["node"]
+	var heading := float(entry.get("heading", node.rotation.y))
+	var state: Dictionary = entry.get("wheel_state", {})
+	if state.is_empty():
+		entry["wheel_state"] = {"last": node.global_position, "heading": heading, "speed": 0.0, "turn": 0.0}
+		return
+	var last: Vector3 = state["last"]
+	var moved := node.global_position - last
+	var speed := moved.dot(node.global_basis.z.normalized()) / delta
+	var turn := angle_difference(float(state["heading"]), heading) / delta
+	if moved.length() / delta > WHEEL_JUMP:
+		speed = 0.0
+		turn = 0.0
+	state["last"] = node.global_position
+	state["heading"] = heading
+	var t := 1.0 - exp(-WHEEL_EASE * delta)
+	state["speed"] = lerpf(float(state["speed"]), speed, t)
+	state["turn"] = lerpf(float(state["turn"]), turn, t)
+	for w: Dictionary in wheels:
+		var offset := wheel_scroll(w["offset"], w["wheel"], float(state["speed"]), float(state["turn"]), delta)
+		w["offset"] = offset
+		var materials: Array = w["materials"]
+		var bases: Array = w["bases"]
+		for k in materials.size():
+			(materials[k] as BaseMaterial3D).uv1_offset = (bases[k] as Vector3) + Vector3(offset.x, offset.y, 0.0)
 
 
 # Stage 12: a creature mount's gait (a Galaxies creature's idle, walk and
