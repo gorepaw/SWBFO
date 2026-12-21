@@ -1038,8 +1038,9 @@ std::optional<PlayerProgress> GameServer::saved_progress(const std::string& name
     try {
         const auto saved = store_->find_by_name(name);
         if (!saved) return std::nullopt;
+        // (With their perks: a battle shown it goes by them, bug report 192.)
         return PlayerProgress{saved->credits, saved->faction_points, saved->experience,
-                              store_->list_professions(saved->id)};
+                              stored_professions(saved->id)};
     } catch (const std::exception& error) {
         say(std::format("can't read {}'s progress: {}", name, error.what()));
         return std::nullopt;

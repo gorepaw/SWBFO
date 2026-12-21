@@ -2101,11 +2101,20 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
         q.target = at;
         m.specialist_request(q);
     };
-    // Everyone at full health: refused, and no cooldown spent on it.
+    // The Doctor experience the open world pays for a heal (bug report 192:
+    // a queued battle's goes by the same rules; unchanged here).
+    const auto doctor_xp = [&] {
+        const std::vector<ProfessionProgress>* p = server.professions_of(m.entity_id());
+        return p ? profession_xp(*p, "doctor") : int64_t(-1);
+    };
+    const int64_t xp_start = doctor_xp();
+    CHECK(xp_start >= 0);
+    // Everyone at full health: refused, and no cooldown spent on it (nor experience earned).
     dart(el);
     run(0.5);
     const SpecialistState* ms = server.specialist_state(m.entity_id());
     CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
+    CHECK(doctor_xp() == xp_start);
     server.npc_melee(0, el, 200, DamageType::ballistic);
     server.npc_melee(0, er, 200, DamageType::ballistic);
     run(0.5);
@@ -2115,6 +2124,9 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     run(0.5);
     // Triage: both healed, though only one was aimed at; Lingering Bacta: and still healing.
     CHECK(server.health_of(el) > hurt_l + 80 && server.health_of(er) > hurt_r + 80);
+    // At the Pace: at least the dart's XP (30) times it.
+    std::printf("open-world dart: +%lld Doctor XP\n", (long long)(doctor_xp() - xp_start));
+    CHECK(doctor_xp() >= xp_start + int64_t(std::llround(30 * professions.xp_pace())));
     const SpecialistState* ls = server.specialist_state(el);
     CHECK(ls && std::any_of(ls->effects.begin(), ls->effects.end(), [](const TimedEffect& e) { return e.id == "doc_lingering_bacta"; }));
     run(7.0);  // the dart's cooldown
@@ -2126,10 +2138,11 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     run(0.5);
     CHECK(server.alive(el) && server.health_of(el) > 100);
     run(7.0);
-    // The foe: hurt, then fallen, neither healed nor brought back.
+    // The foe: hurt, then fallen, neither healed nor brought back (and no experience for trying).
     server.npc_melee(0, ef, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_f = server.health_of(ef);
+    const int64_t xp_before_foe = doctor_xp();
     dart(ef);
     run(0.5);
     CHECK(hurt_f < 350 && server.health_of(ef) < hurt_f + 40);  // (a dart heals 80 and more)
@@ -2138,6 +2151,126 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     dart(ef);
     run(0.5);
     CHECK(!server.alive(ef));
+    CHECK(doctor_xp() == xp_before_foe);
+}
+
+// Bug report 192: a Doctor's heals in a queued battle earn Doctor experience
+// as the open world's do (the dart's XP and a fifth of the health restored,
+// then the hub's BattlePace): an ally hurt, yes; an ally at full health or
+// an enemy, nothing. And the hub, which saves it while they're away, knows
+// their licence from their extras (where a real store keeps perks), so it
+// isn't dropped there as it was.
+void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& professions) {
+    Battlefield field;
+    field.name = "Test Field";
+    field.teams[0] = {"Rebellion", {Loadout{}}};
+    field.teams[1] = {"Empire", {Loadout{}}};
+    field.min_x = -100;
+    field.max_x = 100;
+    field.min_z = -60;
+    field.max_z = 60;
+    // (The Empire's near post within a dart's reach of the Rebellion's, 25 m, outside its capture region.)
+    field.posts = {{.name = "West", .position = {-40, 0, 0}, .owner = 0},
+                   {.name = "Near", .position = {-15, 0, 0}, .owner = 1},
+                   {.name = "East", .position = {40, 0, 0}, .owner = 1}};
+    field.tickets = 50;
+    field.warmup = 0.5;
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink m_link{links, {2, 1}}, a_link{links, {3, 1}}, e_link{links, {4, 1}};
+    ServerConfig config;
+    config.battlefield = field;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.respawn_delay = 0.5;
+    GameServer server(srv_link, world, config);
+    // What the battle tells its hub each second: each player's profession experience so far.
+    std::map<std::string, std::map<std::string, int64_t>> figures;
+    server.on_match_progress = [&](const PlayerResult& p) { figures[p.name] = p.profession_xp; };
+    GameClient m(m_link, world, ClientConfig{.server = server_ep, .name = "Medic", .battlefield = field, .team = 0});
+    GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Ally", .battlefield = field, .team = 0});
+    GameClient e(e_link, world, ClientConfig{.server = server_ep, .name = "Enemy", .battlefield = field, .team = 1});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            m.update(now);
+            a.update(now);
+            e.update(now);
+        }
+    };
+    run(0.6);
+    CHECK(m.status() == GameClient::Status::connected && a.status() == GameClient::Status::connected &&
+          e.status() == GameClient::Status::connected);
+    const uint32_t em = m.entity_id(), ea = a.entity_id(), ee = e.entity_id();
+    // The hub's kit: the Healing Dart (the Doctor's licence perk's), no other perks.
+    Loadout kit;
+    kit.abilities = {"doc_heal_dart"};
+    kit.specialist_levels = {{"doctor", 50}};
+    server.set_player_loadouts(em, {kit});
+    m.request_spawn(0, 0);
+    a.request_spawn(0, 0);
+    e.request_spawn(0, 1);
+    run(1.5);
+    CHECK(server.alive(em) && server.alive(ea) && server.alive(ee));
+    const auto doctor_xp = [&] {
+        const auto it = figures.find("Medic");
+        if (it == figures.end()) return int64_t(0);
+        const auto xp = it->second.find("doctor");
+        return xp == it->second.end() ? int64_t(0) : xp->second;
+    };
+    const auto dart = [&](uint32_t at) {
+        net::SpecialistRequest q;
+        q.action = net::SpecialistRequest::use_ability;
+        q.id = "doc_heal_dart";
+        q.target = at;
+        m.specialist_request(q);
+    };
+    // The ally at full health: refused, no cooldown, no experience.
+    dart(ea);
+    run(1.5);
+    const SpecialistState* ms = server.specialist_state(em);
+    CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
+    CHECK(doctor_xp() == 0);
+    // Hurt: healed, and the Doctor earns it.
+    server.npc_melee(0, ea, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt = server.health_of(ea);
+    dart(ea);
+    run(1.5);
+    const double healed = server.health_of(ea) - hurt;
+    const int64_t earned = doctor_xp();
+    std::printf("match dart: healed %.0f, +%lld Doctor XP (before the BattlePace)\n", healed, (long long)earned);
+    CHECK(healed > 50);
+    CHECK(earned >= 30);  // (the dart's XP, and a fifth of what it healed)
+    // An enemy, hurt and within reach: not healed, nothing more earned.
+    run(6.5);  // the dart's cooldown
+    server.npc_melee(0, ee, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt_enemy = server.health_of(ee);
+    dart(ee);
+    run(1.5);
+    CHECK(server.health_of(ee) < hurt_enemy + 40);
+    CHECK(doctor_xp() == earned);
+
+    // The hub saving it while they're away (as a real store keeps them:
+    // their experience apart from their perks, which are in the extras).
+    MemoryCharacterStore store;
+    const CharacterRecord medic = store.create("Medic", {0, 0, 0}, 0);
+    store.save_professions(medic.id, std::vector<ProfessionProgress>{{.id = "doctor", .xp = 0}});
+    store.set_extra(medic.id, "perks:doctor", "doc_perk_heal_dart");
+    net::LoopbackLink hub_link{links, {9, 1}};
+    ServerConfig hub_config;
+    hub_config.professions = &professions;
+    hub_config.specialists = &book;
+    GameServer hub(hub_link, world, hub_config, &store);
+    const int64_t paid = hub.award_profession_xp("Medic", figures["Medic"], 0, true);
+    const int64_t due = std::llround(double(earned) * professions.battle_pace());
+    std::printf("match dart at the hub: +%lld Doctor XP (due %lld)\n", (long long)paid, (long long)due);
+    CHECK(paid == due && profession_xp(store.list_professions(medic.id), "doctor") == due);
 }
 
 // Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a
@@ -3719,5 +3852,6 @@ int main() {
     test_droid_engineer(root, book, professions, catalog);
     test_droid_operations(book, professions, catalog);
     test_match(book, professions);
+    test_match_doctor_xp(book, professions);
     return swbfo::test::finish("specialist_test");
 }

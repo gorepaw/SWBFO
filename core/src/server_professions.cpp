@@ -228,13 +228,16 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
     // Not here (on a battle's server): saved, as it would be here (their
     // perks, the Pace, the licence and Unlock gates: profession_xp_due), and
     // shown by the battle (bug report 76). A battle's gain is 1 here too; a
-    // Studious Inspiration is only known while they're on.
+    // Studious Inspiration is only known while they're on. Their perks are
+    // their extras' (stored_professions): without them no licensed
+    // profession (a Doctor's, a Squad Leader's) earned anything in a queued
+    // battle (bug report 192).
     try {
         const auto saved = store_->find_by_name(name);
         if (!saved) {
             return 0;
         }
-        std::vector<ProfessionProgress> progress = store_->list_professions(saved->id);
+        std::vector<ProfessionProgress> progress = stored_professions(saved->id);
         const std::vector<QuestProgress> quests = store_->list_quests(saved->id);
         const auto earn = [&](const std::string& id, int64_t xp) {
             const std::optional<int64_t> due = profession_xp_due(progress, quests, id, xp, 1.0, true, battle);

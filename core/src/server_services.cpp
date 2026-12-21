@@ -158,7 +158,45 @@ int clamp_level(const std::string& text) {
     return text.empty() ? 0 : std::clamp(std::atoi(text.c_str()), 0, profession_max_level);
 }
 
+// Perks since replaced (aim speed: 2026-11-27; speeders: 2026-12-05; wrist rocket: 2026-12-07)
+// are their replacements, learned and paid for.
+std::string current_perk_id(std::string id) {
+    if (id == "rifles_quick_scope") return std::string("rifles_high_velocity");
+    if (id == "carbines_sprint_ready") return std::string("carbines_burst_control");
+    // (Speeders went to the Shipwright, 2026-12-05: its 65B is Field Kits.)
+    if (id == "de_perk_speeders") return std::string("de_perk_field_kits");
+    // (Wrist rockets became quartermaster weapons, 2026-12-07: its 25B is Marked for Death.)
+    if (id == "bh_perk_wrist_rocket") return std::string("bh_perk_marked_for_death");
+    return id;
+}
+
 } // namespace
+
+// Bug report 192: a saved character's professions with the perks they've
+// learned. The store's professions keep only experience (a SQLite store's
+// table has no more); the perks are kept apart, in its extras ("perks:<id>",
+// as load_services_data reads them), and without them a licence perk (a
+// Doctor's level-1 one, say) wasn't known for anyone not on here: a queued
+// battle's experience for a licensed profession was dropped, and the battle
+// lost its perks' switches once it showed them their saved progress.
+std::vector<ProfessionProgress> GameServer::stored_professions(uint64_t character) const {
+    if (store_ == nullptr || character == 0) return {};
+    std::vector<ProfessionProgress> progress = store_->list_professions(character);
+    if (config_.professions == nullptr) return progress;
+    for (const ProfessionDef& def : config_.professions->all()) {
+        if (!def.chooses()) continue;
+        const std::string perks = store_->get_extra(character, "perks:" + def.id);
+        if (perks.empty()) continue;  // (none learned; or a store that keeps them with the experience)
+        ProfessionProgress& p = progress_for(progress, def.id);
+        p.perks.clear();
+        for (std::string& id : split_commas(perks)) {
+            id = current_perk_id(std::move(id));
+            const ProfessionDef* owner = nullptr;
+            if (config_.professions->find_perk(id, &owner) && owner == &def) p.perks.push_back(std::move(id));
+        }
+    }
+    return progress;
+}
 
 // What a character has with the services: what they've learned from
 // trainers, the bank, where their clone is kept.
@@ -178,17 +216,8 @@ void GameServer::load_services_data(Client& client) {
             p.paid = paid.empty() ? p.trained : clamp_level(paid);
             p.perks.clear();
             p.paid_perks.clear();
-            // Perks since replaced (aim speed: 2026-11-27; speeders: 2026-12-05; wrist rocket: 2026-12-07)
-            // are their replacements, learned and paid for.
-            const auto renamed = [](std::string id) {
-                if (id == "rifles_quick_scope") return std::string("rifles_high_velocity");
-                if (id == "carbines_sprint_ready") return std::string("carbines_burst_control");
-                // (Speeders went to the Shipwright, 2026-12-05: its 65B is Field Kits.)
-                if (id == "de_perk_speeders") return std::string("de_perk_field_kits");
-                // (Wrist rockets became quartermaster weapons, 2026-12-07: its 25B is Marked for Death.)
-                if (id == "bh_perk_wrist_rocket") return std::string("bh_perk_marked_for_death");
-                return id;
-            };
+            // (Perks since replaced: their replacements, learned and paid for.)
+            const auto renamed = [](std::string id) { return current_perk_id(std::move(id)); };
             for (std::string& id : split_commas(perks)) {
                 id = renamed(std::move(id));
                 const ProfessionDef* owner = nullptr;

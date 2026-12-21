@@ -1467,6 +1467,44 @@ void test_battle_pay_keeps_perks_and_licences() {
     server.award_profession_xp("away", {{"surveying", enough}}, 0, true, &level_ups);
     CHECK(level_ups.size() == 1 && level_ups[0].starts_with("Surveying & Mining reached level 6"));
 
+    // Bug report 192: a real (SQLite) store keeps only the experience; the
+    // perks are in the character's extras ("perks:<id>"), so one away in a
+    // battle had no licence the hub knew of and a Doctor's healing (any
+    // licensed profession's experience) was dropped. Their perks only there,
+    // as every real character's are: the licence (the Doctor's level-1 perk)
+    // and the xp perks (Seasoned Prospector's) count, as for one on here.
+    const CharacterRecord stored = store.create("stored", {0, 0, 0}, 0);
+    store.save_professions(stored.id, std::vector<ProfessionProgress>{{.id = "surveying", .xp = surveyed},
+                                                                      {.id = "doctor", .xp = 0}});
+    store.set_extra(stored.id, "perks:surveying", "survey_prospectors_scanner,survey_seasoned_prospector");
+    store.set_extra(stored.id, "perks:doctor", "doc_perk_heal_dart");
+    const int64_t doctor_due = std::llround(100 * book.battle_pace());  // (no xp perk)
+    const int64_t stored_got = server.award_profession_xp("stored", earned, 0, true);
+    std::printf("battle pay (perks in extras): %lld, due %lld + %lld\n", (long long)stored_got, (long long)due,
+                (long long)doctor_due);
+    CHECK(doctor_due > 0 && stored_got == due + doctor_due);
+    {
+        const std::vector<ProfessionProgress> saved = store.list_professions(stored.id);
+        CHECK(profession_xp(saved, "surveying") == surveyed + due);
+        CHECK(profession_xp(saved, "doctor") == doctor_due);
+    }
+    // ... and the battle is shown their progress with those perks (its
+    // perks' switches, Triage and the rest, go by what it's shown).
+    const auto shown = server.saved_progress("stored");
+    bool shown_licence = false;
+    if (shown) {
+        for (const ProfessionProgress& p : shown->professions) {
+            for (const std::string& perk : p.perks) shown_licence = shown_licence || (p.id == "doctor" && perk == "doc_perk_heal_dart");
+        }
+    }
+    CHECK(shown_licence);
+    // Without the licence perk (only another profession's in its extras): still nothing.
+    const CharacterRecord unlicensed = store.create("unlicensed", {0, 0, 0}, 0);
+    store.save_professions(unlicensed.id, std::vector<ProfessionProgress>{{.id = "doctor", .xp = 0}});
+    store.set_extra(unlicensed.id, "perks:surveying", "survey_prospectors_scanner");
+    CHECK(server.award_profession_xp("unlicensed", {{"doctor", 100}}, 0, true) == 0);
+    CHECK(profession_xp(store.list_professions(unlicensed.id), "doctor") == 0);
+
     // Bug report 85: a battle's reward experience goes to the loadout they
     // fought with (PlayerResult::routed: a rifle's, unarmored), not their
     // active loadout's at the hub (a carbine's), which got it before.

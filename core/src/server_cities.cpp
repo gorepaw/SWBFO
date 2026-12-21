@@ -692,7 +692,8 @@ void GameServer::earn_xp_anywhere(uint64_t character, const std::string& profess
     const ProfessionBook* book = config_.professions;
     if (store_ == nullptr || book == nullptr) return;
     try {
-        std::vector<ProfessionProgress> progress = store_->list_professions(character);
+        // (Their perks too, kept apart: the Politician licence is one, bug report 192.)
+        std::vector<ProfessionProgress> progress = stored_professions(character);
         if (!licensed(*book, progress, profession)) return;
         const double more = 1.0 + std::max(0.0, perk_bonus(*book, progress, profession, "xp"));
         add_profession_xp(progress, profession, int64_t(std::llround(double(xp) * book->xp_pace() * more)));

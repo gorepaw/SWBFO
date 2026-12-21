@@ -1894,6 +1894,11 @@ private:
     // up (direction > 0) or down.
     void handle_lift(Client& client, int64_t direction);
     void load_services_data(Client& client);
+    // A saved character's professions with the perks they've learned (kept
+    // in its extras, "perks:<id>"; the store's professions have only their
+    // experience), for one not on here: their licences and xp perks count
+    // (bug report 192). Empty without a store.
+    std::vector<ProfessionProgress> stored_professions(uint64_t character) const;
     // What a character has learned of a profession, into its extras
     // (trained:, paid:, perks:, paid_perks:).
     void save_training(Client& client, const std::string& profession);
