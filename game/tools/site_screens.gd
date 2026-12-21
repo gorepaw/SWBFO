@@ -71,6 +71,7 @@ var _own_shots := 0
 var _town := ""
 var _asked_at := -1.0
 var _picked := false
+var _bot_held := false
 var _here := false  # the planet's battle is in our town
 var _next_try := 0.0
 var _misses := 0  # shots that found no view (the next tries another kind)
@@ -269,6 +270,11 @@ func _city_hub(hub_rel: String, town: String) -> String:
 # City mode, each frame: start the battle, take a side once it's live, then a
 # shot every 1.7 s until `seconds` have passed.
 func _city_step(client: Object) -> void:
+	# Until our side is picked the client's bot would walk to the nearest War
+	# Terminal and queue for a match (bot.cpp go_to_recruiter), so it stays off.
+	if not _picked and not _bot_held:
+		_bot_held = true
+		client.set_bot(false)
 	if _t < _settle:
 		return
 	if _asked_at < 0:
@@ -301,6 +307,7 @@ func _city_step(client: Object) -> void:
 		_picked = true
 		_live_at = _t
 		client.service(30, "", _side, 0)  # (net::ServiceRequest::battle_side)
+		client.set_bot(true)
 		print("live in ", cb.get("town", "?"), "; picked side ", _side)
 		_next_battle_shot = _t + 12.0  # (the fight under way, and us in it)
 		return
