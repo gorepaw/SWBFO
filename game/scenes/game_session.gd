@@ -2450,6 +2450,9 @@ const BODY_LOADS := 3  # soldiers' bodies loading at once (_body_loaded)
 # shots are heard at a fifth of their loudness (Bf2Effects draws them faint).
 const GHOST_TRANSPARENCY := 0.6
 const GHOST_VOLUME := 0.2
+# How much louder your own ship's guns sound than a soldier's weapon (bug
+# report 155): a cockpit's engine loops drown a 0.7-gain cannon sample.
+const OWN_VEHICLE_FIRE_VOLUME := 1.4
 const GHOST_REAPPLY := 0.5  # s: walked again while one (a weapon drawn or armor put on adds meshes)
 const GHOST_SHADER := """
 shader_type spatial;
@@ -3802,7 +3805,8 @@ func _update_bolts(delta: float) -> void:
 		if not dirs.is_empty():
 			_effects.spawn_muzzle_flash(origin + offset, dirs[0], shot)
 			if _audio != null:
-				_audio.play_2d(str(shot.get("fire_sound", "")), shot_volume)
+				_audio.play_2d(str(shot.get("fire_sound", "")),
+						shot_volume * (OWN_VEHICLE_FIRE_VOLUME if riding else 1.0))
 		for direction: Vector3 in dirs:
 			var node := _effects.make_projectile(shot)
 			var velocity: Vector3 = direction * float(shot.get("bolt_speed", 300.0))
@@ -3908,7 +3912,7 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 		# (A hidden shooter, a vehicle's gun or missile: its sound still.)
 		if _audio != null and str(bolt.get("fire_sound", "")) != "" and not bool(bolt.get("deflected", false)):
 			if owner_id == _client.get_entity_id():
-				_audio.play_2d(str(bolt["fire_sound"]), volume)
+				_audio.play_2d(str(bolt["fire_sound"]), volume * OWN_VEHICLE_FIRE_VOLUME)
 			else:
 				_audio.play_3d(str(bolt["fire_sound"]), bolt["position"], _camera.global_position, volume)
 		# A vehicle's gun's: drawn leaving its barrel (bug report 31: a

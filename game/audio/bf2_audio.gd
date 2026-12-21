@@ -16,10 +16,12 @@ const SFX_POOL_2D := 12
 const DEDUP_WINDOW := 0.035
 const MUSIC_FADE_SECONDS := 1.5
 const MAX_VO_QUEUE := 2
-# Stand-ins for craft sounds missing from the export (see _resolve): a
-# name's ending, then what may stand in for it, best first.
+# Stand-ins for craft sounds missing from the export or whose WAVs aren't on
+# disk (see _resolve): a name's ending, then what may stand in for it, best first.
 const FALLBACK_SUFFIXES := [
 	["_ptorpedo_fire", ["imp_weap_fly_tiebomber_ptorpedo_fire", "imp_weap_fly_tieinter_ptorpedo_fire",
+			"all_weap_fly_awing_missile_fire", "rep_weap_fly_anakinfighter_missle_fire"]],
+	["_torpedo_fire", ["imp_weap_fly_tiebomber_ptorpedo_fire", "imp_weap_fly_tieinter_ptorpedo_fire",
 			"all_weap_fly_awing_missile_fire", "rep_weap_fly_anakinfighter_missle_fire"]],
 	["_missile_fire", ["all_weap_fly_awing_missile_fire", "imp_weap_fly_guided_rocket_fire",
 			"rep_weap_fly_anakinfighter_missle_fire"]],
@@ -126,26 +128,44 @@ func has_sound(sound_name: String) -> bool:
 # sound from a craft of its side, then any side. "" if none.
 func _resolve(sound_name: String) -> String:
 	var key := sound_name.to_lower()
-	if key == "" or _sounds.has(key):
+	if key == "":
 		return key
 	if _fallbacks.has(key):
 		return _fallbacks[key]
 	var found := ""
-	for pair: Array in FALLBACK_SUFFIXES:
-		if key.ends_with(pair[0]):
-			var side := key.get_slice("_", 0)
-			for candidate: String in pair[1]:
-				if candidate.begins_with(side + "_") and _sounds.has(candidate):
-					found = candidate
-					break
-			if found == "":
+	# (A name sounds.json lists whose WAVs aren't on disk is as good as missing:
+	# the Vulture's cannon and torpedo, the TIE's and X-wing's cannons were
+	# silent, bug report 155.)
+	if _sounds.has(key) and _on_disk(_sounds[key]):
+		found = key
+	else:
+		for pair: Array in FALLBACK_SUFFIXES:
+			if key.ends_with(pair[0]):
+				var side := key.get_slice("_", 0)
 				for candidate: String in pair[1]:
-					if _sounds.has(candidate):
+					if candidate.begins_with(side + "_") and _sounds.has(candidate) and _on_disk(_sounds[candidate]):
 						found = candidate
 						break
-			break
+				if found == "":
+					for candidate: String in pair[1]:
+						if _sounds.has(candidate) and _on_disk(_sounds[candidate]):
+							found = candidate
+							break
+				break
 	_fallbacks[key] = found
 	return found
+
+
+# Whether any of a sound's clips (or its layers') has its WAV on disk.
+func _on_disk(spec: Dictionary) -> bool:
+	for c: Dictionary in spec.get("clips", []):
+		var file := str(c.get("file", ""))
+		if _wav_cache.has(file) or FileAccess.file_exists(ProjectSettings.globalize_path(_dir.path_join(file))):
+			return true
+	for layer: Dictionary in spec.get("layers", []):
+		if _on_disk(layer):
+			return true
+	return false
 
 
 func play_2d(sound_name: String, volume_scale := 1.0) -> void:
