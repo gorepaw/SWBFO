@@ -3466,6 +3466,7 @@ int main() {
     test_out_side_bots();
     test_world_stock_ships();
     test_city_ships();
+    test_city_ships_clear_towers();
     test_town_city_ships();
     test_city_ship_server();
     test_enemy_hangar_summon();
@@ -3486,4 +3487,3 @@ int main() {
     }
     return swbfo::test::finish("city_battle_test");
 }
-    test_city_ships_clear_towers();
