@@ -319,7 +319,9 @@ var _shot_delay := 0
 var _loading_screen: LoadingScreen
 var _first_load_wait := 0.0          # s waited for the first spawn under the loading screen
 const FIRST_LOAD_HOLD := 2.0         # s the loading screen stays up once spawned (the world streaming in)
-const FIRST_LOAD_LIMIT := 45.0       # s it waits for a spawn at most
+const FIRST_LOAD_LIMIT := 45.0       # s it waits for a spawn at most (not counting our own server's start)
+const HOSTED_STARTING := "Populating the galaxy..."  # the loading screen's line while it starts
+var _loading_subtitle := ""          # the loading screen's line, kept while HOSTED_STARTING stands in
 var _loading_phase := 0  # 0 idle, 1 waiting frame to load transfer world, 2 hiding after first rendered frame, 3 the first load (until spawned)
 var _travel_hold := 0.0  # Stage 13: seconds the loading screen stays up after a long jump (a shuttle)
 var _travel_limit := 0.0  # and at most, waiting past that for the ground there to be built
@@ -581,6 +583,7 @@ func step_frame(delta: float) -> void:
 	_fire_lockout = maxf(0.0, _fire_lockout - delta)
 	if _wait_fire_release and not Input.is_action_pressed("fire"):
 		_wait_fire_release = false
+	var starting := _hosted_starting()
 	if _loading_phase == 1:
 		_loading_phase = 2
 		_arrive()
@@ -591,7 +594,17 @@ func step_frame(delta: float) -> void:
 			_loading_screen.visible = false
 	elif _loading_phase == 3:
 		# The first load: once spawned, a moment more for the world round us.
-		_first_load_wait += delta
+		# While our own server's still starting, its wait isn't counted and the
+		# loading screen says so.
+		if not starting:
+			_first_load_wait += delta
+		if _loading_screen != null:
+			if starting and _loading_subtitle == "":
+				_loading_subtitle = _loading_screen.subtitle
+				_loading_screen.subtitle = HOSTED_STARTING
+			elif not starting and _loading_subtitle != "":
+				_loading_screen.subtitle = _loading_subtitle
+				_loading_subtitle = ""
 		if (_client != null and _client.is_spawned()) or _first_load_wait > FIRST_LOAD_LIMIT:
 			_loading_phase = 0
 			_begin_travel_hold(FIRST_LOAD_HOLD)
@@ -608,7 +621,8 @@ func step_frame(delta: float) -> void:
 	if _bot != "conquest":
 		_client.set_aim_assist(_settings.aim_assist)
 		_client.set_input(_controls())
-	_client.update()
+	if not starting:  # (not yet: _hosted_starting)
+		_client.update()
 	ClientLists.next_step()
 	if _client.get_generation() != _generation:
 		_generation = _client.get_generation()
@@ -2038,6 +2052,18 @@ func _bug_context() -> String:
 	parts.append("%s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_method()])
 	parts.append("window %dx%d" % [get_viewport().get_visible_rect().size.x, get_viewport().get_visible_rect().size.y])
 	return "; ".join(parts)
+
+
+# Whether the server this session hosts (solo, or hosting for others) is
+# still on its first pass: every planet's people put up and its world
+# populated, a minute or so for the galaxy, and nobody answered till it's
+# done. Our client isn't updated meanwhile, so it neither says Hello nor times
+# out: it had 5 s from its first update, and when the world here loaded
+# sooner than the planets did, a solo game ended "connection timed out"
+# before it began. False without a hosted server (a remote one's connection
+# goes as it always has).
+func _hosted_starting() -> bool:
+	return _server != null and _server.has_method("is_ready") and not bool(_server.is_ready())
 
 
 func _emit_or_menu(code: int, to_title := false) -> void:

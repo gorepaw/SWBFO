@@ -540,6 +540,12 @@ public:
     void stop();
     int64_t get_client_count() const;
     int64_t get_port() const;
+    // Whether its first update since start() is done: on that pass a hub
+    // puts its people up and populates its world, a galaxy every planet's
+    // (a minute or so for all 11), and nobody's Hello is answered till it's
+    // over. A hosted session's client waits for it (game_session.gd) rather
+    // than timing out unanswered. Lock-free: it doesn't wait on that pass.
+    bool is_ready() const;
 
 protected:
     static void _bind_methods();
@@ -550,6 +556,7 @@ private:
     std::chrono::steady_clock::time_point start_time_ = std::chrono::steady_clock::now();
     std::thread worker_;                 // run_in_background()'s
     std::atomic<bool> running_{false};
+    std::atomic<bool> ready_{false};     // is_ready()'s: its first update since start() done
     mutable std::mutex mutex_;           // the servers, between the worker and the game's calls
     std::string database_;
     core::Heightfield ground_;

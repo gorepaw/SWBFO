@@ -4059,6 +4059,7 @@ godot::Error SwbfoServer::set_crafting(const godot::String& resources_path, cons
 
 godot::Error SwbfoServer::start(int64_t port, const godot::String& bake_prefix, const godot::Vector2& spawn) {
     stop();  // the server refers to the ground, store and link replaced below
+    ready_ = false;
     if (galaxy_config_) {
         // This server's own planet (its bake's) is the galaxy's home: hosted
         // on Coronet, Corellia is home, not the galaxy's first planet.
@@ -4163,6 +4164,7 @@ void SwbfoServer::update_now() {
         if (galaxy_) {
             galaxy_->update(now);
         }
+        ready_ = true;  // (the first pass: every hub's people and population up)
     }
 }
 
@@ -4203,6 +4205,10 @@ int64_t SwbfoServer::get_port() const {
     return udp_ ? udp_->port() : 0;
 }
 
+bool SwbfoServer::is_ready() const {
+    return ready_;
+}
+
 void SwbfoServer::_bind_methods() {
     using godot::ClassDB;
     using godot::D_METHOD;
@@ -4224,6 +4230,7 @@ void SwbfoServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("stop"), &SwbfoServer::stop);
     ClassDB::bind_method(D_METHOD("get_client_count"), &SwbfoServer::get_client_count);
     ClassDB::bind_method(D_METHOD("get_port"), &SwbfoServer::get_port);
+    ClassDB::bind_method(D_METHOD("is_ready"), &SwbfoServer::is_ready);
 }
 
 } // namespace swbfo::godot_bindings

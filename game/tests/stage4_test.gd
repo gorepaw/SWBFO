@@ -20,6 +20,7 @@ var _step := 0
 var _started_at := 0  # ms: when the e2e session was started
 var _spawned_at := 0  # ms: when Stage4Hero spawned
 var _saved_at := 0  # ms: when the e2e step saved its loadout
+var _saw_starting := false  # its hosted server seen still on its first pass
 
 # How long each e2e wait may take, timed rather than counted in frames: the
 # hosted solo server populates all its planets before it lets anyone in (11 of
@@ -307,6 +308,12 @@ func _process(_delta: float) -> bool:
 		_cleanup_fail()
 		return true
 	var client: Object = _session.get_client()
+	var server: Object = _session._server
+	if server != null and not server.is_ready():
+		_saw_starting = true
+		# (Its client waits unupdated meanwhile: it neither says Hello nor times out.)
+		assert(client == null or str(client.get_status()) == "connecting",
+				"the client went on while its server started: %s" % client.get_status())
 	if client == null or not client.is_spawned():
 		# (Given up on: no use waiting the rest out. A hosted solo client that
 		# finishes loading its world over 5 s before the server's planets are
@@ -322,7 +329,10 @@ func _process(_delta: float) -> bool:
 		return false
 	if _spawned_at == 0:
 		_spawned_at = Time.get_ticks_msec()
-		print("Stage4Hero spawned after %.1f s" % ((_spawned_at - _started_at) / 1000.0))
+		print("Stage4Hero spawned after %.1f s (its server seen starting: %s)" % [
+				(_spawned_at - _started_at) / 1000.0, _saw_starting])
+		# In, so its hosted server's first pass is done (SwbfoServer.is_ready).
+		assert(server != null and server.is_ready(), "spawned before its hosted server was ready")
 
 	if _step == 0:
 		if client.get_inventory().size() < 7:
