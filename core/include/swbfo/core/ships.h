@@ -161,9 +161,17 @@ std::string_view flyer_role(const Battlefield& field, int vehicle_index);
 std::optional<int> world_stock_ship_class(std::span<const VehicleClass> classes, int side, std::string_view role);
 
 // Summoning (proposals): after a summoned ship is destroyed, the wait
-// before its owner's next; how long one may stand empty away from the pads.
+// before its owner's next; how long one may stand empty away from the pads
+// in a battle (and, in the open world, a city battle bot's, or a player's
+// left half over a starport's pad, keeping others off it).
 inline constexpr double summon_cooldown = 10.0;
 inline constexpr double summoned_expire = 40.0;
+// A player's own ship in the open world, left empty away from the pads:
+// how long it waits there for them (bug report 178: summoning needs a
+// landing pad, so losing it after summoned_expire meant walking back to
+// one). It still goes sooner when its owner logs out or leaves the planet,
+// summons another, or puts it away (the Mount key, asked first).
+inline constexpr double world_ship_parked_expire = 30 * 60.0;
 // ServiceRequest::summon_ship's `amount` for a bot's flat ship of a role:
 // this plus the role's index in ship_roles.
 inline constexpr int64_t summon_stock_base = 100;

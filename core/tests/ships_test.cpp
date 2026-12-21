@@ -403,7 +403,10 @@ void test_ship_loadout_items() {
 
 // Ships in the open world (docs/CITY_BATTLES.md, Part 3): a starport's
 // landing pads on its open, level ground, and a player's own X-wing summoned
-// on one, put away once left empty on it.
+// on one, put away once left empty on it. Left empty off the pads it waits
+// for them (bug report 178: world_ship_parked_expire, long past
+// summoned_expire), and they get back in; their mount's Call / Put Away puts
+// it away, or puts away a mount out beside it first.
 void test_world_ships() {
     // Level ground east of the starport, a 30 degree slope west of it.
     const int size = 201;
@@ -447,7 +450,9 @@ void test_world_ships() {
         std::ofstream f(dir / "catalog.ini");
         f << "[item]\nId = chassis_xwing\nName = X-wing Chassis\nKind = ship_chassis\nVehicle = all_fly_xwing_sc\n"
              "Faction = rebellion\nRole = fighter\n\n"
-             "[item]\nId = part_shield\nName = Shield\nKind = ship_part\nSlot = shield\nShield = 0.15\n";
+             "[item]\nId = part_shield\nName = Shield\nKind = ship_part\nSlot = shield\nShield = 0.15\n\n"
+             // (a mount, for the test: any of the world's classes is called alike)
+             "[item]\nId = mount_test\nName = Test Mount\nKind = vehicle\nVehicle = all_fly_gunship_sc\nSlot = mount\n";
     }
     ItemCatalog catalog;
     catalog.load(dir / "catalog.ini");
@@ -456,6 +461,7 @@ void test_world_ships() {
         const CharacterRecord pilot = store.create("Pilot", pads[1].position, 0.0f);
         const ItemInstance chassis = store.grant_item({0, pilot.id, "chassis_xwing"});
         const ItemInstance shield = store.grant_item({0, pilot.id, "part_shield"});
+        const ItemInstance mount = store.grant_item({0, pilot.id, "mount_test"});
         net::LoopbackHub links;
         net::Endpoint server_ep{1, 1}, client_ep{2, 1};
         net::LoopbackLink srv_link{links, server_ep};
@@ -516,8 +522,79 @@ void test_world_ships() {
         run(1.0);
         CHECK(client.predicted().vehicle < 0);
         CHECK(server.vehicles().empty());
+
+        // Bug report 178: summoned again, flown (moved) clear of every pad
+        // and left empty there, it waits for its owner well past
+        // summoned_expire, and they get back in where they stand.
+        const auto teleport = [&](Vec3 to) {
+            if (const MoveState* s = server.state_of(me)) {
+                MoveState moved = *s;
+                moved.position = {to.x, s->position.y, to.z};
+                moved.velocity = {};
+                server.set_state(me, moved);
+            }
+        };
+        const auto press_use = [&] {
+            GameClient::Controls use;
+            use.use = true;
+            client.set_input(use);
+            run(0.15);
+            client.set_input(GameClient::Controls{});
+            run(1.0);
+        };
+        const auto in_vehicle = [&] {
+            const MoveState* s = server.state_of(me);
+            return s != nullptr && s->vehicle >= 0;
+        };
+        std::optional<Vec3> park;
+        for (double x = 0; x <= 180 && !park; x += 10) {
+            for (double z = -180; z <= 180 && !park; z += 10) {
+                if (std::all_of(pads.begin(), pads.end(), [&](const ShipPad& p) {
+                        return std::hypot(p.position.x - x, p.position.z - z) > 50;
+                    })) {
+                    park = Vec3{x, 0, z};
+                }
+            }
+        }
+        CHECK(park.has_value());
+        const auto summon_and_park = [&] {
+            teleport(pads[1].position);
+            run(0.5);
+            client.summon_ship(0);
+            run(1.0);
+            CHECK(in_vehicle());
+            teleport(park.value_or(Vec3{}));
+            run(0.5);
+            press_use();  // out, beside it
+            CHECK(!in_vehicle());
+        };
+        summon_and_park();
+        CHECK(server.vehicles().size() == 1);
+        run(summoned_expire + 20);
+        CHECK(server.vehicles().size() == 1);  // still there, waiting
+        CHECK(!server.vehicles().empty() && server.vehicles()[0].owner == me && server.vehicles()[0].alive);
+        press_use();  // back in
+        CHECK(in_vehicle());
+        press_use();  // and out again
+        CHECK(!in_vehicle() && server.vehicles().size() == 1);
+        // The mount's Call / Put Away with only the ship out: the ship is put
+        // away (the client asks first); again, and the mount's called.
+        client.use_item(mount.id);
+        run(0.5);
+        CHECK(server.vehicles().empty());
+        client.use_item(mount.id);
+        run(0.5);
+        CHECK(server.vehicles().size() == 1 && !server.vehicles().empty() && server.vehicles()[0].vehicle == 1);
+        // With the mount out and the ship parked too, the mount goes first.
+        summon_and_park();
+        CHECK(server.vehicles().size() == 2);
+        client.use_item(mount.id);
+        run(0.5);
+        CHECK(server.vehicles().size() == 1 && !server.vehicles().empty() &&
+              size_t(server.vehicles()[0].vehicle) >= ships.size());  // the ship (its derived class) stays
         client.disconnect();
         run(0.2);
+        CHECK(server.vehicles().empty());  // its owner gone: so is it
     }
     std::filesystem::remove_all(dir);
 }

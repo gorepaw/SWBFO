@@ -900,6 +900,23 @@ func _fire_point_position(point: Array) -> Vector3:
 	return skeleton.global_transform * skeleton.get_bone_global_pose(int(point[1])).origin
 
 
+# The ship (a starship of our own, `me`: its state) that using a mount item
+# (the Mount key, or the inventory's Call / Put Away) would put away, as the
+# server's call_vehicle has it: our own mount or speeder out goes first, so
+# none then; {} with no ship of ours out. Calling the ship again needs a
+# landing pad, so the session asks first (bug report 178).
+func ship_to_put_away(vehicles: Array, me: int) -> Dictionary:
+	var ship := {}
+	for v: Dictionary in vehicles:
+		if me == 0 or int(v.get("owner", 0)) != me:
+			continue
+		if str(class_of(int(v.get("vehicle", -1))).get("kind", "")) != "flyer":
+			return {}  # a mount or speeder (even its wreck, a moment): that goes
+		if ship.is_empty() and bool(v.get("alive", true)):
+			ship = v
+	return ship
+
+
 # The seat a soldier of `team` would get in the nearest vehicle within reach
 # (as the server reckons it: 2.5 m from its body, ASSUMPTION a little less
 # to be sure): {vehicle: its state, seat: 0 the driver's, 1.. a gunner's},

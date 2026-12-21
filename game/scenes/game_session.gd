@@ -253,6 +253,10 @@ var _pad_root: Node3D
 var _pad_team := -2
 # On a pad with no ship loadout (bug report 86): what the Mount key says.
 const NO_SHIP_NOTICE := "You have no starship to summon. Set up a ship loadout under Inventory, Ships (faction quartermasters sell chassis)."
+# Bug report 178: asked before the Mount key (or a mount's Call / Put Away)
+# puts our own ship away, as calling it again needs a landing pad.
+const PUT_SHIP_AWAY_TITLE := "PUT YOUR SHIP AWAY?"
+const PUT_SHIP_AWAY_TEXT := "You'll need a landing pad to call it again."
 var _world_pads_at := -10.0  # the open world's landing pads (_update_world_pads): last looked at
 var _world_pads_key := ""     # what was drawn: their count and first place
 var _pad_holders := ""     # Orbital Assault: each post's holder + 1, as last drawn on the ground pads
@@ -1517,7 +1521,39 @@ func _toggle_equipped_mount() -> void:
 	if mount_id <= 0:
 		_hub_ui.show_local_notice("No speeder or mount equipped in the Mount slot.")
 		return
-	_client.use_item(mount_id)
+	_use_item(mount_id)
+
+
+# An item used (the Mount key's mount, or the inventory's Use). A mount or
+# speeder's (Call / Put Away) with only our own ship out puts the ship away
+# (the server's call_vehicle), and calling that again needs a landing pad:
+# the confirm screen asks first, Put Away using it, Cancel keeping the ship
+# (bug report 178). Mounts and speeders go without asking.
+func _use_item(iid: int) -> void:
+	if _client == null:
+		return
+	if _hub_ui != null and _client.get_match().is_empty() and _is_vehicle_item(iid) \
+			and not _vehicles.ship_to_put_away(ClientLists.of(_client, &"get_vehicles"), _client.get_entity_id()).is_empty():
+		_hub_ui.open_confirm(PUT_SHIP_AWAY_TITLE, PUT_SHIP_AWAY_TEXT, "Put Away",
+				func() -> void: _client.use_item(iid))
+		_capture_mouse(false)
+		return
+	_client.use_item(iid)
+
+
+# Whether an item of ours is a mount or speeder (its def's kind "vehicle").
+func _is_vehicle_item(iid: int) -> bool:
+	var def_id := ""
+	for item: Dictionary in _client.get_inventory():
+		if int(item.get("id", 0)) == iid:
+			def_id = str(item.get("def_id", ""))
+			break
+	if def_id == "":
+		return false
+	for def: Dictionary in _catalog:
+		if str(def.get("id", "")) == def_id:
+			return str(def.get("kind", "")) == "vehicle"
+	return false
 
 
 func _exit_tree() -> void:
@@ -4536,7 +4572,7 @@ func _setup_scene() -> void:
 	_hub_ui.ship_loadout_saved.connect(func(lo: Dictionary) -> void: _client.save_ship_loadout(lo))
 	_hub_ui.loadout_activated.connect(func(slot: int) -> void: _client.switch_loadout(slot))
 	_hub_ui.item_destroyed.connect(func(iid: int) -> void: _client.destroy_item(iid))
-	_hub_ui.item_used.connect(func(iid: int) -> void: _client.use_item(iid))
+	_hub_ui.item_used.connect(_use_item)
 	_hub_ui.deed_used.connect(_begin_placement)
 	_hub_ui.decor_used.connect(_begin_decor)
 	_hub_ui.decorate_requested.connect(_begin_decorating)

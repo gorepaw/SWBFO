@@ -321,16 +321,21 @@ void GameServer::update_vehicles(double dt) {
             if (v.away > summoned_expire) v.dead_for = wreck_time;  // gone, not blown up
         }
         // A ship summoned in the open world (docs/CITY_BATTLES.md, Part 3):
-        // left empty on one of a starport's pads, it's put away; anywhere
-        // else, it goes after a while.
+        // left empty on one of a starport's pads, it's put away (another is
+        // summoned right there). Anywhere else a player's waits where they
+        // left it (world_ship_parked_expire, bug report 178), but one half
+        // over a pad, keeping others off it, and a city battle bot's go
+        // after summoned_expire.
         if (v.owner != 0 && !conquest_ && v.pad >= 0 && !manned) {
             if (std::any_of(world_hangar_.pads.begin(), world_hangar_.pads.end(),
                             [&](const ShipPad& pad) { return ship_on_pad(pad, cls, v.state.position); })) {
                 v.dead_for = wreck_time;  // put away, not blown up
                 continue;
             }
+            const bool blocking = std::any_of(world_hangar_.pads.begin(), world_hangar_.pads.end(),
+                                              [&](const ShipPad& pad) { return pad_blocked(pad, cls, v.state.position); });
             v.away += dt;
-            if (v.away > summoned_expire) v.dead_for = wreck_time;
+            if (v.away > (v.city_ship || blocking ? summoned_expire : world_ship_parked_expire)) v.dead_for = wreck_time;
         }
         // Left away from home, it expires.
         if (v.spawn >= 0 && conquest_) {
@@ -772,12 +777,22 @@ void GameServer::call_vehicle(Client& client, const ItemDef& def, const ItemInst
         notify(client.entity, "Spectators can't ride or fly in the battle");  // bug report 43
         return;
     }
-    // Called already: put away (got out of first).
-    for (auto it = vehicles_.begin(); it != vehicles_.end(); ++it) {
-        if (it->owner != client.entity) continue;
-        if (client.state.vehicle >= 0) leave_vehicle(client);
-        const std::string label = size_t(it->cls) < classes.size() ? classes[size_t(it->cls)].label : "vehicle";
-        vehicles_.erase(it);
+    // Called already: put away (got out of first, if riding it). A mount or
+    // speeder goes before a summoned ship (one with a pad): the client asks
+    // before its ship goes, as calling that again needs a landing pad (bug
+    // report 178), and with a mount out too this puts the mount away.
+    auto called = std::find_if(vehicles_.begin(), vehicles_.end(),
+                               [&](const Vehicle& v) { return v.owner == client.entity && v.pad < 0; });
+    if (called == vehicles_.end()) {
+        called = std::find_if(vehicles_.begin(), vehicles_.end(),
+                              [&](const Vehicle& v) { return v.owner == client.entity; });
+    }
+    if (called != vehicles_.end()) {
+        const bool riding = called->driver == client.entity ||
+                            std::find(called->gunners.begin(), called->gunners.end(), client.entity) != called->gunners.end();
+        if (riding && client.state.vehicle >= 0) leave_vehicle(client);
+        const std::string label = size_t(called->cls) < classes.size() ? classes[size_t(called->cls)].label : "vehicle";
+        vehicles_.erase(called);
         notify(client.entity, std::format("{} put away", label));
         return;
     }
