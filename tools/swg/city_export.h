@@ -45,6 +45,10 @@ inline constexpr double outside_floor_depth = 0.6;
 // cave's rock skirt): a hole on a slope shows the hill's inside from below
 // its upper edge (bug report 156), so the terrain stays over it.
 inline constexpr double outside_floor_slope = 30;
+// Bug report 180: meters a building's outside floor may stand over the
+// terrain, with nothing drawn under it, and still be stood on
+// (outside_floor_grounded). Higher, it's floating in the air.
+inline constexpr double outside_floor_float = 0.3;
 // Bug report 175: meters over a building's floor (its origin's height) its
 // outside as drawn collides from (building_shell). Under it, its outside
 // floor's edge walls stop people as before (3 m high), and its doorways,
@@ -115,7 +119,8 @@ struct CityExport {
 //   outside_floor_left). Outside floors (a building's cell 0's, a model's) are left out where
 //   Galaxies wouldn't meet them inside: buried and too steep to stand on (a
 //   cave's skirt under its hillside), and over a building's room lower than
-//   them (outside_floor_left). A model with no collision extent stands in
+//   them (outside_floor_left); a building's, also where it stands in the air
+//   over the terrain with nothing drawn under it (outside_floor_grounded). A model with no collision extent stands in
 //   as drawn, but for a level patch at its foot (ground).
 // - <bake>.holes: where its rooms are (every cell's floor but the
 //   outside's), the terrain taken away or hidden (core::TerrainHoles,
@@ -178,6 +183,25 @@ double room_ceiling_at(const RoomShape& room, double x, double z, double floor);
 std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& whole,
                                                     const std::vector<std::array<Vec3, 3>>& rooms,
                                                     size_t* dropped = nullptr);
+
+// Bug report 180: what stays of a building's outside floor's triangle (game
+// space) where it stands over the terrain (its height at a game x z) with
+// nothing drawn under it. Galaxies' outside floors reach past what's drawn
+// and past the ground flattened for them: Jabba's palace's is a level
+// 400 x 610 m sheet at the palace's foot, and beyond the flattened ground
+// round the palace the dunes fall away under it, by up to 40 m. Our
+// characters step onto a floor from the terrain wherever the two meet, so
+// they walked out over the dunes on air (the Desert Demons' toll camp west of
+// Wayfar). Kept where it stands at most outside_floor_float over the terrain
+// or under it (buried, where the terrain is what's stood on), and where one
+// of `drawn` (the buildings' drawn outside floors: a porch, a step, a
+// bridge's deck) lies under it, from 1 m down to 0.5 m up; the rest goes, as
+// pieces (their sides down to 1 m). All of it, as itself, if none goes.
+// `dropped`, if given, counts the pieces left out.
+std::vector<std::array<Vec3, 3>> outside_floor_grounded(const std::array<Vec3, 3>& whole,
+                                                        const std::vector<std::array<Vec3, 3>>& drawn,
+                                                        const std::function<double(double, double)>& terrain_height,
+                                                        size_t* dropped = nullptr);
 
 // Bug report 175: a building's outside as drawn, glTF space, from
 // shell_least over its floor up (what reaches under it cut there): `roofs`,

@@ -1512,6 +1512,11 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     // rest stays.
     size_t over_rooms = 0;
     std::vector<std::array<Vec3, 3>> outside_floors;  // placed, buried ones left out
+    // Which of them are a building's (cell 0's), whose drawn outside floors
+    // (drawn_outsides) say where it's held up: those standing in the air over
+    // the terrain go too (outside_floor_grounded, bug report 180).
+    std::vector<bool> outside_floor_of_building;
+    size_t floating_outside = 0;
     // Buildings' outsides as drawn (bug report 175), placed: kept back as
     // outside floors are, then each piece standing in a room's air left out.
     // Those wholly buried (every corner deeper under the terrain than
@@ -1588,6 +1593,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                         ++buried_outside;
                     } else {
                         outside_floors.push_back(t);
+                        outside_floor_of_building.push_back(building);
                     }
                     continue;
                 }
@@ -1811,10 +1817,50 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             near.clear();
             for (const size_t k : seen) near.push_back(*all[k]);
         };
-        for (const auto& t : outside_floors) {
+        // The buildings' drawn outside floors, filed as the rooms' are (what
+        // holds a building's outside floor up off the terrain).
+        std::vector<const std::array<Vec3, 3>*> all_drawn;
+        for (const auto& area_drawn : drawn_outsides) {
+            for (const auto& t : area_drawn) all_drawn.push_back(&t);
+        }
+        std::unordered_map<int64_t, std::vector<size_t>> drawn_grid;
+        for (size_t k = 0; k < all_drawn.size(); ++k) {
+            span(*all_drawn[k], [&](int64_t i, int64_t j) { drawn_grid[key(i, j)].push_back(k); });
+        }
+        std::vector<std::array<Vec3, 3>> near_drawn;
+        const auto gather_drawn = [&](const std::array<Vec3, 3>& t) {
+            seen.clear();
+            span(t, [&](int64_t i, int64_t j) {
+                if (const auto found = drawn_grid.find(key(i, j)); found != drawn_grid.end()) {
+                    seen.insert(seen.end(), found->second.begin(), found->second.end());
+                }
+            });
+            std::sort(seen.begin(), seen.end());
+            seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+            near_drawn.clear();
+            for (const size_t k : seen) near_drawn.push_back(*all_drawn[k]);
+        };
+        if (!city.use_nodes && !placed_ground &&
+            std::find(outside_floor_of_building.begin(), outside_floor_of_building.end(), true) !=
+                outside_floor_of_building.end()) {
+            placed_ground = core::load_bake(city.bake);
+        }
+        const auto terrain_height = [&](double x, double z) { return placed_ground->height_at(x, z); };
+        for (size_t f = 0; f < outside_floors.size(); ++f) {
+            const auto& t = outside_floors[f];
             gather(t);
-            for (const auto& piece : outside_floor_left(t, near, &over_rooms)) {
-                collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+            const std::vector<std::array<Vec3, 3>> left = outside_floor_left(t, near, &over_rooms);
+            if (city.use_nodes || !outside_floor_of_building[f]) {
+                for (const auto& piece : left) {
+                    collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+                }
+                continue;
+            }
+            gather_drawn(t);
+            for (const auto& kept : left) {
+                for (const auto& piece : outside_floor_grounded(kept, near_drawn, terrain_height, &floating_outside)) {
+                    collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+                }
             }
         }
         // Buildings' roofs: floors outside, capping no room either.
@@ -1856,11 +1902,11 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     }
     log << std::format("placed {} objects ({} inside buildings, {} doors, {} models, {} colliding as drawn) in {} "
                        "town(s) in {}; {} collision triangles (outside floor left out: {} buried, {} pieces over "
-                       "rooms; buildings' outsides from {} m up: {} roof and {} wall triangles, {} buried, {} pieces "
-                       "in rooms left out); {} lifts; terrain holes over the rooms{}\n",
+                       "rooms, {} pieces in the air; buildings' outsides from {} m up: {} roof and {} wall "
+                       "triangles, {} buried, {} pieces in rooms left out); {} lifts; terrain holes over the rooms{}\n",
                        placed_count, furniture, doors, models.size(), stood_in, areas.size(), out_dir.string(),
-                       collision.triangles.size(), buried_outside, over_rooms, shell_least, shell_roofs.size(),
-                       shell_walls.size(), shell_buried, shell_in_rooms, lifts.size(),
+                       collision.triangles.size(), buried_outside, over_rooms, floating_outside, shell_least,
+                       shell_roofs.size(), shell_walls.size(), shell_buried, shell_in_rooms, lifts.size(),
                        holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {
         log << std::format("  not placed: {} ({})\n", why, count);
@@ -1949,6 +1995,107 @@ std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& w
         return true;
     };
     keep(whole);
+    return kept;
+}
+
+std::vector<std::array<Vec3, 3>> outside_floor_grounded(const std::array<Vec3, 3>& whole,
+                                                        const std::vector<std::array<Vec3, 3>>& drawn,
+                                                        const std::function<double(double, double)>& terrain_height,
+                                                        size_t* dropped) {
+    constexpr double piece = 1.0;        // m: the longest side a triangle is split down to
+    constexpr double sample = 2.0;       // m between the terrain heights looked at (the bake's are 4 m apart)
+    constexpr double drawn_under = 1.0;  // m a drawn floor may lie under it...
+    constexpr double drawn_over = 0.5;   // ...or over it, and hold it up
+    const auto side = [](double ax, double az, double bx, double bz, double px, double pz) {
+        return (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+    };
+    const auto flat = [](Vec3 a, Vec3 b) { return std::hypot(double(a.x - b.x), double(a.z - b.z)); };
+    // Upright (no area seen from above): nothing to stand on, nothing to do.
+    if (std::abs(side(whole[0].x, whole[0].z, whole[1].x, whole[1].z, whole[2].x, whole[2].z)) < 1e-9) {
+        return {whole};
+    }
+    std::vector<std::array<Vec3, 3>> kept;
+    using Near = std::vector<const std::array<Vec3, 3>*>;
+    // Whether all of t stays; what stays of it goes into `kept` (t itself,
+    // not its pieces, when none of them goes). `near`: the drawn floors that
+    // could hold some of it up.
+    std::function<bool(const std::array<Vec3, 3>&, const Near&)> keep = [&](const std::array<Vec3, 3>& t,
+                                                                          const Near& near) -> bool {
+        const double lo_x = std::min({t[0].x, t[1].x, t[2].x}), hi_x = std::max({t[0].x, t[1].x, t[2].x});
+        const double lo_z = std::min({t[0].z, t[1].z, t[2].z}), hi_z = std::max({t[0].z, t[1].z, t[2].z});
+        const double lo_y = std::min({t[0].y, t[1].y, t[2].y}), hi_y = std::max({t[0].y, t[1].y, t[2].y});
+        Near under;
+        for (const auto* q : near) {
+            const auto& d = *q;
+            if (std::max({d[0].x, d[1].x, d[2].x}) >= lo_x && std::min({d[0].x, d[1].x, d[2].x}) <= hi_x &&
+                std::max({d[0].z, d[1].z, d[2].z}) >= lo_z && std::min({d[0].z, d[1].z, d[2].z}) <= hi_z &&
+                std::max({d[0].y, d[1].y, d[2].y}) >= lo_y - drawn_under &&
+                std::min({d[0].y, d[1].y, d[2].y}) <= hi_y + drawn_over) {
+                under.push_back(q);
+            }
+        }
+        // The floor over the terrain at points across it, about `sample` apart.
+        const double longest = std::max({flat(t[0], t[1]), flat(t[1], t[2]), flat(t[2], t[0])});
+        const int n = std::max(1, int(std::ceil(longest / sample)));
+        bool all_low = true, all_high = true;
+        for (int i = 0; i <= n; ++i) {
+            for (int j = 0; i + j <= n; ++j) {
+                const double u = double(i) / n, v = double(j) / n;
+                const double x = t[0].x + (t[1].x - t[0].x) * u + (t[2].x - t[0].x) * v;
+                const double y = t[0].y + (t[1].y - t[0].y) * u + (t[2].y - t[0].y) * v;
+                const double z = t[0].z + (t[1].z - t[0].z) * u + (t[2].z - t[0].z) * v;
+                const bool high = y - terrain_height(x, z) > outside_floor_float;
+                all_low = all_low && !high;
+                all_high = all_high && high;
+            }
+        }
+        if (all_low) {
+            kept.push_back(t);
+            return true;
+        }
+        if (all_high && under.empty()) {
+            if (dropped) ++*dropped;
+            return false;
+        }
+        if (longest > piece) {
+            const Vec3 ab = (t[0] + t[1]) * 0.5f, bc = (t[1] + t[2]) * 0.5f, ca = (t[2] + t[0]) * 0.5f;
+            const size_t from = kept.size();
+            bool all = true;
+            for (const std::array<Vec3, 3>& part : {std::array<Vec3, 3>{t[0], ab, ca}, std::array<Vec3, 3>{ab, t[1], bc},
+                                                    std::array<Vec3, 3>{ca, bc, t[2]}, std::array<Vec3, 3>{ab, bc, ca}}) {
+                all = keep(part, under) && all;
+            }
+            if (all) {
+                kept.resize(from);
+                kept.push_back(t);
+            }
+            return all;
+        }
+        if (!all_high) {
+            kept.push_back(t);  // a piece meeting the terrain somewhere
+            return true;
+        }
+        const double cx = (t[0].x + t[1].x + t[2].x) / 3, cy = (t[0].y + t[1].y + t[2].y) / 3,
+                     cz = (t[0].z + t[1].z + t[2].z) / 3;
+        const bool held = std::any_of(under.begin(), under.end(), [&](const std::array<Vec3, 3>* q) {
+            const auto& d = *q;
+            const double a = side(d[0].x, d[0].z, d[1].x, d[1].z, cx, cz);
+            const double b = side(d[1].x, d[1].z, d[2].x, d[2].z, cx, cz);
+            const double c = side(d[2].x, d[2].z, d[0].x, d[0].z, cx, cz);
+            if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) return false;
+            const double h = plane_height(d, cx, cz);
+            return h >= cy - drawn_under && h <= cy + drawn_over;
+        });
+        if (!held) {
+            if (dropped) ++*dropped;
+            return false;
+        }
+        kept.push_back(t);
+        return true;
+    };
+    Near near;
+    for (const auto& d : drawn) near.push_back(&d);
+    keep(whole, near);
     return kept;
 }
 

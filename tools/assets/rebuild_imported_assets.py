@@ -767,6 +767,10 @@ def run(steps, log_dir):
 # report 175: a rocket jump went over Mos Eisley's houses' 3 m floor-edge
 # walls and through their roofs); and the terrain stays over a steep outside
 # floor (a cave's rock skirt: bug report 156).
+# swgtool export-city 17: a building's outside floor goes where it stands in
+# the air, over 0.3 m above the terrain with nothing drawn under it
+# (outside_floor_grounded): Jabba's palace's 400 x 610 m floor held people up
+# to 40 m over the dunes round it (bug report 180).
 # bf2tool export-audio 5: the space maps' music ({side}_spa_amb_*), the title
 # screen's (shell_soundtrack) and Galactic Conquest's (metagame_menu_music),
 # for the music player and its jukebox (game/audio/music_catalog.gd).
@@ -775,7 +779,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 9, "bf2tool export-effects": 7,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 5, "swgtool": 1,
-                   "swgtool export-city": 16, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 17, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 4, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole

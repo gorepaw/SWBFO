@@ -606,6 +606,40 @@ void test_outside_floor_left() {
     CHECK(area > 50 - 4 - 1 && area < 50 - 4 + 1);  // the sheet less the stairwell, give or take a piece's edge
 }
 
+// Bug report 180: a building's outside floor in the air. A 20 x 20 m sheet
+// at y 0 over terrain level with it out to x 8, then falling 1 m a meter
+// (Jabba's palace's floor past its flattened ground, over the dunes), with a
+// drawn porch 0.2 m under the sheet at x 14..16, z 0..2. It stays over the
+// level ground and on the porch, and goes over the slope; over level ground,
+// buried, or a hand's breadth over the terrain, it stays whole.
+void test_outside_floor_grounded() {
+    const std::array<Vec3, 3> sheet{Vec3{0, 0, 0}, Vec3{20, 0, 0}, Vec3{0, 0, 20}};
+    const std::vector<std::array<Vec3, 3>> porch{{Vec3{14, -0.2f, 0}, Vec3{16, -0.2f, 0}, Vec3{16, -0.2f, 2}},
+                                                 {Vec3{14, -0.2f, 0}, Vec3{16, -0.2f, 2}, Vec3{14, -0.2f, 2}}};
+    const auto covers = [](const std::vector<std::array<Vec3, 3>>& pieces, double x, double z) {
+        for (const auto& t : pieces) {
+            const auto side = [&](Vec3 a, Vec3 b) { return (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x); };
+            const double a = side(t[0], t[1]), b = side(t[1], t[2]), c = side(t[2], t[0]);
+            if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0)) return true;
+        }
+        return false;
+    };
+    const auto level = [](double, double) { return 0.0; };
+    CHECK(outside_floor_grounded(sheet, {}, level).size() == 1);
+    CHECK(outside_floor_grounded(sheet, {}, [](double, double) { return 2.0; }).size() == 1);
+    CHECK(outside_floor_grounded(sheet, {}, [](double, double) { return -0.2; }).size() == 1);
+    const auto dunes = [](double x, double) { return x < 8 ? 0.0 : 8 - x; };
+    size_t dropped = 0;
+    const auto left = outside_floor_grounded(sheet, porch, dunes, &dropped);
+    CHECK(dropped > 0 && left.size() > 1);
+    CHECK(covers(left, 2, 2) && covers(left, 6, 10) && covers(left, 7.5, 1));
+    CHECK(covers(left, 15, 1));  // on the porch
+    CHECK(!covers(left, 12, 2) && !covers(left, 10, 8) && !covers(left, 18, 1) && !covers(left, 15, 3.5));
+    size_t none = 0;
+    CHECK(outside_floor_grounded(sheet, {}, dunes, &none).size() > 1 && none > 0);
+    CHECK(!covers(outside_floor_grounded(sheet, {}, dunes), 15, 1));  // no porch: nothing holds it up there
+}
+
 // A particle effect: a fire's emitter, its waveforms in their places (the
 // 7th its radius, 8th shape size, 9th spread, 10th rate, 11th speed, 15th
 // lifetime, 16th gravity), its particle's colors, alpha, speed and size over
@@ -1000,6 +1034,7 @@ void test_shell_wall_left() {
 int main() {
     test_room_terrain_holes();
     test_outside_floor_left();
+    test_outside_floor_grounded();
     test_building_shell();
     test_shell_wall_left();
     test_particle_effect();
