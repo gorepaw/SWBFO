@@ -3673,7 +3673,12 @@ void GameServer::use_job_object(Client& client, Job& job, int index) {
         notify(client.entity, "Salvaging a wreck takes a Salvaging licence");
         return;
     }
-    if (!client.spec.channel.empty()) return;
+    if (!client.spec.channel.empty()) {
+        // (Said, not silent: bug report 193.)
+        notify(client.entity, client.spec.channel == wreck_channel ? "Salvaging the wreck: hold still"
+                                                                   : "Finish what you're doing first");
+        return;
+    }
     client.spec.channel = std::string(wreck_channel);
     show_action(client, "salvage_wreck", 0, client.state.position);
     client.spec.channel_target = uint32_t(job.id);

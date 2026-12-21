@@ -61,7 +61,7 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 ### The area
 
 - A circle around the town's center, **1.5 times its radius, at least 200 m** **proposal**. Inside it, everyone fights.
-- **Hidden:** the hub's people in the area (crowd, set pieces, quest people, vendors, trainers) and its terminals (war, mission, travel, bank, bazaar...). The server refuses their services; clients hide the terminal props and their holograms.
+- **Hidden:** the hub's people in the area (crowd, set pieces, quest people, vendors, trainers) and its terminals (war, mission, travel, bank, bazaar...). The server refuses their services, saying "The town's services are closed during the battle." (talking to a quest person, using a mission terminal, taking what one offered, using a quest item on a quest person); clients hide the terminal props and their holograms. What isn't the town's still works in the area while the battle forms and while it's live: a quest's objects (a wreck mission's wreck: bug report 193, when every quest request from the area was dropped without a word), a quest item used on a creature or bandit, and the quest log's abandon, skip and reward choice.
 - **Kept:** buildings, player structures, wildlife.
 
 ### Posts

@@ -911,6 +911,25 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         return;
     }
     if (quest_book_ == nullptr || conquest_) return;
+    // A city battle's area, forming or live: its town's people and terminals
+    // are put away (the client hides their prompts), so talking to them, a
+    // mission terminal and taking what one offered are refused, and it says
+    // so. What isn't the town's still answers: a quest's objects (a wreck
+    // mission's wreck out in the area was silently ignored: bug report 193),
+    // an item used on a creature or bandit, and the log's abandon, skip and
+    // reward choice.
+    if (war_zone(client.state.position)) {
+        bool towns = request.action == net::QuestRequest::talk || request.action == net::QuestRequest::terminal ||
+                     request.action == net::QuestRequest::accept;
+        if (request.action == net::QuestRequest::apply) {
+            towns = std::any_of(quest_npcs_.begin(), quest_npcs_.end(),
+                                [&](const net::QuestNpc& n) { return n.entity == request.target; });
+        }
+        if (towns) {
+            notify(client.entity, "The town's services are closed during the battle.");
+            return;
+        }
+    }
     const auto held = [&](const std::string& item) { return held_count(client, item); };
     switch (request.action) {
     case net::QuestRequest::talk: {

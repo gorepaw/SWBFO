@@ -1231,6 +1231,137 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(client.player_status().credits > credits && vault() > before);
 }
 
+// Bug report 193: a wreck mission's wreck inside a city battle's area while
+// the battle forms. The server used to drop every quest request from in the
+// area without a word, so "Press E to use the wreck" did nothing. Now the
+// town's terminal says it's closed, the wreck says its guards come first,
+// then salvages once they're down, and a second press says it's under way.
+void test_wreck_in_city_battle(const std::filesystem::path& root, const SpecialistBook& book,
+                               const ProfessionBook& professions, const ItemCatalog& catalog) {
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Diver", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"salvaging", professions.xp_for_level(100), 0}});
+    store.set_extra(rec.id, "perks:salvaging",
+                    "salvage_tinkerer,salvage_reclaimer,salvage_contracts,salvage_wreck_diver,salvage_battlefield_scavenger");
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Diver"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto vault = [&] {
+        int64_t n = 0;
+        if (const auto* m = server.materials_of(client.entity_id())) {
+            for (const MaterialStack& st : *m) n += st.amount;
+        }
+        return n;
+    };
+    const auto put = [&](Vec3 at) {
+        MoveState s = *server.state_of(client.entity_id());
+        s.position = at;
+        server.set_state(client.entity_id(), s);
+    };
+    const auto notice = [&] { return client.player_status().notice; };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    // The wreck mission, taken before the battle (its gang about the wreck).
+    client.use_mission_terminal(0);
+    run(0.5);
+    std::optional<Job> wreck;
+    for (const Job& c : server.job_offers_of(client.entity_id())) {
+        if (c.kind == JobKind::salvage_site) wreck = c;
+    }
+    CHECK(wreck.has_value());
+    if (!wreck) return;
+    client.accept_quest(job_quest_id(wreck->id));
+    run(0.5);
+    CHECK(server.jobs_of(client.entity_id()).size() == 1);
+    std::vector<uint32_t> gang;
+    for (const uint32_t e : server.npcs()) {
+        const auto info = server.npc_info(e);
+        if (info && info->life == Life::alive && info->actor_kind == 3) gang.push_back(e);
+    }
+    CHECK(gang.size() >= 3);
+    // A city battle forming round the wreck, its area out past the terminal.
+    const Vec3 at_wreck{wreck->waypoint.x, 0, wreck->waypoint.z};
+    CityBattleSetup setup;
+    setup.town_name = "Testville";
+    setup.center = at_wreck;
+    setup.area_radius = std::hypot(at_wreck.x - 2.0, at_wreck.z) + 20;
+    CommandPost post;
+    post.name = "cp";
+    post.label = "Post";
+    post.position = at_wreck + Vec3{30, 0, 0};
+    post.radius = 8;
+    setup.posts = {post};
+    for (size_t i = 0; i < setup.staging.size(); ++i) setup.staging[i] = at_wreck + Vec3{double(i) * 10.0, 0, 40};
+    setup.tickets = 50;
+    setup.warning = 600;  // (forming all through)
+    server.start_city_battle(setup);
+    run(0.5);
+    CHECK(server.city_battle() && server.city_battle()->state().phase == CityPhase::forming);
+    CHECK(server.war_zone({0, 0, 0}) && server.war_zone(at_wreck));
+    // The town's terminal is closed, and says so.
+    client.use_mission_terminal(0);
+    run(0.5);
+    CHECK(notice() == "The town's services are closed during the battle.");
+    // At the wreck, its gang still up: said, no salvage.
+    put(at_wreck);
+    run(0.5);
+    const auto salvage_step = [&]() -> int {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (q.id == job_quest_id(wreck->id)) return int(q.step);
+        }
+        return -1;
+    };
+    CHECK(salvage_step() == 0);
+    client.use_quest_object(job_quest_id(wreck->id), 0);
+    run(0.5);
+    CHECK(client.specialist().channel.empty() && notice() == "Deal with the wreck's guards first");
+    // Its gang down: the wreck's step, and E at it salvages.
+    for (const uint32_t e : gang) server.npc_melee(client.entity_id(), e, 1e6, DamageType::laser);
+    run(0.5);
+    CHECK(salvage_step() == 1);
+    CHECK(server.city_battle() && server.city_battle()->state().phase == CityPhase::forming);
+    const int64_t credits = client.player_status().credits;
+    const int64_t before = vault();
+    client.use_quest_object(job_quest_id(wreck->id), 0);
+    run(0.5);
+    CHECK(client.specialist().channel == "salvage_site" && notice() == "Salvaging the wreck: hold still");
+    // Pressed again while it's under way: said, and still salvaging.
+    const uint16_t said = client.player_status().notice_id;
+    client.use_quest_object(job_quest_id(wreck->id), 0);
+    run(0.5);
+    CHECK(client.specialist().channel == "salvage_site" && notice() == "Salvaging the wreck: hold still" &&
+          client.player_status().notice_id != said);
+    // (Wreck Diver: half the time.)
+    run(wreck_salvage_time / 2 + 1.0);
+    CHECK(client.specialist().channel.empty());
+    CHECK(server.jobs_of(client.entity_id()).empty());
+    CHECK(client.player_status().credits > credits && vault() > before);
+}
+
 // A Weaponsmith (docs/PERKS.md): the crafting keys' arithmetic; Ammo Press
 // (a C-22 and ammunition doubled), Focused Experimentation and Ahead of the
 // Curve (Mk IX at 85) at a crafting station; a crafting order at a Mk or grade
@@ -3832,6 +3963,7 @@ int main() {
     test_faction_missions(book, professions, catalog);
     test_foraging(root, book, professions, catalog);
     test_salvaging(root, book, professions, catalog);
+    test_wreck_in_city_battle(root, book, professions, catalog);
     test_weaponsmith(root, book, professions, catalog);
     test_armorsmith(root, book, professions, catalog);
     test_tailor(root, book, professions, catalog);

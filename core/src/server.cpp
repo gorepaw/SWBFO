@@ -1494,7 +1494,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             client->acked_quest_rev = quest_ack->revision;
         }
     } else if (const auto* quest = std::get_if<net::QuestRequest>(&message)) {
-        if (!war_zone(client->state.position)) handle_quest_request(*client, *quest);  // (its people are gone)
+        handle_quest_request(*client, *quest);  // (a city battle's area: what it closes, it says: bug report 193)
     } else if (const auto* sabacc_ack = std::get_if<net::SabaccAck>(&message)) {
         if (sabacc_ack->revision == client->sabacc_rev) {
             client->acked_sabacc_rev = sabacc_ack->revision;
