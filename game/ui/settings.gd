@@ -1,5 +1,7 @@
 # Player settings: controls (rebindable, as Godot input actions), mouse,
 # view and display. Saved in user://settings.cfg.
+# Each action has a keyboard or mouse binding and a controller one (a
+# gamepad's or joystick's button, stick or trigger: bug report 201).
 #
 #   var settings := Settings.new()
 #   settings.load_file()      # also applies them: input actions, window
@@ -24,6 +26,12 @@ const ACTIONS := [
 	["move_back", "Move Back", KEY_S],
 	["move_left", "Strafe Left", KEY_A],
 	["move_right", "Strafe Right", KEY_D],
+	# Turning by a stick or keys (bug report 201): no keys by default, the
+	# controller's right stick (PAD_DEFAULTS). The mouse turns as before.
+	["look_up", "Look Up", ""],
+	["look_down", "Look Down", ""],
+	["look_left", "Look Left", ""],
+	["look_right", "Look Right", ""],
 	["sprint", "Sprint", KEY_SHIFT],
 	["jump", "Jump", KEY_SPACE],
 	["crouch", "Crouch / Roll", KEY_C],
@@ -86,7 +94,42 @@ const ACTIONS := [
 	["end_city_battle", "End City Battle (admins)", KEY_END],
 ]
 
-var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"
+# Controller bindings, beside the keyboard ones (bug report 201), as strings:
+#   "pad:b<button>"          a gamepad's button (Godot's JoyButton numbers)
+#   "pad:a<axis>+" or "-"    a gamepad's stick pushed one way, or a trigger
+#                            (JoyAxis numbers: 0/1 left stick, 2/3 right, 4/5 triggers)
+#   "joy:b<button>", "joy:a<axis>+"  the same from a joystick or HOTAS that
+#                            Godot has no gamepad layout for (named by number)
+#   ""                       none
+# Every binding matches that input on any controller attached. The defaults
+# are a console shooter's layout (docs/CONTROLLER.md has it as a table);
+# actions not listed have none.
+const PAD_DEFAULTS := {
+	"move_forward": "pad:a1-", "move_back": "pad:a1+", "move_left": "pad:a0-", "move_right": "pad:a0+",
+	"look_up": "pad:a3-", "look_down": "pad:a3+", "look_left": "pad:a2-", "look_right": "pad:a2+",
+	"sprint": "pad:b7", "jump": "pad:b0", "crouch": "pad:b1", "zoom": "pad:a4+", "fire": "pad:a5+",
+	"grenade": "pad:b10", "reload": "pad:b2", "interact": "pad:b3", "swap_weapon": "pad:b9",
+	"toggle_view": "pad:b8", "lock_target": "pad:b11", "swap_ammo": "pad:b12",
+	"stow_weapon": "pad:b13", "summon_mount": "pad:b14", "scores": "pad:b4",
+}
+# How far a stick or trigger is pushed before its action counts (0..1): past
+# it the action's strength runs from 0 to 1, so movement on a stick is analog.
+const PAD_DEADZONE := 0.25
+# Binding a stick or trigger takes a push this far, and this far from where
+# the axis sat when the binding began (a joystick's throttle rests at one end).
+const PAD_CAPTURE := 0.6
+const GAMEPAD_BUTTONS := ["A / Cross", "B / Circle", "X / Square", "Y / Triangle", "Back / Share",
+		"Guide", "Start / Options", "Left Stick Click", "Right Stick Click", "Left Bumper / L1",
+		"Right Bumper / R1", "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "Capture",
+		"Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Touchpad"]
+const GAMEPAD_AXES := [["Left Stick Left", "Left Stick Right"], ["Left Stick Up", "Left Stick Down"],
+		["Right Stick Left", "Right Stick Right"], ["Right Stick Up", "Right Stick Down"],
+		["Left Trigger", "Left Trigger"], ["Right Trigger", "Right Trigger"]]
+
+var path := PATH             # (a test saves elsewhere)
+var bindings := {}           # action -> physical keycode (int), "mouse:<button>" or "" (none)
+var pad_bindings := {}       # action -> a controller binding (above) or ""
+var pad_rest := {}           # "<device>:<axis>" -> where each axis sat when a rebinding began (axes_at_rest)
 var mouse_sensitivity := 1.0 # times the base sensitivity
 var invert_mouse := false
 # Battlefront's Auto Target: in a starfighter, the first enemy ship you hit is
@@ -121,11 +164,12 @@ var bar_off := []
 func _init() -> void:
 	for action: Array in ACTIONS:
 		bindings[action[0]] = action[2]
+		pad_bindings[action[0]] = str(PAD_DEFAULTS.get(action[0], ""))
 
 
 func load_file() -> void:
 	var file := ConfigFile.new()
-	if file.load(PATH) == OK:
+	if file.load(path) == OK:
 		mouse_sensitivity = float(file.get_value("mouse", "sensitivity", mouse_sensitivity))
 		invert_mouse = bool(file.get_value("mouse", "invert", invert_mouse))
 		auto_target = bool(file.get_value("controls_options", "auto_target", auto_target))
@@ -146,6 +190,10 @@ func load_file() -> void:
 		for action: Array in ACTIONS:
 			if not (older and REBOUND.has(action[0])):
 				bindings[action[0]] = file.get_value("controls", action[0], bindings[action[0]])
+			# (A file from before controller bindings has none: the defaults stay.)
+			var pad: Variant = file.get_value("controls_pad", action[0], pad_bindings[action[0]])
+			if pad is String and (pad == "" or pad_event(pad) != null):
+				pad_bindings[action[0]] = pad
 		var layout: Variant = file.get_value("bar", "layout", bar_layout)
 		var off: Variant = file.get_value("bar", "off", bar_off)
 		bar_layout = (layout as Array).duplicate() if layout is Array else []
@@ -174,9 +222,10 @@ func save_file() -> void:
 	file.set_value("network", "server", server_address)
 	for action: Array in ACTIONS:
 		file.set_value("controls", action[0], bindings[action[0]])
+		file.set_value("controls_pad", action[0], pad_bindings.get(action[0], ""))
 	file.set_value("bar", "layout", bar_layout)
 	file.set_value("bar", "off", bar_off)
-	file.save(PATH)
+	file.save(path)
 
 
 # Sets up the input actions from the bindings, and the window.
@@ -186,7 +235,13 @@ func apply() -> void:
 		if not InputMap.has_action(name):
 			InputMap.add_action(name)
 		InputMap.action_erase_events(name)
-		InputMap.action_add_event(name, event_for(bindings[name]))
+		InputMap.action_set_deadzone(name, PAD_DEADZONE)
+		var key := event_for(bindings.get(name, ""))
+		if key != null:
+			InputMap.action_add_event(name, key)
+		var pad := pad_event(str(pad_bindings.get(name, "")))
+		if pad != null:
+			InputMap.action_add_event(name, pad)
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen
 				else DisplayServer.WINDOW_MODE_WINDOWED)
@@ -200,7 +255,10 @@ func apply() -> void:
 			AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(v, 0.0001)))
 
 
+# A keyboard binding's event; null for none ("").
 static func event_for(binding: Variant) -> InputEvent:
+	if binding is String and str(binding) == "":
+		return null
 	if binding is String and str(binding).begins_with("mouse:"):
 		var button := InputEventMouseButton.new()
 		button.button_index = int(str(binding).substr(6)) as MouseButton
@@ -221,6 +279,10 @@ static func binding_from(event: InputEvent) -> Variant:
 
 
 static func binding_name(binding: Variant) -> String:
+	if binding is String and str(binding) == "":
+		return "Unbound"
+	if binding is String and (str(binding).begins_with("pad:") or str(binding).begins_with("joy:")):
+		return pad_name(str(binding))
 	if binding is String and str(binding).begins_with("mouse:"):
 		match int(str(binding).substr(6)):
 			MOUSE_BUTTON_LEFT: return "Left Mouse"
@@ -230,6 +292,92 @@ static func binding_name(binding: Variant) -> String:
 			MOUSE_BUTTON_WHEEL_DOWN: return "Wheel Down"
 			var other: return "Mouse %d" % other
 	return OS.get_keycode_string(int(binding) as Key)
+
+
+# A controller binding's event, matching that input on any controller; null
+# for none or one that doesn't parse.
+static func pad_event(binding: String) -> InputEvent:
+	var parts := _pad_parts(binding)
+	if parts.is_empty():
+		return null
+	if parts[1] == "b":
+		var button := InputEventJoypadButton.new()
+		button.device = -1  # (InputMap: any device)
+		button.button_index = int(parts[2]) as JoyButton
+		button.pressed = true
+		return button
+	var motion := InputEventJoypadMotion.new()
+	motion.device = -1
+	motion.axis = int(parts[2]) as JoyAxis
+	motion.axis_value = 1.0 if parts[3] == "+" else -1.0
+	return motion
+
+
+# [kind "pad"/"joy", "b"/"a", index, sign "+"/"-"/""]; [] if it isn't one.
+static func _pad_parts(binding: String) -> Array:
+	var kind := binding.left(4)
+	if not (kind == "pad:" or kind == "joy:") or binding.length() < 6:
+		return []
+	var what := binding.substr(4, 1)
+	var rest := binding.substr(5)
+	var way := ""
+	if what == "a":
+		way = rest.right(1)
+		rest = rest.left(-1)
+		if not (way == "+" or way == "-"):
+			return []
+	elif what != "b":
+		return []
+	if not rest.is_valid_int() or int(rest) < 0 or int(rest) >= (JOY_AXIS_MAX if what == "a" else JOY_BUTTON_MAX):
+		return []
+	return [kind.left(3), what, int(rest), way]
+
+
+# A controller binding as the keybinds page shows it: "A / Cross", "Right
+# Trigger", "Left Stick Up"; a joystick's by number, counted from 1 as
+# Windows' Game Controllers panel counts them ("Joystick Button 5", "Axis 3+").
+static func pad_name(binding: String) -> String:
+	var parts := _pad_parts(binding)
+	if parts.is_empty():
+		return "Unbound"
+	var index: int = parts[2]
+	if parts[0] == "pad":
+		if parts[1] == "b":
+			return GAMEPAD_BUTTONS[index] if index < GAMEPAD_BUTTONS.size() else "Button %d" % index
+		if index < GAMEPAD_AXES.size():
+			return GAMEPAD_AXES[index][1 if parts[3] == "+" else 0]
+	if parts[1] == "b":
+		return "Joystick Button %d" % (index + 1)
+	return "Axis %d%s" % [index + 1, parts[3]]
+
+
+# A controller binding from a controller's input while one is being bound:
+# a button pressed, or a stick or trigger pushed past PAD_CAPTURE (and that
+# far from where it sat at `rest`, axes_at_rest's). Null for anything else.
+# A gamepad Godot knows the layout of gives "pad:", any other "joy:".
+static func pad_binding_from(event: InputEvent, rest := {}) -> Variant:
+	if event is InputEventJoypadButton and event.pressed:
+		var button := event as InputEventJoypadButton
+		return "%s:b%d" % [_pad_kind(button.device), int(button.button_index)]
+	if event is InputEventJoypadMotion:
+		var motion := event as InputEventJoypadMotion
+		var was := float(rest.get("%d:%d" % [motion.device, int(motion.axis)], 0.0))
+		if absf(motion.axis_value) >= PAD_CAPTURE and absf(motion.axis_value - was) >= PAD_CAPTURE:
+			return "%s:a%d%s" % [_pad_kind(motion.device), int(motion.axis), "+" if motion.axis_value > 0.0 else "-"]
+	return null
+
+
+static func _pad_kind(device: int) -> String:
+	return "pad" if Input.is_joy_known(device) else "joy"
+
+
+# Where every attached controller's axes sit now, for pad_binding_from.
+static func axes_at_rest() -> Dictionary:
+	var out := {}
+	for device: int in Input.get_connected_joypads():
+		for axis in JOY_AXIS_MAX:
+			out["%d:%d" % [device, axis]] = Input.get_joy_axis(device, axis as JoyAxis)
+	return out
 
 
 func label_of(action: String) -> String:

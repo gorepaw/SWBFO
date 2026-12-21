@@ -1069,8 +1069,8 @@ func _input(event: InputEvent) -> void:
 		var highest := 1.38 if (_first_person or flying) else 0.6
 		var up := -1.0 if _settings.invert_mouse else 1.0
 		_pitch = clampf(_pitch - motion.relative.y * sensitivity * up, lowest, highest)
-	elif event is InputEventMouseButton and event.pressed and not _mouse_captured and not screen_spawn \
-			and not _battle_ui.is_results_up():
+	elif (event is InputEventMouseButton or event is InputEventJoypadButton) and event.pressed \
+			and not _mouse_captured and not screen_spawn and not _battle_ui.is_results_up():
 		_capture_mouse(true)
 		_lock_spawn_fire()
 	elif event is InputEventMouseButton and event.pressed and choosing and not screen_spawn:
@@ -2337,6 +2337,7 @@ func _controls() -> Dictionary:
 		_sprint_on = false
 	if not _mouse_captured:
 		return {"yaw": _yaw, "weapon": _weapon, "stowed": _stowed, "scanner": _scanner_code()}
+	_stick_look()
 	var forward := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 	var right := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var sprint := _sprint_held(forward)
@@ -2367,6 +2368,24 @@ func _controls() -> Dictionary:
 			"stowed": _stowed,
 			"scanner": _scanner_code(),
 			"weapon": _weapon}
+
+
+# Turning on a stick (Look Up/Down/Left/Right, bug report 201): a turn rate,
+# faster the further it's pushed (squared, for fine aim near the middle),
+# scaled by Sensitivity, Invert and the zoom as the mouse's turning is.
+func _stick_look() -> void:
+	const RATE := 3.0  # radians a second, the stick all the way over at Sensitivity 1
+	var x := Input.get_action_strength("look_right") - Input.get_action_strength("look_left")
+	var y := Input.get_action_strength("look_down") - Input.get_action_strength("look_up")
+	if x == 0.0 and y == 0.0:
+		return
+	var turn := RATE * _settings.mouse_sensitivity / _zoom * _delta
+	_yaw -= x * absf(x) * turn
+	var flying := str(_driven_vehicle().get("kind", "")) == "flyer"
+	var lowest := -1.38 if (_first_person or flying) else -1.2
+	var highest := 1.38 if (_first_person or flying) else 0.6
+	var up := -1.0 if _settings.invert_mouse else 1.0
+	_pitch = clampf(_pitch - y * absf(y) * turn * up, lowest, highest)
 
 
 # Sprint (a vehicle's boost) this frame: the key held, or with Toggle Sprint

@@ -514,6 +514,7 @@ func _on_click(id: String, at: Vector2) -> void:
 				pass
 			elif id.begins_with("bind:"):
 				_rebinding = id.substr(5)
+				OptionsView.begin_rebind(settings)
 				grab_focus()
 
 
@@ -523,12 +524,9 @@ func _on_drag(id: String, at: Vector2) -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if _rebinding != "":
-		var binding: Variant = Settings.binding_from(event)
-		if binding != null:
-			if not (event is InputEventKey and (event as InputEventKey).physical_keycode == KEY_ESCAPE):
-				settings.bindings[_rebinding] = binding
-				settings.apply()
-			_rebinding = ""
+		var waiting: Variant = OptionsView.rebind(settings, _rebinding, event)
+		if waiting != null:
+			_rebinding = waiting
 			accept_event()
 			queue_redraw()
 			return
@@ -550,4 +548,11 @@ func _gui_input(event: InputEvent) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if visible and _rebinding != "":
+		_gui_input(event)
+
+
+# A controller's input while a binding waits, if it didn't reach the menu
+# (bug report 201): not key input, so not in _unhandled_key_input.
+func _unhandled_input(event: InputEvent) -> void:
+	if visible and _rebinding != "" and (event is InputEventJoypadButton or event is InputEventJoypadMotion):
 		_gui_input(event)

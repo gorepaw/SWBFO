@@ -58,6 +58,7 @@ func _on_click(id: String, at: Vector2) -> void:
 				pass
 			elif id.begins_with("bind:"):
 				_rebinding = id.substr(5)
+				OptionsView.begin_rebind(settings)
 				grab_focus()
 
 
@@ -68,12 +69,9 @@ func _on_drag(id: String, at: Vector2) -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if _rebinding != "":
-		var binding: Variant = Settings.binding_from(event)
-		if binding != null:
-			if not (event is InputEventKey and (event as InputEventKey).physical_keycode == KEY_ESCAPE):
-				settings.bindings[_rebinding] = binding
-				settings.apply()
-			_rebinding = ""
+		var waiting: Variant = OptionsView.rebind(settings, _rebinding, event)
+		if waiting != null:
+			_rebinding = waiting
 			accept_event()
 			queue_redraw()
 			return

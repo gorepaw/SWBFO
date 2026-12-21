@@ -1,14 +1,15 @@
 # The options, as the pause menu and the main menu's Settings screen both
 # show them (in Battlefront II's style): two pages, Settings (mouse, view,
-# display, audio) and Keybinds (every rebindable action, two to a row,
-# scrolled with the wheel), with tabs between them. Draws on and handles
+# display, audio) and Keybinds (every rebindable action with its keyboard and
+# controller bindings, scrolled with the wheel), with tabs between them. Draws on and handles
 # clicks for a Bf2Screen `s` (its text, buttons and regions).
 extends RefCounted
 
 const Bf2Screen = preload("res://ui/bf2_screen.gd")
 const Settings = preload("res://ui/settings.gd")
 const Lighting = preload("res://rendering/lighting.gd")
-const ROW := 34.0   # units, a keybind row
+const ROW := 30.0   # units, a keybind row
+const BIND_W := 170.0  # units, a binding's button
 
 
 static func paint_tabs(s: Control, box: Rect2, page: String) -> void:
@@ -66,34 +67,85 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 		y += 34 * u
 
 
-# The keybinds from row `scroll`; returns the scroll, kept in range.
+# The keybinds from row `scroll`, one action to a row with its keyboard or
+# mouse binding and its controller one (bug report 201); returns the scroll,
+# kept in range. `rebinding` is the binding waiting for an input: an action's
+# name for its keyboard one, "pad:<action>" for its controller one.
 static func paint_keybinds(s: Control, box: Rect2, settings: Settings, rebinding: String, scroll: int) -> int:
 	var u: float = s.u
+	var left := box.position.x + 40 * u
+	var key_x := box.end.x - 50 * u - 2 * BIND_W * u - 10 * u
+	var pad_x := box.end.x - 50 * u - BIND_W * u
 	var top := box.position.y + 96 * u
+	s.text("gamefont_tiny", "Action", Vector2(left, top), "Left", Bf2Screen.DIM)
+	s.text("gamefont_tiny", "Keyboard / Mouse", Vector2(key_x + BIND_W * u * 0.5, top), "Center", Bf2Screen.DIM)
+	s.text("gamefont_tiny", "Controller / Joystick", Vector2(pad_x + BIND_W * u * 0.5, top), "Center", Bf2Screen.DIM)
+	top += 20 * u
 	var bottom := box.end.y - 66 * u
 	var rows := maxi(1, int((bottom - top) / (ROW * u)))
-	var total := (Settings.ACTIONS.size() + 1) / 2
+	var total := Settings.ACTIONS.size()
 	scroll = clampi(scroll, 0, maxi(0, total - rows))
-	var col_w := (box.size.x - 100 * u) * 0.5
 	for r in rows:
-		for c in 2:
-			var i := (scroll + r) * 2 + c
-			if i >= Settings.ACTIONS.size():
-				continue
-			var action: Array = Settings.ACTIONS[i]
-			var name: String = action[0]
-			var x := box.position.x + 40 * u + c * (col_w + 20 * u)
-			var y := top + r * ROW * u
-			s.text("gamefont_small", action[1], Vector2(x, y + 6 * u), "Left", Bf2Screen.TEXT)
-			var key_label := "Press a key..." if rebinding == name else Settings.binding_name(settings.bindings[name])
-			s.button(Rect2(Vector2(x + col_w - 150 * u, y), Vector2(150, ROW - 5) * u), key_label, "bind:" + name,
-					rebinding == name)
+		var i := scroll + r
+		if i >= total:
+			break
+		var action: Array = Settings.ACTIONS[i]
+		var name: String = action[0]
+		var y := top + r * ROW * u
+		s.text("gamefont_small", s.fit_text("gamefont_small", action[1], key_x - left - 10 * u),
+				Vector2(left, y + 5 * u), "Left", Bf2Screen.TEXT)
+		var waiting := "Press an input..."
+		var key_label := waiting if rebinding == name else Settings.binding_name(settings.bindings[name])
+		s.button(Rect2(Vector2(key_x, y), Vector2(BIND_W, ROW - 4) * u), key_label, "bind:" + name, rebinding == name)
+		var pad_label := waiting if rebinding == "pad:" + name \
+				else Settings.binding_name(str(settings.pad_bindings.get(name, "")))
+		s.button(Rect2(Vector2(pad_x, y), Vector2(BIND_W, ROW - 4) * u), pad_label, "bind:pad:" + name,
+				rebinding == "pad:" + name)
 	if total > rows:
 		# Where the list is: Battlefront's scroll bar down the right side (the
 		# screen's "_scroll" is this list's first row; dragging it sets that).
 		s.scrollbar(Rect2(box.end.x - 24 * u, top, 8 * u, rows * ROW * u), "_scroll", rows, total)
-		s.text("gamefont_tiny", "Scroll for more", Vector2(box.get_center().x, bottom + 2 * u), "Center", Bf2Screen.DIM)
+	var hint := "Press a key, mouse button, controller button, stick or trigger. Esc cancels, Backspace clears." \
+			if rebinding != "" else "Click a binding to change it. Scroll for more."
+	s.text("gamefont_tiny", hint, Vector2(box.get_center().x, bottom + 2 * u), "Center", Bf2Screen.DIM)
 	return scroll
+
+
+# A binding clicked (`rebinding`, as paint_keybinds takes it): from now on
+# a stick or trigger counts from where it sits.
+static func begin_rebind(settings: Settings) -> void:
+	settings.pad_rest = Settings.axes_at_rest()
+
+
+# An input while `rebinding` waits: a key or mouse button sets the action's
+# keyboard binding, a controller's button, stick or trigger its controller
+# binding, whichever of the two was clicked; Escape cancels, Backspace clears
+# the one clicked. Returns what's waiting afterwards ("" when done), or null
+# if the event is none of those (a mouse moved, a stick barely pushed).
+static func rebind(settings: Settings, rebinding: String, event: InputEvent) -> Variant:
+	var action := rebinding.trim_prefix("pad:")
+	if event is InputEventKey and event.pressed:
+		var key := (event as InputEventKey).physical_keycode
+		if key == KEY_ESCAPE:
+			return ""
+		if key == KEY_BACKSPACE:
+			if rebinding.begins_with("pad:"):
+				settings.pad_bindings[action] = ""
+			else:
+				settings.bindings[action] = ""
+			settings.apply()
+			return ""
+	var pad: Variant = Settings.pad_binding_from(event, settings.pad_rest)
+	if pad != null:
+		settings.pad_bindings[action] = pad
+		settings.apply()
+		return ""
+	var binding: Variant = Settings.binding_from(event)
+	if binding != null:
+		settings.bindings[action] = binding
+		settings.apply()
+		return ""
+	return null
 
 
 static func _slider(s: Control, at: Vector2, label: String, id: String, fraction: float, value: String) -> void:
