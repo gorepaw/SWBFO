@@ -1,6 +1,6 @@
 # Headless checks for the professions (docs/PROFESSIONS.md, docs/PERKS.md):
-# 1. The roster loads through SwbfoCharacterStore (32 professions; weapon and
-#    armor ones and the rest with their perks, in words; the
+# 1. The roster loads through SwbfoCharacterStore (33 professions, the Force
+#    among them; weapon and armor ones and the rest with their perks, in words; the
 #    level curve and the perk cap), and the planner draws what's known
 #    against the cap on its Perks tab, and a trainer's screen its perks and
 #    their buttons.
@@ -42,7 +42,13 @@ func _initialize() -> void:
 	assert(store.load_professions(ProjectSettings.globalize_path("res://professions/professions.ini")) == OK,
 			"the roster didn't load")
 	var roster: Array = store.get_professions()
-	assert(roster.size() == 32, "expected 32 professions, got %d" % roster.size())
+	assert(roster.size() == 33, "expected 33 professions, got %d" % roster.size())
+	# The 33rd, the Force (docs/JEDI.md, J4): the lightsaber's line, opened by
+	# its quest, with perks at the five tiers as a weapon profession has.
+	var force: Array = roster.filter(func(p: Dictionary) -> bool: return p["id"] == "force")
+	assert(force.size() == 1, "no Force profession in the roster")
+	assert(str(force[0]["category"]) == "weapon" and str(force[0]["unlock"]) == "force_awakening"
+			and (force[0]["perks"] as Array).size() == 10, "the Force: %s" % force[0])
 	var rifles: Dictionary = roster.filter(func(p: Dictionary) -> bool: return p["id"] == "rifles")[0]
 	assert(not rifles.has("milestones") and (rifles["perks"] as Array).size() == 10)
 	var first: Dictionary = rifles["perks"][0]
@@ -107,7 +113,18 @@ func _initialize() -> void:
 	print("Stage 7 profession planner: OK")
 
 
-func _process(_delta: float) -> bool:
+# A failed assert stops _frame short of its return (it comes back null): the
+# test ends there, failed, rather than checking again every frame.
+func _process(delta: float) -> bool:
+	var done: Variant = _frame(delta)
+	if done == null:
+		printerr("FAIL: stage7_profession_test stopped by the error above (phase %s)" % _phase)
+		_cleanup(1)
+		return true
+	return done
+
+
+func _frame(_delta: float):
 	_frames += 1
 	if _started_at == 0:
 		_started_at = Time.get_ticks_msec()
