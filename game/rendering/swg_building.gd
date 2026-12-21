@@ -63,15 +63,17 @@ const FLOORS := "swg_floors"      # its interior cells' floors (triangles, in it
 const ROOM_LIGHTS := "swg_room_lights"  # its interior cells' lights (the sidecar's), as ROOMS
 const OPEN_ROOMS := "swg_open_rooms"  # whether each of ROOMS sees its outside whole (can_see_parent)
 const ROOM_EXITS := "swg_room_exits"  # each of ROOMS' doorways out (portals to cell 0), planes facing out
-const INNER_DOORWAYS := "swg_inner_doorways"  # its doorways between rooms ([{box, planes}]: _inner_doorways)
-const DOORWAY_DEPTH := 1.5  # m either side of an inner doorway's portal that its passage reaches
-const DOORWAY_INSET := 0.2  # m in from its portal's edges (the walls round it stay)
+const INNER_DOORWAYS := "swg_inner_doorways"  # its doorways between rooms ([{box, planes, normal}]: _inner_doorways)
+const DOORWAY_DEPTH := 2.0  # m either side of an inner doorway's portal that its passage reaches
+const DOORWAY_INSET := 0.02  # m in from its portal's edges (a jamb on the edge stays whole)
+const DOORWAY_ACROSS := 0.75  # a face across a doorway: |cos| of its normal to the portal's, at least
 
 
 # The building's doorways between two rooms (portals with no outside on
 # either side), each as the passage through it: its portal's outline swept
 # DOORWAY_DEPTH m either way, DOORWAY_INSET m in from its edges, as planes
-# facing out (a point is in it under them all) and their bounds.
+# facing out (a point is in it under them all), their bounds and the
+# portal's normal.
 static func _inner_doorways(layout: Dictionary) -> Array:
 	var out: Array = []
 	var portals: Array = layout.get("portals", [])
@@ -108,16 +110,24 @@ static func _inner_doorways(layout: Dictionary) -> Array:
 				if side.dot(center - a) > 0.0:
 					side = -side
 				planes.append(Plane(side, side.dot(a) - DOORWAY_INSET))
-			out.append({"box": box, "planes": planes})
+			out.append({"box": box, "planes": planes, "normal": normal})
 	return out
 
 
-# Whether a triangle (building space) runs through one of `doorways`
-# (_inner_doorways): some of it, more than a sliver, is in its passage.
-static func _through_doorway(a: Vector3, b: Vector3, c: Vector3, doorways: Array) -> bool:
+# The doorways (of `doorways`: _inner_doorways) a triangle (building space)
+# stands across: it faces through the doorway (DOORWAY_ACROSS), not along it
+# as a floor, a jamb or a stair does, and some of it, more than a sliver, is
+# in its passage.
+static func _doorways_crossed(a: Vector3, b: Vector3, c: Vector3, doorways: Array) -> Array:
+	var out: Array = []
 	var box := AABB(a, Vector3.ZERO).expand(b).expand(c).grow(0.01)
+	var normal := (b - a).cross(c - a)
+	if normal.is_zero_approx():
+		return out
+	normal = normal.normalized()
 	for doorway: Dictionary in doorways:
-		if not (doorway["box"] as AABB).intersects(box):
+		if not (doorway["box"] as AABB).intersects(box) \
+				or absf(normal.dot(doorway["normal"] as Vector3)) < DOORWAY_ACROSS:
 			continue
 		var polygon := PackedVector3Array([a, b, c])
 		for plane: Plane in doorway["planes"]:
@@ -129,8 +139,106 @@ static func _through_doorway(a: Vector3, b: Vector3, c: Vector3, doorways: Array
 			for k in range(1, polygon.size() - 1):
 				sum += (polygon[k] - polygon[0]).cross(polygon[k + 1] - polygon[0])
 			if sum.length() * 0.5 > 1e-3:
-				return true
-	return false
+				out.append(doorway)
+	return out
+
+
+# Whether a triangle stands across one of `doorways` (_doorways_crossed).
+static func _through_doorway(a: Vector3, b: Vector3, c: Vector3, doorways: Array) -> bool:
+	return not _doorways_crossed(a, b, c, doorways).is_empty()
+
+
+# What's left of a triangle (a, b, c) outside the passages of `doorways`:
+# convex pieces, each a polygon of weights of its corners (a point is
+# a * w.x + b * w.y + c * w.z), wound as the triangle is. Only the part in a
+# doorway's outline goes: a wall the arch is cut through keeps the rest
+# (bug report 197).
+static func _outside_doorways(a: Vector3, b: Vector3, c: Vector3, doorways: Array) -> Array:
+	var pieces: Array = [PackedVector3Array([Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1)])]
+	for doorway: Dictionary in doorways:
+		var left: Array = []
+		for piece: PackedVector3Array in pieces:
+			var rest := piece
+			for plane: Plane in doorway["planes"]:
+				var over := _clip_weights(rest, a, b, c, -plane)  # its part outside this side
+				if over.size() >= 3:
+					left.append(over)
+				rest = _clip_weights(rest, a, b, c, plane)
+				if rest.size() < 3:
+					break
+			# (What's left of `rest` is in the passage: gone.)
+		pieces = left
+	return pieces
+
+
+# _clip_under for a polygon of a triangle's weights (_outside_doorways).
+static func _clip_weights(polygon: PackedVector3Array, a: Vector3, b: Vector3, c: Vector3,
+		plane: Plane) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for i in polygon.size():
+		var wa := polygon[i]
+		var wb := polygon[(i + 1) % polygon.size()]
+		var da := plane.distance_to(a * wa.x + b * wa.y + c * wa.z)
+		var db := plane.distance_to(a * wb.x + b * wb.y + c * wb.z)
+		if da <= 0.0:
+			out.append(wa)
+		if (da < 0.0) != (db < 0.0) and da != db:
+			out.append(wa + (wb - wa) * (da / (da - db)))
+	return out
+
+
+# Adds vertices to a surface's arrays (surface_get_arrays), each a blend of
+# three of its own (`blends`: [i, j, k, weights], weights a Vector3): its
+# position, normal, tangent, colour and UVs weighted, anything else (bones,
+# custom channels) the first's.
+static func _blend_vertices(arrays: Array, blends: Array) -> void:
+	var count := (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	if blends.is_empty() or count == 0:
+		return
+	for k in Mesh.ARRAY_MAX:
+		if k == Mesh.ARRAY_INDEX or arrays[k] == null:
+			continue
+		var data: Variant = arrays[k]
+		if data is PackedVector3Array:
+			var out := (data as PackedVector3Array).duplicate()
+			for blend: Array in blends:
+				var w: Vector3 = blend[3]
+				var v := out[blend[0]] * w.x + out[blend[1]] * w.y + out[blend[2]] * w.z
+				out.append(v.normalized() if k == Mesh.ARRAY_NORMAL else v)
+			arrays[k] = out
+		elif data is PackedVector2Array:
+			var out := (data as PackedVector2Array).duplicate()
+			for blend: Array in blends:
+				var w: Vector3 = blend[3]
+				out.append(out[blend[0]] * w.x + out[blend[1]] * w.y + out[blend[2]] * w.z)
+			arrays[k] = out
+		elif data is PackedColorArray:
+			var out := (data as PackedColorArray).duplicate()
+			for blend: Array in blends:
+				var w: Vector3 = blend[3]
+				out.append(out[blend[0]] * w.x + out[blend[1]] * w.y + out[blend[2]] * w.z)
+			arrays[k] = out
+		elif k == Mesh.ARRAY_TANGENT and data is PackedFloat32Array and (data as PackedFloat32Array).size() == count * 4:
+			var out := (data as PackedFloat32Array).duplicate()
+			for blend: Array in blends:
+				var w: Vector3 = blend[3]
+				var t := Vector3.ZERO
+				for n in 3:
+					var at: int = int(blend[n]) * 4
+					t += Vector3(out[at], out[at + 1], out[at + 2]) * w[n]
+				t = t.normalized()
+				out.append_array(PackedFloat32Array([t.x, t.y, t.z, out[int(blend[0]) * 4 + 3]]))
+			arrays[k] = out
+		else:
+			var size: int = data.size()
+			if size == 0 or size % count != 0:
+				continue
+			var per := size / count
+			var out: Variant = data.duplicate()
+			for blend: Array in blends:
+				var at: int = int(blend[0]) * per
+				out.append_array(data.slice(at, at + per))
+			arrays[k] = out
 
 
 # A convex polygon's part under `plane` (its distance_to <= 0).
@@ -173,8 +281,34 @@ static func _exits_of(layout: Dictionary, cell: Dictionary, floor: PackedVector3
 		var plane := Plane(vec3(quad[0]), vec3(quad[1]), vec3(quad[2]))
 		if plane.normal.is_zero_approx():
 			continue
-		out.append(-plane if plane.is_point_over(middle) else plane)
+		var room_side := _floor_side(floor, quad, plane)
+		if room_side == 0:
+			room_side = 1 if plane.is_point_over(middle) else -1
+		out.append(-plane if room_side > 0 else plane)
 	return out
+
+
+# Which side of a doorway (`quad`, on `plane`) a room's floor is on just
+# through it: 1 over the plane (its normal's side), -1 under, 0 if both or
+# neither. The floor's middle can't say: it can lie past its own doorway,
+# as the Lucky Despot's foyer wraps round the passage out to its ramp, which
+# turned its door's plane round, so the passage's walls and lintel were cut
+# away from inside and showed the rooms behind them (bug report 197).
+static func _floor_side(floor: PackedVector3Array, quad: Array, plane: Plane) -> int:
+	var centre := Vector3.ZERO
+	var bottom := INF
+	for v: Array in quad:
+		var corner := vec3(v)
+		centre += corner
+		bottom = minf(bottom, corner.y)
+	centre /= quad.size()
+	centre.y = bottom + 0.3
+	for along: float in [0.3, 0.6, 1.0]:
+		var over := _over_floor(floor, centre + plane.normal * along)
+		var under := _over_floor(floor, centre - plane.normal * along)
+		if over != under:
+			return 1 if over else -1
+	return 0
 
 
 # A cell's floor (its <cell>_floor collision mesh: Galaxies' own, which says
@@ -262,13 +396,17 @@ const SHELL_BY_ROOM := "swg_shell_by_room"  # and without what's in each room (r
 # from the Mos Eisley starport's foyer the front door's jambs, the wall over
 # it and half the porch's side wall were gone, showing the street through
 # the wall (bug report 148).
-# Nor is what runs through a doorway between two rooms (_inner_doorways)
-# drawn, unless it's out past the room's doorway to the street as above.
-# Galaxies draws the outside from a room under the rooms seen through its
-# portals, so an outer wall that a room's arch is cut through never shows in
-# the arch; drawn, the wall of the cantina's dome closed the arch from its
-# foyer into the main room, which you walked through as if it were open
-# (bug report 181, Wayfar).
+# Nor is the part of a wall across a doorway between two rooms that lies in
+# its outline (_inner_doorways, _outside_doorways) drawn, unless the wall's
+# out past the room's doorway to the street as above. Galaxies draws the
+# outside from a room under the rooms seen through its portals, so an outer
+# wall that a room's arch is cut through never shows in the arch; drawn, the
+# wall of the cantina's dome closed the arch from its foyer into the main
+# room, which you walked through as if it were open (bug report 181,
+# Wayfar). The rest of such a wall stays: cut whole, the dome's 40 m wall
+# went with the arch's 7 m, as did walls of 300 to 2,000 m2 at the Corellia
+# and Naboo cantinas and starports, the theatres, Theed palace, Naboo's
+# medical centre and the Yavin temples (bug report 197).
 static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: int) -> Mesh:
 	var whole := building.get_meta(SHELL) as ArrayMesh
 	if room < 0 or whole == null:
@@ -291,18 +429,44 @@ static func _shell_seen_from(building: Node3D, exterior: MeshInstance3D, room: i
 		if indices.is_empty():
 			indices = PackedInt32Array(range(vertices.size()))
 		var kept := PackedInt32Array()
+		var blends: Array = []  # vertices added where a wall's cut round a doorway: _blend_vertices
 		for t in range(0, indices.size() - 2, 3):
 			var a := to_building * vertices[indices[t]]
 			var b := to_building * vertices[indices[t + 1]]
 			var c := to_building * vertices[indices[t + 2]]
 			var middle := (a + b + c) / 3.0
-			var cut := bounds.has_point(middle) or _through_doorway(a, b, c, doorways)
-			if not cut or _out_the_door(a, b, c, exits, floor, bounds):
+			var crossed: Array = [] if bounds.has_point(middle) else _doorways_crossed(a, b, c, doorways)
+			var whole_kept := not bounds.has_point(middle) and crossed.is_empty()
+			if whole_kept or _out_the_door(a, b, c, exits, floor, bounds):
 				kept.append(indices[t])
 				kept.append(indices[t + 1])
 				kept.append(indices[t + 2])
+				continue
+			if crossed.is_empty():
+				continue  # (in the room)
+			var corners := PackedInt32Array([indices[t], indices[t + 1], indices[t + 2]])
+			for piece: PackedVector3Array in _outside_doorways(a, b, c, crossed):
+				var at := PackedInt32Array()
+				for w in piece:
+					var corner := -1
+					for n in 3:
+						if is_equal_approx(w[n], 1.0):
+							corner = corners[n]
+					if corner < 0:
+						corner = vertices.size() + blends.size()
+						blends.append([corners[0], corners[1], corners[2], w])
+					at.append(corner)
+				for k in range(1, piece.size() - 1):
+					var p0 := a * piece[0].x + b * piece[0].y + c * piece[0].z
+					var p1 := a * piece[k].x + b * piece[k].y + c * piece[k].z
+					var p2 := a * piece[k + 1].x + b * piece[k + 1].y + c * piece[k + 1].z
+					if (p1 - p0).cross(p2 - p0).length() > 1e-6:
+						kept.append(at[0])
+						kept.append(at[k])
+						kept.append(at[k + 1])
 		if kept.is_empty():
 			kept = PackedInt32Array([indices[0], indices[0], indices[0]])  # (a surface still: overrides go by index)
+		_blend_vertices(arrays, blends)
 		arrays[Mesh.ARRAY_INDEX] = kept
 		out.add_surface_from_arrays(whole.surface_get_primitive_type(s), arrays)
 		out.surface_set_material(out.get_surface_count() - 1, whole.surface_get_material(s))

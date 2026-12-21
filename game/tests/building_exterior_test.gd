@@ -10,6 +10,7 @@ const SwgBuilding = preload("res://rendering/swg_building.gd")
 const FILE := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_cloning_s01.gltf"
 const STARPORT := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_starport_s01_u01.gltf"
 const CANTINA := "res://imported_assets/terrain/tatooine_mos_eisley_city/thm_tato_cantina.gltf"
+const DESPOT := "res://imported_assets/terrain/tatooine_mos_eisley_city/thm_tato_lucky_despot.gltf"
 
 var _failures := 0
 
@@ -98,6 +99,66 @@ func _cantina_arch() -> void:
 						to_building * faces[i + 1], to_building * faces[i + 2]) != null:
 					blocking += 1
 	_check(blocking == 0, "nothing of the shell in the arch (%d hits)" % blocking)
+	# The dome's wall the arch is cut through runs 40 m (one triangle): only
+	# the part in the arch goes. Beside the arch, past its edge, it's drawn
+	# (cut whole, it was gone: bug report 197).
+	for beside: Vector3 in [Vector3(-27.78, 1.0, 7.03), Vector3(-27.78, 1.0, 12.0), Vector3(-27.78, 1.0, -6.0)]:
+		var hits := 0
+		for i in range(0, faces.size() - 2, 3):
+			if Geometry3D.segment_intersects_triangle(beside - Vector3(0.4, 0, 0), beside + Vector3(0.4, 0, 0),
+					to_building * faces[i], to_building * faces[i + 1], to_building * faces[i + 2]) != null:
+				hits += 1
+		_check(hits > 0, "the dome's wall beside the arch drawn at %s" % beside)
+
+
+# Bug report 197: the Lucky Despot's foyer wraps round the short passage out
+# of its front door to the ramp, so its floor's middle lies past the door,
+# which turned the door's plane round: the passage's side walls and lintel
+# (the outside's, past the door) were cut away from inside the foyer, and
+# the rooms behind them showed through. The door faces out (+x); they're drawn.
+func _despot_front_door() -> void:
+	var building := SwgBuilding.load_lit(DESPOT)
+	_check(building != null, "the Lucky Despot loads")
+	if building == null:
+		return
+	root.add_child(building)
+	var exterior := building.get_node(building.get_meta(SwgBuilding.EXTERIOR)) as MeshInstance3D
+	var exits: Array = building.get_meta(SwgBuilding.ROOM_EXITS)
+	var at := Vector3(3.5, 9.01 + 1.7, 17.5)  # in the foyer, before the door (the report's camera, near)
+	var room := SwgBuilding.room_at(building, building.global_transform * at)
+	_check(room == 0, "before the front door: in the foyer (room 0, got %d)" % room)
+	if room < 0:
+		return
+	_check((exits[room] as Array).size() == 1 and ((exits[room] as Array)[0] as Plane).normal.x > 0.9,
+			"the foyer's door faces out, to the ramp (+x)")
+	var list: Array[Node3D] = [building]
+	SwgBuilding.update_exteriors(list, building.global_transform * at)
+	var seen := exterior.mesh
+	_check(exterior.visible and seen != building.get_meta(SwgBuilding.SHELL), "in the foyer: its shell drawn, cut")
+	var to_building := SwgBuilding._in_building(building, exterior)
+	# Triangles' middles, building space: the passage's two side walls and
+	# the lintel over its outer end.
+	var wanted := {"south wall": Vector3(7.67, 11.0, 16.0), "north wall": Vector3(7.67, 10.0, 19.65),
+			"lintel": Vector3(9.33, 13.33, 17.22)}
+	var found := {}
+	var faces := seen.get_faces()
+	for i in range(0, faces.size() - 2, 3):
+		var middle := to_building * ((faces[i] + faces[i + 1] + faces[i + 2]) / 3.0)
+		for what: String in wanted:
+			if middle.distance_to(wanted[what]) < 0.3:
+				found[what] = true
+	for what: String in wanted:
+		_check(found.has(what), "from the foyer, the front door passage's %s drawn" % what)
+	# And looking out of the door from the report's camera, sideways through
+	# the passage's walls: they're hit.
+	var camera := Vector3(2.95, 12.09, 17.52)
+	for to: Vector3 in [Vector3(9.5, 10.5, 15.5), Vector3(9.5, 10.5, 20.2)]:
+		var hits := 0
+		for i in range(0, faces.size() - 2, 3):
+			if Geometry3D.segment_intersects_triangle(camera, to, to_building * faces[i],
+					to_building * faces[i + 1], to_building * faces[i + 2]) != null:
+				hits += 1
+		_check(hits > 0, "from the foyer, the passage's wall stands between the camera and %s" % to)
 
 
 func _process(_delta: float) -> bool:
@@ -182,5 +243,6 @@ func _process(_delta: float) -> bool:
 	_check(not exterior.visible and (exterior as MeshInstance3D).mesh == whole, "in the spawn room: hidden, whole")
 	_starport_front_door()
 	_cantina_arch()
+	_despot_front_door()
 	quit(1 if _failures > 0 else 0)
 	return true
