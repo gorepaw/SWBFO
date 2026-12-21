@@ -1218,6 +1218,64 @@ void test_bot_spawn_loadouts() {
                 100 * first[2], 100 * killed[2], 100 * by_vehicle[2]);
 }
 
+// A client's bot playing a character (the website's city battle shots): a new
+// character's five loadout slots are its starter kit and four blank ones
+// (fists, nothing worn). Picked by the stock rule, two lives in five were
+// spent in a blank one, drawn as a bare body with no gun; and the spawn
+// screen kept the loadout worn, so it stayed bare life after life. A bot
+// never takes a blank slot while it has one with a weapon.
+void test_bot_skips_blank_loadouts() {
+    const auto cat_path = std::filesystem::temp_directory_path() / "swbfo_blank_loadouts_catalog.ini";
+    {
+        std::ofstream out(cat_path);
+        out << "[item]\nId = wp_rifle_e11\nName = E-11\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\n"
+            << "Faction = neutral\n"
+            << "[item]\nId = wp_pistol_dh17\nName = DH-17\nKind = weapon\nArchetype = pistol\nSlot = sidearm\n"
+            << "Faction = neutral\n"
+            << "[item]\nId = wp_grenade_c22\nName = C-22\nKind = weapon\nArchetype = grenade\nSlot = secondary\n"
+            << "Faction = neutral\n"
+            << "[item]\nId = psg_mark1\nName = PSG Mk I\nKind = deflector_shield\nSlot = deflector_shield\n"
+            << "Faction = neutral\n"
+            << "[item]\nId = cloth_shirt_tunic\nName = Tunic\nKind = clothing\nSlot = chest\nFaction = neutral\n"
+            << "[item]\nId = cloth_pants_cargo\nName = Pants\nKind = clothing\nSlot = leggings\nFaction = neutral\n"
+            << "[item]\nId = cloth_boots_leather\nName = Boots\nKind = clothing\nSlot = boots\nFaction = neutral\n"
+            << "[item]\nId = ammo_tibanna_standard\nName = Standard Tibanna Cell\nKind = ammo\nAmmoClass = standard\n"
+            << "AmmoBatch = 100\nSlot = ammo_standard\nFaction = neutral\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(cat_path);
+    std::filesystem::remove(cat_path);
+    MemoryCharacterStore store;
+    const auto hero = store.create_character({0, "Shutterbug", {0, 0, 0}, 0, "human", "male"});
+    ensure_starter_kit(store, hero.id);
+    const std::vector<ItemInstance> items = store.list_items(hero.id);
+    std::vector<Loadout> slots;
+    for (const CharacterLoadout& cl : loadout_slots(store, hero.id)) {
+        slots.push_back(catalog.build_loadout(cl, items, Species::human));
+    }
+    CHECK(slots.size() == 5);
+    if (slots.size() != 5) return;
+    CHECK(!is_unarmed(*weapon_in_slot(slots[0], primary_slot)));
+    for (size_t i = 1; i < slots.size(); ++i) CHECK(is_unarmed(*weapon_in_slot(slots[i], primary_slot)));
+    for (const BotDeath last : {BotDeath::none, BotDeath::killed, BotDeath::by_vehicle}) {
+        const std::vector<double> w = spawn_loadout_weights(slots, last);
+        CHECK(w.size() == 5 && w[0] > 0);
+        for (size_t i = 1; i < w.size(); ++i) CHECK(w[i] == 0);
+        for (int r = 0; r < 100; ++r) CHECK(pick_weighted(w, (r + 0.5) / 100) == 0);
+        // (A roster bot's own weights as well.)
+        const std::vector<double> own = {10, 20, 30, 40, 50};
+        const std::vector<double> wo = spawn_loadout_weights(slots, last, own);
+        CHECK(wo.size() == 5 && wo[0] > 0 && wo[1] == 0 && wo[4] == 0);
+    }
+    // A second slot given a pistol only: taken now and then too.
+    slots[3].weapons[sidearm_slot] = slots[0].weapons[sidearm_slot];
+    CHECK(spawn_loadout_weights(slots, BotDeath::none)[3] > 0);
+    CHECK(spawn_loadout_weights(slots, BotDeath::none)[2] == 0);
+    // Nothing but blank ones: its own rule, as before (it has to spawn in something).
+    std::vector<Loadout> bare(slots.begin() + 1, slots.begin() + 3);
+    CHECK((spawn_loadout_weights(bare, BotDeath::none) == std::vector<double>{3, 1}));
+}
+
 
 // A hub may have more than 255 kinds of people (a look past 255 goes out in two
 // bytes), up to a quarter short of the protocol's most, kept for companions.
@@ -1560,6 +1618,7 @@ int main() {
     test_stage4_hub_loop();
     test_stock_bot_roster();
     test_bot_spawn_loadouts();
+    test_bot_skips_blank_loadouts();
     test_many_looks();
     test_battle_pays_as_earned();
     test_battle_rewards_saved_as_earned();

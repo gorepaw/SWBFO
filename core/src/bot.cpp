@@ -563,6 +563,20 @@ std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, Bot
     } else {
         weights[0] = double(loadouts.size() + 1);
     }
+    // Never a blank one (fists, nothing worn: a character's unused slots)
+    // while it has one with a weapon.
+    const auto armed = [](const Loadout& lo) {
+        for (int s = 0; s < weapon_slots; ++s) {
+            const WeaponDef* w = weapon_in_slot(lo, s);
+            if (w != nullptr && !is_unarmed(*w)) return true;
+        }
+        return false;
+    };
+    if (std::any_of(loadouts.begin(), loadouts.end(), armed)) {
+        for (size_t i = 0; i < loadouts.size(); ++i) {
+            if (!armed(loadouts[i])) weights[i] = 0;
+        }
+    }
     const double rockets = last == BotDeath::by_vehicle ? rocket_weight_after_vehicle_death
                            : last == BotDeath::killed   ? rocket_weight_after_death
                                                         : 1.0;

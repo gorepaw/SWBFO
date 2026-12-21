@@ -77,7 +77,10 @@ BotNavigation prepare_bot_navigation(const World& world, const Battlefield& fiel
 // often, the rest evenly: the first has weight (loadouts + 1), each other 1
 // (with five, the first 60% of the time, each other 10%), unless it has
 // weights of its own (`base`: a roster bot's, its [loadout]s' Weights;
-// ClientConfig::loadout_weights).
+// ClientConfig::loadout_weights). A blank loadout (no weapon but fists: a
+// character's unused slot, nothing worn) has weight 0 while another has a
+// weapon: a client's bot playing a new character (the website's shots) spent
+// two lives in five bare and unarmed in one, and the spawn screen kept it.
 //
 // Killed, it's more likely to come back with its rocket launcher: its
 // anti-vehicle loadouts' weights are multiplied by one of these. THE TWO
