@@ -1,8 +1,10 @@
-// The Lugjack (slots.h): its pay table's odds, and spins on the server.
+// The Lugjack (slots.h): its pay table's odds, and spins on the server,
+// with the character's lifetime record kept across visits (bug report 196).
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <vector>
 
 #include "swbfo/core/client.h"
@@ -103,6 +105,7 @@ void test_server_spins() {
     book.load(root / "game" / "professions" / "professions.ini");
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
+    int64_t paid = 0;  // what the machine paid over the first visit's pulls
     {
         SqliteCharacterStore store(db_path);
         net::LoopbackHub links;
@@ -140,6 +143,10 @@ void test_server_spins() {
         run(0.3);
         CHECK(client.slot_spin().serial == 0);
 
+        // A new character's lifetime record: nothing yet (bug report 196).
+        CHECK(client.slot_spin().lifetime_pulls == 0 && client.slot_spin().lifetime_staked == 0 &&
+              client.slot_spin().lifetime_paid == 0);
+
         // Spins: each takes the bet and pays what its line pays.
         int64_t credits = start;
         for (uint32_t n = 1; n <= 5; ++n) {
@@ -151,21 +158,66 @@ void test_server_spins() {
             CHECK(std::all_of(spin.reels.begin(), spin.reels.end(), [](uint8_t s) { return s < slot_symbol_count; }));
             CHECK(spin.payout == 10 * slot_payout(reels));
             credits += spin.payout - 10;
+            paid += spin.payout;
             CHECK(client.player_status().credits == credits);
+            // The lifetime record counts each pull, its bet and what it paid.
+            CHECK(spin.lifetime_pulls == int64_t(n) && spin.lifetime_staked == 10 * int64_t(n) &&
+                  spin.lifetime_paid == paid);
             // Again before the reels stop: nothing.
             client.service(net::ServiceRequest::slot_spin, "", 10, 0);
             run(0.3);
-            CHECK(client.slot_spin().serial == n);
+            CHECK(client.slot_spin().serial == n && client.slot_spin().lifetime_pulls == int64_t(n));
             run(slot_spin_interval);
         }
         CHECK(store.find_by_name("Gambler").value_or(CharacterRecord{}).credits == credits);  // saved as it goes
+        const PersistentId gambler = store.find_by_name("Gambler").value_or(CharacterRecord{}).id;
+        CHECK(gambler != 0 && store.get_extra(gambler, "slots_lifetime") == std::format("5 50 {}", paid));
 
-        // Away from the machine: no play.
+        // Away from the machine: no play, and nothing on the record.
         server.set_vendors({{"Slot Machine", "gambling", {50, 0, 50}, 4, "Test Gaming"}});
         run(0.1);
         client.service(net::ServiceRequest::slot_spin, "", 10, 0);
         run(0.3);
         CHECK(client.slot_spin().serial == 5 && client.player_status().credits == credits);
+        CHECK(client.slot_spin().lifetime_pulls == 5);
+        client.disconnect();
+        run(0.2);
+    }
+    {
+        // Back another day (a new server on the same store): the record is
+        // shown from joining, before any pull, and the next pull adds to it.
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Gambler"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        server.set_vendors({{"Slot Machine", "gambling", {0, 0, 0}, 4, "Test Gaming"}});
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        CHECK(client.slot_spin().serial == 0);  // (none this visit)
+        CHECK(client.slot_spin().lifetime_pulls == 5 && client.slot_spin().lifetime_staked == 50 &&
+              client.slot_spin().lifetime_paid == paid);
+        client.service(net::ServiceRequest::slot_spin, "", 25, 0);
+        run(0.3);
+        const net::SlotSpin& spin = client.slot_spin();
+        CHECK(spin.serial == 1 && spin.bet == 25);
+        CHECK(spin.lifetime_pulls == 6 && spin.lifetime_staked == 75 && spin.lifetime_paid == paid + spin.payout);
+        const PersistentId gambler = store.find_by_name("Gambler").value_or(CharacterRecord{}).id;
+        CHECK(store.get_extra(gambler, "slots_lifetime") == std::format("6 75 {}", paid + spin.payout));
         client.disconnect();
         run(0.2);
     }

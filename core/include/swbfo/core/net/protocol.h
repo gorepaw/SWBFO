@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 145;
+inline constexpr uint16_t protocol_version = 146;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -698,6 +698,12 @@ struct SlotSpin {
     std::array<uint8_t, 3> reels{};     // SlotSymbol on the payline, left to right
     int64_t bet = 0;
     int64_t payout = 0;                 // credits returned (0: lost)
+    // The character's record at the Lugjacks, every visit (bug report 196;
+    // the "slots_lifetime" extra): pulls, credits bet, credits paid back.
+    // Sent from joining, before any pull this visit.
+    int64_t lifetime_pulls = 0;
+    int64_t lifetime_staked = 0;
+    int64_t lifetime_paid = 0;
 
     friend bool operator==(const SlotSpin&, const SlotSpin&) = default;
 };
@@ -710,6 +716,11 @@ struct RouletteSpin {
     std::string spot;        // what was backed (roulette.h)
     int64_t stake = 0;
     int64_t payout = 0;      // credits returned (0: lost)
+    // The character's record at the wheels, every visit (the
+    // "roulette_lifetime" extra): spins, credits staked, credits paid back.
+    int64_t lifetime_spins = 0;
+    int64_t lifetime_staked = 0;
+    int64_t lifetime_paid = 0;
 
     friend bool operator==(const RouletteSpin&, const RouletteSpin&) = default;
 };

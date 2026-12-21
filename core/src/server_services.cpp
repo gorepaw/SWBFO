@@ -51,6 +51,26 @@ bool keep_shot(const std::string& dir, const std::string& name, const std::vecto
 }
 
 
+// A gambling game's lifetime record (bug report 196), kept as an extra
+// ("slots_lifetime", "roulette_lifetime"): "plays staked paid", the
+// number of plays and the credits bet and paid back over them. Empty or
+// unreadable: none yet.
+void load_gamble_record(const std::string& text, int64_t& plays, int64_t& staked, int64_t& paid) {
+    std::istringstream fields(text);
+    int64_t p = 0, s = 0, w = 0;
+    if (fields >> p >> s >> w && p >= 0 && s >= 0 && w >= 0) {
+        plays = p;
+        staked = s;
+        paid = w;
+    } else {
+        plays = staked = paid = 0;
+    }
+}
+
+std::string gamble_record(int64_t plays, int64_t staked, int64_t paid) {
+    return std::format("{} {} {}", plays, staked, paid);
+}
+
 constexpr int64_t clinic_fee = 25;
 constexpr int64_t travel_fare = 100;  // a shuttle ticket to another of the planet's towns (Stage 13)
 
@@ -258,6 +278,12 @@ void GameServer::load_services_data(Client& client) {
             say(std::format("{}: {} Cr refunded for milestones (now perks)", client.name, refund));
         }
     }
+    // Their records at the slot machines and the wheels (bug report 196),
+    // shown on those screens from the first sync.
+    load_gamble_record(store_->get_extra(client.character, "slots_lifetime"), client.slot_spin.lifetime_pulls,
+                       client.slot_spin.lifetime_staked, client.slot_spin.lifetime_paid);
+    load_gamble_record(store_->get_extra(client.character, "roulette_lifetime"), client.roulette_spin.lifetime_spins,
+                       client.roulette_spin.lifetime_staked, client.roulette_spin.lifetime_paid);
     client.bank_credits = std::atoll(store_->get_extra(client.character, "bank_credits").c_str());
     client.bank_items.clear();
     client.next_bank_id = 1;
@@ -669,6 +695,12 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         for (size_t i = 0; i < reels.size(); ++i) spin.reels[i] = uint8_t(reels[i]);
         spin.bet = req.amount;
         spin.payout = payout;
+        // The character's lifetime record (bug report 196), kept as it goes.
+        ++spin.lifetime_pulls;
+        spin.lifetime_staked += req.amount;
+        spin.lifetime_paid += payout;
+        store_->set_extra(client.character, "slots_lifetime",
+                          gamble_record(spin.lifetime_pulls, spin.lifetime_staked, spin.lifetime_paid));
         ++client.inventory_rev;  // (the result goes in InventorySync)
         client.last_sync_tick = 0;
         if (payout >= req.amount * 100) {
@@ -701,6 +733,11 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         spin.spot = req.id;
         spin.stake = req.amount;
         spin.payout = payout;
+        ++spin.lifetime_spins;  // (the lifetime record, as at the Lugjack)
+        spin.lifetime_staked += req.amount;
+        spin.lifetime_paid += payout;
+        store_->set_extra(client.character, "roulette_lifetime",
+                          gamble_record(spin.lifetime_spins, spin.lifetime_staked, spin.lifetime_paid));
         ++client.inventory_rev;  // (the result goes in InventorySync)
         client.last_sync_tick = 0;
         quest_event(client, "gamble", "roulette");

@@ -1727,6 +1727,10 @@ godot::Dictionary SwbfoClient::get_slot_spin() const {
     out["reels"] = reels;
     out["bet"] = spin.bet;
     out["payout"] = spin.payout;
+    // The character's record at the Lugjacks, every visit (bug report 196).
+    out["lifetime_pulls"] = spin.lifetime_pulls;
+    out["lifetime_staked"] = spin.lifetime_staked;
+    out["lifetime_paid"] = spin.lifetime_paid;
     return out;
 }
 
@@ -1844,6 +1848,10 @@ godot::Dictionary SwbfoClient::get_roulette_spin() const {
     out["spot"] = godot::String::utf8(spin.spot.c_str());
     out["stake"] = spin.stake;
     out["payout"] = spin.payout;
+    // The character's record at the wheels, every visit.
+    out["lifetime_spins"] = spin.lifetime_spins;
+    out["lifetime_staked"] = spin.lifetime_staked;
+    out["lifetime_paid"] = spin.lifetime_paid;
     return out;
 }
 

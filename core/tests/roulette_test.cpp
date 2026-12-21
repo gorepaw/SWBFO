@@ -148,6 +148,7 @@ void test_server_spins() {
 
         // Spins: each takes the stake and pays what the pocket pays it.
         int64_t credits = start;
+        int64_t paid = 0;
         const char* spots[] = {"blue", "n17", "d3", "odd"};
         for (uint32_t n = 1; n <= 4; ++n) {
             client.service(net::ServiceRequest::roulette_spin, spots[n - 1], 10, 0);
@@ -156,7 +157,11 @@ void test_server_spins() {
             CHECK(spin.serial == n && spin.stake == 10 && spin.spot == spots[n - 1] && spin.pocket < roulette_pockets);
             CHECK(spin.payout == roulette_return(spots[n - 1], spin.pocket, 10));
             credits += spin.payout - 10;
+            paid += spin.payout;
             CHECK(client.player_status().credits == credits);
+            // The lifetime record (bug report 196) counts each spin, its stake and what it paid.
+            CHECK(spin.lifetime_spins == int64_t(n) && spin.lifetime_staked == 10 * int64_t(n) &&
+                  spin.lifetime_paid == paid);
             // Another bet while the ball rolls: nothing.
             client.service(net::ServiceRequest::roulette_spin, "orange", 10, 0);
             run(0.3);
@@ -164,6 +169,8 @@ void test_server_spins() {
             run(roulette_spin_interval);
         }
         CHECK(store.find_by_name("Croupier").value_or(CharacterRecord{}).credits == credits);
+        CHECK(store.get_extra(store.find_by_name("Croupier").value_or(CharacterRecord{}).id, "roulette_lifetime") ==
+              "4 40 " + std::to_string(paid));
 
         // Away from the wheel: no bet.
         server.set_vendors({{"Roulette Wheel", "gambling", {50, 0, 50}, 4, "Test Gaming"}});

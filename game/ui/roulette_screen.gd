@@ -9,6 +9,9 @@
 # fell (SwbfoClient.get_roulette_spin()); the ball rolls until it answers,
 # then drops into that pocket. The odds and pays are the server's
 # (core/include/swbfo/core/roulette.h, SwbfoClient.get_roulette_wheel()).
+# Under the spin button, the character's lifetime record at the wheels
+# (the spin's lifetime_spins, _staked and _paid, which the server keeps),
+# brought up to date as each ball comes to rest.
 #
 #   screen.open_wheel(name, detail, client.get_roulette_wheel(), client.get_roulette_spin())
 #   screen.credits = ...; screen.last_spin = client.get_roulette_spin()   # each frame
@@ -50,6 +53,7 @@ const FALL := 4.2            # s (about) from then to its pocket
 const SETTLE := 0.45         # s of rattling in the pocket
 const NO_ANSWER := 3.5       # s to wait for the server's spin
 const HISTORY := 12          # past numbers shown
+const RECORD_ROW := 22.0     # u from the lifetime record's first row to its second
 
 var title := "Roulette Wheel"
 var detail := ""
@@ -87,6 +91,7 @@ var _flash := 0.0
 var _win_shown := 0.0
 var _win_target := 0
 var _rng := RandomNumberGenerator.new()
+var _record := {}             # the lifetime record shown: last_spin's, as of the last ball to come to rest
 
 
 func open_wheel(p_title: String, p_detail: String, rules: Dictionary, spin: Dictionary) -> void:
@@ -94,6 +99,7 @@ func open_wheel(p_title: String, p_detail: String, rules: Dictionary, spin: Dict
 	detail = p_detail
 	_rules = rules
 	last_spin = spin
+	_record = spin
 	_asked_serial = int(spin.get("serial", 0))
 	_stake_index = clampi(_stake_index, 0, _stakes().size() - 1)
 	_spinning = false
@@ -269,6 +275,9 @@ func _process(delta: float) -> void:
 		_spinning = true
 		_settle()
 	_roll(delta)
+	if not _spinning and not _awaiting:
+		# (Not while the ball rolls: the record would give the spin away.)
+		_record = last_spin
 	if _flash > 0.0:
 		_flash = maxf(0.0, _flash - delta)
 	if _win_shown < float(_win_target):
@@ -391,7 +400,7 @@ func _paint() -> void:
 	var shown := _spin_credits if _spinning else credits
 	text("gamefont_small", "On you", Vector2(left, y), "Left", DIM)
 	text("gamefont_small", "%s Cr" % _cr(shown), Vector2(left + 64 * u, y), "Left", TEXT)
-	text("gamefont_small", "Won", Vector2(right - 120 * u, y), "Right", DIM)
+	text("gamefont_small", "This spin", Vector2(right - 120 * u, y), "Right", DIM)
 	text("gamefont_small", "%s Cr" % _cr(int(_win_shown)), Vector2(right, y), "Right", ACCENT if _win_target > 0 else DIM)
 	y += 30 * u
 	text("gamefont_small", "Bet", Vector2(left, y + 2 * u), "Left", DIM)
@@ -408,6 +417,8 @@ func _paint() -> void:
 	button(Rect2(left, y, right - left, 40 * u),
 			"Rolling..." if _spinning else "Spin  (%s Cr on %s)" % [_cr(_stake()), spot_name(_spot)],
 			"spin", false, true, not _spinning)
+	# The lifetime record, between the spin button and the result line.
+	_paint_record(Rect2(left, y + 54 * u, right - left, RECORD_ROW * u + art.line_height("gamefont_small", u)))
 
 	if _message != "":
 		var pulse := 1.0
@@ -415,6 +426,29 @@ func _paint() -> void:
 			pulse = 0.75 + 0.25 * sin(_clock * 12.0)
 		text("gamefont_small", _message, Vector2(box.get_center().x, box.end.y - 32 * u), "Center",
 				Color(_message_color, _message_color.a * pulse))
+
+
+# The lifetime record in `area`, two rows: "Lifetime" and the spins over
+# what the wheels have paid and the net (paid less staked), the paid figure
+# cut short before it reaches the net.
+func _paint_record(area: Rect2) -> void:
+	var spins := int(_record.get("lifetime_spins", 0))
+	var staked := int(_record.get("lifetime_staked", 0))
+	var paid := int(_record.get("lifetime_paid", 0))
+	var net := paid - staked
+	var second := area.position.y + RECORD_ROW * u
+	text("gamefont_small", "Lifetime", area.position, "Left", DIM)
+	text("gamefont_small", "%s spin%s" % [_cr(spins), "" if spins == 1 else "s"], Vector2(area.end.x, area.position.y),
+			"Right", TEXT)
+	var net_value := "%s%s Cr" % ["+" if net > 0 else "", _cr(net)]
+	var net_label_right: float = area.end.x - art.text_width("gamefont_small", net_value, u) - 8 * u
+	text("gamefont_small", net_value, Vector2(area.end.x, second), "Right",
+			ACCENT if net > 0 else (Color(1.0, 0.45, 0.35) if net < 0 else TEXT))
+	text("gamefont_small", "Net", Vector2(net_label_right, second), "Right", DIM)
+	text("gamefont_small", "Won", Vector2(area.position.x, second), "Left", DIM)
+	var paid_x: float = area.position.x + art.text_width("gamefont_small", "Won", u) + 10 * u
+	var room: float = net_label_right - art.text_width("gamefont_small", "Net", u) - 16 * u - paid_x
+	text("gamefont_small", fit_text("gamefont_small", "%s Cr" % _cr(paid), room), Vector2(paid_x, second), "Left", TEXT)
 
 
 # The wheel in its bowl, `radius` to its numbers' outer edge, and the ball.

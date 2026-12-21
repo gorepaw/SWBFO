@@ -138,11 +138,15 @@ void test_protocol() {
     rl.unified_standard_ammo = 1234;  // its pools (bug report 189, protocol 145)
     rl.unified_heavy_ammo = -1;
     isync.resolved_loadouts.push_back(rl);
+    // The gambling games' last spins and lifetime records (bug report 196, protocol 146).
+    isync.slot_spin = {7, {6, 6, 5}, 25, 250, 312, 4250, 3380};
+    isync.roulette_spin = {3, 17, "n17", 10, 360, 41, 900, 720};
     const Message decoded_sync = decode(encode(isync));
     const auto* ds = std::get_if<InventorySync>(&decoded_sync);
     CHECK(ds != nullptr && ds->revision == 4 && ds->items.size() == 1 && ds->items[0] == isync.items[0] &&
           ds->loadouts.size() == 1 &&
           ds->resolved_loadouts.size() == 1 && ds->resolved_loadouts[0].name == "Heavy");
+    CHECK(ds != nullptr && ds->slot_spin == isync.slot_spin && ds->roulette_spin == isync.roulette_spin);
     if (ds != nullptr && ds->resolved_loadouts.size() == 1) {
         const Loadout& got = ds->resolved_loadouts[0];
         CHECK(got.unified_standard_ammo == 1234 && got.unified_heavy_ammo == -1);

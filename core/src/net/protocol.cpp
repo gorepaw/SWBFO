@@ -1675,11 +1675,17 @@ struct Encoder {
         for (const uint8_t symbol : m.slot_spin.reels) out.put(symbol);
         out.put(m.slot_spin.bet);
         out.put(m.slot_spin.payout);
+        out.put(m.slot_spin.lifetime_pulls);
+        out.put(m.slot_spin.lifetime_staked);
+        out.put(m.slot_spin.lifetime_paid);
         out.put(m.roulette_spin.serial);
         out.put(m.roulette_spin.pocket);
         out.put_string(m.roulette_spin.spot);
         out.put(m.roulette_spin.stake);
         out.put(m.roulette_spin.payout);
+        out.put(m.roulette_spin.lifetime_spins);
+        out.put(m.roulette_spin.lifetime_staked);
+        out.put(m.roulette_spin.lifetime_paid);
         out.put(uint8_t(std::min<size_t>(m.ship_loadouts.size(), ship_loadout_count)));
         for (size_t i = 0; i < m.ship_loadouts.size() && i < size_t(ship_loadout_count); ++i) {
             const ShipLoadout& lo = m.ship_loadouts[i];
@@ -3184,11 +3190,17 @@ Message decode(std::span<const uint8_t> packet) {
         for (uint8_t& symbol : m.slot_spin.reels) symbol = in.get<uint8_t>();
         m.slot_spin.bet = in.get<int64_t>();
         m.slot_spin.payout = in.get<int64_t>();
+        m.slot_spin.lifetime_pulls = in.get<int64_t>();
+        m.slot_spin.lifetime_staked = in.get<int64_t>();
+        m.slot_spin.lifetime_paid = in.get<int64_t>();
         m.roulette_spin.serial = in.get<uint32_t>();
         m.roulette_spin.pocket = in.get<uint8_t>();
         m.roulette_spin.spot = in.get_string();
         m.roulette_spin.stake = in.get<int64_t>();
         m.roulette_spin.payout = in.get<int64_t>();
+        m.roulette_spin.lifetime_spins = in.get<int64_t>();
+        m.roulette_spin.lifetime_staked = in.get<int64_t>();
+        m.roulette_spin.lifetime_paid = in.get<int64_t>();
         const size_t ships = in.get<uint8_t>();
         if (ships > size_t(ship_loadout_count)) throw PacketError("too many ship loadouts");
         for (size_t i = 0; i < ships; ++i) {
