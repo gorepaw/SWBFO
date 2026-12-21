@@ -1701,6 +1701,99 @@ void test_timers_and_races() {
     std::filesystem::remove_all(dir);
 }
 
+// A timed step whose own Ambush brought its foes: out of time, the quest
+// goes back to the talk, use or place before it, as dying does, and doing
+// that again springs the ambush again. Teach the Ragtags a Lesson's
+// Timeouts named their own steps and AT-ST Destruction's named its own
+// ambush, so running out of time started the step over with its foes gone
+// (taken back with the clock, ambush_lasts) and nobody new: a fresh 10
+// minutes with nothing to fight, over and over.
+void test_timeouts_spring_again() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_timeout_ambush_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "q.ini")
+        << "[quest]\nId = lesson\nTitle = Lesson\n"
+           "[step]\nKind = talk_to\nNpc = Ames\nText = Find Ames\n"
+           "[step]\nKind = kill\nTarget = bully\nCount = 1\nAmbush = bully 1\nTime = 600\nTimeout = 2\n"
+           "TimeoutText = The bully's gone\nText = Beat up the bully\n"
+           "[step]\nKind = talk_to\nNpc = Ames\n"
+           "[quest]\nId = walker\nTitle = Walker\n"
+           "[step]\nKind = kill\nTarget = walker\nCount = 1\n"
+           "[step]\nKind = kill\nTarget = trooper\nCount = 2\nAmbush = trooper 2\nTime = 600\nTimeout = 2\n";
+    QuestBook book;
+    book.load(dir / "q.ini");
+    std::filesystem::remove_all(dir);
+    const QuestDef* lesson = book.find("lesson");
+    const QuestDef* walker = book.find("walker");
+    CHECK(lesson != nullptr && walker != nullptr);
+    if (lesson == nullptr || walker == nullptr) return;
+    // Its Timeout names the ambush step itself: back to the talk before it.
+    CHECK(QuestBook::timeout_step(*lesson, 1) == 0 && QuestBook::death_step(*lesson, 1) == 0);
+    CHECK(QuestBook::springs_again(*lesson, 1) == 0 && QuestBook::springs_again(*lesson, 0) == 0 &&
+          QuestBook::springs_again(*lesson, 2) == 2);
+    // Nothing to go back to before the ambush (a kill): it stays its own.
+    CHECK(QuestBook::timeout_step(*walker, 1) == 1 && QuestBook::springs_again(*walker, 1) == 1);
+
+    const auto held = [](const std::string&) { return 0; };
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *lesson);
+    QuestEffects talked = book.on_talk(journal, "Ames", held);
+    CHECK(journal[0].step == 1 && talked.ambushes.size() == 1);
+    CHECK(book.tick(journal, 100).changed && journal[0].deadline == 700);
+    QuestEffects late = book.tick(journal, 700);
+    CHECK(journal[0].step == 0 && journal[0].deadline == 0);
+    CHECK(!late.notes.empty() && late.notes[0].text == "The bully's gone. Find Ames");
+    CHECK(!book.tick(journal, 2000).changed && journal[0].deadline == 0);  // the clock waits for Ames
+    QuestEffects again = book.on_talk(journal, "Ames", held);
+    CHECK(journal[0].step == 1 && again.ambushes.size() == 1 && again.ambushes[0].ambush.type == "bully");
+    CHECK(book.tick(journal, 2000).changed && journal[0].deadline == 2600);
+
+    // The shipped quests: no clock running out goes back to a step whose
+    // own Ambush (not an escort's) would bring nobody.
+    const auto hubs = repo_root() / "game" / "hubs";
+    int files = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(hubs)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".ini") continue;
+        std::ifstream in(entry.path());
+        std::string line;
+        bool quests = false;
+        while (!quests && std::getline(in, line)) quests = line.starts_with("[quest]");
+        if (!quests) continue;
+        ++files;
+        QuestBook shipped;
+        shipped.load(entry.path());
+        for (const QuestDef& def : shipped.quests()) {
+            for (size_t i = 0; i < def.steps.size(); ++i) {
+                const QuestStep& step = def.steps[i];
+                if (step.time <= 0 || step.kind == QuestStepKind::race) continue;
+                const int back = QuestBook::timeout_step(def, int(i));
+                const bool nobody = back >= 0 && !def.steps[size_t(back)].ambush.empty() &&
+                                    def.steps[size_t(back)].kind != QuestStepKind::escort;
+                if (nobody) {
+                    std::printf("  %s: step %zu's clock goes back to step %d, whose ambush won't spring again\n",
+                                def.id.c_str(), i + 1, back + 1);
+                }
+                CHECK(!nobody);
+            }
+        }
+    }
+    CHECK(files > 10);
+    // Teach the Ragtags a Lesson: each fight, back to Ames Miss'd.
+    QuestBook parks;
+    parks.load(hubs / "themeparks" / "quests" / "corellia.ini");
+    const QuestDef* ragtags = parks.find("ml_teach_ragtags");
+    CHECK(ragtags != nullptr && ragtags->steps[1].time > 0 && ragtags->steps[3].time > 0 &&
+          QuestBook::timeout_step(*ragtags, 1) == 0 && QuestBook::timeout_step(*ragtags, 3) == 2 &&
+          ragtags->steps[0].npc == "Ames Miss'd" && ragtags->steps[2].npc == "Ames Miss'd");
+    // AT-ST Destruction: the reinforcements, back to waiting in the clearing,
+    // which brings them again (out of time or dead).
+    const QuestDef* atst = parks.find("reb_atst_destruction");
+    CHECK(atst != nullptr && atst->steps.size() == 5 && atst->steps[2].kind == QuestStepKind::go_to &&
+          atst->steps[3].ambush.type == "reb_atst_trooper" && QuestBook::timeout_step(*atst, 3) == 2 &&
+          QuestBook::death_step(*atst, 3) == 2);
+}
+
 // The clock through a server: the time left and a race's course reach the
 // client, and a timer out of time starts over.
 void test_server_timers() {
@@ -4462,6 +4555,7 @@ int main() {
     test_war_terminal_queue();
     test_server_event_places();
     test_timers_and_races();
+    test_timeouts_spring_again();
     test_server_timers();
     test_apply_steps();
     test_emote_steps();

@@ -1494,7 +1494,7 @@ int QuestBook::timer_start(const QuestDef& def, int step) {
 int QuestBook::timeout_step(const QuestDef& def, int start) {
     if (start < 0 || start >= int(def.steps.size())) return -1;
     const QuestStep& timer = def.steps[size_t(start)];
-    if (timer.timeout_step >= 0) return timer.timeout_step;
+    if (timer.timeout_step >= 0) return springs_again(def, timer.timeout_step);
     // No Timeout: back to the talk, use or place that set the clock going,
     // to be done again before it runs again (bug report 169: Darklighter
     // Cache's looters, out of time, started their 15 minutes over at once,
@@ -1509,7 +1509,21 @@ int QuestBook::timeout_step(const QuestDef& def, int start) {
             return start - 1;
         }
     }
-    return start;
+    return springs_again(def, start);
+}
+
+int QuestBook::springs_again(const QuestDef& def, int back) {
+    if (back <= 0 || back >= int(def.steps.size())) return back;
+    // A step's own Ambush springs only as it starts: from the step before
+    // it (a talk, a use, a place reached), done again, it springs again.
+    const QuestStep& at = def.steps[size_t(back)];
+    const QuestStep& before = def.steps[size_t(back - 1)];
+    if (!at.ambush.empty() && at.kind != QuestStepKind::escort && before.ambush.empty() &&
+        (before.kind == QuestStepKind::talk_to || before.kind == QuestStepKind::use ||
+         before.kind == QuestStepKind::go_to)) {
+        return back - 1;
+    }
+    return back;
 }
 
 void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffects& effects) const {
@@ -1884,17 +1898,7 @@ int QuestBook::death_step(const QuestDef& def, int step) {
     const int start = timer_start(def, step);
     int back = start >= 0 ? timeout_step(def, start) : !s.ambush.empty() ? step : -1;
     if (back < 0) return -1;
-    // A step's own Ambush springs only as it starts: from the step before
-    // it (a talk, a use, a place reached), done again, it springs again.
-    const QuestStep& at = def.steps[size_t(back)];
-    if (!at.ambush.empty() && at.kind != QuestStepKind::escort) {
-        const QuestStep* before = back > 0 ? &def.steps[size_t(back - 1)] : nullptr;
-        if (before != nullptr && before->ambush.empty() &&
-            (before->kind == QuestStepKind::talk_to || before->kind == QuestStepKind::use ||
-             before->kind == QuestStepKind::go_to)) {
-            return back - 1;
-        }
-    }
+    back = springs_again(def, back);
     // (Back to the very step: nothing would start again, so its foes, count
     // and clock are left as they are.)
     return back == step ? -1 : back;

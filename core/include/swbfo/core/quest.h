@@ -597,8 +597,17 @@ public:
     // before it, which starts the clock again only when it's done again
     // (bug report 169), unless that step is against a clock too; else (a
     // race, a clock on a quest's first step) `start` itself, the clock
-    // started over.
+    // started over. Either way, a step whose own Ambush brought its foes
+    // gives way to the talk, use or place before it (springs_again), as a
+    // death's does: going back to the very step would bring nobody to
+    // fight, and its clock would run out again and again (Teach the
+    // Ragtags a Lesson's Timeout named its own step).
     static int timeout_step(const QuestDef& def, int start);
+    // Where going back to step `back` starts it properly: a step whose own
+    // Ambush springs only as it starts (not an escort's) goes back to the
+    // talk, use or place before it (no ambush of its own), so doing that
+    // again springs the ambush again; any other step is `back` itself.
+    static int springs_again(const QuestDef& def, int back);
     // An event (`name`, with `detail`: what it was about, tags comma-separated,
     // as "pistols,weaponsmith,wp_pistol_d18"): a step naming it counts if its
     // Detail is empty or one of the tags.
