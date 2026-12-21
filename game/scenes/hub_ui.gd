@@ -2607,6 +2607,11 @@ func set_hologram_vitals(id: int, health: float, shield: float) -> void:
 		_holograms.set_vitals(id, health, shield)
 
 
+# How clearly `id`'s hologram is seen, 0..1 (TeamTags.seen_of); 1 with none.
+func hologram_seen(id: int) -> float:
+	return _holograms.seen_of(id) if _holograms != null else 1.0
+
+
 func forget_hologram(id: int) -> void:
 	if _holograms != null:
 		_holograms.forget(id)

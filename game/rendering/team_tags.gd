@@ -297,6 +297,14 @@ func _add_vitals(tag: Dictionary) -> void:
 	tag["shield_ring"] = ring
 
 
+# How clearly `id`'s icon is seen (1: in plain view; 0: the map stands
+# between it and the camera, by the rays update sends): what a player's name
+# tag over it fades by (bug report 202). 1 for one not shown.
+func seen_of(id: int) -> float:
+	var tag: Variant = _tags.get(id)
+	return float((tag as Dictionary).get("seen", 1.0)) if tag != null else 1.0
+
+
 func forget(id: int) -> void:
 	_upright.erase(id)
 	if not _tags.has(id):

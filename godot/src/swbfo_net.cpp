@@ -113,6 +113,7 @@ void describe(godot::Dictionary& out, const core::net::EntityState& entity) {
     out["passive"] = entity.passive;
     out["quiet"] = entity.quiet;
     out["gm"] = entity.gm;  // a Game Master character (docs/GM.md)
+    out["bot"] = entity.bot;  // a bot (a hub's or a match's), not a real player (actor_kind 0): no name tag
     out["pvp_side"] = int64_t(entity.pvp_side);  // the open world's PvP flag (docs/CITY_BATTLES.md): 0..3, -1 none
     out["colors"] = int64_t(entity.colors);  // 0: the look's own colors; else a seed to vary them by
     out["scale"] = double(entity.scale) / 100.0;  // its drawn size (a Tactical Strain companion's smaller)

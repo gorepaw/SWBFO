@@ -153,6 +153,7 @@ var _camera_distance := CAMERA_DISTANCE
 var _camera_sphere := SphereShape3D.new()
 var _first_person := false
 var _ride_vehicle := -1          # the vehicle we're on (-1: none), to see getting on and off
+var _view_from_eyes := false     # the camera at our eyes this frame (_update_camera): our own name tag hidden
 var _view_after_ride := false    # first person again on getting off (getting on a Galaxies vehicle left it)
 var _route: Array[Vector2] = []
 var _look := Vector2.INF
@@ -704,6 +705,7 @@ func step_frame(delta: float) -> void:
 		else:
 			_battle_ui.spawn_requested_flag = false
 			_update_camera(own["position"], delta)
+		_update_own_tag(own)
 		_battle_ui.update_team_tags(_camera, delta, _client.raycast)
 		Bf2Map.animate_powerups(get_tree(), _elapsed)
 		if _pickups != null:
@@ -2812,6 +2814,8 @@ func _update_remotes(own_team: int) -> void:
 	_audience = _hub_ui.gig_audience(_client, _own_performing()) \
 			if _hub_ui != null and _client.get_match().is_empty() else {}
 	var drivers := _vehicle_drivers()
+	var in_match: bool = not _client.get_match().is_empty()
+	_gather_group()
 	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var id: int = remote["id"]
 		seen[id] = true
@@ -2843,7 +2847,6 @@ func _update_remotes(own_team: int) -> void:
 			PlayerAppearance.set_worn_models(_remotes[id], str(remote.get("worn", "")))
 		_pose(_remotes[id], remote, id)
 		_remotes[id]["quiet"] = bool(remote.get("quiet", false))  # (Low Profile: firing doesn't show on radar)
-		var tag := _name_tag(_remotes[id])
 		var friend: bool = own_team >= 0 and _client.is_allied(own_team, int(remote["team"]))
 		# Natives' holograms over their own heads (soldiers': the usual height).
 		var holo_height := float(_remotes[id]["eye_height"]) + 0.65 if int(remote["team"]) == NATIVES_TEAM else 2.25
@@ -2878,12 +2881,8 @@ func _update_remotes(own_team: int) -> void:
 			var side := "alliance" if faction.contains("rebel") else ("empire" if faction.contains("imp") or faction.contains("empire") else "neutral")
 			shown_holo = _hub_ui.show_combat_hologram(id, _remotes[id]["model"], side, friend or own_team < 0, bool(remote["alive"]))
 			_hub_ui.set_hologram_vitals(id, -1.0, -1.0)
-		tag.visible = not shown_holo
-		if tag.visible:
-			var rname := str(remote.get("name", ""))
-			tag.text = rname if rname != "" else "player %d" % id
-			tag.modulate = BattleUI.FRIEND_COLOR if friend else BattleUI.ENEMY_COLOR
-		_gm_tag(_remotes[id], bool(remote.get("gm", false)), holo_height + 0.45)
+		_tag_remote(id, _remotes[id], remote, friend, own_pvp_side, in_match, holo_height, shown_holo, riding)
+		_gm_tag(_remotes[id], bool(remote.get("gm", false)), holo_height + GM_OVER)
 	for id: int in _remotes.keys():
 		if not seen.has(id):
 			(_remotes[id]["model"] as Node).queue_free()
@@ -3070,26 +3069,200 @@ func _update_city_fleet(battle: Dictionary) -> void:
 # its body have been swapped without it). Through a scope it's drawn as big
 # on screen as without one (a fixed-size label isn't made smaller as the view
 # narrows: bug report 184), so it's sized for the zoom each time it's asked for.
+# It's in Battlefront II's HUD font (NAME_FONT), with the drop shadow the HUD
+# draws its text with (a bitmap font has no outline): a second label under
+# it, its "shadow", NAME_SHADOW pixels down and right (bug report 202).
 const TAG_PIXEL_SIZE := 0.0012  # a name tag's and a GM mark's, unzoomed
+const NAME_FONT := "gamefont_small"  # the HUD's own text (Bf2Hud's default)
+# Label pixels: at TAG_PIXEL_SIZE about the HUD's small text at 0.85 of its
+# size (Battlefront's 17-pixel line on a 600-pixel screen, scaled with it).
+const NAME_FONT_SIZE := 26
+const NAME_SHADOW := Vector2(2, -2)
+const NAME_SHADOW_ALPHA := 0.8
+static var _hud_font: Font
+static var _hud_font_looked := false
 
 
 func _name_tag(character: Dictionary) -> Label3D:
 	var tag: Variant = character.get("tag")
+	var pixel := TAG_PIXEL_SIZE / TeamTags.zoom_of(_camera)
 	if is_instance_valid(tag) and tag is Label3D:
-		(tag as Label3D).pixel_size = TAG_PIXEL_SIZE / TeamTags.zoom_of(_camera)
-		return tag
+		var held := tag as Label3D
+		if held.pixel_size != pixel:
+			held.pixel_size = pixel
+			(character["tag_shadow"] as Label3D).pixel_size = pixel
+		return held
+	var font := _name_font()
 	var made := Label3D.new()
-	made.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	made.fixed_size = true
-	made.pixel_size = TAG_PIXEL_SIZE / TeamTags.zoom_of(_camera)
-	made.font_size = 24
-	made.outline_size = 6
-	made.no_depth_test = true
+	var shadow := Label3D.new()
+	for label: Label3D in [made, shadow]:
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.fixed_size = true
+		label.pixel_size = pixel
+		label.font_size = NAME_FONT_SIZE
+		label.no_depth_test = true
+		label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM  # (its foot at its height: names stand over what's under them)
+		label.layers = TeamTags.LAYER  # (drawn over the world: F10 hides it)
+		if font != null:
+			label.font = font
+			label.outline_size = 0
+		else:
+			label.outline_size = 6  # (no Battlefront font exported: Godot's own, outlined)
+	shadow.offset = NAME_SHADOW
+	shadow.modulate = Color(0, 0, 0, NAME_SHADOW_ALPHA)
+	shadow.visible = font != null
+	shadow.render_priority = 0
+	made.render_priority = 1  # (over its shadow)
 	made.position = Vector3.UP * (float(character.get("eye_height", 1.6)) + 0.65)
-	made.layers = TeamTags.LAYER  # (drawn over the world: F10 hides it)
+	made.add_child(shadow)
 	(character["model"] as Node3D).add_child(made)
 	character["tag"] = made
+	character["tag_shadow"] = shadow
 	return made
+
+
+# Battlefront II's HUD font the name tags are drawn in (Bf2Art's, as the
+# HUD's); null if the HUD wasn't exported (Godot's own then).
+func _name_font() -> Font:
+	if _hud_font == null and not _hud_font_looked:
+		_hud_font_looked = true
+		var art: RefCounted = _battle_ui.art() if _battle_ui != null else null
+		if art == null:
+			art = Bf2Art.load_from(HUD_DIR)
+		if art != null and art.has_font(NAME_FONT):
+			_hud_font = art.godot_font(NAME_FONT)
+	return _hud_font
+
+
+# Shows `character`'s name tag reading `text` in `color` at `alpha` (hidden
+# at 0), its foot `height` over its feet and `lift` label pixels above that;
+# hides it if not `shown`. Only what changed is set: a Label3D builds its
+# text's mesh again on any change.
+func _set_name_tag(character: Dictionary, shown: bool, text := "", color := Color.WHITE, alpha := 1.0,
+		height := -1.0, lift := 0.0) -> void:
+	var tag := _name_tag(character)
+	alpha = snappedf(clampf(alpha, 0.0, 1.0), 0.05)  # (in steps: a fade isn't a new mesh every frame)
+	shown = shown and alpha > 0.0
+	if tag.visible != shown:
+		tag.visible = shown
+	if not shown:
+		return
+	var shadow: Label3D = character["tag_shadow"]
+	if tag.text != text:
+		tag.text = text
+		shadow.text = text
+	var tint := Color(color, alpha)
+	if tag.modulate != tint:
+		tag.modulate = tint
+		shadow.modulate = Color(0, 0, 0, NAME_SHADOW_ALPHA * alpha)
+	var at := Vector3.UP * (height if height >= 0.0 else float(character.get("eye_height", 1.6)) + 0.65)
+	if not tag.position.is_equal_approx(at):
+		tag.position = at
+	var raised := Vector2(0.0, lift)
+	if tag.offset != raised:
+		tag.offset = raised
+		shadow.offset = raised + NAME_SHADOW
+
+
+# Real players' names over their heads (bug report 202): every other
+# player's, not a bot's (a hub's or a match's), a native's, the world's
+# people's or a creature's. Over their hologram, and over a GM's mark;
+# faded out past NAME_FULL_RANGE to NAME_RANGE (farther through a scope, by
+# its zoom), and with their hologram as walls hide it (TeamTags' rays). None
+# over the dead, a cloaked player (camouflaged, seen by us all the same) or
+# a city battle's spectator.
+const NAME_FULL_RANGE := 45.0  # m
+const NAME_RANGE := 65.0       # m
+const NAME_GAP := 4.0          # label pixels between a hologram's top and the name's foot
+const NAME_OVER_GM := 22.0     # label pixels more over a GM's mark (its 30-pixel "GM", centered)
+const GM_OVER := 0.45          # m a GM's mark stands over a soldier's hologram height
+const NAME_FRIEND := Color(0.45, 0.95, 0.45)   # grouped with you, or on your PvP side
+const NAME_NEUTRAL := Color(0.95, 0.93, 0.85)  # anyone else in the open world
+var _tag_group := {}  # entity ids grouped with us, this frame (_gather_group)
+
+
+static func is_real_player(remote: Dictionary) -> bool:
+	return int(remote.get("look", 0)) == 0 and int(remote.get("actor_kind", 0)) == 0 \
+			and not bool(remote.get("bot", false)) and int(remote.get("team", -1)) != NATIVES_TEAM
+
+
+func _gather_group() -> void:
+	_tag_group.clear()
+	if _client == null or not _client.has_method("get_group"):
+		return
+	for member: Dictionary in ClientLists.dict(_client, &"get_group").get("members", []):
+		if int(member.get("entity", 0)) != 0:
+			_tag_group[int(member["entity"])] = true
+
+
+# The color real player `remote`'s name is in, null for none: in a match, a
+# teammate's in your side's blue, as their insignia (an enemy's is only their
+# insignia, as in Battlefront II); in the open world red flagged for PvP
+# against you, green grouped with you or on your side, else white.
+func _player_name_color(id: int, remote: Dictionary, friend: bool, own_pvp_side: int, in_match: bool) -> Variant:
+	if in_match:
+		return BattleUI.FRIEND_COLOR if friend else null
+	var side := int(remote.get("pvp_side", -1))
+	if side >= 0 and own_pvp_side >= 0 and side != own_pvp_side:
+		return BattleUI.ENEMY_COLOR
+	if friend or _tag_group.has(id) or (side >= 0 and side == own_pvp_side):
+		return NAME_FRIEND
+	return NAME_NEUTRAL
+
+
+# Remote `id`'s name tag this frame (`character` its body, `remote` its
+# state): a real player's as above; anyone else's (a bot, a native) only
+# where no hologram marks them, as ever, in their side's color.
+func _tag_remote(id: int, character: Dictionary, remote: Dictionary, friend: bool, own_pvp_side: int,
+		in_match: bool, holo_height: float, shown_holo: bool, riding: bool) -> void:
+	var rname := str(remote.get("name", ""))
+	var color: Variant = _player_name_color(id, remote, friend, own_pvp_side, in_match) \
+			if is_real_player(remote) and rname != "" else null
+	if color == null:
+		_set_name_tag(character, not shown_holo, rname if rname != "" else "player %d" % id,
+				BattleUI.FRIEND_COLOR if friend else BattleUI.ENEMY_COLOR)
+		return
+	if not bool(remote.get("alive", true)) or bool(remote.get("ghost", false)) or _cloaked.has(id):
+		_set_name_tag(character, false)
+		return
+	var zoom := TeamTags.zoom_of(_camera)
+	var model: Node3D = character["model"]
+	var distance := 0.0
+	if _camera != null and is_instance_valid(_camera) and model.is_inside_tree():
+		distance = _camera.global_position.distance_to(model.global_position + Vector3.UP * holo_height)
+	# Over their hologram (sized by its distance, as TeamTags sizes it), its
+	# foot at holo_height; riding, their vehicle wears it, so over their head.
+	var holo := shown_holo and not riding
+	var height := holo_height + clampf(distance * TeamTags.SIZE_PER_METER, TeamTags.MIN_SIZE, TeamTags.MAX_SIZE) / zoom \
+			if holo else float(character.get("eye_height", 1.6)) + 0.65
+	var lift := NAME_GAP
+	if bool(remote.get("gm", false)):
+		height = maxf(height, holo_height + GM_OVER)
+		lift += NAME_OVER_GM
+	var seen := 1.0
+	if holo:
+		seen = minf(_battle_ui.team_tag_seen(id) if _battle_ui != null else 1.0,
+				_hub_ui.hologram_seen(id) if _hub_ui != null else 1.0)
+	var reach := clampf((NAME_RANGE - distance / zoom) / (NAME_RANGE - NAME_FULL_RANGE), 0.0, 1.0)
+	_set_name_tag(character, true, rname, color, seen * reach, height, lift)
+
+
+# Our own name over our own head, as others see theirs, when the settings
+# ask for it (Show My Name): in third person only (from our eyes it would
+# stand in the view), alive, and not camouflaged or spectating.
+func _update_own_tag(own: Dictionary) -> void:
+	if _own.is_empty() or not is_instance_valid(_own.get("model")):
+		return
+	var own_id: int = _client.get_entity_id() if _client != null else 0
+	var shown := _settings != null and _settings.show_own_name and not _view_from_eyes \
+			and bool(own.get("alive", false)) and not bool(own.get("ghost", false)) and not _cloaked.has(own_id) \
+			and str(own.get("name", "")) != ""
+	if not shown:
+		if _own.has("tag"):
+			_set_name_tag(_own, false)
+		return
+	var in_match: bool = _client != null and not _client.get_match().is_empty()
+	_set_name_tag(_own, true, str(own["name"]), BattleUI.FRIEND_COLOR if in_match else NAME_FRIEND, 1.0, -1.0, NAME_GAP)
 
 
 # A Game Master's mark (docs/GM.md): a gold "GM" over its head, above its
@@ -4081,7 +4254,8 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		# First person (the view key): from its eye point (the seat's, a
 		# gunner's), its pilot looking where it flies, a driver or gunner
 		# where they look.
-		if _first_person and riding.get("node") is Node3D:
+		_view_from_eyes = _first_person and riding.get("node") is Node3D
+		if _view_from_eyes:
 			var node: Node3D = riding["node"]
 			var seats: Array = cls.get("seats", [])
 			var eye: Vector3 = cls.get("eye", Vector3(0, 1.5, 0))
@@ -4128,6 +4302,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 			and ((_first_person and not _own_performing() and not soldier.wants_third_person()) or scoped)
 	if soldier != null:
 		PlayerAppearance.set_first_person(_own, from_eyes)
+	_view_from_eyes = from_eyes
 	if from_eyes:
 		if _bot != "":
 			var own: Dictionary = _client.get_presented()

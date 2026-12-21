@@ -45,6 +45,8 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 	y += 36 * u
 	_toggle(s, Vector2(x, y), "First Person", "first_person", settings.first_person)
 	y += 36 * u
+	_toggle(s, Vector2(x, y), "Show My Name", "show_own_name", settings.show_own_name)
+	y += 36 * u
 	# Low, Medium or High: three stops along the slider.
 	_slider(s, Vector2(x, y), "Lighting", "lighting", settings.lighting_quality / 2.0,
 			Lighting.quality_name(settings.lighting_quality))
@@ -190,6 +192,7 @@ static func click(s: Control, id: String, at: Vector2, settings: Settings) -> bo
 			"aim_assist": settings.aim_assist = not settings.aim_assist
 			"toggle_sprint": settings.toggle_sprint = not settings.toggle_sprint
 			"first_person": settings.first_person = not settings.first_person
+			"show_own_name": settings.show_own_name = not settings.show_own_name
 			"fullscreen": settings.fullscreen = not settings.fullscreen
 			"vsync": settings.vsync = not settings.vsync
 			"ground_cover": settings.ground_cover = not settings.ground_cover  # (from the next world loaded)

@@ -145,6 +145,9 @@ var aim_assist := true
 var toggle_sprint := false
 var field_of_view := 65.0    # degrees, vertical
 var first_person := false
+# Your own name over your head as others see theirs (bug report 202), in third
+# person only: from your eyes it would stand in the view.
+var show_own_name := false
 var fullscreen := false
 var vsync := true
 var ground_cover := true     # Galaxies' bushes and grass (SwgFlora); off on a slow machine (trees that stop you stay)
@@ -177,6 +180,7 @@ func load_file() -> void:
 		toggle_sprint = bool(file.get_value("controls_options", "toggle_sprint", toggle_sprint))
 		field_of_view = float(file.get_value("view", "field_of_view", field_of_view))
 		first_person = bool(file.get_value("view", "first_person", first_person))
+		show_own_name = bool(file.get_value("view", "show_own_name", show_own_name))
 		fullscreen = bool(file.get_value("display", "fullscreen", fullscreen))
 		vsync = bool(file.get_value("display", "vsync", vsync))
 		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
@@ -211,6 +215,7 @@ func save_file() -> void:
 	file.set_value("controls_options", "version", CONTROLS_VERSION)
 	file.set_value("view", "field_of_view", field_of_view)
 	file.set_value("view", "first_person", first_person)
+	file.set_value("view", "show_own_name", show_own_name)
 	file.set_value("display", "fullscreen", fullscreen)
 	file.set_value("display", "vsync", vsync)
 	file.set_value("display", "ground_cover", ground_cover)

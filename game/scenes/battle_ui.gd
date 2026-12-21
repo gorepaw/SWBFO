@@ -560,6 +560,11 @@ func set_team_tag_vitals(id: int, health: float, shield: float) -> void:
 		_team_tags.set_vitals(id, health, shield)
 
 
+# How clearly `id`'s insignia is seen, 0..1 (TeamTags.seen_of); 1 with none.
+func team_tag_seen(id: int) -> float:
+	return _team_tags.seen_of(id) if _team_tags != null else 1.0
+
+
 func forget_team_tag(id: int) -> void:
 	if _team_tags != null:
 		_team_tags.forget(id)
