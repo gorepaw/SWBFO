@@ -334,7 +334,7 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
             }
             tile.height.push_back(float(ground.height));
             tile.flags.push_back(uint8_t((open ? walkable_bit : 0) | (in_barrier ? barrier_bit : 0) |
-                                         (edge ? edge_bit : 0)));
+                                         (edge ? edge_bit : 0) | (ground.water ? water_bit : 0)));
             tile.cell.push_back(uint16_t(i));
             probe = ground.height - move_.headroom - move_.step_up;
             if (ground.water) {
@@ -516,6 +516,10 @@ bool NavGrid::walkable(Vec3 point) const {
     return (flags(under(point)) & walkable_bit) != 0;
 }
 
+bool NavGrid::water(Vec3 point) const {
+    return (flags(under(point)) & water_bit) != 0;
+}
+
 bool NavGrid::walkable_between(double x, double z, double low, double high) const {
     const Node node = under({x, high, z});
     return (flags(node) & walkable_bit) != 0 && double(height(node)) >= low;
@@ -608,6 +612,12 @@ bool NavGrid::clear_line(Vec3 a, Vec3 b) const {
         }
         // Not along an edge (but onto one, at b).
         if ((f & edge_bit) && i < steps && !(c.x == cell_at(b).x && c.z == cell_at(b).z)) {
+            return false;
+        }
+        // Water dear: not into it from dry ground (but at b), so a route
+        // over a bridge isn't straightened across the river beside it.
+        if (settings_.water_cost > 1 && (f & water_bit) && !(flags(previous) & water_bit) && i < steps &&
+            !(c.x == cell_at(b).x && c.z == cell_at(b).z)) {
             return false;
         }
         const bool diagonal = c.x != at.x && c.z != at.z;
@@ -707,10 +717,24 @@ bool NavGrid::leads_back(Vec3 from, Vec3 landing, size_t most) const {
 }
 
 std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
-    return route(from, to, nullptr, most);
+    bool ran_out = false;
+    std::vector<Vec3> path = route(from, to, nullptr, most, -1, &ran_out);
+    if (ran_out && settings_.water_cost > 1) {
+        // Water dear, the way round to a bridge can be more than a search
+        // looks at (a Theed street to the far bank, half a town round):
+        // then as water's no dearer than ground, swimming the river, not
+        // standing on its bank for good.
+        bool plain_ran_out = false;
+        std::vector<Vec3> plain = route(from, to, nullptr, most, 1.0, &plain_ran_out);
+        if (!plain_ran_out && !plain.empty()) return plain;
+    }
+    return path;
 }
 
-std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most) const {
+std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most, double water_cost,
+                                 bool* ran_out) const {
+    if (water_cost < 0) water_cost = settings_.water_cost;
+    if (ran_out != nullptr) *ran_out = false;
     if (apart_) {
         throw std::logic_error("NavGrid: no searches on a grid that builds apart");
     }
@@ -827,7 +851,8 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most)
                     return;
                 }
                 const double cost = g + step * ((entered & barrier_bit) ? barrier_cost : 1.0) *
-                                            ((entered & edge_bit) ? settings_.edge_cost : 1.0);
+                                            ((entered & edge_bit) ? settings_.edge_cost : 1.0) *
+                                            ((entered & water_bit) ? water_cost : 1.0);
                 if (cost < nt.g[slot(next)]) {
                     nt.g[slot(next)] = float(cost);
                     nt.parent[slot(next)] = parent;
@@ -1012,6 +1037,8 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most)
             for (Node n = origin; n >= 0; n = tile_of(n).parent[slot(n)]) {
                 points.push_back(point(n));
             }
+        } else if (ran_out != nullptr) {
+            *ran_out = true;
         }
     }
     if (reached && goal_walkable && cell_at(to).x == goal_cell.x && cell_at(to).z == goal_cell.z) {
@@ -1042,7 +1069,8 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most)
     return path;
 }
 
-RoutePlanner::RoutePlanner(const World& world, const Battlefield& field, int threads) : world_(world), field_(field) {
+RoutePlanner::RoutePlanner(const World& world, const Battlefield& field, int threads, const NavGrid::Settings& settings)
+    : world_(world), field_(field), settings_(settings) {
     const size_t count = size_t(std::max(1, threads));
     threads_.reserve(count);
     for (size_t i = 0; i < count; ++i) {
@@ -1151,7 +1179,7 @@ RoutePlanner::Perf RoutePlanner::take_perf() {
 
 void RoutePlanner::work(size_t) {
     // Its own grid, worked out where its searches go.
-    NavGrid grid(world_, field_);
+    NavGrid grid(world_, field_, MoveParams{}, settings_);
     uint32_t forgotten = 0;
     bool tiles_turn = true;  // tiles and routes in turn, when both wait
     for (;;) {

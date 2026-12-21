@@ -701,6 +701,18 @@ Vec3 Bot::city_objective(const GameClient& client, double now) {
     const int side = client.self().pvp_side;
     const Vec3 me = client.predicted().position;
     if (city.posts.empty()) return city.center;
+    // Stood where its walk to the post ends, short of its ring (its middle
+    // too, follow's: behind a wall, up where no way goes): another for a
+    // while, not standing there for good.
+    if (city_post_ >= 0 && size_t(city_post_) < city.posts.size()) {
+        const CityPostState& post = city.posts[size_t(city_post_)];
+        if (const auto end = stood_short(me, post.position + city_offset_);
+            end && horizontal_distance(*end, post.position) > post.radius) {
+            city_post_out_ = city_post_;
+            city_post_out_until_ = now + 60;
+            next_city_post_ = now;
+        }
+    }
     if (city_post_ < 0 || size_t(city_post_) >= city.posts.size() || now >= next_city_post_) {
         // The nearest post its side doesn't hold for sure, or is losing (now
         // and then a farther one, so a side spreads out); else guard one.
@@ -709,6 +721,7 @@ Vec3 Bot::city_objective(const GameClient& client, double now) {
         for (size_t i = 0; i < city.posts.size(); ++i) {
             const CityPostState& post = city.posts[i];
             if (post.owner == side && post.charge >= 1 && !post.contested) continue;
+            if (int(i) == city_post_out_ && now < city_post_out_until_) continue;
             const double distance = horizontal_distance(me, post.position) * (random() < 0.3 ? 0.3 : 1.0);
             if (distance < best_distance) {
                 best_distance = distance;
@@ -724,7 +737,10 @@ Vec3 Bot::city_objective(const GameClient& client, double now) {
                 const double angle = random() * 2 * std::numbers::pi;
                 const Vec3 offset = Vec3{std::cos(angle), 0, std::sin(angle)} * (random() * post.radius * 0.6);
                 const Vec3 spot = post.position + offset;
-                if (!navigation_ || navigation_->walkable_between(spot.x, spot.z, post.position.y - 3, post.position.y + 3)) {
+                // (On dry ground: not in a channel beside the post.)
+                if (!navigation_ ||
+                    (navigation_->walkable_between(spot.x, spot.z, post.position.y - 3, post.position.y + 3) &&
+                     !navigation_->water({spot.x, post.position.y + 3, spot.z}))) {
                     city_offset_ = offset;
                     break;
                 }
@@ -1169,14 +1185,42 @@ void Bot::follow(std::vector<Vec3> path, Vec3 from, Vec3 destination, double now
     // Its spot in the post out of reach (on a ledge, behind a wall): the
     // post's console (or middle) next time, not standing at the nearest
     // place for good.
+    // (A city battle's spot likewise: its post's middle.)
     if (path_.empty() || horizontal_distance(path_.back(), destination) > 3) {
         offset_ = home_;
+        city_offset_ = {};
     }
     corner_ = 0;
     path_goal_ = destination;
     path_from_ = from;
     replan_at_ = now + 4 + random() * 2;
     earliest_plan_ = now + 0.5;
+}
+
+std::optional<Vec3> Bot::stood_short(Vec3 position, Vec3 goal) const {
+    // (Within a couple of meters of its end: a route that only ran out of
+    // ground to look at on a long way is walked on, and planned again.)
+    constexpr double at_end = 2;
+    if (route_asked_ != 0 || path_.empty() || horizontal_distance(path_goal_, goal) > 0.5 ||
+        horizontal_distance(position, path_.back()) > at_end || horizontal_distance(path_.back(), goal) < 0.5) {
+        return std::nullopt;
+    }
+    return path_.back();
+}
+
+void Bot::own_city_grid(const GameClient& client, const World& world) {
+    const CityBattleState& city = *client.city_battle();
+    // (Again for another battle, or once its capital ships are over it.)
+    if (!own_grid_ || own_world_ != &world || horizontal_distance(own_center_, city.center) > 1 ||
+        own_ships_ != client.city_ships().size()) {
+        const Battlefield ground = city_battle_ground(city.center, city.area_radius, client.city_ships());
+        own_grid_ = std::make_shared<NavGrid>(world, ground, MoveParams{}, city_navigation_settings());
+        own_world_ = &world;
+        own_center_ = city.center;
+        own_ships_ = client.city_ships().size();
+        drop_route();
+    }
+    navigation_ = own_grid_;
 }
 
 void Bot::drop_route() {
@@ -1657,6 +1701,10 @@ void Bot::update(GameClient& client, const World& world, double now) {
         return;
     }
 
+    // No grid given it (a player's client's bot, the site's captures): one of
+    // its own. Without, it ran straight at its post, and stood against
+    // Theed's walls jumping.
+    if (in_city && !planner_ && (!navigation_ || navigation_ == own_grid_)) own_city_grid(client, world);
     if (in_city && !city_pilot_chosen_) choose_city_pilot(client, false);  // (its first life)
     if ((in_match || in_city) && client.predicted().vehicle >= 0) {
         ride(client, world, now);  // (a city battle's vehicles too: docs/CITY_BATTLES.md, Part 4)
@@ -2423,9 +2471,32 @@ std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
     // on the ground, a starport's.
     const bool aboard = city && std::any_of(client.city_ships().begin(), client.city_ships().end(),
                                             [&](const CityShip& s) { return s.ship.contains(me.position); });
+    // A city battle's pad out of reach (its route ends where it can't
+    // summon, and it stands there), or not got to in time: another, that
+    // one left alone a good while (it was picked again, the nearest, and
+    // two pilots stood in a corner of the wall round the yard of Theed's
+    // that's in for the rest of the battle).
+    constexpr double pad_shunned = 300;  // s
+    if (city) {
+        std::erase_if(pads_out_of_reach_, [&](const auto& out) { return now >= out.second; });
+        if (pad_ >= 0 && size_t(pad_) < plan->pads.size()) {
+            const ShipPad& pad = plan->pads[size_t(pad_)];
+            const auto end = stood_short(me.position, pad.position);
+            if (now >= pad_until_ ||
+                (end && horizontal_distance(*end, pad.position) >= 0.5 * std::min(pad.half_width, pad.half_length))) {
+                pads_out_of_reach_.push_back({pad.position, now + pad_shunned});
+                pad_ = -1;
+            }
+        }
+    }
     const auto taken = [&](const ShipPad& pad) {
         if (city && (pad.team >= 0) != aboard) return true;
         if (city && pad.team < 0 && !city_pad_in_reach(*client.city_battle(), pad.position)) return true;
+        if (city && std::any_of(pads_out_of_reach_.begin(), pads_out_of_reach_.end(), [&](const auto& out) {
+                return horizontal_distance(out.first, pad.position) < 1 && std::abs(out.first.y - pad.position.y) < 2;
+            })) {
+            return true;
+        }
         // Another side's (a ground pad, Orbital Assault's: its post's holder's; a city ship's hangar's, its side's).
         const int owner = city ? (pad.team >= 0 ? pad.team : team)
                           : pad.post < 0 ? pad.team
@@ -3646,6 +3717,28 @@ BotPlayers::BotPlayers(int count, const World& world, const ClientConfig& base, 
 // late or lost, so it needs none of the players' longer buffer.
 constexpr double bot_interpolation_delay = 0.1;
 
+Battlefield city_battle_ground(Vec3 center, double area_radius, std::span<const CityShip> ships) {
+    Battlefield ground;
+    double reach = area_radius + 60;
+    for (const CityShip& ship : ships) {
+        for (const double x : {ship.ship.box_min.x, ship.ship.box_max.x}) {
+            for (const double z : {ship.ship.box_min.z, ship.ship.box_max.z}) {
+                const Vec3 p = ship.ship.place({x, 0, z});
+                reach = std::max(reach, std::max(std::abs(p.x - center.x), std::abs(p.z - center.z)) + 50);
+            }
+        }
+    }
+    ground.min_x = center.x - reach, ground.max_x = center.x + reach;
+    ground.min_z = center.z - reach, ground.max_z = center.z + reach;
+    return ground;
+}
+
+NavGrid::Settings city_navigation_settings() {
+    NavGrid::Settings settings;
+    settings.water_cost = city_water_cost;
+    return settings;
+}
+
 BotNavigation prepare_bot_navigation(const World& world, const Battlefield& field) {
     BotNavigation out;
     auto grid = std::make_shared<NavGrid>(world, field);
@@ -3694,9 +3787,10 @@ BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& w
     }
 }
 
-void BotPlayers::navigate_on(const Battlefield& field) {
+void BotPlayers::navigate_on(const Battlefield& field, const NavGrid::Settings& settings) {
     field_ = field;
-    navigation_ = std::make_shared<NavGrid>(world_, field);
+    nav_settings_ = settings;
+    navigation_ = std::make_shared<NavGrid>(world_, field, MoveParams{}, settings);
     grids_.assign(1, navigation_);
     for (const auto& player : players_) player->bot.set_navigation(navigation_);
 }
@@ -3740,7 +3834,7 @@ void BotPlayers::plan_routes_apart(int threads) {
     if (!field_ || simulated_clock_ || planner_) {
         return;
     }
-    planner_ = std::make_shared<RoutePlanner>(world_, *field_, threads);
+    planner_ = std::make_shared<RoutePlanner>(world_, *field_, threads, nav_settings_);
     // One grid for all their thinking, its tiles from the planner: around
     // the posts first, where they'll look as soon as they've spawned.
     navigation_->build_apart();
@@ -3762,7 +3856,7 @@ void BotPlayers::think_on(int threads) {
     }
     const bool one_grid = navigation_ && navigation_->builds_apart();
     while (!one_grid && grids_.size() < count) {
-        grids_.push_back(field_ ? std::make_shared<NavGrid>(world_, *field_) : nullptr);
+        grids_.push_back(field_ ? std::make_shared<NavGrid>(world_, *field_, MoveParams{}, nav_settings_) : nullptr);
     }
     for (size_t i = 0; i < players_.size(); ++i) {
         players_[i]->group = i % count;

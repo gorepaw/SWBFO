@@ -53,6 +53,13 @@ public:
         double clearance = 0.15;         // m kept from walls, beyond the body's radius
         double barrier_cost = 4;         // a barrier's cells cost this many times their length
         double edge_cost = 3;            // an edge's cells, likewise
+        // Deep water's cells (swum: World::swim_floor_at), likewise. Over 1,
+        // straight lines between corners don't run into water from dry
+        // ground either (but may end in it), so a route kept to a bridge
+        // isn't straightened across the river. A route out of water costs
+        // the same as ever: a soldier who fell in swims out the nearest way
+        // that leads on. 1 (a match's): water is ground like any other.
+        double water_cost = 1;
         // Degrees under the steepest slope a soldier walks up that a route
         // may take: bots keep off slopes they'd barely climb.
         double slope_margin = 5;
@@ -99,6 +106,9 @@ public:
     bool clear_line(Vec3 a, Vec3 b) const;
     // Whether the surface under feet at `point` is walkable.
     bool walkable(Vec3 point) const;
+    // Whether the surface under feet at `point` is deep water's (swum).
+    bool water(Vec3 point) const;
+    const Settings& settings() const { return settings_; }
     // Whether there's walkable ground at (x, z) between heights low and high
     // (the highest surface up to a step over high).
     bool walkable_between(double x, double z, double low, double high) const;
@@ -149,6 +159,7 @@ private:
     static constexpr int node_bits = 13;  // a tile's surfaces: up to 32 x 32 x 6
     static constexpr uint8_t walkable_bit = 1, barrier_bit = 2, edge_bit = 4;
     static constexpr uint8_t pocket_bit = 8;  // found shut in, no way out to where soldiers came from
+    static constexpr uint8_t water_bit = 16;  // deep water's swim floor
     // A surface: its tile's index, then its own within the tile.
     using Node = int64_t;
 
@@ -186,7 +197,11 @@ private:
     // find_path; with `shut_in`, only whether its first search saw all it
     // could reach without getting there (marking all that a pocket). Each
     // search in at most `most` surfaces (0: Settings::max_expansions).
-    std::vector<Vec3> route(Vec3 from, Vec3 to, bool* shut_in, size_t most = 0) const;
+    // Water's cells cost `water_cost` (below 0: Settings::water_cost). With
+    // `ran_out`, whether it stopped short of a goal it may yet reach: out of
+    // surfaces to look at, not out of places to go.
+    std::vector<Vec3> route(Vec3 from, Vec3 to, bool* shut_in, size_t most = 0, double water_cost = -1,
+                            bool* ran_out = nullptr) const;
 
     const World& world_;
     MoveParams move_;
@@ -219,8 +234,10 @@ private:
 // the tiles it wants, mostly worked out already by the searches.
 class RoutePlanner {
 public:
-    // `world` must outlive the planner. `threads`: workers (at least one).
-    RoutePlanner(const World& world, const Battlefield& field, int threads = 1);
+    // `world` must outlive the planner. `threads`: workers (at least one),
+    // each grid's `settings` those of the grid its routes are for.
+    RoutePlanner(const World& world, const Battlefield& field, int threads = 1,
+                 const NavGrid::Settings& settings = {});
     ~RoutePlanner();
     RoutePlanner(const RoutePlanner&) = delete;
     RoutePlanner& operator=(const RoutePlanner&) = delete;
@@ -270,6 +287,7 @@ private:
 
     const World& world_;
     Battlefield field_;
+    NavGrid::Settings settings_;
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Request> waiting_;

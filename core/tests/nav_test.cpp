@@ -9,8 +9,12 @@
 #include <stdexcept>
 #include <thread>
 
+#include "swbfo/core/bot.h"
+#include "swbfo/core/city_battle.h"
 #include "swbfo/core/conquest.h"
+#include "swbfo/core/galaxy.h"
 #include "swbfo/core/heightfield.h"
+#include "swbfo/core/hub.h"
 #include "swbfo/core/movement.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/world.h"
@@ -656,6 +660,136 @@ void test_tatooine_real_bake_if_present() {
     CHECK(std::hypot(arrived.x - to.x, arrived.z - to.z) < 2.5);
 }
 
+// Meters of a route swum (over deep water, at its swim floor).
+double wet_length(const World& world, const std::vector<Vec3>& path, Vec3 from) {
+    double wet = 0;
+    Vec3 a = from;
+    for (const Vec3& b : path) {
+        const double run = std::hypot(b.x - a.x, b.z - a.z);
+        const int steps = std::max(1, int(run / 0.5));
+        for (int i = 0; i < steps; ++i) {
+            const double t = (i + 0.5) / steps;
+            const Vec3 p{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+            // (What a soldier there stands on: a bridge's deck over it isn't.)
+            if (world.ground_at(p.x, p.z, p.y + 0.5, 0.5).water) wet += run / steps;
+        }
+        a = b;
+    }
+    return wet;
+}
+
+// Deep water dear (a city battle's grids: Settings::water_cost): a route
+// over the bridge rather than across the river, unless the bridge is a long
+// way round; one from in the river out of it; and a river with no way round
+// a search finds swum all the same, not stood on the bank of for good.
+void test_water() {
+    // A river 10 m wide where it's deep (game x -45.5 to -54.5, its bed 3 m
+    // down, banks of 1 in 1), all along the field, its surface at the
+    // ground's height; a bridge over it at z 30 to 34.
+    std::vector<float> heights;
+    for (int row = 0; row < 101; ++row) {
+        for (int column = 0; column < 101; ++column) {
+            const int in = std::min(column - 43, 57 - column);
+            heights.push_back(float(-std::clamp(in, 0, 3)));
+        }
+    }
+    Heightfield ground(101, 1.0, 0, 0, std::move(heights));
+    WaterTable river;
+    river.height = 0;
+    river.outline = {{-42, -1}, {-58, -1}, {-58, 101}, {-42, 101}};
+    river.min_x = -58, river.max_x = -42, river.min_z = -1, river.max_z = 101;
+    ground.set_water({river});
+    MapCollision bridge;
+    add_box(bridge, {-60, -0.3, 30}, {-40, 0.2, 34});
+    World world(ground);
+    world.add_map_collision(bridge);
+    CHECK(world.swim_floor_at(-50, 20).has_value() && !world.swim_floor_at(-30, 20));
+    NavGrid::Settings dear;
+    dear.water_cost = 4;
+    const NavGrid plain(world, open_field());
+    const NavGrid city(world, open_field(), MoveParams{}, dear);
+    const Vec3 from{-30, 0, 20}, to{-70, 0, 20};
+    const Vec3 swimming{-50, *world.swim_floor_at(-50, 20), 20};
+    CHECK(city.water(swimming) && !city.water(from) && city.walkable(swimming));
+    // Water as any ground: straight across it.
+    const auto across = plain.find_path(from, to);
+    CHECK(!across.empty() && near(across.back().x, to.x) && near(across.back().z, to.z));
+    std::printf("water: as ground %.0f m, %.0f swum\n", length(across, from), wet_length(world, across, from));
+    CHECK(wet_length(world, across, from) > 6 && plain.clear_line(from, to));
+    // Dear: over the bridge (a longer way, none of it swum), and no straight
+    // line from the bank into the river; walked, it gets there.
+    const auto bridged = city.find_path(from, to);
+    std::printf("water: dear %.0f m, %.0f swum\n", length(bridged, from), wet_length(world, bridged, from));
+    CHECK(!bridged.empty() && near(bridged.back().x, to.x) && near(bridged.back().z, to.z));
+    CHECK(wet_length(world, bridged, from) < 0.5 && length(bridged, from) > length(across, from) + 5);
+    CHECK(sound(city, bridged, from) && !city.clear_line(from, to));
+    const Vec3 crossed = walk(world, bridged, from, 25);
+    CHECK(std::hypot(crossed.x - to.x, crossed.z - to.z) < 0.6);
+    // In the river: out of it, on to where it's going (swimming there and
+    // climbing the bank).
+    const auto out = city.find_path(swimming, to);
+    CHECK(!out.empty() && near(out.back().x, to.x) && near(out.back().z, to.z));
+    const Vec3 climbed = walk(world, out, swimming, 25);
+    std::printf("water: from the river, %.0f m, ended %.1f m from it\n", length(out, swimming),
+                std::hypot(climbed.x - to.x, climbed.z - to.z));
+    CHECK(std::hypot(climbed.x - to.x, climbed.z - to.z) < 1.0);
+    // Far from the bridge, the way round to it more than a search looks at,
+    // the water dearer still: swum, not ended on the bank (the river's
+    // nearer the goal than anything on this side).
+    NavGrid::Settings short_sighted = dear;
+    short_sighted.water_cost = 20;
+    short_sighted.max_expansions = 1500;
+    const NavGrid hasty(world, open_field(), MoveParams{}, short_sighted);
+    const Vec3 far_from{-30, 0, 90}, far_to{-70, 0, 90};
+    const auto swum = hasty.find_path(far_from, far_to);
+    std::printf("water: far from the bridge, %.0f m, %.0f swum\n", length(swum, far_from), wet_length(world, swum, far_from));
+    CHECK(!swum.empty() && near(swum.back().x, far_to.x) && near(swum.back().z, far_to.z));
+    // ... where one looking further goes round by the bridge.
+    short_sighted.max_expansions = NavGrid::Settings{}.max_expansions;
+    const NavGrid patient(world, open_field(), MoveParams{}, short_sighted);
+    const auto round = patient.find_path(far_from, far_to);
+    CHECK(!round.empty() && near(round.back().x, far_to.x) && wet_length(world, round, far_from) < 0.5);
+}
+
+// Theed's river and channels (bug reports: city battle fighters swimming
+// them): with a city battle's grid, the Rebels' staging point's way to
+// Theed North keeps to the streets and bridges (before, 675 m of its 795
+// swum, along the river). Skipped without Naboo's terrain.
+void test_theed_keeps_dry_if_present() {
+    if (!std::filesystem::exists("game/hubs/galaxy.ini")) {
+        std::printf("theed: no galaxy here, skipped\n");
+        return;
+    }
+    const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
+    const PlanetConfig* naboo = galaxy.find("Naboo");
+    if (naboo == nullptr || !std::filesystem::exists(naboo->bake.string() + ".r32")) {
+        std::printf("theed: no Naboo terrain here, skipped\n");
+        return;
+    }
+    const HubConfig hub = load_hub(naboo->hub);
+    const auto theed = std::find_if(hub.towns.begin(), hub.towns.end(), [](const HubTown& t) { return t.name == "Theed"; });
+    CHECK(theed != hub.towns.end());
+    if (theed == hub.towns.end()) return;
+    const auto world = load_world(naboo->bake);
+    const Vec3 center{theed->center.x, world->terrain().height_at(theed->center.x, theed->center.z), theed->center.z};
+    const CityPostPlan plan = plan_city_posts(*world, theed->name, center, theed->radius, 0, {}, theed->battle_posts,
+                                              theed->battle_staging);
+    const Battlefield ground = city_battle_ground(center, city_area_radius(theed->radius), {});
+    const NavGrid grid(*world, ground, MoveParams{}, city_navigation_settings());
+    // The staging point by Theed's south bank (-5194 3854), and Theed North.
+    const Vec3 from = plan.staging[3];
+    const auto north = std::find_if(plan.posts.begin(), plan.posts.end(), [](const CommandPost& p) {
+        return std::abs(p.position.x - 5267.8) < 1 && std::abs(p.position.z - 4608.6) < 1;
+    });
+    CHECK(std::abs(from.x - 5194.3) < 1 && north != plan.posts.end());
+    if (north == plan.posts.end()) return;
+    const auto path = grid.find_path(from, north->position);
+    const double swum = wet_length(*world, path, from);
+    std::printf("theed: Rebel staging to Theed North, %.0f m, %.0f swum\n", length(path, from), swum);
+    CHECK(!path.empty() && std::hypot(path.back().x - north->position.x, path.back().z - north->position.z) < 1);
+    CHECK(swum < 30);
+}
+
 } // namespace
 
 // A grid that builds apart (the one a battle's bots think with, on a few
@@ -756,5 +890,7 @@ int main() {
     test_pit();
     test_planet_scale_open_terrain();
     test_tatooine_real_bake_if_present();
+    test_water();
+    test_theed_keeps_dry_if_present();
     return swbfo::test::finish("nav_test");
 }

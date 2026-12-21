@@ -337,24 +337,10 @@ void Hub::start_city_bots() {
     auto bots = std::make_unique<CityBots>();
     bots->players = std::make_unique<BotPlayers>(configs, world_, base, [this] { return network_.open_client(); },
                                                  config_.bot_skill);
-    // Their ground: the battle's area (and a little round it), and out past
-    // its capital ships' hulls (C9: pilots walk their own hangars' decks,
-    // boarders the others' ships). Kilometres across: their searches are
-    // capped (city_route_budget).
-    Battlefield ground;
+    // Their ground (city_battle_ground), deep water dear on it.
+    Battlefield ground = city_battle_ground(setup.center, setup.area_radius, server_.city_ships());
     ground.name = setup.town_name + " battle";
-    double reach = setup.area_radius + 60;
-    for (const CityShip& ship : server_.city_ships()) {
-        for (const double x : {ship.ship.box_min.x, ship.ship.box_max.x}) {
-            for (const double z : {ship.ship.box_min.z, ship.ship.box_max.z}) {
-                const Vec3 p = ship.ship.place({x, 0, z});
-                reach = std::max(reach, std::max(std::abs(p.x - setup.center.x), std::abs(p.z - setup.center.z)) + 50);
-            }
-        }
-    }
-    ground.min_x = setup.center.x - reach, ground.max_x = setup.center.x + reach;
-    ground.min_z = setup.center.z - reach, ground.max_z = setup.center.z + reach;
-    bots->players->navigate_on(ground);
+    bots->players->navigate_on(ground, city_navigation_settings());
     // In the hub's own loop (links that don't stand alone: tests), its clock
     // is theirs: a slow pass caught them up by the real seconds it took, and
     // a test runs far faster than that, so they all timed out.

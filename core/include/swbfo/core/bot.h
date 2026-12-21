@@ -10,14 +10,13 @@
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/conquest.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/net/udp.h"
 #include "swbfo/core/vec3.h"
 
 namespace swbfo::core {
 
 class BotSeats;
-class NavGrid;
-class RoutePlanner;
 class World;
 struct VehicleClass;
 
@@ -40,6 +39,18 @@ std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Ba
 // point of its bounds.
 inline constexpr double city_mark_range = 3000;
 std::optional<std::pair<int, Vec3>> city_ship_mark(const GameClient& client, Vec3 from, double range = city_mark_range);
+
+// A city battle's bots' ground (docs/CITY_BATTLES.md): the battle's area
+// (and a little round it), and out past its capital ships' hulls (C9: pilots
+// walk their own hangars' decks, boarders the others' ships). Kilometres
+// across: their searches are capped.
+Battlefield city_battle_ground(Vec3 center, double area_radius, std::span<const CityShip> ships);
+// How they route over it: deep water this many times as dear as ground, so
+// they keep to Theed's bridges and banks rather than swim its river and
+// channels (a soldier swims at half its run, and can't sprint), yet one
+// that falls in still swims out.
+inline constexpr double city_water_cost = 4;
+NavGrid::Settings city_navigation_settings();
 
 // Each destructible's firing spot for boarders landed on its ship's deck (a
 // system inside a capital ship; none for the rest): worked out once for a
@@ -216,6 +227,8 @@ public:
     int objective() const { return objective_; }
     // The vehicle (id) it's going to get into, or 0.
     uint32_t vehicle() const { return vehicle_; }
+    // Whether it flies this life (a pilot: Orbital Assault's, a city battle's).
+    bool pilot() const { return pilot_; }
     // The health or ammo droid (index into the battlefield's powerups) it's
     // going to, or -1.
     int powerup() const { return powerup_; }
@@ -332,6 +345,14 @@ private:
     size_t route_budget_ = 0;
     // Takes a route to `destination` planned from `from` as the one it follows.
     void follow(std::vector<Vec3> path, Vec3 from, Vec3 destination, double now);
+    // Standing at the end of its route to `goal` (planned for it, and worked
+    // out), which ends short of it: where that is (the nearest place to it
+    // a walk reaches). Else none.
+    std::optional<Vec3> stood_short(Vec3 position, Vec3 goal) const;
+    // In a city battle with no grid given it (a player's client's bot: the
+    // site's captures), one of its own over the battle's ground
+    // (city_battle_ground), its routes worked out as it thinks.
+    void own_city_grid(const GameClient& client, const World& world);
 
     uint64_t rng_;
     BotSkill skill_;
@@ -380,6 +401,18 @@ private:
     bool city_pilot_chosen_ = false;  // this life's choose_city_pilot made
     double next_city_post_ = 0;
     Vec3 city_offset_;             // where in it
+    int city_post_out_ = -1;       // a post no walk reaches (stood short of its ring), or -1
+    double city_post_out_until_ = 0;  // ... not gone for again until then
+    // City battles' pads found out of reach (no route ends where it summons:
+    // one of Theed's planned in a walled yard), or not got to in time: not
+    // gone for again until then. (Before, the nearest pad was picked again
+    // each time it gave up on it, and two pilots stood in a corner of the
+    // yard's wall for the rest of the battle.)
+    std::vector<std::pair<Vec3, double>> pads_out_of_reach_;
+    std::shared_ptr<const NavGrid> own_grid_;  // own_city_grid's
+    const World* own_world_ = nullptr;         // ... over this world
+    Vec3 own_center_;                          // ... and battle
+    size_t own_ships_ = 0;                     // ... and its capital ships
     std::shared_ptr<const NavGrid> navigation_;
     std::vector<Vec3> path_;
     size_t corner_ = 0;
@@ -479,8 +512,9 @@ public:
     void think_on(int threads);
     // Outside a match (a city battle's bots, docs/CITY_BATTLES.md): the
     // ground they walk and route over, `field`'s (the battle's area), as a
-    // match's bots do theirs. Call before plan_routes_apart and think_on.
-    void navigate_on(const Battlefield& field);
+    // match's bots do theirs, routed with `settings` (a city battle's:
+    // city_navigation_settings). Call before plan_routes_apart and think_on.
+    void navigate_on(const Battlefield& field, const NavGrid::Settings& settings = {});
     void update(double now);
     void disconnect();
     // A player taking a bot's place (a battle of their queue already going):
@@ -534,6 +568,7 @@ private:
     std::shared_ptr<Thinkers> thinkers_;
     const World& world_;
     std::optional<Battlefield> field_;           // the battlefield's (for grids of the thinking threads')
+    NavGrid::Settings nav_settings_;             // ... and how they route (navigate_on's)
     std::shared_ptr<BotSeats> seats_;
     std::shared_ptr<RoutePlanner> planner_;
     std::vector<std::shared_ptr<const NavGrid>> grids_;  // each thinking thread's (the first: navigation_)

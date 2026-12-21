@@ -3118,7 +3118,141 @@ void test_hub_shuttleports() {
     std::filesystem::remove_all(dir);
 }
 
+// A player's client's bot in a city battle (game/tools/site_screens.gd's
+// captures drive one), given no grid: where it ends up after `seconds`
+// from `start`, the nearest it came to `watch`, and whether it flew.
+struct CityBotRun {
+    Vec3 end;
+    double nearest = 1e9;  // to `watch`
+    bool pilot = false;
+    bool flew = false;
+};
+CityBotRun run_city_bot(const World& world, std::vector<CommandPost> posts, std::vector<ShipPad> pads, Vec3 start,
+                        Vec3 watch, double seconds, bool pilot) {
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    for (const char* name : {"all_fly_xwing_sc", "imp_fly_tiefighter_sc", "rep_fly_arc170fighter_sc",
+                             "cis_fly_droidfighter_sc"}) {  // each side's ship (Part 5)
+        VehicleClass v;
+        v.name = name;
+        v.label = name;
+        v.kind = VehicleKind::flyer;
+        v.max_health = 600;
+        v.bounds_min = {-4, -1, -5};
+        v.bounds_max = {4, 2, 5};
+        config.world_vehicles.push_back(v);
+    }
+    GameServer server{server_link, world, config, &store};
+    server.set_world_pads(std::move(pads));
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    GameClient ann{link, world, ClientConfig{.server = server_at, .name = "Ann", .world_vehicles = config.world_vehicles}};
+    double now = 0;
+    std::optional<Bot> bot;
+    CityBotRun out;
+    const auto run = [&](double s) {
+        for (const double end = now + s; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            if (bot) bot->update(ann, world, now);
+            ann.update(now);
+            if (bot) {
+                const Vec3 at = ann.predicted().position;
+                out.nearest = std::min(out.nearest, std::hypot(at.x - watch.x, at.z - watch.z));
+            }
+            out.flew = out.flew || ann.predicted().vehicle >= 0;
+        }
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.area_radius = 150;
+    setup.tickets = 50;
+    setup.bleed = 0;
+    setup.abandon_after = 1e9;
+    setup.posts = std::move(posts);
+    server.start_city_battle(setup);
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(0.5);
+    ann.request_spawn(0, int(setup.posts.size()));  // (its staging point)
+    run(0.5);
+    MoveState s = *server.state_of(ann.entity_id());
+    s.position = start;
+    s.velocity = {};
+    server.set_state(ann.entity_id(), s);
+    run(0.5);
+    CHECK(ann.player_status().pvp_side == 0 && server.alive(ann.entity_id()));
+    // A bot that flies this life, or not, as asked (a quarter of them fly).
+    for (uint64_t seed = 1; seed < 200; ++seed) {
+        bot.emplace(seed);
+        bot->update(ann, world, now);
+        if (bot->pilot() == pilot) break;
+    }
+    out.pilot = bot->pilot();
+    run(seconds);
+    out.end = ann.predicted().position;
+    return out;
+}
+
+void test_client_bot_city_routes() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    MapCollision walls;
+    const auto box = [&](Vec3 low, Vec3 high) {
+        const auto corner = [&](int i) {
+            return Vec3{i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z};
+        };
+        const int faces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+        for (const auto& f : faces) {
+            walls.triangles.push_back({corner(f[0]), corner(f[2]), corner(f[1])});
+            walls.triangles.push_back({corner(f[0]), corner(f[3]), corner(f[2])});
+        }
+    };
+    // A wall across the way from where Ann stands to the post past it.
+    box({10, 0, -25}, {12, 5, 25});
+    // A yard walled all round, no way in (Theed's starport's, by the pad
+    // planned in it), its middle at (-60, 60).
+    box({-76, 0, 44}, {-44, 5, 46});
+    box({-76, 0, 74}, {-44, 5, 76});
+    box({-76, 0, 44}, {-74, 5, 76});
+    box({-46, 0, 44}, {-44, 5, 76});
+    World world{ground};
+    world.add_map_collision(walls);
+    const Vec3 start{-10, 0, 0};
+
+    // Its post past the wall: round it, into the post's ring (it ran
+    // straight at the wall and stood against it, jumping).
+    const CityBotRun fighter = run_city_bot(world, {post_at(40, 0)}, {}, start, {40, 0, 0}, 40, false);
+    std::printf("  client bot: to a post past a wall, came within %.1f m (ended at %.1f %.1f)\n", fighter.nearest,
+                fighter.end.x, fighter.end.z);
+    CHECK(!fighter.pilot && fighter.nearest < 8);
+
+    // Its post in the yard (nearest), another out in the open: there, not
+    // standing at the yard's wall for good.
+    const CityBotRun walled = run_city_bot(world, {post_at(-60, 60), post_at(-10, -100)}, {}, start, {-10, 0, -100}, 90, false);
+    std::printf("  client bot: its post walled in, came within %.1f m of the other\n", walled.nearest);
+    CHECK(walled.nearest < 8);
+
+    // A pilot: the nearest pad in the yard, another out in the open. To that
+    // one (and up in its ship there), not standing at the yard's wall.
+    ShipPad yard;
+    yard.position = {-60, 0, 60};
+    yard.half_width = 10;
+    yard.half_length = 10.5;
+    yard.radius = std::hypot(10, 10.5);
+    ShipPad open = yard;
+    open.position = {-10, 0, -90};
+    const CityBotRun pilot = run_city_bot(world, {post_at(40, 0)}, {yard, open}, start, open.position, 120, true);
+    std::printf("  client bot: a pilot, its nearest pad walled in: came within %.1f m of the other, %s\n", pilot.nearest,
+                pilot.flew ? "and flew" : "never flew");
+    CHECK(pilot.pilot && (pilot.nearest < 5 || pilot.flew));
+    CHECK(std::hypot(pilot.end.x + 60, pilot.end.z - 60) > 25 || pilot.flew);
+}
+
 int main() {
+    test_client_bot_city_routes();
     test_flag_rules();
     test_battle_rules();
     test_spawn_spots();
