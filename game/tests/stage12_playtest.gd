@@ -26,6 +26,15 @@ var _shot := 0
 var _ride_from := Vector3.ZERO
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+const SYNC_WAIT_MS := 30000
+var _started_at := 0  # ms: when the first frame ran
+var _step_at := 0  # ms: when the current step began
+
+
 func _initialize() -> void:
 	_phase_name = OS.get_environment("SWBFO_PHASE")
 	_shots = OS.get_environment("SWBFO_SHOTS")
@@ -54,10 +63,13 @@ func _process(_delta: float) -> bool:
 	if _session == null:
 		return false
 	_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
+		_step_at = _started_at
 	var client: Object = _session.get_client()
 	if client == null or not client.is_spawned():
-		if _frames > 900:
-			_fail("the character did not spawn")
+		if _gave_up(client) or Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS:
+			_fail("the character did not spawn" + _status_note(client))
 		return false
 	if _phase_name == "create":
 		if _frames > 60:
@@ -66,6 +78,7 @@ func _process(_delta: float) -> bool:
 		return false
 	var spec: Dictionary = client.get_specialist()
 	var waited := _frames - _step_frame
+	var waited_ms := Time.get_ticks_msec() - _step_at
 	match _step:
 		0:
 			# The seeded datapad and levels arrive.
@@ -73,14 +86,14 @@ func _process(_delta: float) -> bool:
 				print("play: %d companions, %d abilities: %s" % [(spec["companions"] as Array).size(),
 						(spec.get("abilities", []) as Array).size(), _ids(spec.get("abilities", []))])
 				_next()
-			elif waited > 600:
+			elif waited_ms > SYNC_WAIT_MS:
 				_fail("no seeded datapad arrived: %s" % [spec.keys()])
 		1:
 			if "ch_tame" in _ids(spec.get("abilities", [])):
 				print("play: learned; abilities %s" % [_ids(spec.get("abilities", []))])
 				_summon(client, spec, "bantha")
 				_next()
-			elif waited > 300:
+			elif waited_ms > SYNC_WAIT_MS:
 				_fail("Creature Handler's abilities didn't unlock: %s" % [_ids(spec.get("abilities", []))])
 		2:
 			if int(spec.get("companion_entity", 0)) != 0:
@@ -90,13 +103,13 @@ func _process(_delta: float) -> bool:
 					_screenshot("bantha companion")
 					client.specialist(DISMISS, "", 0, Vector3.ZERO, 0, 0, "")
 					_next()
-			elif waited > 300:
+			elif waited_ms > SYNC_WAIT_MS:
 				_fail("the bantha wasn't fielded")
 		3:
 			if int(spec.get("active_companion", 0)) == 0 and waited > 30:
 				_summon(client, spec, "droid_r2")
 				_next()
-			elif waited > 300:
+			elif waited_ms > SYNC_WAIT_MS:
 				_fail("the bantha wasn't dismissed")
 		4:
 			if int(spec.get("companion_entity", 0)) != 0:
@@ -104,7 +117,7 @@ func _process(_delta: float) -> bool:
 					_screenshot("R2 companion")
 					client.specialist(DISMISS, "", 0, Vector3.ZERO, 0, 0, "")
 					_next()
-			elif waited > 300:
+			elif waited_ms > SYNC_WAIT_MS:
 				_fail("the R2 unit wasn't fielded (companion cooldown?) %s" % [spec.get("companion_cooldown", 0)])
 		5:
 			if waited == 30:
@@ -125,7 +138,7 @@ func _process(_delta: float) -> bool:
 				_ride_from = client.get_presented()["position"]
 				print("play: riding vehicle %d" % int(client.get_presented()["vehicle"]))
 				_next()
-			elif waited > 400:
+			elif waited_ms > SYNC_WAIT_MS:
 				_fail("the bantha mount wasn't called")
 		6:
 			if waited == 60:
@@ -208,6 +221,7 @@ func _face_entity(client: Object, entity: int) -> bool:
 func _next() -> void:
 	_step += 1
 	_step_frame = _frames
+	_step_at = Time.get_ticks_msec()
 
 
 func _screenshot(what: String) -> void:
@@ -239,3 +253,14 @@ func _remove_db() -> void:
 	for suffix in ["", "-wal", "-shm"]:
 		if FileAccess.file_exists(_db + suffix):
 			DirAccess.remove_absolute(_db + suffix)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

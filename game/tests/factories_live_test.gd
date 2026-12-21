@@ -23,6 +23,16 @@ var _pistol := ""
 var _dish := ""
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+const RUN_WAIT_MS := 300000  # from the spawn to the end
+const SYNC_WAIT_MS := 30000
+var _started_at := 0  # ms: when the first frame ran
+var _spawned_at := 0  # ms: when the client spawned
+
+
 func _initialize() -> void:
 	_db = ProjectSettings.globalize_path("res://factories_live_temp.sqlite")
 	_remove_db()
@@ -56,12 +66,19 @@ func _chosen() -> Dictionary:
 
 func _process(_delta: float) -> bool:
 	_frames += 1
-	if _frames > 12000:
-		_fail("timed out at step %d" % _step)
-		return true
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
 	var client: Object = _session.get_client()
 	if client == null or not client.is_spawned():
+		if _gave_up(client) or Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS:
+			_fail("not spawned" + _status_note(client))
+			return true
 		return false
+	if _spawned_at == 0:
+		_spawned_at = Time.get_ticks_msec()
+	if Time.get_ticks_msec() - _spawned_at > RUN_WAIT_MS:
+		_fail("timed out at step %d" % _step)
+		return true
 	if _wait > 0:
 		_wait -= 1
 		return false
@@ -76,7 +93,7 @@ func _process(_delta: float) -> bool:
 				if _dish == "" and str(info["profession"]) == "chef":
 					_dish = id
 			if _pistol == "" or _dish == "":
-				if _frames > 600:
+				if Time.get_ticks_msec() - _spawned_at > SYNC_WAIT_MS:
 					_fail("the panel has no schematics (hub_ui.set_crafting)")
 					return true
 				return false
@@ -188,3 +205,14 @@ func _remove_db() -> void:
 	for suffix in ["", "-wal", "-shm"]:
 		if FileAccess.file_exists(_db + suffix):
 			DirAccess.remove_absolute(_db + suffix)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

@@ -21,6 +21,15 @@ var _phase_frames := 0
 var _rounds := 0
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+const SYNC_WAIT_MS := 30000
+var _started_at := 0  # ms: when the first frame ran
+var _phase_at := 0  # ms: when the current phase began
+
+
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	_shot = args[0] if args.size() > 0 else ""
@@ -45,13 +54,16 @@ func _initialize() -> void:
 
 func _process(_delta: float) -> bool:
 	_phase_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
+		_phase_at = _started_at
 	var client: Object = _session.get_client()
 	var hub_ui: Node = _session.get("_hub_ui")
 	match _phase:
 		"join":
 			if client == null or not client.is_spawned() or client.get_character_loadouts().is_empty():
-				if _phase_frames > 900:
-					return _fail("never spawned with a loadout")
+				if _gave_up(client) or Time.get_ticks_msec() - _phase_at > SPAWN_WAIT_MS:
+					return _fail("never spawned with a loadout" + _status_note(client))
 				return false
 			if _phase_frames < 120:  # settled: the loading screen gone, the weapons in
 				return false
@@ -122,11 +134,12 @@ func _save(name: String) -> void:
 func _next(phase: String) -> void:
 	_phase = phase
 	_phase_frames = 0
+	_phase_at = Time.get_ticks_msec()
 
 
-# Not yet: false (wait on), or failing after 5 s.
+# Not yet: false (wait on), or failing after SYNC_WAIT_MS.
 func _wait(why: String) -> bool:
-	if _phase_frames > 300:
+	if Time.get_ticks_msec() - _phase_at > SYNC_WAIT_MS:
 		return _fail(why)
 	return false
 
@@ -150,3 +163,14 @@ func _cleanup(code: int) -> void:
 		_session = null
 	_remove_db()
 	quit(code)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

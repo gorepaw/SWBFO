@@ -13,6 +13,13 @@ var _saved_app := '{"height":0.95,"colors":{"index_color_1":4}}'
 var _frames := 0
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+var _started_at := 0  # ms: when the first frame ran
+
+
 func _initialize() -> void:
 	if not ClassDB.class_exists("SwbfoCharacterStore"):
 		printerr("FAIL: SwbfoCharacterStore not registered")
@@ -132,10 +139,12 @@ func _process(_delta: float) -> bool:
 	if _session == null:
 		return false
 	_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
 	var client: Object = _session.get_client()
 	if client == null or not client.is_spawned():
-		if _frames >= 120:
-			printerr("FAIL: Chewtest did not spawn within 120 frames")
+		if _gave_up(client) or Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS:
+			printerr("FAIL: Chewtest did not spawn" + _status_note(client))
 			_session.leave_session()
 			_session.queue_free()
 			quit(1)
@@ -164,3 +173,14 @@ func _process(_delta: float) -> bool:
 	print("stage3_test: all passed")
 	quit(0)
 	return true
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

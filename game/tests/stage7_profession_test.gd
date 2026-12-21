@@ -24,6 +24,14 @@ var _phase := "screen"
 var _phase_frames := 0
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+var _started_at := 0  # ms: when the first frame ran
+var _phase_at := 0  # ms: when the current phase began
+
+
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	_shot = args[0] if args.size() > 0 else ""
@@ -101,9 +109,17 @@ func _initialize() -> void:
 
 func _process(_delta: float) -> bool:
 	_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
+		_phase_at = _started_at
 	_phase_frames += 1
 	match _phase:
 		"screen":
+			if _screen == null:
+				# (A failed assert stopped _initialize before the screen was made.)
+				printerr("FAIL: stage7_profession_test's setup failed (see the error above)")
+				quit(1)
+				return true
 			if _phase_frames == 2:  # the trainer has drawn: out of the planner's way for the shot
 				for child in root.get_children():
 					if child is TrainerScreen:
@@ -137,8 +153,8 @@ func _process(_delta: float) -> bool:
 		"join":
 			var client: Object = _session.get_client()
 			if client == null or not client.is_spawned() or client.get_character_loadouts().is_empty():
-				if _phase_frames > 600:
-					printerr("FAIL: no character loadouts arrived")
+				if _gave_up(client) or Time.get_ticks_msec() - _phase_at > SPAWN_WAIT_MS:
+					printerr("FAIL: no character loadouts arrived" + _status_note(client))
 					_cleanup(1)
 				return false
 			var hub_ui: Node = _session.get("_hub_ui")
@@ -161,6 +177,7 @@ func _process(_delta: float) -> bool:
 func _next(phase: String) -> void:
 	_phase = phase
 	_phase_frames = 0
+	_phase_at = Time.get_ticks_msec()
 
 
 func _start_session() -> void:
@@ -195,3 +212,14 @@ func _cleanup(code: int) -> void:
 		_session = null
 	_remove_db()
 	quit(code)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

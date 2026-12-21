@@ -16,6 +16,15 @@ var _db := ""
 var _frames := 0
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+const SYNC_WAIT_MS := 30000
+var _started_at := 0  # ms: when the first frame ran
+var _spawned_at := 0  # ms: when the client spawned
+
+
 func _initialize() -> void:
 	_db = ProjectSettings.globalize_path("res://place_heights_temp.sqlite")
 	_remove_db()
@@ -37,10 +46,18 @@ func _initialize() -> void:
 
 func _process(_delta: float) -> bool:
 	_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
 	var client: Object = _session.get_client()
-	if client == null or not client.is_spawned() or client.get_workbenches().is_empty():
-		if _frames > 900:
-			_fail("never spawned")
+	if client == null or not client.is_spawned():
+		if _gave_up(client) or Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS:
+			_fail("never spawned" + _status_note(client))
+		return false
+	if _spawned_at == 0:
+		_spawned_at = Time.get_ticks_msec()
+	if client.get_workbenches().is_empty():
+		if Time.get_ticks_msec() - _spawned_at > SYNC_WAIT_MS:
+			_fail("no workbenches arrived")
 		return false
 	var world: Node = _session.get("_world")
 	if world == null or not world.has_meta(SwgCity.PROPS):
@@ -111,3 +128,14 @@ func _cleanup(code: int) -> void:
 		_session = null
 	_remove_db()
 	quit(code)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

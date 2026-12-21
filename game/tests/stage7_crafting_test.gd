@@ -21,6 +21,15 @@ var _phase_frames := 0
 var _phase_sec := 0.0
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+const SYNC_WAIT_MS := 30000
+var _started_at := 0  # ms: when the first frame ran
+var _phase_at := 0  # ms: when the current phase began
+
+
 func _initialize() -> void:
 	DisplayServer.window_set_size(Vector2i(1280, 720))
 	var art := Bf2Art.load_from("res://imported_assets/hud")
@@ -89,6 +98,9 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
+		_phase_at = _started_at
 	_phase_frames += 1
 	_phase_sec += delta
 	match _phase:
@@ -106,8 +118,8 @@ func _process(delta: float) -> bool:
 		"join":
 			var client: Object = _session.get_client()
 			if client == null or not client.is_spawned() or client.get_workbenches().is_empty():
-				if _phase_frames > 600:
-					printerr("FAIL: client did not spawn with workbenches")
+				if _gave_up(client) or Time.get_ticks_msec() - _phase_at > SPAWN_WAIT_MS:
+					printerr("FAIL: client did not spawn with workbenches" + _status_note(client))
 					_cleanup(1)
 				return false
 			var hub_ui: Node = _session.get("_hub_ui")
@@ -121,7 +133,7 @@ func _process(delta: float) -> bool:
 				# (A request sent as she spawns can reach the server before she's alive there: again.)
 				if _phase_frames % 60 == 0:
 					(_session.get("_hub_ui") as Object).extract_scanner(client)
-				if _phase_frames > 240:
+				if Time.get_ticks_msec() - _phase_at > SYNC_WAIT_MS:
 					printerr("FAIL: expected city extraction block notice, got '%s'" % notice)
 					_cleanup(1)
 				return false
@@ -144,8 +156,8 @@ func _process(delta: float) -> bool:
 		"desert_join":
 			var client: Object = _session.get_client()
 			if client == null or not client.is_spawned():
-				if _phase_frames > 600:
-					printerr("FAIL: client did not spawn in desert hub")
+				if _gave_up(client) or Time.get_ticks_msec() - _phase_at > SPAWN_WAIT_MS:
+					printerr("FAIL: client did not spawn in desert hub" + _status_note(client))
 					_cleanup(1)
 				return false
 			# Extracting takes Surveying's licence (docs/PERKS.md): a level-1 perk, free.
@@ -225,6 +237,7 @@ func _process(delta: float) -> bool:
 func _next(phase: String) -> void:
 	_phase = phase
 	_phase_frames = 0
+	_phase_at = Time.get_ticks_msec()
 	_phase_sec = 0.0
 
 
@@ -269,3 +282,14 @@ func _cleanup(code: int) -> void:
 	if _desert_hub != "" and FileAccess.file_exists(_desert_hub):
 		DirAccess.remove_absolute(_desert_hub)
 	quit(code)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

@@ -11,6 +11,13 @@ var _e2e_db := ""
 var _frames := 0
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+var _started_at := 0  # ms: when the first frame ran
+
+
 func _initialize() -> void:
 	var people_dir := "res://imported_assets/terrain/tatooine_city/people/"
 	for stem: String in ["worrt", "kreetle", "womp_rat", "eopie", "cu_pa", "bantha", "dewback",
@@ -45,10 +52,12 @@ func _process(_delta: float) -> bool:
 	if _session == null:
 		return false
 	_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
 	var client: Object = _session.get_client()
 	if client == null or not client.is_spawned():
-		if _frames > 240:
-			printerr("FAIL: Stage5Hunter did not spawn")
+		if _gave_up(client) or Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS:
+			printerr("FAIL: Stage5Hunter did not spawn" + _status_note(client))
 			_cleanup_and_quit(1)
 			return true
 		return false
@@ -78,3 +87,14 @@ func _cleanup_and_quit(code: int) -> void:
 		if _e2e_db != "" and FileAccess.file_exists(_e2e_db + suffix):
 			DirAccess.remove_absolute(_e2e_db + suffix)
 	quit(code)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]

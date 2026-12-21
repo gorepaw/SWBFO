@@ -27,6 +27,17 @@ var _shot := 0
 var _swum := 0  # frames swimming in a row
 
 
+# How long each wait may take, timed rather than counted in frames: the hosted
+# solo server populates all 11 planets before it lets the client in, which can
+# take a minute, and a frame count ran out first.
+const SPAWN_WAIT_MS := 240000
+const SYNC_WAIT_MS := 30000
+const TRAVEL_WAIT_MS := 120000
+const ALL_WAIT_MS := 600000
+var _started_at := 0  # ms: when the first frame ran
+var _phase_at := 0  # ms: when the current phase began
+
+
 func _initialize() -> void:
 	_shots = OS.get_environment("SWBFO_SHOTS")
 	_db = ProjectSettings.globalize_path("res://stage13_water_temp.sqlite")
@@ -56,10 +67,16 @@ func _process(_delta: float) -> bool:
 	if _session == null:
 		return false
 	_frames += 1
+	if _started_at == 0:
+		_started_at = Time.get_ticks_msec()
+		_phase_at = _started_at
+	elif Time.get_ticks_msec() - _started_at > ALL_WAIT_MS:
+		_fail("didn't finish (phase %d)" % _phase)
+		return false
 	var client: Object = _session.get_client()
 	if client == null or not client.is_spawned():
-		if _frames > 1800:
-			_fail("not spawned")
+		if _gave_up(client) or Time.get_ticks_msec() - _started_at > SPAWN_WAIT_MS:
+			_fail("not spawned" + _status_note(client))
 		return false
 	var state: Dictionary = client.get_presented()
 	var pos: Vector3 = state["position"]
@@ -67,7 +84,7 @@ func _process(_delta: float) -> bool:
 	match _phase:
 		0:
 			if _session._world == null or _session._world.find_child("Water_*", false, false) == null:
-				if _frames - _phase_frame > 600:
+				if Time.get_ticks_msec() - _phase_at > SYNC_WAIT_MS:
 					_fail("no water drawn")
 				return false
 			var tables := _session._world.find_children("Water_*", "MeshInstance3D", false, false).size()
@@ -88,7 +105,7 @@ func _process(_delta: float) -> bool:
 				if speed > 4.0:
 					_fail("expected swimming slower than running (%.2f m/s)" % speed)
 				_next_phase()
-			elif _frames - _phase_frame > 1200:
+			elif Time.get_ticks_msec() - _phase_at > SYNC_WAIT_MS:
 				_fail("never swam; at (%.1f, %.2f, %.1f), swim floor %s" % [at.x, pos.y, at.y, str(floor_y)])
 		2:
 			# Looking up as far as it goes: the camera swings down toward the water.
@@ -110,6 +127,7 @@ func _process(_delta: float) -> bool:
 func _next_phase() -> void:
 	_phase += 1
 	_phase_frame = _frames
+	_phase_at = Time.get_ticks_msec()
 
 
 func _screenshot() -> void:
@@ -139,3 +157,14 @@ func _remove_db() -> void:
 	for suffix in ["", "-wal", "-shm"]:
 		if FileAccess.file_exists(_db + suffix):
 			DirAccess.remove_absolute(_db + suffix)
+
+
+# A client that has given up (timed out, disconnected or refused) won't spawn:
+# no use waiting the rest out.
+func _gave_up(client: Object) -> bool:
+	return client != null and str(client.get_status()) in ["timed_out", "disconnected", "refused"]
+
+
+func _status_note(client: Object) -> String:
+	return " (after %.1f s, status=%s)" % [(Time.get_ticks_msec() - _started_at) / 1000.0,
+			client.get_status() if client != null else "null"]
