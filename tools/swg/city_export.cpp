@@ -1931,11 +1931,27 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                                       const std::vector<int>& walked_room,
                                       const std::vector<int>& drawn_room) {
     core::TerrainHoles holes;
+    // Whether an outside floor's triangle is level enough to open the
+    // terrain over (outside_floor_slope). The Darklighter cave's rock skirt
+    // (54 degrees) lay 0.3 m under the hillside beside its ramp: the hole
+    // over it, seen from below on the ramp, showed through the hill (bug
+    // report 156).
+    const double level_y = std::cos(outside_floor_slope * std::numbers::pi / 180);
+    const auto level = [&](const std::array<Vec3, 3>& t) {
+        const double e1x = t[1].x - t[0].x, e1y = t[1].y - t[0].y, e1z = t[1].z - t[0].z;
+        const double e2x = t[2].x - t[0].x, e2y = t[2].y - t[0].y, e2z = t[2].z - t[0].z;
+        const double nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+        const double length = std::sqrt(nx * nx + ny * ny + nz * nz);
+        return length > 1e-12 && std::abs(ny) / length >= level_y;
+    };
     // The outsides' floors the terrain stands just over somewhere (the rest
-    // needn't widen the patch).
+    // needn't widen the patch), level ones only.
     const auto buried = [&](const std::vector<std::array<Vec3, 3>>& floors) {
         std::vector<std::array<Vec3, 3>> out;
         for (const auto& t : floors) {
+            if (!level(t)) {
+                continue;
+            }
             const Vec3 mid{(t[0].x + t[1].x + t[2].x) / 3, (t[0].y + t[1].y + t[2].y) / 3,
                            (t[0].z + t[1].z + t[2].z) / 3};
             for (const Vec3& v : {t[0], t[1], t[2], mid}) {

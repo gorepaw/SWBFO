@@ -536,6 +536,14 @@ void test_room_terrain_holes() {
     CHECK(cell(under, 10.375, 0.375) == 0 && cell(under, 14.375, 0.375) == 0);
     const auto hill = room_terrain_holes(walked, drawn, flat(3.0), 0, outside_walked, outside_drawn);
     CHECK(cell(hill, 10.375, 0.375) == 0 && cell(hill, 14.375, 0.375) == 0);
+    // A steep outside floor (45 degrees: a cave's rock skirt), walked and
+    // drawn, 0.25 m under a hillside as steep: the hillside stays (bug
+    // report 156: a hole on a slope showed through the hill from below).
+    const std::array<Vec3, 3> skirt{Vec3{10, 10, 0}, Vec3{12, 12, 0}, Vec3{10, 10, 2}};
+    const auto slope = [](double x, double) { return x + 0.25; };
+    CHECK(room_terrain_holes(walked, drawn, slope, 0, {skirt}, {skirt}).cells.size() ==
+          room_terrain_holes(walked, drawn, slope, 0, {}, {}).cells.size());
+    CHECK(room_terrain_holes({}, {}, slope, 0, {skirt}, {skirt}).empty());
     // Only the outside's, nothing else to cut: a patch all the same.
     const auto alone = room_terrain_holes({}, {}, flat(0.0), 0, step, step);
     CHECK(!alone.empty() && alone.at(10.375, 0.375));

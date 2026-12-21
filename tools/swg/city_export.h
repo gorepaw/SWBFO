@@ -40,6 +40,11 @@ inline constexpr double site_room_depth = 6;
 // Meters of terrain over a building's outside floor (room_terrain_holes'
 // outside_*) that's taken away: deeper, it was meant to be buried.
 inline constexpr double outside_floor_depth = 0.6;
+// Degrees an outside floor may slope and still have the terrain just over it
+// taken away (a step, a porch, a walkway). Steeper, it's a hillside's (a
+// cave's rock skirt): a hole on a slope shows the hill's inside from below
+// its upper edge (bug report 156), so the terrain stays over it.
+inline constexpr double outside_floor_slope = 30;
 
 // A building's room (game space, or glTF space in its model): its drawn
 // mesh's triangles that aren't upright (its ceilings among them) and its
