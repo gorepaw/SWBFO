@@ -136,7 +136,8 @@ struct QuestStep {
     // start (a race's: from its first checkpoint) to finish it in. Timed:
     // the step carries on the countdown of the one before (a timer over
     // several steps). Out of time, the quest goes back to step `timeout_step`
-    // (Timeout, 1-based in the ini; default: the step whose Time it was),
+    // (Timeout, 1-based in the ini; default: QuestBook::timeout_step's, the
+    // talk, use or place before the step whose Time it was, else that step),
     // saying `timeout_text`; a race goes back to its start.
     double time = 0;
     bool timed = false;
@@ -581,16 +582,23 @@ public:
     QuestEffects on_death(std::vector<QuestProgress>& journal) const;
     // Where dying on step `step` of `def` sends the quest (0-based; -1:
     // nowhere, nothing changes). Its Death if it has one; else a step
-    // against the clock goes where running out of time would (its Timeout,
-    // else the step whose Time it is: a race, its start), and a step whose
-    // own Ambush brought the foes goes back to the step before it when
-    // that's a talk, a use or a place to reach (doing it again springs the
+    // against the clock goes where running out of time would (timeout_step),
+    // and a step whose own Ambush brought the foes goes back to the step
+    // before it when that's a talk, a use or a place to reach (doing it again springs the
     // ambush again); an escort step keeps its own rules (on_escort), and
     // one that would go back to itself stays as it is.
     static int death_step(const QuestDef& def, int step);
     // The step whose Time the current step `step` runs against (itself, or
     // the one a Timed chain started from); -1: no clock.
     static int timer_start(const QuestDef& def, int step);
+    // Where running out of the clock that step `start` (a timer_start)
+    // set going sends the quest (0-based; -1 if there's no such step): its
+    // Timeout if it has one; else the talk, use or place to reach just
+    // before it, which starts the clock again only when it's done again
+    // (bug report 169), unless that step is against a clock too; else (a
+    // race, a clock on a quest's first step) `start` itself, the clock
+    // started over.
+    static int timeout_step(const QuestDef& def, int start);
     // An event (`name`, with `detail`: what it was about, tags comma-separated,
     // as "pistols,weaponsmith,wp_pistol_d18"): a step naming it counts if its
     // Detail is empty or one of the tags.

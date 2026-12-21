@@ -1488,6 +1488,27 @@ int QuestBook::timer_start(const QuestDef& def, int step) {
     return -1;
 }
 
+int QuestBook::timeout_step(const QuestDef& def, int start) {
+    if (start < 0 || start >= int(def.steps.size())) return -1;
+    const QuestStep& timer = def.steps[size_t(start)];
+    if (timer.timeout_step >= 0) return timer.timeout_step;
+    // No Timeout: back to the talk, use or place that set the clock going,
+    // to be done again before it runs again (bug report 169: Darklighter
+    // Cache's looters, out of time, started their 15 minutes over at once,
+    // the player 4 km off in Mos Eisley; now it's back to the guard). A
+    // race keeps its own start; so does a clock with nothing before it to
+    // go back to, or with a step before it that's against the clock too.
+    if (timer.kind != QuestStepKind::race && start > 0) {
+        const QuestStep& before = def.steps[size_t(start - 1)];
+        if ((before.kind == QuestStepKind::talk_to || before.kind == QuestStepKind::use ||
+             before.kind == QuestStepKind::go_to) &&
+            timer_start(def, start - 1) < 0) {
+            return start - 1;
+        }
+    }
+    return start;
+}
+
 void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffects& effects) const {
     // A step that sends the player to an instance (the Corvette's pilot).
     if (progress.step >= 0 && progress.step < int(def.steps.size()) &&
@@ -1839,7 +1860,7 @@ QuestEffects QuestBook::tick(std::vector<QuestProgress>& journal, double now) co
                                                   : name + ": out of time. Back to the start to try again"});
             continue;
         }
-        p.step = timer.timeout_step >= 0 ? timer.timeout_step : start;
+        p.step = timeout_step(*def, start);
         const QuestStep& back = def->steps[size_t(p.step)];
         if (const int again = timer_start(*def, p.step); again >= 0) {
             p.deadline = now + def->steps[size_t(again)].time;  // back on a timed step: the clock starts over
@@ -1858,9 +1879,7 @@ int QuestBook::death_step(const QuestDef& def, int step) {
     if (s.death_step >= 0) return s.death_step;
     if (s.kind == QuestStepKind::escort) return -1;  // (its person waits at the start again: on_escort)
     const int start = timer_start(def, step);
-    int back = start >= 0 ? (def.steps[size_t(start)].timeout_step >= 0 ? def.steps[size_t(start)].timeout_step : start)
-               : !s.ambush.empty() ? step
-                                   : -1;
+    int back = start >= 0 ? timeout_step(def, start) : !s.ambush.empty() ? step : -1;
     if (back < 0) return -1;
     // A step's own Ambush springs only as it starts: from the step before
     // it (a talk, a use, a place reached), done again, it springs again.

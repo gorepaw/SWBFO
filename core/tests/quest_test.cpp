@@ -555,6 +555,9 @@ void test_tatooine_quests() {
     const QuestDef* cache = hub.quests.find("legacy_2_darklighter_cache");
     CHECK(cache != nullptr && cache->steps[1].time == 900 && QuestBook::timer_start(*cache, 2) == 1 &&
           QuestBook::timer_start(*cache, 3) == -1);
+    // Out of time (or dead) in the cave, back to the guard outside it, the
+    // clock stopped till he's talked to again (bug report 169).
+    CHECK(cache != nullptr && QuestBook::timeout_step(*cache, 1) == 0 && QuestBook::death_step(*cache, 2) == 0);
     // ... and the items used on someone: the chip on the load lifter, the datadisc on the droids.
     const QuestDef* remodeling = hub.quests.find("legacy_2_remodeling");
     CHECK(remodeling != nullptr && remodeling->steps[1].kind == QuestStepKind::apply &&
@@ -1607,7 +1610,7 @@ void test_timers_and_races() {
     };
     QuestBook book = load(
         "[quest]\nId = cache\nTitle = Cache\n"
-        "[step]\nKind = talk_to\nNpc = Guard\n"
+        "[step]\nKind = talk_to\nNpc = Guard\nText = Talk to the guard\n"
         "[step]\nKind = kill\nTarget = looter\nCount = 2\nTime = 900\nTimeoutText = The looters got away\n"
         "Text = Clear the looters\n"
         "[step]\nKind = use\nObject = Terminal\nPosition = 10 0\nPosition = 20 0\nTimed = yes\n"
@@ -1622,11 +1625,17 @@ void test_timers_and_races() {
     if (cache == nullptr || derby == nullptr) return;
     CHECK(QuestBook::timer_start(*cache, 0) == -1 && QuestBook::timer_start(*cache, 1) == 1 &&
           QuestBook::timer_start(*cache, 2) == 1 && QuestBook::timer_start(*cache, 3) == -1);
+    // No Timeout: out of time goes back to the talk that set the clock going
+    // (bug report 169); a race, to its own start.
+    CHECK(QuestBook::timeout_step(*cache, 1) == 0 && QuestBook::timeout_step(*derby, 0) == 0);
+    CHECK(QuestBook::death_step(*cache, 1) == 0 && QuestBook::death_step(*cache, 2) == 0);
     const auto held = [](const std::string&) { return 0; };
     const KillTags looter{"looter", "", true};
 
     // The clock starts with the kill step, runs on through the Timed one,
-    // and out of time sends the quest back to the kill step.
+    // and out of time sends the quest back to the talk to the guard, the
+    // clock stopped until he's talked to again (bug report 169: it started
+    // over wherever the player was).
     std::vector<QuestProgress> journal;
     book.accept(journal, *cache);
     CHECK(!book.tick(journal, 100).changed && journal[0].deadline == 0);  // talking isn't timed
@@ -1638,8 +1647,11 @@ void test_timers_and_races() {
     CHECK(journal[0].step == 2 && journal[0].deadline == 1000);  // carried on
     book.on_use(journal, "cache", 0, {-10, 0, 0});
     QuestEffects late = book.tick(journal, 1000);
-    CHECK(late.changed && journal[0].step == 1 && journal[0].count == 0 && journal[0].deadline == 1900);  // a fresh 15 minutes
-    CHECK(!late.notes.empty() && late.notes[0].text == "The looters got away. Clear the looters");
+    CHECK(late.changed && journal[0].step == 0 && journal[0].count == 0 && journal[0].deadline == 0);
+    CHECK(!late.notes.empty() && late.notes[0].text == "The looters got away. Talk to the guard");
+    CHECK(!book.tick(journal, 3000).changed && journal[0].step == 0 && journal[0].deadline == 0);  // nothing ticks
+    book.on_talk(journal, "Guard", held);
+    CHECK(book.tick(journal, 3000).changed && journal[0].step == 1 && journal[0].deadline == 3900);  // a fresh 15 minutes
     book.on_kill(journal, looter, {}, {});
     book.on_kill(journal, looter, {}, {});
     book.on_use(journal, "cache", 0, {-10, 0, 0});
