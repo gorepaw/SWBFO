@@ -1073,6 +1073,16 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         server_.set_socials(config_.socials);
     }
     server_.set_city_rules(config_.cities);
+    // Where the hostiles' lairs and camps are, for jobs that send players
+    // somewhere to stay (an Entertainer's gig keeps clear of them).
+    if (config_.spawns) {
+        std::vector<PlacementKeepout> hostile;
+        for (const LairSpawn& lair : config_.spawns->lairs) hostile.push_back({"a creature lair", lair.position, lair.radius});
+        for (const CampSpawn& camp : config_.spawns->camps) {
+            hostile.push_back({camp.name.empty() ? std::string("a camp") : camp.name, camp.position, camp.radius});
+        }
+        server_.set_hostile_groups(std::move(hostile));
+    }
     if (config_.structures) {
         server_.set_structure_book(config_.structures);
         // Players' structures keep clear of lairs and camps (docs/HOUSING.md).

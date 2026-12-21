@@ -2674,6 +2674,89 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     CHECK(std::none_of(left.begin(), left.end(), [&](const ItemInstance& i) { return i.id == kit.id; }));
 }
 
+// An Entertainer's terminal gigs play only for safe audiences (bug report
+// 182: a gig for Feinu, a quest escort held by a camp of swoopers out on the
+// palace road). Quest people count only inside a town's bounds, never one a
+// quest escorts, and nothing within 40 m of a lair's or camp's edge; with no
+// safe audience, the gig is at the terminal's own town.
+void test_gigs(const ProfessionBook& professions, const ItemCatalog& catalog) {
+    // Where the gigs are offered, for a hub with these people, towns and hostile groups.
+    const auto offered = [&](const QuestBook& book, std::vector<net::QuestNpc> people,
+                             std::vector<PlacementKeepout> hostile) {
+        Heightfield ground{401, 2.0, -400, -400, std::vector<float>(401 * 401, 0.0f)};
+        World world{ground};
+        MemoryCharacterStore store;
+        store.create("Dancer", {0, 0, 0}, 0);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink link{links, {2, 1}};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &professions;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_towns({{"home", "Home", {0, 0, 0}, 200}});
+        server.set_hostile_groups(std::move(hostile));
+        server.set_quests(&book, std::move(people), {{"Entertainer Terminal", {0, 0, 0}, 8, "entertainer"}});
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Dancer"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(1.0);
+        client.use_mission_terminal(0);
+        run(0.5);
+        std::vector<Job> gigs;
+        for (const Job& j : server.job_offers_of(client.entity_id())) {
+            if (j.kind == JobKind::gig) gigs.push_back(j);
+        }
+        return gigs;
+    };
+    const auto names = [](const std::vector<Job>& gigs) {
+        std::vector<std::string> out;
+        for (const Job& j : gigs) out.push_back(j.target_name);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+
+    QuestBook book;
+    QuestDef rescue;
+    rescue.id = "rescue";
+    rescue.giver = "Dancer";
+    QuestStep escort;
+    escort.kind = QuestStepKind::escort;
+    escort.npc = "Escort Girl";
+    escort.where = Vec3{0, 0, 0};
+    escort.radius = 12;
+    rescue.steps = {escort};
+    book.add(rescue);
+    const net::QuestNpc dancer{1, "Cantina Dancer", {50, 0, 0}, false};   // in town, no camp near: fine
+    const net::QuestNpc rider{2, "Outrider", {300, 0, 0}, false};         // past the town's 200 m
+    const net::QuestNpc girl{3, "Escort Girl", {60, 0, 10}, false};       // a quest's escort
+    const net::QuestNpc cook{4, "Camp Cook", {-80, 0, 0}, false};         // 24 m off a camp's edge
+    const PlacementKeepout camp{"Swoopers", {-110, 0, 0}, 6};
+
+    // Only the one safe person is offered, though four people are about.
+    std::vector<Job> gigs = offered(book, {dancer, rider, girl, cook}, {camp});
+    CHECK(names(gigs) == std::vector<std::string>{"Cantina Dancer"});
+    CHECK(!gigs.empty() && gigs[0].waypoint.x == 50 && gigs[0].radius == 15);
+    // Move the camp 35 m further off (59 m from the cook's spot to its edge): the cook is fine too.
+    gigs = offered(book, {dancer, cook}, {{"Swoopers", {-145, 0, 0}, 6}});
+    CHECK(names(gigs) == std::vector<std::string>({"Camp Cook", "Cantina Dancer"}));
+    // A lair next to the dancer takes him off the list too; the gig falls back
+    // to the terminal's town, at the terminal.
+    gigs = offered(book, {dancer, rider, girl}, {{"a creature lair", {50, 0, 30}, 25}});
+    CHECK(names(gigs) == std::vector<std::string>{"Home"});
+    CHECK(gigs.size() == 1 && gigs[0].waypoint.x == 0 && gigs[0].waypoint.z == 0 && gigs[0].radius == 15);
+    // Without a quest book's escort the girl is as good as the dancer.
+    gigs = offered(no_quests, {girl}, {});
+    CHECK(names(gigs) == std::vector<std::string>{"Escort Girl"});
+}
+
 // A Merchant at a gear vendor: a Haggler pays 10% less, and buying there and
 // selling junk to a junk dealer earn Merchant experience (gear isn't bought
 // back); anyone sells on the bazaar.
@@ -3626,6 +3709,7 @@ int main() {
     test_smuggler(book, professions, catalog);
     test_ranger(book, professions, catalog);
     test_merchant(book, professions, catalog);
+    test_gigs(professions, catalog);
     test_pilot(root, book, professions, catalog);
     test_bio_engineer(book, professions, catalog);
     test_creature_handler(book, professions, catalog);

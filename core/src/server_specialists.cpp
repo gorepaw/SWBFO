@@ -3127,35 +3127,76 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         // Gigs at the town's busy places: by its quest people and service
         // points, within gig_reach of the terminal (else the nearest ones:
         // the whole planet's made most gigs a long trip out of town).
+        //
+        // Only where an audience is safe (bug report 182: a gig for Feinu, a
+        // quest escort held by a camp of Valarian swoopers out on the palace
+        // road): never a person a quest escorts, never a quest person
+        // outside a town's bounds, and never a spot within gig_hostile_clear
+        // of any lair's or camp's edge (the hub's hostile groups).
         constexpr double gig_reach = 600.0;
         constexpr size_t gig_offers = 5;
+        constexpr double gig_hostile_clear = 40.0;
+        const auto guarded = [&](Vec3 p) {
+            return std::any_of(hostile_groups_.begin(), hostile_groups_.end(), [&](const PlacementKeepout& g) {
+                return flat_distance(p, g.center) - g.radius < gig_hostile_clear;
+            });
+        };
+        const auto escorted = [&](const std::string& name) {
+            if (quest_book_ == nullptr) return false;
+            for (const QuestDef& q : quest_book_->quests()) {
+                for (const QuestStep& s : q.steps) {
+                    if (s.kind == QuestStepKind::escort && s.npc == name) return true;
+                }
+            }
+            return false;
+        };
+        // (With no towns known, a quest person's place isn't judged.)
+        const auto in_town = [&](Vec3 p) {
+            if (towns_.empty()) return true;
+            const TownArea* town = town_at(p);
+            return town != nullptr && flat_distance(p, town->center) <= town->radius;
+        };
         std::vector<std::pair<std::string, Vec3>> venues;
-        for (const net::Vendor& v : vendors_) venues.emplace_back(v.name, v.position);
-        for (const net::QuestNpc& q : quest_npcs_) venues.emplace_back(q.name, q.position);
-        venues.insert(venues.end(), civic_venues_.begin(), civic_venues_.end());  // (cities' cantinas, theaters: H8b)
+        for (const net::Vendor& v : vendors_) {
+            if (!guarded(v.position)) venues.emplace_back(v.name, v.position);
+        }
+        for (const net::QuestNpc& q : quest_npcs_) {
+            if (!guarded(q.position) && in_town(q.position) && !escorted(q.name)) venues.emplace_back(q.name, q.position);
+        }
+        for (const auto& v : civic_venues_) {  // (cities' cantinas, theaters: H8b)
+            if (!guarded(v.second)) venues.push_back(v);
+        }
         std::sort(venues.begin(), venues.end(), [&](const auto& a, const auto& b) {
             return flat_distance(a.second, at) < flat_distance(b.second, at);
         });
         size_t near = 0;
         while (near < venues.size() && flat_distance(venues[near].second, at) <= gig_reach) ++near;
         venues.resize(std::min(venues.size(), std::max(near, gig_offers * 2)));
-        for (size_t i = 0; i < gig_offers && !venues.empty(); ++i) {
-            const size_t k = size_t(random_unit() * double(venues.size())) % venues.size();
+        const auto gig = [&](const std::string& place, Vec3 where) {
             Job j;
             j.kind = JobKind::gig;
             j.profession = "entertainer";
-            j.target_name = venues[k].first;
-            j.waypoint = venues[k].second;
+            j.target_name = place;
+            j.waypoint = where;
             j.radius = 15;
             j.needed = 180;  // an audience or not
-            j.quest.title = std::format("Gig: {}", venues[k].first);
-            j.quest.summary = std::format("Perform by {} for three minutes.", venues[k].first);
-            j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} (seconds)", venues[k].first),
-                                  j.waypoint, j.radius, int(j.needed))};
+            j.quest.title = std::format("Gig: {}", place);
+            j.quest.summary = std::format("Perform by {} for three minutes.", place);
+            j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} (seconds)", place), j.waypoint,
+                                  j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, 1, 0);
             j.quest.reward.experience = 400;
             offer(std::move(j));
+        };
+        for (size_t i = 0; i < gig_offers && !venues.empty(); ++i) {
+            const size_t k = size_t(random_unit() * double(venues.size())) % venues.size();
+            gig(venues[k].first, venues[k].second);
             venues.erase(venues.begin() + std::ptrdiff_t(k));
+        }
+        // No safe audience about (every one guarded or off in the wilds): the
+        // terminal's own square, where the town's people pass by.
+        if (client.job_offers.size() == before) {
+            gig(offered_in != nullptr ? offered_in->name : t.name, t.position);
         }
     } else if (t.kind == "artisan" && config_.crafting != nullptr && config_.catalog != nullptr) {
         // Crafting orders: a few of what the professions it takes orders for

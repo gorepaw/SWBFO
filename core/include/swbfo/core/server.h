@@ -820,6 +820,10 @@ public:
     // Where players may not put a structure near, besides the towns
     // (set_towns) and travel points (set_vendors): lairs, camps (the hub's).
     void set_placement_keepouts(std::vector<PlacementKeepout> keepouts) { keepouts_ = std::move(keepouts); }
+    // Where hostile NPCs live (every lair's and camp's spot and reach: the
+    // hub's), so a profession terminal's jobs can keep players' audiences,
+    // and the like, clear of them (an Entertainer's gig: bug report 182).
+    void set_hostile_groups(std::vector<PlacementKeepout> groups) { hostile_groups_ = std::move(groups); }
     // Every keepout placement checks: those, the towns' and the travel points'.
     std::vector<PlacementKeepout> placement_keepouts() const;
     // An admin's: places a structure of a type (its StructureBook index) at
@@ -2465,6 +2469,7 @@ private:
     uint32_t structure_reply_serial_ = 0;
     std::vector<PlacedStructure> structures_;
     std::vector<PlacementKeepout> keepouts_;
+    std::vector<PlacementKeepout> hostile_groups_;  // set_hostile_groups
     std::function<int64_t()> unix_clock_;
     uint32_t structures_rev_ = 1;  // from 1: each player's told, even of none
     uint64_t next_structure_id_ = 1;  // with no store
