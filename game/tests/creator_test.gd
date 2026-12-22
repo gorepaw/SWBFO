@@ -88,12 +88,20 @@ func _process(_delta: float) -> bool:
 	elif _frames == 8:
 		assert(not _screen._clothed and _worn_meshes() == 0, "still dressed")
 		_save(2)
-		# A Wookiee can't wear them: the toggle says so.
+		# A Wookiee starts in its own clothes (shirt and skirt), never the
+		# plain human tunic.
 		var species: Array = (ClassDB.instantiate("SwbfoCharacterStore") as Object).get_species_list()
 		for i in species.size():
 			if str(species[i]["id"]) == "wookiee":
 				_screen._on_click("sp:%d" % i, Vector2.ZERO)
-		assert(_screen._wearable_clothes().is_empty(), "a Wookiee in a tunic")
+		var worn: Array = _screen._wearable_clothes()
+		var own := not worn.is_empty()
+		for m in worn:
+			own = own and str(m).contains("/wke_")
+		if not own:
+			printerr("FAIL: a Wookiee should start in Wookiee clothes only, got %s" % [worn])
+			quit(1)
+			return true
 		print("creator clothes: OK")
 		quit(0)
 		return true
