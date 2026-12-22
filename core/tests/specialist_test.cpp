@@ -263,10 +263,13 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     set_item_slice(item, "slice_long_coil");
     CHECK(item_slice_power(item) == 1.0);
     set_item_slice(item, "");
-    WeaponDef w;
-    const double delay = w.shot_delay, heat = w.heat_per_shot;
+    WeaponDef w;  // (a pistol's heat: the slice's heat is on what a shot adds net of cooling)
+    w.shot_delay = 0.2;
+    w.heat_per_shot = 0.175;
+    w.heat_recover_rate = 0.3;
+    const double delay = w.shot_delay;
     apply_slice(w, *book.slice("slice_overclock"));
-    CHECK(near(w.shot_delay, delay / 1.12) && near(w.heat_per_shot, heat * 1.2));
+    CHECK(near(w.shot_delay, delay / 1.12) && near(net_heat_per_shot(w), (0.175 - 0.3 * full_rate_shot_time(w)) * 1.2));
 
     // Inspiration: 5 minutes watched is an hour; a band and a flourish build
     // faster; a novice's is 60% as strong; saved as text; shown as an effect.

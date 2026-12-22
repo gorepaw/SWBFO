@@ -361,7 +361,13 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			if clip > 0:
 				lines.append({"text": "Clip: %d  (Reload %.1f s)" % [clip, float(stats.get("reload_time", 1.5))], "color": Bf2Screen.TEXT})
 			elif heat > 0:
-				lines.append({"text": "Heat / shot: %d%%" % roundi(heat * 100.0), "color": Bf2Screen.TEXT})
+				# Shots from cold before it overheats firing non-stop (what its heat
+				# per shot means, net of cooling between shots: bug report 213).
+				var heat_shots := int(stats.get("heat_shots", 0))
+				if heat_shots > 0:
+					lines.append({"text": "Overheats after: %d shots" % heat_shots, "color": Bf2Screen.TEXT})
+				else:
+					lines.append({"text": "Heat / shot: %d%%" % roundi(heat * 100.0), "color": Bf2Screen.TEXT})
 		lines.append_array(_handling_lines(stats))
 
 	var mods: Array = stats.get("modifiers", def.get("modifiers", []))

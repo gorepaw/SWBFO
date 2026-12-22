@@ -951,9 +951,14 @@ const std::array knobs{
          [](WeaponDef& w, double v) { w.recoil = std::max(0.0, v); }},
     Knob{"DamageMult", "Damage", &ItemDef::damage_mult, Combine::multiply, 1, 1, true, scale_damage},
     Knob{"RateMult", "Fire rate", &ItemDef::rate_mult, Combine::multiply, 1, 1, true,
-         [](WeaponDef& w, double v) { w.shot_delay /= std::max(0.1, v); }},
+         [](WeaponDef& w, double v) {
+             w.shot_delay /= std::max(0.1, v);
+             enforce_heat_cap(w);  // (slower, it cools more between shots)
+         }},
+    // A cut to what each shot adds beyond what cooling takes off between
+    // shots (loadout.h, scaled_heat_per_shot), within its heat_shots_cap.
     Knob{"HeatMult", "Heat per shot", &ItemDef::heat_mult, Combine::multiply, 1, -0.3, false,
-         [](WeaponDef& w, double v) { w.heat_per_shot *= v; }},
+         [](WeaponDef& w, double v) { w.heat_per_shot = scaled_heat_per_shot(w, v, true); }},
     Knob{"SpreadMult", "Spread", &ItemDef::spread_mult, Combine::multiply, 1, -0.35, false,
          [](WeaponDef& w, double v) {
              w.yaw_spread *= v;
@@ -2287,24 +2292,38 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     w.archetype = weapon_archetype_info(def.archetype).id;
     w.saber_color = def.blade_color;
 
+    // Rifles, carbines, snipers and shotguns run on heat as Battlefront II's
+    // pistols do, not clips (below); a gun on heat fires at most
+    // max_heat_shots_gain times its stock shots from cold before it
+    // overheats, however it's cooled (its stock: a clip's shots, or its own
+    // heat's at its own fire rate).
+    const auto clip_shots = [](const WeaponDef& x) {
+        return std::max(1.0, double(x.rounds_per_clip) / std::max(1, x.shots_per_salvo));
+    };
+    const bool converts = weapon_runs_on_heat(def.archetype) && w.rounds_per_clip > 0;
+    WeaponDef paced = w;
+    apply_weapon_knob(paced, "RateMult", def.rate_mult);
+    const double stock_shots = converts ? clip_shots(w) : heat_shots_exact(paced);
+    w.heat_shots_cap = stock_shots > 0 ? stock_shots * max_heat_shots_gain : 0;
+
     apply_knobs(w, def);
     // Its grade moves damage by -8% to +16% within its level (and cools it a
-    // little); its mark scales damage along the level curve (x1 at Mk 0 to x2
-    // at Mk X).
+    // little: half its step off the heat a shot adds); its mark scales damage
+    // along the level curve (x1 at Mk 0 to x2 at Mk X), and nothing else.
     const double g_mult = grade_stat_mult(def.grade.value_or(grade));
+    const double grade_heat = 1.0 / (1.0 + (g_mult - 1.0) * 0.5);
     scale_damage(w, g_mult * mark_scale(mark));
-    w.heat_per_shot /= 1.0 + (g_mult - 1.0) * 0.5;
-    // Rifles, carbines, snipers and shotguns run on heat as Battlefront II's
-    // pistols do, not clips: a cold gun fires its clip's worth of shots
-    // non-stop before it overheats, and cools from overheated to firing
-    // again in its reload time (heat drains while firing too, so short
-    // bursts last longer). Its clip and reload modifiers still count.
-    if (weapon_runs_on_heat(def.archetype) && w.rounds_per_clip > 0) {
-        const double shots = std::max(1.0, double(w.rounds_per_clip) / std::max(1, w.shots_per_salvo));
+    w.heat_per_shot = scaled_heat_per_shot(w, grade_heat, true);
+    // A converted gun: a cold one fires its clip's worth of shots non-stop
+    // before it overheats (fewer with HeatMult over 1, more under, up to its
+    // cap), and cools from overheated to firing again in its reload time
+    // (heat drains while firing too, so short bursts last longer). Its clip
+    // and reload modifiers still count.
+    if (converts) {
         w.heat_threshold = heat_converted_threshold;
         w.heat_recover_rate = (1.0 - w.heat_threshold) / std::max(0.25, w.reload_time);
-        w.heat_per_shot = (1.0 / shots + w.heat_recover_rate * w.shot_delay) * def.heat_mult /
-                          (1.0 + (g_mult - 1.0) * 0.5);
+        const double heat = std::max(0.01, def.heat_mult * grade_heat);
+        w.heat_per_shot = heat_for_shots(w, std::min(clip_shots(w) / heat, w.heat_shots_cap));
         w.rounds_per_clip = 0;
         w.ammo = 0;
         if (w.overheat_sound.empty()) w.overheat_sound = "com_weap_energy_depleted";

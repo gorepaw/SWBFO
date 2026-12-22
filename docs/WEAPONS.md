@@ -208,6 +208,31 @@ Within an archetype, weapons are different but not better. `sidegrade_score` (`c
 
 Every weapon and ammo in the catalog must score within ±6% of its budget: 1, or 1.1 for a species weapon. `items_test` checks the whole catalog and prints each score. For example, the T-21 hits 1.42x as hard but fires at 0.78x, builds 1.15x the heat and slows its carrier to 0.94x run speed: 0.97.
 
+## Heat
+
+Every gun but the heavy weapons and tacticals runs on heat, as Battlefront II's pistols do. Heat runs from 0 to 1. Each shot adds its heat per shot, and the gun cools at its recover rate every second, firing or not. At 1 it overheats and can't fire until it has cooled to its threshold. The server runs the same simulation as the client (`simulate_weapons`), so an overheated gun fires nothing however the trigger is held.
+
+- **Battlefront II's own heat guns** (pistols, commando pistols, the chaingun our beams are built on) keep their `HeatPerShot`, `HeatRecoverRate` and `HeatThreshold`.
+- **Guns that had a clip in Battlefront II** (rifles, carbines, snipers, shotguns) have it turned into heat (`resolve_weapon`): a cold gun fires exactly its clip's shots non-stop before it overheats (the shotgun 5, the E-11 50, the sniper rifle 8), and cools from overheated to its threshold (0.25) in its reload time. Heat drains while firing, so bursts after the first are shorter (the shotgun's 3), and short bursts last longer. A shotgun's 8 pellets are one shot's heat.
+- **Net heat.** Firing non-stop, a gun cools a little between shots, so each shot really adds its heat less that (its net heat). A rifle's net heat is only a fifth of its heat per shot. Every heat cut (an item's `HeatMult`, a Heat Sink, Cryo ammo, its grade, a slice, Cool Running, Overwatch) multiplies the net heat, not the heat per shot. Until bug report 213 they cut the whole, so a fifth off (one Heat Sink on an Exceptional E-11, two on a shotgun) left no net heat and the gun never overheated.
+- **The cap.** However it's cooled, a gun fires at most 1.5x its stock shots from cold before it overheats (`max_heat_shots_gain`, items.h): an item's `HeatMult`, its grade, `ClipMult` on a gun on heat, its modules and ammo, its slice and its trainer perks all count toward it. Over a minute of non-stop fire that's at most 1.5x its stock rate, and much less for guns that fire long and cool fast (a rifle about +5%, a shotgun +9%, a pistol up to +35%). Overwatch and Dead Man's Draw work on top while they last. Mk changes damage only, never heat. ASSUMPTION: 1.5x is our pick; the owner may move it.
+- **Heat off.** A perk that takes heat off (Rhythm's 0.03 a hit, Deadeye's all of it, Overclock's vent) takes it off, but an overheated gun still fires again only at its threshold. Before bug report 213 any heat off ended the lockout, so a rifle with Rhythm whose bolts kept landing never stopped.
+- **The tooltip** shows a gun on heat's shots from cold before it overheats.
+
+`combat_test` (`test_heat_progression`) fires every gun on heat in the catalog for a minute at every grade, with two Heat Sinks or Power Cells, Cryo ammo, every lasting perk of its profession and a Master Slicer's slice, and checks that it overheats, within the cap, and that Mk doesn't move heat. It prints the table.
+
+| Shots from cold / shots a second over a minute | Standard | Exceptional | + Heat Sink | + 2 Heat Sinks, Cryo | + every perk, Long Coil |
+|---|---|---|---|---|---|
+| Shotgun (Geonosian Drill, Battlefront's) | 5 / 0.80 | 6 / 0.83 | 7 / 0.85 | 8 / 0.87 | 8 / 0.80 |
+| E-11 | 50 / 5.05 | 54 / 5.05 | 68 / 5.32 | 75 / 5.32 | 75 / 4.57 |
+| Sniper rifle | 8 / 1.00 | 9 / 1.00 | 11 / 1.03 | 12 / 1.03 | 12 / 1.00 |
+| DL-44, Battlefront's pistol | 9 / 1.83 | 10 / 2.00 | 12 / 2.15 | 14 / 2.23 | 14 / 2.23 |
+| Beam rifle | 246 / 12.6 | 266 / 12.6 | 332 / 13.4 | 441 / 13.4 | 441 / 13.4 |
+
+Every Mk from I to X gives the same numbers. Battlefront II's own: the shotgun 5 shots then a 1.75 s reload (about 0.74 to 0.87 a second), the E-11 50 then 1.5 s (5.1 a second), the sniper rifle 8 then 2 s (0.95 a second), the pistol 9 before it overheats.
+
+**Fire rate is counted in ticks.** The simulation runs at 30 ticks a second and a refire waits whole ticks, rounded up, with one more when the delay is an exact number of ticks (its countdown lands a hair over 0). So a 0.2 s gun fires every 0.233 s (4.3 a second, not 5), a 0.1 s gun every 0.133 s, and the chaingun's 0.05 s every 0.067 s. Heat counts the time the simulation really waits (`full_rate_shot_time`), so the numbers above hold. Fire rates themselves are unchanged (the rifles at 0.2 s fire 3.8 a second over a minute where Battlefront II's fire 4.3, and a `RateMult` that doesn't reach the next tick does nothing): a decision for the owner, not made here.
+
 ## How we build them
 
 ### 1. One source of truth: the catalog names the Galaxies template (done)

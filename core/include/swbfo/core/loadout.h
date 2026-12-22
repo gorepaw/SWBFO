@@ -245,6 +245,11 @@ struct WeaponDef {
     double heat_per_shot = 0;        // HeatPerShot; heat runs 0..1 and overheats at 1
     double heat_recover_rate = 0;    // HeatRecoverRate, per second
     double heat_threshold = 0;       // HeatThreshold: after overheating, fires again at or below this
+    // The most shots it may fire from cold at full rate before it overheats,
+    // however its heat is cut (heat_shots_floor; 0: no cap). resolve_weapon
+    // sets it from the weapon's stock numbers (items.h, max_heat_shots_gain);
+    // the server's and the store's own builds use it, so it isn't sent.
+    double heat_shots_cap = 0;
     double yaw_spread = 0.225;       // YawSpread, degrees
     double pitch_spread = 0.225;     // PitchSpread, degrees
     double spread_per_shot = 0.75;   // SpreadPerShot, degrees of bloom per shot (ASSUMPTION: added to both)
@@ -515,6 +520,37 @@ struct WeaponModifier {
     friend bool operator==(const WeaponModifier&, const WeaponModifier&) = default;
 };
 void apply_weapon_modifier(WeaponDef& weapon, const WeaponModifier& modifier);
+
+// Heat (bug report 213). Firing at full rate, a gun cools a little between
+// shots (heat_carry: HeatRecoverRate x the time a shot takes, a salvo's
+// shots their SalvoDelay apart), so what each shot really adds is its heat
+// less that (net_heat_per_shot); at or under 0 it never overheats firing
+// non-stop. Every cut to its heat (HeatMult on the item, its modules and
+// ammo, its grade, a slice, a trainer perk) scales that net part, not the
+// whole: cutting the whole by as little as a fifth left some guns with none
+// and endless fire. heat_shots_from_cold: shots from cold at full rate
+// before it overheats (0: never). The time a shot takes is what the
+// simulation really waits, in its ticks (weapon_tick: ServerConfig's
+// tick_rate, 30), not ShotDelay itself: a rifle's net heat is a fifth of
+// its heat a shot, so the difference matters.
+inline constexpr double weapon_tick = 1.0 / 30;
+double full_rate_shot_time(const WeaponDef& weapon);
+double heat_carry(const WeaponDef& weapon);
+double net_heat_per_shot(const WeaponDef& weapon);
+double heat_shots_from_cold(const WeaponDef& weapon);
+double heat_shots_exact(const WeaponDef& weapon);  // (the same, not rounded up)
+// The heat a shot that has it overheat after `shots` from cold at full rate
+// (the rest of its numbers as they are).
+double heat_for_shots(const WeaponDef& weapon, double shots);
+// Its heat a shot with the net part times `mult` (at least 0); `capped`:
+// never so low it fires more than heat_shots_cap shots from cold (nor
+// higher than it was, for a cut).
+double scaled_heat_per_shot(const WeaponDef& weapon, double mult, bool capped);
+// The least heat a shot may build under its heat_shots_cap (0: no cap).
+double heat_shots_floor(const WeaponDef& weapon);
+// Raises its heat a shot to heat_shots_floor if under it (a slower fire
+// rate cools more between shots).
+void enforce_heat_cap(WeaponDef& weapon);
 
 // A ShieldScale below 1, Battlefront II's on its shotguns, chaingun and
 // bowcasters (0.25), was made against its droidekas' shields; against the

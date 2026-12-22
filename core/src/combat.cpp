@@ -691,15 +691,20 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
     }
     if (def.heat_per_shot > 0) {
-        weapon.heat = float(std::min(1.0, weapon.heat + def.heat_per_shot * perk.heat));
+        // A stance's or a moment's heat cut (Overwatch, Dead Man's Draw)
+        // cuts what the shot adds beyond what cooling takes off between
+        // shots, as an item's does (loadout.h, scaled_heat_per_shot).
+        const double heat = perk.heat == 1 ? def.heat_per_shot : scaled_heat_per_shot(def, perk.heat, false);
+        weapon.heat = float(std::min(1.0, weapon.heat + heat));
         weapon.overheated = weapon.heat >= 1;
-        // An overheat triggers perks (Overclock: it vents at once).
+        // An overheat triggers perks (Overclock: it vents at once; vented
+        // only partly, it still cools to its threshold before firing again).
         for (size_t i = 0; weapon.overheated && i < loadout.triggered.size(); ++i) {
             const TriggeredPerk& p = loadout.triggered[i];
             if (p.trigger == PerkTrigger::overheat && (p.slots == 0 || (p.slots & (1u << c.weapon)) != 0) &&
                 start_perk(loadout, state, i)) {
                 weapon.heat = float(std::max(0.0, weapon.heat - p.cool));
-                weapon.overheated = weapon.heat >= 1;
+                weapon.overheated = weapon.heat > def.heat_threshold;
             }
         }
     }

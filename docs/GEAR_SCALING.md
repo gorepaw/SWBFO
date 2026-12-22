@@ -48,7 +48,7 @@ The Padded Belt's tooltip now reads "Max Health: +11" at Mk I and "+18" at Mk II
 
 ### Weapons (including tacticals)
 
-- `resolve_weapon`: `apply_knobs` (the item's `weapon_knobs()` multipliers: the sidegrade), then damage x grade x `mark_scale` (`scale_damage`: damage, final damage, explosion and cone damage). Grade also cools heat by half its step (Exceptional: heat per shot / 1.08).
+- `resolve_weapon`: `apply_knobs` (the item's `weapon_knobs()` multipliers: the sidegrade), then damage x grade x `mark_scale` (`scale_damage`: damage, final damage, explosion and cone damage). Grade also cools heat by half its step (Exceptional: net heat a shot / 1.08, so 8% more shots before it overheats), within the heat cap (WEAPONS.md, Heat).
 - A medpack's heal and a fusion cutter's mending scale the same way. Grenades, mines and gadgets scale through their damage. Jump packs have no scaling stat.
 - Rate of fire, spread, range, heat, clip and every other knob ignore Mk (the sidegrade budget).
 

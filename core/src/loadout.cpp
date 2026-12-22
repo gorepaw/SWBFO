@@ -276,6 +276,81 @@ void apply_weapon_modifier(WeaponDef& w, const WeaponModifier& m) {
 
 namespace {
 
+// How long simulate_weapons really waits out a refire of `delay`: whole
+// ticks, counted down as it counts them (a delay of exactly 6 ticks, 0.2 s,
+// takes 7 there, its sum a hair over 0; at least one).
+double simulated_wait(double delay) {
+    double left = delay;
+    int ticks = 0;
+    do {
+        left = std::max(0.0, left - weapon_tick);
+        ++ticks;
+    } while (left > 0 && ticks < 100000);
+    return ticks * weapon_tick;
+}
+
+} // namespace
+
+double full_rate_shot_time(const WeaponDef& w) {
+    // A trigger's salvo is its shots SalvoDelay apart, then ShotDelay to the
+    // next (simulate_weapons): its shots' average.
+    if (w.salvo_count > 1) {
+        return ((w.salvo_count - 1) * simulated_wait(w.salvo_delay) + simulated_wait(w.shot_delay)) / w.salvo_count;
+    }
+    return simulated_wait(w.shot_delay);
+}
+
+double heat_carry(const WeaponDef& w) { return std::max(0.0, w.heat_recover_rate) * full_rate_shot_time(w); }
+
+double net_heat_per_shot(const WeaponDef& w) { return w.heat_per_shot - heat_carry(w); }
+
+namespace {
+
+// What it cools after a trigger's last shot, before the next pull: from
+// cold, it's hottest just after a salvo's last shot (a gun with no salvo:
+// every shot), and n shots in it's at n x net + this.
+double heat_tail(const WeaponDef& w) { return std::max(0.0, w.heat_recover_rate) * simulated_wait(w.shot_delay); }
+
+} // namespace
+
+double heat_shots_exact(const WeaponDef& w) {
+    const double net = net_heat_per_shot(w);
+    if (w.heat_per_shot <= 0 || net <= 0) return 0;
+    return std::max(1.0, (1.0 - heat_tail(w)) / net);
+}
+
+double heat_shots_from_cold(const WeaponDef& w) {
+    const double shots = heat_shots_exact(w);
+    return shots <= 0 ? 0 : std::max(1.0, std::ceil(shots - 1e-9));
+}
+
+double heat_for_shots(const WeaponDef& w, double shots) {
+    // n x net + tail reaches 1 at n (and a hair over, for the float heat's
+    // rounding, so it's the nth shot and not the next).
+    return heat_carry(w) + std::max(0.0, 1.0 - heat_tail(w)) / std::max(1.0, shots) + 1e-5;
+}
+
+double heat_shots_floor(const WeaponDef& w) {
+    if (w.heat_shots_cap <= 0 || w.heat_per_shot <= 0 || heat_tail(w) >= 1) return 0;
+    return heat_for_shots(w, w.heat_shots_cap);
+}
+
+double scaled_heat_per_shot(const WeaponDef& w, double mult, bool capped) {
+    mult = std::max(0.0, mult);
+    const double carry = heat_carry(w);
+    const double net = w.heat_per_shot - carry;
+    // (Never overheating firing non-stop, it's cut whole: it cools as fast.)
+    double out = net > 0 ? carry + net * mult : w.heat_per_shot * mult;
+    if (capped) out = std::max(out, std::min(w.heat_per_shot, heat_shots_floor(w)));
+    return out;
+}
+
+void enforce_heat_cap(WeaponDef& w) {
+    if (w.heat_per_shot > 0) w.heat_per_shot = std::max(w.heat_per_shot, heat_shots_floor(w));
+}
+
+namespace {
+
 constexpr std::array<std::string_view, 15> perk_trigger_names{
     "crouched", "crouched_still", "paused", "rolling", "roll", "overheat", "kill", "headshot_kill",
     "hit", "target_low_health", "shield_broken", "unhit", "low_health", "lethal", "hit_by"};

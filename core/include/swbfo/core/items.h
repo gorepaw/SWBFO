@@ -192,6 +192,14 @@ inline constexpr bool weapon_runs_on_heat(WeaponArchetype a) {
 // After overheating, a converted gun fires again at this heat (Battlefront
 // II's pistol's 0.25).
 inline constexpr double heat_converted_threshold = 0.25;
+// However far an item's gun is cooled (its grade, HeatMult on it, its
+// modules and ammo, ClipMult on a gun run on heat, a slice, a trainer
+// perk's lasting heat cut), it fires at most this many times its stock shots
+// from cold before it overheats (WeaponDef::heat_shots_cap; bug report 213:
+// stacked cuts gave some guns endless fire). A stance's or a moment's perk
+// (Overwatch, Dead Man's Draw) works on top, while it lasts. ASSUMPTION: the
+// owner may move it.
+inline constexpr double max_heat_shots_gain = 1.5;
 std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name);
 // Battlefront II's gadgets, by their `Gadget` names: detpack, timebomb,
 // turret (the auto-turret dispenser), drone (the recon droid), dispenser

@@ -3,11 +3,14 @@
 // server-side combat with lag compensation over a simulated network.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <numbers>
 #include <optional>
+#include <tuple>
 
 #include "swbfo/core/bot.h"
 #include "swbfo/core/client.h"
@@ -16,7 +19,9 @@
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/link.h"
+#include "swbfo/core/profession.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/world.h"
 #include "test.h"
 
@@ -142,6 +147,58 @@ void test_heat() {
     // Overheated: no shots until it cools to the threshold (0.75 at 0.3/s: 2.5 s).
     CHECK(hold(state, loadout, MoveInput::fire, 70, sequence) == 0);
     CHECK(hold(state, loadout, MoveInput::fire, 10, sequence) >= 1 && !state.combat.weapons[0].overheated);
+}
+
+// Firing a gun non-stop from cold for a minute: shots before it first
+// overheats (0: it never did), and shots a second over the minute.
+struct HeatRun {
+    int cold = 0;
+    double sustained = 0;
+};
+
+HeatRun run_heat(WeaponDef w) {
+    Loadout loadout;
+    w.ammo = 0;  // (unlimited, as out in the world)
+    w.ammo_class = AmmoClass::none;
+    loadout.weapons = {};
+    loadout.weapons[0] = w;
+    MoveState state;
+    reset_loadout(state, loadout, stats_for(loadout));
+    uint32_t sequence = 0;
+    HeatRun run;
+    int shots = 0;
+    constexpr int minute = 60 * 30;
+    for (int i = 0; i < minute; ++i) {
+        shots += hold(state, loadout, MoveInput::fire, 1, sequence);
+        if (run.cold == 0 && state.combat.weapons[0].overheated) run.cold = shots;
+    }
+    run.sustained = shots / 60.0;
+    return run;
+}
+
+// The server enforces overheating (bug report 213): an overheated gun
+// fires nothing, however the trigger's held, until it cools to its
+// threshold, and a heat-off perk (Rhythm's 0.03 a hit) doesn't end that.
+void test_overheat_lockout() {
+    WeaponDef gun;  // a converted shotgun's numbers: 5 shots from cold
+    gun.rounds_per_clip = 0;
+    gun.shot_delay = 1.0;
+    gun.heat_recover_rate = 0.75 / 1.75;
+    gun.heat_per_shot = gun.heat_recover_rate * gun.shot_delay + (1 - gun.heat_recover_rate * gun.shot_delay) / 5;
+    gun.heat_threshold = 0.25;
+    gun.shots_per_salvo = 8;
+    Loadout loadout;
+    loadout.weapons = {};
+    loadout.weapons[0] = gun;
+    MoveState state;
+    reset_loadout(state, loadout, stats_for(loadout));
+    uint32_t sequence = 0;
+    int shots = 0;
+    while (!state.combat.weapons[0].overheated && sequence < 600) shots += hold(state, loadout, MoveInput::fire, 1, sequence);
+    CHECK(state.combat.weapons[0].overheated && shots >= 5 && shots <= 6);
+    // Locked out: 1 - 0.25 at 0.43 a second is 1.75 s (52 ticks).
+    CHECK(hold(state, loadout, MoveInput::fire, 48, sequence) == 0 && state.combat.weapons[0].overheated);
+    CHECK(hold(state, loadout, MoveInput::fire, 10, sequence) == 1);
 }
 
 void test_switch_and_spread() {
@@ -2166,7 +2223,211 @@ void test_bf2_weapons_on_server() {
     }
 }
 
+// On a server (bug report 213): A holds the trigger of a gun that fires 10
+// times a second but overheats after 5 shots and takes 2 s to cool; B, in
+// front of it, is hit only as often as the heat lets it fire. With a
+// Rhythm-like perk (heat off each hit) its landing bolts don't end the
+// lockout.
+void test_server_overheat_lockout() {
+    for (const bool rhythm : {false, true}) {
+        WeaponDef gun;
+        gun.rounds_per_clip = 0;
+        gun.ammo = 0;
+        gun.shot_delay = 0.1;
+        gun.heat_recover_rate = 0.375;
+        gun.heat_threshold = 0.25;
+        gun.heat_per_shot = 0.0375 + (1 - 0.0375) / 5;
+        gun.damage = 1;
+        gun.damage_final = 1;
+        gun.yaw_spread = gun.pitch_spread = gun.spread_per_shot = 0;
+        Loadout carried;
+        carried.weapons = {};
+        carried.weapons[0] = gun;
+        if (rhythm) {
+            TriggeredPerk p;
+            p.id = "test_rhythm";
+            p.trigger = PerkTrigger::hit;
+            p.cool = 0.03;
+            p.slots = 1;
+            carried.triggered.push_back(p);
+        }
+        Arena arena(0, 0.5, {}, carried);
+        arena.run(0.5, [] {});
+        CHECK(arena.a.spawned() && arena.b.spawned());
+        const uint32_t a_id = arena.a.entity_id(), b_id = arena.b.entity_id();
+        int hits = 0;
+        bool locked = false;
+        arena.run(3.0, [&] {
+            arena.a.set_input(arena.a_aims_at_b(true));
+            for (const auto& event : arena.a.take_events()) hits += event.kind == net::CombatEvent::hit && event.victim == b_id;
+            if (const MoveState* s = arena.server.state_of(a_id)) locked |= s->combat.weapons[0].overheated;
+        });
+        // 3 s: 5 shots, 2 s locked out, then a few more (30 with no heat).
+        std::printf("server overheat lockout%s: %d hits in 3 s\n", rhythm ? " (heat off a hit)" : "", hits);
+        CHECK(locked && hits >= 5 && hits <= 10);
+        CHECK(arena.server.alive(b_id));
+    }
+}
+
+// Every gun on heat in the catalog, at every grade and Mk, and with the
+// most a player can cool it (two Heat Sink or Power Cell modules, Cryo
+// ammo, every lasting perk of its profession, a Master Slicer's slice):
+// it still overheats firing non-stop, after at most max_heat_shots_gain
+// (1.5) times its stock shots, and fires no faster over a minute than
+// the stock gun by more than its fire-rate changes allow (bug report 213).
+void test_heat_progression() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini")) {
+        std::printf("heat progression: run from the repo root\n");
+        CHECK(false);
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini", "game/imported_assets/items");
+    ProfessionBook book;
+    book.load("game/professions/professions.ini");
+    SpecialistBook specialists;
+    specialists.load("game/professions/specialists.ini");
+    std::vector<ProfessionProgress> progress;
+    for (const ProfessionDef& p : book.all()) {
+        if (p.category != ProfessionCategory::weapon) continue;
+        ProfessionProgress mine{p.id, book.xp_for_level(100)};
+        for (const ProfessionPerkDef& perk : p.perks) {
+            if (!perk.trigger) mine.perks.push_back(perk.id);  // (both choices: more than anyone has)
+        }
+        progress.push_back(std::move(mine));
+    }
+    // An item at a grade and Mk with modules, ammo, a Master Slicer's slice
+    // and (perks) every lasting perk of its profession; nullopt if it can't.
+    const auto build = [&](const ItemDef& def, ItemGrade grade, int mark, const std::string& mods, const std::string& ammo,
+                           const std::string& slice, bool perks) -> std::optional<WeaponDef> {
+        const bool primary = def.slot == "primary";
+        std::vector<ItemInstance> inv{{1, 1, def.id, grade, "", mods.empty() ? "{}" : "{\"mods\":\"" + mods + "\"}", 1, mark}};
+        CharacterLoadout cl;
+        (primary ? cl.primary_id : cl.sidearm_id) = 1;
+        if (!ammo.empty()) {
+            inv.push_back({2, 1, ammo, ItemGrade::standard, "", "{}", 500, 0});
+            cl.gear_ids["ammo_standard"] = 2;
+        }
+        Loadout lo = catalog.build_loadout(cl, inv, def.species.empty() ? Species::human : def.species.front());
+        if (perks) apply_profession_perks(lo, book, progress);
+        if (!lo.weapons[primary ? primary_slot : sidearm_slot]) return std::nullopt;
+        WeaponDef w = *lo.weapons[primary ? primary_slot : sidearm_slot];
+        if (!slice.empty()) apply_slice(w, scaled_slice(*specialists.slice(slice), 1.5));
+        return w;
+    };
+    // The owner's table: a few guns, Mk I and Mk X, plain to most cooled.
+    std::printf("heat table (shots from cold / shots a second over a minute):\n");
+    for (const char* id : {"wp_rifle_geo_drill", "wp_bf2_imp_shotgun", "wp_rifle_e11", "wp_bf2_imp_sniper_rifle",
+                           "wp_pistol_dl44", "wp_bf2_imp_pistol", "wp_pistol_cdef", "wp_rifle_beam"}) {
+        const ItemDef* def = catalog.find(id);
+        if (def == nullptr) continue;
+        std::printf("  %-24s", id);
+        for (const int mark : {1, 10}) {
+            for (const auto& [grade, mods, ammo, slice, perks] :
+                 {std::tuple{ItemGrade::standard, "", "", "", false}, std::tuple{ItemGrade::exceptional, "", "", "", false},
+                  std::tuple{ItemGrade::exceptional, "mod_heat_sink", "", "", false},
+                  std::tuple{ItemGrade::exceptional, "mod_heat_sink,mod_heat_sink", "ammo_cryo_standard", "", false},
+                  std::tuple{ItemGrade::exceptional, "mod_heat_sink,mod_heat_sink", "ammo_cryo_standard", "slice_long_coil", true}}) {
+                const auto w = build(*def, grade, mark, mods, ammo, slice, perks);
+                const HeatRun r = w ? run_heat(*w) : HeatRun{};
+                std::printf(" | %3d %4.2f", r.cold, r.sustained);
+            }
+            if (mark == 1) std::printf("  ||");
+        }
+        std::printf("\n");
+    }
+    std::printf("  (each Mk: Standard; Exceptional; +1 Heat Sink; +2 Heat Sinks, Cryo ammo; all that, every perk, Long Coil)\n");
+    const std::array<std::string, 4> module_sets{"", "mod_heat_sink,mod_heat_sink", "mod_power_cell,mod_power_cell",
+                                                 "mod_heat_sink,mod_power_cell"};
+    const std::array<std::string, 2> ammos{"", "ammo_cryo_standard"};
+    const std::array<std::string, 3> slices{"", "slice_overclock", "slice_long_coil"};
+    const std::array<ItemGrade, 3> grades{ItemGrade::flawed, ItemGrade::standard, ItemGrade::exceptional};
+    struct Worst {
+        int guns = 0;
+        double cold_gain = 0, sustained_gain = 0;
+        std::string cold_gun, sustained_gun;
+    };
+    std::map<std::string, Worst> by_archetype;
+    int checked = 0, endless = 0, over_cap = 0, too_fast = 0, mk_moves = 0;
+    std::printf("heat progression (shots from cold / shots a second over a minute): stock -> most cooled\n");
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind != ItemKind::weapon || is_melee_archetype(def.archetype) ||
+            (def.slot != "primary" && def.slot != "sidearm")) {
+            continue;
+        }
+        ItemDef plain = def;  // stock: its own fire rate, no heat or clip changes
+        plain.heat_mult = 1;
+        plain.clip_mult = 1;
+        const WeaponDef stock_w = catalog.resolve_weapon(plain);
+        if (stock_w.heat_per_shot <= 0 || stock_w.rounds_per_clip > 0) continue;  // (a clip: it reloads)
+        const HeatRun stock = run_heat(stock_w);
+        if (stock.cold == 0) continue;  // (never overheats firing non-stop even in Battlefront: the fusion cutter's kind)
+        // Mk moves damage, never heat.
+        const WeaponDef mk0 = catalog.resolve_weapon(def);
+        for (int mk = 1; mk <= max_mark; ++mk) {
+            const WeaponDef m = catalog.resolve_weapon(def, ItemGrade::standard, mk);
+            if (m.heat_per_shot != mk0.heat_per_shot || m.heat_recover_rate != mk0.heat_recover_rate ||
+                m.heat_threshold != mk0.heat_threshold || m.shot_delay != mk0.shot_delay) {
+                ++mk_moves;
+            }
+        }
+        HeatRun worst_cold = stock, worst_rate = stock;
+        double rate_allow = 1;
+        for (const ItemGrade grade : grades) {
+            for (const std::string& mods : module_sets) {
+                for (const std::string& ammo : ammos) {
+                    for (const std::string& slice : slices) {
+                        const std::optional<WeaponDef> w = build(def, grade, 1, mods, ammo, slice, true);
+                        if (!w) continue;
+                        // (its fire rate against the stock gun's, as the simulation fires them)
+                        const double rate = full_rate_shot_time(stock_w) / full_rate_shot_time(*w);
+                        const HeatRun r = run_heat(*w);
+                        ++checked;
+                        if (r.cold == 0) {
+                            ++endless;
+                            std::printf("  ENDLESS: %s %s mods [%s] ammo [%s] slice [%s]\n", def.id.c_str(),
+                                        std::string(item_grade_name(grade)).c_str(), mods.c_str(), ammo.c_str(), slice.c_str());
+                        }
+                        if (r.cold == 0 || r.cold > worst_cold.cold) worst_cold = r.cold == 0 ? HeatRun{1 << 20, r.sustained} : r;
+                        if (r.sustained / std::max(1.0, rate) > worst_rate.sustained / std::max(1.0, rate_allow)) {
+                            worst_rate = r;
+                            rate_allow = rate;
+                        }
+                    }
+                }
+            }
+        }
+        const double cold_gain = double(worst_cold.cold) / stock.cold;
+        // Faster fire (a slice's) may raise it as much as it does the stock
+        // gun's; past that, no more than the heat cap's gain (more shots a
+        // cycle, the same lockout: towards 1.5x for a gun locked out long).
+        const double sustained_gain = worst_rate.sustained / stock.sustained / std::max(1.0, rate_allow);
+        const bool over = worst_cold.cold > std::ceil(stock.cold * max_heat_shots_gain) + 1;
+        const bool fast = sustained_gain > max_heat_shots_gain + 0.02;
+        over_cap += over;
+        too_fast += fast;
+        std::printf("  %-34s %-14s %3d / %5.2f  ->  %3d / %5.2f%s\n", def.id.c_str(), weapon_archetype_info(def.archetype).id.data(),
+                    stock.cold, stock.sustained, worst_cold.cold, worst_rate.sustained, over || fast ? "  <-- over" : "");
+        Worst& w = by_archetype[std::string(weapon_archetype_info(def.archetype).id)];
+        ++w.guns;
+        if (cold_gain > w.cold_gain) w.cold_gain = cold_gain, w.cold_gun = def.id;
+        if (sustained_gain > w.sustained_gain) w.sustained_gain = sustained_gain, w.sustained_gun = def.id;
+    }
+    for (const auto& [archetype, w] : by_archetype) {
+        std::printf("  %-14s %3d guns: most shots from cold x%.2f (%s), most sustained x%.2f (%s)\n", archetype.c_str(), w.guns,
+                    w.cold_gain, w.cold_gun.c_str(), w.sustained_gain, w.sustained_gun.c_str());
+    }
+    std::printf("heat progression: %d builds, %d endless, %d over the shots cap, %d too fast sustained, %d Mk heat changes\n",
+                checked, endless, over_cap, too_fast, mk_moves);
+    CHECK(checked > 1000 && by_archetype.contains("scatter") && by_archetype.contains("pistol") &&
+          by_archetype.contains("rifle_auto"));
+    CHECK(endless == 0 && over_cap == 0 && too_fast == 0 && mk_moves == 0);
+}
+
 int main() {
+    test_heat_progression();
+    test_server_overheat_lockout();
+    test_overheat_lockout();
     test_open_world_npc_ranged_damage();
     test_bot_melee_tactics();
     test_bot_blade_or_gun();

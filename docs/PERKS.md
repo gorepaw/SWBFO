@@ -60,7 +60,7 @@ Tags:
 |---|---|---|
 | 5 | **Long Barrel**: full damage carries 20% further (`range`) | **High Velocity**: bolts fly 40% faster, as far (`velocity`) |
 | 25 | **Braced**: crouching's accuracy bonus 1.8× instead of 1.4× (T) | **Suppression**: automatic-rifle hits stop the target's stamina coming back for 1.5 s (T) |
-| 45 | **Spotter**: hits while zoomed mark the target for your side for 4 s (T: `Aimed`, `Mark`) | **Rhythm**: each hit on the same target within 1.5 s of the last takes heat off (T) |
+| 45 | **Spotter**: hits while zoomed mark the target for your side for 4 s (T: `Aimed`, `Mark`) | **Rhythm**: each hit on the same target within 1.5 s of the last takes heat off (T; an overheated gun still cools to its threshold before it fires again) |
 | 65 | **Headhunter**: headshots ×1.25, body shots ×0.9 (N) | **Overwatch**: after 2 s crouched and still, 30% less heat and no bloom (T) |
 | 85 | **One Shot**: a sniper kill cools the rifle completely (T) | **Piercing Round**: sniper bolts go through the first body (N) |
 

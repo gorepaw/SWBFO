@@ -68,9 +68,14 @@ void GameServer::perk_act(Client& client, const TriggeredPerk& p, int slot) {
         client.shield = std::min(client.stats.shield_capacity, client.shield + p.shield * client.stats.shield_capacity);
     }
     if (p.cool > 0) {
+        // Heat off (Rhythm's 0.03 a hit, Deadeye's all of it); an overheated
+        // gun still fires again only once it's at its threshold. (Bug report
+        // 213: any heat off ended the lockout, so a rifle with Rhythm whose
+        // bolts kept landing never stopped.)
         WeaponState& w = state.combat.weapons[size_t(weapon)];
         w.heat = float(std::max(0.0, w.heat - p.cool));
-        if (w.heat < 1) w.overheated = false;
+        const WeaponDef* def = weapon_in_slot(lo, weapon);
+        if (w.overheated && w.heat <= (def != nullptr ? def->heat_threshold : 0.0)) w.overheated = false;
     }
     if (p.reload) {
         reload_now(state, lo, weapon);
