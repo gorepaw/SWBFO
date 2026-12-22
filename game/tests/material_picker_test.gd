@@ -38,6 +38,17 @@ func _initialize() -> void:
 			{"resource_id": "gas_inert_argon", "amount": 2}, {"resource_id": "gas_inert_culsion", "amount": 31},
 			{"resource_id": "salv_electronics", "amount": 20}, {"resource_id": "gas_not_told_yet", "amount": 5}]
 	_screen.open_screen("weapon", "Weapon Crafting Station")
+	# The Workbench's search narrows the list to the names holding what's
+	# typed (any case); opening the station again clears it.
+	var every := _screen._filtered_schematics().size()
+	_screen._search_edit.text = "DLT"
+	var found := _screen._filtered_schematics()
+	assert(not found.is_empty() and found.size() < every and found.all(func(s: Dictionary) -> bool:
+			return str(s.get("name", "")).to_lower().contains("dlt")), "search: %d of %d" % [found.size(), every])
+	_screen._search_edit.text = "no such schematic"
+	assert(_screen._filtered_schematics().is_empty())
+	_screen.open_screen("weapon", "Weapon Crafting Station")
+	assert(_screen._search_edit.text == "" and _screen._filtered_schematics().size() == every)
 	_screen._select_schematic("sch_wp_rifle_dlt20a")
 	var sch := _screen._current_schematic()
 	assert(str((sch["slots"][1] as Dictionary)["category"]) == "gas", "the sniper rifle's second slot is gas")

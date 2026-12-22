@@ -139,6 +139,26 @@ var salvage_popup_rect := Rect2()
 var _mouse := Vector2.ZERO  # the cursor, for a schematic's tooltip
 var _res_by_id: Dictionary = {}
 var _cat_by_id: Dictionary = {}
+# The Workbench's search (docs/CRAFTING.md): narrows the schematics list to
+# the names holding what's typed, within the profession and type chips.
+var _search_edit: LineEdit
+
+
+func _init(shared_art: RefCounted = null) -> void:
+	super(shared_art)
+	_search_edit = LineEdit.new()
+	_search_edit.visible = false
+	_search_edit.max_length = 40
+	_search_edit.placeholder_text = "Search schematics"
+	_search_edit.clear_button_enabled = true
+	_search_edit.text_changed.connect(func(_t: String) -> void:
+		_sch_scroll = 0
+		queue_redraw())
+	_search_edit.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+			_search_edit.release_focus()  # (Escape: back to the screen; again closes it)
+			_search_edit.accept_event())
+	add_child(_search_edit)
 
 
 # The Material Vault alone, as the inventory's second page.
@@ -175,6 +195,11 @@ func open_screen(kind := "general", title := "") -> void:
 	station_title = title
 	_prof_filter = "all"
 	_group = ""
+	_sch_scroll = 0
+	if _search_edit != null:
+		_search_edit.text = ""
+		if _search_edit.is_inside_tree():
+			_search_edit.release_focus()
 	_rebuild_lookups()
 	var list := _filtered_schematics()
 	_select_schematic(str(list[0].get("id", "")) if not list.is_empty() else "")
@@ -312,10 +337,12 @@ func _groups() -> Array:
 
 
 func _filtered_schematics() -> Array:
+	var needle := _search_edit.text.strip_edges().to_lower() if _search_edit != null else ""
 	var out := schematics.filter(func(s: Dictionary) -> bool:
 		var prof := str(s.get("profession", ""))
 		return _known(s) and _makes(prof) and (_prof_filter == "all" or prof == _prof_filter) \
-				and (_group == "" or str(s.get("group", "")) == _group))
+				and (_group == "" or str(s.get("group", "")) == _group) \
+				and (needle == "" or str(s.get("name", s.get("id", ""))).to_lower().contains(needle)))
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var pa := bool(_pinned.get(str(a.get("id", "")), false))
 		var pb := bool(_pinned.get(str(b.get("id", "")), false))
@@ -516,6 +543,8 @@ func _enhancement_items() -> Array:
 
 func _paint() -> void:
 	_rebuild_lookups()
+	if _search_edit != null:
+		_search_edit.visible = false  # (shown again by the Workbench tab's own painting)
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
 	# Low enough that the title above it stays on screen (its top was at -12),
 	# with tighter margins inside so the body keeps its 470 units.
@@ -623,7 +652,21 @@ func _paint_workbench(rect: Rect2) -> void:
 	button(Rect2(left.end.x - 30 * u, left.position.y + 4 * u, 26 * u, 22 * u), ">", "group:+1")
 	text("gamefont_tiny", "%s (%d)" % [_group if _group != "" else "All groups", list.size()],
 			Vector2(left.get_center().x, left.position.y + 8 * u), "Center", ACCENT)
-	var list_top := left.position.y + 30 * u
+	# The search, under the group: a name typed narrows the list.
+	_search_edit.visible = true
+	_search_edit.position = Vector2(left.position.x + 4 * u, left.position.y + 30 * u)
+	_search_edit.size = Vector2(left.size.x - 8 * u, 22 * u)
+	var search_font: Font = art.godot_font("gamefont_tiny") if art != null else null
+	if search_font != null:
+		if not _search_edit.has_theme_font_override("font"):
+			_search_edit.add_theme_font_override("font", search_font)
+		_search_edit.add_theme_font_size_override("font_size", roundi(art.line_height("gamefont_tiny", u)))
+	else:
+		_search_edit.add_theme_font_size_override("font_size", roundi(11 * u))
+	var list_top := left.position.y + 56 * u
+	if list.is_empty():
+		text("gamefont_tiny", "No schematics match" if _search_edit.text.strip_edges() != "" else "No schematics here",
+				Vector2(left.get_center().x, list_top + 8 * u), "Center", DIM)
 	var rows := clampi(floori((left.end.y - list_top - 4 * u) / (34.0 * u)), 4, 10)
 	var row_h := (left.end.y - list_top - 4 * u) / rows
 	_sch_scroll = clampi(_sch_scroll, 0, maxi(0, list.size() - rows))
