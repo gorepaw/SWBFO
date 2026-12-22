@@ -437,6 +437,9 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["unflag_in"] = int64_t(status.unflag_in);
         out["battle_flag_in"] = int64_t(status.battle_flag_in);
         out["pick_in"] = double(status.pick_in);
+        // A live city battle's fighter (bug report 209): loadouts change
+        // only on the spawn screen, the open world's switch refused.
+        out["city_fighter"] = status.city_fighter;
         // Watching a city battle (bug report 56): its side out, or no
         // reinforcement left for them (bug report 94).
         out["spectating"] = ghost_of(*client(), uint32_t(client()->entity_id()));

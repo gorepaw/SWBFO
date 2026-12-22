@@ -177,8 +177,10 @@ void GameClient::copy_loadout(int from, int to) {
 void GameClient::switch_loadout(int slot) {
     if (status_ == Status::connected && slot >= 0 && slot < max_character_loadouts) {
         link_.send(config_.server, net::encode(net::SwitchLoadoutRequest{uint8_t(slot)}));
-        if (!config_.battlefield && slot != int(player_status_.active_loadout)) {
-            switch_asked_ = true;  // (the server's rule: never in a battle, never the same one)
+        if (!config_.battlefield && !player_status_.city_fighter && slot != int(player_status_.active_loadout)) {
+            // (The server's rule: never in a battle, a city battle's fighter
+            // neither (bug report 209: it says so), never the same one.)
+            switch_asked_ = true;
             switch_seen_ = false;
             switch_asked_at_ = sequence_;
         }

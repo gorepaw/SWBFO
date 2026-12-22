@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 147;
+inline constexpr uint16_t protocol_version = 148;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -376,6 +376,11 @@ struct PlayerStatus {
     uint16_t unflag_in = 0;
     uint16_t battle_flag_in = 0;
     float pick_in = -1;
+    // A fighter in a live city battle (bug report 209: GameServer::
+    // city_spawn_screen): their loadout changes only on the spawn screen
+    // when they respawn, as in a queued battle; the open world's switch is
+    // refused (sent with admin and gm, in one byte).
+    bool city_fighter = false;
 
     friend bool operator==(const PlayerStatus&, const PlayerStatus&) = default;
 };

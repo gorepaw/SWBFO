@@ -1201,6 +1201,7 @@ void test_wire() {
     snap.you.unflag_in = 250;
     snap.you.battle_flag_in = 120;
     snap.you.pick_in = 7.5f;
+    snap.you.city_fighter = true;
     snap.next_city_sent = true;
     snap.next_city = {"Mos Espa", {10.5, 20, -30}, 450, 1234};
     snap.city_fleet_sent = true;
@@ -1213,11 +1214,13 @@ void test_wire() {
           decoded.city_fleet_shields == snap.city_fleet_shields);
     CHECK(decoded.entities.size() == 1 && decoded.entities[0].pvp_side == 3 && decoded.entities[0].gm);
     CHECK(decoded.you.pvp_side == 1 && decoded.you.pvp_kind == 2 && decoded.you.unflag_in == 250 &&
-          decoded.you.battle_flag_in == 120 && near(decoded.you.pick_in, 7.5));
+          decoded.you.battle_flag_in == 120 && near(decoded.you.pick_in, 7.5) && decoded.you.city_fighter &&
+          !decoded.you.admin && !decoded.you.gm);
     net::Snapshot none;
     none.entities.push_back(net::EntityState{});
     const auto plain = std::get<net::Snapshot>(net::decode(net::encode(none)));
     CHECK(!plain.city_battle && plain.entities[0].pvp_side == -1 && plain.you.pick_in < 0 && !plain.next_city_sent);
+    CHECK(!plain.you.city_fighter);
     CHECK(!plain.city_fleet_sent && plain.city_fleet_health.empty());
 }
 
@@ -1435,6 +1438,137 @@ void test_server() {
     run(1.5);
     CHECK(ann.player_status().pvp_side == 1 && ann.player_status().pvp_kind == uint8_t(PvpFlagKind::quartermaster));
     CHECK(bob.player_status().pvp_side == -1 && cy.player_status().pvp_side == -1);
+}
+
+// Bug report 209: in a live city battle a fighter's loadout changes as in a
+// queued battle, only on the spawn screen when they respawn. The open
+// world's switch works with no battle on and for anyone not fighting in
+// one (outside its area, out past its reach); a fighter's is refused, with
+// a notice, and the status says they're a fighter (so the client doesn't
+// hold still for a switch that won't come). One begun outside is cancelled
+// on walking back into the battle. Dead, the loadout picked on the spawn
+// screen is the one they come back with.
+void test_loadout_switch_in_battle() {
+    // (Wide enough to leave the battle's reach: its area and city_flight_margin.)
+    Heightfield ground{1201, 2.0, -1200, -1200, std::vector<float>(1201 * 1201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    int64_t wall = 1'000'000;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    config.wall_clock = [&] { return wall; };
+    GameServer server{server_link, world, config, &store};
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Dee"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& dee = *clients[1];
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        server.set_state(who.entity_id(), s);
+    };
+    const auto worn = [&](const GameClient& who) {
+        const auto d = server.describe(who.entity_id());
+        return d ? int(d->loadout) : -1;
+    };
+    const auto told = [](const GameClient& who, const char* start) {
+        return who.player_status().notice.starts_with(start);
+    };
+    run(1.0);
+    for (auto& c : clients) CHECK(c->status() == GameClient::Status::connected);
+    for (auto& c : clients) {
+        Loadout plain, sturdy;
+        plain.name = "Plain";
+        sturdy.name = "Sturdy";
+        sturdy.gear.push_back({"padding", "chest", {{.stat = Stat::max_health, .add = 100}}});
+        server.set_player_loadouts(c->entity_id(), {plain, sturdy});
+    }
+    put(dee, {-250, 0, 0});
+    run(0.3);
+
+    // No battle on: the switch works (3 s).
+    ann.switch_loadout(1);
+    run(loadout_switch_time + 0.3);
+    CHECK(worn(ann) == 1 && ann.player_status().active_loadout == 1 && !ann.player_status().city_fighter);
+
+    // A live battle round Ann: she fights for the Empire, deploying from
+    // the spawn screen in Plain (the spawn screen's pick); Dee stays out.
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = 120;
+    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    server.start_city_battle(setup);
+    put(ann, {30, 0, 30});
+    run(1.5);
+    CHECK(server.city_battle() && server.city_battle()->state().phase == CityPhase::live);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);
+    run(0.5);
+    CHECK(ann.player_status().pvp_side == 1);
+    ann.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && worn(ann) == 0);
+    CHECK(ann.player_status().city_fighter && !dee.player_status().city_fighter);
+
+    // A fighter's switch: refused, said so, nothing under way.
+    ann.switch_loadout(1);
+    run(0.3);
+    CHECK(ann.player_status().switching_loadout == -1);
+    CHECK(told(ann, "No loadout switching in the battle for Testville"));
+    run(loadout_switch_time + 0.3);
+    CHECK(worn(ann) == 0 && ann.player_status().active_loadout == 0);
+    // Dee, out of the area while it's live: hers works.
+    dee.switch_loadout(1);
+    run(loadout_switch_time + 0.3);
+    CHECK(worn(dee) == 1);
+
+    // Ann leaves, out past the battle's reach: no fighter (still flagged),
+    // so her switch begins; back into the area she fights again (her side,
+    // where she stands), and the switch is cancelled.
+    put(ann, {1100, 0, 0});
+    run(0.5);
+    CHECK(!ann.player_status().city_fighter && ann.player_status().pvp_side == 1);
+    ann.switch_loadout(1);
+    run(1.0);
+    CHECK(ann.player_status().switching_loadout == 1);
+    put(ann, {30, 0, 30});
+    run(0.5);
+    CHECK(ann.player_status().city_fighter && server.alive(ann.entity_id()));
+    CHECK(ann.player_status().switching_loadout == -1);
+    CHECK(told(ann, "Loadout switch cancelled: in the battle for Testville"));
+    run(loadout_switch_time);
+    CHECK(worn(ann) == 0);
+
+    // Dead: she comes back in the loadout she picks on the spawn screen,
+    // its stats with it.
+    server.npc_melee(0, ann.entity_id(), 1e6, DamageType::ballistic);
+    run(config.respawn_delay + 0.5);
+    ann.request_spawn(1, int(setup.posts.size()));
+    run(0.5);
+    const auto back = server.describe(ann.entity_id());
+    CHECK(server.alive(ann.entity_id()) && back && back->loadout == 1 && near(back->max_health, 500));
+
+    // Over: the open world's switch again.
+    server.end_city_battle();
+    run(0.5);
+    CHECK(!ann.player_status().city_fighter);
+    ann.switch_loadout(0);
+    run(loadout_switch_time + 0.3);
+    CHECK(worn(ann) == 0);
 }
 
 // Capital ships over a big town (docs/CITY_BATTLES.md, Part 6), from the
@@ -3557,6 +3691,7 @@ int main() {
     test_post_placement();
     test_wire();
     test_server();
+    test_loadout_switch_in_battle();
     test_city_vehicles();
     test_side_out();
     test_placements();

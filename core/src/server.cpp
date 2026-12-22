@@ -1557,7 +1557,14 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (const auto* save_lo = std::get_if<net::SaveLoadoutRequest>(&message)) {
         save_character_loadout(*client, save_lo->loadout);
     } else if (const auto* sw = std::get_if<net::SwitchLoadoutRequest>(&message)) {
-        if (!conquest_ && client->life == Life::alive && sw->slot < client->custom_loadouts.size() &&
+        if (city_spawn_screen(*client)) {
+            // Bug report 209: a live city battle's fighter changes loadout
+            // as in a queued battle, only on the spawn screen when they
+            // respawn (take_spawn_loadout), never by the open world's switch.
+            notify(client->entity, std::format("No loadout switching in the battle for {}: pick your loadout on the "
+                                               "spawn screen when you respawn.",
+                                               city_battle_->setup().town_name));
+        } else if (!conquest_ && client->life == Life::alive && sw->slot < client->custom_loadouts.size() &&
             sw->slot != client->loadout) {
             client->switching_to = int(sw->slot);
             client->switch_remaining = loadout_switch_time;
@@ -2481,6 +2488,14 @@ void GameServer::step() {
                 if (client.life != Life::alive || client.switching_to >= int(client.custom_loadouts.size())) {
                     client.switching_to = -1;
                     client.switch_remaining = 0.0;
+                } else if (city_spawn_screen(client)) {
+                    // Bug report 209: begun before they were a live battle's
+                    // fighter (it went live, or they walked back into it).
+                    client.switching_to = -1;
+                    client.switch_remaining = 0.0;
+                    notify(client.entity, std::format("Loadout switch cancelled: in the battle for {}, pick your "
+                                                      "loadout on the spawn screen when you respawn.",
+                                                      city_battle_->setup().town_name));
                 } else {
                     client.switch_remaining -= dt;
                     if (client.switch_remaining <= 0.0) {
@@ -2735,6 +2750,7 @@ void GameServer::step() {
                 std::clamp<int64_t>(client.pvp.battle_ends_at ? client.pvp.battle_ends_at - wall : 0, 0, 65535));
             client.status.pick_in =
                 client.pick_deadline >= 0 ? float(std::max(0.0, client.pick_deadline - now_)) : -1.0f;
+            client.status.city_fighter = city_spawn_screen(client);  // (bug report 209)
         }
         client.status.active_loadout = uint8_t(client.loadout);
         client.status.switching_loadout = int8_t(client.switching_to);

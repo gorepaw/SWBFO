@@ -136,6 +136,10 @@ var _display_names: Dictionary = {}
 
 var spawn_loadout := 0
 var spawn_post := -1
+# A city battle's fighter's loadout asked for while up (bug report 209: the
+# open world's switch refused in the battle): the spawn screen's pick when
+# it next opens; -1: none (the loadout worn).
+var next_spawn_loadout := -1
 # The character loadouts' looks for the spawn carousel, resolved in the hub:
 # [{name, species, gender, appearance, worn, weapon}] (carousel_stage.gd).
 var loadout_looks: Array = []
@@ -1129,7 +1133,13 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 	choosing = choosing or not city.is_empty()
 	if choosing and not _was_choosing and not city.is_empty():
 		spawn_loadout = int(own.get("loadout", 0))  # (a city battle's: the loadout worn, to begin with)
+		if next_spawn_loadout >= 0:  # (or the one asked for while up: bug report 209)
+			spawn_loadout = mini(next_spawn_loadout, spawn_loadout_count(client) - 1)
+		next_spawn_loadout = -1
 		spawn_requested_flag = false
+	elif city.is_empty() and next_spawn_loadout >= 0 \
+			and not (client.is_spawned() and bool(client.get_player_status().get("city_fighter", false))):
+		next_spawn_loadout = -1  # (out of the battle: the open world's switch again)
 	_spawn_screen.visible = choosing and not pause_visible
 	if choosing and not _was_choosing and bot_mode == "":
 		capture_mouse_cb.call(false)

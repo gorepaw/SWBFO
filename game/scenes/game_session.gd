@@ -1116,15 +1116,15 @@ func _input(event: InputEvent) -> void:
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_hub_ui.cycle_scanner(-1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 	elif event.is_action_pressed("loadout_1") and not event.is_echo() and _client.get_match().is_empty():
-		_client.switch_loadout(0)
+		_switch_loadout(0)
 	elif event.is_action_pressed("loadout_2") and not event.is_echo() and _client.get_match().is_empty():
-		_client.switch_loadout(1)
+		_switch_loadout(1)
 	elif event.is_action_pressed("loadout_3") and not event.is_echo() and _client.get_match().is_empty():
-		_client.switch_loadout(2)
+		_switch_loadout(2)
 	elif event.is_action_pressed("loadout_4") and not event.is_echo() and _client.get_match().is_empty():
-		_client.switch_loadout(3)
+		_switch_loadout(3)
 	elif event.is_action_pressed("loadout_5") and not event.is_echo() and _client.get_match().is_empty():
-		_client.switch_loadout(4)
+		_switch_loadout(4)
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and _client.get_match().is_empty():
 		# On a starport's landing pad or a capital ship's hangar pad, any
 		# side's (bug report 86): the ship picker (docs/CITY_BATTLES.md,
@@ -2125,6 +2125,19 @@ func _watch_site_shot() -> void:
 func _shot_context() -> String:
 	return "%s; hour %.1f; weather %.2f; hud %s" % [_bug_context(), Lighting.hour(), Lighting.weather_strength(),
 			"hidden" if _hud_hidden else "shown"]
+
+
+# The open world's loadout switch (the loadout keys, the inventory's). A live
+# city battle's fighter (bug report 209) changes loadout as in a queued
+# battle, on the spawn screen when they respawn: the server refuses the
+# switch and says so (the client doesn't hold still for it), and the one
+# asked for is the spawn screen's pick next time (BattleUI.next_spawn_loadout).
+func _switch_loadout(slot: int) -> void:
+	if _client == null:
+		return
+	if bool(_client.get_player_status().get("city_fighter", false)) and _battle_ui != null:
+		_battle_ui.next_spawn_loadout = slot
+	_client.switch_loadout(slot)
 
 
 func _local_notice(message: String) -> void:
@@ -5315,7 +5328,7 @@ func _setup_scene() -> void:
 		if _client != null and _client.has_method("copy_loadout"):  # (not a library from before bug report 187)
 			_client.copy_loadout(from_slot, to_slot)
 	)
-	_hub_ui.loadout_activated.connect(func(slot: int) -> void: _client.switch_loadout(slot))
+	_hub_ui.loadout_activated.connect(_switch_loadout)
 	_hub_ui.item_destroyed.connect(func(iid: int) -> void: _client.destroy_item(iid))
 	_hub_ui.item_used.connect(_use_item)
 	_hub_ui.deed_used.connect(_begin_placement)

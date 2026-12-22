@@ -1561,7 +1561,7 @@ struct Encoder {
         out.put(m.you.missile_target);
         out.put(m.you.missile_lock);
         out.put(m.you.incoming_missile);
-        out.put(uint8_t(uint8_t(m.you.admin) | (uint8_t(m.you.gm) << 1)));
+        out.put(uint8_t(uint8_t(m.you.admin) | (uint8_t(m.you.gm) << 1) | (uint8_t(m.you.city_fighter) << 2)));
         out.put(m.you.pvp_side);
         out.put(m.you.pvp_kind);
         out.put(m.you.unflag_in);
@@ -3039,6 +3039,7 @@ Message decode(std::span<const uint8_t> packet) {
             const uint8_t privileges = in.get<uint8_t>();
             m.you.admin = (privileges & 1) != 0;
             m.you.gm = (privileges & 2) != 0;
+            m.you.city_fighter = (privileges & 4) != 0;
         }
         m.you.pvp_side = in.get<int8_t>();
         if (m.you.pvp_side < -1 || m.you.pvp_side >= pvp_side_count) {
