@@ -7,7 +7,9 @@
 #    own), listed first under "Friends" however far, and the tooltip names
 #    them as a Friend; painted without errors at a town's zoom.
 # Pass a path prefix as the first user argument to save a screenshot
-# (<prefix>_map.png).
+# (<prefix>_map.png). (Headless, the window is far smaller than 1280x720:
+# a marker is told from a list row by where it is, on the map or beside it,
+# not by its size in pixels.) Exits 1 on a failure.
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -31,6 +33,13 @@ class FakeClient extends RefCounted:
 var _map: WorldMapScreen
 var _shot := ""
 var _frames := 0
+var _failed := 0
+
+
+func _check(ok: bool, what: String) -> void:
+	print(("ok    " if ok else "FAIL  ") + what)
+	if not ok:
+		_failed += 1
 
 
 func _names(list: Array) -> Array:
@@ -48,16 +57,20 @@ func _initialize() -> void:
 	var client := FakeClient.new()
 	# 1. Only those shown: Bossk and IG-88 (far off); near, Bossk alone.
 	var friends: Array = hub.map_friends(client)
-	assert(_names(friends) == ["Bossk", "IG-88"], "friends: %s" % [_names(friends)])
+	_check(_names(friends) == ["Bossk", "IG-88"], "friends: %s" % [_names(friends)])
 	for f: Dictionary in friends:
-		assert(str(f["kind"]) == "friend" and bool(f["always"]) and f["color"] == WorldMapScreen.FRIEND)
-	assert((friends[0]["position"] as Vector3).is_equal_approx(Vector3(-60, 0, 80)))
-	assert(_names(hub.map_friends(client, Vector2(0, 0), 320.0)) == ["Bossk"])
-	assert(hub.map_friends(null).is_empty() and hub.map_friends(RefCounted.new()).is_empty())
+		_check(str(f["kind"]) == "friend" and bool(f["always"]) and f["color"] == WorldMapScreen.FRIEND,
+				"%s: a friend, always listed, in FRIEND" % f["name"])
+	_check((friends[0]["position"] as Vector3).is_equal_approx(Vector3(-60, 0, 80)), "Bossk where he is")
+	_check(_names(hub.map_friends(client, Vector2(0, 0), 320.0)) == ["Bossk"], "within the radar's reach: Bossk alone")
+	_check(hub.map_friends(null).is_empty() and hub.map_friends(RefCounted.new()).is_empty(), "no client, or one without get_social: none")
 	hub.free()
 
 	var art := Bf2Art.load_from("res://imported_assets/hud")
-	assert(art != null, "missing hud art")
+	if art == null:
+		printerr("FAIL  missing hud art")
+		quit(1)
+		return
 	_map = WorldMapScreen.new(art)
 	_map.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_map)
@@ -70,23 +83,24 @@ func _initialize() -> void:
 	_map.open_map()
 
 
-func _check() -> void:
+func _run_checks() -> void:
 	var view: Dictionary = _map._view()
 	var rect: Rect2 = _map._map_rect
-	assert(rect.has_area(), "the map was painted")
+	_check(rect.has_area(), "the map was painted")
 	# Bossk's marker: a region of its own where he is; IG-88's is off the map.
 	var at: Vector2 = _map._to_map(Vector3(-60, 0, 80), view, rect)
-	assert(rect.has_point(at))
+	_check(rect.has_point(at), "Bossk is on the map")
 	var found := ""
 	var far_marked := false
 	for r: Dictionary in _map._regions:
 		var id := str(r["id"])
-		if id == "place:1" and (r["rect"] as Rect2).has_point(at) and (r["rect"] as Rect2).size.x < 40:
+		var on_map := rect.has_point((r["rect"] as Rect2).get_center())  # (a list row's is beside it)
+		if id == "place:1" and on_map and (r["rect"] as Rect2).has_point(at):
 			found = id
-		if id == "place:2" and (r["rect"] as Rect2).size.x < 40:
+		if id == "place:2" and on_map:
 			far_marked = true
-	assert(found == "place:1", "Bossk's marker region")
-	assert(not far_marked, "IG-88 is off the map: no marker")
+	_check(found == "place:1", "Bossk's marker region")
+	_check(not far_marked, "IG-88 is off the map: no marker")
 	# Listed, both (however far), under Friends first: rows for places 1 and 2
 	# above the bank's (place 0).
 	var rows := {}
@@ -94,8 +108,8 @@ func _check() -> void:
 		var id := str(r["id"])
 		if id.begins_with("place:") and (r["rect"] as Rect2).position.x > rect.end.x:
 			rows[id] = (r["rect"] as Rect2).position.y
-	assert(rows.has("place:1") and rows.has("place:2") and rows.has("place:0"), "rows: %s" % [rows])
-	assert(rows["place:1"] < rows["place:0"] and rows["place:2"] < rows["place:0"], "friends first: %s" % [rows])
+	_check(rows.has("place:1") and rows.has("place:2") and rows.has("place:0"), "rows: %s" % [rows])
+	_check(rows["place:1"] < rows["place:0"] and rows["place:2"] < rows["place:0"], "friends first: %s" % [rows])
 	# Hovered on the map: the tooltip (painted without errors).
 	_map._hover = "place:1"
 	_map._mouse = at
@@ -105,11 +119,11 @@ func _check() -> void:
 func _process(_delta: float) -> bool:
 	_frames += 1
 	if _frames == 12:
-		_check()
+		_run_checks()
 	if _frames < 18:
 		return false
 	if _shot != "":
 		root.get_texture().get_image().save_png("%s_map.png" % _shot)
-	print("world_map_friends: all passed")
-	quit(0)
+	print("world_map_friends: ", "all passed" if _failed == 0 else "%d FAILED" % _failed)
+	quit(1 if _failed > 0 else 0)
 	return true
