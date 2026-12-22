@@ -82,15 +82,19 @@ the same and only look finer at the table:
 
 No one sells them: they're **open-world drops from outlaws and troopers**
 (not creatures), more often and finer the higher the foe
-(`roll_sabacc_drop`, loot.h): 3% of kills at level 1 up to 10% at level
-100; Gilded 10% of those at level 1 to 45% at the top; Prismatic
+(`roll_sabacc_drop`, loot.h): 0.15% of kills at level 1 up to 0.4% at
+level 100 (3% to 10% until 2026-12-21: extremely rare now, the owner's
+call, [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)); Gilded 10% of those at level 1 to 45% at the top; Prismatic
 none below level 20, 30% at the top; the rest Silvered. Out in the open
 world (not a dungeon instance, not the Death Watch Bunker or the
 Geonosian Bio-Lab, whose loot tables say `Dungeon = yes`) the Gilded and
 Prismatic shares are half that since bug report 162 (`open_world_card_finer`):
 Gilded 5% to 22.5%, Prismatic up to 15%, the rest Silvered. The gold
 cards drop less than the plain ones (by 1 / sqrt of their price). The
-house plays a copy of your deck, shine and all.
+house plays a copy of your deck, shine and all. Some foes' loot tables
+name a gang's signature cards too (`Rare` lines), a tenth of their old
+odds since 2026-12-21 (silvered 0.05 to 0.1% a kill, gilded 0.01 to
+0.02%, prismatic 0.003 to 0.006%).
 
 **Where they come from:**
 - **The tutorial:** `sabacc_first_hand` (level 1, Getting Started: `game/hubs/starter/mos_eisley.ini`).
@@ -99,8 +103,9 @@ house plays a copy of your deck, shine and all.
 - **Outlaws and troopers** in the open world: the finer copies only (above).
 - **Reputation vendors, scattered:** each `[sabacc_offer]` makes a city's
   quartermaster (or a guild faction's: Jabba, Swoop Racers, CorSec, RSF)
-  sell a few cards at a standing with it. Each card is sold by two or three
-  of them across the galaxy, and no quartermaster sells more than a few:
+  sell cards at a standing with it. Each card is sold by exactly one of
+  them (2026-12-21, one source per item: [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)),
+  27 quartermasters a card each:
   - the plain plus and minus cards at Neutral standing (the 6s and 7s at
     Friendly);
   - the flip cards at Friendly, and the high flip cards at Honored;

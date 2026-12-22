@@ -203,7 +203,7 @@ The owner can turn a standing structure back into its deed when it's empty: no p
 - **Where decor comes from:**
   - **Architect** schematics (cheap, small materials; leveling filler, and decor orders at artisan terminals);
   - **city quartermasters**, blueprints only (no finished decor): furniture named for a place at that place (Candle 'Theed' at Theed) and the themed sets where their theme lives (Tatooine's at Mos Espa), for credits at a reputation tier ([city reputation](CRAFTING.md)); generic furniture Architects learn by level (Architect sourcing rework, below);
-  - rare **drops** (junk-dealer finds, named elites), and the **Legacy rewards** left out so far as decorations only: the infected egg and the dormant hanging egg ([Legacy](LEGACY.md));
+  - rare **drops** (junk-dealer finds, named elites, and since 2026-12-21 the Architect's drop-only style sets: [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)), and the **Legacy rewards** left out so far as decorations only: the infected egg and the dormant hanging egg ([Legacy](LEGACY.md));
   - the bazaar.
 - **Decorate mode** (client): pick an item from inventory and it appears in your current cell at the crosshair, on the floor. Move it along x, y and z, turn it (yaw, plus pitch and roll as Galaxies' rotate commands allowed), snap on or off (0.25 m, 15°), drop to the floor, pick it back up. Admins only.
 - The server checks that the point is inside one of the structure's cells (over that cell's floor triangles, between its floor and ceiling) and that the house is under its decor limit.
@@ -949,6 +949,12 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - Each style's houses, guild halls, gardens, city halls and civic buildings, as before.
     - Each factory with its private crafting station, where that work is done: weapon at Bestine, clothing at Keren, food at Dantooine's agro outpost, structure at Kor Vella (Honored; 10,000 and 3,000 credits).
   - `crafting_test` checks a deed or piece of furniture is a blueprint exactly when one quartermaster teaches it, none is sold finished, the core industry is learned at 30 or later, the generic sets aren't blueprints, and a place in a piece's name puts it at that place's quartermaster. `architect_test`'s unlearned blueprint is now a Tatooine house.
+- **Fewer known (2026-12-21, the owner's call: [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)).** The generic furniture an Architect knew (224 pieces) buried a beginner's list in cosmetic variants. They now know 84: the plain set, the toolchests, one of each kind of lamp, one data terminal, the metal chairs, one rug, two streetlamps, one art piece and one technical console, pieces with a name of their own, the fountains and statues, and the core industry.
+  - The rest went into style sets, one blueprint per set. The elegant set is sold at Theed, the modern at Coronet, the technical at Kor Vella, the rugs at Mos Entha and the streetlamp colours at Tyrena, all at Friendly. The rustic, lamp, household, terminal and art styles only drop: 0.01% a kill, each from 10 humanoid tables.
+  - Architects who could make them before keep them, up to their level (`grandfathered_schematics`).
+  - The Jedi set (Dantooine's agro outpost, Revered) now only drops.
+  - Decor no longer drops as often: finished pieces such as tanning hides and the Kashyyyk trophies drop at a quarter of their old odds, and gear vendors don't sell them.
+  - `crafting_test` checks the plain set and the Style 1 beds and chairs stay known, and the cheap, elegant and Style 2 pieces are blueprints.
 
 | Phase | Builds | Done when |
 |---|---|---|

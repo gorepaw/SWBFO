@@ -73,12 +73,14 @@ Levels:
 | Speeder bikes and swoops | 1 |
 | Landspeeders | 25 |
 | Robes | 30 |
-| Mounts | 40 |
+| Mounts | 10 to 50: eopie 10, bantha 20, dewback 30, karthas cliff jumper 50, the rest 40 |
 | The BARC speeder | 50 |
 
 Weapons and armor aren't gated by level (playnotes, 2026-11-26): what a crafter can make grows with the blueprints they buy from city quartermasters (below), not with their level. A new weaponsmith or armorsmith makes only the basics. Ammunition, modules, food, medicine and camp kits keep their levels.
 
 ASSUMPTION: a starting point, to tune in play.
+
+**The Workbench tab** lists the schematics you know that the station makes, those above your level dimmed. Chips filter it by profession and by type. A search box under the list's group name (2026-12-21) narrows it to the names that contain what's typed, in any case, within those chips. Escape leaves the box, and opening a station again clears it.
 
 ## Blueprints ✅
 
@@ -87,7 +89,8 @@ A schematic can be hidden until learned:
 - **Marking:** `Blueprint = yes` on a `[schematic]` or a `[family]` (all of its schematics), or `BlueprintMatch = <id globs>` on a family (only the matching items: the exotic ones).
 - **Learning:** a blueprint is a supply with `Teaches = <schematic id>, ...`. Using it from the inventory teaches them for good and spends it (an armor set's blueprint teaches every piece). Known blueprints are kept per character (`character_extras` "blueprints") and sent in `CraftingSync`.
 - **Effect:** a blueprint schematic you don't know isn't listed at the workbench, and the server refuses to make it. Crafting orders never ask for one.
-- **What's marked:** every weapon, armor and Deflector Shield family (and the hand-written EE-3 and Energy Deflector) is `Blueprint = yes`, but a basic item's schematic never is (below). Everything else (ammunition, modules, clothing, consumables, speeders, mounts, the jump pack) is open as before.
+- **What's marked:** every weapon, armor and Deflector Shield family (and the hand-written EE-3 and Energy Deflector) is `Blueprint = yes`, but a basic item's schematic never is (below). So are the Architect's and Tailor's cosmetic variants (2026-12-21, [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md): their style sets). Any schematic a catalog blueprint teaches is hidden, whatever its family says. Everything else (ammunition, modules, plain clothing, consumables, speeders, mounts, the jump pack) is open as before.
+- **Where blueprints come from:** each from one place ([BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)): a quartermaster (below), a quest, or drops. A `Drop = yes` `[blueprint]` (`game/items/blueprint_drops.ini`, Force garb's in `tailor_garb.ini`) has no seller and drops extremely rarely.
 
 ### The basics
 
@@ -113,7 +116,7 @@ One item in each crafting group stays craftable from level 1 by anyone holding t
 
 Where they're bought:
 
-- **Gear vendors** sell the basics, and no weapon, armor or shield a city blueprint teaches (those are crafters'). What no crafter makes, like the Katarn, they still sell, and supplies, ammunition and modules as before (`gear_vendor_sells`).
+- **Gear vendors** sell the basics, and no weapon, armor or shield a city blueprint teaches (those are crafters'). What no crafter makes, like the Katarn, they still sell, and supplies, ammunition and modules as before (`gear_vendor_sells`). No decor (2026-12-21): the Kashyyyk trophies only drop.
 - **The bazaar's general store:** every bazaar terminal always lists the basics, sold by "Galactic Supply" at their vendor price. It never sells out and pays nobody, and its sales aren't counted in price trends. Its listings aren't saved; their ids start at `general_store_listing_base`. A player listing one for less sells first. It's a stopgap until there are enough players posting goods.
 
 ASSUMPTION: the picks are the plainest, cheapest generic item of each group (the starter schematics where one existed). Change them in that one file.
@@ -149,7 +152,7 @@ ASSUMPTION: the amounts are a starting point, to tune in play. A town's quest ch
 - Weapons: every faction weapon's blueprint is at its faction's quartermaster (`game/items/bf2_weapons.ini`): standard issue at Friendly or Honored (200 to 700 FP), Battlefront II's award weapons at Revered (1,200 FP) and its heroes' at Exalted (2,000 FP). The Galaxies faction weapons (the E-11, DC-15, E-5, DL-44 and the rest) left the vendors for these. Gadgets (detpacks, turrets, droids, dispensers, repair tools, the cloak) are made from Grenades & Mines.
 - Guild factions have quartermasters too (Jabba's, the swoop racers', the RSF's: [LEGACY.md](LEGACY.md), Guild factions). A `[quartermaster]` with `Group =` sells the `[blueprint]`s with that `Group` (not a `Town`), for standing with the group (`group:<id>`); six blueprints moved to them from Tatooine's towns and Theed.
 - Each stands 3 m to the right of the town's quest giver (or its bazaar terminal, where it has no quest giver), dressed like the town's crowd. Lok's Pirate Outpost and Endor's Research Outpost already had quartermasters (Jessa Tarn, Dessa Rook), so those NPCs are the city quartermasters there.
-- **Finished gear** (2026-12-11): every quartermaster (a town's, a guild's, a war faction's) also sells, finished, each weapon, armor piece and Deflector Shield its blueprints teach (`ItemDef::sold_with_blueprint`, `buy_quartermaster_gear`). Not clothing (a Tailor's) or decor ([HOUSING.md](HOUSING.md)).
+- **Finished gear** (2026-12-11): every quartermaster (a town's, a guild's, a war faction's) also sells, finished, each weapon, armor piece and Deflector Shield its blueprints teach (`ItemDef::sold_with_blueprint`, `buy_quartermaster_gear`). Not clothing (a Tailor's) or decor ([HOUSING.md](HOUSING.md)). Nobody sells what a drop-only blueprint teaches: crafters make it.
   - Always Standard (green), at the highest Mk the buyer can use, as loot drops: their level in the item's profession (a weapon's, an armor class's; a shield's: their highest), Mk V from level 50 to 59 (`quartermaster_gear_mark`). Separate Mks aren't separate items.
   - At the blueprint's standing, in its currency (Faction Points at a war faction's, credits elsewhere): a quarter of the blueprint's price, a set's pieces a quarter of half the set's, times `mark_scale` (Mk X twice Mk 0), to the nearest 10 (`quartermaster_gear_cost`). A Neutral city weapon is 200 Cr at Mk 0, 400 at Mk X; an Exalted one 5,000 to 10,000; a stormtrooper piece 190 FP at Mk 0. The Merchant's Haggler takes its 10% off.
   - ASSUMPTION: the prices are a starting point, to tune in play. A crafter still has the better grades (Fine, Exceptional) and modules to sell.
@@ -159,7 +162,8 @@ ASSUMPTION: the amounts are a starting point, to tune in play. A town's quest ch
 **The blueprints** (`game/items/city_quartermasters.ini`):
 
 - Each `[blueprint]` (Town, Group or Faction; Rank, Items = id globs, Name, Cost) makes an item `bp_<item id>` (a set's: `bp_armor_ubese`), named "Blueprint: <Name>" ("Blueprint: Ubese Armor"), and every screen shows it by that name. A Faction's Cost is in Faction Points, and required.
-- 251 of them (113 the faction quartermasters') teach every weapon, armor set and shield that isn't a basic, each exactly once (`crafting_test` checks this). Every town sells two to seven.
+- They and the drop-only ones teach every weapon, armor set and shield that isn't a basic, each exactly once (`crafting_test` checks this). Every town sells at least one (`hub_test`).
+- **One source (2026-12-21, [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)):** foes no longer drop what a quartermaster sells. The 20 city blueprints that were Revered or Exalted rewards and also dropped now only drop (`blueprint_drops.ini`): the Nightsister lance, the Mandalorian and marauder warlord sets, the Massassi lance and ink rifle, the DXR-6 and others. A town keeps its last reward at Honored or higher. Eleven style sets (themed furniture and clothing, Friendly) were added to nine towns.
 - Stock is themed by place: Tusken rifles at Anchorhead, Jawa ion guns at Mos Taike, CorSec at Coronet, Trandoshan gear at Lok's Pirate Outpost, Massassi blades and the Sith sword on Yavin 4, Ewok crossbows in the Ewok villages, the marauder sets at Endor's Smuggler Outpost, Wookiee goods at Dathomir's Trade Outpost, the Nightsister lance at the Imperial Prison.
 - **Cost by standing** (`city_blueprint_cost`; an armor set's is twice):
 
@@ -255,8 +259,8 @@ ASSUMPTION: the module schematics' XP (30; bug report 150 doubled it to 60 and b
   - The Dye tab crosses out and dims the swatches you don't know and won't let you pick them. The server refuses them as well ("You don't know how to dye with …").
 - **Where formulas come from:**
   - **Faction quartermasters:** a `[dye]` with a Faction is sold there for Faction Points. Empire sells Navy and Crimson, Rebellion Olive and Flight Orange, Republic Clone Yellow and Legion Blue, Separatists Rust and Plum. These are the factions' own colors, at Neutral (300 FP) or Friendly (750 FP).
-  - **City quartermasters:** 21 `[offer]`s in `city_quartermasters.ini`, each suited to its town: Theed Rose and Royal Gold, Coronet Corellian Red, Moenia and Narmle Swamp Teal, Bestine Snow White, Mos Espa and Lok's Pirate Outpost Jet Black, Endor's Panshee village Forest Green, and others. The quartermaster screen lists them under a Dyes tab. No blueprint left a quartermaster for these.
-  - **Drops:** every color drops from at least four loot tables (Drops, below). Neutrals are common, at 1.2% from creatures and 0.8% from humanoids, two per table. Colors are rare, at 0.2 to 0.3% (twice that from bosses), from foes whose look or home suits them. Umber only drops.
+  - **City quartermasters:** 10 `[offer]`s in `city_quartermasters.ini`, one per color, each suited to its town: Theed Rose and Royal Gold, Coronet Corellian Red, Moenia Swamp Teal, Endor's Panshee village Forest Green, and others. The quartermaster screen lists them under a Dyes tab. No blueprint left a quartermaster for these.
+  - **Drops:** the seven neutral shades nobody sells (white, ash, charcoal, black, sand, brown, umber) drop from many tables, at 0.2 to 0.3% a kill. A color a quartermaster sells doesn't drop (2026-12-21: one source each, [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)). `loot_test` checks both.
 
 ASSUMPTION: the color set, the prices and the sources are a starting point, to tune in play.
 
@@ -287,6 +291,7 @@ The Tailor has 152 pieces of Galaxies' clothing to make, in addition to the orig
 Wookiee goods sell where the smugglers bring them (Dathomir's Trade Outpost already had their weapons), the hoods in Endor's forest, and the gloves at Dearic, whose Rebels count a Wookiee among them. Ithorians are gardeners and farmers, so most of theirs sell on green Naboo and at Dantooine's Agro Outpost. Their belts sell at Mos Eisley, a nod to Momaw Nadon's garden, and their sport and technical suits at Coronet. ASSUMPTION: the towns and standings are a starting point, to tune in play.
 - **Selling:** none of them is sold at a vendor (`CostCredits = 0`), so only Tailors make them.
 - **Robes:** Galaxies' robes and cloaks are worn over trousers, like a coat. Its long robes on the dress pattern take the trousers' slots, so they cover the legs (`Covers = leggings`): what's worn on the legs isn't drawn under one. Its stats still count, so a robe in the cosmetic override can go over armor.
+- **Fewer known (2026-12-21):** any Tailor knows the starter clothes, one plain piece per slot and the trade garb. The other everyday pieces (Style 2s, colors, cuts) went into style sets, sold by six towns or dropped ([BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)). Tailors who could make them before keep them.
 - **Three lines (2026-12-17):** besides everyday clothing, 14 pieces are trade garb (a non-combat effect each, no Mk), and the Medical Garb and Force Garb families make Doctor's and Force garb, which take a Mk ([TAILORING.md](TAILORING.md)). Force Garb is `Blueprint = yes`; its blueprints (`Drop = yes` `[blueprint]` sections in `tailor_garb.ini`) drop only from Force-using foes.
 
 ## Drops ✅
@@ -298,16 +303,18 @@ The loot pass of 2026-12-07 matched every foe's loot to its raised level and gav
   - It sets an ungraded or crafted-only item to Standard, and a Sabacc card to its own grade.
 - **Gear pools by theme:** creatures drop by kind (critter, beast, predator, chitin) and humanoids by who they are: Imperial and Rebel troops, pirates, cultists, gangs, droids and so on, plus regional pieces.
 - **Rare lines:** `Rare = <item> <chance>` (0 < chance ≤ 1, each rolled on its own). They include:
-  - City blueprints, up to three a table (four for a boss), from the foe's own planet's towns first and themed to the foe. The odds go by the blueprint's standing: Neutral 0.6%, Friendly 0.4%, Honored 0.3%, Revered 0.2% and Exalted 0.1%, twice that from a boss. A quartermaster still sells every one of them: a drop is a second way to get it, not a move.
-  - Sabacc cards above Flawed: silvered 0.5%, gilded 0.2%, and prismatic 0.06% from level 40 or a boss, twice that from a boss. In the open world's tables gilded and prismatic are half that since bug report 162 (0.1% and 0.03%).
+  - Blueprints that only drop (since 2026-12-21: no quartermaster sells a blueprint that drops): the former Revered and Exalted city rewards, a fifteenth of their old odds (0.007 to 0.027% a kill), and the style sets, 0.01% each in 10 humanoid tables. Until then a table had up to three city blueprints at 0.1 to 0.6% each, which a quartermaster sold too.
+  - Sabacc cards above Flawed: silvered 0.05%, gilded 0.01 to 0.02%, prismatic 0.003 to 0.006% in the open world (a tenth of what they were on 2026-12-21).
   - Tanning hides, Kashyyyk trophies (Trandoshans and corsairs), decor blueprints, and Dye Formulas (Dyes, above).
 - **Jewelry:** `JewelryChance` rolls one piece of jewelry for the foe's level (`roll_jewelry_piece`). It is 0.2 to 0.5% from creatures, 0.4 to 0.8% from humanoids and 1.5% from bosses, on top of the bosses' existing jewelry roll.
-- **Sabacc base odds:** 3% to 10% by level (`0.03 + 0.07 × t`), up from before.
+- **Sabacc base odds:** 0.15% to 0.4% by level (`0.0015 + 0.0025 × t`; 3% to 10% until 2026-12-21).
 - **Every foe has a table:** the spawn files had 72 foes with no `LootTable` or a table missing on their planet. They now have one, several of them new tables (Corellia's engineered creatures and syndicate, Talus' droids and arachne queen, Rori's gangs, Lok's gunmen and the faction troops' Imperial and Rebel tables on every planet). `loot_test` checks that every foe on every hub resolves to a table and that every table has gear, a rare and jewelry.
 
 - **Credits:** only humanoids drop them. Creature and droid tables have `CreditsMin = CreditsMax = 0`, and `loot_test` fails if a creature's table drops any. A humanoid table's range is its old one times (24 + 6 × L) / 84, mission pay's curve, where L is the median level of the foes that use it. Nothing went down: the old ranges were tuned for Tatooine's level-10 foes, so a level-50 table pays about 3.9 times what it did and a level-80 one 6 times (a Nightsister initiate 195 to 365, a Lok outlaw boss 790 to 1,380). The faction troopers fight at each planet's level ([PROFESSIONS.md](PROFESSIONS.md), Faction terminals), so each planet's `loot_faction_*` tables pay for its troopers: 25 to 55 on Tatooine up to 150 to 330 on Dathomir (officers 60 to 120 up to 370 to 735). These figures are from before the next point halved them.
 - **Fewer drops (bug report 150, 2026-12-20):** the open world's tables (each planet's `<planet>_loot.ini`) pay half the credits they did, (12 + 3 × L) / 84 times the old ranges. They roll one junk item (`JunkMin = JunkMax = 1`) and say `MostItems = 2`: a kill drops at most two items in all, counting its junk, gear and rares and the hub's Sabacc cards, instruments, jewelry and Force garb blueprints. Over that, the last rolled are kept (`cap_loot`): rare finds before gear, gear before junk, so a rare find is lost only beside two others. Rare items drop a little less often as a result. The dungeons' tables keep theirs: the instances' (`hubs/dungeons/*_loot.ini`), the Death Watch Bunker's `loot_dwb_*` and the Geonosian Bio-Lab's `loot_geo_*`. `loot_test` checks every open-world table says it.
 - **Fewer blues and purples (bug report 162, 2026-12-20):** the same tables' `GearGrades` have half the Fine and Exceptional weight they had, moved to Standard (`30 40 30 0` is `30 55 15 0`), and their Gilded and Prismatic Sabacc cards' `Rare` chances are halved. From the tables' own rolls a kill's chance of a blue item fell from 5.4% to 2.7% on average over the 254 tables, and of a purple from 0.56% to 0.28% (the Desert Demons: blue 9.0% to 4.5%, purple 2.2% to 1.1%). The hub's own Sabacc card roll (`sabacc_drop_finish_odds`: 3-10% a humanoid kill, Gilded 10-45% of those, Prismatic up to 30%) keeps its chance, but out in the open world its Gilded and Prismatic shares are half (`open_world_card_finer`, 0.5: Gilded 5-22.5%, Prismatic up to 15%, the rest Silvered). Counting it, a kill's chance of a blue fell from 6.7% to 3.35% on average and of a purple from 1.27% to 0.63% (the Desert Demons: blue 9.7% to 4.8%, purple 2.26% to 1.13%). The dungeons are as they were: the instances, and the Death Watch Bunker's and Geonosian Bio-Lab's tables, marked `Dungeon = yes` so the card roll keeps its full shares there.
+
+- **One source and rarer finds (2026-12-21, [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)):** the open world's `GearGrades` keep 0.4 of their Fine weight and a quarter of their Exceptional weight, the rest moved to Standard (`30 55 15 0` is `30 64 6 0`). From the tables' own rolls a kill's chance of a blue fell from 2.79% to 1.10% on average, and of a purple from 0.28% to 0.07%. Any weapon blueprint fell from 1.0% a kill to 0.002%, armor from 0.06% to 0.0003%, decor from 0.025% to 0.002%. Neutral Dye Formulas and finished decor lines are a quarter of what they were, instruments 0.15 to 0.5%. `sources_test` holds the ceilings. The dungeons, group loot and quest rewards are unchanged.
 
 ASSUMPTION: every rate here is a starting point, to tune in play.
 

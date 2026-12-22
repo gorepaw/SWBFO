@@ -124,7 +124,7 @@ Galaxies gives Wookiees and Ithorians, whose bodies can't show the standard armo
 
 ### Bodysuits (86)
 
-Battlefront II's characters, every soldier, hero and native model in its side files, worn whole, as looks (above), from their faction's quartermaster (`suit_<side>_<name>`; ranks Neutral to Exalted, a hero at Exalted for 500 FP):
+Battlefront II's characters, every soldier, hero and native model in its side files, worn whole, as looks (above), from their faction's quartermaster (`suit_<side>_<name>`; ranks Neutral to Exalted, a hero at Exalted for 500 FP). The Rebel pilot and fleet trooper and the Imperial TIE pilot and AT-AT driver are the themeparks' quest rewards instead, and nobody sells them (2026-12-21, one source per item: [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)):
 
 - **Rebellion (20):** the Rebel soldier, vanguard, engineer, marksman, pilot and fleet trooper; the Hoth trooper and marksman; the Bothan spy; the Wookiee warrior; the Ewok warrior and hunter (Endor's); Luke Skywalker (Jedi, Hoth, disguised), Han Solo (and disguised), Princess Leia, Chewbacca; Galaxies' C-3PO.
 - **Empire (14):** Galaxies' Stormtrooper Armor Suit, and Battlefront's stormtrooper, shock trooper, scout trooper, gunner, officer, TIE pilot, snowtrooper, AT-AT driver and commander, dark trooper; Darth Vader, the Emperor, Boba Fett.
