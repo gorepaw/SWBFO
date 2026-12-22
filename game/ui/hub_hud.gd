@@ -32,9 +32,10 @@ var info := {}        # {credits, fp, xp, loadout_name, inv_key}
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
 var tracker := {}     # the tracked quest: {title, step, line, progress, distance, log_key, timer {text, urgent}}; empty: none
 var tracker_hidden := false  # the spawn or results screen is up: the tracker isn't drawn over it (bug report 55)
-# One-line notices stacked under the minimap, at the right: [{text, color}]
-# (the city battle's "Battle for X", spectating; bug reports 71, 72). The
-# quest tracker below them makes room.
+# Notices stacked under the minimap, centred on it: [{text, color, after
+# ([[text, color]], optional: what follows the text)}] (the city battle's
+# "Battle for X" with its scores or countdown, spectating; bug reports 71, 72,
+# 207). The quest tracker below them makes room.
 var status_lines: Array = []
 # Where the tracked quest's step is, on screen: {at (pixels), onscreen,
 # angle (radians: which way it lies, off screen), distance}; empty: none.
@@ -151,6 +152,18 @@ func _paint_switching() -> void:
 # 133 units down), and each line's height.
 const STATUS_TOP := 138.0
 const TRACKER_TOP := 150.0
+# The minimap's centre across the screen: Battlefront's player1map stands at
+# Position 0.917484 x 0.110884, a top-level element's, so a share of the
+# screen's width (Bf2Hud._local) at any aspect.
+const MAP_CENTER_X := 0.917484
+const STATUS_SCALE := 0.9
+const STATUS_MARGIN := 6.0  # units kept from the screen's right edge
+const STATUS_GAP := 8.0     # units between a line's text and what follows it (the scores, a clock), and between those
+# The effects' column left of the minimap (AbilityBar: its right edge at
+# MAP_CENTER_X of the width less MAP_EDGE of the height), kept this far clear.
+const EFFECTS_RIGHT_X := 0.918
+const EFFECTS_EDGE := 0.125
+const EFFECTS_CLEAR := 4.0
 
 
 func _status_line_height() -> float:
@@ -161,16 +174,67 @@ func _status_line_height() -> float:
 func _tracker_top() -> float:
 	if status_lines.is_empty():
 		return TRACKER_TOP * u
-	return maxf(TRACKER_TOP * u, STATUS_TOP * u + status_lines.size() * _status_line_height() + 6 * u)
+	var rows: Array = status_layout()["rows"]
+	return maxf(TRACKER_TOP * u, STATUS_TOP * u + rows.size() * _status_line_height() + 6 * u)
 
 
-# Small lines right-aligned under the minimap, in the tracker's right margin.
-func _paint_status_lines() -> void:
-	var y := STATUS_TOP * u
+# The notices under the minimap (bug report 207): each centred on the
+# minimap's centre, as wide as the room each side of it gives (the screen's
+# right edge, the effects' column at its left): a line's text (wrapped to
+# that), and under it its pieces (`after`: a battle's scores in the sides'
+# colors, its countdown), always on a row of their own so the block keeps its
+# shape as the numbers tick and as a battle goes from forming to live.
+# Returns {centre (x, pixels), max_w, rows: [{pieces ([[text, color]]), rect
+# (pixels)}], rect (all of them)}.
+func status_layout() -> Dictionary:
+	var centre := size.x * MAP_CENTER_X
+	var effects_right := size.x * EFFECTS_RIGHT_X - size.y * EFFECTS_EDGE
+	var half := minf(size.x - STATUS_MARGIN * u - centre, centre - effects_right - EFFECTS_CLEAR * u)
+	var max_w := maxf(half * 2.0, 40.0 * u)
+	var gap := STATUS_GAP * u
+	var lh := _status_line_height()
+	var rows: Array = []
 	for line: Dictionary in status_lines:
-		text("gamefont_tiny", str(line.get("text", "")), Vector2(size.x - 14 * u, y), "Right",
-				line.get("color", ACCENT), 0.9)
-		y += _status_line_height()
+		var color: Color = line.get("color", ACCENT)
+		var after: Array = line.get("after", [])
+		var head := str(line.get("text", ""))
+		for part in wrap_lines("gamefont_tiny", head, max_w, STATUS_SCALE):
+			rows.append([[fit_text("gamefont_tiny", part, max_w, STATUS_SCALE), color]])
+		var row: Array = []
+		for piece: Array in after:
+			var cut: Array = [fit_text("gamefont_tiny", str(piece[0]), max_w, STATUS_SCALE), piece[1]]
+			if not row.is_empty() and _pieces_width(row + [cut]) > max_w:
+				rows.append(row)
+				row = []
+			row.append(cut)
+		if not row.is_empty():
+			rows.append(row)
+	var out: Array = []
+	var whole_rect := Rect2()
+	for i in rows.size():
+		var w := _pieces_width(rows[i])
+		var r := Rect2(Vector2(centre - w * 0.5, STATUS_TOP * u + i * lh), Vector2(w, lh))
+		out.append({"pieces": rows[i], "rect": r})
+		whole_rect = r if i == 0 else whole_rect.merge(r)
+	return {"centre": centre, "max_w": max_w, "rows": out, "rect": whole_rect}
+
+
+# How wide `pieces` ([[text, color]]) are in a row, STATUS_GAP between them.
+func _pieces_width(pieces: Array) -> float:
+	var w := 0.0
+	for i in pieces.size():
+		w += art.text_width("gamefont_tiny", str(pieces[i][0]), u * STATUS_SCALE) + (STATUS_GAP * u if i > 0 else 0.0)
+	return w
+
+
+# Small lines centred under the minimap, over the tracker (status_layout).
+func _paint_status_lines() -> void:
+	for row: Dictionary in status_layout()["rows"]:
+		var r: Rect2 = row["rect"]
+		var x := r.position.x
+		for piece: Array in row["pieces"]:
+			text("gamefont_tiny", str(piece[0]), Vector2(x, r.position.y), "Left", piece[1], STATUS_SCALE)
+			x += art.text_width("gamefont_tiny", str(piece[0]), u * STATUS_SCALE) + STATUS_GAP * u
 
 
 # The tracker's frame and its wrapped lines: {box (pixels), lines, titles,

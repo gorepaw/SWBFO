@@ -11,9 +11,11 @@
 #     standing (or LOST), Battlefront's space banner in a strip; the panel
 #     shows out to the ships and past them, where their pilots fly.
 #   - Your side out (bug report 43): a line, spectating.
-#   - Farther off on the planet: one line, "Battle for Theed".
-#     (Both lines are status_lines(), stacked under the minimap by
-#     ui/hub_hud.gd: bug reports 71 and 72.)
+#   - Farther off on the planet: one line, "Battle for Theed", and the four
+#     sides' scores in their colors while it's on, or "begins in 0:42"
+#     while it forms (bug report 207).
+#     (Both lines are status_lines(), centred under the minimap by
+#     ui/hub_hud.gd: bug reports 71, 72 and 207.)
 #   - Asked to pick a side: the four, with their keys (1-4) and the seconds
 #     left; handle_input takes those keys while it's up.
 #   - Waiting to deploy (just joined, or dead): battle_ui.gd's spawn screen,
@@ -218,8 +220,10 @@ func _paint() -> void:
 
 
 # The one-line notices the HUD stacks under the minimap (bug reports 71, 72:
-# they stood at the top middle, over the target's health bar): [{text, color}].
-# "Battle for X" (soon or on) when you're far from it; while you're out of
+# they stood at the top middle, over the target's health bar): [{text, color,
+# after ([[text, color]]: what follows the text, optional)}].
+# "Battle for X" (forming or on: its countdown or its scores after it) when
+# you're far from it; while you're out of
 # the battle you're near, that you're spectating. Drawn by ui/hub_hud.gd.
 func status_lines() -> Array:
 	var out: Array = []
@@ -235,9 +239,26 @@ func status_lines() -> Array:
 					else "SPECTATING: %s had no reinforcements left for you"
 			out.append({"text": text % side_name(int(_status.get("pvp_side", -1))), "color": Color(1.0, 0.45, 0.35)})
 	elif str(_battle.get("phase", "")) != "ended":
-		out.append({"text": "Battle for %s%s" % [_battle["town"], "" if str(_battle["phase"]) == "live" else " soon"],
-				"color": ACCENT})
+		# Followed (bug report 207) while it's on by the four sides' scores
+		# (their reinforcements, as the panel's), each in its side's color,
+		# and while it forms (it was "Battle for X soon") by the server's
+		# countdown to its start, worded as the panel's.
+		var live := str(_battle["phase"]) == "live"
+		out.append({"text": "Battle for %s" % _battle["town"], "color": ACCENT,
+				"after": score_parts() if live else [["begins in " + _clock(float(_battle.get("time_left", 0.0))), TEXT]]})
 	return out
+
+
+# The four sides' scores (their reinforcements left, rounded up as the panel
+# shows them), each in its side's color; a side out of the battle "OUT",
+# dimmed: [[text, color]] (bug report 207).
+func score_parts() -> Array:
+	var parts: Array = []
+	var tickets: Array = _battle.get("tickets", [])
+	for i in SIDES.size():
+		var t := float(tickets[i]) if i < tickets.size() else 0.0
+		parts.append(["OUT", DIM] if t <= 0.0 else [str(ceili(t)), _color(i)])
+	return parts
 
 
 func _clock(seconds: float) -> String:

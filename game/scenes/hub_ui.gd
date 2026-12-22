@@ -580,7 +580,8 @@ func set_tracker_hidden(hidden: bool) -> void:
 		_hub_hud.tracker_hidden = hidden
 
 
-# The notices to stack under the minimap (bug reports 71, 72): [{text, color}].
+# The notices to stack under the minimap (bug reports 71, 72, 207): [{text,
+# color, after}] (ui/hub_hud.gd's status_lines).
 func set_status_lines(lines: Array) -> void:
 	if _hub_hud != null:
 		_hub_hud.status_lines = lines
