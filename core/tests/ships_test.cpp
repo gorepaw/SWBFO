@@ -8,6 +8,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <set>
 #include <string>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/protocol.h"
+#include "swbfo/core/profession.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/sqlite_store.h"
@@ -1377,6 +1379,307 @@ void test_exported_hangars() {
     }
 }
 
+// Bug report 210: a fusion cutter held on a player's own parked Droid
+// Starfighter in the open world mended nothing (no one has a side there, and
+// it asked for an ally) while its Tactician experience came anyway. Now it
+// mends their ship, whole in its chassis's own time though an Armor part
+// gives it half again the health, and a speeder of theirs; in a match too.
+// Its experience is what it mends: none on a whole ship or on nothing.
+std::filesystem::path repo_root() {
+    auto p = std::filesystem::current_path();
+    while (!p.empty() && !std::filesystem::exists(p / "game" / "professions" / "professions.ini")) {
+        auto parent = p.parent_path();
+        if (parent == p) break;
+        p = parent;
+    }
+    return p;
+}
+
+void test_fusion_cutter_mends_ships() {
+    VehicleClass fighter = flyer("cis_fly_droidfighter_sc", 4, 4);
+    fighter.max_health = 2250;  // (Battlefront II's)
+    VehicleClass speeder;
+    speeder.name = speeder.label = "speeder_test";
+    speeder.kind = VehicleKind::hover;
+    speeder.max_health = 1000;
+    const std::vector<VehicleClass> classes = {fighter, speeder};
+    const auto aim_from = [](Vec3 feet, Vec3 target) {
+        const Vec3 d = target - (feet + Vec3{0, eye_height, 0});
+        return std::pair{float(std::atan2(-d.x, -d.z)), float(std::atan2(d.y, std::hypot(d.x, d.z)))};
+    };
+
+    // The open world: a Tactician's own droid fighter and speeder.
+    const Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    const World world{ground};
+    const std::vector<ShipPad> pads = plan_starport_pads(world, {0, 0, 0}, std::span<const VehicleClass>(&fighter, 1), 4, 180);
+    CHECK(pads.size() >= 2);
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_fusion_cutter_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_droid\nName = Droid Starfighter\nKind = ship_chassis\nVehicle = cis_fly_droidfighter_sc\n"
+             "Faction = separatists\nRole = fighter\n\n"
+             "[item]\nId = part_armor\nName = Plating\nKind = ship_part\nSlot = armor\nHull = 1.5\n\n"
+             "[item]\nId = cutter\nName = Separatist Fusion Cutter\nKind = weapon\nArchetype = gadget\nGadget = repair\n"
+             "Slot = secondary\n\n"
+             "[item]\nId = speeder_item\nName = Test Speeder\nKind = vehicle\nVehicle = speeder_test\nSlot = mount\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    ProfessionBook book;
+    book.load(repo_root() / "game" / "professions" / "professions.ini");
+    const WeaponDef cutter_def = catalog.resolve_weapon(*catalog.find("cutter"));
+    CHECK(cutter_def.projectile == Projectile::repair && cutter_def.heal > 0);
+    const double heal = cutter_def.heal, every = cutter_def.shot_delay;
+    if (pads.size() >= 2) {
+        SqliteCharacterStore store(dir / "store.sqlite");
+        const CharacterRecord pilot = store.create("Pilot", pads[1].position, 0.0f);
+        const ItemInstance chassis = store.grant_item({0, pilot.id, "chassis_droid"});
+        const ItemInstance armor = store.grant_item({0, pilot.id, "part_armor"});
+        const ItemInstance cutter = store.grant_item({0, pilot.id, "cutter"});
+        const ItemInstance bike = store.grant_item({0, pilot.id, "speeder_item"});
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = pads[1].position;
+        config.world_vehicles = classes;
+        GameServer server(srv_link, world, config, &store);
+        server.set_world_pads(pads);
+        ClientConfig cc{.server = server_ep, .name = "Pilot"};
+        cc.world_vehicles = classes;
+        GameClient client(cli_link, world, cc);
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const uint32_t me = client.self().id;
+        ShipLoadout lo;
+        lo.slot_index = 0;
+        lo.name = "Vulture";
+        lo.chassis_id = chassis.id;
+        lo.part_ids = {{"armor", armor.id}};
+        client.save_ship_loadout(lo);
+        CHECK(!client.char_loadouts().empty());
+        if (!client.char_loadouts().empty()) {
+            CharacterLoadout kit = client.char_loadouts().front();
+            kit.secondary_id = cutter.id;
+            client.save_loadout(kit);
+        }
+        run(0.5);
+        const auto press_use = [&] {
+            client.set_input({.use = true});
+            run(0.15);
+            client.set_input({});
+            run(1.0);
+        };
+        const auto teleport = [&](Vec3 to) {
+            if (const MoveState* s = server.state_of(me)) {
+                MoveState moved = *s;
+                moved.position = {to.x, s->position.y, to.z};
+                moved.velocity = {};
+                server.set_state(me, moved);
+            }
+        };
+        // Summoned, flown clear of the pads and left there.
+        client.summon_ship(0);
+        run(1.0);
+        CHECK(server.state_of(me) && server.state_of(me)->vehicle >= int(classes.size()));
+        teleport({120, 0, -150});
+        run(0.5);
+        press_use();
+        CHECK(server.state_of(me) && server.state_of(me)->vehicle < 0);
+        const auto owned = [&](bool ship) -> std::optional<net::VehicleState> {
+            for (const net::VehicleState& v : server.vehicles()) {
+                if (v.owner == me && v.alive && (size_t(v.vehicle) >= classes.size()) == ship) return v;
+            }
+            return std::nullopt;
+        };
+        const auto tactician = [&] {
+            const auto* p = server.professions_of(me);
+            return p ? profession_xp(*p, "tactician") : int64_t(0);
+        };
+        // Held on the vehicle for `seconds`: when it was whole (-1: never).
+        const auto hold_on = [&](const net::VehicleState& v, double seconds) {
+            const auto [yaw, pitch] = aim_from(server.state_of(me)->position, v.position + Vec3{0, 0.5, 0});
+            const double started = now;
+            double whole_at = -1;
+            const double end = now + seconds;
+            while (now < end) {
+                client.set_input({.yaw = yaw, .pitch = pitch, .secondary = true});
+                run(1.0 / 60.0);
+                if (whole_at < 0) {
+                    for (const net::VehicleState& s : server.vehicles()) {
+                        if (s.id == v.id && s.health >= s.max_health - 1e-3) whole_at = now - started;
+                    }
+                }
+            }
+            client.set_input({});
+            run(0.2);
+            return whole_at;
+        };
+
+        const auto ship = owned(true);
+        CHECK(ship.has_value());
+        double carried = 0;  // (experience owed short of a whole point carries on)
+        if (ship) {
+            const double top = ship->max_health;
+            CHECK(near(top, 2250 * 1.5, 2));  // its Armor part's half again
+            // Whole: held on it, and on nothing, no experience.
+            const int64_t xp0 = tactician();
+            hold_on(*ship, 6.0);
+            const auto [away_yaw, away_pitch] = aim_from(server.state_of(me)->position, ship->position);
+            client.set_input({.yaw = away_yaw + float(std::numbers::pi), .pitch = 0, .secondary = true});
+            run(6.0);
+            client.set_input({});
+            run(0.2);
+            CHECK(tactician() == xp0);
+
+            // A quarter left: whole in its chassis's own time, as a stock
+            // droid fighter (2250) at the cutter's rate, its uses a half
+            // second apart (it was never, and in a match 1.5 times as long).
+            CHECK(server.set_vehicle_health(ship->id, top * 0.25));
+            run(0.1);
+            const double expect = 0.75 * 2250 / (heal / every);
+            const double took = hold_on(*ship, expect + 8.0);  // (and on, its experience paid)
+            std::printf("fusion cutter: open-world droid fighter (%.0f health) 25%% to whole in %.2f s (expected %.2f)\n",
+                        top, took, expect);
+            CHECK(took > 0 && std::abs(took - expect) <= every + 0.1);
+            // Its owner's client sees it whole.
+            const auto seen = std::find_if(client.vehicles().begin(), client.vehicles().end(),
+                                           [&](const net::VehicleState& v) { return v.id == ship->id; });
+            CHECK(seen != client.vehicles().end() && seen->health >= seen->max_health - 1);
+            // Its experience: a use's mending is a tenth of 10 points (a use
+            // every half second, 10 a 5 s), its whole points paid, paced.
+            const double owed = 0.75 * 2250 / heal * 10.0 * every / 5.0;
+            const double paced = std::floor(owed + 1e-9) * book.xp_pace();
+            carried = owed - std::floor(owed + 1e-9);
+            const int64_t got = tactician() - xp0;
+            std::printf("fusion cutter: %lld Tactician experience for it (expected %.0f)\n", (long long)got, paced);
+            CHECK(got > 0 && std::abs(double(got) - paced) <= 4);
+        }
+
+        // A speeder of theirs (a ground vehicle): the ship put away first,
+        // then the speeder called beside them.
+        client.use_item(bike.id);
+        run(0.5);
+        client.use_item(bike.id);
+        run(0.5);
+        const auto ride = owned(false);
+        CHECK(ride.has_value() && !owned(true).has_value());
+        if (ride) {
+            CHECK(near(ride->max_health, 1000, 1e-3));
+            CHECK(server.set_vehicle_health(ride->id, 250));
+            run(0.1);
+            const int64_t xp0 = tactician();
+            const double expect = 750 / (heal / every);
+            const double took = hold_on(*ride, expect + 7.0);
+            std::printf("fusion cutter: speeder 25%% to whole in %.2f s (expected %.2f)\n", took, expect);
+            CHECK(took > 0 && std::abs(took - expect) <= every + 0.1);
+            const double paced = std::floor(carried + 750 / heal * 10.0 * every / 5.0 + 1e-9) * book.xp_pace();
+            CHECK(std::abs(double(tactician() - xp0) - paced) <= 4);
+        }
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove_all(dir);
+
+    // A match: a marine's own X-wing (its parts' 1.2 hull, 2400 health) is
+    // whole in a stock X-wing's time (2000 at the cutter's rate).
+    {
+        Battlefield field = hangar_field();
+        field.teams[0].loadouts[0].weapons[secondary_slot] = gadget_weapon("repair");
+        const Heightfield floor(9, 300.0, -1200.0, -1200.0, std::vector<float>(81, 0.0f));
+        const World flat{floor};
+        net::LoopbackHub hub;
+        net::LoopbackLink server_link{hub, {1, 1}};
+        ServerConfig cfg;
+        cfg.battlefield = field;
+        cfg.respawn_delay = 1;
+        GameServer server(server_link, flat, cfg);
+        net::LoopbackLink link{hub, {10, 1}};
+        ClientConfig cc{.server = {1, 1}, .name = "Wedge"};
+        cc.battlefield = server.match()->battlefield();
+        GameClient client(link, flat, cc);
+        double t = 0;
+        const auto step = [&](double seconds) {
+            for (int i = 0; i < int(std::round(seconds * 60)); ++i, t += 1.0 / 60) {
+                server.update(t);
+                client.update(t);
+            }
+        };
+        step(0.3);
+        client.request_spawn(0, 0);
+        step(0.5);
+        CHECK(client.spawned());
+        const uint32_t me = client.self().id;
+        ShipSpec spec;
+        spec.slot = 2;
+        spec.name = "Red Five";
+        spec.vehicle = "all_fly_xwing_sc";
+        spec.faction = "rebellion";
+        spec.role = "fighter";
+        spec.mods.cannons = true;
+        spec.mods.hull = 1.2;
+        spec.mods = quantize_ship_mods(spec.mods);
+        server.set_player_ships(me, {spec});
+        // Onto the pad at the freed X-wing spot (spawned at x -40).
+        GameClient::Controls walk;
+        walk.yaw = -std::numbers::pi / 2;
+        for (int i = 0; i < 600 && std::abs(client.predicted().position.x + 15) > 1.0; ++i) {
+            walk.forward = client.predicted().position.x < -15 ? 1 : -1;
+            client.set_input(walk);
+            step(1.0 / 60);
+        }
+        client.set_input({});
+        step(0.2);
+        client.summon_ship(2);
+        step(1.5);
+        CHECK(server.state_of(me) && server.state_of(me)->vehicle >= int(field.vehicles.size()));
+        client.set_input({.use = true});
+        step(0.15);
+        client.set_input({});
+        step(0.8);
+        CHECK(server.state_of(me) && server.state_of(me)->vehicle < 0);
+        std::optional<net::VehicleState> ship;
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.owner == me && v.alive) ship = v;
+        }
+        CHECK(ship.has_value());
+        if (ship) {
+            CHECK(near(ship->max_health, 2400, 1));
+            CHECK(server.set_vehicle_health(ship->id, ship->max_health * 0.25));
+            step(0.1);
+            const WeaponDef cutter = gadget_weapon("repair");
+            const double expect = 0.75 * 2000 / (cutter.heal / cutter.shot_delay);
+            const Vec3 feet = server.state_of(me)->position;
+            const auto [yaw, pitch] = aim_from(feet, ship->position + Vec3{0, 0.5, 0});
+            const double started = t;
+            double took = -1;
+            for (int i = 0; i < int((expect + 4) * 60) && took < 0; ++i) {
+                client.set_input({.yaw = yaw, .pitch = pitch, .secondary = true});
+                step(1.0 / 60);
+                for (const net::VehicleState& s : server.vehicles()) {
+                    if (s.id == ship->id && s.health >= s.max_health - 1e-3) took = t - started;
+                }
+            }
+            client.set_input({});
+            std::printf("fusion cutter: match X-wing (2400 health) 25%% to whole in %.2f s (expected %.2f)\n", took, expect);
+            CHECK(took > 0 && std::abs(took - expect) <= cutter.shot_delay + 0.1);
+        }
+    }
+}
+
 } // namespace
 } // namespace swbfo::core
 
@@ -1395,5 +1698,6 @@ int main() {
     swbfo::core::test_exported_hangars();
     swbfo::core::test_world_ships();
     swbfo::core::test_starport_pads_walked_to();
+    swbfo::core::test_fusion_cutter_mends_ships();
     return swbfo::test::finish("ships_test");
 }

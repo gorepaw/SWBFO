@@ -154,7 +154,27 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
     }
 }
 
-void GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef& weapon) {
+bool GameServer::may_repair(const Client& shooter, const Vehicle& v) const {
+    if (conquest_) return allied(shooter.team, v.team);
+    // The open world (bug report 210: no one has a side here, so asking
+    // allied() mended nothing, a player's own parked ship included).
+    if (v.owner != 0 && v.owner == shooter.entity) return true;
+    if (v.team >= 0) return shooter.battle_side >= 0 && shooter.battle_side == v.team;  // a city battle's
+    const uint32_t rider = v.driver != 0 ? v.driver : v.owner;
+    return rider != 0 && find(rider) != nullptr && !pvp_allowed(shooter.entity, rider);
+}
+
+bool GameServer::set_vehicle_health(uint32_t id, double health) {
+    const auto classes = vehicle_classes();
+    for (Vehicle& v : vehicles_) {
+        if (v.id != id || v.dead_for >= 0 || size_t(v.cls) >= classes.size()) continue;
+        v.health = std::clamp(health, 0.0, classes[size_t(v.cls)].max_health);
+        return true;
+    }
+    return false;
+}
+
+double GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef& weapon) {
     // ASSUMPTION: what it mends must be within its reach and roughly ahead
     // (60 degrees either side), the nearest first: an allied vehicle or
     // turret, a health or ammo droid (rebuilt if destroyed), what the
@@ -172,15 +192,42 @@ void GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef&
         return dist;
     };
     double best = 1e9;
-    std::function<void()> mend;
+    std::function<double()> mend;  // what it mends, returning the share of a use's mending that went in
     const auto classes = vehicle_classes();
+    // A ship's derived class (docs/SHIPS.md) mends as much more a use as its
+    // parts give it more health, so it's whole in its chassis's own time
+    // (bug report 210: an Armor part's hull made a ship slower to mend).
+    const size_t own = (config_.battlefield ? config_.battlefield->vehicles : config_.world_vehicles).size();
+    const auto stock_health = [&](size_t cls) {
+        if (cls >= own && cls - own < derived_.size()) {
+            const int base = derived_[cls - own].first;
+            if (base >= 0 && size_t(base) < classes.size()) return classes[size_t(base)].max_health;
+        }
+        return classes[cls].max_health;
+    };
     for (Vehicle& v : vehicles_) {
-        if (v.dead_for >= 0 || !allied(shooter.team, v.team) || size_t(v.cls) >= classes.size()) continue;
-        const double top = classes[size_t(v.cls)].max_health;
+        if (v.dead_for >= 0 || size_t(v.cls) >= classes.size() || !may_repair(shooter, v)) continue;
+        const VehicleClass& cls = classes[size_t(v.cls)];
+        const double top = cls.max_health;
         if (v.health >= top) continue;
-        if (const auto d = ahead(v.state.position + Vec3{0, 1.0, 0}, 2.5); d && *d < best) {
+        // Aimed at anywhere on its body within reach (a ship's wider than
+        // the old 2.5 m about its middle), else near its middle.
+        std::optional<double> d;
+        if (const auto t = segment_hits_vehicle(shot.origin, shot.origin + aim * reach, v.state.position, v.state.yaw, cls,
+                                                v.state.pitch, v.state.roll)) {
+            d = *t * reach;
+        } else {
+            d = ahead(v.state.position + Vec3{0, 1.0, 0}, 2.5);
+        }
+        if (d && *d < best) {
             best = *d;
-            mend = [&v, top, amount] { v.health = std::min(top, v.health + amount); };
+            const double stock = stock_health(size_t(v.cls));
+            const double use = amount * (stock > 0 && top > stock ? top / stock : 1.0);
+            mend = [&v, top, use] {
+                const double was = v.health;
+                v.health = std::min(top, v.health + use);
+                return use > 0 ? (v.health - was) / use : 0.0;
+            };
         }
     }
     if (conquest_) {
@@ -189,7 +236,7 @@ void GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef&
             if (const auto d = ahead(stations[i].position + Vec3{0, 0.8, 0}, PowerupStation::hit_radius); d && *d < best) {
                 if (conquest_->repair_powerup(i, 0)) {  // (only one that's damaged)
                     best = *d;
-                    mend = [this, i, amount] { conquest_->repair_powerup(i, amount); };
+                    mend = [this, i, amount] { return conquest_->repair_powerup(i, amount) ? 1.0 : 0.0; };
                 }
             }
         }
@@ -199,7 +246,7 @@ void GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef&
             if (const auto d = ahead(objects[i].nearest(shot.origin), 0.5); d && *d < best) {
                 best = *d;
                 const int team = shooter.team;
-                mend = [this, i, team, amount] { conquest_->repair_destructible(i, team, amount); };
+                mend = [this, i, team, amount] { return conquest_->repair_destructible(i, team, amount) ? 1.0 : 0.0; };
             }
         }
     }
@@ -207,25 +254,37 @@ void GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef&
         Npc* npc = find_npc(c.entity);
         if (npc == nullptr || npc->life != Life::alive || npc->health >= npc->max_health) continue;
         const Client* owner = find(c.owner);
-        if (owner == nullptr || !allied(shooter.team, owner->team) || !c.template_id.starts_with("droid_")) continue;
+        if (owner == nullptr || !c.template_id.starts_with("droid_")) continue;
+        // (In the open world: one's own droid, or one whose owner they couldn't fight.)
+        const bool friendly = conquest_ ? allied(shooter.team, owner->team)
+                                        : owner->entity == shooter.entity || !pvp_allowed(shooter.entity, owner->entity);
+        if (!friendly) continue;
         if (const auto d = ahead(npc->state.position + Vec3{0, 0.8, 0}, npc->hit_radius); d && *d < best) {
             best = *d;
-            mend = [npc, amount] { npc->health = std::min(npc->max_health, npc->health + amount); };
+            mend = [npc, amount] {
+                const double was = npc->health;
+                npc->health = std::min(npc->max_health, npc->health + amount);
+                return amount > 0 ? (npc->health - was) / amount : 0.0;
+            };
         }
     }
     for (Bolt& mine : mines_) {
         const double top = mine.def.deploy_health > 0 ? mine.def.deploy_health : mine_health;
-        if (!allied(shooter.team, mine.team) || mine.health >= top) continue;
+        const bool friendly = conquest_ ? allied(shooter.team, mine.team) : mine.owner == shooter.entity;
+        if (!friendly || mine.health >= top) continue;
         if (const auto d = ahead(mine.position, 0.5); d && *d < best) {
             best = *d;
-            mend = [&mine, top, amount] { mine.health = std::min(top, mine.health + amount); };
+            mend = [&mine, top, amount] {
+                const double was = mine.health;
+                mine.health = std::min(top, mine.health + amount);
+                return amount > 0 ? (mine.health - was) / amount : 0.0;
+            };
         }
     }
-    if (mend) {
-        mend();
-        impacts_.push_back({shooter.entity, uint8_t(shot.weapon), shot.origin + aim * std::min(best, reach),
-                            Vec3{0, 1, 0}, false});
-    }
+    if (!mend) return 0;
+    const double mended = std::clamp(mend(), 0.0, 1.0);
+    impacts_.push_back({shooter.entity, uint8_t(shot.weapon), shot.origin + aim * std::min(best, reach), Vec3{0, 1, 0}, false});
+    return mended;
 }
 
 void GameServer::release_gadget(Client& shooter, int slot, const WeaponDef& weapon) {

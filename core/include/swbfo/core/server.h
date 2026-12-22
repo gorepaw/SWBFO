@@ -479,6 +479,9 @@ public:
     const Conquest* match() const { return conquest_ ? &*conquest_ : nullptr; }
     // Its vehicles as snapshots describe them (server_vehicles.cpp).
     std::vector<net::VehicleState> vehicles() const;
+    // Sets vehicle `id`'s health (clamped to its class's most); false if
+    // there's no such vehicle alive. (Tests, as set_state is.)
+    bool set_vehicle_health(uint32_t id, double health);
     // A single match is over once its results have shown.
     bool match_over() const;
     // Saves every connected character now. Storage errors are logged.
@@ -1158,6 +1161,7 @@ private:
         double combo_time = -1e9;
         double charge_ready = 0;      // a shoulder charge can stagger again from this time
         double tool_xp_at = -1e9;     // a Tactician's gadget last earned for its use (tactician_use_every)
+        double repair_xp_owed = 0;    // a fusion cutter's experience mended and not yet paid (whole points go)
     };
 
     // A quest's ambush under way (QuestEffects::ambushes): its waves to
@@ -1679,7 +1683,15 @@ private:
     void fire(Client& shooter, const Shot& shot, double view_tick);
     // Battlefront II's weapons beyond bolts (server_gadgets.cpp).
     void fire_cone(Client& shooter, const Shot& shot, const WeaponDef& weapon, double rewind);
-    void fire_repair(Client& shooter, const Shot& shot, const WeaponDef& weapon);
+    // A fusion cutter's use: what it mends and how much. Returns the share
+    // of a use's mending that went in (0: nothing to mend; a part of one
+    // topping something off), its experience's measure (bug report 210).
+    double fire_repair(Client& shooter, const Shot& shot, const WeaponDef& weapon);
+    // Whether `shooter`'s fusion cutter may mend vehicle `v`: in a match,
+    // one of its side's (or an ally's); in the open world, where no one has
+    // a side (Client::team is -1), their own, a city battle's of their
+    // battle side, or one whose rider (empty, owner) they couldn't fight.
+    bool may_repair(const Client& shooter, const Vehicle& v) const;
     void release_gadget(Client& shooter, int slot, const WeaponDef& weapon);
     void sync_gadgets(Client& client);
     uint32_t missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range) const;

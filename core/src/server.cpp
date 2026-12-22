@@ -3446,10 +3446,11 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         return;
     }
     // A Tactician's gadget that harms no one: its use is the experience
-    // (one that does, its kills: credit_profession).
-    const bool kills_nothing = weapon.projectile == Projectile::dispense || weapon.projectile == Projectile::repair ||
-                               weapon.projectile == Projectile::cloak ||
-                               (weapon.damage <= 0 && weapon.explosion_damage <= 0);
+    // (one that does, its kills: credit_profession; a fusion cutter, what it
+    // mends, below).
+    const bool repairing = weapon.projectile == Projectile::repair;
+    const bool kills_nothing = weapon.projectile == Projectile::dispense || weapon.projectile == Projectile::cloak ||
+                               (!repairing && weapon.damage <= 0 && weapon.explosion_damage <= 0);
     if (!driving && kills_nothing && !ghost && config_.professions != nullptr &&
         perk_clock() - shooter.perks.tool_xp_at >= tactician_use_every) {
         if (const ProfessionDef* p = config_.professions->for_archetype(weapon.archetype); p && p->id == "tactician") {
@@ -3469,8 +3470,24 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         spawn_pickup(PickupKind(std::min<size_t>(weapon.dispense, pickup_kind_count - 1)), at);
         return;
     }
-    if (weapon.projectile == Projectile::repair) {
-        if (!driving && !ghost) fire_repair(shooter, shot, weapon);
+    if (repairing) {
+        if (driving || ghost) return;
+        // Its experience is what it mends (bug report 210: it was paid for
+        // holding it, mending or not): a use that mends its whole amount owes
+        // a use's share of tactician_use_xp's rate, a part of one that part,
+        // nothing mended nothing; whole points paid at most that often.
+        const double mended = fire_repair(shooter, shot, weapon);
+        const ProfessionDef* p = config_.professions ? config_.professions->for_archetype(weapon.archetype) : nullptr;
+        if (p != nullptr && p->id == "tactician") {
+            shooter.perks.repair_xp_owed +=
+                mended * double(tactician_use_xp) * std::max(0.05, weapon.shot_delay) / tactician_use_every;
+            if (shooter.perks.repair_xp_owed >= 1 - 1e-9 && perk_clock() - shooter.perks.tool_xp_at >= tactician_use_every) {
+                const auto xp = int64_t(std::floor(shooter.perks.repair_xp_owed + 1e-9));
+                shooter.perks.repair_xp_owed = std::max(0.0, shooter.perks.repair_xp_owed - double(xp));
+                shooter.perks.tool_xp_at = perk_clock();
+                earn_profession_xp(shooter, p->id, xp);
+            }
+        }
         return;
     }
     if (weapon.projectile == Projectile::jump) {

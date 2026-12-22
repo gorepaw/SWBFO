@@ -310,7 +310,7 @@ What Battlefront's weapons brought that ours didn't have:
 | `turret` | Set down: a trap with 20 m reach, 100 a shot, 50 health, 60 s. |
 | `drone` | Press to send it, again to blow it: it hovers 2 m up toward where its owner aims, fires on enemies within 32 m (60 a shot), and explodes (800). 100 health, 60 s. |
 | `dispenser` | Drops a health or ammo pickup ahead (three carried). |
-| `repair` | A beam on heat: mends, within 4 m ahead, an allied vehicle, a command post's station, a droid companion, or a mine or turret, 100 a second. |
+| `repair` | A beam on heat: mends, within 4 m ahead (anywhere on a vehicle's body), an allied vehicle, a command post's station, a droid companion, or a mine or turret, 100 a use, two uses a second. In the open world, where no one has a side, it mends the player's own vehicles and ships, a city battle's of their side, and those of players they couldn't fight. A ship's parts' extra hull is mended in proportion, so a ship is whole in its chassis's stock time (a 2250-health fighter from a quarter in about 8.5 s). Its Tactician experience is what it mends: 10 a 5 s of full mending, a part for topping off, none for holding it on nothing or on something whole (bug report 210). |
 | `cloak` | Press to vanish, again to show. Drains 20 energy a second; firing breaks it. |
 
 **Duplicates.** Where Galaxies and Battlefront share a weapon, Battlefront's wins: the E-11, DC-15, E-5 (now a rifle), DL-44, bowcaster, thermal detonator, Tusken rifle (now automatic, still ballistic), Geonosian pistol and the PLX-1 launcher keep their Galaxies ids (so nothing anyone owns changes) but take Battlefront's model and statistics.
