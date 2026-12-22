@@ -866,6 +866,7 @@ func _init(scene: Node3D) -> void:
 		return
 	if skeleton != null:
 		_head = skeleton.find_bone("Head")
+		_hold_offset = hold_offset(skeleton)
 		_aimer = Aimer.new()
 		_aimer.setup(skeleton)
 		skeleton.add_child(_aimer)
@@ -1207,9 +1208,9 @@ func _restyle() -> void:
 	if _aimer != null:
 		_aimer.two_handed = _anim_set == "melee_2h" and _style == ""
 		# Galaxies' clips close the fingers themselves; Battlefront's don't.
-		_aimer.right_curl = 1.0 if _style == "" or _kind.get("bf2", false) else 0.0
+		_aimer.right_curl = 1.0 if _battlefront_hold() else 0.0
+	_orient_weapon()  # (first: the fore-grip is found on the weapon where it sits)
 	_set_grip()
-	_orient_weapon()
 	var clips: Dictionary = ANIM_SETS.get("pistol" if _anim_set == "melee" else _anim_set, {})
 	if _style == "stowed":
 		clips = _stowed_set
@@ -2182,6 +2183,7 @@ func _show_weapon(path: String) -> void:
 		_weapon = template.duplicate() as Node3D
 		hold.add_child(_weapon)
 		_muzzle = _weapon.find_child("hp_muzzle", true, false) as Node3D
+		_orient_weapon()
 	_restyle()
 	_set_grip()
 	_apply_stow()
@@ -2189,12 +2191,55 @@ func _show_weapon(path: String) -> void:
 
 # Galaxies' melee clips hold a weapon as Galaxies modeled it: the quarter
 # turn that laid it forward for Battlefront's holds (swgtool export-items,
-# ModelForward) is undone.
+# ModelForward) is undone. On Battlefront's holds it sits where the body's
+# fingers close (_hold_offset); Galaxies' own clips close the hand round the
+# hold point itself.
 func _orient_weapon() -> void:
 	if _weapon == null:
 		return
 	var native: bool = MELEE_KINDS.has(_style) and not bool(_kind.get("bf2", false)) and _melee_forward != 0
-	_weapon.transform.basis = Basis(Vector3.RIGHT, -_melee_forward * PI / 2) if native else Basis()
+	_weapon.transform = Transform3D(Basis(Vector3.RIGHT, -_melee_forward * PI / 2) if native else Basis(),
+			_hold_offset if _battlefront_hold() else Vector3.ZERO)
+
+
+# Whether it holds its weapon on Battlefront's clips (the rifle's, pistol's
+# or launcher's set, or a Battlefront melee stance), whose hands the Aimer
+# closes, rather than on Galaxies' own (stowed, a Galaxies melee kind).
+func _battlefront_hold() -> bool:
+	return _style == "" or bool(_kind.get("bf2", false))
+
+
+# Where a weapon sits from the right hand's hold point (+Z along it, +Y up)
+# on Battlefront's holds: the hold point itself on a hand built as a human's
+# is, which is every species' but the Ithorian's. An Ithorian's hand is half
+# as big again, and Galaxies put its hold point about where a human's is
+# from the wrist: from the hold point its knuckles are 2.8 cm further out
+# along the gun than a human's, and its thumb 2.5 cm higher. Held at the
+# hold point, its palm and fingers (and
+# an Ithorian armor's gauntlet) closed round the gun's slide and barrel, and
+# from the eyes a pistol hardly showed (bug report 212: "the gun is inside
+# his hand"). So the gun goes as much further out as the knuckles are and as
+# much higher as the thumb is, the grip in the fingers and the slide above
+# the hand, as on a human's. Measured on the skeleton at rest; none for a
+# body without Galaxies' finger joints (Battlefront's, the droids').
+const HUMAN_KNUCKLES_Z := 0.0137  # m out along the gun: rIndex01's and rRing01's mean (Galaxies' human hand, at rest)
+const HUMAN_THUMB_Y := 0.0308     # m up: rThumb01's and rThumb02's mean
+var _hold_offset := Vector3.ZERO
+
+
+static func hold_offset(skeleton: Skeleton3D) -> Vector3:
+	var hold := skeleton.find_bone("hold_r")
+	if hold < 0:
+		return Vector3.ZERO
+	var to_hold := skeleton.get_bone_global_rest(hold).affine_inverse()
+	var at: Array[Vector3] = []
+	for bone_name: String in ["rIndex01", "rRing01", "rThumb01", "rThumb02"]:
+		var bone := skeleton.find_bone(bone_name)
+		if bone < 0:
+			return Vector3.ZERO
+		at.append(to_hold * skeleton.get_bone_global_rest(bone).origin)
+	var offset := Vector3(0.0, (at[2].y + at[3].y) * 0.5 - HUMAN_THUMB_Y, (at[0].z + at[1].z) * 0.5 - HUMAN_KNUCKLES_Z)
+	return offset if offset.length() > 0.005 else Vector3.ZERO  # (a human-built hand: none)
 
 
 # Puts its weapon away (whichever it holds) or takes it out again.
@@ -2224,8 +2269,10 @@ func _set_grip() -> void:
 		_aimer.grip = null  # Galaxies' clips put both hands where they go
 		_aimer.left_curl = 0.0
 		return
+	# (Where the weapon sits from the hold point: _hold_offset.)
+	var at: Vector3 = _weapon.position if _weapon != null else Vector3.ZERO
 	if _anim_set == "melee_2h":
-		_aimer.grip = Vector3(0.0, 0.0, GRIP_2H)  # up the haft (melee models lie along +Z from the hand)
+		_aimer.grip = at + Vector3(0.0, 0.0, GRIP_2H)  # up the haft (melee models lie along +Z from the hand)
 		_aimer.left_curl = 1.0
 		return
 	if _anim_set != "rifle" or _muzzle == null:
@@ -2236,18 +2283,18 @@ func _set_grip() -> void:
 	# it, rather than up at 60% of the muzzle's height, which held a B1's
 	# claw beside the gun and a hand under a slim barrel a few cm below it
 	# (bug reports 113 and 140).
-	var height := _underside(reach)
+	var height := _underside(at.z + reach)
 	if height == INF:
-		height = _muzzle.position.y * 0.6
-	_aimer.grip = Vector3(0.0, height, reach)
+		height = at.y + _muzzle.position.y * 0.6
+	_aimer.grip = Vector3(at.x, height, at.z + reach)
 	# The left hand under the barrel: cupped, not closed round it.
 	_aimer.left_curl = 0.6
 
 
 # The underside of the weapon in hand, `z` along it (its hold point's frame,
-# as the muzzle's): the lowest point of its model where it crosses there and
+# where it sits there): the lowest point of its model where it crosses there and
 # 2 cm either way along the barrel, within 5 cm of its middle; INF if none.
-static var _undersides := {}  # "<model path>@<z>" -> height
+static var _undersides := {}  # "<model path>@<z>@<its position>" -> height
 
 
 func _underside(z: float) -> float:
@@ -2257,7 +2304,7 @@ func _underside(z: float) -> float:
 	# (A body's own weapon, the one it was exported holding: by its mesh.)
 	var model_key: String = _weapon_path if _weapon != null else \
 			"baked %d" % ((weapon as MeshInstance3D).mesh.get_instance_id() if weapon is MeshInstance3D and (weapon as MeshInstance3D).mesh != null else weapon.get_instance_id())
-	var key := "%s@%.3f" % [model_key, z]
+	var key := "%s@%.3f@%s" % [model_key, z, weapon.position]  # (where it sits from the hold point too)
 	if _undersides.has(key):
 		return _undersides[key]
 	var lowest := INF
