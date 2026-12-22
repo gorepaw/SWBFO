@@ -683,18 +683,42 @@ int clamp_mark(int mark);
 // The level a mark asks for: 1 for Mk 0, else 10 a mark.
 int mark_level(int mark);
 // What a mark multiplies an item's power by: 1 at Mk 0, 2 at Mk X (a
-// weapon's damage; worn gear's share of the character's health, see
-// defense_mark_weight; a Deflector Shield's capacity and recharge).
+// weapon's damage; worn gear's Mk health, see mark_health; a Deflector
+// Shield's capacity and recharge).
 double mark_scale(int mark);
 // "Mk IV" ("" for Mk 0).
 std::string mark_name(int mark);
 // "E-11 Blaster Rifle Mk IV".
 std::string item_display_name(const ItemDef& def, int mark);
-// A worn slot's share of the health a loadout's marks give: the Deflector
-// Shield's 0.3, the chest's 0.2 and so on, summing to 1 over every slot. A
-// character's health is times mark_scale of the weighted mark (an empty slot
-// is Mk 0); 0 for any other slot.
+// A worn slot's weight in a full kit: the Deflector Shield's 0.3, the
+// chest's 0.2 and so on, summing to 1 over every slot; 0 for any other slot.
+// It sets armor_slot_share (an armor piece's share of its class's budget);
+// the Mk's health has its own weights (mark_health_weight).
 double defense_mark_weight(std::string_view slot);
+// A slot's weight in Mk health (docs/GEAR_SCALING.md, Option B): the
+// Deflector Shield's 0.30, chest 0.15, leggings 0.11, helmet 0.08, boots
+// 0.06, gloves, biceps, bracers and belt 0.075 each (the small slots'
+// floor), summing to 1 over every slot; 0 for any other slot.
+double mark_health_weight(std::string_view slot);
+// The health a Mk's health is a share of: the base character's 400 plus
+// what the armor worn adds. An armor piece's is its class's full kit
+// (light 460, medium 500, heavy 540); a Deflector Shield's the armor worn
+// with it (build_loadout), or a medium kit's where nothing's worn with it
+// (a tooltip's).
+inline constexpr double mark_reference_base_health = 400.0;
+double armor_mark_reference(std::string_view armor_class);
+inline constexpr double shield_default_mark_reference = 500.0;
+// An armor piece's or Deflector Shield's Mk health, before its grade: its
+// slot's weight x 0.1 x Mk x the reference health. Worn, it's flat health on
+// the piece (resolve_gear, times its grade), so a whole Standard kit of one
+// class at Mk N has its class's health x mark_scale(N), and every piece's
+// health line rises at every Mk.
+double mark_health(std::string_view slot, int mark, double reference);
+
+// What a vendor pays for an owned item: its def's SellValue x its Mk's
+// mark_scale x its grade's grade_stat_mult (a graded item's only); at least
+// 1 where the def sells at all, 0 where it doesn't.
+int64_t item_sell_value(const ItemDef& def, ItemGrade grade, int mark);
 
 // Whether a species may use an item: a species weapon only its own.
 bool species_can_use(const ItemDef& def, Species species);
@@ -862,9 +886,12 @@ public:
 
     WeaponDef resolve_weapon(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0) const;
     // (`couture`: a Couturier's Exceptional piece of Doctor's or Force garb,
-    // its grade's step twice over: docs/TAILORING.md.)
+    // its grade's step twice over: docs/TAILORING.md.) An armor piece's or
+    // Deflector Shield's Mk health goes on its Max Health line, times its
+    // grade (mark_health); a shield's is a share of `shield_reference`, the
+    // health before marks of what's worn with it (0: a medium kit's).
     Gear resolve_gear(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0,
-                      bool couture = false) const;
+                      bool couture = false, double shield_reference = 0) const;
     // A character loadout as fought with. An ammo slot holding a counted
     // ammo (is_counted_ammo: any standard one, an effect heavy one) gives
     // its guns that ammo's pool (its stack's quantity); empty or plain

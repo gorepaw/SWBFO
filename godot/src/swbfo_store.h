@@ -83,6 +83,8 @@ public:
     // level 1 and "" for Mk 0.
     godot::String item_display_name(const godot::String& def_id, int64_t mark) const;
     godot::Dictionary mark_requirement(const godot::String& def_id, int64_t mark) const;
+    // What a vendor pays for a copy (core::item_sell_value: SellValue x Mk x grade).
+    int64_t item_sell_value(const godot::String& def_id, int64_t grade, int64_t mark) const;
     // Finished gear from its blueprint's quartermaster (docs/CRAFTING.md,
     // Finished gear), for a character with these professions
     // (SwbfoClient.get_professions()): {mark, cost (in the blueprint's

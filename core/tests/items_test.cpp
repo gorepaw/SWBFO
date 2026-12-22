@@ -166,29 +166,164 @@ int main() {
             total += defense_mark_weight(s);
         }
         CHECK(near(total, 1.0) && defense_mark_weight("shirt") == 0);
+        // Mk health's own weights (docs/GEAR_SCALING.md, Option B): the small
+        // slots' floor of 0.075, summing to 1 too.
+        double mk_total = 0;
+        for (const std::string_view s : {"deflector_shield", "helmet", "chest", "biceps", "bracers", "gloves", "belt",
+                                         "leggings", "boots"}) {
+            mk_total += mark_health_weight(s);
+        }
+        CHECK(near(mk_total, 1.0) && mark_health_weight("belt") == 0.075 && mark_health_weight("chest") == 0.15 &&
+              mark_health_weight("shirt") == 0);
+        CHECK(near(armor_mark_reference("light"), 460) && near(armor_mark_reference("medium"), 500) &&
+              near(armor_mark_reference("heavy"), 540));
 
         std::vector<ItemInstance> marked = inv;
         for (ItemInstance& i : marked) i.mark = 10;
         const Loadout hum10_lo = catalog.build_loadout(cl, marked, Species::human);
         const CharacterStats hum10 = stats_for(hum10_lo, Species::human);
-        // Chest and Deflector Shield worn (0.2 + 0.3 of the weight) at Mk X: x1.5.
-        CHECK(near(hum10.max_health, chest_hp * 1.5));
+        // A Mk X medium chest: +0.15 x 500 flat; a Mk X Deflector Shield: +0.3 x
+        // the health before marks of the armor worn with it (400 + the chest's).
+        CHECK(near(hum10.max_health, chest_hp + 0.15 * 500 + 0.30 * chest_hp));
         CHECK(near(hum10.mitigation_by_type[size_t(DamageType::laser)], chest_laser));  // marks don't touch mitigation
         CHECK(near(hum10_lo.weapons[primary_slot]->damage, hum_lo.weapons[primary_slot]->damage * 2));
-        // A Wookiee's marks count the same as anyone's.
+        // A Wookiee's marks give the same health as anyone's (flat: not on its own 40).
         const CharacterStats wke10 =
             stats_for(catalog.build_loadout(cl, marked, Species::wookiee), Species::wookiee);
-        CHECK(near(wke10.max_health, wke_stats.max_health * 1.5));
+        CHECK(near(wke10.max_health - wke_stats.max_health, hum10.max_health - hum_stats.max_health));
         // Unmarked: no change.
         CHECK(catalog.build_loadout(cl, inv, Species::human).gear.size() == 2);
 
-        // A Deflector Shield's mark grows its capacity and recharge.
+        // A Deflector Shield's mark grows its capacity and recharge, and gives
+        // it Mk health (a medium kit's share where nothing's worn with it).
         ItemDef psg;
         psg.kind = ItemKind::deflector_shield;
         psg.slot = "deflector_shield";
         psg.modifiers = {{Stat::shield_capacity, 100}, {Stat::shield_recharge, 20}, {Stat::mitigation, 0.1}};
         const Gear g = catalog.resolve_gear(psg, ItemGrade::standard, 10);
-        CHECK(near(g.modifiers[0].add, 200) && near(g.modifiers[1].add, 40) && near(g.modifiers[2].add, 0.1));
+        CHECK(g.modifiers.size() == 4 && near(g.modifiers[0].add, 200) && near(g.modifiers[1].add, 40) &&
+              near(g.modifiers[2].add, 0.1) && g.modifiers[3].stat == Stat::max_health && near(g.modifiers[3].add, 150));
+        CHECK(catalog.resolve_gear(psg, ItemGrade::standard, 0).modifiers.size() == 3);  // (Mk 0: none)
+        const Gear g_light = catalog.resolve_gear(psg, ItemGrade::exceptional, 10, false, 460);
+        CHECK(g_light.modifiers.size() == 4 && near(g_light.modifiers[3].add, 1.16 * 0.3 * 460));
+    }
+
+    // Whole kits (bug report 204, docs/GEAR_SCALING.md): every Standard kit
+    // of one class has exactly its old health at every Mk (its class's x
+    // mark_scale), every piece's Max Health line rises at every Mk, and grade
+    // multiplies the Mk health too.
+    {
+        constexpr std::array<std::string_view, 8> kit_slots{"helmet", "chest",    "biceps", "bracers",
+                                                            "gloves", "belt", "leggings", "boots"};
+        const std::filesystem::path kit_path = "swbfo_items_test_kits.ini";
+        {
+            std::ofstream out(kit_path);
+            for (const char* cls : {"light", "medium", "heavy"}) {
+                for (const std::string_view slot : kit_slots) {
+                    out << "[item]\nId = kit_" << cls << "_" << slot << "\nName = Kit " << slot
+                        << "\nKind = armor\nArmorClass = " << cls << "\nSlot = " << slot << "\nResist = laser:1\n\n";
+                }
+            }
+            out << "[item]\nId = kit_shield\nName = Kit Shield\nKind = deflector_shield\nSlot = deflector_shield\n"
+                << "Modifier = shield_capacity + 100\n";
+        }
+        ItemCatalog kits;
+        kits.load(kit_path);
+        std::filesystem::remove(kit_path);
+        const auto kit_health = [&](const std::string& cls, int mark, ItemGrade grade) {
+            std::vector<ItemInstance> items;
+            CharacterLoadout lo;
+            uint64_t id = 1;
+            for (const std::string_view slot : kit_slots) {
+                items.push_back({id, 10, "kit_" + cls + "_" + std::string(slot), grade, "", "{}", 1, mark});
+                lo.gear_ids[std::string(slot)] = id++;
+            }
+            items.push_back({id, 10, "kit_shield", grade, "", "{}", 1, mark});
+            lo.gear_ids["deflector_shield"] = id;
+            return stats_for(kits.build_loadout(lo, items, Species::human), Species::human).max_health;
+        };
+        CHECK(near(kit_health("medium", 0, ItemGrade::standard), 500));
+        CHECK(near(kit_health("medium", 1, ItemGrade::standard), 550));
+        CHECK(near(kit_health("medium", 3, ItemGrade::standard), 650));
+        CHECK(near(kit_health("medium", 5, ItemGrade::standard), 750));
+        CHECK(near(kit_health("medium", 10, ItemGrade::standard), 1000));
+        for (int mk = 0; mk <= max_mark; ++mk) {
+            CHECK(near(kit_health("light", mk, ItemGrade::standard), 460 * mark_scale(mk)));
+            CHECK(near(kit_health("medium", mk, ItemGrade::standard), 500 * mark_scale(mk)));
+            CHECK(near(kit_health("heavy", mk, ItemGrade::standard), 540 * mark_scale(mk)));
+        }
+        // Exceptional: its grade on the flat part and the Mk part (400 + 116 + 580).
+        CHECK(near(kit_health("medium", 10, ItemGrade::exceptional), 1096));
+        CHECK(near(kit_health("medium", 5, ItemGrade::exceptional), 806));
+
+        // A belt's Max Health line: its share of the budget (Mk 0 as before),
+        // and at least +3.5 more at every Mk, more again a grade up.
+        const auto belt_health = [&](const char* cls, ItemGrade grade, int mark) {
+            const ItemDef* belt = kits.find(std::string("kit_") + cls + "_belt");
+            double hp = 0;
+            if (belt != nullptr) {
+                for (const StatModifier& m : kits.resolve_gear(*belt, grade, mark).modifiers) {
+                    if (m.stat == Stat::max_health) hp += m.add;
+                }
+            }
+            return hp;
+        };
+        CHECK(near(belt_health("medium", ItemGrade::standard, 0), 100.0 / 14));
+        for (const char* cls : {"light", "medium", "heavy"}) {
+            for (int mk = 1; mk <= max_mark; ++mk) {
+                CHECK(belt_health(cls, ItemGrade::standard, mk) - belt_health(cls, ItemGrade::standard, mk - 1) > 3.4);
+                CHECK(belt_health(cls, ItemGrade::exceptional, mk) > belt_health(cls, ItemGrade::fine, mk));
+            }
+        }
+        // (The report's Mk III Exceptional belt against a Mk I: about +21 and +8 more.)
+        CHECK(std::lround(belt_health("medium", ItemGrade::exceptional, 3)) == 21);
+        CHECK(near(belt_health("medium", ItemGrade::exceptional, 3), 1.16 * (100.0 / 14 + 0.075 * 0.3 * 500)));
+        // The chest's line, and one Max Health line a piece however marked.
+        const ItemDef* chest = kits.find("kit_medium_chest");
+        CHECK(chest != nullptr);
+        if (chest != nullptr) {
+            const Gear c3 = kits.resolve_gear(*chest, ItemGrade::standard, 3);
+            CHECK(std::count_if(c3.modifiers.begin(), c3.modifiers.end(),
+                                [](const StatModifier& m) { return m.stat == Stat::max_health; }) == 1);
+            CHECK(near(belt_health("medium", ItemGrade::standard, 3) - belt_health("medium", ItemGrade::standard, 0),
+                       0.075 * 0.3 * 500));
+        }
+        // The armor weight (the x1.6 vs heavy trade) still reads the class budget, not Mk health.
+        std::vector<ItemInstance> heavy10;
+        CharacterLoadout heavy_lo;
+        uint64_t hid = 1;
+        for (const std::string_view slot : kit_slots) {
+            heavy10.push_back({hid, 10, "kit_heavy_" + std::string(slot), ItemGrade::exceptional, "", "{}", 1, 10});
+            heavy_lo.gear_ids[std::string(slot)] = hid++;
+        }
+        CHECK(near(kits.build_loadout(heavy_lo, heavy10, Species::human).armor_weight, 1.0));
+        heavy_lo.gear_ids.erase("chest");
+        CHECK(near(kits.build_loadout(heavy_lo, heavy10, Species::human).armor_weight, 5.0 / 7));
+    }
+
+    // Sell value: SellValue x Mk x grade (a graded item's), at least 1.
+    {
+        ItemDef belt;
+        belt.kind = ItemKind::armor;
+        belt.sell_value = 20;
+        CHECK(item_sell_value(belt, ItemGrade::standard, 0) == 20);
+        CHECK(item_sell_value(belt, ItemGrade::standard, 1) == 22);
+        CHECK(item_sell_value(belt, ItemGrade::standard, 3) == 26);
+        CHECK(item_sell_value(belt, ItemGrade::exceptional, 3) == 30);
+        CHECK(item_sell_value(belt, ItemGrade::flawed, 0) == 18);
+        CHECK(item_sell_value(belt, ItemGrade::exceptional, 10) == 46);
+        for (int mk = 1; mk <= max_mark; ++mk) {
+            CHECK(item_sell_value(belt, ItemGrade::standard, mk) > item_sell_value(belt, ItemGrade::standard, mk - 1));
+            CHECK(item_sell_value(belt, ItemGrade::fine, mk) > item_sell_value(belt, ItemGrade::standard, mk));
+        }
+        ItemDef junk;
+        junk.kind = ItemKind::junk;
+        junk.sell_value = 20;
+        CHECK(item_sell_value(junk, ItemGrade::exceptional, 0) == 20);  // (ungraded: no grade)
+        junk.sell_value = 0;
+        CHECK(item_sell_value(junk, ItemGrade::standard, 5) == 0);  // (doesn't sell)
+        junk.sell_value = 1;
+        CHECK(item_sell_value(junk, ItemGrade::standard, 0) == 1);
     }
 
     // Starter kit + resolve_worn_models (appearance overrides & slots a Wookiee doesn't show)

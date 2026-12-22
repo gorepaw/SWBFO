@@ -944,12 +944,13 @@ godot::Dictionary SwbfoCharacterStore::mark_requirement(const godot::String& def
             out["profession"] = godot::String::utf8(p->name.c_str());
         }
     }
-    // Worn gear's mark: its slot's share of the health curve, for a species
-    // that wears every slot (build_loadout).
-    out["health"] = def != nullptr && (def->kind == core::ItemKind::armor || def->kind == core::ItemKind::deflector_shield)
-                        ? core::defense_mark_weight(def->slot) * (core::mark_scale(int(mark)) - 1.0)
-                        : 0.0;
+    // (Worn gear's Mk health is on its Max Health line: resolve_item_stats.)
     return out;
+}
+
+int64_t SwbfoCharacterStore::item_sell_value(const godot::String& def_id, int64_t grade, int64_t mark) const {
+    const core::ItemDef* def = catalog_.find(to_std(def_id));
+    return def == nullptr ? 0 : core::item_sell_value(*def, core::clamp_grade(int(grade)), int(mark));
 }
 
 godot::Dictionary SwbfoCharacterStore::quartermaster_gear(const godot::String& def_id,
@@ -1301,6 +1302,8 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("item_display_name", "def_id", "mark"), &SwbfoCharacterStore::item_display_name,
                          DEFVAL(0));
     ClassDB::bind_method(D_METHOD("mark_requirement", "def_id", "mark"), &SwbfoCharacterStore::mark_requirement);
+    ClassDB::bind_method(D_METHOD("item_sell_value", "def_id", "grade", "mark"), &SwbfoCharacterStore::item_sell_value,
+                         DEFVAL(1), DEFVAL(0));
     ClassDB::bind_method(D_METHOD("quartermaster_gear", "def_id", "professions"),
                          &SwbfoCharacterStore::quartermaster_gear);
     ClassDB::bind_method(D_METHOD("compute_loadout_stats", "species", "loadout", "items"),

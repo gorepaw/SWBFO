@@ -4,7 +4,7 @@
 
 ## The user's rules (2026-12-17)
 
-- No Tailor piece gives damage mitigation (general) or health. That includes Mk: a Tailor's Mk never counts toward the health curve that armor's does.
+- No Tailor piece gives damage mitigation (general) or health. That includes Mk: a Tailor's Mk never gives the Mk health that armor's does.
 - **Trade garb** (non-combat) has benefits that are creative, not numbers that scale, and takes **no Mk**.
 - **Doctor's and Force garb** help those professions, and they **scale by Mk** as gear normally does. On top of that they may boost **shielding**, and resist a **narrow, fitting damage type**.
 - Force garb is **never a known or sold blueprint**. Its blueprints **drop from late-game Force-using NPCs**.
@@ -109,7 +109,7 @@ ASSUMPTION: the values and the odds are starting points, to tune in play.
 - **Perks** ([PERKS.md](PERKS.md#tailor)) stay, with these changes:
   - Fine Stitching, Masterwork Clothing and Couturier now matter for all three lines: everyday clothing and trade garb (stamina), Doctor's and Force garb (stats). Couturier's "twice its bonus" doubles the grade's step on those two lines too.
   - Lining Specialist, Contract Tailor, Master Dyer, Production Line, Focused Experimentation and Seasoned Tailor are unchanged.
-- **Mk:** `item_takes_marks` takes Doctor's and Force garb. Their Mk scales their own modifiers (adds and multipliers, as a Deflector Shield's), never the health curve (`defense_mark_weight` skips clothing).
+- **Mk:** `item_takes_marks` takes Doctor's and Force garb. Their Mk scales their own modifiers (adds and multipliers, as a Deflector Shield's), never Mk health (`mark_health_weight` skips clothing, and `resolve_gear` gives it to armor and shields only).
 - **Crafting orders:** a clothing order may name trade garb (graded as clothing). Doctor's garb may come at a Mk, as weapons and armor do.
 - **Quartermasters:** finished Doctor's garb isn't sold (the Tailor's work, as clothing today), and Force garb never is.
 - **Owned copies:** a piece that becomes trade garb keeps its grade's stamina and gains its effect. A Doctor's Dress already owned becomes Mk 0 of the line.

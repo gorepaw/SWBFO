@@ -247,9 +247,11 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		var prof := str(req.get("profession", ""))
 		lines.append({"text": "Mk %s: requires %slevel %d" % [MARK_NUMERALS[mark], prof + " " if prof != "" else "",
 				int(req.get("level", mark * 10))], "color": Bf2Screen.ACCENT})
-		var health := float(req.get("health", 0.0))
-		if health > 0.0:
-			lines.append({"text": "Max Health: +%d%% (with a full kit)" % roundi(health * 100.0), "color": GOOD})
+		# Its Mk health is on its Max Health line (docs/GEAR_SCALING.md); a
+		# shield's is a share of the armor worn with it, shown for a medium kit.
+		if kind == "deflector_shield":
+			lines.append({"text": "Mk health shown over medium armor (less over light, more over heavy)",
+					"color": Bf2Screen.DIM})
 	if kind == "ship_part" and store != null and store.has_method("ship_part_stats"):
 		lines.append_array(ship_part_lines(store.ship_part_stats(def_id, grade, mark, str(inst.get("color_json", "")))))
 	if kind == "ammo":
@@ -284,7 +286,10 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			lines.append({"text": "Restores %d Health (out of combat)" % roundi(heal), "color": GOOD})
 		if str(inst.get("color_json", "")).contains("\"platter\""):
 			lines.append({"text": "Platter: your group within 15 m shares it", "color": GOOD})
+	# What a vendor pays: its SellValue x its Mk x its grade (item_sell_value).
 	var sell_v := int(def.get("sell_value", 0))
+	if sell_v > 0 and store != null and store.has_method("item_sell_value"):
+		sell_v = int(store.item_sell_value(def_id, grade, mark))
 	if sell_v > 0:
 		lines.append({"text": "Sell Value: %d Credits" % sell_v, "color": Bf2Screen.ACCENT})
 	var desc := str(def.get("description", ""))

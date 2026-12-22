@@ -160,14 +160,8 @@ int run() {
         const BotLoadouts mk5 = build_bot_loadouts(marked, &catalog);
         const WeaponDef* mk5_rifle = weapon_in_slot(mk5.loadouts[0], 0);
         CHECK(mk5_rifle != nullptr && rifle != nullptr && mk5_rifle->damage > rifle->damage * 1.4);
-        const auto health_mult = [](const Loadout& l) {
-            for (const Gear& g : l.gear) {
-                if (g.name != "marks") continue;
-                for (const StatModifier& m : g.modifiers) if (m.stat == Stat::max_health) return m.multiply;
-            }
-            return 1.0;
-        };
-        CHECK(health_mult(mk5.loadouts[0]) > health_mult(plain.loadouts[0]));
+        // (Its armor's and shield's Mk health: flat on each piece.)
+        CHECK(stats_for(mk5.loadouts[0]).max_health > stats_for(plain.loadouts[0]).max_health);
         CHECK(mk5.worn[0] == plain.worn[0]);  // (the same look)
 
         // No bodysuit: its body in what it wears, a look in place of a piece.

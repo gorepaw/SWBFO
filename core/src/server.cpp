@@ -1765,7 +1765,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         const ItemDef* def = config_.catalog->find(inst.def_id);
                         if (def != nullptr && def->kind == ItemKind::junk && store_->remove_item(inst.id)) {
                             ++sold_count;
-                            total_cr += black_market(*client, std::max<int64_t>(1, def->sell_value));
+                            total_cr += black_market(*client, std::max<int64_t>(1, item_sell_value(*def, inst.grade, inst.mark)));
                         }
                     }
                     if (sold_count > 0) {
@@ -1788,7 +1788,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             notify(client->entity, "Junk dealers buy only junk");
                         } else if (def != nullptr && def->sell_value > 0 && store_->remove_item(sell->item_id)) {
                             scrub_item_from_loadouts(*client, sell->item_id);
-                            const int64_t paid = black_market(*client, def->sell_value);
+                            const int64_t paid = black_market(*client, item_sell_value(*def, it->grade, it->mark));
                             client->credits += paid;
                             vendor_trade_xp(*client, paid);
                             store_->update_economy(client->character, client->credits, client->faction_points,

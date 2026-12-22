@@ -164,7 +164,7 @@ How it gets drawn: the exporter reads a shader's texture swap (`TXTR`) and expor
 
 ## Balance: the armor budget ✅
 
-The sets were uneven (a full Stormtrooper kit gave 42% general mitigation, 18% more against lasers and 125 health; a full Ubese kit, 14% and 45 health). Now the budget fixes each class's full kit, and each slot gets its share by the weights the Mk tiers already use (renormalized over the eight worn slots: chest 2/7, leggings 1/5, helmet 1/7, boots 3/35, gloves, biceps, bracers and belt 1/14 each).
+The sets were uneven (a full Stormtrooper kit gave 42% general mitigation, 18% more against lasers and 125 health; a full Ubese kit, 14% and 45 health). Now the budget fixes each class's full kit, and each slot gets its share by the full-kit weights (`defense_mark_weight`, renormalized over the eight worn slots: chest 2/7, leggings 1/5, helmet 1/7, boots 3/35, gloves, biceps, bracers and belt 1/14 each).
 
 | Class | General mitigation | Typed resistance (spread as the set likes) | Health | Mobility |
 |---|---|---|---|---|
@@ -173,7 +173,7 @@ The sets were uneven (a full Stormtrooper kit gave 42% general mitigation, 18% m
 | Medium | 20% | 12% | +100 | run speed x0.96 |
 | Heavy | 28% | 15% | +140 | run speed x0.92, sprint x0.95 |
 
-ASSUMPTION: these are a starting point, to be tuned in play (`armor_budget` in core). Mk tiers scale health on top, as they do now.
+ASSUMPTION: these are a starting point, to be tuned in play (`armor_budget` in core). Mk tiers add health on top, on each piece's own Max Health line (bug report 204, [GEAR_SCALING.md](GEAR_SCALING.md)): its slot's Mk health weight (`mark_health_weight`: chest 0.15, leggings 0.11, helmet 0.08, boots 0.06, the four small slots 0.075 each; the Deflector Shield 0.30) x 0.1 a mark x its class's health before marks (light 460, medium 500, heavy 540), times its grade. A whole Standard kit of one class at Mk N has its class's health x (1 + 0.1 N). The armor weight that sets a heavy hitter's bonus reads the budget's health only, never Mk health.
 
 A catalog armor item doesn't list its statistics: the loader gives it its slot's share of its class's budget. The item says only how its typed resistance is spread (`Resist = laser:0.6, ballistic:0.4`) and its one small perk, if any (a `Modifier`: a multiplier within 5%, or a little energy). The test `items_test` checks every piece (its Resist adds up, at most one perk) and that a whole Stormtrooper kit is the medium budget.
 

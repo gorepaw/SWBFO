@@ -2017,6 +2017,31 @@ double defense_mark_weight(std::string_view slot) {
     return 0.0;
 }
 
+double mark_health_weight(std::string_view slot) {
+    if (slot == "deflector_shield") return 0.30;
+    if (slot == "chest") return 0.15;
+    if (slot == "leggings") return 0.11;
+    if (slot == "helmet") return 0.08;
+    if (slot == "boots") return 0.06;
+    if (slot == "gloves" || slot == "biceps" || slot == "bracers" || slot == "belt") return 0.075;
+    return 0.0;
+}
+
+double armor_mark_reference(std::string_view armor_class) {
+    return mark_reference_base_health + armor_budget(armor_class).health;
+}
+
+double mark_health(std::string_view slot, int mark, double reference) {
+    return mark_health_weight(slot) * (mark_scale(mark) - 1.0) * std::max(0.0, reference);
+}
+
+int64_t item_sell_value(const ItemDef& def, ItemGrade grade, int mark) {
+    if (def.sell_value <= 0) return 0;
+    const std::optional<ItemGrade> g = shown_grade(def, grade);
+    const double scale = mark_scale(mark) * (g ? grade_stat_mult(*g) : 1.0);
+    return std::max<int64_t>(1, std::llround(double(def.sell_value) * scale));
+}
+
 bool is_worn_slot(std::string_view slot) {
     return std::find(worn_slots.begin(), worn_slots.end(), slot) != worn_slots.end();
 }
@@ -2327,7 +2352,8 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     return w;
 }
 
-Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark, bool couture) const {
+Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark, bool couture,
+                               double shield_reference) const {
     Gear g;
     g.name = def.id;
     g.slot = def.slot;
@@ -2349,14 +2375,34 @@ Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark, bo
     for (StatModifier m : def.modifiers) {
         if (m.add > 0) {
             m.add *= g_mult;
-            // A Deflector Shield's mark grows its capacity and recharge; worn
-            // gear's marks go to health as a whole (build_loadout).
+            // A Deflector Shield's mark grows its capacity and recharge (and
+            // its Mk health, below).
             if (def.kind == ItemKind::deflector_shield &&
                 (m.stat == Stat::shield_capacity || m.stat == Stat::shield_recharge)) {
                 m.add *= mark_scale(mark);
             }
         }
         g.modifiers.push_back(m);
+    }
+    // Mk health (docs/GEAR_SCALING.md, Option B): flat health on the piece,
+    // its slot's share of the reference health a Mk step, times its grade,
+    // on its Max Health line (the budget's, or a faction shield's +40) so
+    // the tooltip shows one line that rises at every Mk.
+    if ((def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield) && clamp_mark(mark) > 0) {
+        const double reference = def.kind == ItemKind::armor ? armor_mark_reference(def.armor_class)
+                                 : shield_reference > 0     ? shield_reference
+                                                            : shield_default_mark_reference;
+        const double hp = g_mult * mark_health(def.slot, mark, reference);
+        if (hp > 0) {
+            const auto line = std::find_if(g.modifiers.rbegin(), g.modifiers.rend(), [](const StatModifier& m) {
+                return m.stat == Stat::max_health && m.add > 0 && m.multiply == 1.0;
+            });
+            if (line != g.modifiers.rend()) {
+                line->add += hp;
+            } else {
+                g.modifiers.push_back({Stat::max_health, hp});
+            }
+        }
     }
     return g;
 }
@@ -2425,15 +2471,29 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         }
     }
 
+    // What the armor worn adds (its classes' budgets, before grade or Mk):
+    // the armor weight below, and the health a Deflector Shield's Mk health
+    // is a share of (with the base 400: a whole kit's class health, so every
+    // whole Standard kit has its class's health x mark_scale).
+    double armor_health = 0;
+    for (const auto& [slot, item_id] : cl.gear_ids) {
+        if (const ItemInstance* inst = find_inst(item_id)) {
+            if (const ItemDef* def = find(inst->def_id);
+                def && def->kind == ItemKind::armor && item_fits_slot(*def, slot, false)) {
+                armor_health += armor_budget(def->armor_class).health * armor_slot_share(slot);
+            }
+        }
+    }
+    const double shield_reference = mark_reference_base_health + armor_health;
     std::vector<std::string> armor_classes;
-    double marked_weight = 0;  // the slots' weights times their pieces' marks
-    double armor_health = 0;   // what the armor worn adds (its classes' budgets)
     for (const auto& [slot, item_id] : cl.gear_ids) {
         if (const ItemInstance* inst = find_inst(item_id)) {
             if (const ItemDef* def = find(inst->def_id); def && item_fits_slot(*def, slot, false)) {
+                // Armor and Deflector Shields: their stats at their grade,
+                // their Mk health on them (resolve_gear).
                 if (def->kind == ItemKind::armor || def->kind == ItemKind::deflector_shield) {
-                    out.gear.push_back(resolve_gear(tuned(*def, *inst), inst->grade, inst->mark));
-                    marked_weight += defense_mark_weight(slot) * clamp_mark(inst->mark);
+                    out.gear.push_back(
+                        resolve_gear(tuned(*def, *inst), inst->grade, inst->mark, false, shield_reference));
                 }
                 // Jewelry: its modifiers, as they are (no grade or Mk).
                 if (def->kind == ItemKind::jewelry && !def->modifiers.empty()) {
@@ -2448,7 +2508,6 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                 // Clothing is worn too: it counts toward being unarmored.
                 if (def->kind == ItemKind::armor) {
                     armor_classes.push_back(def->armor_class);
-                    armor_health += armor_budget(def->armor_class).health * armor_slot_share(slot);
                 } else if (def->kind == ItemKind::clothing) {
                     if (slot != back_slot) armor_classes.emplace_back("none");
                     const bool couture = item_json_field(inst->color_json, "couture") == "1";
@@ -2494,12 +2553,6 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
             if (int(ids.size()) >= b.pieces) bonus.modifiers.push_back(b.modifier);
         }
         if (!bonus.modifiers.empty()) out.gear.push_back(std::move(bonus));
-    }
-
-    // Health along the level curve: the weighted mark of what's worn (the
-    // weights sum to 1 over every slot).
-    if (marked_weight > 0) {
-        out.gear.push_back(Gear{"marks", "", {{Stat::max_health, 0, 1.0 + 0.1 * marked_weight}}});
     }
 
     // An empty primary or sidearm slot: fists.

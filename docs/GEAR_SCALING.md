@@ -1,10 +1,26 @@
 # Gear scaling: Mk, grade, slot
 
-**Status: proposal, waiting for the owner (bug report 204, 2026-12-21). Nothing here is built yet.** The report: "barely any difference between MkI and MkIII here, need at least a bit of something to go up at each step. we ran into same issue with jewelery maybe? think about how we might need to change our systemic approach and/or gear stat formulas." The screenshot compares a Padded Belt Mk III (Exceptional) with a Mk I.
+**Status: implemented (bug report 204, 2026-12-21).** The owner approved Option B with the choices below; Parts 1 to 3 describe the game before it, and Part 4 the options as proposed. The report: "barely any difference between MkI and MkIII here, need at least a bit of something to go up at each step. we ran into same issue with jewelery maybe? think about how we might need to change our systemic approach and/or gear stat formulas." The screenshot compares a Padded Belt Mk III (Exceptional) with a Mk I.
 
 This doc lists every formula that turns an item's Mk, grade, level and slot into stats, tabulates them, explains why an armor piece's Mk barely shows, and proposes changes. The numbers were computed from the formulas below, which mirror `core/src/items.cpp`.
 
-## Part 1: the formulas today
+## What was built
+
+The owner's decisions (2026-12-21):
+
+1. **Option B:** the loadout-wide "marks" health multiplier is gone. Each armor piece and Deflector Shield has its Mk health as flat health on its own Max Health line: piece health = grade x (slot share x class health + Mk weight x 0.1 x Mk x R) (`resolve_gear`, `mark_health`). The tooltip's "Max Health: +N% (with a full kit)" line is gone; the compare-with-equipped "(+N)" on the Max Health line shows a Mk upgrade. `mark_requirement` no longer returns "health".
+2. **Mk weights with the small-slot floor** (`mark_health_weight`): shield 0.30, chest 0.15, leggings 0.11, helmet 0.08, boots 0.06, gloves, biceps, bracers and belt 0.075 each. `defense_mark_weight` keeps today's weights for `armor_slot_share`. The Unarmored, in clothing, get only the shield's.
+3. **Grade multiplies the Mk part too**, as on weapons.
+4. **Reference health R:** an armor piece's is its class's (`armor_mark_reference`: light 460, medium 500, heavy 540). A shield's is taken from the armor worn with it: 400 plus the worn armor's budget health (`build_loadout` works it out first and passes it to `resolve_gear`), so every whole Standard kit of one class has exactly its old health at every Mk (light 460 x, medium 500 x, heavy 540 x `mark_scale`), and a partial kit's shield multiplies what's worn, as before. Outside a loadout (a tooltip) a shield shows R = 500, and its tooltip says so ("Mk health shown over medium armor (less over light, more over heavy)").
+5. **No Option C:** `mark_scale` stays linear.
+6. **Sell value by Mk and grade:** `item_sell_value` = SellValue x `mark_scale` x the grade's `grade_stat_mult` (graded items only), at least 1. The server pays it (`VendorSellRequest`, one item or all junk) and the tooltip shows it (`SwbfoCharacterStore.item_sell_value`). Junk dealers still buy only junk, which has no Mk or grade, so what vendors pay today doesn't change; gear's sell value shows its Mk and grade (the report's Mk III Exceptional Padded Belt: 30 credits, a Mk I Standard one 22, a Mk 0 one 20).
+7. **Jewelry** unchanged.
+
+Mk 0 is unchanged. `armor_weight` still reads the class budget's health. Weapon knobs, ShieldScale, the x1.6 vs heavy trade and aim feel are untouched, and no game data changed. Wire formats didn't change (clients resolve item stats with the same core), so the protocol version stayed. `items_test` checks whole Standard kits (light, medium, heavy) against the old health at every Mk, an Exceptional Mk X medium kit at 1,096, a belt's line rising at every Mk, and sell values; `stage4_test` checks the tooltip and the store.
+
+The Padded Belt's tooltip now reads "Max Health: +11" at Mk I and "+18" at Mk III (Standard), "+13" and "+21" Exceptional; a medium chest "+36" at Mk I and "+51" at Mk III.
+
+## Part 1: the formulas before
 
 ### Shared
 
@@ -64,7 +80,7 @@ This doc lists every formula that turns an item's Mk, grade, level and slot into
 - Sell value: the item's `CostCredits` / 4, **whatever its Mk and grade** (the screenshot's Mk III Exceptional belt: 20 credits).
 - Loot: drops are Mk level / 10 unless the table pins marks. Bots: `bot_roster.ini`'s `Mk` (998 of 1,000 bots are Mk 0; one each at Mk 1 and Mk 2) and named grades.
 
-## Part 2: the numbers today
+## Part 2: the numbers before
 
 ### Padded Belt (medium, Resist ballistic 0.5, explosive 0.5)
 

@@ -163,8 +163,45 @@ func _initialize() -> void:
 	assert((bow_def["species"] as PackedStringArray).has("wookiee"), "the bowcaster isn't a Wookiee's")
 	var bow_tip := ItemTooltip.build_lines(bow_def, {}, store)
 	assert(bow_tip.any(func(l: Dictionary) -> bool: return str(l["text"]) == "Wookiee only"), "no species line")
-	var chest_req: Dictionary = store.mark_requirement("armor_stormtrooper_chest", 10)
-	assert(absf(float(chest_req["health"]) - 0.2) < 1e-6, "a Mk X chest isn't a fifth of the health curve")
+	# Armor's Mk health is on its Max Health line, rising at every Mk (bug report
+	# 204: docs/GEAR_SCALING.md); no "(with a full kit)" line.
+	var mk_hp := func(def_id: String, grade: int, mark: int) -> float:
+		var hp := 0.0
+		for m: Dictionary in store.resolve_item_stats(def_id, grade, mark)["modifiers"]:
+			if str(m["stat_name"]) == "max_health":
+				hp += float(m["add"])
+		return hp
+	var chest_hp0: float = mk_hp.call("armor_stormtrooper_chest", 1, 0)
+	var chest_hp10: float = mk_hp.call("armor_stormtrooper_chest", 1, 10)
+	assert(absf(chest_hp10 - chest_hp0 - 75.0) < 0.01, "a Mk X medium chest doesn't add 0.15 x 500 health")
+	for mk in range(1, 11):
+		assert(mk_hp.call("armor_stormtrooper_chest", 1, mk) > mk_hp.call("armor_stormtrooper_chest", 1, mk - 1),
+				"the chest's health doesn't rise at Mk %d" % mk)
+	assert(mk_hp.call("armor_stormtrooper_chest", 3, 3) > mk_hp.call("armor_stormtrooper_chest", 1, 3),
+			"grade doesn't grow the Mk health")
+	assert(not store.mark_requirement("armor_stormtrooper_chest", 10).has("health"), "mark_requirement still has health")
+	var chest_def: Dictionary = {}
+	for d: Dictionary in catalog:
+		if str(d.get("id", "")) == "armor_stormtrooper_chest":
+			chest_def = d
+	var chest_tip := ItemTooltip.build_lines(chest_def, {"id": 990003, "def_id": "armor_stormtrooper_chest",
+			"grade": 1, "mark": 3}, store)
+	assert(not chest_tip.any(func(l: Dictionary) -> bool: return str(l["text"]).contains("full kit")),
+			"the tooltip still has the full kit line")
+	# Sell value: SellValue x Mk x grade (a Padded Belt: 80 credits, sells for 20).
+	assert(int(store.item_sell_value("armor_padded_belt", 1, 0)) == 20, "a Padded Belt doesn't sell for 20")
+	assert(int(store.item_sell_value("armor_padded_belt", 1, 1)) == 22, "a Mk I Padded Belt doesn't sell for 22")
+	assert(int(store.item_sell_value("armor_padded_belt", 3, 3)) == 30, "a Mk III Exceptional belt doesn't sell for 30")
+	var belt_def: Dictionary = {}
+	for d: Dictionary in catalog:
+		if str(d.get("id", "")) == "armor_padded_belt":
+			belt_def = d
+	var belt_tip := ItemTooltip.build_lines(belt_def, {"id": 990004, "def_id": "armor_padded_belt", "grade": 3,
+			"mark": 3}, store)
+	assert(belt_tip.any(func(l: Dictionary) -> bool: return str(l["text"]) == "Sell Value: 30 Credits"),
+			"the belt's tooltip doesn't sell at its Mk and grade")
+	assert(belt_tip.any(func(l: Dictionary) -> bool: return str(l["text"]) == "Max Health: +21"),
+			"the Mk III Exceptional belt's tooltip doesn't show +21 health: %s" % str(belt_tip))
 	inv_scr.close_screen()
 	inv_scr.free()
 	var qm_scr := QuartermasterScreen.new(art)
