@@ -114,6 +114,15 @@ void GameServer::group_command(Client& client, const ChatCommand& command, uint3
             tell(std::format("{} is not online.", typed));
             return;
         }
+        // Ignored (docs/SOCIAL.md): no invite either way.
+        if (them != client.name && groups_->ignores(them, client.name)) {
+            tell(std::format("{} is ignoring you.", them));
+            return;
+        }
+        if (them != client.name && groups_->ignores(client.name, them)) {
+            tell(std::format("You're ignoring {}: /unignore {} first.", them, them));
+            return;
+        }
         switch (groups_->invite(client.name, them, now_)) {
         case GroupResult::ok:
             tell(std::format("You invite {} to your group.", them));

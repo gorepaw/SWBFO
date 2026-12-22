@@ -63,6 +63,7 @@ bool MemoryCharacterStore::remove(PersistentId id) {
     materials_.erase(id);
     presets_.erase(id);
     reputation_.erase(id);
+    social_.erase(id);
     std::erase_if(items_, [id](const auto& kv) { return kv.second.owner_id == id; });
     return characters_.erase(id) > 0;
 }
@@ -196,6 +197,28 @@ std::string MemoryCharacterStore::get_extra(PersistentId owner_id, const std::st
 
 void MemoryCharacterStore::set_extra(PersistentId owner_id, const std::string& key, const std::string& value) {
     extras_[owner_id][key] = value;
+}
+
+SocialLists MemoryCharacterStore::load_social(PersistentId owner_id) {
+    const auto it = social_.find(owner_id);
+    return it == social_.end() ? SocialLists{} : it->second;
+}
+
+void MemoryCharacterStore::save_social(PersistentId owner_id, const SocialLists& lists) {
+    social_[owner_id] = lists;
+}
+
+std::string MemoryCharacterStore::character_name(const std::string& name) {
+    if (const auto exact = find_by_name(name)) return exact->name;
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
+    for (const auto& [id, character] : characters_) {
+        if (character.name.size() == name.size() &&
+            std::equal(name.begin(), name.end(), character.name.begin(),
+                       [&](char a, char b) { return lower(a) == lower(b); })) {
+            return character.name;
+        }
+    }
+    return {};
 }
 
 void MemoryCharacterStore::add_resource_spawn(const ResourceDef& def) {

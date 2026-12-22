@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 148;
+inline constexpr uint16_t protocol_version = 149;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1854,6 +1854,31 @@ struct GroupRequest {
     friend bool operator==(const GroupRequest&, const GroupRequest&) = default;
 };
 
+// Server -> client, repeated until a SocialAck with its revision: your
+// friends and the players you ignore (docs/SOCIAL.md), in the order added.
+// A friend is "shown" (on your map, at x z) only while you're both on this
+// server's open world, each of you has the other as a friend, they're not
+// cloaked, and you two couldn't fight each other just then (PvP).
+struct FriendState {
+    std::string name;
+    std::string where;    // a planet's name, a battle's; "" offline
+    bool mutual = false;  // they have you as a friend too
+    bool shown = false;   // where they are is below (to the metre)
+    float x = 0, z = 0;   // game space
+
+    friend bool operator==(const FriendState&, const FriendState&) = default;
+};
+struct SocialSync {
+    uint32_t revision = 0;
+    std::vector<FriendState> friends;  // at most friends_max
+    std::vector<std::string> ignores;  // at most ignores_max
+
+    friend bool operator==(const SocialSync&, const SocialSync&) = default;
+};
+struct SocialAck {
+    uint32_t revision = 0;
+};
+
 using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Goodbye, SpawnRequest, QueueRequest,
                              Transfer, InventorySync, InventoryAck, SaveLoadoutRequest, SwitchLoadoutRequest,
                              ShopBuyRequest, DestroyItemRequest, LootTakeRequest, VendorSellRequest, UseItemRequest,
@@ -1865,7 +1890,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              StructureRequest, StructureReply, DecorRequest, DecorSync, DecorEdit, DecorReply,
                              ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest,
                              VendorRequest, VendorSync, GroupSync, GroupAck, GroupRequest, BugShotPart,
-                             BugShotAck, PlayerReportSend, SiteShotSend>;
+                             BugShotAck, PlayerReportSend, SiteShotSend, SocialSync, SocialAck>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

@@ -9,6 +9,7 @@
 
 #include "swbfo/core/cities.h"
 #include "swbfo/core/crafting.h"
+#include "swbfo/core/groups.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
@@ -200,6 +201,17 @@ public:
     virtual void set_extra(PersistentId, const std::string&, const std::string&) {}
     // Stage 12: an item's color JSON rewritten in place (a slice, a dye). False if there's no such item.
     virtual bool update_item_colors(PersistentId, const std::string&) { return false; }
+    // A character's friends and ignored players (docs/SOCIAL.md: /friend,
+    // /ignore), by character name as written, in the order added; saved
+    // whole (every entry replaced). By default, not kept.
+    virtual SocialLists load_social(PersistentId) { return {}; }
+    virtual void save_social(PersistentId, const SocialLists&) {}
+    // The saved character named `name` in any case: their name as written
+    // (an exact match first); "" if there's none.
+    virtual std::string character_name(const std::string& name) {
+        const std::optional<CharacterRecord> found = find_by_name(name);
+        return found ? found->name : std::string();
+    }
 
     // Inventory, loadouts, and character economy.
     virtual std::vector<ItemInstance> list_items(PersistentId owner_id) = 0;
@@ -289,6 +301,9 @@ public:
     std::string get_extra(PersistentId owner_id, const std::string& key) override;
     void set_extra(PersistentId owner_id, const std::string& key, const std::string& value) override;
     bool update_item_colors(PersistentId item_id, const std::string& color_json) override;
+    SocialLists load_social(PersistentId owner_id) override;
+    void save_social(PersistentId owner_id, const SocialLists& lists) override;
+    std::string character_name(const std::string& name) override;
     int64_t record_match(const MatchTelemetry& match) override;
     std::vector<MatchTelemetry> list_matches(size_t limit) override;
     int64_t record_bug(const BugReport& report) override;
@@ -311,6 +326,7 @@ private:
     std::vector<PlayerReport> player_reports_;  // oldest first
     int64_t next_player_report_ = 1;
     std::map<PersistentId, std::map<std::string, std::string>> extras_;
+    std::map<PersistentId, SocialLists> social_;
     std::map<PersistentId, CharacterRecord> characters_;
     PersistentId next_id_ = 1;
     std::map<PersistentId, ItemInstance> items_;

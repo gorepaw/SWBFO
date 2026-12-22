@@ -847,6 +847,29 @@ godot::Dictionary SwbfoClient::get_group() const {
     return out;
 }
 
+godot::Dictionary SwbfoClient::get_social() const {
+    godot::Dictionary out;
+    godot::Array friends;
+    godot::Array ignores;
+    if (client()) {
+        const core::net::SocialSync& s = client()->social();
+        for (const core::net::FriendState& f : s.friends) {
+            godot::Dictionary entry;
+            entry["name"] = godot::String::utf8(f.name.c_str());
+            entry["where"] = godot::String::utf8(f.where.c_str());
+            entry["online"] = !f.where.empty();
+            entry["mutual"] = f.mutual;
+            entry["shown"] = f.shown;
+            if (f.shown) entry["position"] = godot::Vector3(f.x, 0.0, f.z);
+            friends.push_back(entry);
+        }
+        for (const std::string& name : s.ignores) ignores.push_back(godot::String::utf8(name.c_str()));
+    }
+    out["friends"] = friends;
+    out["ignores"] = ignores;
+    return out;
+}
+
 void SwbfoClient::group_answer(bool accept) {
     if (client()) {
         client()->group_request(accept ? core::net::GroupRequest::accept : core::net::GroupRequest::decline);
@@ -3876,6 +3899,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_roulette_wheel"), &SwbfoClient::get_roulette_wheel);
     ClassDB::bind_method(D_METHOD("get_sabacc"), &SwbfoClient::get_sabacc);
     ClassDB::bind_method(D_METHOD("get_group"), &SwbfoClient::get_group);
+    ClassDB::bind_method(D_METHOD("get_social"), &SwbfoClient::get_social);
     ClassDB::bind_method(D_METHOD("group_answer", "accept"), &SwbfoClient::group_answer);
     ClassDB::bind_method(D_METHOD("trip_answer", "accept"), &SwbfoClient::trip_answer);
     ClassDB::bind_method(D_METHOD("group_leave"), &SwbfoClient::group_leave);

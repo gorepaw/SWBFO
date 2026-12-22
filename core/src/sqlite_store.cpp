@@ -336,6 +336,16 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " value TEXT NOT NULL,"
              " PRIMARY KEY (owner_id, key)"
              ") STRICT");
+        // A character's friends and ignored players (CharacterStore::load_social,
+        // docs/SOCIAL.md), likewise outside the versioned tables: list 0 the
+        // friends, 1 the ignored, each name as written, `place` its order.
+        exec("CREATE TABLE IF NOT EXISTS character_social ("
+             " owner_id INTEGER NOT NULL,"
+             " list INTEGER NOT NULL,"
+             " place INTEGER NOT NULL,"
+             " name TEXT NOT NULL,"
+             " PRIMARY KEY (owner_id, list, name)"
+             ") STRICT");
         // Stage 11: match telemetry (CharacterStore::record_match), likewise outside the versioned tables.
         exec("CREATE TABLE IF NOT EXISTS match_telemetry ("
              " id INTEGER PRIMARY KEY,"
@@ -846,6 +856,76 @@ void SqliteCharacterStore::set_extra(PersistentId owner_id, const std::string& k
     if (step != SQLITE_DONE) fail(db_, "set_extra");
 }
 
+SocialLists SqliteCharacterStore::load_social(PersistentId owner_id) {
+    struct Finalize {
+        sqlite3_stmt* statement;
+        ~Finalize() { sqlite3_finalize(statement); }
+    };
+    sqlite3_stmt* statement =
+        prepare(db_, "SELECT list, name FROM character_social WHERE owner_id = ? ORDER BY list, place");
+    Finalize finalize{statement};
+    sqlite3_bind_int64(statement, 1, sqlite3_int64(owner_id));
+    SocialLists lists;
+    int step = SQLITE_ROW;
+    while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
+        const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+        if (text == nullptr || *text == 0) continue;
+        (sqlite3_column_int(statement, 0) == 0 ? lists.friends : lists.ignores).emplace_back(text);
+    }
+    if (step != SQLITE_DONE) fail(db_, "load_social");
+    return lists;
+}
+
+void SqliteCharacterStore::save_social(PersistentId owner_id, const SocialLists& lists) {
+    exec("SAVEPOINT save_social");
+    try {
+        exec((std::string("DELETE FROM character_social WHERE owner_id = ") + std::to_string(owner_id)).c_str());
+        sqlite3_stmt* statement = prepare(db_, "INSERT OR IGNORE INTO character_social (owner_id, list, place, name) "
+                                               "VALUES (?, ?, ?, ?)");
+        struct Finalize {
+            sqlite3_stmt* statement;
+            ~Finalize() { sqlite3_finalize(statement); }
+        } finalize{statement};
+        for (int list = 0; list < 2; ++list) {
+            const std::vector<std::string>& names = list == 0 ? lists.friends : lists.ignores;
+            for (size_t i = 0; i < names.size(); ++i) {
+                sqlite3_reset(statement);
+                sqlite3_bind_int64(statement, 1, sqlite3_int64(owner_id));
+                sqlite3_bind_int(statement, 2, list);
+                sqlite3_bind_int64(statement, 3, sqlite3_int64(i));
+                sqlite3_bind_text(statement, 4, names[i].c_str(), int(names[i].size()), SQLITE_TRANSIENT);
+                if (sqlite3_step(statement) != SQLITE_DONE) fail(db_, "save_social");
+            }
+        }
+        exec("RELEASE save_social");
+    } catch (...) {
+        sqlite3_exec(db_, "ROLLBACK TO save_social", nullptr, nullptr, nullptr);
+        sqlite3_exec(db_, "RELEASE save_social", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
+std::string SqliteCharacterStore::character_name(const std::string& name) {
+    struct Finalize {
+        sqlite3_stmt* statement;
+        ~Finalize() { sqlite3_finalize(statement); }
+    };
+    // (An exact match first: names differing only in case, if any were saved, each find themselves.)
+    sqlite3_stmt* statement = prepare(db_, "SELECT name FROM characters WHERE name = ?1 COLLATE NOCASE "
+                                           "ORDER BY name = ?1 DESC, id LIMIT 1");
+    Finalize finalize{statement};
+    sqlite3_bind_text(statement, 1, name.c_str(), int(name.size()), SQLITE_TRANSIENT);
+    std::string found;
+    const int step = sqlite3_step(statement);
+    if (step == SQLITE_ROW) {
+        const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
+        found = text ? text : "";
+    } else if (step != SQLITE_DONE) {
+        fail(db_, "character_name");
+    }
+    return found;
+}
+
 bool SqliteCharacterStore::update_item_colors(PersistentId item_id, const std::string& color_json) {
     sqlite3_stmt* statement = prepare(db_, "UPDATE items SET color_json = ? WHERE id = ?");
     sqlite3_bind_text(statement, 1, color_json.c_str(), int(color_json.size()), SQLITE_TRANSIENT);
@@ -858,6 +938,7 @@ bool SqliteCharacterStore::update_item_colors(PersistentId item_id, const std::s
 
 bool SqliteCharacterStore::remove(PersistentId id) {
     exec((std::string("DELETE FROM character_extras WHERE owner_id = ") + std::to_string(id)).c_str());
+    exec((std::string("DELETE FROM character_social WHERE owner_id = ") + std::to_string(id)).c_str());
     {
         Reset r1{remove_items_by_owner_};
         sqlite3_bind_int64(remove_items_by_owner_, 1, sqlite3_int64(id));

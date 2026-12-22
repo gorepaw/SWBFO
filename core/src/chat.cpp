@@ -166,13 +166,22 @@ std::vector<ChatLine> ChatChannel::since(uint32_t id, size_t most) const {
     return out;
 }
 
-std::vector<ChatLine> ChatChannel::since_for(const std::string& viewer, uint32_t id, size_t most) const {
+std::vector<ChatLine> ChatChannel::since_for(const std::string& viewer, uint32_t id, size_t most,
+                                             const std::vector<std::string>& ignored) const {
     std::lock_guard lock(mutex_);
     std::vector<ChatLine> out;
     for (const Kept& kept : lines_) {
         if (kept.line.id <= id) continue;
         if (!kept.audience.empty() &&
             std::find(kept.audience.begin(), kept.audience.end(), viewer) == kept.audience.end()) {
+            continue;
+        }
+        // An ignored player's own lines (not the system's, nor a whisper of
+        // yours to them, whose `from` is whom it went to).
+        if (!kept.line.from.empty() && kept.line.kind != ChatKind::notice &&
+            kept.line.kind != ChatKind::whisper_out &&
+            std::any_of(ignored.begin(), ignored.end(),
+                        [&](const std::string& name) { return same_name(name, kept.line.from); })) {
             continue;
         }
         out.push_back(kept.line);
@@ -229,6 +238,12 @@ ChatCommand parse_chat_command(std::string_view line) {
     if (is({"kick", "uninvite"})) return {K::kick, std::string(first_word(rest).first), {}};
     if (is({"leader", "promote", "makeleader"})) return {K::leader, std::string(first_word(rest).first), {}};
     if (is({"g", "group", "p", "party"})) return {K::group, {}, std::string(rest)};
+    if (is({"friend", "addfriend", "befriend"})) return {K::friend_add, std::string(first_word(rest).first), {}};
+    if (is({"unfriend", "removefriend", "delfriend"})) return {K::friend_remove, std::string(first_word(rest).first), {}};
+    if (is({"friends", "friendlist", "friendslist"})) return {K::friends, {}, {}};
+    if (is({"ignore", "addignore"})) return {K::ignore_add, std::string(first_word(rest).first), {}};
+    if (is({"unignore", "removeignore"})) return {K::ignore_remove, std::string(first_word(rest).first), {}};
+    if (is({"ignores", "ignorelist", "ignored"})) return {K::ignores, {}, {}};
     if (is({"whisper", "w", "tell", "t"})) {
         const auto [to, text] = first_word(rest);
         return {K::whisper, std::string(to), std::string(text)};

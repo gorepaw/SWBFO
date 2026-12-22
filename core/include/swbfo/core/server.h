@@ -1436,6 +1436,14 @@ private:
         uint32_t acked_group_rev = 0;
         uint32_t group_sync_tick = 0;
         bool group_present = false;  // told the roster they're here
+        // Their friends and ignores (server_social.cpp, docs/SOCIAL.md): the
+        // SocialSync last built for them, when, and its revision.
+        net::SocialSync social;
+        uint32_t social_built_tick = 0;
+        uint64_t social_seen_rev = 0;  // the roster's social revision it was built at
+        uint32_t social_rev = 0;
+        uint32_t acked_social_rev = 0;
+        uint32_t social_sync_tick = 0;
         // A trip they're asked on (offer_trip): its id, who's going, where, until when.
         struct TripOffer {
             uint32_t id = 0;
@@ -2674,6 +2682,17 @@ private:
     void settle_roll(LootRoll& roll);
     void refresh_group_sync(Client& client);
     void send_group_sync(Client& client);
+    // Friends and ignores (server_social.cpp, docs/SOCIAL.md): a player's
+    // lists given to the roster as they come (from the store, unless it has
+    // them), the chat's /friend and /ignore commands, and their SocialSync.
+    void social_arrive(Client& client);
+    void social_command(Client& client, const ChatCommand& command);
+    // The character called `typed` (any case): online, else saved; "" none.
+    std::string character_named(const std::string& typed) const;
+    // Whether `viewer` sees their friend `other` (on this server) on the map.
+    bool friend_shown(const Client& viewer, const Client& other) const;
+    void refresh_social_sync(Client& client);
+    void send_social_sync(Client& client);
     // An item into a player's inventory (saved, if they're saved).
     void give_loot_item(Client& client, const net::LootItemEntry& entry);
     void handle_chat(Client& client, const std::string& text, uint32_t target, double now);

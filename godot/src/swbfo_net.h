@@ -383,6 +383,11 @@ public:
     // an invite (accept) or a trip, leaving, and rolling on a piece of loot
     // ("need", "greed", "pass").
     godot::Dictionary get_group() const;
+    // Friends and ignores (docs/SOCIAL.md, SocialSync): {friends: [{name,
+    // where ("" offline), online, mutual (they have you too), shown (on
+    // your map), position (Vector3, y 0; shown only)}], ignores: [name]}.
+    // Changed with the chat's /friend, /unfriend, /ignore, /unignore.
+    godot::Dictionary get_social() const;
     void group_answer(bool accept);
     void trip_answer(bool accept);
     void group_leave();

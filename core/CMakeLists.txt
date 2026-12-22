@@ -58,6 +58,7 @@ add_library(swbfo_core STATIC
   src/server_sabacc.cpp
   src/server_gates.cpp
   src/server_groups.cpp
+  src/server_social.cpp
   src/server_ships.cpp
   src/server_city_battle.cpp
   src/server_planet_control.cpp
@@ -112,6 +113,11 @@ foreach(test core_test movement_test nav_test net_test persistence_test combat_t
   swbfo_target_warnings(${test})
   add_test(NAME ${test} COMMAND ${test})
 endforeach()
+# Friends and ignores (docs/SOCIAL.md).
+add_executable(social_test tests/social_test.cpp)
+target_link_libraries(social_test PRIVATE swbfo_core swbfo_sqlite_store)
+swbfo_target_warnings(social_test)
+add_test(NAME social_test COMMAND social_test)
 # Signs join tokens itself, as the accounts API does.
 target_link_libraries(auth_test PRIVATE swbfo::monocypher)
 # Also opens a database directly, to fake one from a newer build.

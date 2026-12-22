@@ -29,6 +29,18 @@ enum class GroupResult : uint8_t {
     not_member,   // they aren't in yours
 };
 
+// A character's friends and the players they ignore (docs/SOCIAL.md: /friend,
+// /ignore), by character name as written, in the order added. One-way: a
+// friend needn't have you; seeing each other on the map takes both.
+inline constexpr size_t friends_max = 100;
+inline constexpr size_t ignores_max = 100;
+struct SocialLists {
+    std::vector<std::string> friends;
+    std::vector<std::string> ignores;
+
+    friend bool operator==(const SocialLists&, const SocialLists&) = default;
+};
+
 struct GroupView {
     uint32_t id = 0;
     std::string leader;
@@ -72,6 +84,25 @@ public:
         return revision_;
     }
 
+    // Friends and ignores (docs/SOCIAL.md), kept here for every server in
+    // the process, as whereabouts are (a whisper from another planet is
+    // checked against the lists of the one it's to): a server gives a
+    // player's (from its store) as they arrive, unless they're here
+    // already, and each change they make.
+    bool has_social(const std::string& name) const;
+    void set_social(const std::string& name, SocialLists lists);
+    SocialLists social(const std::string& name) const;
+    // Whether `who` ignores `whom`; whether `who` has `whom` as a friend
+    // (names in any case).
+    bool ignores(const std::string& who, const std::string& whom) const;
+    bool befriends(const std::string& who, const std::string& whom) const;
+    // Counts changes to anyone's lists and to whereabouts: a server
+    // rebuilds its players' SocialSync when it moves.
+    uint64_t social_revision() const {
+        std::lock_guard lock(mutex_);
+        return social_revision_;
+    }
+
 private:
     struct Group {
         uint32_t id = 0;
@@ -93,8 +124,10 @@ private:
     std::vector<Group> groups_;
     std::map<std::string, Invite> invites_;  // invitee -> invite
     std::map<std::string, std::string> where_;
+    std::map<std::string, SocialLists> social_;
     uint32_t next_id_ = 1;
     uint64_t revision_ = 1;
+    uint64_t social_revision_ = 1;
 };
 
 } // namespace swbfo::core

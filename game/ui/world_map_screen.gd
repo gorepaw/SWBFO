@@ -9,8 +9,9 @@
 # planet's ground preview (the radar's), then the whole planet.
 # In Battlefront II's frames and fonts.
 #
-#   map.places = [{position, name, kind: "battle" | "quest" | "shop" | "craft" | "service" | "terminal", color}]
-#                                    # (always: true: listed first, however far: the city battles)
+#   map.places = [{position, name, kind: "friend" | "battle" | "quest" | "shop" | "craft" | "service" | "terminal", color}]
+#                                    # (always: true: listed first, however far: the city battles, friends)
+#                                    # a friend's (docs/SOCIAL.md): a diamond, named on the map
 #   map.player_position = ...; map.player_yaw = ...; map.waypoint = {position, name}   # the tracked quest's
 #   map.own_waypoint = {position, name}   # your own: right-click the map (or a place, on it or
 #                                    # in the list) to set it, right-click it to clear it;
@@ -45,7 +46,8 @@ const TERMINAL := Color(0.55, 0.85, 1.0)
 const BATTLE := Color(1.0, 0.45, 0.4)
 const CITY := Color(0.45, 0.85, 1.0)  # a player city's limits (H8g)
 const OWN_WAYPOINT := Color(0.55, 0.8, 1.0)  # your own waypoint (the quest's is QUEST's gold)
-const KINDS := [["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "Shops"], ["craft", "Crafting"],
+const FRIEND := Color(1.0, 0.55, 0.85)  # a friend here, friends both ways (docs/SOCIAL.md)
+const KINDS := [["friend", "Friends"], ["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "Shops"], ["craft", "Crafting"],
 		["service", "Services"], ["terminal", "Terminals"]]
 # How far from you the list reaches (the slider by Close): its stops, in
 # meters, the last everything. 1 km keeps it to the town you're in.
@@ -426,6 +428,8 @@ func _paint() -> void:
 		for kind: Array in KINDS:
 			if kind[0] == str(place.get("kind", "")):
 				kind_label = str(kind[1])
+		if str(place.get("kind", "")) == "friend":
+			kind_label = "Friend"
 		_tooltip(str(place.get("name", "")), "%s  -  %s" % [kind_label,
 				"%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)], place.get("color", TEXT))
 
@@ -492,6 +496,9 @@ func _marker(at: Vector2, place: Dictionary, hovered: bool) -> void:
 	var color: Color = place.get("color", TEXT)
 	if hovered:
 		draw_arc(at, 11 * u, 0, TAU, 24, Color(1, 1, 1, 0.9), maxf(1.5, 1.5 * u))
+	if str(place.get("kind", "")) == "friend":
+		_friend_marker(at, str(place.get("name", "")), color)
+		return
 	var icon: Texture2D = art.texture("hud_objective_icon") if str(place.get("kind", "")) == "quest" else null
 	if icon != null:
 		var s := 14.0 * u
@@ -500,6 +507,21 @@ func _marker(at: Vector2, place: Dictionary, hovered: bool) -> void:
 		return
 	draw_circle(at, 5.0 * u, Color(0, 0, 0, 0.75))
 	draw_circle(at, 3.8 * u, color)
+
+
+# A friend's marker (docs/SOCIAL.md): a diamond in FRIEND's pink, outlined,
+# their name over it (in the town labels' shadowed font, smaller).
+func _friend_marker(at: Vector2, name: String, color: Color) -> void:
+	var r := 6.5 * u
+	var outline := PackedVector2Array([at + Vector2(0, -r - 1.5 * u), at + Vector2(r + 1.5 * u, 0),
+			at + Vector2(0, r + 1.5 * u), at + Vector2(-r - 1.5 * u, 0)])
+	draw_colored_polygon(outline, Color(0, 0, 0, 0.85))
+	draw_colored_polygon(PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r),
+			at + Vector2(-r, 0)]), color)
+	var y := at.y - r - 15.0 * u
+	for offset: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
+		text("gamefont_tiny", name, Vector2(at.x, y) + offset * maxf(1.0, u), "Center", Color(0, 0, 0, 0.85))
+	text("gamefont_tiny", name, Vector2(at.x, y), "Center", color)
 
 
 # A tooltip by the cursor, in Battlefront's frame: a name, and under it a line of detail.

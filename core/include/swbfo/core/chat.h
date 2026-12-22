@@ -98,8 +98,11 @@ public:
     // The lines after `id` the channel still keeps, oldest first, at most
     // `most`: every one (whoever it's for).
     std::vector<ChatLine> since(uint32_t id, size_t most = chat_kept) const;
-    // The same, of the lines `viewer` is sent (everyone's, and theirs).
-    std::vector<ChatLine> since_for(const std::string& viewer, uint32_t id, size_t most = chat_kept) const;
+    // The same, of the lines `viewer` is sent (everyone's, and theirs),
+    // but what those they ignore (`ignored`, names in any case: docs/SOCIAL.md)
+    // say, yell, emote, whisper them or say to their group.
+    std::vector<ChatLine> since_for(const std::string& viewer, uint32_t id, size_t most = chat_kept,
+                                    const std::vector<std::string>& ignored = {}) const;
     bool online(const std::string& name) const;
     // Players on one of the servers now (in a battle too).
     size_t online_count() const {
@@ -152,6 +155,16 @@ struct ChatCommand {
         kick,
         leader,
         group,
+        // Friends and ignores (docs/SOCIAL.md): /friend <name> (/addfriend),
+        // /unfriend <name> (/removefriend), /friends (/friendlist);
+        // /ignore <name> (/addignore), /unignore <name> (/removeignore),
+        // /ignores (/ignorelist). /friend or /ignore alone lists them too.
+        friend_add,
+        friend_remove,
+        friends,
+        ignore_add,
+        ignore_remove,
+        ignores,
         social,   // any other /word: `name` the word (lowercase), `text` whom at
     };
     Kind kind = Kind::global;

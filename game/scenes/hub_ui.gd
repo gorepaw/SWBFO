@@ -1143,6 +1143,8 @@ func toggle_map(client: Object) -> bool:
 	_map_screen.cities = cities
 	_map_screen.towns = map_towns(client, cities)
 	_map_screen.places = map_places(client, Vector2.ZERO, 0.0, true, cities)
+	# Your friends here (docs/SOCIAL.md: friends both ways), marked and named.
+	_map_screen.places.append_array(map_friends(client))
 	# The open world's city battle (docs/CITY_BATTLES.md): ringed on the map,
 	# and listed with the battle terminals.
 	var city: Dictionary = client.get_city_battle() if client.has_method("get_city_battle") else {}
@@ -1211,6 +1213,24 @@ func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too :
 	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals") if quests_too else []:
 		if not far.call(t["position"]):
 			out.append({"position": t["position"], "name": str(t["name"]), "kind": "terminal", "color": _mission_terminal_color(str(t.get("kind", "general")))})
+	return out
+
+
+# Your friends on this planet's map (docs/SOCIAL.md; SwbfoClient.get_social):
+# those the server shows you (friends both ways, here, not cloaked, not
+# someone you could fight just now), as the map's places, listed first.
+# With a `reach`, only those within it (m) of `near` (game x z).
+func map_friends(client: Object, near := Vector2.ZERO, reach := 0.0) -> Array:
+	var out: Array = []
+	var social: Dictionary = client.get_social() if client != null and client.has_method("get_social") else {}
+	for f: Dictionary in social.get("friends", []):
+		if not bool(f.get("shown", false)) or not f.has("position"):
+			continue
+		var at: Vector3 = f["position"]
+		if reach > 0.0 and Vector2(at.x, at.z).distance_squared_to(near) > reach * reach:
+			continue
+		out.append({"position": at, "name": str(f.get("name", "")), "kind": "friend",
+				"color": WorldMapScreen.FRIEND, "always": true})
 	return out
 
 
@@ -2121,6 +2141,10 @@ func _radar_markers_near(client: Object, own: Vector2) -> Array:
 	for place: Dictionary in map_places(client, own, RADAR_REACH, false):
 		var at: Vector3 = place["position"]
 		out.append({"position": Vector2(at.x, at.z), "kind": str(place["kind"]), "color": place["color"]})
+	# Friends near (docs/SOCIAL.md), in the map's pink.
+	for place: Dictionary in map_friends(client, own, RADAR_REACH):
+		var at: Vector3 = place["position"]
+		out.append({"position": Vector2(at.x, at.z), "kind": "friend", "color": place["color"]})
 	return out
 
 

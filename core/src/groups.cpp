@@ -1,6 +1,7 @@
 #include "swbfo/core/groups.h"
 
 #include <algorithm>
+#include <string_view>
 
 namespace swbfo::core {
 
@@ -140,6 +141,7 @@ void GroupRoster::present(const std::string& name, const std::string& where) {
     if (name.empty()) return;
     where_[name] = where;
     ++revision_;
+    ++social_revision_;
 }
 
 void GroupRoster::absent(const std::string& name, const std::string& where) {
@@ -149,12 +151,57 @@ void GroupRoster::absent(const std::string& name, const std::string& where) {
     if (it == where_.end() || it->second != where) return;
     where_.erase(it);
     ++revision_;
+    ++social_revision_;
 }
 
 std::string GroupRoster::where(const std::string& name) const {
     std::lock_guard lock(mutex_);
     const auto it = where_.find(name);
     return it == where_.end() ? std::string() : it->second;
+}
+
+namespace {
+
+bool same_name_any_case(std::string_view a, std::string_view b) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return lower(x) == lower(y); });
+}
+
+bool listed(const std::vector<std::string>& names, const std::string& name) {
+    return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return same_name_any_case(n, name); });
+}
+
+} // namespace
+
+bool GroupRoster::has_social(const std::string& name) const {
+    std::lock_guard lock(mutex_);
+    return social_.contains(name);
+}
+
+void GroupRoster::set_social(const std::string& name, SocialLists lists) {
+    std::lock_guard lock(mutex_);
+    if (name.empty()) return;
+    social_[name] = std::move(lists);
+    ++social_revision_;
+}
+
+SocialLists GroupRoster::social(const std::string& name) const {
+    std::lock_guard lock(mutex_);
+    const auto it = social_.find(name);
+    return it == social_.end() ? SocialLists{} : it->second;
+}
+
+bool GroupRoster::ignores(const std::string& who, const std::string& whom) const {
+    std::lock_guard lock(mutex_);
+    const auto it = social_.find(who);
+    return it != social_.end() && listed(it->second.ignores, whom);
+}
+
+bool GroupRoster::befriends(const std::string& who, const std::string& whom) const {
+    std::lock_guard lock(mutex_);
+    const auto it = social_.find(who);
+    return it != social_.end() && listed(it->second.friends, whom);
 }
 
 } // namespace swbfo::core

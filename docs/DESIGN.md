@@ -117,6 +117,7 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
 - **Whispers.** `/whisper` (`/w`, `/tell`) `<name> <text>` goes to one player on any planet. `/reply` (`/r`) answers whoever whispered you last.
 - **Emotes.** `/me <text>` describes an action. All 382 of Galaxies' socials work as commands (`/bow`, `/wave`, `/cheer`…). Each can be done alone, at yourself, at a name, or at whoever is under the reticle, and every viewer reads their own line: "You bow to Leia.", "Han bows to you.", "Han bows to Leia." The text comes from Galaxies' `string/en/socials.stf` through `swgtool export-socials`, so it is never in the repo. `/emotes [start]` lists them and `/help` lists the commands.
 - **Group chat.** `/g` (`/group`, `/p`, `/party`) `<text>` reaches your group wherever its members are (Groups, below).
+- **Friends and ignores.** `/friend <name>` and `/ignore <name>` (with `/unfriend`, `/unignore`, `/friends`, `/ignores`), 100 of each, saved with the character. Ignoring someone hides what they say, whisper and emote and refuses their invites; friends both ways see each other on the map and radar on the same planet ([Friends and ignores](SOCIAL.md)).
 - **Emotes are seen, too.** Those near see the body play the social's Galaxies animation (`all_b_emt_*`) for its case: alone, at yourself, or at someone. The species export carries the 162 that are body clips (`swgtool export-species --emotes`); Galaxies' facial ones aren't.
 
 ## Groups

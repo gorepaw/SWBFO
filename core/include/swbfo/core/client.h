@@ -365,6 +365,10 @@ public:
     double group_age() const;
     void group_request(net::GroupRequest::Action action, uint32_t roll = 0,
                        net::GroupRequest::Choice choice = net::GroupRequest::none);
+    // Our friends (online, where, those on the map and where) and whom we
+    // ignore (SocialSync, docs/SOCIAL.md); changed with the chat's /friend
+    // and /ignore commands.
+    const net::SocialSync& social() const { return social_; }
     void harvest_corpse(uint32_t corpse_entity);
     void salvage_item(uint64_t item_id);
     // `mark`: the Mk to make (-1: the highest the crafter may).
@@ -521,6 +525,7 @@ private:
     net::SabaccSync sabacc_;
     net::GroupSync group_;
     std::chrono::steady_clock::time_point group_at_ = std::chrono::steady_clock::now();
+    net::SocialSync social_;
     std::vector<net::QuestNpc> quest_npcs_;
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;

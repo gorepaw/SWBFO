@@ -75,6 +75,8 @@ enum class Type : uint8_t {
     bug_shot_ack,
     player_report,
     site_shot,
+    social_sync,
+    social_ack,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -2589,6 +2591,29 @@ struct Encoder {
         out.put(uint8_t(Type::group_ack));
         out.put(m.revision);
     }
+    void operator()(const SocialSync& m) {
+        out.put(uint8_t(Type::social_sync));
+        out.put(m.revision);
+        const size_t friends = std::min(m.friends.size(), friends_max);
+        out.put(uint8_t(friends));
+        for (size_t i = 0; i < friends; ++i) {
+            const FriendState& f = m.friends[i];
+            out.put_string(f.name);
+            out.put_string(f.where);
+            out.put(uint8_t((f.mutual ? 1 : 0) | (f.shown ? 2 : 0)));
+            if (f.shown) {
+                out.put(f.x);
+                out.put(f.z);
+            }
+        }
+        const size_t ignores = std::min(m.ignores.size(), ignores_max);
+        out.put(uint8_t(ignores));
+        for (size_t i = 0; i < ignores; ++i) out.put_string(m.ignores[i]);
+    }
+    void operator()(const SocialAck& m) {
+        out.put(uint8_t(Type::social_ack));
+        out.put(m.revision);
+    }
     void operator()(const GroupRequest& m) {
         out.put(uint8_t(Type::group_request));
         out.put(uint8_t(m.action));
@@ -4160,6 +4185,34 @@ Message decode(std::span<const uint8_t> packet) {
     }
     case Type::group_ack:
         message = GroupAck{in.get<uint32_t>()};
+        break;
+    case Type::social_sync: {
+        SocialSync m;
+        m.revision = in.get<uint32_t>();
+        const size_t friends = in.get<uint8_t>();
+        if (friends > friends_max) throw PacketError("too many friends");
+        for (size_t i = 0; i < friends; ++i) {
+            FriendState f;
+            f.name = in.get_string();
+            f.where = in.get_string();
+            const uint8_t flags = in.get<uint8_t>();
+            if (flags > 3) throw PacketError("bad friend flags");
+            f.mutual = (flags & 1) != 0;
+            f.shown = (flags & 2) != 0;
+            if (f.shown) {
+                f.x = in.get<float>();
+                f.z = in.get<float>();
+            }
+            m.friends.push_back(std::move(f));
+        }
+        const size_t ignores = in.get<uint8_t>();
+        if (ignores > ignores_max) throw PacketError("too many ignored");
+        for (size_t i = 0; i < ignores; ++i) m.ignores.push_back(in.get_string());
+        message = std::move(m);
+        break;
+    }
+    case Type::social_ack:
+        message = SocialAck{in.get<uint32_t>()};
         break;
     case Type::group_request: {
         GroupRequest m;

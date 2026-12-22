@@ -1377,7 +1377,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 // On the chat: the last few lines said (of those they may
                 // read), and (first on any of the process's servers) that
                 // they came online.
-                const std::vector<ChatLine> recent = chat_->since_for(client->name, 0, 8);
+                social_arrive(*client);  // (their ignores: the lines below leave those out)
+                const std::vector<ChatLine> recent =
+                    chat_->since_for(client->name, 0, 8, groups_->social(client->name).ignores);
                 const uint32_t latest = chat_->latest();
                 chat_->arrive(client->name);
                 client->chat_present = true;
@@ -1523,6 +1525,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (const auto* group_ack = std::get_if<net::GroupAck>(&message)) {
         if (group_ack->revision == client->group_rev) {
             client->acked_group_rev = group_ack->revision;
+        }
+    } else if (const auto* social_ack = std::get_if<net::SocialAck>(&message)) {
+        if (social_ack->revision == client->social_rev) {
+            client->acked_social_rev = social_ack->revision;
         }
     } else if (const auto* group_request = std::get_if<net::GroupRequest>(&message)) {
         handle_group_request(*client, *group_request);
@@ -2977,6 +2983,11 @@ void GameServer::step() {
             if (client.group_rev != client.acked_group_rev &&
                 (client.group_sync_tick == 0 || tick_ - client.group_sync_tick >= 8)) {
                 send_group_sync(client);
+            }
+            refresh_social_sync(client);
+            if (client.social_rev != client.acked_social_rev &&
+                (client.social_sync_tick == 0 || tick_ - client.social_sync_tick >= 8)) {
+                send_social_sync(client);
             }
         }
         if (client.chat_acked < chat_->latest() &&
@@ -5358,6 +5369,14 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
     case K::leader:
         group_command(client, command, target);
         return;
+    case K::friend_add:
+    case K::friend_remove:
+    case K::friends:
+    case K::ignore_add:
+    case K::ignore_remove:
+    case K::ignores:
+        social_command(client, command);
+        return;
     case K::help:
         tell("Chat: what you type goes to everyone. Commands:");
         tell(std::format("/say (/s) <text>: those near you hear it ({:.0f} m), over your head. "
@@ -5372,6 +5391,12 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
         tell(std::format("Groups (up to {}): /invite <name> (or aim at them), /join or /decline an invite, /leave, "
                          "/kick <name>, /leader <name>. /g <text>: to your group.",
                          group_max_members));
+        tell(std::format("Friends (up to {}): /friend <name>, /unfriend <name>, /friends lists them (online, and "
+                         "where). Friends both ways see each other on the map (M) and radar.",
+                         friends_max));
+        tell(std::format("Ignore (up to {}): /ignore <name> hides what they say, whisper and emote, and their "
+                         "invites; /unignore <name>; /ignores lists them.",
+                         ignores_max));
         return;
     case K::dance:
     case K::song: {
@@ -5493,6 +5518,17 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
             tell(command.kind == K::whisper ? "Whisper to whom? /whisper <name> <text>"
                                             : "No one has whispered you yet.");
             return;
+        }
+        // Ignored (docs/SOCIAL.md): it isn't sent, either way.
+        if (const std::string them = chat_->online_name(to); !them.empty() && them != client.name) {
+            if (groups_->ignores(them, client.name)) {
+                tell(std::format("{} is ignoring you.", them));
+                return;
+            }
+            if (groups_->ignores(client.name, them)) {
+                tell(std::format("You're ignoring {}: /unignore {} first.", them, them));
+                return;
+            }
         }
         switch (chat_->whisper(client.name, to, command.text)) {
         case WhisperResult::sent: said = true; break;
@@ -5622,7 +5658,7 @@ void GameServer::do_social(Client& client, const Social& social, const std::stri
 
 void GameServer::send_chat_sync(Client& client) {
     net::ChatSync sync;
-    sync.lines = chat_->since_for(client.name, client.chat_acked, 32);
+    sync.lines = chat_->since_for(client.name, client.chat_acked, 32, groups_->social(client.name).ignores);
     if (sync.lines.empty()) {
         client.chat_acked = chat_->latest();  // (none of the rest is theirs, or older than the channel keeps)
         return;
