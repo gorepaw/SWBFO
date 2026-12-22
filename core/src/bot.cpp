@@ -2468,8 +2468,11 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
 void Bot::choose_city_vehicle(const GameClient& client, double now, double reach) {
     const auto classes = client.vehicle_classes();
     const int side = client.self().pvp_side;
+    // (A capital ship's hangar's loaners, bug report 208, are left to
+    // players, as a space battle's are: its pilots summon their stock.)
     const auto free_seat = [&](const net::VehicleState& v) {
         if (!v.alive || v.vehicle >= classes.size() || v.owner != 0 || v.team != side) return false;
+        if (classes[v.vehicle].kind == VehicleKind::flyer) return false;
         return v.driver == 0 || std::find(v.gunners.begin(), v.gunners.end(), 0u) != v.gunners.end();
     };
     if (vehicle_ != 0) {

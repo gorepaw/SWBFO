@@ -459,37 +459,61 @@ void GameServer::update_city_vehicles(double dt) {
         v.away = !manned && std::hypot(d.x, d.z) > 10 ? v.away + dt : 0;
         if (v.away > city_vehicle_expire) {
             v.dead_for = wreck_time;  // gone, not blown up
-            city_spawn_wait_[size_t(v.city_spawn)] = city_vehicle_respawn;
+            // (A hangar's flown out was let go: its spawn has had its next.)
+            if (city_spawned_[size_t(v.city_spawn)] == v.id) city_spawn_wait_[size_t(v.city_spawn)] = city_vehicle_wait(spawn);
         }
     }
     for (size_t i = 0; i < setup.vehicle_spawns.size(); ++i) {
         const CityVehicleSpawn& spawn = setup.vehicle_spawns[i];
         city_spawn_wait_[i] = std::max(0.0, city_spawn_wait_[i] - dt);
-        const int holder = spawn.post >= 0 && size_t(spawn.post) < state.posts.size() ? state.posts[size_t(spawn.post)].owner : -1;
+        // A post's: its holder's. A capital ship's hangar's (Part 6, bug
+        // report 208): its side's while the hangar is (no ship lost or gone).
+        int holder = spawn.post >= 0 && size_t(spawn.post) < state.posts.size() ? state.posts[size_t(spawn.post)].owner : -1;
+        if (spawn.hangar >= 0) {
+            const auto ship = city_hangar_of(city_ships_, city_fleet_ ? &*city_fleet_ : nullptr, spawn.hangar);
+            holder = ship && !city_ships_[*ship].gone ? spawn.hangar : -1;
+        }
         auto current = std::find_if(vehicles_.begin(), vehicles_.end(),
                                     [&](const Vehicle& v) { return city_spawned_[i] != 0 && v.id == city_spawned_[i]; });
         if (current != vehicles_.end() && current->dead_for >= 0) {
             // Destroyed: the next after SpawnTime.
             city_spawned_[i] = 0;
-            city_spawn_wait_[i] = std::max(city_spawn_wait_[i], city_vehicle_respawn);
+            city_spawn_wait_[i] = std::max(city_spawn_wait_[i], city_vehicle_wait(spawn));
             continue;
+        }
+        if (current != vehicles_.end() && spawn.hangar >= 0 && current->driver != 0) {
+            // A hangar fills again behind a ship flown out, as a space
+            // battle's does (its spawn's next after its SpawnTime); the one
+            // flown out stays a city battle's, going when left empty away.
+            const Vec3 d = current->state.position - spawn.position;
+            if (std::hypot(d.x, d.z) > home_reach) {
+                city_spawned_[i] = 0;
+                city_spawn_wait_[i] = city_vehicle_wait(spawn);
+                continue;
+            }
         }
         if (current != vehicles_.end()) {
             // An idle one at its spawn goes over to the post's new holder at once.
-            const bool idle_at_home = current->driver == 0 &&
-                                      std::all_of(current->gunners.begin(), current->gunners.end(), [](uint32_t g) { return g == 0; }) &&
-                                      current->away == 0 && current->health >= classes[size_t(current->cls)].max_health;
-            if (!(idle_at_home && holder != current->team)) continue;
+            const bool empty = current->driver == 0 &&
+                               std::all_of(current->gunners.begin(), current->gunners.end(), [](uint32_t g) { return g == 0; });
+            const bool idle_at_home =
+                empty && current->away == 0 && current->health >= classes[size_t(current->cls)].max_health;
+            // (A lost ship's hangar's, hurt or not, goes with its hangar.)
+            const bool hangar_lost = spawn.hangar >= 0 && holder < 0 && empty;
+            if (!(hangar_lost || (idle_at_home && holder != current->team))) continue;
             current->dead_for = wreck_time;
             city_spawned_[i] = 0;
         } else {
             city_spawned_[i] = 0;
         }
         if (holder < 0 || state.phase != CityPhase::live || city_spawn_wait_[i] > 0) continue;
-        // One of its side's classes for the spawn, at random.
-        const std::span<const std::string_view> names = city_vehicle_classes(holder, spawn.medium);
-        if (names.empty()) continue;
-        const std::string_view name = names[std::min(names.size() - 1, size_t(random_unit() * double(names.size())))];
+        // A hangar's own class; a post's, one of its side's at random.
+        std::string_view name = spawn.cls;
+        if (name.empty()) {
+            const std::span<const std::string_view> names = city_vehicle_classes(holder, spawn.medium);
+            if (names.empty()) continue;
+            name = names[std::min(names.size() - 1, size_t(random_unit() * double(names.size())))];
+        }
         int wanted = -1;
         for (size_t k = 0; k < classes.size() && wanted < 0; ++k) {
             if (classes[k].name == name) wanted = int(k);
@@ -503,8 +527,11 @@ void GameServer::update_city_vehicles(double dt) {
         v.team = holder;
         v.health = cls.max_health;
         v.state.position = spawn.position;
+        // (A hangar's flyer on its lowest point, on the deck.)
         v.state.position.y = world_.ground_at(spawn.position.x, spawn.position.z, spawn.position.y + 2, 3).height +
-                             (cls.kind == VehicleKind::hover ? cls.altitude : 0);
+                             (cls.kind == VehicleKind::hover   ? cls.altitude
+                              : cls.kind == VehicleKind::flyer ? cls.landed_height
+                                                               : 0);
         v.state.yaw = float(spawn.yaw);
         v.state.vehicle = int8_t(wanted);
         v.state.grounded = true;

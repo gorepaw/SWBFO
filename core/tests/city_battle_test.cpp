@@ -2380,6 +2380,208 @@ void test_enemy_hangar_summon() {
     std::filesystem::remove_all(dir);
 }
 
+// Bug report 208: each side's capital ship's hangar has its default ships,
+// its side's stock (the space map's hangar loaners: one of each of its
+// flyer classes), on the deck inside its hangar, clear of the walls and the
+// pads. The server stands them there while the battle's live, the next
+// after its SpawnTime once one's flown out, and none in a lost ship's hangar.
+void test_city_hangar_loaners() {
+    if (!space_maps()) {
+        std::printf("test_city_hangar_loaners: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    CHECK(config.world_vehicles.size() == world_ship_classes.size());
+    for (VehicleClass& t : load_world_turrets("game/imported_assets/vehicles")) config.world_vehicles.push_back(std::move(t));
+    const auto class_named = [&](const std::string& name) -> const VehicleClass* {
+        for (const VehicleClass& c : config.world_vehicles) {
+            if (c.name == name) return &c;
+        }
+        return nullptr;
+    };
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    // Each ship's: four, its side's own classes (all_, imp_, rep_, cis_), one
+    // of each; inside its hangar (its box and its landing region), on its
+    // deck, clear of its walls and its pads.
+    constexpr std::array<std::string_view, city_battle_sides> prefix{"all_", "imp_", "rep_", "cis_"};
+    world.set_battle_collision(city_ships_collision(ships));
+    for (const CityShip& ship : ships) {
+        std::string names;
+        CHECK(ship.loaners.size() == 4);
+        for (const CityVehicleSpawn& l : ship.loaners) {
+            names += " " + l.cls;
+            CHECK(l.hangar == ship.side && l.post < 0 && l.respawn > 0);
+            CHECK(l.cls.starts_with(prefix[size_t(ship.side)]) && starship_class(l.cls));
+            CHECK(std::count_if(ship.loaners.begin(), ship.loaners.end(),
+                                [&](const CityVehicleSpawn& o) { return o.cls == l.cls; }) == 1);
+            const VehicleClass* cls = class_named(l.cls);
+            CHECK(cls != nullptr);
+            if (cls == nullptr) continue;
+            const Vec3 up = l.position + Vec3{0, 1, 0};
+            CHECK(ship.ship.contains(up));
+            CHECK(std::any_of(ship.landing.begin(), ship.landing.end(), [&](const DeathRegion& r) { return r.contains(up); }));
+            const double floor = world.ground_at(l.position.x, l.position.z, l.position.y + 2, 3).height;
+            CHECK(std::abs(floor - l.position.y) < 1.0);
+            // Its box clear of the hangar's walls: its footprint, every metre
+            // across and along it, on the deck with nothing standing there.
+            const Vec3 fwd{-std::sin(l.yaw), 0, -std::cos(l.yaw)};
+            const Vec3 right{-fwd.z, 0, fwd.x};
+            const double hw = ship_half_width(*cls), hl = ship_half_length(*cls);
+            int walled = 0;
+            for (double a = -hw; a <= hw + 1e-9; a += hw / std::ceil(hw)) {
+                for (double b = -hl; b <= hl + 1e-9; b += hl / std::ceil(hl)) {
+                    const Vec3 p = l.position + right * a + fwd * b;
+                    if (world.overlaps_walls(Vec3{p.x, floor + 0.3, p.z}, 0.3, 4.0, 0.6)) {
+                        std::printf("  city hangar loaners: the %s meets a wall %.1f m across, %.1f m along\n", l.cls.c_str(), a, b);
+                        ++walled;
+                    }
+                }
+            }
+            CHECK(walled == 0);
+            for (const ShipPad& pad : ship.pads) CHECK(!pad_blocked(pad, *cls, l.position));
+        }
+        std::printf("  city hangar loaners: side %d's:%s\n", ship.side, names.c_str());
+    }
+    world.set_battle_collision({});
+    // Lifted alike again (as a client would).
+    const auto again = lift_city_ships(setup.ships, space);
+    CHECK(again.size() == 4 && again[3].loaners.size() == ships[3].loaners.size() &&
+          again[3].loaners.front().position == ships[3].loaners.front().position);
+
+    std::vector<CityShip> lifted = ships;  // (kept for checking: the server takes its own)
+    GameServer server{server_link, world, config, &store};
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    ClientConfig cc{.server = server_at, .name = "Pip"};
+    cc.world_vehicles = config.world_vehicles;
+    cc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+        if (id == "space_yavin") return yavin;
+        if (id == "space_kashyyyk") return kashyyyk;
+        return std::nullopt;
+    };
+    GameClient pip{link, world, cc};
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            pip.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(pip.status() == GameClient::Status::connected);
+    server.start_city_battle(setup, std::move(ships));
+    // At the spot: the vehicle a loaner's spot has, if any.
+    const auto at_spot = [&](const CityVehicleSpawn& l) -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (!v.alive || v.owner != 0 || size_t(v.vehicle) >= config.world_vehicles.size()) continue;
+            if (config.world_vehicles[v.vehicle].name != l.cls) continue;
+            if (std::hypot(v.position.x - l.position.x, v.position.z - l.position.z) < 1.0) return v;
+        }
+        return std::nullopt;
+    };
+    // Not while it forms (its warning); every one once it's live.
+    CHECK(!at_spot(lifted[0].loaners.front()).has_value());
+    run(1.5);
+    for (const CityShip& ship : lifted) {
+        for (const CityVehicleSpawn& l : ship.loaners) {
+            const auto v = at_spot(l);
+            CHECK(v.has_value());
+            if (!v) continue;
+            CHECK(v->team == ship.side && v->driver == 0);
+            // On its deck: its lowest point there, landed.
+            const VehicleClass* cls = class_named(l.cls);
+            CHECK(cls != nullptr && std::abs(v->position.y - (l.position.y + cls->landed_height)) < 1.0);
+        }
+    }
+    // Pip, a Rebel, takes the Rebel cruiser's first and flies it out of the
+    // hangar: the hangar has the next after its SpawnTime, Pip keeps theirs.
+    pip.service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(0.5);
+    CHECK(pip.player_status().pvp_side == 0);
+    pip.request_spawn(0, city_hangar_spawn);
+    run(0.5);
+    CHECK(server.alive(pip.entity_id()));
+    const CityVehicleSpawn& first = lifted[0].loaners.front();
+    const auto loaner = at_spot(first);
+    CHECK(loaner.has_value());
+    if (!loaner) return;
+    {
+        const VehicleClass* cls = class_named(first.cls);
+        const Vec3 side_of = vehicle_to_world(loaner->position, loaner->yaw, {cls->bounds_max.x + 0.8, 0, 0});
+        MoveState s = *server.state_of(pip.entity_id());
+        s.position = {side_of.x, first.position.y + 0.1, side_of.z};
+        s.velocity = {};
+        server.set_state(pip.entity_id(), s);
+    }
+    run(0.5);
+    GameClient::Controls in;
+    in.use = true;
+    pip.set_input(in);
+    run(1.0 / 30.0);
+    pip.set_input({});
+    run(0.5);
+    const auto mine = [&]() -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.alive && v.driver == pip.entity_id()) return v;
+        }
+        return std::nullopt;
+    };
+    CHECK(mine().has_value() && mine()->id == loaner->id);
+    const Vec3 way = city_hangar_out(lifted[0].ship, setup.center);
+    GameClient::Controls fly;
+    fly.forward = 1;
+    fly.jump = true;
+    fly.yaw = std::atan2(-way.x, -way.z);
+    double flown = 0;
+    for (int i = 0; i < 30 * 20; ++i) {
+        pip.set_input(fly);
+        run(1.0 / 30.0);
+        if (i >= 30) fly.jump = false;  // (held a second: up off the deck)
+        const auto v = mine();
+        if (!v) break;
+        flown = std::max(flown, std::hypot(v->position.x - first.position.x, v->position.z - first.position.z));
+        if (flown > 60) break;
+    }
+    std::printf("  city hangar loaners: Pip flew the %s %.0f m off its spot\n", first.cls.c_str(), flown);
+    CHECK(flown > 60 && mine().has_value());
+    // Not back at once; back after its SpawnTime, a new one, Pip's still flying.
+    const auto next = at_spot(first);
+    CHECK(!next.has_value() || next->id == loaner->id);
+    run(first.respawn + 1.0);
+    const auto refilled = at_spot(first);
+    CHECK(refilled.has_value() && refilled->id != loaner->id && refilled->team == 0);
+    CHECK(mine().has_value() && mine()->id == loaner->id);
+    // A lost ship's hangar (its systems down): its loaners go, none come back.
+    server.sink_city_ship("Republic", 0);
+    run(first.respawn + 20.0);
+    for (const CityVehicleSpawn& l : lifted[2].loaners) CHECK(!at_spot(l).has_value());
+    for (const CityVehicleSpawn& l : lifted[3].loaners) CHECK(at_spot(l).has_value());
+    // The battle over: every one gone, Pip's too.
+    server.end_city_battle();
+    run(0.5);
+    for (const net::VehicleState& v : server.vehicles()) CHECK(!v.alive || v.owner != 0);
+    CHECK(!mine().has_value());
+}
+
 // Bug report 87: the health and ammo droids aboard a city battle's capital
 // ships resupply whoever stands by them, any side's, as in a queued battle.
 void test_city_ship_droids() {
@@ -3704,6 +3906,7 @@ int main() {
     test_town_city_ships();
     test_city_ship_server();
     test_enemy_hangar_summon();
+    test_city_hangar_loaners();
     test_city_ship_droids();
     test_city_ship_doors();
     test_knocked_out_ship_goes();

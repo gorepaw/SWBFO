@@ -66,6 +66,12 @@ struct CityShip {
     CommandPost hangar;                 // its side's spawn point aboard: position, spawn_points
     std::vector<DeathRegion> landing;   // its hangar's landing regions
     std::vector<ShipPad> pads;          // summon pads in its hangar, `side`'s (team)
+    // Its hangar's loaners (bug report 208): the space map's hangar plan's
+    // (plan_hangars: its side's first Battlefront spawn of each flyer class,
+    // on the deck clear of the pads), moved with it; `hangar` its side, `cls`
+    // the space map's class, `respawn` the spawn's SpawnTime. The server
+    // stands one at each while the battle's live and the hangar's its side's.
+    std::vector<CityVehicleSpawn> loaners;
     // What can be destroyed aboard (C9): its parts, the battle's
     // destructibles `first` to `first + parts.size()` (lift_city_ships
     // numbers them across a battle's ships, one after another); its systems

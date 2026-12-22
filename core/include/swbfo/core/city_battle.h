@@ -25,11 +25,17 @@ inline constexpr int city_battle_sides = pvp_side_count;
 
 // A city battle's vehicle spawn (docs/CITY_BATTLES.md, Part 4): beside
 // post `post`, giving the side holding it a light vehicle, or a medium one.
+// Or (Part 6, bug report 208) a capital ship's hangar's loaner: side
+// `hangar`'s ship of class `cls`, while its ship's hangar is its side's,
+// the next one `respawn` seconds after it's flown out or destroyed.
 struct CityVehicleSpawn {
-    Vec3 position;  // game space, on the ground
+    Vec3 position;  // game space, on the ground (a hangar's: on its deck)
     double yaw = 0;
     int post = -1;
     bool medium = false;
+    int hangar = -1;   // the side whose hangar it's in; -1: a post's
+    std::string cls;   // a hangar's: its class (ships.h's world_ship_classes)
+    double respawn = 0;  // s; 0: city_vehicle_respawn
 };
 
 // A big town's capital ship (docs/CITY_BATTLES.md, Part 6), as clients see
@@ -278,6 +284,11 @@ inline constexpr double city_vehicle_spawn_near = 12, city_vehicle_spawn_far = 3
 inline constexpr double city_medium_vehicle_town = 250;
 inline constexpr double city_vehicle_respawn = 60;
 inline constexpr double city_vehicle_expire = 40;
+// A spawn's wait for its next vehicle: its own (a hangar's, Battlefront's
+// SpawnTime), else city_vehicle_respawn.
+inline double city_vehicle_wait(const CityVehicleSpawn& spawn) {
+    return spawn.respawn > 0 ? spawn.respawn : city_vehicle_respawn;
+}
 // The Battlefront classes a side's light or medium spawn gives (one at
 // random each time; ships.h's world_ground_classes).
 std::span<const std::string_view> city_vehicle_classes(int side, bool medium);

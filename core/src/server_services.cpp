@@ -890,8 +890,10 @@ void GameServer::rescue_fallen(double dt) {
         if (conquest_ && v.spawn >= 0 && size_t(v.spawn) < spawn_wait_.size()) {
             spawn_wait_[size_t(v.spawn)] = conquest_->battlefield().vehicle_spawns[size_t(v.spawn)].respawn_time;
         }
-        if (v.city_spawn >= 0 && size_t(v.city_spawn) < city_spawn_wait_.size()) {
-            city_spawn_wait_[size_t(v.city_spawn)] = city_vehicle_respawn;
+        if (v.city_spawn >= 0 && size_t(v.city_spawn) < city_spawn_wait_.size() && city_battle_ &&
+            size_t(v.city_spawn) < city_battle_->setup().vehicle_spawns.size() &&
+            size_t(v.city_spawn) < city_spawned_.size() && city_spawned_[size_t(v.city_spawn)] == v.id) {
+            city_spawn_wait_[size_t(v.city_spawn)] = city_vehicle_wait(city_battle_->setup().vehicle_spawns[size_t(v.city_spawn)]);
         }
         say(std::format("a {} fell out of the world at ({:.1f}, {:.1f}, {:.1f}): taken away",
                         size_t(v.cls) < classes.size() ? classes[size_t(v.cls)].label : std::string("vehicle"),

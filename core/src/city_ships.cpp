@@ -392,6 +392,36 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
         placed.team = at.side;
         out.pads.push_back(placed);
     }
+    // Its hangar's loaners (bug report 208): the plan's kept flyer spawns of
+    // its team aboard it, where the plan stands them (drawn in, in a tight
+    // hangar), moved with it.
+    for (size_t i = 0; team >= 0 && i < space.vehicle_spawns.size() && i < source->plan.keep.size() &&
+                       i < source->plan.position.size();
+         ++i) {
+        const VehicleSpawn& spawn = space.vehicle_spawns[i];
+        if (!source->plan.keep[i] || spawn.post < 0 || spawn.turret_team >= 0) continue;
+        const int c = spawn.vehicle[size_t(team)];
+        if (c < 0 || size_t(c) >= space.vehicles.size() || spawn.vehicle[size_t(1 - team)] >= 0) continue;
+        if (space.vehicles[size_t(c)].kind != VehicleKind::flyer) continue;
+        Vec3 at_spot = out.ship.place(source->plan.position[i]);
+        if (!out.ship.contains(at_spot + Vec3{0, 1, 0})) continue;  // (the other side's hangar)
+        // On the deck: Battlefront stands some a little over it (the
+        // Acclamator's 1.3 m), and the server sets each on what's under it.
+        double deck = 1e300;
+        const Vec3 from = at_spot + Vec3{0, 2, 0}, down{0, -6, 0};
+        for (const MapCollision::Triangle& t : out.collision) {
+            if (t.part < 0 || (t.blocks & blocks_characters) == 0) continue;  // (a wreck's: not there yet)
+            if (const double hit = ray_triangle(from, down, t.a, t.b, t.c); hit > 0 && hit <= 1) deck = std::min(deck, hit);
+        }
+        if (deck <= 1) at_spot.y = from.y + down.y * deck;
+        CityVehicleSpawn loaner;
+        loaner.position = at_spot;
+        loaner.yaw = out.ship.turn(spawn.yaw);
+        loaner.hangar = at.side;
+        loaner.cls = space.vehicles[size_t(c)].name;
+        loaner.respawn = spawn.respawn_time;
+        out.loaners.push_back(std::move(loaner));
+    }
     return out;
 }
 

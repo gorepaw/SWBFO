@@ -288,6 +288,11 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
     }
     city_sides_.clear();
     city_sat_out_.clear();
+    // Its capital ships' hangars' loaners (bug report 208): vehicle spawns
+    // after the posts', each its side's (update_city_vehicles).
+    for (const CityShip& ship : ships) {
+        setup.vehicle_spawns.insert(setup.vehicle_spawns.end(), ship.loaners.begin(), ship.loaners.end());
+    }
     city_battle_.emplace(std::move(setup));
     // A big town's capital ships (Part 6): solid in the world, and their
     // hangars' pads after the starports'.
