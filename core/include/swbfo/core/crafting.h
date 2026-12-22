@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -224,6 +225,17 @@ private:
     SpawnRules spawn_rules_;
     std::vector<SchematicDef> schematics_;
 };
+
+// Schematics every crafter knew until 2026-12-21 that went behind a blueprint
+// (docs/BLUEPRINT_SOURCES.md: a `Grandfather = yes` [blueprint]'s): those of
+// a profession the character has earned experience in, up to its level
+// (`level_of`: the character's level in a profession, by id), and not in
+// `known` already. A character's first login since gives them these, once.
+std::vector<std::string> grandfathered_schematics(const ItemCatalog& catalog, const CraftingBook& book,
+                                                  std::span<const std::string> known,
+                                                  const std::function<int(std::string_view)>& level_of);
+// The character extra that says it's done ("1").
+inline constexpr std::string_view grandfather_extra = "blueprints_grandfathered_20261221";
 
 int64_t material_amount(std::span<const MaterialStack> vault, std::string_view resource_id);
 void add_material(std::vector<MaterialStack>& vault, std::string_view resource_id, int64_t delta);

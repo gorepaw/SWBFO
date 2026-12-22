@@ -1025,11 +1025,17 @@ int main() {
             // Every one of Battlefront's character models is a bodysuit, each
             // its faction quartermaster's for Faction Points; a native's
             // (neutral) its town's quartermaster's, for credits ([offer]).
+            // The themeparks' four are their quests' rewards alone
+            // (docs/BLUEPRINT_SOURCES.md: one source each).
+            const std::set<std::string> themepark_suits{"suit_all_pilot", "suit_all_fleet_trooper", "suit_imp_pilot",
+                                                        "suit_imp_atat_driver"};
             std::map<std::string, int> suits;
             for (const ItemDef& d : real.all()) {
                 if (d.kind != ItemKind::bodysuit) continue;
                 CHECK(d.cost_credits == 0 && d.model_path.starts_with("characters/"));
-                if (d.faction == "neutral") {
+                if (themepark_suits.contains(d.id)) {
+                    CHECK(d.cost_faction_points == 0 && d.offers.empty());
+                } else if (d.faction == "neutral") {
                     CHECK(d.cost_faction_points == 0 && !d.offers.empty() && d.offers[0].cost > 0);
                 } else {
                     CHECK(d.cost_faction_points > 0 && d.offers.empty());

@@ -423,8 +423,9 @@ void test_blueprints() {
         if (def.teaches.empty() || def.teaches.starts_with(dye_learned_prefix)) continue;
         CHECK(def.kind == ItemKind::supply && !gear_vendor_sells(def));
         // (A quest's blueprint, quest_*, is granted, never sold: THEMEPARKS.md T8b;
-        // nor is Force garb's, which only drops: docs/TAILORING.md.)
-        CHECK(def.id.starts_with("quest_") || is_force_garb_blueprint(def) ||
+        // nor is Force garb's, which only drops: docs/TAILORING.md; nor one that
+        // only drops: docs/BLUEPRINT_SOURCES.md.)
+        CHECK(def.id.starts_with("quest_") || is_force_garb_blueprint(def) || def.drop_only ||
               (def.town.empty() ? def.cost_faction_points > 0 : def.cost_credits > 0));
         for (const std::string& id : blueprint_teaches(def)) {
             ++taught_by[id];
@@ -492,11 +493,16 @@ void test_blueprints() {
             const bool generic = id_glob_match("deed_house_generic_*", out->id) ||
                                  id_glob_match("deed_guildhall_generic_*", out->id) ||
                                  id_glob_match("deed_merchant_tent_*", out->id) ||
-                                 id_glob_match("decor_all_bed_*", out->id) ||
-                                 id_glob_match("decor_all_chair_*", out->id) ||
-                                 id_glob_match("decor_cheap_*", out->id) || id_glob_match("decor_plain_*", out->id) ||
-                                 id_glob_match("decor_elegant_*", out->id);
+                                 id_glob_match("decor_all_bed_*_s1", out->id) ||
+                                 id_glob_match("decor_all_chair_*_s1", out->id) || id_glob_match("decor_plain_*", out->id);
+            if (generic && s.blueprint) std::printf("%s is generic, and a blueprint\n", s.id.c_str());
             if (generic) CHECK(!s.blueprint);
+            // Another look at the same furniture (docs/BLUEPRINT_SOURCES.md):
+            // a style set's blueprint, Theed's Elegant or the Rustic that drops.
+            const bool style = id_glob_match("decor_cheap_*", out->id) || id_glob_match("decor_elegant_*", out->id) ||
+                               id_glob_match("decor_all_bed_*_s2", out->id) ||
+                               id_glob_match("decor_all_chair_*_s2", out->id);
+            if (style) CHECK(s.blueprint);
             // A place in a piece's name: that place's quartermaster's (a planet's
             // at its capital-ish town).
             for (const auto& [place, town] : {std::pair{"'Theed'", "theed"}, {"'Bestine'", "bestine"},
@@ -514,7 +520,11 @@ void test_blueprints() {
             continue;
         }
         if (out == nullptr || !smith || !is_smith_gear(*out)) {
-            CHECK(!s.blueprint);
+            // (A Tailor's style sets, docs/BLUEPRINT_SOURCES.md: one blueprint each.)
+            if (s.blueprint && (s.profession != "tailor" || taught_by[s.id] != 1)) {
+                std::printf("%s (%s) is a blueprint, taught by %d\n", s.id.c_str(), s.profession.c_str(), taught_by[s.id]);
+            }
+            CHECK(!s.blueprint || (s.profession == "tailor" && taught_by[s.id] == 1));
             continue;
         }
         CHECK(s.blueprint == !out->basic);
@@ -558,13 +568,24 @@ void test_blueprints() {
         CHECK(false);
     }
     // Finished gear (docs/CRAFTING.md, Finished gear): every weapon, armor
-    // piece and Deflector Shield a blueprint teaches is sold by that
-    // blueprint's quartermaster too; clothing and decor aren't.
+    // piece and Deflector Shield a quartermaster's blueprint teaches is sold
+    // by that quartermaster too; clothing and decor aren't, nor what a
+    // blueprint that only drops teaches (docs/BLUEPRINT_SOURCES.md: one source).
     {
-        int sold_finished = 0;
+        std::map<std::string, const ItemDef*> teacher;
+        for (const ItemDef& def : catalog.all()) {
+            for (const std::string& sid : blueprint_teaches(def)) teacher[sid] = &def;
+        }
+        int sold_finished = 0, drop_only = 0;
         for (const ItemDef& def : catalog.all()) {
             const bool combat = def.kind == ItemKind::weapon || def.kind == ItemKind::armor ||
                                 def.kind == ItemKind::deflector_shield;
+            const auto by = teacher.find("sch_" + def.id);
+            if (def.blueprint_taught && combat && by != teacher.end() && by->second->drop_only) {
+                CHECK(def.sold_with_blueprint.empty());
+                ++drop_only;
+                continue;
+            }
             if (!def.blueprint_taught || !combat) {
                 CHECK(def.sold_with_blueprint.empty());
                 continue;
@@ -579,7 +600,8 @@ void test_blueprints() {
             }
             ++sold_finished;
         }
-        CHECK(sold_finished > 300);
+        std::printf("finished gear: %d sold, %d only from drop-only blueprints\n", sold_finished, drop_only);
+        CHECK(sold_finished > 300 && drop_only > 20);
         // The Mk goes by the buyer's level in the item's profession (Mk V at 50-59).
         ProfessionBook professions;
         professions.load(root / "game" / "professions" / "professions.ini");
@@ -643,7 +665,8 @@ void test_blueprints() {
     size_t hidden = 0, open = 0;
     for (const SchematicDef& s : book.schematics()) {
         if (s.group != "Carbines") continue;  // (the E-11 is a carbine)
-        CHECK(s.blueprint == s.output_item.starts_with("wp_rifle_e11"));
+        // (A carbine a catalog blueprint teaches is hidden too, BlueprintMatch or not.)
+        if (s.output_item.starts_with("wp_rifle_e11")) CHECK(s.blueprint);
         (s.blueprint ? hidden : open) += 1;
     }
     CHECK(hidden >= 1 && open >= 1);
@@ -659,6 +682,111 @@ void test_blueprints() {
     small.load(cat_file);
     CHECK(small.find("bp_secret") && small.find("bp_secret")->teaches == "sch_secret");
     std::filesystem::remove(cat_file);
+
+    // docs/BLUEPRINT_SOURCES.md: the style sets everyone knew until
+    // 2026-12-21 are blueprints now (Theed's Elegant furniture), hidden
+    // until learned; a crafter with levels in the profession keeps those
+    // up to their level, once, and someone with none gets none.
+    const ItemDef* elegant = catalog.find("bp_decor_elegant");
+    CHECK(elegant != nullptr && elegant->grandfather && elegant->town == "theed");
+    if (elegant != nullptr) {
+        const std::vector<std::string> taught = blueprint_teaches(*elegant);
+        CHECK(taught.size() >= 5);
+        for (const std::string& id : taught) {
+            const SchematicDef* s = real.find_schematic(id);
+            CHECK(s != nullptr && s->blueprint && s->profession == "architect");
+        }
+        const auto architect_at = [](int level) {
+            return [level](std::string_view prof) { return prof == "architect" ? level : 0; };
+        };
+        const std::vector<std::string> none;
+        const std::vector<std::string> kept = grandfathered_schematics(catalog, real, none, architect_at(100));
+        for (const std::string& id : taught) CHECK(std::find(kept.begin(), kept.end(), id) != kept.end());
+        CHECK(grandfathered_schematics(catalog, real, none, architect_at(0)).empty());
+        // (Nothing twice: what they know already isn't given again.)
+        const std::vector<std::string> again = grandfathered_schematics(catalog, real, kept, architect_at(100));
+        CHECK(again.empty());
+        // A tailor's sets aren't an architect's.
+        const ItemDef* formal = catalog.find("bp_cloth_formal");
+        CHECK(formal != nullptr && formal->grandfather);
+        if (formal != nullptr) {
+            for (const std::string& id : blueprint_teaches(*formal)) {
+                CHECK(std::find(kept.begin(), kept.end(), id) == kept.end());
+            }
+        }
+    }
+    // A blueprint that only drops is no quartermaster's, and sells no finished gear.
+    const ItemDef* mandalorian = catalog.find("bp_armor_mandalorian");
+    CHECK(mandalorian != nullptr && mandalorian->drop_only && mandalorian->town.empty());
+    const ItemDef* mando_chest = catalog.find("armor_mandalorian_chest");
+    CHECK(mando_chest != nullptr && mando_chest->blueprint_taught && mando_chest->sold_with_blueprint.empty());
+}
+
+// docs/BLUEPRINT_SOURCES.md: at a character's first login since the style
+// sets went behind blueprints, a crafter keeps the ones they could make
+// (their profession's level), once; learned blueprints stay as they are.
+void test_grandfathered_login() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load(root / "game" / "professions" / "professions.ini");
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    const ItemDef* formal = catalog.find("bp_cloth_formal");
+    const ItemDef* elegant = catalog.find("bp_decor_elegant");
+    CHECK(formal != nullptr && elegant != nullptr);
+    if (formal == nullptr || elegant == nullptr) return;
+
+    Heightfield ground{65, 2.0, -64, -64, std::vector<float>(65 * 65, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord seam = store.create("Seam", {0, 0, 0}, 0);
+    store.save_professions(seam.id, std::vector<ProfessionProgress>{{"tailor", professions.xp_for_level(12), 0}});
+    store.set_extra(seam.id, "blueprints", "sch_wp_pistol_dh17");
+    store.create("Novice", {0, 0, 0}, 0);
+    net::LoopbackHub links;
+    net::LoopbackLink srv_link{links, {1, 1}}, seam_link{links, {2, 1}}, novice_link{links, {3, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Crafting Station", {3, 0, 3}, 4.0, "general"}});
+    GameClient seam_client(seam_link, world, ClientConfig{.server = {1, 1}, .name = "Seam"});
+    GameClient novice_client(novice_link, world, ClientConfig{.server = {1, 1}, .name = "Novice"});
+    double now = 0.0;
+    for (; now < 1.0; now += 1.0 / 60.0) {
+        server.update(now);
+        seam_client.update(now);
+        novice_client.update(now);
+    }
+    CHECK(seam_client.status() == GameClient::Status::connected && novice_client.status() == GameClient::Status::connected);
+    const std::vector<std::string>& known = seam_client.crafting().blueprints;
+    const auto has = [&](const std::string& id) { return std::find(known.begin(), known.end(), id) != known.end(); };
+    CHECK(has("sch_wp_pistol_dh17"));  // (kept as it was)
+    int kept = 0, waiting = 0;
+    for (const std::string& id : blueprint_teaches(*formal)) {
+        const SchematicDef* s = crafting.find_schematic(id);
+        CHECK(s != nullptr);
+        if (s == nullptr) continue;
+        // Up to their level 12: the shirts and trousers (1), shoes and hats (5) and jackets (10), not the robes (30).
+        CHECK(has(id) == (s->required_level <= 12));
+        (has(id) ? kept : waiting) += 1;
+    }
+    CHECK(kept >= 1);
+    for (const std::string& id : blueprint_teaches(*elegant)) CHECK(!has(id));  // (no Architect experience)
+    const std::string saved = store.get_extra(seam.id, "blueprints");
+    CHECK(saved.starts_with("sch_wp_pistol_dh17,") && store.get_extra(seam.id, std::string(grandfather_extra)) == "1");
+    // Someone with no crafting experience gets none of them, and is marked done too.
+    const std::vector<std::string>& none = novice_client.crafting().blueprints;
+    CHECK(std::none_of(none.begin(), none.end(), [&](const std::string& id) {
+        const SchematicDef* s = crafting.find_schematic(id);
+        return s != nullptr && (s->profession == "tailor" || s->profession == "architect");
+    }));
+    std::printf("grandfathered: %d of Formal Wear kept at Tailor 12, %d waiting\n", kept, waiting);
 }
 
 // docs/CRAFTING.md, Modules: each tunes what it's crafted into within its
@@ -1216,6 +1344,7 @@ int main() {
     test_server_client_crafting_loopback();
     test_families();
     test_blueprints();
+    test_grandfathered_login();
     test_modules();
     test_marks_modules_and_dyes();
     return swbfo::test::finish("crafting_test");

@@ -345,10 +345,19 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         }
         if (matched == 0) throw std::runtime_error(what + ": matches no catalog item");
     }
+    // A schematic a blueprint item teaches is hidden until learned, whatever
+    // its family says (docs/BLUEPRINT_SOURCES.md: the Architect's and Tailor's
+    // style sets left what every crafter knows that way).
+    std::set<std::string, std::less<>> taught;
+    for (const ItemDef& item : catalog->all()) {
+        if (item.teaches.empty() || item.teaches.starts_with(dye_learned_prefix)) continue;
+        for (std::string& id : blueprint_teaches(item)) taught.insert(std::move(id));
+    }
     for (SchematicDef& def : schematics_) {
         const ItemDef* out = catalog->find(def.output_item);
         if (out == nullptr) throw std::runtime_error(where + " (" + def.id + "): no catalog item " + def.output_item);
         def.marks = item_takes_marks(*out);
+        if (taught.contains(def.id)) def.blueprint = true;
         if (out->basic) def.blueprint = false;  // anyone makes the basics (catalog [basic])
     }
 }
@@ -677,6 +686,26 @@ CraftingBook::SalvageResult CraftingBook::salvage_yield(const ItemDef& def, int 
     }
     if (!res.materials.empty()) res.xp = def.kind == ItemKind::junk ? 10 : 18;
     return res;
+}
+
+std::vector<std::string> grandfathered_schematics(const ItemCatalog& catalog, const CraftingBook& book,
+                                                  std::span<const std::string> known,
+                                                  const std::function<int(std::string_view)>& level_of) {
+    std::vector<std::string> out;
+    for (const ItemDef& bp : catalog.all()) {
+        if (!bp.grandfather) continue;
+        for (const std::string& id : blueprint_teaches(bp)) {
+            const SchematicDef* s = book.find_schematic(id);
+            if (s == nullptr || std::find(known.begin(), known.end(), id) != known.end() ||
+                std::find(out.begin(), out.end(), id) != out.end()) {
+                continue;
+            }
+            // (0: no experience in it, so it wasn't theirs to make.)
+            const int level = level_of(s->profession);
+            if (level > 0 && level >= s->required_level) out.push_back(id);
+        }
+    }
+    return out;
 }
 
 int64_t material_amount(std::span<const MaterialStack> vault, std::string_view resource_id) {

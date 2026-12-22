@@ -63,7 +63,7 @@ const LootEntry* pick_weighted(const std::vector<LootEntry>& pool, uint64_t& rng
 double sabacc_drop_chance(int level) {
     if (level <= 0) return 0.0;
     const double t = std::clamp(double(level - 1) / double(sabacc_drop_top_level - 1), 0.0, 1.0);
-    return 0.03 + 0.07 * t;
+    return 0.0015 + 0.0025 * t;
 }
 
 std::array<double, 3> sabacc_drop_finish_odds(int level, double finer) {
@@ -104,7 +104,7 @@ std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int l
 double instrument_drop_chance(int level) {
     if (level <= 0) return 0.0;
     const double t = std::clamp(double(level - 1) / double(sabacc_drop_top_level - 1), 0.0, 1.0);
-    return 0.004 + 0.011 * t;
+    return 0.0015 + 0.0035 * t;
 }
 
 std::optional<RolledLootItem> roll_instrument_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state) {

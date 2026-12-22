@@ -2172,6 +2172,25 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 for (std::string id; std::getline(ids, id, ',');) {
                     if (!id.empty()) joined.blueprints.push_back(id);
                 }
+                // Schematics every crafter knew until 2026-12-21 that went
+                // behind a blueprint (docs/BLUEPRINT_SOURCES.md): a crafter
+                // who could make them keeps them, given once at this login.
+                if (config_.catalog != nullptr && config_.crafting != nullptr &&
+                    store_->get_extra(joined.character, std::string(grandfather_extra)) != "1") {
+                    const std::vector<std::string> kept = grandfathered_schematics(
+                        *config_.catalog, *config_.crafting, joined.blueprints, [&](std::string_view prof) {
+                            const int64_t xp = profession_xp(joined.professions, prof);
+                            if (xp <= 0) return 0;
+                            return config_.professions ? config_.professions->level_for(xp) : 1;
+                        });
+                    if (!kept.empty()) {
+                        joined.blueprints.insert(joined.blueprints.end(), kept.begin(), kept.end());
+                        std::string list;
+                        for (const std::string& id : joined.blueprints) list += (list.empty() ? "" : ",") + id;
+                        store_->set_extra(joined.character, "blueprints", list);
+                    }
+                    store_->set_extra(joined.character, std::string(grandfather_extra), "1");
+                }
             }
             joined.crafting_rev = 1;
             rebuild_client_loadouts(joined);  // with their professions' perks

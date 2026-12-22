@@ -342,6 +342,13 @@ struct ItemDef {
     // blueprint's id. Its quartermaster sells this finished too, Standard, at
     // the buyer's Mk, at the blueprint's standing (quartermaster_gear_cost).
     std::string sold_with_blueprint;
+    // A blueprint that only drops ([blueprint] Drop = yes: docs/BLUEPRINT_SOURCES.md):
+    // no quartermaster sells it, nor the gear it teaches finished.
+    bool drop_only = false;
+    // A blueprint whose schematics every crafter knew until 2026-12-21
+    // ([blueprint] Grandfather = yes): a crafter who could make them then
+    // keeps them (grandfathered_schematics, crafting.h).
+    bool grandfather = false;
     AmmoClass ammo_class = AmmoClass::none;
     int ammo_batch = 100;
     std::string armor_class;  // armor: light, medium or heavy (its armor profession's)
@@ -798,7 +805,8 @@ bool id_glob_match(std::string_view pattern, std::string_view text);
 bool is_smith_gear(const ItemDef& def);
 // Whether a gear vendor sells it, for its CostCredits: anything priced but a
 // city's blueprint and what one teaches (of the smiths' gear, the basics and
-// what no crafter makes, like the Katarn).
+// what no crafter makes, like the Katarn), a Sabacc card or decor (an
+// Architect's, or a drop: docs/BLUEPRINT_SOURCES.md).
 bool gear_vendor_sells(const ItemDef& def);
 // A Sabacc card's finer copies (docs/SABACC.md). Each card in the catalog
 // is Flawed (white): those are sold and given. The catalog makes three

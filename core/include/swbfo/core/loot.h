@@ -74,9 +74,10 @@ struct RolledLoot {
 // Sabacc cards from the open world (docs/SABACC.md): a humanoid foe's (an
 // outlaw's or trooper's, not a creature's) kill may drop a card's finer
 // copy (sabacc_finishes: Silvered, Gilded, Prismatic), more often and finer
-// the higher its level. ASSUMPTIONs, to tune in play: 3% a kill at level 1
-// to 10% at sabacc_drop_top_level (2% to 8% before the 2026-12-07 loot
-// pass; a gang's own loot table may add its signature cards, Rare); Gilded 10% of them at level 1 to about
+// the higher its level. ASSUMPTIONs, to tune in play: 0.15% a kill at level 1
+// to 0.4% at sabacc_drop_top_level (3% to 10% until 2026-12-21, when the
+// owner asked for extremely rare finer cards: docs/BLUEPRINT_SOURCES.md; a
+// gang's own loot table may add its signature cards, Rare); Gilded 10% of them at level 1 to about
 // 40% at the top, Prismatic none below level 20 to about 27% at the top,
 // the rest Silvered. Which card: any, the dearer ones (the gold cards)
 // rarer, by 1 / sqrt(its CostCredits).
@@ -98,8 +99,9 @@ std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int l
 
 // Instruments from the open world (docs/PROFESSIONS.md, Instruments): every
 // instrument but the tutorial's Slitherhorn drops only from humanoid foes,
-// as the finer Sabacc cards do. ASSUMPTIONs, to tune in play: 0.4% a kill
-// at level 1 to 1.5% at sabacc_drop_top_level. Which: one whose DropLevel
+// as the finer Sabacc cards do. ASSUMPTIONs, to tune in play: 0.15% a kill
+// at level 1 to 0.5% at sabacc_drop_top_level (0.4% to 1.5% until
+// 2026-12-21: docs/BLUEPRINT_SOURCES.md). Which: one whose DropLevel
 // the foe has reached, the dearer (its SellValue) rarer, by 1 / its value.
 double instrument_drop_chance(int level);
 std::optional<RolledLootItem> roll_instrument_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);

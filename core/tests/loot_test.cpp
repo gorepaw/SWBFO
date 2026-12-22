@@ -286,11 +286,13 @@ void test_loot_most_items() {
     for (const LootTable& t : corvette.all()) CHECK(t.most_items == 0 && !t.dungeon);
 
     // Bug report 162: the open world's Fine and Exceptional weights are half
-    // what they were, given to Standard (the Desert Demons' 10 40 40 10).
+    // what they were, given to Standard (the Desert Demons' 10 40 40 10); on
+    // 2026-12-21 (docs/BLUEPRINT_SOURCES.md) Fine's 0.4 of that and
+    // Exceptional's a quarter, the rest Standard again (10 65 20 5 before).
     LootTableSet tatooine;
     tatooine.load(root / "game" / "hubs" / "tatooine_loot.ini");
     const LootTable* demons = tatooine.find("loot_desert_demon");
-    CHECK(demons && (demons->gear_grade_weights == std::array<double, 4>{10, 65, 20, 5}));
+    CHECK(demons && (demons->gear_grade_weights == std::array<double, 4>{10, 80.75, 8, 1.25}));
 }
 
 // Every item a hub's data names is in the catalog: an unknown id drops loot with
@@ -635,7 +637,8 @@ void test_sabacc_drops() {
     ItemCatalog catalog;
     catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
     CHECK(sabacc_drop_chance(0) == 0.0);
-    CHECK(std::abs(sabacc_drop_chance(1) - 0.03) < 1e-9 && std::abs(sabacc_drop_chance(100) - 0.10) < 1e-9);
+    // (3% to 10% until 2026-12-21: docs/BLUEPRINT_SOURCES.md.)
+    CHECK(std::abs(sabacc_drop_chance(1) - 0.0015) < 1e-9 && std::abs(sabacc_drop_chance(100) - 0.004) < 1e-9);
     const auto low = sabacc_drop_finish_odds(1), high = sabacc_drop_finish_odds(100);
     CHECK(low[2] == 0.0 && sabacc_drop_finish_odds(20)[2] == 0.0 && high[2] > 0.2);
     CHECK(high[1] > low[1] && high[0] < low[0]);
@@ -665,11 +668,11 @@ void test_sabacc_drops() {
     };
     const auto [none, d0, p0] = count(0, 5000);
     CHECK(none[1] + none[2] + none[3] == 0);
-    const auto [lows, d1, p1] = count(5, 100000);
-    const auto [highs, d2, p2] = count(95, 100000);
+    const auto [lows, d1, p1] = count(5, 1000000);
+    const auto [highs, d2, p2] = count(95, 1000000);
     const int low_total = lows[1] + lows[2] + lows[3], high_total = highs[1] + highs[2] + highs[3];
-    CHECK(low_total > 2800 && low_total < 3800);     // ~3.3%
-    CHECK(high_total > 8800 && high_total < 10500);  // ~9.6%
+    CHECK(low_total > 1450 && low_total < 1780);   // ~0.16%
+    CHECK(high_total > 3750 && high_total < 4250);  // ~0.4%
     CHECK(lows[3] == 0 && highs[3] > lows[3] && highs[2] > 3 * lows[2]);
     CHECK(p2 > d2);  // the gold cards are rarer
 }
@@ -681,7 +684,8 @@ void test_instrument_drops() {
     ItemCatalog catalog;
     catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
     CHECK(instrument_drop_chance(0) == 0.0);
-    CHECK(std::abs(instrument_drop_chance(1) - 0.004) < 1e-9 && std::abs(instrument_drop_chance(100) - 0.015) < 1e-9);
+    // (0.4% to 1.5% until 2026-12-21.)
+    CHECK(std::abs(instrument_drop_chance(1) - 0.0015) < 1e-9 && std::abs(instrument_drop_chance(100) - 0.005) < 1e-9);
     const ItemDef* horn = catalog.find("instrument_slitherhorn");
     CHECK(horn && horn->kind == ItemKind::instrument && horn->drop_level == 0 && gear_vendor_sells(*horn));
     const auto count = [&](int level, int kills) {
@@ -702,7 +706,7 @@ void test_instrument_drops() {
         CHECK(id == "instrument_fizz");  // (the only one dropping that low)
         low_total += n;
     }
-    CHECK(low_total > 300 && low_total < 650);  // ~0.45%
+    CHECK(low_total > 100 && low_total < 240);  // ~0.17%
     const auto high = count(90, 200000);
     CHECK(high.contains("instrument_nalargon") && !high.contains("instrument_slitherhorn"));
     CHECK(high.at("instrument_fizz") > high.at("instrument_nalargon"));
@@ -772,9 +776,9 @@ void test_jewelry_drops() {
 }
 
 // Dyes (docs/CRAFTING.md, Dyes): each [dye]'s formula, the palettes'
-// colors, and what a dyer may use. Every color has somewhere to come from: a
-// loot table drops each one's formula (the neutrals from many), and every
-// colored formula a town or faction quartermaster sells is a dye.
+// colors, and what a dyer may use. Every color has one place to come from
+// (docs/BLUEPRINT_SOURCES.md): a quartermaster sells each color's formula,
+// and the plain neutral shades nobody sells drop, from many tables.
 void test_dyes() {
     const auto root = repo_root();
     ItemCatalog catalog;
@@ -787,8 +791,9 @@ void test_dyes() {
         const ItemDef* formula = catalog.find(dye_item_id(d.id));
         CHECK(formula && formula->kind == ItemKind::supply && formula->teaches == dye_learned_id(d.id));
         CHECK(formula && formula->display_name == "Dye Formula: " + d.name);
-        // A faction's formula isn't a town's too (the quartermasters would disagree).
-        CHECK(formula && !(formula->cost_faction_points > 0 && !formula->offers.empty()));
+        // A faction's formula isn't a town's too, nor more than one town's.
+        CHECK(formula && !(formula->cost_faction_points > 0 && !formula->offers.empty()) &&
+              formula->offers.size() <= 1);
     }
     CHECK(known == 2 && neutral >= 8);
     const ItemDef* crimson = catalog.find("dye_crimson");
@@ -820,7 +825,8 @@ void test_dyes() {
     CHECK(dye_allowed(catalog, *shirt, "index_color_1=12", learned));
     CHECK(dye_allowed(catalog, *shirt, "index_color_1=500", none));  // (past the listed entries: no color)
 
-    // Every color's formula drops somewhere; neutrals from many tables.
+    // A formula no quartermaster sells drops (a neutral, from many tables);
+    // one that's sold doesn't.
     std::map<std::string, int> dropped;
     for (const auto& entry : std::filesystem::directory_iterator(root / "game" / "hubs")) {
         if (!entry.path().filename().string().ends_with("_loot.ini")) continue;
@@ -834,11 +840,14 @@ void test_dyes() {
     }
     for (const DyeColor& d : catalog.dyes()) {
         const int n = dropped[dye_item_id(d.id)];
-        if (d.known) {
-            CHECK(n == 0);  // (nobody needs one)
+        const ItemDef* formula = catalog.find(dye_item_id(d.id));
+        const bool sold = formula && (formula->cost_faction_points > 0 || !formula->offers.empty());
+        if (d.known || sold) {
+            if (n != 0) std::fprintf(stderr, "dye %s is sold or known, and drops from %d tables\n", d.id.c_str(), n);
+            CHECK(n == 0);  // (nobody needs one, or a quartermaster has it)
         } else {
-            if (n < (d.neutral ? 20 : 3)) std::fprintf(stderr, "dye %s drops from only %d tables\n", d.id.c_str(), n);
-            CHECK(n >= (d.neutral ? 20 : 3));
+            if (n < 20) std::fprintf(stderr, "dye %s drops from only %d tables\n", d.id.c_str(), n);
+            CHECK(d.neutral && n >= 20);
         }
     }
 }

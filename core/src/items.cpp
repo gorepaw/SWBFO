@@ -782,8 +782,11 @@ bool is_smith_gear(const ItemDef& def) {
 }
 
 bool gear_vendor_sells(const ItemDef& def) {
-    // (Sabacc cards come from the quartermasters that offer them, scattered.)
-    return def.cost_credits > 0 && def.town.empty() && !def.blueprint_taught && def.kind != ItemKind::sabacc_card;
+    // (Sabacc cards come from the quartermasters that offer them. Decor is an
+    // Architect's to make and sell, or a drop: docs/HOUSING.md, and
+    // docs/BLUEPRINT_SOURCES.md, one source per thing.)
+    return def.cost_credits > 0 && def.town.empty() && !def.blueprint_taught && def.kind != ItemKind::sabacc_card &&
+           def.kind != ItemKind::decor;
 }
 
 const ItemDef::Offer* find_offer(const ItemDef& def, std::string_view town) {
@@ -1631,6 +1634,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.cost_credits = int64_t(s->number("Cost", double(city_blueprint_cost(*rank, set))));
         }
         def.sell_value = 0;
+        def.drop_only = drop_only;
+        def.grandfather = ascii_lower(s->get("Grandfather").value_or("no")) == "yes";
         for (const size_t i : taught) {
             if (items_[i].basic) {
                 throw std::runtime_error(where + ": [blueprint] " + def.id + " teaches a basic item, " + items_[i].id);
@@ -1638,9 +1643,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.teaches += (def.teaches.empty() ? "" : ",") + ("sch_" + items_[i].id);
             items_[i].blueprint_taught = true;
             // Combat gear is sold finished where its blueprint is (not
-            // clothing: a Tailor's; nor decor: docs/HOUSING.md).
+            // clothing: a Tailor's; nor decor: docs/HOUSING.md); nowhere for a
+            // blueprint that only drops (docs/BLUEPRINT_SOURCES.md).
             const ItemKind k = items_[i].kind;
-            if (k == ItemKind::weapon || k == ItemKind::armor || k == ItemKind::deflector_shield) {
+            if (!drop_only && (k == ItemKind::weapon || k == ItemKind::armor || k == ItemKind::deflector_shield)) {
                 items_[i].sold_with_blueprint = def.id;
             }
         }

@@ -59,9 +59,10 @@ func _initialize() -> void:
 	assert(cards.size() == 27 * 4, "expected 27 Sabacc cards and their 3 finer copies each, got %d" % cards.size())
 	var double: Dictionary = cards.filter(func(d: Dictionary) -> bool: return str(d["id"]) == "sabacc_double")[0]
 	assert(str(double["card"]) == "double" and str(double["card_label"]) == "D" and int(double["grade"]) == 0)
-	assert((double["offers"] as Array).size() == 2 and str(double["offers"][0]["town"]) != "")
+	# (One quartermaster sells each card: docs/BLUEPRINT_SOURCES.md.)
+	assert((double["offers"] as Array).size() == 1 and str(double["offers"][0]["town"]) != "")
 	var prismatic: Dictionary = cards.filter(func(d: Dictionary) -> bool: return str(d["id"]) == "sabacc_double_prismatic")[0]
-	assert(str(prismatic["card"]) == "double" and int(prismatic["grade"]) == 3 and (prismatic["offers"] as Array).is_empty())
+	assert(str(prismatic["card"]) == "double" and int(prismatic["grade"]) == 3 and (prismatic.get("offers", []) as Array).is_empty())
 	var client: Object = ClassDB.instantiate("SwbfoClient")
 	var empty: Dictionary = client.get_sabacc()
 	assert(int(empty["game"]) == 0 and str(empty["table"]) == "" and (empty["stakes"] as Array).size() == 4)
