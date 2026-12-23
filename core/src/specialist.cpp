@@ -1079,8 +1079,9 @@ void set_item_slice(ItemInstance& item, std::string_view slice_id, double power)
 void apply_slice(WeaponDef& w, const SliceDef& s) {
     w.damage *= s.damage;
     if (w.damage_final > 0) w.damage_final *= s.damage;
-    // Fire rate and heat as an item's RateMult and HeatMult (within the
-    // gun's heat_shots_cap: bug report 213).
+    // Fire rate, heat and reload as an item's RateMult, HeatMult and
+    // ReloadMult (within the gun's heat caps: bug report 213; on a gun on
+    // heat a quicker reload cools it faster, loadout.h apply_heat_recovery).
     apply_weapon_knob(w, "RateMult", s.rate);
     apply_weapon_knob(w, "HeatMult", s.heat);
     w.yaw_spread *= s.spread;
@@ -1088,7 +1089,7 @@ void apply_slice(WeaponDef& w, const SliceDef& s) {
     w.spread_per_shot *= s.spread;
     w.damage_transition_delay *= s.range;
     w.bolt_life *= s.range;
-    w.reload_time *= s.reload;
+    apply_weapon_knob(w, "ReloadMult", s.reload);
 }
 
 void apply_slice(Gear& gear, const SliceDef& s) {

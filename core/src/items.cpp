@@ -986,8 +986,14 @@ const std::array knobs{
          [](WeaponDef& w, double v) {
              if (w.rounds_per_clip > 0) w.rounds_per_clip = std::max(1, int(std::lround(w.rounds_per_clip * v)));
          }},
+    // Its reload time; on a gun on heat, how fast it cools (loadout.h,
+    // apply_heat_recovery). A gun converted to heat is still on its clip
+    // here, and resolve_weapon makes its reload time its cooling.
     Knob{"ReloadMult", "Reload time", &ItemDef::reload_mult, Combine::multiply, 1, -0.15, false,
-         [](WeaponDef& w, double v) { w.reload_time *= v; }},
+         [](WeaponDef& w, double v) {
+             w.reload_time *= v;
+             apply_heat_recovery(w, v);
+         }},
     Knob{"VelocityMult", "Bolt speed", &ItemDef::velocity_mult, Combine::multiply, 1, 0.1, true,
          [](WeaponDef& w, double v) {
              if (w.projectile == Projectile::grenade || w.projectile == Projectile::melee) return;
@@ -2296,7 +2302,8 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     // pistols do, not clips (below); a gun on heat fires at most
     // max_heat_shots_gain times its stock shots from cold before it
     // overheats, however it's cooled (its stock: a clip's shots, or its own
-    // heat's at its own fire rate).
+    // heat's at its own fire rate), and keeps up at most as many times its
+    // stock's shots a second on heat (a faster reload cools it faster).
     const auto clip_shots = [](const WeaponDef& x) {
         return std::max(1.0, double(x.rounds_per_clip) / std::max(1, x.shots_per_salvo));
     };
@@ -2305,6 +2312,14 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     apply_weapon_knob(paced, "RateMult", def.rate_mult);
     const double stock_shots = converts ? clip_shots(w) : heat_shots_exact(paced);
     w.heat_shots_cap = stock_shots > 0 ? stock_shots * max_heat_shots_gain : 0;
+    if (stock_shots > 0 && converts) {
+        paced.heat_threshold = heat_converted_threshold;
+        paced.heat_recover_rate = (1.0 - paced.heat_threshold) / std::max(0.25, paced.reload_time);
+        paced.heat_per_shot = heat_for_shots(paced, stock_shots);
+    }
+    if (stock_shots > 0 && paced.heat_recover_rate > 0 && paced.heat_per_shot > 0) {
+        w.heat_rate_cap = max_heat_shots_gain * paced.heat_recover_rate / paced.heat_per_shot;
+    }
 
     apply_knobs(w, def);
     // Its grade moves damage by -8% to +16% within its level (and cools it a
@@ -2324,6 +2339,7 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         w.heat_recover_rate = (1.0 - w.heat_threshold) / std::max(0.25, w.reload_time);
         const double heat = std::max(0.01, def.heat_mult * grade_heat);
         w.heat_per_shot = heat_for_shots(w, std::min(clip_shots(w) / heat, w.heat_shots_cap));
+        enforce_heat_cap(w);  // (a quicker reload: cooled faster, it keeps up more)
         w.rounds_per_clip = 0;
         w.ammo = 0;
         if (w.overheat_sound.empty()) w.overheat_sound = "com_weap_energy_depleted";

@@ -362,9 +362,13 @@ double heat_for_shots(const WeaponDef& w, double shots) {
 
 double heat_shots_floor(const WeaponDef& w) {
     // (Cooling a whole overheat away between shots, it never overheats.)
+    const double rate = std::max(0.0, w.heat_recover_rate);
     const double gap = std::max(weapon_tick, w.shot_delay);
-    if (w.heat_shots_cap <= 0 || w.heat_per_shot <= 0 || std::max(0.0, w.heat_recover_rate) * gap >= 1) return 0;
-    return heat_for_shots(w, w.heat_shots_cap);
+    if (w.heat_per_shot <= 0 || rate * gap >= 1) return 0;
+    const double cold = w.heat_shots_cap > 0 ? heat_for_shots(w, w.heat_shots_cap) : 0;
+    // (Kept up, a gun on heat fires its cooling over its heat a shot a second.)
+    const double kept_up = w.heat_rate_cap > 0 ? rate / w.heat_rate_cap : 0;
+    return std::max(cold, kept_up);
 }
 
 double scaled_heat_per_shot(const WeaponDef& w, double mult, bool capped) {
@@ -379,6 +383,28 @@ double scaled_heat_per_shot(const WeaponDef& w, double mult, bool capped) {
 
 void enforce_heat_cap(WeaponDef& w) {
     if (w.heat_per_shot > 0) w.heat_per_shot = std::max(w.heat_per_shot, heat_shots_floor(w));
+}
+
+void apply_heat_recovery(WeaponDef& w, double mult) {
+    if (w.rounds_per_clip > 0 || w.heat_per_shot <= 0 || w.heat_recover_rate <= 0 || mult == 1) return;
+    mult = std::clamp(mult, 0.25, 4.0);
+    const double shots = heat_shots_exact(w);  // (0: it never overheats firing non-stop)
+    const double was = w.heat_recover_rate;
+    w.heat_recover_rate /= mult;
+    if (shots > 0 && mult < 1 && w.heat_rate_cap > 0) {
+        // Kept up, n shots from cold whose last is T after the first fire
+        // R n / (1 + R T) a second: R at most cap / (n - cap T), and no
+        // limit once n <= cap T.
+        const double room = shots - w.heat_rate_cap * full_rate_elapsed(w, shots);
+        if (room > 0) w.heat_recover_rate = std::max(was, std::min(w.heat_recover_rate, w.heat_rate_cap / room));
+    }
+    if (shots > 0) w.heat_per_shot = heat_for_shots(w, shots);
+    enforce_heat_cap(w);
+}
+
+double heat_recovery_time(const WeaponDef& w) {
+    if (w.heat_per_shot <= 0 || w.heat_recover_rate <= 0) return 0;
+    return std::max(0.0, 1.0 - w.heat_threshold) / w.heat_recover_rate;
 }
 
 namespace {

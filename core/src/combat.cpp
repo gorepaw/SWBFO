@@ -469,7 +469,15 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
         // Holstered: a perk's weapon cools faster (Cool Holster), or reloads
         // itself (Tactical Swap).
         const bool holstered = i < hand_slots && i != c.weapon;
-        const double cooling = holstered ? def->holster_cooling : 1.0;
+        double cooling = holstered ? def->holster_cooling : 1.0;
+        // A moment's quicker reload (Last Stand) clears an overheat on a gun
+        // on heat as much sooner while it lasts (its reload is its overheat:
+        // loadout.h, apply_heat_recovery), on top of its heat caps as
+        // Overwatch is. Only while overheated: cooling faster between shots
+        // without the heat a shot rescaled would leave some guns none net.
+        if (w.overheated && def->rounds_per_clip == 0 && !loadout.triggered.empty()) {
+            cooling /= std::max(0.1, perk_handling(loadout, state, i).reload);
+        }
         w.heat = float(std::max(0.0, w.heat - def->heat_recover_rate * cooling * dt));
         if (w.overheated && w.heat <= def->heat_threshold) {
             w.overheated = false;

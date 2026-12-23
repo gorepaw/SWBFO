@@ -196,8 +196,10 @@ inline constexpr double heat_converted_threshold = 0.25;
 // modules and ammo, ClipMult on a gun run on heat, a slice, a trainer
 // perk's lasting heat cut), it fires at most this many times its stock shots
 // from cold before it overheats (WeaponDef::heat_shots_cap; bug report 213:
-// stacked cuts gave some guns endless fire). A stance's or a moment's perk
-// (Overwatch, Dead Man's Draw) works on top, while it lasts. ASSUMPTION: the
+// stacked cuts gave some guns endless fire), and keeps up at most this many
+// times its stock shots a second on heat (WeaponDef::heat_rate_cap: a
+// quicker reload cools it faster). A stance's or a moment's perk (Overwatch,
+// Dead Man's Draw, Last Stand) works on top, while it lasts. ASSUMPTION: the
 // owner may move it.
 inline constexpr double max_heat_shots_gain = 1.5;
 std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name);

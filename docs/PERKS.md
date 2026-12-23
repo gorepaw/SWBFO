@@ -136,7 +136,7 @@ SWG's Commando taught demolitions; here it's its own line, taught by the Heavy W
 | 25 | **Anchor**: crouched, 10% more mitigation and no knockback (T) | **Bulwark**: 20% more shield capacity, recharging 15% slower |
 | 45 | **Blast Padding**: 8% more explosive resistance | **Shoulder Charge**: sprint into an enemy to stagger them for 0.8 s, every 4 s at most (N) |
 | 65 | **Reactive Plating**: 25% of the explosive damage you take refills your shield (N) | **Ablative**: the first hit within 5 s of your shield breaking does half damage (T) |
-| 85 | **Juggernaut**: immune to snares and stagger (N) | **Last Stand**: under 25% health, 20% more mitigation and faster reloads (T) |
+| 85 | **Juggernaut**: immune to snares and stagger (N) | **Last Stand**: under 25% health, 20% more mitigation and faster reloads; a gun on heat clears an overheat in 0.8 of the time (T) |
 
 ### Gathering and crafting
 
@@ -424,7 +424,7 @@ Most of the perks that matter are conditional, so one general system builds them
 | `lethal` | a killing blow | server |
 | `hit_by` | a hit taken (`Resist` is for that hit's type) | server |
 
-While active: `Modifier`, `Weapon` (in the simulation: spread, bloom, heat, reload, recovery, speed, swap), `DamageTaken` (damage taken times this), `Resist`. A stance is active while it holds; anything else for `Duration` s from its trigger, or, for `unhit` and `low_health`, while the condition holds. `OneHit` ends it with the next hit taken; `OncePerLife` lets it fire once a life. `Cooldown` (without `Duration`) is the least time between two triggers.
+While active: `Modifier`, `Weapon` (in the simulation: spread, bloom, heat, reload, recovery, speed, swap; on a gun on heat, reload is how soon an overheat clears, [Weapons](WEAPONS.md), Heat), `DamageTaken` (damage taken times this), `Resist`. A stance is active while it holds; anything else for `Duration` s from its trigger, or, for `unhit` and `low_health`, while the condition holds. `OneHit` ends it with the next hit taken; `OncePerLife` lets it fire once a life. `Cooldown` (without `Duration`) is the least time between two triggers.
 
 At once: `Stamina` (given back), `Shield` (a share of capacity), `Cool` (heat off the weapon; 1 is all), `Reload`, `Recharge` (the shield starts recharging), `Cloak` (s), `Crit` (with `target_low_health`), `TargetModifier` + `TargetDuration` (a debuff on what's hit; a creature only feels slows).
 

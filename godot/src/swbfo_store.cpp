@@ -356,6 +356,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
         ws["rounds_per_clip"] = int64_t(w.rounds_per_clip);
         ws["heat_per_shot"] = w.heat_per_shot;
         ws["heat_shots"] = core::heat_shots_from_cold(w);  // (shots from cold to overheating; 0: never)
+        ws["heat_recovery"] = core::heat_recovery_time(w);  // (s from overheated to firing again)
         ws["reload_time"] = w.reload_time;
         ws["bolt_speed"] = w.bolt_speed;
         ws["bolt_life"] = w.bolt_life;
@@ -1000,6 +1001,7 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
         out["rounds_per_clip"] = int64_t(w.rounds_per_clip);
         out["heat_per_shot"] = w.heat_per_shot;
         out["heat_shots"] = core::heat_shots_from_cold(w);  // (shots from cold to overheating; 0: never)
+        out["heat_recovery"] = core::heat_recovery_time(w);  // (s from overheated to firing again)
         out["reload_time"] = w.reload_time;
         out["bolt_speed"] = w.bolt_speed;
         out["bolt_life"] = w.bolt_life;

@@ -250,6 +250,11 @@ struct WeaponDef {
     // sets it from the weapon's stock numbers (items.h, max_heat_shots_gain);
     // the server's and the store's own builds use it, so it isn't sent.
     double heat_shots_cap = 0;
+    // The most shots a second it may keep up on heat, however it's cooled
+    // (its HeatRecoverRate over its HeatPerShot: heat out matching heat in;
+    // heat_shots_floor; 0: no cap). Set and kept as heat_shots_cap is; a
+    // faster reload's faster cooling counts toward it (apply_heat_recovery).
+    double heat_rate_cap = 0;
     double yaw_spread = 0.225;       // YawSpread, degrees
     double pitch_spread = 0.225;     // PitchSpread, degrees
     double spread_per_shot = 0.75;   // SpreadPerShot, degrees of bloom per shot (ASSUMPTION: added to both)
@@ -495,7 +500,8 @@ inline constexpr int weapon_slots = 3;
 
 // A handling change to a weapon (a profession's perk's), written
 // "spread * 0.97": spread (the cone and its bloom per shot), bloom (only its
-// growth per shot), heat (per shot), reload (its time), recovery (how fast
+// growth per shot), heat (per shot), reload (its time; on a gun on heat, how
+// fast it cools: apply_heat_recovery), recovery (how fast
 // bloom settles, larger is faster), range (how far bolts carry before their
 // damage falls off), body (a hit not in the head), blast (an explosion's
 // radii), blast_damage (its damage), effect (how long its hit effect lasts),
@@ -572,11 +578,22 @@ double heat_for_shots(const WeaponDef& weapon, double shots);
 // never so low it fires more than heat_shots_cap shots from cold (nor
 // higher than it was, for a cut).
 double scaled_heat_per_shot(const WeaponDef& weapon, double mult, bool capped);
-// The least heat a shot may build under its heat_shots_cap (0: no cap).
+// The least heat a shot may build under its heat_shots_cap and its
+// heat_rate_cap (0: no cap).
 double heat_shots_floor(const WeaponDef& weapon);
 // Raises its heat a shot to heat_shots_floor if under it (a slower fire
 // rate cools more between shots).
 void enforce_heat_cap(WeaponDef& weapon);
+// A reload `mult` times as long on a gun on heat (an item's ReloadMult, a
+// slice's Reload, a trainer perk's reload): Battlefront II's reload for a
+// gun on heat is its overheat, so it cools 1/mult as fast. It recovers from
+// an overheat in mult of the time and cools more between bursts, and fires
+// as many shots from cold as before. Within its heat_rate_cap: a quicker
+// reload cools it only as much faster as the cap leaves room for (it never
+// costs shots from cold). A gun with a clip, or without heat, is left alone.
+void apply_heat_recovery(WeaponDef& weapon, double mult);
+// Seconds from overheated to firing again (0: no heat, or it never cools).
+double heat_recovery_time(const WeaponDef& weapon);
 
 // A ShieldScale below 1, Battlefront II's on its shotguns, chaingun and
 // bowcasters (0.25), was made against its droidekas' shields; against the

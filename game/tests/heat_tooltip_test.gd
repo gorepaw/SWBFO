@@ -1,9 +1,12 @@
 # Checks the item tooltip's heat line (bug report 213): a gun on heat shows
-# its shots from cold before it overheats ("Overheats after: N shots"), from
-# the store's resolve_item_stats (core::heat_shots_from_cold), not its heat
-# per shot: the Geonosian Drill (a shotgun) 5 as Battlefront II's clip, 6
-# Exceptional (grade cools it), 7 with a Heat Sink; the E-11 50; Mk never
-# moves it. Needs the built GDExtension.
+# its shots from cold before it overheats and how long an overheat takes to
+# clear ("Overheats after: N shots  (Recovers S s)"), from the store's
+# resolve_item_stats (core::heat_shots_from_cold, core::heat_recovery_time),
+# not its heat per shot: the Geonosian Drill (a shotgun) 5 as Battlefront
+# II's clip, 6 Exceptional (grade cools it), 7 with a Heat Sink; the E-11 50;
+# Mk never moves it. A converted gun recovers in its reload time, and a Power
+# Cell's slower reload (ReloadMult 1.15) slows it as much. Needs the built
+# GDExtension.
 #   godot --headless --path game --script res://tests/heat_tooltip_test.gd
 extends SceneTree
 
@@ -46,15 +49,30 @@ func _initialize() -> void:
 			["wp_rifle_e11", 1, 1, "{}", 50], ["wp_bf2_imp_pistol", 1, 1, "{}", 9]]:
 		var id: String = case[0]
 		var stats: Dictionary = store.resolve_item_stats(id, case[1], case[2], case[3])
+		var recovery := float(stats.get("heat_recovery", 0.0))
 		_check(int(stats.get("heat_shots", -1)) == int(case[4]),
 				"%s grade %d Mk %d %s: %d shots from cold (got %d)" % [id, case[1], case[2], case[3], case[4],
 				int(stats.get("heat_shots", -1))])
+		_check(recovery > 0, "%s recovers from an overheat (%.2f s)" % [id, recovery])
 		if not defs.has(id):
 			_check(false, id + " is in the catalog")
 			continue
 		var line := _heat_line(ItemTooltip.build_lines(defs[id], {"grade": case[1], "mark": case[2],
 				"color_json": case[3]}, store))
-		_check(line == "Overheats after: %d shots" % case[4], "%s's tooltip says \"%s\"" % [id, line])
+		_check(line == "Overheats after: %d shots  (Recovers %.1f s)" % [case[4], recovery],
+				"%s's tooltip says \"%s\"" % [id, line])
+
+	# A converted gun (the drill, the E-11) clears an overheat in its reload
+	# time; a Power Cell's slower reload slows that by its 15%.
+	for id: String in ["wp_rifle_geo_drill", "wp_rifle_e11"]:
+		var plain: Dictionary = store.resolve_item_stats(id, 1, 1, "{}")
+		var cell: Dictionary = store.resolve_item_stats(id, 1, 1, "{\"mods\":\"mod_power_cell\"}")
+		var reload := float(plain.get("reload_time", 0.0))
+		var recovery := float(plain.get("heat_recovery", 0.0))
+		_check(reload > 0 and absf(recovery - reload) < 0.01,
+				"%s recovers in its reload time (%.2f s; reload %.2f s)" % [id, recovery, reload])
+		var slower := float(cell.get("heat_recovery", 0.0)) / maxf(0.001, recovery)
+		_check(absf(slower - 1.15) < 0.01, "%s with a Power Cell recovers x%.3f as long (x1.15)" % [id, slower])
 
 	print("heat_tooltip_test: %s" % ("all passed" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed > 0 else 0)

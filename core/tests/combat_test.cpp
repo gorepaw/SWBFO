@@ -155,23 +155,30 @@ void test_heat() {
 struct HeatRun {
     int cold = 0;
     double sustained = 0;
+    int lockout = 0;  // ticks from the shot that first overheats it to the next
 };
 
-HeatRun run_heat(WeaponDef w) {
+// (perks: triggered perks held active throughout, Last Stand's way.)
+HeatRun run_heat(WeaponDef w, const std::vector<TriggeredPerk>& perks = {}) {
     Loadout loadout;
     w.ammo = 0;  // (unlimited, as out in the world)
     w.ammo_class = AmmoClass::none;
     loadout.weapons = {};
     loadout.weapons[0] = w;
+    loadout.triggered = perks;
     MoveState state;
     reset_loadout(state, loadout, stats_for(loadout));
+    for (size_t i = 0; i < perks.size(); ++i) state.perk_time[i] = 1000;
     uint32_t sequence = 0;
     HeatRun run;
     int shots = 0;
     constexpr int minute = 60 * 30;
+    int overheated_at = -1;
     for (int i = 0; i < minute; ++i) {
-        shots += hold(state, loadout, MoveInput::fire, 1, sequence);
-        if (run.cold == 0 && state.combat.weapons[0].overheated) run.cold = shots;
+        const int fired = hold(state, loadout, MoveInput::fire, 1, sequence);
+        shots += fired;
+        if (fired > 0 && overheated_at >= 0 && run.lockout == 0) run.lockout = i - overheated_at;
+        if (run.cold == 0 && state.combat.weapons[0].overheated) run.cold = shots, overheated_at = i;
     }
     run.sustained = shots / 60.0;
     return run;
@@ -2449,7 +2456,7 @@ void test_heat_progression() {
     const std::array<std::string, 4> module_sets{"", "mod_heat_sink,mod_heat_sink", "mod_power_cell,mod_power_cell",
                                                  "mod_heat_sink,mod_power_cell"};
     const std::array<std::string, 2> ammos{"", "ammo_cryo_standard"};
-    const std::array<std::string, 3> slices{"", "slice_overclock", "slice_long_coil"};
+    const std::array<std::string, 4> slices{"", "slice_overclock", "slice_long_coil", "slice_quick_mag"};
     const std::array<ItemGrade, 3> grades{ItemGrade::flawed, ItemGrade::standard, ItemGrade::exceptional};
     struct Worst {
         int guns = 0;
@@ -2533,9 +2540,128 @@ void test_heat_progression() {
     CHECK(endless == 0 && over_cap == 0 && too_fast == 0 && mk_moves == 0);
 }
 
+// A quicker reload on a gun on heat: Battlefront II's reload for a gun on
+// heat is its overheat, so the Quick-Release Power Cell slice (Reload 0.8,
+// a Master Slicer's 0.7), a Power Cell module (ReloadMult 1.15) and Last
+// Stand's moment (reload x0.8) change how fast it cools. It fires as many
+// shots from cold (a Power Cell's clip still adds to a converted gun's),
+// clears an overheat in that much of the time, and keeps up more over a
+// minute, within the heat caps (Last Stand on top while it lasts).
+void test_heat_recovery() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini")) {
+        std::printf("heat recovery: run from the repo root\n");
+        CHECK(false);
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini", "game/imported_assets/items");
+    ProfessionBook book;
+    book.load("game/professions/professions.ini");
+    SpecialistBook specialists;
+    specialists.load("game/professions/specialists.ini");
+    const SliceDef* quick = specialists.slice("slice_quick_mag");
+    std::optional<TriggeredPerk> last_stand;
+    for (const ProfessionDef& p : book.all()) {
+        for (const ProfessionPerkDef& perk : p.perks) {
+            if (perk.id == "heavy_last_stand" && perk.trigger) {
+                last_stand = *perk.trigger;
+                last_stand->weapons = perk.perk.weapons;
+            }
+        }
+    }
+    CHECK(quick != nullptr && quick->reload < 1 && last_stand && !last_stand->weapons.empty());
+    if (quick == nullptr || !last_stand) return;
+    // Standard, Mk I, with modules.
+    const auto build = [&](const char* id, const std::string& mods) -> std::optional<WeaponDef> {
+        const ItemDef* def = catalog.find(id);
+        if (def == nullptr) return std::nullopt;
+        ItemInstance inst{1, 1, id, ItemGrade::standard, "", mods.empty() ? "{}" : "{\"mods\":\"" + mods + "\"}", 1, 1};
+        return catalog.resolve_weapon(catalog.tuned(*def, inst), ItemGrade::standard, 1);
+    };
+    std::printf("heat recovery (shots from cold, s to clear an overheat, shots a second over a minute):\n");
+    std::printf("  %-24s %-18s | %-18s | %-18s | %-18s | %s\n", "", "plain", "Quick-Release", "Master Slicer's", "Last Stand",
+                "Power Cell");
+    int guns = 0;
+    for (const char* id : {"wp_rifle_geo_drill", "wp_bf2_imp_shotgun", "wp_rifle_e11", "wp_bf2_imp_sniper_rifle",
+                           "wp_pistol_dl44", "wp_bf2_imp_pistol", "wp_pistol_cdef", "wp_rifle_beam"}) {
+        const std::optional<WeaponDef> plain = build(id, "");
+        if (!plain || plain->heat_per_shot <= 0 || plain->rounds_per_clip > 0) continue;
+        const HeatRun p = run_heat(*plain);
+        if (p.cold == 0) continue;
+        ++guns;
+        const double recovery = heat_recovery_time(*plain);
+        std::printf("  %-24s %3d %4.2fs %5.2f/s", id, p.cold, recovery, p.sustained);
+        // The slice, at its own strength and a Master Slicer's.
+        for (const double power : {1.0, 1.5}) {
+            WeaponDef q = *plain;
+            apply_slice(q, scaled_slice(*quick, power));
+            const double mult = 1.0 + (quick->reload - 1.0) * power;
+            const HeatRun r = run_heat(q);
+            const double ratio = heat_recovery_time(q) / recovery;
+            // (At its heat_rate_cap it cools only as much faster as that leaves room for.)
+            const bool capped = ratio > mult + 0.005;
+            std::printf(" | %3d %4.2fs %5.2f/s%s", r.cold, heat_recovery_time(q), r.sustained, capped ? "*" : " ");
+            CHECK(ratio > mult - 0.005 && ratio < 1);           // an overheat clears in that much of the time...
+            CHECK(!capped || q.heat_recover_rate / q.heat_per_shot > q.heat_rate_cap * 0.98);  // ...or the cap's
+            CHECK(r.cold == p.cold);                            // as many shots from cold
+            CHECK(r.lockout < p.lockout && r.lockout <= int(std::ceil(p.lockout * ratio)) + 1);
+            CHECK(r.sustained > p.sustained);                   // it keeps up more...
+            CHECK(r.sustained <= p.sustained * max_heat_shots_gain + 0.02);  // ...within the cap
+        }
+        // Last Stand: an overheat clears in 0.8 of the time while it lasts.
+        {
+            const HeatRun r = run_heat(*plain, {*last_stand});
+            std::printf(" | %3d %4.2fs %5.2f/s ", r.cold, recovery * 0.8, r.sustained);
+            CHECK(r.cold == p.cold && r.sustained > p.sustained);
+            CHECK(r.lockout < p.lockout && r.lockout <= int(std::ceil(p.lockout * 0.8)) + 1);
+        }
+        // A Power Cell's slower reload: an overheat takes 15% longer to clear.
+        if (const std::optional<WeaponDef> cell = build(id, "mod_power_cell")) {
+            const HeatRun r = run_heat(*cell);
+            std::printf(" | %3d %4.2fs %5.2f/s", r.cold, heat_recovery_time(*cell), r.sustained);
+            CHECK(std::abs(heat_recovery_time(*cell) / recovery - 1.15) < 0.005);
+            CHECK(r.cold >= p.cold);
+        }
+        std::printf("\n");
+    }
+    CHECK(guns >= 6);
+
+    // A quicker reload never lifts a gun past either cap, nor costs it shots
+    // from cold: a native pistol cut to its shots cap, then the strongest
+    // reload there is (it cools only as much faster as the rate cap allows),
+    // then cut again (held at the cap).
+    {
+        WeaponDef pistol;
+        pistol.rounds_per_clip = 0;
+        pistol.shot_delay = 0.2;
+        pistol.heat_recover_rate = 0.3;
+        pistol.heat_threshold = 0.25;
+        pistol.heat_per_shot = heat_for_shots(pistol, 9);
+        const HeatRun stock = run_heat(pistol);
+        pistol.heat_shots_cap = heat_shots_exact(pistol) * max_heat_shots_gain;
+        pistol.heat_rate_cap = max_heat_shots_gain * pistol.heat_recover_rate / pistol.heat_per_shot;
+        pistol.heat_per_shot = scaled_heat_per_shot(pistol, 0.1, true);  // (cut to its shots cap)
+        const HeatRun cut = run_heat(pistol);
+        apply_heat_recovery(pistol, 0.25);
+        const HeatRun quicker = run_heat(pistol);
+        pistol.heat_per_shot = scaled_heat_per_shot(pistol, 0.1, true);
+        const HeatRun again = run_heat(pistol);
+        std::printf("heat recovery: a pistol at both caps: %d / %.2f, cut %d / %.2f, quicker %d / %.2f, cut again %d / %.2f\n",
+                    stock.cold, stock.sustained, cut.cold, cut.sustained, quicker.cold, quicker.sustained, again.cold,
+                    again.sustained);
+        CHECK(quicker.cold == cut.cold && quicker.sustained > cut.sustained && quicker.lockout < cut.lockout);
+        for (const HeatRun& r : {cut, quicker, again}) {
+            CHECK(r.cold > 0 && r.cold <= int(std::ceil(stock.cold * max_heat_shots_gain)));
+            CHECK(r.sustained <= stock.sustained * max_heat_shots_gain + 0.02);
+        }
+        CHECK(pistol.heat_recover_rate / pistol.heat_per_shot <= pistol.heat_rate_cap * 1.0001);
+    }
+}
+
 int main() {
     test_fire_rates();
     test_heat_progression();
+    test_heat_recovery();
     test_server_overheat_lockout();
     test_overheat_lockout();
     test_open_world_npc_ranged_damage();

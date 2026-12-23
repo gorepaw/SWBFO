@@ -216,11 +216,13 @@ Every gun but the heavy weapons and tacticals runs on heat, as Battlefront II's 
 - **Guns that had a clip in Battlefront II** (rifles, carbines, snipers, shotguns) have it turned into heat (`resolve_weapon`): a cold gun fires exactly its clip's shots non-stop before it overheats (the shotgun 5, the E-11 50, the sniper rifle 8), and cools from overheated to its threshold (0.25) in its reload time. Heat drains while firing, so bursts after the first are shorter (the shotgun's 3), and short bursts last longer. A shotgun's 8 pellets are one shot's heat.
 - **Net heat.** Firing non-stop, a gun cools a little between shots, so each shot really adds its heat less that (its net heat). A rifle's net heat is only a fifth of its heat per shot. Every heat cut (an item's `HeatMult`, a Heat Sink, Cryo ammo, its grade, a slice, Cool Running, Overwatch) multiplies the net heat, not the heat per shot. Until bug report 213 they cut the whole, so a fifth off (one Heat Sink on an Exceptional E-11, two on a shotgun) left no net heat and the gun never overheated.
 - **The cap.** However it's cooled, a gun fires at most 1.5x its stock shots from cold before it overheats (`max_heat_shots_gain`, items.h): an item's `HeatMult`, its grade, `ClipMult` on a gun on heat, its modules and ammo, its slice and its trainer perks all count toward it. Over a minute of non-stop fire that's at most 1.5x its stock rate, and much less for guns that fire long and cool fast (a rifle +8 to 12%, a shotgun or sniper rifle +8 to 10%, a beam +14%, a pistol up to +40%). Overwatch and Dead Man's Draw work on top while they last. Mk changes damage only, never heat. ASSUMPTION: 1.5x is our pick; the owner may move it.
+- **A reload on a gun on heat.** Battlefront II's reload for a gun on heat is its overheat, so a reload change works on that (`apply_heat_recovery`, loadout.h). A reload time x0.8 cools the gun 1.25x as fast: an overheat clears in 0.8 of the time and it cools more between bursts. Its heat a shot rises to match, so it still fires as many shots from cold. That covers the Quick-Release Power Cell slice (Reload 0.8; a Master Slicer's 0.7), a Power Cell module's slower reload (ReloadMult 1.15: an overheat takes 15% longer to clear) and any trainer perk's lasting `reload`. Last Stand (reload x0.8 under 25% health) clears an overheat in 0.8 of the time while it lasts, on top of the caps. It doesn't speed the cooling between shots, because without its heat a shot rescaled, the converted guns would be left no net heat. Until bug report 213's follow-up a reload change did nothing on a gun on heat, except an item's on a converted gun (a Power Cell's), whose reload time becomes its cooling.
+- **The rate cap.** Cooling faster, a gun keeps up more shots a second, so the cap covers that too. On heat a gun keeps up at most 1.5x its stock rate (its recover rate over its heat a shot, `heat_rate_cap`). A quicker reload cools a gun at the cap only as much faster as the cap leaves room for, and never costs it shots from cold. The CDEF pistol, already at its shots cap, clears an overheat in 2.13 s with the slice (a Master Slicer's too), not 2.0 or 1.75. No build without a reload bonus reaches it, so nothing else changed.
 - **Heat off.** A perk that takes heat off (Rhythm's 0.03 a hit, Deadeye's all of it, Overclock's vent) takes it off, but an overheated gun still fires again only at its threshold. Before bug report 213 any heat off ended the lockout, so a rifle with Rhythm whose bolts kept landing never stopped.
-- **The tooltip** shows a gun on heat's shots from cold before it overheats.
+- **The tooltip** shows a gun on heat's shots from cold before it overheats and how long an overheat takes to clear: `Overheats after: 50 shots  (Recovers 1.5 s)`, longer with a Power Cell. The item tooltip leaves slices out; the slice's own description says what it does on heat.
 - **Ships' guns** follow the same rules: a Weapon or Turret part's heat changes the net heat, within the same cap ([Ships](SHIPS.md), Heat).
 
-`combat_test` (`test_heat_progression`) fires every gun on heat in the catalog for a minute at every grade, with two Heat Sinks or Power Cells, Cryo ammo, every lasting perk of its profession and a Master Slicer's slice, and checks that it overheats, within the cap, and that Mk doesn't move heat. It prints the table.
+`combat_test` (`test_heat_progression`) fires every gun on heat in the catalog for a minute at every grade, with two Heat Sinks or Power Cells, Cryo ammo, every lasting perk of its profession and a Master Slicer's slice (Overclocked Cycler, Long Coil or Quick-Release). It checks that the gun overheats, stays within the cap, and that Mk doesn't move heat, and prints the table.
 
 | Shots from cold / shots a second over a minute | Standard | Exceptional | + Heat Sink | + 2 Heat Sinks, Cryo | + every perk, Long Coil |
 |---|---|---|---|---|---|
@@ -229,6 +231,19 @@ Every gun but the heavy weapons and tacticals runs on heat, as Battlefront II's 
 | Sniper rifle | 8 / 1.03 | 9 / 1.03 | 11 / 1.08 | 12 / 1.08 | 12 / 1.00 |
 | DL-44, Battlefront's pistol | 9 / 1.90 | 9 / 1.90 | 12 / 2.28 | 14 / 2.48 | 14 / 2.38 |
 | Beam rifle (its HeatMult 1.2) | 111 / 12.2 | 119 / 12.5 | 149 / 13.6 | 199 / 14.7 | 199 / 14.1 |
+
+`test_heat_recovery` checks reload changes on the same guns (Standard, Mk I) and prints this table:
+
+| Shots from cold, s to clear an overheat, shots a second over a minute | Plain | Quick-Release | Master Slicer's Quick-Release | Last Stand | Power Cell |
+|---|---|---|---|---|---|
+| Shotgun (Geonosian Drill, Battlefront's) | 5, 1.75 s, 0.82 | 5, 1.40 s, 0.88 | 5, 1.23 s, 0.92 | 5, 1.40 s, 0.88 | 7, 2.01 s, 0.82 |
+| E-11 | 50, 1.50 s, 5.05 | 50, 1.20 s, 5.27 | 50, 1.05 s, 5.28 | 50, 1.20 s, 5.27 | 65, 1.72 s, 5.17 |
+| Sniper rifle | 8, 2.00 s, 1.03 | 8, 1.60 s, 1.05 | 8, 1.40 s, 1.10 | 8, 1.60 s, 1.08 | 10, 2.30 s, 1.00 |
+| DL-44, Battlefront's pistol | 9, 2.50 s, 1.90 | 9, 2.00 s, 2.25 | 9, 1.75 s, 2.40 | 9, 2.00 s, 2.25 | 9, 2.88 s, 1.78 |
+| CDEF pistol (at its shots cap) | 14, 2.50 s, 2.48 | 14, 2.13 s, 2.58 (rate cap) | 14, 2.13 s, 2.58 (rate cap) | 14, 2.00 s, 2.80 | 14, 2.88 s, 2.30 |
+| Beam rifle | 111, 3.20 s, 12.2 | 111, 2.56 s, 13.3 | 111, 2.24 s, 14.0 | 111, 2.56 s, 13.3 | 111, 3.68 s, 11.5 |
+
+A rifle gains little over a minute (+4 to 5%): it fires long between overheats, and with its heat a shot raised to keep 50 shots from cold, it gets fewer shots from its threshold. A pistol gains most (+18 to 26%). OPEN: a Power Cell's clip doesn't work on a gun that was on heat in Battlefront II (pistols, beams), so there it's only a slower reload and 2% less damage.
 
 Every Mk from I to X gives the same numbers. Battlefront II's own: the shotgun 5 shots then a 1.75 s reload (about 0.74 to 0.87 a second), the E-11 50 then 1.5 s (5.1 a second), the sniper rifle 8 then 2 s (0.95 a second), the pistol 9 before it overheats, the chaingun 133 (6.6 s) before it overheats and 3.2 s to cool. Ours fire the same: the chaingun's stock beams 133 shots from cold, 12.9 a second over a minute.
 
