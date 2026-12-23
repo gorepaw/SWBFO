@@ -47,9 +47,11 @@ const ALLY_REACH := 40.0
 const ALLY_STICK_MIN := 2.5
 const ALLY_STICK_SLOPE := 0.18
 const BOOK_PATH := "professions/specialists.ini"
-# Profession levels from experience: professions.ini's [curve] (Base 100, PerLevel 15).
-const CURVE_BASE := 100
-const CURVE_PER_LEVEL := 15
+# Profession levels from experience come from professions.ini's [curve], through
+# a SwbfoCharacterStore that has loaded it (game_session sets it). A copy of the
+# curve kept here went stale when the curve was lengthened 8x and showed level 25
+# as about 77; with no store (tools, tests) every profession reads level 1.
+var professions_store: Object = null
 
 signal screen_opened
 signal screen_closed
@@ -248,14 +250,9 @@ func _say(text: String) -> void:
 
 
 func _level_for(xp: int) -> int:
-	var level := 1
-	var need := CURVE_BASE
-	var left := xp
-	while level < 100 and left >= need:
-		left -= need
-		level += 1
-		need = CURVE_BASE + CURVE_PER_LEVEL * (level - 1)
-	return level
+	if professions_store == null:
+		return 1
+	return int(professions_store.profession_level(xp).get("level", 1))
 
 
 func _levels(client: Object) -> Dictionary:

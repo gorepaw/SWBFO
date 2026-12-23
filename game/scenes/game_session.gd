@@ -5365,6 +5365,8 @@ func _setup_scene() -> void:
 		if FileAccess.file_exists(_os_path("professions/professions.ini")) \
 				and _catalog_store.load_professions(_os_path("professions/professions.ini")) == OK:
 			_hub_ui.set_professions(_catalog_store.get_professions(), _catalog_store)
+			if _specialist_ui != null:
+				_specialist_ui.professions_store = _catalog_store  # (the datapad's and bazaar's levels)
 		if FileAccess.file_exists(_os_path("crafting/resources.ini")) \
 				and FileAccess.file_exists(_os_path("crafting/schematics.ini")) \
 				and _catalog_store.load_crafting(_os_path("crafting/resources.ini"), _os_path("crafting/schematics.ini")) == OK:
