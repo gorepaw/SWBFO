@@ -218,6 +218,7 @@ Every gun but the heavy weapons and tacticals runs on heat, as Battlefront II's 
 - **The cap.** However it's cooled, a gun fires at most 1.5x its stock shots from cold before it overheats (`max_heat_shots_gain`, items.h): an item's `HeatMult`, its grade, `ClipMult` on a gun on heat, its modules and ammo, its slice and its trainer perks all count toward it. Over a minute of non-stop fire that's at most 1.5x its stock rate, and much less for guns that fire long and cool fast (a rifle +8 to 12%, a shotgun or sniper rifle +8 to 10%, a beam +14%, a pistol up to +40%). Overwatch and Dead Man's Draw work on top while they last. Mk changes damage only, never heat. ASSUMPTION: 1.5x is our pick; the owner may move it.
 - **Heat off.** A perk that takes heat off (Rhythm's 0.03 a hit, Deadeye's all of it, Overclock's vent) takes it off, but an overheated gun still fires again only at its threshold. Before bug report 213 any heat off ended the lockout, so a rifle with Rhythm whose bolts kept landing never stopped.
 - **The tooltip** shows a gun on heat's shots from cold before it overheats.
+- **Ships' guns** follow the same rules: a Weapon or Turret part's heat changes the net heat, within the same cap ([Ships](SHIPS.md), Heat).
 
 `combat_test` (`test_heat_progression`) fires every gun on heat in the catalog for a minute at every grade, with two Heat Sinks or Power Cells, Cryo ammo, every lasting perk of its profession and a Master Slicer's slice, and checks that it overheats, within the cap, and that Mk doesn't move heat. It prints the table.
 

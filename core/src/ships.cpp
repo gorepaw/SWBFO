@@ -53,6 +53,19 @@ void combine(ShipMods& into, const ShipMods& part) {
     into.ordnance = into.ordnance || part.ordnance;
 }
 
+// A ship gun's fire rate and heat from its parts, by an item's rules (bug
+// report 213, loadout.h): its rate first, then a heat change scales only the
+// heat it builds beyond what it cools between shots, and however cooled it
+// fires at most max_heat_shots_gain times the stock gun's shots from cold
+// before it overheats (a slower rate cools more between shots too).
+void tune_ship_gun(WeaponDef& gun, double fire_rate, double heat) {
+    const double stock_shots = heat_shots_exact(gun);
+    gun.heat_shots_cap = stock_shots > 0 ? stock_shots * max_heat_shots_gain : 0;
+    gun.shot_delay /= std::max(0.1, fire_rate);
+    enforce_heat_cap(gun);
+    gun.heat_per_shot = scaled_heat_per_shot(gun, heat, true);
+}
+
 std::string clean_name(std::string_view name, int slot) {
     std::string out;
     for (char c : name) {
@@ -334,8 +347,7 @@ VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& m) {
     } else if (guns) {
         guns->damage *= m.damage;
         guns->explosion_damage *= m.damage;
-        guns->shot_delay /= std::max(0.1, m.fire_rate);
-        guns->heat_per_shot *= m.heat;
+        tune_ship_gun(*guns, m.fire_rate, m.heat);
     }
     auto& ordnance = c.loadout.weapons[1];
     if (!m.ordnance) {
@@ -352,8 +364,7 @@ VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& m) {
             if (!gun) continue;
             gun->damage *= m.turret_damage;
             gun->explosion_damage *= m.turret_damage;
-            gun->shot_delay /= std::max(0.1, m.turret_fire_rate);
-            gun->heat_per_shot *= m.turret_heat;
+            tune_ship_gun(*gun, m.turret_fire_rate, m.turret_heat);
         }
     }
     return c;

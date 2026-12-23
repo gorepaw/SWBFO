@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "swbfo/core/client.h"
+#include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/heightfield.h"
@@ -1172,6 +1174,156 @@ void test_ship_catalog() {
     }
 }
 
+// A ship gun fired non-stop from cold for a minute: shots before it first
+// overheats (0: never), and shots a second over the minute.
+struct ShipHeatRun {
+    int cold = 0;
+    double sustained = 0;
+};
+
+ShipHeatRun run_ship_gun(WeaponDef w) {
+    w.ammo = 0;
+    w.ammo_class = AmmoClass::none;
+    w.rounds_per_clip = 0;
+    Loadout loadout;
+    loadout.weapons = {};
+    loadout.weapons[0] = w;
+    MoveState state;
+    reset_loadout(state, loadout, stats_for(loadout));
+    ShipHeatRun run;
+    int shots = 0;
+    for (uint32_t i = 0; i < 60 * 30; ++i) {
+        MoveInput input;
+        input.sequence = i + 1;
+        input.buttons = MoveInput::fire;
+        shots += simulate_weapons(state, input, loadout, 1.0 / 30) ? 1 : 0;
+        if (run.cold == 0 && state.combat.weapons[0].overheated) run.cold = shots;
+    }
+    run.sustained = shots / 60.0;
+    return run;
+}
+
+// Every starship's guns, pilot's and gunners', with every weapon and turret
+// part at every grade, and with two parts that cut heat as far as any might
+// (half the heat, a slower or faster fire rate, at Legendary): a gun that
+// overheats stock still does, after at most max_heat_shots_gain (1.5) times
+// its stock shots from cold, and over a minute fires no faster than its
+// rate change allows past that (bug report 213, as an item's: combat_test's
+// test_heat_progression). A part's heat cut scales only the net heat, what a
+// shot adds beyond what the gun cools between shots; cutting the whole, a
+// fifth off a TIE's cannons left it none.
+void test_ship_heat() {
+    const std::filesystem::path game = game_dir();
+    const std::filesystem::path vehicles = game.empty() ? std::filesystem::path{} : world_ships_dir(game / "vehicles");
+    if (game.empty() || !std::filesystem::exists(vehicles / "all_fly_xwing_sc" / "all_fly_xwing_sc.ini")) {
+        std::printf("ship heat: no game or exported ships (tools/assets/rebuild_imported_assets.py)\n");
+        CHECK(false);
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load(game / "items" / "swg_catalog.ini");
+    std::vector<ItemDef> parts;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind == ItemKind::ship_part && (def.slot == "weapon" || def.slot == "turret")) parts.push_back(def);
+    }
+    for (const double rate : {0.7, 1.3}) {  // (no part in the catalog cuts heat yet)
+        for (const char* slot : {"weapon", "turret"}) {
+            ItemDef cut;
+            cut.id = std::format("test_{}_heat_cut_{}", slot, rate);
+            cut.kind = ItemKind::ship_part;
+            cut.slot = slot;
+            (cut.slot == "weapon" ? cut.ship.heat : cut.ship.turret_heat) = 0.5;
+            (cut.slot == "weapon" ? cut.ship.fire_rate : cut.ship.turret_fire_rate) = rate;
+            parts.push_back(cut);
+        }
+    }
+    const size_t catalog_parts = parts.size();
+    CHECK(catalog_parts >= 4);
+    int checked = 0, endless = 0, over_cap = 0, too_fast = 0, was_endless = 0;
+    std::printf("ship heat (shots from cold / shots a second over a minute; was: cutting the whole heat):\n");
+    for (const VehicleClass& base : load_world_ships(vehicles)) {
+        const VehicleClass stock_class = derive_ship_class(base, quantize_ship_mods(stock_ship_mods()));
+        // Its guns: the pilot's (seat 0), then each gunner's.
+        std::vector<std::pair<int, int>> guns;  // seat, slot
+        if (stock_class.loadout.weapons[0]) guns.emplace_back(0, 0);
+        for (size_t seat = 0; seat < stock_class.seats.size(); ++seat) {
+            for (int slot = 0; slot < weapon_slots; ++slot) {
+                if (stock_class.seats[seat].loadout.weapons[size_t(slot)]) guns.emplace_back(int(seat) + 1, slot);
+            }
+        }
+        const auto gun_of = [](const VehicleClass& c, std::pair<int, int> at) -> const WeaponDef& {
+            return at.first == 0 ? *c.loadout.weapons[0] : *c.seats[size_t(at.first - 1)].loadout.weapons[size_t(at.second)];
+        };
+        for (const auto at : guns) {
+            const WeaponDef& stock_gun = gun_of(stock_class, at);
+            if (stock_gun.heat_per_shot <= 0) continue;
+            const ShipHeatRun stock = run_ship_gun(stock_gun);
+            if (stock.cold == 0) continue;  // (never overheats firing non-stop, as in Battlefront II)
+            ShipHeatRun worst_cold = stock, worst_rate = stock, worst_was = stock;
+            double rate_allow = 1;
+            std::string standard;  // each catalog part's at Standard
+            for (size_t p = 0; p < parts.size(); ++p) {
+                const ItemDef& part = parts[p];
+                if ((part.slot == "weapon") != (at.first == 0)) continue;  // a pilot's guns take a weapon part, gunners' a turret part
+                for (const ItemGrade grade : {ItemGrade::flawed, ItemGrade::standard, ItemGrade::fine, ItemGrade::exceptional,
+                                              ItemGrade::legendary}) {
+                    const ItemInstance inst{.id = 1, .def_id = part.id, .grade = grade};
+                    const ShipMods pm = ship_part_mods(part, inst);
+                    ShipMods m = stock_ship_mods();
+                    m.fire_rate = pm.fire_rate;
+                    m.heat = pm.heat;
+                    m.turret_fire_rate = pm.turret_fire_rate;
+                    m.turret_heat = pm.turret_heat;
+                    m = quantize_ship_mods(m);
+                    const WeaponDef w = gun_of(derive_ship_class(base, m), at);
+                    const ShipHeatRun r = run_ship_gun(w);
+                    ++checked;
+                    // Before: the rate changed and the whole heat a shot cut.
+                    WeaponDef was = stock_gun;
+                    was.shot_delay /= std::max(0.1, at.first == 0 ? m.fire_rate : m.turret_fire_rate);
+                    was.heat_per_shot *= at.first == 0 ? m.heat : m.turret_heat;
+                    const ShipHeatRun before = run_ship_gun(was);
+                    // Never overheating but firing no faster than the stock gun
+                    // overheating (so slow it cools a whole overheat between
+                    // shots: a gunship's ball turret at 0.7x) isn't endless.
+                    const bool stops = r.cold > 0 || r.sustained <= stock.sustained + 1e-9;
+                    const bool stopped = before.cold > 0 || before.sustained <= stock.sustained + 1e-9;
+                    if (!stopped) ++was_endless;
+                    if (!stopped || (before.cold > worst_was.cold && worst_was.cold < (1 << 20))) {
+                        worst_was = stopped ? before : ShipHeatRun{1 << 20, before.sustained};
+                    }
+                    if (p < catalog_parts && grade == ItemGrade::standard) {
+                        const auto shots = [](const ShipHeatRun& x) { return x.cold == 0 ? std::string("-") : std::to_string(x.cold); };
+                        standard += std::format(" | {} {}/{:.2f} (was {}/{:.2f})", part.id, shots(r), r.sustained, shots(before),
+                                                before.sustained);
+                    }
+                    if (!stops) {
+                        ++endless;
+                        std::printf("  ENDLESS: %s %s %s\n", base.name.c_str(), part.id.c_str(), std::string(item_grade_name(grade)).c_str());
+                    }
+                    if (!stops || r.cold > worst_cold.cold) worst_cold = stops ? r : ShipHeatRun{1 << 20, r.sustained};
+                    const double rate = full_rate_shot_time(stock_gun) / full_rate_shot_time(w);
+                    if (r.sustained / std::max(1.0, rate) > worst_rate.sustained / std::max(1.0, rate_allow)) {
+                        worst_rate = r;
+                        rate_allow = rate;
+                    }
+                }
+            }
+            const bool over = worst_cold.cold > std::ceil(stock.cold * max_heat_shots_gain) + 1;
+            const bool fast = worst_rate.sustained / stock.sustained / std::max(1.0, rate_allow) > max_heat_shots_gain + 0.02;
+            over_cap += over;
+            too_fast += fast;
+            const std::string was_cold = worst_was.cold >= (1 << 20) ? std::string("never") : std::to_string(worst_was.cold);
+            std::printf("  %-28s %-34s stock %d/%.2f%s | most cooled %d/%.2f (was %s)%s\n", base.name.c_str(),
+                        stock_gun.name.c_str(), stock.cold, stock.sustained, standard.c_str(), worst_cold.cold,
+                        worst_rate.sustained, was_cold.c_str(), over || fast ? "  <-- over" : "");
+        }
+    }
+    std::printf("ship heat: %d builds, %d endless (%d cutting the whole heat), %d over the shots cap, %d too fast sustained\n",
+                checked, endless, was_endless, over_cap, too_fast);
+    CHECK(checked > 100 && endless == 0 && over_cap == 0 && too_fast == 0);
+}
+
 // Bug report 46: a starship's least speed is half Battlefront's, at most 15
 // m/s, and nothing that improves a ship raises it: an engine part at any Mk
 // and grade, every part at its best, a pilot's Hotshot speed, a dearer
@@ -1690,6 +1842,7 @@ int main() {
     swbfo::core::test_ship_loadout_items();
     swbfo::core::test_ship_catalog();
     swbfo::core::test_min_speed();
+    swbfo::core::test_ship_heat();
     swbfo::core::test_hangar_plan();
     swbfo::core::test_summon();
     swbfo::core::test_summon_finds_pad();
