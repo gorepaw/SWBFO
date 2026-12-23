@@ -1355,6 +1355,7 @@ void test_battle_pays_as_earned() {
     p.captures = 2;
     p.profession_xp["rifleman"] = 130;
     take(std::nullopt);
+    p.seconds_alive = 600;  // (took part: below, those who didn't)
     const BattlePay end = take(std::pair{true, false});  // the end: the outcome's share
     const BattleReward whole = compute_battle_reward(true, false, 5, 2);
     const BattleReward left = compute_left_battle_reward(5, 2);
@@ -1364,6 +1365,26 @@ void test_battle_pays_as_earned() {
     CHECK(paid.total == sum);
     CHECK(earned.size() == 2 && earned["rifleman"] == 130 && earned["pilot"] == 15 + 2 * battle_kill_xp * 2);
     CHECK(routed + 2 * battle_kill_xp * 2 == sum.xp);
+
+    // The outcome pays only those who took part (docs/XP_BALANCE.md): 3
+    // minutes alive, and a kill, capture, assist, vehicle or 300 damage.
+    PlayerResult idle;
+    idle.name = "bob";
+    idle.seconds_alive = 1200;
+    BattlePaid idle_paid;
+    CHECK(!took_part(idle) && battle_pay_due(idle, idle_paid, std::pair{true, false}).empty());
+    PlayerResult shooter = idle;
+    shooter.damage = battle_part_damage;
+    BattlePaid shooter_paid;
+    CHECK(took_part(shooter) && battle_pay_due(shooter, shooter_paid, std::pair{true, false}).reward.xp ==
+                                    compute_battle_reward(true, false, 0, 0).xp);
+    PlayerResult brief = shooter;
+    brief.seconds_alive = battle_part_seconds - 1;
+    brief.kills = 2;
+    CHECK(!took_part(brief));
+    PlayerResult helper = idle;
+    helper.assists = 1;
+    CHECK(took_part(helper));
 }
 
 // Bug report 76, through a hub: a queued battle's rewards are saved to the
@@ -1458,8 +1479,13 @@ void test_battle_rewards_saved_as_earned() {
     if (it == result.players.end()) return;
     // (Its reward's share for the rifle they fought with: bug report 85.)
     CHECK(std::find(it->routed.begin(), it->routed.end(), "rifles") != it->routed.end());
-    const BattleReward whole = compute_battle_reward(result.winner == it->team, result.winner < 0, it->kills, it->captures);
+    // (The outcome's share only if they took part: took_part, docs/XP_BALANCE.md.)
+    const BattleReward whole = took_part(*it) ? compute_battle_reward(result.winner == it->team, result.winner < 0,
+                                                                      it->kills, it->captures)
+                                              : compute_left_battle_reward(it->kills, it->captures);
     const auto saved = store.find_by_name("alice");
+    std::printf("hub: alice %.0f s alive, %d assists, %.0f damage: took part %d\n", it->seconds_alive, it->assists,
+                it->damage, took_part(*it));
     std::printf("hub: alice %d kills, %d captures: +%lld Cr, +%lld FP, +%lld XP\n", it->kills, it->captures,
                 (long long)(saved->credits - start->credits), (long long)(saved->faction_points - start->faction_points),
                 (long long)(saved->experience - start->experience));

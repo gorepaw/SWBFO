@@ -1266,6 +1266,34 @@ void test_extraction_rules() {
     run(8.0);
     CHECK(total() == first);
 
+    // Ground tires (docs/XP_BALANCE.md, Surveying): two spots 30 m apart
+    // taken in turns each pay in full 5 times an hour, then 75%, 50%, 25%.
+    CHECK(extract_site_factor(0) == 1.0 && extract_site_factor(4) == 1.0 && extract_site_factor(5) == 0.75 &&
+          extract_site_factor(6) == 0.5 && extract_site_factor(7) == 0.25 && extract_site_factor(20) == 0.25);
+    {
+        const auto dig = [&](Vec3 p) {
+            MoveState s = *server.state_of(client.entity_id());
+            s.position = p;
+            server.set_state(client.entity_id(), s);
+            run(0.3);
+            const int64_t before = total();
+            client.gather_extract(ResourceCategory::mineral);
+            run(7.0);
+            return total() - before;
+        };
+        const Vec3 a{-60, 0, -60}, b{-90, 0, -60};
+        std::vector<int64_t> at_a;
+        for (int i = 0; i < 8; ++i) {
+            at_a.push_back(dig(a));
+            dig(b);
+        }
+        CHECK(at_a[0] > 0);
+        for (int i = 1; i < 5; ++i) CHECK(at_a[size_t(i)] == at_a[0]);
+        CHECK(at_a[5] == std::max<int64_t>(1, std::llround(double(at_a[0]) * 0.75)));
+        CHECK(at_a[6] == std::max<int64_t>(1, std::llround(double(at_a[0]) * 0.5)));
+        CHECK(at_a[7] == std::max<int64_t>(1, std::llround(double(at_a[0]) * 0.25)));
+    }
+
     BuildingCollision pad;
     pad.floors.push_back({{-2, 0, -2}, {2, 0, -2}, {2, 0, 2}});
     world.add_building(pad, {.position = {0, 0, 0}});

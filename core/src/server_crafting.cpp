@@ -597,6 +597,15 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     }
     client.has_extracted = true;
     client.last_extract_site = client.state.position;
+    // The ground here tires (extract_site_factor): this kind taken nearby this hour.
+    const double now = perk_clock();
+    std::erase_if(client.extractions, [&](const Client::Extraction& e) { return now - e.when >= extract_site_window; });
+    const int worked = int(std::count_if(client.extractions.begin(), client.extractions.end(), [&](const Client::Extraction& e) {
+        return e.category == cat &&
+               std::hypot(e.at.x - client.state.position.x, e.at.z - client.state.position.z) < extract_site_radius;
+    }));
+    client.extractions.push_back({client.state.position, cat, now});
+    const double tired = extract_site_factor(worked);
     const std::string prof = cat == ResourceCategory::flora ? "foraging" : "surveying";
     const int lv = profession_level(config_.professions, client.professions, prof);
     const double yield_bonus = 1.0 + double(lv) * 0.01;
@@ -617,6 +626,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     if (const CitySpecialization* spec = specialization_at(client.state.position, "sample_rich")) {
         qty = std::max<int64_t>(1, int64_t(std::llround(double(qty) * (1.0 + spec->value))));
     }
+    if (tired < 1.0) qty = std::max<int64_t>(1, int64_t(std::llround(double(qty) * tired)));
     add_material(client.materials, res->material(), qty);
     std::string extra;
     // Core Sample: a quarter as much of the richest other resource here.
@@ -656,8 +666,9 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    const int64_t xp = int64_t(std::llround(7.5 + conc * 12.5));
+    const int64_t xp = std::max<int64_t>(1, int64_t(std::llround((7.5 + conc * 12.5) * tired)));
     earn_profession_xp(client, prof, xp);
+    if (tired < 1.0) extra += std::format("; this ground is tiring ({}%): move on", int(std::lround(tired * 100)));
     notify(client.entity, std::format("Extracted {}x {} ({}% concentration){}", qty, res->name, int(conc * 100.0), extra));
     quest_event(client, "extract", std::string(resource_category_name(cat)));
     // An artisan terminal's survey mission: this kind, rich enough, far enough out.

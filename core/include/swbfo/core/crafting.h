@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -101,6 +102,17 @@ inline constexpr int64_t dye_cost = 2;
 inline constexpr int64_t dye_xp = 20;
 inline constexpr int64_t dye_master_xp = 10;
 inline constexpr double dye_xp_every = 3600;  // s
+// Ground worked by hand tires (docs/XP_BALANCE.md, Surveying: two sites
+// 25 m apart could be taken in turns forever). Of a resource category, the
+// extractions within extract_site_radius in the last extract_site_window: the
+// first extract_site_full yield and teach in full, then a quarter less each,
+// to a quarter. Each character's own ground (no one tires it for another).
+inline constexpr double extract_site_radius = 25;     // m
+inline constexpr double extract_site_window = 3600;   // s
+inline constexpr int extract_site_full = 5;
+inline constexpr double extract_site_factor(int before) {
+    return before < extract_site_full ? 1.0 : std::max(0.25, 1.0 - 0.25 * double(before - extract_site_full + 1));
+}
 bool dye_values_ok(std::string_view dye);
 
 inline constexpr uint8_t preset_top_mark = 255;

@@ -736,8 +736,9 @@ void GameServer::tally_assist(Client& victim, uint32_t attacker, double amount) 
     // Only a match's deaths earn weapon experience (an open-world player's
     // killed by another earns none), so only a match's are tallied.
     if (!conquest_ || attacker == 0 || attacker == victim.entity || amount <= 0) return;
-    const Client* by = find(attacker);
+    Client* by = find(attacker);
     if (by == nullptr || allied(by->team, victim.team)) return;
+    by->match_damage += amount;  // (toward taking part: took_part)
     victim.assists.hit(attacker, amount, tick_, credit_profession(*by), assist_window_ticks());
 }
 
@@ -2551,6 +2552,12 @@ void GameServer::step() {
         }
     }
     ++tick_;
+    // A match's time alive, toward taking part (took_part).
+    if (conquest_) {
+        for (Client& client : clients_) {
+            if (client.life == Life::alive) client.match_alive_seconds += dt;
+        }
+    }
 
     for (Client& client : clients_) {
         if (client.life != Life::alive) {
@@ -5111,6 +5118,7 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
              victim.assists.assists(attacker, tick_, assist_window_ticks(), victim.stats.max_health)) {
             Client* helper = find(assist.entity);
             if (helper == nullptr || helper == &victim || assist.profession.empty()) continue;
+            ++helper->match_assists;
             earn_profession_xp(*helper, assist.profession, match_assist_profession_xp);
             companion_share_xp(*helper, assist.profession, match_assist_profession_xp, true);
         }
@@ -5321,6 +5329,9 @@ PlayerResult GameServer::player_result(const Client& client) {
     out.best_streak = client.best_streak;
     out.medals = client.medals;
     if (config_.professions != nullptr) out.routed = routed_professions(*config_.professions, lo);
+    out.seconds_alive = client.match_alive_seconds;
+    out.assists = client.match_assists;
+    out.damage = client.match_damage;
     return out;
 }
 

@@ -1008,8 +1008,24 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
                 client.offers.push_back(def->id);
             }
         } else {
-            // A profession's terminal: jobs made for whoever asks.
-            offer_jobs(client, terminal);
+            // A profession's terminal: jobs made for whoever asks, and the same
+            // ones again until the window turns (ServerConfig::job_offer_window).
+            const double span = config_.job_offer_window;
+            const uint64_t window = span > 0 ? uint64_t(double(tick_) / config_.tick_rate / span) : uint64_t(tick_);
+            std::erase_if(client.job_windows,
+                          [&](const Client::JobWindow& w) { return span <= 0 || w.window != window; });
+            const auto kept = std::find_if(client.job_windows.begin(), client.job_windows.end(),
+                                           [&](const Client::JobWindow& w) { return w.terminal == request.target; });
+            if (kept != client.job_windows.end()) {
+                client.job_offers = kept->jobs;
+                for (const Job& j : client.job_offers) client.offers.push_back(j.quest.id);
+                client.offer_note = kept->jobs.empty() && kept->note.empty()
+                                        ? std::format("{} has no more work for you for now.", terminal.name)
+                                        : kept->note;
+            } else {
+                offer_jobs(client, terminal);
+                if (span > 0) client.job_windows.push_back({request.target, window, client.job_offers, client.offer_note});
+            }
         }
         client.offer_source = terminal.name;
         ++client.offer_serial;

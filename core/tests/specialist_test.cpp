@@ -563,35 +563,6 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
         CHECK(spec->samples.size() == 1 && spec->samples[0].id == kept);
         CHECK(vet_client.player_status().notice == "Destroyed the Womp Rat DNA sample");
     }
-    // One sample per creature (docs/XP_BALANCE.md): the one just sampled is
-    // refused, with no sample and no experience, even with room in the case
-    // (one was destroyed above); respawned, it's a new creature.
-    {
-        const auto bio_xp = [&] {
-            const auto* p = server.professions_of(me);
-            return p ? profession_xp(*p, "bio_engineer") : 0;
-        };
-        const size_t held = spec ? spec->samples.size() : 0;
-        const int64_t xp_before = bio_xp();
-        run(1.5);  // Sample DNA's cooldown
-        use("bio_sample", target, {});
-        run(3.5);
-        CHECK(spec && spec->samples.size() == held && spec->channel.empty());
-        CHECK(vet_client.player_status().notice == "You've already taken a sample from this Womp Rat");
-        CHECK(bio_xp() == xp_before);
-        server.respawn_npc(target, {4, 0, 0}, 0);
-        run(1.5);
-        use("bio_sample", target, {});
-        run(3.5);
-        CHECK(spec && spec->samples.size() == held + 1);
-        CHECK(bio_xp() > xp_before);
-        // (Destroyed again: the egg below takes the one kept above.)
-        if (spec && spec->samples.size() == held + 1) {
-            act(vet_client, net::SpecialistRequest::discard_sample, int64_t(spec->samples.back().id));
-            run(0.3);
-            CHECK(spec->samples.size() == held);
-        }
-    }
 
     // Fielded: one companion, an NPC at our side; our own shots don't hurt it.
     act(vet_client, net::SpecialistRequest::companion_summon, int64_t(spec ? spec->companions[0].id : 0));
@@ -1454,6 +1425,7 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     config.crafting = &crafting;
     config.pvp_enabled = false;
     config.spawn = {0, 0, 0};
+    config.job_offer_window = 0;  // (offers drawn afresh: it looks through many)
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
     server.set_quests(&no_quests, {},
@@ -2215,6 +2187,26 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
     if (!squad.empty()) server.npc_melee(client.entity_id(), squad.back(), 100000, DamageType::laser);
     run(1.0);
     CHECK(server.jobs_of(client.entity_id()).empty());
+    // All three taken, the terminal has no more until its window turns
+    // (docs/XP_BALANCE.md, 4.4); then new ones.
+    move_to({2, 0, 0});
+    ask(client);
+    CHECK(server.job_offers_of(client.entity_id()).empty() &&
+          client.quests().offer_note == "Imperial Terminal has no more work for you for now.");
+    run(config.job_offer_window);
+    ask(client);
+    CHECK(server.job_offers_of(client.entity_id()).size() == 3);
+    // One dispatch to a terminal at a time: the next window's to the same
+    // outpost is refused while the first is carried.
+    const auto carried = take(JobKind::faction_dispatch);
+    CHECK(carried.has_value() && server.jobs_of(client.entity_id()).size() == 1);
+    run(config.job_offer_window);
+    ask(client);
+    const auto second = take(JobKind::faction_dispatch);
+    CHECK(second.has_value() && server.jobs_of(client.entity_id()).size() == 1);
+    CHECK(client.player_status().notice == "You already carry a dispatch to Outpost Imperial Terminal");
+    if (carried) client.abandon_quest(job_quest_id(carried->id));
+    run(0.5);
     // Hated by the Empire: nothing offered.
     GameClient other(link2, world, ClientConfig{.server = server_ep, .name = "Traitor"});
     for (int i = 0; i < 30; ++i) {
@@ -2679,6 +2671,7 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     config.spawn = {0, 0, 0};
     config.bounty_post_seconds = 100;
     config.wall_clock = [&] { return wall; };
+    config.bounty_opt_in_seconds = 0;  // (test_pvp_mark_once_a_day has the wait)
     GameServer server(srv_link, world, config, &store);
     server.set_quests(&no_quests, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
     // The test's population: a frail outlaw beside the terminal, and two guards.
@@ -2740,6 +2733,17 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     hunter.use_mission_terminal(0);
     run(0.5);
     std::vector<Job> offers = server.job_offers_of(hunter.entity_id());
+    // Asked again in the same 10 minutes: the same offers, not a re-roll
+    // (docs/XP_BALANCE.md, 4.4).
+    hunter.use_mission_terminal(0);
+    run(0.5);
+    {
+        const std::vector<Job>& again = server.job_offers_of(hunter.entity_id());
+        CHECK(again.size() == offers.size());
+        for (size_t i = 0; i < std::min(again.size(), offers.size()); ++i) {
+            CHECK(again[i].id == offers[i].id && again[i].target_name == offers[i].target_name);
+        }
+    }
     const auto count_kind = [&](JobKind k) {
         return std::count_if(offers.begin(), offers.end(), [&](const Job& c) { return c.kind == k; });
     };
@@ -2861,6 +2865,97 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     wall += 101;
     run(1.5);
     CHECK(server.posted_bounties().empty() && poster.player_status().credits == 4500);
+}
+
+// A player mark pays its hunter in full once a day, and only once it's been
+// open to hunters a while (docs/XP_BALANCE.md: two friends cycled opting in
+// and killing); otherwise only what was posted, and a tenth of the experience.
+void test_pvp_mark_once_a_day(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord hunter_rec = store.create("Hunter", {0, 0, 0}, 0);
+    store.save_professions(hunter_rec.id, std::vector<ProfessionProgress>{{"bounty_hunter", professions.xp_for_level(60), 0}});
+    store.set_extra(hunter_rec.id, "perks:bounty_hunter", "bh_perk_seeker");
+    store.create("Mark", {3, 0, 0}, 0);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink hunter_link{links, {2, 1}};
+    net::LoopbackLink mark_link{links, {3, 1}};
+    int64_t wall = 1'000'000;
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.spawn = {0, 0, 0};
+    config.respawn_delay = 1;
+    config.wall_clock = [&] { return wall; };
+    GameServer server(srv_link, world, config, &store);
+    server.set_quests(&no_quests, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
+    server.on_spawn_mark = [&](const std::string& name, Vec3 at, int, int) {
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        spec.max_health = 50;
+        return std::vector<uint32_t>{server.add_combat_npc(name, at, 0, 0, spec)};
+    };
+    GameClient hunter(hunter_link, world, ClientConfig{.server = server_ep, .name = "Hunter"});
+    GameClient mark(mark_link, world, ClientConfig{.server = server_ep, .name = "Mark"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hunter.update(now);
+            mark.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(hunter.status() == GameClient::Status::connected && mark.status() == GameClient::Status::connected);
+    net::SpecialistRequest flag;
+    flag.action = net::SpecialistRequest::bounty_flag;
+    flag.amount = 1;
+    mark.specialist_request(flag);
+    run(0.5);
+    const auto bh_xp = [&] {
+        const auto* p = server.professions_of(hunter.entity_id());
+        return p ? profession_xp(*p, "bounty_hunter") : 0;
+    };
+    // Hunted and collected (a new offer window each time): what it paid.
+    using Pay = std::pair<int64_t, int64_t>;  // (credits, experience)
+    const auto collect = [&]() -> Pay {
+        run(config.job_offer_window);
+        hunter.use_mission_terminal(0);
+        run(0.5);
+        std::optional<Job> pvp;
+        for (const Job& c : server.job_offers_of(hunter.entity_id())) {
+            if (c.kind == JobKind::pvp_mark) pvp = c;
+        }
+        CHECK(pvp.has_value());
+        if (!pvp) return {-1, -1};
+        hunter.accept_quest(job_quest_id(pvp->id));
+        run(0.5);
+        const int64_t credits = hunter.player_status().credits;
+        const int64_t xp = bh_xp();
+        server.npc_melee(hunter.entity_id(), mark.entity_id(), 1e6, DamageType::ballistic);
+        run(3.0);  // (and back on their feet)
+        CHECK(server.jobs_of(hunter.entity_id()).empty());
+        return {hunter.player_status().credits - credits, bh_xp() - xp};
+    };
+    const int64_t full_xp = std::llround(800 * professions.xp_pace());
+    const int64_t floor_xp = std::llround(double(xp_floor(800)) * professions.xp_pace());
+    // Opened to hunters just now: only what's posted (nothing).
+    CHECK(collect() == Pay(0, floor_xp));
+    CHECK(hunter.player_status().notice.find("opened to hunters too lately") != std::string::npos ||
+          hunter.player_status().notice.starts_with("Mission complete"));
+    // Half an hour on: in full.
+    wall += config.bounty_opt_in_seconds;
+    CHECK(collect() == Pay(pvp_bounty_base, full_xp));
+    // Again the same day: only what's posted.
+    wall += 3600;
+    CHECK(collect() == Pay(0, floor_xp));
+    // A day after the first in full: in full again.
+    wall += pvp_mark_repeat;
+    CHECK(collect() == Pay(pvp_bounty_base, full_xp));
 }
 
 // A Smuggler: slicing another's rifle for a fee (a Master Slicer's, half
@@ -3203,6 +3298,162 @@ void test_gigs(const ProfessionBook& professions, const ItemCatalog& catalog) {
 // A Merchant at a gear vendor: a Haggler pays 10% less, and buying there and
 // selling junk to a junk dealer earn Merchant experience (gear isn't bought
 // back); anyone sells on the bazaar.
+// Bio-Engineering and Creature Handling on one creature (docs/XP_BALANCE.md):
+// a creature gives one DNA sample (respawned, it's another creature), and a
+// kind tamed before teaches the floor, tried or tamed (tame, release, tame
+// again was a loop).
+void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const int64_t master = professions.xp_for_level(100);
+    const CharacterRecord vet = store.create("Veteran", {0, 0, 0}, 0);
+    store.save_professions(vet.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}, {"bio_engineer", master, 0}});
+    for (const char* id : {"creature_handler", "bio_engineer"}) store.set_extra(vet.id, std::string("trained:") + id, "100");
+    store.set_extra(vet.id, "perks:bio_engineer", "bio_perk_sampling");
+    store.set_extra(vet.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_steady");
+    ensure_starter_kit(store, vet.id);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink vet_link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_looks({"object/mobile/shared_womp_rat.iff"});
+    GameServer::NpcCombatSpec rat_spec;
+    rat_spec.actor_kind = 2;
+    rat_spec.max_health = 135;
+    const uint32_t rat = server.add_combat_npc("Womp Rat", {4, 0, 0}, 0, 1, rat_spec);
+    GameClient vet_client(vet_link, world, ClientConfig{.server = server_ep, .name = "Veteran"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            vet_client.update(now);
+        }
+    };
+    run(1.6);
+    CHECK(vet_client.status() == GameClient::Status::connected);
+    const uint32_t me = vet_client.entity_id();
+    const auto use = [&](const char* ability) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::use_ability;
+        r.id = ability;
+        r.target = rat;
+        vet_client.specialist_request(r);
+    };
+    const auto xp_of = [&](const char* id) {
+        const auto* p = server.professions_of(me);
+        return p ? profession_xp(*p, id) : 0;
+    };
+    const SpecialistState* spec = server.specialist_state(me);
+    CHECK(spec != nullptr);
+    if (spec == nullptr) return;
+
+    // Sampled once; again, refused, with no sample and no experience; respawned, a new creature.
+    use("bio_sample");
+    run(3.5);
+    CHECK(spec->samples.size() == 1);
+    const int64_t bio_after_one = xp_of("bio_engineer");
+    CHECK(bio_after_one > master);
+    run(1.5);  // (Sample DNA's cooldown)
+    use("bio_sample");
+    run(3.5);
+    CHECK(spec->samples.size() == 1 && spec->channel.empty());
+    CHECK(vet_client.player_status().notice == "You've already taken a sample from this Womp Rat");
+    CHECK(xp_of("bio_engineer") == bio_after_one);
+    server.respawn_npc(rat, {4, 0, 0}, 0);
+    run(1.5);
+    use("bio_sample");
+    run(3.5);
+    CHECK(spec->samples.size() == 2 && xp_of("bio_engineer") > bio_after_one);
+
+    // Tamed: the first womp rat in full; another (respawned), the floor.
+    const AbilityDef* tame = book.ability("ch_tame");
+    const CompanionTemplate* womp = book.companion("womp_rat");
+    CHECK(tame != nullptr && womp != nullptr);
+    if (tame == nullptr || womp == nullptr) return;
+    const auto tame_once = [&](int64_t full, int64_t tried) {
+        bool tamed = false;
+        for (int attempt = 0; attempt < 12 && !tamed; ++attempt) {
+            const size_t had = spec->companions.size();
+            const int64_t before = xp_of("creature_handler");
+            use("ch_tame");
+            run(3.4);  // (Steady Hand's 3 s bonding)
+            tamed = spec->companions.size() > had;
+            CHECK(xp_of("creature_handler") - before == std::llround(double(tamed ? full : tried) * professions.xp_pace()));
+            if (!tamed) run(7.5);  // its cooldown
+        }
+        return tamed;
+    };
+    const int64_t tame_xp = tame->xp + womp->tier * 80;
+    CHECK(tame_once(tame_xp, tame->xp / 4));
+    server.respawn_npc(rat, {4, 0, 0}, 0);
+    run(7.5);
+    CHECK(tame_once(xp_floor(tame_xp), xp_floor(tame->xp / 4)));
+    CHECK(spec->companions.size() == 2);
+}
+
+// Training a mount: the first of each kind pays in full, another of a kind
+// trained before the floor (tame, train, release was a loop: docs/XP_BALANCE.md).
+void test_mount_training(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Wrangler", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    std::string datapad;
+    datapad += format_companion({1, "bantha", "Big", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+    datapad += format_companion({2, "bantha", "Bigger", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+    datapad += format_companion({3, "eopie", "Slow", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+    store.set_extra(rec.id, "datapad", datapad);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Wrangler"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const auto ch_xp = [&] {
+        const auto* p = server.professions_of(client.entity_id());
+        return p ? profession_xp(*p, "creature_handler") : 0;
+    };
+    const auto train = [&](int64_t record) {
+        const int64_t before = ch_xp();
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::companion_mount;
+        r.amount = record;
+        client.specialist_request(r);
+        run(0.4);
+        return ch_xp() - before;
+    };
+    const int64_t full = std::llround(300 * professions.xp_pace());
+    CHECK(train(1) == full);
+    CHECK(train(2) == std::llround(double(xp_floor(300)) * professions.xp_pace()));
+    CHECK(train(3) == full);  // another kind
+    CHECK(xp_floor(0) == 0 && xp_floor(5) == 1 && xp_floor(300) == 30);
+}
+
 // Merchant experience from sales to other players (docs/XP_BALANCE.md,
 // Merchant): the price counts up to twice the item's reference value, and a
 // buyer and seller pay for 5 sales a day, a buyback the 10% floor.
@@ -3483,7 +3734,14 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     // Refit: armor plating out, servos in. The servos' item is fitted, the
     // plating's comes back; no materials.
     const int64_t before_refit = vault_total();
+    const auto engineer_xp = [&] {
+        const auto* p = server.professions_of(client.entity_id());
+        return p ? profession_xp(*p, "droid_engineer") : 0;
+    };
+    const int64_t xp_before_refit = engineer_xp();
     request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_blaster,dmod_servo_motors,dmod_scanner");
+    // A module new to this droid: in full (100 + 50 a module, before the Pace).
+    CHECK(engineer_xp() - xp_before_refit == std::llround(150 * professions.xp_pace()));
     const auto refitted = droid_item();
     const auto again = refitted ? parse_companion(carried_record(refitted->color_json)) : std::nullopt;
     CHECK(refitted && refitted->id == item->id && again);
@@ -3497,6 +3755,15 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     const auto unchanged = droid_item() ? parse_companion(carried_record(droid_item()->color_json)) : std::nullopt;
     CHECK(unchanged && unchanged->modules == again->modules);
     CHECK(client.player_status().notice == "Fitting Droid Module: Reinforced Chassis takes the module: craft one first");
+    // Back and forth: the plating it was built with, then the servos again,
+    // each a module it has had, so the floor (docs/XP_BALANCE.md).
+    for (const char* modules : {"dmod_blaster,dmod_armor_plating,dmod_scanner", "dmod_blaster,dmod_servo_motors,dmod_scanner"}) {
+        const int64_t xp_before = engineer_xp();
+        request(net::SpecialistRequest::refit_droid, "", item->id, modules);
+        CHECK(engineer_xp() - xp_before == std::llround(double(xp_floor(100) + xp_floor(50)) * professions.xp_pace()));
+    }
+    const auto back = droid_item() ? parse_companion(carried_record(droid_item()->color_json)) : std::nullopt;
+    CHECK(back && back->modules == again->modules);
     // Registered and fielded: its circuits hardened.
     request(net::SpecialistRequest::register_droid, "", item->id, "");
     const SpecialistState* spec = server.specialist_state(client.entity_id());
@@ -4512,6 +4779,9 @@ int main() {
     test_ranger(book, professions, catalog);
     test_merchant(book, professions, catalog);
     test_trade_xp(catalog);
+    test_mount_training(book, professions, catalog);
+    test_once_per_creature(book, professions, catalog);
+    test_pvp_mark_once_a_day(book, professions, catalog);
     test_gigs(professions, catalog);
     test_pilot(root, book, professions, catalog);
     test_bio_engineer(book, professions, catalog);

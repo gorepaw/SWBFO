@@ -1023,6 +1023,8 @@ BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::opti
     BattleReward due{std::max<int64_t>(0, now.xp - before.xp),
                      std::max<int64_t>(0, now.faction_points - before.faction_points),
                      std::max<int64_t>(0, now.credits - before.credits)};
+    // (Only for those who took part: docs/XP_BALANCE.md.)
+    if (outcome && !paid.ended && !took_part(player)) paid.ended = true;
     if (outcome && !paid.ended) {
         paid.ended = true;
         const BattleReward whole = compute_battle_reward(outcome->first, outcome->second, player.kills, player.captures);

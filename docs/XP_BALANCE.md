@@ -1065,6 +1065,19 @@ The longest typical path of any profession, as the owner asked.
    - The datapad reads levels from the server.
    - `profession_test` checks the table above and the mapping.
 2. **The loops (Part 6), each with its own test.** These can go out before the rest: they're bugs on any curve. The first is one sample per creature.
+   - **Built 2026-12-22:**
+     - the fix-now four (one sample per creature, dyeing, re-slicing, Merchant sales);
+     - taming and mount training: the first of each creature kind in full, then the floor; a refit: in full for a module the droid hasn't had (`first_time`, the "xp_firsts" extra);
+     - a profession terminal's offers fixed for 10 minutes; one dispatch or supply run per destination terminal and one recon per site; dispatches to another town;
+     - the ground tiring for hand extraction (Surveying and flora);
+     - a battle's outcome only for those who took part (`took_part`): 3 minutes alive, and a kill, capture, assist, enemy vehicle destroyed or 300 damage;
+     - a player bounty's base pay and full experience once a day per mark, and only once the mark has been opted in 30 minutes (`pvp_mark_repeat`, `bounty_opt_in_seconds`);
+     - a citizen pays its mayor in full the first time that character lives in that city, then the floor.
+   - **Not yet:**
+     - registering droids needs nothing: a released droid is gone, so each registration is a new droid already;
+     - crafted items carrying their crafter waits for the augments work (docs/AUGMENTS.md), which adds the stamp; then orders, supply runs and salvage use it. Stacks (ammo, kits) carry none, so they count as anyone's;
+     - a medic who only heals doesn't take part by the rule above; healing done is counted with effective use (step 5) and joins the rule then;
+     - the Entertainer's taper reset goes with its rework (step 8).
 3. **Armor (4.3):** hit experience x30 in the world (6 a point), a per-enemy cap tied to the spawn, battle hits per 300 damage in lives that hit an enemy.
 4. **Mission scaling (4.4):**
    - one `mission_level(profession level, band)` function;

@@ -77,6 +77,14 @@ struct ServerConfig {
     // Hunter), and the clock it's timed by (unix seconds; unset: the system's).
     int64_t bounty_post_seconds = 24 * 3600;
     std::function<int64_t()> wall_clock;
+    // How long a player must have been open to bounty hunters (by wall_clock)
+    // before collecting on them pays in full (pvp_mark_repeat).
+    int64_t bounty_opt_in_seconds = 1800;
+    // A profession terminal's offers stay the same this long for whoever asks
+    // (docs/XP_BALANCE.md, 4.4: re-opening re-rolled them, which found the
+    // shortest jobs), as a general terminal's missions already did. 0: drawn
+    // afresh each time (tests that look through many).
+    double job_offer_window = 600;  // s
     double respawn_delay = 5;    // seconds dead before respawning (in a match: before choosing a spawn)
     double max_rewind = 0.5;     // seconds: the most the server rewinds targets for a shooter
     Loadout loadout;             // everyone's outside a match; must match the clients'
@@ -357,7 +365,22 @@ struct PlayerResult {
     // reward experience to (routed_professions: its weapon's and its armor's),
     // not the character's active loadout's back at the hub (bug report 85).
     std::vector<std::string> routed;
+    // Taking part (took_part): seconds alive in the match, assists, and the
+    // health (shields too) taken off the other side's soldiers.
+    double seconds_alive = 0;
+    uint16_t assists = 0;
+    double damage = 0;
 };
+// Whether a player took part in a battle, for its outcome's share
+// (docs/XP_BALANCE.md, Weapons: the outcome paid even those who stood idle):
+// battle_part_seconds alive in it, and a kill, capture, assist or enemy
+// vehicle destroyed, or battle_part_damage dealt to the other side.
+inline constexpr double battle_part_seconds = 180;
+inline constexpr double battle_part_damage = 300;
+inline bool took_part(const PlayerResult& p) {
+    return p.seconds_alive >= battle_part_seconds &&
+           (p.kills > 0 || p.captures > 0 || p.assists > 0 || p.vehicles_destroyed > 0 || p.damage >= battle_part_damage);
+}
 
 // A player's credits, Faction Points, experience and professions as their
 // character has them: what a hub hands its battle with them, and again as the
@@ -1218,6 +1241,11 @@ private:
         double fallen = 0;   // seconds fallen out of the world (World::fallen_out): rescued at fall_rescue_time
         int remote_chair = -1;
         uint16_t kills = 0, deaths = 0, captures = 0;
+        // In a match, toward taking part (took_part): seconds alive, assists,
+        // and health taken off the other side.
+        double match_alive_seconds = 0;
+        uint16_t match_assists = 0;
+        double match_damage = 0;
         std::map<std::string, uint16_t> weapon_kills;  // in a match: kills by weapon name (telemetry)
         std::deque<std::pair<uint32_t, Vec3>> history;  // recent positions, for rewinding
         uint32_t last_input = 0;  // newest simulated input
@@ -1304,6 +1332,16 @@ private:
         // job_quest_id), and the last terminal's offered (in `offers`).
         std::vector<Job> jobs;
         std::vector<Job> job_offers;
+        // Each profession terminal's offers in this job_offer_window: which
+        // terminal, the window, the jobs not taken and its note.
+        struct JobWindow {
+            size_t terminal = 0;
+            uint64_t window = 0;
+            std::vector<Job> jobs;
+            std::string note;
+        };
+        std::vector<JobWindow> job_windows;
+        int64_t bounty_flag_since = 0;  // when they last opened to bounty hunters (wall_now; saved)
         // The taken ones are saved with the character (job_extra, bug report
         // 199) once they've been restored on joining (never before: an empty
         // list mustn't overwrite them); what was saved last.
@@ -1380,6 +1418,14 @@ private:
         std::string extract_resource;   // the one pinned on their scanner; empty: the best here
         bool has_extracted = false;
         Vec3 last_extract_site;         // where the last one finished
+        // The last hour's hand extractions (perk_clock), where and what kind,
+        // for the ground tiring (extract_site_factor).
+        struct Extraction {
+            Vec3 at;
+            ResourceCategory category = ResourceCategory::mineral;
+            double when = 0;
+        };
+        std::vector<Extraction> extractions;
         // What they did last that the characters near them see
         // (net::FieldAction): its id, what or where at, until when it shows
         // (one under way shows while it lasts), and a count of them.
@@ -2649,6 +2695,12 @@ private:
     // The seller's Merchant experience for a sale to another player (the
     // bazaar or a vendor), recorded in the galaxy's TradeLedger (on bazaar_home).
     int64_t player_sale_xp(uint64_t seller, uint64_t buyer, const ItemInstance& item, int64_t price);
+    // Whether a character does something for the first time, for the
+    // experience that pays in full only then (docs/XP_BALANCE.md, Part 6): a
+    // creature kind tamed ("tame:<kind>") or trained to ride ("mount:<kind>"),
+    // a module in a droid ("refit:<droid item>:<module>"). Saved as the
+    // character's "xp_firsts" extra; `mark` false only asks. No store: always.
+    bool first_time(uint64_t character, const std::string& key, bool mark = true);
     GameServer& bazaar_home();
     void load_bazaar();
     void save_bazaar();
@@ -2965,6 +3017,9 @@ private:
     std::vector<BazaarSale> bazaar_sales_;
     bool bazaar_loaded_ = false;
     TradeLedger trade_ledger_;  // sales between players, the last day's (player_sale_xp)
+    // Player marks collected (pvp_mark_repeat), the galaxy's (on
+    // bazaar_home): hunter's and mark's characters, and when (wall_now).
+    std::map<std::pair<uint64_t, uint64_t>, int64_t> pvp_collected_;
     struct BountyMark {
         uint32_t hunter = 0;
         uint64_t job = 0;

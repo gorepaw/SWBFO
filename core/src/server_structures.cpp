@@ -943,7 +943,11 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         // Within a city's limits: its citizen now (H8a), its mayor's experience.
         if (const City* city = city_at(s.placement.position)) {
             const std::string name = city->name;
-            earn_xp_anywhere(city->mayor, "politician", city_citizen_xp);
+            // In full the first time this character lives in this city; moving
+            // in again, the floor (alts moving between houses were a loop:
+            // docs/XP_BALANCE.md).
+            const bool first = first_time(client.character, std::format("citizen:{}", city->id));
+            earn_xp_anywhere(city->mayor, "politician", first ? city_citizen_xp : xp_floor(city_citizen_xp));
             update_cities(now, false);  // (founded, perhaps; nothing packed up under `s`)
             return done(std::format("{} is your home: you're a citizen of {}.", sign, name));
         }

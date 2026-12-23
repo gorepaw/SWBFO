@@ -26,6 +26,10 @@ std::optional<ProfessionCategory> profession_category_from_name(std::string_view
 std::string_view profession_category_name(ProfessionCategory category);
 
 inline constexpr int profession_max_level = 100;
+// The owner's floor (docs/XP_BALANCE.md, 4.2): something done again that
+// paid in full the first time (a creature kind tamed before, a module a droid
+// has had), or content far below one's level, pays a tenth, never nothing.
+inline constexpr int64_t xp_floor(int64_t xp) { return xp <= 0 ? 0 : xp < 10 ? 1 : xp / 10; }
 // Perks fall in two pools (docs/PERKS.md): combat (weapons,
 // armor, the fighting specialists) and non-combat (gathering, crafting, the
 // social and building ones). A character may know `perk_cap` in each.

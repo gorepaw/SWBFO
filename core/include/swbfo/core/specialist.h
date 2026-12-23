@@ -519,6 +519,11 @@ inline constexpr double survey_mission_distance = 300;
 // Faction missions: the other terminal a dispatch goes to is this far at
 // least; standing with the side, this much a tier.
 inline constexpr double faction_dispatch_distance = 300;
+// (A profession terminal's offers stay the same for a while for whoever
+// asks: ServerConfig::job_offer_window.)
+// No stacking the same work (4.4): one dispatch or supply run to a terminal,
+// one recon of a site; within this, the same place.
+inline constexpr double job_same_place = 10;  // m
 inline constexpr int64_t faction_mission_points = 40;
 // A Forager's Big Game: a body this tough (its health) gives twice as much.
 inline constexpr double big_game_health = 1000;
@@ -567,6 +572,12 @@ struct PostedBounty {
     friend bool operator==(const PostedBounty&, const PostedBounty&) = default;
 };
 inline constexpr int64_t pvp_bounty_base = 1000;  // what a player mark pays before what's posted
+// A player mark pays its hunter the base and the full experience once a day
+// for the same mark, and only once the mark has been open to hunters a while
+// (ServerConfig::bounty_opt_in_seconds); otherwise only what players posted,
+// and the experience's floor (docs/XP_BALANCE.md, Bounty Hunter: two friends
+// could cycle opting in and killing).
+inline constexpr int64_t pvp_mark_repeat = 86'400;  // s
 // A made-up outlaw's name for a bounty mark, from two rolls in [0, 1).
 std::string bounty_mark_name(double first_roll, double last_roll);
 // A Ranger's quarry's name ("Old Scar"), from a roll in [0, 1); the creature's kind follows it.

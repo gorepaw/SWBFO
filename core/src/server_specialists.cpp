@@ -22,6 +22,10 @@ constexpr double cohesion_radius = 12;
 constexpr double reveal_radius = 4;     // a cloaked enemy this close shows anyway
 constexpr uint32_t sync_resend_ticks = 20;
 constexpr size_t max_samples = 100;  // (SpecialistSync carries up to 128)
+// Before the Pace (docs/XP_BALANCE.md: in full the first time only).
+constexpr int64_t mount_training_xp = 300;
+constexpr int64_t refit_base_xp = 100;
+constexpr int64_t refit_module_xp = 50;
 constexpr size_t max_companions = 20;
 constexpr int64_t slice_cost = 250;
 
@@ -31,7 +35,7 @@ constexpr int64_t slice_cost = 250;
 // re-slicing the same piece over and over was a loop.
 int64_t slice_xp(const SliceDef& slice, bool first) {
     const int64_t full = 120 + 2 * int64_t(slice.level);
-    return first ? full : std::max<int64_t>(1, full / 10);
+    return first ? full : xp_floor(full);
 }
 
 // Companions on the move (update_companions). Surfaces a route may look at
@@ -373,6 +377,7 @@ void GameServer::load_specialist_data(Client& client) {
     spec.samples = parse_samples(store_->get_extra(client.character, "dna"));
     for (const DnaSample& s : spec.samples) spec.next_sample_id = std::max(spec.next_sample_id, s.id + 1);
     spec.bounty_flag = store_->get_extra(client.character, "bounty_flag") == "1";
+    client.bounty_flag_since = std::atoll(store_->get_extra(client.character, "bounty_flag_since").c_str());
     spec.inspiration = parse_inspiration(store_->get_extra(client.character, "inspiration")).value_or(Inspiration{});
     spec.saved_inspiration = format_inspiration(spec.inspiration);
 }
@@ -1967,7 +1972,9 @@ void GameServer::finish_channel(Client& client) {
         n->last_attacker = client.entity;  // it takes offense
         n->last_damaged_tick = tick_;
         notify(client.entity, std::format("The {} shies away ({}% chance)", tpl->name, int(std::round(chance * 100))));
-        earn_specialist_xp(client, a->profession, a->xp / 4);
+        // (A kind tamed before teaches the floor: docs/XP_BALANCE.md.)
+        const bool new_kind = first_time(client.character, "tame:" + tpl->id, false);
+        earn_specialist_xp(client, a->profession, new_kind ? a->xp / 4 : xp_floor(a->xp / 4));
         return;
     }
     CompanionRecord r;
@@ -1989,7 +1996,11 @@ void GameServer::finish_channel(Client& client) {
     n->hidden = true;
     clear_corpse_loot(n->entity);
     notify(client.entity, std::format("Tamed a {}! It's in your datapad.", tpl->name));
-    earn_specialist_xp(client, a->profession, a->xp + tpl->tier * 80);
+    // The first of each kind pays in full; another, the floor (tame, release,
+    // tame again was a loop: docs/XP_BALANCE.md).
+    const int64_t tame_xp = a->xp + tpl->tier * 80;
+    earn_specialist_xp(client, a->profession,
+                       first_time(client.character, "tame:" + tpl->id) ? tame_xp : xp_floor(tame_xp));
 }
 
 // ---------------------------------------------------------------------------
@@ -3512,7 +3523,9 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         // Orders to the same side's terminal in another town.
         std::vector<const net::MissionTerminal*> others;
         for (const net::MissionTerminal& o : mission_terminals_) {
-            if (&o != &t && o.kind == t.kind && flat_distance(o.position, t.position) >= faction_dispatch_distance) {
+            // (Another town: Bestine's two were a dispatch within one, docs/XP_BALANCE.md.)
+            if (&o != &t && o.kind == t.kind && flat_distance(o.position, t.position) >= faction_dispatch_distance &&
+                (offered_in == nullptr || town_at(o.position) != offered_in)) {
                 others.push_back(&o);
             }
         }
@@ -3580,8 +3593,26 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
             return;
         }
     }
+    // No stacking the same work (docs/XP_BALANCE.md, 4.4).
+    if (taken.kind == JobKind::faction_dispatch || taken.kind == JobKind::supply_run ||
+        taken.kind == JobKind::faction_recon) {
+        const bool stacked = std::any_of(client.jobs.begin(), client.jobs.end(), [&](const Job& j) {
+            return j.kind == taken.kind && j.planet == taken.planet &&
+                   flat_distance(j.waypoint, taken.waypoint) < job_same_place;
+        });
+        if (stacked) {
+            notify(client.entity, taken.kind == JobKind::faction_recon ? std::string("You already have a recon of that site")
+                                  : taken.kind == JobKind::supply_run
+                                      ? std::format("You already have a supply run to {}", taken.target_name)
+                                      : std::format("You already carry a dispatch to {}", taken.target_name));
+            return;
+        }
+    }
     spawn_job_targets(client, taken);
     client.job_offers.erase(it);
+    for (Client::JobWindow& w : client.job_windows) {
+        std::erase_if(w.jobs, [&](const Job& j) { return j.quest.id == quest_id; });
+    }
     std::erase(client.offers, quest_id);
     client.quests.push_back({taken.quest.id, 0, 0, false, 0});
     notify(client.entity, std::format("{}: {}", taken.quest.title, taken.quest.steps.front().text));
@@ -3880,8 +3911,24 @@ void GameServer::pay_job(Client& client, Job& j) {
         reward = order_pay(client, j.profession, reward);  // an artisan's order_pay perks
         break;
     case JobKind::pvp_mark: {
-        // What players put up on them, as it stands now: paid out, and gone.
-        reward = pvp_bounty_base + posted_on(j.target_name);
+        // The base and the full experience once a day for the same mark, once
+        // they've been open to hunters a while (pvp_mark_repeat); what players
+        // put up on them, as it stands now, always: paid out, and gone.
+        const Client* marked = find(j.target_entity);
+        const uint64_t mark_id = marked != nullptr ? marked->character : 0;
+        const int64_t wall = wall_now();
+        std::map<std::pair<uint64_t, uint64_t>, int64_t>& collected = bazaar_home().pvp_collected_;
+        const auto last = collected.find({client.character, mark_id});
+        const bool again = last != collected.end() && wall - last->second < pvp_mark_repeat;
+        const bool lately = marked != nullptr && wall - marked->bounty_flag_since < config_.bounty_opt_in_seconds;
+        if (!again && !lately) {
+            collected[{client.character, mark_id}] = wall;
+        } else {
+            xp = xp_floor(xp);
+            notify(client.entity, again ? std::format("You collected on {} less than a day ago: only what was posted", j.target_name)
+                                        : std::format("{} opened to hunters too lately: only what was posted", j.target_name));
+        }
+        reward = (again || lately ? 0 : pvp_bounty_base) + posted_on(j.target_name);
         std::vector<PostedBounty> paid;
         std::erase_if(posted_, [&](const PostedBounty& b) {
             if (b.target != j.target_name) return false;
@@ -4175,7 +4222,23 @@ int64_t GameServer::player_sale_xp(uint64_t seller, uint64_t buyer, const ItemIn
     const int64_t counted = def != nullptr ? trade_counted_price(*def, item, price) : price;
     const int64_t full = std::max<int64_t>(10, counted / 10);
     const bool paid = bazaar_home().trade_ledger_.record(seller, buyer, item.def_id, epoch_seconds());
-    return paid ? full : std::max<int64_t>(1, full / 10);
+    return paid ? full : xp_floor(full);
+}
+
+bool GameServer::first_time(uint64_t character, const std::string& key, bool mark) {
+    if (store_ == nullptr || character == 0 || key.empty()) return true;
+    try {
+        const std::string saved = store_->get_extra(character, "xp_firsts");
+        for (size_t a = 0; a <= saved.size();) {
+            const size_t b = std::min(saved.find('\n', a), saved.size());
+            if (std::string_view(saved).substr(a, b - a) == key) return false;
+            a = b + 1;
+        }
+        if (mark) store_->set_extra(character, "xp_firsts", saved.empty() ? key : saved + "\n" + key);
+    } catch (const std::exception& error) {
+        say(std::format("xp_firsts error: {}", error.what()));
+    }
+    return true;
 }
 
 GameServer& GameServer::bazaar_home() {
@@ -4639,7 +4702,10 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         r->mount = true;
         grant(tpl->mount_item, r->name, "{}");
         notify(client.entity, std::format("{} is trained to ride: equip it in your Mount slot", r->name));
-        earn_specialist_xp(client, "creature_handler", 300);
+        // The first of each kind pays in full; another, the floor (docs/XP_BALANCE.md).
+        earn_specialist_xp(client, "creature_handler",
+                           first_time(client.character, "mount:" + tpl->id) ? mount_training_xp
+                                                                            : xp_floor(mount_training_xp));
         changed();
         return;
     }
@@ -4822,7 +4888,21 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         notify(client.entity, pulled.empty() ? std::format("Refitted {}", r.name)
                                              : std::format("Refitted {}: {} module{} back in your inventory", r.name,
                                                            pulled.size(), pulled.size() == 1 ? "" : "s"));
-        earn_specialist_xp(client, "droid_engineer", 100 + int64_t(fitting.size()) * 50);
+        // A module this droid hasn't had pays in full, one it has the floor,
+        // so refitting back and forth isn't a loop (docs/XP_BALANCE.md). What
+        // it was built with counts as had.
+        const auto had_key = [&](const std::string& m) { return std::format("refit:{}:{}", droid_id, m); };
+        for (const std::string& m : old->modules) first_time(client.character, had_key(m));
+        int64_t refit_xp = 0;
+        bool any_new = false;
+        for (const std::string& m : modules) {
+            if (std::find(old->modules.begin(), old->modules.end(), m) != old->modules.end()) continue;
+            const bool fresh = first_time(client.character, had_key(m));
+            any_new = any_new || fresh;
+            refit_xp += fresh ? refit_module_xp : xp_floor(refit_module_xp);
+        }
+        refit_xp += any_new ? refit_base_xp : xp_floor(refit_base_xp);
+        earn_specialist_xp(client, "droid_engineer", refit_xp);
         return;
     }
     case R::slice_item: {
@@ -4869,6 +4949,14 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         return;
     case R::bounty_flag:
         if (conquest_) return;
+        if (request.amount == 1 && !spec.bounty_flag && store_ != nullptr && client.character != 0) {
+            client.bounty_flag_since = wall_now();  // (collecting pays in full once it's been a while)
+            try {
+                store_->set_extra(client.character, "bounty_flag_since", std::to_string(client.bounty_flag_since));
+            } catch (const std::exception& error) {
+                say(std::format("bounty_flag_since save error for {}: {}", client.name, error.what()));
+            }
+        }
         spec.bounty_flag = request.amount == 1;
         notify(client.entity, spec.bounty_flag ? "You're open to bounty hunters: they can hunt you, and you can fight back"
                                                : "You're no longer open to bounty hunters");

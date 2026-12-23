@@ -512,6 +512,7 @@ void test_session() {
     CHECK(reply && !reply->structures.empty() && reply->structures[0].city == "Dune Sea Haven");
     run(1.0);
     CHECK(politician_xp(m) > xp0);  // (a citizen moving in)
+    const int64_t citizen_xp = politician_xp(m) - xp0;
     CHECK(server.cities()[0].deadline != 0);
     // The second: it stands, an Outpost.
     reply = ask(*players[4].client, A::residence, houses[1]);
@@ -588,6 +589,8 @@ void test_session() {
     reply = ask(*players[5].client, A::residence, rebuilt);
     CHECK(reply && reply->ok);
     CHECK(stored_xp() > xp2);
+    // (Cy lived here before: a tenth, docs/XP_BALANCE.md.)
+    CHECK(std::abs((stored_xp() - xp2) * 10 - citizen_xp) <= 10);
 
     // Its hall redeeded (Mara back), the city is no more. (The memory
     // store's save keeps no credits: hers again.)
