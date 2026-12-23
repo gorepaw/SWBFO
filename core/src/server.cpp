@@ -68,6 +68,30 @@ void fling(MoveState& state, Vec3 from, double speed) {
     state.grounded = false;
 }
 
+// The companion a loadout takes into a queued match when its Companion Slot
+// is empty: the one out at their side as they go, else the datapad's first
+// that may go into a battle (tactical-sized, or bred small by Tactical
+// Strain) and that they're trained to field. A match fields only what its
+// loadout brought (summon_companion), and the slot is set by hand in the
+// datapad, so a player who called companions in the open world had none
+// there at all. "" when none can go.
+std::string match_companion(const SpecialistBook& book, const SpecialistState& spec,
+                            const std::map<std::string, int>& levels) {
+    const auto fits = [&](const CompanionRecord& r) {
+        const CompanionTemplate* tpl = book.companion(r.template_id);
+        if (tpl == nullptr || (!tpl->tactical() && !r.tactical)) return false;
+        const auto it = levels.find(tpl->kind == CompanionKind::droid ? "droid_operations" : "creature_handler");
+        return it != levels.end() && it->second >= tpl->level;
+    };
+    for (const CompanionRecord& r : spec.companions) {
+        if (r.id == spec.active_companion && fits(r)) return format_companion(r);
+    }
+    for (const CompanionRecord& r : spec.companions) {
+        if (fits(r)) return format_companion(r);
+    }
+    return {};
+}
+
 } // namespace
 
 GameServer::GameServer(net::Link& link, const World& world, ServerConfig config, CharacterStore* store)
@@ -169,6 +193,11 @@ std::vector<Loadout> GameServer::build_player_loadouts(uint32_t entity, std::vec
     for (const CharacterLoadout& cl : client->char_loadouts) {
         out.push_back(config_.catalog->build_loadout(cl, client->items, client->species));
         apply_professions(*client, cl, out.back());
+        // An empty Companion Slot: a companion that can go, so one answers
+        // the companion key there as in the open world.
+        if (out.back().companion.empty() && config_.specialists != nullptr) {
+            out.back().companion = match_companion(*config_.specialists, client->spec, out.back().specialist_levels);
+        }
         // With an effect ammo, its guns with plain ammo too: what they fire
         // once that ammo's stack runs dry in the match (fall_back_to_plain_ammo).
         if (out.back().unified_standard_ammo >= 0 || out.back().unified_heavy_ammo >= 0) {

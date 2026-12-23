@@ -595,6 +595,34 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
         run(0.5);
         CHECK(spec->companions.size() == 2 && spec->companions[1].origin == "hatched");
     }
+    // Into a queued match with no Companion Slot set (the owner's report: a
+    // companion couldn't be called there at all): the loadout takes the one
+    // out at their side, else the datapad's first that can go; the slot,
+    // once set, wins. (A match fields only what its loadout brought.)
+    {
+        const auto carried_companion = [&]() -> uint64_t {
+            const std::vector<Loadout> los = server.build_player_loadouts(me);
+            if (los.empty() || los[0].companion.empty()) return 0;
+            const auto r = parse_companion(los[0].companion);
+            return r ? r->id : 0;
+        };
+        CHECK(spec && spec->companions.size() == 2);
+        if (spec && spec->companions.size() == 2) {
+            const uint64_t first = spec->companions[0].id, second = spec->companions[1].id;
+            CHECK(carried_companion() == first);  // none out: the datapad's first
+            act(vet_client, net::SpecialistRequest::companion_summon, int64_t(second));
+            run(0.5);
+            CHECK(server.companion_of(me).has_value());
+            CHECK(carried_companion() == second);  // the one out
+            act(vet_client, net::SpecialistRequest::set_companion_slot, int64_t(first));
+            run(0.3);
+            CHECK(carried_companion() == first);  // the Companion Slot's
+            act(vet_client, net::SpecialistRequest::set_companion_slot, 0);
+            act(vet_client, net::SpecialistRequest::companion_dismiss, 0);
+            run(0.3);
+            CHECK(!server.companion_of(me));
+        }
+    }
 
     // The bazaar: the veteran lists a spare item; the buyer buys it.
     server.award_credits(buyer.entity_id(), 5000);

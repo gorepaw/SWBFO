@@ -762,7 +762,11 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 			if id == 0 and not list.is_empty() and client.get_match().is_empty():
 				id = int((list[0] as Dictionary)["id"])
 			if id == 0 and list.is_empty():
-				_say("No companions: tame one, hatch an egg or register a droid (%s: datapad)" % _key_name("datapad"))
+				# (A match has the one its loadout brought: none fit for a battle,
+				# or none trained for, with the datapad's left behind.)
+				_say("No companion that can go into battle: a small creature or a droid (%s: datapad)" % _key_name("datapad")
+						if not client.get_match().is_empty()
+						else "No companions: tame one, hatch an egg or register a droid (%s: datapad)" % _key_name("datapad"))
 				return true
 			client.specialist(SUMMON, "", 0, Vector3.ZERO, id, 0, "")
 		return true
