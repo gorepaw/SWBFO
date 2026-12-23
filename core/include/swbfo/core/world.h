@@ -274,6 +274,11 @@ public:
     // `radius` of a structure. What's there is gathered once for the lot
     // (the Multi-Scanner's grid asks of 289 points a few times a second).
     std::vector<uint8_t> near_structure_grid(double min_x, double min_z, double step, int n, double radius) const;
+    // The middle (x z, y the ground's) of a world building or city structure
+    // solid whose bounds come within `margin` of a box (XZ), or nothing:
+    // near_structure over a whole footprint, not its middle. The player
+    // structure layer isn't looked at (placement keeps its own gap to those).
+    std::optional<Vec3> building_in(double min_x, double max_x, double min_z, double max_z, double margin) const;
     // The highest point of the world's own buildings, map props, trees and
     // rocks whose bounds reach into the XZ box (-inf with none): a
     // triangle's top if any of its bounds is in it, so at least as high as

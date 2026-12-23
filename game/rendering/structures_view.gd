@@ -38,10 +38,12 @@ func update(client: Object, world: Node3D, streamer: Object, flora: Object) -> b
 		if str(s.get("state", "standing")) == "building" and SwgCity.has_city(prefix + "_construction"):
 			look = "site"
 			prefix += "_construction"
+		# Where it stands too: one moved (docs/HOUSING.md, Placement overhaul) is drawn again.
+		look += "|%s|%s" % [at, s["yaw"]]
 		if str(_drawn.get(id, "")) == look:
 			continue
 		if _drawn.has(id):
-			_remove(world, {id: true})  # its site, finished
+			_remove(world, {id: true})  # its site, finished, or moved
 		_drawn[id] = look
 		if not SwgCity.has_city(prefix):
 			printerr("structure ", s["type"], " isn't exported (tools/assets/rebuild_imported_assets.py)")

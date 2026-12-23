@@ -306,6 +306,10 @@ public:
     // serial (0: not connected). take_place_reply gives the newest
     // request's answer once, when it comes.
     uint16_t place_structure(uint64_t item_id, Vec3 at, int quarter, bool check_only);
+    // Any StructurePlaceRequest (docs/HOUSING.md, Placement overhaul: a
+    // structure moved, a Game Master's built, at any yaw); its serial is set
+    // here and returned, as place_structure's.
+    uint16_t send_placement(net::StructurePlaceRequest request);
     std::optional<net::StructurePlaceReply> take_place_reply();
     // A structure's terminal (StructureRequest: an action of its, `text` a
     // name, `amount` credits); false if not connected. take_structure_reply

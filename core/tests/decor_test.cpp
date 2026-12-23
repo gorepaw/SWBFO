@@ -270,8 +270,19 @@ void test_decorating() {
     const Vec3 me = a.predicted().position;
     a.send_chat("/deed house_generic_small_1");
     run(1.0);
+    // (Bail steps aside while it goes up: nobody else may stand where a
+    // structure goes, docs/HOUSING.md, Placement overhaul.)
+    const MoveState bail_was = *server.state_of(b.entity_id());
+    {
+        MoveState aside = bail_was;
+        aside.position.x += 25;
+        server.set_state(b.entity_id(), aside);
+        run(0.5);
+    }
     a.place_structure(item_of(a, "deed_house_generic_small_1"), {me.x, 0, me.z}, 0, false);
     run(1.0);
+    server.set_state(b.entity_id(), bail_was);  // (and back)
+    run(0.5);
     clock += 11;
     run(1.5);
     CHECK(server.structures().size() == 1);

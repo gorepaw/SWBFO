@@ -31,8 +31,8 @@ func update(client: Object, world: Node3D) -> bool:
 		for piece: Dictionary in structure["pieces"]:
 			var id := int(piece["id"])
 			seen[id] = true
-			var key := "%s|%s|%s|%s|%s|%s" % [piece["def_id"], piece["local"], piece["yaw"], piece["pitch"],
-					piece["roll"], structure["position"]]
+			var key := "%s|%s|%s|%s|%s|%s|%s" % [piece["def_id"], piece["local"], piece["yaw"], piece["pitch"],
+					piece["roll"], structure["position"], structure["yaw"]]
 			if _drawn.has(id) and str(_drawn[id]["key"]) == key and is_instance_valid(_drawn[id]["node"]):
 				continue
 			_free(id)

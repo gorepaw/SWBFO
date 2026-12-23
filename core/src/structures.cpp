@@ -276,40 +276,55 @@ std::string_view structure_state_name(StructureState state) {
     return "standing";
 }
 
-std::string check_placement(const StructureBook& book, const StructureType& type, const Placement& placement,
-                            const World& world, const std::vector<PlacedStructure>& placed,
-                            const std::vector<PlacementKeepout>& keepouts, const PlacementRules& rules) {
-    if (!type.exported) return "it hasn't been exported";
+PlacementProblem placement_problem(const StructureBook& book, const StructureType& type, const Placement& placement,
+                                   const World& world, const std::vector<PlacedStructure>& placed,
+                                   const std::vector<PlacementKeepout>& keepouts, const PlacementRules& rules,
+                                   uint64_t ignore) {
+    const auto spot = [](std::string why, std::optional<Vec3> at = {}, double radius = 0) {
+        return PlacementProblem{std::move(why), at, radius};
+    };
+    if (!type.exported) return spot("it hasn't been exported");
     const Heightfield& terrain = world.terrain();
     const StructureBox box = structure_box(type, placement);
     // The planet's edge: its ground and a margin inside the grid.
     for (const double x : {box.min_x - rules.edge_margin, box.max_x + rules.edge_margin}) {
         for (const double z : {box.min_z - rules.edge_margin, box.max_z + rules.edge_margin}) {
             const Vec3 c = terrain.clamp({x, 0, z});
-            if (std::abs(c.x - x) > 1e-6 || std::abs(c.z - z) > 1e-6) return "too near the edge of the world";
+            if (std::abs(c.x - x) > 1e-6 || std::abs(c.z - z) > 1e-6) return spot("too near the edge of the world");
         }
     }
     // Its ground, sampled every 2 m or so: dry, and even enough to flatten.
     const int nx = std::clamp(int(std::ceil((box.max_x - box.min_x) / 2)), 1, 64);
     const int nz = std::clamp(int(std::ceil((box.max_z - box.min_z) / 2)), 1, 64);
     double low = 1e300, high = -1e300;
+    Vec3 low_at, high_at;
     for (int i = 0; i <= nx; ++i) {
         for (int j = 0; j <= nz; ++j) {
             const double x = box.min_x + (box.max_x - box.min_x) * i / nx;
             const double z = box.min_z + (box.max_z - box.min_z) * j / nz;
-            if (terrain.water_at(x, z)) return "water";
-            if (terrain.cut_at(x, z)) return "the ground there is cut away";
             const double h = terrain.height_at(x, z);
-            low = std::min(low, h), high = std::max(high, h);
+            if (terrain.water_at(x, z)) return spot("water", Vec3{x, h, z});
+            if (terrain.cut_at(x, z)) return spot("the ground there is cut away", Vec3{x, h, z});
+            if (h < low) low = h, low_at = {x, h, z};
+            if (h > high) high = h, high_at = {x, h, z};
         }
     }
-    if (high - low > rules.max_rise) return "too steep";
+    if (high - low > rules.max_rise) {
+        // Marked where it's highest above the placement's own ground (or lowest below it).
+        const Vec3 worst = high - placement.position.y >= placement.position.y - low ? high_at : low_at;
+        return spot(std::format("too steep (its ground varies {:.1f} m; {:.0f} m is the most)", high - low,
+                                rules.max_rise),
+                    worst);
+    }
     // Towns, lairs, camps, travel points: by distance from their centre to
     // the nearest point of its ground.
     for (const PlacementKeepout& k : keepouts) {
         const double dx = std::max({box.min_x - k.center.x, 0.0, k.center.x - box.max_x});
         const double dz = std::max({box.min_z - k.center.z, 0.0, k.center.z - box.max_z});
-        if (dx * dx + dz * dz < k.radius * k.radius) return "too close to " + k.name;
+        if (dx * dx + dz * dz < k.radius * k.radius) {
+            return spot("too close to " + k.name, Vec3{k.center.x, terrain.height_at(k.center.x, k.center.z), k.center.z},
+                        k.radius);
+        }
     }
     // Other structures, and the planet's and this square's caps.
     const double cell = 1000;
@@ -317,22 +332,36 @@ std::string check_placement(const StructureBook& book, const StructureType& type
         return std::pair{int64_t(std::floor(p.x / cell)), int64_t(std::floor(p.z / cell))};
     };
     const auto here = cell_of(placement.position);
-    int in_cell = 0;
+    int in_cell = 0, count = 0;
     for (const PlacedStructure& other : placed) {
+        if (ignore != 0 && other.id == ignore) continue;
         if (other.type < 0 || size_t(other.type) >= book.types().size()) continue;
+        ++count;
         const StructureType& o = book.types()[size_t(other.type)];
         if (box.overlaps(structure_box(o, other.placement), rules.gap)) {
-            return "too close to " + (other.name.empty() ? o.name : other.name);
+            return spot("too close to " + (other.name.empty() ? o.name : other.name), other.placement.position);
         }
         if (cell_of(other.placement.position) == here) ++in_cell;
     }
-    if (int(placed.size()) >= rules.per_planet) return "this planet holds no more structures";
-    if (in_cell >= rules.per_cell) return "this area holds no more structures";
-    // A town's own buildings (and anything else with walls) under its middle.
-    // The structure layer is in the world too, but the overlap test above
-    // has already kept clear of those.
-    if (world.near_structure(placement.position, 2.0)) return "there's a building there";
+    if (count >= rules.per_planet) return spot("this planet holds no more structures");
+    if (in_cell >= rules.per_cell) return spot("this area holds no more structures");
+    // A town's own buildings (and anything else with walls) anywhere under
+    // its ground. The structure layer is in the world too, but the overlap
+    // test above has already kept clear of those.
+    if (rules.whole_footprint) {
+        if (const auto building = world.building_in(box.min_x, box.max_x, box.min_z, box.max_z, building_margin)) {
+            return spot("there's a building there", building);
+        }
+    } else if (world.near_structure(placement.position, 2.0)) {
+        return spot("there's a building there", placement.position);
+    }
     return {};
+}
+
+std::string check_placement(const StructureBook& book, const StructureType& type, const Placement& placement,
+                            const World& world, const std::vector<PlacedStructure>& placed,
+                            const std::vector<PlacementKeepout>& keepouts, const PlacementRules& rules) {
+    return placement_problem(book, type, placement, world, placed, keepouts, rules).why;
 }
 
 Vec3 structure_local(const Placement& placement, Vec3 w) {

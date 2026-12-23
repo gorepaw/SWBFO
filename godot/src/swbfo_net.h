@@ -279,9 +279,18 @@ public:
     // A deed used (docs/HOUSING.md): put up its structure at `at`, turned
     // `quarter` quarter turns, or (check_only) ask whether it could stand
     // there. Returns the request's serial; take_place_reply gives the
-    // newest one's answer once: {serial, ok, placed, reason}, or {}.
+    // newest one's answer once: {serial, ok, placed, reason, and blocker
+    // (Vector3) and blocker_radius when the server says where what's in the
+    // way is}, or {}.
     int64_t place_structure(int64_t item_id, const godot::Vector3& at, int64_t quarter, bool check_only);
     godot::Dictionary take_place_reply();
+    // Any placement (docs/HOUSING.md, Placement overhaul): {item_id (a
+    // deed), move (a structure's id), type and owner (a Game Master's
+    // build), at, yaw (radians: a Game Master's kept, anyone else's to the
+    // nearest quarter turn), check_only}. Returns its serial, as place_structure.
+    int64_t request_placement(const godot::Dictionary& request);
+    // Every structure type, as get_structure_type gives each.
+    godot::Array get_structure_types() const;
     // A structure's terminal (net::StructureRequest): `action` 0 info, 1
     // mine (every planet's), 2 rename (`text`), 3 public, 4 private, 5/6
     // entry add/remove, 7/8 ban add/remove, 9/10 admin add/remove (`text` a

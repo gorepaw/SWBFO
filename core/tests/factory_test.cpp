@@ -379,7 +379,7 @@ void test_session() {
         return who.take_structure_reply();
     };
 
-    client.place_structure(deed.id, {-128, 0, 130}, 0, false);
+    client.place_structure(deed.id, {-128, 0, 150}, 0, false);  // (clear of the terminal's 30 m)
     run(1.0);
     const PlacedStructure* placed = nullptr;
     for (const PlacedStructure& s : server.structures()) {
@@ -490,7 +490,7 @@ void test_session() {
         if (i.def_id == "deed_factory_weapon") again = &i;
     }
     if (again == nullptr) return;
-    client.place_structure(again->id, {-128, 0, 130}, 0, false);
+    client.place_structure(again->id, {-128, 0, 150}, 0, false);
     run(1.0);
     uint64_t id2 = 0;
     for (const PlacedStructure& s : server.structures()) {

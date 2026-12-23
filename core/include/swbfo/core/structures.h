@@ -315,14 +315,45 @@ struct PlacementRules {
     double edge_margin = 50; // meters kept from the planet's edge
     int per_planet = 1000;   // structures a planet holds (net::max_structures_synced: one message carries them all)
     int per_cell = 60;       // structures in one 1 km square
+    // A world building anywhere under its ground refuses it; false: only
+    // one within 2 m of its middle (what town structures' spots were
+    // fitted with, Hub::town_structure_spot, which checks the rest itself).
+    bool whole_footprint = true;
 };
 inline constexpr double town_keepout_margin = 300;  // past a town's radius
 inline constexpr double site_keepout = 150;         // round a lair, camp or travel point
+// Round a person, terminal, service, workbench or dungeon door out in the
+// wilds, and past a quest goal's own radius (docs/HOUSING.md, Placement
+// overhaul): nobody's house stands on what a quest or a trade sends players to.
+inline constexpr double point_keepout = 30;
 
-// Why a structure can't stand at a placement, or "" if it can: the
-// planet's edge, water, steep ground, a keepout, another structure, a
-// town's building, or a planet or cell full. Pure: the server's last word
-// (and the reason a placement ghost shows red).
+// A Game Master's (an admin's) placement rules (docs/HOUSING.md, Placement
+// overhaul): no keepouts or zoning (the caller passes none), a metre between
+// structures, and ground that varies up to 12 m flattened. The edge, water,
+// cut ground, the caps and the world's buildings still hold.
+inline constexpr PlacementRules builder_rules{.gap = 1.0, .max_rise = 12.0};
+inline constexpr double building_margin = 1.0;  // meters kept between a structure's ground and a world building
+
+// Why a structure can't stand at a placement, and where (for the ghost to
+// mark): what's in the way's middle and how far round it the rule keeps
+// (0: a spot, nothing to ring). An empty `why` means it can stand.
+struct PlacementProblem {
+    std::string why;
+    std::optional<Vec3> at;
+    double radius = 0;
+    explicit operator bool() const { return !why.empty(); }
+};
+
+// Why a structure can't stand at a placement: the planet's edge, water,
+// cut ground, steep ground (by how much), a keepout, another structure, a
+// world building anywhere under its ground, or a planet or cell full.
+// `ignore`: a placed structure's id left out (one being moved). Pure: the
+// server's last word (and the reason a placement ghost shows red).
+PlacementProblem placement_problem(const StructureBook& book, const StructureType& type, const Placement& placement,
+                                   const World& world, const std::vector<PlacedStructure>& placed,
+                                   const std::vector<PlacementKeepout>& keepouts, const PlacementRules& rules = {},
+                                   uint64_t ignore = 0);
+// Its `why` alone ("" if it can stand).
 std::string check_placement(const StructureBook& book, const StructureType& type, const Placement& placement,
                             const World& world, const std::vector<PlacedStructure>& placed,
                             const std::vector<PlacementKeepout>& keepouts, const PlacementRules& rules = {});

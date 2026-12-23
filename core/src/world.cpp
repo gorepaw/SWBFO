@@ -1565,6 +1565,27 @@ bool World::near_structure(Vec3 point, double radius) const {
     return hit;
 }
 
+std::optional<Vec3> World::building_in(double min_x, double max_x, double min_z, double max_z, double margin) const {
+    min_x -= margin, max_x += margin, min_z -= margin, max_z += margin;
+    const auto middle = [&](double x0, double x1, double z0, double z1) {
+        const double x = (x0 + x1) / 2, z = (z0 + z1) / 2;
+        return Vec3{x, terrain_.height_at(x, z), z};
+    };
+    for (const Building& b : buildings_) {
+        if (b.min_x < max_x && b.max_x > min_x && b.min_z < max_z && b.max_z > min_z) {
+            return middle(b.min_x, b.max_x, b.min_z, b.max_z);
+        }
+    }
+    std::optional<Vec3> hit;
+    for_solids(min_x, max_x, min_z, max_z, [&](const Solid& s) {
+        if (hit || !structure_solid(s)) return;
+        if (s.min_x < max_x && s.max_x > min_x && s.min_z < max_z && s.max_z > min_z) {
+            hit = middle(s.min_x, s.max_x, s.min_z, s.max_z);
+        }
+    });
+    return hit;
+}
+
 double World::static_top(double min_x, double max_x, double min_z, double max_z) const {
     double top = -std::numeric_limits<double>::infinity();
     const auto overlaps = [&](double x0, double x1, double z0, double z1) {

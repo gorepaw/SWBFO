@@ -4,13 +4,16 @@
 // StructureSync. An admin's /place, /unplace and /deed; a player's deed
 // (StructurePlaceRequest), under placement's rules and their lots; a
 // construction site standing for its type's BuildSeconds before the
-// structure does.
+// structure does. docs/HOUSING.md, Placement overhaul: a house moved by its
+// owner, decor and all; a Game Master's structures built without deeds,
+// under looser rules, at any angle, and anyone's moved or packed up.
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <format>
 
@@ -24,8 +27,19 @@ namespace {
 constexpr double admin_gap = 1.0;      // meters kept between an admin's structure and another's ground
 constexpr double unplace_reach = 5.0;  // meters from a structure's ground /unplace finds it
 constexpr double place_reach = 64.0;   // meters from its owner a deed's structure may go up
+constexpr double builder_reach = 300.0;  // ... a Game Master's (docs/HOUSING.md, Placement overhaul)
+constexpr double standing_margin = 1.0;  // meters round a structure's ground nobody may stand in as it goes up
 
 double snap_float(double v) { return double(float(v)); }  // as StructureSync carries it
+
+// A yaw in [0, 2 pi), as a float: what StructureSync carries, so the server's
+// collision is every client's.
+double snap_yaw(double yaw) {
+    const double turn = 2 * std::numbers::pi;
+    double y = std::fmod(yaw, turn);
+    if (y < 0) y += turn;
+    return snap_float(y);
+}
 
 } // namespace
 
@@ -45,6 +59,7 @@ void GameServer::set_structure_book(std::shared_ptr<const StructureBook> book) {
             }
             PlacedStructure s = r.placed;
             s.type = type;
+            s.placement.yaw = snap_yaw(s.placement.yaw);  // (as StructureSync carries it)
             structures_.push_back(std::move(s));
         }
     } catch (const std::exception& error) {
@@ -65,7 +80,84 @@ std::vector<PlacementKeepout> GameServer::placement_keepouts() const {
     for (const net::Vendor& v : vendors_) {
         if (v.kind == "travel" || v.kind == "travel_offworld") out.push_back({v.name, v.position, site_keepout});
     }
+    const std::vector<PlacementKeepout>& sites = site_keepouts();
+    out.insert(out.end(), sites.begin(), sites.end());
     return out;
+}
+
+const std::vector<PlacementKeepout>& GameServer::site_keepouts() const {
+    // Made again when what it's made of changes (a town's shuttleport's
+    // service added, the hub's lists set after a placement was asked).
+    const size_t made_of = towns_.size() + quest_npcs_.size() * 3 + vendors_.size() * 5 + mission_terminals_.size() * 7 +
+                           workbenches_.size() * 11 + recruiters_.size() * 13 + quartermasters_.size() * 17 +
+                           gates_.size() * 19 + zones_.size() * 23 + (quest_book_ ? quest_book_->quests().size() * 29 : 0);
+    if (site_keepouts_ && site_keepouts_made_of_ == made_of) return *site_keepouts_;
+    site_keepouts_made_of_ = made_of;
+    std::vector<PlacementKeepout> out;
+    // Within a town's keepout already: left to it.
+    const auto in_town = [&](Vec3 p) {
+        return std::any_of(towns_.begin(), towns_.end(), [&](const TownArea& t) {
+            return std::hypot(p.x - t.center.x, p.z - t.center.z) <= t.radius + town_keepout_margin;
+        });
+    };
+    const auto point = [&](const std::string& name, Vec3 p, double radius) {
+        if (!in_town(p)) out.push_back({name, p, radius});
+    };
+    for (const net::QuestNpc& n : quest_npcs_) point(n.name, n.position, point_keepout);
+    for (const net::Vendor& v : vendors_) point(v.name, v.position, point_keepout);
+    for (const net::MissionTerminal& m : mission_terminals_) point(m.name, m.position, point_keepout);
+    for (const net::Workbench& w : workbenches_) point(w.name, w.position, point_keepout);
+    for (const net::Recruiter& r : recruiters_) point(r.name, r.position, point_keepout);
+    for (const net::Quartermaster& q : quartermasters_) point(q.name, q.position, point_keepout);
+    for (const MapGate& g : gates_) {
+        point(g.name, (g.from + g.to) * 0.5, point_keepout);
+        point(g.name, g.outside, point_keepout);
+    }
+    for (const MapZone& z : zones_) {
+        const Vec3 middle{(z.min_x + z.max_x) / 2, 0, (z.min_z + z.max_z) / 2};
+        out.push_back({z.name, middle, std::hypot(z.max_x - z.min_x, z.max_z - z.min_z) / 2 + point_keepout});
+    }
+    // Where quests send players on this planet: a step's place and its objects.
+    if (quest_book_ != nullptr) {
+        for (const QuestDef& def : quest_book_->quests()) {
+            for (const QuestStep& step : def.steps) {
+                const std::string& planet = step.planet.empty() ? def.planet : step.planet;
+                if (!planet.empty() && !quest_book_->planet().empty() && planet != quest_book_->planet()) continue;
+                const std::string name = def.title.empty() ? std::string("a quest's goal") : def.title + "'s goal";
+                if (step.where) point(name, *step.where, step.radius + point_keepout);
+                for (const Vec3& spot : step.spots) point(name, spot, point_keepout);
+            }
+        }
+    }
+    site_keepouts_ = std::move(out);
+    return *site_keepouts_;
+}
+
+std::optional<Vec3> GameServer::someone_on(const StructureBox& box, double margin, uint32_t except) const {
+    for (const Client& c : clients_) {
+        if (c.bot || c.entity == except || c.life != Life::alive) continue;
+        const Vec3 p = c.state.position;
+        if (p.x > box.min_x - margin && p.x < box.max_x + margin && p.z > box.min_z - margin &&
+            p.z < box.max_z + margin) {
+            return p;
+        }
+    }
+    return std::nullopt;
+}
+
+PlacementProblem GameServer::placement_problem_for(const StructureType& t, const Placement& placement,
+                                                   uint64_t ignore, bool builder, uint32_t placer) const {
+    PlacementProblem problem =
+        builder ? placement_problem(*config_.structures, t, placement, world_, structures_, {}, builder_rules, ignore)
+                : placement_problem(*config_.structures, t, placement, world_, structures_, placement_keepouts(), {},
+                                    ignore);
+    if (problem) return problem;
+    // Nobody else shut in its walls as it goes up (its placer walks out of
+    // them: walls let anyone inside walk out).
+    if (const auto who = someone_on(structure_box(t, placement), standing_margin, placer)) {
+        return {"someone is standing there", *who, 0};
+    }
+    return {};
 }
 
 int64_t GameServer::unix_now() const {
@@ -75,10 +167,14 @@ int64_t GameServer::unix_now() const {
 }
 
 Placement GameServer::ground_placement(Vec3 at, int quarter) const {
+    return ground_placement_yaw(at, structure_yaw(quarter));
+}
+
+Placement GameServer::ground_placement_yaw(Vec3 at, double yaw) const {
     // On the ground at its origin (Galaxies flattens to it), as floats: as
     // every client will have it.
     const Vec3 p{snap_float(at.x), 0, snap_float(at.z)};
-    return {{p.x, snap_float(world_.terrain().height_at(p.x, p.z)), p.z}, structure_yaw(quarter)};
+    return {{p.x, snap_float(world_.terrain().height_at(p.x, p.z)), p.z}, snap_yaw(yaw)};
 }
 
 int GameServer::lots_of(uint64_t owner) const {
@@ -141,7 +237,7 @@ uint64_t GameServer::place_structure(int type, Vec3 at, int quarter, std::string
     if (structures_.size() >= net::max_structures_synced) return refuse("this planet holds no more structures");
     PlacedStructure placed;
     placed.type = type;
-    placed.placement = ground_placement(at, quarter);
+    placed.placement = ground_placement(at, quarter);  // (snapped: as StructureSync carries it)
     const StructureBox box = structure_box(t, placed.placement);
     for (const PlacedStructure& other : structures_) {
         const StructureType& o = book.types()[size_t(other.type)];
@@ -254,7 +350,8 @@ std::optional<Placement> GameServer::town_structure_spot(const std::string& type
         }
         return false;
     };
-    const PlacementRules player_rules;
+    PlacementRules player_rules;
+    player_rules.whole_footprint = false;  // (as towns' structures were fitted: their spots stay)
     std::optional<Placement> found;
     if (each_spot([&](const Placement& placement) {
             if (!fits(placement, player_rules)) return false;
@@ -290,44 +387,80 @@ std::optional<Placement> GameServer::town_structure_spot(const std::string& type
     return found;
 }
 
-std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 at, int quarter, bool check_only) {
-    if (!config_.structures || config_.structures->types().empty()) return "structures can't be placed here";
-    if (conquest_) return "not in a battle";
+net::StructurePlaceReply GameServer::place_request(Client& client, const net::StructurePlaceRequest& request) {
+    net::StructurePlaceReply reply;
+    reply.serial = request.serial;
+    PlacementProblem problem;
+    // A Game Master's reach and angles, but for a deed: a deed's rules are a
+    // player's, whoever places it (a Game Master builds with /build).
+    const bool builder = builds_freely(client) && request.item_id == 0;
+    if (!config_.structures || config_.structures->types().empty()) {
+        problem.why = "structures can't be placed here";
+    } else if (conquest_) {
+        problem.why = "not in a battle";
+    } else if (client.life != Life::alive) {
+        problem.why = "not while you're down";
+    } else if (const Vec3 me = client.state.position;
+               std::hypot(request.position.x - me.x, request.position.z - me.z) >
+               (builder ? builder_reach : place_reach)) {
+        problem.why = "too far from you";
+    } else {
+        // A player's turns by quarters (Galaxies' footprints are grids); a
+        // Game Master's at any angle.
+        const double yaw = builder ? double(request.yaw) : structure_yaw(structure_quarter(request.yaw));
+        const Placement placement = ground_placement_yaw(request.position, yaw);
+        if (request.move != 0) {
+            problem = move_structure(client, request.move, placement, request.check_only);
+        } else if (request.item_id != 0) {
+            problem = place_from_deed(client, request.item_id, placement, request.check_only);
+        } else {
+            problem = build_structure(client, request.type, request.owner, placement, request.check_only);
+        }
+    }
+    reply.ok = !problem;
+    reply.placed = reply.ok && !request.check_only;
+    reply.reason = problem.why;
+    if (problem.at) {
+        reply.has_blocker = true;
+        reply.blocker = *problem.at;
+        reply.blocker_radius = float(problem.radius);
+    }
+    return reply;
+}
+
+PlacementProblem GameServer::place_from_deed(Client& client, uint64_t item_id, const Placement& placement,
+                                             bool check_only) {
+    const auto no = [](std::string why) { return PlacementProblem{std::move(why), std::nullopt, 0}; };
     if (store_ == nullptr || client.character == 0 || config_.catalog == nullptr) {
-        return "structures need a saved character";
+        return no("structures need a saved character");
     }
     const auto item = std::find_if(client.items.begin(), client.items.end(),
                                    [&](const ItemInstance& inst) { return inst.id == item_id; });
-    if (item == client.items.end()) return "you don't have that deed";
+    if (item == client.items.end()) return no("you don't have that deed");
     const ItemDef* def = config_.catalog->find(item->def_id);
-    if (def == nullptr || def->kind != ItemKind::deed) return "that isn't a deed";
+    if (def == nullptr || def->kind != ItemKind::deed) return no("that isn't a deed");
     const StructureBook& book = *config_.structures;
     const int type = book.index_of(def->deed);
-    if (type < 0) return "that deed's structure isn't known here";
+    if (type < 0) return no("that deed's structure isn't known here");
     const StructureType& t = book.types()[size_t(type)];
     // A city hall founds a city (H8a); its mayor puts up the other civic
     // buildings (H8b).
     const bool civic = t.kind == StructureKind::civic;
     const bool hall = civic && t.function == "city_hall";
-    if (client.life != Life::alive) return "not while you're down";
-    const Vec3 me = client.state.position;
-    if (std::hypot(at.x - me.x, at.z - me.z) > place_reach) return "too far from you";
     const int used = lots_of(client.character);
     if (used + t.lots > character_lots) {
-        return std::format("it takes {} lot{}; you have {} of {} left", t.lots, t.lots == 1 ? "" : "s",
-                           character_lots - used, character_lots);
+        return no(std::format("it takes {} lot{}; you have {} of {} left", t.lots, t.lots == 1 ? "" : "s",
+                              character_lots - used, character_lots));
     }
-    const Placement placement = ground_placement(at, quarter);
-    if (std::string why = check_placement(book, t, placement, world_, structures_, placement_keepouts());
-        !why.empty()) {
-        return why;
-    }
+    // A deed's rules are a player's, whoever places it (a Game Master builds
+    // with /build).
+    if (PlacementProblem problem = placement_problem_for(t, placement, 0, false, client.entity)) return problem;
     if (hall) {
-        if (std::string why = city_founding_problem(client, placement); !why.empty()) return why;
+        if (std::string why = city_founding_problem(client, placement); !why.empty()) return no(why);
     } else if (civic) {
-        if (std::string why = civic_placement_problem(client, t, placement); !why.empty()) return why;
+        if (std::string why = civic_placement_problem(client, t, placement); !why.empty()) return no(why);
     } else if (std::string why = zoning_problem(client, placement.position); !why.empty()) {
-        return why;  // a zoned city's (H8e)
+        return no(why);  // a zoned city's (H8e)
     }
     if (check_only) return {};
 
@@ -335,7 +468,7 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     const ItemInstance deed = *item;
     const bool spent = deed.quantity > 1 ? store_->update_item_quantity(deed.id, deed.quantity - 1)
                                          : store_->remove_item(deed.id);
-    if (!spent) return "the deed couldn't be used";
+    if (!spent) return no("the deed couldn't be used");
     PlacedStructure placed;
     placed.type = type;
     placed.placement = placement;
@@ -354,7 +487,7 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
         } catch (const std::exception& error) {
             store_->grant_item(deed);  // given back
             say(std::format("structure save error: {}", error.what()));
-            return "it couldn't be saved";
+            return no("it couldn't be saved");
         }
     } else {
         placed.id = next_structure_id_++;
@@ -376,6 +509,111 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
         found_city(client, placed);
     } else if (civic) {
         civic_placed(client, structures_.back());
+    }
+    return {};
+}
+
+PlacementProblem GameServer::move_structure(Client& client, uint64_t id, const Placement& placement,
+                                            bool check_only) {
+    const auto no = [](std::string why) { return PlacementProblem{std::move(why), std::nullopt, 0}; };
+    PlacedStructure* found = find_structure(id);
+    if (found == nullptr) return no("that structure isn't here");
+    const StructureType& t = config_.structures->types()[size_t(found->type)];
+    const bool builder = builds_freely(client);
+    if (found->town) return no("a town's own structure stands where its hub file puts it");
+    if (!builder) {
+        // Its owner, a house standing (an installation goes back to its deed
+        // and is placed again: its spot is its harvest; a civic building is
+        // its city's).
+        if (found->owner == 0 || found->owner != client.character) return no("it isn't yours");
+        if (t.kind != StructureKind::house && t.kind != StructureKind::guildhall &&
+            t.kind != StructureKind::merchant_tent) {
+            return no(t.kind == StructureKind::civic ? "a city's buildings stay where they went up"
+                                                     : "redeed it at its terminal and place it again");
+        }
+        if (found->state != StructureState::standing) {
+            return no(found->state == StructureState::building ? "not until it's finished" : "not while it's condemned");
+        }
+        if (std::string why = zoning_problem(client, placement.position); !why.empty()) return no(why);
+    } else if (t.kind == StructureKind::civic && t.function == "city_hall") {
+        return no("a city hall stays where its city is (pack it up instead)");
+    }
+    if (PlacementProblem problem = placement_problem_for(t, placement, id, builder, client.entity)) return problem;
+    // Nobody left inside it as it goes (they'd be left standing in the air).
+    if (const auto who = someone_on(structure_box(t, found->placement), 0.0, 0)) {
+        return {"someone is inside it", *who, 0};
+    }
+    if (check_only) return {};
+    if (is_installation(t.kind)) run_installations_now();  // (worked out at the old spot first)
+    const Placement from = found->placement;
+    found->placement = placement;
+    save_structure(*found);
+    structures_changed();
+    say(std::format("{}{} moved structure {} ({}) from {:.1f} {:.1f} to {:.1f} {:.1f} {:.1f}, yaw {:.3f}", client.name,
+                    builder ? " (Game Master)" : "", id, t.id, from.position.x, from.position.z,
+                    placement.position.x, placement.position.y, placement.position.z, placement.yaw));
+    if (builder && found->owner != 0 && found->owner != client.character) {
+        for (const Client& c : clients_) {
+            if (c.character == found->owner) notify(c.entity, std::format("A Game Master moved your {}", t.name));
+        }
+    }
+    return {};
+}
+
+PlacementProblem GameServer::build_structure(Client& client, const std::string& type_id, const std::string& owner,
+                                             const Placement& placement, bool check_only) {
+    const auto no = [](std::string why) { return PlacementProblem{std::move(why), std::nullopt, 0}; };
+    if (!builds_freely(client)) return no("only a Game Master builds without a deed");
+    const StructureBook& book = *config_.structures;
+    const int type = book.index_of(type_id);
+    if (type < 0) return no(std::format("no structure type {}", type_id));
+    const StructureType& t = book.types()[size_t(type)];
+    if (!t.exported) return no(t.id + " hasn't been exported (tools/assets/rebuild_imported_assets.py)");
+    if (t.kind == StructureKind::civic && t.function == "city_hall") {
+        return no("a city hall founds a city: place one from its deed");
+    }
+    // Given to a player, or the world's.
+    std::optional<CharacterRecord> to;
+    if (!owner.empty()) {
+        if (store_ == nullptr) return no("this server keeps no characters to give it to");
+        to = store_->find_by_name(owner);
+        if (!to) return no(std::format("nobody is called \"{}\"", owner));
+    }
+    if (structures_.size() >= net::max_structures_synced) return no("this planet holds no more structures");
+    if (PlacementProblem problem = placement_problem_for(t, placement, 0, true, client.entity)) return problem;
+    if (check_only) return {};
+    PlacedStructure placed;
+    placed.type = type;
+    placed.placement = placement;
+    placed.state = StructureState::standing;  // (a Game Master's go up at once)
+    placed.placed_at = placed.ready_at = placed.accrued_at = unix_now();
+    placed.installation.harvested_at = placed.placed_at;
+    if (to) {
+        placed.owner = to->id;
+        placed.owner_name = to->name;
+        // Its deed, if there's one, so it packs up like any other.
+        if (config_.catalog != nullptr && config_.catalog->find("deed_" + t.id) != nullptr) placed.deed = "deed_" + t.id;
+    } else {
+        placed.is_public = true;
+    }
+    if (StructureStore* store = structure_store()) {
+        try {
+            placed.id = store->create_structure({config_.planet, t.id, placed}).placed.id;
+        } catch (const std::exception& error) {
+            return no(std::string("it couldn't be saved: ") + error.what());
+        }
+    } else {
+        placed.id = next_structure_id_++;
+    }
+    structures_.push_back(placed);
+    structures_changed();
+    say(std::format("{} (Game Master) built structure {} ({}) for {} at {:.1f} {:.1f} {:.1f}, yaw {:.3f}", client.name,
+                    placed.id, t.id, to ? to->name : std::string("the world"), placement.position.x,
+                    placement.position.y, placement.position.z, placement.yaw));
+    if (to) {
+        for (const Client& c : clients_) {
+            if (c.character == to->id) notify(c.entity, std::format("A Game Master built you a {}", t.name));
+        }
     }
     return {};
 }
@@ -664,7 +902,14 @@ net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, cons
     d.condition = uint8_t(std::clamp(std::lround(s.condition * 100), 0L, 100L));
     d.is_public = s.is_public;
     d.is_owner = s.owner != 0 && s.owner == client.character;
-    d.can_manage = d.is_owner || std::find(s.admins.begin(), s.admins.end(), client.name) != s.admins.end();
+    d.gm = builds_freely(client);
+    d.can_manage = d.is_owner || d.gm || std::find(s.admins.begin(), s.admins.end(), client.name) != s.admins.end();
+    if (config_.structures) {
+        const StructureType& t = config_.structures->types()[size_t(s.type)];
+        d.can_move = d.gm || (d.is_owner && s.state == StructureState::standing &&
+                              (t.kind == StructureKind::house || t.kind == StructureKind::guildhall ||
+                               t.kind == StructureKind::merchant_tent));
+    }
     const double rate = maintenance_rate(s);
     d.pool = float(s.pool);
     d.maintenance = float(rate);
@@ -771,7 +1016,8 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     const StructureType& t = home->config_.structures->types()[size_t(s.type)];
     const std::string sign = s.name.empty() ? t.name : s.name;
     const bool owner = s.owner != 0 && s.owner == client.character;
-    const bool admin = owner || std::find(s.admins.begin(), s.admins.end(), client.name) != s.admins.end();
+    const bool gm = builds_freely(client);  // (docs/HOUSING.md, Placement overhaul: every structure's admin)
+    const bool admin = owner || gm || std::find(s.admins.begin(), s.admins.end(), client.name) != s.admins.end();
     const auto detail = [&] {
         net::StructureDetail d = home->structure_detail(s, home->config_.planet, client);
         if (d.can_manage) home->installation_choices(d, s);
@@ -802,8 +1048,19 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (!why.empty()) return refuse(why);
         return done(message);
     }
-    if (remote && (request.action == A::transfer || request.action == A::residence || request.action == A::redeed)) {
+    if (remote && (request.action == A::transfer || request.action == A::residence || request.action == A::redeed ||
+                   request.action == A::gm_pack_up)) {
         return refuse(std::format("That's done at its terminal, on {}.", home->config_.planet));
+    }
+    if (request.action == A::gm_pack_up) {
+        if (!gm) return refuse("Only a Game Master packs up another's structure.");
+        const std::string whose = s.owner_name;
+        const uint64_t id = s.id;
+        say(std::format("{} (Game Master) packed up structure {} ({}, {})", client.name, id, t.id,
+                        whose.empty() ? "the world's" : whose + "'s"));
+        if (!pack_up(id, "packed up by a Game Master")) return refuse(sign + " couldn't be packed up (see the server's log).");
+        answer(true, sign + " packed up" + (whose.empty() ? "." : ", its deed back to " + whose + "."));
+        return;
     }
     if (s.owner == 0) {
         refuse("Nobody owns this structure.");
@@ -1036,7 +1293,7 @@ void GameServer::send_structure_sync(Client& client) {
             e.id = s.id;
             e.type = config_.structures->types()[size_t(s.type)].id;
             e.position = s.placement.position;
-            e.quarter = uint8_t(structure_quarter(s.placement.yaw));
+            e.yaw = float(s.placement.yaw);
             e.owner = s.owner_name;
             e.name = s.name;
             e.state = uint8_t(s.state);

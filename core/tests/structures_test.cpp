@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "swbfo/core/auth.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
@@ -23,6 +24,7 @@
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
 #include "test.h"
@@ -258,7 +260,7 @@ void test_through_a_server() {
 void test_wire() {
     net::StructureSync sync;
     sync.revision = 9;
-    net::StructureEntry a{.id = 3, .type = "hut", .position = {-1.5, 2, 3.25}, .quarter = 2, .owner = "Padme",
+    net::StructureEntry a{.id = 3, .type = "hut", .position = {-1.5, 2, 3.25}, .yaw = 0.7f, .owner = "Padme",
                           .name = "Lake Retreat", .state = 0, .ready_in = 41, .condition = 87, .locked = true};
     net::StructureEntry b = a;
     b.id = 4, b.type = "tent", b.name = std::string(40, 'x'), b.locked = false;
@@ -269,10 +271,14 @@ void test_wire() {
     b.name.resize(net::max_structure_name);  // a sign's most
     CHECK(back.revision == 9 && back.structures.size() == 3);
     CHECK(back.structures[0] == a && back.structures[1] == b && back.structures[2] == c);
-    const net::StructurePlaceRequest request{77, {-10.5, 0, 20.25}, 3, true, 12};
+    const net::StructurePlaceRequest request{77, {-10.5, 0, 20.25}, 3.25f, true, 12};
     CHECK(std::get<net::StructurePlaceRequest>(net::decode(net::encode(request))) == request);
+    const net::StructurePlaceRequest move{0, {-10.5, 0, 20.25}, 0.5f, false, 13, 99, "hut", "Padme"};
+    CHECK(std::get<net::StructurePlaceRequest>(net::decode(net::encode(move))) == move);
     const net::StructurePlaceReply reply{12, false, false, "too close to Anchorhead"};
     CHECK(std::get<net::StructurePlaceReply>(net::decode(net::encode(reply))) == reply);
+    const net::StructurePlaceReply marked{12, false, false, "too close to Anchorhead", true, {-75, 3, 5350}, 580};
+    CHECK(std::get<net::StructurePlaceReply>(net::decode(net::encode(marked))) == marked);
     const net::StructureRequest manage{5, net::StructureRequest::pay, "Bail", 1234567890123};
     CHECK(std::get<net::StructureRequest>(net::decode(net::encode(manage))) == manage);
     net::StructureReply answer;
@@ -280,7 +286,7 @@ void test_wire() {
     net::StructureDetail d;
     d.id = 5, d.type = "house_generic_small_1", d.name = "Lake Retreat", d.owner = "Padme", d.planet = "naboo";
     d.position = {-10.5, 2, 30.25}, d.state = 2, d.condition = 41, d.residence = true, d.is_owner = true;
-    d.can_manage = true, d.pool = 1500.5f, d.maintenance = 22.5f, d.repair = 991;
+    d.can_manage = true, d.pool = 1500.5f, d.maintenance = 22.5f, d.repair = 991, d.can_move = true, d.gm = true;
     d.admins = {"Bail"}, d.entry = {"Sabe", "Dorme"}, d.bans = {"Jango"};
     answer.structures = {d, net::StructureDetail{}};
     CHECK(std::get<net::StructureReply>(net::decode(net::encode(answer))) == answer);
@@ -321,7 +327,7 @@ void test_rules() {
     }
     const Heightfield hill(129, 2, 0, 0, std::move(steep));
     const World hill_world(hill);
-    CHECK(check_placement(book, hut, at(-128, 128), hill_world, {}, {}) == "too steep");
+    CHECK(check_placement(book, hut, at(-128, 128), hill_world, {}, {}).starts_with("too steep ("));
     // Water standing over the ground.
     Heightfield wet = flat(5);
     WaterTable lake;
@@ -747,6 +753,345 @@ void test_deeds() {
     CHECK(items.size() == before + 1 && items.back().def_id == "deed_house_generic_small_1");
 }
 
+// docs/HOUSING.md, Placement overhaul: what's in the way is said and
+// marked, the whole of a structure's ground is kept off the world's
+// buildings, a structure being moved keeps clear of everything but itself,
+// and a Game Master's rules are looser.
+void test_overhaul_rules() {
+    const Heightfield ground = flat(5);
+    World world(ground);
+    // A wall 4 m tall, 3 m off where a hut's middle goes, under its ground.
+    MapCollision walls;
+    walls.triangles.push_back({{-131, 5, 131}, {-129, 5, 131}, {-131, 9, 131}});
+    world.add_map_collision(walls);
+    StructureBook book;
+    book.add(hut_type());
+    const StructureType& hut = book.types()[0];
+    const auto at = [](double x, double z, double yaw = 0) { return Placement{{x, 5, z}, yaw}; };
+    CHECK(!world.near_structure({-128, 5, 128}, 2.0));  // (what was checked: its middle alone)
+    const PlacementProblem wall = placement_problem(book, hut, at(-128, 128), world, {}, {});
+    CHECK(wall.why == "there's a building there" && wall.at && near(wall.at->x, -130) && near(wall.at->z, 131));
+    PlacementRules middle_only;
+    middle_only.whole_footprint = false;  // (a town structure's spot, as before)
+    CHECK(!placement_problem(book, hut, at(-128, 128), world, {}, {}, middle_only));
+    // A metre kept from it: its ground to z 130.5 is too near, to 129.5 isn't.
+    CHECK(placement_problem(book, hut, at(-128, 126.5), world, {}, {}).why == "there's a building there");
+    CHECK(!placement_problem(book, hut, at(-128, 125.5), world, {}, {}));
+    // A keepout: its middle and reach, for the ghost's ring.
+    const std::vector<PlacementKeepout> town{{"Anchorhead", {-128, 0, 60}, 60}};
+    const PlacementProblem near_town = placement_problem(book, hut, at(-128, 123), world, {}, town);
+    CHECK(near_town.why == "too close to Anchorhead" && near_town.at && near(near_town.at->z, 60) &&
+          near(near_town.radius, 60));
+    // Steep: by how much, marked where it's farthest from the placement's height.
+    std::vector<float> steep(129 * 129);
+    for (int row = 0; row < 129; ++row) {
+        for (int column = 0; column < 129; ++column) steep[size_t(row) * 129 + size_t(column)] = float(row * 1.0);
+    }
+    const Heightfield hill(129, 2, 0, 0, std::move(steep));
+    const World hill_world(hill);
+    const Placement on_hill{{-128, hill.height_at(-128, 124), 124}, 0};
+    const PlacementProblem slope = placement_problem(book, hut, on_hill, hill_world, {}, {});
+    CHECK(slope.why == "too steep (its ground varies 4.0 m; 3 m is the most)" && slope.at && near(slope.at->z, 128));
+    // A Game Master's: up to 12 m flattened.
+    CHECK(!placement_problem(book, hut, on_hill, hill_world, {}, {}, builder_rules));
+    // Another structure: 8 m kept (a Game Master's, 1 m), and nothing from the one being moved.
+    PlacedStructure self;
+    self.id = 9, self.type = 0, self.placement = at(-128, 100);
+    const std::vector<PlacedStructure> placed{self};
+    const PlacementProblem other = placement_problem(book, hut, at(-128, 110), world, placed, {});
+    CHECK(other.why == "too close to Hut" && other.at && near(other.at->z, 100));
+    CHECK(!placement_problem(book, hut, at(-128, 110), world, placed, {}, builder_rules));
+    CHECK(!placement_problem(book, hut, at(-128, 104), world, placed, {}, {}, 9));
+    // At any angle: its box takes in its turned corners.
+    const StructureBox turned = structure_box(hut, at(-128, 100, std::numbers::pi / 4));
+    CHECK(near(turned.max_x - turned.min_x, 8 * std::sqrt(2.0), 1e-9) && near(turned.max_z - turned.min_z, 8 * std::sqrt(2.0), 1e-9));
+}
+
+// A structure's yaw saved: a quarter turn as it always was, any other as
+// microradians (docs/HOUSING.md, Placement overhaul).
+void test_saved_yaw() {
+    const std::filesystem::path db = std::filesystem::temp_directory_path() / "swbfo_structures_yaw_test.db";
+    std::filesystem::remove(db);
+    {
+        SqliteCharacterStore sqlite(db);
+        StructureStore& store = *sqlite.structures();
+        PlacedStructure a;
+        a.placement = {{-10, 2, 30}, double(float(structure_yaw(1)))};
+        PlacedStructure b = a;
+        b.placement.yaw = double(0.7f);
+        const uint64_t ida = store.create_structure({"naboo", "hut", a}).placed.id;
+        uint64_t idb = store.create_structure({"naboo", "hut", b}).placed.id;
+        for (const StructureRecord& r : store.list_structures("naboo")) {
+            if (r.placed.id == ida) CHECK(near(r.placed.placement.yaw, structure_yaw(1), 1e-9));
+            if (r.placed.id == idb) CHECK(near(r.placed.placement.yaw, 0.7, 1e-6));
+        }
+        // Moved round to -0.5 (kept in [0, 2 pi)).
+        b.id = idb;
+        b.placement.yaw = -0.5;
+        store.save_structure({"naboo", "hut", b});
+        for (const StructureRecord& r : store.list_structures("naboo")) {
+            if (r.placed.id == idb) CHECK(near(r.placed.placement.yaw, 2 * std::numbers::pi - 0.5, 1e-6));
+        }
+    }
+    std::filesystem::remove(db);
+}
+
+// A Game Master (no accounts: everyone's an admin) builds without a deed, at
+// any angle, for the world or for a player; moves anyone's; packs one up.
+void test_game_master_building() {
+    const Heightfield server_ground = flat(5), client_ground = flat(5);
+    const World server_world(server_ground), client_world(client_ground);
+    auto book = std::make_shared<StructureBook>();
+    book->add(hut_type());
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link(hub, {1, 1});
+    net::LoopbackLink mod_link(hub, {2, 1});
+    net::LoopbackLink padme_link(hub, {3, 1});
+    ServerConfig config;
+    config.planet = "Naboo";
+    config.spawn = {-128, 5, 100};
+    GameServer server(server_link, server_world, config, &store);
+    server.set_structure_book(book);
+    ClientConfig mod_config{.server = {1, 1}, .name = "Mod", .structures = book};
+    mod_config.gm = true;  // (a Game Master character: made as one)
+    GameClient mod(mod_link, client_world, mod_config);
+    GameClient padme(padme_link, client_world, ClientConfig{.server = {1, 1}, .name = "Padme", .structures = book});
+    std::vector<std::string> padme_saw;  // her notices
+    uint16_t padme_notice = 0;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            mod.update(now);
+            padme.update(now);
+            server.update(now);
+            if (padme.player_status().notice_id != padme_notice) {
+                padme_notice = padme.player_status().notice_id;
+                padme_saw.push_back(padme.player_status().notice);
+            }
+        }
+    };
+    const auto ask = [&](net::StructurePlaceRequest request) {
+        const uint16_t serial = mod.send_placement(std::move(request));
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = mod.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    const auto build = [&](Vec3 at, float yaw, std::string owner, bool check_only) {
+        net::StructurePlaceRequest r;
+        r.type = "hut", r.owner = std::move(owner), r.position = at, r.yaw = yaw, r.check_only = check_only;
+        return ask(std::move(r));
+    };
+    run(1.0);
+    CHECK(mod.status() == GameClient::Status::connected && padme.status() == GameClient::Status::connected);
+    CHECK(mod.player_status().gm && !padme.player_status().gm);
+    for (GameClient* c : {&mod, &padme}) {
+        MoveState state = *server.state_of(c->entity_id());
+        state.position = {c == &mod ? -128.0 : -60.0, 5, 100};
+        state.velocity = {};
+        server.set_state(c->entity_id(), state);
+    }
+    run(0.2);
+    // Not on someone else (on himself, yes: he walks out), nor for nobody.
+    CHECK(build({-60, 0, 101}, 0, "", true).reason == "someone is standing there");
+    CHECK(build({-128, 0, 101}, 0, "", true).ok);
+    CHECK(build({-128, 0, 130}, 0, "Nobody", true).reason == "nobody is called \"Nobody\"");
+    // The world's, at 0.7 radians, standing at once, open.
+    const net::StructurePlaceReply built = build({-128, 0, 130}, 0.7f, "", false);
+    CHECK(built.ok && built.placed);
+    run(0.5);
+    CHECK(server.structures().size() == 1);
+    if (server.structures().size() != 1) return;
+    const PlacedStructure world_hut = server.structures()[0];
+    CHECK(world_hut.owner == 0 && world_hut.state == StructureState::standing && world_hut.is_public);
+    CHECK(world_hut.placement.yaw == double(0.7f));
+    CHECK(mod.structures().structures.size() == 1 && mod.structures().structures[0].yaw == 0.7f);
+    // Padme's, a metre and a half from it (a player's must keep 8).
+    const net::StructurePlaceReply given = build({-128, 0, 143}, 0, "Padme", false);
+    CHECK(given.placed);
+    run(0.5);
+    CHECK(server.structures().size() == 2);
+    if (server.structures().size() != 2) return;
+    const PlacedStructure hers = server.structures()[1];
+    CHECK(hers.owner == padme.character_id() && hers.owner_name == "Padme" && hers.state == StructureState::standing);
+    CHECK(std::any_of(padme_saw.begin(), padme_saw.end(),
+                      [](const std::string& l) { return l.find("A Game Master built you a Hut") != std::string::npos; }));
+    // Moved: hers, turned, farther off; the move refused onto the world's.
+    net::StructurePlaceRequest move;
+    move.move = hers.id, move.position = {-128, 0, 134}, move.yaw = 1.2f;
+    const net::StructurePlaceReply onto = ask(move);
+    CHECK(!onto.ok && onto.reason == "too close to Hut" && onto.has_blocker);
+    move.position = {-160, 0, 160};
+    move.check_only = false;
+    CHECK(ask(move).placed);
+    run(0.5);
+    const PlacedStructure* moved = nullptr;
+    for (const PlacedStructure& s : server.structures()) {
+        if (s.id == hers.id) moved = &s;
+    }
+    CHECK(moved != nullptr && near(moved->placement.position.x, -160) && moved->placement.yaw == double(1.2f));
+    CHECK(std::any_of(padme_saw.begin(), padme_saw.end(),
+                      [](const std::string& l) { return l.find("A Game Master moved your Hut") != std::string::npos; }));
+    CHECK(store.structures()->list_owned(padme.character_id()).size() == 1);
+    // A Game Master at its terminal: may move and manage it; packs up the world's.
+    mod.structure_request(world_hut.id, net::StructureRequest::info);
+    std::optional<net::StructureReply> info;
+    for (int i = 0; i < 60 && !info; ++i) {
+        run(1.0 / 30.0);
+        info = mod.take_structure_reply();
+    }
+    CHECK(info && info->ok && !info->structures.empty() && info->structures[0].gm && info->structures[0].can_move &&
+          info->structures[0].can_manage);
+    mod.structure_request(world_hut.id, net::StructureRequest::gm_pack_up);
+    std::optional<net::StructureReply> packed;
+    for (int i = 0; i < 60 && !packed; ++i) {
+        run(1.0 / 30.0);
+        packed = mod.take_structure_reply();
+    }
+    CHECK(packed && packed->ok && server.structures().size() == 1 && server.structures()[0].id == hers.id);
+}
+
+// A player (no admin: a server with accounts, played on its own machine)
+// moves their own house, finished, by quarter turns; nothing else of theirs,
+// nobody else's, and builds nothing without a deed.
+void test_moving_a_house() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini")) return;
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    StructureType house = hut_type();
+    house.id = "house_generic_small_1";
+    house.name = "Small House";
+    house.lots = 2;
+    house.build_seconds = 45;
+    auto book = std::make_shared<StructureBook>();
+    book->add(house);
+    const Heightfield server_ground = flat(5), client_ground = flat(5);
+    const World server_world(server_ground), client_world(client_ground);
+    MemoryCharacterStore store;
+    int64_t clock = 1'000'000;
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link(hub, {1, 1});
+    net::LoopbackLink a_link(hub, {0x7F000001, 9});  // (this machine's: no token needed, and no admin)
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.planet = "Tatooine";
+    config.spawn = {-128, 5, 100};
+    config.auth_key = parse_public_key("618bebf2c0c5228bb0935329b71e6c75591e15a8c2e1c10cfd3c9604784966a2");
+    config.server_id = "galaxy-1";
+    GameServer server(server_link, server_world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_structure_book(book);
+    GameClient a(a_link, client_world, ClientConfig{.server = {1, 1}, .name = "Padme", .structures = book});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            a.update(now);
+            server.update(now);
+        }
+    };
+    const auto ask = [&](net::StructurePlaceRequest request) {
+        const uint16_t serial = a.send_placement(std::move(request));
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = a.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected && !a.player_status().admin);
+    // No deed, no building.
+    net::StructurePlaceRequest build;
+    build.type = "house_generic_small_1", build.position = {-128, 0, 130};
+    CHECK(ask(build).reason == "only a Game Master builds without a deed");
+    // Her house, from a deed.
+    ItemInstance deed;
+    deed.owner_id = a.character_id();
+    deed.def_id = "deed_house_generic_small_1";
+    store.grant_item(deed);
+    a.disconnect();
+    run(0.5);
+    net::LoopbackLink b_link(hub, {0x7F000001, 10});
+    GameClient b(b_link, client_world, ClientConfig{.server = {1, 1}, .name = "Padme", .structures = book});
+    const auto run_b = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            b.update(now);
+            server.update(now);
+        }
+    };
+    const auto ask_b = [&](net::StructurePlaceRequest request) {
+        const uint16_t serial = b.send_placement(std::move(request));
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run_b(1.0 / 30.0);
+            reply = b.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    run_b(1.0);
+    uint64_t deed_id = 0;
+    for (const ItemInstance& i : b.items()) {
+        if (i.def_id == "deed_house_generic_small_1") deed_id = i.id;
+    }
+    CHECK(deed_id != 0);
+    net::StructurePlaceRequest place;
+    place.item_id = deed_id, place.position = {-128, 0, 130}, place.yaw = 0.3f, place.check_only = false;
+    CHECK(ask_b(place).placed);
+    run_b(0.5);
+    CHECK(server.structures().size() == 1);
+    if (server.structures().size() != 1) return;
+    const uint64_t id = server.structures()[0].id;
+    CHECK(server.structures()[0].placement.yaw == 0);  // (0.3 rad: the nearest quarter turn)
+    // Not while it goes up; then by quarter turns.
+    net::StructurePlaceRequest move;
+    move.move = id, move.position = {-150, 0, 160}, move.yaw = 1.2f, move.check_only = false;
+    CHECK(ask_b(move).reason == "not until it's finished");
+    clock += 46;
+    run_b(1.5);
+    CHECK(server.structures()[0].state == StructureState::standing);
+    // Standing in it, she can't move it; outside, she can.
+    MoveState state = *server.state_of(b.entity_id());
+    state.position = {-128, 5, 130};
+    state.velocity = {};
+    server.set_state(b.entity_id(), state);
+    run_b(0.2);
+    CHECK(ask_b(move).reason == "someone is inside it");
+    state.position = {-128, 5, 110};
+    server.set_state(b.entity_id(), state);
+    run_b(0.2);
+    CHECK(ask_b(move).placed);
+    run_b(0.5);
+    CHECK(server.structures()[0].id == id && near(server.structures()[0].placement.position.x, -150) &&
+          server.structures()[0].placement.yaw == double(float(std::numbers::pi / 2)));
+    CHECK(near(store.structures()->list_owned(b.character_id())[0].placed.placement.position.z, 160, 1e-4));
+    // Somebody else's (an admin's, nobody's): not hers to move.
+    const uint64_t theirs = server.place_structure(0, {-200, 0, 110}, 0);
+    CHECK(theirs != 0);
+    move.move = theirs, move.position = {-170, 0, 95};
+    CHECK(ask_b(move).reason == "it isn't yours");
+    // Her terminal: hers to move, not as a Game Master.
+    b.structure_request(id, net::StructureRequest::info);
+    std::optional<net::StructureReply> info;
+    for (int i = 0; i < 60 && !info; ++i) {
+        run_b(1.0 / 30.0);
+        info = b.take_structure_reply();
+    }
+    CHECK(info && !info->structures.empty() && info->structures[0].can_move && !info->structures[0].gm);
+    b.structure_request(theirs, net::StructureRequest::gm_pack_up);
+    std::optional<net::StructureReply> refused;
+    for (int i = 0; i < 60 && !refused; ++i) {
+        run_b(1.0 / 30.0);
+        refused = b.take_structure_reply();
+    }
+    CHECK(refused && !refused->ok && server.structures().size() == 2);
+}
+
 void test_real_data() {
     // The real structures and their export, when they've been exported
     // (tools/assets/rebuild_imported_assets.py; tests run from the repo root).
@@ -792,6 +1137,10 @@ int main() {
     test_upkeep();
     test_doors();
     test_terminal();
+    test_overhaul_rules();
+    test_saved_yaw();
+    test_game_master_building();
+    test_moving_a_house();
     test_real_data();
     return swbfo::test::finish("structures_test");
 }

@@ -847,7 +847,7 @@ func step_frame(delta: float) -> void:
 		else:
 			var told: String = _placement.update(delta, _client,
 					_terrain_streamer.get_terrain() if _terrain_streamer != null else null,
-					_client.get_presented()["position"], _yaw)
+					_client.get_presented()["position"], _yaw, _camera)
 			if told != "" and _hub_ui != null:
 				_hub_ui.show_local_notice(told)
 
@@ -2229,6 +2229,84 @@ func _begin_placement(item_id: int, structure: String) -> void:
 	_wait_fire_release = true  # (the click that chose it isn't the one that places it)
 
 
+# A placed structure moved (docs/HOUSING.md, Placement overhaul): its
+# terminal's Move, or /move by it. The ghost starts where it stands; a Game
+# Master's turns freely.
+func _begin_move(structure: int) -> void:
+	if _client == null or _world == null or not _battlefield.is_empty():
+		return
+	for s: Dictionary in _client.get_structures():
+		if int(s["id"]) != structure:
+			continue
+		var type: Dictionary = _client.get_structure_type(str(s["type"]))
+		if type.is_empty():
+			break
+		_decorate.cancel()
+		var gm := bool(_client.get_player_status().get("gm", false))
+		_placement.begin_move(_world, structure, type, s["position"], float(s["yaw"]), gm)
+		_capture_mouse(true)
+		_wait_fire_release = true
+		_hub_ui.show_local_notice("Moving %s: click where it goes (decor and all), Esc to leave it be." % str(s["type_name"]))
+		return
+	_hub_ui.show_local_notice("That structure isn't here.")
+
+
+# A Game Master's /build <type> [owner] (docs/HOUSING.md, Placement
+# overhaul): its ghost, no deed; the type's id or the start of one only it
+# has. Without one (or with several), the types are listed.
+func _begin_build(args: String) -> void:
+	if _client == null or _world == null or not _battlefield.is_empty():
+		return
+	if not bool(_client.get_player_status().get("gm", false)):
+		_hub_ui.show_local_notice("Only a Game Master builds without a deed.")
+		return
+	var words := args.strip_edges().split(" ", false)
+	var word := words[0].to_lower() if words.size() > 0 else ""
+	var owner := " ".join(words.slice(1)) if words.size() > 1 else ""
+	var matches: Array[Dictionary] = []
+	for t: Dictionary in _client.get_structure_types():
+		var id := str(t["id"])
+		if not bool(t.get("exported", false)):
+			continue
+		if id == word:
+			matches = [t]
+			break
+		if word == "" or id.begins_with(word):
+			matches.append(t)
+	if matches.size() != 1:
+		var ids: Array[String] = []
+		for t: Dictionary in matches:
+			ids.append(str(t["id"]))
+		_hub_ui.show_local_notice(("No structure type starts with \"%s\"." % word) if matches.is_empty()
+				else "%d types: %s. /build <type> [owner]." % [ids.size(), ", ".join(ids.slice(0, 40))])
+		return
+	_decorate.cancel()
+	_placement.begin_build(_world, matches[0], owner, _yaw)
+	_capture_mouse(true)
+	_wait_fire_release = true
+
+
+# /move: the structure nearest the crosshair's ground (or us), within 40 m.
+func _move_nearest() -> void:
+	if _client == null:
+		return
+	var from: Vector3 = _client.get_presented()["position"]
+	var terrain: Object = _terrain_streamer.get_terrain() if _terrain_streamer != null else null
+	var aimed: Variant = PlacementMode.crosshair_ground(_camera, terrain, from, 300.0)
+	var at: Vector3 = aimed if aimed != null else from
+	var best := 0
+	var best_d := 40.0
+	for s: Dictionary in _client.get_structures():
+		var d := Vector2((s["position"] as Vector3).x - at.x, (s["position"] as Vector3).z - at.z).length()
+		if d < best_d:
+			best_d = d
+			best = int(s["id"])
+	if best == 0:
+		_hub_ui.show_local_notice("No structure within 40 m of where you aim.")
+		return
+	_begin_move(best)
+
+
 # Decor from the inventory (docs/HOUSING.md, Part 2): its ghost at the
 # crosshair inside the structure we stand in (ui/decorate_mode.gd).
 func _begin_decor(item_id: int, def_id: String) -> void:
@@ -2312,9 +2390,18 @@ func _placement_input(event: InputEvent, escape: bool) -> bool:
 		_hub_ui.show_local_notice("Placement cancelled.")
 		get_viewport().set_input_as_handled()
 		return true
-	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_R:
-		_placement.turn()
-		return true
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key := (event as InputEventKey).physical_keycode
+		if key == KEY_R:
+			_placement.turn()
+			return true
+		if key == KEY_T:
+			_placement.follow_crosshair()
+			return true
+		if (key == KEY_Q or key == KEY_E) and _placement.builder():
+			# A Game Master's: 15 degrees a press (Shift: 1).
+			_placement.turn_freely(-1 if key == KEY_Q else 1, (event as InputEventKey).shift_pressed)
+			return true
 	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and _mouse_captured:
 		var button := (event as InputEventMouseButton).button_index
 		if button == MOUSE_BUTTON_WHEEL_UP or button == MOUSE_BUTTON_WHEEL_DOWN:
@@ -5312,6 +5399,15 @@ func _setup_scene() -> void:
 	layer.add_child(_chat)
 	_chat.said.connect(func(line: String) -> void:
 		if _client != null:
+			# Placement's own (docs/HOUSING.md, Placement overhaul): /build and
+			# /move start a ghost here; the server decides when it's placed.
+			var lower := line.strip_edges().to_lower()
+			if lower == "/build" or lower.begins_with("/build "):
+				_begin_build(line.strip_edges().substr(6))
+				return
+			if lower == "/move":
+				_move_nearest()
+				return
 			# Whom the reticle's on: an emote typed without a name is done to them.
 			_client.send_chat(line, _battle_ui.aimed_entity() if _battle_ui != null else 0))
 	_chat.closed.connect(func() -> void:
@@ -5343,6 +5439,7 @@ func _setup_scene() -> void:
 	_hub_ui.deed_used.connect(_begin_placement)
 	_hub_ui.decor_used.connect(_begin_decor)
 	_hub_ui.decorate_requested.connect(_begin_decorating)
+	_hub_ui.move_requested.connect(_begin_move)
 	_hub_ui.loot_taken.connect(func(cid: int, slot: int) -> void: _client.take_loot(cid, slot))
 	_hub_ui.item_sold.connect(func(iid: int) -> void: _client.sell_item(iid))
 	_hub_ui.all_junk_sold.connect(func() -> void: _client.sell_all_junk())

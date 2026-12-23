@@ -1139,7 +1139,7 @@ godot::Array SwbfoClient::get_structures() const {
         d["id"] = int64_t(e.id);
         d["type"] = godot::String::utf8(e.type.c_str());
         d["position"] = godot::Vector3(e.position.x, e.position.y, e.position.z);
-        d["yaw"] = core::structure_yaw(e.quarter);
+        d["yaw"] = double(e.yaw);
         const core::StructureType* type = structures_ ? structures_->find(e.type) : nullptr;
         d["clear_radius"] = type != nullptr ? type->clear_radius : 0.0;
         d["type_name"] = godot::String::utf8(type != nullptr ? type->name.c_str() : e.type.c_str());
@@ -1155,7 +1155,7 @@ godot::Array SwbfoClient::get_structures() const {
         // space (where its terminal answers).
         godot::Array doors;
         if (type != nullptr) {
-            const core::Placement placement{e.position, core::structure_yaw(e.quarter)};
+            const core::Placement placement{e.position, double(e.yaw)};
             for (const std::vector<core::Vec3>& door : type->doors) {
                 if (door.empty()) continue;
                 core::Vec3 middle;
@@ -1200,6 +1200,27 @@ int64_t SwbfoClient::place_structure(int64_t item_id, const godot::Vector3& at, 
     return client()->place_structure(uint64_t(item_id), {at.x, at.y, at.z}, int(quarter), check_only);
 }
 
+int64_t SwbfoClient::request_placement(const godot::Dictionary& request) {
+    if (!client()) return 0;
+    core::net::StructurePlaceRequest r;
+    r.item_id = uint64_t(int64_t(request.get("item_id", 0)));
+    r.move = uint64_t(int64_t(request.get("move", 0)));
+    r.type = to_std(godot::String(request.get("type", "")));
+    r.owner = to_std(godot::String(request.get("owner", "")));
+    const godot::Vector3 at = request.get("at", godot::Vector3());
+    r.position = {at.x, at.y, at.z};
+    r.yaw = float(double(request.get("yaw", 0.0)));
+    r.check_only = bool(request.get("check_only", true));
+    return client()->send_placement(std::move(r));
+}
+
+godot::Array SwbfoClient::get_structure_types() const {
+    godot::Array out;
+    if (!structures_) return out;
+    for (const core::StructureType& t : structures_->types()) out.append(get_structure_type(godot::String::utf8(t.id.c_str())));
+    return out;
+}
+
 godot::Dictionary SwbfoClient::take_place_reply() {
     godot::Dictionary d;
     if (!client()) return d;
@@ -1208,6 +1229,10 @@ godot::Dictionary SwbfoClient::take_place_reply() {
         d["ok"] = reply->ok;
         d["placed"] = reply->placed;
         d["reason"] = godot::String::utf8(reply->reason.c_str());
+        if (reply->has_blocker) {
+            d["blocker"] = godot::Vector3(reply->blocker.x, reply->blocker.y, reply->blocker.z);
+            d["blocker_radius"] = double(reply->blocker_radius);
+        }
     }
     return d;
 }
@@ -1269,6 +1294,8 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         e["station"] = godot::String::utf8(type != nullptr ? type->station.c_str() : "");
         e["category"] = godot::String::utf8(type != nullptr ? type->category.c_str() : "");
         e["can_collect"] = s.can_collect;
+        e["can_move"] = s.can_move;  // (docs/HOUSING.md, Placement overhaul)
+        e["gm"] = s.gm;
         e["resource"] = godot::String::utf8(s.resource.c_str());
         e["status"] = godot::String::utf8(s.status.c_str());
         e["running"] = s.running;
@@ -1509,7 +1536,7 @@ godot::Array SwbfoClient::get_decor() const {
         const auto it = std::find_if(standing.begin(), standing.end(),
                                      [&](const core::net::StructureEntry& e) { return e.id == id; });
         if (it == standing.end()) continue;
-        const core::Placement placement{it->position, core::structure_yaw(it->quarter)};
+        const core::Placement placement{it->position, double(it->yaw)};
         godot::Dictionary d;
         d["structure"] = int64_t(id);
         d["position"] = godot::Vector3(placement.position.x, placement.position.y, placement.position.z);
@@ -1546,7 +1573,7 @@ godot::Dictionary SwbfoClient::decor_point(int64_t structure, const godot::Vecto
         const core::StructureType* type = structures_->find(e.type);
         if (type == nullptr) return d;
         const core::Vec3 local =
-            core::structure_local({e.position, core::structure_yaw(e.quarter)}, {at.x, at.y, at.z});
+            core::structure_local({e.position, double(e.yaw)}, {at.x, at.y, at.z});
         d["local"] = godot::Vector3(local.x, local.y, local.z);
         const int cell = core::decor_cell(*type, local);
         d["cell"] = int64_t(cell);
@@ -3979,6 +4006,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("place_structure", "item_id", "at", "quarter", "check_only"),
                          &SwbfoClient::place_structure);
     ClassDB::bind_method(D_METHOD("take_place_reply"), &SwbfoClient::take_place_reply);
+    ClassDB::bind_method(D_METHOD("request_placement", "request"), &SwbfoClient::request_placement);
+    ClassDB::bind_method(D_METHOD("get_structure_types"), &SwbfoClient::get_structure_types);
     ClassDB::bind_method(D_METHOD("structure_request", "structure", "action", "text", "amount"),
                          &SwbfoClient::structure_request, DEFVAL(godot::String()), DEFVAL(0));
     ClassDB::bind_method(D_METHOD("take_structure_reply"), &SwbfoClient::take_structure_reply);

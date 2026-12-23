@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 156;
+inline constexpr uint16_t protocol_version = 157;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1281,7 +1281,10 @@ struct StructureEntry {
     uint64_t id = 0;
     std::string type;  // StructureType::id
     Vec3 position;
-    uint8_t quarter = 0;  // quarter turns (structure_yaw)
+    // Which way it faces, radians (game yaw; the server keeps it as this
+    // float): a player's are quarter turns (structure_yaw), a Game Master's
+    // any (docs/HOUSING.md, Placement overhaul).
+    float yaw = 0;
     // H2: whose, its sign, where it is in its life, and its doors for the
     // player this goes to.
     std::string owner;  // the owner's name ("" for an admin's)
@@ -1355,15 +1358,22 @@ struct StructureAck {
 };
 
 // Client -> server: put up the structure an owned deed names at `position`,
-// turned `quarter` quarter turns; or, with check_only, only ask whether it
-// could stand there (a placement ghost's green or red). Answered with
-// StructurePlaceReply, the same serial.
+// facing `yaw`; or, with check_only, only ask whether it could stand there
+// (a placement ghost's green or red). Answered with StructurePlaceReply, the
+// same serial. docs/HOUSING.md, Placement overhaul: with `move`, a placed
+// structure moved there instead (its owner's, or anyone's for a Game
+// Master); with `type` and no deed, a Game Master builds one (`owner`: a
+// player it's given to; empty: the world's). Only a Game Master's yaw is
+// kept as sent; anyone else's goes to the nearest quarter turn.
 struct StructurePlaceRequest {
     uint64_t item_id = 0;
     Vec3 position;
-    uint8_t quarter = 0;
+    float yaw = 0;
     bool check_only = false;
     uint16_t serial = 0;
+    uint64_t move = 0;
+    std::string type;
+    std::string owner;
 
     friend bool operator==(const StructurePlaceRequest&, const StructurePlaceRequest&) = default;
 };
@@ -1425,6 +1435,9 @@ struct StructureRequest {
         // H9, its Vendor list (owner and admins): `text` may put a vendor in it.
         vendor_add = 39,
         vendor_remove = 40,
+        // docs/HOUSING.md, Placement overhaul: a Game Master packs it up
+        // (its deed, decor and storage back to its owner; a world one's gone).
+        gm_pack_up = 41,
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1449,6 +1462,10 @@ struct StructureDetail {
     bool can_manage = false;  // the asker is its owner or an admin
     bool is_owner = false;
     bool can_collect = false; // H5: the asker may collect its hopper (owner, admin or its Hopper list)
+    // docs/HOUSING.md, Placement overhaul: the asker may move it (its owner,
+    // a house standing; or a Game Master), and manages it as a Game Master.
+    bool can_move = false;
+    bool gm = false;
     float pool = 0;           // credits in its maintenance pool
     float maintenance = 0;    // credits an hour
     int32_t repair = 0;       // credits to make it whole (condition 100%)
@@ -1636,6 +1653,11 @@ struct StructurePlaceReply {
     bool ok = false;
     bool placed = false;
     std::string reason;
+    // Where what's in the way is, for the ghost to mark (has_blocker), and
+    // how far round it the rule keeps (0: just there): PlacementProblem's.
+    bool has_blocker = false;
+    Vec3 blocker;
+    float blocker_radius = 0;
 
     friend bool operator==(const StructurePlaceReply&, const StructurePlaceReply&) = default;
 };

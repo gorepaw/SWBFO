@@ -23,6 +23,7 @@ extends "res://ui/bf2_screen.gd"
 
 signal closed
 signal decorate_requested(structure: int)  # its Decorate button (docs/HOUSING.md, Part 2)
+signal move_requested(structure: int)  # its Move button (docs/HOUSING.md, Placement overhaul)
 
 # net::StructureRequest's actions.
 const INFO := 0
@@ -43,6 +44,7 @@ const HOPPER_ADD := 20
 const HOPPER_REMOVE := 21
 const VENDOR_ADD := 39     # H9: its Vendor list (who besides its owner and admins puts a vendor in it)
 const VENDOR_REMOVE := 40
+const GM_PACK_UP := 41      # a Game Master packs it up (docs/HOUSING.md, Placement overhaul)
 const CITY_RENAME := 25
 const CITY_DEPOSIT := 26
 const CITY_TAX := 27
@@ -98,6 +100,7 @@ var _since := 0.0
 var _edit: LineEdit           # a name being typed: for _editing
 var _editing := ""            # "rename", "transfer", "city_rename", "tax:<name>", "militia", "city_bans", "city_permits", or a list's name ("entry", ...)
 var _confirm_redeed := false  # the first press asks; the second does it
+var _confirm_pack_up := false  # a Game Master's Pack up: the same
 var _city_opened := false     # a city hall's City page shown first, once
 var _panel := InstallationPanel.new()
 
@@ -123,6 +126,7 @@ func open_structure(client: Object, id: int, sign: String) -> void:
 	_list = "entry"
 	_scroll = 0
 	_confirm_redeed = false
+	_confirm_pack_up = false
 	_city_opened = false
 	_stop_editing()
 	visible = true
@@ -345,6 +349,15 @@ func _paint() -> void:
 			button(Rect2(left_x + aw + 6 * u, y, aw, 26 * u), "Give away", "transfer", _editing == "transfer")
 			button(Rect2(left_x + 2 * (aw + 6 * u), y, aw, 26 * u), "Sure?" if _confirm_redeed else "Redeed",
 					"redeed", _confirm_redeed, false, state != "condemned")
+			y += 32 * u
+		# Moving it, decor and all; a Game Master's packing it up (docs/HOUSING.md,
+		# Placement overhaul).
+		if bool(detail.get("can_move", false)) or bool(detail.get("gm", false)):
+			if bool(detail.get("can_move", false)):
+				button(Rect2(left_x, y, aw, 26 * u), "Move", "move", false)
+			if bool(detail.get("gm", false)):
+				button(Rect2(left_x + aw + 6 * u, y, aw, 26 * u), "Sure?" if _confirm_pack_up else "GM: Pack up",
+						"gm_pack_up", _confirm_pack_up)
 			y += 32 * u
 		if _editing == "rename" or _editing == "transfer":
 			_edit.position = Vector2(left_x, y)
@@ -881,8 +894,19 @@ func _paragraph(value: String, at: Vector2, width: float, color: Color) -> float
 func _on_click(id: String, _at: Vector2) -> void:
 	if id != "redeed":
 		_confirm_redeed = false
+	if id != "gm_pack_up":
+		_confirm_pack_up = false
 	if id == "close":
 		closed.emit()
+	elif id == "move":
+		move_requested.emit(structure_id)
+	elif id == "gm_pack_up":
+		if _confirm_pack_up:
+			_confirm_pack_up = false
+			_ask(GM_PACK_UP)
+		else:
+			_confirm_pack_up = true
+			feedback = "Its deed, decor and storage back to its owner (a world one's just gone): press again to pack it up."
 	elif id.begins_with("inst:"):
 		var ask := _panel.click(id, detail)
 		if not ask.is_empty():

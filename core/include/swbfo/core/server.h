@@ -907,7 +907,9 @@ public:
     // hub's), so a profession terminal's jobs can keep players' audiences,
     // and the like, clear of them (an Entertainer's gig: bug report 182).
     void set_hostile_groups(std::vector<PlacementKeepout> groups) { hostile_groups_ = std::move(groups); }
-    // Every keepout placement checks: those, the towns' and the travel points'.
+    // Every keepout placement checks: those, the towns', the travel points',
+    // and the wilds' people, terminals, services, workbenches, gates, zones and
+    // quest goals (site_keepouts).
     std::vector<PlacementKeepout> placement_keepouts() const;
     // An admin's: places a structure of a type (its StructureBook index) at
     // `at`, turned `quarter` quarter turns, on the ground there, which it
@@ -2649,9 +2651,37 @@ private:
     void send_structure_sync(Client& client);
     void structure_command(Client& client, const ChatCommand& command);
     void structures_changed();
-    // A deed used (StructurePlaceRequest): why it can't go up there, or ""
-    // (and, unless check_only, up it goes).
-    std::string place_from_deed(Client& client, uint64_t item_id, Vec3 at, int quarter, bool check_only);
+    // Placement mode's StructurePlaceRequest (docs/HOUSING.md, Placement
+    // overhaul): a deed placed, a structure moved, or a Game Master's built;
+    // unless check_only, done if it may be.
+    net::StructurePlaceReply place_request(Client& client, const net::StructurePlaceRequest& request);
+    // A deed used: why it can't go up there, or nothing (and, unless
+    // check_only, up it goes).
+    PlacementProblem place_from_deed(Client& client, uint64_t item_id, const Placement& placement, bool check_only);
+    // A placed structure moved, decor and all (its own space's): by its owner
+    // (a house, guild hall or merchant tent standing), or by a Game Master.
+    PlacementProblem move_structure(Client& client, uint64_t id, const Placement& placement, bool check_only);
+    // A Game Master's structure, no deed: standing at once, the world's
+    // (`owner` empty: open, no upkeep, never packed up) or a player's.
+    PlacementProblem build_structure(Client& client, const std::string& type_id, const std::string& owner,
+                                     const Placement& placement, bool check_only);
+    // The rules' answer for a structure of `t` at `placement` (`ignore`: one
+    // being moved), as a player's (keepouts, PlacementRules) or a Game
+    // Master's (builder_rules, none), and nobody but `placer` (an entity)
+    // standing on its ground.
+    PlacementProblem placement_problem_for(const StructureType& t, const Placement& placement, uint64_t ignore,
+                                           bool builder, uint32_t placer) const;
+    // Someone (a player, alive) standing within `margin` of a box, but `except`.
+    std::optional<Vec3> someone_on(const StructureBox& box, double margin, uint32_t except) const;
+    // What placement keeps clear of out in the wilds (made again only when
+    // the lists it's made of change): each person,
+    // terminal, service, workbench and gate past every town's keepout by
+    // point_keepout, each zone whole, each quest goal on this planet by its
+    // radius and point_keepout.
+    const std::vector<PlacementKeepout>& site_keepouts() const;
+    // Whether a client builds as a Game Master (docs/HOUSING.md, Placement
+    // overhaul): a Game Master character (docs/GM.md: an admin's, made as one).
+    static bool builds_freely(const Client& client) { return client.gm; }
     // Once a second: construction sites done.
     void update_structures();
     int64_t unix_now() const;
@@ -2659,6 +2689,8 @@ private:
     void save_structure(const PlacedStructure& structure);
     // A placement on the ground at `at`, as floats (as every client has it).
     Placement ground_placement(Vec3 at, int quarter) const;
+    // The same facing `yaw` (radians, kept as a float).
+    Placement ground_placement_yaw(Vec3 at, double yaw) const;
     // The lots a character's structures take, every planet's.
     int lots_of(uint64_t owner) const;
     // Whether a structure's doors are shut to someone (docs/HOUSING.md, Ownership).
@@ -2823,6 +2855,8 @@ private:
     uint32_t structure_reply_serial_ = 0;
     std::vector<PlacedStructure> structures_;
     std::vector<PlacementKeepout> keepouts_;
+    mutable std::optional<std::vector<PlacementKeepout>> site_keepouts_;  // site_keepouts', made once
+    mutable size_t site_keepouts_made_of_ = 0;  // ... of lists this long (made again when they change)
     std::vector<PlacementKeepout> hostile_groups_;  // set_hostile_groups
     std::pair<int, int> mission_band_{1, 100};       // set_mission_band
     std::function<int64_t()> unix_clock_;

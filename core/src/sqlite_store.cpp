@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <format>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1760,6 +1762,19 @@ std::string text_column(sqlite3_stmt* st, int index) {
     return text ? std::string(text, size_t(sqlite3_column_bytes(st, index))) : std::string();
 }
 
+// Its yaw in the `quarter` column (docs/HOUSING.md, Placement overhaul): a
+// quarter turn as 0 to 3, as it always was; any other angle (a Game
+// Master's) as 4 + its microradians in [0, 2 pi).
+int64_t structure_yaw_column(double yaw) {
+    const double turn = 2 * std::numbers::pi;
+    double y = std::fmod(yaw, turn);
+    if (y < 0) y += turn;
+    const int quarter = structure_quarter(y);
+    if (std::abs(y - structure_yaw(quarter)) < 1e-6 || std::abs(y - turn) < 1e-6) return quarter;
+    return 4 + std::llround(y * 1e6);
+}
+double structure_yaw_of_column(int64_t v) { return v < 4 ? structure_yaw(int(v)) : double(v - 4) * 1e-6; }
+
 constexpr const char* structure_columns =
     "id, planet, type, owner, owner_name, name, x, y, z, quarter, state, deed, grade, placed_at, ready_at, pool, "
     "condition, accrued_at, condemned_at, public";
@@ -1775,7 +1790,7 @@ void bind_structure(sqlite3_stmt* st, const StructureRecord& r) {
     sqlite3_bind_double(st, 6, s.placement.position.x);
     sqlite3_bind_double(st, 7, s.placement.position.y);
     sqlite3_bind_double(st, 8, s.placement.position.z);
-    sqlite3_bind_int(st, 9, structure_quarter(s.placement.yaw));
+    sqlite3_bind_int64(st, 9, structure_yaw_column(s.placement.yaw));
     sqlite3_bind_int(st, 10, int(s.state));
     bind_text(st, 11, s.deed);
     sqlite3_bind_int(st, 12, s.grade);
@@ -1798,7 +1813,7 @@ StructureRecord read_structure(sqlite3_stmt* st) {
     s.owner_name = text_column(st, 4);
     s.name = text_column(st, 5);
     s.placement.position = {sqlite3_column_double(st, 6), sqlite3_column_double(st, 7), sqlite3_column_double(st, 8)};
-    s.placement.yaw = structure_yaw(sqlite3_column_int(st, 9));
+    s.placement.yaw = structure_yaw_of_column(sqlite3_column_int64(st, 9));
     const int state = sqlite3_column_int(st, 10);
     s.state = state >= 0 && state <= int(StructureState::condemned) ? StructureState(state) : StructureState::standing;
     s.deed = text_column(st, 11);

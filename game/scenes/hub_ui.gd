@@ -92,6 +92,7 @@ signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)
 signal decor_used(item_id: int, def_id: String)  # decor from the inventory, to place (docs/HOUSING.md, Part 2)
 signal decorate_requested(structure: int)  # a structure's terminal's Decorate
+signal move_requested(structure: int)  # its Move (docs/HOUSING.md, Placement overhaul)
 signal loot_taken(corpse_entity: int, slot: int)
 signal item_sold(item_id: int)
 signal all_junk_sold
@@ -469,6 +470,9 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_structure_screen.decorate_requested.connect(func(structure: int) -> void:
 		close_all_screens()
 		decorate_requested.emit(structure))
+	_structure_screen.move_requested.connect(func(structure: int) -> void:
+		close_all_screens()
+		move_requested.emit(structure))
 	layer.add_child(_structure_screen)
 	_container_screen = ContainerScreen.new(art)
 	_container_screen.visible = false

@@ -334,10 +334,19 @@ std::vector<ChatLine> GameClient::take_chat() {
 }
 
 uint16_t GameClient::place_structure(uint64_t item_id, Vec3 at, int quarter, bool check_only) {
+    net::StructurePlaceRequest request;
+    request.item_id = item_id;
+    request.position = at;
+    request.yaw = float(structure_yaw(quarter));
+    request.check_only = check_only;
+    return send_placement(std::move(request));
+}
+
+uint16_t GameClient::send_placement(net::StructurePlaceRequest request) {
     if (status_ != Status::connected) return 0;
     if (++place_serial_ == 0) ++place_serial_;
-    link_.send(config_.server, net::encode(net::StructurePlaceRequest{item_id, at, uint8_t(((quarter % 4) + 4) % 4),
-                                                                      check_only, place_serial_}));
+    request.serial = place_serial_;
+    link_.send(config_.server, net::encode(request));
     return place_serial_;
 }
 
@@ -1032,13 +1041,16 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 // Their walls and ground again only when one came, went or
                 // moved (not when one's finished or its doors change).
                 const auto ground_of = [](const net::StructureSync& s) {
-                    std::vector<std::tuple<uint64_t, std::string, double, double, double, int>> out;
+                    std::vector<std::tuple<uint64_t, std::string, double, double, double, float>> out;
                     for (const net::StructureEntry& e : s.structures) {
-                        out.emplace_back(e.id, e.type, e.position.x, e.position.y, e.position.z, e.quarter);
+                        out.emplace_back(e.id, e.type, e.position.x, e.position.y, e.position.z, e.yaw);
                     }
                     return out;
                 };
                 const bool moved = structures_.revision == 0 || ground_of(*sync) != ground_of(structures_);
+                // One moved (docs/HOUSING.md, Placement overhaul): its decor's
+                // drawn again where it stands now (kept in its own space).
+                if (moved) ++decor_version_;
                 structures_ = *sync;
                 structures_at_ = std::chrono::steady_clock::now();
                 // Cities' civic services (H8b) after the towns'.
@@ -1076,7 +1088,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                     for (const net::StructureEntry& e : structures_.structures) {
                         const int type = config_.structures->index_of(e.type);
                         if (type < 0) continue;  // a type this build doesn't know
-                        placed.push_back({e.id, type, {e.position, structure_yaw(e.quarter)}});
+                        placed.push_back({e.id, type, {e.position, double(e.yaw)}});
                     }
                     const Heightfield::Area changed = apply_structures(world_, *config_.structures, placed);
                     if (!changed.empty) {

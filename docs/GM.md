@@ -29,6 +29,13 @@ A GM:
 - **Buys from NPC vendors for nothing, at any standing**: faction quartermasters (no faction points or rank needed), city quartermasters (blueprints and Sabacc card offers, no credits or town standing), gear vendors and garages (no credits or sales tax), and the Bazaar's general store. What each vendor stocks doesn't change. Player vendor stalls and player Bazaar listings still cost its own credits, unless it buys as Galactic Supply.
 - **Is marked**: `EntityState::gm` puts a gold "GM" over its head for everyone, above its name or its side's hologram. The character list says "Game Master".
 
+- **Builds** (docs/HOUSING.md, Placement overhaul):
+  - `/build <type> [player]` builds any structure with no deed, the world's or a player's, standing at once.
+  - Its rules are looser: no keepouts or zoning, 1 m between structures, 12 m of rise flattened, 300 m reach.
+  - It turns at any angle: Q/E by 15 degrees, Shift for 1.
+  - It moves anyone's structure (`/move`, or the terminal's Move).
+  - It's every structure's admin at its terminal, with **GM: Pack up**.
+
 These powers apply out in the world only. Match servers don't load the character, so a GM plays a battle like anyone else.
 
 ## Making an account an admin

@@ -104,6 +104,38 @@ Every character has **10 lots** (Galaxies' number; `player_structure.stf`'s `con
 - Placed, it stands as its **construction site** model for `BuildSeconds` and then becomes the structure (`player_structure.stf`: `construction_complete`).
 - **Any style on any planet** (the user's choice, 2026-12-06): a Naboo house may stand on Tatooine.
 
+### Placement overhaul (2026-12-23)
+
+Built after an audit of placement as it stood. The calls below are mine, open to change.
+
+**What was weak:**
+- Only a structure's middle was checked against the world's buildings (2 m round it). A large house could put a corner through a town wall or a ruin.
+- Nothing kept houses off what players are sent to outside towns: quest givers, terminals, services, workbenches, dungeon doors, zones and quest goals. A house could sit on a quest's waypoint.
+- A house could go up around someone standing there, shutting them in its walls.
+- A refusal said what was wrong but not where, and "too steep" didn't say by how much.
+- Moving a house meant redeeding it, and redeeding waits until every piece of decor is picked up.
+- A Game Master had only `/place` (in front of you, no ghost, quarter turns, nobody's), `/unplace` (the nearest) and `/deed`.
+
+**For everyone:**
+- **The whole footprint** is kept 1 m off world buildings and city structure solids (`World::building_in`). Town structures' spots (`Hub::town_structure_spot`) keep the old check of the middle only (`PlacementRules::whole_footprint = false`), so towns' shuttleports stay where they are.
+- **More keepouts** (`GameServer::site_keepouts`): every quest person, vendor or service, mission terminal, workbench, War Terminal, quartermaster and gate outside a town's keepout, by `point_keepout` (30 m). Each zone, whole, plus 30 m. Each quest step's place on this planet, by its radius plus 30 m, and each of a use step's objects by 30 m. These sit beside the towns (radius + 300 m), lairs, camps and travel points (150 m).
+- **Nobody standing there:** another player alive within 1 m of the footprint refuses it ("someone is standing there"). The placer may stand there: walls let anyone inside walk out.
+- **Where and how much:** `placement_problem` returns why, where (what's in the way's middle) and how far round it the rule keeps. The reply carries them (`StructurePlaceReply::blocker`, `blocker_radius`), and the ghost rings a keepout or marks a spot with a post. Steep ground says "too steep (its ground varies 4.0 m; 3 m is the most)" and marks its highest or lowest point.
+- **Aimed with the crosshair:** the ghost stands where the crosshair meets the ground, within reach. The wheel goes back to "in front, nearer or farther", and T follows the crosshair again.
+- **Moving a house** (the terminal's Move, or `/move` at the one nearest the crosshair): its owner moves a house, guild hall or merchant tent while it stands. Decor, storage and vendors stay where they are inside it (they're kept in its own space), and so do its sign, lists, pool and condition. Moving is under placement's usual rules, with a zoned city's too, and keeps clear of everything but itself. Nobody may be inside it. The rest are refused: an installation is redeeded and placed again, since its spot is its harvest; a civic building stays where its city put it; one going up or condemned waits.
+
+**For a Game Master** (a GM character, docs/GM.md; an admin's ordinary characters don't get these):
+- **`/build <type> [player]`** builds any exported type with no deed (the start of an id lists the matches). It stands at once. With a player named, it's theirs: their lots aren't checked, and it has its deed so it packs up like any other. Without one, it's the world's: open, no upkeep, never packed up for neglect. City halls are refused, since founding a city takes its deed.
+- **Looser rules** (`builder_rules`): no keepouts and no zoning, 1 m between structures, ground varying up to 12 m flattened, and a reach of 300 m. The world's edge, water, cut ground, the caps, the world's buildings and people standing there still hold.
+- **Any angle:** Q and E turn by 15 degrees (Shift: 1), and R by a quarter. The yaw is kept as a float (`StructureEntry::yaw`). The store saves a quarter turn as 0 to 3, as before, and any other angle as 4 + its microradians in the same column, so there's no schema change.
+- **Anyone's structure:** moved (city halls excepted: the city is where its hall is), its owner told. A Game Master is every structure's admin at its terminal, and has **GM: Pack up** there (`StructureRequest::gm_pack_up`): deed, decor and storage back to the owner, or a world structure simply gone.
+- A deed is placed under a player's rules whoever places it.
+- Everything a Game Master builds, moves or packs up is logged on the server.
+
+Protocol 157. Tests: `structures_test` (`test_overhaul_rules`, `test_saved_yaw`, `test_game_master_building`, `test_moving_a_house`, and the wire).
+
+**Left for later:** the doc's road check (the bake has no road map in core yet). Rotation at any angle for players, which Galaxies' grid footprints rule out. A Game Master's world structures as town set dressing in hub files (that's the placement editor's job).
+
 ### Terrain and flora
 
 Galaxies flattens the ground under a structure with the terrain layer its template names. We do the same:

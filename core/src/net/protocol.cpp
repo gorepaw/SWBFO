@@ -2191,7 +2191,7 @@ struct Encoder {
             out.put(float(e.position.x));
             out.put(float(e.position.y));
             out.put(float(e.position.z));
-            out.put(uint8_t(e.quarter & 3));
+            out.put(e.yaw);
             out.put_string(e.name.substr(0, max_structure_name));
             out.put(e.state);
             out.put(e.ready_in);
@@ -2244,9 +2244,12 @@ struct Encoder {
         out.put(float(m.position.x));
         out.put(float(m.position.y));
         out.put(float(m.position.z));
-        out.put(uint8_t(m.quarter & 3));
+        out.put(m.yaw);
         out.put(uint8_t(m.check_only));
         out.put(m.serial);
+        out.put(m.move);
+        out.put_string(m.type);
+        out.put_string(m.owner);
     }
     void operator()(const StructureRequest& m) {
         out.put(uint8_t(Type::structure_request));
@@ -2281,7 +2284,8 @@ struct Encoder {
             out.put(d.state);
             out.put(d.condition);
             out.put(uint8_t((d.is_public ? 1 : 0) | (d.residence ? 2 : 0) | (d.can_manage ? 4 : 0) |
-                            (d.is_owner ? 8 : 0) | (d.can_collect ? 16 : 0)));
+                            (d.is_owner ? 8 : 0) | (d.can_collect ? 16 : 0) | (d.can_move ? 32 : 0) |
+                            (d.gm ? 64 : 0)));
             out.put(d.pool);
             out.put(d.maintenance);
             out.put(d.repair);
@@ -2429,6 +2433,11 @@ struct Encoder {
         out.put(uint8_t(m.ok));
         out.put(uint8_t(m.placed));
         out.put_string(m.reason);
+        out.put(uint8_t(m.has_blocker));
+        if (m.has_blocker) {
+            put_vec3(out, m.blocker);
+            out.put(m.blocker_radius);
+        }
     }
     void operator()(const DecorRequest& m) {
         out.put(uint8_t(Type::decor_request));
@@ -3779,7 +3788,8 @@ Message decode(std::span<const uint8_t> packet) {
             e.position.x = in.get<float>();
             e.position.y = in.get<float>();
             e.position.z = in.get<float>();
-            e.quarter = uint8_t(in.get<uint8_t>() & 3);
+            e.yaw = in.get<float>();
+            if (!std::isfinite(e.yaw)) throw PacketError("bad structure yaw");
             e.name = in.get_string();
             e.state = in.get<uint8_t>();
             e.ready_in = in.get<uint16_t>();
@@ -3838,10 +3848,14 @@ Message decode(std::span<const uint8_t> packet) {
         m.position.x = in.get<float>();
         m.position.y = in.get<float>();
         m.position.z = in.get<float>();
-        m.quarter = uint8_t(in.get<uint8_t>() & 3);
+        m.yaw = in.get<float>();
+        if (!std::isfinite(m.yaw)) throw PacketError("bad placement yaw");
         m.check_only = in.get<uint8_t>() != 0;
         m.serial = in.get<uint16_t>();
-        message = m;
+        m.move = in.get<uint64_t>();
+        m.type = in.get_string();
+        m.owner = in.get_string();
+        message = std::move(m);
         break;
     }
     case Type::structure_request: {
@@ -3884,6 +3898,8 @@ Message decode(std::span<const uint8_t> packet) {
             d.can_manage = (flags & 4) != 0;
             d.is_owner = (flags & 8) != 0;
             d.can_collect = (flags & 16) != 0;
+            d.can_move = (flags & 32) != 0;
+            d.gm = (flags & 64) != 0;
             d.pool = in.get<float>();
             d.maintenance = in.get<float>();
             d.repair = in.get<int32_t>();
@@ -4053,6 +4069,11 @@ Message decode(std::span<const uint8_t> packet) {
         m.ok = in.get<uint8_t>() != 0;
         m.placed = in.get<uint8_t>() != 0;
         m.reason = in.get_string();
+        m.has_blocker = in.get<uint8_t>() != 0;
+        if (m.has_blocker) {
+            m.blocker = get_vec3(in);
+            m.blocker_radius = in.get<float>();
+        }
         message = std::move(m);
         break;
     }

@@ -1548,13 +1548,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (const auto* targeting = std::get_if<net::TargetRequest>(&message)) {
         handle_target_request(*client, *targeting);
     } else if (const auto* place = std::get_if<net::StructurePlaceRequest>(&message)) {
-        // A deed used: checked as its ghost moves, then put up.
-        if (!client->bot) {
-            const std::string why =
-                place_from_deed(*client, place->item_id, place->position, place->quarter, place->check_only);
-            send(client->endpoint, net::StructurePlaceReply{place->serial, why.empty(),
-                                                            why.empty() && !place->check_only, why});
-        }
+        // A deed used, a structure moved or a Game Master's built: checked
+        // as its ghost moves, then done.
+        if (!client->bot) send(client->endpoint, place_request(*client, *place));
     } else if (const auto* profession_ack = std::get_if<net::ProfessionAck>(&message)) {
         if (profession_ack->revision == client->profession_rev) {
             client->acked_profession_rev = profession_ack->revision;

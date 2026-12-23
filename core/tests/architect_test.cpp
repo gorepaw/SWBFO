@@ -233,7 +233,7 @@ void test_session() {
     CHECK(item_json_field(houses[0].color_json, "extraction").empty());
 
     // Put up: the structure carries them; redeeded, the deed does again.
-    client.place_structure(deed.id, {-128, 0, 130}, 0, false);
+    client.place_structure(deed.id, {-128, 0, 150}, 0, false);  // (clear of the terminal's 30 m)
     run(1.0);
     const PlacedStructure* placed = nullptr;
     for (const PlacedStructure& s : server.structures()) {

@@ -214,7 +214,8 @@ void test_vendor() {
     GameServer server(server_link, world, config, &store);
     server.set_unix_clock([&] { return clock; });
     server.set_structure_book(book);
-    server.set_vendors({{"Bazaar Terminal", "bazaar", {-128, 5, 100}, 50, ""}});
+    // (Its 30 m kept clear of houses: 45 m off, in its 50 m of the spawn.)
+    server.set_vendors({{"Bazaar Terminal", "bazaar", {-128, 5, 55}, 50, ""}});
     GameClient a(a_link, a_world, ClientConfig{.server = {1, 1}, .name = "Ann", .structures = book});
     GameClient l(l_link, l_world, ClientConfig{.server = {1, 1}, .name = "Lyra", .structures = book});
     double now = 0;
@@ -245,8 +246,19 @@ void test_vendor() {
     l.send_chat("/decor decor_vendor_terminal");
     l.send_chat("/decor decor_all_bestine_quest_statue");
     run(1.0);
+    // (Lyra steps aside while it goes up: nobody else may stand where a
+    // structure goes, docs/HOUSING.md, Placement overhaul.)
+    const MoveState lyra_was = *server.state_of(l.entity_id());
+    {
+        MoveState aside = lyra_was;
+        aside.position.x += 25;
+        server.set_state(l.entity_id(), aside);
+        run(0.5);
+    }
     a.place_structure(item_of(a, "deed_house_generic_small_1"), {me.x, 0, me.z}, 0, false);
     run(1.0);
+    server.set_state(l.entity_id(), lyra_was);  // (and back)
+    run(0.5);
     clock += 11;
     run(1.5);
     CHECK(server.structures().size() == 2);  // (and Lyra's factory)

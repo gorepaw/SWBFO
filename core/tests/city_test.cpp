@@ -451,6 +451,8 @@ void test_session() {
     };
 
     // Only a Politician; not too near a town.
+    // (Nobody else may stand where a structure goes up: docs/HOUSING.md, Placement overhaul.)
+    for (Player& pl : players) move_to(*pl.client, {center.x + 20, 0, center.z});
     net::StructurePlaceReply placed = place(p, pell_deed.id, center, true);
     CHECK(!placed.ok && placed.reason.find("Politician") != std::string::npos);
     move_to(v, {-400, 0, 1000});
@@ -759,6 +761,8 @@ void test_civic() {
     net::StructurePlaceReply placed = place(m, garden_deeds[0], {-330, 0, 400});
     CHECK(!placed.ok && placed.reason.find("mayor") != std::string::npos);
     // Mara's city, named; Ann and Bo move in: it stands, an Outpost.
+    // (Nobody else may stand where a structure goes up: docs/HOUSING.md, Placement overhaul.)
+    for (Player& pl : players) move_to(*pl.client, {center.x + 20, 0, center.z});
     CHECK(place(m, hall_deed, center).placed);
     const uint64_t hall = id_of(mara.id, "civic_cityhall_tatooine");
     CHECK(hall != 0 && server.cities().size() == 1);
@@ -1036,6 +1040,8 @@ void test_treasury() {
     const auto near = [](double a, double b, double within) { return std::abs(a - b) <= within; };
 
     // Mara's city, standing with Ann and Bo; Cy's house in its limits too.
+    // (Nobody else may stand where a structure goes up: docs/HOUSING.md, Placement overhaul.)
+    for (Player& pl : players) move_to(*pl.client, {center.x + 20, 0, center.z});
     CHECK(place(m, hall_deed, center).placed);
     const uint64_t hall = id_of(mara.id, "civic_cityhall_tatooine");
     CHECK(hall != 0 && server.cities().size() == 1);
@@ -1150,7 +1156,9 @@ void test_treasury() {
     // + 200 income, + 3 x 168 property, - 500 hall, - 1428 shuttleport.
     CHECK(near(treasury(), t0 + 200 + 504 - 500 - 1428, 2));
     CHECK(server.find_structure(port_id)->condition == 1 && server.find_structure(hall)->condition == 1);
-    CHECK(politician_xp() >= xp0 + 380);  // a point each 5 credits spent (bug report 150)
+    run(1.0);  // (its ProfessionSync)
+    // The mayor's weekly wage (pay_civic_week): at least half a rank 1 city's, 600,000 / 4 x 1 x 1/2.
+    CHECK(politician_xp() >= xp0 + 75000);
     // Kept.
     CHECK(near(store.structures()->list_cities("tatooine")[0].treasury, treasury(), 0.01));
     // Its ledger, the mayor's to see (and its militia's), not Pell's: what came
@@ -1329,6 +1337,8 @@ void test_politics() {
     };
 
     // Mara's city stands with Ann, Bo and Cy; her bank.
+    // (Nobody else may stand where a structure goes up: docs/HOUSING.md, Placement overhaul.)
+    for (Player& pl : players) move_to(*pl.client, {center.x + 20, 0, center.z});
     CHECK(place(m, hall_deed, center).placed);
     const uint64_t hall = id_of(mara.id, "civic_cityhall_tatooine");
     CHECK(hall != 0 && server.cities().size() == 1);
