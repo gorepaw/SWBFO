@@ -673,6 +673,7 @@ std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "decor") return ItemKind::decor;
     if (name == "ship_chassis") return ItemKind::ship_chassis;
     if (name == "ship_part") return ItemKind::ship_part;
+    if (name == "sabacc_emblem") return ItemKind::sabacc_emblem;
     return std::nullopt;
 }
 
@@ -696,6 +697,7 @@ std::string_view item_kind_name(ItemKind k) {
     case ItemKind::decor: return "decor";
     case ItemKind::ship_chassis: return "ship_chassis";
     case ItemKind::ship_part: return "ship_part";
+    case ItemKind::sabacc_emblem: return "sabacc_emblem";
     }
     return "weapon";
 }
@@ -782,10 +784,11 @@ bool is_smith_gear(const ItemDef& def) {
 }
 
 bool gear_vendor_sells(const ItemDef& def) {
-    // (Sabacc cards come from the quartermasters that offer them. Decor is an
+    // (Sabacc cards and emblems come from the quartermasters that offer them. Decor is an
     // Architect's to make and sell, or a drop: docs/HOUSING.md, and
     // docs/BLUEPRINT_SOURCES.md, one source per thing.)
     return def.cost_credits > 0 && def.town.empty() && !def.blueprint_taught && def.kind != ItemKind::sabacc_card &&
+           def.kind != ItemKind::sabacc_emblem &&
            def.kind != ItemKind::decor;
 }
 
@@ -1274,6 +1277,34 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                                          "(plus 3, minus 3, flip 3, flip_2_4, flip_3_6, flip_5_7, double, "
                                          "tiebreaker or variable)");
             }
+        }
+        if (def.kind == ItemKind::sabacc_emblem) {
+            // (Its quartermaster's offer, a town's or guild's, is made with the
+            // other offers below, once the guild factions are known.)
+            def.emblem_reputation = s.get("Reputation").value_or("");
+            const std::string& rep = def.emblem_reputation;
+            const bool place = (rep.starts_with("town:") && rep.size() > 5) || (rep.starts_with("group:") && rep.size() > 6);
+            if (!place && opposing_faction(rep).empty()) {
+                throw std::runtime_error(where + " (" + def.id + "): an emblem's Reputation is town:<id>, group:<id> or "
+                                         "a war faction (empire, rebellion, republic, separatists)");
+            }
+            if (!place && (def.faction != normalize_faction(rep) || def.cost_faction_points <= 0)) {
+                throw std::runtime_error(where + " (" + def.id + "): a war faction's emblem needs Faction = " + rep +
+                                         " and CostFactionPoints");
+            }
+            if (place && def.cost_credits <= 0) {
+                throw std::runtime_error(where + " (" + def.id + "): a town's or guild's emblem needs CostCredits");
+            }
+            if (!place) def.emblem_reputation = normalize_faction(rep);
+            def.emblem_reputation_name = s.get("ReputationName").value_or(rep);
+            if (const auto color = s.get("Color")) {
+                std::istringstream in(*color);
+                for (double& c : def.emblem_color) in >> c;
+            }
+            const auto yes = [&](const char* key) { return ascii_lower(s.get(key).value_or("no")) == "yes"; };
+            def.emblem_voice = yes("Voice");
+            def.emblem_flourish = yes("Flourish") || def.emblem_voice;
+            if (!s.get("RequiredRank")) def.required_rank = RepTier::friendly;
         }
         def.vehicle = s.get("Vehicle").value_or("");
         if ((def.kind == ItemKind::vehicle || def.kind == ItemKind::ship_chassis) && def.vehicle.empty()) {
@@ -1770,6 +1801,17 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             item.offers.push_back({town, *rank, cost});
         }
     }
+    // A town's or guild's Sabacc emblem: its own reputation's quartermaster
+    // sells it (docs/SABACC.md, Emblems), for its CostCredits at its RequiredRank.
+    for (ItemDef& item : items_) {
+        if (item.kind != ItemKind::sabacc_emblem) continue;
+        const std::string& rep = item.emblem_reputation;
+        if (rep.starts_with("group:") && group(rep.substr(6)) == nullptr) {
+            throw std::runtime_error(where + " (" + item.id + "): its Reputation names " + rep + ", no [group] of that Id");
+        }
+        if (!rep.starts_with("town:") && !rep.starts_with("group:")) continue;
+        item.offers = {{rep.starts_with("town:") ? rep.substr(5) : rep, item.required_rank, item.cost_credits}};
+    }
     // Sabacc cards are Flawed, and each has its finer copies (sabacc_finishes),
     // made after the offers so no quartermaster sells them.
     for (size_t i = 0, cards_end = items_.size(); i < cards_end; ++i) {
@@ -2137,6 +2179,25 @@ bool item_takes_sockets(const ItemDef& def) {
     case WeaponArchetype::gadget: return false;
     default: return true;
     }
+}
+
+bool item_takes_emblems(const ItemDef& def) { return def.kind == ItemKind::sabacc_card; }
+
+std::string emblem_fit_problem(const ItemCatalog& catalog, const ItemDef& emblem, const ItemDef& card, int slots,
+                               const std::vector<std::string>& emblems, int slot) {
+    if (emblem.kind != ItemKind::sabacc_emblem) return emblem.display_name + " isn't an emblem.";
+    if (!item_takes_emblems(card) || slots <= 0) return card.display_name + " has no emblem slots.";
+    if (slot < 0 || slot >= slots) return card.display_name + " has no such slot.";
+    if (emblem.emblem_voice) {
+        for (size_t i = 0; i < emblems.size(); ++i) {
+            const ItemDef* other = catalog.find(emblems[i]);
+            if (int(i) != slot && other != nullptr && other->emblem_voice) {
+                return std::format("{} already has a voice emblem ({}): one to a card.", card.display_name,
+                                   other->display_name);
+            }
+        }
+    }
+    return "";
 }
 
 int item_sockets(const ItemInstance& inst) {

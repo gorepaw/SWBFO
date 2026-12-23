@@ -260,6 +260,15 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
             out["card_label"] = godot::String::utf8(core::sabacc_card_label(*card).c_str());
         }
     }
+    if (d.kind == core::ItemKind::sabacc_emblem) {
+        // A Sabacc emblem (docs/SABACC.md, Emblems): whose standing it pays,
+        // its pip's colour, and whether it's an Exalted show (and a voice).
+        out["reputation"] = godot::String::utf8(d.emblem_reputation.c_str());
+        out["reputation_name"] = godot::String::utf8(d.emblem_reputation_name.c_str());
+        out["emblem_color"] = godot::Color(float(d.emblem_color[0]), float(d.emblem_color[1]), float(d.emblem_color[2]));
+        out["flourish"] = d.emblem_flourish;
+        out["voice"] = d.emblem_voice;
+    }
     if (!d.offers.empty()) {
         // The city quartermasters that sell it ([sabacc_offer], [offer]: cards, bodysuits, decor).
         godot::Array offers;
@@ -987,7 +996,8 @@ godot::Dictionary SwbfoCharacterStore::quartermaster_gear(const godot::String& d
 
 int64_t SwbfoCharacterStore::item_sockets(const godot::String& def_id, const godot::String& color_json) const {
     const core::ItemDef* def = catalog_.find(to_std(def_id));
-    if (def == nullptr || !core::item_takes_sockets(*def)) return 0;
+    // (A Sabacc card's emblem slots are kept as sockets are: docs/SABACC.md, Emblems.)
+    if (def == nullptr || !(core::item_takes_sockets(*def) || core::item_takes_emblems(*def))) return 0;
     core::ItemInstance inst;
     inst.color_json = to_std(color_json);
     return core::item_sockets(inst);
@@ -996,6 +1006,9 @@ int64_t SwbfoCharacterStore::item_sockets(const godot::String& def_id, const god
 bool SwbfoCharacterStore::augment_fits(const godot::String& augment_def_id, const godot::String& item_def_id) const {
     const core::ItemDef* augment = catalog_.find(to_std(augment_def_id));
     const core::ItemDef* item = catalog_.find(to_std(item_def_id));
+    if (augment != nullptr && item != nullptr && augment->kind == core::ItemKind::sabacc_emblem) {
+        return core::item_takes_emblems(*item);  // (an emblem into a Sabacc card's slot)
+    }
     return augment != nullptr && item != nullptr && !augment->module_for.empty() && core::item_takes_sockets(*item) &&
            core::module_fits(*augment, *item);
 }
@@ -1016,7 +1029,8 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
     }
     out["modules"] = module_names;
     // Its augment sockets (docs/AUGMENTS.md): "modules" fills them in order.
-    out["sockets"] = int64_t(core::item_takes_sockets(*found) ? core::item_sockets(inst) : 0);
+    // A Sabacc card's emblem slots likewise ("modules": its emblems).
+    out["sockets"] = int64_t(core::item_takes_sockets(*found) || core::item_takes_emblems(*found) ? core::item_sockets(inst) : 0);
     if (def->kind == core::ItemKind::weapon) {
         const core::WeaponDef w = catalog_.resolve_weapon(*def, core::clamp_grade(int(grade)), int(mark));
         out["damage"] = w.damage;

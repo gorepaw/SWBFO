@@ -1804,6 +1804,9 @@ godot::Dictionary sabacc_card_dict(const core::net::SabaccCardState& c) {
     d["grade"] = int64_t(c.grade);  // 0 plain, 1 silver, 2 gold, 3 rainbow
     d["label"] = godot::String::utf8(core::sabacc_card_label(card).c_str());
     d["choices"] = int64_t(core::sabacc_card_choices(card));
+    godot::Array emblems;  // (its emblems' item ids: docs/SABACC.md, Emblems)
+    for (const std::string& e : c.emblems) emblems.push_back(godot::String::utf8(e.c_str()));
+    d["emblems"] = emblems;
     return d;
 }
 

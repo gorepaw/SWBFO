@@ -228,7 +228,10 @@ void GameServer::buy_city_blueprint(Client& client, const net::Quartermaster& qm
     }
     client.credits -= cost;
     save_economy(client);
-    store_->grant_item({0, client.character, def.id, ItemGrade::standard, "", "{}", 1});
+    // A Sabacc card rolls its emblem slots (docs/SABACC.md, Emblems: 10 / 5 / 1%).
+    static const std::array<double, 4> card_slots = socket_odds(0);
+    store_->grant_item({0, client.character, def.id, ItemGrade::standard, "",
+                        item_takes_emblems(def) ? sockets_json(roll_sockets(card_slots, random_unit())) : "{}", 1});
     client.items = store_->list_items(client.character);
     ++client.inventory_rev;
     client.last_sync_tick = 0;
@@ -1211,22 +1214,33 @@ void GameServer::fit_augment(Client& client, uint64_t item_id, uint64_t augment_
     const ItemDef* def = config_.catalog->find(item->def_id);
     const ItemDef* adef = config_.catalog->find(augment->def_id);
     if (def == nullptr || adef == nullptr) return;
-    if (adef->kind != ItemKind::enhancement || adef->module_for.empty() || adef->module_for == "droid") {
+    // A Sabacc emblem into a card's emblem slot (docs/SABACC.md, Emblems):
+    // the same, but one voice emblem to a card.
+    const bool emblem = adef->kind == ItemKind::sabacc_emblem;
+    if (emblem) {
+        const int slots = item_takes_emblems(*def) ? item_sockets(*item) : 0;
+        if (const std::string why = emblem_fit_problem(*config_.catalog, *adef, *def, slots, item_modules(*item), socket);
+            !why.empty()) {
+            notify(client.entity, why);
+            return;
+        }
+    } else if (adef->kind != ItemKind::enhancement || adef->module_for.empty() || adef->module_for == "droid") {
         notify(client.entity, std::format("{} isn't an augment.", adef->display_name));
         return;
     }
-    const int sockets = item_takes_sockets(*def) ? item_sockets(*item) : 0;
-    if (sockets == 0) {
+    const int sockets = emblem ? item_sockets(*item) : item_takes_sockets(*def) ? item_sockets(*item) : 0;
+    if (!emblem && sockets == 0) {
         notify(client.entity, std::format("{} has no augment sockets.", def->display_name));
         return;
     }
-    if (!module_fits(*adef, *def)) {
+    if (!emblem && !module_fits(*adef, *def)) {
         notify(client.entity, std::format("{} doesn't fit {}.", adef->display_name, def->display_name));
         return;
     }
     if (socket < 0 || socket >= sockets) return;
     if (in_combat(client)) {
-        notify(client.entity, "Not in a fight: fitting an augment takes a steady hand.");
+        notify(client.entity, emblem ? "Not in a fight: fitting an emblem takes a steady hand."
+                                     : "Not in a fight: fitting an augment takes a steady hand.");
         return;
     }
     // Into that socket: an augment already there is destroyed; an empty one
@@ -1258,8 +1272,8 @@ void GameServer::fit_augment(Client& client, uint64_t item_id, uint64_t augment_
     client.last_sync_tick = 0;
     notify(client.entity, destroyed.empty()
                               ? std::format("Fitted {} into {}.", adef->display_name, def->display_name)
-                              : std::format("Fitted {} into {}; the {} in that socket is destroyed.", adef->display_name,
-                                            def->display_name, destroyed));
+                              : std::format("Fitted {} into {}; the {} in that {} is destroyed.", adef->display_name,
+                                            def->display_name, destroyed, emblem ? "slot" : "socket"));
 }
 
 std::string GameServer::craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade, int sockets) const {

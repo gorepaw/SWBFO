@@ -102,7 +102,7 @@ func _paint() -> void:
 			else:
 				sub = kind.replace("_", " ").capitalize() + ("  |  " + grade_label if grade_label != "" else "")
 			# Gear that dropped with augment sockets (docs/AUGMENTS.md).
-			var sockets_text := ItemTooltip.socket_count_text(int(entry.get("sockets", 0)))
+			var sockets_text := ItemTooltip.socket_count_text(int(entry.get("sockets", 0)), kind)
 			if sockets_text != "":
 				sub += "  |  " + sockets_text
 			text("gamefont_tiny", sub, Vector2(x + 12 * u, ry + 21 * u), "Left", DIM)

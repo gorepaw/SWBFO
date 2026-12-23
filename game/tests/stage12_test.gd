@@ -28,6 +28,22 @@ var _world: Node3D
 var _abilities := {}
 
 
+# The Sabacc emblems with a show when their card is played (Flourish = yes).
+static func _emblem_shows() -> Array:
+	var out := []
+	var text := FileAccess.get_file_as_string("res://items/sabacc_emblems.ini")
+	var id := ""
+	for raw: String in text.split("\n"):
+		var line := raw.strip_edges()
+		if line == "[item]":
+			id = ""
+		elif line.begins_with("Id ="):
+			id = line.trim_prefix("Id =").strip_edges()
+		elif line.replace(" ", "") == "Flourish=yes" and not id.is_empty():
+			out.append(id)
+	return out
+
+
 func _initialize() -> void:
 	var client: Object = ClassDB.instantiate("SwbfoClient")
 	assert(client.has_method("get_specialist") and client.has_method("get_field"))
@@ -47,10 +63,16 @@ func _initialize() -> void:
 	# (An NPC special's tell, "npc:<id>": a special npc_specials.ini has.)
 	var specials := NpcSpecials.special_ids()
 	assert(specials.size() >= 90, "npc specials: %d" % specials.size())
+	# (A Sabacc emblem's show, "emblem_<id>": an emblem with Flourish = yes.)
+	var shows := _emblem_shows()
+	assert(shows.size() >= 13, "emblem shows: %d" % shows.size())
 	for id: String in looks:
 		var known := specials.has(id.trim_prefix("npc:")) if id.begins_with("npc:") \
+				else shows.has(id) if id.begins_with("emblem_") \
 				else (abilities.has(id) or OTHER_ACTIONS.has(id))
 		assert(known, "action_looks.ini: no action %s" % id)
+	for id: String in shows:
+		assert(looks.has(id), "action_looks.ini: no look for %s" % id)
 	# The states' looks: each one npc_specials.gd draws (core/npc_special.h).
 	var states := NpcSpecials.load_sections(ActionLooks.LOOKS_PATH, "[state]")
 	assert(states.size() == NpcSpecials.STATE_BITS.size(), "action_looks.ini [state]s: %d" % states.size())

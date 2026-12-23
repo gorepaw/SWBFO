@@ -39,7 +39,74 @@ std::string join_ids(const std::vector<std::string>& ids) {
 }
 
 net::SabaccCardState card_state(const SabaccCard& card, int counted, bool from_hand) {
-    return {uint8_t(card.type), int8_t(card.value), int8_t(counted), from_hand, card.grade};
+    return {uint8_t(card.type), int8_t(card.value), int8_t(counted), from_hand, card.grade, card.emblems};
+}
+
+// A side deck's entry for one particular card (one with emblem slots): "#"
+// and its item id. Others are card ids: any copy of that card.
+constexpr char deck_item_mark = '#';
+
+std::optional<uint64_t> deck_item_id(const std::string& entry) {
+    if (entry.size() < 2 || entry[0] != deck_item_mark) return std::nullopt;
+    uint64_t id = 0;
+    for (size_t i = 1; i < entry.size(); ++i) {
+        if (entry[i] < '0' || entry[i] > '9') return std::nullopt;
+        id = id * 10 + uint64_t(entry[i] - '0');
+    }
+    return id;
+}
+
+// The cards a side deck's entries stand for, in order: an "#<item id>" that
+// one, a card id a copy of it the deck doesn't name, those without emblem
+// slots first (so a plain entry never takes a card that carries emblems). A
+// stack covers as many entries as its quantity. Empty where an entry has no
+// card to stand for.
+std::vector<const ItemInstance*> resolve_deck(const std::vector<std::string>& deck,
+                                              const std::vector<ItemInstance>& items, const ItemCatalog& catalog) {
+    std::vector<const ItemInstance*> out(deck.size(), nullptr);
+    std::map<const ItemInstance*, int> used;
+    const auto taken = [&](const ItemInstance* inst) {
+        const auto it = used.find(inst);
+        return it != used.end() && it->second >= std::max(1, inst->quantity);
+    };
+    const auto is_card = [&](const ItemInstance& inst) {
+        const ItemDef* def = catalog.find(inst.def_id);
+        return def != nullptr && def->kind == ItemKind::sabacc_card;
+    };
+    for (size_t i = 0; i < deck.size(); ++i) {
+        const auto id = deck_item_id(deck[i]);
+        if (!id) continue;
+        for (const ItemInstance& inst : items) {
+            if (inst.id == *id && is_card(inst) && !taken(&inst)) {
+                out[i] = &inst;
+                ++used[&inst];
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < deck.size(); ++i) {
+        if (deck_item_id(deck[i])) continue;
+        const ItemInstance* best = nullptr;
+        for (const ItemInstance& inst : items) {
+            if (inst.def_id != deck[i] || !is_card(inst) || taken(&inst)) continue;
+            if (best == nullptr || item_sockets(inst) < item_sockets(*best)) best = &inst;
+        }
+        if (best != nullptr) {
+            out[i] = best;
+            ++used[best];
+        }
+    }
+    return out;
+}
+
+// The emblems on a card (their item ids, slot order): only what's an emblem.
+std::vector<std::string> card_emblems(const ItemInstance& inst, const ItemCatalog& catalog) {
+    std::vector<std::string> out;
+    for (const std::string& id : item_modules(inst)) {
+        const ItemDef* def = catalog.find(id);
+        if (def != nullptr && def->kind == ItemKind::sabacc_emblem) out.push_back(id);
+    }
+    return out;
 }
 
 bool is_stake(int64_t credits) {
@@ -84,19 +151,19 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
             why = std::format("A side deck needs {} cards (you have {}).", sabacc_side_deck_size, c.sabacc_deck.size());
             return std::nullopt;
         }
-        std::map<std::string, int> owned;
-        for (const ItemInstance& item : c.items) owned[item.def_id] += std::max(1, item.quantity);
+        if (config_.catalog == nullptr) return std::nullopt;
+        const std::vector<const ItemInstance*> held = resolve_deck(c.sabacc_deck, c.items, *config_.catalog);
         std::vector<SabaccCard> cards;
-        for (const std::string& id : c.sabacc_deck) {
-            const ItemDef* def = config_.catalog ? config_.catalog->find(id) : nullptr;
-            const auto card = def && def->kind == ItemKind::sabacc_card ? sabacc_card_from_spec(def->sabacc_card)
-                                                                         : std::nullopt;
-            if (!card || --owned[id] < 0) {
+        for (const ItemInstance* inst : held) {
+            const ItemDef* def = inst ? config_.catalog->find(inst->def_id) : nullptr;
+            const auto card = def ? sabacc_card_from_spec(def->sabacc_card) : std::nullopt;
+            if (!card) {
                 why = "You no longer have every card in your side deck.";
                 return std::nullopt;
             }
             cards.push_back(*card);
             cards.back().grade = uint8_t(def->grade.value_or(ItemGrade::flawed));
+            cards.back().emblems = card_emblems(*inst, *config_.catalog);
         }
         return cards;
     };
@@ -154,14 +221,12 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
             tell(client, std::format("A side deck holds {} cards.", sabacc_side_deck_size));
             return;
         }
-        std::map<std::string, int> owned;
-        for (const ItemInstance& item : client.items) owned[item.def_id] += std::max(1, item.quantity);
-        for (const std::string& id : ids) {
-            const ItemDef* def = config_.catalog ? config_.catalog->find(id) : nullptr;
-            if (def == nullptr || def->kind != ItemKind::sabacc_card || --owned[id] < 0) {
-                tell(client, "You can only put cards you own in your side deck.");
-                return;
-            }
+        // (Cards by id, or a particular card by "#<item id>": one with emblem slots.)
+        const std::vector<const ItemInstance*> held =
+            config_.catalog ? resolve_deck(ids, client.items, *config_.catalog) : std::vector<const ItemInstance*>{};
+        if (held.size() != ids.size() || std::find(held.begin(), held.end(), nullptr) != held.end()) {
+            tell(client, "You can only put cards you own in your side deck.");
+            return;
         }
         client.sabacc_deck = std::move(ids);
         store_->set_extra(client.character, "sabacc_deck", join_ids(client.sabacc_deck));
@@ -175,7 +240,9 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
         auto deck = deck_of(client, why);
         if (practice) {
             // A practice hand: your deck if it's whole, else the house lends its starter.
-            start({&client, nullptr}, {deck ? *deck : sabacc_starter_deck(), sabacc_starter_deck()}, 0, true);
+            std::vector<SabaccCard> mine = deck ? *deck : sabacc_starter_deck();
+            for (SabaccCard& card : mine) card.emblems.clear();
+            start({&client, nullptr}, {std::move(mine), sabacc_starter_deck()}, 0, true);
             return;
         }
         if (!is_stake(req.amount)) return;
@@ -191,8 +258,10 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
             client.sabacc_seek = 0;
             table_changed(client.sabacc_table);
         }
-        // The house plays a deck just like yours.
-        start({&client, nullptr}, {*deck, *deck}, req.amount, false);
+        // The house plays a deck just like yours (its emblems are yours alone).
+        std::vector<SabaccCard> house = *deck;
+        for (SabaccCard& card : house) card.emblems.clear();
+        start({&client, nullptr}, {*deck, std::move(house)}, req.amount, false);
         return;
     }
     case net::ServiceRequest::sabacc_seek: {
@@ -259,8 +328,12 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
         const int turn = m.turn();
         const int set = m.set_number();
         std::string why;
+        // (The card played, for its emblems: docs/SABACC.md, Emblems.)
+        std::optional<SabaccCard> played;
         if (req.action == net::ServiceRequest::sabacc_play) {
-            why = m.play(seat, size_t(std::max<int64_t>(0, req.amount)), int(req.item_id));
+            const size_t index = size_t(std::max<int64_t>(0, req.amount));
+            if (index < m.side(seat).hand.size()) played = m.side(seat).hand[index];
+            why = m.play(seat, index, int(req.item_id));
         } else if (req.action == net::ServiceRequest::sabacc_stand) {
             why = m.stand(seat);
         } else {
@@ -275,6 +348,9 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
             game->act_at = now_ + sabacc_house_pace;
         }
         client.sabacc_note.clear();
+        if (played && !played->emblems.empty() && !game->practice && game->stake > 0) {
+            pay_sabacc_emblems(client, played->emblems);
+        }
         for (const uint32_t e : game->seats) {
             if (Client* c = e ? find(e) : nullptr) changed(*c);
         }
@@ -296,6 +372,89 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
     }
     default:
         return;
+    }
+}
+
+void GameServer::pay_sabacc_emblems(Client& client, const std::vector<std::string>& emblems) {
+    if (config_.catalog == nullptr || client.character == 0) return;
+    // Today's pay so far (the "emblem_day" extra: "<UTC day>:<FP paid>"):
+    // the first sabacc_emblem_full_day in full, then less (sabacc_emblem_payout).
+    const int64_t day = wall_now() / 86400;
+    int64_t paid = 0;
+    if (store_ != nullptr) {
+        const std::string kept = store_->get_extra(client.character, "emblem_day");
+        if (const size_t colon = kept.find(':'); colon != std::string::npos) {
+            try {
+                if (std::stoll(kept.substr(0, colon)) == day) paid = std::max<int64_t>(0, std::stoll(kept.substr(colon + 1)));
+            } catch (const std::exception&) {
+                paid = 0;
+            }
+        }
+    }
+    int64_t fp = 0;
+    std::vector<std::pair<std::string, int64_t>> standing;  // (reputation name, amount), in the card's order
+    std::vector<std::string> shows;                         // the flourishes' looks (their emblem ids)
+    bool voiced = false;
+    std::vector<std::string> promoted;
+    for (const std::string& id : emblems) {
+        const ItemDef* def = config_.catalog->find(id);
+        if (def == nullptr || def->kind != ItemKind::sabacc_emblem || def->emblem_reputation.empty()) continue;
+        const int64_t amount = sabacc_emblem_payout(paid);
+        paid += amount;
+        fp += amount;
+        const std::string& key = def->emblem_reputation;
+        const RepTier before = reputation_tier(client.reputation[key]);
+        client.reputation[key] = clamp_reputation(client.reputation[key] + amount);
+        // (A side's standing takes half off its enemy's, as any does.)
+        if (const std::string enemy = opposing_faction(key); !enemy.empty()) {
+            client.reputation[enemy] = clamp_reputation(client.reputation[enemy] - amount / 2);
+        }
+        const std::string& name = def->emblem_reputation_name.empty() ? key : def->emblem_reputation_name;
+        const auto same = std::find_if(standing.begin(), standing.end(), [&](const auto& s) { return s.first == name; });
+        if (same == standing.end()) standing.emplace_back(name, amount);
+        else same->second += amount;
+        if (const RepTier after = reputation_tier(client.reputation[key]); after != before) {
+            promoted.push_back(std::format("you are now {} with {}", reputation_tier_name(after), name));
+        }
+        // Its show at the table: every flourish, but one voice to a card.
+        if (def->emblem_flourish && (!def->emblem_voice || !voiced)) {
+            if (std::find(shows.begin(), shows.end(), id) == shows.end()) shows.push_back(id);
+            voiced = voiced || def->emblem_voice;
+        }
+    }
+    if (fp <= 0) return;
+    client.faction_points += fp;
+    save_economy(client);
+    if (store_ != nullptr) {
+        try {
+            store_->save_reputation(client.character, client.reputation);
+            store_->set_extra(client.character, "emblem_day", std::format("{}:{}", day, paid));
+        } catch (const std::exception& error) {
+            say(std::format("emblem pay save error for {}: {}", client.name, error.what()));
+        }
+    }
+    ++client.inventory_rev;  // (FP and standing ride with the inventory)
+    client.last_sync_tick = 0;
+    std::string line = std::format("Emblems: {:+} FP", fp);
+    for (const auto& [name, amount] : standing) line += std::format(", {:+} {}", amount, name);
+    for (const std::string& p : promoted) line += "; " + p;
+    notify(client.entity, line);
+    // For everyone in sight: the flourishes over the table (FieldAction
+    // "emblems:<id>,<id>", each drawn from action_looks.ini by its id).
+    if (!shows.empty()) {
+        Vec3 at = client.state.position;
+        double nearest = -1;
+        for (const net::Vendor& v : vendors_) {
+            if (v.kind != "gambling" || v.name != client.sabacc_table) continue;
+            const double d = std::hypot(v.position.x - client.state.position.x, v.position.z - client.state.position.z);
+            if (nearest < 0 || d < nearest) {
+                nearest = d;
+                at = v.position;
+            }
+        }
+        std::string list;
+        for (const std::string& id : shows) list += (list.empty() ? "" : ",") + id;
+        show_action(client, std::string(sabacc_emblem_action) + list, 0, at);
     }
 }
 

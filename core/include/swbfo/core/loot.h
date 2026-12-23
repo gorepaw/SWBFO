@@ -136,7 +136,8 @@ std::optional<RolledLootItem> roll_jewelry_piece(const ItemCatalog& catalog, int
 void settle_loot(const ItemCatalog& catalog, RolledLoot& loot);
 // Dropped gear's augment sockets (docs/AUGMENTS.md): each weapon, armor piece
 // or Deflector Shield that takes them rolls at loot_socket_share of a plain
-// craft's odds (5 / 2.5 / 0.5% for 1 / 2 / 3).
+// craft's odds (5 / 2.5 / 0.5% for 1 / 2 / 3); each Sabacc card, its emblem
+// slots at the full odds (10 / 5 / 1%: docs/SABACC.md, Emblems).
 void roll_loot_sockets(const ItemCatalog& catalog, RolledLoot& loot, uint64_t& rng_state);
 
 // A table's MostItems (`most`; 0 or less: no limit): over it, the last rolled

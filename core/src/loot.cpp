@@ -188,9 +188,14 @@ void settle_loot(const ItemCatalog& catalog, RolledLoot& loot) {
 
 void roll_loot_sockets(const ItemCatalog& catalog, RolledLoot& loot, uint64_t& rng_state) {
     static const std::array<double, 4> odds = socket_odds(0, 0.0, loot_socket_share);
+    // (A Sabacc card's emblem slots at the full no-focus odds: docs/SABACC.md, Emblems.)
+    static const std::array<double, 4> card_odds = socket_odds(0);
     for (RolledLootItem& item : loot.items) {
         const ItemDef* def = catalog.find(item.def_id);
-        item.sockets = def != nullptr && item_takes_sockets(*def) ? roll_sockets(odds, next_unit(rng_state)) : 0;
+        item.sockets = def == nullptr                ? 0
+                       : item_takes_sockets(*def) ? roll_sockets(odds, next_unit(rng_state))
+                       : item_takes_emblems(*def) ? roll_sockets(card_odds, next_unit(rng_state))
+                                                  : 0;
     }
 }
 

@@ -26,7 +26,8 @@ enum class ItemKind : uint8_t {
     decor,        // furniture placed in a house (docs/HOUSING.md, Part 2): its Template's look, or a
                   // storage container (Container) or private crafting station (Station)
     ship_chassis,  // a starship's frame (docs/SHIPS.md): its Vehicle class, Faction and Role
-    ship_part      // a Shipwright's ship part (docs/SHIPS.md): its Slot (ship_part_slots) and ShipMods
+    ship_part,     // a Shipwright's ship part (docs/SHIPS.md): its Slot (ship_part_slots) and ShipMods
+    sabacc_emblem  // fitted to a Sabacc card's emblem slot (docs/SABACC.md, Emblems): its Reputation
 };
 
 // Item grades (docs/DESIGN.md, Grades): an owned weapon's, armor piece's or
@@ -321,6 +322,20 @@ struct ItemDef {
     // A Sabacc side-deck card (Kind = sabacc_card): its Card spec, "plus 3",
     // "flip_2_4" ... (sabacc_card_from_spec).
     std::string sabacc_card;
+    // A Sabacc emblem (Kind = sabacc_emblem; docs/SABACC.md, Emblems): fitted
+    // to a card's emblem slot, it pays Faction Points and standing with its
+    // Reputation ("town:<id>", "group:<id>" or a war faction) each time that
+    // card is played; ReputationName names that standing. That reputation's
+    // quartermaster sells it: a town's or guild's for CostCredits (an offer
+    // at RequiredRank, default Friendly), a war faction's for its
+    // CostFactionPoints. Color: its pip on the card. Flourish: a show as its
+    // card is played (action_looks.ini, by its id); Voice: a voice line too,
+    // one to a card.
+    std::string emblem_reputation;
+    std::string emblem_reputation_name;
+    std::array<double, 3> emblem_color{0.9, 0.85, 0.6};
+    bool emblem_flourish = false;
+    bool emblem_voice = false;
     // A deed (Kind = deed): the structure it puts up (Deed = <StructureType id>, game/structures/).
     std::string deed;
     // Decor (Kind = decor; its look: Template). A storage container holds
@@ -616,6 +631,18 @@ inline constexpr double module_resist_share = 0.25;
 // ("mods", in socket order). Not grenades, mines, tacticals or gadgets.
 inline constexpr int max_sockets = 3;
 bool item_takes_sockets(const ItemDef& def);
+// A Sabacc card's emblem slots (docs/SABACC.md, Emblems) are kept as gear's
+// sockets are ("sockets", and its emblems in "mods": item_sockets,
+// item_modules), but aren't gear's: no socket bonus, crafting or salvage.
+// A card rolls them when it drops or is bought, at socket_odds(0)
+// (10 / 5 / 1%).
+bool item_takes_emblems(const ItemDef& def);
+class ItemCatalog;
+// Why `emblem` can't go in slot `slot` of the card `card` holding
+// `emblems` (its slots' emblems, in order), else "": only an emblem, in a
+// slot the card has, and one voice emblem to a card (it may replace itself).
+std::string emblem_fit_problem(const ItemCatalog& catalog, const ItemDef& emblem, const ItemDef& card, int slots,
+                               const std::vector<std::string>& emblems, int slot);
 // An owned item's sockets: its "sockets", and never fewer than the modules in
 // it (gear crafted before sockets keeps its crafted-in modules as filled
 // ones), 0..max_sockets.

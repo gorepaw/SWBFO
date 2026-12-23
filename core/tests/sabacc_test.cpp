@@ -427,6 +427,206 @@ void test_tables() {
     std::filesystem::remove(db_path);
 }
 
+// Emblems (docs/SABACC.md, Emblems): the payout's taper, the catalog's
+// emblems and who sells them, and a staked match where a played card's
+// emblems pay (and a practice hand, the house's copy and another day's
+// count don't).
+void test_emblems() {
+    using R = net::ServiceRequest;
+    // 10 each for the day's first 500, then 10 x 500 / paid, never below 1.
+    CHECK(sabacc_emblem_payout(0) == 10 && sabacc_emblem_payout(499) == 10 && sabacc_emblem_payout(500) == 10);
+    CHECK(sabacc_emblem_payout(1000) == 5 && sabacc_emblem_payout(2500) == 2);
+    CHECK(sabacc_emblem_payout(3400) == 1 && sabacc_emblem_payout(1000000) == 1);
+    {
+        int64_t paid = 0, plays = 0;
+        while (paid < 5000) paid += sabacc_emblem_payout(paid), ++plays;
+        std::printf("emblem plays to 5,000 in a day: %lld\n", (long long)plays);
+        CHECK(plays > 1000);  // (past 500 it's a trickle)
+    }
+
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook book;
+    book.load(root / "game" / "professions" / "professions.ini");
+    // One emblem per reputation with a quartermaster: 44 towns, 5 guilds, 4
+    // war factions at Friendly; 13 more at Exalted, 7 of them voices.
+    int towns = 0, groups = 0, factions = 0, flourishes = 0, voices = 0;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind != ItemKind::sabacc_emblem) continue;
+        CHECK(!def.emblem_reputation.empty() && !def.emblem_reputation_name.empty());
+        CHECK(!gear_vendor_sells(def));
+        const bool exalted = def.emblem_flourish;
+        flourishes += exalted;
+        voices += def.emblem_voice;
+        CHECK(!def.emblem_voice || def.emblem_flourish);
+        const RepTier rank = exalted ? RepTier::exalted : RepTier::friendly;
+        if (def.emblem_reputation.starts_with("town:") || def.emblem_reputation.starts_with("group:")) {
+            // Its own reputation's quartermaster sells it, for credits.
+            // (A town's quartermaster's key is its stem; a guild's, its group key.)
+            const std::string key = def.emblem_reputation.starts_with("town:") ? def.emblem_reputation.substr(5)
+                                                                                : def.emblem_reputation;
+            CHECK(def.offers.size() == 1 && def.offers[0].town == key && def.offers[0].rank == rank &&
+                  def.offers[0].cost > 0);
+            if (!exalted) (def.emblem_reputation.starts_with("town:") ? towns : groups)++;
+        } else {
+            // A war faction's, for Faction Points.
+            CHECK(def.faction == def.emblem_reputation && def.cost_faction_points > 0 && def.required_rank == rank &&
+                  def.offers.empty());
+            if (!exalted) ++factions;
+        }
+    }
+    CHECK(towns == 44 && groups == 5 && factions == 4);
+    CHECK(flourishes == 13 && voices == 7);
+    CHECK(item_takes_emblems(*catalog.find("sabacc_plus_1")) && item_takes_emblems(*catalog.find("sabacc_plus_1_gilded")));
+    CHECK(!item_takes_emblems(*catalog.find("emblem_mos_eisley")));
+    CHECK(!item_takes_sockets(*catalog.find("sabacc_plus_1")));  // (a card's slots aren't gear's sockets)
+
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_sabacc_emblem_test.sqlite";
+    std::filesystem::remove(db_path);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, a_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink a_link{links, a_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        int64_t wall = 20000 * int64_t(86400) + 3600;  // (day 20000, an hour in)
+        config.wall_clock = [&] { return wall; };
+        GameServer server(srv_link, world, config, &store);
+        server.set_vendors({{"Sabacc Table", "gambling", {0, 0, 0}, 6, "Test Gaming"}});
+        double now = 0;
+        GameClient* playing = nullptr;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                if (playing) playing->update(now);
+            }
+        };
+        uint64_t ch = 0;
+        {
+            GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Emblazoned"});
+            playing = &a;
+            run(0.5);
+            ch = a.character_id();
+            a.disconnect();
+            run(0.3);
+            playing = nullptr;
+        }
+        CHECK(ch != 0);
+        // Ten cards, each with two emblem slots holding Mos Eisley's emblem
+        // and the Imperial Crest (a voice), and a plain +1 besides.
+        const char* cards[] = {"sabacc_plus_1", "sabacc_plus_2", "sabacc_plus_3", "sabacc_plus_4", "sabacc_plus_5",
+                               "sabacc_minus_1", "sabacc_minus_2", "sabacc_minus_3", "sabacc_minus_4", "sabacc_minus_5"};
+        std::string deck;
+        for (const char* id : cards) {
+            const ItemInstance got = store.grant_item(
+                {0, ch, id, ItemGrade::standard, "", R"({"sockets":"2","mods":"emblem_mos_eisley,emblem_imperial_crest"})", 1});
+            deck += std::string(deck.empty() ? "" : ",") + "#" + std::to_string(got.id);
+        }
+        store.grant_item({0, ch, "sabacc_plus_1", ItemGrade::standard, "", "{}", 1});
+        store.update_economy(ch, 1000, 0, 0, 0);
+        GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Emblazoned"});
+        playing = &a;
+        run(0.5);
+        CHECK(a.status() == GameClient::Status::connected);
+        a.service(R::sabacc_open, "", 0, 0);
+        a.service(R::sabacc_deck, deck, 0, 0);
+        run(0.3);
+        CHECK(a.sabacc().deck.size() == 10 && a.sabacc().deck[0].starts_with("#"));
+        // A card named twice, or one not yours, isn't taken.
+        a.service(R::sabacc_deck, a.sabacc().deck[0] + "," + a.sabacc().deck[0], 0, 0);
+        a.service(R::sabacc_deck, "#999999", 0, 0);
+        run(0.3);
+        CHECK(a.sabacc().deck.size() == 10);
+        const auto play_first = [&] {
+            for (double t = 0; t < 10; t += 0.1) {
+                const net::SabaccSync& s = a.sabacc();
+                if (s.game != 0 && s.phase == uint8_t(SabaccPhase::turn) && s.turn == s.you && !s.hand.empty()) break;
+                run(0.1);
+            }
+            a.service(R::sabacc_play, "", 0, 0);
+            run(0.3);
+        };
+        const auto standing = [&](const std::string& key) {
+            const auto it = a.reputation().find(key);
+            return it == a.reputation().end() ? int64_t(0) : it->second;
+        };
+
+        // A practice hand pays nothing.
+        a.service(R::sabacc_house, "", 0, 0);
+        run(0.3);
+        CHECK(a.sabacc().practice);
+        for (const net::SabaccCardState& c : a.sabacc().hand) CHECK(c.emblems.empty());
+        play_first();
+        CHECK(a.player_status().faction_points == 0 && standing("town:mos_eisley") == 0);
+        a.service(R::sabacc_forfeit, "", 0, 0);
+        for (double t = 0; t < 20 && a.sabacc().game != 0; t += 0.5) run(0.5);
+
+        // For a stake: the hand shows its emblems; playing one pays 10 FP and
+        // 10 standing an emblem (the Empire's takes half off the Rebellion's),
+        // and shows its flourish (the voice) to everyone in sight.
+        a.service(R::sabacc_house, "", 20, 0);
+        run(0.3);
+        CHECK(a.sabacc().game != 0 && !a.sabacc().practice && a.sabacc().hand.size() == 4);
+        for (const net::SabaccCardState& c : a.sabacc().hand) {
+            CHECK(c.emblems.size() == 2 && c.emblems[0] == "emblem_mos_eisley" && c.emblems[1] == "emblem_imperial_crest");
+        }
+        play_first();
+        CHECK(a.player_status().faction_points == 20);
+        CHECK(standing("town:mos_eisley") == 10 && standing("empire") == 10 && standing("rebellion") == -5);
+        CHECK(store.get_extra(ch, "emblem_day") == "20000:20");
+        {
+            bool shown = false;
+            for (const net::FieldAction& fa : a.field().actions) {
+                shown = shown || fa.action == std::string(sabacc_emblem_action) + "emblem_imperial_crest";
+            }
+            CHECK(shown);
+            // The card on the board carries them too (the other player sees them).
+            const auto& board = a.sabacc().boards[a.sabacc().you];
+            CHECK(!board.empty() && board.back().from_hand && board.back().emblems.size() == 2);
+        }
+        // The house plays a copy of the deck, without its emblems.
+        bool house_played = false;
+        for (double t = 0; t < 300 && a.sabacc().game != 0; t += 0.5) {
+            const net::SabaccSync& s = a.sabacc();
+            if (s.phase == uint8_t(SabaccPhase::turn) && s.turn == s.you) a.service(R::sabacc_stand, "", 0, 0);
+            run(0.5);
+            for (const net::SabaccCardState& c : a.sabacc().boards[1 - a.sabacc().you]) {
+                CHECK(c.emblems.empty());
+                house_played = house_played || c.from_hand;
+            }
+        }
+        CHECK(a.sabacc().game == 0);
+        std::printf("the house played a hand card: %s\n", house_played ? "yes" : "no");
+
+        // Past the day's first 500: 1,000 paid already, so 5 an emblem.
+        store.set_extra(ch, "emblem_day", "20000:1000");
+        a.service(R::sabacc_house, "", 20, 0);
+        run(0.3);
+        play_first();
+        CHECK(a.player_status().faction_points == 30 && standing("town:mos_eisley") == 15);
+        CHECK(store.get_extra(ch, "emblem_day") == "20000:1010");
+        a.service(R::sabacc_forfeit, "", 0, 0);
+        for (double t = 0; t < 20 && a.sabacc().game != 0; t += 0.5) run(0.5);
+        // The next day starts in full again.
+        wall += 86400;
+        a.service(R::sabacc_house, "", 20, 0);
+        run(0.3);
+        play_first();
+        CHECK(a.player_status().faction_points == 50 && store.get_extra(ch, "emblem_day") == "20001:20");
+        a.disconnect();
+        run(0.3);
+    }
+    std::filesystem::remove(db_path);
+}
+
 } // namespace
 
 int main() {
@@ -436,5 +636,6 @@ int main() {
     test_rules_hold();
     test_house();
     test_tables();
+    test_emblems();
     return swbfo::test::finish("sabacc_test");
 }

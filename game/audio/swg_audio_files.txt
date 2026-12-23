@@ -308,3 +308,22 @@ sample/ui_journal_updated.wav
 sample/ui_negative.wav
 sample/int_cannot_select.wav
 sample/ui_increment_small.wav
+# Sabacc emblems' voices (docs/SABACC.md, Emblems; game/professions/action_looks.ini).
+sample/voc_darth_vader_breathe_lp.wav
+sample/dro_r2_1_babble.wav
+sample/cr_rancor_emote_vocalize.wav
+sample/voc_npc_jawa_conv_01.wav
+sample/voc_npc_jawa_conv_02.wav
+sample/voc_npc_jawa_conv_03.wav
+sample/voc_npc_jawa_conv_04.wav
+sample/voc_npc_jawa_conv_05.wav
+sample/voc_npc_jawa_conv_06.wav
+sample/voc_npc_jawa_conv_07.wav
+sample/voc_npc_jawa_conv_08.wav
+sample/voc_npc_jawa_conv_09.wav
+sample/dro_gonk_voc_a.wav
+sample/dro_gonk_voc_b.wav
+sample/dro_gonk_voc_c.wav
+sample/dro_gonk_voc_d.wav
+sample/dro_gonk_voc_e.wav
+sample/dro_gonk_voc_f.wav

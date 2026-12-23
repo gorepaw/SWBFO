@@ -14,6 +14,10 @@
 # pistol (shot_for, for soldier.gd's), its sound at the muzzle, and the dart
 # fly from there to whom it's aimed at, its effect played as it lands; used
 # on oneself, its SelfAnimation and its effect at once.
+# A look with no dart may name a Sound (a Galaxies sample; a list: one
+# picked at random) or a Bf2Sound (a Battlefront II sound's name), played
+# where it plays. A Sabacc emblem's show ("emblems:<id>,<id>", docs/SABACC.md)
+# plays each emblem's look, by its item id.
 #
 #   var looks := ActionLooks.new(world_root)
 #   looks.effects = bf2_effects; looks.muzzle_of = func(entity) -> Variant: ...  # (for darts: else from the chest)
@@ -33,6 +37,7 @@ const DART_SPEED := 30.0     # m/s: slow enough to be seen flying (the Healing D
 const DART_LIFE := 2.0       # s at most in flight (its target gone or out of reach: dropped)
 const MUZZLE_HEIGHT := 1.4   # m over the feet a dart leaves from without a muzzle
 const DART_DELAY := 0.08     # s from the action to the dart leaving: the pistol's drawn and up by then
+const EMBLEMS := "emblems:"  # a Sabacc emblem card's show (core sabacc_emblem_action)
 
 var actions := {}            # the last update's: entity -> its FieldAction (get_field's)
 var effects: Object          # Bf2Effects: a dart is drawn as a bolt (null: no darts drawn)
@@ -149,18 +154,29 @@ func update(field_actions: Dictionary, positions: Dictionary, camera_pos: Vector
 
 func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camera_pos: Vector3,
 		audio: Object) -> void:
-	var look: Dictionary = _looks.get(str(a.get("action", "")), {})
+	var action := str(a.get("action", ""))
+	if action.begins_with(EMBLEMS):
+		for id: String in action.substr(EMBLEMS.length()).split(",", false):
+			_play_look(entity, a, key, _looks.get(id, {}), positions, camera_pos, audio)
+		return
+	_play_look(entity, a, key, _looks.get(action, {}), positions, camera_pos, audio)
+
+
+func _play_look(entity: int, a: Dictionary, key: String, look: Dictionary, positions: Dictionary,
+		camera_pos: Vector3, audio: Object) -> void:
 	var effect := str(look.get("effect", ""))
 	var particle := str(look.get("particle", ""))
 	var self_aimed := on_self(entity, a)
 	if look.has("dart") and not self_aimed:
 		_fire_dart(entity, a, key, look, positions, camera_pos, audio)
 		return
-	if effect == "" and particle == "":
+	var sounds := PackedStringArray() if look.has("dart") else str(look.get("sound", "")).split(",", false)  # (a dart's is its muzzle's)
+	var bf2_sound := str(look.get("bf2sound", ""))
+	if effect == "" and particle == "" and sounds.is_empty() and bf2_sound == "":
 		return
 	# Where: on its user (at their feet), on whom it's aimed at, or where.
 	var follow := entity
-	var lift := BODY_HEIGHT
+	var lift := float(look.get("lift", BODY_HEIGHT))  # (Lift: m over the feet, on someone)
 	var at: Vector3 = a.get("position", Vector3.ZERO)
 	match "self" if self_aimed and look.has("dart") else str(look.get("at", "self")):
 		"feet":
@@ -179,6 +195,11 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 	for e: String in [effect, particle]:
 		if e != "":
 			_spawn(_cef(e), DIR, at, camera_pos, audio, entity, key, follow, lift)
+	if audio != null and at.distance_to(camera_pos) <= SOUND_REACH:
+		if not sounds.is_empty() and audio.has_method("play_file_3d"):
+			audio.play_file_3d(SOUND_DIR + sounds[randi() % sounds.size()].strip_edges(), at, camera_pos, 0.0, SOUND_REACH)
+		if bf2_sound != "" and audio.has_method("play_3d"):
+			audio.play_3d(bf2_sound, at, camera_pos)
 
 
 # A dart fired at whom `a` is aimed at: it leaves once the pistol's up

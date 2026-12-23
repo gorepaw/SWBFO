@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 
 namespace swbfo::core {
@@ -107,6 +108,12 @@ std::vector<SabaccCard> sabacc_starter_deck() {
     for (int v = 1; v <= 5; ++v) deck.push_back({T::plus, v});
     for (int v = 1; v <= 5; ++v) deck.push_back({T::minus, v});
     return deck;
+}
+
+int64_t sabacc_emblem_payout(int64_t paid_today) {
+    if (paid_today < sabacc_emblem_full_day) return sabacc_emblem_pay;
+    const double tapered = double(sabacc_emblem_pay * sabacc_emblem_full_day) / double(paid_today);
+    return std::clamp<int64_t>(std::llround(tapered), 1, sabacc_emblem_pay);
 }
 
 // --- the match ---------------------------------------------------------------

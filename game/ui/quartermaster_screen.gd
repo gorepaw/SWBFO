@@ -286,6 +286,8 @@ func _ware_category_of(def: Dictionary) -> String:
 	var kind := str((_taught_def(teaches) if teaches.size() > 0 else def).get("kind", ""))
 	if kind == "ship_chassis" or kind == "ship_part":
 		return "ship"
+	if kind == "sabacc_emblem":
+		return "sabacc_card"  # (a Sabacc emblem, with the cards: docs/SABACC.md, Emblems)
 	for cat: Array in CATEGORIES:
 		if cat[0] == kind and kind != "all":
 			return kind

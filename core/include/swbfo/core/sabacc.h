@@ -47,6 +47,9 @@ struct SabaccCard {
     // A side card's item's grade (ItemGrade: 0 Flawed ... 3 Exceptional, its
     // sabacc_finishes): only how it looks at the table.
     uint8_t grade = 0;
+    // The emblems fitted to its item (their item ids, docs/SABACC.md,
+    // Emblems): what playing it pays, and its show. The rules ignore them.
+    std::vector<std::string> emblems;
 
     friend bool operator==(const SabaccCard&, const SabaccCard&) = default;
 };
@@ -178,5 +181,19 @@ inline constexpr double sabacc_end_pause = 6.0;    // s a match's end shows befo
 // The side deck the tutorial lends, and the quest gives (docs/SABACC.md):
 // +1 .. +5 and -1 .. -5.
 std::vector<SabaccCard> sabacc_starter_deck();
+
+// Emblems (docs/SABACC.md, Emblems): each emblem on a card you play in a
+// staked match pays this many Faction Points, and as much standing with its
+// reputation. In full (sabacc_emblem_pay) for the first
+// sabacc_emblem_full_day a day; then sabacc_emblem_pay x full_day /
+// `paid_today` (what emblems paid today so far), rounded, never below 1:
+// 5 at 1,000, 2 at 2,500, 1 from about 3,300.
+inline constexpr int64_t sabacc_emblem_pay = 10;
+inline constexpr int64_t sabacc_emblem_full_day = 500;
+int64_t sabacc_emblem_payout(int64_t paid_today);
+// The FieldAction a played card's flourishes show at the table, for everyone
+// in sight: this and their emblem ids, comma-separated (each drawn from
+// game/professions/action_looks.ini by its id; one voice to a card).
+inline constexpr std::string_view sabacc_emblem_action = "emblems:";
 
 } // namespace swbfo::core

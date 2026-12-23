@@ -1987,6 +1987,11 @@ private:
     void handle_sabacc_request(Client& client, const net::ServiceRequest& request);
     void update_sabacc();
     void send_sabacc_sync(Client& client);
+    // A card played from the hand in a staked match: each of its emblems
+    // pays FP and standing (sabacc_emblem_payout, tapering after the day's
+    // first sabacc_emblem_full_day), said in one line, and its flourishes
+    // show at the table (docs/SABACC.md, Emblems).
+    void pay_sabacc_emblems(Client& client, const std::vector<std::string>& emblems);
     // ServiceRequest::lift: the lift the player stands in takes them a floor
     // up (direction > 0) or down.
     void handle_lift(Client& client, int64_t direction);

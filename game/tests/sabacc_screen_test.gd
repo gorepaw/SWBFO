@@ -7,6 +7,9 @@
 #    minus, standing; a set's end.
 # 3. The cards' finer copies (Silvered, Gilded, Prismatic: grades 1-3) in
 #    the catalog, and shining at the table and in the match.
+# 4. Emblems (docs/SABACC.md, Emblems): the catalog's, a card with emblem
+#    slots as its own tile and "#<item id>" in the deck, its pips, and the
+#    stamp as an emblem card is played.
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_table.png, <prefix>_match.png).
 extends SceneTree
@@ -20,7 +23,7 @@ var _shot := ""
 var _frames := 0
 
 
-func _card(kind: String, value: int, counted: int, from_hand := false, grade := 0) -> Dictionary:
+func _card(kind: String, value: int, counted: int, from_hand := false, grade := 0, emblems: Array = []) -> Dictionary:
 	var label := str(value)
 	var choices := 1
 	match kind:
@@ -37,7 +40,7 @@ func _card(kind: String, value: int, counted: int, from_hand := false, grade := 
 			label = "1±2"
 			choices = 4
 	return {"kind": kind, "value": value, "counted": counted, "from_hand": from_hand, "grade": grade, "label": label,
-			"choices": choices}
+			"choices": choices, "emblems": emblems}
 
 
 func _initialize() -> void:
@@ -105,6 +108,24 @@ func _initialize() -> void:
 	assert(_asked[-1] == [16, "", 0, 0])
 	_screen._on_click("seek", Vector2.ZERO)
 	assert(_asked[-1] == [17, "", 40, 0])
+	# Emblems: the catalog's (one per reputation's quartermaster, and the Exalted few).
+	var emblems := catalog.filter(func(d: Dictionary) -> bool: return str(d.get("kind", "")) == "sabacc_emblem")
+	assert(emblems.size() == 66, "expected 66 emblems, got %d" % emblems.size())
+	var crest: Dictionary = emblems.filter(func(d: Dictionary) -> bool: return str(d["id"]) == "emblem_imperial_crest")[0]
+	assert(bool(crest["voice"]) and bool(crest["flourish"]) and crest["emblem_color"] is Color and str(crest["reputation"]) == "empire")
+	# A card with emblem slots: its own tile, and "#<item id>" in the deck.
+	_screen.inventory.append({"id": 501, "def_id": "sabacc_plus_4", "quantity": 1,
+			"color_json": "{\"sockets\":\"2\",\"mods\":\"emblem_mos_eisley\"}"})
+	var slotted: Array = _screen._slotted()
+	assert(slotted.size() == 1 and int(slotted[0]["slots"]) == 2 and slotted[0]["emblems"] == ["emblem_mos_eisley"], "%s" % [slotted])
+	assert(not _screen._owned().has("sabacc_plus_4"))
+	_screen._on_click("item:501", Vector2.ZERO)
+	assert(str(_asked[-1][1]).ends_with("sabacc_double_prismatic,#501"), "%s" % [_asked[-1]])
+	var deck: PackedStringArray = _screen.state["deck"]
+	deck.append("#501")
+	_screen.state["deck"] = deck
+	assert(int(_screen._entry("#501")["slots"]) == 2 and str(_screen._entry("#501")["def_id"]) == "sabacc_plus_4")
+	assert(str(_screen._entry("sabacc_plus_1")["def_id"]) == "sabacc_plus_1")
 
 
 func _process(_delta: float) -> bool:
@@ -123,7 +144,8 @@ func _process(_delta: float) -> bool:
 				"boards": [[_card("table", 7, 7), _card("table", 5, 5), _card("plus", 4, 4, true, 1)],
 						[_card("table", 9, 9), _card("table", 12, 12), _card("flip", 3, -3, true), _card("table", 2, 2)]],
 				"totals": [16, 20], "standing": [false, true], "tiebreaker": [false, false], "sets": [1, 0],
-				"hand": [_card("flip", 3, 0, true, 2), _card("minus", 2, 0, true), _card("double", 0, 0, true, 3)],
+				"hand": [_card("flip", 3, 0, true, 2), _card("minus", 2, 0, true), _card("double", 0, 0, true, 3),
+						_card("plus", 2, 0, true, 0, ["emblem_imperial_crest", "emblem_mos_eisley"])],
 				"their_hand": 2, "turn_left": 0.0, "payout": 0, "stakes": [20, 40, 100, 200]}
 	if _frames == 5:
 		_screen._on_click("hand:0", Vector2.ZERO)
@@ -131,6 +153,16 @@ func _process(_delta: float) -> bool:
 		_screen._on_click("play", Vector2.ZERO)
 		assert(_asked[-1] == [20, "", 0, 1], "%s" % [_asked[-1]])  # the ±3 as -3
 		_screen._on_click("hand:2", Vector2.ZERO)  # (selected, to show it)
+	if _frames == 6:
+		# An emblem card played: its emblems stamp over it.
+		var played: Dictionary = _screen.state.duplicate(true)
+		(played["boards"][0] as Array).append(_card("plus", 2, 2, true, 0, ["emblem_imperial_crest", "emblem_mos_eisley"]))
+		(played["hand"] as Array).remove_at(3)
+		played["totals"] = [18, 20]
+		_screen.state = played
+	if _frames == 7:
+		assert(_screen._stamps.size() == 1 and int(_screen._stamps[0]["side"]) == 0 and int(_screen._stamps[0]["index"]) == 3,
+				"%s" % [_screen._stamps])
 	if _frames == 8:
 		if _shot != "":
 			root.get_texture().get_image().save_png(_shot + "_match.png")

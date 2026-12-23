@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 150;
+inline constexpr uint16_t protocol_version = 151;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1096,6 +1096,9 @@ struct SabaccCardState {
     // rainbow). Sent in from_hand's byte (bit 0, the grade above it), so
     // a client that doesn't know it still reads from_hand.
     uint8_t grade = 0;
+    // The emblems on its item (their item ids, up to 3; docs/SABACC.md,
+    // Emblems): shown on the card, and stamped as it's played.
+    std::vector<std::string> emblems;
 
     friend bool operator==(const SabaccCardState&, const SabaccCardState&) = default;
 };
@@ -1114,7 +1117,7 @@ struct SabaccSeeker {
 struct SabaccSync {
     uint32_t revision = 0;
     std::string table;                  // the table's name (empty: not at one)
-    std::vector<std::string> deck;      // your side deck (item def ids)
+    std::vector<std::string> deck;      // your side deck: card ids, or "#<item id>" for a card with emblem slots
     std::vector<SabaccSeeker> seekers;  // the others waiting at this table
     int64_t seeking = 0;                // the stake you wait for a player at (0: you don't)
     std::string note;                   // what the table last told you

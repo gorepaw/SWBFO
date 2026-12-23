@@ -526,8 +526,14 @@ func _stop_fitting() -> void:
 ## Whether an item definition is an augment, fitted into gear's sockets from
 ## here (docs/AUGMENTS.md); droid modules and the Stim Additive aren't.
 static func is_augment(def: Dictionary) -> bool:
-	return str(def.get("kind", "")) == "enhancement" \
-			and str(def.get("module_for", "")) in ["ranged", "melee", "armor", "shield"]
+	return is_emblem(def) or (str(def.get("kind", "")) == "enhancement" \
+			and str(def.get("module_for", "")) in ["ranged", "melee", "armor", "shield"])
+
+
+# A Sabacc emblem (docs/SABACC.md, Emblems): fitted to a card's emblem slot
+# the way an augment is to a socket.
+static func is_emblem(def: Dictionary) -> bool:
+	return str(def.get("kind", "")) == "sabacc_emblem"
 
 
 # An item's sockets and the augments in them, in order: [count, names].
@@ -553,11 +559,13 @@ func _paint_fit_popup(right: Rect2) -> void:
 	var held := _sockets_of(inst)
 	var count := int(held[0])
 	var names: PackedStringArray = held[1]
+	# (An emblem goes in a card's slot: docs/SABACC.md, Emblems.)
+	var slot_word := "slot" if is_emblem(adef) else "socket"
 	if _fit_socket >= 0 and _fit_socket < names.size():
 		fit_popup_rect = confirm_popup(right, "Destroy the %s?" % names[_fit_socket],
-				"Fitting the %s into socket %d of the %s destroys the %s in it, for good."
-				% [ItemTooltip.item_name(adef, aug), _fit_socket + 1, ItemTooltip.item_name(idef, inst), names[_fit_socket]],
-				"Fit", "fit_ask")
+				"Fitting the %s into %s %d of the %s destroys the %s in it, for good."
+				% [ItemTooltip.item_name(adef, aug), slot_word, _fit_socket + 1, ItemTooltip.item_name(idef, inst),
+				names[_fit_socket]], "Fit", "fit_ask")
 		return
 	_fit_socket = -1
 	region(Rect2(Vector2.ZERO, size), "fit:cancel")
@@ -570,7 +578,8 @@ func _paint_fit_popup(right: Rect2) -> void:
 	var tiny_h: float = art.line_height("gamefont_tiny", u) + 2 * u
 	var title_lines := wrap_lines("gamefont_small", "Fit the %s into the %s"
 			% [ItemTooltip.item_name(adef, aug), ItemTooltip.item_name(idef, inst)], w - pad * 2)
-	var body_lines := wrap_lines("gamefont_tiny", "Pick a socket. Fitting over an augment destroys it.", w - pad * 2)
+	var body_lines := wrap_lines("gamefont_tiny", "Pick a slot. Fitting over an emblem destroys it. One voice emblem to a card."
+			if is_emblem(adef) else "Pick a socket. Fitting over an augment destroys it.", w - pad * 2)
 	var h := pad + title_lines.size() * title_h + gap + body_lines.size() * tiny_h + gap * 2 \
 			+ (count + 1) * (row_h + gap) + pad
 	var box := Rect2(right.get_center().x - w * 0.5, right.get_center().y - h * 0.5, w, h)
@@ -588,7 +597,7 @@ func _paint_fit_popup(right: Rect2) -> void:
 		ty += tiny_h
 	ty += gap * 2
 	for i in count:
-		var label := "Socket %d: %s" % [i + 1, names[i] if i < names.size() else "empty"]
+		var label := "%s %d: %s" % [slot_word.capitalize(), i + 1, names[i] if i < names.size() else "empty"]
 		button(Rect2(box.position.x + pad, ty, w - pad * 2, row_h), label, "fit:socket:%d" % i)
 		ty += row_h + gap
 	button(Rect2(box.get_center().x - 60 * u, ty, 120 * u, row_h), "Cancel", "fit:cancel")
@@ -1101,6 +1110,8 @@ static func _tab_of_kind(kind: String) -> String:
 	match kind:
 		"weapon", "armor", "deflector_shield", "ammo", "jewelry", "instrument", "sabacc_card", "clothing":
 			return kind
+		"sabacc_emblem":
+			return "sabacc_card"  # (with the cards)
 		"bodysuit":
 			return "clothing"  # (bodysuits with the clothes)
 		"vehicle":
@@ -1233,6 +1244,10 @@ func _paint_inventory(box: Rect2) -> void:
 			sub_txt = "Quest item"
 		elif kind == "sabacc_card":
 			sub_txt = "Sabacc card %s | Put it in your side deck at a Sabacc table" % str(def.get("card_label", ""))
+		elif kind == "sabacc_emblem":
+			sub_txt = "Sabacc emblem | FP and %s standing as its card is played%s" \
+					% [str(def.get("reputation_name", "")), " | Voice" if bool(def.get("voice", false)) else
+					(" | Flourish" if bool(def.get("flourish", false)) else "")]
 		elif kind == "vehicle":
 			sub_txt = "Vehicle | Use to call it, again to put it away"
 		elif kind == "ship_chassis":
@@ -1290,7 +1305,7 @@ func _paint_inventory(box: Rect2) -> void:
 			bx += 88 * u + foot_gap
 			foot_right = bx - foot_gap
 		if is_augment(sel_def) and store != null:
-			button(Rect2(bx, foot_y, 112 * u, 26 * u), "Fit Augment", "fit:open")
+			button(Rect2(bx, foot_y, 112 * u, 26 * u), "Fit Emblem" if is_emblem(sel_def) else "Fit Augment", "fit:open")
 			bx += 112 * u + foot_gap
 			foot_right = bx - foot_gap
 		var in_loadouts := _loadout_badges(_selected_item_id).strip_edges()
@@ -1459,7 +1474,7 @@ func _quick_equip(inst: Dictionary) -> void:
 			slot = "ring2" if int(gear.get("ring1", 0)) > 0 and int(gear.get("ring2", 0)) == 0 else "ring1"
 		_try_equip_into(inst, slot, false)
 		return
-	if kind == "junk" or kind == "quest" or kind == "sabacc_card":
+	if kind == "junk" or kind == "quest" or kind == "sabacc_card" or kind == "sabacc_emblem":
 		return
 	# Into the panel that's open, if it fits there: worn things go in either,
 	# a bodysuit only in the Cosmetic Override.

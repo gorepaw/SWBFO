@@ -40,12 +40,13 @@ static func armor_class_label(armor_class: String) -> String:
 
 
 ## Gear's sockets as the tooltip shows them: "Augments: Heat Sink, empty"
-## (docs/AUGMENTS.md); the names fill the sockets in order.
-static func socket_text(names: PackedStringArray, sockets: int) -> String:
+## (docs/AUGMENTS.md); the names fill the sockets in order. A Sabacc card's
+## emblem slots likewise: "Emblems: Mos Eisley Emblem, empty" (docs/SABACC.md).
+static func socket_text(names: PackedStringArray, sockets: int, label := "Augments") -> String:
 	var parts := PackedStringArray()
 	for i in sockets:
 		parts.append(names[i] if i < names.size() else "empty")
-	return "Augments: " + ", ".join(parts)
+	return label + ": " + ", ".join(parts)
 
 
 # A slot's name for the player: the "secondary" slot is the Tactical slot.
@@ -59,9 +60,11 @@ static func slot_label(slot: String) -> String:
 
 ## A drop's empty augment sockets in a loot list ("2 sockets"; "" for none),
 ## and the color_json they make for its tooltip (core sockets_json):
-## docs/AUGMENTS.md.
-static func socket_count_text(sockets: int) -> String:
-	return "" if sockets <= 0 else "%d socket%s" % [sockets, "" if sockets == 1 else "s"]
+## docs/AUGMENTS.md. A Sabacc card's (`kind` sabacc_card) are emblem slots
+## ("2 emblem slots": docs/SABACC.md, Emblems).
+static func socket_count_text(sockets: int, kind := "") -> String:
+	var noun := "emblem slot" if kind == "sabacc_card" else "socket"
+	return "" if sockets <= 0 else "%d %s%s" % [sockets, noun, "" if sockets == 1 else "s"]
 
 
 static func sockets_json(sockets: int) -> String:
@@ -344,8 +347,9 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 	var modules: PackedStringArray = stats.get("modules", PackedStringArray())
 	var sockets := int(stats.get("sockets", 0))
 	if sockets > 0:
-		# Gear's augment sockets, filled in order (docs/AUGMENTS.md).
-		lines.append({"text": socket_text(modules, sockets), "color": Bf2Screen.ACCENT})
+		# Gear's augment sockets, filled in order (docs/AUGMENTS.md); a card's emblems.
+		lines.append({"text": socket_text(modules, sockets, "Emblems" if kind == "sabacc_card" else "Augments"),
+				"color": Bf2Screen.ACCENT})
 	elif not modules.is_empty():
 		lines.append({"text": "Modules: " + ", ".join(modules), "color": Bf2Screen.ACCENT})
 

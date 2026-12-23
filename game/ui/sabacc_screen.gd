@@ -7,6 +7,13 @@
 # (Standard) with a silver sweep, Gilded (Fine) gold with glints, Prismatic
 # (Exceptional) in every colour.
 #
+# Emblems (docs/SABACC.md, Emblems): a card's emblem slots show as diamonds
+# along its foot, each filled one in its emblem's colour (an Exalted one's
+# ringed). A card with slots is its own tile in your cards (and "#<item id>"
+# in your deck); plain copies stay counted together. As an emblem card is
+# played, each of its emblems stamps over it, an Exalted one large, with
+# sparks; the table's show for everyone else is the world's (a FieldAction).
+#
 # Two views: at the table (your side deck of 10 from the cards you own, a
 # stake, the house or a player waiting there, a practice hand) and the match
 # (both boards, the totals, the sets won, your hand). The server runs it all
@@ -50,6 +57,7 @@ const STEEL := Color(0.55, 0.6, 0.68)
 const SILVER := Color(0.86, 0.9, 0.97)
 const GILT := Color(1.0, 0.82, 0.36)
 const SHINE_PERIOD := 2.6   # s between one sweep across a card and the next
+const STAMP_TIME := 1.5     # s an emblem's stamp shows as its card is played
 
 var title := "Sabacc Table"
 var state := {}           # SwbfoClient.get_sabacc()
@@ -61,6 +69,8 @@ var _stake_index := 0
 var _selected := -1       # the hand card chosen to play
 var _choice := 0          # how it's to be played
 var _defs := {}           # card def id -> catalog entry
+var _emblem_defs := {}    # emblem def id -> catalog entry
+var _stamps: Array = []   # emblem cards just played: {side, index, emblems, t}
 var _last := {}           # the state last seen (for its sounds)
 var _clock := 0.0
 
@@ -111,6 +121,14 @@ func _listen() -> void:
 			cards_before += (_last["boards"][p] as Array).size()
 		if cards_now > cards_before:
 			_sound("com_weap_inf_equip_sm")
+		# An emblem card played: its emblems stamp over it.
+		for p in 2:
+			var board: Array = state["boards"][p]
+			if board.size() > (_last["boards"][p] as Array).size() and not board.is_empty():
+				var c: Dictionary = board[board.size() - 1]
+				var emblems: Array = c.get("emblems", [])
+				if bool(c.get("from_hand", false)) and not emblems.is_empty():
+					_stamps.append({"side": p, "index": board.size() - 1, "emblems": emblems, "t": _clock})
 		var phase := int(state.get("phase", 0))
 		if phase != int(_last.get("phase", 0)):
 			var winner := int(state.get("winner", -1)) if phase == PHASE_MATCH_OVER else int(state.get("set_winner", -1))
@@ -121,6 +139,7 @@ func _listen() -> void:
 		if int(state.get("turn", 0)) != int(_last.get("turn", 0)) or int(state.get("set_number", 0)) != int(_last.get("set_number", 0)):
 			_selected = -1
 	_last = state.duplicate(true)
+	_stamps = _stamps.filter(func(st: Dictionary) -> bool: return _clock - float(st["t"]) < STAMP_TIME)
 
 
 func _stakes() -> Array:
@@ -141,14 +160,57 @@ func _def(id: String) -> Dictionary:
 	return _defs.get(id, {})
 
 
-# The cards you own, def id -> how many.
+func _emblem(id: String) -> Dictionary:
+	if _emblem_defs.is_empty() or _emblem_defs.size() > catalog.size():
+		_emblem_defs.clear()
+		for d: Dictionary in catalog:
+			if str(d.get("kind", "")) == "sabacc_emblem":
+				_emblem_defs[str(d.get("id", ""))] = d
+	return _emblem_defs.get(id, {})
+
+
+# A card item's emblem slots and the emblems in them (its color_json's
+# "sockets" and "mods", as an augment's sockets are kept).
+static func _slots_of(item: Dictionary) -> Dictionary:
+	var parsed: Variant = JSON.parse_string(str(item.get("color_json", "{}")))
+	var d: Dictionary = parsed if parsed is Dictionary else {}
+	var mods := Array(str(d.get("mods", "")).split(",", false))
+	var n := clampi(maxi(int(str(d.get("sockets", "0"))), mods.size()), 0, 3)
+	return {"slots": n, "emblems": mods}
+
+
+# The plain cards you own (no emblem slots), def id -> how many.
 func _owned() -> Dictionary:
 	var out := {}
 	for item: Dictionary in inventory:
 		var id := str(item.get("def_id", ""))
-		if not _def(id).is_empty():
+		if not _def(id).is_empty() and int(_slots_of(item)["slots"]) == 0:
 			out[id] = int(out.get(id, 0)) + maxi(1, int(item.get("quantity", 1)))
 	return out
+
+
+# The cards you own with emblem slots, each its own: {id, def_id, slots, emblems}.
+func _slotted() -> Array:
+	var out: Array = []
+	for item: Dictionary in inventory:
+		var id := str(item.get("def_id", ""))
+		if _def(id).is_empty():
+			continue
+		var slots := _slots_of(item)
+		if int(slots["slots"]) > 0:
+			out.append({"id": int(item.get("id", 0)), "def_id": id, "slots": slots["slots"], "emblems": slots["emblems"]})
+	return out
+
+
+# A deck entry's card: "#<item id>" a card with slots, else a card id.
+func _entry(entry: String) -> Dictionary:
+	if entry.begins_with("#"):
+		var want := int(entry.substr(1))
+		for c: Dictionary in _slotted():
+			if int(c["id"]) == want:
+				return c
+		return {"id": want, "def_id": "", "slots": 0, "emblems": []}
+	return {"id": 0, "def_id": entry, "slots": 0, "emblems": []}
 
 
 func _deck() -> PackedStringArray:
@@ -201,9 +263,10 @@ func _paint_lobby(box: Rect2) -> void:
 	for i in DECK_SIZE:
 		var r := Rect2(Vector2(x + i * (card.x + 6 * u), y), card)
 		if i < deck.size():
-			var def := _def(deck[i])
+			var entry := _entry(deck[i])
+			var def := _def(str(entry["def_id"]))
 			_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "out:%d" % i, false,
-					_grade(def))
+					_grade(def), int(entry["slots"]), entry["emblems"])
 			region(r, "out:%d" % i)
 		else:
 			draw_rect(r, Color(0.08, 0.1, 0.14, 0.9))
@@ -216,9 +279,21 @@ func _paint_lobby(box: Rect2) -> void:
 	var owned := _owned()
 	var spare := owned.duplicate()
 	for id in deck:
-		spare[id] = int(spare.get(id, 0)) - 1
-	var ids := owned.keys()
-	ids.sort_custom(func(a: String, b: String) -> bool: return _card_order(a) < _card_order(b))
+		if not id.begins_with("#"):
+			spare[id] = int(spare.get(id, 0)) - 1
+	# Tiles: each plain card's copies together, then each card with emblem slots.
+	var tiles: Array = []
+	for id: String in owned.keys():
+		tiles.append({"key": "in:" + id, "def_id": id, "left": int(spare.get(id, 0)), "slots": 0, "emblems": []})
+	for c: Dictionary in _slotted():
+		var key := "#%d" % int(c["id"])
+		tiles.append({"key": "item:%d" % int(c["id"]), "def_id": c["def_id"], "left": 0 if key in deck else 1,
+				"slots": c["slots"], "emblems": c["emblems"], "single": true})
+	tiles.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var oa := _card_order(str(a["def_id"]))
+		var ob := _card_order(str(b["def_id"]))
+		return oa < ob if oa != ob else int(a["slots"]) < int(b["slots"]))
+	var ids := tiles
 	if ids.is_empty():
 		text("gamefont_small", "You have no Sabacc cards yet. Ask the dealer about learning the game.",
 				Vector2(x, y + 10 * u), "Left", DIM)
@@ -234,15 +309,18 @@ func _paint_lobby(box: Rect2) -> void:
 		fit -= 0.05
 	var small := Vector2(40, 56) * fit * u
 	for i in ids.size():
-		var id: String = ids[i]
+		var tile: Dictionary = ids[i]
+		var key := str(tile["key"])
 		var r := Rect2(Vector2(x + (i % per_row) * (small.x + 8 * u), y + (i / per_row) * (small.y + 18 * u)), small)
-		var def := _def(id)
-		var left := int(spare.get(id, 0))
-		_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "in:" + id, left <= 0,
-				_grade(def))
-		text("gamefont_super_tiny", "x%d" % left, Vector2(r.get_center().x, r.end.y + 2 * u), "Center", DIM if left <= 0 else TEXT)
+		var def := _def(str(tile["def_id"]))
+		var left := int(tile["left"])
+		_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == key, left <= 0,
+				_grade(def), int(tile["slots"]), tile["emblems"])
+		var under := ("in deck" if left <= 0 else "%d slot%s" % [int(tile["slots"]), "" if int(tile["slots"]) == 1 else "s"]) \
+				if tile.has("single") else "x%d" % left
+		text("gamefont_super_tiny", under, Vector2(r.get_center().x, r.end.y + 2 * u), "Center", DIM if left <= 0 else TEXT)
 		if left > 0 and deck.size() < DECK_SIZE:
-			region(r, "in:" + id)
+			region(r, key)
 	# The stake, and who to play.
 	var by := box.end.y - 150 * u
 	text("gamefont_small", "Stake", Vector2(x, by + 5 * u), "Left", DIM)
@@ -277,6 +355,8 @@ func _paint_lobby(box: Rect2) -> void:
 # By kind and value, a card's finer copies after it.
 func _card_order(id: String) -> int:
 	var def := _def(id)
+	if def.is_empty():
+		return 1 << 20
 	var spec := str(def.get("card", ""))
 	var kinds := ["plus", "minus", "flip", "tiebreaker", "variable", "double", "flip_2_4", "flip_3_6", "flip_5_7"]
 	var kind := spec.get_slice(" ", 0)
@@ -370,6 +450,9 @@ func _paint_side(at: Vector2, side: int, who: String, card: Vector2, to_play: bo
 		var r := Rect2(top + Vector2((i % 9) * (card.x + 4 * u), 0), card)
 		if i < board.size():
 			_draw_card_state(r, board[i], false, true)
+			for st: Dictionary in _stamps:
+				if int(st["side"]) == side and int(st["index"]) == i:
+					_draw_stamp(r, st["emblems"], (_clock - float(st["t"])) / STAMP_TIME)
 		else:
 			draw_rect(r, Color(0.07, 0.09, 0.12, 0.9))
 			draw_rect(r, Color(STEEL, 0.25), false, 1.0 * u)
@@ -456,12 +539,15 @@ func _draw_card_state(r: Rect2, c: Dictionary, lit: bool, on_board := false) -> 
 	elif on_board and kind in ["table", "plus", "minus"] and counted != 0 and absi(counted) == int(c.get("value", 0)) \
 			and (counted < 0) != (kind == "minus"):
 		label = ("+%d" % counted) if kind != "table" and counted > 0 else str(counted)  # turned over
-	_draw_card(r, kind if kind != "table" else "table", label, lit, false, clampi(int(c.get("grade", 0)), 0, 3))
+	var emblems: Array = c.get("emblems", [])
+	_draw_card(r, kind if kind != "table" else "table", label, lit, false, clampi(int(c.get("grade", 0)), 0, 3),
+			emblems.size(), emblems)
 
 
 # A card's face: its colour by what it is, a steel edge, its label; a finer
-# copy's shine (`grade` 1-3) over it.
-func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := false, grade := 0) -> void:
+# copy's shine (`grade` 1-3) over it; its emblem slots along its foot.
+func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := false, grade := 0,
+		slots := 0, emblems: Array = []) -> void:
 	var kind := spec.get_slice(" ", 0)
 	var fill := GREEN
 	match kind:
@@ -489,6 +575,69 @@ func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := fa
 		font = "gamefont_small" if label.length() <= 2 else "gamefont_tiny" if label.length() <= 3 else "gamefont_super_tiny"
 	text(font, label, Vector2(r.get_center().x, r.get_center().y - art.line_height(font, u) * 0.5), "Center",
 			Color(1, 1, 1, a))
+	if slots > 0:
+		_draw_pips(r, slots, emblems, a)
+
+
+func _emblem_color(id: String) -> Color:
+	var c: Variant = _emblem(id).get("emblem_color", Color(0.9, 0.85, 0.6))
+	return c if c is Color else Color(0.9, 0.85, 0.6)
+
+
+static func _diamond(c: Vector2, h: float) -> PackedVector2Array:
+	return PackedVector2Array([c + Vector2(0, -h), c + Vector2(h * 0.75, 0), c + Vector2(0, h), c + Vector2(-h * 0.75, 0)])
+
+
+# A card's emblem slots: a diamond each along its foot, filled in its
+# emblem's colour (an Exalted one's ringed in white), else hollow.
+func _draw_pips(r: Rect2, slots: int, emblems: Array, a: float) -> void:
+	var h := clampf(r.size.x * 0.09, 2.5 * u, 5.0 * u)
+	var gap := h * 1.9
+	var y := r.end.y - h - 4 * u
+	var x0 := r.get_center().x - gap * (slots - 1) * 0.5
+	for k in slots:
+		var c := Vector2(x0 + gap * k, y)
+		var pts := _diamond(c, h)
+		var outline := pts.duplicate()
+		outline.append(pts[0])
+		if k < emblems.size():
+			var id := str(emblems[k])
+			draw_colored_polygon(pts, Color(_emblem_color(id), a))
+			var exalted := bool(_emblem(id).get("flourish", false))
+			draw_polyline(outline, Color(1, 1, 1, a) if exalted else Color(0, 0, 0, 0.6 * a), (1.5 if exalted else 1.0) * u)
+		else:
+			draw_colored_polygon(pts, Color(0, 0, 0, 0.45 * a))
+			draw_polyline(outline, Color(STEEL, 0.9 * a), 1.0 * u)
+
+
+# An emblem card just played (`f` 0..1 through STAMP_TIME): each emblem's
+# diamond comes down onto it, an Exalted one large with a ring of sparks
+# and a glow round the card; a reputation one smaller, with a ring.
+func _draw_stamp(r: Rect2, emblems: Array, f: float) -> void:
+	var c := r.get_center()
+	var fade := clampf(1.0 - (f - 0.55) / 0.45, 0.0, 1.0)
+	var land := clampf(f / 0.3, 0.0, 1.0)
+	for k in emblems.size():
+		var id := str(emblems[k])
+		var col := _emblem_color(id)
+		var at := c + Vector2((k - (emblems.size() - 1) * 0.5) * r.size.x * 0.34, 0)
+		if bool(_emblem(id).get("flourish", false)):
+			draw_rect(r.grow(3 * u + 4 * u * land), Color(col, 0.5 * fade * (1.0 - land * 0.5)), false, 2.0 * u)
+			var h := lerpf(r.size.x * 1.1, r.size.x * 0.32, ease(land, 0.4))
+			draw_colored_polygon(_diamond(at, h), Color(col, 0.85 * fade))
+			var ring := _diamond(at, h)
+			ring.append(ring[0])
+			draw_polyline(ring, Color(1, 1, 1, fade), 2.0 * u)
+			if land >= 1.0:
+				var spread := (f - 0.3) / 0.7
+				for n in 10:
+					var dir := Vector2.from_angle(TAU * n / 10.0 + k * 0.3)
+					var p0 := at + dir * (r.size.x * 0.3 + r.size.x * 0.9 * spread)
+					draw_line(p0, p0 + dir * r.size.x * 0.18, Color(col.lightened(0.4), fade), 1.5 * u)
+		else:
+			var h := lerpf(r.size.x * 0.5, r.size.x * 0.2, ease(land, 0.5))
+			draw_colored_polygon(_diamond(at, h), Color(col, 0.8 * fade))
+			draw_arc(at, r.size.x * (0.2 + 0.5 * f), 0, TAU, 20, Color(col, 0.7 * fade), 1.5 * u, true)
 
 
 # A finer card's shine: a band of light sweeping corner to corner (each
@@ -587,9 +736,9 @@ func _on_click(id: String, _at: Vector2) -> void:
 		service_requested.emit(CANCEL, "", 0, 0)
 	elif id.begins_with("join:"):
 		service_requested.emit(JOIN, "", 0, int(id.substr(5)))
-	elif id.begins_with("in:"):
+	elif id.begins_with("in:") or id.begins_with("item:"):
 		var ids := Array(deck)
-		ids.append(id.substr(3))
+		ids.append(id.substr(3) if id.begins_with("in:") else "#" + id.substr(5))
 		service_requested.emit(DECK, ",".join(PackedStringArray(ids)), 0, 0)
 		_sound("shell_select_unit")
 	elif id.begins_with("out:"):

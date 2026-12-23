@@ -112,3 +112,115 @@ odds since 2026-12-21 (silvered 0.05 to 0.1% a kill, gilded 0.01 to
   - the gold cards at Honored or Revered, some only from guilds.
 
 The prices, ranks and places are a starting point to tune in play.
+
+## Emblems
+
+The owner's request (2026-12-22): cards get **emblem slots**, as gear gets
+augment sockets ([AUGMENTS.md](AUGMENTS.md)), and **emblems** go in them. A
+reputation's emblem pays a trickle of Faction Points and standing each time
+its card is played, "so gambling isn't totally useless"; a few rarer ones
+add a show at the table, and some a voice line.
+
+### Slots
+
+- A card **rolls 0 to 3 slots** when it drops or is bought: 1 slot 10%,
+  2 slots 5%, 3 slots 1% (the augments' no-focus odds, `socket_odds(0)`).
+  Every purchase from a quartermaster rolls, and every drop (the finer
+  copies from outlaws and troopers, gangs' signature cards, group loot).
+- The tutorial's starter deck has none, and cards owned before emblems
+  keep none: nothing re-rolls. A card traded or sold on the bazaar keeps
+  its slots and emblems.
+- On the item: `color_json` "sockets" (1-3) and "mods" (the emblems, in
+  slot order), the augments' own keys. The tooltip lists each slot
+  ("Emblems: Mos Eisley Emblem, empty").
+
+### Fitting and the deck
+
+As an augment is fitted (the inventory's Fit flow, `fit_augment`): pick
+the emblem, then the card and a slot. Anyone can, out of combat, with no
+station. Fitting over a filled slot **destroys** the emblem that was
+there. Any number of the same emblem may share a card, except a **voice**
+emblem: one to a card (`emblem_fit_problem`).
+
+At the table, a card with slots is its own tile in your cards, its slots
+drawn as diamonds along its foot (filled in its emblem's colour, an
+Exalted one ringed in white); plain copies stay counted together. The
+deck is saved as card ids for plain copies and `#<item id>` for a card
+with slots, and a plain entry never takes a card that has slots. The
+house's copy of your deck, and a practice hand, carry no emblems.
+
+### Reputation emblems
+
+**Every reputation's quartermaster sells its emblem at Friendly**: the 44
+towns', the five guild factions' that have one (Jabba, the Swoop Racers,
+the RSF, Nym's Lok Revenants, the Meatlumps) and the four war factions'
+(Empire, Rebellion, Republic, Separatists), 53 in all
+(`game/items/sabacc_emblems.ini`). Towns and guilds sell theirs for
+1,000 Cr, the war factions for 400 FP.
+
+Each time you **play** a card from your hand, each emblem on it pays
+**10 FP and 10 standing** with its reputation. A war faction's standing
+takes half that off its enemy's, as any standing with a side does.
+
+- Only in a **staked** match (the house or a player), not a practice
+  hand, and only for a card **you** play: not one the house plays for you
+  when your 45 s run out, and never the house's copy of your deck.
+- **Diminishing (the owner's rule):** the first 500 FP a day from emblems
+  pay in full; after that each emblem pays 10 x 500 / (what emblems paid
+  today), rounded, never below 1: 5 each at 1,000, 2 at 2,500, 1 from
+  about 3,300 on. Standing follows the same number. The day is UTC's,
+  kept with the character (`emblem_day`).
+- One line says what a play paid: "Emblems: +20 FP, +10 Mos Eisley, +10
+  Jabba the Hutt".
+
+A deck of plain cards with one or two emblems earns about 10 FP a match.
+The cap answers the one way to farm it: dump the hand in the first set and
+forfeit, 20 Cr a go.
+
+### Exalted emblems
+
+A few quartermasters also sell an emblem at **Exalted**. It pays its
+reputation's trickle like any other, and adds a show when its card is
+played (so it's never a look-only item: only bodysuits and decor are):
+
+- **In the match**, both players see it: the emblem's sigil stamps over
+  the card in its colour, with a burst of sparks (`sabacc_screen.gd`).
+- **At the table**, everyone within sight sees (and hears) it: a Galaxies
+  holo-emote over the head of whoever played it (Galaxies' holo-emotes are
+  head effects) or another effect, and its voice, sent as a `FieldAction`
+  (`emblems:<id>,<id>`, `sabacc_emblem_action`) and drawn from
+  `game/professions/action_looks.ini` by each emblem's id, as an ability's
+  look is. Its Sound (a Galaxies sample, one of a list at random) or
+  Bf2Sound (a Battlefront II sound) is heard within 40 m.
+
+Flourish emblems (10,000 Cr), any number to a card:
+
+| Emblem | Quartermaster | At the table |
+|---|---|---|
+| Lucky Despot Emblem | Mos Eisley | holo-glitter over the player (`holoemote_hologlitter`) |
+| Theed Blossom Emblem | Theed | falling petals (`holoemote_blossom`) |
+| Coronet Spark Emblem | Coronet | sparks (`holoemote_sparky`) |
+| Victory Champagne Emblem | Swoop Racers | champagne (`holoemote_champagne`) |
+| Revenant Smoke Emblem | Nym's Lok Revenants | a smoke bomb (`entertainer_smoke_bomb_level_3`) |
+| Meatlump Emblem | The Meatlumps | a bubble head (`holoemote_bubblehead`) |
+
+**Voice** emblems (15,000 Cr, 3,000 FP at a war faction's), **one to a
+card**:
+
+| Emblem | Quartermaster | At the table | Voice |
+|---|---|---|---|
+| Imperial Crest Emblem | Empire | the Imperial crest over the player (`holoemote_imperial`) | Darth Vader's breathing (Galaxies) |
+| Starbird Emblem | Rebellion | the Alliance starbird over the player (`holoemote_rebel`) | R2-D2 (Galaxies) |
+| Clone Commander Emblem | Republic | | the Republic commander's victory call (Battlefront II) |
+| Droid Commander Emblem | Separatists | | the Separatist commander's victory call (Battlefront II) |
+| Hutt's Rancor Emblem | Jabba the Hutt | | the rancor's roar (Galaxies) |
+| Jawa Trader Emblem | Anchorhead | | a Jawa's chatter, one of nine (Galaxies) |
+| Gonk Emblem | Scrapyard Landing | | a power droid, one of six (Galaxies) |
+
+The voices are what the installs have: Battlefront II's exported lines
+are the four commanders', and Galaxies' are its creatures', droids' and a
+few people's. More (Battlefront II's heroes) would need the audio export
+widened.
+
+ASSUMPTION: prices, the cap and the Exalted set are a starting point, to
+tune in play.
