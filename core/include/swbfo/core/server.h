@@ -2658,7 +2658,9 @@ private:
     int64_t city_weekly_upkeep(const City& city) const;
     std::string city_treasury_request(Client& client, const PlacedStructure& hall, const net::StructureRequest& request,
                                       std::string& message);
-    void award_upkeep_xp();
+    // A mayor's week in office (docs/XP_BALANCE.md, Politician): city_weekly_xp
+    // by its rank and its citizens seen in the week.
+    void pay_civic_week(const City& city, int64_t now);
     // A city's sales tax on a price paid at a vendor where `at` stands (0
     // outside cities), and credits into the treasury of the city at `at`.
     int64_t sales_tax_on(Vec3 at, int64_t price) const;
@@ -2695,7 +2697,6 @@ private:
     // (its rank, its mayor's perk).
     std::vector<std::string> mayor_perks(const City& city) const;
     void check_city_specialization(City& city);
-    std::map<uint64_t, double> city_upkeep_spent_;  // city id -> treasury credits spent, not yet experience
     // Its mayor's experience for one just put up (the first of its kind in
     // their city, or garden beyond those it had: not for putting one up again).
     void civic_placed(Client& client, const PlacedStructure& building);

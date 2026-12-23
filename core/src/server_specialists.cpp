@@ -386,6 +386,8 @@ void GameServer::load_specialist_data(Client& client) {
     for (const DnaSample& s : spec.samples) spec.next_sample_id = std::max(spec.next_sample_id, s.id + 1);
     spec.bounty_flag = store_->get_extra(client.character, "bounty_flag") == "1";
     client.bounty_flag_since = std::atoll(store_->get_extra(client.character, "bounty_flag_since").c_str());
+    // When they last joined: a city's citizens seen in its week (pay_civic_week).
+    if (!client.bot) store_->set_extra(client.character, "seen", std::to_string(unix_now()));
     spec.inspiration = parse_inspiration(store_->get_extra(client.character, "inspiration")).value_or(Inspiration{});
     spec.saved_inspiration = format_inspiration(spec.inspiration);
 }

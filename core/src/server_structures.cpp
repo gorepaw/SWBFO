@@ -586,7 +586,6 @@ void GameServer::sweep_structures(int64_t now) {
     for (const auto& [id, why] : pack) pack_up(id, why);
     accrue_vendors(now);  // H9
     update_cities(now);
-    award_upkeep_xp();
     if (changed) {
         ++structures_rev_;
         for (Client& c : clients_) c.structures_sync_tick = 0;

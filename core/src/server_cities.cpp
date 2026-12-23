@@ -441,7 +441,6 @@ bool GameServer::accrue(PlacedStructure& s, int64_t now) {
         if (take > 0) {
             s.pool += take;
             paying->treasury -= take;
-            city_upkeep_spent_[paying->id] += take;
             add_to_ledger(paying->ledger, now, "upkeep", s.name.empty() ? t.name : s.name, -take);
             treasury_changed = true;
         }
@@ -460,7 +459,6 @@ bool GameServer::accrue(PlacedStructure& s, int64_t now) {
         if (spend > 0) {
             pay_upkeep(s, rate, spend);
             paying->treasury -= spend;
-            city_upkeep_spent_[paying->id] += spend;
             add_to_ledger(paying->ledger, now, "repairs", s.name.empty() ? t.name : s.name, -spend);
             treasury_changed = changed = true;
         }
@@ -469,15 +467,24 @@ bool GameServer::accrue(PlacedStructure& s, int64_t now) {
     return changed;
 }
 
-void GameServer::award_upkeep_xp() {
-    for (auto& [id, spent] : city_upkeep_spent_) {
-        const City* city = city_by_id(id);
-        if (city == nullptr || spent < city_upkeep_xp_credits) continue;
-        const int64_t xp = int64_t(spent / city_upkeep_xp_credits);
-        spent -= double(xp) * city_upkeep_xp_credits;
-        earn_xp_anywhere(city->mayor, "politician", xp);
+void GameServer::pay_civic_week(const City& city, int64_t now) {
+    // Its citizens seen in the week (joined in it: "seen", or on now).
+    const auto online = [&](uint64_t id) {
+        for (GameServer* g : all_servers()) {
+            for (const Client& c : g->clients_) {
+                if (c.character == id) return true;
+            }
+        }
+        return false;
+    };
+    int active = 0;
+    for (const auto& [id, name] : city_citizen_list(city)) {
+        const int64_t seen = store_ != nullptr ? std::atoll(store_->get_extra(id, "seen").c_str()) : 0;
+        if (now - seen < city_active_seconds || online(id)) ++active;
     }
-    std::erase_if(city_upkeep_spent_, [&](const auto& e) { return city_by_id(e.first) == nullptr; });
+    const double share = std::min(1.0, double(active) / double(std::max(1, city_rules_->citizens_for(city.rank))));
+    const auto xp = int64_t(std::llround(double(city_weekly_xp) * 0.25 * double(city.rank) * share));
+    if (xp > 0) earn_xp_anywhere(city.mayor, "politician", xp);
 }
 
 void GameServer::collect_income_tax(City& city) {
@@ -826,6 +833,7 @@ void GameServer::update_cities(int64_t now, bool pack) {
         }
         if (changed) {
             collect_income_tax(c);  // (H8c: the week's; once, however many weeks the server missed)
+            pay_civic_week(c, now);  // (its mayor's week in office: likewise once)
             save_city(c);
         }
         check_city_warnings(c, now, pack, before, pack_list);

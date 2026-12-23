@@ -210,18 +210,23 @@ struct City {
     friend bool operator==(const City&, const City&) = default;
 };
 
-// A mayor's Politician experience (docs/HOUSING.md, The Politician): each
-// citizen moving in, the city standing (its first citizens come), and the
-// rank it reaches each time it grows (times that rank).
+// A mayor's Politician experience (docs/HOUSING.md, The Politician;
+// docs/XP_BALANCE.md, Politician): each citizen moving in (once a city), the
+// city standing (its first citizens come), and the rank it reaches each time
+// it grows (times that rank). On the new curve since 2026-12-22 (founding
+// 4,000, a rank 4,000, a civic building 1,600 and an election 8,000 before).
 inline constexpr int64_t city_citizen_xp = 800;
-inline constexpr int64_t city_founded_xp = 4000;
-inline constexpr int64_t city_rank_xp = 4000;
-inline constexpr int64_t city_civic_xp = 1600;  // each civic building put up (H8b)
-// H8c: a Politician experience point for every this many credits of the
-// treasury spent on the city's maintenance (8 for every 5).
-inline constexpr double city_upkeep_xp_credits = 0.625;
+inline constexpr int64_t city_founded_xp = 20'000;
+inline constexpr int64_t city_rank_xp = 50'000;
+inline constexpr int64_t city_civic_xp = 25'000;  // each civic building put up (H8b)
+// Each week in office: this x the rank's factor (a quarter a rank: an Outpost
+// 0.25 to a Metropolis 1.25) x its citizens seen in the week over its rank's
+// threshold, at most 1. It replaced the treasury's upkeep, which paid 8 for
+// every 5 credits spent until 2026-12-22.
+inline constexpr int64_t city_weekly_xp = 600'000;
+inline constexpr int64_t city_active_seconds = 7 * 86'400;
 inline constexpr double max_city_treasury = 100'000'000;
-inline constexpr int64_t city_elected_xp = 8000;  // H8d: each election won (a re-election too)
+inline constexpr int64_t city_elected_xp = 150'000;  // H8d: each election won (a re-election too)
 
 // What a civic building does (StructureType::function, H8b), as a service
 // point (net::Vendor) its city's people use: its kind ("bank", "cloning",
