@@ -2305,6 +2305,13 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
           r.status() == GameClient::Status::connected && f.status() == GameClient::Status::connected);
     const uint32_t el = l.entity_id(), er = r.entity_id(), ef = f.entity_id();
     CHECK(server.may_hurt(m.entity_id(), ef) && !server.may_hurt(m.entity_id(), el));
+    // A foe out in the world to do the hurting: a heal teaches only for what
+    // an enemy took (docs/XP_BALANCE.md, Doctor).
+    GameServer::NpcCombatSpec brute_spec;
+    brute_spec.actor_kind = 2;
+    brute_spec.passive = true;
+    brute_spec.max_health = 1000;
+    const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
     const auto dart = [&](uint32_t at) {
         net::SpecialistRequest q;
         q.action = net::SpecialistRequest::use_ability;
@@ -2326,8 +2333,8 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     const SpecialistState* ms = server.specialist_state(m.entity_id());
     CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
     CHECK(doctor_xp() == xp_start);
-    server.npc_melee(0, el, 200, DamageType::ballistic);
-    server.npc_melee(0, er, 200, DamageType::ballistic);
+    server.npc_melee(brute, el, 200, DamageType::ballistic);
+    server.npc_melee(brute, er, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_l = server.health_of(el), hurt_r = server.health_of(er);
     CHECK(hurt_l < 350 && hurt_r < 350);
@@ -2335,7 +2342,7 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     run(0.5);
     // Triage: both healed, though only one was aimed at; Lingering Bacta: and still healing.
     CHECK(server.health_of(el) > hurt_l + 80 && server.health_of(er) > hurt_r + 80);
-    // At the Pace: at least the dart's XP (30) times it.
+    // At least the dart's XP (240).
     std::printf("open-world dart: +%lld Doctor XP\n", (long long)(doctor_xp() - xp_start));
     CHECK(doctor_xp() >= xp_start + 240);
     const SpecialistState* ls = server.specialist_state(el);
@@ -2449,15 +2456,15 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     const SpecialistState* ms = server.specialist_state(em);
     CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
     CHECK(doctor_xp() == 0);
-    // Hurt: healed, and the Doctor earns it.
-    server.npc_melee(0, ea, 200, DamageType::ballistic);
+    // Hurt by the enemy: healed, and the Doctor earns it.
+    server.npc_melee(ee, ea, 200, DamageType::ballistic);
     run(0.5);
     const double hurt = server.health_of(ea);
     dart(ea);
     run(1.5);
     const double healed = server.health_of(ea) - hurt;
     const int64_t earned = doctor_xp();
-    std::printf("match dart: healed %.0f, +%lld Doctor XP (before the BattlePace)\n", healed, (long long)earned);
+    std::printf("match dart: healed %.0f, +%lld Doctor XP\n", healed, (long long)earned);
     CHECK(healed > 50);
     CHECK(earned >= 30);  // (the dart's XP, and a fifth of what it healed)
     // An enemy, hurt and within reach: not healed, nothing more earned.
@@ -2489,7 +2496,7 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     // 2026-12-21: the same dart on the Doctor themselves earns a quarter of
     // what it earned on the ally (both hurt by 200, so both healed in full).
     run(6.5);  // the dart's cooldown
-    server.npc_melee(0, em, 200, DamageType::ballistic);
+    server.npc_melee(ee, em, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_self = server.health_of(em);
     const int64_t before_self = doctor_xp();
@@ -2547,8 +2554,15 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
         const std::vector<ProfessionProgress>* pr = server.professions_of(em);
         return pr ? profession_xp(*pr, "doctor") : int64_t(-1);
     };
-    // On the ally, hurt by 200 (healed in full): the dart's XP and a fifth of the 90, at the Pace.
-    server.npc_melee(0, ep, 200, DamageType::ballistic);
+    // A foe out in the world to do the hurting: a heal teaches only for what
+    // an enemy took (docs/XP_BALANCE.md, Doctor).
+    GameServer::NpcCombatSpec brute_spec;
+    brute_spec.actor_kind = 2;
+    brute_spec.passive = true;
+    brute_spec.max_health = 1000;
+    const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
+    // On the ally, hurt by 200 (healed in full): the dart's XP and 1.6 a point of the 90.
+    server.npc_melee(brute, ep, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_pal = server.health_of(ep);
     int64_t before = doctor_xp();
@@ -2559,7 +2573,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     CHECK(healed_pal > 50 && on_ally >= 240);
     run(7.0);  // the dart's cooldown
     // On themselves, hurt by as much: a quarter of that.
-    server.npc_melee(0, em, 200, DamageType::ballistic);
+    server.npc_melee(brute, em, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_self = server.health_of(em);
     before = doctor_xp();
@@ -2573,12 +2587,27 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     CHECK(on_self > 0 && std::llabs(on_self * 4 - on_ally) <= 32);
     run(7.0);
     // And the ally's again: unchanged.
-    server.npc_melee(0, ep, 200, DamageType::ballistic);
+    server.npc_melee(brute, ep, 200, DamageType::ballistic);
     run(0.5);
     before = doctor_xp();
     dart(ep);
     run(0.5);
     CHECK(doctor_xp() - before == on_ally);
+    run(7.0);
+    // Hurt by no enemy (a fall's hurt has no attacker; so has a death
+    // region's): healed, but it teaches only the floor (docs/XP_BALANCE.md,
+    // Doctor: a friend jumping off a cliff to be healed was a loop).
+    server.npc_melee(0, ep, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt_fall = server.health_of(ep);
+    before = doctor_xp();
+    dart(ep);
+    run(0.5);
+    const AbilityDef* dart_def = book.ability("doc_heal_dart");
+    std::printf("open-world dart on a fall's hurt: healed %.0f, +%lld Doctor XP\n", server.health_of(ep) - hurt_fall,
+                (long long)(doctor_xp() - before));
+    CHECK(server.health_of(ep) > hurt_fall + 50);
+    CHECK(dart_def != nullptr && doctor_xp() - before == xp_floor(dart_def->xp));
 }
 
 // Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a

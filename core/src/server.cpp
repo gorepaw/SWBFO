@@ -784,12 +784,19 @@ void GameServer::set_npc_scale(uint32_t entity, double scale) {
     if (Npc* npc = find_npc(entity)) npc->scale = uint8_t(std::clamp<long>(std::lround(scale * 100), 10, 255));
 }
 
-double GameServer::heal(Client& client, double amount) {
+double GameServer::heal(Client& client, double amount, double* from_enemies) {
     if (client.life != Life::alive || amount <= 0) return 0;
     const double before = client.health;
     client.health = std::min(client.stats.max_health,
                              client.health + amount * std::max(0.0, client.stats.healing_received));
-    return client.health - before;
+    const double healed = client.health - before;
+    // What enemies took, given back first (no more than is missing: rest and
+    // a medpack give health back too).
+    const double owed = std::min(client.enemy_hurt, std::max(0.0, client.stats.max_health - before));
+    const double counted = std::min(owed, healed);
+    client.enemy_hurt = owed - counted;
+    if (from_enemies != nullptr) *from_enemies += counted;
+    return healed;
 }
 
 void GameServer::heal_npc(uint32_t entity, double amount) {
@@ -3481,6 +3488,7 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
     client.state.yaw = float(face_yaw);
     reset_loadout(client.state, loadout, client.stats);
     client.health = client.stats.max_health;
+    client.enemy_hurt = 0;
     client.shield = client.stats.shield_capacity;
     client.shield_recharge_timer = 0;
     client.shield_disrupt_timer = 0;
@@ -5039,6 +5047,17 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     victim.health = std::max(0.0, victim.health - hit.health_damage);
     events_.push_back({net::CombatEvent::hit, attacker, victim.entity, float(amount)});
     tally_assist(victim, attacker, amount);  // (bug report 165)
+    // An enemy's hurt (an NPC's; another player's where they may fight, or a
+    // battle's other side): what a heal teaches from. Not their own, an
+    // ally's, or a fall's (land: straight to health, no attacker).
+    if (attacker != 0 && attacker != victim.entity) {
+        const Client* by = find(attacker);
+        const bool enemy = by == nullptr || (conquest_ ? !allied(by->team, victim.team)
+                                                       : pvp_allowed(attacker, victim.entity));
+        if (enemy) {
+            victim.enemy_hurt = std::min(victim.stats.max_health, victim.enemy_hurt + hit.health_damage - overkill);
+        }
+    }
     if (attacker != 0 && attacker != victim.entity) {
         // Shared among the armor professions by the pieces worn (two light
         // pieces of five: two fifths to Light Armor). The hit before the
@@ -5289,6 +5308,7 @@ void GameServer::respawn(Client& client) {
     const bool was_dead = client.life == Life::dead;
     client.life = Life::alive;
     client.health = client.stats.max_health;
+    client.enemy_hurt = 0;
     client.shield = client.stats.shield_capacity;
     client.shield_recharge_timer = 0;
     client.shield_disrupt_timer = 0;

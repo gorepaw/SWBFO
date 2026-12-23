@@ -1305,6 +1305,10 @@ private:
         uint32_t summoned_ship = 0;
         double summon_ready_at = 0;
         double last_hurt_at = -1e9;  // perk_clock() of the last damage taken (in_combat)
+        // Health enemies took (not their own hurt, an ally's or a fall's) that
+        // no heal has given back yet: what a heal teaches from (heal's
+        // `from_enemies`; docs/XP_BALANCE.md, Doctor).
+        double enemy_hurt = 0;
         std::vector<Loadout> custom_loadouts;
         std::vector<std::string> worn_per_loadout;
         uint32_t inventory_rev = 0;
@@ -2355,7 +2359,9 @@ private:
     void update_npc_actions(double dt);
     uint16_t state_looks(uint32_t entity) const;
     // Heals by `amount` times the character's healing_received, up to full; returns how much.
-    double heal(Client& client, double amount);
+    // `from_enemies`, if given, gets what of it gave back health enemies took
+    // (Client::enemy_hurt), the part a heal teaches for.
+    double heal(Client& client, double amount, double* from_enemies = nullptr);
     int specialist_level(const Client& client, const std::string& profession) const;
     void earn_specialist_xp(Client& client, const std::string& profession, int64_t xp);
     bool is_enemy(const Client& a, uint32_t entity) const;

@@ -1088,11 +1088,15 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         // gives back to them counts a quarter towards the share for health
         // restored. What it restores to others counts in full.
         constexpr double self_heal_share = 0.25;
+        // Only health enemies took teaches (docs/XP_BALANCE.md, Doctor): a
+        // heal that gave back none of it (their own hurt, an ally's, a
+        // fall's) teaches the floor.
         double healed = 0, healed_for_xp = 0;
         for (const auto& [who, amount] : healed_who) {
-            const double h = heal(*who, amount);
+            double counted = 0;
+            const double h = heal(*who, amount, &counted);
             healed += h;
-            healed_for_xp += doctor && who == &client ? h * self_heal_share : h;
+            healed_for_xp += doctor && who == &client ? counted * self_heal_share : counted;
             if (lingering) {
                 TimedEffect e{"doc_lingering_bacta", "Lingering Bacta", me, 10, 10, {}};
                 e.heal_per_second = 12;
@@ -1102,7 +1106,9 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         const double ability_xp = doctor && t == &client ? double(a.xp) * self_heal_share : double(a.xp);
         earn_specialist_xp(client, profession,
-                           healed > 0 ? int64_t(ability_xp + healed_for_xp * 1.6) : int64_t(ability_xp / 4));
+                           healed <= 0         ? int64_t(ability_xp / 4)
+                           : healed_for_xp > 0 ? int64_t(ability_xp + healed_for_xp * 1.6)
+                                               : xp_floor(int64_t(ability_xp)));
         return true;
     }
     case AbilityEffect::blind: {
@@ -1125,11 +1131,12 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             notify(client.entity, "No one there is hurt");
             return false;
         }
-        double healed = 0;
+        double counted = 0;
         for (Client* t : near) {
-            healed += heal(*t, a.amount);
+            heal(*t, a.amount, &counted);
         }
-        earn_specialist_xp(client, profession, a.xp + int64_t(healed * 1.6));
+        // (Only health enemies took teaches: docs/XP_BALANCE.md, Doctor.)
+        earn_specialist_xp(client, profession, counted > 0 ? a.xp + int64_t(counted * 1.6) : xp_floor(a.xp));
         return true;
     }
     case AbilityEffect::damage_area: {
@@ -2847,9 +2854,7 @@ void GameServer::update_specialists(double dt) {
             if (cover_pulse) d.pulse = 1.0;
             for (Client& c : clients_) {
                 if (c.life == Life::alive && friendly(c) && flat_distance(c.state.position, d.position) <= d.radius) {
-                    const double before = c.health;
-                    if (d.amount > 0) heal(c, d.amount * dt);
-                    healed += c.health - before;
+                    if (d.amount > 0) heal(c, d.amount * dt, &healed);  // (what enemies took: what teaches)
                     if (cover_pulse) {
                         TimedEffect e;
                         e.id = std::string(structure_cover_effect);

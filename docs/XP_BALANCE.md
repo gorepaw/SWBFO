@@ -1079,7 +1079,8 @@ The longest typical path of any profession, as the owner asked.
      - the ground tiring for hand extraction (Surveying and flora);
      - a battle's outcome only for those who took part (`took_part`): 3 minutes alive, and a kill, capture, assist, enemy vehicle destroyed or 300 damage;
      - a player bounty's base pay and full experience once a day per mark, and only once the mark has been opted in 30 minutes (`pvp_mark_repeat`, `bounty_opt_in_seconds`);
-     - a citizen pays its mayor in full the first time that character lives in that city, then the floor.
+     - a citizen pays its mayor in full the first time that character lives in that city, then the floor;
+     - a heal teaches only for health an enemy took (an NPC; another player where they may fight; a battle's other side): healing your own hurt, an ally's or a fall's teaches the floor (`Client::enemy_hurt`, heal's `from_enemies`). Falls hurt since bug report 216, and a friend jumping off a cliff to be healed was a loop; so were your own grenades.
    - **Not yet:**
      - registering droids needs nothing: a released droid is gone, so each registration is a new droid already;
      - crafted items carrying their crafter waits for the augments work (docs/AUGMENTS.md), which adds the stamp; then orders, supply runs and salvage use it. Stacks (ammo, kits) carry none, so they count as anyone's;
