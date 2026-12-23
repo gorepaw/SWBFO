@@ -247,7 +247,7 @@ Each phase ships on its own, with its patch notes in news.json first.
 3. **Sources:** taming, eggs and droids roll grade and sockets (eggs from sample quality, droids from materials and focus); odds shown at the Gene Lab and workbench.
 4. **Augments:** the 16 augments, fitting, the budget test, droid modules collapsed into sockets, Extra Bay and Refit reworked.
 5. **Companion perks:** the thirty perks, the picker, behaviors in `update_companions` (Signatures through the specials path), switches.
-6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned. Waits on the open-world level bonus (Decisions, 2026-12-23).
+6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned. Waits on the open-world level bonus (Decisions, 2026-12-23), proposed in [OPEN_WORLD_SCALING.md](OPEN_WORLD_SCALING.md).
 7. **Around it:** the Creature Carrier, elites tameable, capture-alive jobs at scout terminals ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, proposed there), dungeon familiars, wiki and Data Pond pages.
 
 Tests at each step: `specialist_test` (stats, the conversion, rolls, augment budgets, the Mk curve and cap, the wire, a live server raising a companion a Mk, picking and changing perks), `stage4_test` (tooltips), and a scripted live run fielding a raised companion.
