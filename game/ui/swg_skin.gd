@@ -203,10 +203,20 @@ func _style_pieces(path: String) -> Dictionary:
 			continue
 		var t := _texture(str(get_meta("dir")), str(image["source"]))
 		var r: Array = image["sourcerect"]
-		if t == null or r.size() < 4 or float(r[2]) <= float(r[0]) or float(r[3]) <= float(r[1]):
+		if t == null or r.size() < 4 or float(r[2]) == float(r[0]) or float(r[3]) <= float(r[1]):
 			continue
-		pieces[key] = [t, Rect2(float(r[0]), float(r[1]), float(r[2]) - float(r[0]), float(r[3]) - float(r[1])),
-				_own_color(image)]
+		var region := Rect2(minf(float(r[0]), float(r[2])), float(r[1]), absf(float(r[2]) - float(r[0])),
+				float(r[3]) - float(r[1]))
+		# A right-to-left source (x0 > x1) is the piece mirrored: Galaxies cut
+		# one end of a bar and used it for both (ham_new.bar's west). Godot
+		# draws nothing into a rect of negative width, so it's flipped once
+		# into a texture of its own.
+		if float(r[2]) < float(r[0]):
+			var cut := t.get_image().get_region(Rect2i(region))
+			cut.flip_x()
+			t = ImageTexture.create_from_image(cut)
+			region = Rect2(Vector2.ZERO, region.size)
+		pieces[key] = [t, region, _own_color(image)]
 	_pieces[path] = pieces
 	return pieces
 
@@ -262,6 +272,42 @@ func draw_layers(canvas: CanvasItem, layers: Array, rect: Rect2, tint := Color.W
 			c = Color(c.r * float(layer[3]), c.g * float(layer[3]), c.b * float(layer[3]), c.a)
 		c.a *= float(layer[2])
 		draw_style(canvas, str(layer[0]), rect, c * tint, scale)
+
+
+# ---- The open-world HUD (Tier 2; queued battles keep Battlefront's) ----
+
+# Galaxies' status box (ui_ground_hud_mfd_status): its plate behind the
+# bars, the corner ornament at its top right; each bar its rounded body
+# dark, the body again in the bar's colour as far as it's full, and the
+# status bars' glossy strip over that.
+const HAM_PLATE := "styles.window.mfd.mfd_back.rs_default"
+const HAM_CORNER := "styles.new.corner_tool.rs_default"
+const HAM_STRIP := "styles.mfd.statusbars_small.current.rs_default"
+const HAM_BODY := "styles.ham_new.bar.rs_default"
+# Which bar takes which of the scheme's colours: Galaxies' Health, Action
+# (its palettes' "stamina") and Mind; the Deflector Shield in Mind's place,
+# the Force in the Jedi box's fourth bar (no palette colour of its own).
+const HAM_COLORS := {"health": "health", "stamina": "stamina", "shield": "mind", "force": "#9e80ff"}
+
+
+func draw_ham_plate(canvas: CanvasItem, rect: Rect2) -> void:
+	var scale := art_scale(canvas)
+	draw_layers(canvas, [[HAM_PLATE, "", 0.92, 0.38]], rect)
+	var corner := Vector2(14, 14) * scale
+	draw_style(canvas, HAM_CORNER, Rect2(Vector2(rect.end.x - corner.x, rect.position.y), corner), Color.WHITE, scale)
+
+
+# One bar: `kind` a key of HAM_COLORS, `fraction` 0..1.
+func draw_ham_bar(canvas: CanvasItem, rect: Rect2, kind: String, fraction: float) -> void:
+	var scale := art_scale(canvas)
+	var tone := color(str(HAM_COLORS.get(kind, "health")))
+	draw_style(canvas, HAM_BODY, rect, Color(tone.r * 0.25, tone.g * 0.25, tone.b * 0.25, 0.9), scale)
+	var full := clampf(fraction, 0.0, 1.0)
+	if full > 0.0:
+		var filled := Rect2(rect.position, Vector2(maxf(rect.size.x * full, minf(rect.size.x, rect.size.y)), rect.size.y))
+		draw_style(canvas, HAM_BODY, filled, tone, scale)
+		draw_style(canvas, HAM_STRIP, filled.grow_individual(0, -rect.size.y * 0.15, 0, -rect.size.y * 0.15),
+				Color(1, 1, 1, 0.3), scale)
 
 
 # ---- What Bf2Art hands over ----

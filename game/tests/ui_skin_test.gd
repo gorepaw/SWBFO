@@ -56,6 +56,13 @@ func _check_names(skin: RefCounted) -> void:
 	for name: String in SwgSkin.TEXTURES:
 		_check(skin.texture_for(name) != null, "Battlefront's %s has its Galaxies stand-in" % name)
 	_check(not skin.cursor().is_empty(), "Galaxies' pointer is exported")
+	# The open-world HUD's status box (Tier 2), its bars' rounded ends (one
+	# of them a mirrored piece) both there.
+	for path: String in [SwgSkin.HAM_PLATE, SwgSkin.HAM_CORNER, SwgSkin.HAM_STRIP, SwgSkin.HAM_BODY]:
+		_check(skin.has_style(path), path + " is exported")
+	var ends: Dictionary = skin._style_pieces(SwgSkin.HAM_BODY)
+	_check(ends.has("w") and ends.has("e") and (ends["w"][1] as Rect2).size == (ends["e"][1] as Rect2).size,
+			"a HAM bar's left end is its right end mirrored")
 	for font: String in SwgSkin.FONT_FACES:
 		_check(not skin._pick(font, 16.0, 1.0).is_empty(), "%s has a Galaxies face" % font)
 
@@ -71,6 +78,9 @@ func _check_schemes(skin: RefCounted) -> void:
 				keys.append(layer[1])
 	for name: String in SwgSkin.TEXTURES:
 		keys.append(SwgSkin.TEXTURES[name][1])
+	for kind: String in SwgSkin.HAM_COLORS:
+		if not str(SwgSkin.HAM_COLORS[kind]).begins_with("#"):
+			keys.append(SwgSkin.HAM_COLORS[kind])
 	for scheme: Array in SwgSkin.SCHEMES:
 		_check(skin._palettes.has(scheme[0]), "the %s scheme is a Galaxies palette" % scheme[0])
 		skin.set_scheme(scheme[0])

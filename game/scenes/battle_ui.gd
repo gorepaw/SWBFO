@@ -8,6 +8,7 @@ const CENTER_FONT := "gamefont_large"  # the middle of the screen's messages ("E
 const BANNER_FONT := "gamefont_tiny"   # the top of the screen's match banner (capital ships, flags)
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
+const Bf2Art = preload("res://ui/bf2_art.gd")
 const CaptureDisplay = preload("res://ui/capture_display.gd")  # Battlefront's capture display (bug report 42)
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const Bf2Map = preload("res://rendering/bf2_map.gd")
@@ -826,6 +827,10 @@ func update_hud(client: Object, weapons: Array, remotes_count: int, max_health: 
 		show_stats: bool, delta: float, pause_visible: bool, terminal_open: bool,
 		hub_ui: Node, generation: int, bot_mode: String, camera: Camera3D,
 		yaw: float, capture_mouse_cb: Callable, who_cb: Callable) -> void:
+	if _bf2_hud != null:
+		# The Galaxies UI skin's HUD in the open world only (queued battles
+		# keep Battlefront's: docs/GALAXIES_UI_SKIN.md).
+		_bf2_hud.skin = Bf2Art.ui_skin if _battlefield.is_empty() else null
 	var stats: Dictionary = client.get_stats()
 	var lines := PackedStringArray()
 	lines.append("%s | character %d | %d other player(s) | rtt %.0f ms | corrections %d (max %.2f m)" % [

@@ -115,6 +115,12 @@ var _tables: Array = []   # color tables from hudtransforms
 var _meshes := {}
 var _health_rect := Rect2()  # where the health bar is drawn (all of it), this frame; the shield's goes above
 var _energy_rect := Rect2()  # ... and the stamina (energy) bar
+var _health_fraction := 0.0
+var _energy_fraction := 0.0
+# The Galaxies UI skin (SwgSkin) in the open world while it's chosen, else
+# null (battle_ui sets it; queued battles keep Battlefront's HUD): the bars
+# in Galaxies' status box.
+var skin: RefCounted = null
 var _panels := {}  # weapon panel ("player1weapon1") -> its backdrop's screen rect, where its held weapon goes
 var _discs := {}  # weapon panel -> its infinite-ammo disc's element (what its count centers on)
 var _draws: Array = []    # collected each redraw: [{z, order, call}]
@@ -214,6 +220,9 @@ func _draw_shield_bar(_screen: Vector2) -> void:
 	if health.size.x <= 0.0:
 		return
 	var bar := _shield_rect()
+	if skin != null:
+		skin.draw_ham_bar(self, bar, "shield", shield_fraction)
+		return
 	draw_rect(bar, STAT_TRACK_COLOR)
 	var frac := clampf(shield_fraction, 0.0, 1.0)
 	if frac > 0.0:
@@ -226,6 +235,9 @@ func _draw_force_bar() -> void:
 	if _energy_rect.size.x <= 0.0:
 		return
 	var bar := _force_rect()
+	if skin != null:
+		skin.draw_ham_bar(self, bar, "force", force_fraction)
+		return
 	draw_rect(bar, STAT_TRACK_COLOR)
 	var frac := clampf(force_fraction, 0.0, 1.0)
 	if frac > 0.0:
@@ -266,6 +278,20 @@ func _add_stat_panel() -> void:
 	var pad := maxf(3.0, size.y * 0.006)
 	panel = panel.grow(pad)
 	var tracks := [_health_rect, _energy_rect].filter(func(r: Rect2) -> bool: return r.size.x > 0.0)
+	if skin != null:
+		# Galaxies' plate around them (room at the left for its notch), its
+		# bars in Battlefront's places.
+		var plate := Rect2(panel.position - Vector2(pad * 2.0, pad), panel.size + Vector2(pad * 3.0, pad * 2.0))
+		var health := [_health_rect, _health_fraction]
+		var energy := [_energy_rect, _energy_fraction]
+		_add(10000.0, func() -> void:
+			draw_set_transform_matrix(Transform2D())
+			skin.draw_ham_plate(self, plate)
+			if (health[0] as Rect2).size.x > 0.0:
+				skin.draw_ham_bar(self, health[0], "health", health[1])
+			if (energy[0] as Rect2).size.x > 0.0:
+				skin.draw_ham_bar(self, energy[0], "stamina", energy[1]))
+		return
 	_add(10000.0, func() -> void:
 		draw_set_transform_matrix(Transform2D())
 		draw_rect(panel, STAT_PANEL_COLOR)
@@ -451,6 +477,12 @@ func _bitmap(node: Dictionary, xf: Transform2D, color: Color, z: float, bar: boo
 		elif value_event == "player1.energyFraction":
 			_energy_rect = Rect2(xf * rect.position, xf.basis_xform(rect.size)).abs()
 		var fraction := clampf(_number_event(node, "EventValue", _value(node, "Value", 0, 1.0)), 0.0, 1.0)
+		if skin != null and value_event in ["player1.healthFraction", "player1.energyFraction"]:
+			if value_event == "player1.healthFraction":
+				_health_fraction = fraction
+			else:
+				_energy_fraction = fraction
+			return  # (drawn in Galaxies' status box: _add_stat_panel)
 		rect.size.x *= fraction
 		uv.size.x *= fraction
 		if fraction <= 0.0:
