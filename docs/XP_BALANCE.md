@@ -875,7 +875,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 **Proposal:**
 
-- **Breakdown pays 40 x (1 + Mk) x grade.** Items bought from a vendor or crafted by yourself pay the 10% floor.
+- **Breakdown pays 40 x (1 + Mk) x grade.** Items bought from a vendor or crafted by yourself pay the 10% floor (the floor built 2026-12-22).
 - **Droid remains pay 60 + 15% of the droid's kill experience.**
 
 **Mission terminal:**
@@ -902,7 +902,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 - **BaseXP x0.55, and Mk scaling from 0.15 to 0.25 per Mk** (the materials' own step), so experience per material stays level with Mk and the best experience comes from crafting at your level.
 - **The level-gap rule on the schematic's required level** (4.2).
-- **Crafted items carry their crafter.**
+- **Crafted items carry their crafter** (built 2026-12-22).
   - Only your own crafts count for your orders and supply runs.
   - Your own crafts salvage at the 10% floor.
 - **Dyeing pays only when the item's colours change,** once per item an hour (a minute left a loop for anyone holding many pieces). A Master Dyer's free dye pays half a paid one's (built 2026-12-22).
@@ -1080,10 +1080,10 @@ The longest typical path of any profession, as the owner asked.
      - a battle's outcome only for those who took part (`took_part`): 3 minutes alive, and a kill, capture, assist, enemy vehicle destroyed or 300 damage;
      - a player bounty's base pay and full experience once a day per mark, and only once the mark has been opted in 30 minutes (`pvp_mark_repeat`, `bounty_opt_in_seconds`);
      - a citizen pays its mayor in full the first time that character lives in that city, then the floor;
-     - a heal teaches only for health an enemy took (an NPC; another player where they may fight; a battle's other side): healing your own hurt, an ally's or a fall's teaches the floor (`Client::enemy_hurt`, heal's `from_enemies`). Falls hurt since bug report 216, and a friend jumping off a cliff to be healed was a loop; so were your own grenades.
+     - a heal teaches only for health an enemy took (an NPC; another player where they may fight; a battle's other side): healing your own hurt, an ally's or a fall's teaches the floor (`Client::enemy_hurt`, heal's `from_enemies`). Falls hurt since bug report 216, and a friend jumping off a cliff to be healed was a loop; so were your own grenades;
+     - crafting orders and supply runs take only items you made (their `"crafter"`, `order_counts`); ammunition carries no crafter, as a stack takes any of its item, so any counts. Breaking down your own craft, or what a vendor or quartermaster sold (a new `"bought"` stamp), pays the floor. A craft of several of anything but ammunition (a schematic's `OutputCount`, Repair Bay's and Field Kits' kits) now gives each as its own item with its crafter; until now it gave one. Items crafted before the stamp (the augments work, 2026-12-22) carry none, so they don't count toward orders.
    - **Not yet:**
      - registering droids needs nothing: a released droid is gone, so each registration is a new droid already;
-     - crafted items carrying their crafter waits for the augments work (docs/AUGMENTS.md), which adds the stamp; then orders, supply runs and salvage use it. Stacks (ammo, kits) carry none, so they count as anyone's;
      - a medic who only heals doesn't take part by the rule above; healing done is counted with effective use (step 5) and joins the rule then;
      - the Entertainer's taper reset goes with its rework (step 8).
 3. **Armor (4.3):** hit experience x30 in the world (6 a point), a per-enemy cap tied to the spawn, battle hits per 300 damage in lives that hit an enemy.

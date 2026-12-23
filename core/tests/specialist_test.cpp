@@ -758,10 +758,18 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     const int64_t xp = professions.xp_for_level(60);
     store.save_professions(medic.id, std::vector<ProfessionProgress>{{"doctor", xp, 0}});
     store.set_extra(medic.id, "trained:doctor", "50");
-    // Three of everything a Doctor makes, whatever the order asks for.
+    // Three of everything a Doctor makes, whatever the order asks for: their
+    // own, and as many bought or looted (no crafter) and made by someone
+    // else, which don't count (docs/XP_BALANCE.md, Part 6).
+    const std::string own = with_item_json_field("{}", "crafter", std::to_string(medic.id));
+    const std::string others = with_item_json_field("{}", "crafter", std::to_string(medic.id + 100));
     for (const SchematicDef& s : crafting.schematics()) {
         if (s.profession != "doctor") continue;
-        for (int i = 0; i < 3; ++i) store.grant_item(ItemInstance{0, medic.id, s.output_item});
+        for (int i = 0; i < 3; ++i) {
+            for (const std::string& json : {own, std::string("{}"), others}) {
+                store.grant_item(ItemInstance{0, medic.id, s.output_item, ItemGrade::standard, "", json});
+            }
+        }
     }
     const size_t held_before = store.list_items(medic.id).size();
 
@@ -803,6 +811,7 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     if (order == offers.end()) return;
     CHECK(order->profession == "doctor" && order->needed >= 1 && order->needed <= 3 && order->quest.reward.credits > 0);
     const int needed = int(order->needed);
+    const std::string ordered = order->item;
     const int64_t credits = client.player_status().credits;
     client.accept_quest(job_quest_id(order->id));
     run(1.0);
@@ -812,6 +821,15 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     // (Plus the rescue beacon everyone's given on joining, and the 2,000
     // standard rounds a character made before bug report 189 is given once.)
     CHECK(store.list_items(medic.id).size() == held_before + 2 - size_t(needed));
+    // Only their own were handed in.
+    const auto held = [&](const std::string& json) {
+        int n = 0;
+        for (const ItemInstance& i : store.list_items(medic.id)) {
+            if (i.def_id == ordered && i.color_json == json) n += std::max(1, i.quantity);
+        }
+        return n;
+    };
+    CHECK(held(own) == 3 - needed && held("{}") == 3 && held(others) == 3);
     CHECK(store.get_extra(medic.id, standard_ammo_grant_key) == "1");
     const auto* mine = server.professions_of(client.entity_id());
     CHECK(mine && profession_xp(*mine, "doctor") > xp);
@@ -1106,6 +1124,12 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     const ItemInstance plain = store.grant_item({0, rec.id, "wp_rifle_e11"});
     const ItemInstance fine = store.grant_item(
         {0, rec.id, "wp_rifle_e11", ItemGrade::fine, "", "{\"mods\":\"mod_precision_barrel\"}", 1, 5});
+    const ItemInstance anothers = store.grant_item(
+        {0, rec.id, "wp_rifle_e11", ItemGrade::standard, "", with_item_json_field("{}", "crafter", std::to_string(rec.id + 7))});
+    const ItemInstance own = store.grant_item(
+        {0, rec.id, "wp_rifle_e11", ItemGrade::standard, "", with_item_json_field("{}", "crafter", std::to_string(rec.id))});
+    const ItemInstance bought =
+        store.grant_item({0, rec.id, "wp_rifle_e11", ItemGrade::standard, "", with_item_json_field("{}", "bought", "1")});
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
     net::LoopbackLink srv_link{links, server_ep};
@@ -1152,6 +1176,21 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     const int64_t from_fine = vault() - before;
     CHECK(from_plain > 0 && from_fine >= from_plain * 2);
     CHECK(holds("mod_precision_barrel"));
+    // Its experience: in full for what dropped or someone else made; the 10%
+    // floor for your own craft or what a vendor sold (docs/XP_BALANCE.md, Part 6).
+    const auto salvage_xp = [&](uint64_t id) {
+        const auto* p = server.professions_of(client.entity_id());
+        const int64_t xp_before = p ? profession_xp(*p, "salvaging") : 0;
+        client.salvage_item(id);
+        run(0.5);
+        p = server.professions_of(client.entity_id());
+        return (p ? profession_xp(*p, "salvaging") : 0) - xp_before;
+    };
+    const int64_t full = salvage_xp(anothers.id);
+    CHECK(full > 0);
+    CHECK(salvage_xp(own.id) == xp_floor(full));
+    CHECK(salvage_xp(bought.id) == xp_floor(full));
+    CHECK(client.player_status().notice.find("little experience") != std::string::npos);
 
     const auto flat_distance = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
     // Droids' remains are Salvaging's (by their template); people's are no one's.
@@ -3753,6 +3792,20 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     }
     for (const char* m : {"dmod_blaster", "dmod_armor_plating", "dmod_scanner", "dmod_servo_motors", "dmod_repeater"}) {
         CHECK(items_of(m).size() == 1);
+    }
+    // Droid repair kits come out two a craft (its OutputCount), each its own
+    // item with its crafter: only ammunition stacks. (Until 2026-12-22 a craft
+    // of several of anything else gave one.)
+    craft("sch_droid_repair_kit", {});
+    {
+        int kits = 0;
+        bool stamped = true;
+        for (const ItemInstance& i : store.list_items(rec.id)) {
+            if (i.def_id != "droid_repair_kit") continue;
+            kits += std::max(1, i.quantity);
+            stamped = stamped && item_json_field(i.color_json, "crafter") == std::to_string(rec.id);
+        }
+        CHECK(kits == 2 && stamped);
     }
     if (items_of("dmod_blaster").empty() || items_of("dmod_armor_plating").empty() || items_of("dmod_scanner").empty() ||
         items_of("dmod_servo_motors").empty() || items_of("dmod_repeater").empty()) {

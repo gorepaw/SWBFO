@@ -1109,6 +1109,10 @@ void test_treasury() {
         run(0.5);
         const int64_t tax = int64_t(std::ceil(double(buy->cost_credits) * 0.1));
         CHECK(credits(folk[0].id) == before - buy->cost_credits - tax);
+        // (Marked bought: salvaged at the floor, docs/XP_BALANCE.md.)
+        CHECK(std::any_of(ann.items().begin(), ann.items().end(), [&](const ItemInstance& i) {
+            return i.def_id == buy->id && item_json_field(i.color_json, "bought") == "1";
+        }));
         CHECK(near(treasury(), t + double(tax), 0.01));
     }
     // A ticket from its shuttleport: the fare and its fee.

@@ -1103,6 +1103,8 @@ void test_marks_modules_and_dyes() {
             run(0.4);
             const auto bought = owned(pistol.id);
             CHECK(bought.size() == 1 && bought[0].grade == ItemGrade::standard && bought[0].mark == mark);
+            // (Marked bought: salvaged at the floor, docs/XP_BALANCE.md.)
+            CHECK(bought.size() == 1 && item_json_field(bought[0].color_json, "bought") == "1");
             CHECK(client.player_status().credits == cr3 - price);
         }
         // A native's bodysuit is its town's quartermaster's ([offer]): the

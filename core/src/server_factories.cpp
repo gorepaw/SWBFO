@@ -102,11 +102,15 @@ bool GameServer::empty_output_to_owner(PlacedStructure& s) {
                 const ItemDef* def = g->config_.catalog ? g->config_.catalog->find(o.item) : nullptr;
                 if (def == nullptr) continue;
                 for (int i = 0; i < o.count; ++i) {
-                    if (o.quantity > 1 || def->kind == ItemKind::ammo) {
+                    // Ammunition as a stack; anything else one item each (an
+                    // output of several a craft saved before 2026-12-22 too).
+                    if (def->kind == ItemKind::ammo) {
                         g->grant_stacked_item(c, *def, o.quantity, clamp_grade(o.grade));
                     } else {
-                        c.items.push_back(g->store_->grant_item(
-                            {0, c.character, o.item, clamp_grade(o.grade), "", o.json, 1, o.mark}));
+                        for (int u = 0; u < std::max(1, o.quantity); ++u) {
+                            c.items.push_back(g->store_->grant_item(
+                                {0, c.character, o.item, clamp_grade(o.grade), "", o.json, 1, o.mark}));
+                        }
                     }
                 }
             }
@@ -251,11 +255,14 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
                 continue;
             }
             for (int i = 0; i < it->count; ++i) {
-                if (it->quantity > 1 || def->kind == ItemKind::ammo) {
+                // (As empty_output_to_owner: ammunition stacked, else one each.)
+                if (def->kind == ItemKind::ammo) {
                     grant_stacked_item(client, *def, it->quantity, clamp_grade(it->grade));
                 } else {
-                    client.items.push_back(store_->grant_item(
-                        {0, client.character, it->item, clamp_grade(it->grade), "", it->json, 1, it->mark}));
+                    for (int u = 0; u < std::max(1, it->quantity); ++u) {
+                        client.items.push_back(store_->grant_item(
+                            {0, client.character, it->item, clamp_grade(it->grade), "", it->json, 1, it->mark}));
+                    }
                 }
             }
             taken += it->count;

@@ -271,7 +271,8 @@ void GameServer::buy_token_ware(Client& client, const net::Quartermaster& qm, co
             save_economy(client);
         }
     }
-    store_->grant_item({0, client.character, def.id, ItemGrade::standard, "", "{}", 1});
+    // ("bought": salvaged at the floor.)
+    store_->grant_item({0, client.character, def.id, ItemGrade::standard, "", with_item_json_field("{}", "bought", "1"), 1});
     client.items = store_->list_items(client.character);
     ++client.inventory_rev;
     client.last_sync_tick = 0;
@@ -306,9 +307,11 @@ void GameServer::buy_quartermaster_gear(Client& client, const net::Quartermaster
     (fp ? client.faction_points : client.credits) -= cost;
     if (!client.gm) vendor_trade_xp(client, cost);
     save_economy(client);
-    // In its quartermaster's faction's paint, if it has one.
+    // In its quartermaster's faction's paint, if it has one ("bought":
+    // salvaged at the floor).
     store_->grant_item({0, client.character, def.id, ItemGrade::standard, "",
-                        fp ? painted_color_json(def, normalize_faction(qm.faction)) : "{}", 1, mark});
+                        with_item_json_field(fp ? painted_color_json(def, normalize_faction(qm.faction)) : "{}", "bought", "1"),
+                        1, mark});
     client.items = store_->list_items(client.character);
     ++client.inventory_rev;
     client.last_sync_tick = 0;
@@ -474,6 +477,11 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         }
         // Tinkerer: the modules crafted into it, back whole.
         std::vector<std::string> recovered = salvager("tinkerer") ? item_modules(*it) : std::vector<std::string>{};
+        // Your own craft, or what a vendor or quartermaster sold (its
+        // "bought"): the 10% floor, so making or buying things to break down
+        // isn't a second way to level (docs/XP_BALANCE.md, Part 6).
+        const bool floored = item_json_field(it->color_json, "crafter") == std::to_string(client.character) ||
+                             !item_json_field(it->color_json, "bought").empty();
         if (!store_->remove_item(item_id)) return;
         client.items.erase(it);
         for (const std::string& m : recovered) {
@@ -490,7 +498,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         client.last_sync_tick = 0;
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
-        earn_profession_xp(client, "salvaging", yield.xp);
+        earn_profession_xp(client, "salvaging", floored ? xp_floor(yield.xp) : yield.xp);
         std::string summary;
         for (const MaterialStack& st : yield.materials) {
             const ResourceDef* r = book.find_resource(st.resource_id);
@@ -500,7 +508,8 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         for (const std::string& m : recovered) {
             if (const ItemDef* md = config_.catalog->find(m)) summary += ", and " + md->display_name;
         }
-        notify(client.entity, std::format("Salvaged {} -> {}", def->display_name, summary));
+        notify(client.entity, std::format("Salvaged {} -> {}{}", def->display_name, summary,
+                                          floored ? " (your own craft or a vendor's: little experience)" : ""));
         show_action(client, "salvage", 0, client.state.position);
         salvage_treasure(client);
         quest_event(client, "harvest", "salvage,item,salvaging");
@@ -1157,13 +1166,19 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
                        : sch->output_count > 1 ? sch->output_count
                                                : (ammo ? out_def->ammo_batch : 1)) *
                       (ammo ? press : 1);
-    plan.stacked = out_def != nullptr && (plan.unit_count > 1 || ammo);
+    // Ammunition comes out as a stack. Anything else made several at a time
+    // (a schematic's OutputCount, Repair Bay's kits) comes out as so many
+    // items, each with its crafter: only ammunition stacks (grant_stacked_item),
+    // and until 2026-12-22 such a craft gave one.
+    plan.stacked = ammo;
+    const int units = ammo ? 1 : plan.unit_count;
+    if (!ammo) plan.unit_count = 1;
     const int pressed = (ammo ? 1 : press) * (lining ? 2 : 1);  // grenades: whole ones
     // A Chef's meals: Hearty Portions' two a recipe; Slow Simmer's and
     // Signature Dish's marks on them (meal_effect reads them).
     const bool meal = out_def != nullptr && is_meal(*out_def);
     const int portions = meal ? 1 + std::max(0, int(std::lround(bonus("meal_batch")))) : 1;
-    plan.copies = pressed * portions;
+    plan.copies = pressed * portions * units;
     plan.simmer = meal ? bonus("simmer") : 0.0;
     plan.signature = meal ? bonus("signature") : 0.0;
     plan.platter = meal && wears_garb(client, "banquet");

@@ -3372,7 +3372,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                 const TownArea* there = town_at(to.position);
                 const std::string where = to.name + (there ? " in " + there->name : std::string());
                 j.quest.title = std::format("Supply Run: {}", o.name);
-                j.quest.summary = std::format("Carry {} to {}.", o.what, where);
+                j.quest.summary = std::format("Make {} and carry them to {}.", o.what, where);
                 j.quest.steps = {step(QuestStepKind::event, std::format("Carry {} to {}", o.what, where), j.waypoint,
                                       j.radius, int(j.needed))};
                 j.quest.reward.credits = job_reward(j.kind, tier, d) * count;
@@ -3890,10 +3890,19 @@ void GameServer::earn_faction_standing(Client& client, const std::string& factio
 }
 
 // Whether an item counts toward a crafting order or a supply run: its item,
-// held (not in a loadout), at the order's Mk and grade or better.
+// held (not in a loadout), at the order's Mk and grade or better, and made by
+// whoever's doing it, with their character's stamp ("crafter"), not bought,
+// looted or another's (docs/XP_BALANCE.md, Part 6). Ammunition carries no
+// stamp (a stack takes any of its item), so any counts.
 bool GameServer::order_counts(const Client& client, const Job& j, const ItemInstance& inst) const {
-    return inst.def_id == j.item && clamp_mark(inst.mark) >= j.min_mark && int(inst.grade) >= j.min_grade &&
-           !item_in_any_loadout(client, inst.id);
+    if (inst.def_id != j.item || clamp_mark(inst.mark) < j.min_mark || int(inst.grade) < j.min_grade ||
+        item_in_any_loadout(client, inst.id)) {
+        return false;
+    }
+    const std::string crafter = item_json_field(inst.color_json, "crafter");
+    if (!crafter.empty()) return crafter == std::to_string(client.character);
+    const ItemDef* def = config_.catalog != nullptr ? config_.catalog->find(inst.def_id) : nullptr;
+    return def != nullptr && def->kind == ItemKind::ammo;
 }
 
 // A finished job's pay: its credits (with the perks that add to them), its

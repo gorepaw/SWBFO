@@ -2057,8 +2057,8 @@ private:
         bool pharmacologist = false;  // a module more
         double extra_chance = 0;      // one more of the same grade
         int unit_count = 1;           // each item's stack, when stacked
-        bool stacked = false;         // granted as a stack (grant_stacked_item)
-        int copies = 1;               // items a craft makes (grenades pressed, portions, linings)
+        bool stacked = false;         // ammunition, granted as a stack (grant_stacked_item)
+        int copies = 1;               // items a craft makes (grenades pressed, portions, linings, a schematic's several)
         bool deed = false;
         std::string json = "{}";      // a deed's maker's marks
         bool couture = false;

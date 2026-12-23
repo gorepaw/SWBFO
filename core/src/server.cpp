@@ -1709,9 +1709,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             if (!gm) vendor_trade_xp(*client, fp_cost);
                             store_->update_economy(client->character, client->credits, client->faction_points,
                                                    client->experience, int(client->loadout));
-                            // In its quartermaster's faction's paint, if it has one (a Katarn).
+                            // In its quartermaster's faction's paint, if it has one (a Katarn);
+                            // "bought": salvaged at the floor.
                             store_->grant_item({0, client->character, def->id, ItemGrade::standard, "",
-                                                painted_color_json(*def, qf), 1});
+                                                with_item_json_field(painted_color_json(*def, qf), "bought", "1"), 1});
                             client->items = store_->list_items(client->character);
                             ++client->inventory_rev;
                             client->last_sync_tick = 0;
@@ -1734,7 +1735,13 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     store_->update_economy(client->character, client->credits, client->faction_points,
                                            client->experience, int(client->loadout));
                     const int qty = def->kind == ItemKind::ammo ? def->ammo_batch : 1;
-                    grant_stacked_item(*client, *def, qty);
+                    if (def->kind == ItemKind::ammo) {
+                        grant_stacked_item(*client, *def, qty);
+                    } else {
+                        // ("bought": salvaged at the floor.)
+                        store_->grant_item({0, client->character, def->id, ItemGrade::standard, "",
+                                            with_item_json_field("{}", "bought", "1"), 1});
+                    }
                     client->items = store_->list_items(client->character);
                     ++client->inventory_rev;
                     client->last_sync_tick = 0;
