@@ -122,10 +122,47 @@ struct ProfessionProgress {
     friend bool operator==(const ProfessionProgress&, const ProfessionProgress&) = default;
 };
 
+// A level curve: experience from level L to L+1 is Base + PerLevel x (L - 1)
+// + Square x L^2 + 2^((L - DoublesFrom) / DoublesEvery) (that term only with
+// DoublesEvery above 0), each step rounded (docs/XP_BALANCE.md, Part 3).
+struct XpCurve {
+    double base = 100;
+    double per_level = 15;
+    double square = 0;
+    double doubles_from = 0;
+    double doubles_every = 0;  // 0: no doubling term
+    // From `level` to the next (0 at profession_max_level), and in all to reach `level`.
+    int64_t step(int level) const;
+    int64_t total(int level) const;
+};
+// The curve until 2026-12-22 (800 + 120 (L - 1), 661,320 to 100) and the one
+// after (13,140,597 to 100): what schema 12 maps saved experience between.
+inline constexpr XpCurve xp_curve_2026_11{800, 120};
+inline constexpr XpCurve xp_curve_2026_12{500, 0, 16, 18, 4};
+// Experience on `from` at the same level, and the same share of the way
+// through it, on `to`; past 100, the excess times the totals' ratio.
+int64_t map_xp_level_for_level(int64_t xp, const XpCurve& from, const XpCurve& to);
+
+// The top of the game's content (Dathomir, the dungeons): a level past it
+// counts as this where experience is sized by level (docs/XP_BALANCE.md, 4.2).
+inline constexpr int content_top_level = 90;
+// u, the unit experience is sized in (docs/XP_BALANCE.md, Part 3): one
+// level-appropriate planet kill at `level`, 1.3 x (28 + 8.3 L), L at most
+// content_top_level. 47 at level 1, 576 at 50, 1,008 at 90 and above.
+int64_t level_unit_xp(int level);
+// The level-gap rule (docs/XP_BALANCE.md, 4.2): `xp` in full until
+// `profession_level` (at most content_top_level) is more than 5 above
+// `content_level`, then 10% less a level, never under xp_floor (14 above).
+// `content_level` 0: content with no level (battles, gathering), always in full.
+int64_t level_gap_xp(int64_t xp, int profession_level, int content_level);
+// ...and its share (1 to 0.1), for experience paid in pieces (a heal aura's).
+double level_gap_share(int profession_level, int content_level);
+
 // The roster, from game/professions/professions.ini: [curve], then each
 // [profession] followed by its [perk]s.
 class ProfessionBook {
 public:
+    ProfessionBook() { fill_totals(); }
     // Throws std::runtime_error if the file can't be read or makes no sense.
     void load(const std::filesystem::path& path);
     void parse(const Ini& ini, const std::string& where);
@@ -146,11 +183,13 @@ public:
     // Pace, x8, and BattlePace, x2.5, went into the numbers on 2026-12-22,
     // docs/XP_BALANCE.md 4.1.)
     int level_for(int64_t xp) const;
+    const XpCurve& curve() const { return curve_; }
 
 private:
+    void fill_totals();
     std::vector<ProfessionDef> professions_;
-    int64_t curve_base_ = 100;     // level 1 to 2
-    int64_t curve_per_level_ = 15;  // more for each level after
+    XpCurve curve_;
+    std::array<int64_t, profession_max_level + 1> totals_{};  // xp_for_level, by level
 };
 
 int64_t profession_xp(std::span<const ProfessionProgress> progress, std::string_view id);

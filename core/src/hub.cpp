@@ -1043,9 +1043,8 @@ BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::opti
     // outcome's share on top.
     const BattleReward now = compute_left_battle_reward(player.kills, player.captures);
     const BattleReward before = compute_left_battle_reward(paid.kills, paid.captures);
-    BattleReward due{std::max<int64_t>(0, now.xp - before.xp),
-                     std::max<int64_t>(0, now.faction_points - before.faction_points),
-                     std::max<int64_t>(0, now.credits - before.credits)};
+    BattleReward due{0, std::max<int64_t>(0, now.faction_points - before.faction_points),
+                     std::max<int64_t>(0, now.credits - before.credits), std::max(0.0, now.units - before.units)};
     // (Only for those who took part: docs/XP_BALANCE.md.)
     if (outcome && !paid.ended && !took_part(player)) paid.ended = true;
     BattlePay pay;
@@ -1057,35 +1056,32 @@ BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::opti
             pay.companion_units = std::min(companion_battle_units_max, std::floor(player.seconds_alive / 60));
         }
         const BattleReward whole = compute_battle_reward(outcome->first, outcome->second, player.kills, player.captures);
-        due.xp += std::max<int64_t>(0, whole.xp - now.xp);
+        due.units += std::max(0.0, whole.units - now.units);
         due.faction_points += std::max<int64_t>(0, whole.faction_points - now.faction_points);
         due.credits += std::max<int64_t>(0, whole.credits - now.credits);
     }
     // Progression Inspirations (docs/PROFESSIONS.md).
-    due.xp = int64_t(std::llround(double(due.xp) * std::max(0.0, player.xp_gain)));
+    due.units *= std::max(0.0, player.xp_gain);
     due.faction_points = int64_t(std::llround(double(due.faction_points) * std::max(0.0, player.faction_gain)));
-    // Kills from a vehicle (weapon_kills' "vehicle:<class>") earned Pilot's
-    // share; the rest goes to the loadout's professions.
+    // (Kills from a vehicle, weapon_kills' "vehicle:<class>", paid Pilot in
+    // the match, as every kill pays its weapon there.)
     uint16_t vehicle_kills = 0;
     for (const auto& [weapon, kills] : player.weapon_kills) {
         if (weapon.starts_with("vehicle")) vehicle_kills = uint16_t(vehicle_kills + kills);
     }
-    const int64_t piloted = battle_vehicle_kill_xp(
-        due.xp, uint16_t(std::max(0, int(vehicle_kills) - int(paid.vehicle_kills))), player.xp_gain);
     // What their actions earned their professions since.
     for (const auto& [id, xp] : player.profession_xp) {
         int64_t& given = paid.profession_xp[id];
         if (xp > given) pay.earned[id] += xp - given;
         given = std::max(given, xp);
     }
-    if (piloted > 0) pay.earned["pilot"] += piloted;
-    pay.routed = due.xp - piloted;
+    pay.routed_units = due.units;
     pay.reward = due;
     // (Figures only grow in a live match: never paid twice for one.)
     paid.kills = std::max(paid.kills, player.kills);
     paid.captures = std::max(paid.captures, player.captures);
     paid.vehicle_kills = std::max(paid.vehicle_kills, vehicle_kills);
-    paid.total.xp += due.xp;
+    paid.total.units += due.units;
     paid.total.faction_points += due.faction_points;
     paid.total.credits += due.credits;
     return pay;
@@ -1407,6 +1403,9 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.kill_tags_of = [this](uint32_t npc_entity) {
         return population_ ? population_->kill_tags(npc_entity) : KillTags{};
     };
+    server_.npc_kill_xp = [this](uint32_t npc_entity) -> int64_t {
+        return population_ ? population_->xp_for(npc_entity) : 0;
+    };
     server_.on_npc_killed = [this](uint32_t npc_entity, uint32_t killer_entity) {
         if (!population_ || killer_entity == 0) return;
         if (server_.escortee(npc_entity)) return;  // a quest escort's person: nothing to loot or earn
@@ -1418,8 +1417,10 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         const int64_t shares = int64_t(party.size());
         const int64_t xp = population_->xp_for(npc_entity);
         const int64_t xp_each = xp > 0 ? std::max<int64_t>(1, xp / shares) : 0;
+        // (Its level for the level-gap rule: docs/XP_BALANCE.md 4.2.)
+        const int foe_level = population_->mob_level(npc_entity);
         for (const uint32_t member : party) {
-            server_.award_xp(member, xp_each);
+            server_.award_xp(member, xp_each, {}, foe_level);
         }
         // Toward their companions' Mks (docs/COMPANIONS.md, 1): each member's
         // out, in full; a boss's more, a dungeon's most.
@@ -1435,7 +1436,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         // the profession they hurt it with. (The party has its share already.)
         for (const KillAssist& assist : server_.npc_assists(npc_entity, killer_entity)) {
             if (std::find(party.begin(), party.end(), assist.entity) != party.end()) continue;
-            server_.award_xp(assist.entity, assist_xp(xp_each), assist.profession);
+            server_.award_xp(assist.entity, assist_xp(xp_each), assist.profession, foe_level);
         }
         // One who gives up (Surrenders) has nothing to loot.
         const bool gave_up = population_->surrenders(npc_entity);
@@ -2375,14 +2376,18 @@ void Hub::start_battle(const QueueKey& key) {
         if (due.empty()) return false;
         const std::string fought_faction =
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
-        server_.award_battle_rewards(player.name, fought_faction, due.reward);
-        if (due.companion_units > 0) server_.award_companion_battle(player.name, due.companion, due.companion_units);
-        // (What reached their professions, for the line at
-        // the end; a level reached, told in the battle, as it would be here.)
+        // (What reached their professions, for the line at the end and their
+        // character's experience; a level reached, told in the battle, as it
+        // would be here.)
         std::vector<std::string> level_ups;
-        b->paid[player.name].profession_total +=
-            server_.award_profession_xp(player.name, due.earned, due.routed, true, &level_ups,
-                                        player.routed.empty() ? nullptr : &player.routed);
+        const int64_t got = server_.award_profession_xp(player.name, due.earned, 0, true, &level_ups,
+                                                        player.routed.empty() ? nullptr : &player.routed,
+                                                        due.routed_units);
+        b->paid[player.name].profession_total += got;
+        if (due.companion_units > 0) server_.award_companion_battle(player.name, due.companion, due.companion_units);
+        BattleReward reward = due.reward;
+        reward.xp = got;  // (what it paid: battles pay in u, docs/XP_BALANCE.md, Part 8)
+        server_.award_battle_rewards(player.name, fought_faction, reward);
         if (!level_ups.empty()) {
             std::lock_guard server_lock(b->server_mutex);
             for (const std::string& line : level_ups) b->server->notify_player(player.name, line);

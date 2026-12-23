@@ -207,7 +207,10 @@ void test_sqlite_file() {
         CHECK(items.size() == 3 && items[0].grade == ItemGrade::flawed && items[1].grade == ItemGrade::fine &&
               items[2].grade == ItemGrade::standard);
     }
-    // A v10 database's profession experience is 8x for the 8x curve: the same levels.
+    // A v10 database's profession experience is 8x for the 8x curve, then
+    // mapped level for level to the 2026-12 curve (schema 12): the same levels.
+    // (500 x 8 is Carbines 5 and a sixteenth: 2,480 + 56 on the new; 7 x 8 is
+    // 7% of level 1's 516: 36.)
     {
         TempDatabase v10;
         PersistentId owner = 0;
@@ -222,10 +225,27 @@ void test_sqlite_file() {
         sqlite3_close(db);
         SqliteCharacterStore migrated(v10.path);
         const auto progress = migrated.list_professions(owner);
-        CHECK(progress.size() == 2 && profession_xp(progress, "carbines") == 4000 &&
-              profession_xp(progress, "unarmored") == 56);
+        CHECK(progress.size() == 2 && profession_xp(progress, "carbines") == 2536 &&
+              profession_xp(progress, "unarmored") == 36);
         SqliteCharacterStore again(v10.path);  // once only
-        CHECK(profession_xp(again.list_professions(owner), "carbines") == 4000);
+        CHECK(profession_xp(again.list_professions(owner), "carbines") == 2536);
+    }
+    // A v11 database's: mapped only (past 100, by the totals' ratio).
+    {
+        TempDatabase v11;
+        PersistentId owner = 0;
+        {
+            SqliteCharacterStore fresh(v11.path);
+            owner = fresh.create("elder", {}, 0).id;
+            fresh.save_professions(owner, std::vector<ProfessionProgress>{{"carbines", 4000}, {"rifles", 661320}});
+        }
+        sqlite3* db = nullptr;
+        CHECK(sqlite3_open(v11.path.string().c_str(), &db) == SQLITE_OK);
+        sqlite3_exec(db, "PRAGMA user_version = 11", nullptr, nullptr, nullptr);
+        sqlite3_close(db);
+        SqliteCharacterStore migrated(v11.path);
+        const auto progress = migrated.list_professions(owner);
+        CHECK(profession_xp(progress, "carbines") == 2536 && profession_xp(progress, "rifles") == 13140597);
     }
     // A v1 database migrates cleanly to v2, preserving existing characters.
     {

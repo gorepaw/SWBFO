@@ -1704,6 +1704,7 @@ void test_fusion_cutter_mends_ships() {
         const auto ship = owned(true);
         CHECK(ship.has_value());
         double carried = 0;  // (experience owed short of a whole point carries on)
+        const double repair_rate = 0.15 * double(level_unit_xp(1));  // (a 5 s of full mending)
         if (ship) {
             const double top = ship->max_health;
             CHECK(near(top, 2250 * 1.5, 2));  // its Armor part's half again
@@ -1731,9 +1732,10 @@ void test_fusion_cutter_mends_ships() {
             const auto seen = std::find_if(client.vehicles().begin(), client.vehicles().end(),
                                            [&](const net::VehicleState& v) { return v.id == ship->id; });
             CHECK(seen != client.vehicles().end() && seen->health >= seen->max_health - 1);
-            // Its experience: a use's mending is a tenth of 80 points (a use
-            // every half second, 80 a 5 s), its whole points paid.
-            const double owed = 0.75 * 2250 / heal * 80.0 * every / 5.0;
+            // Its experience: a use's mending is a tenth of 0.15 u at the
+            // Tactician's level (a use every half second, 0.15 u a 5 s;
+            // docs/XP_BALANCE.md 4.5), its whole points paid. (Level 1 here.)
+            const double owed = 0.75 * 2250 / heal * repair_rate * every / 5.0;
             const double due = std::floor(owed + 1e-9);
             carried = owed - std::floor(owed + 1e-9);
             const int64_t got = tactician() - xp0;
@@ -1758,7 +1760,7 @@ void test_fusion_cutter_mends_ships() {
             const double took = hold_on(*ride, expect + 7.0);
             std::printf("fusion cutter: speeder 25%% to whole in %.2f s (expected %.2f)\n", took, expect);
             CHECK(took > 0 && std::abs(took - expect) <= every + 0.1);
-            const double due = std::floor(carried + 750 / heal * 80.0 * every / 5.0 + 1e-9);
+            const double due = std::floor(carried + 750 / heal * repair_rate * every / 5.0 + 1e-9);
             CHECK(std::abs(double(tactician() - xp0) - due) <= 4);
         }
         client.disconnect();

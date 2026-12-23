@@ -67,9 +67,9 @@ func _initialize() -> void:
 	assert((operator["perks"] as Array).size() == 10 and str(operator["pool"]) == "combat" and int(operator["first_perk"]) == 1)
 	var entertainer: Dictionary = roster.filter(func(p: Dictionary) -> bool: return p["id"] == "entertainer")[0]
 	assert(str(entertainer["pool"]) == "noncombat" and int(entertainer["first_perk"]) == 1)
-	# (The curve: 800 to level 2, 920 more to 3, 1040 to 4: 8x the first one's.)
-	var lv: Dictionary = store.profession_level(1720 + 50)
-	assert(int(lv["level"]) == 3 and int(lv["into"]) == 50 and int(lv["needed"]) == 1040, "curve: %s" % lv)
+	# (The curve: 516 to level 2, 564 more to 3, 644 to 4: docs/XP_BALANCE.md, Part 3.)
+	var lv: Dictionary = store.profession_level(1080 + 50)
+	assert(int(lv["level"]) == 3 and int(lv["into"]) == 50 and int(lv["needed"]) == 644, "curve: %s" % lv)
 	assert(int(store.get_perk_cap()) == 10)
 
 	_screen = ProfessionScreen.new(art)

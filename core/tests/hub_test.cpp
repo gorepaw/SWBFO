@@ -1326,31 +1326,32 @@ void test_battle_pays_as_earned() {
     p.faction_gain = 1.0;
     BattleReward sum;
     std::map<std::string, int64_t> earned;
-    int64_t routed = 0;
+    double routed = 0;
     const auto take = [&](std::optional<std::pair<bool, bool>> outcome) {
         const BattlePay pay = battle_pay_due(p, paid, outcome);
-        sum.xp += pay.reward.xp;
+        sum.units += pay.reward.units;
         sum.faction_points += pay.reward.faction_points;
         sum.credits += pay.reward.credits;
         for (const auto& [id, xp] : pay.earned) earned[id] += xp;
-        routed += pay.routed;
+        routed += pay.routed_units;
         return pay;
     };
     CHECK(take(std::nullopt).empty());  // nothing done yet
     p.kills = 1;
     p.profession_xp["rifleman"] = 40;
     const BattlePay first = take(std::nullopt);
-    CHECK(first.reward.credits == compute_left_battle_reward(1, 0).credits &&
-          first.reward.xp == 2 * compute_left_battle_reward(1, 0).xp && first.earned.size() == 1 &&
-          first.earned.at("rifleman") == 40 && first.routed == first.reward.xp);
+    // (A kill's experience is the match's, paid there: none in the reward.)
+    CHECK(first.reward.credits == compute_left_battle_reward(1, 0).credits && first.reward.units == 0 &&
+          first.earned.size() == 1 && first.earned.at("rifleman") == 40 && first.routed_units == first.reward.units);
     CHECK(take(std::nullopt).empty());  // the same figures again: nothing twice
     p.kills = 3;
     p.captures = 1;
-    p.weapon_kills["vehicle:AT-ST"] = 2;  // two of the kills from a walker: Pilot's
+    p.weapon_kills["vehicle:AT-ST"] = 2;  // two of the kills from a walker: Pilot's, in the match
     p.profession_xp["rifleman"] = 100;
     p.profession_xp["pilot"] = 15;
     const BattlePay second = take(std::nullopt);
-    CHECK(second.earned.at("rifleman") == 60 && second.earned.at("pilot") == 15 + 2 * battle_kill_xp * 2);
+    CHECK(second.earned.at("rifleman") == 60 && second.earned.at("pilot") == 15 &&
+          second.reward.units == 2 * battle_capture_units);
     p.kills = 5;
     p.captures = 2;
     p.profession_xp["rifleman"] = 130;
@@ -1361,10 +1362,10 @@ void test_battle_pays_as_earned() {
     const BattleReward left = compute_left_battle_reward(5, 2);
     CHECK(end.reward.credits == whole.credits - left.credits && end.earned.empty());
     CHECK(take(std::pair{true, false}).empty());  // (the end's twice: nothing more)
-    CHECK(sum.xp == 2 * whole.xp && sum.faction_points == whole.faction_points && sum.credits == whole.credits);
+    CHECK(sum.units == 2 * whole.units && sum.faction_points == whole.faction_points && sum.credits == whole.credits);
     CHECK(paid.total == sum);
-    CHECK(earned.size() == 2 && earned["rifleman"] == 130 && earned["pilot"] == 15 + 2 * battle_kill_xp * 2);
-    CHECK(routed + 2 * battle_kill_xp * 2 == sum.xp);
+    CHECK(earned.size() == 2 && earned["rifleman"] == 130 && earned["pilot"] == 15);
+    CHECK(routed == sum.units && sum.xp == 0);
 
     // The outcome pays only those who took part (docs/XP_BALANCE.md): 3
     // minutes alive, and a kill, capture, assist, vehicle or 300 damage.
@@ -1508,7 +1509,10 @@ void test_battle_rewards_saved_as_earned() {
     CHECK(saved->credits - start->credits == whole.credits);
     CHECK(saved->faction_points - start->faction_points ==
           int64_t(std::llround(double(whole.faction_points) * it->faction_gain)));
-    CHECK(saved->experience - start->experience == int64_t(std::llround(double(whole.xp) * it->xp_gain)));
+    // (Its character experience: what the battle paid the professions, the
+    // reward's own xp being 0 now that battles pay in u; docs/XP_BALANCE.md.)
+    CHECK(whole.xp == 0);
+    CHECK(saved->experience - start->experience == total_xp(store.list_professions(saved->id)) - start_xp);
 }
 
 // Bug report 76: a battle's profession experience, saved by the hub while

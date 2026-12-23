@@ -114,21 +114,26 @@ inline constexpr double tactical_recharge_seconds = 20.0;
 inline constexpr int max_character_loadouts = 5;
 
 struct BattleReward {
-    int64_t xp = 0;
+    int64_t xp = 0;  // experience as such (none since 2026-12-22: `units`)
     int64_t faction_points = 0;
     int64_t credits = 0;
+    // Its experience in level-appropriate kills (u, level_unit_xp), for the
+    // loadout's professions, each at its own level, half each to the weapon
+    // and the armor (docs/XP_BALANCE.md, Part 8, Weapons).
+    double units = 0;
 
     friend bool operator==(const BattleReward&, const BattleReward&) = default;
 };
 
-// What a battle's reward gives each kill in experience (50 until 2026-12-22,
-// when the BattlePace, x2.5, went into it: docs/XP_BALANCE.md 4.1).
-inline constexpr int64_t battle_kill_xp = 125;
+// A battle's reward in experience, in u (above): 10 for a win, 7 a draw, 4 a
+// loss and 4 a capture. Its kills pay in the match (3 u each, to the weapon).
+// Until 2026-12-22 these were flat: 1,250 / 750 / 500, 300 a capture and 125
+// a kill.
+inline constexpr double battle_win_units = 10;
+inline constexpr double battle_draw_units = 7;
+inline constexpr double battle_loss_units = 4;
+inline constexpr double battle_capture_units = 4;
 BattleReward compute_battle_reward(bool won, bool draw, uint16_t kills, uint16_t captures);
-// The share of a battle's reward experience (`xp`, its Inspirations already
-// in it: `xp_gain`) its kills from a vehicle earned: Pilot's, not the
-// loadout's professions'. At most `xp`.
-int64_t battle_vehicle_kill_xp(int64_t xp, uint16_t vehicle_kills, double xp_gain);
 // Leaving a battle before its end: what the kills and captures earned, without
 // the outcome's share.
 BattleReward compute_left_battle_reward(uint16_t kills, uint16_t captures);

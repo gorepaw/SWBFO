@@ -125,21 +125,54 @@ void test_roster() {
     CHECK(book.for_armor("none") && book.for_armor("none")->id == "unarmored");
     CHECK(book.for_armor("heavy") && book.for_armor("heavy")->id == "heavy_armor");
 
-    // The curve: 800 to level 2, 120 more each level after; 661,320 to 100
-    // (8x the first one's, for the Legacy's levels), and experience from
-    // all but the open world's kills and quests paced to match.
+    // The curve (docs/XP_BALANCE.md, Part 3): 500 + 16 L^2 + 2^((L - 18) / 4)
+    // from L to L+1, each step rounded; 13,140,597 to 100, level 93 half of it.
     CHECK(book.xp_for_level(1) == 0);
-    CHECK(book.xp_for_level(2) == 800);
-    CHECK(book.xp_for_level(3) == 1720);
-    CHECK(book.xp_to_next(2) == 920);
-    CHECK(book.xp_for_level(100) == 661320);
+    CHECK(book.xp_for_level(2) == 516);   // (500 + 16 + 0.05)
+    CHECK(book.xp_to_next(10) == 2100);
+    CHECK(book.xp_for_level(10) == 9060);
+    CHECK(book.xp_for_level(50) == 672652);
+    CHECK(book.xp_to_next(99) == 1404290);
+    CHECK(book.xp_for_level(100) == 13140597);
+    CHECK(book.xp_for_level(93) * 2 > book.xp_for_level(100) && book.xp_for_level(92) * 2 < book.xp_for_level(100));
     CHECK(book.level_for(0) == 1);
-    CHECK(book.level_for(799) == 1);
-    CHECK(book.level_for(800) == 2);
-    CHECK(book.level_for(661319) == 99);
-    CHECK(book.level_for(661320) == 100);
-    CHECK(book.level_for(10'000'000) == 100);
+    CHECK(book.level_for(515) == 1);
+    CHECK(book.level_for(516) == 2);
+    CHECK(book.level_for(13140596) == 99);
+    CHECK(book.level_for(13140597) == 100);
+    CHECK(book.level_for(100'000'000) == 100);
     CHECK(book.xp_to_next(100) == 0);
+    CHECK(book.curve().square == 16 && book.curve().doubles_every == 4);
+    // The data's curve is the one schema 12 maps to.
+    for (int l = 1; l <= profession_max_level; ++l) {
+        CHECK(book.xp_for_level(l) == xp_curve_2026_12.total(l));
+    }
+    // Saved experience mapped level for level (schema 12): the old curve's
+    // level 30 and a half is the new curve's level 30 and a half; level 100
+    // exactly is 100 exactly; past it, the excess grows with the totals.
+    CHECK(xp_curve_2026_11.total(100) == 661320 && xp_curve_2026_11.step(2) == 920);
+    CHECK(map_xp_level_for_level(0, xp_curve_2026_11, xp_curve_2026_12) == 0);
+    for (int l : {1, 2, 10, 30, 65, 99}) {
+        const int64_t start = xp_curve_2026_11.total(l);
+        const int64_t half = start + xp_curve_2026_11.step(l) / 2;
+        CHECK(map_xp_level_for_level(start, xp_curve_2026_11, xp_curve_2026_12) == xp_curve_2026_12.total(l));
+        const int64_t mapped = map_xp_level_for_level(half, xp_curve_2026_11, xp_curve_2026_12);
+        CHECK(book.level_for(mapped) == l);
+        CHECK(std::abs(double(mapped - xp_curve_2026_12.total(l)) / double(xp_curve_2026_12.step(l)) - 0.5) < 0.01);
+        CHECK(book.level_for(map_xp_level_for_level(start - 1, xp_curve_2026_11, xp_curve_2026_12)) == std::max(1, l - 1));
+    }
+    // u: a level-appropriate planet kill, its level at most 90.
+    CHECK(level_unit_xp(1) == 47 && level_unit_xp(50) == 576);
+    CHECK(level_unit_xp(95) == level_unit_xp(90) && level_unit_xp(0) == level_unit_xp(1));
+    // The level gap: full to 5 above, 90% at 6, 50% at 10, the floor at 14 and
+    // past; a level over 90 counts as 90; no content level, always full.
+    CHECK(level_gap_xp(1000, 25, 20) == 1000 && level_gap_xp(1000, 26, 20) == 900);
+    CHECK(level_gap_xp(1000, 30, 20) == 500 && level_gap_xp(1000, 34, 20) == 100 && level_gap_xp(1000, 60, 20) == 100);
+    CHECK(level_gap_xp(1000, 99, 85) == 1000 && level_gap_xp(1000, 100, 80) == 500);
+    CHECK(level_gap_xp(1000, 100, 0) == 1000 && level_gap_xp(5, 60, 1) == 1 && level_gap_xp(1000, 1, 50) == 1000);
+    CHECK(level_gap_share(30, 20) == 0.5 && level_gap_share(60, 20) == 0.1 && level_gap_share(25, 20) == 1.0);
+    CHECK(map_xp_level_for_level(661320, xp_curve_2026_11, xp_curve_2026_12) == 13140597);
+    CHECK(map_xp_level_for_level(661320 * 2, xp_curve_2026_11, xp_curve_2026_12) == 13140597 * 2);
 
 }
 
@@ -1662,7 +1695,7 @@ void test_server_professions() {
         CHECK(mine && profession_xp(*mine, "carbines") == 1200);
         CHECK(client.professions().professions.size() == 1 &&
               client.professions().professions[0].id == "carbines" && client.professions().professions[0].xp == 1200);
-        CHECK(client.player_status().notice.find("Carbines reached level 2") != std::string::npos);
+        CHECK(client.player_status().notice.find("Carbines reached level 3") != std::string::npos);  // (516, 1,080)
         server.award_xp(me, 30);  // a womp rat's, out in the world
         run(0.2);
         CHECK(mine && profession_xp(*mine, "carbines") == 1230);
@@ -1679,12 +1712,13 @@ void test_server_professions() {
             run(0.2);
         }
 
-        // Hits taken in no armor train Unarmored: a point for each 5 damage
-        // (110 is 22; each 10 before bug report 150 doubled it).
+        // Hits taken in no armor train Unarmored: 6 for each point of damage,
+        // up to what the enemy's kill teaches in a life (docs/XP_BALANCE.md
+        // 4.3): a rat with no level, 1 u (47), though 110 would be 660.
         server.npc_melee(rat, me, 55, DamageType::melee);
         server.npc_melee(rat, me, 55, DamageType::melee);
         run(0.2);
-        CHECK(mine && profession_xp(*mine, "unarmored") == 22);
+        CHECK(mine && profession_xp(*mine, "unarmored") == 47);
 
         // The Companion Slot keeps only a companion from their datapad.
         CharacterLoadout lo = client.char_loadouts().at(0);
@@ -1757,7 +1791,8 @@ void test_server_professions() {
             client.set_input({});
             run(0.2);
             CHECK(!target_alive());
-            CHECK(profession_xp(*mine, "tactician") == 30 && profession_xp(*mine, "carbines") == carbines_before);
+            // (A Tactician's kills pay 125%: docs/XP_BALANCE.md 4.5.)
+            CHECK(profession_xp(*mine, "tactician") == 30 * 5 / 4 && profession_xp(*mine, "carbines") == carbines_before);
             server.on_npc_killed = nullptr;
         }
 
@@ -1771,7 +1806,7 @@ void test_server_professions() {
         run(0.3);
         CHECK(mine && profession_xp(*mine, "pistols") == 320);
         CHECK(mine && profession_xp(*mine, "carbines") == 4670);  // (+ 3200 for Carbines 5) + 480's half
-        CHECK(mine && profession_xp(*mine, "unarmored") == 262);  // the world's hits (22) + 240
+        CHECK(mine && profession_xp(*mine, "unarmored") == 287);  // the world's hits (47) + 240
         // A battle's, as given.
         CHECK(server.award_profession_xp("Trainee", {{"pistols", 100}}, 0, true) == 100);  // (the match line's figure)
         run(0.2);
@@ -1789,15 +1824,20 @@ void test_server_professions() {
         server.apply_match_inspiration("Trainee", "");
         run(0.3);
 
-        // A killing blow counts only the health it took, not its overkill.
+        // A killing blow counts only the health it took, not its overkill (a
+        // level-90 brute's, so its cap of 1,008 is no limit for a level-1's health).
         {
+            GameServer::NpcCombatSpec brute_spec;
+            brute_spec.level = 90;
+            const uint32_t brute = server.add_combat_npc("Brute", {6, 0, 6}, 0, 0, brute_spec);
             const double health = server.health_of(me);
             CHECK(health > 0);
-            server.npc_melee(rat, me, 5000, DamageType::melee);
+            server.npc_melee(brute, me, 5000, DamageType::melee);
             run(0.2);
             CHECK(!server.alive(me));
-            const int64_t gained = mine ? profession_xp(*mine, "unarmored") - 262 : -1;
-            CHECK(gained >= int64_t(health / 5) - 1 && gained <= int64_t(health / 5) * 2 + 1);  // not 1000
+            const int64_t gained = mine ? profession_xp(*mine, "unarmored") - 287 : -1;
+            const int64_t due = std::min<int64_t>(int64_t(health * 6), level_unit_xp(90));
+            CHECK(gained >= due - 1 && gained <= due + 1);  // not 30,000
         }
         client.disconnect();
         run(0.1);

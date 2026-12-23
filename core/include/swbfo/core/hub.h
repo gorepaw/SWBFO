@@ -230,15 +230,16 @@ struct BattlePaid {
     bool ended = false;                            // the outcome's share paid (once)
 };
 struct BattlePay {
-    BattleReward reward;                     // XP (the reward's, Inspirations in), FP, credits
-    std::map<std::string, int64_t> earned;   // profession XP: their actions', and Pilot's share of the reward
-    int64_t routed = 0;                      // the rest of the reward's XP, for their loadout's professions
+    BattleReward reward;                     // units (the reward's, Inspirations in), FP, credits
+    std::map<std::string, int64_t> earned;   // profession XP: their actions' in the match
+    double routed_units = 0;                 // the reward's experience in u, for their loadout's professions
     // At the end, for one who took part: units toward their loadout's
     // companion's Mk (docs/COMPANIONS.md: 1 a minute alive, at most 20).
     uint64_t companion = 0;
     double companion_units = 0;
     bool empty() const {
-        return reward.xp <= 0 && reward.faction_points <= 0 && reward.credits <= 0 && earned.empty() && routed <= 0;
+        return reward.xp <= 0 && reward.faction_points <= 0 && reward.credits <= 0 && earned.empty() &&
+               routed_units <= 0;
     }
 };
 // What `player`'s figures earn since `paid`, which is moved on to them (and its

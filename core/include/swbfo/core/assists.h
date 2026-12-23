@@ -17,8 +17,8 @@ namespace swbfo::core {
 // counts). An assist earns assist_xp_share of the kill's weapon experience,
 // for the profession of their last hit on it (the weapon they hit it with,
 // or Pilot's from a vehicle):
-// - in a queued battle, match_assist_profession_xp (server.cpp, beside the
-//   kill's match_kill_profession_xp): half a kill's;
+// - in a queued battle, half a kill's: 1.5 u at that profession's level
+//   (Melee's 2; battle_kill_units in server.cpp);
 // - out in the world (and in a dungeon), half what the kill gives each of the
 //   killer's party (the killer and their group near it, who split the foe's
 //   Xp: kill_party). The killer's group earns its share of the kill already,

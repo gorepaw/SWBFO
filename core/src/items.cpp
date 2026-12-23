@@ -2779,7 +2779,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
 namespace {
 
 BattleReward battle_reward(BattleReward r, uint16_t kills, uint16_t captures) {
-    r.xp += int64_t(kills) * battle_kill_xp + int64_t(captures) * 300;
+    r.units += double(captures) * battle_capture_units;  // (its kills: paid in the match)
     r.faction_points += int64_t(kills) * 10 + int64_t(captures) * 25;
     r.credits += int64_t(kills) * 15 + int64_t(captures) * 40;
     // Gear-Matters rules always award +15% faction points & credits.
@@ -2792,21 +2792,16 @@ BattleReward battle_reward(BattleReward r, uint16_t kills, uint16_t captures) {
 
 BattleReward compute_battle_reward(bool won, bool draw, uint16_t kills, uint16_t captures) {
     if (won) {
-        return battle_reward({1250, 100, 200}, kills, captures);
+        return battle_reward({0, 100, 200, battle_win_units}, kills, captures);
     }
     if (draw) {
-        return battle_reward({750, 60, 120}, kills, captures);
+        return battle_reward({0, 60, 120, battle_draw_units}, kills, captures);
     }
-    return battle_reward({500, 40, 80}, kills, captures);
+    return battle_reward({0, 40, 80, battle_loss_units}, kills, captures);
 }
 
 BattleReward compute_left_battle_reward(uint16_t kills, uint16_t captures) {
     return battle_reward({}, kills, captures);
-}
-
-int64_t battle_vehicle_kill_xp(int64_t xp, uint16_t vehicle_kills, double xp_gain) {
-    const int64_t share = std::llround(double(vehicle_kills) * double(battle_kill_xp) * std::max(0.0, xp_gain));
-    return std::clamp<int64_t>(share, 0, std::max<int64_t>(0, xp));
 }
 
 namespace {

@@ -76,11 +76,16 @@ std::string GameServer::credit_profession(const Client& client) const {
     return held_profession(client);
 }
 
-int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool battle) {
+int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool battle,
+                                       int content_level) {
     const ProfessionBook* book = config_.professions;
     const ProfessionDef* def = book ? book->find(id) : nullptr;
     if (def == nullptr || !def->available || xp <= 0) {
         return 0;
+    }
+    // Content far below the profession pays less, never under the floor (4.2).
+    if (!battle && content_level > 0) {
+        xp = level_gap_xp(xp, book->level_for(profession_xp(client.professions, id)), content_level);
     }
     // A Studious Inspiration. A battle's had its Studious in the match (the
     // hub's routed share, at the reward): not twice.
@@ -111,7 +116,7 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     return xp;
 }
 
-int64_t GameServer::route_xp(Client& client, int64_t xp, bool battle) {
+int64_t GameServer::route_xp(Client& client, int64_t xp, bool battle, int content_level) {
     if (config_.professions == nullptr || xp <= 0) {
         return 0;
     }
@@ -122,13 +127,13 @@ int64_t GameServer::route_xp(Client& client, int64_t xp, bool battle) {
     const int64_t share = std::max<int64_t>(1, xp / int64_t(ids.size()));
     int64_t got = 0;
     for (const std::string& id : ids) {
-        got += earn_profession_xp(client, id, share, battle);
-        if (!battle) companion_share_xp(client, id, share);  // (a battle's reward: its companions aren't out here)
+        got += earn_profession_xp(client, id, share, battle, content_level);
+        if (!battle) companion_share_xp(client, id, share, content_level);  // (a battle's reward: its companions aren't out here)
     }
     return got;
 }
 
-void GameServer::companion_share_xp(Client& client, const std::string& profession, int64_t xp) {
+void GameServer::companion_share_xp(Client& client, const std::string& profession, int64_t xp, int content_level) {
     const ProfessionDef* def = config_.professions != nullptr ? config_.professions->find(profession) : nullptr;
     if (def == nullptr || def->category != ProfessionCategory::weapon || xp / 2 <= 0) return;
     // Each kind out once (The Pack's two creatures earn it once; a droid
@@ -138,8 +143,8 @@ void GameServer::companion_share_xp(Client& client, const std::string& professio
         if (c.owner != client.entity) continue;
         (c.template_id.starts_with("droid_") ? droid : creature) = true;
     }
-    if (creature) earn_profession_xp(client, "creature_handler", xp / 2);
-    if (droid) earn_profession_xp(client, "droid_operations", xp / 2);
+    if (creature) earn_profession_xp(client, "creature_handler", xp / 2, false, content_level);
+    if (droid) earn_profession_xp(client, "droid_operations", xp / 2, false, content_level);
 }
 
 int GameServer::combat_level_of(const Client& client) const {
@@ -191,11 +196,16 @@ void GameServer::send_profession_sync(Client& client) {
 
 int64_t GameServer::award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned,
                                         int64_t routed, bool battle, std::vector<std::string>* level_ups,
-                                        const std::vector<std::string>* routed_to) {
+                                        const std::vector<std::string>* routed_to, double routed_units) {
     const ProfessionBook* book = config_.professions;
-    if (book == nullptr || store_ == nullptr || (earned.empty() && routed <= 0)) {
+    if (book == nullptr || store_ == nullptr || (earned.empty() && routed <= 0 && routed_units <= 0)) {
         return 0;
     }
+    // A share of `routed_units` for profession `id`, at its level in `progress`.
+    const auto unit_share = [&](std::span<const ProfessionProgress> progress, const std::string& id, size_t ways) {
+        const int level = book->level_for(profession_xp(progress, id));
+        return int64_t(std::llround(routed_units / double(std::max<size_t>(1, ways)) * double(level_unit_xp(level))));
+    };
     int64_t got = 0;
     for (Client& client : clients_) {
         if (client.name == name && client.character != 0) {
@@ -209,6 +219,14 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
                 }
             } else {
                 got += route_xp(client, routed, battle);
+            }
+            if (routed_units > 0 && config_.professions != nullptr) {
+                const std::vector<std::string> ids =
+                    routed_to != nullptr ? *routed_to : routed_professions(*config_.professions, loadout_of(client));
+                const std::vector<ProfessionProgress> levels = client.professions;  // (before any of it)
+                for (const std::string& id : ids) {
+                    got += earn_profession_xp(client, id, unit_share(levels, id, ids.size()), battle);
+                }
             }
             save_professions(client);
             return got;

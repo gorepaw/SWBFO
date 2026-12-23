@@ -24,6 +24,7 @@ struct PlanetConfig {
     std::string name;             // "Tatooine", as characters' locations name it
     std::filesystem::path bake;   // the terrain bake's prefix (imported_assets/terrain/naboo)
     std::filesystem::path hub;    // its hub file (game/hubs/theed.ini)
+    int band_low = 1, band_high = 100;  // MissionBand: its missions' levels (docs/XP_BALANCE.md 4.4)
     std::string stem() const { return bake.filename().string(); }  // "naboo": what clients load
 };
 

@@ -950,10 +950,13 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     // and bandits' own loot, so a mission is worth a few lairs' worth). The
     // danger is its level (planets climb to Galaxies' ranges: Naboo 15-30,
     // Dathomir 75-90), as tier 1-4 once paid 30-120 a head at levels 1-10.
-    // Experience: half its foes' and 20 a tier, times 8 (the Pace, written in
-    // since 2026-12-22: docs/XP_BALANCE.md 4.1).
+    // Experience: a quarter of its defenders' (a lair's den counting as 3
+    // kills), on top of the kills themselves, half each to weapon and armor
+    // (docs/XP_BALANCE.md, Part 8, Weapons). Until 2026-12-22, half its foes'
+    // and 20 a tier, times 8.
     def.reward.credits = int64_t((24 + 6 * level) * count + distance * 0.25);
-    def.reward.experience = 4 * xp_each * count + 160 * tier;
+    def.reward.experience = int64_t(std::llround(0.25 * double(xp_each) * double(count + (lair ? 3 : 0))));
+    (void)tier;
     def.done_text = "Mission complete. Payment has been transferred to your account.";
     return &missions_.emplace(text, std::move(def)).first->second;
 }

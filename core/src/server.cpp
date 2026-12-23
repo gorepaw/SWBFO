@@ -27,18 +27,23 @@ namespace {
 // bug report 150), and 125 for a weapon's kill of a soldier in a match (as a
 // battle's reward counts a kill). A match's were 10 and 50 until 2026-12-22,
 // when its BattlePace (x2.5) went into them (docs/XP_BALANCE.md 4.1).
-constexpr double armor_damage_per_xp = 5;
-constexpr double battle_armor_damage_per_xp = 4;
-constexpr int64_t match_kill_profession_xp = 125;
-// A kill from a vehicle in a match: Pilot's, five times a soldier's (combat
-// vehicles earn what mounts do otherwise, which is too slow).
-constexpr int64_t match_vehicle_kill_xp = 5 * match_kill_profession_xp;
+// Armor (docs/XP_BALANCE.md 4.3, 2026-12-22): 6 a point taken out in the
+// world (5 points for 1 before), each enemy teaching at most its kill's a life;
+// in a battle a level-appropriate kill's worth (u) for every 300 taken (4 for 1
+// before), in lives that hit an enemy.
+constexpr double armor_xp_per_damage = 6;
+constexpr double battle_armor_damage_per_unit = 300;
+// A battle's kill (docs/XP_BALANCE.md, Part 8): 3 level-appropriate kills'
+// worth (u, at the killing profession's level), Melee's 4 for closing the
+// distance, Pilot's from a vehicle 3 as anyone's; an assist half (assists.h).
+// Until 2026-12-22, 125 and Pilot's 625. Heavy Weapons: 6 u for a vehicle's
+// worth of hull dealt to the other side. (The units: GameServer's
+// battle_kill_units and the rest, server.h.)
 // An assist on a match's kill (assists.h, bug report 165): half a kill's.
-constexpr int64_t match_assist_profession_xp = int64_t(match_kill_profession_xp * assist_xp_share);
-constexpr int64_t match_vehicle_assist_xp = int64_t(match_vehicle_kill_xp * assist_xp_share);
-// A Tactician's gadget that kills nothing (a dispenser, a repair tool, a
-// stealth field): this much experience a use, at most once this often.
-constexpr int64_t tactician_use_xp = 80;
+// A Tactician's repair tool (docs/XP_BALANCE.md 4.5): this many u at the
+// Tactician's level for this long of whole mending, paid at most this often.
+// (Until 2026-12-22 any gadget that killed nothing paid 80 a use.)
+constexpr double tactician_repair_units = 0.15;
 constexpr double tactician_use_every = 5.0;
 // Encoded snapshots kept per client as packing baselines: about a second's worth.
 constexpr size_t max_sent_snapshots = 32;
@@ -953,15 +958,16 @@ void GameServer::npc_melee(uint32_t attacker_entity, uint32_t victim_entity, dou
     }
 }
 
-void GameServer::award_xp(uint32_t entity, int64_t xp, const std::string& profession) {
+void GameServer::award_xp(uint32_t entity, int64_t xp, const std::string& profession, int content_level) {
     Client* client = find(entity);
     if (!client || xp <= 0) return;
     client->experience += xp;
     if (const std::string held = profession.empty() ? credit_profession(*client) : profession; !held.empty()) {
-        earn_profession_xp(*client, held, xp);
-        companion_share_xp(*client, held, xp);  // (bug report 129)
+        // (A Tactician's kill 125%, for the wait between throws: 4.5.)
+        earn_profession_xp(*client, held, held == "tactician" ? xp * 5 / 4 : xp, false, content_level);
+        companion_share_xp(*client, held, xp, content_level);  // (bug report 129)
     } else {
-        route_xp(*client, xp);
+        route_xp(*client, xp, false, content_level);
     }
     if (store_ != nullptr && client->character != 0) {
         try {
@@ -3497,6 +3503,9 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
     reset_loadout(client.state, loadout, client.stats);
     client.health = client.stats.max_health;
     client.enemy_hurt = 0;
+    client.armor_pending.clear();  // (a new life: its armor lessons too, 4.3)
+    client.life_hit_enemy = false;
+    client.armor_lessons.clear();
     client.shield = client.stats.shield_capacity;
     client.shield_recharge_timer = 0;
     client.shield_disrupt_timer = 0;
@@ -3534,19 +3543,11 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         release_gadget(shooter, shot.weapon, weapon);  // a detpack set off, a droid brought down
         return;
     }
-    // A Tactician's gadget that harms no one: its use is the experience
-    // (one that does, its kills: credit_profession; a fusion cutter, what it
-    // mends, below).
+    // A Tactician's gadget is paid for what it does (docs/XP_BALANCE.md 4.5):
+    // its kills (credit_profession, 125%), a dispenser's pickups an ally takes
+    // (advance_pickups), a stealth field near enemies (sync_gadgets), a fusion
+    // cutter what it mends (below). Until 2026-12-22, any use every 5 s.
     const bool repairing = weapon.projectile == Projectile::repair;
-    const bool kills_nothing = weapon.projectile == Projectile::dispense || weapon.projectile == Projectile::cloak ||
-                               (!repairing && weapon.damage <= 0 && weapon.explosion_damage <= 0);
-    if (!driving && kills_nothing && !ghost && config_.professions != nullptr &&
-        perk_clock() - shooter.perks.tool_xp_at >= tactician_use_every) {
-        if (const ProfessionDef* p = config_.professions->for_archetype(weapon.archetype); p && p->id == "tactician") {
-            shooter.perks.tool_xp_at = perk_clock();
-            earn_profession_xp(shooter, p->id, tactician_use_xp);
-        }
-    }
     if (weapon.projectile == Projectile::cloak) {
         return;  // (on: sync_gadgets shows it)
     }
@@ -3556,20 +3557,23 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         const double yaw = shooter.state.yaw;
         Vec3 at = shooter.state.position + Vec3{-std::sin(yaw), 0, -std::cos(yaw)} * 1.5;
         at.y = world_.support_at(at.x, at.z, shooter.state.position.y + 1.0, 1.5).height;
-        spawn_pickup(PickupKind(std::min<size_t>(weapon.dispense, pickup_kind_count - 1)), at);
+        const ProfessionDef* by = config_.professions ? config_.professions->for_archetype(weapon.archetype) : nullptr;
+        spawn_pickup(PickupKind(std::min<size_t>(weapon.dispense, pickup_kind_count - 1)), at, shooter.entity,
+                     by != nullptr ? by->id : std::string());
         return;
     }
     if (repairing) {
         if (driving || ghost) return;
         // Its experience is what it mends (bug report 210: it was paid for
         // holding it, mending or not): a use that mends its whole amount owes
-        // a use's share of tactician_use_xp's rate, a part of one that part,
-        // nothing mended nothing; whole points paid at most that often.
+        // a use's share of tactician_repair_units' rate, a part of one that
+        // part, nothing mended nothing; whole points paid at most that often.
         const double mended = fire_repair(shooter, shot, weapon);
         const ProfessionDef* p = config_.professions ? config_.professions->for_archetype(weapon.archetype) : nullptr;
         if (p != nullptr && p->id == "tactician") {
             shooter.perks.repair_xp_owed +=
-                mended * double(tactician_use_xp) * std::max(0.05, weapon.shot_delay) / tactician_use_every;
+                mended * tactician_repair_units * double(level_unit_xp(specialist_level(shooter, p->id))) *
+                std::max(0.05, weapon.shot_delay) / tactician_use_every;
             if (shooter.perks.repair_xp_owed >= 1 - 1e-9 && perk_clock() - shooter.perks.tool_xp_at >= tactician_use_every) {
                 const auto xp = int64_t(std::floor(shooter.perks.repair_xp_owed + 1e-9));
                 shooter.perks.repair_xp_owed = std::max(0.0, shooter.perks.repair_xp_owed - double(xp));
@@ -5066,23 +5070,40 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
             victim.enemy_hurt = std::min(victim.stats.max_health, victim.enemy_hurt + hit.health_damage - overkill);
         }
     }
+    // A battle's armor counts a life's hits once that life hits an enemy (4.3).
+    if (conquest_ && attacker != 0 && attacker != victim.entity) {
+        if (Client* by = find(attacker); by != nullptr && !by->life_hit_enemy && !allied(by->team, victim.team)) {
+            by->life_hit_enemy = true;
+            for (const auto& [armor, xp] : by->armor_pending) by->armor_xp[armor] += xp;
+            by->armor_pending.clear();
+            pay_armor_xp(*by, 0);
+        }
+    }
     if (attacker != 0 && attacker != victim.entity) {
-        // Shared among the armor professions by the pieces worn (two light
-        // pieces of five: two fifths to Light Armor). The hit before the
-        // armor's mitigation, so heavy armor levels as fast as none; less any
-        // overkill. A battle's soldier is hit far more than anyone out in the
-        // world: it takes twice the damage there for a point.
+        // Armor learns from hits taken (docs/XP_BALANCE.md 4.3), shared among
+        // the armor professions by the pieces worn (two light pieces of five:
+        // two fifths to Light Armor). The hit before the armor's mitigation,
+        // so heavy armor levels as fast as none; less any overkill.
         const double taken = raw * std::max(0.0, 1.0 - overkill / amount);
-        const double per_xp = conquest_ ? battle_armor_damage_per_xp : armor_damage_per_xp;
         const auto shares = config_.professions ? armor_xp_shares(*config_.professions, loadout_of(victim))
                                                 : std::vector<std::pair<std::string, double>>{};
-        for (const auto& [armor, share] : shares) {
-            double& part = victim.armor_xp[armor];
-            part += taken / per_xp * share;
-            if (part >= 1) {
-                const auto points = int64_t(part);
-                part -= double(points);
-                earn_profession_xp(victim, armor, points);
+        if (!shares.empty() && taken > 0) {
+            if (conquest_) {
+                // A battle: a level-appropriate kill's worth (u, at each
+                // armor's level) for every 300 taken, held until this life
+                // hits an enemy.
+                for (const auto& [armor, share] : shares) {
+                    const int lv = config_.professions->level_for(profession_xp(victim.professions, armor));
+                    const double xp = taken / battle_armor_damage_per_unit * double(level_unit_xp(lv)) * share;
+                    (victim.life_hit_enemy ? victim.armor_xp : victim.armor_pending)[armor] += xp;
+                }
+                if (victim.life_hit_enemy) pay_armor_xp(victim, 0);
+            } else {
+                // Out in the world: 6 a point, each enemy teaching at most its
+                // kill's experience; the level gap at the enemy's level.
+                const double xp = take_armor_lesson(victim, attacker, taken * armor_xp_per_damage);
+                for (const auto& [armor, share] : shares) victim.armor_xp[armor] += xp * share;
+                pay_armor_xp(victim, fight_level(attacker));
             }
         }
     }
@@ -5094,6 +5115,41 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     }
     if (victim.health <= 0 && !(perks && perk_lethal(victim))) {
         kill(victim, attacker);
+    }
+}
+
+int64_t GameServer::battle_units_xp(const Client& client, const std::string& profession, double units) const {
+    const int level = config_.professions != nullptr
+                          ? config_.professions->level_for(profession_xp(client.professions, profession))
+                          : 1;
+    return int64_t(std::llround(units * double(level_unit_xp(level))));
+}
+
+double GameServer::take_armor_lesson(Client& victim, uint32_t attacker, double xp) {
+    const Npc* npc = find_npc(attacker);
+    const uint8_t life = npc != nullptr ? npc->spawn_count : 0;
+    if (victim.armor_lessons.size() > 256) {  // (the dead and gone forgotten)
+        std::erase_if(victim.armor_lessons, [&](const auto& entry) {
+            const Npc* n = find_npc(entry.first);
+            return n == nullptr || n->life != Life::alive;
+        });
+    }
+    Client::ArmorLesson& lesson = victim.armor_lessons[attacker];
+    if (lesson.life != life) lesson = {life, 0.0};  // (respawned: a new enemy)
+    int64_t cap = npc != nullptr && npc_kill_xp ? npc_kill_xp(attacker) : 0;
+    if (cap <= 0) cap = level_unit_xp(fight_level(attacker));
+    const double left = std::max(0.0, double(cap) - lesson.taught);
+    const double given = std::min(std::max(0.0, xp), left);
+    lesson.taught += given;
+    return given;
+}
+
+void GameServer::pay_armor_xp(Client& client, int content_level) {
+    for (auto& [armor, part] : client.armor_xp) {
+        if (part < 1) continue;
+        const auto points = int64_t(part);
+        part -= double(points);
+        earn_profession_xp(client, armor, points, false, content_level);
     }
 }
 
@@ -5169,7 +5225,11 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
         }
         if (conquest_ && !allied(killer->team, victim.team)) {
             if (const std::string held = credit_profession(*killer); !held.empty()) {
-                const int64_t xp = held == "pilot" ? match_vehicle_kill_xp : match_kill_profession_xp;
+                // (A Tactician's 125%, for the wait between throws: 4.5.)
+                const int64_t xp = battle_units_xp(*killer, held,
+                                                   held == "melee"       ? battle_melee_kill_units
+                                                   : held == "tactician" ? battle_kill_units * 1.25
+                                                                         : battle_kill_units);
                 earn_profession_xp(*killer, held, xp);
                 companion_share_xp(*killer, held, xp);  // (bug report 129)
             }
@@ -5184,7 +5244,8 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             Client* helper = find(assist.entity);
             if (helper == nullptr || helper == &victim || assist.profession.empty()) continue;
             ++helper->match_assists;
-            const int64_t xp = assist.profession == "pilot" ? match_vehicle_assist_xp : match_assist_profession_xp;
+            const double units = assist.profession == "melee" ? battle_melee_kill_units : battle_kill_units;
+            const int64_t xp = battle_units_xp(*helper, assist.profession, units * assist_xp_share);
             earn_profession_xp(*helper, assist.profession, xp);
             companion_share_xp(*helper, assist.profession, xp);
         }
@@ -5229,12 +5290,12 @@ double GameServer::random_unit() {
     return double(z >> 11) / double(1ull << 53);
 }
 
-void GameServer::spawn_pickup(PickupKind kind, Vec3 position) {
+void GameServer::spawn_pickup(PickupKind kind, Vec3 position, uint32_t owner, const std::string& profession) {
     constexpr size_t max_pickups = 64;
     if (pickups_.size() >= max_pickups) {
         pickups_.erase(pickups_.begin());
     }
-    pickups_.push_back({next_pickup_++, kind, position, pickup_def(kind).lifespan});
+    pickups_.push_back({next_pickup_++, kind, position, pickup_def(kind).lifespan, owner, profession});
 }
 
 void GameServer::drop_pickup(Vec3 at) {
@@ -5296,6 +5357,16 @@ void GameServer::advance_pickups() {
                 used = true;
             }
             if (used) {
+                // A Supply Drop's or a dispenser's (docs/XP_BALANCE.md 4.5):
+                // 0.75 u at the taker's level to whoever put it down when an
+                // ally in a fight takes it (a quarter their own), once in
+                // use_repeat_seconds a taker.
+                Client* by = pickup.owner != 0 && !pickup.profession.empty() ? find(pickup.owner) : nullptr;
+                const bool ally = by != nullptr && (by == &client || (conquest_ ? allied(client.team, by->team)
+                                                                                 : !pvp_allowed(by->entity, client.entity)));
+                if (ally && in_combat(client) && fresh_use(*by, "pickup", client.entity)) {
+                    pay_use(*by, pickup.profession, by == &client ? 0.75 * 0.25 : 0.75, combat_level_of(client));
+                }
                 return true;
             }
         }
@@ -5317,6 +5388,9 @@ void GameServer::respawn(Client& client) {
     client.life = Life::alive;
     client.health = client.stats.max_health;
     client.enemy_hurt = 0;
+    client.armor_pending.clear();  // (a new life: its armor lessons too, 4.3)
+    client.life_hit_enemy = false;
+    client.armor_lessons.clear();
     client.shield = client.stats.shield_capacity;
     client.shield_recharge_timer = 0;
     client.shield_disrupt_timer = 0;

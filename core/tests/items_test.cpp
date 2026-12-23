@@ -419,16 +419,15 @@ int main() {
     CHECK(worn_def("chest") == "cloth_shirt_wke_s01" && worn_def("leggings") == "cloth_skirt_wke_s01" &&
           worn_def("boots").empty());
 
-    // Reward calculation: always Gear-Matters rules (+15% FP & Credits).
+    // Reward calculation: always Gear-Matters rules (+15% FP & Credits). Its
+    // experience is in u (docs/XP_BALANCE.md, Weapons): 10 a win, 7 a draw, 4
+    // a loss and 4 a capture; its kills pay in the match, 3 u each.
     const BattleReward gear_win = compute_battle_reward(true, false, 4, 2);
-    CHECK(gear_win.xp == 2350 && gear_win.faction_points == 218 && gear_win.credits == 391);
+    CHECK(gear_win.xp == 0 && gear_win.units == 18 && gear_win.faction_points == 218 && gear_win.credits == 391);
     // Leaving early keeps the kills' and captures' share, not the outcome's.
     const BattleReward left = compute_left_battle_reward(4, 2);
-    CHECK(left.xp == 1100 && left.faction_points == 103 && left.credits == 161);
-    // Kills from a vehicle: their share of the experience is Pilot's (at the
-    // Inspiration's gain), never more than the reward's.
-    CHECK(battle_vehicle_kill_xp(gear_win.xp, 3, 1.0) == 375 && battle_vehicle_kill_xp(gear_win.xp, 3, 1.2) == 450 &&
-          battle_vehicle_kill_xp(40, 3, 1.0) == 40 && battle_vehicle_kill_xp(gear_win.xp, 0, 1.0) == 0);
+    CHECK(left.units == 8 && left.faction_points == 103 && left.credits == 161);
+    CHECK(compute_battle_reward(false, true, 0, 0).units == 7 && compute_battle_reward(false, false, 0, 1).units == 8);
     static_assert(max_character_loadouts == 5);
 
     // Worn models: appearance overrides armor visually; a Wookiee's chest armor doesn't show

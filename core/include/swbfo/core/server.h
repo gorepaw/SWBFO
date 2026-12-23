@@ -376,7 +376,7 @@ struct PlayerResult {
     // health (shields too) taken off the other side's soldiers.
     double seconds_alive = 0;
     uint16_t assists = 0;
-    double damage = 0;
+    double damage = 0;  // (and health healed on their own side, docs/XP_BALANCE.md 4.5)
     // The datapad id of the companion its loadout took in (0: none), whose Mk
     // the battle counts toward (docs/COMPANIONS.md, 1).
     uint64_t companion = 0;
@@ -427,6 +427,11 @@ bool item_equipped_in_loadouts(const std::vector<CharacterLoadout>& loadouts, ui
 // Seconds after being hurt or landing a hit that a character is still in a
 // fight: food (a supply that heals) waits for them to pass; a medpack doesn't.
 inline constexpr double out_of_combat_delay = 10.0;
+// Effective use (docs/XP_BALANCE.md 4.5): a given ability pays for a given
+// target once in this long; at most this many enemies, or allies, a use.
+inline constexpr double use_repeat_seconds = 30.0;
+inline constexpr int use_most_enemies = 4;
+inline constexpr int use_most_allies = 6;
 // Seconds someone stays fallen out of the world (World::fallen_out: deep
 // under the terrain with nothing below) before they're brought back
 // (GameServer::rescue_fallen), unhurt: that's no fall (fall_damage.h's are
@@ -508,7 +513,9 @@ public:
     size_t mine_count() const { return mines_.size(); }
     size_t pickup_count() const { return pickups_.size(); }
     // Drops a health, ammo, dual or energy canister on the ground at `position`.
-    void spawn_pickup(PickupKind kind, Vec3 position);
+    // (`owner`, `profession`: whose it is, a Supply Drop's or a dispenser's,
+    // paid when an ally takes it: docs/XP_BALANCE.md 4.5.)
+    void spawn_pickup(PickupKind kind, Vec3 position, uint32_t owner = 0, const std::string& profession = {});
     // The match, if there is one.
     const Conquest* match() const { return conquest_ ? &*conquest_ : nullptr; }
     // Its vehicles as snapshots describe them (server_vehicles.cpp).
@@ -591,9 +598,11 @@ public:
     // for the server they're on to show. `routed_to`, if given: the
     // professions `routed` goes to (a battle's loadout's, PlayerResult::routed),
     // not their active loadout's.
+    // `routed_units`: experience in u (level_unit_xp) for the routed
+    // professions, each at its own level (a battle's reward, docs/XP_BALANCE.md).
     int64_t award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned, int64_t routed,
                              bool battle = false, std::vector<std::string>* level_ups = nullptr,
-                             const std::vector<std::string>* routed_to = nullptr);
+                             const std::vector<std::string>* routed_to = nullptr, double routed_units = 0);
     // A battle's part in a player's career (their Statistics), saved, and
     // shown if they're here.
     void record_career(const std::string& name, const CareerMatch& match);
@@ -749,8 +758,9 @@ public:
     // effect id: "npc:dizzy"); for tests and the population's choices.
     bool has_special_state(uint32_t entity, std::string_view effect_id) const;
     // `profession`: the one it's for (an assist's, KillAssist::profession);
-    // empty, the weapon held now (credit_profession).
-    void award_xp(uint32_t entity, int64_t xp, const std::string& profession = {});
+    // empty, the weapon held now (credit_profession). `content_level`: the
+    // foe's (the level-gap rule, level_gap_xp; 0 none).
+    void award_xp(uint32_t entity, int64_t xp, const std::string& profession = {}, int content_level = 0);
     // docs/COMPANIONS.md, 1: a kill toward the Mks of the companions `entity`
     // has out (an enemy of `enemy_level`; `weight` 1, or a boss's units).
     void award_companion_kill(uint32_t entity, int enemy_level, double weight = 1);
@@ -784,6 +794,10 @@ public:
     size_t loot_roll_count() const { return loot_rolls_.size(); }
     const std::shared_ptr<GroupRoster>& group_roster() const { return groups_; }
     void set_pvp_enabled(bool enabled) { config_.pvp_enabled = enabled; }
+    // The planet's mission band (galaxy.ini MissionBand, docs/XP_BALANCE.md
+    // 4.4): a mission here is set at the paying profession's level clamped into it.
+    void set_mission_band(int low, int high) { mission_band_ = {std::max(1, low), std::max(low, high)}; }
+    int mission_level(int level) const { return std::clamp(level, mission_band_.first, mission_band_.second); }
     void set_cloning_facility(Vec3 position) { cloning_facility_ = position; }
     // Stage 13: every town's cloning facilities (name, position); the dead
     // are cloned at the nearest to where they fell (unless bound elsewhere).
@@ -1075,6 +1089,10 @@ public:
     // What a creature or bandit counts as for quests (the hub's population
     // knows): for using a quest's item on one. Empty type: not one.
     std::function<KillTags(uint32_t npc_entity)> kill_tags_of;
+    // An NPC's kill experience (the hub's population), the most its hits can
+    // teach a player's armor in a life (docs/XP_BALANCE.md 4.3). Unset or 0:
+    // a level-appropriate kill's (level_unit_xp of its level).
+    std::function<int64_t(uint32_t npc_entity)> npc_kill_xp;
     // Springs a quest's ambush (the hub's population: WorldPopulation::
     // spawn_ambush): `count` of creature or bandit type `type` round `at`
     // (`on_spot`: at it, a person turning on the player), after player
@@ -1379,6 +1397,11 @@ private:
         uint32_t comm_serial = 0;
         uint32_t notice_tick = UINT32_MAX;  // when the notice was last set
         bool use_held = false;              // the use button, last input
+        // Effective use (docs/XP_BALANCE.md 4.5): when each ability last paid
+        // for each target (perk_clock(): fresh_use), and what each detection
+        // found last (pay_found).
+        std::map<std::pair<std::string, uint32_t>, double> use_paid;
+        std::map<std::string, std::vector<uint32_t>> found_last;
         // A space battle's targeting (server_targeting.cpp): the ship it has
         // locked as its target (0: none); the one its missiles (slot
         // `missile_slot`) are locking on and how far along (0..1: 1 locked);
@@ -1420,6 +1443,17 @@ private:
         mutable bool professions_dirty = false;  // not saved since it last changed
         std::map<std::string, int64_t> battle_profession_xp;  // in a match: for the hub to save
         std::map<std::string, double> armor_xp;  // toward each armor profession's next point, from hits taken
+        // A battle's armor experience this life, held until it hits an enemy
+        // (docs/XP_BALANCE.md 4.3: feeding deaths teaches nothing).
+        std::map<std::string, double> armor_pending;
+        bool life_hit_enemy = false;
+        // What each enemy has taught this life's armor out in the world, and
+        // the life of that enemy's spawn: at most its kill experience (4.3).
+        struct ArmorLesson {
+            uint8_t life = 0;
+            double taught = 0;
+        };
+        std::map<uint32_t, ArmorLesson> armor_lessons;
         AssistTally assists;  // in a match: who has hurt it this life (assists.h, bug report 165)
         double shield = 0;
         double shield_recharge_timer = 0;
@@ -1736,6 +1770,8 @@ private:
         PickupKind kind = PickupKind::health_small;
         Vec3 position;
         double life = 0;  // seconds left
+        uint32_t owner = 0;      // who put it down (a Supply Drop, a dispenser: 0, none)
+        std::string profession;  // ...and the profession its taking pays
     };
     struct Blast {
         Bolt bolt;
@@ -1956,7 +1992,10 @@ private:
     // `xp` as granted (docs/XP_BALANCE.md 4.1), before perks. `battle`: a
     // battle's reward, paid at the hub (its Studious was in the match's).
     // Returns what the profession got (0: none, or a match's, kept for the hub).
-    int64_t earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool battle = false);
+    // `content_level`: what it was for's level (a foe's, a quest's...), for the
+    // level-gap rule (level_gap_xp, docs/XP_BALANCE.md 4.2); 0: none.
+    int64_t earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool battle = false,
+                               int content_level = 0);
     // What `xp` for profession `id` comes to for a character with these
     // professions and quests, as earn_profession_xp gives it: its perks, the
     // `gain` (a Studious Inspiration's) and its gates (the licence, an Unlock
@@ -1968,11 +2007,11 @@ private:
     // A profession's level-up line (and the perks a trainer can teach now).
     static std::string level_up_line(const ProfessionDef& def, int before, int after);
     // Experience for what isn't one profession's: to the active loadout's routed professions.
-    int64_t route_xp(Client& client, int64_t xp, bool battle = false);  // (what they got)
+    int64_t route_xp(Client& client, int64_t xp, bool battle = false, int content_level = 0);  // (what they got)
     // Bug report 129: `xp` just given to `profession`, a weapon's (a kill's,
     // a quest's or a mission's), with a companion out: half of it to the
     // companion's profession too (Creature Handler, Droid Operations).
-    void companion_share_xp(Client& client, const std::string& profession, int64_t xp);
+    void companion_share_xp(Client& client, const std::string& profession, int64_t xp, int content_level = 0);
     void save_professions(Client& client);
     void send_profession_sync(Client& client);
     void apply_professions(const Client& client, const CharacterLoadout& cl, Loadout& loadout) const;
@@ -2379,13 +2418,39 @@ private:
     // `from_enemies`, if given, gets what of it gave back health enemies took
     // (Client::enemy_hurt), the part a heal teaches for.
     double heal(Client& client, double amount, double* from_enemies = nullptr);
+    // Armor's lessons (docs/XP_BALANCE.md 4.3): `xp` from a hit by `attacker`,
+    // cut to what that enemy has left to teach `victim` this life (its kill
+    // experience), and recorded; then the whole points owed, paid.
+    double take_armor_lesson(Client& victim, uint32_t attacker, double xp);
+    // `units` level-appropriate kills (u) at `profession`'s level for `client`
+    // (a battle's kill, assist or hull dealt: docs/XP_BALANCE.md, Part 8).
+    int64_t battle_units_xp(const Client& client, const std::string& profession, double units) const;
+    static constexpr double battle_kill_units = 3;            // a battle's kill
+    static constexpr double battle_melee_kill_units = 4;      // Melee's, for closing the distance
+    static constexpr double battle_vehicle_damage_units = 6;  // Heavy Weapons: a vehicle's worth of hull dealt
+    void pay_armor_xp(Client& client, int content_level);
     int specialist_level(const Client& client, const std::string& profession) const;
     // A companion's handling profession level (Creature Handler, Droid Operations), from what's learned.
     int handling_level(const Client& client, std::string_view template_id) const;
     // Adds Mk progress to one of a client's companions (add_companion_progress),
     // telling them of a Mk reached.
     void companion_progress(Client& client, CompanionRecord& record, double units);
-    void earn_specialist_xp(Client& client, const std::string& profession, int64_t xp);
+    // (`content_level`: what it was for's, the level gap's: docs/XP_BALANCE.md 4.2.)
+    void earn_specialist_xp(Client& client, const std::string& profession, int64_t xp, int content_level = 0);
+    // Effective use (docs/XP_BALANCE.md 4.5, server_specialists.cpp): `units`
+    // u at `level` (the Force's half); healing's units; whether an ability may
+    // pay for a target again; an enemy in a fight; the nearest enemy; and the
+    // ways a use pays (detection, an escape, enemies reached, allies reached).
+    int64_t pay_use(Client& client, const std::string& profession, double units, int level);
+    double heal_units(const Client& healer, const Client& healed, double counted) const;
+    void pay_heal(Client& healer, const std::string& profession, const Client& healed, double counted);
+    bool fresh_use(Client& client, const std::string& ability, uint32_t whom);
+    bool in_fight(const Client& client, uint32_t enemy) const;
+    uint32_t enemy_within(const Client& client, Vec3 at, double radius) const;
+    void pay_found(Client& client, const AbilityDef& a, const std::vector<uint32_t>& found);
+    void pay_escape(Client& client, const AbilityDef& a, double radius, bool needed);
+    void pay_enemies(Client& client, const AbilityDef& a, const std::vector<uint32_t>& enemies, bool hurts = false);
+    void pay_allies(Client& client, const AbilityDef& a, const std::vector<Client*>& allies);
     bool is_enemy(const Client& a, uint32_t entity) const;
     void summon_companion(Client& client, uint64_t record_id);
     void dismiss_companion(Client& client, bool destroyed);
@@ -2649,6 +2714,7 @@ private:
     std::vector<PlacedStructure> structures_;
     std::vector<PlacementKeepout> keepouts_;
     std::vector<PlacementKeepout> hostile_groups_;  // set_hostile_groups
+    std::pair<int, int> mission_band_{1, 100};       // set_mission_band
     std::function<int64_t()> unix_clock_;
     uint32_t structures_rev_ = 1;  // from 1: each player's told, even of none
     uint64_t next_structure_id_ = 1;  // with no store

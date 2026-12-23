@@ -1,5 +1,7 @@
 #include "swbfo/core/sqlite_store.h"
 
+#include "swbfo/core/profession.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -171,7 +173,7 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
                  ") STRICT");
             exec(("PRAGMA user_version = " + std::to_string(schema_version)).c_str());
             exec("COMMIT");
-        } else if (version >= 1 && version <= 10) {
+        } else if (version >= 1 && version <= 11) {
             exec("BEGIN");
             if (version == 1) {
                 exec("ALTER TABLE characters ADD COLUMN species TEXT NOT NULL DEFAULT 'human'");
@@ -301,6 +303,28 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
                 // The curve went 8x longer (professions.ini [curve]): the
                 // experience saved under the old one, times 8, is the same level.
                 exec("UPDATE professions SET xp = xp * 8");
+            }
+            if (version <= 11) {
+                // The curve went from 661,320 to 100 to 13.1 million
+                // (docs/XP_BALANCE.md, Part 3): each profession's experience
+                // is the same level, and the same share of it, on the new one.
+                std::vector<std::tuple<sqlite3_int64, std::string, sqlite3_int64>> rows;
+                sqlite3_stmt* all = prepare(db_, "SELECT owner_id, profession_id, xp FROM professions");
+                while (sqlite3_step(all) == SQLITE_ROW) {
+                    const unsigned char* id = sqlite3_column_text(all, 1);
+                    rows.emplace_back(sqlite3_column_int64(all, 0), id ? reinterpret_cast<const char*>(id) : "",
+                                      sqlite3_column_int64(all, 2));
+                }
+                sqlite3_finalize(all);
+                sqlite3_stmt* set = prepare(db_, "UPDATE professions SET xp = ? WHERE owner_id = ? AND profession_id = ?");
+                for (const auto& [owner, profession, xp] : rows) {
+                    sqlite3_reset(set);
+                    sqlite3_bind_int64(set, 1, map_xp_level_for_level(xp, xp_curve_2026_11, xp_curve_2026_12));
+                    sqlite3_bind_int64(set, 2, owner);
+                    sqlite3_bind_text(set, 3, profession.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_step(set);
+                }
+                sqlite3_finalize(set);
             }
             exec(("PRAGMA user_version = " + std::to_string(schema_version)).c_str());
             exec("COMMIT");

@@ -1670,15 +1670,16 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     CHECK(supply.has_value());
     if (!supply) return;
     CHECK(supply->target_name == "Far Artisan Terminal" && supply->quest.reward.credits > 0);
-    // Its experience: the schematic's for each item, and 8 for every 20 m
-    // between the terminals (598 m: 239; 1 at the Pace until 2026-12-22, and
-    // a metre in 10 until 2026-12-21).
+    // Its experience: the schematic's for each item, and the trip by mount
+    // time, 1.25 u a minute at 25 m/s at the crafter's level in the band
+    // (docs/XP_BALANCE.md 4.4: the Weaponsmith's 85, u 954; 598 m is 475; 8
+    // for every 20 m until 2026-12-22).
     {
         const auto sch = std::find_if(crafting.schematics().begin(), crafting.schematics().end(),
                                       [&](const SchematicDef& s) { return s.output_item == supply->item && !s.blueprint; });
         CHECK(sch != crafting.schematics().end());
         if (sch != crafting.schematics().end()) {
-            CHECK(supply->quest.reward.experience == sch->base_xp * int64_t(supply->needed) + 239);
+            CHECK(supply->quest.reward.experience == sch->base_xp * int64_t(supply->needed) + 475);
         }
     }
     accept(*supply);
@@ -2437,6 +2438,7 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     const SpecialistState* ms = server.specialist_state(m.entity_id());
     CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
     CHECK(doctor_xp() == xp_start);
+    const double full_l = server.health_of(el);
     server.npc_melee(brute, el, 200, DamageType::ballistic);
     server.npc_melee(brute, er, 200, DamageType::ballistic);
     run(0.5);
@@ -2446,9 +2448,12 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     run(0.5);
     // Triage: both healed, though only one was aimed at; Lingering Bacta: and still healing.
     CHECK(server.health_of(el) > hurt_l + 80 && server.health_of(er) > hurt_r + 80);
-    // At least the dart's XP (240).
+    // Each heal 4 u a full health bar given back of what the brute took, at
+    // the healed one's level (1), the level gap's tenth for a Doctor of 90
+    // (docs/XP_BALANCE.md 4.5): something for each, never more than the 200.
     std::printf("open-world dart: +%lld Doctor XP\n", (long long)(doctor_xp() - xp_start));
-    CHECK(doctor_xp() >= xp_start + 240);
+    const int64_t most_each = level_gap_xp(int64_t(std::llround(4.0 * 200 / full_l * double(level_unit_xp(1)))), 90, 1);
+    CHECK(doctor_xp() >= xp_start + 2 && doctor_xp() <= xp_start + 2 * (most_each + 1));
     const SpecialistState* ls = server.specialist_state(el);
     CHECK(ls && std::any_of(ls->effects.begin(), ls->effects.end(), [](const TimedEffect& e) { return e.id == "doc_lingering_bacta"; }));
     run(7.0);  // the dart's cooldown
@@ -2665,7 +2670,9 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     brute_spec.passive = true;
     brute_spec.max_health = 1000;
     const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
-    // On the ally, hurt by 200 (healed in full): the dart's XP and 1.6 a point of the 90.
+    // On the ally, hurt by 200: 4 u a full health bar of what's healed, at
+    // their level (1), the level gap's tenth for a Doctor of 50 (4.5).
+    const double full_pal = server.health_of(ep);
     server.npc_melee(brute, ep, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_pal = server.health_of(ep);
@@ -2674,7 +2681,9 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     run(0.5);
     const double healed_pal = server.health_of(ep) - hurt_pal;
     const int64_t on_ally = doctor_xp() - before;
-    CHECK(healed_pal > 50 && on_ally >= 240);
+    const int64_t heal_due =
+        level_gap_xp(int64_t(std::llround(4.0 * healed_pal / full_pal * double(level_unit_xp(1)))), 50, 1);
+    CHECK(healed_pal > 50 && on_ally > 0 && std::llabs(on_ally - heal_due) <= 2);
     run(7.0);  // the dart's cooldown
     // On themselves, hurt by as much: a quarter of that.
     server.npc_melee(brute, em, 200, DamageType::ballistic);
@@ -2699,8 +2708,8 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     CHECK(doctor_xp() - before == on_ally);
     run(7.0);
     // Hurt by no enemy (a fall's hurt has no attacker; so has a death
-    // region's): healed, but it teaches only the floor (docs/XP_BALANCE.md,
-    // Doctor: a friend jumping off a cliff to be healed was a loop).
+    // region's): healed, but it teaches nothing (docs/XP_BALANCE.md, Doctor:
+    // a friend jumping off a cliff to be healed was a loop).
     server.npc_melee(0, ep, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_fall = server.health_of(ep);
@@ -2711,7 +2720,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     std::printf("open-world dart on a fall's hurt: healed %.0f, +%lld Doctor XP\n", server.health_of(ep) - hurt_fall,
                 (long long)(doctor_xp() - before));
     CHECK(server.health_of(ep) > hurt_fall + 50);
-    CHECK(dart_def != nullptr && doctor_xp() - before == xp_floor(dart_def->xp));
+    CHECK(dart_def != nullptr && doctor_xp() == before);
 }
 
 // Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a
@@ -3040,7 +3049,10 @@ void test_pvp_mark_once_a_day(const SpecialistBook& book, const ProfessionBook& 
     const CharacterRecord hunter_rec = store.create("Hunter", {0, 0, 0}, 0);
     store.save_professions(hunter_rec.id, std::vector<ProfessionProgress>{{"bounty_hunter", professions.xp_for_level(60), 0}});
     store.set_extra(hunter_rec.id, "perks:bounty_hunter", "bh_perk_seeker");
-    store.create("Mark", {3, 0, 0}, 0);
+    // (The mark's weapon and armor at 60, as the hunter is: no level gap.)
+    const CharacterRecord mark_rec = store.create("Mark", {3, 0, 0}, 0);
+    store.save_professions(mark_rec.id, std::vector<ProfessionProgress>{{"carbines", professions.xp_for_level(60), 0},
+                                                                         {"unarmored", professions.xp_for_level(60), 0}});
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
     net::LoopbackLink srv_link{links, server_ep};
@@ -3095,6 +3107,7 @@ void test_pvp_mark_once_a_day(const SpecialistBook& book, const ProfessionBook& 
         }
         CHECK(pvp.has_value());
         if (!pvp) return {-1, -1};
+        CHECK(pvp->quest.level == 60 && pvp->quest.reward.experience == 3 * level_unit_xp(60));
         hunter.accept_quest(job_quest_id(pvp->id));
         run(0.5);
         const int64_t credits = hunter.player_status().credits;
@@ -3104,8 +3117,10 @@ void test_pvp_mark_once_a_day(const SpecialistBook& book, const ProfessionBook& 
         CHECK(server.jobs_of(hunter.entity_id()).empty());
         return {hunter.player_status().credits - credits, bh_xp() - xp};
     };
-    const int64_t full_xp = 6400;
-    const int64_t floor_xp = xp_floor(6400);
+    // 3 u at the mark's combat level (docs/XP_BALANCE.md, Bounty Hunter;
+    // 6,400 until 2026-12-22).
+    const int64_t full_xp = 3 * level_unit_xp(60);
+    const int64_t floor_xp = xp_floor(full_xp);
     // Opened to hunters just now: only what's posted (nothing).
     CHECK(collect() == Pay(0, floor_xp));
     CHECK(hunter.player_status().notice.find("opened to hunters too lately") != std::string::npos ||
@@ -4548,7 +4563,7 @@ void test_pilot(const std::filesystem::path& root, const SpecialistBook& book, c
     use.id = "pl_afterburner";
     a.specialist_request(use);
     run(0.3, [&] { a.set_input({.forward = 1, .yaw = 0}); b.set_input({.forward = 1, .yaw = 0}); });
-    CHECK(pilot_xp(a) > before_burn);  // (using it earns experience)
+    CHECK(pilot_xp(a) == before_burn);  // (an escape pays only under fire: 4.5)
     run(3, [&] { a.set_input({.forward = 1, .yaw = 0, .sprint = true}); b.set_input({.forward = 1, .yaw = 0, .sprint = true}); });
     CHECK(a.predicted().energy > 95 && b.predicted().energy < 60);
     // Riding a minute on the move: Pilot experience, the rookie's too.

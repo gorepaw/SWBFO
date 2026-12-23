@@ -840,6 +840,10 @@ struct Deployable {
     double cover = 0;    // a barricade's (and a Fortified camp's): the share of damage taken off within its radius
     double pulse = 0;    // seconds to its next pulse
     bool spent = false;  // a trap that's sprung
+    // What it's paid its owner for (docs/XP_BALANCE.md 4.5): a sensor's
+    // enemies found; a heal aura's experience owed, paid when whole.
+    std::vector<uint32_t> found;
+    double owed = 0;
 };
 // An Architect's structure kit used: what it places (fortified_camp_cover above).
 Deployable structure_of(const ItemDef& def, const ItemInstance& inst);
@@ -864,6 +868,7 @@ struct PendingStrike {
     double damage = 300;
     DamageType damage_type = DamageType::explosive;
     double remaining = 3;
+    std::string ability;  // what called it (paid for its hits: 4.5)
 };
 
 struct ActiveCompanion {

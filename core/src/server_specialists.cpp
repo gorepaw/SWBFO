@@ -568,8 +568,127 @@ void GameServer::award_companion_battle(const std::string& name, uint64_t record
     }
 }
 
-void GameServer::earn_specialist_xp(Client& client, const std::string& profession, int64_t xp) {
-    if (xp > 0) earn_profession_xp(client, profession, xp);
+void GameServer::earn_specialist_xp(Client& client, const std::string& profession, int64_t xp, int content_level) {
+    if (xp > 0) earn_profession_xp(client, profession, xp, false, content_level);
+}
+
+// Effective use (docs/XP_BALANCE.md 4.5): `units` level-appropriate kills (u)
+// at `level` (its target's), the level gap at that level; the Force's half, its
+// powers' cooldowns being under a second (its heals: pay_heal, in full).
+int64_t GameServer::pay_use(Client& client, const std::string& profession, double units, int level) {
+    if (units <= 0) return 0;
+    const int at = std::max(1, level);
+    const double power = profession == "force" ? 0.5 : 1.0;
+    const auto xp = int64_t(std::llround(units * power * double(level_unit_xp(at))));
+    earn_specialist_xp(client, profession, xp, at);
+    return xp;
+}
+
+// Healing (4.5): 4 u for each full health bar given back of what enemies took
+// (heal's `from_enemies`: nothing for your own harm, an ally's or a fall's), a
+// quarter on yourself (the owner's call, 2026-12-21).
+double GameServer::heal_units(const Client& healer, const Client& healed, double counted) const {
+    if (counted <= 0 || healed.stats.max_health <= 0) return 0;
+    return 4.0 * (&healed == &healer ? 0.25 : 1.0) * counted / healed.stats.max_health;
+}
+
+// ...paid at the healed one's level.
+void GameServer::pay_heal(Client& healer, const std::string& profession, const Client& healed, double counted) {
+    const double units = heal_units(healer, healed, counted);
+    if (units <= 0) return;
+    const int at = std::max(1, combat_level_of(healed));
+    earn_specialist_xp(healer, profession, int64_t(std::llround(units * double(level_unit_xp(at)))), at);
+}
+
+// A given ability pays for a given target once in use_repeat_seconds (4.5: an
+// enemy darted again, an ally ordered again, pay nothing more within it).
+bool GameServer::fresh_use(Client& client, const std::string& ability, uint32_t whom) {
+    const double now = perk_clock();
+    if (client.use_paid.size() > 64) {
+        std::erase_if(client.use_paid, [&](const auto& e) { return now - e.second >= use_repeat_seconds; });
+    }
+    const auto [it, fresh] = client.use_paid.try_emplace({ability, whom}, now);
+    if (fresh) return true;
+    if (now - it->second < use_repeat_seconds) return false;
+    it->second = now;
+    return true;
+}
+
+// An enemy in a fight (4.5): a player (who fights back), anything while
+// you're in one (in_combat), or one hurt within out_of_combat_delay.
+bool GameServer::in_fight(const Client& client, uint32_t enemy) const {
+    if (find(enemy) != nullptr || in_combat(client)) return true;
+    const Npc* n = find_npc(enemy);
+    return n != nullptr && n->last_damaged_tick != 0 &&
+           double(tick_ - n->last_damaged_tick) <= out_of_combat_delay * config_.tick_rate;
+}
+
+// The nearest enemy of `client` within `radius` of `at` (0: none).
+uint32_t GameServer::enemy_within(const Client& client, Vec3 at, double radius) const {
+    uint32_t best = 0;
+    double nearest = radius;
+    for (const Client& c : clients_) {
+        const double d = flat_distance(c.state.position, at);
+        if (c.life == Life::alive && d <= nearest && is_enemy(client, c.entity)) {
+            nearest = d;
+            best = c.entity;
+        }
+    }
+    for (const Npc& n : npcs_) {
+        const double d = flat_distance(n.state.position, at);
+        if (n.actor_kind >= 2 && !n.hidden && n.life == Life::alive && d <= nearest && is_enemy(client, n.entity)) {
+            nearest = d;
+            best = n.entity;
+        }
+    }
+    return best;
+}
+
+// Detection (4.5): 0.25 u for each one found that `a`'s last use didn't,
+// at its level, up to use_most_enemies; what it found kept for the next.
+void GameServer::pay_found(Client& client, const AbilityDef& a, const std::vector<uint32_t>& found) {
+    std::vector<uint32_t>& last = client.found_last[a.id];
+    int fresh = 0;
+    for (const uint32_t e : found) {
+        if (fresh >= use_most_enemies) break;
+        if (std::ranges::find(last, e) != last.end()) continue;
+        ++fresh;
+        pay_use(client, a.profession, 0.25, fight_level(e));
+    }
+    last = found;
+}
+
+// An escape or defence (4.5): 1 u once in use_repeat_seconds, at the level of
+// the nearest enemy within `radius`, if there's one and it was `needed`.
+void GameServer::pay_escape(Client& client, const AbilityDef& a, double radius, bool needed) {
+    if (!needed) return;
+    const uint32_t e = enemy_within(client, client.state.position, radius);
+    if (e != 0 && fresh_use(client, a.id, 0)) pay_use(client, a.profession, 1.0, fight_level(e));
+}
+
+// A damaging, slowing or debuffing use (4.5): 1 u for each enemy in a fight it
+// landed on, at its level, up to use_most_enemies, each once in use_repeat_seconds.
+// `hurts`: it does harm over time, which is a fight of its own.
+void GameServer::pay_enemies(Client& client, const AbilityDef& a, const std::vector<uint32_t>& enemies, bool hurts) {
+    int paid = 0;
+    for (const uint32_t e : enemies) {
+        if (paid >= use_most_enemies) break;
+        if (e == 0 || !(hurts || in_fight(client, e)) || !fresh_use(client, a.id, e)) continue;
+        ++paid;
+        pay_use(client, a.profession, 1.0, fight_level(e));
+    }
+}
+
+// An order or buff (4.5): 0.5 u for each ally in a fight it reached (not
+// yourself: nothing alone), at their level, up to use_most_allies.
+void GameServer::pay_allies(Client& client, const AbilityDef& a, const std::vector<Client*>& allies) {
+    int paid = 0;
+    for (Client* t : allies) {
+        if (paid >= use_most_allies) break;
+        if (t == &client || !in_combat(*t) || !fresh_use(client, a.id, t->entity)) continue;
+        ++paid;
+        pay_use(client, a.profession, 0.5, combat_level_of(*t));
+    }
 }
 
 void GameServer::refresh_abilities(Client& client) {
@@ -1069,6 +1188,12 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         return e;
     };
 
+    // Under fire (4.5's escapes): hurt or hitting lately, or a missile locking on.
+    const auto under_fire = [&] {
+        return in_combat(client) || std::any_of(clients_.begin(), clients_.end(), [&](const Client& c) {
+                   return c.missile_target == me && c.missile_lock > 0;
+               });
+    };
     switch (a.effect) {
     case AbilityEffect::buff: {
         std::vector<Client*> targets;
@@ -1083,6 +1208,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             targets.push_back(&client);
         }
         for (Client* t : targets) give_effect(*t, buff_effect());
+        const bool was_marked = std::any_of(marks_.begin(), marks_.end(), [&](const Mark& m) { return m.entity == me; });
         if (a.unmark) {  // (a Smuggler's Getaway: whatever showed them is gone)
             std::erase_if(marks_, [&](const Mark& m) { return m.entity == me; });
         }
@@ -1108,7 +1234,13 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 set_state(t->entity, s);
             }
         }
-        earn_specialist_xp(client, profession, a.xp + int64_t(targets.size() - 1) * a.xp / 4);
+        // (4.5: an order, 0.5 u for each ally in a fight it reached; Getaway,
+        // an escape while marked or under fire.)
+        if (a.unmark) {
+            pay_escape(client, a, 30.0, was_marked || under_fire());
+        } else {
+            pay_allies(client, a, targets);
+        }
         return true;
     }
     case AbilityEffect::heal: {
@@ -1127,7 +1259,9 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 t->state.velocity = {};
                 t->wants_spawn.reset();
                 notify(t->entity, std::format("{} brought you back!", client.name));
-                earn_specialist_xp(client, profession, a.xp * 3);
+                // (4.5: a full bar's healing, a third given back three times
+                // over, only for one whose wounds were enemies'.)
+                if (t->enemy_hurt > 0) pay_use(client, profession, 4.0, combat_level_of(*t));
                 return true;
             }
         }
@@ -1164,20 +1298,14 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         // Lingering Bacta (45): 12 health a second for 10 s after.
         const bool lingering = doctor && granted(client, "doctor", "lingering_bacta");
-        // A Doctor's own wounds pay a quarter (2026-12-21): a heal cast on
-        // themselves earns a quarter of the ability's XP, and the health it
-        // gives back to them counts a quarter towards the share for health
-        // restored. What it restores to others counts in full.
-        constexpr double self_heal_share = 0.25;
-        // Only health enemies took teaches (docs/XP_BALANCE.md, Doctor): a
-        // heal that gave back none of it (their own hurt, an ally's, a
-        // fall's) teaches the floor.
-        double healed = 0, healed_for_xp = 0;
+        // Paid for what it gives back of what enemies took, at each one's
+        // level (pay_heal: 4.5; a quarter on yourself, the owner's call,
+        // 2026-12-21; nothing for your own hurt, an ally's or a fall's).
         for (const auto& [who, amount] : healed_who) {
             double counted = 0;
             const double h = heal(*who, amount, &counted);
-            healed += h;
-            healed_for_xp += doctor && who == &client ? counted * self_heal_share : counted;
+            pay_heal(client, profession, *who, counted);
+            if (conquest_ && who != &client) client.match_damage += h;  // (healing takes part: took_part)
             if (lingering) {
                 TimedEffect e{"doc_lingering_bacta", "Lingering Bacta", me, 10, 10, {}};
                 e.heal_per_second = 12;
@@ -1185,25 +1313,20 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             }
             if (h > 0 && who != &client) notify(who->entity, std::format("{} healed you (+{})", client.name, int(h)));
         }
-        const double ability_xp = doctor && t == &client ? double(a.xp) * self_heal_share : double(a.xp);
-        earn_specialist_xp(client, profession,
-                           healed <= 0         ? int64_t(ability_xp / 4)
-                           : healed_for_xp > 0 ? int64_t(ability_xp + healed_for_xp * 1.6)
-                                               : xp_floor(int64_t(ability_xp)));
         return true;
     }
     case AbilityEffect::blind: {
         // A flashbang (a Smuggler's): enemy players near see white, no HUD. No slow.
-        int blinded = 0;
+        std::vector<uint32_t> blinded;
         for (const uint32_t e : enemies_near(point, std::max(0.5, a.radius))) {
             if (Client* c = find(e)) {
                 give_effect(*c, {a.id, a.name, me, std::max(0.5, a.duration), std::max(0.5, a.duration), {}, 0, 0,
                                  DamageType::bio, uint16_t(effect_flag::debuff | effect_flag::blinded)});
-                ++blinded;
+                blinded.push_back(e);
             }
         }
         explosions_.push_back({me, net::droid_explosion_weapon, point, {0, 1, 0}, float(std::max(1.0, a.radius))});
-        earn_specialist_xp(client, profession, blinded ? a.xp * std::min(blinded, 4) : a.xp / 4);
+        pay_enemies(client, a, blinded);
         return true;
     }
     case AbilityEffect::heal_area: {
@@ -1212,12 +1335,12 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             notify(client.entity, "No one there is hurt");
             return false;
         }
-        double counted = 0;
         for (Client* t : near) {
-            heal(*t, a.amount, &counted);
+            double counted = 0;
+            const double h = heal(*t, a.amount, &counted);
+            pay_heal(client, profession, *t, counted);  // (what enemies took teaches: 4.5)
+            if (conquest_ && t != &client) client.match_damage += h;  // (healing takes part: took_part)
         }
-        // (Only health enemies took teaches: docs/XP_BALANCE.md, Doctor.)
-        earn_specialist_xp(client, profession, counted > 0 ? a.xp + int64_t(counted * 1.6) : xp_floor(a.xp));
         return true;
     }
     case AbilityEffect::damage_area: {
@@ -1235,7 +1358,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             }
         }
         explosions_.push_back({me, net::droid_explosion_weapon, point, {0, 1, 0}, float(std::max(1.0, a.radius))});
-        earn_specialist_xp(client, profession, hit.empty() ? a.xp / 4 : a.xp * int64_t(std::min<size_t>(hit.size(), 4)));
+        pay_enemies(client, a, hit);
         return true;
     }
     case AbilityEffect::hazard: {
@@ -1250,7 +1373,13 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         h.damage_type = a.damage_type;
         h.kind = a.amount > 0 ? std::string(damage_type_name(a.damage_type)) : "smoke";
         hazards_.push_back(h);
-        earn_specialist_xp(client, profession, a.xp);
+        // (4.5: a cloud that hurts, 1 u for each enemy in it in a fight;
+        // smoke, an escape: an enemy within 30 m, and you under fire.)
+        if (a.amount > 0) {
+            pay_enemies(client, a, enemies_near(point, h.radius));
+        } else {
+            pay_escape(client, a, 30.0, under_fire());
+        }
         return true;
     }
     case AbilityEffect::cleanse: {
@@ -1263,14 +1392,21 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             if (t == nullptr || t->life != Life::alive || !in_reach(t->state.position)) t = &client;
             targets.push_back(t);
         }
-        bool had = false;
+        std::vector<Client*> freed;
         for (Client* t : targets) {
-            had |= has_effect_flag(t->spec.effects, effect_flag::debuff);
+            if (has_effect_flag(t->spec.effects, effect_flag::debuff)) freed.push_back(t);
             if (remove_effects(t->spec.effects, effect_flag::debuff)) refresh_effect_gear(*t);
             ++t->spec.revision;
             t->spec.sync_tick = 0;
         }
-        earn_specialist_xp(client, profession, had ? a.xp : a.xp / 4);
+        // (4.5: only with something to remove, 1 u for each one freed, at
+        // their level, a quarter yourself, up to use_most_enemies.)
+        int paid = 0;
+        for (Client* t : freed) {
+            if (paid >= use_most_enemies || !fresh_use(client, a.id, t->entity)) continue;
+            ++paid;
+            pay_use(client, profession, t == &client ? 0.25 : 1.0, combat_level_of(*t));
+        }
         return true;
     }
     case AbilityEffect::revive: {
@@ -1299,7 +1435,8 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         t->state.velocity = {};
         t->wants_spawn.reset();
         notify(t->entity, std::format("{} brought you back!", client.name));
-        earn_specialist_xp(client, profession, a.xp);
+        // (4.5: a full bar's healing, for one whose wounds were enemies'.)
+        if (t->enemy_hurt > 0) pay_use(client, profession, 4.0, combat_level_of(*t));
         return true;
     }
     case AbilityEffect::cloak: {
@@ -1307,7 +1444,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         e.flags |= effect_flag::cloaked;
         give_effect(client, std::move(e));
         std::erase_if(marks_, [&](const Mark& m) { return m.entity == me; });
-        earn_specialist_xp(client, profession, a.xp);
+        pay_escape(client, a, 30.0, true);  // (4.5: an enemy within 30 m)
         return true;
     }
     case AbilityEffect::mark: {
@@ -1329,7 +1466,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 npc_effects_.push_back({target, a.id, std::max(0.5, a.duration), 1, 0, a.damage_type, me, false, taken});
             }
         }
-        earn_specialist_xp(client, profession, a.xp);
+        pay_enemies(client, a, {target});
         return true;
     }
     case AbilityEffect::snare: {
@@ -1348,7 +1485,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             snare_npc(target, std::max(0.5, a.duration), modifier_multiply(a.modifiers, Stat::run_speed),
                       std::max(0.0, a.amount), false);
         }
-        earn_specialist_xp(client, profession, a.xp);
+        pay_enemies(client, a, {target}, a.amount > 0);  // (a toxin's harm)
         return true;
     }
     case AbilityEffect::jump: {
@@ -1359,7 +1496,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         s.velocity.y = a.amount;
         s.grounded = false;
         set_state(me, s);
-        earn_specialist_xp(client, profession, a.xp);
+        pay_escape(client, a, 30.0, under_fire());
         return true;
     }
     case AbilityEffect::deploy: {
@@ -1386,19 +1523,18 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         d.remaining = std::max(1.0, a.duration);
         if (a.deploy == DeployKind::sensor && granted(client, "ranger", "scout_leader")) d.remaining *= 2;  // (a Ranger's 85)
         d.amount = a.amount;
-        deployables_.push_back(d);
-        earn_specialist_xp(client, profession, a.xp);
+        deployables_.push_back(d);  // (paid for what it does: 4.5, update_specialists)
         return true;
     }
     case AbilityEffect::strike:
-        strikes_.push_back({me, team, point, std::max(1.0, a.radius), a.amount, a.damage_type, std::max(0.5, a.delay)});
-        earn_specialist_xp(client, profession, a.xp);
+        strikes_.push_back(
+            {me, team, point, std::max(1.0, a.radius), a.amount, a.damage_type, std::max(0.5, a.delay), a.id});
         return true;
     case AbilityEffect::supply:
-        spawn_pickup(PickupKind::health_large, point + Vec3{0.8, 0.3, 0});
-        spawn_pickup(PickupKind::ammo, point + Vec3{-0.8, 0.3, 0});
-        spawn_pickup(PickupKind::ammo, point + Vec3{0, 0.3, 0.8});
-        earn_specialist_xp(client, profession, a.xp);
+        // (Paid as allies take them: 4.5, advance_pickups.)
+        spawn_pickup(PickupKind::health_large, point + Vec3{0.8, 0.3, 0}, me, profession);
+        spawn_pickup(PickupKind::ammo, point + Vec3{-0.8, 0.3, 0}, me, profession);
+        spawn_pickup(PickupKind::ammo, point + Vec3{0, 0.3, 0.8}, me, profession);
         return true;
     case AbilityEffect::vehicle_repair: {
         // (The one it drives: state.vehicle is its class.)
@@ -1414,8 +1550,12 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             notify(client.entity, "Your vehicle isn't damaged");
             return false;
         }
+        const double was = v.health;
         v.health = std::min(top, v.health + top * std::clamp(a.amount, 0.0, 1.0));
-        earn_specialist_xp(client, profession, a.xp);
+        // (4.5: 2 u for each full hull bar restored under fire, at the Pilot's level.)
+        if (under_fire() || enemy_within(client, from, 150.0) != 0) {
+            pay_use(client, profession, 2.0 * (v.health - was) / top, specialist_level(client, profession));
+        }
         return true;
     }
     case AbilityEffect::vehicle_guard: {
@@ -1425,20 +1565,20 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         // (Carried in heal_per_second: the share of damage the vehicle still takes.)
         e.heal_per_second = std::clamp(a.amount > 0 ? a.amount : 0.5, 0.1, 1.0);
         give_effect(client, std::move(e));
-        earn_specialist_xp(client, profession, a.xp);
+        pay_escape(client, a, 150.0, under_fire());  // (4.5: Evasive, under fire)
         return true;
     }
     case AbilityEffect::vehicle_boost: {
         // (Its modifiers reach the client's own prediction as the effects' gear.)
         give_effect(client, buff_effect());
-        earn_specialist_xp(client, profession, a.xp);
+        pay_escape(client, a, 150.0, under_fire());
         return true;
     }
     case AbilityEffect::vehicle_flare: {
         TimedEffect e = buff_effect();
         e.flags |= effect_flag::vehicle_flare;
         give_effect(client, std::move(e));
-        earn_specialist_xp(client, profession, a.xp);
+        pay_escape(client, a, 150.0, under_fire());  // (4.5: Flares, under fire or locked)
         return true;
     }
     case AbilityEffect::companion_repair:
@@ -1446,6 +1586,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         // Every one fielded of its kind (two with a Creature Handler's The Pack).
         const bool for_droids = profession == "droid_operations";
         bool any = false, other_kind = false, reached = false, mended = false;
+        std::vector<std::pair<int, double>> paid;  // (each one's level, and its units: 4.5)
         for (ActiveCompanion& c : companions_) {
             Npc* npc = c.owner == me ? find_npc(c.entity) : nullptr;
             if (npc == nullptr || npc->life != Life::alive) continue;
@@ -1455,13 +1596,19 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 continue;
             }
             any = true;
+            const bool fighting = in_combat(client) || (npc->last_damaged_tick != 0 && double(tick_ - npc->last_damaged_tick) <=
+                                                                                         out_of_combat_delay * config_.tick_rate);
             if (a.effect == AbilityEffect::companion_repair) {
                 if (!in_reach(npc->state.position)) continue;
                 reached = true;
                 mended |= npc->health < npc->max_health;
+                const double was = npc->health;
                 npc->health = std::min(npc->max_health, npc->health + npc->max_health * std::clamp(a.amount, 0.0, 1.0));
+                // (4.5: 2 u for each full bar restored in a fight.)
+                if (fighting && npc->max_health > 0) paid.emplace_back(npc->level, 2.0 * (npc->health - was) / npc->max_health);
             } else {
                 reached = true;
+                if (fighting) paid.emplace_back(npc->level, 0.5);  // (4.5: as an order reaching an ally in a fight)
                 // (A Droid Operator's Combat Programming: twice as long.)
                 const bool programmed = for_droids && granted(client, "droid_operations", "combat_programming");
                 c.overcharge = std::max(1.0, a.duration) * (programmed ? 2.0 : 1.0);
@@ -1480,21 +1627,21 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             notify(client.entity, "Your companion isn't hurt");
             return false;
         }
-        earn_specialist_xp(client, profession, a.xp);
+        for (const auto& [level, units] : paid) pay_use(client, profession, units, level);
         return true;
     }
     case AbilityEffect::companion_self_destruct: {
         // A Droid Operator's droids blow up where they stand, then go back to
         // the datapad with the wait of one destroyed.
         std::vector<uint64_t> gone;
-        size_t hits = 0;
+        std::vector<uint32_t> hits;
         for (const ActiveCompanion& c : companions_) {
             const Npc* npc = c.owner == me ? find_npc(c.entity) : nullptr;
             if (npc == nullptr || npc->life != Life::alive || !c.template_id.starts_with("droid_")) continue;
             const Vec3 at = npc->state.position;
             const std::vector<uint32_t> hit = enemies_near(at, std::max(0.5, a.radius));
             for (const uint32_t e : hit) hurt(e, a.amount, a.damage_type);
-            hits += hit.size();
+            hits.insert(hits.end(), hit.begin(), hit.end());
             explosions_.push_back({me, net::droid_explosion_weapon, at, {0, 1, 0}, float(std::max(1.0, a.radius))});
             gone.push_back(c.record);
         }
@@ -1504,7 +1651,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         for (const uint64_t record : gone) dismiss_one(client, record);
         client.spec.companion_cooldown = std::max(client.spec.companion_cooldown, companion_death_wait(client, true));
-        earn_specialist_xp(client, profession, hits == 0 ? a.xp / 4 : a.xp * int64_t(std::min<size_t>(hits, 4)));
+        pay_enemies(client, a, hits);
         return true;
     }
     case AbilityEffect::perform:
@@ -1531,6 +1678,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         return true;
     case AbilityEffect::track: {
         int found = 0;
+        std::vector<uint32_t> trails;
         for (const Npc& n : npcs_) {
             if (n.actor_kind == 2 && !n.hidden && n.life == Life::alive &&
                 flat_distance(n.state.position, from) <= a.radius) {
@@ -1544,14 +1692,16 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                     mark_entity(n.entity, -2, me, a.duration, net::FieldMark::tracked);
                 }
                 ++found;
+                trails.push_back(n.entity);
             }
         }
         notify(client.entity, found ? std::format("You pick up {} trail(s)", found) : "No tracks here");
-        earn_specialist_xp(client, profession, found ? a.xp + std::min(found, 10) * 32 : a.xp / 4);
+        pay_found(client, a, trails);
         return true;
     }
     case AbilityEffect::seeker: {
         int found = 0;
+        std::vector<uint32_t> sought;
         for (Job& j : client.jobs) {
             if (j.target_entity == 0) continue;
             if (const auto p = position_of(j.target_entity)) {
@@ -1563,6 +1713,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 }
                 mark_entity(j.target_entity, -2, me, a.duration, net::FieldMark::bounty);
                 ++found;
+                sought.push_back(j.target_entity);
             }
         }
         if (found == 0) {
@@ -1571,7 +1722,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         ++client.quest_rev;
         client.quest_sync_tick = 0;
-        earn_specialist_xp(client, profession, a.xp);
+        pay_found(client, a, sought);
         return true;
     }
     case AbilityEffect::hvt: {
@@ -1585,7 +1736,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         mark_entity(best->entity, team, me, a.duration, net::FieldMark::marked);
         notify(client.entity, std::format("HVT spotted: {}", best->name));
-        earn_specialist_xp(client, profession, a.xp);
+        pay_found(client, a, {best->entity});
         return true;
     }
     case AbilityEffect::tranquilize: {
@@ -1596,7 +1747,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             return false;
         }
         snare_npc(target, std::max(1.0, a.duration), modifier_multiply(a.modifiers, Stat::run_speed), 0, true);
-        earn_specialist_xp(client, profession, a.xp);
+        pay_enemies(client, a, {target});
         return true;
     }
     case AbilityEffect::force_push:
@@ -1611,7 +1762,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             events_.push_back({net::CombatEvent::force, me, e,
                                float(pull ? net::ForcePower::pull : net::ForcePower::push)});
         }
-        earn_specialist_xp(client, profession, touched.empty() ? a.xp / 4 : a.xp * int64_t(touched.size()));
+        pay_enemies(client, a, touched);  // (at the Force's half: pay_use)
         return true;
     }
     case AbilityEffect::saber_throw: {
@@ -1873,7 +2024,12 @@ void GameServer::end_held_power(Client& client, std::string_view why) {
             if (n->life == Life::alive) n->state.stagger = std::max(n->state.stagger, 0.5f);
         }
     }
-    if (a != nullptr) earn_specialist_xp(client, a->profession, spec.held_touched ? a->xp : a->xp / 4);
+    // (4.5, at the Force's half: the one it held, or the nearest enemy
+    // lightning reached, in a fight, once in use_repeat_seconds.)
+    if (a != nullptr && spec.held_touched) {
+        const uint32_t whom = spec.held_target != 0 ? spec.held_target : enemy_within(client, client.state.position, a->range);
+        pay_enemies(client, *a, {whom});
+    }
     spec.held.clear();
     spec.held_target = 0;
     client.action_until = std::min(client.action_until, now_);
@@ -1953,7 +2109,7 @@ void GameServer::end_saber_throw(Client& client) {
     if (spec.thrown_bolt == 0) return;
     std::erase_if(bolts_, [&](const Bolt& b) { return b.id == spec.thrown_bolt; });
     if (const AbilityDef* a = config_.specialists != nullptr ? config_.specialists->ability(spec.thrown) : nullptr) {
-        earn_specialist_xp(client, a->profession, spec.thrown_hit.empty() ? a->xp / 4 : a->xp * int64_t(spec.thrown_hit.size()));
+        pay_enemies(client, *a, spec.thrown_hit);  // (4.5, at the Force's half; its kills a weapon's)
     }
     spec.thrown_bolt = 0;
     spec.thrown.clear();
@@ -2624,11 +2780,10 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
         give_effect(*hunter, {"bh_clean_getaway", "Clean Getaway", hunter->entity, 4, 4, {{Stat::run_speed, 0, 1.2}}});
         hunter->shield_recharge_timer = 0;
     }
-    // A kill from a vehicle: Pilot experience (anyone's; a player's, in a match:
-    // 80 at the match's x5 and its BattlePace, x2.5, until 2026-12-22), and a
+    // A kill from a vehicle is Pilot's (credit_profession: 3 u in a battle, as
+    // anyone's; until 2026-12-22 a player's paid Pilot 1,000 more here), and a
     // Pilot's Ace patches the hull.
     if (hunter->state.vehicle >= 0) {
-        if (!npc && conquest_) earn_specialist_xp(*hunter, "pilot", 1000);
         if (granted(*hunter, "pilot", "ace")) {
             const auto classes = vehicle_classes();
             if (Vehicle* v = vehicle_of(hunter->entity); v != nullptr && size_t(v->cls) < classes.size()) {
@@ -2637,13 +2792,19 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
             }
         }
     }
-    // A kill on a marked enemy: the marker's too.
+    // A kill on a marked enemy: a quarter of its experience to whoever marked
+    // it (docs/XP_BALANCE.md 4.5, Squad Leader's spotter marks), once each: an
+    // NPC's kill experience, a player's a battle's 3 u at their level.
+    std::vector<uint32_t> spotters;
     for (const Mark& m : marks_) {
-        if (m.entity == victim && m.owner != killer && m.kind == net::FieldMark::marked) {
-            if (Client* marker = find(m.owner)) {
-                const char* profession = specialist_level(*marker, "squad_leader") > 0 ? "squad_leader" : "bounty_hunter";
-                earn_specialist_xp(*marker, profession, 160);
-            }
+        if (m.entity != victim || m.owner == killer || m.kind != net::FieldMark::marked) continue;
+        if (std::ranges::find(spotters, m.owner) != spotters.end()) continue;
+        spotters.push_back(m.owner);
+        if (Client* marker = find(m.owner)) {
+            const char* profession = specialist_level(*marker, "squad_leader") > 0 ? "squad_leader" : "bounty_hunter";
+            const int level = std::max(1, fight_level(victim));
+            const int64_t kill = npc ? (npc_kill_xp ? npc_kill_xp(victim) : level_unit_xp(level)) : 3 * level_unit_xp(level);
+            earn_specialist_xp(*marker, profession, std::max<int64_t>(1, kill / 4), level);
         }
     }
     // A mark or a hunt's quarry: the job done, paid.
@@ -2933,13 +3094,23 @@ void GameServer::update_specialists(double dt) {
         case DeployKind::camp:
         case DeployKind::rest:
         case DeployKind::barricade: {
-            double healed = 0;
+            // Its healing paid at 4.5's rate, owed till whole: at each one's
+            // level, the gap taken here.
+            const AbilityDef* aura = book->ability(d.ability);
+            const std::string aura_profession =
+                aura ? aura->profession : d.ability.starts_with("arch_") ? "architect" : "doctor";
+            const int aura_level = specialist_level(*owner, aura_profession);
             // A barricade's (or a Fortified camp's) cover, kept on your side there.
             const bool cover_pulse = d.cover > 0 && d.pulse <= 0;
             if (cover_pulse) d.pulse = 1.0;
             for (Client& c : clients_) {
                 if (c.life == Life::alive && friendly(c) && flat_distance(c.state.position, d.position) <= d.radius) {
-                    if (d.amount > 0) heal(c, d.amount * dt, &healed);  // (what enemies took: what teaches)
+                    if (d.amount > 0) {
+                        double counted = 0;
+                        heal(c, d.amount * dt, &counted);  // (what enemies took: what teaches)
+                        const int at = std::max(1, combat_level_of(c));
+                        d.owed += heal_units(*owner, c, counted) * double(level_unit_xp(at)) * level_gap_share(aura_level, at);
+                    }
                     if (cover_pulse) {
                         TimedEffect e;
                         e.id = std::string(structure_cover_effect);
@@ -2953,10 +3124,11 @@ void GameServer::update_specialists(double dt) {
                     if (d.kind == DeployKind::camp && c.switching_to >= 0) c.switch_remaining = std::min(c.switch_remaining, 0.5);
                 }
             }
-            if (healed > 0 && tick_ % 30 == 0) {
+            if (d.owed >= 1 && tick_ % 30 == 0) {
                 if (Client* o = find(d.owner)) {
-                    const AbilityDef* a = book->ability(d.ability);
-                    earn_specialist_xp(*o, a ? a->profession : d.ability.starts_with("arch_") ? "architect" : "doctor", 32);
+                    const auto xp = int64_t(d.owed);
+                    d.owed -= double(xp);
+                    earn_specialist_xp(*o, aura_profession, xp);  // (the gap's in already)
                 }
             }
             break;
@@ -2985,10 +3157,22 @@ void GameServer::update_specialists(double dt) {
             if (d.pulse <= 0) {
                 d.pulse = 1.0;
                 Client* o = find(d.owner);
+                // (4.5: 0.25 u for each enemy it finds, at its level, up to
+                // use_most_enemies a sensor.)
+                const AbilityDef* a = book->ability(d.ability);
+                const auto spotted = [&](uint32_t e) {
+                    if (o == nullptr || a == nullptr || d.found.size() >= size_t(use_most_enemies) ||
+                        std::ranges::find(d.found, e) != d.found.end()) {
+                        return;
+                    }
+                    d.found.push_back(e);
+                    pay_use(*o, a->profession, 0.25, fight_level(e));
+                };
                 for (const Client& c : clients_) {
                     if (c.life == Life::alive && flat_distance(c.state.position, d.position) <= d.radius && o &&
                         is_enemy(*o, c.entity)) {
                         mark_entity(c.entity, d.team, d.owner, 1.5, net::FieldMark::marked);
+                        spotted(c.entity);
                     }
                 }
                 if (!conquest_) {
@@ -2996,6 +3180,7 @@ void GameServer::update_specialists(double dt) {
                         if (n.actor_kind == 3 && !n.hidden && n.life == Life::alive &&
                             flat_distance(n.state.position, d.position) <= d.radius) {
                             mark_entity(n.entity, d.team, d.owner, 1.5, net::FieldMark::marked);
+                            spotted(n.entity);
                         }
                     }
                 }
@@ -3045,7 +3230,8 @@ void GameServer::update_specialists(double dt) {
                                         DamageType::ballistic, d.owner, false});
             }
             mark_entity(caught, d.team, d.owner, 5, net::FieldMark::marked);
-            if (o) earn_specialist_xp(*o, a ? a->profession : "ranger", a ? a->xp : 320);
+            // (4.5: 1 u for the enemy it caught, at its level.)
+            if (o && a && fresh_use(*o, a->id, caught)) pay_use(*o, a->profession, 1.0, fight_level(caught));
             break;
         }
         case DeployKind::spawn_beacon:
@@ -3082,18 +3268,23 @@ void GameServer::update_specialists(double dt) {
         Client* owner = find(s.owner);
         explosions_.push_back({s.owner, net::droid_explosion_weapon, s.position, {0, 1, 0}, float(s.radius)});
         if (owner == nullptr) continue;
+        std::vector<uint32_t> hit;
         for (Client& c : clients_) {
             const double d = flat_distance(c.state.position, s.position);
             if (c.life == Life::alive && d <= s.radius && is_enemy(*owner, c.entity)) {
                 damage(c, s.damage * (1 - 0.5 * d / s.radius), s.damage_type, s.owner);
+                hit.push_back(c.entity);
             }
         }
         for (Npc& n : npcs_) {
             const double d = flat_distance(n.state.position, s.position);
             if (n.actor_kind >= 2 && !n.hidden && n.life == Life::alive && d <= s.radius && is_enemy(*owner, n.entity)) {
                 damage_npc(n, s.damage * (1 - 0.5 * d / s.radius), s.damage_type, s.owner);
+                hit.push_back(n.entity);
             }
         }
+        // (4.5: 1 u for each enemy it hit, up to use_most_enemies.)
+        if (const AbilityDef* a = book->ability(s.ability)) pay_enemies(*owner, *a, hit);
     }
     std::erase_if(strikes_, [](const PendingStrike& s) { return s.remaining <= 0; });
 
@@ -3142,6 +3333,12 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         client.offers.push_back(q.id);
         client.job_offers.push_back(std::move(j));
     };
+    // Experience in level-appropriate kills (u) at a mission's level, and a
+    // distance's share by mount time: 1.25 u a minute at 25 m/s (two minutes
+    // of typical grinding are 2.5 u; docs/XP_BALANCE.md 4.4).
+    const auto units_xp = [](double units, int at) { return int64_t(std::llround(units * double(level_unit_xp(at)))); };
+    const auto travel_xp = [&](double metres, int at) { return units_xp(1.25 * metres / (25.0 * 60.0), at); };
+    const auto mission_at = [&](const char* profession) { return mission_level(std::max(1, specialist_level(client, profession))); };
     const auto step = [](QuestStepKind kind, std::string text, std::optional<Vec3> where, double radius, int count = 1) {
         QuestStep s;
         s.kind = kind;
@@ -3155,7 +3352,10 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         // Marks of their own, out in the wilds, as tough as the hunter is
         // seasoned (a tier every 25 levels); they spawn when one is taken.
         const int tier = std::clamp(1 + specialist_level(client, "bounty_hunter") / 25, 1, 5);
+        const int mark_level = mission_at("bounty_hunter");
         const auto mark = [&](int mark_tier, int guards, int64_t pay_times) {
+            const bool big = pay_times > 1;
+            const int lv = big ? std::min(mark_level + 1, profession_max_level) : mark_level;
             const auto spot = bounty_spot(at);
             if (!spot) return;
             Job j;
@@ -3172,8 +3372,10 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.steps = {step(QuestStepKind::kill, "Bring in " + j.target_name, *spot, 0)};
             j.quest.steps[0].target = j.target_name;
             j.quest.reward.credits = job_reward(j.kind, mark_tier, flat_distance(*spot, at)) * pay_times;
-            j.quest.reward.experience = 1920 + mark_tier * 640;
-            offer(std::move(j));
+            // 1.25x what it takes to collect: the mark (an elite: 3 kills) and
+            // its gang; Big Game's 1.5x that, a level higher (Part 8).
+            j.quest.reward.experience = units_xp(1.25 * double(3 + guards) * (big ? 1.5 : 1.0), lv);
+            offer(std::move(j), lv);
         };
         for (int i = 0; i < 3; ++i) mark(tier, 2, 1);
         if (granted(client, "bounty_hunter", "big_game")) mark(tier + 1, 3, 2);  // Big Game: harder, double pay
@@ -3196,8 +3398,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                   other.state.position, 0)};
             j.quest.steps[0].target = other.name;
             j.quest.reward.credits = pvp_bounty_base + posted;
-            j.quest.reward.experience = 6400;
-            offer(std::move(j));
+            j.quest.reward.experience = units_xp(3.0, combat_level_of(other));  // (3 u at the mark's level)
+            offer(std::move(j), combat_level_of(other));
             if (++players >= 4) break;
         }
         // Contraband: the underworld's work, at bounty terminals (not the
@@ -3224,8 +3426,10 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                           cargo, int(std::lround(flat_distance(p, at) / 10) * 10));
             j.quest.steps = {step(QuestStepKind::go_to, std::format("Carry the {} to the drop point", cargo), p, j.radius)};
             j.quest.reward.credits = job_reward(j.kind, 1, flat_distance(p, at));
-            j.quest.reward.experience = 2880;
-            offer(std::move(j));
+            const int run_level = mission_at("smuggler");
+            const bool no_ambush = granted(client, "smuggler", "hidden_compartments");
+            j.quest.reward.experience = (no_ambush ? 0 : units_xp(1.5 * 5.0, run_level)) + travel_xp(flat_distance(p, at), run_level);
+            offer(std::move(j), run_level);
         }
     } else if (t.kind == "scout") {
         // Hunts: a named beast out in the wilds (it's somewhere within 100 m
@@ -3233,8 +3437,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         // seasoned: an elite of their Ranger level, not their combat level
         // (bug report 170; spawn_quarry, quarry_elite_health). The pay's tier
         // is a tier every 25 Ranger levels, as before.
-        const int ranger = std::max(1, specialist_level(client, "ranger"));
-        const int tier = std::clamp(1 + ranger / 25, 1, 5);
+        const int ranger = mission_at("ranger");
+        const int tier = std::clamp(1 + std::max(1, specialist_level(client, "ranger")) / 25, 1, 5);
         for (int i = 0; i < 2; ++i) {
             const auto spot = bounty_spot(at);
             if (!spot) continue;
@@ -3252,7 +3456,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.steps = {step(QuestStepKind::kill, "Track down and kill " + j.target_name, *spot, j.radius)};
             j.quest.steps[0].target = j.target_name;
             j.quest.reward.credits = job_reward(JobKind::npc_mark, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 2240 + tier * 640;
+            j.quest.reward.experience = units_xp(2.0 * 3.0, ranger);  // (2x the quarry's 3 kills' worth)
             offer(std::move(j), ranger);
         }
     } else if (t.kind == "entertainer") {
@@ -3461,9 +3665,10 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                 j.quest.steps = {step(QuestStepKind::event, std::format("Carry {} to {}", o.what, where), j.waypoint,
                                       j.radius, int(j.needed))};
                 j.quest.reward.credits = job_reward(j.kind, tier, d) * count;
-                // (The distance's share: 8 for every 20 metres, half the credits'
-                // metre in 10 since 2026-12-21, as crafting's experience was halved.)
-                j.quest.reward.experience = s.base_xp * count + int64_t(d * 0.4);
+                // (The distance's share by mount time, at the crafter's level in
+                // the planet's band: docs/XP_BALANCE.md 4.4. Until 2026-12-22, 8
+                // for every 20 metres.)
+                j.quest.reward.experience = s.base_xp * count + travel_xp(d, mission_at(s.profession.c_str()));
                 offer(std::move(j));
             }
         }
@@ -3535,8 +3740,9 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             salvage.spots = {*spot};
             j.quest.steps = {guards, salvage};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 2240 + 800 * tier;
-            offer(std::move(j));
+            const int wreck_level = mission_at("salvaging");
+            j.quest.reward.experience = units_xp(1.5 * double(3 + j.guards), wreck_level) + 10 * (78 + 65);
+            offer(std::move(j), wreck_level);
         }
         // A harvest mission (Foraging): so much of one organic, harvested from
         // here on, brought back here.
@@ -3577,6 +3783,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         }
         const bool imperial = t.kind == "imperial";
         const int tier = std::clamp(1 + level / 25, 1, 5);
+        const int orders_level = mission_level(level);
         if (const auto spot = bounty_spot(at)) {
             Job j;
             j.kind = JobKind::faction_destroy;
@@ -3592,8 +3799,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.steps = {step(QuestStepKind::kill, "Destroy " + j.target_name, *spot, 30, j.guards + 1)};
             j.quest.steps[0].target = j.target_name;
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 2400 + 800 * tier;
-            offer(std::move(j));
+            j.quest.reward.experience = units_xp(0.25 * double(j.guards + 1), orders_level);  // (a quarter of the squad's)
+            offer(std::move(j), orders_level);
         }
         if (const auto spot = bounty_spot(at)) {
             Job j;
@@ -3608,8 +3815,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.summary = "Reach the site at the waypoint and hold it for 10 seconds.";
             j.quest.steps = {step(QuestStepKind::event, "Hold the site (seconds)", *spot, j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 1600 + 480 * tier;
-            offer(std::move(j));
+            j.quest.reward.experience = units_xp(2.5, orders_level);  // (two minutes' grinding)
+            offer(std::move(j), orders_level);
         }
         // Orders to the same side's terminal in another town.
         std::vector<const net::MissionTerminal*> others;
@@ -3635,8 +3842,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.summary = std::format("Carry a dispatch to {}.", where);
             j.quest.steps = {step(QuestStepKind::go_to, "Carry the dispatch to " + where, j.waypoint, j.radius)};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(o.position, t.position));
-            j.quest.reward.experience = 1280 + 320 * tier;
-            offer(std::move(j));
+            j.quest.reward.experience = units_xp(2.5, orders_level);  // (two minutes' grinding)
+            offer(std::move(j), orders_level);
         }
     }
     if (client.job_offers.size() == before) client.offer_note = std::format("{} has no work for you right now.", t.name);
@@ -3996,6 +4203,7 @@ bool GameServer::order_counts(const Client& client, const Job& j, const ItemInst
 void GameServer::pay_job(Client& client, Job& j) {
     int64_t reward = j.quest.reward.credits;
     int64_t xp = j.quest.reward.experience;
+    bool floored = false;  // (a repeat's floor, which the level gap doesn't cut again: 4.2)
     switch (j.kind) {
     case JobKind::contraband:
         if (granted(client, "smuggler", "smooth_talker")) reward += reward / 2;
@@ -4025,6 +4233,7 @@ void GameServer::pay_job(Client& client, Job& j) {
             collected[{client.character, mark_id}] = wall;
         } else {
             xp = xp_floor(xp);
+            floored = true;
             notify(client.entity, again ? std::format("You collected on {} less than a day ago: only what was posted", j.target_name)
                                         : std::format("{} opened to hunters too lately: only what was posted", j.target_name));
         }
@@ -4079,15 +4288,23 @@ void GameServer::pay_job(Client& client, Job& j) {
     }
     client.credits += reward;
     save_economy(client);
+    // The level gap at the mission's level (docs/XP_BALANCE.md 4.2), for the
+    // jobs sized by what they send you to defeat; gigs, orders, supply runs,
+    // surveys and harvests by their own (none yet).
+    const bool fights = j.kind == JobKind::npc_mark || j.kind == JobKind::pvp_mark || j.kind == JobKind::contraband ||
+                        j.kind == JobKind::track || j.kind == JobKind::salvage_site;
+    const int gap_level = fights && !floored ? j.quest.level : 0;
     std::string paid = std::format("+{} Cr", reward);
     if (j.profession.empty()) {
         // A faction mission's: standing with its side, and experience to the
         // loadout's professions (a quest's way).
         earn_faction_standing(client, j.item, faction_mission_points * std::max(1, j.tier));
-        award_xp(client.entity, xp);
+        client.experience += xp;
+        route_xp(client, xp, false, j.quest.level);  // (half each to weapon and armor, 4.4)
+        save_economy(client);
         paid += std::format(", +{} XP, {} standing", xp, j.item == "imperial" ? "Imperial" : "Rebel");
     } else {
-        earn_specialist_xp(client, j.profession, xp);
+        earn_specialist_xp(client, j.profession, xp, gap_level);
         const ProfessionDef* def = config_.professions ? config_.professions->find(j.profession) : nullptr;
         paid += std::format(", +{} {} XP", xp, def ? def->name : j.profession);
     }

@@ -85,7 +85,7 @@ public:
     // The schema version this build writes (PRAGMA user_version).
     // 11: profession experience times 8, for the 8x curve (2026-11-28):
     // everyone keeps the levels they had.
-    static constexpr int schema_version = 11;
+    static constexpr int schema_version = 12;
 
 private:
     void close();

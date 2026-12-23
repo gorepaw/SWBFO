@@ -70,6 +70,12 @@ GalaxyConfig load_galaxy(const std::filesystem::path& path) {
             }
             p.bake = path.parent_path() / *bake;
             p.hub = path.parent_path() / *hub;
+            if (const auto band = s.get("MissionBand")) {
+                std::istringstream in(*band);
+                if (!(in >> p.band_low >> p.band_high) || p.band_low < 1 || p.band_high < p.band_low || p.band_high > 100) {
+                    throw std::runtime_error(where + ": " + p.name + "'s MissionBand needs two levels, low to high, 1 to 100");
+                }
+            }
             galaxy.planets.push_back(std::move(p));
         } else if (s.name == "fare") {
             const std::string from = lower(s.get("From").value_or(""));
@@ -173,6 +179,7 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
             planet->hub = std::make_unique<Hub>(*planet->server, planet->port, *planet->world, std::move(hub), network);
             planet->hub->log = planet->server->log;
         }
+        planet->server->set_mission_band(planet->config.band_low, planet->config.band_high);
         planets_.push_back(std::move(planet));
     }
     // Every planet's starports, offered at every other planet's that has a route there.

@@ -346,6 +346,14 @@ void GameServer::sync_gadgets(Client& client) {
         ++client.spec.revision;
         client.spec.sync_tick = 0;
     }
+    // A stealth field near enemies (docs/XP_BALANCE.md 4.5): 1 u once in
+    // use_repeat_seconds while one's within 30 m, at its level.
+    if (cloaked && config_.professions != nullptr) {
+        if (const ProfessionDef* p = config_.professions->for_archetype(gadget->archetype)) {
+            const uint32_t e = enemy_within(client, client.state.position, 30.0);
+            if (e != 0 && fresh_use(client, "stealth_field", 0)) pay_use(client, p->id, 1.0, fight_level(e));
+        }
+    }
 }
 
 uint32_t GameServer::missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range) const {

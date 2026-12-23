@@ -962,6 +962,7 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     amount *= vehicle_damage_factor(v.driver);  // A Pilot's Evasive Maneuvers, Reactor Tuning, Armored Hull
     amount *= v.hull;                           // a speeder's grade and Reinforced Hulls
     amount = shield_vehicle(v, amount);         // a ship's shield first (docs/SHIPS.md)
+    const double hull_before = v.health;
     v.health = std::max(0.0, v.health - amount);
     events_.push_back({net::CombatEvent::hit, attacker, v.id, float(amount)});
     // Hurting a vehicle hurts its crew toward an assist (assists.h, bug
@@ -977,6 +978,16 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
             };
             crew_hurt(v.driver);
             for (const uint32_t g : v.gunners) crew_hurt(g);
+            // Heavy Weapons: 6 u for a vehicle's worth of hull dealt to the
+            // other side (docs/XP_BALANCE.md, Part 8: its chances are fewer).
+            const Client* rider = v.driver != 0 ? find(v.driver) : nullptr;
+            const int side = rider != nullptr ? rider->team : v.team;
+            if (Client* by = attacker != 0 ? find(attacker) : nullptr; by != nullptr && side >= 0 && !allied(by->team, side)) {
+                if (const std::string held = credit_profession(*by); held == "heavy_weapons") {
+                    const double dealt = std::min(amount, hull_before) / most;
+                    earn_profession_xp(*by, held, battle_units_xp(*by, held, battle_vehicle_damage_units * dealt));
+                }
+            }
         }
     }
     if (v.health > 0) {

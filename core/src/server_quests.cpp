@@ -247,7 +247,7 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             }
             client.credits += def->reward.credits;
             client.experience += def->reward.experience;
-            route_xp(client, def->reward.experience);
+            route_xp(client, def->reward.experience, false, def->level);  // (the level gap, 4.2)
             client.faction_points += int64_t(std::llround(double(def->reward.faction_points) * client.stats.faction_gain));
             save_economy(client);
             {

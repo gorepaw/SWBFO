@@ -1,5 +1,6 @@
 #include "swbfo/core/profession.h"
 
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -161,15 +162,19 @@ void ProfessionBook::parse(const Ini& ini, const std::string& where) {
             continue;  // before the first section
         }
         if (same(s.name, "curve")) {
-            curve_base_ = int64_t(s.number("Base", double(curve_base_)));
-            curve_per_level_ = int64_t(s.number("PerLevel", double(curve_per_level_)));
+            curve_.base = s.number("Base", curve_.base);
+            curve_.per_level = s.number("PerLevel", curve_.per_level);
+            curve_.square = s.number("Square", curve_.square);
+            curve_.doubles_from = s.number("DoublesFrom", curve_.doubles_from);
+            curve_.doubles_every = s.number("DoublesEvery", curve_.doubles_every);
             if (s.get("Pace") || s.get("BattlePace")) {
                 throw std::runtime_error(where + ": [curve] Pace and BattlePace are gone: every amount is written "
                                                  "as granted (docs/XP_BALANCE.md, 4.1)");
             }
-            if (curve_base_ <= 0 || curve_per_level_ < 0) {
-                throw std::runtime_error(where + ": [curve] needs Base > 0 and PerLevel >= 0");
+            if (curve_.base <= 0 || curve_.per_level < 0 || curve_.square < 0 || curve_.doubles_every < 0) {
+                throw std::runtime_error(where + ": [curve] needs Base > 0, and PerLevel, Square and DoublesEvery >= 0");
             }
+            fill_totals();
         } else if (same(s.name, "profession")) {
             ProfessionDef def;
             def.id = s.get("Id").value_or("");
@@ -398,15 +403,67 @@ const ProfessionDef* ProfessionBook::for_armor(std::string_view armor_class) con
     return nullptr;
 }
 
-int64_t ProfessionBook::xp_to_next(int level) const {
+int64_t XpCurve::step(int level) const {
     if (level >= profession_max_level) return 0;
-    return curve_base_ + curve_per_level_ * int64_t(std::max(0, level - 1));
+    const double l = double(std::max(1, level));
+    double xp = base + per_level * (l - 1.0) + square * l * l;
+    if (doubles_every > 0) xp += std::pow(2.0, (l - doubles_from) / doubles_every);
+    return int64_t(std::llround(xp));
+}
+
+int64_t XpCurve::total(int level) const {
+    level = std::clamp(level, 1, profession_max_level);
+    int64_t sum = 0;
+    for (int l = 1; l < level; ++l) sum += step(l);
+    return sum;
+}
+
+int64_t map_xp_level_for_level(int64_t xp, const XpCurve& from, const XpCurve& to) {
+    if (xp <= 0) return xp;
+    const int64_t from_top = from.total(profession_max_level);
+    const int64_t to_top = to.total(profession_max_level);
+    if (xp >= from_top) {
+        return to_top + int64_t(std::llround(double(xp - from_top) * double(to_top) / double(from_top)));
+    }
+    int level = 1;
+    while (level < profession_max_level && xp >= from.total(level + 1)) ++level;
+    const double share = double(xp - from.total(level)) / double(from.step(level));
+    // (Rounded down, so never into the next level.)
+    return to.total(level) + int64_t(std::floor(share * double(to.step(level))));
+}
+
+int64_t level_unit_xp(int level) {
+    const int l = std::clamp(level, 1, content_top_level);
+    return int64_t(std::llround(1.3 * (28.0 + 8.3 * double(l))));
+}
+
+double level_gap_share(int profession_level, int content_level) {
+    if (content_level <= 0) return 1.0;
+    const int gap = std::min(profession_level, content_top_level) - content_level;
+    return gap <= 5 ? 1.0 : std::max(0.1, 1.0 - 0.1 * double(gap - 5));
+}
+
+int64_t level_gap_xp(int64_t xp, int profession_level, int content_level) {
+    const double share = level_gap_share(profession_level, content_level);
+    if (xp <= 0 || share >= 1.0) return xp;
+    return std::max(xp_floor(xp), int64_t(std::llround(double(xp) * share)));
+}
+
+void ProfessionBook::fill_totals() {
+    int64_t sum = 0;
+    totals_[0] = 0;
+    for (int l = 1; l <= profession_max_level; ++l) {
+        totals_[size_t(l)] = sum;
+        sum += curve_.step(l);
+    }
+}
+
+int64_t ProfessionBook::xp_to_next(int level) const {
+    return curve_.step(level);
 }
 
 int64_t ProfessionBook::xp_for_level(int level) const {
-    level = std::clamp(level, 1, profession_max_level);
-    const int64_t steps = level - 1;  // levels gained from 1
-    return curve_base_ * steps + curve_per_level_ * steps * (steps - 1) / 2;
+    return totals_[size_t(std::clamp(level, 1, profession_max_level))];
 }
 
 int ProfessionBook::level_for(int64_t xp) const {
