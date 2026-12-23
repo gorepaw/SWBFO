@@ -39,7 +39,7 @@ SKIP_DIRS = pond.SOURCES[0][2]  # the folders under game/ that hold no game data
 # The kinds a player meets; every other kind is placement or engine detail.
 KINDS = {
     "item", "quest", "creature_type", "bandit_type", "loot_table",
-    "profession", "perk", "ability", "droid_module", "inspiration", "slice", "companion",
+    "profession", "perk", "ability", "droid_module", "inspiration", "slice", "companion", "companion_augment", "companion_perk",
     "schematic", "family", "resource", "class",
     "planet", "hub", "town", "fare",
     "vendor", "quartermaster", "offer", "sabacc_offer", "blueprint", "basic", "group",
@@ -443,6 +443,8 @@ def main():
     data = build(files, stats)
     if derive.EXPERIENCE:  # (the export's: How experience works)
         data["experience"] = derive.EXPERIENCE
+    if derive.COMPANIONS:  # (the export's: the Companions guide; the templates' stats are in each record's x)
+        data["companions"] = {k: v for k, v in derive.COMPANIONS.items() if k not in ("templates", "perks", "augments")}
     data["ref"] = ref
     data["built"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)

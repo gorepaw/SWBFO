@@ -12,7 +12,7 @@ const CATS = [
   ["Quests", ["quest", "npc"]],
   ["Creatures & enemies", ["creature_type", "bandit_type", "loot_table", "npc_special"]],
   ["Dungeons & heroics", ["instance", "encounter", "ward_type", "container"]],
-  ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion"]],
+  ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion", "companion_augment", "companion_perk"]],
   ["Crafting", ["schematic", "family", "resource", "class", "forge"]],
   ["Planets & places", ["planet", "town", "site", "zone", "fare"]],
   ["Vendors & quartermasters", ["vendor", "quartermaster", "blueprint", "offer", "sabacc_offer", "basic", "group"]],
@@ -22,13 +22,13 @@ const CATS = [
 // Pages that are not one kind's list.
 const GUIDES = [
   ["Themeparks", "#/themeparks"], ["Questlines", "#/questlines"], ["Dungeons & heroics", "#/dungeons"],
-  ["Landmarks", "#/k/site"], ["How experience works", "#/experience"], ["What changed", "#/changes"],
+  ["Landmarks", "#/k/site"], ["How experience works", "#/experience"], ["Companions", "#/companions"], ["What changed", "#/changes"],
 ];
 const KIND_HREF = { instance: "#/dungeons" };
 const LABEL = {
   item: "Items", quest: "Quests", creature_type: "Creatures", bandit_type: "Enemies", loot_table: "Loot tables",
   profession: "Professions", perk: "Perks", ability: "Abilities", inspiration: "Inspirations", slice: "Slices",
-  droid_module: "Droid modules", companion: "Companions & pets", schematic: "Schematics", family: "Schematic families",
+  droid_module: "Droid primary functions", companion: "Companions & pets", companion_augment: "Companion augments", companion_perk: "Companion perks", schematic: "Schematics", family: "Schematic families",
   resource: "Resources", class: "Resource classes", planet: "Planets", town: "Towns", hub: "Towns", fare: "Starship fares",
   vendor: "Vendors", quartermaster: "Quartermasters", blueprint: "Blueprints", offer: "Quartermaster wares",
   sabacc_offer: "Sabacc card offers", basic: "Basic blueprints", group: "Guild factions", structure: "Structures",
@@ -40,7 +40,7 @@ const LABEL = {
 const ONE = {
   item: "Item", quest: "Quest", creature_type: "Creature", bandit_type: "Enemy", loot_table: "Loot table",
   profession: "Profession", perk: "Perk", ability: "Ability", inspiration: "Inspiration", slice: "Slice",
-  droid_module: "Droid module", companion: "Companion", schematic: "Schematic", family: "Schematic family",
+  droid_module: "Droid primary function", companion: "Companion", companion_augment: "Companion augment", companion_perk: "Companion perk", schematic: "Schematic", family: "Schematic family",
   resource: "Resource", class: "Resource class", planet: "Planet", town: "Town", hub: "Town", fare: "Starship fare",
   vendor: "Vendor", quartermaster: "Quartermaster", blueprint: "Blueprint", offer: "Quartermaster wares",
   sabacc_offer: "Sabacc card offer", basic: "Basic blueprints", group: "Guild faction", structure: "Structure",
@@ -58,6 +58,9 @@ const BLURB = {
   bandit_type: "Gangs, guards and bosses, where they camp and what they drop.",
   loot_table: "What creatures and enemies leave behind.",
   profession: "What each profession does, its perks and abilities.",
+  companion: "Tamed and hatched creatures and assembled droids: their health and damage at each Mk.",
+  companion_augment: "Sidegrades a companion fits into its sockets.",
+  companion_perk: "The thirty perks a companion learns, three to choose from at each Mk.",
   schematic: "What crafters make, and from what.",
   planet: "The planets, their towns and what lives there.",
   town: "Towns, their trainers, vendors and services.",
@@ -97,7 +100,7 @@ const MONEY = new Set(["CostCredits", "SellValue", "Credits", "CreditsMin", "Cre
 const CHANCE = new Set(["GearChance", "JewelryChance", "Chance", "DropChance"]);
 // Free text: never read as references.
 const PROSE = new Set(["Description", "Text", "Summary", "Done", "Comm", "Detail", "Title", "Name", "Label", "Note", "BuffName", "Earns", "TimeoutText",
-  "StartText", "WinText", "FailText", "LockedText", "MissingText", "DamageText", "ImmuneHint", "Effect", "CaughtText", "HazardName"]);
+  "StartText", "WinText", "FailText", "LockedText", "MissingText", "DamageText", "ImmuneHint", "Effect", "CaughtText", "HazardName", "Support"]);
 const NOLINK = new Set(["Id", "Count", "Level", "Tier", "Health", "Damage", "Kind", "Slot", "Color", "Archetype", "HitType", "DamageType", "ArmorClass", "LevelBand"]);
 // Fields that name an NPC: linked to the NPC's page and town.
 const NPC_KEYS = new Set(["Giver", "Npc", "DoneFrom", "CommFrom"]);
@@ -1227,10 +1230,11 @@ function pgOther(r) {
 const PAGE_OF = {
   quest: pgQuest, item: pgItem, creature_type: pgCreature, bandit_type: pgCreature, loot_table: pgLoot, npc_special: pgSpecial,
   instance: pgInstance, encounter: pgEncounter, zone: pgZone, site: pgSite, planet: pgPlanet, town: pgTown, hub: pgTown, npc: pgNpc,
+  companion: pgCompanion, companion_augment: pgCompanionAugment, companion_perk: pgCompanionPerk,
   set: pgSet, dye: pgDye, forge: pgForge, city: pgCity, specialization: pgSpecialization, vehicle: pgVehicle, ward_type: pgWard, container: pgContainer,
 };
 // Kinds whose page already says it all: the raw fields go in a fold.
-const FOLD_DETAILS = new Set(["town", "hub", "planet", "item", "quest", "creature_type", "bandit_type", "instance", "encounter", "zone", "site", "set", "dye", "forge", "city", "specialization", "vehicle", "ward_type", "container", "npc", "loot_table"]);
+const FOLD_DETAILS = new Set(["companion", "companion_augment", "companion_perk", "town", "hub", "planet", "item", "quest", "creature_type", "bandit_type", "instance", "encounter", "zone", "site", "set", "dye", "forge", "city", "specialization", "vehicle", "ward_type", "container", "npc", "loot_table"]);
 const HIDE_DETAIL = new Set(["Id", "Name", "Title", "Description", "Summary", "Done", "Label", "Resist", "Modifier", "Buff", "Bonus", "Arrival", "Exit", "Room", "Sets", "Boss", "Ward"]);
 function fieldsTable(r, fields) {
   const m = new Map();
@@ -1382,6 +1386,146 @@ function viewExperience() {
       { label: "Kind", get: (p) => val(p, "Category") || "", fmt: (p) => esc(nice(val(p, "Category") || "")) },
       { label: "Learns from", get: (p) => val(p, "Earns") || "", fmt: (p) => esc(val(p, "Earns") || "") },
     ], profs, { sort: 1, limit: 80 }), profs.length) : "");
+}
+
+// ------------------------------------------------------------ companions
+// D.companions: swbfo_wiki_export's, from the game's own rules (core specialist.h): the Mk curve (level a Mk needs,
+// units to the next, health and damage scale), grades, leans, kill units by level gap, and the odds of grade and
+// sockets by source. Each companion's stats by Mk are in its record's x (derive.py).
+const odds = (v) => v ? `${num(v * 100, v < 0.1 ? 1 : 0)}%` : "–";
+const mult = (v) => `×${num(v, 3)}`;
+const mkName = (n) => n === 0 ? "Mk 0" : `Mk ${["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"][n] || n}`;
+function companionKinds() {
+  const list = byKind.get("companion") || [];
+  return { list, creatures: list.filter((c) => val(c, "Kind") !== "droid"), droids: list.filter((c) => val(c, "Kind") === "droid") };
+}
+function oddsTable(label, rows, C) {
+  const grades = (C.grades || []).map((g) => g.name);
+  return `<table class="wtable"><thead><tr><th>${esc(label)}</th>${grades.map((g) => `<th class="n">${esc(g)}</th>`).join("")}${[0, 1, 2, 3].map((n) => `<th class="n">${n} socket${n === 1 ? "" : "s"}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((x) => `<tr><td>${esc(x.label)}</td>${x.grade.map((v) => `<td class="n">${odds(v)}</td>`).join("")}${x.sockets.map((v) => `<td class="n">${odds(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+function viewCompanions() {
+  const C = D.companions;
+  const head = pageHead("Guides", "Companions", "How tamed and hatched creatures and assembled droids progress: Mk, grade, lean, sockets and augments, and a perk at every Mk.");
+  if (!C) return head + card("Not in this copy", `<p class="muted">This page's numbers come from the game when a release is built, and this copy of the wiki was built without them.</p>`);
+  const { list, creatures, droids } = companionKinds();
+  const marks = C.marks || [], top = marks[marks.length - 1] || {};
+  const step = marks[1] ? marks[1].level : 10;
+  const bestGrade = (C.grades || []).reduce((a, g) => Math.max(a, g.mult), 1);
+  const perks = (byKind.get("companion_perk") || []).slice().sort((a, b) => fnum(a, "Mk") - fnum(b, "Mk") || String(val(a, "Column")).localeCompare(String(val(b, "Column"))));
+  const augments = (byKind.get("companion_augment") || []).slice().sort((a, b) => fnum(a, "Level") - fnum(b, "Level") || cmpName(a, b));
+  const moduleRecs = (byKind.get("droid_module") || []).slice().sort((a, b) => fnum(a, "Level") - fnum(b, "Level") || cmpName(a, b));
+  const theme = ["Assault", "Guardian", "Cunning"];
+  const perkCell = (p) => p ? `${rlink(p)}<div class="muted">${esc(val(p, "Description") || "")}</div>${val(p, "Support") ? `<div class="faint">Support droid: ${esc(val(p, "Support"))}</div>` : ""}` : "";
+  const mkRows = [...new Set(perks.map((p) => fnum(p, "Mk")))];
+  const tiers = [...group(creatures, (c) => fnum(c, "Tier")).entries()].sort((a, b) => a[0] - b[0]).map(([tier, cs]) => ({
+    tier, n: cs.length, health: avg(cs.map((c) => fnum(c, "Health"))), dps: avg(cs.map((c) => c.x.Dps || 0)), matches: cs.filter((c) => c.x.Tactical === "yes").length,
+    level: Math.min(...cs.map((c) => fnum(c, "Level") || 1)),
+  }));
+  return head +
+    card("What a companion has", `<table class="wtable"><thead><tr><th>Layer</th><th>What it is</th><th>Set</th><th>Changes later</th></tr></thead><tbody>
+      <tr><td>Mk</td><td>${esc(marks[0] ? marks[0].name : "Mk 0")} to ${esc(top.name || "")}. Health, damage and healing from ×1 to ${mult(top.scale || 2)}, and a companion perk chosen at each Mk from I to X.</td><td>Starts at Mk 0</td><td>Earned by fighting with it out</td></tr>
+      <tr><td>Grade</td><td>Flawed to Exceptional: ${(C.grades || []).map((g) => `${esc(g.name)} ${mult(g.mult)}`).join(", ")}.</td><td>When tamed, hatched or built</td><td>Never</td></tr>
+      <tr><td>Lean</td><td>A small trade between stats: ${(C.leans || []).map((l) => esc(l.name)).join(", ")}.</td><td>At birth</td><td>Never</td></tr>
+      <tr><td>Sockets</td><td>0 to ${C.max_sockets} sockets for companion augments.</td><td>When tamed, hatched or built</td><td>Augments swap in and out</td></tr></tbody></table>
+      <p>A companion is a tamed or hatched creature (Creature Handler) or an assembled droid (Droid Operations). You find its kinds in the <a href="#/k/companion">companion list</a>.</p>`) +
+    card("Mk: the companion's level", `<ul class="xprules">
+      <li>Every new companion starts at Mk 0, however you got it. The only way up is fighting with it out: no crafted upgrades and no consumables.</li>
+      <li>A kill by the companion or its owner (or their group, in share range) while it is out counts 1 unit. A boss counts ${num(C.boss_units)} and a dungeon's boss ${num(C.dungeon_boss_units)}. A queued battle with it in the loadout's Companion Slot counts 1 a minute while it is alive, at most ${num(C.battle_units_max)}, paid at the end.</li>
+      <li>Foes below your combat level pay less (the table below), never under 10%. A lair or structure counts nothing. Two companions out, as The Pack or Droid Commander allow, each earn in full.</li>
+      <li>A Mk N companion needs Creature Handler (a creature) or Droid Operations (a droid) at level ${step} × N to field. The datapad refuses a companion above your level and says why, and a companion earns nothing toward a Mk you could not field.</li>
+      <li>The Mk stays with the companion when it is traded, so a raised companion is worth more. A buyer below its Mk cannot field it until they reach the level.</li>
+      <li>Handling levels do not scale a companion any more. Its health, damage and healing come from its Mk, grade and sockets.</li></ul>` +
+      sortTable([
+        { label: "Mk", num: true, get: (m) => m.mark, fmt: (m) => esc(m.name) },
+        { label: "Handling level needed", num: true, get: (m) => m.level, fmt: (m) => m.level ? m.level : "" },
+        { label: "Units to the next Mk", num: true, get: (m) => m.to_next || null, fmt: (m) => m.to_next ? num(m.to_next) : "" },
+        { label: "Units in all", num: true, get: (m) => m.total, fmt: (m) => num(m.total) },
+        { label: "Health, damage and healing", num: true, get: (m) => m.scale, fmt: (m) => mult(m.scale) },
+      ], marks, { limit: 20 }) +
+      `<h4>Units a kill pays, by how far the foe is below you</h4>` + sortTable([
+        { label: "Levels below you", num: true, get: (g) => g[0], fmt: (g) => g[0] },
+        { label: "Share of a unit", num: true, get: (g) => g[1], fmt: (g) => `${num(g[1] * 100)}%` },
+      ], C.kill_gap || [], { limit: 20 })) +
+    card("Grade, lean and sockets", `<ul class="xprules">
+      <li>Grade scales a companion's health, damage and healing: ${(C.grades || []).map((g) => `${esc(g.name)} ${mult(g.mult)}`).join(", ")}. Legendary is never tamed, hatched or built.</li>
+      <li>Each filled socket adds ${num(C.socket_bonus * 100, 1)}% to what grade scales. At best, ${num(C.max_sockets)} filled sockets and Exceptional grade make ${mult(bestGrade * (1 + C.socket_bonus * C.max_sockets))} on top of its Mk.</li>
+      <li>A lean is a sidegrade that sums to nothing. A spliced egg leans toward its second creature.</li></ul>` +
+      sortTable([
+        { label: "Lean", get: (l) => l.name, fmt: (l) => esc(l.name) },
+        { label: "Health", num: true, get: (l) => l.health, fmt: (l) => mult(l.health) },
+        { label: "Damage", num: true, get: (l) => l.damage, fmt: (l) => mult(l.damage) },
+        { label: "Speed", num: true, get: (l) => l.speed, fmt: (l) => mult(l.speed) },
+      ], C.leans || [], { sort: 0, limit: 10 })) +
+    card("Where grade and sockets come from", `<p>Grade and sockets are rolled once, when the companion is made, and are separate rolls.</p>
+      <h4>Tamed</h4>${oddsTable("Creature", C.tamed || [], C)}
+      <p class="fine">The elite rows are for an elite creature (a lair's boss, a Ranger's quarry, a capture-alive job's creature). Every other creature rolls the wild rows. Beast Master moves both a step up.</p>
+      <h4>Hatched</h4>${oddsTable("Eggs from", C.eggs || [], C)}
+      <p class="fine">An egg's grade, sockets and lean are rolled when it is engineered, so a traded egg is what it will hatch into. The quality of the DNA samples is the main thing: two samples count 0.6 and 0.4, and Gene Splicer takes the better.</p>
+      <h4>Assembled</h4><p>A droid's grade and sockets follow the same rules as crafted weapons and armor: the materials, the engineer's level and the schematic's focus decide them. A fuller focus costs more materials and buys better odds.</p>`) +
+    card("Companion perks", `<p>At each Mk from I to X a companion learns one of three perks, as a profession's perk tier offers two. Changing a pick is free, in the datapad, out of combat, and a companion can only pick from Mks it has reached. The columns are themes, not trees: any mix is allowed.</p>
+      <ul class="xprules">
+      <li>A perk that does something (Signature, Taunt, Pounce and the like) is automatic: the companion uses it itself, so none takes an ability button. Each can be switched off in the datapad.</li>
+      <li>A support droid (a Bacta Sprayer) reads damage perks as healing, and its behaviors as their healing counterparts.</li>
+      <li>In matches every perk works except Taunt (players cannot be taunted) and Fetch (there is no loot).</li></ul>
+      <table class="wtable"><thead><tr><th>Mk</th>${theme.map((t, i) => `<th>${"ABC"[i]}: ${t}</th>`).join("")}</tr></thead><tbody>${mkRows.map((mk) => `<tr><td style="white-space:nowrap">${esc(mkName(mk))}</td>${[0, 1, 2].map((c) => `<td>${perkCell(perks.find((p) => fnum(p, "Mk") === mk && "ABC".indexOf(val(p, "Column")) === c))}</td>`).join("")}</tr>`).join("")}</tbody></table>`, perks.length || "") +
+    card("Companion augments", `<p>Augments go into a companion's sockets from the datapad: anyone, out of combat, with the companion stored or out. Fitting over a filled socket destroys the augment there, and duplicates fit. Every augment is a sidegrade: something better, something worse. Each is crafted at a workbench.</p>` + sortTable([
+      { label: "Augment", get: (a) => a.n, fmt: (a) => rlink(a) },
+      { label: "Fits", get: (a) => val(a, "Fits"), fmt: (a) => esc(nice(val(a, "Fits") || "")) },
+      { label: "Crafted by", get: (a) => val(a, "Profession"), fmt: (a) => linkValue(a, "Profession", val(a, "Profession") || "", true) },
+      { label: "Level", num: true, get: (a) => fnum(a, "Level"), fmt: (a) => esc(val(a, "Level") || "") },
+      { label: "Effects", get: (a) => (a.x.Effects || []).join(", "), fmt: (a) => esc((a.x.Effects || []).join(", ")) },
+    ], augments, { sort: 3, limit: 30 }), augments.length || "") +
+    card("Droid primary functions", `<p>A droid's primary function is its one fixed bay, chosen when it is assembled: it is what the droid is. Armor, motors, scanners and the rest are augments, fitted into sockets.</p>` + sortTable([
+      { label: "Function", get: (m) => m.n, fmt: (m) => rlink(m) },
+      { label: "Droid Engineer level", num: true, get: (m) => fnum(m, "Level"), fmt: (m) => esc(val(m, "Level") || "") },
+      { label: "What it does", get: (m) => val(m, "Description"), fmt: (m) => esc(val(m, "Description") || "") },
+    ], moduleRecs, { sort: 1, limit: 20 }), moduleRecs.length || "") +
+    card("Kinds, by tier", `<p>Tier sets how high a Creature Handler level a kind needs to tame it, and higher tiers are tougher and hit harder. The figures are Mk 0 at Standard grade.</p>` + sortTable([
+      { label: "Tier", num: true, get: (t) => t.tier, fmt: (t) => t.tier },
+      { label: "Creatures", num: true, get: (t) => t.n, fmt: (t) => t.n },
+      { label: "Handler level from", num: true, get: (t) => t.level, fmt: (t) => t.level },
+      { label: "Average health", num: true, get: (t) => t.health, fmt: (t) => num(t.health) },
+      { label: "Average DPS", num: true, get: (t) => t.dps, fmt: (t) => num(t.dps, 1) },
+      { label: "Can go into matches", num: true, get: (t) => t.matches, fmt: (t) => t.matches },
+    ], tiers, { limit: 10 }) + `<p class="fine">${num(droids.length)} droid chassis are listed with the creatures. A bigger creature (not match-sized) is open world only.</p>`, list.length || "") +
+    card("Trading", `<p>Eggs and droids are items, so they trade. A creature is packed into a Creature Carrier to trade or sell: everything goes with it (its Mk and progress, grade, lean, sockets, augments and perk picks).</p>`) +
+    `<p class="fine">Browse: <a href="#/k/companion">companions</a>, <a href="#/k/companion_augment">augments</a>, <a href="#/k/companion_perk">companion perks</a>, <a href="#/k/droid_module">droid primary functions</a>.</p>`;
+}
+const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+
+// A companion's stats by Mk (derive.py puts them in x, from the game's companion_stats).
+function pgCompanion(r) {
+  const droid = val(r, "Kind") === "droid", support = r.x.Job === "Heals";
+  const C = D.companions || {};
+  const bestGrade = (C.grades || []).reduce((a, g) => Math.max(a, g.mult), 1);
+  const wild = (byId.get(r.i) || []).filter((x) => x.k === "creature_type");
+  const kinds = [["Mk 0", num(fnum(r, "Health")), support ? r.x.Pulse : r.x.Dps], ["Mk V", r.x.HealthV, support ? r.x.PulseV : r.x.DpsV], ["Mk X", r.x.HealthX, support ? r.x.PulseX : r.x.DpsX]];
+  let h = card("At a glance", `<p class="badges">${badge(droid ? "Droid" : "Creature")}${r.x.Job ? badge(r.x.Job) : ""}${r.x.Tactical === "yes" ? badge("Can go into matches") : ""}${val(r, "Mountable") === "true" ? badge("Mount") : ""}</p>` + kv([
+    ["Tier", esc(val(r, "Tier"))],
+    [droid ? "Fielded at" : "Tamed at", r.x.Handler ? `${linkValue(r, "Handler", r.x.Handler, true)} level ${esc(val(r, "Level") || "1")}` : null],
+    ["Built at", droid && val(r, "BuildLevel") ? `${linkValue(r, "Handler", "Droid Engineer", true)} level ${esc(val(r, "BuildLevel"))}` : null],
+    ["Attacks every", val(r, "AttackCooldown") ? `${esc(val(r, "AttackCooldown"))} s` : null], ["Reach", val(r, "AttackRange") ? `${esc(val(r, "AttackRange"))} m` : null],
+    ["Speed", val(r, "Speed") ? esc(val(r, "Speed")) : null], ["Mitigation", fnum(r, "Mitigation") ? pct(fnum(r, "Mitigation"), 0) : null],
+    ["Mount", val(r, "MountItem") ? linkValue(r, "MountItem", val(r, "MountItem"), true) : null]]));
+  if (kinds.every((k) => k[1] != null)) h += card("By Mk", `<table class="wtable"><thead><tr><th>Mk</th><th class="n">Health</th><th class="n">${support ? "Healing a pulse" : "DPS"}</th></tr></thead><tbody>${kinds.map(([m, hp, d]) => `<tr><td>${m}</td><td class="n">${esc(hp)}</td><td class="n">${d != null ? num(d, 1) : "–"}</td></tr>`).join("")}</tbody></table>
+    <p class="fine">Standard grade, Balanced lean, no augments or perks. Exceptional grade and ${num(C.max_sockets || 3)} filled sockets take these up to ${mult(bestGrade * (1 + (C.socket_bonus || 0) * (C.max_sockets || 3)))}. <a href="#/companions">How companions progress</a>.</p>`);
+  if (wild.length) h += card("In the wild", chips(wild.map((w) => chip(rlinkAt(w)))), wild.length);
+  return h;
+}
+function pgCompanionAugment(r) {
+  const item = (byId.get(r.i) || []).find((x) => x.k === "item");
+  return card("At a glance", kv([["Fits", esc(nice(val(r, "Fits") || ""))],
+    ["Crafted by", val(r, "Profession") ? `${linkValue(r, "Profession", val(r, "Profession"), true)} <span class="faint">level ${esc(val(r, "Level") || "1")}</span>` : null],
+    ["Item", item ? rlink(item) : null]]) + ((r.x.Effects || []).length ? `<ul class="plain">${r.x.Effects.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : "") +
+    `<p class="fine">Fitted from the datapad into a socket. <a href="#/companions">How companions progress</a>.</p>`);
+}
+function pgCompanionPerk(r) {
+  const same = (byKind.get("companion_perk") || []).filter((p) => val(p, "Mk") === val(r, "Mk")).sort((a, b) => String(val(a, "Column")).localeCompare(String(val(b, "Column"))));
+  return card("At a glance", kv([["Learned at", esc(r.x.MkName || "")], ["Column", esc(`${val(r, "Column")}: ${r.x.Theme || ""}`)], ["Acts on its own", esc(r.x.Automatic || "")]]) +
+    ((r.x.Effects || []).length ? `<ul class="plain">${r.x.Effects.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : "") +
+    (val(r, "Support") ? `<p>A support droid reads it as: ${esc(val(r, "Support"))}</p>` : "")) +
+    card(`The three perks at ${r.x.MkName || "this Mk"}`, chips(same.map((p) => chip(p === r ? `<strong>${esc(p.n)}</strong>` : rlink(p)))));
 }
 
 // ------------------------------------------------------------ what changed
@@ -1586,6 +1730,7 @@ function route() {
   else if (kind === "dungeons") { html = viewDungeons(); active = "instance"; }
   else if (kind === "changes") { html = viewChanges(); active = "#/changes"; }
   else if (kind === "experience") { html = viewExperience(); active = "#/experience"; }
+  else if (kind === "companions") { html = viewCompanions(); active = "#/companions"; }
   else if (kind === "compare") { html = viewCompare(arg); }
   else { html = viewHome(); home = true; }
   document.body.dataset.route = home ? "home" : kind;

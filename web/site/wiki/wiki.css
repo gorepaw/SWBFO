@@ -227,6 +227,7 @@ details.chg .chips, details.chg > ul { margin-top: 8px; }
 .encounters { margin: 0; padding-left: 22px; }
 .encounters li { margin-bottom: 12px; color: var(--text); }
 .encounters li::marker { color: var(--gold); font-family: var(--display); font-size: 12px; }
+.wcard h4 { margin: 18px 0 8px; font-size: 14px; color: var(--text); }
 .xprules { margin: 0 0 12px; padding-left: 20px; }
 .xprules li { margin-bottom: 10px; color: var(--text); }
 .xprules li::marker { color: var(--gold); }

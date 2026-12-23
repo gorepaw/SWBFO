@@ -23,6 +23,9 @@ The rules restated here are the server's; keep them in step:
   vendor stock   gear_vendor_sells in core/src/items.cpp, _on_sale in game/ui/vendor_screen.gd
   rare drops     roll_instrument_drop / roll_jewelry_drop / roll_force_garb_drop in core/src/loot.cpp
   factions       normalize_faction in core/src/items.cpp
+  companions     not restated: swbfo_wiki_export's "companions" block asks the core (companion_stats at Mk 0, V and X,
+                 companion_mark_cost, tamed_grade_odds, egg_grade_odds ...). What an augment or a perk changes is
+                 read off its own fields (effects_of), in words.
   armor numbers  not restated: swbfo_wiki_export asks the core (ItemCatalog::resolve_gear, stats_for,
                  mitigated_damage in core/src/loadout.cpp). The rule it applies: a piece gives its slot's
                  share (armor_slot_share) of its class's budget (armor_budget): general mitigation, typed
@@ -47,7 +50,7 @@ DAMAGE_TYPES = ["laser", "ballistic", "explosive", "electro", "bio", "melee"]
 # Free text: never a reference, never a facet.
 PROSE = {"Description", "Text", "Summary", "Done", "Comm", "Detail", "Body", "Title", "Name", "Label", "Note", "BuffName",
          "Earns", "TimeoutText", "StartText", "WinText", "FailText", "LockedText", "MissingText", "DamageText",
-         "ImmuneHint", "Effect", "CaughtText"}
+         "ImmuneHint", "Effect", "CaughtText", "Support"}
 
 # Player-facing names for the files' keys (the wiki's; the pond shows them as tooltips).
 LABELS = {
@@ -92,6 +95,12 @@ LABELS = {
 for _t in DAMAGE_TYPES:
     LABELS["Resist" + _t.title()] = "Resist " + _t + " (share)"
     LABELS["Stops" + _t.title()] = "Stops " + _t
+# companions (docs/COMPANIONS.md; the stats at Mk V and X are Standard grade, Balanced, no augments or perks)
+LABELS.update({"Job": "Job", "Handler": "Handler profession", "Tactical": "Can go into matches",
+               "HealthV": "Health at Mk V", "HealthX": "Health at Mk X", "DpsV": "DPS at Mk V", "DpsX": "DPS at Mk X",
+               "Pulse": "Healing a pulse", "PulseV": "Healing a pulse at Mk V", "PulseX": "Healing a pulse at Mk X",
+               "Fits": "Fits", "Theme": "Theme", "Effects": "Effects", "Automatic": "Acts on its own", "Mk": "Mk",
+               "MkName": "Mk"})
 # armor stats (swbfo_wiki_export, worn alone, Standard grade, Mk 0)
 LABELS.update({"StopsAny": "Stops any damage", "HealthBonus": "Health bonus", "RunSpeedChange": "Run speed",
                "SprintChange": "Sprint speed", "StaminaChange": "Stamina regen"})
@@ -140,7 +149,16 @@ KINDS = {
     "class": {"cols": ["Category", "Kind", "Quality", "Planet"], "facets": ["Category", "Quality"]},
     "structure": {"cols": ["Kind", "Style", "Lots", "Maintenance", "CityRank", "Function"],
                   "facets": ["Kind", "Style", "Lots", "CityRank", "Function", "Maintenance"]},
-    "companion": {"cols": ["Kind", "Tier", "Level", "Health", "Damage"], "facets": ["Kind", "Tier", "Level", "Health"]},
+    "companion": {"cols": ["Kind", "Job", "Tier", "Level", "Health", "Dps", "HealthX", "DpsX"],
+                  "facets": ["Kind", "Job", "Tier", "Handler", "Tactical", "Mountable", "Level", "Health"],
+                  "presets": [["All", ""], ["Creatures", "kind:creature"], ["Droids", "kind:droid"],
+                              ["Can go into matches", "tactical:yes"], ["Mounts", "mountable:true"], ["Medics", "job:Heals"],
+                              ["Scouts", "job:Scouts"]]},
+    "companion_augment": {"cols": ["Fits", "Profession", "Level", "Effects"], "facets": ["Fits", "Profession", "Level"], "exact_facets": True,
+                          "presets": [["All", ""], ["Creatures", "fits:creature"], ["Droids", "fits:droid"]]},
+    "companion_perk": {"cols": ["Mk", "Theme", "Effects", "Description"], "facets": ["Mk", "Theme", "Automatic"], "exact_facets": True,
+                       "presets": [["All", ""], ["Assault", "theme:Assault"], ["Guardian", "theme:Guardian"],
+                                   ["Cunning", "theme:Cunning"], ["Act on their own", "automatic:yes"]]},
     "battlefield": {"cols": ["Modes", "Planet", "TeamSize", "Tickets", "Attacker"], "facets": ["Modes", "TeamSize", "Attacker"]},
     "town": {"cols": ["Planet", "Trainers", "Services", "Quests", "Vendors"], "facets": ["Services", "Trainers"]},
     "hub": {"cols": ["Planet", "Trainers", "Services", "Quests", "Vendors"], "facets": ["Services", "Trainers"]},
@@ -679,9 +697,81 @@ def derive(records, stats=None):
     for r in kind("battlefield"):
         r["x"]["Modes"] = sorted({m.strip() for v in every(r, "Mode") for m in v.split(",") if m.strip()})
 
+    # ---- companions (docs/COMPANIONS.md): each template's stats at Mk 0, V and X (from the export), what an
+    # augment or a perk changes, and the column a perk stands in
+    tpl_stats = COMPANIONS.get("templates", {})
+    perk_behavior = {p["id"]: p["behavior"] for p in COMPANIONS.get("perks", [])}
+    for r in kind("companion"):
+        g, st = r["x"], tpl_stats.get(r["i"]) or {}
+        droid = (first(r, "Kind") or "creature") == "droid"
+        role = st.get("role") or first(r, "Role") or "combat"
+        g["Job"] = JOBS.get(role, title(role))
+        g["Handler"] = pn("droid_operations" if droid else "creature_handler")
+        tactical = st.get("tactical")
+        if tactical is None:  # core's CompanionTemplate::tactical, if there's no export
+            tactical = fnum(first(r, "Height"), 1.0) <= 2.0 and fnum(first(r, "Radius"), 0.5) <= 0.9
+        g["Tactical"] = "yes" if tactical else "no"
+        for mk, suffix in (("0", ""), ("5", "V"), ("10", "X")):
+            s = (st.get("at") or {}).get(mk)
+            if not s:
+                continue
+            if role == "support":
+                g["Pulse" + suffix] = round(s["healing"], 1)
+            else:
+                g["Dps" + suffix] = round(s["damage"] * s["rate"], 1)
+            if suffix:
+                g["Health" + suffix] = round(s["health"])
+    for r in kind("companion_augment"):
+        r["x"]["Effects"] = effects_of(r)
+    for r in kind("companion_perk"):
+        g = r["x"]
+        mk = int(fnum(first(r, "Mk"), 0))
+        g["MkName"] = "Mk " + ROMAN[mk] if 0 < mk < len(ROMAN) else "Mk %d" % mk
+        g["Theme"] = THEMES.get((first(r, "Column") or "").upper(), "?")
+        g["Effects"] = effects_of(r)
+        behavior = perk_behavior.get(r["i"]) or (first(r, "Behavior") or "none")
+        g["Automatic"] = "no" if behavior in ("none", "") else "yes"
+
     if stats:
         add_stats(records, stats)
     return {"kinds": schema(by_kind), "labels": LABELS, "stock": stock}
+
+
+JOBS = {"combat": "Fights", "recon": "Scouts", "support": "Heals"}
+ROMAN = ["0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+THEMES = {"A": "Assault", "B": "Guardian", "C": "Cunning"}
+
+
+def effects_of(r):
+    """What a companion augment or perk changes, in words, from its own fields (specialists.ini: Health, Damage,
+    Rate, Speed, Healing and IonTaken multiply; Mitigation, Reach and Notice add; Sprint multiplies its sprint's drain)."""
+    out = []
+    for key, what in (("Health", "health"), ("Damage", "hit damage"), ("Rate", "attack rate"), ("Speed", "speed"),
+                      ("Healing", "healing"), ("IonTaken", "extra ion damage taken")):
+        m = fnum(first(r, key), 1.0)
+        pct = round((m - 1) * 100)
+        if pct:
+            out.append("%+d%% %s" % (pct, what))
+    mit = round(fnum(first(r, "Mitigation")) * 100)
+    if mit:
+        out.append("%+d points mitigation" % mit)
+    mend = fnum(first(r, "Mend"))
+    if mend:
+        out.append("mends %g%% of its health a second, 5 s clear of a fight" % round(mend * 100, 1))
+    spot = fnum(first(r, "Spot"))
+    if spot:
+        out.append("spots enemies within %g m" % spot)
+    dt = first(r, "DamageType")
+    if dt:
+        out.append("its hits are %s damage" % dt)
+    for key, text in (("Reach", "%+g m reach"), ("Notice", "picks up enemies %g m further")):
+        v = fnum(first(r, key))
+        if v:
+            out.append(text % v)
+    sprint = fnum(first(r, "Sprint"), 1.0)
+    if sprint and sprint != 1.0:
+        out.append("sprint lasts %d%% longer" % round((1 / sprint - 1) * 100))
+    return out
 
 
 def content_of(f, line=None, park=None, town="Open world"):
@@ -725,6 +815,11 @@ for _t in DAMAGE_TYPES:
 # wiki's page on it. Empty until load_stats has read an export.
 EXPERIENCE = {}
 
+# How companions progress, from the same export ("companions": the Mk curve, grades, leans, the odds of grade and
+# sockets by source, each template's stats at Mk 0, V and X, the perks' behaviors), for the wiki's Companions page and
+# the companion lists' computed columns. Empty until load_stats has read an export.
+COMPANIONS = {}
+
 
 def load_stats(path=None, exe=None, game=".", bf2_items=None):
     """Item stats by item id: a JSON file swbfo_wiki_export wrote, or run it on a game folder.
@@ -745,6 +840,8 @@ def load_stats(path=None, exe=None, game=".", bf2_items=None):
         LABELS[key] = k["label"] + (" ×" if k.get("multiply") else "")
     EXPERIENCE.clear()
     EXPERIENCE.update(doc.get("experience") or {})
+    COMPANIONS.clear()
+    COMPANIONS.update(doc.get("companions") or {})
     return {**doc.get("weapons", {}), **{i: {"armor": 1, **st} for i, st in doc.get("armor", {}).items()}}
 
 
@@ -804,7 +901,7 @@ def schema(by_kind):
         facets = [c for c in conf.get("facets", []) if c in fields and fields[c]["t"] not in ("coords", "path")
                   and c not in PROSE]
         for f, m in sorted(fields.items(), key=lambda e: -e[1]["n"]):
-            if len(facets) >= 8:
+            if len(facets) >= 8 or conf.get("exact_facets"):
                 break
             if f not in facets and f not in ("Id", "Planet", "Town") and m["t"] in ("enum", "list") and m["n"] >= len(rows) * 0.2 \
                     and 2 <= m["d"] < max(3, m["n"] * 0.8):

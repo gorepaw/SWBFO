@@ -3,11 +3,15 @@
 // armor piece's (resolve_gear's modifiers worn alone), as JSON, for the
 // website's wiki (tools/wiki/build_wiki.py --stats) and the Data Pond; and how
 // experience works (xp_help.h: the rules as /help xp says them, the level
-// curve, u and the level gap), for the wiki's page on it.
+// curve, u and the level gap), for the wiki's page on it; and how companions
+// progress (specialist.h: each template's stats by Mk, the Mk curve, grades, leans, sockets, the
+// odds of grade and sockets by source, the companion perks and augments), for the wiki's
+// Companions page and the Data Pond.
 //
 //   swbfo_wiki_export [--game <game dir>] [--catalog items/swg_catalog.ini]
 //                     [--bf2-items imported_assets/items]
-//                     [--professions professions/professions.ini] [--out <file>]
+//                     [--professions professions/professions.ini]
+//                     [--specialists professions/specialists.ini] [--out <file>]
 //
 // Paths are relative to the game folder (default: the current directory).
 // A Standard-grade, Mk 0 weapon each: grades move damage by -8% to +16% and
@@ -15,9 +19,11 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/loadout.h"
 #include "swbfo/core/profession.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/xp_help.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -52,12 +58,124 @@ std::string num(double v) {
     return buf;
 }
 
+using swbfo::core::CompanionGradeOdds;
+
+std::string odds_array(const std::array<double, 4>& odds) {
+    std::string out = "[";
+    for (size_t i = 0; i < odds.size(); ++i) out += (i ? "," : "") + num(odds[i]);
+    return out + "]";
+}
+
+// The "companions" block: the Mk curve, grades, leans, sockets, where grade and sockets come from, each
+// template's stats at Mk 0, V and X (Standard grade, Balanced, no augments or perks, a droid with no primary
+// function), the companion perks and the augments.
+void write_companions(std::ostringstream& o, const swbfo::core::SpecialistBook& book) {
+    using namespace swbfo::core;
+    o << ",\"companions\":{\"max_mark\":" << companion_max_mark << ",\"max_sockets\":" << companion_max_sockets
+      << ",\"socket_bonus\":" << num(augment_socket_bonus) << ",\"boss_units\":" << num(companion_boss_units)
+      << ",\"dungeon_boss_units\":" << num(companion_dungeon_boss_units)
+      << ",\"battle_units_max\":" << num(companion_battle_units_max) << ",\"marks\":[";
+    int total = 0;
+    for (int m = 0; m <= companion_max_mark; ++m) {
+        o << (m ? "," : "") << "{\"mark\":" << m << ",\"name\":" << json_string(m == 0 ? "Mk 0" : mark_name(m))
+          << ",\"level\":" << companion_mark_level(m) << ",\"to_next\":" << companion_mark_cost(m)
+          << ",\"total\":" << total << ",\"scale\":" << num(mark_scale(m)) << "}";
+        total += companion_mark_cost(m);
+    }
+    o << "],\"grades\":[";
+    for (int g = int(ItemGrade::flawed); g <= int(ItemGrade::exceptional); ++g) {
+        const auto grade = ItemGrade(g);
+        o << (g ? "," : "") << "{\"name\":" << json_string(item_grade_name(grade))
+          << ",\"mult\":" << num(grade_stat_mult(grade)) << "}";
+    }
+    o << "],\"leans\":[";
+    for (int l = 0; l < companion_lean_count; ++l) {
+        const CompanionLeanMults m = companion_lean_mults(CompanionLean(l));
+        o << (l ? "," : "") << "{\"name\":" << json_string(companion_lean_name(CompanionLean(l)))
+          << ",\"health\":" << num(m.health) << ",\"damage\":" << num(m.damage) << ",\"speed\":" << num(m.speed)
+          << "}";
+    }
+    // What a kill pays toward a Mk by the gap between its owner's level and the foe's.
+    o << "],\"kill_gap\":[";
+    for (int below = 0; below <= 14; ++below) {
+        o << (below ? "," : "") << "[" << below << "," << num(companion_kill_units(50, 50 - below)) << "]";
+    }
+    // Tamed: a creature's grade and socket odds when it bonds.
+    o << "],\"tamed\":[";
+    const struct {
+        const char* label;
+        bool elite, beast_master;
+    } tames[] = {{"Wild", false, false}, {"Wild, Beast Master", false, true}, {"Elite", true, false},
+                 {"Elite, Beast Master", true, true}};
+    for (size_t i = 0; i < std::size(tames); ++i) {
+        o << (i ? "," : "") << "{\"label\":" << json_string(tames[i].label)
+          << ",\"grade\":" << odds_array(tamed_grade_odds(tames[i].elite, tames[i].beast_master))
+          << ",\"sockets\":" << odds_array(tamed_socket_odds(tames[i].elite, tames[i].beast_master)) << "}";
+    }
+    // Hatched: by the samples' quality (a new engineer's usual, a middling one's, a master's best).
+    o << "],\"eggs\":[";
+    const struct {
+        double quality;
+        int bio;
+        double exceptional;
+        const char* label;
+    } eggs[] = {{0.3, 10, 1, "Samples of quality 0.3, Bio-Engineer 10"},
+                {0.6, 50, 1, "Samples of quality 0.6, Bio-Engineer 50"},
+                {0.95, 100, 1, "Samples of quality 0.95, Bio-Engineer 100"},
+                {0.95, 100, 2, "Samples of quality 0.95, Bio-Engineer 100, Master Geneticist"}};
+    for (size_t i = 0; i < std::size(eggs); ++i) {
+        o << (i ? "," : "") << "{\"label\":" << json_string(eggs[i].label) << ",\"quality\":" << num(eggs[i].quality)
+          << ",\"bio\":" << eggs[i].bio
+          << ",\"grade\":" << odds_array(egg_grade_odds(eggs[i].quality, eggs[i].bio, eggs[i].exceptional))
+          << ",\"sockets\":" << odds_array(egg_socket_odds(eggs[i].quality)) << "}";
+    }
+    // Templates at Mk 0, V and X.
+    o << "],\"templates\":{";
+    bool first = true;
+    for (const CompanionTemplate& tpl : book.companions()) {
+        o << (first ? "" : ",") << json_string(tpl.id) << ":{\"kind\":" << json_string(companion_kind_name(tpl.kind))
+          << ",\"role\":" << json_string(companion_role_name(tpl.role)) << ",\"tactical\":" << (tpl.tactical() ? "true" : "false")
+          << ",\"at\":{";
+        first = false;
+        bool first_mark = true;
+        for (int mark : {0, 5, companion_max_mark}) {
+            CompanionRecord rec;
+            rec.template_id = tpl.id;
+            rec.mark = mark;
+            const CompanionStats st = companion_stats(book, tpl, rec);
+            o << (first_mark ? "" : ",") << "\"" << mark << "\":{\"health\":" << num(st.max_health)
+              << ",\"damage\":" << num(st.damage) << ",\"healing\":" << num(st.healing)
+              << ",\"rate\":" << num(1.0 / std::max(0.01, st.attack_cooldown)) << ",\"speed\":" << num(st.speed)
+              << ",\"mitigation\":" << num(st.mitigation) << "}";
+            first_mark = false;
+        }
+        o << "}}";
+    }
+    // The thirty companion perks: by Mk and column, with what each does itself (its behavior).
+    o << "},\"perks\":[";
+    first = true;
+    for (const CompanionPerk& p : book.companion_perks()) {
+        o << (first ? "" : ",") << "{\"id\":" << json_string(p.id) << ",\"mark\":" << p.mark
+          << ",\"column\":" << p.column << ",\"behavior\":" << json_string(companion_behavior_name(p.behavior)) << "}";
+        first = false;
+    }
+    // The augments, each as a sidegrade: its score is near zero by the budget specialist_test holds them to.
+    o << "],\"augments\":[";
+    first = true;
+    for (const CompanionAugment& a : book.augments()) {
+        o << (first ? "" : ",") << "{\"id\":" << json_string(a.id) << ",\"fits\":"
+          << json_string(companion_kind_name(a.fits)) << ",\"score\":" << num(companion_augment_score(a)) << "}";
+        first = false;
+    }
+    o << "]}";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     std::string game = ".", catalog_path = "items/swg_catalog.ini", bf2_items = "imported_assets/items", out_path;
-    std::string professions_path = "professions/professions.ini";
+    std::string professions_path = "professions/professions.ini", specialists_path = "professions/specialists.ini";
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
@@ -65,11 +183,13 @@ int main(int argc, char** argv) {
         else if (arg == "--catalog" && has) catalog_path = argv[++i];
         else if (arg == "--bf2-items" && has) bf2_items = argv[++i];
         else if (arg == "--professions" && has) professions_path = argv[++i];
+        else if (arg == "--specialists" && has) specialists_path = argv[++i];
         else if (arg == "--out" && has) out_path = argv[++i];
         else {
             std::cerr << "usage: swbfo_wiki_export [--game <dir>] [--catalog items/swg_catalog.ini]\n"
                          "                         [--bf2-items imported_assets/items]\n"
-                         "                         [--professions professions/professions.ini] [--out <file>]\n";
+                         "                         [--professions professions/professions.ini]\n"
+                         "                         [--specialists professions/specialists.ini] [--out <file>]\n";
             return 2;
         }
     }
@@ -195,7 +315,14 @@ int main(int argc, char** argv) {
         o << (below == 0 ? "" : ",") << "[" << below << "," << num(swbfo::core::level_gap_share(10 + below, 10)) << "]";
     }
     o << "],\"top\":" << swbfo::core::content_top_level << ",\"repeat\":" << num(swbfo::core::repeat_share())
-      << "}}\n";
+      << "}";
+    // How companions progress (docs/COMPANIONS.md): every figure from specialist.h's own functions.
+    swbfo::core::SpecialistBook specialists;
+    if (fs::exists(root / specialists_path)) {
+        specialists.load(root / specialists_path);
+        write_companions(o, specialists);
+    }
+    o << "}\n";
     if (out_path.empty()) {
         std::cout << o.str();
     } else {

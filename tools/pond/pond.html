@@ -226,7 +226,7 @@ const CATS = [
   ["Vendors & blueprints", ["blueprint", "offer", "sabacc_offer", "basic", "group"]],
   ["NPCs & services", ["npc", "service", "vendor", "quartermaster", "recruiter", "mission_terminal", "workbench", "target", "crowd", "people_look"]],
   ["Creatures & enemies", ["creature_type", "bandit_type", "npc_special", "lair", "camp", "loot_table"]],
-  ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion", "curve"]],
+  ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion", "companion_augment", "companion_perk", "curve"]],
   ["Crafting & resources", ["schematic", "family", "resource", "class", "spawns"]],
   ["Housing", ["structure", "specialization", "city", "rank"]],
   ["Dungeons & instances", ["instance", "encounter", "ward_type", "container", "console", "gate", "switch", "exit", "zone", "forge"]],
@@ -245,7 +245,7 @@ const LABEL = {
   mission_terminal: "Mission terminals", workbench: "Workbenches", target: "Training targets", crowd: "Crowds", people_look: "Civilian colours",
   creature_type: "Creatures", bandit_type: "Bandits & humanoids", npc_special: "NPC specials", lair: "Lairs", camp: "Camps", loot_table: "Loot tables",
   profession: "Professions", perk: "Perks", ability: "Abilities", inspiration: "Inspirations", slice: "Slices", droid_module: "Droid modules",
-  companion: "Companions & pets", curve: "XP curve", schematic: "Schematics", family: "Schematic families",
+  companion: "Companions & pets", companion_augment: "Companion augments", companion_perk: "Companion perks", curve: "XP curve", schematic: "Schematics", family: "Schematic families",
   resource: "Resources", class: "Resource classes", spawns: "Resource spawn rules", structure: "Structures",
   specialization: "City specializations", city: "City settings", rank: "City ranks",
   instance: "Instances", encounter: "Encounters", ward_type: "Ward types", container: "Loot containers", console: "Dungeon consoles",
@@ -259,7 +259,7 @@ const LABEL = {
 };
 const ONE = (k) => (LABEL[k] || k).replace(/ & .*/, "").replace(/ies$/, "y").replace(/(?<!s)s$/, "");
 // Free text: never read as references.
-const PROSE = new Set(["Description", "Text", "Summary", "Done", "Comm", "Detail", "Body", "Title", "Name", "Label", "Note", "BuffName"]);
+const PROSE = new Set(["Description", "Text", "Summary", "Done", "Comm", "Detail", "Body", "Title", "Name", "Label", "Note", "BuffName", "Support"]);
 const NOLINK = new Set(["Id", "Position", "Area", "Center", "Spawn", "Yaw", "Height", "Radius", "Template", "Model", "Lair", "Forward", "Triangle", "Row"]);
 // Fields that name an NPC: one nobody is called is a loose end (CommFrom may be any voice: not checked).
 const NAME_REFS = ["Giver", "Npc", "DoneFrom"];

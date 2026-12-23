@@ -390,7 +390,7 @@ swgtool manifest "<extracted>\Star_Wars_files" --name swg-total-experience-2005 
 - **Checks.** `swbfo_roster check-game` (`server/roster_tool.cpp`) loads a copy of `game/`'s data files with the drafts written over it, as the server does: the galaxy, each planet's and instance's hub with its towns, quests and spawns, the item catalog, the roster, professions, specialists, crafting, vehicles and battlefields. It runs after each edit (about 20 seconds) and lists only what the drafts broke, not what HEAD already has.
 - **Commit.** Drafts & commit (`#/drafts`) shows each changed file's diff, a message that names the changes (which you can edit), Commit and Discard. The commit holds only the drafted files, is built from HEAD in a temporary index, and is authored by the repository's git user alone. Its message starts "Data Pond: ". Each draft is also merged into the working tree, so peers' uncommitted edits to the same files stay. It refuses when a draft clashes with HEAD or with a peer's uncommitted edit on the same lines. Nothing is pushed: the release loop pushes `main`.
 
-`tools/pond/inidraft.py` holds the drafts, the commit and the check for the Data Pond and the Roster Editor's Civilians tab. `python -I tools/pond/inidraft_test.py` tests them in a throwaway repository.
+`tools/pond/inidraft.py` holds the drafts, the commit and the check for the Data Pond and the Roster Editor's Civilians tab. `python -I tools/pond/inidraft_test.py` tests them in a throwaway repository. `python -I tools/pond/derive_test.py` tests the computed companion fields the pond and the wiki share (`derive.py`).
 
 ## Roster Editor
 
