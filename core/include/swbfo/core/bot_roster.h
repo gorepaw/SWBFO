@@ -131,6 +131,11 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where = "bot_
 // (rebellion): ..."), not again for each bot's loadout that has it.
 std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalog* catalog);
 
+// Whether a bot uses `def` in its secondary (Tactical) slot: a grenade, a
+// mine or trap, a tactical shot, a fusion cutter (Bot::choose_mend). Other
+// gadgets it would carry and never use.
+bool bot_uses_secondary(const ItemDef& def);
+
 // The roster built into the game: game/items/bot_roster.ini as it was built.
 const RosterDef& stock_roster_def();
 std::string_view stock_roster_text();

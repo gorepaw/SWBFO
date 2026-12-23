@@ -1992,6 +1992,26 @@ void Bot::update(GameClient& client, const World& world, double now) {
             breach_ = board_system_;
         }
     }
+    // A fusion cutter (Gadget = repair), as Battlefront II's engineers: with
+    // no one to shoot and nothing it must do first (a flag, a droid, cover,
+    // falling back, a ship), to something of its side's near by that's
+    // damaged or destroyed, and once in reach it holds the cutter on it.
+    std::optional<MendAim> mend;
+    const bool mender = in_match && tactical != nullptr && tactical->projectile == Projectile::repair &&
+                        target == nullptr && !chasing_flag_ && aboard_ship < 0 && !pilot_ && powerup_ < 0 &&
+                        pickup_ == 0 && !cover_ && now >= retreat_until_ &&
+                        !client.config().battlefield->is_space();
+    const double mend_reach_now = tactical != nullptr ? std::max(1.0, tactical->cone_length) - 0.5 : 0;
+    if (mender) {
+        mend = choose_mend(client, eye, mend_reach_now, now);
+    } else {
+        mend_kind_ = MendKind::none;
+    }
+    const bool mend_in_reach = mend && mend->distance < mend_reach_now;
+    if (mend) {
+        breach_ = -1;
+        destination = mend->stand;
+    }
     bool use = false;
     // (Not after a flag: a soldier in a vehicle can't take one or carry it.)
     // In space, a ship before a fight: from its hangar a soldier sees enemy
@@ -2004,7 +2024,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
                                     aboard_ship == int(self.team));
     const bool pad_pilot = in_match && pilot_ && aboard_ship < 0 && orbital(*client.config().battlefield);
     const bool city_pilot = in_city && pilot_;  // docs/CITY_BATTLES.md, Part 5: to its pad
-    if (in_match && aboard_ship >= 0 && !space) {
+    if ((in_match && aboard_ship >= 0 && !space) || mend) {
         vehicle_ = 0;
     } else if (((in_match && (target == nullptr || space || pad_pilot) && !chasing_flag_) ||
                 in_city) &&
@@ -2108,7 +2128,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
         // Over or under a post (on the hillside over Polis Massa's CP3, in
         // its cave) isn't there yet.
         double off_height = 0;
-        if (in_match && powerup_ < 0 && pickup_ == 0 && !cover_ && !chasing_flag_ && aboard_ship < 0 && !pad_pilot) {
+        if (in_match && powerup_ < 0 && pickup_ == 0 && !cover_ && !chasing_flag_ && aboard_ship < 0 && !pad_pilot &&
+            !mend) {
             const CommandPost& post = client.config().battlefield->posts[size_t(objective_)];
             off_height = std::max({0.0, post.low - 0.5 - me.position.y, me.position.y - post.high});
         }
@@ -2251,6 +2272,15 @@ void Bot::update(GameClient& client, const World& world, double now) {
             controls.secondary = false;
             throw_until_ = 0;
         }
+    } else if (mend_in_reach) {
+        // There: stood still, the cutter held on it (it mends every half
+        // second it's held, on heat it never runs out of).
+        const Vec3 d = mend->at - eye;
+        controls.yaw = float(yaw_toward(d));
+        controls.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)) - tactical->shot_elevate);
+        controls.secondary = true;
+        controls.fire = false;
+        move = {};
     } else if (breach_ >= 0) {
         // At its middle, on the projectile's arc (a city battle's ship's, C9).
         const Battlefield& objects = in_city ? client.city_fleet()->field() : *client.config().battlefield;
@@ -3772,6 +3802,112 @@ int Bot::find_breach(const GameClient& client, const World& world, Vec3 destinat
             nearest = off;
             best = int(i);
         }
+    }
+    return best;
+}
+
+std::optional<Bot::MendAim> Bot::choose_mend(const GameClient& client, Vec3 eye, double reach, double now) {
+    constexpr double mend_reach = 30;      // m: further than this isn't worth leaving its way for
+    constexpr double mend_climb = 6;       // m above or below it, at most
+    constexpr double mend_approach = 15;   // s to get there before it gives up
+    constexpr double mend_longest = 45;    // s at one thing, at most
+    constexpr double parked = 3;           // m/s: a vehicle faster than this isn't chased
+    const Battlefield& field = *client.config().battlefield;
+    const auto& match = client.match();
+    if (!match) {
+        mend_kind_ = MendKind::none;
+        return std::nullopt;
+    }
+    const int team = client.self().team;
+    const MoveState& me = client.predicted();
+    const auto classes = client.vehicle_classes();
+    // As the server mends (GameServer::fire_repair): what's left to mend of
+    // it, where to aim (none: whole, gone or not its side's to mend).
+    const auto aim_of = [&](MendKind kind, uint32_t id) -> std::optional<MendAim> {
+        if (kind == MendKind::vehicle) {
+            for (const net::VehicleState& v : client.vehicles()) {
+                if (v.id != id) continue;
+                if (!v.alive || v.health >= v.max_health - 1 || v.vehicle >= classes.size() ||
+                    !field.allied(team, v.team) || std::hypot(v.velocity.x, v.velocity.z) > parked) {
+                    return std::nullopt;
+                }
+                // The point of its box nearest the eye, a little inside it
+                // (its own frame: vehicle_to_world's turn undone).
+                const VehicleClass& cls = classes[v.vehicle];
+                const double t = double(v.yaw) + std::numbers::pi;
+                const double c = std::cos(t), s = std::sin(t);
+                const Vec3 d = eye - v.position;
+                Vec3 local{d.x * c - d.z * s, d.y, d.x * s + d.z * c};
+                const Vec3 mid = (cls.bounds_min + cls.bounds_max) * 0.5;
+                const Vec3 half = (cls.bounds_max - cls.bounds_min) * 0.4;
+                local.x = std::clamp(local.x, mid.x - half.x, mid.x + half.x);
+                local.y = std::clamp(local.y, mid.y - half.y, mid.y + half.y);
+                local.z = std::clamp(local.z, mid.z - half.z, mid.z + half.z);
+                const Vec3 at = vehicle_to_world(v.position, v.yaw, local);
+                return MendAim{{at.x, v.position.y, at.z}, at, distance_to_vehicle(eye, v.position, v.yaw, cls)};
+            }
+            return std::nullopt;
+        }
+        if (kind == MendKind::station) {
+            if (id >= field.powerups.size() || id >= match->powerup_health.size() ||
+                double(match->powerup_health[id]) >= field.powerups[id].max_health - 1) {
+                return std::nullopt;
+            }
+            const PowerupStation& station = field.powerups[id];
+            const Vec3 at = station.position + Vec3{0, 0.8, 0};
+            return MendAim{station.position, at, std::max(0.0, (at - eye).length() - PowerupStation::hit_radius)};
+        }
+        // Something the battle is about that the enemy wants destroyed (not
+        // scenery, not what its own side wants down): standing, or rebuilt.
+        if (id >= field.destructibles.size() || id >= match->destructibles.size()) return std::nullopt;
+        const Destructible& object = field.destructibles[id];
+        if (object.invulnerable() || object.attackers.empty() ||
+            std::find(object.attackers.begin(), object.attackers.end(), team) != object.attackers.end() ||
+            double(match->destructibles[id]) >= object.max_health - 1) {
+            return std::nullopt;
+        }
+        const Vec3 at = object.nearest(eye);
+        return MendAim{{at.x, object.center.y - object.half_size.y, at.z}, at, (at - eye).length()};
+    };
+    if (mend_kind_ != MendKind::none) {
+        const auto aim = aim_of(mend_kind_, mend_id_);
+        if (aim && aim->distance < reach) {
+            mend_until_ = std::max(mend_until_, std::min(mend_since_ + mend_longest, now + 2));
+        }
+        if (aim && now < mend_until_) return aim;
+        mend_kind_ = MendKind::none;
+        // Given up on: a while before it looks again. Whole (or gone): the
+        // next thing now (a moment between, it took the speeder it had just
+        // mended and drove off from the console it was to rebuild).
+        if (aim) {
+            next_mend_ = now + 8.0;
+            return std::nullopt;
+        }
+        next_mend_ = now;
+    }
+    if (now < next_mend_) return std::nullopt;
+    next_mend_ = now + 1;
+    std::optional<MendAim> best;
+    MendKind best_kind = MendKind::none;
+    uint32_t best_id = 0;
+    const auto consider = [&](MendKind kind, uint32_t id) {
+        const auto aim = aim_of(kind, id);
+        if (!aim || std::abs(aim->stand.y - me.position.y) > mend_climb ||
+            horizontal_distance(aim->stand, me.position) > mend_reach || (best && aim->distance >= best->distance)) {
+            return;
+        }
+        best = aim;
+        best_kind = kind;
+        best_id = id;
+    };
+    for (const net::VehicleState& v : client.vehicles()) consider(MendKind::vehicle, v.id);
+    for (size_t i = 0; i < field.powerups.size(); ++i) consider(MendKind::station, uint32_t(i));
+    for (size_t i = 0; i < field.destructibles.size(); ++i) consider(MendKind::object, uint32_t(i));
+    if (best) {
+        mend_kind_ = best_kind;
+        mend_id_ = best_id;
+        mend_since_ = now;
+        mend_until_ = now + mend_approach;
     }
     return best;
 }

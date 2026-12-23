@@ -257,6 +257,9 @@ public:
     // The destructible (index into the battlefield's) it's shooting its way
     // through, or -1.
     int breach() const { return breach_; }
+    // Whether it's going to mend something with its fusion cutter, or
+    // mending it (choose_mend).
+    bool mending() const { return mend_kind_ != MendKind::none; }
     // The side it queues for in a hub (default: picked from the seed).
     void set_queue_team(int team) {
         queue_team_ = team;
@@ -310,6 +313,18 @@ private:
     // be destroyed (Kashyyyk's barricades), in sight from `eye` and range:
     // that (its index), or -1.
     int find_breach(const GameClient& client, const World& world, Vec3 destination, Vec3 eye) const;
+    // With a fusion cutter (a repair gadget), no one to shoot: the nearest
+    // damaged thing its side may mend within mend_reach (an allied vehicle
+    // standing still, a health or ammo droid, something the enemy wants
+    // destroyed, rebuilt if it is), kept until whole or given up on. Where to
+    // stand by it and aim at it, and how far it is from `eye`.
+    enum class MendKind : uint8_t { none, vehicle, station, object };
+    struct MendAim {
+        Vec3 stand;       // where to walk to (on its ground)
+        Vec3 at;          // where to aim
+        double distance;  // from the eye to it, m
+    };
+    std::optional<MendAim> choose_mend(const GameClient& client, Vec3 eye, double reach, double now);
     // In a vehicle: drives it (or guns) and sets the client's controls.
     void ride(GameClient& client, const World& world, double now);
     // On foot, out of a fight: the vehicle near it to get into (vehicle_).
@@ -394,7 +409,12 @@ private:
     MeleeTactics melee_;         // its swings and guard with a melee weapon
     int breach_ = -1;            // the destructible in its way it's shooting, or -1
     double next_breach_ = 0;     // looks for one again then
-    Vec3 offset_;            // where in the post it stands
+    MendKind mend_kind_ = MendKind::none;  // what it's mending (choose_mend)
+    uint32_t mend_id_ = 0;       // ...the vehicle's id, else the droid's or the object's index
+    double mend_since_ = 0;      // chosen then
+    double mend_until_ = 0;      // gives up then (later while it's in reach)
+    double next_mend_ = 0;       // looks for something again then
+    Vec3 offset_;           // where in the post it stands
     Vec3 home_;              // the post's console (or middle), from its middle: where a spot out of reach gives way to
     double next_objective_ = 0;
     uint32_t target_ = 0;

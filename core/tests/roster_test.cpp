@@ -297,6 +297,16 @@ int run() {
         CHECK(says(problems, "wp_bf2_all_rifle can't be shown as a look"));
         CHECK(says(problems, "loadout 2 (Rifleman) has no primary"));
         CHECK(says(problems, "suit_imp_scout_trooper is the empire's bodysuit"));
+        // A fusion cutter is a secondary a bot uses (Bot::choose_mend); a
+        // detpack it would never set off.
+        RosterDef tools = parse_bot_roster(small_roster());
+        tools.sides[0].bots[0].loadouts[0].weapons[2].id = "wp_bf2_all_fusioncutter";
+        tools.sides[0].bots[0].loadouts[1].weapons[2].id = "wp_bf2_all_detpack";
+        const auto tool_problems = check_bot_roster(tools, &catalog);
+        CHECK(!says(tool_problems, "wp_bf2_all_fusioncutter"));
+        CHECK(says(tool_problems, "its secondary wp_bf2_all_detpack isn't a grenade"));
+        CHECK(bot_uses_secondary(*catalog.find("wp_bf2_all_fusioncutter")) &&
+              !bot_uses_secondary(*catalog.find("wp_bf2_all_detpack")));
         RosterDef missing = parse_bot_roster(small_roster());
         missing.sides.pop_back();
         CHECK(says(check_bot_roster(missing, nullptr), "no [side] for separatists"));

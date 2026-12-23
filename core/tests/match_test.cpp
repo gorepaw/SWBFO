@@ -866,6 +866,97 @@ void test_fusion_cutter_rebuilds() {
     CHECK(health(1) <= 0);
 }
 
+// A bot with a fusion cutter (Battlefront II's engineer), no one to shoot:
+// it mends its side's damaged speeder and rebuilds the console the enemy
+// blew up, and leaves the gate its own side wants down.
+void test_bot_fusion_cutter() {
+    Battlefield battlefield = three_posts();
+    battlefield.warmup = 60;
+    battlefield.destructibles.push_back(
+        {.name = "console", .max_health = 150, .center = {-50, 1, 8}, .half_size = {0.5, 1, 1}, .attackers = {1}});
+    battlefield.destructibles.push_back(
+        {.name = "gate", .max_health = 150, .center = {-50, 1, -8}, .half_size = {0.5, 1, 1}, .attackers = {0}});
+    WeaponDef rifle = default_archetype_weapon(WeaponArchetype::rifle_auto);
+    rifle.building_factor = 1;
+    for (auto& team : battlefield.teams) {
+        team.loadouts[0].weapons[primary_slot] = rifle;
+        team.loadouts[0].weapons[secondary_slot] = gadget_weapon("repair");
+    }
+    VehicleClass speeder;
+    speeder.name = "test_speeder";
+    speeder.label = "Speeder";
+    speeder.max_health = 600;
+    speeder.forward_speed = 28;
+    speeder.acceleration = 30;
+    speeder.deceleration = 60;
+    speeder.traction = 35;
+    speeder.turn_rate = 1.4;
+    speeder.altitude = 0.85;
+    speeder.gravity_scale = 4;
+    speeder.bounds_min = {-0.5, 0, -1.5};
+    speeder.bounds_max = {0.5, 1.2, 1.5};
+    battlefield.vehicles = {speeder};
+    VehicleSpawn spawn;
+    spawn.name = "speeders";
+    spawn.position = {-66, 0, -10};
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    spawn.respawn_time = 30;
+    battlefield.vehicle_spawns = {spawn};
+    Field field(battlefield);
+    MapCollision parts;
+    add_wall(parts, {-50.5, 0, 7}, {-49.5, 2, 9}, 1);
+    add_wall(parts, {-50.5, 0, -9}, {-49.5, 2, -7}, 2);
+    field.world.add_map_collision(parts);
+    GameClient& engineer = field.join("engineer");  // (team 0)
+    GameClient& enemy = field.join("enemy");        // (team 1)
+    field.run(0.4);
+    enemy.request_spawn(0, 2);
+    field.run(0.4);
+    CHECK(engineer.self().team == 0 && enemy.alive());
+    // (Through the engineer's eyes: the enemy's stop once it's gone.)
+    const auto health = [&](size_t i) { return double(engineer.match()->destructibles[i]); };
+    // The enemy blows up both (the gate too: someone did).
+    for (size_t i : {0u, 1u}) {
+        const Vec3 at = battlefield.destructibles[i].center;
+        MoveState placed = *field.server->state_of(enemy.entity_id());
+        placed.position = at + Vec3{6, -1, 0};
+        field.server->set_state(enemy.entity_id(), placed);
+        field.run(0.2);
+        const Vec3 d = at - (enemy.predicted().position + Vec3{0, eye_height, 0});
+        const float yaw = float(std::atan2(-d.x, -d.z)), pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+        field.run(3.0, [&] { enemy.set_input({.yaw = yaw, .pitch = pitch, .fire = health(i) > 0}); });
+        CHECK(health(i) <= 0);
+    }
+    enemy.disconnect();
+    field.run(0.3);
+    const auto vehicles = field.server->vehicles();
+    CHECK(vehicles.size() == 1);
+    if (vehicles.size() != 1) return;
+    const uint32_t speeder_id = vehicles[0].id;
+    CHECK(field.server->set_vehicle_health(speeder_id, 150));
+    engineer.request_spawn(0, 0);
+    field.run(0.4);
+    CHECK(engineer.alive());
+    Bot bot(5);
+    bool went_to_mend = false;
+    double console_at = -1, speeder_at = -1;
+    const double started = field.now;
+    field.run(30, [&] {
+        bot.update(engineer, field.world, field.now);
+        went_to_mend = went_to_mend || bot.mending();
+        const auto now_vehicles = field.server->vehicles();
+        if (speeder_at < 0 && !now_vehicles.empty() && now_vehicles[0].health >= speeder.max_health - 0.5) {
+            speeder_at = field.now - started;
+        }
+        if (console_at < 0 && health(0) >= 150 - 0.5) console_at = field.now - started;
+    }, 1.0 / 30);
+    std::printf("bot fusion cutter: speeder whole at %.1f s, console rebuilt at %.1f s, gate %.0f\n", speeder_at,
+                console_at, health(1));
+    CHECK(went_to_mend && speeder_at > 0 && console_at > 0);
+    CHECK(health(1) <= 0);  // (its own side wants it down)
+}
+
 void test_destructible_droids() {
     Battlefield battlefield = three_posts();
     battlefield.warmup = 60;
@@ -1568,6 +1659,7 @@ int main() {
     test_destructibles();
     test_building_scale();
     test_fusion_cutter_rebuilds();
+    test_bot_fusion_cutter();
     test_drop_pace();
     test_battlefield_file();
     test_capture();

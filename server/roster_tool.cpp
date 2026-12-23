@@ -210,8 +210,11 @@ json items_json(const core::ItemCatalog& catalog) {
                               : core::is_melee_archetype(def.archetype)        ? "melee"
                               : def.archetype == core::WeaponArchetype::grenade ? "grenade"
                               : def.archetype == core::WeaponArchetype::placed  ? "placed"
+                              : def.archetype == core::WeaponArchetype::utility ? "utility"
                               : def.archetype == core::WeaponArchetype::gadget  ? "gadget"
                                                                                 : "gun"},
+                // What a bot uses in its secondary slot (the roster's check says the same).
+                {"bot_secondary", def.slot == "secondary" && core::bot_uses_secondary(def)},
                 {"projectile", core::projectile_name(w.projectile)},
                 {"damage_type", core::damage_type_name(w.damage_type)},
                 {"dps", thrown ? 0.0 : finite(sustained_dps(w))},

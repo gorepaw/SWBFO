@@ -444,7 +444,8 @@ const markOptions = (value) => marks().map((m) =>
 function weaponOk(w, slot, f) {
   if (!w || w.slot !== slot || !ours(w, f)) return false;
   if (slot === "primary" && w.charged) return false;
-  if (slot === "secondary" && !["grenade", "placed", "utility"].includes(w.archetype)) return false;
+  // What a bot uses there (grenades, mines, tactical shots, fusion cutters): the tool says.
+  if (slot === "secondary" && !w.bot_secondary) return false;
   return true;
 }
 function optionList(entries, value, blank) {

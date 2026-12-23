@@ -369,6 +369,12 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
     return def;
 }
 
+bool bot_uses_secondary(const ItemDef& def) {
+    return def.archetype == WeaponArchetype::grenade || def.archetype == WeaponArchetype::placed ||
+           def.archetype == WeaponArchetype::utility ||
+           (def.archetype == WeaponArchetype::gadget && def.gadget == "repair");
+}
+
 std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalog* catalog) {
     std::vector<std::string> out;
     const auto say = [&](std::string s) { out.push_back(std::move(s)); };
@@ -433,10 +439,10 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
                     if (d->archetype == WeaponArchetype::flamer || d->archetype == WeaponArchetype::beam_cannon) {
                         say(std::format("{}: its primary {} reaches too short for a bot's", lw, id));
                     }
-                } else if (i == 2 && d->archetype != WeaponArchetype::grenade &&
-                           d->archetype != WeaponArchetype::placed && d->archetype != WeaponArchetype::utility) {
+                } else if (i == 2 && !bot_uses_secondary(*d)) {
                     // (A tactical shot, a wrist rocket's say: bug report 105.)
-                    say(std::format("{}: its secondary {} isn't a grenade, a mine or a tactical shot, all a bot uses",
+                    say(std::format("{}: its secondary {} isn't a grenade, a mine, a tactical shot or a fusion cutter, "
+                                    "all a bot uses",
                                     lw, id));
                 }
             }
