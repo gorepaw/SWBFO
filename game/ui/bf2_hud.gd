@@ -77,6 +77,13 @@ const TEXTURE_RECT := "1ffad2e0"   # u0, v0, u1, v1 of a bitmap's texture
 const STAT_BAR_BACKS := ["player1health_empty", "player1energy_empty"]
 const STAT_PANEL_COLOR := Color(0.02, 0.03, 0.05, 0.62)
 const STAT_TRACK_COLOR := Color(0.0, 0.0, 0.0, 0.45)
+# The target readout's health bar: its dark back and its fill. In the
+# Galaxies skin, the back is where Galaxies' target box goes (a small status
+# plate, its health a HAM bar) and the fill isn't drawn.
+const TARGET_BAR_BACK := "player1targethealth_blankfill"
+const TARGET_BAR_FILL := "player1targethealth_fill"
+const TARGET_HEALTH := "player1.weapon1.target.healthFraction"
+const TARGET_NAME_ROOM := 1.35  # the plate's room over the back for the name, in the back's heights
 const MAX_LINES := "0269babe"
 const COLOR_TABLE := "0d34920d"     # hudtransforms: an event's value -> a color event
 const TABLE_ENTRY := "ed01cbb7"     # value, r, g, b
@@ -471,6 +478,10 @@ func _bitmap(node: Dictionary, xf: Transform2D, color: Color, z: float, bar: boo
 	if bar:
 		if str(node.get("text", "")) in STAT_BAR_BACKS:
 			return
+		if skin != null and str(node.get("text", "")) in [TARGET_BAR_BACK, TARGET_BAR_FILL]:
+			if str(node.get("text", "")) == TARGET_BAR_BACK:
+				_add_target_box(Rect2(xf * rect.position, xf.basis_xform(rect.size)).abs())
+			return
 		var value_event := str(_prop(node, "EventValue").get("text", ""))
 		if value_event == "player1.healthFraction":
 			_health_rect = Rect2(xf * rect.position, xf.basis_xform(rect.size)).abs()
@@ -491,6 +502,20 @@ func _bitmap(node: Dictionary, xf: Transform2D, color: Color, z: float, bar: boo
 	_add(z, func() -> void:
 		draw_set_transform_matrix(xf)
 		draw_texture_rect_region(texture, rect, region, color))
+
+
+# Galaxies' target box (the skin's): a small status plate over the target
+# readout's name (just above the bar back) and its bar back, the target's
+# health a HAM bar where the back was, as tall as Battlefront's fill.
+func _add_target_box(back: Rect2) -> void:
+	var fraction := clampf(float(bindings.get(TARGET_HEALTH, 0.0)), 0.0, 1.0)
+	var pad := maxf(2.0, back.size.y * 0.3)
+	var plate := back.grow_individual(pad * 2.0, back.size.y * TARGET_NAME_ROOM, pad, pad)
+	var bar := back.grow_individual(0.0, -back.size.y * 0.2, 0.0, -back.size.y * 0.2)
+	_add(10000.0, func() -> void:  # (behind everything, the name too)
+		draw_set_transform_matrix(Transform2D())
+		skin.draw_ham_plate(self, plate, false)
+		skin.draw_ham_bar(self, bar, "health", fraction))
 
 
 func _model(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vector2) -> void:

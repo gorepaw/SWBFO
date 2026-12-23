@@ -78,6 +78,16 @@ Design stays BF2-forward, so pieces stay where they are and only their look chan
 
 The difficulty is `bf2_hud.gd`. BF2's layout file decides what it draws, so this tier can't simply swap a texture name. It needs a substitution layer: per element, a Galaxies replacement texture with its own rect and 9-slice, which is easy for bitmaps and bars and harder for the 3D frame models around the bars. Alternatively, it could draw a small Galaxies set of the same pieces in the same positions. The first is less code but fiddly to tune. The second gives a cleaner result but needs code to feed both HUDs the same data. Estimate either way: **8 to 10 days**, including `hub_hud`, `group_hud`, `ability_bar` and `city_battle_hud`.
 
+## Part 5: Tier 3, what Tier 2 left and the extras
+
+Added 2026-12-23, after Tier 2 shipped. First, the open world's last Battlefront-looking pieces that Galaxies had a counterpart for:
+
+- **The target readout** (the name and health bar at the top when you aim at someone) → Galaxies' target box: a small status plate behind the name, the health a HAM bar.
+- **Chat bubbles** → Galaxies' own (`ui_rebel_chat_bubbles`): white bubbles with dark text and a spout.
+- **The ally mark** (an ally ability's target) → Galaxies' current-action brackets and a HAM bar.
+
+Then the extras from Part 2's "Other art", each optional and each its own step: the open world's space HUD (`ui_space_hud`, `ui_space_radar*`), the radar's cut lines (`ui_radar_cuts`), and Galaxies' planet maps (`ui_map_*`) on the world map screen. Name tags over heads are 3D holograms in the world, not UI, and stay as they are.
+
 ## Out of scope
 
 - Galaxies' screen layouts (its inventory window, draggable/resizable windows, the radial menu, the PDA). That would be a second UI, not a skin, and every new feature would have to be built twice. It contradicts "design stays BF2-forward".
@@ -112,4 +122,8 @@ The difficulty is `bf2_hud.gd`. BF2's layout file decides what it draws, so this
   - **Buffs and debuffs** are pills with the toolbar slot's background and rounded rim in their green or red (`SwgSkin.draw_effect_pill`: the styles' own palette colour set aside, `draw_style`'s `own_color`).
   - **The group** (`group_hud`): each member on a small status plate (Galaxies' group window is small status boxes: `mfd_back` without the ornament), their health a HAM bar in the scheme's health colour.
   - The status panel, quest tracker, prompts, companion and channel frames, city battle panel and chat already took the skin's frames, text and fills (Tier 1: they're screens on the skinned art).
+- **Tier 3, the leftovers:**
+  - **The target readout** sits on Galaxies' target box: a status plate (`mfd_back` without the ornament) behind the target's name and its bar, drawn behind everything (`Bf2Hud._add_target_box`), and its health a HAM bar in the scheme's health colour where Battlefront's bar back was, as tall as Battlefront's fill. Battlefront's fill isn't drawn.
+  - **Chat bubbles** are Galaxies' (`SwgSkin.draw_chat_bubble`): what's said is its plain rounded bubble (`chatbubbles.rect.default`), a yell its spiky scream (`chatbubbles.rect.scream`; its "shout" is a cog), each with its spout down to the speaker from just over the bubble's rim, the text dark on their white (a yell's a dark orange). The room round the text is each bubble's own margin.
+  - **The ally mark** (`AbilityBar._paint_ally_mark`): Galaxies' current-action brackets in its green, the ally's health a HAM bar.
 - **Still Battlefront's in the Galaxies skin, by design:** the reticle, ammo panels, capture display and kill feed stay Battlefront's (Galaxies had nothing like them).

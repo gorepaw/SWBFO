@@ -294,15 +294,22 @@ func _paint_ally_mark() -> void:
 	var half := 16.0 * u
 	var arm := 7.0 * u
 	var width := maxf(1.0, 2.0 * u)
-	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
-		var c := at + corner * half
-		draw_line(c, c - Vector2(corner.x * arm, 0), ui(AIMED), width)
-		draw_line(c, c - Vector2(0, corner.y * arm), ui(AIMED), width)
+	var skin: Variant = art.skin() if art != null else null
+	if skin != null:
+		skin.draw_toolbar_mark(self, Rect2(at - Vector2(half, half), Vector2(half, half) * 2.0), AIMED)
+	else:
+		for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			var c := at + corner * half
+			draw_line(c, c - Vector2(corner.x * arm, 0), ui(AIMED), width)
+			draw_line(c, c - Vector2(0, corner.y * arm), ui(AIMED), width)
 	var name := str(ally_mark.get("name", ""))
 	if bool(ally_mark.get("down", false)):
 		name += " (down)"
 	text("gamefont_tiny", name, Vector2(at.x, at.y - half - 16 * u), "Center", AIMED, 0.9)
 	var health := clampf(float(ally_mark.get("health", 1.0)), 0.0, 1.0)
 	var bar := Rect2(at.x - half, at.y + half + 4 * u, half * 2.0, 4 * u)
+	if skin != null:
+		skin.draw_ham_bar(self, bar.grow_individual(0, 0, 0, u), "health", health)
+		return
 	draw_rect(bar, ui(Color(0.2, 0.05, 0.05, 0.9)))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * health, bar.size.y)), ui(Color(0.35, 0.9, 0.4)))

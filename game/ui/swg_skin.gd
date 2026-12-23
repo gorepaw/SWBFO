@@ -357,6 +357,51 @@ func draw_effect_pill(canvas: CanvasItem, rect: Rect2, tone: Color) -> void:
 
 # ---- What Bf2Art hands over ----
 
+# Chat bubbles (Galaxies' over the head, ui_rebel_chat_bubbles): what's
+# said is its plain rounded bubble, a yell its scream's burst, each with its
+# spout down to the speaker; the text dark on their white, a yell's a dark
+# orange. [bubble, spout, art pixels of the spout over the bubble's bottom
+# edge (to its rim: the burst's spikes leave room under it)] by whether it's
+# a yell.
+const BUBBLES := {false: ["styles.chatbubbles.rect.default.rs", "styles.chatbubbles.spout.default", 3.0],
+		true: ["styles.chatbubbles.rect.scream.rs", "styles.chatbubbles.spout.shout", 11.0]}
+const BUBBLE_TEXT := Color(0.07, 0.07, 0.09)
+const BUBBLE_YELL_TEXT := Color(0.6, 0.2, 0.04)
+const BUBBLE_ROOM := Vector2(4, 1)  # art pixels round the text, inside the bubble's own margin
+
+
+# Room round a bubble's text, in pixels: [left, top, right, bottom] (the
+# bubble style's margin and BUBBLE_ROOM).
+func bubble_margins(canvas: CanvasItem, yell: bool) -> Array:
+	var scale := art_scale(canvas)
+	var style: Dictionary = _styles.get("rectanglestyle", {}).get(BUBBLES[yell][0], {})
+	var m: Array = style.get("margin", [5, 5, 5, 5])
+	return [(float(m[0]) + BUBBLE_ROOM.x) * scale, (float(m[1]) + BUBBLE_ROOM.y) * scale,
+			(float(m[2]) + BUBBLE_ROOM.x) * scale, (float(m[3]) + BUBBLE_ROOM.y) * scale]
+
+
+# How far a bubble's spout reaches under it, in pixels.
+func bubble_tail(canvas: CanvasItem, yell: bool) -> float:
+	var spout := image_atlas(BUBBLES[yell][1])
+	return (spout.region.size.y - float(BUBBLES[yell][2])) * art_scale(canvas) if spout != null else 0.0
+
+
+func bubble_text_color(yell: bool) -> Color:
+	return BUBBLE_YELL_TEXT if yell else BUBBLE_TEXT
+
+
+# A bubble over `box`, its spout down from its bottom edge at `spout_x`.
+func draw_chat_bubble(canvas: CanvasItem, box: Rect2, spout_x: float, yell: bool, alpha: float) -> void:
+	var scale := art_scale(canvas)
+	var tint := Color(1, 1, 1, alpha)
+	draw_style(canvas, BUBBLES[yell][0], box, tint, scale)
+	var spout := image_atlas(BUBBLES[yell][1])
+	if spout != null:
+		var size := spout.region.size * scale
+		canvas.draw_texture_rect(spout, Rect2(Vector2(spout_x - size.x * 0.5, box.end.y - float(BUBBLES[yell][2]) * scale), size),
+				false, tint)
+
+
 # A frame in place of Battlefront's `style`: true if the skin drew it (false
 # for a style it has no stand-in for: Bf2Art draws Battlefront's).
 func draw_frame(canvas: CanvasItem, rect: Rect2, style: String, tint: Color) -> bool:

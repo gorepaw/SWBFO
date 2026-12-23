@@ -78,8 +78,10 @@ func _paint() -> void:
 		shown.append([distance, entity, at])
 	shown.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) > float(b[0]))
 	var lh: float = art.line_height("gamefont_tiny", u) + 2 * u
+	var skin: Variant = art.skin()  # the Galaxies skin's bubbles, if it's on
 	for item: Array in shown:
 		var b: Dictionary = _bubbles[int(item[1])]
+		var yell := bool(b["yell"])
 		var alpha := 1.0 - clampf((float(b["age"]) - float(b["life"])) / FADE, 0.0, 1.0)
 		alpha *= 1.0 - clampf((float(item[0]) - REACH * 0.7) / (REACH * 0.3), 0.0, 0.6)
 		var rows := _wrap(str(b["text"]), WIDTH * u)
@@ -89,25 +91,31 @@ func _paint() -> void:
 		var widest := 0.0
 		for row: String in rows:
 			widest = maxf(widest, art.text_width("gamefont_tiny", row, u))
-		var size_box := Vector2(widest + 26 * u, rows.size() * lh + 12 * u)
+		# Room round the text: [left, top, right, bottom].
+		var room: Array = skin.bubble_margins(self, yell) if skin != null else [13 * u, 6 * u, 13 * u, 6 * u]
+		var size_box := Vector2(widest + room[0] + room[2], rows.size() * lh + room[1] + room[3])
 		var tip := _camera.unproject_position(item[2])
-		var tail := 9 * u
+		var tail: float = skin.bubble_tail(self, yell) if skin != null else 9 * u
 		var box := Rect2(Vector2(tip.x - size_box.x * 0.5, tip.y - tail - size_box.y), size_box)
 		# Kept on the screen (its tail still points at the head).
 		box.position.x = clampf(box.position.x, 4 * u, maxf(4 * u, size.x - size_box.x - 4 * u))
 		box.position.y = clampf(box.position.y, 4 * u, maxf(4 * u, size.y - size_box.y - tail - 4 * u))
-		var fill := Color(0.02, 0.03, 0.05, 0.72 * alpha)
-		draw_rect(box.grow(-2 * u), fill)
-		frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
-		# Its tail, down from the frame to the head.
 		var base_x := clampf(tip.x, box.position.x + 12 * u, box.end.x - 12 * u)
-		var tail_points := PackedVector2Array([Vector2(base_x - 6 * u, box.end.y - 1 * u),
-				Vector2(base_x + 6 * u, box.end.y - 1 * u), Vector2(base_x, box.end.y + tail)])
-		draw_colored_polygon(tail_points, ui(Color(0.02, 0.03, 0.05, 0.85 * alpha)))
-		tail_points.append(tail_points[0])
-		draw_polyline(tail_points.slice(1), ui(Color(DIM, 0.9 * alpha)), maxf(1.0, u))
-		var color: Color = YELL_COLOR if bool(b["yell"]) else SAY_COLOR
-		var y := box.position.y + 6 * u
+		var color: Color = YELL_COLOR if yell else SAY_COLOR
+		if skin != null:
+			skin.draw_chat_bubble(self, box, base_x, yell, alpha)
+			color = skin.bubble_text_color(yell)
+		else:
+			var fill := Color(0.02, 0.03, 0.05, 0.72 * alpha)
+			draw_rect(box.grow(-2 * u), fill)
+			frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
+			# Its tail, down from the frame to the head.
+			var tail_points := PackedVector2Array([Vector2(base_x - 6 * u, box.end.y - 1 * u),
+					Vector2(base_x + 6 * u, box.end.y - 1 * u), Vector2(base_x, box.end.y + tail)])
+			draw_colored_polygon(tail_points, ui(Color(0.02, 0.03, 0.05, 0.85 * alpha)))
+			tail_points.append(tail_points[0])
+			draw_polyline(tail_points.slice(1), ui(Color(DIM, 0.9 * alpha)), maxf(1.0, u))
+		var y: float = box.position.y + room[1]
 		for row: String in rows:
 			text("gamefont_tiny", row, Vector2(box.get_center().x, y), "Center", Color(color, alpha))
 			y += lh
