@@ -502,6 +502,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         client.last_sync_tick = 0;
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
+        const XpSource xp_from(*this, "salvage");
         earn_profession_xp(client, "salvaging", floored ? xp_floor(breakdown_xp) : breakdown_xp);
         std::string summary;
         for (const MaterialStack& st : yield.materials) {
@@ -521,6 +522,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
 }
 
 void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std::string& name, bool salvage) {
+    const XpSource xp_from(*this, "gather");
     if (config_.crafting == nullptr) return;
     const CraftingBook& book = *config_.crafting;
     const ResourceCategory cat = salvage ? ResourceCategory::salvage : ResourceCategory::organic;
@@ -612,6 +614,7 @@ void GameServer::salvage_treasure(Client& client) {
 // What you got from the ground where you stood still: the resource pinned on
 // your scanner, else the best of its kind there.
 void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
+    const XpSource xp_from(*this, "gather");
     client.extract_started = -1.0;
     const auto [res, conc] = resource_to_extract(cat, client.extract_resource, client.state.position);
     if (res == nullptr || res->generator) {
@@ -775,6 +778,7 @@ bool GameServer::at_crafting_station(const Client& client, std::string_view prof
 }
 
 void GameServer::handle_craft_request(Client& client, const net::CraftRequest& req) {
+    const XpSource xp_from(*this, "craft");
     if (config_.crafting == nullptr) return;
     const CraftingBook& book = *config_.crafting;
 

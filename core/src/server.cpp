@@ -961,6 +961,7 @@ void GameServer::npc_melee(uint32_t attacker_entity, uint32_t victim_entity, dou
 void GameServer::award_xp(uint32_t entity, int64_t xp, const std::string& profession, int content_level) {
     Client* client = find(entity);
     if (!client || xp <= 0) return;
+    const XpSource xp_from(*this, "kill");
     client->experience += xp;
     if (const std::string held = profession.empty() ? credit_profession(*client) : profession; !held.empty()) {
         // (A Tactician's kill 125%, for the wait between throws: 4.5.)
@@ -2317,7 +2318,11 @@ void GameServer::save_all() {
 }
 
 void GameServer::save(std::span<const Client> clients) {
-    if (store_ == nullptr || clients.empty()) {
+    if (store_ == nullptr) {
+        return;
+    }
+    flush_xp_ledger();  // (an away mayor's too, with no one here)
+    if (clients.empty()) {
         return;
     }
     std::vector<CharacterRecord> records;
@@ -3578,6 +3583,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                 const auto xp = int64_t(std::floor(shooter.perks.repair_xp_owed + 1e-9));
                 shooter.perks.repair_xp_owed = std::max(0.0, shooter.perks.repair_xp_owed - double(xp));
                 shooter.perks.tool_xp_at = perk_clock();
+                const XpSource xp_from(*this, "ability");
                 earn_profession_xp(shooter, p->id, xp);
             }
         }
@@ -5145,6 +5151,7 @@ double GameServer::take_armor_lesson(Client& victim, uint32_t attacker, double x
 }
 
 void GameServer::pay_armor_xp(Client& client, int content_level) {
+    const XpSource xp_from(*this, "armor");
     for (auto& [armor, part] : client.armor_xp) {
         if (part < 1) continue;
         const auto points = int64_t(part);
@@ -5154,6 +5161,7 @@ void GameServer::pay_armor_xp(Client& client, int content_level) {
 }
 
 void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
+    const XpSource xp_from(*this, "kill");
     if (on_match_kill && conquest_ && !victim.gm) {
         MatchKill k;
         k.victim = victim.entity;

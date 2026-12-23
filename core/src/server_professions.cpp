@@ -102,6 +102,7 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
         return 0;
     }
     xp = *due;
+    ledger_xp(client.character, id, xp);
     quest_event(client, "xp", id);  // (Getting Started: "earn Pistols experience")
     const int before = book->level_for(profession_xp(client.professions, id));
     const int after = book->level_for(add_profession_xp(client.professions, id, xp));
@@ -204,6 +205,7 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
     if (book == nullptr || store_ == nullptr || (earned.empty() && routed <= 0 && routed_units <= 0)) {
         return 0;
     }
+    const XpSource xp_from(*this, battle ? "battle" : xp_source_);
     // A share of `routed_units` for profession `id`, at its level in `progress`.
     const auto unit_share = [&](std::span<const ProfessionProgress> progress, const std::string& id, size_t ways) {
         const int level = book->level_for(profession_xp(progress, id));
@@ -255,6 +257,7 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
             const int before = book->level_for(profession_xp(progress, id));
             const int after = book->level_for(add_profession_xp(progress, id, *due));
             got += *due;
+            ledger_xp(saved->id, id, *due);
             if (after != before && level_ups != nullptr) level_ups->push_back(level_up_line(*book->find(id), before, after));
         };
         for (const auto& [id, xp] : earned) {
@@ -284,6 +287,27 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
         return 0;
     }
     return got;
+}
+
+void GameServer::ledger_xp(PersistentId character, const std::string& profession, int64_t xp) {
+    if (character == 0 || xp <= 0) return;
+    xp_ledger_[{character, unix_now() / 3600, profession, xp_source_}] += xp;
+}
+
+void GameServer::flush_xp_ledger() {
+    if (store_ == nullptr || xp_ledger_.empty()) return;
+    std::vector<XpLedgerEntry> rows;
+    rows.reserve(xp_ledger_.size());
+    for (const auto& [key, xp] : xp_ledger_) {
+        const auto& [character, hour, profession, source] = key;
+        rows.push_back({character, hour, profession, source, xp});
+    }
+    xp_ledger_.clear();  // (not kept on a failure: it's a measure, not anyone's experience)
+    try {
+        store_->add_xp_ledger(rows);
+    } catch (const std::exception& error) {
+        say(std::format("experience ledger error, {} row(s) not kept: {}", rows.size(), error.what()));
+    }
 }
 
 bool GameServer::wears_garb(const Client& client, std::string_view garb) const {

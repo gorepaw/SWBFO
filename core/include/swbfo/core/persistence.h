@@ -173,6 +173,21 @@ private:
     PersistentId next_city_ = 1;
 };
 
+// An hour's experience for one character in one profession from one source
+// (docs/XP_BALANCE.md, Part 9 step 9): how fast the live game levels each
+// profession, and from what. `source`: kill, armor, vehicle, battle, quest,
+// mission_<its kind>, ability, sample, tame, companion, performance, trade, civic,
+// craft, salvage, gather, riding, slice; "other" for anything not yet named.
+struct XpLedgerEntry {
+    PersistentId character = 0;
+    int64_t hour = 0;  // unix seconds / 3600
+    std::string profession;
+    std::string source;
+    int64_t xp = 0;
+
+    bool operator==(const XpLedgerEntry&) const = default;
+};
+
 // Durable storage for characters. Game code talks only to this interface,
 // never to a database (see docs/ARCHITECTURE.md#persistence). Calls are
 // synchronous for now. Implementations throw std::runtime_error on storage
@@ -244,6 +259,11 @@ public:
     // newest first. By default, not kept.
     virtual int64_t record_match(const MatchTelemetry&) { return 0; }
     virtual std::vector<MatchTelemetry> list_matches(size_t /*limit*/) { return {}; }
+    // The experience ledger (docs/XP_BALANCE.md, Part 9 step 9): rows added
+    // to what's kept for the same character, hour, profession and source; a
+    // character's back, oldest hour first. By default, not kept.
+    virtual void add_xp_ledger(std::span<const XpLedgerEntry>) {}
+    virtual std::vector<XpLedgerEntry> list_xp_ledger(PersistentId /*character*/) { return {}; }
     // Bug reports: one recorded (its id; 0 when refused: max_bug_reports kept
     // already, or not kept by this store), the newest `limit` back newest
     // first, and all of them cleared (how many were).
@@ -306,6 +326,8 @@ public:
     std::string character_name(const std::string& name) override;
     int64_t record_match(const MatchTelemetry& match) override;
     std::vector<MatchTelemetry> list_matches(size_t limit) override;
+    void add_xp_ledger(std::span<const XpLedgerEntry> rows) override;
+    std::vector<XpLedgerEntry> list_xp_ledger(PersistentId character) override;
     int64_t record_bug(const BugReport& report) override;
     std::vector<BugReport> list_bugs(size_t limit) override;
     int64_t clear_bugs() override;
@@ -321,6 +343,7 @@ private:
     MemoryStructureStore structures_;
     std::vector<ResourceDef> resource_spawns_;
     std::vector<MatchTelemetry> matches_;  // Stage 11, oldest first
+    std::vector<XpLedgerEntry> xp_ledger_;
     std::vector<BugReport> bugs_;          // oldest first
     int64_t next_bug_ = 1;
     std::vector<PlayerReport> player_reports_;  // oldest first

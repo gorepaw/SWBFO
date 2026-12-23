@@ -53,6 +53,8 @@ public:
     void save_reputation(PersistentId owner_id, const std::map<std::string, int64_t>& reputation) override;
     int64_t record_match(const MatchTelemetry& match) override;       // Stage 11
     std::vector<MatchTelemetry> list_matches(size_t limit) override;  // Stage 11
+    void add_xp_ledger(std::span<const XpLedgerEntry> rows) override;
+    std::vector<XpLedgerEntry> list_xp_ledger(PersistentId character) override;
     int64_t record_bug(const BugReport& report) override;
     std::vector<BugReport> list_bugs(size_t limit) override;
     int64_t clear_bugs() override;

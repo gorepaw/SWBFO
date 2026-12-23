@@ -424,6 +424,17 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " player_seconds_aloft REAL NOT NULL"
              ") STRICT");
         exec("CREATE INDEX IF NOT EXISTS match_space_match ON match_space(match_id)");
+        // The experience ledger (CharacterStore::add_xp_ledger; docs/XP_BALANCE.md,
+        // Part 9 step 9), likewise outside the versioned tables.
+        exec("CREATE TABLE IF NOT EXISTS xp_ledger ("
+             " character_id INTEGER NOT NULL,"
+             " hour INTEGER NOT NULL,"
+             " profession TEXT NOT NULL,"
+             " source TEXT NOT NULL,"
+             " xp INTEGER NOT NULL,"
+             " PRIMARY KEY (character_id, hour, profession, source)"
+             ") STRICT");
+        exec("CREATE INDEX IF NOT EXISTS xp_ledger_hour ON xp_ledger(hour)");
         // Players' bug reports (CharacterStore::record_bug), likewise outside the versioned tables.
         exec("CREATE TABLE IF NOT EXISTS bug_reports ("
              " id INTEGER PRIMARY KEY,"
@@ -2306,6 +2317,44 @@ std::vector<ResourceDef> SqliteCharacterStore::list_resource_spawns() {
             d.radius = d.peaks.front().radius;
         }
         out.push_back(std::move(d));
+    }
+    return out;
+}
+
+void SqliteCharacterStore::add_xp_ledger(std::span<const XpLedgerEntry> rows) {
+    if (rows.empty()) return;
+    exec("BEGIN");
+    try {
+        Statement st{prepare(db_, "INSERT INTO xp_ledger (character_id, hour, profession, source, xp) "
+                                  "VALUES (?, ?, ?, ?, ?) ON CONFLICT(character_id, hour, profession, source) "
+                                  "DO UPDATE SET xp = xp + excluded.xp")};
+        for (const XpLedgerEntry& row : rows) {
+            Reset reset{st.st};
+            sqlite3_bind_int64(st.st, 1, sqlite3_int64(row.character));
+            sqlite3_bind_int64(st.st, 2, row.hour);
+            bind_text(st.st, 3, row.profession);
+            bind_text(st.st, 4, row.source);
+            sqlite3_bind_int64(st.st, 5, row.xp);
+            if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "add xp ledger");
+        }
+        exec("COMMIT");
+    } catch (...) {
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
+std::vector<XpLedgerEntry> SqliteCharacterStore::list_xp_ledger(PersistentId character) {
+    std::vector<XpLedgerEntry> out;
+    Statement q{prepare(db_, "SELECT hour, profession, source, xp FROM xp_ledger WHERE character_id = ? "
+                             "ORDER BY hour, profession, source")};
+    sqlite3_bind_int64(q.st, 1, sqlite3_int64(character));
+    for (;;) {
+        const int step = sqlite3_step(q.st);
+        if (step == SQLITE_DONE) break;
+        if (step != SQLITE_ROW) fail(db_, "list xp ledger");
+        out.push_back({character, sqlite3_column_int64(q.st, 0), text_column(q.st, 1), text_column(q.st, 2),
+                       sqlite3_column_int64(q.st, 3)});
     }
     return out;
 }

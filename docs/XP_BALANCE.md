@@ -1114,6 +1114,15 @@ The longest typical path of any profession, as the owner asked.
 8. **Per-profession numbers (Part 8).** **Built 2026-12-22:** crafting, gathering, Merchant, Politician, Entertainer, companions, Bio-Engineer, dungeons and Pilot, as Part 8 says, but riding at 0.1 u a kilometre (above).
 9. **Check, with humans:**
    - Add an experience ledger to the live database: per character, per hour, per profession, per source (kill, armor hit, quest, mission kind, battle, ability use, craft, gather, performance, trade, civic).
+     - **Built 2026-12-23:** the `xp_ledger` table, beside the match telemetry (no schema change). Each row is what one character's profession got, perks in, in one unix hour (`hour` = unix seconds / 3600) from one source. Rows are written at each save, every 10 s.
+     - Sources:
+       - fighting: `kill`, `armor` (hits taken), `vehicle` (Heavy Weapons on enemy vehicles), `battle` (a queued battle's reward, at the hub);
+       - quests and terminals: `quest`, and `mission_<kind>` (`mission_bounty`, `mission_player_mark`, `mission_contraband`, `mission_track`, `mission_gig`, `mission_craft_order`, `mission_survey`, `mission_harvest`, `mission_salvage_site`, `mission_supply_run` and the three `mission_faction_` kinds);
+       - effective use and companions: `ability`, `sample`, `tame`, `companion` (mount training, hatching, registering);
+       - crafting and gathering: `craft` (refits and hatching eggs too), `salvage` (breakdown), `gather`;
+       - the rest: `performance`, `trade`, `civic`, `riding`, `slice`.
+     - A companion's share keeps its source (a kill's, a quest's). `other` marks a path no source names yet: it should stay near 0.
+     - Hours played in a profession, for the comparison below: the hours with any of its experience (`COUNT(DISTINCT character_id || ':' || hour)`).
    - This is real players' play, not the balance simulator, which stays separate.
    - The ledger shows each specialist's split between effective use and terminals, which 4.5's targets depend on.
    - After two weeks, compare each profession's real hours per level against Part 8's targets and tune the multiples.

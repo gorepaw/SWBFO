@@ -119,6 +119,20 @@ void test_store(CharacterStore& store) {
     CHECK(store.list_items(created_wke.id).empty());
     CHECK(store.list_loadouts(created_wke.id).empty());
 
+    // The experience ledger (docs/XP_BALANCE.md, Part 9 step 9): a row adds to
+    // what's kept for the same character, hour, profession and source.
+    {
+        const XpLedgerEntry rows[] = {{42, 500001, "carbines", "kill", 120}, {42, 500000, "medic", "ability", 30},
+                                      {43, 500000, "carbines", "kill", 5}};
+        store.add_xp_ledger(rows);
+        const XpLedgerEntry more[] = {{42, 500001, "carbines", "kill", 80}};
+        store.add_xp_ledger(more);
+        const std::vector<XpLedgerEntry> mine = store.list_xp_ledger(42);
+        const XpLedgerEntry medic{42, 500000, "medic", "ability", 30}, kills{42, 500001, "carbines", "kill", 200};
+        CHECK(mine.size() == 2 && mine[0] == medic && mine[1] == kills);
+        CHECK(store.list_xp_ledger(43).size() == 1 && store.list_xp_ledger(44).empty());
+    }
+
     // A batch with an unknown character saves nothing.
     CharacterRecord ghost = b;
     ghost.id = b.id + 100;

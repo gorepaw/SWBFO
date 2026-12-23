@@ -985,6 +985,7 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
             if (Client* by = attacker != 0 ? find(attacker) : nullptr; by != nullptr && side >= 0 && !allied(by->team, side)) {
                 if (const std::string held = credit_profession(*by); held == "heavy_weapons") {
                     const double dealt = std::min(amount, hull_before) / most;
+                    const XpSource xp_from(*this, "vehicle");
                     earn_profession_xp(*by, held, battle_units_xp(*by, held, battle_vehicle_damage_units * dealt));
                 }
             }

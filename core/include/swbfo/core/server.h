@@ -12,6 +12,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -1996,6 +1997,23 @@ private:
     // level-gap rule (level_gap_xp, docs/XP_BALANCE.md 4.2); 0: none.
     int64_t earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool battle = false,
                                int content_level = 0);
+    // The experience ledger (docs/XP_BALANCE.md, Part 9 step 9): what's
+    // paying now (XpLedgerEntry::source), set for a scope where experience
+    // comes from (the innermost wins); "other" where none is.
+    const char* xp_source_ = "other";
+    struct XpSource {
+        GameServer& server;
+        const char* was;
+        XpSource(GameServer& s, const char* source) : server(s), was(s.xp_source_) { s.xp_source_ = source; }
+        ~XpSource() { server.xp_source_ = was; }
+        XpSource(const XpSource&) = delete;
+        XpSource& operator=(const XpSource&) = delete;
+    };
+    // Experience a character's professions got (perks in), by unix hour,
+    // profession and the source now: kept till the next save writes it.
+    std::map<std::tuple<PersistentId, int64_t, std::string, std::string>, int64_t> xp_ledger_;
+    void ledger_xp(PersistentId character, const std::string& profession, int64_t xp);
+    void flush_xp_ledger();
     // What `xp` for profession `id` comes to for a character with these
     // professions and quests, as earn_profession_xp gives it: its perks, the
     // `gain` (a Studious Inspiration's) and its gates (the licence, an Unlock

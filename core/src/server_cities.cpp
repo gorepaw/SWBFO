@@ -199,6 +199,7 @@ std::string GameServer::civic_placement_problem(const Client& client, const Stru
 }
 
 void GameServer::civic_placed(Client& client, const PlacedStructure& building) {
+    const XpSource xp_from(*this, "civic");
     const City* city = civic_city(building);
     if (city == nullptr || store_ == nullptr || client.character == 0) return;
     const StructureType& t = config_.structures->types()[size_t(building.type)];
@@ -484,6 +485,7 @@ void GameServer::pay_civic_week(const City& city, int64_t now) {
     }
     const double share = std::min(1.0, double(active) / double(std::max(1, city_rules_->citizens_for(city.rank))));
     const auto xp = int64_t(std::llround(double(city_weekly_xp) * 0.25 * double(city.rank) * share));
+    const XpSource xp_from(*this, "civic");
     if (xp > 0) earn_xp_anywhere(city.mayor, "politician", xp);
 }
 
@@ -690,6 +692,7 @@ void GameServer::earn_xp_anywhere(uint64_t character, const std::string& profess
     for (GameServer* g : all_servers()) {
         for (Client& c : g->clients_) {
             if (c.character == character) {
+                const GameServer::XpSource xp_from(*g, xp_source_);  // (its ledger)
                 g->earn_profession_xp(c, profession, xp);
                 return;
             }
@@ -703,8 +706,10 @@ void GameServer::earn_xp_anywhere(uint64_t character, const std::string& profess
         std::vector<ProfessionProgress> progress = stored_professions(character);
         if (!licensed(*book, progress, profession)) return;
         const double more = 1.0 + std::max(0.0, perk_bonus(*book, progress, profession, "xp"));
-        add_profession_xp(progress, profession, int64_t(std::llround(double(xp) * more)));
+        const auto got = int64_t(std::llround(double(xp) * more));
+        add_profession_xp(progress, profession, got);
         store_->save_professions(character, progress);
+        ledger_xp(character, profession, got);
     } catch (const std::exception& error) {
         say(std::format("experience save error for character {}: {}", character, error.what()));
     }
@@ -801,6 +806,7 @@ void GameServer::update_cities(int64_t now, bool pack) {
                 say(std::format("city {} ({}) gained its first {} citizens", c.id, c.name, citizens));
                 tell_character(c.mayor, std::format("{} has its first {} citizens: it stands, an {}.", c.name,
                                                     citizens, rules.rank_name(1)));
+                const XpSource xp_from(*this, "civic");
                 earn_xp_anywhere(c.mayor, "politician", city_founded_xp);
             } else if (pack && now >= c.deadline) {
                 dissolve.push_back(c.hall);
@@ -829,6 +835,7 @@ void GameServer::update_cities(int64_t now, bool pack) {
             tell_character(c.mayor, std::format("{} is {} {} now: {} citizens, its limits {:.0f} m round its hall.",
                                                 c.name, up ? "grown to" : "down to", rules.rank_name(next), citizens,
                                                 rules.radius(next)));
+            const XpSource xp_from(*this, "civic");
             if (up) earn_xp_anywhere(c.mayor, "politician", city_rank_xp * next);
         }
         if (changed) {
@@ -1128,6 +1135,7 @@ void GameServer::hold_city_election(City& c, int64_t now) {
         say(std::format("city {} ({}) kept {} as mayor ({} of {} votes)", c.id, c.name, was_name, won, cast));
         if (cast > 0) tell_character(was, std::format("{} has re-elected you its mayor ({} of {} votes).", c.name, won, cast));
     }
+    const XpSource xp_from(*this, "civic");
     if (winner != 0 && won > 0) earn_xp_anywhere(winner, "politician", city_elected_xp);
     // A new race.
     c.candidates.clear();

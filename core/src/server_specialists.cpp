@@ -600,6 +600,7 @@ void GameServer::earn_specialist_xp(Client& client, const std::string& professio
 // at `level` (its target's), the level gap at that level; the Force's half, its
 // powers' cooldowns being under a second (its heals: pay_heal, in full).
 int64_t GameServer::pay_use(Client& client, const std::string& profession, double units, int level) {
+    const XpSource xp_from(*this, "ability");
     if (units <= 0) return 0;
     const int at = std::max(1, level);
     const double power = profession == "force" ? 0.5 : 1.0;
@@ -618,6 +619,7 @@ double GameServer::heal_units(const Client& healer, const Client& healed, double
 
 // ...paid at the healed one's level.
 void GameServer::pay_heal(Client& healer, const std::string& profession, const Client& healed, double counted) {
+    const XpSource xp_from(*this, "ability");
     const double units = heal_units(healer, healed, counted);
     if (units <= 0) return;
     const int at = std::max(1, combat_level_of(healed));
@@ -704,6 +706,7 @@ void GameServer::pay_enemies(Client& client, const AbilityDef& a, const std::vec
 }
 
 void GameServer::pay_sample(Client& client, const Npc& creature, const CompanionTemplate& tpl) {
+    const XpSource xp_from(*this, "sample");
     const int level = std::max(1, creature.level > 0 ? creature.level : tpl.level);
     int64_t kill = npc_kill_xp ? npc_kill_xp(creature.entity) : 0;
     if (kill <= 0) kill = level_unit_xp(level);
@@ -988,6 +991,7 @@ double GameServer::gunnery(uint32_t attacker) const {
 }
 
 void GameServer::ride_xp(Client& client, double dt) {
+    const XpSource xp_from(*this, "riding");
     // Riding (driving, or in a gunner's seat) pays Pilot for net travel: how
     // far it got in each 30 s, so circling earns nothing, counted to a
     // speeder's 25 m/s (a starfighter's no more), 0.1 u at the Pilot's level
@@ -2289,6 +2293,7 @@ void GameServer::finish_channel(Client& client) {
     const int tamed_level = std::max(1, n->level > 0 ? n->level : tpl->level);
     const int64_t tame_xp = 10 * level_unit_xp(tamed_level);
     const bool first = first_time(client.character, "tame:" + tpl->id);
+    const XpSource xp_from(*this, "tame");
     earn_specialist_xp(client, a->profession, first ? tame_xp : xp_floor(tame_xp), first ? tamed_level : 0);
 }
 
@@ -2834,6 +2839,7 @@ void GameServer::update_companions(double dt) {
 // Kills: bounties, pilots, companions
 
 void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
+    const XpSource xp_from(*this, "kill");
     if (npc) companion_died(victim);
     Client* hunter = find(killer);
     if (hunter == nullptr) return;
@@ -3156,6 +3162,7 @@ void GameServer::update_specialists(double dt) {
                                            (building > 0 ? performance_band_xp * double(band - 1) : 0.0);
         const double whole = std::floor(performer.spec.perform_xp_carry);
         performer.spec.perform_xp_carry -= whole;
+        const XpSource xp_from(*this, "performance");
         if (whole >= 1) earn_specialist_xp(performer, "entertainer", int64_t(whole));
         // Tips, even to an empty room, for an hour since Perform was last pressed.
         if (st.trained >= 1 && (audience > 0 || performer.spec.perform_elapsed < performance_taper)) {
@@ -3250,6 +3257,7 @@ void GameServer::update_specialists(double dt) {
                 if (Client* o = find(d.owner)) {
                     const auto xp = int64_t(d.owed);
                     d.owed -= double(xp);
+                    const XpSource xp_from(*this, "ability");
                     earn_specialist_xp(*o, aura_profession, xp);  // (the gap's in already)
                 }
             }
@@ -3273,6 +3281,7 @@ void GameServer::update_specialists(double dt) {
                 // (Half a performance's base while it reaches anyone, no
                 // listener share: docs/XP_BALANCE.md, Entertainer.)
                 if (Client* o = find(d.owner); o != nullptr && audience > 0) {
+                    const XpSource xp_from(*this, "performance");
                     earn_specialist_xp(*o, "entertainer", int64_t(performance_base_xp / 2));
                 }
             }
@@ -4348,7 +4357,28 @@ bool GameServer::order_counts(const Client& client, const Job& j, const ItemInst
 // A finished job's pay: its credits (with the perks that add to them), its
 // profession's experience (a faction's orders: standing and the loadout's),
 // and its town's reputation. What it asked for is handed over.
+// A job's source in the experience ledger: its kind.
+static const char* job_ledger_source(JobKind kind) {
+    switch (kind) {
+    case JobKind::npc_mark: return "mission_bounty";
+    case JobKind::pvp_mark: return "mission_player_mark";
+    case JobKind::contraband: return "mission_contraband";
+    case JobKind::track: return "mission_track";
+    case JobKind::gig: return "mission_gig";
+    case JobKind::craft_order: return "mission_craft_order";
+    case JobKind::survey: return "mission_survey";
+    case JobKind::faction_destroy: return "mission_faction_destroy";
+    case JobKind::faction_recon: return "mission_faction_recon";
+    case JobKind::faction_dispatch: return "mission_faction_dispatch";
+    case JobKind::harvest: return "mission_harvest";
+    case JobKind::salvage_site: return "mission_salvage_site";
+    case JobKind::supply_run: return "mission_supply_run";
+    }
+    return "mission";
+}
+
 void GameServer::pay_job(Client& client, Job& j) {
+    const XpSource xp_from(*this, job_ledger_source(j.kind));
     int64_t reward = j.quest.reward.credits;
     int64_t xp = j.quest.reward.experience;
     // A gig by its audience (docs/XP_BALANCE.md, Entertainer).
@@ -4767,6 +4797,7 @@ void GameServer::save_bazaar() {
 }
 
 void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& request) {
+    const XpSource xp_from(*this, "trade");
     using R = net::SpecialistRequest;
     if (conquest_ || store_ == nullptr || client.character == 0) return;
     // (A Merchant's Bazaar Network reaches it from anywhere.)
@@ -5082,6 +5113,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
 // The datapad: companions, the lab, droids, slicing, flags
 
 void GameServer::datapad_action(Client& client, const net::SpecialistRequest& request) {
+    const XpSource xp_from(*this, "companion");
     using R = net::SpecialistRequest;
     const SpecialistBook* book = config_.specialists;
     const ProfessionBook* professions = config_.professions;
@@ -5235,6 +5267,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         }
         // (4 u at the egg's level: docs/XP_BALANCE.md, Bio-Engineer; (240 + 40
         // a tier) x 8 until 2026-12-22.)
+        const XpSource xp_from(*this, "craft");
         earn_specialist_xp(client, "bio_engineer", 4 * level_unit_xp(std::max(1, tpl->level)), std::max(1, tpl->level));
         changed();
         return;
@@ -5389,6 +5422,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             refit_xp += fresh ? refit_module_xp : xp_floor(refit_module_xp);
         }
         refit_xp += any_new ? refit_base_xp : xp_floor(refit_base_xp);
+        const XpSource xp_from(*this, "craft");
         earn_specialist_xp(client, "droid_engineer", refit_xp);
         return;
     }
@@ -5425,6 +5459,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         notify(client.entity, std::format("Sliced {} into {}", slice->name, def->display_name));
+        const XpSource xp_from(*this, "slice");
         earn_specialist_xp(client, "smuggler", slice_xp(*slice, first_slice));
         return;
     }
@@ -5890,6 +5925,7 @@ int64_t GameServer::haggled(const Client& client, int64_t price) const {
 }
 
 void GameServer::vendor_trade_xp(Client& client, int64_t value) {
+    const XpSource xp_from(*this, "trade");
     // 1 a credit, at least 10 (docs/XP_BALANCE.md, Merchant: 1.6, at least 16,
     // until 2026-12-22).
     earn_profession_xp(client, "merchant", std::max<int64_t>(10, value));
@@ -5934,6 +5970,7 @@ void GameServer::request_slice(Client& owner, uint64_t item_id, const std::strin
 }
 
 void GameServer::answer_slice(Client& smuggler, uint64_t job_id, bool accept) {
+    const XpSource xp_from(*this, "slice");
     const auto it = std::find_if(smuggler.spec.slice_jobs.begin(), smuggler.spec.slice_jobs.end(),
                                  [&](const SliceJob& j) { return j.id == job_id; });
     if (it == smuggler.spec.slice_jobs.end()) return;
@@ -6057,6 +6094,7 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     client.crafting_sync_tick = 0;
     // (Per material, the same at any focus: docs/AUGMENTS.md; the level gap
     // at its required level: docs/XP_BALANCE.md 4.2.)
+    const XpSource xp_from(*this, "craft");
     earn_profession_xp(client, schematic.profession, int64_t(std::lround(double(schematic.base_xp) * plan.focus_xp_mult)),
                        false, schematic.required_level);
     quest_event(client, "craft", schematic.profession + "," + schematic.output_item + "," + chassis->id);

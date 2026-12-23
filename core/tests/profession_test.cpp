@@ -1720,6 +1720,26 @@ void test_server_professions() {
         run(0.2);
         CHECK(mine && profession_xp(*mine, "unarmored") == 47);
 
+        // The experience ledger (docs/XP_BALANCE.md, Part 9 step 9): each point
+        // by hour, profession and source, written at the save, once.
+        {
+            const auto saved = store.find_by_name("Trainee");
+            const auto ledger = [&](const std::string& profession, const std::string& source) {
+                int64_t sum = 0;
+                for (const XpLedgerEntry& e : store.list_xp_ledger(saved ? saved->id : 0)) {
+                    if ((profession.empty() || e.profession == profession) && (source.empty() || e.source == source)) {
+                        sum += e.xp;
+                    }
+                }
+                return sum;
+            };
+            server.save_all();
+            CHECK(ledger("carbines", "kill") == 1230 && ledger("pilot", "kill") == 30 &&
+                  ledger("unarmored", "armor") == 47 && ledger("", "") == 1307);
+            server.save_all();
+            CHECK(ledger("", "") == 1307);
+        }
+
         // The Companion Slot keeps only a companion from their datapad.
         CharacterLoadout lo = client.char_loadouts().at(0);
         lo.companion = "a rancor";

@@ -191,6 +191,7 @@ bool GameServer::return_vendor(StructureDecor& decor, uint64_t vendor_id) {
 }
 
 void GameServer::handle_vendor_request(Client& client, const net::VendorRequest& request) {
+    const XpSource xp_from(*this, "trade");
     using V = net::VendorRequest;
     if (client.vendor_reply && client.vendor_reply->serial == request.serial && request.serial != 0 &&
         request.action != V::open) {

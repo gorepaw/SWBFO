@@ -4,6 +4,7 @@
 #include <chrono>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace swbfo::core {
@@ -335,6 +336,31 @@ std::string standard_ammo_grant_notice() {
     for (int i = int(rounds.size()) - 3; i > 0; i -= 3) rounds.insert(size_t(i), ",");
     return "You've been issued " + rounds +
            " Standard Tibanna Cells: standard guns need them now (Std Ammo slot, U to swap)";
+}
+
+void MemoryCharacterStore::add_xp_ledger(std::span<const XpLedgerEntry> rows) {
+    for (const XpLedgerEntry& row : rows) {
+        const auto same = std::find_if(xp_ledger_.begin(), xp_ledger_.end(), [&](const XpLedgerEntry& e) {
+            return e.character == row.character && e.hour == row.hour && e.profession == row.profession &&
+                   e.source == row.source;
+        });
+        if (same != xp_ledger_.end()) {
+            same->xp += row.xp;
+        } else {
+            xp_ledger_.push_back(row);
+        }
+    }
+}
+
+std::vector<XpLedgerEntry> MemoryCharacterStore::list_xp_ledger(PersistentId character) {
+    std::vector<XpLedgerEntry> out;
+    for (const XpLedgerEntry& e : xp_ledger_) {
+        if (e.character == character) out.push_back(e);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const XpLedgerEntry& a, const XpLedgerEntry& b) {
+        return std::tie(a.hour, a.profession, a.source) < std::tie(b.hour, b.profession, b.source);
+    });
+    return out;
 }
 
 int64_t MemoryCharacterStore::record_match(const MatchTelemetry& match) {
