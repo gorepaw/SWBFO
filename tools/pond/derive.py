@@ -820,6 +820,10 @@ EXPERIENCE = {}
 # the companion lists' computed columns. Empty until load_stats has read an export.
 COMPANIONS = {}
 
+# How combat level works, from the same export ("combat": the rules in words as /help combat says them, from core
+# xp_help.h; the bonus against NPCs by level; the level gap's factor), for the wiki's page on it.
+COMBAT = {}
+
 
 def load_stats(path=None, exe=None, game=".", bf2_items=None):
     """Item stats by item id: a JSON file swbfo_wiki_export wrote, or run it on a game folder.
@@ -842,6 +846,8 @@ def load_stats(path=None, exe=None, game=".", bf2_items=None):
     EXPERIENCE.update(doc.get("experience") or {})
     COMPANIONS.clear()
     COMPANIONS.update(doc.get("companions") or {})
+    COMBAT.clear()
+    COMBAT.update(doc.get("combat") or {})
     return {**doc.get("weapons", {}), **{i: {"armor": 1, **st} for i, st in doc.get("armor", {}).items()}}
 
 

@@ -22,7 +22,7 @@ const CATS = [
 // Pages that are not one kind's list.
 const GUIDES = [
   ["Themeparks", "#/themeparks"], ["Questlines", "#/questlines"], ["Dungeons & heroics", "#/dungeons"],
-  ["Landmarks", "#/k/site"], ["How experience works", "#/experience"], ["Companions", "#/companions"], ["What changed", "#/changes"],
+  ["Landmarks", "#/k/site"], ["How experience works", "#/experience"], ["How combat level works", "#/combat"], ["Companions", "#/companions"], ["What changed", "#/changes"],
 ];
 const KIND_HREF = { instance: "#/dungeons" };
 const LABEL = {
@@ -1388,6 +1388,28 @@ function viewExperience() {
     ], profs, { sort: 1, limit: 80 }), profs.length) : "");
 }
 
+// ------------------------------------------------------------ how combat level works
+// D.combat: swbfo_wiki_export's, from the game's own rules (core xp_help.h, profession.h): the rules in words,
+// as /help combat says them; {level, dealt, taken, guns} by level; [levels above (+) or below (-), factor].
+function viewCombat() {
+  const X = D.combat;
+  const head = pageHead("Guides", "How combat level works", "What your combat level is, what it does to damage out in the world, and how it grows. By the game's own numbers.");
+  if (!X) return head + card("Not in this copy", `<p class="muted">This page's numbers come from the game when a release is built, and this copy of the wiki was built without them.</p>`);
+  const x2 = (v) => `×${num(v, 2)}`;
+  return head +
+    card("The rules", `<ul class="xprules">${(X.rules || []).map((r) => `<li>${esc(r.text)}</li>`).join("")}</ul><p class="fine">In the game, <code>/help combat</code> says the same.</p>`) +
+    card("Against NPCs, by combat level", sortTable([
+      { label: "Combat level", num: true, get: (r) => r.level, fmt: (r) => r.level },
+      { label: "Damage you deal", num: true, get: (r) => r.dealt, fmt: (r) => x2(r.dealt) },
+      { label: "Damage you take", num: true, get: (r) => r.taken, fmt: (r) => `${num(r.taken * 100)}%` },
+      { label: "NPC guns' growth", num: true, get: (r) => r.guns, fmt: (r) => x2(r.guns) },
+    ], X.levels || [], { limit: 20 }) + `<p class="fine">Out in the world against NPCs only, on top of the level gap below. Nothing changes up to level ${esc(X.reference)}. Never between players, in battles, or from hazards that take a share of your health.</p>`) +
+    card("The level gap", `<p>Out of battles, damage goes up ${num(X.step * 100)}% for each combat level you are above whoever you hit, and down ${num(X.step * 100)}% for each level below, never under ${num(X.floor * 100)}%.</p>` + sortTable([
+      { label: "Levels above (+) or below (−) your target", num: true, get: (g) => g[0], fmt: (g) => g[0] > 0 ? `+${g[0]}` : g[0] < 0 ? `−${-g[0]}` : "0" },
+      { label: "Damage you deal", num: true, get: (g) => g[1], fmt: (g) => x2(g[1]) },
+    ], (X.gap || []).slice().reverse(), { limit: 40 }));
+}
+
 // ------------------------------------------------------------ companions
 // D.companions: swbfo_wiki_export's, from the game's own rules (core specialist.h): the Mk curve (level a Mk needs,
 // units to the next, health and damage scale), grades, leans, kill units by level gap, and the odds of grade and
@@ -1730,6 +1752,7 @@ function route() {
   else if (kind === "dungeons") { html = viewDungeons(); active = "instance"; }
   else if (kind === "changes") { html = viewChanges(); active = "#/changes"; }
   else if (kind === "experience") { html = viewExperience(); active = "#/experience"; }
+  else if (kind === "combat") { html = viewCombat(); active = "#/combat"; }
   else if (kind === "companions") { html = viewCompanions(); active = "#/companions"; }
   else if (kind === "compare") { html = viewCompare(arg); }
   else { html = viewHome(); home = true; }

@@ -170,6 +170,36 @@ void write_companions(std::ostringstream& o, const swbfo::core::SpecialistBook& 
     o << "]}";
 }
 
+// The "combat" block: how combat level works (xp_help.h's combat_level_help, as /help combat says it), the
+// bonus against NPCs by level (combat_level_bonus: damage dealt x it, damage taken / it; world_growth: NPCs'
+// guns) and the level gap's factor (level_damage_factor) by levels above (+) or below (-) the victim.
+void write_combat(std::ostringstream& o) {
+    using namespace swbfo::core;
+    o << ",\"combat\":{\"rules\":[";
+    bool first = true;
+    for (const XpHelpLine& line : combat_level_help()) {
+        o << (first ? "" : ",") << "{\"topic\":" << json_string(line.topic) << ",\"text\":" << json_string(line.text)
+          << "}";
+        first = false;
+    }
+    o << "],\"levels\":[";
+    first = true;
+    std::vector<int> levels{1};
+    for (const int l : combat_level_help_levels) levels.push_back(l);
+    for (const int l : levels) {
+        const double bonus = combat_level_bonus(l);
+        o << (first ? "" : ",") << "{\"level\":" << l << ",\"dealt\":" << num(bonus) << ",\"taken\":"
+          << num(1.0 / bonus) << ",\"guns\":" << num(l > world_growth_reference ? world_growth(l) : 1.0) << "}";
+        first = false;
+    }
+    o << "],\"gap\":[";
+    for (int d = -18; d <= 10; ++d) {
+        o << (d == -18 ? "" : ",") << "[" << d << "," << num(level_damage_factor(50 + d, 50)) << "]";
+    }
+    o << "],\"reference\":" << world_growth_reference << ",\"step\":" << num(level_damage_step)
+      << ",\"floor\":" << num(level_damage_floor) << "}";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -322,6 +352,7 @@ int main(int argc, char** argv) {
         specialists.load(root / specialists_path);
         write_companions(o, specialists);
     }
+    write_combat(o);
     o << "}\n";
     if (out_path.empty()) {
         std::cout << o.str();

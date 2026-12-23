@@ -6,8 +6,10 @@ Pond and the wiki.
 Reads game/professions/specialists.ini with the pond's reader and a small stand-in for what
 swbfo_wiki_export's "companions" block says; the real numbers come from the core.
 """
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -107,6 +109,21 @@ class CompanionFields(unittest.TestCase):
         x = next(r for r in recs if r["k"] == "companion" and r["i"] == "worrt")["x"]
         self.assertNotIn("DpsX", x)
         self.assertEqual((x["Job"], x["Tactical"]), ("Fights", "yes"))
+
+
+class CombatBlock(unittest.TestCase):
+    def test_load_stats_keeps_the_combat_block(self):
+        doc = {"combat": {"rules": [{"topic": "level", "text": "x"}], "levels": [{"level": 1, "dealt": 1, "taken": 1, "guns": 1}],
+                          "gap": [[0, 1]], "reference": 10, "step": 0.05, "floor": 0.1}}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "export.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+            derive.load_stats(path=path)
+            self.assertEqual(derive.COMBAT["reference"], 10)
+            self.assertEqual(derive.COMBAT["rules"][0]["topic"], "level")
+            derive.load_stats(path=path)  # (and replaces, not adds)
+            self.assertEqual(len(derive.COMBAT["levels"]), 1)
 
 
 if __name__ == "__main__":

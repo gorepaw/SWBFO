@@ -117,7 +117,7 @@ Phase 6 (COMPANIONS.md) can now size species for PvP alone: a Mk X companion aga
 Written from the same functions the server uses, so a changed number changes the text (as `experience_help` does):
 - **The character sheet** (Statistics tab, Character column): "Against NPCs: x2.43 dealt, 41% taken" under the combat level.
 - **`/help combat`** (or `/help level`): the combat level, the level gap, the bonus with its numbers, outlaws' guns and where none of it applies, from core `combat_level_help` (`xp_help.h`). `/help` points to it.
-- **The wiki:** a "How combat level works" guide from the same lines and a table by level (`combat_level_help_levels`), through `swbfo_wiki_export` at each release.
+- **The wiki** (built): a "How combat level works" guide (`#/combat`, in the Guides nav) from the same lines, a table by level (`combat_level_help_levels` and level 1: damage dealt, damage taken, NPC guns' growth) and the level gap's factor from -18 to +10, through the `combat` block of `swbfo_wiki_export` at each release (`derive.COMBAT`, `viewCombat` in wiki.js).
 
 ### What it leaves alone
 

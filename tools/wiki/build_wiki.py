@@ -443,6 +443,8 @@ def main():
     data = build(files, stats)
     if derive.EXPERIENCE:  # (the export's: How experience works)
         data["experience"] = derive.EXPERIENCE
+    if derive.COMBAT:  # (the export's: How combat level works)
+        data["combat"] = derive.COMBAT
     if derive.COMPANIONS:  # (the export's: the Companions guide; the templates' stats are in each record's x)
         data["companions"] = {k: v for k, v in derive.COMPANIONS.items() if k not in ("templates", "perks", "augments")}
     data["ref"] = ref
