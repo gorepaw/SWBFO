@@ -41,7 +41,7 @@ func _run() -> void:
 	effects.spawn_scorch(Vector3(0.3, 1.4, 0.06), Vector3(0, 0, 1), 0.28)   # on the door
 	effects.spawn_scorch(Vector3(5.0, 1.4, 0.06), Vector3(0, 0, 1), 0.28)   # on the wall beside it
 	var marks: Array = []
-	for node: Node in root.find_children("*", "MeshInstance3D", true, false):
+	for node: Node in root.find_children("*", "Node3D", true, false):
 		if node.has_meta("scorch"):
 			marks.append(node)
 	_check(marks.size() == 2, "two marks were made")
@@ -58,13 +58,14 @@ func _run() -> void:
 		quit(1)
 		return
 	var before := on_door.global_position
+	var wall_before := on_wall.global_position if on_wall != null else Vector3.ZERO
 	# Someone walks up: it opens.
 	var people: Array[Vector3] = [Vector3(0, 0, 2)]
 	for i in 60:
 		SwgCity.update_doors([door], people, 0.05)
 	_check(door.position.is_equal_approx(Vector3(2.0, 0.0, 0.0)), "the door is open")
 	_check(on_door.global_position.is_equal_approx(before + Vector3(2.0, 0.0, 0.0)), "the mark went with it")
-	_check(on_wall.global_position.is_equal_approx(Vector3(5.0, 1.4, 0.06) + Vector3(0, 0, 0.018)), "the wall's mark stayed")
+	_check(on_wall != null and on_wall.global_position.is_equal_approx(wall_before), "the wall's mark stayed")
 
 	# A Battlefront door: a frame round two panels, each its own node, which its clip moves.
 	var bf2 := Node3D.new()

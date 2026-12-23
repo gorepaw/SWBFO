@@ -7,6 +7,20 @@ const MAX_PARTICLES := 120
 const MAX_SCORCHES := 96
 const SCORCH_LIFE := 18.0
 const SCORCH_FADE := 3.0
+const SCORCH_ALPHA := 0.85
+# A scorch mark is a decal, laid on whatever is drawn from SCORCH_FRONT in
+# front of where the shot stopped to SCORCH_BACK behind it, along the
+# surface's normal (bug report 214). A shot stops at the collision, not at
+# what's drawn, and on Galaxies' towns the two are apart: on Mos Eisley's
+# sloped adobe walls a trimmed collision solid lies up to 6 cm inside the
+# drawn wall, and a floor's edge wall stands 34 cm out from it near the
+# ground. A flat mark laid 1.8 cm off the collision was hidden inside the
+# wall or hung in the air. SCORCH_NORMAL_FADE leaves out surfaces facing
+# away or across (a thin panel's back, the ground under a wall).
+const SCORCH_FRONT := 0.15
+const SCORCH_BACK := 0.45
+const SCORCH_NORMAL_FADE := 0.5
+const SCORCH_EDGE_FADE := 0.15
 const FLASH_MIN_TIME := 0.055
 const BOLT_EMISSION := 2.2
 const GLOW_EMISSION := 1.4
@@ -34,7 +48,7 @@ var _scorch_texture: Texture2D
 var _puff_texture: Texture2D
 var _bursts: Array = []    # [{node, age, duration}]
 var _flashes: Array = []   # [{node, light, age, mesh_life, light_life, light_energy}]
-var _scorches: Array = []  # [{node, material, age}]
+var _scorches: Array = []  # [{node (a Decal), age}]
 var _trails: Array = []    # detached trails fading out: [{node, age, duration}]
 var _beams: Array = []     # beams drawn (spawn_beam), thinning away: [{node, age, duration, core, glow}]
 var _attached: Array = []  # attached trails (attach_trail's holders), paced by _pace
@@ -102,8 +116,9 @@ func update(delta: float) -> void:
 				node.queue_free()
 			_scorches.remove_at(i)
 		elif age > SCORCH_LIFE - SCORCH_FADE:
-			var mat: StandardMaterial3D = s["material"]
-			mat.albedo_color.a = clampf((SCORCH_LIFE - age) / SCORCH_FADE, 0.0, 1.0) * 0.85
+			var decal: Variant = s["node"]
+			if is_instance_valid(decal):
+				(decal as Decal).modulate.a = clampf((SCORCH_LIFE - age) / SCORCH_FADE, 0.0, 1.0) * SCORCH_ALPHA
 	for i in range(_trails.size() - 1, -1, -1):
 		var t: Dictionary = _trails[i]
 		t["age"] = float(t["age"]) + delta
@@ -517,34 +532,31 @@ func spawn_scorch(position: Vector3, normal: Vector3, radius: float) -> void:
 	var n := normal.normalized() if normal.length_squared() > 1e-6 else Vector3.UP
 	var tangent := Vector3.RIGHT if absf(n.y) > 0.95 else Vector3.UP
 	var right := tangent.cross(n).normalized()
-	var forward := n.cross(right).normalized()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(radius * 2.0, radius * 2.0)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = _scorch_texture
-	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.85)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.roughness = 1.0
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var node := MeshInstance3D.new()
-	node.mesh = quad
-	node.material_override = mat
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# A blast's mark reaches further either way: over the bumps of the ground it lies on.
+	var front := maxf(SCORCH_FRONT, radius * 0.25)
+	var back := maxf(SCORCH_BACK, radius * 0.5)
+	var node := Decal.new()
+	node.texture_albedo = _scorch_texture
+	node.modulate = Color(1.0, 1.0, 1.0, SCORCH_ALPHA)
+	node.size = Vector3(radius * 2.0, front + back, radius * 2.0)
+	node.normal_fade = SCORCH_NORMAL_FADE
+	node.upper_fade = SCORCH_EDGE_FADE
+	node.lower_fade = SCORCH_EDGE_FADE
 	node.set_meta("scorch", true)
-	node.position = position + n * 0.018
-	# QuadMesh lies in XY with +Z normal; align +Z to surface normal `n`.
-	node.basis = Basis(right, forward, n) * Basis(Vector3.BACK, randf() * TAU)
+	node.position = position + n * ((front - back) * 0.5)
+	# A decal lays its texture along its -Y: its +Y out of the surface, turned at random about it.
+	node.basis = Basis(right, n, right.cross(n)) * Basis(Vector3.UP, randf() * TAU)
 	_parent.add_child(node)
-	_stick_to_door(node)
-	_scorches.append({"node": node, "material": mat, "age": 0.0})
+	_stick_to_door(node, position)
+	_scorches.append({"node": node, "age": 0.0})
 
 
 # A mark on a door (a sliding one's leaf, or a Battlefront door) goes where the door goes.
 # A Battlefront door's panels move on their own (its clip turns or slides
 # their nodes: bone_door, bone_leftdoors...), so a mark on one goes with
 # that panel: the smallest of its meshes it's on (a panel, not the frame).
-func _stick_to_door(node: Node3D) -> void:
+# `at`: where the shot stopped (the mark's own middle is behind it).
+func _stick_to_door(node: Node3D, at: Vector3) -> void:
 	if not node.is_inside_tree():
 		return
 	var tree := node.get_tree()
@@ -552,10 +564,10 @@ func _stick_to_door(node: Node3D) -> void:
 		for door: Node3D in tree.get_nodes_in_group(group):
 			var inverse := door.global_transform.affine_inverse()
 			var bounds := _door_bounds(door, inverse)
-			if bounds.size != Vector3.ZERO and bounds.grow(0.12).has_point(inverse * node.global_position):
+			if bounds.size != Vector3.ZERO and bounds.grow(0.12).has_point(inverse * at):
 				var holder: Node3D = door
 				if group == &"bf2_doors":
-					holder = _door_part(door, node.global_position)
+					holder = _door_part(door, at)
 				var keep := node.global_transform
 				node.get_parent().remove_child(node)
 				holder.add_child(node)
