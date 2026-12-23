@@ -171,7 +171,9 @@ class Checker:
         self.lock = threading.Lock()
 
     def dump(self, text):
-        key = hashlib.sha1(text.encode("utf-8")).hexdigest()
+        # (keyed to the exe's build too: a rebuilt checker reads the game afresh)
+        stamp = os.path.getmtime(self.exe) if self.exe and os.path.isfile(self.exe) else 0
+        key = hashlib.sha1(text.encode("utf-8")).hexdigest() + ":%r" % stamp
         with self.lock:
             if key in self.cache:
                 return self.cache[key]
@@ -272,7 +274,9 @@ class Editor:
     def catalog(self):
         """What the page picks from: the catalog's items, species, grades,
         each body's choices, and the name styles (tools/roster/names.json)."""
-        if self._catalog is None:
+        # (a catalog the checker couldn't read isn't kept: the next ask tries
+        # again, so rebuilding swbfo_roster fixes it without a restart)
+        if self._catalog is None or self._catalog.get("error"):
             dump = self.checker.dump("")  # an empty roster: the catalog without any bots
             try:
                 with open(os.path.join(HERE, "names.json"), encoding="utf-8") as f:

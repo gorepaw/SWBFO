@@ -398,7 +398,8 @@ const kitNames = (s) => s.kits.map((k) => k.name).sort((a, b) => a.localeCompare
 const kitOptions = (s, value, extra) => (extra || "") + kitNames(s).map((n) => `<option value="${esc(n)}"${n === value ? " selected" : ""}>${esc(n)}</option>`).join("");
 
 // ------------------------------------------------------------ lookups
-const items = () => (C && C.items) || { suits: {}, weapons: {}, shields: {}, wearables: {} };
+// (an empty catalog, when the checker couldn't read the game's items, has no kinds)
+const items = () => ({ suits: {}, weapons: {}, shields: {}, wearables: {}, ...((C && C.items) || {}) });
 const sideIndex = (f) => model.sides.findIndex((s) => s.faction === f);
 const itemName = (id) => { const it = items(); return (it.weapons[id] || it.suits[id] || it.shields[id] || it.wearables[id] || {}).name || id; };
 const factionLabel = (f) => (FACTIONS.find((x) => x[0] === f) || [f, f])[1];
