@@ -23,7 +23,7 @@ func open_confirm(title: String, message: String, yes_label := "Yes") -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(520, 190)
 	text("gamefont_large", _title, Vector2(size.x * 0.5, box.position.y - 40 * u), "Center", ACCENT)
 	frame(box)

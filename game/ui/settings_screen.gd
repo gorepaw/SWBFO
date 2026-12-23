@@ -24,7 +24,7 @@ func open(shared_settings: Settings) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.06, 0.72))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0.02, 0.03, 0.06, 0.72)))
 	if settings == null:
 		return
 	var box := centered(780, 580)

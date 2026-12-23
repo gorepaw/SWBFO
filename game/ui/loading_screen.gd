@@ -190,7 +190,7 @@ func _paint() -> void:
 			src.position.x += (band.size.x - src.size.x) * 0.5
 		draw_texture_rect_region(backdrop, Rect2(Vector2.ZERO, size), src)
 	else:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.06, 1.0))
+		draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0.02, 0.03, 0.06, 1.0)))
 
 	# The tip box, at the bottom.
 	var box_w := minf(size.x - 40.0 * u, 640.0 * u)
@@ -207,7 +207,7 @@ func _paint() -> void:
 	text("gamefont_small", subtitle, Vector2(box.position.x + 6.0 * u,
 			title_y + art.line_height("gamefont_large", u) + 2.0 * u), "Left", TEXT)
 
-	draw_rect(box.grow(-4.0 * u), Color(0.0, 0.0, 0.0, 0.35))  # the tip legible over a bright backdrop
+	draw_rect(box.grow(-4.0 * u), ui(Color(0.0, 0.0, 0.0, 0.35)))  # the tip legible over a bright backdrop
 	var style := _tip_style()
 	if style != null:
 		draw_style_box(style, box)

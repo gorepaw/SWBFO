@@ -63,14 +63,14 @@ func refresh() -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.06, 0.72))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0.02, 0.03, 0.06, 0.72)))
 	var box := centered(660, 440)
 	frame(box)
 	text("gamefont_large", "Load Character", Vector2(box.get_center().x, box.position.y + 18 * u), "Center", ACCENT)
 
 	var list_rect := Rect2(box.position + Vector2(28, 66) * u, Vector2(box.size.x - 56 * u, 280 * u))
-	draw_rect(list_rect, Color(0.03, 0.04, 0.08, 0.85))
-	draw_rect(list_rect, Color(0.3, 0.36, 0.5, 0.8), false, maxf(1.0, u))
+	draw_rect(list_rect, ui(Color(0.03, 0.04, 0.08, 0.85)))
+	draw_rect(list_rect, ui(Color(0.3, 0.36, 0.5, 0.8)), false, maxf(1.0, u))
 
 	if _characters.is_empty():
 		text("gamefont_medium", "No saved characters yet.", list_rect.get_center() - Vector2(0, 12 * u), "Center", DIM)
@@ -86,7 +86,7 @@ func _paint() -> void:
 					Vector2(list_rect.size.x - (28.0 if overflow else 16.0) * u, row_h - 4 * u))
 			var sel := i == _selected
 			if sel or _hover == "char:%d" % i:
-				draw_rect(row, Color(0.2, 0.45, 0.85, 0.45 if sel else 0.22))
+				draw_rect(row, ui(Color(0.2, 0.45, 0.85, 0.45 if sel else 0.22)))
 			region(row, "char:%d" % i)
 			text("gamefont_medium", str(rec["name"]), row.position + Vector2(12, 7) * u, "Left",
 					ACCENT if sel else TEXT)
@@ -116,8 +116,8 @@ func _paint() -> void:
 		var lh := art.line_height("gamefont_small", u) as float
 		var text_y := field.position.y + (field.size.y - lh) * 0.5
 		text("gamefont_small", prompt, Vector2(left, text_y), "Left", Color(1.0, 0.55, 0.4))
-		draw_rect(field, Color(0.03, 0.04, 0.08, 0.85))
-		draw_rect(field, Color(0.3, 0.36, 0.5, 0.8) if not _delete_name.has_focus() else Color(0.55, 0.65, 0.85, 0.9),
+		draw_rect(field, ui(Color(0.03, 0.04, 0.08, 0.85)))
+		draw_rect(field, ui(Color(0.3, 0.36, 0.5, 0.8) if not _delete_name.has_focus() else Color(0.55, 0.65, 0.85, 0.9)),
 				false, maxf(1.0, u))
 		var room := field.size.x - 16 * u
 		var typed := _delete_name.text

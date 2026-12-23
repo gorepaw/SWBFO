@@ -71,7 +71,7 @@ func _paint() -> void:
 			choices.size(), TEXT)
 	y += 34 * u
 	_view = Rect2(x, y, w, 240 * u)
-	draw_rect(_view, Color(0, 0, 0, 0.35))
+	draw_rect(_view, ui(Color(0, 0, 0, 0.35)))
 	if _stage != null:
 		var want := Vector2i(maxi(64, int(_view.size.x)), maxi(64, int(_view.size.y)))
 		if _stage.size != want:

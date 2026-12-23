@@ -172,7 +172,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(800, 500, Vector2(0, 10))
 	var heading := source if mode == "offers" else "Quest Log"
 	text("gamefont_large", heading, Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
@@ -215,7 +215,7 @@ func _paint() -> void:
 
 	# The list, left.
 	var list_rect := Rect2(x, y, 250 * u, box.end.y - y - 18 * u)
-	draw_rect(list_rect, Color(0.04, 0.06, 0.09, 0.6))
+	draw_rect(list_rect, ui(Color(0.04, 0.06, 0.09, 0.6)))
 	var row_h := 38.0 * u
 	if list.is_empty():
 		var empty := "Asking..." if waiting else ((offer_note if offer_note != "" else "No work for you right now.")
@@ -368,7 +368,7 @@ const WAR_FACTIONS := [["rebellion", "Rebel Alliance"], ["empire", "Galactic Emp
 # name, your rank in it (if it gives ranks), your standing and how far to
 # the next, and what it is.
 func _paint_standing(rect: Rect2) -> void:
-	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.6))
+	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.6)))
 	var y := rect.position.y + 10 * u
 	var lh: float = art.line_height("gamefont_tiny", u) + 2 * u
 	var col_w := (rect.size.x - 36 * u) * 0.5
@@ -379,15 +379,15 @@ func _paint_standing(rect: Rect2) -> void:
 		var cy := y + (i / 2) * 44 * u
 		text("gamefont_small", str(f[1]), Vector2(cx, cy), "Left", ACCENT)
 		var bar := Rect2(cx, cy + 23 * u, 150 * u, 8 * u)
-		draw_rect(bar, Color(0.12, 0.16, 0.2, 0.85))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ACCENT)
+		draw_rect(bar, ui(Color(0.12, 0.16, 0.2, 0.85)))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ui(ACCENT))
 		text("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
 				Vector2(bar.end.x + 10 * u, cy + 20 * u), "Left", TEXT)
 	y += 2 * 44 * u + 2 * u
 	text("gamefont_tiny", "Battles, faction missions and the war's quests move these; each side's quartermaster sells by it.",
 			Vector2(rect.position.x + 12 * u, y), "Left", DIM)
 	y += lh + 6 * u
-	draw_rect(Rect2(rect.position.x + 12 * u, y, rect.size.x - 24 * u, maxf(1.0, u)), Color(0.3, 0.36, 0.5, 0.6))
+	draw_rect(Rect2(rect.position.x + 12 * u, y, rect.size.x - 24 * u, maxf(1.0, u)), ui(Color(0.3, 0.36, 0.5, 0.6)))
 	y += 10 * u
 	for g: Dictionary in groups:
 		var id := str(g.get("id", ""))
@@ -400,8 +400,8 @@ func _paint_standing(rect: Rect2) -> void:
 			text("gamefont_tiny", ranks[rank - 1], Vector2(rect.end.x - 12 * u, y + 2 * u), "Right", DONE_COLOR)
 		y += 20 * u
 		var bar := Rect2(left, y + 3 * u, 220 * u, 8 * u)
-		draw_rect(bar, Color(0.12, 0.16, 0.2, 0.85))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ACCENT)
+		draw_rect(bar, ui(Color(0.12, 0.16, 0.2, 0.85)))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ui(ACCENT))
 		text("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
 				Vector2(bar.end.x + 10 * u, y), "Left", TEXT)
 		y += 16 * u
@@ -423,7 +423,7 @@ const LEVEL_COLORS := {"Green": Color(0.6, 0.66, 0.78), "Veteran": Color(0.85, 0
 # two columns (five and four), each with the times earned and its level, and
 # under them what the hovered (or clicked) medal takes and gives.
 func _paint_statistics(rect: Rect2) -> void:
-	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.6))
+	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.6)))
 	var stats: Dictionary = career.get("stats", {})
 	var n := func(key: String) -> int: return int(stats.get(key, 0))
 	var kills: int = n.call("kills")
@@ -469,7 +469,7 @@ func _paint_statistics(rect: Rect2) -> void:
 			text("gamefont_tiny", _fit(str(row[1]), col_w * 0.45), Vector2(cx + col_w - 16 * u, ry), "Right", TEXT)
 			ry += lh
 	var y := top + 24 * u + 8 * lh + 8 * u
-	draw_rect(Rect2(rect.position.x + 12 * u, y, rect.size.x - 24 * u, maxf(1.0, u)), Color(0.3, 0.36, 0.5, 0.6))
+	draw_rect(Rect2(rect.position.x + 12 * u, y, rect.size.x - 24 * u, maxf(1.0, u)), ui(Color(0.3, 0.36, 0.5, 0.6)))
 	y += 10 * u
 	text("gamefont_small", "Career Medals (%d)" % n.call("medals"), Vector2(rect.position.x + 12 * u, y), "Left", ACCENT)
 	y += 26 * u
@@ -673,7 +673,7 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 		var col_w := (rect.size.x - 8 * u) * 0.5
 		for i in choices.size():
 			var cell := Rect2(x + (i % 2) * (col_w + 8 * u), y + (i >> 1) * 28 * u, col_w, 24 * u)
-			draw_rect(cell, Color(0.1, 0.13, 0.18, 0.5))
+			draw_rect(cell, ui(Color(0.1, 0.13, 0.18, 0.5)))
 			text("gamefont_tiny", _fit(_item_name(str(choices[i])), col_w - 16 * u), cell.position + Vector2(8, 5) * u,
 					"Left", TEXT)
 		y += ceili(choices.size() / 2.0) * 28 * u

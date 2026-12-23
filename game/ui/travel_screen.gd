@@ -69,7 +69,7 @@ func open_travel(p_here: String, destinations: Array, p_credits: int) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.5)))
 	var box := centered(620, 420, Vector2(0, 10))
 	text("gamefont_large", title.to_upper(), Vector2(size.x * 0.5, box.position.y - 40 * u), "Center", ACCENT)
 	frame(box)
@@ -81,7 +81,7 @@ func _paint() -> void:
 	text("gamefont_tiny", "You carry %d Cr" % credits, Vector2(x, y), "Left", DIM)
 	y += 26 * u
 	var list := Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 64 * u)
-	draw_rect(list, Color(0.04, 0.06, 0.09, 0.6))
+	draw_rect(list, ui(Color(0.04, 0.06, 0.09, 0.6)))
 	if _destinations.is_empty():
 		text("gamefont_small", "No other shuttleports are open.", list.get_center(), "Center", DIM)
 		return
@@ -101,7 +101,7 @@ func _paint() -> void:
 		var d: Dictionary = _destinations[i]
 		var row := Rect2(list.position.x + 4 * u, list.position.y + 4 * u + r * row_h,
 				list.size.x - (19.0 if overflow else 8.0) * u, row_h - 4 * u)
-		draw_rect(row, Color(0.25, 0.32, 0.45, 0.55) if i == _selected else Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(row, ui(Color(0.25, 0.32, 0.45, 0.55) if i == _selected else Color(0.1, 0.13, 0.18, 0.4)))
 		region(row, "dest:%d" % i)
 		text("gamefont_small", str(d.get("name", "")), row.position + Vector2(10, 6) * u, "Left", ACCENT if i == _selected else TEXT)
 		var where := str(d["planet"]) if str(d["planet"]) != "" else "%s   %.1f km" % [

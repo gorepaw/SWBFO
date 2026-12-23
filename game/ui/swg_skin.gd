@@ -66,6 +66,7 @@ var _faces := {}        # "verdana" -> [[leading, font name]...] by leading
 var _textures := {}
 var _pieces := {}       # rectangle style path -> its pieces (_style_pieces)
 var _remap := {}        # Color.to_rgba32() of a Battlefront colour -> palette key
+var _hue := 0.0         # this scheme's window hue (back5): Battlefront's steel blues turn to it (tint)
 
 
 static func load_from(directory := DIR) -> RefCounted:
@@ -115,6 +116,7 @@ func set_scheme(name: String) -> void:
 		var value := str(keys[key])
 		if value.begins_with("#"):
 			_palette[key] = Color.html(value)
+	_hue = color("back5", Color(0.0, 0.27, 0.33)).h
 
 
 # The scheme's colour for a palette key ("text1", "back5"), a "#rrggbb", or
@@ -127,14 +129,27 @@ func color(key: String, fallback := Color.WHITE) -> Color:
 
 # A colour a screen passes, as the skin shows it: Battlefront's text, dim
 # and accent colours become the scheme's (keeping their alpha); any other
-# stays as it is.
+# is tinted (below).
 func remap(c: Color) -> Color:
 	var key: Variant = _remap.get(Color(c.r, c.g, c.b, 1.0).to_rgba32())
 	if key == null:
-		return c
+		return tint(c)
 	var to := color(key, c)
 	to.a = c.a
 	return to
+
+
+# Battlefront's steel blues (the screens' panel, row, hover and selection
+# fills, light-blue text) in the scheme's hue, their brightness, saturation
+# and alpha kept. Greys, vivid colours (team blues) and other hues (status
+# reds, greens, golds; item colours) stay as they are.
+const TINT_HUES := Vector2(195.0 / 360.0, 235.0 / 360.0)
+const TINT_SATURATION := Vector2(0.05, 0.6)
+
+func tint(c: Color) -> Color:
+	if c.h < TINT_HUES.x or c.h > TINT_HUES.y or c.s <= TINT_SATURATION.x or c.s > TINT_SATURATION.y:
+		return c
+	return Color.from_hsv(_hue, c.s, c.v, c.a)
 
 
 # Screen pixels per Galaxies art pixel, for a canvas on this screen (art

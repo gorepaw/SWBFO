@@ -106,7 +106,7 @@ func _claim() -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var any_model := choices.any(func(c: Dictionary) -> bool: return str(c["model"]) != "")
 	var box := centered(480, 520 if any_model else 300, Vector2(0, -10))
 	frame(box)
@@ -126,7 +126,7 @@ func _paint() -> void:
 	y += 34 * u
 	if any_model:
 		_view = Rect2(x, y, w, 220 * u)
-		draw_rect(_view, Color(0, 0, 0, 0.35))
+		draw_rect(_view, ui(Color(0, 0, 0, 0.35)))
 		if _stage != null:
 			var want := Vector2i(maxi(64, int(_view.size.x)), maxi(64, int(_view.size.y)))
 			if _stage.size != want:

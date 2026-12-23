@@ -125,12 +125,12 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _bar(rect: Rect2, fraction: float) -> void:
-	draw_rect(rect, BAR_BACK)
-	draw_rect(Rect2(rect.position, Vector2(rect.size.x * clampf(fraction, 0, 1), rect.size.y)), BAR_FILL)
+	draw_rect(rect, ui(BAR_BACK))
+	draw_rect(Rect2(rect.position, Vector2(rect.size.x * clampf(fraction, 0, 1), rect.size.y)), ui(BAR_FILL))
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(880, 520, Vector2(0, 10))
 	text("gamefont_large", "Professions", Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
 	frame(box)
@@ -150,7 +150,7 @@ func _paint() -> void:
 	var list := _list()
 	_selected = clampi(_selected, 0, maxi(0, list.size() - 1))
 	var list_rect := Rect2(x, y, 260 * u, box.end.y - y - 14 * u)
-	draw_rect(list_rect, Color(0.04, 0.06, 0.09, 0.6))
+	draw_rect(list_rect, ui(Color(0.04, 0.06, 0.09, 0.6)))
 	var row_h := (list_rect.size.y - 8 * u) / ROWS
 	var overflow := list.size() > ROWS
 	scrollbar(Rect2(list_rect.end.x - 10 * u, list_rect.position.y + 4 * u, 7 * u, list_rect.size.y - 8 * u), "_scroll",
@@ -266,7 +266,7 @@ func _paint_perks(rect: Rect2) -> void:
 # One pool's column: its count against the cap, then each perk known (its
 # name, profession and level, and what it does), then how many are open.
 func _paint_pool(learned: Array, pool: String, rect: Rect2, property: String) -> void:
-	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.6))
+	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.6)))
 	var mine := learned.filter(func(l: Dictionary) -> bool: return str(l.get("pool", "combat")) == pool)
 	var x := rect.position.x + 10 * u
 	var y := rect.position.y + 8 * u

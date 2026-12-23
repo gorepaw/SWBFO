@@ -128,10 +128,10 @@ func _carried() -> Array:
 
 func _paint() -> void:
 	_name_of({})  # (builds the lookup)
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(780, 470, Vector2(0, 10))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 0.9))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 0.9)))
 	frame(box)
 	button(Rect2(box.end.x - 110 * u, box.position.y + 10 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	var half := (box.size.x - 54 * u) * 0.5
@@ -154,7 +154,7 @@ func _paint() -> void:
 		if _scroll_left + i < carried.size():
 			var item: Dictionary = carried[_scroll_left + i]
 			var rect := Rect2(left_x, ry, half, row_h)
-			draw_rect(rect, Color(0.18, 0.22, 0.3, 0.5) if _hover == "in:%d" % int(item["id"]) else Color(0.1, 0.13, 0.18, 0.4))
+			draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.5) if _hover == "in:%d" % int(item["id"]) else Color(0.1, 0.13, 0.18, 0.4)))
 			text("gamefont_tiny", _name_of(item), Vector2(rect.position.x + 8 * u, ry + 7 * u), "Left",
 					ItemTooltip.name_color(_defs.get(str(item.get("def_id", "")), {}), item))
 			text("gamefont_tiny", "put in >>", Vector2(rect.end.x - 8 * u, ry + 7 * u), "Right", DIM)
@@ -162,7 +162,7 @@ func _paint() -> void:
 		if _scroll_right + i < items.size():
 			var item: Dictionary = items[_scroll_right + i]
 			var rect := Rect2(right_x, ry, half, row_h)
-			draw_rect(rect, Color(0.18, 0.22, 0.3, 0.5) if _hover == "out:%d" % int(item["id"]) else Color(0.1, 0.13, 0.18, 0.4))
+			draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.5) if _hover == "out:%d" % int(item["id"]) else Color(0.1, 0.13, 0.18, 0.4)))
 			text("gamefont_tiny", _name_of(item), Vector2(rect.position.x + 8 * u, ry + 7 * u), "Left",
 					ItemTooltip.name_color(_defs.get(str(item.get("def_id", "")), {}), item))
 			text("gamefont_tiny", "<< take", Vector2(rect.end.x - 8 * u, ry + 7 * u), "Right", DIM)

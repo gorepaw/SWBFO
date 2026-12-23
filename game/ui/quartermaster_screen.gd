@@ -361,7 +361,7 @@ func _rep_info(fac: String) -> Dictionary:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(780, 540, Vector2(0, 22))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
 	frame(box)
@@ -404,8 +404,8 @@ func _paint() -> void:
 				Vector2(x, y), "Left", DIM)
 	else:
 		var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
-		draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
-		draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), Color(0.35, 0.78, 0.98, 0.9))
+		draw_rect(rep_bar, ui(Color(0.08, 0.1, 0.14, 0.9)))
+		draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), ui(Color(0.35, 0.78, 0.98, 0.9)))
 		y += 10 * u
 		var earn := "The town's quests and mission terminals raise your standing, as do Faction Points given here." \
 				if town != "" else "Battles and missions for your side raise your standing."

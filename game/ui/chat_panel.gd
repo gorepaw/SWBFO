@@ -189,7 +189,7 @@ func _paint() -> void:
 		height = size.y - 28 * u
 	var box := Rect2(Vector2(size.x - width - 14 * u, size.y - height - 14 * u), Vector2(width, height))
 	_drawn = box
-	draw_rect(box.grow(-2 * u), Color(0.02, 0.03, 0.05, 0.55 * box_alpha))
+	draw_rect(box.grow(-2 * u), ui(Color(0.02, 0.03, 0.05, 0.55 * box_alpha)))
 	frame(box, "border_3_pieces", Color(1, 1, 1, box_alpha))
 	var x := box.position.x + 12 * u
 	var y := box.position.y + 8 * u
@@ -206,7 +206,7 @@ func _paint() -> void:
 		y += lh
 	if _open:
 		var sep := box.end.y - input_h - 2 * u
-		draw_line(Vector2(box.position.x + 8 * u, sep), Vector2(box.end.x - 8 * u, sep), Color(DIM, 0.6), maxf(1.0, u))
+		draw_line(Vector2(box.position.x + 8 * u, sep), Vector2(box.end.x - 8 * u, sep), ui(Color(DIM, 0.6)), maxf(1.0, u))
 		var typed := input_shown(_edit.text)
 		var label := input_label(_edit.text) + " "
 		var room: float = inner - art.text_width("gamefont_tiny", label + "_", u)

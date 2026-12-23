@@ -85,10 +85,10 @@ func _wrap(font: String, value: String, width: float, most: int) -> PackedString
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(900, 500, Vector2(0, 10))
 	text("gamefont_large", trainer_name, Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 0.9))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 0.9)))
 	frame(box)
 	var x := box.position.x + 18 * u
 	var y := box.position.y + 14 * u
@@ -159,9 +159,9 @@ const OR_GAP := 44.0  # units between a level's two perks, for the OR
 # "OR" in a small dark disc, joined to both perks by a line: they exclude each other.
 func _paint_or(center: Vector2) -> void:
 	var reach := OR_GAP * 0.5 * u
-	draw_line(center - Vector2(reach, 0), center + Vector2(reach, 0), ACCENT, maxf(1.0, 1.5 * u))
-	draw_circle(center, 15 * u, Color(0.04, 0.05, 0.07))
-	draw_arc(center, 15 * u, 0, TAU, 24, ACCENT, maxf(1.0, 1.5 * u))
+	draw_line(center - Vector2(reach, 0), center + Vector2(reach, 0), ui(ACCENT), maxf(1.0, 1.5 * u))
+	draw_circle(center, 15 * u, ui(Color(0.04, 0.05, 0.07)))
+	draw_arc(center, 15 * u, 0, TAU, 24, ui(ACCENT), maxf(1.0, 1.5 * u))
 	text("gamefont_tiny", "OR", center - Vector2(0, 7 * u), "Center", ACCENT)
 
 

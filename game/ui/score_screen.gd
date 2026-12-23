@@ -56,7 +56,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.35 if not ended else 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.35 if not ended else 0.55)))
 	var top := 60.0
 	if ended:
 		var headline := "Draw" if winner < 0 else ("Victory" if winner == own_team else "Defeat")

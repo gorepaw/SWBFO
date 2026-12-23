@@ -65,7 +65,7 @@ func _wrap(font: String, value: String, width: float) -> PackedStringArray:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.5)))
 	var box := centered(740, 440, Vector2(0, 10))
 	text("gamefont_large", title.to_upper(), Vector2(size.x * 0.5, box.position.y - 40 * u), "Center", ACCENT)
 	frame(box)
@@ -78,8 +78,8 @@ func _paint() -> void:
 		y += 38 * u
 		var left := Rect2(x, y, 230 * u, box.end.y - y - 18 * u)
 		var right := Rect2(left.end.x + 14 * u, y, box.end.x - left.end.x - 32 * u, left.size.y)
-		draw_rect(left, Color(0.04, 0.06, 0.09, 0.6))
-		draw_rect(right, Color(0.04, 0.06, 0.09, 0.6))
+		draw_rect(left, ui(Color(0.04, 0.06, 0.09, 0.6)))
+		draw_rect(right, ui(Color(0.04, 0.06, 0.09, 0.6)))
 		if _articles.is_empty():
 			text("gamefont_tiny", "No dispatches posted in game/hubs/news.ini.", Vector2(right.position.x + 12 * u, right.position.y + 14 * u), "Left", DIM)
 			return
@@ -87,7 +87,7 @@ func _paint() -> void:
 		for i in mini(_articles.size(), 8):
 			var art_item: Dictionary = _articles[i]
 			var row := Rect2(left.position.x + 4 * u, left.position.y + 4 * u + i * 42 * u, left.size.x - 8 * u, 38 * u)
-			draw_rect(row, Color(0.25, 0.32, 0.45, 0.55) if i == _selected else Color(0.1, 0.13, 0.18, 0.4))
+			draw_rect(row, ui(Color(0.25, 0.32, 0.45, 0.55) if i == _selected else Color(0.1, 0.13, 0.18, 0.4)))
 			region(row, "article:%d" % i)
 			text("gamefont_tiny", str(art_item.get("Title", "Dispatch")), row.position + Vector2(8, 4) * u, "Left", ACCENT if i == _selected else TEXT)
 			text("gamefont_tiny", str(art_item.get("Date", "")), row.position + Vector2(8, 20) * u, "Left", DIM)
@@ -112,7 +112,7 @@ func _paint() -> void:
 		button(Rect2(x + 276 * u, y, 130 * u, 26 * u), "Create Listing", "btab:sell", _bazaar_tab == "sell")
 		y += 38 * u
 		var body := Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u)
-		draw_rect(body, Color(0.04, 0.06, 0.09, 0.6))
+		draw_rect(body, ui(Color(0.04, 0.06, 0.09, 0.6)))
 		var msg := "Galactic Commodities & Player Auction House coming in a later stage.\nBuy and sell crafted weapons, armor, speeders, and surveyed resources across cities."
 		var by := body.position.y + 24 * u
 		for line: String in _wrap("gamefont_small", msg, body.size.x - 36 * u):
@@ -125,7 +125,7 @@ func _paint() -> void:
 	text("gamefont_medium", subtitle, Vector2(x, y + 4 * u), "Left", TEXT)
 	y += 46 * u
 	var panel := Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u)
-	draw_rect(panel, Color(0.04, 0.06, 0.09, 0.6))
+	draw_rect(panel, ui(Color(0.04, 0.06, 0.09, 0.6)))
 	var stub_text := "Place your credits at the Lucky Despot!\nThe slot machines, roulette wheels and Sabacc tables are open." \
 			if mode == "gambling" else \
 			"Public Civic Terminal.\nLocal directory services, bounties, and planetary datapads will populate this terminal in a future update."

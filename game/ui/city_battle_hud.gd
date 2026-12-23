@@ -315,7 +315,7 @@ func _paint_panel() -> void:
 		var p: Dictionary = posts[i]
 		var r := Rect2(px + i * (sq + gap), py, sq, sq)
 		var owner := int(p.get("owner", -1))
-		draw_rect(r, Color(0, 0, 0, 0.6))
+		draw_rect(r, ui(Color(0, 0, 0, 0.6)))
 		if owner >= 0:
 			draw_rect(r.grow(-1 * u), _color(owner))
 		elif int(p.get("holder", -1)) >= 0:
@@ -323,7 +323,7 @@ func _paint_panel() -> void:
 			draw_rect(Rect2(r.position.x + 1 * u, r.end.y - 1 * u - (sq - 2 * u) * ch, sq - 2 * u, (sq - 2 * u) * ch),
 					_color(int(p["holder"])))
 		if bool(p.get("contested", false)):
-			draw_rect(r, Color(1, 1, 1, 0.9), false, 1.5)
+			draw_rect(r, ui(Color(1, 1, 1, 0.9)), false, 1.5)
 
 
 # A side's capital ship under its column (bug report 79): its shield (blue)
@@ -346,7 +346,7 @@ func _paint_ship(ship: Dictionary, r: Rect2, color: Color) -> void:
 		var y := r.position.y + 1 * u + k * 8 * u
 		text("gamefont_tiny", str(rows[k][0]), Vector2(r.position.x, y - 2 * u), "Left", DIM, 0.6)
 		var bar := Rect2(r.position.x + label_w, y, r.size.x - label_w, bar_h)
-		draw_rect(bar.grow(1 * u), Color(0, 0, 0, 0.7))
+		draw_rect(bar.grow(1 * u), ui(Color(0, 0, 0, 0.7)))
 		if value > 0.0:
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(value, 0.0, 1.0), bar.size.y)), rows[k][2])
 		elif k == 0 and value == 0.0:
@@ -360,7 +360,7 @@ func _paint_ship(ship: Dictionary, r: Rect2, color: Color) -> void:
 
 func _paint_pick() -> void:
 	var box := Rect2((size.x - 460 * u) * 0.5, size.y * 0.36, 460 * u, 78 * u)
-	draw_rect(box, Color(0.04, 0.06, 0.1, 0.88))
+	draw_rect(box, ui(Color(0.04, 0.06, 0.1, 0.88)))
 	frame(box, "border_popup")
 	text("gamefont_small", "THE BATTLE FOR %s: PICK A SIDE" % str(_battle.get("town", "")).to_upper(),
 			Vector2(box.position.x + 12 * u, box.position.y + 7 * u), "Left", ACCENT)

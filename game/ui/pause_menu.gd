@@ -279,7 +279,7 @@ func _process(delta: float) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.45))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.45)))
 	if _page == "main":
 		_paint_main()
 	elif _page == "bug":

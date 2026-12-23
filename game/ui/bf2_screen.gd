@@ -162,6 +162,14 @@ func _scroll_drag(property: String, at: Vector2, press: bool) -> void:
 	queue_redraw()
 
 
+# A colour this screen fills or lines something with, as the UI skin shows
+# it (SwgSkin.remap: Battlefront's text colours and steel blues in the
+# scheme's); unchanged with Battlefront's look.
+func ui(color: Color) -> Color:
+	var skin: Variant = art.skin() if art != null else null
+	return skin.remap(color) if skin != null else color
+
+
 func text(font: String, value: String, at: Vector2, align := "Left", color := TEXT, scale := 1.0) -> void:
 	art.draw_text(self, font, value, at, u * scale, align, color, true)
 

@@ -49,7 +49,7 @@ func cycle(step: int) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.5)))
 	fit_width(800)  # (the units and the map, 400 units either side of the middle)
 	var panel_h := 470.0
 	var top := (size.y / u - panel_h) * 0.5 + 10
@@ -98,7 +98,7 @@ func _paint_units(box: Rect2) -> void:
 # The chosen loadout on the turntable; a Battlefront test loadout (no look),
 # the side's emblem in its place.
 func _paint_model(view: Rect2, chosen: Dictionary) -> void:
-	draw_rect(view, Color(0, 0, 0, 0.35))
+	draw_rect(view, ui(Color(0, 0, 0, 0.35)))
 	var look: Dictionary = chosen.get("look", {})
 	if _stage == null or look.is_empty():
 		var s := minf(view.size.x, view.size.y) * 0.55
@@ -138,10 +138,10 @@ func _paint_map(box: Rect2) -> void:
 			draw_texture_rect(flash, Rect2(at - Vector2(r, r) * 1.9, Vector2(r, r) * 3.8), false, Color(1, 1, 1, 0.9))
 		var icon: Texture2D = art.texture("hud_flag_icon")  # the posts' map icon
 		if p.get("mobile", false):
-			draw_circle(at, r * 0.95, Color(0, 0, 0, 0.6))
+			draw_circle(at, r * 0.95, ui(Color(0, 0, 0, 0.6)))
 			draw_rect(Rect2(at - Vector2(r, r) * 0.65, Vector2(r, r) * 1.3), p["color"])
 		elif icon != null:
-			draw_circle(at, r * 0.9, Color(0, 0, 0, 0.5))
+			draw_circle(at, r * 0.9, ui(Color(0, 0, 0, 0.5)))
 			draw_texture_rect(icon, Rect2(at - Vector2(r, r), Vector2(r, r) * 2), false, p["color"])
 		else:
 			draw_circle(at, r, p["color"])
@@ -155,7 +155,7 @@ func _paint_map(box: Rect2) -> void:
 	for i in labels.size():
 		var label: Dictionary = labels[i]
 		if label["leader"]:
-			draw_line(label["leader_from"], label["leader_to"], Color(TEXT, 0.55), maxf(1.0, u))
+			draw_line(label["leader_from"], label["leader_to"], ui(Color(TEXT, 0.55)), maxf(1.0, u))
 		if label["cut"] and (i == post or _hover == "post:%d" % i):
 			full = i
 			continue
@@ -166,7 +166,7 @@ func _paint_map(box: Rect2) -> void:
 		var at: Rect2 = labels[full]["rect"]
 		var x := clampf(at.get_center().x - w * 0.5, area.position.x, maxf(area.position.x, area.end.x - w))
 		var back := Rect2(Vector2(x, at.position.y), Vector2(w, at.size.y)).grow(2 * u)
-		draw_rect(back, Color(0, 0, 0, 0.75))
+		draw_rect(back, ui(Color(0, 0, 0, 0.75)))
 		text("gamefont_tiny", name, Vector2(x, at.position.y), "Left", TEXT)
 
 

@@ -376,10 +376,10 @@ func _settle() -> void:
 # --- painting -------------------------------------------------------------
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := placed(820, 520, Vector2(0, 14))
 	text("gamefont_large", title.to_upper(), Vector2(box.get_center().x, box.position.y - 42 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 1.0))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 1.0)))
 	frame(box)
 	button(Rect2(box.end.x - 110 * u, box.position.y + 12 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	var x0 := box.position.x + 22 * u
@@ -455,11 +455,11 @@ func _paint_record(area: Rect2) -> void:
 func _paint_wheel(hub: Vector2, radius: float) -> void:
 	var px := radius / RING_OUTER  # screen per texture pixel
 	# The bowl: a steel rim, the ball's track, a shadowed slope to the ring.
-	draw_circle(hub, radius * 1.24, Color(0.2, 0.23, 0.29))
-	draw_circle(hub, radius * 1.2, Color(0.07, 0.08, 0.11))
-	draw_arc(hub, radius * 1.2, 0, TAU, 96, Color(0.42, 0.46, 0.54), 2.0 * u, true)
-	draw_circle(hub, radius * 1.15, Color(0.11, 0.12, 0.16))
-	draw_arc(hub, radius * 1.02, 0, TAU, 96, Color(0, 0, 0, 0.6), 4.0 * u, true)
+	draw_circle(hub, radius * 1.24, ui(Color(0.2, 0.23, 0.29)))
+	draw_circle(hub, radius * 1.2, ui(Color(0.07, 0.08, 0.11)))
+	draw_arc(hub, radius * 1.2, 0, TAU, 96, ui(Color(0.42, 0.46, 0.54)), 2.0 * u, true)
+	draw_circle(hub, radius * 1.15, ui(Color(0.11, 0.12, 0.16)))
+	draw_arc(hub, radius * 1.02, 0, TAU, 96, ui(Color(0, 0, 0, 0.6)), 4.0 * u, true)
 	# The turning part: Galaxies' numbered ring, and the cone and spokes inside.
 	draw_set_transform(hub, _phi, Vector2.ONE)
 	var inner := RING_INNER * px
@@ -487,16 +487,16 @@ func _paint_wheel(hub: Vector2, radius: float) -> void:
 			draw_colored_polygon(points, _color_of(n).darkened(0.1))
 			var mid := (a0 + a1) * 0.5
 			text("gamefont_super_tiny", str(n), Vector2(cos(mid), sin(mid)) * (inner + radius) * 0.5 - Vector2(0, 5 * u), "Center", TEXT)
-	draw_circle(Vector2.ZERO, inner, Color(0.13, 0.15, 0.2))
-	draw_circle(Vector2.ZERO, inner * 0.78, Color(0.17, 0.2, 0.26))
-	draw_arc(Vector2.ZERO, inner, 0, TAU, 72, Color(0.45, 0.5, 0.58), 2.0 * u, true)
+	draw_circle(Vector2.ZERO, inner, ui(Color(0.13, 0.15, 0.2)))
+	draw_circle(Vector2.ZERO, inner * 0.78, ui(Color(0.17, 0.2, 0.26)))
+	draw_arc(Vector2.ZERO, inner, 0, TAU, 72, ui(Color(0.45, 0.5, 0.58)), 2.0 * u, true)
 	for k in 4:
 		var a := TAU * k / 4.0
 		var d := Vector2(cos(a), sin(a))
-		draw_line(d * inner * 0.16, d * inner * 0.62, Color(0.55, 0.6, 0.68), 5.0 * u, true)
-		draw_circle(d * inner * 0.62, 5.0 * u, Color(0.75, 0.62, 0.3))
-	draw_circle(Vector2.ZERO, inner * 0.2, Color(0.28, 0.32, 0.4))
-	draw_circle(Vector2.ZERO, inner * 0.12, Color(0.75, 0.62, 0.3))
+		draw_line(d * inner * 0.16, d * inner * 0.62, ui(Color(0.55, 0.6, 0.68)), 5.0 * u, true)
+		draw_circle(d * inner * 0.62, 5.0 * u, ui(Color(0.75, 0.62, 0.3)))
+	draw_circle(Vector2.ZERO, inner * 0.2, ui(Color(0.28, 0.32, 0.4)))
+	draw_circle(Vector2.ZERO, inner * 0.12, ui(Color(0.75, 0.62, 0.3)))
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	# The pocket the ball lies in, lit while its win shows.
 	if _flash > 0.0 and not _result.is_empty() and _ball_state == "rest":
@@ -506,9 +506,9 @@ func _paint_wheel(hub: Vector2, radius: float) -> void:
 	# The ball.
 	var ball := hub + Vector2(cos(_phi + _ball), sin(_phi + _ball)) * (_ball_r * px)
 	var ball_size := 7.0 * u
-	draw_circle(ball + Vector2(1.5, 2.0) * u, ball_size, Color(0, 0, 0, 0.45))
-	draw_circle(ball, ball_size, Color(0.86, 0.88, 0.9))
-	draw_circle(ball - Vector2(2.2, 2.2) * u, ball_size * 0.42, Color(1, 1, 1))
+	draw_circle(ball + Vector2(1.5, 2.0) * u, ball_size, ui(Color(0, 0, 0, 0.45)))
+	draw_circle(ball, ball_size, ui(Color(0.86, 0.88, 0.9)))
+	draw_circle(ball - Vector2(2.2, 2.2) * u, ball_size * 0.42, ui(Color(1, 1, 1)))
 
 
 func _paint_history(at: Vector2, width: float) -> void:
@@ -519,14 +519,14 @@ func _paint_history(at: Vector2, width: float) -> void:
 		var r := Rect2(at + Vector2(i * cell, 0), Vector2(cell - 3 * u, cell - 3 * u))
 		draw_rect(r, _color_of(n).darkened(0.15) if i > 0 else _color_of(n))
 		if i == 0:
-			draw_rect(r, ACCENT, false, 2.0 * u)
+			draw_rect(r, ui(ACCENT), false, 2.0 * u)
 		text("gamefont_super_tiny", str(n), Vector2(r.get_center().x, r.position.y + 6 * u), "Center", TEXT)
 
 
 # The betting table, Battlefront-plain: the zero, three rows of twelve
 # numbers and their columns' bets, the dozens, the even-money bets.
 func _paint_table(area: Rect2) -> void:
-	draw_rect(area.grow(10 * u), Color(0.06, 0.08, 0.11, 1.0))
+	draw_rect(area.grow(10 * u), ui(Color(0.06, 0.08, 0.11, 1.0)))
 	frame(area.grow(10 * u), "border_popup")
 	var zero_w := 28.0 * u
 	var column_w := 34.0 * u
@@ -565,10 +565,10 @@ func _spot_cell(r: Rect2, spot: String, label: String, fill: Color, lit: bool) -
 	var hovered := _hover == "spot:" + spot and not _spinning
 	var tone := fill.lightened(0.18) if hovered else fill
 	draw_rect(r.grow(-1.0 * u), Color(tone, 0.9))
-	draw_rect(r, Color(0.45, 0.5, 0.58, 0.8), false, 1.0 * u)
+	draw_rect(r, ui(Color(0.45, 0.5, 0.58, 0.8)), false, 1.0 * u)
 	if lit and _flash > 0.0:
-		draw_rect(r.grow(-1.0 * u), Color(ACCENT, 0.35 + 0.25 * sin(_clock * 12.0)))
-		draw_rect(r, ACCENT, false, 2.0 * u)
+		draw_rect(r.grow(-1.0 * u), ui(Color(ACCENT, 0.35 + 0.25 * sin(_clock * 12.0))))
+		draw_rect(r, ui(ACCENT), false, 2.0 * u)
 	if label != "":
 		text("gamefont_tiny", label, Vector2(r.get_center().x, r.get_center().y - 7 * u), "Center", TEXT)
 	if spot == _spot:
@@ -576,9 +576,9 @@ func _spot_cell(r: Rect2, spot: String, label: String, fill: Color, lit: bool) -
 		# labelled spot, clear of its label).
 		var chip := minf(10.0 * u, minf(r.size.x, r.size.y) * 0.36)
 		var c := r.get_center() if label == "" else r.position + Vector2(r.size.x - chip * 0.85, chip * 0.85)
-		draw_circle(c + Vector2(1, 1.5) * u, chip, Color(0, 0, 0, 0.5))
-		draw_circle(c, chip, ACCENT)
-		draw_arc(c, chip * 0.72, 0, TAU, 24, Color(1, 1, 1, 0.85), 1.5 * u, true)
+		draw_circle(c + Vector2(1, 1.5) * u, chip, ui(Color(0, 0, 0, 0.5)))
+		draw_circle(c, chip, ui(ACCENT))
+		draw_arc(c, chip * 0.72, 0, TAU, 24, ui(Color(1, 1, 1, 0.85)), 1.5 * u, true)
 		text("gamefont_super_tiny", str(_stake()), Vector2(c.x, c.y - 5 * u), "Center", Color(0.1, 0.08, 0.02))
 	if not _spinning:
 		region(r, "spot:" + spot)

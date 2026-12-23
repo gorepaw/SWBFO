@@ -51,7 +51,7 @@ func _ensure_lookup() -> void:
 
 func _paint() -> void:
 	_ensure_lookup()
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.45))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.45)))
 	var box := centered(520, 360, Vector2(0, 12))
 	var cname := str(corpse.get("name", "Corpse"))
 	text("gamefont_large", "CORPSE LOOT", Vector2(size.x * 0.5, box.position.y - 40 * u), "Center", ACCENT)

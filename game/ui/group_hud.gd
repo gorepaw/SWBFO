@@ -137,7 +137,7 @@ func _paint_members() -> void:
 		var col := i / PER_COLUMN
 		var row := i % PER_COLUMN
 		var box := Rect2(x0 + col * (COLUMN + 8) * u, y0 + row * ROW * u, COLUMN * u, (ROW - 3) * u)
-		draw_rect(box, Color(0.06, 0.08, 0.12, 0.7))
+		draw_rect(box, ui(Color(0.06, 0.08, 0.12, 0.7)))
 		var name := str(m.get("name", ""))
 		var label := ("* " if bool(m.get("leader", false)) else "") + name
 		var entity := int(m.get("entity", 0))
@@ -150,9 +150,9 @@ func _paint_members() -> void:
 		var bar := Rect2(box.position.x + 5 * u, box.end.y - 5 * u, box.size.x - 10 * u, 3 * u)
 		if entity != 0 and _health.has(entity):
 			var hp: float = _health[entity]
-			draw_rect(bar, Color(0.2, 0.05, 0.05, 0.9))
+			draw_rect(bar, ui(Color(0.2, 0.05, 0.05, 0.9)))
 			if hp >= 0.0:
-				draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), HEALTH)
+				draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), ui(HEALTH))
 			else:
 				text("gamefont_tiny", "Dead", Vector2(box.end.x - 5 * u, box.position.y + 1 * u), "Right", DIM, 0.75)
 		elif entity == 0:
@@ -186,7 +186,7 @@ func _paint_prompts() -> void:
 	for i in shown:
 		var p: Dictionary = prompts[i]
 		var box := Rect2((size.x - ROLL_W * u) * 0.5, bottom - (i + 1) * (ROLL_H + 6) * u, ROLL_W * u, ROLL_H * u)
-		draw_rect(box, Color(0.04, 0.06, 0.1, 0.85))
+		draw_rect(box, ui(Color(0.04, 0.06, 0.1, 0.85)))
 		frame(box, "border_popup")
 		var x := box.position.x + 10 * u
 		if p.has("trip"):
@@ -221,8 +221,8 @@ func _paint_prompts() -> void:
 			text("gamefont_tiny", sockets_text, Vector2(box.end.x - 10 * u, box.position.y + 24 * u), "Right", ACCENT, 0.9)
 		var left := clampf(float(p.get("seconds_left", 0.0)) / ROLL_SECONDS, 0.0, 1.0)
 		var bar := Rect2(box.position.x + 6 * u, box.end.y - 7 * u, box.size.x - 12 * u, 3 * u)
-		draw_rect(bar, Color(0, 0, 0, 0.6))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * left, bar.size.y)), ACCENT if left > 0.25 else Color(1.0, 0.4, 0.3))
+		draw_rect(bar, ui(Color(0, 0, 0, 0.6)))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * left, bar.size.y)), ui(ACCENT if left > 0.25 else Color(1.0, 0.4, 0.3)))
 	if prompts.size() > shown:
 		text("gamefont_tiny", "+%d more" % (prompts.size() - shown),
 				Vector2(size.x * 0.5, bottom - shown * (ROLL_H + 6) * u - 18 * u), "Center", DIM, 0.85)

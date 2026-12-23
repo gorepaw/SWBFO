@@ -72,14 +72,14 @@ func press(id: String) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(300, 390, Vector2(0, 10))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 0.9))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 0.9)))
 	frame(box)
 	# The number so far, as a keypad's display shows it.
 	var display := Rect2(box.position.x + 24 * u, box.position.y + 20 * u, box.size.x - 48 * u, 40 * u)
-	draw_rect(display, Color(0.02, 0.08, 0.05, 0.95))
+	draw_rect(display, ui(Color(0.02, 0.08, 0.05, 0.95)))
 	text("gamefont_large", digits if digits != "" else "-", Vector2(display.get_center().x, display.position.y + 6 * u),
 			"Center", Color(0.45, 1.0, 0.6) if digits != "" else DIM)
 	var key_w := 70.0 * u

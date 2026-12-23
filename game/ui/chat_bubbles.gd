@@ -103,9 +103,9 @@ func _paint() -> void:
 		var base_x := clampf(tip.x, box.position.x + 12 * u, box.end.x - 12 * u)
 		var tail_points := PackedVector2Array([Vector2(base_x - 6 * u, box.end.y - 1 * u),
 				Vector2(base_x + 6 * u, box.end.y - 1 * u), Vector2(base_x, box.end.y + tail)])
-		draw_colored_polygon(tail_points, Color(0.02, 0.03, 0.05, 0.85 * alpha))
+		draw_colored_polygon(tail_points, ui(Color(0.02, 0.03, 0.05, 0.85 * alpha)))
 		tail_points.append(tail_points[0])
-		draw_polyline(tail_points.slice(1), Color(DIM, 0.9 * alpha), maxf(1.0, u))
+		draw_polyline(tail_points.slice(1), ui(Color(DIM, 0.9 * alpha)), maxf(1.0, u))
 		var color: Color = YELL_COLOR if bool(b["yell"]) else SAY_COLOR
 		var y := box.position.y + 6 * u
 		for row: String in rows:

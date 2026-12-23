@@ -229,10 +229,10 @@ static func _cr(n: int) -> String:
 # --- painting -------------------------------------------------------------
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := placed(820, 520, Vector2(0, 14))
 	text("gamefont_large", title.to_upper(), Vector2(box.get_center().x, box.position.y - 42 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 1.0))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 1.0)))
 	frame(box)
 	var in_match := int(state.get("game", 0)) != 0
 	var over := int(state.get("phase", 0)) == PHASE_MATCH_OVER
@@ -269,8 +269,8 @@ func _paint_lobby(box: Rect2) -> void:
 					_grade(def), int(entry["slots"]), entry["emblems"])
 			region(r, "out:%d" % i)
 		else:
-			draw_rect(r, Color(0.08, 0.1, 0.14, 0.9))
-			draw_rect(r, Color(STEEL, 0.4), false, 1.0 * u)
+			draw_rect(r, ui(Color(0.08, 0.1, 0.14, 0.9)))
+			draw_rect(r, ui(Color(STEEL, 0.4)), false, 1.0 * u)
 	y += card.y + 18 * u
 	text("gamefont_small", "Your cards", Vector2(x, y), "Left", TEXT)
 	text("gamefont_tiny", "Quartermasters across the galaxy sell them, each a few. Shining ones drop from outlaws and troopers.",
@@ -420,7 +420,7 @@ func _paint_match(box: Rect2) -> void:
 	var banner := _banner()
 	if banner != "":
 		var br := Rect2(box.position.x + 120 * u, box.position.y + 186 * u, 340 * u, 36 * u)
-		draw_rect(br, Color(0.02, 0.03, 0.05, 0.92))
+		draw_rect(br, ui(Color(0.02, 0.03, 0.05, 0.92)))
 		frame(br, "border_popup")
 		text("gamefont_medium", banner, Vector2(br.get_center().x, br.position.y + 8 * u), "Center", ACCENT)
 	elif bool(state.get("practice", false)):
@@ -434,8 +434,8 @@ func _paint_side(at: Vector2, side: int, who: String, card: Vector2, to_play: bo
 	text("gamefont_small", who, at, "Left", ACCENT if to_play else TEXT)
 	for k in need:
 		var c := at + Vector2(160 * u + k * 18 * u, 9 * u)
-		draw_circle(c, 6 * u, ACCENT if k < sets else Color(0.15, 0.18, 0.24))
-		draw_arc(c, 6 * u, 0, TAU, 16, STEEL, 1.0 * u, true)
+		draw_circle(c, 6 * u, ui(ACCENT if k < sets else Color(0.15, 0.18, 0.24)))
+		draw_arc(c, 6 * u, 0, TAU, 16, ui(STEEL), 1.0 * u, true)
 	if side != int(state.get("you", 0)):
 		var n := int(state.get("their_hand", 0))
 		for k in n:
@@ -454,8 +454,8 @@ func _paint_side(at: Vector2, side: int, who: String, card: Vector2, to_play: bo
 				if int(st["side"]) == side and int(st["index"]) == i:
 					_draw_stamp(r, st["emblems"], (_clock - float(st["t"])) / STAMP_TIME)
 		else:
-			draw_rect(r, Color(0.07, 0.09, 0.12, 0.9))
-			draw_rect(r, Color(STEEL, 0.25), false, 1.0 * u)
+			draw_rect(r, ui(Color(0.07, 0.09, 0.12, 0.9)))
+			draw_rect(r, ui(Color(STEEL, 0.25)), false, 1.0 * u)
 	var total := int((state.get("totals", [0, 0]) as Array)[side])
 	var standing := bool((state.get("standing", [false, false]) as Array)[side])
 	var tx := top.x
@@ -564,12 +564,12 @@ func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := fa
 		# Half blue, half red, corner to corner.
 		var inner := r.grow(-3 * u)
 		draw_colored_polygon(PackedVector2Array([inner.position + Vector2(inner.size.x, 0), inner.end,
-				inner.position + Vector2(0, inner.size.y)]), Color(RED, a))
+				inner.position + Vector2(0, inner.size.y)]), ui(Color(RED, a)))
 	# A sheen across the top.
-	draw_rect(Rect2(r.position + Vector2(3, 3) * u, Vector2(r.size.x - 6 * u, r.size.y * 0.22)), Color(1, 1, 1, 0.1 * a))
+	draw_rect(Rect2(r.position + Vector2(3, 3) * u, Vector2(r.size.x - 6 * u, r.size.y * 0.22)), ui(Color(1, 1, 1, 0.1 * a)))
 	if grade > 0:
 		_draw_shine(r, grade, a)
-	draw_rect(r, Color(ACCENT, a) if lit else Color(STEEL, 0.9 * a), false, (2.0 if lit else 1.0) * u)
+	draw_rect(r, ui(Color(ACCENT, a) if lit else Color(STEEL, 0.9 * a)), false, (2.0 if lit else 1.0) * u)
 	var font := "gamefont_medium" if label.length() <= 3 else "gamefont_small"
 	if r.size.x < 36 * u:  # (shrunk to fit a long list)
 		font = "gamefont_small" if label.length() <= 2 else "gamefont_tiny" if label.length() <= 3 else "gamefont_super_tiny"
@@ -604,10 +604,10 @@ func _draw_pips(r: Rect2, slots: int, emblems: Array, a: float) -> void:
 			var id := str(emblems[k])
 			draw_colored_polygon(pts, Color(_emblem_color(id), a))
 			var exalted := bool(_emblem(id).get("flourish", false))
-			draw_polyline(outline, Color(1, 1, 1, a) if exalted else Color(0, 0, 0, 0.6 * a), (1.5 if exalted else 1.0) * u)
+			draw_polyline(outline, ui(Color(1, 1, 1, a) if exalted else Color(0, 0, 0, 0.6 * a)), (1.5 if exalted else 1.0) * u)
 		else:
-			draw_colored_polygon(pts, Color(0, 0, 0, 0.45 * a))
-			draw_polyline(outline, Color(STEEL, 0.9 * a), 1.0 * u)
+			draw_colored_polygon(pts, ui(Color(0, 0, 0, 0.45 * a)))
+			draw_polyline(outline, ui(Color(STEEL, 0.9 * a)), 1.0 * u)
 
 
 # An emblem card just played (`f` 0..1 through STAMP_TIME): each emblem's
@@ -627,7 +627,7 @@ func _draw_stamp(r: Rect2, emblems: Array, f: float) -> void:
 			draw_colored_polygon(_diamond(at, h), Color(col, 0.85 * fade))
 			var ring := _diamond(at, h)
 			ring.append(ring[0])
-			draw_polyline(ring, Color(1, 1, 1, fade), 2.0 * u)
+			draw_polyline(ring, ui(Color(1, 1, 1, fade)), 2.0 * u)
 			if land >= 1.0:
 				var spread := (f - 0.3) / 0.7
 				for n in 10:
@@ -710,11 +710,11 @@ static func _along(pts: PackedVector2Array, f: float) -> Vector2:
 
 
 func _draw_back(r: Rect2) -> void:
-	draw_rect(r, BACK)
+	draw_rect(r, ui(BACK))
 	draw_rect(r.grow(-2 * u), BACK.lightened(0.08))
-	draw_rect(r, STEEL, false, 1.0 * u)
-	draw_line(r.position + Vector2(3, 3) * u, r.end - Vector2(3, 3) * u, Color(STEEL, 0.4), 1.0 * u)
-	draw_line(Vector2(r.end.x - 3 * u, r.position.y + 3 * u), Vector2(r.position.x + 3 * u, r.end.y - 3 * u), Color(STEEL, 0.4), 1.0 * u)
+	draw_rect(r, ui(STEEL), false, 1.0 * u)
+	draw_line(r.position + Vector2(3, 3) * u, r.end - Vector2(3, 3) * u, ui(Color(STEEL, 0.4)), 1.0 * u)
+	draw_line(Vector2(r.end.x - 3 * u, r.position.y + 3 * u), Vector2(r.position.x + 3 * u, r.end.y - 3 * u), ui(Color(STEEL, 0.4)), 1.0 * u)
 
 
 # --- input ---------------------------------------------------------------

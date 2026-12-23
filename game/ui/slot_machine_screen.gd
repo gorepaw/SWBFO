@@ -461,11 +461,11 @@ func _record_texts(area: Rect2) -> Array:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var lay := _layout()
 	var box: Rect2 = lay["box"]
 	text("gamefont_large", title.to_upper(), Vector2(box.get_center().x, box.position.y - 42 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 1.0))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 1.0)))
 	frame(box)
 	button(Rect2(box.end.x - 110 * u, box.position.y + 12 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	var x0 := box.position.x + 22 * u
@@ -559,7 +559,7 @@ func _paint_payline(window: Rect2) -> void:
 	var lit := _flash > 0.0 and _win_row >= 0
 	var tone := Color(ACCENT, 0.6 + 0.4 * sin(_clock * 12.0)) if lit else Color(1, 1, 1, 0.85)
 	if lit:
-		draw_rect(Rect2(window.position.x, y - 1.5 * u, window.size.x, 3 * u), Color(ACCENT, 0.35 + 0.25 * sin(_clock * 12.0)))
+		draw_rect(Rect2(window.position.x, y - 1.5 * u, window.size.x, 3 * u), ui(Color(ACCENT, 0.35 + 0.25 * sin(_clock * 12.0))))
 	var arrow := Vector2(26, 14) * u
 	art.draw_icon(self, "small_arrow", Rect2(Vector2(window.position.x - 14 * u - arrow.x, y - arrow.y * 0.5), arrow), tone)
 	draw_set_transform(Vector2(window.end.x + 14 * u + arrow.x, y), 0.0, Vector2(-1, 1))
@@ -568,7 +568,7 @@ func _paint_payline(window: Rect2) -> void:
 
 
 func _paint_pay_table(area: Rect2) -> void:
-	draw_rect(area, Color(0.06, 0.08, 0.11, 1.0))
+	draw_rect(area, ui(Color(0.06, 0.08, 0.11, 1.0)))
 	frame(area, "border_popup")
 	var x := area.position.x + 12 * u
 	text("gamefont_small", "Pays  (times the bet)", Vector2(x, area.position.y + 10 * u), "Left", ACCENT)
@@ -583,15 +583,15 @@ func _paint_pay_table(area: Rect2) -> void:
 		var ry := area.position.y + 38 * u + i * row_h
 		var row_rect := Rect2(area.position.x + 6 * u, ry, area.size.x - 12 * u, row_h - 3 * u)
 		if i == _win_row and _flash > 0.0:
-			draw_rect(row_rect, Color(ACCENT, 0.18 + 0.12 * sin(_clock * 12.0)))
+			draw_rect(row_rect, ui(Color(ACCENT, 0.18 + 0.12 * sin(_clock * 12.0))))
 		elif i % 2 == 0:
-			draw_rect(row_rect, Color(0.1, 0.13, 0.18, 0.45))
+			draw_rect(row_rect, ui(Color(0.1, 0.13, 0.18, 0.45)))
 		var shows: Array = row.get("shows", [])
 		for k in shows.size():
 			var c := Vector2(x + icon * 0.5 + k * (icon + 3 * u), ry + (row_h - 3 * u) * 0.5)
 			var symbol := int(shows[k])
 			if symbol < 0:
-				draw_rect(Rect2(c - Vector2(icon, icon) * 0.4, Vector2(icon, icon) * 0.8), Color(0.25, 0.3, 0.38, 0.5), false, 1.0)
+				draw_rect(Rect2(c - Vector2(icon, icon) * 0.4, Vector2(icon, icon) * 0.8), ui(Color(0.25, 0.3, 0.38, 0.5)), false, 1.0)
 				text("gamefont_super_tiny", "any", Vector2(c.x, c.y - 5 * u), "Center", DIM)
 			else:
 				_draw_symbol(symbol, Transform2D(0.0, c), icon, 1.0)

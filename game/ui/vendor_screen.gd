@@ -121,7 +121,7 @@ func _junk_summary() -> Dictionary:
 
 func _paint() -> void:
 	_ensure_lookup()
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(760, 500, Vector2(0, 10))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
 	frame(box)

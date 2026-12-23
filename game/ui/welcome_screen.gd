@@ -44,7 +44,7 @@ func open_welcome() -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(760, 520, Vector2(0, 10))
 	text("gamefont_large", "WELCOME TO MOS EISLEY", Vector2(size.x * 0.5, box.position.y - 40 * u), "Center", ACCENT)
 	frame(box)
@@ -70,8 +70,8 @@ func _paint() -> void:
 			_symbol(symbol, TERMINAL, Rect2(Vector2(x, y - 2 * u), Vector2(20, 20) * u))
 		else:
 			# (Its hologram is the Republic's and Empire's insignia, joined: red and blue.)
-			draw_rect(Rect2(Vector2(x, y), Vector2(9, 16) * u), Color(0.35, 0.6, 1.0, 0.9))
-			draw_rect(Rect2(Vector2(x + 10 * u, y), Vector2(9, 16) * u), Color(1.0, 0.3, 0.25, 0.9))
+			draw_rect(Rect2(Vector2(x, y), Vector2(9, 16) * u), ui(Color(0.35, 0.6, 1.0, 0.9)))
+			draw_rect(Rect2(Vector2(x + 10 * u, y), Vector2(9, 16) * u), ui(Color(1.0, 0.3, 0.25, 0.9)))
 		text("gamefont_tiny", str(entry[1]), Vector2(x + 30 * u, y), "Left", DIM)
 		y += 20 * u
 	y += 10 * u

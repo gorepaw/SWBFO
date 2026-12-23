@@ -151,16 +151,16 @@ func _level(profession: String) -> int:
 
 func _row(rect: Rect2, id: String, selected := false) -> void:
 	var hot := _hover == id or selected
-	draw_rect(rect, Color(0.18, 0.22, 0.3, 0.55) if hot else Color(0.1, 0.13, 0.18, 0.4))
+	draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.55) if hot else Color(0.1, 0.13, 0.18, 0.4)))
 	if id != "":
 		region(rect, id)
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(900, 520, Vector2(0, 12))
 	text("gamefont_large", "Datapad", Vector2(size.x * 0.5, box.position.y - 44 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 0.92))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 0.92)))
 	frame(box)
 	button(Rect2(box.end.x - 104 * u, box.position.y + 10 * u, 88 * u, 26 * u), "Close", "close", false, true)
 	var tx := box.position.x + 14 * u

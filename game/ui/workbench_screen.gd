@@ -559,7 +559,7 @@ func _paint() -> void:
 	_rebuild_lookups()
 	if _search_edit != null:
 		_search_edit.visible = false  # (shown again by the Workbench tab's own painting)
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	# Low enough that the title above it stays on screen (its top was at -12),
 	# with tighter margins inside so the body keeps its 470 units.
 	var box := centered(940, 526, Vector2(0, 7))
@@ -659,7 +659,7 @@ func _paint_workbench(rect: Rect2) -> void:
 
 	# Left column: Schematics
 	var left := Rect2(rect.position.x, y, 270 * u, col_h)
-	draw_rect(left, Color(0.04, 0.06, 0.09, 0.65))
+	draw_rect(left, ui(Color(0.04, 0.06, 0.09, 0.65)))
 	# Its group (every group, or one), then its schematics, wheel-scrolled.
 	var list := _filtered_schematics()
 	button(Rect2(left.position.x + 4 * u, left.position.y + 4 * u, 26 * u, 22 * u), "<", "group:-1")
@@ -691,7 +691,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		var row := Rect2(left.position.x + 4 * u, list_top + (i - _sch_scroll) * row_h,
 				left.size.x - (19.0 if list.size() > rows else 8.0) * u, row_h - 3 * u)
 		var sel := sid == _selected_schematic
-		draw_rect(row, Color(0.25, 0.34, 0.48, 0.6) if sel else Color(0.1, 0.13, 0.18, 0.45))
+		draw_rect(row, ui(Color(0.25, 0.34, 0.48, 0.6) if sel else Color(0.1, 0.13, 0.18, 0.45)))
 		var pin_r := Rect2(row.position.x + 4 * u, row.position.y + 4 * u, 22 * u, row.size.y - 8 * u)
 		var pinned := bool(_pinned.get(sid, false))
 		button(pin_r, "*" if pinned else "-", "pin:" + sid, pinned)
@@ -706,7 +706,7 @@ func _paint_workbench(rect: Rect2) -> void:
 
 	# Center column: 1-step slots + enhancements + auto-fill
 	var center := Rect2(left.end.x + 12 * u, y, 300 * u, col_h)
-	draw_rect(center, Color(0.04, 0.06, 0.09, 0.65))
+	draw_rect(center, ui(Color(0.04, 0.06, 0.09, 0.65)))
 	var sch := _current_schematic()
 	if sch.is_empty():
 		return
@@ -809,7 +809,7 @@ func _paint_workbench(rect: Rect2) -> void:
 
 	# Right column: Stat weights, Experimentation odds, Presets & Craft
 	var right := Rect2(center.end.x + 12 * u, y, rect.end.x - center.end.x - 12 * u, col_h)
-	draw_rect(right, Color(0.04, 0.06, 0.09, 0.65))
+	draw_rect(right, ui(Color(0.04, 0.06, 0.09, 0.65)))
 	var rx := right.position.x + 12 * u
 	var ry := right.position.y + 10 * u
 	text("gamefont_small", "Preview" if droid else "Preview & Experimentation", Vector2(rx, ry), "Left", ACCENT)
@@ -952,7 +952,7 @@ func _paint_picker(area: Rect2, sch: Dictionary, mark: int) -> void:
 	var sl: Dictionary = slots[_picking]
 	var label := str(sl.get("category_label", ""))
 	var need := _slot_need(sch, int(sl.get("amount", 1)), mark)
-	draw_rect(area, Color(0.03, 0.045, 0.07))
+	draw_rect(area, ui(Color(0.03, 0.045, 0.07)))
 	frame(area, "border_3_pieces", ACCENT)
 	region(area, "pick:none")  # (what's under it isn't clicked through it)
 	var x := area.position.x + 12 * u
@@ -987,8 +987,8 @@ func _paint_picker(area: Rect2, sch: Dictionary, mark: int) -> void:
 		var row := Rect2(x - 4 * u, y + (i - _pick_scroll) * row_h, wide, row_h - 4 * u)
 		var id := "pick:" + str(c["id"])
 		var lit := _hover == id
-		draw_rect(row, Color(0.25, 0.34, 0.48, 0.6) if str(c["id"]) == current
-				else (Color(0.18, 0.24, 0.33, 0.6) if lit else Color(0.1, 0.13, 0.18, 0.45)))
+		draw_rect(row, ui(Color(0.25, 0.34, 0.48, 0.6) if str(c["id"]) == current
+				else (Color(0.18, 0.24, 0.33, 0.6) if lit else Color(0.1, 0.13, 0.18, 0.45))))
 		region(row, id)
 		var have := int(c["have"])
 		text("gamefont_tiny", str(r.get("name", c["id"])), row.position + Vector2(6, 3) * u, "Left",
@@ -1036,7 +1036,7 @@ func _paint_vault(rect: Rect2) -> void:
 		return int(sa.get(_vault_sort, 0)) > int(sb.get(_vault_sort, 0)))
 
 	var list_r := Rect2(rect.position.x, sy + 30 * u, rect.size.x, rect.end.y - sy - 30 * u)
-	draw_rect(list_r, Color(0.04, 0.06, 0.09, 0.65))
+	draw_rect(list_r, ui(Color(0.04, 0.06, 0.09, 0.65)))
 	var rows := 10
 	var row_h := (list_r.size.y - 8 * u) / rows
 	_vault_scroll = clampi(_vault_scroll, 0, maxi(0, rows_data.size() - rows))
@@ -1052,7 +1052,7 @@ func _paint_vault(rect: Rect2) -> void:
 		var stats: Dictionary = r.get("stats", {})
 		var ry := list_r.position.y + 4 * u + (i - _vault_scroll) * row_h
 		var row := Rect2(list_r.position.x + 6 * u, ry, list_r.size.x - (22.0 if rows_data.size() > rows else 12.0) * u, row_h - 3 * u)
-		draw_rect(row, Color(0.1, 0.14, 0.2, 0.5))
+		draw_rect(row, ui(Color(0.1, 0.14, 0.2, 0.5)))
 		# The stats at the row's right, the count before them, and the name in
 		# what's left (bug report 109: a long one ran under the count).
 		var line := "Qual %d | Cond %d | Tough %d | Mall %d | Purity %d" % [
@@ -1068,7 +1068,7 @@ func _paint_vault(rect: Rect2) -> void:
 
 
 func _paint_salvage(rect: Rect2) -> void:
-	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.65))
+	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.65)))
 	var eq := _equipped_ids()
 	var list: Array = []
 	for inst: Dictionary in inventory:
@@ -1204,7 +1204,7 @@ func _swatch_open(v: Dictionary, i: int) -> bool:
 
 func _paint_dye(rect: Rect2) -> void:
 	var left := Rect2(rect.position.x, rect.position.y, 300 * u, rect.size.y)
-	draw_rect(left, Color(0.04, 0.06, 0.09, 0.65))
+	draw_rect(left, ui(Color(0.04, 0.06, 0.09, 0.65)))
 	var list := _dyeable()
 	var rows := 11
 	var row_h := (left.size.y - 8 * u) / rows
@@ -1218,7 +1218,7 @@ func _paint_dye(rect: Rect2) -> void:
 		var iid := int(inst.get("id", 0))
 		var row := Rect2(left.position.x + 4 * u, left.position.y + 4 * u + (i - _dye_scroll) * row_h,
 				left.size.x - (19.0 if list.size() > rows else 8.0) * u, row_h - 3 * u)
-		draw_rect(row, Color(0.25, 0.34, 0.48, 0.6) if iid == _dye_item else Color(0.1, 0.13, 0.18, 0.45))
+		draw_rect(row, ui(Color(0.25, 0.34, 0.48, 0.6) if iid == _dye_item else Color(0.1, 0.13, 0.18, 0.45)))
 		region(row, "dyeitem:%d" % iid)
 		text("gamefont_tiny", str(def.get("name", "")), row.position + Vector2(6, 3) * u, "Left",
 				ACCENT if iid == _dye_item else TEXT)
@@ -1227,7 +1227,7 @@ func _paint_dye(rect: Rect2) -> void:
 				row.position + Vector2(6, 18) * u, "Left", DIM)
 
 	var right := Rect2(left.end.x + 12 * u, rect.position.y, rect.end.x - left.end.x - 12 * u, rect.size.y)
-	draw_rect(right, Color(0.04, 0.06, 0.09, 0.65))
+	draw_rect(right, ui(Color(0.04, 0.06, 0.09, 0.65)))
 	var entry := _dye_entry()
 	var rx := right.position.x + 12 * u
 	var ry := right.position.y + 10 * u
@@ -1260,14 +1260,14 @@ func _paint_dye(rect: Rect2) -> void:
 		for i in count:
 			var at := Rect2(rx + (i % per_row) * sw, ry + (i / per_row) * sw, sw - 2 * u, sw - 2 * u)
 			if i == chosen:
-				draw_rect(at.grow(1.5 * u), ACCENT)
+				draw_rect(at.grow(1.5 * u), ui(ACCENT))
 			draw_rect(at, Color8(palette[3 * i], palette[3 * i + 1], palette[3 * i + 2]))
 			if _swatch_open(v, i):
 				region(at, "swatch:%d:%d" % [vi, i])
 			else:
 				# Locked: its color's Dye Formula isn't known.
-				draw_rect(at, Color(0.02, 0.03, 0.05, 0.72))
-				draw_line(at.position + Vector2(3, 3) * u, at.end - Vector2(3, 3) * u, DIM, maxf(1.0, u))
+				draw_rect(at, ui(Color(0.02, 0.03, 0.05, 0.72)))
+				draw_line(at.position + Vector2(3, 3) * u, at.end - Vector2(3, 3) * u, ui(DIM), maxf(1.0, u))
 		ry += ceili(float(count) / per_row) * sw + 8 * u
 	if not dyes.is_empty():
 		var learned := dyes.filter(func(d: Dictionary) -> bool:
@@ -1297,7 +1297,7 @@ func _item_name(item: Dictionary) -> String:
 
 func _pick_row(rect: Rect2, id: String, selected := false) -> void:
 	var hot := _hover == id or selected
-	draw_rect(rect, Color(0.18, 0.22, 0.3, 0.55) if hot else Color(0.1, 0.13, 0.18, 0.4))
+	draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.55) if hot else Color(0.1, 0.13, 0.18, 0.4)))
 	if id != "":
 		region(rect, id)
 

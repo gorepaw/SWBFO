@@ -217,7 +217,7 @@ func _to_map(at: Vector3, view: Dictionary, rect: Rect2) -> Vector2:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(820, 560)
 	frame(box)
 	text("gamefont_medium", title, box.position + Vector2(18, 12) * u)
@@ -234,7 +234,7 @@ func _paint() -> void:
 
 	var map_rect := Rect2(box.position + Vector2(18, 48) * u, Vector2(490, 490) * u)
 	_map_rect = map_rect
-	draw_rect(map_rect, Color(0.05, 0.06, 0.08))
+	draw_rect(map_rect, ui(Color(0.05, 0.06, 0.08)))
 	var view := _view()
 	var planet_view := _zoom >= ZOOMS.size() and not planet.is_empty()
 	if planet_view:
@@ -251,7 +251,7 @@ func _paint() -> void:
 			text("gamefont_tiny", "Surveying...", map_rect.position + Vector2(8, 6) * u, "Left", DIM)
 	else:
 		text("gamefont_small", "Surveying...", map_rect.get_center() - Vector2(0, 8) * u, "Center", DIM)
-	draw_rect(map_rect, Color(0.55, 0.62, 0.75, 0.6), false, maxf(1.0, u))
+	draw_rect(map_rect, ui(Color(0.55, 0.62, 0.75, 0.6)), false, maxf(1.0, u))
 
 	# Players' cities (H8g): every one's limits ringed; a registered one's
 	# name as a town's, zoomed out.
@@ -280,7 +280,7 @@ func _paint() -> void:
 				for p: Dictionary in city_battle.get("posts", []):
 					var post := _to_map(p["position"], view, map_rect)
 					if map_rect.grow(-4 * u).has_point(post):
-						draw_circle(post, 4.5 * u, Color(0, 0, 0, 0.8))
+						draw_circle(post, 4.5 * u, ui(Color(0, 0, 0, 0.8)))
 						draw_circle(post, 3.4 * u, CityBattleHud.side_color(int(p.get("owner", -1)), own_side))
 			var label_at := at - Vector2(0, maxf(r, 7.0 * u) - 6.0 * u)
 			if map_rect.grow(-12 * u).has_point(label_at):
@@ -396,7 +396,7 @@ func _paint() -> void:
 		var place: Dictionary = places[i]
 		var line := Rect2(x - 4 * u, y - 1 * u, width + 4 * u, row)
 		if i == hovered:
-			draw_rect(line, Color(1, 1, 1, 0.08))
+			draw_rect(line, ui(Color(1, 1, 1, 0.08)))
 		draw_circle(Vector2(x + 4 * u, y + row * 0.45), 3.5 * u, place.get("color", TEXT))
 		var name := str(place.get("name", ""))
 		var meters := _distance(place)
@@ -482,8 +482,8 @@ func _clipped_ring(at: Vector2, radius: float, color: Color, clip: Rect2) -> voi
 func _town_label(at: Vector2, name: String, with_dot: bool) -> void:
 	var font := "gamefont_small"
 	if with_dot:
-		draw_circle(at, 3.5 * u, Color(0, 0, 0, 0.85))
-		draw_circle(at, 2.5 * u, Color(1, 1, 1))
+		draw_circle(at, 3.5 * u, ui(Color(0, 0, 0, 0.85)))
+		draw_circle(at, 2.5 * u, ui(Color(1, 1, 1)))
 	var y := at.y - (20.0 if with_dot else 9.0) * u
 	for offset: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
 		text(font, name, Vector2(at.x, y) + offset * maxf(1.0, u), "Center", Color(0, 0, 0, 0.85))
@@ -495,7 +495,7 @@ func _town_label(at: Vector2, name: String, with_dot: bool) -> void:
 func _marker(at: Vector2, place: Dictionary, hovered: bool) -> void:
 	var color: Color = place.get("color", TEXT)
 	if hovered:
-		draw_arc(at, 11 * u, 0, TAU, 24, Color(1, 1, 1, 0.9), maxf(1.5, 1.5 * u))
+		draw_arc(at, 11 * u, 0, TAU, 24, ui(Color(1, 1, 1, 0.9)), maxf(1.5, 1.5 * u))
 	if str(place.get("kind", "")) == "friend":
 		_friend_marker(at, str(place.get("name", "")), color)
 		return
@@ -505,7 +505,7 @@ func _marker(at: Vector2, place: Dictionary, hovered: bool) -> void:
 		draw_texture_rect(icon, Rect2(at - Vector2(s, s) * 0.5 + Vector2(1, 1), Vector2(s, s)), false, Color(0, 0, 0, 0.7))
 		draw_texture_rect(icon, Rect2(at - Vector2(s, s) * 0.5, Vector2(s, s)), false, color)
 		return
-	draw_circle(at, 5.0 * u, Color(0, 0, 0, 0.75))
+	draw_circle(at, 5.0 * u, ui(Color(0, 0, 0, 0.75)))
 	draw_circle(at, 3.8 * u, color)
 
 
@@ -515,7 +515,7 @@ func _friend_marker(at: Vector2, name: String, color: Color) -> void:
 	var r := 6.5 * u
 	var outline := PackedVector2Array([at + Vector2(0, -r - 1.5 * u), at + Vector2(r + 1.5 * u, 0),
 			at + Vector2(0, r + 1.5 * u), at + Vector2(-r - 1.5 * u, 0)])
-	draw_colored_polygon(outline, Color(0, 0, 0, 0.85))
+	draw_colored_polygon(outline, ui(Color(0, 0, 0, 0.85)))
 	draw_colored_polygon(PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r),
 			at + Vector2(-r, 0)]), color)
 	var y := at.y - r - 15.0 * u
@@ -532,7 +532,7 @@ func _tooltip(name: String, detail: String, color: Color) -> void:
 		box.position.x = _mouse.x - 16 * u - box.size.x
 	if box.end.y > size.y:
 		box.position.y = _mouse.y - 14 * u - box.size.y
-	draw_rect(box, Color(0.04, 0.05, 0.07, 0.92))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 0.92)))
 	frame(box)
 	text("gamefont_small", name, box.position + Vector2(12, 5) * u, "Left", color)
 	text("gamefont_tiny", detail, box.position + Vector2(12, 23) * u, "Left", DIM)
@@ -543,16 +543,16 @@ func _paint_range_slider(at: Vector2) -> void:
 	text("gamefont_tiny", "List within", at + Vector2(0, 4) * u, "Left", DIM)
 	var track := Rect2(at + Vector2(70, 6) * u, Vector2(130, 9) * u)
 	var fill := float(list_range) / float(LIST_RANGES.size() - 1)
-	draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
+	draw_rect(track, ui(Color(0.02, 0.03, 0.06, 0.9)))
 	var bar: Texture2D = art.texture("slider_bg")
 	if bar != null:
 		# Only the bar's opaque middle band (its sides are clear), so the fill
 		# runs right up to the knob.
 		draw_texture_rect_region(bar, Rect2(track.position, Vector2(track.size.x * fill, track.size.y)),
 				Rect2(bar.get_width() * 0.375, 0, bar.get_width() * 0.25, bar.get_height()), Color(0.75, 0.85, 1.0))
-	draw_rect(track, Color(0.55, 0.6, 0.7), false, maxf(1.0, u))
+	draw_rect(track, ui(Color(0.55, 0.6, 0.7)), false, maxf(1.0, u))
 	var knob := Vector2(track.position.x + fill * track.size.x, track.get_center().y)
-	draw_rect(Rect2(knob - Vector2(6, 10) * u, Vector2(12, 20) * u), Color(0.05, 0.05, 0.08))
+	draw_rect(Rect2(knob - Vector2(6, 10) * u, Vector2(12, 20) * u), ui(Color(0.05, 0.05, 0.08)))
 	art.draw_icon(self, "slider_fg", Rect2(knob - Vector2(5, 9) * u, Vector2(10, 18) * u))
 	text("gamefont_tiny", _range_label(LIST_RANGES[list_range]), at + Vector2(210, 4) * u, "Left", TEXT)
 	region(Rect2(track.position - Vector2(6, 8) * u, track.size + Vector2(12, 16) * u), "range")

@@ -81,6 +81,17 @@ func _check_schemes(skin: RefCounted) -> void:
 	var text := skin.remap(Color(0.85, 0.9, 1.0, 0.5)) as Color
 	_check(text.is_equal_approx(Color(skin.color("text1"), 0.5)), "Battlefront's text colour becomes text1 (%s)" % text)
 	_check(skin.remap(Color.RED) == Color.RED, "another colour stays")
+	# The screens' steel-blue fills take each scheme's window hue, keeping
+	# their brightness and alpha; greys, vivid team blues and other hues stay.
+	var panel := Color(0.04, 0.06, 0.09, 0.6)
+	for scheme: Array in SwgSkin.SCHEMES:
+		skin.set_scheme(scheme[0])
+		var tinted := skin.remap(panel) as Color
+		_check(is_equal_approx(tinted.h, skin.color("back5").h) and is_equal_approx(tinted.v, panel.v)
+				and is_equal_approx(tinted.a, panel.a), "%s tints a panel fill to its window hue (%s)" % [scheme[0], tinted])
+	skin.set_scheme(SwgSkin.SCHEMES[0][0])
+	for kept: Color in [Color(0, 0, 0, 0.55), Color(0.5, 0.5, 0.5), Color(0.2, 0.45, 1.0), Color(1.0, 0.45, 0.35), Color(0.45, 0.85, 0.5)]:
+		_check(skin.remap(kept) == kept, "%s stays" % kept)
 
 
 # The screens' view follows the skin; the HUD's art doesn't.

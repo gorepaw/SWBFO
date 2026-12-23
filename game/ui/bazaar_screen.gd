@@ -133,10 +133,10 @@ func _game_font(edit: LineEdit) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(900, 520, Vector2(0, 12))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 44 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 0.92))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 0.92)))
 	frame(box)
 	button(Rect2(box.end.x - 104 * u, box.position.y + 10 * u, 88 * u, 26 * u), "Close", "close", false, true)
 	var half := (box.size.x - 54 * u) * 0.5
@@ -177,7 +177,7 @@ func _paint() -> void:
 	for i in mini(ROWS, listings.size() - _scroll):
 		var l: Dictionary = listings[_scroll + i]
 		var rect := Rect2(lx, y + i * 38 * u, half, 36 * u)
-		draw_rect(rect, Color(0.18, 0.22, 0.3, 0.5) if _hover == "buy:%d" % int(l["id"]) else Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.5) if _hover == "buy:%d" % int(l["id"]) else Color(0.1, 0.13, 0.18, 0.4)))
 		var ldef := _def(str(l["def_id"]))
 		region(rect, "row:%d" % int(l["id"]))  # (hovered: its tooltip; its button over it)
 		var ltags := _tags(ldef, l)
@@ -221,7 +221,7 @@ func _paint() -> void:
 		if ry > box.position.y + 230 * u:
 			break
 		var rect := Rect2(rx, ry, half, 28 * u)
-		draw_rect(rect, Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(rect, ui(Color(0.1, 0.13, 0.18, 0.4)))
 		var mtags := _tags(_def(str(l["def_id"])), l)
 		text("gamefont_tiny", "%s%s  ·  %d Cr" % [_name(str(l["def_id"]), str(l.get("custom_name", "")), int(l.get("mark", 0))),
 				"  (" + mtags + ")" if mtags != "" else "", int(l["price"])],
@@ -240,7 +240,7 @@ func _paint() -> void:
 		var item: Dictionary = listable[_scroll_right + i]
 		var rect := Rect2(rx, ry, half, 26 * u)
 		var iid := int(item["id"])
-		draw_rect(rect, Color(0.2, 0.25, 0.35, 0.6) if iid == _selected or _hover == "pick:%d" % iid else Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(rect, ui(Color(0.2, 0.25, 0.35, 0.6) if iid == _selected or _hover == "pick:%d" % iid else Color(0.1, 0.13, 0.18, 0.4)))
 		# Its grade's color, as in the listings; the one picked shows by its row's highlight.
 		var isock := ItemTooltip.socket_note(store, item)
 		text("gamefont_tiny", _name(str(item["def_id"]), str(item.get("custom_name", "")), int(item.get("mark", 0)))

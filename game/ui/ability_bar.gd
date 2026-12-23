@@ -93,7 +93,7 @@ func _paint() -> void:
 	for i in shown.size():
 		var s: Dictionary = shown[i]
 		var rect := Rect2(x0 + i * (SLOT + GAP) * u, top, SLOT * u, SLOT * u)
-		draw_rect(rect, Color(0.06, 0.08, 0.12, 0.8))
+		draw_rect(rect, ui(Color(0.06, 0.08, 0.12, 0.8)))
 		frame(rect, "border_popup")
 		var name := str(s.get("name", ""))
 		var id := str(s.get("id", ""))
@@ -116,7 +116,7 @@ func _paint() -> void:
 		var total := maxf(0.001, float(s.get("total", 1.0)))
 		if cd > 0.05:
 			var share := clampf(cd / total, 0.0, 1.0)
-			draw_rect(Rect2(rect.position.x, rect.position.y + rect.size.y * (1.0 - share), rect.size.x, rect.size.y * share), COOLING)
+			draw_rect(Rect2(rect.position.x, rect.position.y + rect.size.y * (1.0 - share), rect.size.x, rect.size.y * share), ui(COOLING))
 			text("gamefont_small", "%d" % ceili(cd), Vector2(rect.get_center().x,
 					rect.get_center().y - art.line_height("gamefont_small", u) * 0.5), "Center", TEXT)
 		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 3 * u, rect.end.y - 13 * u), "Left", ACCENT, 0.8)
@@ -128,7 +128,7 @@ func _paint() -> void:
 			var label := fit_text("gamefont_tiny", str(aim.get("label", "")), rect.size.x + GAP * u, 0.8)
 			text("gamefont_tiny", label, Vector2(rect.get_center().x, rect.position.y - 14 * u), "Center", color, 0.8)
 			if tone == "ally":
-				draw_rect(rect, AIMED, false, maxf(1.0, 1.5 * u))
+				draw_rect(rect, ui(AIMED), false, maxf(1.0, 1.5 * u))
 	_paint_ally_mark()
 	# Effects, at the top right: a column of pills right-aligned against the
 	# radar's left (MAP_CENTER_X/MAP_EDGE), down to about where the quest
@@ -201,7 +201,7 @@ func _paint() -> void:
 		var box := Rect2(pet_x, bottom - PET_H_SMALL * u, PET_W_SMALL * u, PET_H_SMALL * u) if scanning \
 				else Rect2(pet_x, top, PET_W * u, SLOT * u)
 		pet_rect = box
-		draw_rect(box, Color(0.06, 0.08, 0.12, 0.8))
+		draw_rect(box, ui(Color(0.06, 0.08, 0.12, 0.8)))
 		frame(box, "border_popup")
 		var cooldown := float(companion.get("cooldown", 0.0))
 		var inner := box.size.x - 14 * u
@@ -212,8 +212,8 @@ func _paint() -> void:
 			var hp := clampf(float(companion.get("health", 0.0)) / maxf(1.0, float(companion.get("max_health", 1.0))), 0.0, 1.0)
 			var bar := Rect2(box.position.x + 7 * u, box.position.y + 16 * u, inner, 4 * u) if scanning \
 					else Rect2(box.position.x + 7 * u, box.position.y + 18 * u, inner, 5 * u)
-			draw_rect(bar, Color(0.2, 0.05, 0.05, 0.9))
-			draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), Color(0.35, 0.9, 0.4))
+			draw_rect(bar, ui(Color(0.2, 0.05, 0.05, 0.9)))
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), ui(Color(0.35, 0.9, 0.4)))
 			if not scanning:
 				text("gamefont_tiny", fit_text("gamefont_tiny", str(companion.get("mode", "")), inner, 0.75),
 						Vector2(box.position.x + 7 * u, box.position.y + 25 * u), "Left", DIM, 0.75)
@@ -227,15 +227,15 @@ func _paint() -> void:
 		var done := clampf(float(channel.get("progress", 0.0)), 0.0, 1.0)
 		var bar := channel_bar
 		frame(bar.grow(4 * u), "border_popup")
-		draw_rect(bar, Color(0.03, 0.05, 0.08, 0.92))
+		draw_rect(bar, ui(Color(0.03, 0.05, 0.08, 0.92)))
 		var fill := Rect2(bar.position, Vector2(bar.size.x * done, bar.size.y))
 		if fill.size.x > 0.0:
 			draw_rect(fill, READY.darkened(0.35))
-			draw_rect(Rect2(fill.position, Vector2(fill.size.x, fill.size.y * 0.45)), READY)  # its lit top
+			draw_rect(Rect2(fill.position, Vector2(fill.size.x, fill.size.y * 0.45)), ui(READY))  # its lit top
 			draw_rect(Rect2(fill.end.x - 2 * u, fill.position.y, 2 * u, fill.size.y), Color.WHITE)  # its leading edge
 		for i in range(1, 10):  # tenths
 			var tick_x := bar.position.x + bar.size.x * i / 10.0
-			draw_line(Vector2(tick_x, bar.end.y - 4 * u), Vector2(tick_x, bar.end.y), Color(0, 0, 0, 0.5), 1.0)
+			draw_line(Vector2(tick_x, bar.end.y - 4 * u), Vector2(tick_x, bar.end.y), ui(Color(0, 0, 0, 0.5)), 1.0)
 		text("gamefont_small", str(channel.get("name", "")), Vector2(size.x * 0.5, bar.position.y - CHANNEL_NAME_ABOVE * u), "Center", TEXT)
 		var status := "%d%%" % int(round(done * 100.0))
 		if channel.has("left"):
@@ -285,13 +285,13 @@ func _paint_ally_mark() -> void:
 	var width := maxf(1.0, 2.0 * u)
 	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 		var c := at + corner * half
-		draw_line(c, c - Vector2(corner.x * arm, 0), AIMED, width)
-		draw_line(c, c - Vector2(0, corner.y * arm), AIMED, width)
+		draw_line(c, c - Vector2(corner.x * arm, 0), ui(AIMED), width)
+		draw_line(c, c - Vector2(0, corner.y * arm), ui(AIMED), width)
 	var name := str(ally_mark.get("name", ""))
 	if bool(ally_mark.get("down", false)):
 		name += " (down)"
 	text("gamefont_tiny", name, Vector2(at.x, at.y - half - 16 * u), "Center", AIMED, 0.9)
 	var health := clampf(float(ally_mark.get("health", 1.0)), 0.0, 1.0)
 	var bar := Rect2(at.x - half, at.y + half + 4 * u, half * 2.0, 4 * u)
-	draw_rect(bar, Color(0.2, 0.05, 0.05, 0.9))
-	draw_rect(Rect2(bar.position, Vector2(bar.size.x * health, bar.size.y)), Color(0.35, 0.9, 0.4))
+	draw_rect(bar, ui(Color(0.2, 0.05, 0.05, 0.9)))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * health, bar.size.y)), ui(Color(0.35, 0.9, 0.4)))

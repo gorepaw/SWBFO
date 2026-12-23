@@ -342,8 +342,8 @@ func _paint() -> void:
 	frame(bar)
 	text("gamefont_small", "Name:", bar.position + Vector2(16, 19) * u, "Left", ACCENT)
 	var name_box := Rect2(bar.position + Vector2(76, 12) * u, Vector2(210, 32) * u)
-	draw_rect(name_box, Color(0.02, 0.04, 0.08, 0.95))
-	draw_rect(name_box, ACCENT, false, maxf(1.0, u))
+	draw_rect(name_box, ui(Color(0.02, 0.04, 0.08, 0.95)))
+	draw_rect(name_box, ui(ACCENT), false, maxf(1.0, u))
 	text("gamefont_small", _char_name + "_", name_box.position + Vector2(8, 7) * u, "Left", TEXT)
 	button(Rect2(bar.position + Vector2(296, 12) * u, Vector2(124, 32) * u), "Random Name", "rand_name")
 	button(Rect2(bar.position + Vector2(430, 12) * u, Vector2(116, 32) * u), "Randomize", "rand_look")
@@ -392,9 +392,9 @@ func _paint_sliders(x: float, y: float, w: float, groups: Array) -> void:
 		var val := float(_sliders.get(cname, 0.5))
 		text("gamefont_small", cname.replace("_", " ").capitalize(), Vector2(x, sy), "Left", TEXT)
 		var track := Rect2(Vector2(x, sy + 20 * u), Vector2(w - 48 * u, 10 * u))
-		draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
-		draw_rect(Rect2(track.position, Vector2(track.size.x * val, track.size.y)), Color(0.35, 0.65, 1.0))
-		draw_rect(track, Color(0.55, 0.6, 0.7), false, maxf(1.0, u))
+		draw_rect(track, ui(Color(0.02, 0.03, 0.06, 0.9)))
+		draw_rect(Rect2(track.position, Vector2(track.size.x * val, track.size.y)), ui(Color(0.35, 0.65, 1.0)))
+		draw_rect(track, ui(Color(0.55, 0.6, 0.7)), false, maxf(1.0, u))
 		text("gamefont_small", "%d%%" % roundi(val * 100.0), Vector2(track.end.x + 8 * u, sy + 16 * u), "Left", DIM)
 		region(Rect2(track.position - Vector2(6, 8) * u, track.size + Vector2(12, 16) * u), "cslider:" + cname)
 	if pages > 1:
@@ -431,7 +431,7 @@ func _paint_colors(x: float, y: float, w: float) -> void:
 			var r := Rect2(Vector2(x + (idx % COLS) * cell, cy + (idx / COLS) * 20 * u), Vector2(cell - 3 * u, 16 * u))
 			draw_rect(r, Color8(pal[idx * 3], pal[idx * 3 + 1], pal[idx * 3 + 2]))
 			if idx == cur:
-				draw_rect(r, ACCENT, false, maxf(2.0, u))
+				draw_rect(r, ui(ACCENT), false, maxf(2.0, u))
 			region(r, "color:%s:%d" % [vname, idx])
 		cy += (ceili(float(count) / COLS) * 20 + 10) * u
 	if pages.size() > 1:

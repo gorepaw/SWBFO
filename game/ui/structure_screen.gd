@@ -247,13 +247,13 @@ static func _credits(n: float) -> String:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(760, 470, Vector2(0, 10))
 	var sign := _sign
 	if not detail.is_empty():
 		sign = str(detail["name"]) if str(detail["name"]) != "" else str(detail["type_name"])
 	text("gamefont_large", sign if sign != "" else "Structure", Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
-	draw_rect(box, Color(0.04, 0.05, 0.07, 0.9))
+	draw_rect(box, ui(Color(0.04, 0.05, 0.07, 0.9)))
 	frame(box)
 	button(Rect2(box.end.x - 110 * u, box.position.y + 10 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	var left_x := box.position.x + 20 * u
@@ -414,7 +414,7 @@ func _paint() -> void:
 				break
 			var who := str(names[_scroll + i])
 			var r := Rect2(right_x, ly + i * (row_h + 2 * u), right_w - 14 * u, row_h)
-			draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+			draw_rect(r, ui(Color(0.1, 0.13, 0.18, 0.4)))
 			text("gamefont_tiny", who, Vector2(r.position.x + 8 * u, r.position.y + 6 * u), "Left", TEXT)
 			if may_change:
 				button(Rect2(r.end.x - 70 * u, r.position.y + 2 * u, 66 * u, row_h - 4 * u), "Remove", "remove:" + who)
@@ -575,7 +575,7 @@ func _paint_ledger(rect: Rect2) -> void:
 	for i in range(_ledger_from, mini(lines.size(), _ledger_from + rows)):
 		var l: Dictionary = lines[i]
 		var r := Rect2(x, y, w, row_h)
-		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(r, ui(Color(0.1, 0.13, 0.18, 0.4)))
 		var days := int(l["days_ago"])
 		var when := "Today" if days == 0 else ("Yesterday" if days == 1 else "%d days ago" % days)
 		text("gamefont_tiny", when, Vector2(x + 6 * u, y + 4 * u), "Left", DIM)
@@ -621,7 +621,7 @@ func _paint_election(rect: Rect2) -> void:
 		var b: Dictionary = ballot[i]
 		var who := str(b["name"])
 		var r := Rect2(x, y, w, row_h)
-		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(r, ui(Color(0.1, 0.13, 0.18, 0.4)))
 		var label := who + ("   (mayor)" if i == 0 else "")
 		text("gamefont_tiny", fit_text("gamefont_tiny", label, w - 190 * u), Vector2(x + 8 * u, y + 5 * u), "Left",
 				ACCENT if who == mine else TEXT)
@@ -763,7 +763,7 @@ func _paint_specialty(rect: Rect2) -> void:
 		var id := str(s["id"])
 		var known := bool(s.get("known", false))
 		var r := Rect2(x, y, w, row_h)
-		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(r, ui(Color(0.1, 0.13, 0.18, 0.4)))
 		var choosing := mayor and known and id != current and ranked and wait == 0
 		var tw := w - (90 if choosing else 16) * u
 		var label := "%s   +%s Cr a week" % [str(s["name"]), _credits(int(s["upkeep"]))]
@@ -791,7 +791,7 @@ func _city_list(names: Array, empty: String, may_change: bool, kind: String, at:
 	var shown := names.slice(maxi(0, names.size() - CITY_LIST_ROWS))
 	for who: Variant in shown:
 		var r := Rect2(at.x, y, w, row_h)
-		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		draw_rect(r, ui(Color(0.1, 0.13, 0.18, 0.4)))
 		text("gamefont_tiny", str(who), Vector2(r.position.x + 8 * u, y + 5 * u), "Left", TEXT)
 		if may_change:
 			button(Rect2(r.end.x - 70 * u, y + 2 * u, 66 * u, row_h - 4 * u), "Remove", "%s_remove:%s" % [kind, str(who)])

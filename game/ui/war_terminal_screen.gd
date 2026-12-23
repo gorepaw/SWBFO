@@ -108,7 +108,7 @@ func _pick_name() -> String:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.5)))
 	if kind != "both" and _mode == "assault":
 		_mode = "conquest"
 	var space_only := kind == "space"

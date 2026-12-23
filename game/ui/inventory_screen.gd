@@ -444,7 +444,7 @@ func _copy_into_current(from_slot: int) -> void:
 # overwrites. A click anywhere off it cancels.
 func _paint_copy_popup(left: Rect2) -> void:
 	region(Rect2(Vector2.ZERO, size), "copy:cancel")
-	draw_rect(left, Color(0, 0, 0, 0.55))
+	draw_rect(left, ui(Color(0, 0, 0, 0.55)))
 	var pad := 14.0 * u
 	var w := minf(left.size.x - 40 * u, 330 * u)
 	var x0 := left.get_center().x - w * 0.5
@@ -457,7 +457,7 @@ func _paint_copy_popup(left: Rect2) -> void:
 	if _copy_step == "pick":
 		var h := pad + title_h + gap + 4 * (row_h + gap) + gap + row_h + pad
 		copy_popup_rect = Rect2(x0, top, w, h)
-		draw_rect(copy_popup_rect, Color(0.02, 0.03, 0.06, 0.96))
+		draw_rect(copy_popup_rect, ui(Color(0.02, 0.03, 0.06, 0.96)))
 		frame(copy_popup_rect, "border_popup")
 		region(copy_popup_rect, "copy:panel")
 		text("gamefont_small", fit_text("gamefont_small", "Copy into %s from:" % target, w - pad * 2),
@@ -481,7 +481,7 @@ func _paint_copy_popup(left: Rect2) -> void:
 				% [target, source], w - pad * 2)
 		var h := pad + title.size() * title_h + gap + body.size() * tiny_h + gap * 2 + row_h + pad
 		copy_popup_rect = Rect2(x0, top, w, h)
-		draw_rect(copy_popup_rect, Color(0.02, 0.03, 0.06, 0.96))
+		draw_rect(copy_popup_rect, ui(Color(0.02, 0.03, 0.06, 0.96)))
 		frame(copy_popup_rect, "border_popup")
 		region(copy_popup_rect, "copy:panel")
 		var ty := top + pad
@@ -569,7 +569,7 @@ func _paint_fit_popup(right: Rect2) -> void:
 		return
 	_fit_socket = -1
 	region(Rect2(Vector2.ZERO, size), "fit:cancel")
-	draw_rect(right, Color(0, 0, 0, 0.55))
+	draw_rect(right, ui(Color(0, 0, 0, 0.55)))
 	var pad := 14.0 * u
 	var w := minf(right.size.x - 40 * u, 330 * u)
 	var row_h := 26.0 * u
@@ -583,7 +583,7 @@ func _paint_fit_popup(right: Rect2) -> void:
 	var h := pad + title_lines.size() * title_h + gap + body_lines.size() * tiny_h + gap * 2 \
 			+ (count + 1) * (row_h + gap) + pad
 	var box := Rect2(right.get_center().x - w * 0.5, right.get_center().y - h * 0.5, w, h)
-	draw_rect(box, Color(0.02, 0.03, 0.06, 0.96))
+	draw_rect(box, ui(Color(0.02, 0.03, 0.06, 0.96)))
 	frame(box, "border_popup")
 	region(box, "fit:panel")
 	fit_popup_rect = box
@@ -790,7 +790,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _paint() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
+	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.6)))
 	var box := centered(920, 540, Vector2(0, 8))
 	text("gamefont_large", "GEAR & LOADOUTS", Vector2(size.x * 0.5, box.position.y - 38 * u), "Center", ACCENT)
 	frame(box)
@@ -895,7 +895,7 @@ func _paint_paperdoll(box: Rect2) -> void:
 	if _viewport != null and _viewport.get_texture() != null:
 		draw_texture_rect(_viewport.get_texture(), _stage_rect, false)
 	else:
-		draw_rect(_stage_rect, Color(0.08, 0.1, 0.14, 0.7))
+		draw_rect(_stage_rect, ui(Color(0.08, 0.1, 0.14, 0.7)))
 		text("gamefont_tiny", "3D Preview", _stage_rect.get_center(), "Center", DIM)
 
 	var drag_def: Dictionary = _def_by_id.get(str(_dragging_inst.get("def_id", "")), {}) if _drag_active else {}
