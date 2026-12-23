@@ -505,6 +505,69 @@ int GameServer::handling_level(const Client& client, std::string_view template_i
     return profession_standing(*config_.professions, client.professions, profession).level;
 }
 
+void GameServer::companion_progress(Client& client, CompanionRecord& record, double units) {
+    const int gained = add_companion_progress(record, units, handling_level(client, record.template_id));
+    client.spec.dirty = true;
+    ++client.spec.revision;
+    client.spec.sync_tick = 0;
+    if (gained > 0) notify(client.entity, std::format("{} is {} now", record.name, mark_name(record.mark)));
+}
+
+void GameServer::award_companion_kill(uint32_t entity, int enemy_level, double weight) {
+    Client* client = find(entity);
+    if (client == nullptr || !client->spec.loaded) return;
+    const double units = companion_kill_units(combat_level_of(*client), enemy_level, weight);
+    if (units <= 0) return;
+    for (const ActiveCompanion& c : companions_) {
+        if (c.owner != entity) continue;
+        for (CompanionRecord& r : client->spec.companions) {
+            if (r.id == c.record) companion_progress(*client, r, units);
+        }
+    }
+}
+
+void GameServer::award_companion_battle(const std::string& name, uint64_t record, double units) {
+    if (record == 0 || units <= 0) return;
+    for (Client& c : clients_) {
+        if (c.name != name || !c.spec.loaded) continue;
+        for (CompanionRecord& r : c.spec.companions) {
+            if (r.id == record) companion_progress(c, r, units);
+        }
+        return;
+    }
+    // Not here (still in the battle, or gone): its saved datapad.
+    if (store_ == nullptr || config_.professions == nullptr) return;
+    try {
+        const auto saved = store_->find_by_name(name);
+        if (!saved) return;
+        const std::vector<ProfessionProgress> progress = store_->list_professions(saved->id);
+        std::string datapad;
+        bool changed = false;
+        const std::string text = store_->get_extra(saved->id, "datapad");
+        for (size_t start = 0; start < text.size();) {
+            const size_t end = std::min(text.find('\n', start), text.size());
+            const std::string line = text.substr(start, end - start);
+            start = end + 1;
+            std::optional<CompanionRecord> r = parse_companion(line);
+            if (r && r->id == record && r->mark >= 0) {
+                const CompanionTemplate* tpl = config_.specialists ? config_.specialists->companion(r->template_id) : nullptr;
+                const std::string profession =
+                    tpl && tpl->kind == CompanionKind::droid ? "droid_operations" : "creature_handler";
+                const int level = licensed(*config_.professions, progress, profession)
+                                      ? profession_standing(*config_.professions, progress, profession).level
+                                      : 0;
+                add_companion_progress(*r, units, level);
+                changed = true;
+            }
+            if (r) datapad += format_companion(*r) + "\n";
+            else if (!line.empty()) datapad += line + "\n";
+        }
+        if (changed) store_->set_extra(saved->id, "datapad", datapad);
+    } catch (const std::exception& error) {
+        say(std::format("companion battle progress for {}: {}", name, error.what()));
+    }
+}
+
 void GameServer::earn_specialist_xp(Client& client, const std::string& profession, int64_t xp) {
     if (xp > 0) earn_profession_xp(client, profession, xp);
 }

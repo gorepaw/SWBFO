@@ -237,6 +237,26 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(companion_grade_from_quality(0.89) == ItemGrade::fine && companion_grade_from_quality(0.9) == ItemGrade::exceptional);
     CHECK(companion_mark_for_level(0) == 0 && companion_mark_for_level(59) == 5 && companion_mark_for_level(100) == 10);
     CHECK(companion_mark_level(0) == 0 && companion_mark_level(6) == 60);
+    // Earning Mks (docs/COMPANIONS.md, 1): 30 x (N + 1) units from Mk N.
+    CHECK(companion_mark_cost(0) == 30 && companion_mark_cost(4) == 150 && companion_mark_cost(10) == 0);
+    int to_x = 0;
+    for (int m = 0; m < companion_max_mark; ++m) to_x += companion_mark_cost(m);
+    CHECK(to_x == 1650);
+    // The level-gap rule: in full to 5 below its owner, 10% less a level past it, never under 10%.
+    CHECK(near(companion_kill_units(50, 45), 1) && near(companion_kill_units(50, 44), 0.9) &&
+          near(companion_kill_units(50, 10), 0.1) && near(companion_kill_units(50, 60, 3), 3));
+    CHECK(near(companion_kill_units(100, 85), 1));  // (its owner counted at most 90)
+    CompanionRecord pup{9, "womp_rat", "Pup", "hatched", 1, 1, 1, 0, {}, false};
+    CHECK(add_companion_progress(pup, 29, 100) == 0 && pup.mark == 0 && near(pup.mark_xp, 29));
+    CHECK(add_companion_progress(pup, 100, 100) == 2 && pup.mark == 2 && near(pup.mark_xp, 39));  // (30, then 60)
+    // Not beyond its owner: a Mk V companion gains nothing toward Mk VI below
+    // level 60, and what's left on reaching its owner's last Mk is dropped.
+    CompanionRecord held = pup;
+    held.mark = 5;
+    held.mark_xp = 0;
+    CHECK(add_companion_progress(held, 500, 59) == 0 && held.mark == 5 && held.mark_xp == 0);
+    CHECK(add_companion_progress(held, 500, 60) == 1 && held.mark == 6 && held.mark_xp == 0);
+    CHECK(add_companion_progress(held, 1100, 100) == 4 && held.mark == 10 && held.mark_xp == 0);
     CompanionRecord built = r;
     built.extra_bay = built.hardened = true;
     const auto built_back = parse_companion(format_companion(built));
@@ -3604,12 +3624,15 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     World world{ground};
     MemoryCharacterStore store;
     const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
-    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(35), 0}});
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(50), 0}});
     store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
     CompanionRecord proud{2, "womp_rat", "Proud", "tamed", 1, 1, 1, 0, {}, false};
     proud.mark = 6;
+    CompanionRecord young{3, "womp_rat", "Young", "tamed", 1, 1, 1, 0, {}, false};
+    young.mark = 2;
     std::string datapad = "1|womp_rat|Old|tamed|0.9500|1.0000|1.0000|1.0000|0||0|0|0|0\n";
     datapad += format_companion(proud) + "\n";
+    datapad += format_companion(young) + "\n";
     store.set_extra(rec.id, "datapad", datapad);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
@@ -3633,10 +3656,10 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     run(1.0);
     CHECK(client.status() == GameClient::Status::connected);
     const auto& spec = client.specialist();
-    CHECK(spec.companions.size() == 2);
-    if (spec.companions.size() != 2) return;
-    // Creature Handler 35: Mk III; its quality 0.95, Exceptional.
-    CHECK(spec.companions[0].mark == 3 && spec.companions[0].grade == ItemGrade::exceptional);
+    CHECK(spec.companions.size() == 3);
+    if (spec.companions.size() != 3) return;
+    // Creature Handler 50: Mk V; its quality 0.95, Exceptional.
+    CHECK(spec.companions[0].mark == 5 && spec.companions[0].grade == ItemGrade::exceptional);
     CHECK(spec.companions[1].mark == 6);
     const auto summon = [&](int64_t id) {
         net::SpecialistRequest r;
@@ -3650,6 +3673,27 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     CHECK(client.player_status().notice == "Proud is Mk VI: fielding it needs Creature Handler 60");
     summon(1);
     CHECK(client.specialist().active_companion == 1);
+    // Kills toward Mks (docs/COMPANIONS.md, 1): Old is Mk V, and Mk VI needs
+    // Creature Handler 60, so nothing counts.
+    const SpecialistState* state = server.specialist_state(client.entity_id());
+    CHECK(state != nullptr);
+    if (state == nullptr) return;
+    for (int i = 0; i < 40; ++i) server.award_companion_kill(client.entity_id(), 50);
+    run(0.3);
+    CHECK(state->companions[0].mark == 5 && state->companions[0].mark_xp == 0);
+    // Young, Mk II: 90 units to Mk III (a dungeon boss's 25 four times: 100).
+    summon(3);
+    CHECK(client.specialist().active_companion == 3);
+    for (int i = 0; i < 4; ++i) server.award_companion_kill(client.entity_id(), 50, companion_dungeon_boss_units);
+    run(0.5);
+    CHECK(state->companions[2].mark == 3 && near(state->companions[2].mark_xp, 10, 1e-6));
+    CHECK(client.player_status().notice == "Young is Mk III now");
+    CHECK(client.specialist().companions.size() == 3 && client.specialist().companions[2].mark == 3);
+    // Not out, no progress: Old's datapad record stays as it was.
+    CHECK(state->companions[1].mark == 6 && state->companions[1].mark_xp == 0);
+    // A battle's units: here, at once.
+    server.award_companion_battle("Handler", 3, 20);
+    CHECK(near(state->companions[2].mark_xp, 30, 1e-6));
 }
 
 // Merchant experience from sales to other players (docs/XP_BALANCE.md,

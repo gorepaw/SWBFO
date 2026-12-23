@@ -81,7 +81,8 @@ std::string match_companion(const SpecialistBook& book, const SpecialistState& s
         const CompanionTemplate* tpl = book.companion(r.template_id);
         if (tpl == nullptr || (!tpl->tactical() && !r.tactical)) return false;
         const auto it = levels.find(tpl->kind == CompanionKind::droid ? "droid_operations" : "creature_handler");
-        return it != levels.end() && it->second >= tpl->level;
+        // (Its Mk too: docs/COMPANIONS.md.)
+        return it != levels.end() && it->second >= std::max(tpl->level, companion_mark_level(r.mark));
     };
     for (const CompanionRecord& r : spec.companions) {
         if (r.id == spec.active_companion && fits(r)) return format_companion(r);
@@ -5398,6 +5399,9 @@ PlayerResult GameServer::player_result(const Client& client) {
     out.seconds_alive = client.match_alive_seconds;
     out.assists = client.match_assists;
     out.damage = client.match_damage;
+    if (!lo.companion.empty()) {
+        if (const auto r = parse_companion(lo.companion)) out.companion = r->id;
+    }
     return out;
 }
 

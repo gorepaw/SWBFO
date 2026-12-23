@@ -1929,6 +1929,7 @@ godot::Dictionary companion_dictionary(const core::CompanionRecord& r, const cor
     // docs/COMPANIONS.md: its Mk and progress, grade, lean, sockets and perks.
     d["mark"] = int64_t(std::max(0, r.mark));
     d["mark_xp"] = r.mark_xp;
+    d["mark_cost"] = int64_t(core::companion_mark_cost(r.mark));  // (toward the next; 0 at Mk X)
     d["grade"] = int64_t(r.grade);
     d["grade_name"] = godot::String::utf8(std::string(core::item_grade_name(r.grade)).c_str());
     d["lean"] = godot::String::utf8(std::string(core::companion_lean_name(r.lean)).c_str());

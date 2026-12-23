@@ -377,6 +377,9 @@ struct PlayerResult {
     double seconds_alive = 0;
     uint16_t assists = 0;
     double damage = 0;
+    // The datapad id of the companion its loadout took in (0: none), whose Mk
+    // the battle counts toward (docs/COMPANIONS.md, 1).
+    uint64_t companion = 0;
 };
 // Whether a player took part in a battle, for its outcome's share
 // (docs/XP_BALANCE.md, Weapons: the outcome paid even those who stood idle):
@@ -748,6 +751,13 @@ public:
     // `profession`: the one it's for (an assist's, KillAssist::profession);
     // empty, the weapon held now (credit_profession).
     void award_xp(uint32_t entity, int64_t xp, const std::string& profession = {});
+    // docs/COMPANIONS.md, 1: a kill toward the Mks of the companions `entity`
+    // has out (an enemy of `enemy_level`; `weight` 1, or a boss's units).
+    void award_companion_kill(uint32_t entity, int enemy_level, double weight = 1);
+    // A queued battle's units toward the Mk of the companion (datapad id)
+    // a player's loadout took into it: theirs at once if they're here, else
+    // their saved datapad.
+    void award_companion_battle(const std::string& name, uint64_t record, double units);
     void award_credits(uint32_t entity, int64_t credits);
     void set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, const std::string& name, Vec3 position,
                          std::vector<net::LootItemEntry> items);
@@ -2372,6 +2382,9 @@ private:
     int specialist_level(const Client& client, const std::string& profession) const;
     // A companion's handling profession level (Creature Handler, Droid Operations), from what's learned.
     int handling_level(const Client& client, std::string_view template_id) const;
+    // Adds Mk progress to one of a client's companions (add_companion_progress),
+    // telling them of a Mk reached.
+    void companion_progress(Client& client, CompanionRecord& record, double units);
     void earn_specialist_xp(Client& client, const std::string& profession, int64_t xp);
     bool is_enemy(const Client& a, uint32_t entity) const;
     void summon_companion(Client& client, uint64_t record_id);

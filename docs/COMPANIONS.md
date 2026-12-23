@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -63,8 +63,10 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
 
   | Source | Units |
   |---|---|
-  | A kill by the companion or its owner while it's out (within the 60 m leash) | 1; an elite 3; a boss 10; a dungeon boss 25 |
-  | A queued battle with it in the loadout, by the participation rule | 1 a minute, at most 20 |
+  | A kill by the companion or its owner (or their group, in share range) while it's out | 1; a boss (`Boss = yes`: a lair's boss, a named elite) 3; a dungeon's boss 25 |
+  | A queued battle with it in the loadout's Companion Slot, by the participation rule | 1 a minute alive, at most 20, paid at the end |
+
+  Built: the hub's kill (`on_npc_killed`, each party member's companions out, `award_companion_kill`, `companion_kill_units`); a battle's end (`PlayerResult::companion`, `battle_pay_due`, `award_companion_battle`: the datapad in memory if they're back, else the saved one). A lair or structure (no level) counts nothing. The level-gap rule is the companions' own copy until XP_BALANCE.md 4.2 is built.
 
   Two companions out (The Pack, Droid Commander) each earn in full. The handler's own Creature Handler or Droid Operations experience doesn't change.
 - **The curve:** Mk N to N + 1 takes 30 x (N + 1) units. Mk I comes after 30 (about 10 minutes), Mk V after 450 (about 2.5 hours) and Mk X after 1,650 (about 9 hours), at about 3 kills a minute at your level. The early Mks come fast, so a new companion is soon useful beside an established one.

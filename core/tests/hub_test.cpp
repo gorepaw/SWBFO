@@ -1378,6 +1378,22 @@ void test_battle_pays_as_earned() {
     BattlePaid shooter_paid;
     CHECK(took_part(shooter) && battle_pay_due(shooter, shooter_paid, std::pair{true, false}).reward.xp ==
                                     compute_battle_reward(true, false, 0, 0).xp);
+    // Its loadout's companion: a unit a minute alive toward its Mk, at most 20,
+    // only at the end and only for one who took part (docs/COMPANIONS.md, 1).
+    PlayerResult tamer = shooter;
+    tamer.companion = 7;
+    tamer.seconds_alive = 15 * 60 + 30;
+    BattlePaid tamer_paid;
+    CHECK(battle_pay_due(tamer, tamer_paid, std::nullopt).companion_units == 0);
+    const BattlePay tamer_end = battle_pay_due(tamer, tamer_paid, std::pair{false, false});
+    CHECK(tamer_end.companion == 7 && tamer_end.companion_units == 15);
+    tamer.seconds_alive = 3600;
+    BattlePaid long_paid;
+    CHECK(battle_pay_due(tamer, long_paid, std::pair{true, false}).companion_units == companion_battle_units_max);
+    PlayerResult idle_tamer = idle;
+    idle_tamer.companion = 7;
+    BattlePaid idle_tamer_paid;
+    CHECK(battle_pay_due(idle_tamer, idle_tamer_paid, std::pair{true, false}).companion_units == 0);
     PlayerResult brief = shooter;
     brief.seconds_alive = battle_part_seconds - 1;
     brief.kills = 2;

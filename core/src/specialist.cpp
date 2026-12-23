@@ -583,6 +583,33 @@ int companion_filled_sockets(const CompanionRecord& record) {
     return filled;
 }
 
+int companion_mark_cost(int mark) {
+    return mark >= companion_max_mark ? 0 : 30 * (std::max(0, mark) + 1);
+}
+
+double companion_kill_units(int owner_level, int enemy_level, double weight) {
+    const int gap = std::min(owner_level, 90) - enemy_level;
+    const double share = gap <= 5 ? 1.0 : std::max(0.1, 1.0 - 0.1 * (gap - 5));
+    return std::max(0.0, weight) * share;
+}
+
+int add_companion_progress(CompanionRecord& record, double units, int handling_level) {
+    record.mark = std::clamp(record.mark, 0, companion_max_mark);
+    int gained = 0;
+    if (units > 0 && record.mark < companion_max_mark && handling_level >= companion_mark_level(record.mark + 1)) {
+        record.mark_xp += units;
+    }
+    while (record.mark < companion_max_mark && handling_level >= companion_mark_level(record.mark + 1) &&
+           record.mark_xp >= companion_mark_cost(record.mark)) {
+        record.mark_xp -= companion_mark_cost(record.mark);
+        ++record.mark;
+        ++gained;
+    }
+    // Its owner's last Mk (or X): nothing waits toward the next.
+    if (record.mark >= companion_max_mark || handling_level < companion_mark_level(record.mark + 1)) record.mark_xp = 0;
+    return gained;
+}
+
 CompanionStats companion_stats(const SpecialistBook& book, const CompanionTemplate& tpl, const CompanionRecord& record) {
     CompanionStats out;
     // docs/COMPANIONS.md: its Mk (x1 to x2, as gear's), its grade, and each

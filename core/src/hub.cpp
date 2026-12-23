@@ -1048,8 +1048,14 @@ BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::opti
                      std::max<int64_t>(0, now.credits - before.credits)};
     // (Only for those who took part: docs/XP_BALANCE.md.)
     if (outcome && !paid.ended && !took_part(player)) paid.ended = true;
+    BattlePay pay;
     if (outcome && !paid.ended) {
         paid.ended = true;
+        // Its companion's share toward its next Mk (docs/COMPANIONS.md, 1).
+        if (player.companion != 0) {
+            pay.companion = player.companion;
+            pay.companion_units = std::min(companion_battle_units_max, std::floor(player.seconds_alive / 60));
+        }
         const BattleReward whole = compute_battle_reward(outcome->first, outcome->second, player.kills, player.captures);
         due.xp += std::max<int64_t>(0, whole.xp - now.xp);
         due.faction_points += std::max<int64_t>(0, whole.faction_points - now.faction_points);
@@ -1064,7 +1070,6 @@ BattlePay battle_pay_due(const PlayerResult& player, BattlePaid& paid, std::opti
     for (const auto& [weapon, kills] : player.weapon_kills) {
         if (weapon.starts_with("vehicle")) vehicle_kills = uint16_t(vehicle_kills + kills);
     }
-    BattlePay pay;
     const int64_t piloted = battle_vehicle_kill_xp(
         due.xp, uint16_t(std::max(0, int(vehicle_kills) - int(paid.vehicle_kills))), player.xp_gain);
     // What their actions earned their professions since.
@@ -1415,6 +1420,15 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         const int64_t xp_each = xp > 0 ? std::max<int64_t>(1, xp / shares) : 0;
         for (const uint32_t member : party) {
             server_.award_xp(member, xp_each);
+        }
+        // Toward their companions' Mks (docs/COMPANIONS.md, 1): each member's
+        // out, in full; a boss's more, a dungeon's most.
+        if (const int enemy = population_->mob_level(npc_entity); enemy > 0) {
+            const bool boss = population_->boss_level(npc_entity) > 0;
+            const LootTable* table = config_.loot_tables.find(population_->loot_table_for(npc_entity));
+            const bool dungeon = config_.instance || (table != nullptr && table->dungeon);
+            const double weight = !boss ? 1.0 : dungeon ? companion_dungeon_boss_units : companion_boss_units;
+            for (const uint32_t member : party) server_.award_companion_kill(member, enemy, weight);
         }
         // Its assists (assists.h, bug report 165): a player outside that party
         // who hurt it enough, lately enough, earns half a member's share, for
@@ -2362,6 +2376,7 @@ void Hub::start_battle(const QueueKey& key) {
         const std::string fought_faction =
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
         server_.award_battle_rewards(player.name, fought_faction, due.reward);
+        if (due.companion_units > 0) server_.award_companion_battle(player.name, due.companion, due.companion_units);
         // (What reached their professions, for the line at
         // the end; a level reached, told in the battle, as it would be here.)
         std::vector<std::string> level_ups;

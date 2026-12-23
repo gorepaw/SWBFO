@@ -394,6 +394,24 @@ int companion_mark_level(int mark);
 // Augments fitted (not empty sockets).
 int companion_filled_sockets(const CompanionRecord& record);
 
+// Earning Mks (docs/COMPANIONS.md, 1), in kill units: a kill of an enemy at
+// its owner's combat level or above is 1.
+// What Mk N to N + 1 takes: 30 x (N + 1); 0 at Mk X.
+int companion_mark_cost(int mark);
+inline constexpr double companion_boss_units = 3;           // a boss (Boss = yes) out in the world
+inline constexpr double companion_dungeon_boss_units = 25;  // a dungeon's boss
+inline constexpr double companion_battle_units_max = 20;    // a queued battle: 1 a minute, at most this
+// A kill's units: `weight` (1, or a boss's) by the level-gap rule against its
+// owner's combat level (docs/XP_BALANCE.md, 4.2): in full down to 5 levels
+// below, 10% less a level past that, never under 10%; the owner's level
+// counted at most 90.
+double companion_kill_units(int owner_level, int enemy_level, double weight = 1);
+// Adds progress toward its next Mk, and the Mks it reaches. A companion can't
+// be trained beyond its owner: nothing goes toward a Mk whose level
+// (companion_mark_level) `handling_level` hasn't reached, and what's left on
+// reaching the owner's last Mk is dropped. Returns the Mks gained.
+int add_companion_progress(CompanionRecord& record, double units, int handling_level);
+
 // What a companion fights with, fielded: its template, Mk, grade, lean,
 // sockets and modules.
 struct CompanionStats {

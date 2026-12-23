@@ -259,8 +259,8 @@ func _paint_companions(body: Rect2) -> void:
 		text("gamefont_small", title, Vector2(rect.position.x + 8 * u, y + 3 * u), "Left",
 				ItemGrade.color_of(int(c.get("grade", 1))))
 		var mark := int(c.get("mark", 0))
-		var traits := "Mk %s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
-				MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", str(c.get("grade_name", "Standard")),
+		var traits := "Mk %s%s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
+				MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", _mark_progress(c, tpl), str(c.get("grade_name", "Standard")),
 				str(c.get("lean", "Balanced")), roundi(float(c.get("max_health", 0.0))), roundi(float(c.get("hit_damage", 0.0))),
 				str(tpl.get("role", "")),
 				"  ·  " + ", ".join(c.get("modules", PackedStringArray())) if not (c.get("modules", PackedStringArray()) as PackedStringArray).is_empty() else "",
@@ -281,6 +281,19 @@ func _paint_companions(body: Rect2) -> void:
 			bx -= 4 * u
 		y += 50 * u
 	scrollbar(Rect2(body.end.x + 5 * u, body.position.y + 28 * u, 8 * u, 7 * 50 * u - 4 * u), "_scroll", 7, list.size())
+
+
+# Toward its next Mk (docs/COMPANIONS.md, 1): "(45/120)", or, held by its
+# owner's level, "(Mk VII at Creature Handler 70)"; nothing at Mk X.
+func _mark_progress(c: Dictionary, tpl: Dictionary) -> String:
+	var mark := int(c.get("mark", 0))
+	if mark >= 10:
+		return ""
+	var droid := str(tpl.get("kind", "")) == "droid"
+	var need := (mark + 1) * 10
+	if _level("droid_operations" if droid else "creature_handler") < need:
+		return " (Mk %s at %s %d)" % [MARK_NUMERALS[mark + 1], "Droid Operations" if droid else "Creature Handler", need]
+	return " (%d/%d)" % [floori(float(c.get("mark_xp", 0.0))), int(c.get("mark_cost", 0))]
 
 
 func _paint_lab(body: Rect2) -> void:
