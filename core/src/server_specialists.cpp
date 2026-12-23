@@ -967,19 +967,30 @@ double GameServer::gunnery(uint32_t attacker) const {
 }
 
 void GameServer::ride_xp(Client& client, double dt) {
-    // A minute riding on the move (driving, or in a gunner's seat): Pilot experience.
-    constexpr double ride_minute = 60;
-    constexpr int64_t ride_minute_xp = 96;
-    if (client.life != Life::alive || client.state.vehicle < 0) return;
+    // Riding (driving, or in a gunner's seat) pays Pilot for net travel: how
+    // far it got in each 30 s, so circling earns nothing, counted to a
+    // speeder's 25 m/s (a starfighter's no more), 0.1 u at the Pilot's level
+    // a kilometre. Riding alone is a trickle, about 2,000 hours to 100
+    // (docs/XP_BALANCE.md, Pilot); 96 a minute on the move until 2026-12-22.
+    constexpr double ride_window = 30;
+    constexpr double ride_most_speed = 25;
+    constexpr double ride_km_units = 0.1;
+    SpecialistState& spec = client.spec;
+    if (client.life != Life::alive || client.state.vehicle < 0) {
+        spec.ride_time = 0;
+        return;
+    }
     // (A driver's state is the vehicle's; a gunner rides on its.)
     const Vehicle* gunned = client.state.seat > 0 ? vehicle_gunned_by(client.entity) : nullptr;
-    const Vec3 moving = client.state.seat == 0 ? client.state.velocity : gunned ? gunned->state.velocity : Vec3{};
-    if (std::hypot(moving.x, moving.z) < 2.0 && std::abs(moving.y) < 2.0) return;
-    client.spec.ride_time += dt;
-    if (client.spec.ride_time >= ride_minute) {
-        client.spec.ride_time -= ride_minute;
-        earn_profession_xp(client, "pilot", ride_minute_xp);
-    }
+    const Vec3 at = client.state.seat > 0 && gunned != nullptr ? gunned->state.position : client.state.position;
+    if (spec.ride_time <= 0) spec.ride_from = at;
+    spec.ride_time += dt;
+    if (spec.ride_time < ride_window) return;
+    const double metres = std::min(flat_distance(at, spec.ride_from), ride_most_speed * spec.ride_time);
+    spec.ride_time = 0;
+    const int level = std::max(1, specialist_level(client, "pilot"));
+    const auto xp = int64_t(std::llround(metres / 1000.0 * ride_km_units * double(level_unit_xp(level))));
+    if (xp > 0) earn_profession_xp(client, "pilot", xp);
 }
 
 // ---------------------------------------------------------------------------
