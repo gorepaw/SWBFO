@@ -131,7 +131,7 @@ td.pics { white-space: nowrap; }
 .lo { background: rgba(0, 0, 0, .3); border: 1px solid var(--edge); padding: 8px 10px; }
 .lo .lohead { display: flex; gap: 8px; align-items: center; }
 .lo .idx { color: var(--gold); font-weight: 600; font-size: 16px; }
-.lo .lohead input { flex: 1; font-weight: 600; }
+.lo .lohead input, .lo .lohead select { flex: 1; font-weight: 600; min-width: 0; }
 .lo .top2 { display: grid; grid-template-columns: 84px 1fr; gap: 8px; margin-top: 6px; }
 .pic { width: 84px; height: 120px; background: radial-gradient(circle at 50% 35%, rgba(79, 216, 255, .14), rgba(0, 0, 0, .3) 70%); border: 1px solid var(--grid);
   display: flex; align-items: center; justify-content: center; overflow: hidden; }
@@ -142,10 +142,19 @@ td.pics { white-space: nowrap; }
 .weight { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--text2); }
 .weight input[type=number] { width: 70px; }
 .weight .share { color: var(--gold); font-weight: 600; min-width: 40px; }
-.irow { display: grid; grid-template-columns: 66px minmax(0, 1fr) 96px; gap: 4px; align-items: center; margin-top: 3px; }
-.irow.nograde { grid-template-columns: 66px minmax(0, 1fr); }
+.irow { display: grid; grid-template-columns: 66px minmax(0, 1fr) 96px 20px; gap: 4px; align-items: center; margin-top: 3px; }
+.irow.nograde { grid-template-columns: 66px minmax(0, 1fr) 20px; }
 .irow > span { color: var(--text3); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
 .irow select { width: 100%; font-size: 12px; padding: 2px 4px; min-width: 0; }
+/* a bot's own piece or grade, where its named loadout has another */
+.irow.own > span:first-child { color: var(--gold); }
+.irow.own select { border-color: rgba(255, 194, 74, .6); box-shadow: inset 2px 0 0 var(--gold); }
+.irow .reset { font: 13px var(--display); color: var(--gold); background: none; border: 1px solid rgba(255, 194, 74, .4); padding: 0; height: 22px; cursor: pointer; }
+.irow .reset:hover { border-color: var(--gold); box-shadow: 0 0 8px rgba(255, 194, 74, .4); }
+.ownline { display: flex; gap: 8px; align-items: center; margin-top: 4px; font-size: 12px; color: var(--gold); }
+.gold { color: var(--gold); }
+.subtabs { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+.chip.own { border-style: dashed; font-style: italic; }
 .lo details { margin-top: 6px; }
 .lo summary { cursor: pointer; color: var(--text2); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
 .lo .worn { margin-top: 6px; font-size: 11px; color: var(--text3); word-break: break-all; }
@@ -205,7 +214,11 @@ const TOKEN = "__ROSTER_TOKEN__";
 const FACTIONS = [["rebellion", "Rebellion"], ["empire", "Empire"], ["republic", "Republic"], ["separatists", "Separatists"]];
 const SLOTS = ["helmet", "chest", "biceps", "bracers", "gloves", "belt", "leggings", "boots", "back"];
 const WSLOTS = ["primary", "sidearm", "secondary"];
+const GRADED = [...WSLOTS, "shield", ...SLOTS];
+const LOOKS = SLOTS.map((s) => "look." + s);
+const ALLSLOTS = [...GRADED, "suit", ...LOOKS];
 const LOADOUTS = 5;
+const OWN = "\u0001own";  // the loadout picker's "its own" (none of the named loadouts)
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -217,8 +230,10 @@ let C = null;            // the catalog: items, species, grades, bodies, names
 let model = null;        // the roster being edited
 let undoStack = [], redoStack = [];
 let tab = location.hash.slice(1) || "rebellion";
+let sideView = localStorage.getItem("roster.view") === "kits" ? "kits" : "bots";  // a side's Bots or Loadouts
 let openBot = null;      // the name of the bot being edited (its side's tab)
-let filter = "";
+let openKit = null;      // the name of the named loadout being edited
+let filter = "", kitFilter = "";
 let selected = new Set(); // bot names picked for a bulk edit (this tab's)
 let historyRows = null;
 let saving = null, saveAgain = false, saveTimer = null;
@@ -239,6 +254,7 @@ function toast(msg, bad) {
 function takeState(st) {
   if (st.model) { model = st.model; delete st.model; }
   S = st;
+  for (const s of model.sides) s.kits = s.kits || [];
   watchPictures();
 }
 // While the worker draws, ask now and then which of the pictures on the page
@@ -302,26 +318,104 @@ function swap(from, to) {
 const undo = () => swap(undoStack, redoStack);
 const redo = () => swap(redoStack, undoStack);
 
+// ------------------------------------------------------------ named loadouts
+// A side's named loadouts (its kits): a bot's loadout named as one has its
+// gear, but for what's in its own ("own": a slot's item of its own, or none,
+// or a grade alone on the named loadout's item). One named as none of them
+// has only its own. (tools/roster/rosterfile.py reads and writes them; the
+// game's reader is core's parse_bot_roster.)
+const gk = (g) => (!g || g === "Standard") ? "" : g;
+const NONE = Object.freeze({ id: "", grade: "" });
+function take(e, base) {
+  if (!e) return base;
+  if ("id" in e) return { id: e.id || "", grade: gk(e.grade) };
+  return { id: base.id, grade: gk(e.grade) };
+}
+// Every slot's item as built: {slot: {id, grade}}.
+function resolve(kit, lo) {
+  const kown = (kit && kit.own) || {}, own = (lo && lo.own) || {};
+  const out = {};
+  for (const s of ALLSLOTS) {
+    const v = take(own[s], take(kown[s], NONE));
+    out[s] = GRADED.includes(s) ? v : { id: v.id, grade: "" };
+  }
+  return out;
+}
+const kitOf = (side, name) => ((side && side.kits) || []).find((k) => k.name === name) || null;
+const R = (side, lo) => resolve(kitOf(side, lo.name), lo);
+// Puts `val` ({id, grade}) on `slot` of `lo`: a bot's loadout keeps it as its
+// own where it differs from its named loadout's (a grade alone where only the
+// grade does); a named loadout, or a loadout of its own, as it is.
+function setOwn(kit, lo, slot, val) {
+  const graded = GRADED.includes(slot);
+  const v = { id: val.id || "", grade: graded && val.id ? gk(val.grade) : "" };
+  const base = resolve(kit, null)[slot];
+  lo.own = lo.own || {};
+  if (v.id === base.id) {
+    if (graded && v.id && v.grade !== base.grade) lo.own[slot] = { grade: v.grade || "Standard" };
+    else delete lo.own[slot];
+  } else lo.own[slot] = v;
+}
+// A bot's loadout made one of its side's named loadouts. Its Weight, its own
+// grades (where the named loadout has an item there) and its looks stay; its
+// own items go. Its bodysuit: the named loadout's if that has one, else the
+// one it wears now.
+function reassign(side, lo, name) {
+  const kit = kitOf(side, name), base = resolve(kit, null), before = R(side, lo);
+  const keep = {};
+  for (const [s, e] of Object.entries(lo.own || {})) {
+    if (LOOKS.includes(s)) keep[s] = e;
+    else if (GRADED.includes(s) && !("id" in e) && base[s].id) keep[s] = e;
+  }
+  if (!base.suit.id && before.suit.id) keep.suit = { id: before.suit.id, grade: "" };
+  lo.name = name;
+  lo.own = {};
+  for (const [s, e] of Object.entries(keep)) setOwn(kit, lo, s, take(e, base[s]));
+}
+// A loadout standing alone, with the gear it has now, called `name`.
+function detach(side, lo, name) {
+  const r = R(side, lo);
+  lo.own = {};
+  for (const s of ALLSLOTS) if (r[s].id) lo.own[s] = { id: r[s].id, grade: r[s].grade };
+  lo.name = name;
+}
+// How many of a side's bots' loadouts are each of its named loadouts.
+function kitUse(s) {
+  const out = {};
+  for (const k of s.kits) out[k.name] = { loadouts: 0, bots: 0 };
+  for (const b of s.bots) {
+    const seen = new Set();
+    for (const lo of b.loadouts) {
+      const u = out[lo.name];
+      if (!u || !kitOf(s, lo.name)) continue;
+      u.loadouts++;
+      if (!seen.has(lo.name)) { u.bots++; seen.add(lo.name); }
+    }
+  }
+  return out;
+}
+const kitNames = (s) => s.kits.map((k) => k.name).sort((a, b) => a.localeCompare(b));
+const kitOptions = (s, value, extra) => (extra || "") + kitNames(s).map((n) => `<option value="${esc(n)}"${n === value ? " selected" : ""}>${esc(n)}</option>`).join("");
+
 // ------------------------------------------------------------ lookups
 const items = () => (C && C.items) || { suits: {}, weapons: {}, shields: {}, wearables: {} };
 const sideIndex = (f) => model.sides.findIndex((s) => s.faction === f);
 const itemName = (id) => { const it = items(); return (it.weapons[id] || it.suits[id] || it.shields[id] || it.wearables[id] || {}).name || id; };
 const factionLabel = (f) => (FACTIONS.find((x) => x[0] === f) || [f, f])[1];
 const ours = (it, f) => it && (!it.faction || it.faction === "neutral" || it.faction === f);
-const gradeOf = (it) => (it && it.grade) || "";
 const bodyKey = (b) => `${b.species || "human"}_${b.gender || "male"}`;
 const bodyOpts = (b) => (C.bodies || {})[bodyKey(b)] || null;
 function pairGet(list, k, dflt) { const p = (list || []).find((x) => x[0] === k); return p ? p[1] : dflt; }
 function pairSet(list, k, v) { const p = list.find((x) => x[0] === k); if (p) p[1] = v; else list.push([k, v]); }
 const slotOf = (id) => (items().wearables[id] || {}).slot;
 const silhouette = `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="3"/><path d="M8 9h8l1 7h-2l-1 7h-4l-1-7H7z"/></svg>`;
-// A loadout's picture (S.pics: each bot's, a key a loadout; S.missing: those
-// the editor's Godot worker hasn't drawn yet).
+// A loadout's picture (S.pics: each bot's, a key a loadout; S.kit_pics: each
+// named loadout's, on a human man; S.missing: those the editor's Godot worker
+// hasn't drawn yet).
 const picKey = (name, li) => ((S.pics || {})[name] || [])[li] || "";
 const drawn = (key) => key && !(S.missing || []).includes(key);
-function pic(name, li, lo) {
-  const key = picKey(name, li);
-  const title = lo.suit ? itemName(lo.suit) : "its own body, in what it wears";
+function picOf(key, suit) {
+  const title = suit ? itemName(suit) : "its own body, in what it wears";
   if (drawn(key)) return `<div class="pic" title="${esc(title)}"><img src="/thumb/${esc(key)}.png" alt=""></div>`;
   return `<div class="pic" title="${esc(title)}">${silhouette}${key ? `<span class="drawing">${S.pictures_why ? "no picture" : "drawing…"}</span>` : ""}</div>`;
 }
@@ -331,9 +425,14 @@ function miniPics(b) {
     : `<span class="mini-body" title="drawing…">${silhouette}</span>`).join("");
 }
 
-// Problems by bot: the check names each "<bot> (<side>)".
+// Problems by bot: the check names each "<bot> (<side>)"; a named loadout's,
+// "the <name> loadout (<side>)".
 function problemsFor(f, name) {
   const key = `${name} (${f})`;
+  return (S.problems || []).filter((p) => p.startsWith(key));
+}
+function problemsForKit(f, name) {
+  const key = `the ${name} loadout (${f})`;
   return (S.problems || []).filter((p) => p.startsWith(key));
 }
 
@@ -351,7 +450,7 @@ function weaponOk(w, slot, f) {
 function optionList(entries, value, blank) {
   let html = blank !== undefined ? `<option value=""${!value ? " selected" : ""}>${esc(blank)}</option>` : "";
   let found = !value;
-  for (const [v, label, group] of entries) {
+  for (const [v, label] of entries) {
     if (v === value) found = true;
     html += `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(label)}</option>`;
   }
@@ -371,14 +470,14 @@ const shieldEntries = (f) => Object.entries(items().shields).filter(([, s]) => o
 const suitEntries = (f) => Object.entries(items().suits).filter(([, s]) => ours(s, f)).map(([id, s]) => [id, s.name]).sort(byName);
 function wearEntries(slot, f, species, kind) {
   return Object.entries(items().wearables).filter(([, w]) => w.slot === slot && w[kind] && ours(w, f) &&
-    (!w.species.length || w.species.includes(species))).map(([id, w]) => [id, w.name + (w.kind === "clothing" ? " (clothing)" : "")]).sort(byName);
+    (!species || !w.species.length || w.species.includes(species))).map(([id, w]) => [id, w.name + (w.kind === "clothing" ? " (clothing)" : "")]).sort(byName);
 }
-function gradeSelect(path, value) {
+function gradeOptions(value) {
   const gs = (C.grades || ["Flawed", "Standard", "Fine", "Exceptional", "Legendary"]);
-  return `<select data-path="${esc(path)}" data-kind="grade">${gs.map((g) => {
+  return gs.map((g) => {
     const v = g === "Standard" ? "" : g;
-    return `<option value="${esc(v)}"${(value || "") === v || (g === "Standard" && value === "Standard") ? " selected" : ""}>${esc(g)}</option>`;
-  }).join("")}</select>`;
+    return `<option value="${esc(v)}"${gk(value) === v ? " selected" : ""}>${esc(g)}</option>`;
+  }).join("");
 }
 
 // ------------------------------------------------------------ the header
@@ -409,30 +508,47 @@ function notes() {
 }
 
 // ------------------------------------------------------------ a side
-function matches(b, q) {
+function matches(s, b, q) {
   if (!q) return true;
   q = q.toLowerCase();
   if (b.name.toLowerCase().includes(q) || (b.species || "").includes(q)) return true;
-  return b.loadouts.some((lo) => (lo.name || "").toLowerCase().includes(q) ||
-    [lo.suit, lo.shield.id, ...lo.weapons.map((w) => w.id), ...lo.armor.map((a) => a.id), ...lo.looks].some((id) => id && (id.includes(q) || itemName(id).toLowerCase().includes(q))));
+  return b.loadouts.some((lo) => {
+    if ((lo.name || "").toLowerCase().includes(q)) return true;
+    const r = R(s, lo);
+    return ALLSLOTS.some((sl) => { const id = r[sl].id; return id && (id.includes(q) || itemName(id).toLowerCase().includes(q)); });
+  });
 }
 function renderSide(f) {
   const si = sideIndex(f);
   const s = model.sides[si];
   if (!s) return `<div class="card">No [side] for ${esc(f)} in the roster.</div>`;
   const changed = new Set((S.changed || {})[f] || []);
-  const shown = s.bots.map((b, bi) => [b, bi]).filter(([b]) => matches(b, filter));
-  for (const n of [...selected]) if (!s.bots.some((b) => b.name === n)) selected.delete(n);
-  const suits = new Set(s.bots.flatMap((b) => b.loadouts.map((lo) => lo.suit)));
+  const kitsChanged = ((S.changed_kits || {})[f] || []).length;
+  const suits = new Set(s.bots.flatMap((b) => b.loadouts.map((lo) => R(s, lo).suit.id)));
   const every = s.bots.filter((b) => b.every_battle).length;
-  const bad = new Set(s.bots.filter((b) => problemsFor(f, b.name).length).map((b) => b.name));
+  const all = s.bots.reduce((t, b) => t + b.loadouts.length, 0);
+  const linked = s.bots.reduce((t, b) => t + b.loadouts.filter((lo) => kitOf(s, lo.name)).length, 0);
+  const bad = s.bots.filter((b) => problemsFor(f, b.name).length).length;
+  const badKits = s.kits.filter((k) => problemsForKit(f, k.name).length).length;
+  const nOf = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   let html = `<div class="tiles">
     <div class="tile"><div class="l">Bots</div><div class="v">${s.bots.length}</div><div class="s">its pool: each battle drafts its bots from these at random</div></div>
+    <div class="tile"><div class="l">Loadouts</div><div class="v">${s.kits.length}</div><div class="s">named: ${linked} of its bots' ${all} loadouts are one of them</div></div>
     <div class="tile"><div class="l">Every battle</div><div class="v">${every}</div><div class="s">drafted first, into every battle ${esc(factionLabel(f))} fights</div></div>
     <div class="tile"><div class="l">Bodysuits</div><div class="v">${[...suits].filter(Boolean).length}</div><div class="s">${suits.has("") ? "and some show their own bodies" : "worn across its loadouts"}</div></div>
-    <div class="tile"><div class="l">Changed</div><div class="v">${changed.size}</div><div class="s">${bad.size ? `<span style="color:var(--crit)">${bad.size} with problems</span>` : "since the last commit"}</div></div>
-  </div>`;
-  html += `<div class="card"><div class="toolbar">
+    <div class="tile"><div class="l">Changed</div><div class="v">${changed.size + kitsChanged}</div><div class="s">${bad || badKits ? `<span style="color:var(--crit)">${[bad && nOf(bad, "bot"), badKits && nOf(badKits, "named loadout")].filter(Boolean).join(", ")} with problems</span>` : `${nOf(changed.size, "bot")}${kitsChanged ? `, ${nOf(kitsChanged, "named loadout")}` : ""} since the last commit`}</div></div>
+  </div>
+  <div class="subtabs"><button class="btn ${sideView === "bots" ? "go" : ""}" data-act="sideView" data-view="bots">Bots · ${s.bots.length}</button>
+    <button class="btn ${sideView === "kits" ? "go" : ""}" data-act="sideView" data-view="kits">Loadouts · ${s.kits.length}</button>
+    <span class="muted">${sideView === "kits" ? "Each named loadout's gear goes to every bot's loadout that is it, but for what that bot changes itself." : "Pick each loadout from the named ones, then change any piece or grade for that bot alone."}</span></div>`;
+  return html + (sideView === "kits" ? renderKits(f, si, s) : renderBots(f, si, s, changed));
+}
+
+function renderBots(f, si, s, changed) {
+  const shown = s.bots.map((b, bi) => [b, bi]).filter(([b]) => matches(s, b, filter));
+  for (const n of [...selected]) if (!s.bots.some((b) => b.name === n)) selected.delete(n);
+  const bad = new Set(s.bots.filter((b) => problemsFor(f, b.name).length).map((b) => b.name));
+  let html = `<div class="card"><div class="toolbar">
     <input type="search" id="filter" placeholder="Find bots: a name, a weapon, a suit, a loadout…" value="${esc(filter)}">
     <span class="muted">${shown.length === s.bots.length ? `${s.bots.length} bots` : `${shown.length} of ${s.bots.length}`}</span>
     <button class="btn mini" data-act="selectShown">Select these</button>
@@ -450,8 +566,8 @@ function renderSide(f) {
       <td class="pics">${miniPics(b)}</td>
       <td><b>${esc(b.name)}</b> ${b.mark ? `<span class="chip">${esc(markName(b.mark))}</span>` : ""}${b.every_battle ? `<span class="chip gold">every battle</span>` : ""}${bad.has(b.name) ? ` <span class="chip warn">problem</span>` : ""}</td>
       <td class="muted">${esc(cap(b.species || "human"))} ${esc(b.gender || "male")}</td>
-      <td>${b.loadouts.map((lo) => `<span class="chip">${esc(lo.name || "?")}</span>`).join("")}</td>
-      <td class="muted">${esc([...new Set(b.loadouts.map((lo) => itemName(lo.weapons[0].id)))].join(", "))}</td>
+      <td>${b.loadouts.map((lo) => kitOf(s, lo.name) ? `<span class="chip">${esc(lo.name)}</span>` : `<span class="chip own" title="its own: none of the named loadouts">${esc(lo.name || "?")}</span>`).join("")}</td>
+      <td class="muted">${esc([...new Set(b.loadouts.map((lo) => itemName(R(s, lo).primary.id)))].join(", "))}</td>
       <td><button class="btn mini" data-act="openBot" data-name="${esc(b.name)}">${open ? "Close" : "Edit"}</button></td></tr>`;
     if (open) html += `<tr><td colspan="7" style="padding:0">${renderEditor(f, si, bi, b)}</td></tr>`;
   }
@@ -459,15 +575,107 @@ function renderSide(f) {
   return html;
 }
 
+// ------------------------------------------------------------ a side's named loadouts
+function renderKits(f, si, s) {
+  const use = kitUse(s);
+  const changed = new Set((S.changed_kits || {})[f] || []);
+  const q = kitFilter.toLowerCase();
+  const rows = s.kits.map((k, ki) => [k, ki]).filter(([k]) => {
+    if (!q) return true;
+    if (k.name.toLowerCase().includes(q)) return true;
+    const r = resolve(k, null);
+    return ALLSLOTS.some((sl) => { const id = r[sl].id; return id && (id.includes(q) || itemName(id).toLowerCase().includes(q)); });
+  }).sort((a, b) => a[0].name.localeCompare(b[0].name));
+  let html = `<div class="card"><div class="toolbar">
+    <input type="search" id="kitFilter" placeholder="Find loadouts: a name, a weapon, a piece…" value="${esc(kitFilter)}">
+    <span class="muted">${rows.length === s.kits.length ? `${s.kits.length} named loadouts` : `${rows.length} of ${s.kits.length}`}</span>
+    <span class="grow"></span><button class="btn go" data-act="addKit" data-side="${si}">+ New loadout</button></div>
+    <div class="tablewrap" style="max-height:none"><table><thead><tr><th>Look</th><th>Name</th><th>Weapons</th><th>Shield</th><th>Armor</th><th>Bodysuit</th><th>Bots</th><th></th></tr></thead><tbody>`;
+  for (const [k, ki] of rows) {
+    const r = resolve(k, null), u = use[k.name] || { loadouts: 0, bots: 0 };
+    const open = openKit === k.name, probs = problemsForKit(f, k.name).length;
+    const key = ((S.kit_pics || {})[f] || {})[k.name] || "";
+    const pieces = SLOTS.filter((sl) => r[sl].id);
+    html += `<tr class="bot ${open ? "open" : ""} ${changed.has(k.name) ? "changed" : ""} ${probs ? "bad" : ""}" data-act="openKit" data-name="${esc(k.name)}">
+      <td class="pics">${drawn(key) ? `<img class="mini-pic" src="/thumb/${esc(key)}.png" alt="">` : `<span class="mini-body">${silhouette}</span>`}</td>
+      <td><b>${esc(k.name)}</b>${probs ? ` <span class="chip warn">problem</span>` : ""}</td>
+      <td class="muted">${esc(WSLOTS.map((sl) => r[sl].id ? itemName(r[sl].id) + (r[sl].grade ? ` (${r[sl].grade})` : "") : "").filter(Boolean).join(" · "))}</td>
+      <td class="muted">${esc(r.shield.id ? itemName(r.shield.id) : "none")}</td>
+      <td class="muted">${pieces.length ? esc(itemName(r[pieces.includes("chest") ? "chest" : pieces[0]].id)) + (pieces.length > 1 ? ` <span class="faint">+${pieces.length - 1}</span>` : "") : "none"}</td>
+      <td class="muted">${esc(r.suit.id ? itemName(r.suit.id) : "")}</td>
+      <td>${u.bots ? `${u.bots} <span class="faint">(${u.loadouts} loadouts)</span>` : `<span class="faint">none</span>`}</td>
+      <td><button class="btn mini" data-act="openKit" data-name="${esc(k.name)}">${open ? "Close" : "Edit"}</button></td></tr>`;
+    if (open) html += `<tr><td colspan="8" style="padding:0">${renderKitEditor(f, si, ki, k, u)}</td></tr>`;
+  }
+  if (!s.kits.length) html += `<tr><td colspan="8" class="muted">No named loadouts yet: make one here, or save a bot's loadout as one.</td></tr>`;
+  return html + `</tbody></table></div></div>`;
+}
+
+function renderKitEditor(f, si, ki, k, u) {
+  const P = `sides.${si}.kits.${ki}`;
+  const r = resolve(k, null);
+  const probs = problemsForKit(f, k.name);
+  const key = ((S.kit_pics || {})[f] || {})[k.name] || "";
+  let html = `<div class="editor" data-stop="1"><div class="head">
+      <input class="name" data-act="kitName" data-side="${si}" data-kit="${ki}" value="${esc(k.name)}" title="Its name: every bot's loadout that is it is called this">
+      <span class="muted">${u.bots ? `${u.loadouts} loadouts of ${u.bots} bots are this one` : "no bot has it yet"}</span>
+      <span class="grow"></span>
+      ${u.bots ? `<button class="btn mini" data-act="kitBots" data-side="${si}" data-name="${esc(k.name)}">Select its bots</button>` : ""}
+      <button class="btn mini" data-act="dupKit" data-side="${si}" data-kit="${ki}">Duplicate</button>
+      <button class="btn mini danger" data-act="delKit" data-side="${si}" data-kit="${ki}">Delete</button></div>`;
+  if (probs.length) html += `<div class="note problems" style="margin-top:8px"><ul>${probs.map((p) => `<li>${esc(p.slice(`the ${k.name} loadout (${f})`.length).replace(/^[:,] ?/, ""))}</li>`).join("")}</ul></div>`;
+  html += `<div class="note" style="margin-top:8px">A change here goes to every bot's loadout that is the ${esc(k.name)}, but for the pieces and grades each of those bots has of its own.</div>`;
+  html += `<div class="loadouts"><div class="lo">${gearBlock(P, f, "", r, null, {}, picOf(key, r.suit.id))}</div></div>`;
+  return html + `</div>`;
+}
+
+// The rows of a loadout's gear. `r`: as built; `kit`: the named loadout it
+// takes from (null: none); `own`: what it has of its own (its rows marked,
+// each with a way back to the named loadout's).
+// A bot's own entry that differs from its named loadout: any of its gear, but a
+// bodysuit or look only where the named loadout has one (each bot wearing its
+// own suit across its loadouts is its look, not a change).
+const differs = (kit, own, slot) => !!(kit && own[slot] && (GRADED.includes(slot) || resolve(kit, null)[slot].id));
+function slotRow(P, slot, label, entries, blank, r, kit, own, disabled) {
+  const mine = differs(kit, own, slot);
+  const graded = GRADED.includes(slot);
+  const v = r[slot];
+  const from = kit && !mine ? ` title="the ${esc(kit.name)}'s"` : mine ? ` title="its own: the ${esc(kit.name)} has ${esc(kitWord(kit, slot))}"` : "";
+  return `<div class="irow ${graded ? "" : "nograde"} ${mine ? "own" : ""}"${from}><span>${esc(label)}</span>
+    <select data-act="slotItem" data-path="${P}" data-slot="${slot}"${disabled ? " disabled" : ""}>${optionList(entries, v.id, blank)}</select>
+    ${graded ? `<select data-act="slotGrade" data-path="${P}" data-slot="${slot}"${v.id ? "" : " disabled"}>${gradeOptions(v.grade)}</select>` : ""}
+    ${mine ? `<button class="reset" data-act="unown" data-path="${P}" data-slot="${slot}" title="Back to the ${esc(kit.name)}'s">↺</button>` : "<span></span>"}</div>`;
+}
+function kitWord(kit, slot) {
+  const k = resolve(kit, null)[slot];
+  return k.id ? itemName(k.id) + (k.grade ? " at " + k.grade : "") : "none";
+}
+function gearBlock(P, f, sp, r, kit, own, picture) {
+  let html = `<div class="top2">${picture}<div>`;
+  html += slotRow(P, "suit", "Bodysuit", suitEntries(f), "none: its own body", r, kit, own);
+  WSLOTS.forEach((slot) => { html += slotRow(P, slot, slot, weaponEntries(slot, f), slot === "primary" ? "none" : "none", r, kit, own); });
+  html += slotRow(P, "shield", "Shield", shieldEntries(f), "none", r, kit, own) + `</div></div>`;
+  const pieces = SLOTS.filter((sl) => r[sl].id).length;
+  const ownArmor = SLOTS.filter((sl) => differs(kit, own, sl)).length;
+  html += `<details${pieces ? "" : " open"}><summary>Armor · ${pieces} piece${pieces === 1 ? "" : "s"}${ownArmor ? ` <span class="gold">· ${ownArmor} its own</span>` : ""} <span class="faint">(what it's worth)</span></summary>`;
+  for (const slot of SLOTS) html += slotRow(P, slot, slot, wearEntries(slot, f, sp, "gear"), "none", r, kit, own);
+  html += `</details>`;
+  const looks = LOOKS.filter((sl) => r[sl].id).length;
+  html += `<details${looks ? " open" : ""}><summary>Look · ${r.suit.id ? "under its bodysuit" : looks ? looks + " shown in place of what's worn" : "as worn"}</summary>`;
+  if (r.suit.id) html += `<div class="faint" style="font-size:11.5px;margin:4px 0">Its bodysuit shows over everything: take it off to show its body, its armor and these.</div>`;
+  for (const slot of SLOTS) html += slotRow(P, "look." + slot, slot, wearEntries(slot, f, sp, "look"), "as worn", r, kit, own, !!r.suit.id);
+  return html + `</details>`;
+}
+
 // ------------------------------------------------------------ editing many at once
 function renderBulk(f, si, s) {
   const picked = s.bots.filter((b) => selected.has(b.name));
   const used = new Map();  // id -> where (weapon slot / shield / slot / suit)
+  const kitsUsed = new Set();
   for (const b of picked) for (const lo of b.loadouts) {
-    lo.weapons.forEach((w, i) => w.id && used.set(w.id, WSLOTS[i]));
-    if (lo.shield.id) used.set(lo.shield.id, "shield");
-    for (const a of lo.armor) used.set(a.id, slotOf(a.id) || "armor");
-    if (lo.suit) used.set(lo.suit, "suit");
+    const r = R(s, lo);
+    for (const sl of [...GRADED, "suit"]) if (r[sl].id) used.set(r[sl].id, sl);
+    if (kitOf(s, lo.name)) kitsUsed.add(lo.name);
   }
   const groups = {};
   for (const [id, where] of used) (groups[where] = groups[where] || []).push([id, itemName(id)]);
@@ -477,14 +685,23 @@ function renderBulk(f, si, s) {
   if (where && WSLOTS.includes(where)) toEntries = weaponEntries(where, f);
   else if (where === "shield") toEntries = shieldEntries(f);
   else if (where === "suit") toEntries = suitEntries(f);
-  else if (where) toEntries = wearEntries(where, f, "human", "gear");
+  else if (where) toEntries = wearEntries(where, f, "", "gear");
   const blankTo = where === "suit" ? "none: show their own bodies" : where && where !== "primary" ? "none" : undefined;
-  return `<div class="bulk"><b>${selected.size} bots selected</b> <span class="muted">— each change below goes to all of their loadouts</span>
+  const hasKits = s.kits.length > 0;
+  return `<div class="bulk"><b>${selected.size} bots selected</b> <span class="muted">— each change below goes to those bots alone</span>
+    ${hasKits ? `<div class="row"><label>Loadout</label><select id="bulkLoIdx">${Array.from({ length: LOADOUTS }, (_, i) => `<option value="${i}">${i + 1}</option>`).join("")}<option value="all">every one</option></select>
+      <span class="muted">is the</span><select id="bulkLoKit">${kitOptions(s, "")}</select>
+      <button class="btn mini" data-act="bulkKit" data-side="${si}">Set</button></div>
+    <div class="row"><label>Swap</label><span class="muted">every</span><select id="bulkSwapFrom">${[...kitsUsed].sort().map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("") || `<option value="">–</option>`}</select>
+      <span class="muted">for the</span><select id="bulkSwapTo">${kitOptions(s, "")}</select>
+      <button class="btn mini" data-act="bulkSwap" data-side="${si}"${kitsUsed.size ? "" : " disabled"}>Swap</button></div>
+    <div class="row"><label>Own gear</label><button class="btn mini" data-act="bulkReset" data-side="${si}">Back to their named loadouts</button>
+      <span class="muted">drops their own pieces and grades; bodysuits and looks stay</span></div>` : ""}
     <div class="row"><label>Replace</label><select id="bulkFrom"><option value="">– an item they carry or wear –</option>${fromOpts}</select>
       <span class="muted">with</span><select id="bulkTo">${where ? optionList(toEntries, "", blankTo) : `<option value="">–</option>`}</select>
       <button class="btn mini" data-act="bulkReplace" data-side="${si}"${where ? "" : " disabled"}>Replace</button></div>
     <div class="row"><label>Grade</label><select id="bulkGradeWhat"><option value="">every item</option>${fromOpts}</select>
-      <span class="muted">at</span>${gradeSelect("", "Standard").replace('data-path=""', 'id="bulkGrade"')}
+      <span class="muted">at</span><select id="bulkGrade">${gradeOptions("")}</select>
       <button class="btn mini" data-act="bulkGrade" data-side="${si}">Set grade</button></div>
     <div class="row"><label>Gear Mk</label><select id="bulkMk">${markOptions(0)}</select>
       <button class="btn mini" data-act="bulkMk" data-side="${si}">Set Mk</button></div>
@@ -515,7 +732,7 @@ function renderEditor(f, si, bi, b) {
     </div>`;
   if (probs.length) html += `<div class="note problems" style="margin-top:8px"><ul>${probs.map((p) => `<li>${esc(p.slice(b.name.length + f.length + 3).replace(/^, /, ""))}</li>`).join("")}</ul></div>`;
   html += renderBody(P, si, bi, b, f);
-  html += `<h4>Loadouts <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">— each its own gear and look; a bot spawns with any of its five</span></h4><div class="loadouts">`;
+  html += `<h4>Loadouts <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">— each one of ${esc(factionLabel(f))}'s named loadouts, with what this bot has of its own (marked); a bot spawns with any of its five</span></h4><div class="loadouts">`;
   b.loadouts.forEach((lo, li) => { html += renderLoadout(`${P}.loadouts.${li}`, si, bi, li, lo, b, f); });
   html += `</div>`;
   if (b.loadouts.length < LOADOUTS) html += `<div style="margin-top:8px"><button class="btn mini" data-act="addLoadout" data-side="${si}" data-bot="${bi}">+ Loadout (${b.loadouts.length} of ${LOADOUTS})</button></div>`;
@@ -553,41 +770,27 @@ function renderBody(P, si, bi, b, f) {
 }
 
 function renderLoadout(P, si, bi, li, lo, b, f) {
+  const s = model.sides[si];
+  const kit = kitOf(s, lo.name);
+  const r = resolve(kit, lo);
+  const own = lo.own || {};
+  const ownN = Object.keys(own).filter((sl) => differs(kit, own, sl)).length;
   const worn = ((S.worn || {})[b.name] || [])[li] || "";
-  const sp = b.species || "human";
   const total = b.loadouts.reduce((t, x) => t + Math.max(0, x.weight ?? 10), 0);
   const share = total > 0 ? Math.round(100 * Math.max(0, lo.weight ?? 10) / total) : 0;
-  let html = `<div class="lo"><div class="lohead"><span class="idx">${li + 1}</span><input data-path="${P}.name" data-kind="text" value="${esc(lo.name)}" placeholder="its name"></div>
+  const ids = `data-side="${si}" data-bot="${bi}" data-lo="${li}"`;
+  let html = `<div class="lo"><div class="lohead"><span class="idx">${li + 1}</span>
+      <select data-act="loKit" ${ids} title="Which of ${esc(factionLabel(f))}'s named loadouts it is">${kitOptions(s, kit ? lo.name : "", `<option value="${OWN}"${kit ? "" : " selected"}>— its own, none of the named loadouts —</option>`)}</select>
+      ${kit ? "" : `<input data-act="loName" ${ids} value="${esc(lo.name)}" placeholder="its name" title="Its name (not one of the named loadouts')">`}</div>
     <div class="weight" title="How often a life takes it, against its other loadouts (killed, a bot takes its rocket launcher more often still)">Weight
       <input type="number" min="0" max="1000" step="1" data-path="${P}.weight" data-kind="int" value="${lo.weight ?? 10}">
       <span class="share">${share}%</span><span class="faint">of its lives</span></div>
-    <div class="top2">${pic(b.name, li, lo)}<div>
-      <div class="irow nograde"><span>Bodysuit</span><select data-path="${P}.suit" data-kind="text">${optionList(suitEntries(f), lo.suit, "none: its own body")}</select></div>`;
-  WSLOTS.forEach((slot, i) => {
-    html += `<div class="irow"><span>${slot}</span><select data-path="${P}.weapons.${i}.id" data-kind="item">${optionList(weaponEntries(slot, f), lo.weapons[i].id, slot === "primary" ? undefined : "none")}</select>${gradeSelect(`${P}.weapons.${i}.grade`, lo.weapons[i].grade)}</div>`;
-  });
-  html += `<div class="irow"><span>Shield</span><select data-path="${P}.shield.id" data-kind="item">${optionList(shieldEntries(f), lo.shield.id, "none")}</select>${gradeSelect(`${P}.shield.grade`, lo.shield.grade)}</div>
-    </div></div>`;
-  const pieces = {};
-  lo.armor.forEach((a, ai) => { pieces[slotOf(a.id) || "?" + ai] = [a, ai]; });
-  html += `<details${lo.armor.length ? "" : " open"}><summary>Armor · ${lo.armor.length} piece${lo.armor.length === 1 ? "" : "s"} <span class="faint">(what it's worth)</span></summary>`;
-  for (const slot of SLOTS) {
-    const [a, ai] = pieces[slot] || [null, -1];
-    html += `<div class="irow"><span>${slot}</span><select data-act="armorSlot" data-path="${P}" data-slot="${slot}">${optionList(wearEntries(slot, f, sp, "gear"), a ? a.id : "", "none")}</select>${a ? gradeSelect(`${P}.armor.${ai}.grade`, a.grade) : "<span></span>"}</div>`;
-  }
-  for (const [k, [a]] of Object.entries(pieces)) if (k.startsWith("?")) html += `<div class="irow nograde"><span>?</span><span class="chip warn">${esc(a.id)}: not in the catalog</span></div>`;
-  html += `</details>`;
-  const looks = {};
-  for (const id of lo.looks) looks[slotOf(id) || id] = id;
-  html += `<details${lo.looks.length ? " open" : ""}><summary>Look · ${lo.suit ? "under its bodysuit" : lo.looks.length ? lo.looks.length + " shown in place of what's worn" : "as worn"}</summary>`;
-  if (lo.suit) html += `<div class="faint" style="font-size:11.5px;margin:4px 0">Its bodysuit shows over everything: take it off to show its body, its armor and these.</div>`;
-  for (const slot of SLOTS) {
-    html += `<div class="irow nograde"><span>${slot}</span><select data-act="lookSlot" data-path="${P}" data-slot="${slot}"${lo.suit ? " disabled" : ""}>${optionList(wearEntries(slot, f, sp, "look"), looks[slot] || "", "as worn")}</select></div>`;
-  }
-  html += `</details>`;
+    ${kit ? `<div class="ownline">${ownN ? `${ownN} of its own <span class="faint">(marked)</span> <button class="btn mini" data-act="loReset" ${ids} title="Every piece and grade back to the ${esc(kit.name)}'s; its bodysuit and looks stay">Back to the ${esc(kit.name)}</button>` : `<span class="faint">all the ${esc(kit.name)}'s</span>`}</div>` : ""}`;
+  html += gearBlock(P, f, b.species || "human", r, kit, own, picOf(picKey(b.name, li), r.suit.id));
   html += `<div class="worn" title="What a battle shows it in">${worn.startsWith("override:") ? "bodysuit" : worn ? "shows: " + esc(worn.split(",").map((m) => m.split("/").slice(-1)[0].replace(/\?.*$/, "").replace(".gltf", "")).join(", ")) : ""}</div>
-    <div class="acts"><button class="btn mini" data-act="copyLoadout" data-side="${si}" data-bot="${bi}" data-lo="${li}">Copy to its other loadouts</button>
-    ${b.loadouts.length > 1 ? `<button class="btn mini danger" data-act="delLoadout" data-side="${si}" data-bot="${bi}" data-lo="${li}">Remove</button>` : ""}</div></div>`;
+    <div class="acts"><button class="btn mini" data-act="copyLoadout" ${ids}>Copy to its other loadouts</button>
+    <button class="btn mini" data-act="promote" ${ids} title="Makes its weapons, shield, armor and looks a named loadout of ${esc(factionLabel(f))}'s, and this loadout that one (its bodysuit stays its own)">Save as a named loadout</button>
+    ${b.loadouts.length > 1 ? `<button class="btn mini danger" data-act="delLoadout" ${ids}>Remove</button>` : ""}</div></div>`;
   return html;
 }
 
@@ -611,7 +814,7 @@ function renderHistory() {
 function render() {
   if (!S || !model || !C) return;
   const a = document.activeElement;
-  const keep = a && (a.dataset.path || a.id) ? { path: a.dataset.path, act: a.dataset.act, slot: a.dataset.slot, key: a.dataset.key, id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
+  const keep = a && (a.dataset.path || a.id || a.dataset.act) ? { path: a.dataset.path, act: a.dataset.act, slot: a.dataset.slot, id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
   const opened = [...document.querySelectorAll("details")].map((d) => d.open);
   renderHeader();
   let html = notes();
@@ -635,6 +838,8 @@ function render() {
 // ------------------------------------------------------------ names
 function uniqueName(base, taken) { let n = base, i = 2; while (taken.has(n)) n = `${base} ${i++}`; return n; }
 const allNames = () => new Set(model.sides.flatMap((s) => s.bots.map((b) => b.name)));
+// Names a side's loadouts have: its named loadouts', and its bots' loadouts'.
+const loadoutNames = (s) => new Set([...s.kits.map((k) => k.name), ...s.bots.flatMap((b) => b.loadouts.map((lo) => lo.name))]);
 function expand(pattern) {
   const lists = (C.names || {}).lists || {};
   return pattern.replace(/\{([^}]*)\}/g, (_, inner) => {
@@ -655,7 +860,7 @@ function randomName(f, suit) {
   const taken = allNames();
   if (!pats) return uniqueName("New bot", taken);
   for (let tries = 0; tries < 60; tries++) {
-    let shareLeft = 1, even = [];
+    let shareLeft = 1;
     for (const [share] of pats) if (share >= 0) shareLeft -= share;
     const r = Math.random();
     let acc = 0, pick = null;
@@ -681,43 +886,75 @@ function randomBody(b) {
   }
   return out;
 }
-const blankItem = () => ({ id: "", grade: "" });
-const blankLoadout = (name) => ({ comment: [], name, weight: 10, weapons: [blankItem(), blankItem(), blankItem()], shield: blankItem(), armor: [], suit: "", looks: [] });
+// A new loadout: its side's first named loadout, if it has any.
+const blankLoadout = (s, name) => ({ comment: [], name: (s && s.kits.length ? kitNames(s)[0] : name), weight: 10, own: {} });
 
 // ------------------------------------------------------------ edits
-function get(path) { return path.split(".").reduce((o, k) => (o == null ? o : o[k]), model); }
+function get(path, m = model) { return path.split(".").reduce((o, k) => (o == null ? o : o[k]), m); }
 function set(m, path, value) {
   const keys = path.split("."); const last = keys.pop();
   const o = keys.reduce((o, k) => o[k], m); o[last] = value;
 }
 const sideOfPath = (path) => Number(path.split(".")[1]);
+const isKitPath = (path) => path.split(".")[2] === "kits";
 
 document.addEventListener("change", (ev) => {
   const el = ev.target;
   if (el.id === "bulkFrom") { bulkFrom = el.value; render(); return; }
-  if (["bulkTo", "bulkGradeWhat", "bulkGrade", "bulkSuit", "bulkMk", "filter"].includes(el.id)) return;
-  if (el.dataset.act === "armorSlot" || el.dataset.act === "lookSlot") {
-    const path = el.dataset.path, slot = el.dataset.slot, v = el.value, si = sideOfPath(path);
+  if (["bulkTo", "bulkGradeWhat", "bulkGrade", "bulkSuit", "bulkMk", "bulkLoIdx", "bulkLoKit", "bulkSwapFrom", "bulkSwapTo", "filter", "kitFilter"].includes(el.id)) return;
+  const act = el.dataset.act;
+  // A piece or grade of a named loadout, or of a bot's loadout (its own
+  // where it differs from its named loadout's).
+  if (act === "slotItem" || act === "slotGrade") {
+    const path = el.dataset.path, slot = el.dataset.slot, si = sideOfPath(path);
     edit((m) => {
-      const lo = path.split(".").reduce((o, k) => o[k], m);
-      if (el.dataset.act === "armorSlot") {
-        const at = lo.armor.findIndex((a) => slotOf(a.id) === slot);
-        const grade = at >= 0 ? lo.armor[at].grade : "";
-        if (at >= 0) lo.armor.splice(at, 1);
-        if (v) lo.armor.splice(at >= 0 ? at : lo.armor.length, 0, { id: v, grade });
-      } else {
-        lo.looks = lo.looks.filter((id) => slotOf(id) !== slot);
-        if (v) lo.looks.push(v);
-      }
+      const owner = get(path, m), side = m.sides[si];
+      const kit = isKitPath(path) ? null : kitOf(side, owner.name);
+      const cur = resolve(kit, owner)[slot];
+      setOwn(kit, owner, slot, act === "slotItem" ? { id: el.value, grade: el.value ? cur.grade : "" } : { id: cur.id, grade: el.value });
     }, si);
     return;
   }
-  if (el.dataset.act === "color" && el.tagName === "SELECT") {
+  if (act === "loKit") {
+    const si = Number(el.dataset.side), bi = Number(el.dataset.bot), li = Number(el.dataset.lo), v = el.value;
+    edit((m) => {
+      const side = m.sides[si], lo = side.bots[bi].loadouts[li];
+      if (v === OWN) detach(side, lo, uniqueName(lo.name ? lo.name + " (own)" : "Its own", new Set(side.kits.map((k) => k.name))));
+      else reassign(side, lo, v);
+    }, si);
+    return;
+  }
+  if (act === "loName") {
+    const si = Number(el.dataset.side), bi = Number(el.dataset.bot), li = Number(el.dataset.lo), v = el.value.trim();
+    const side = model.sides[si];
+    if (!v) { toast("A loadout needs a name.", true); render(); return; }
+    if (kitOf(side, v)) { toast(`${v} is one of ${factionLabel(side.faction)}'s named loadouts: pick it from the list to make this loadout that one.`, true); render(); return; }
+    edit((m) => { m.sides[si].bots[bi].loadouts[li].name = v; }, si);
+    return;
+  }
+  if (act === "kitName") {
+    const si = Number(el.dataset.side), ki = Number(el.dataset.kit), v = el.value.trim();
+    const side = model.sides[si], old = side.kits[ki].name;
+    if (v === old) return;
+    if (!v) { toast("A named loadout needs a name.", true); render(); return; }
+    if (kitOf(side, v)) { toast(`There's a named loadout called ${v} already.`, true); render(); return; }
+    const taken = side.bots.filter((b) => b.loadouts.some((lo) => lo.name === v)).length;
+    if (taken) { toast(`${taken} of ${factionLabel(side.faction)}'s bots have a loadout of their own called ${v}: rename those first.`, true); render(); return; }
+    edit((m) => {
+      const s = m.sides[si];
+      for (const b of s.bots) for (const lo of b.loadouts) if (lo.name === old) lo.name = v;
+      s.kits[ki].name = v;
+    }, si);
+    if (openKit === old) openKit = v;
+    render();
+    return;
+  }
+  if (act === "color" && el.tagName === "SELECT") {
     const si = Number(el.dataset.side), bi = Number(el.dataset.bot);
     edit((m) => pairSet(m.sides[si].bots[bi].colors, el.dataset.key, Number(el.value)), si);
     return;
   }
-  if (el.dataset.act === "shape") {
+  if (act === "shape") {
     const si = Number(el.dataset.side), bi = Number(el.dataset.bot);
     edit((m) => pairSet(m.sides[si].bots[bi].shape, el.dataset.key, Number(el.value)), si);
     return;
@@ -735,8 +972,6 @@ document.addEventListener("change", (ev) => {
   }
   edit((m) => {
     set(m, path, value);
-    // A weapon or shield taken away: no grade left behind.
-    if (kind === "item" && !value) set(m, path.replace(/\.id$/, ".grade"), "");
     if (kind === "species" || kind === "gender") {
       const b = path.split(".").slice(0, -1).reduce((o, k) => o[k], m);
       Object.assign(b, randomBody(b));  // its new body's own choices
@@ -746,26 +981,88 @@ document.addEventListener("change", (ev) => {
 document.addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.type === "range") { const sp = el.parentElement.querySelector("span:last-child"); if (sp) sp.textContent = el.value; }
-  if (el.id === "filter") { filter = el.value; clearTimeout(filter.t); setTimeout(() => { if (filter === el.value) { render(); const f = $("#filter"); f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }, 200); }
+  if (el.id === "filter" || el.id === "kitFilter") {
+    const id = el.id;
+    if (id === "filter") filter = el.value; else kitFilter = el.value;
+    setTimeout(() => { if ((id === "filter" ? filter : kitFilter) === el.value) { render(); const f = $("#" + id); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } } }, 200);
+  }
 });
 document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("[data-act],[data-tab]");
   if (!el) return;
-  if (el.dataset.tab) { tab = el.dataset.tab; location.hash = tab; openBot = null; selected.clear(); bulkFrom = ""; if (tab === "history") historyRows = null; if (tab === "civilians") CIV = null; render(); window.scrollTo(0, 0); return; }
+  if (el.dataset.tab) { tab = el.dataset.tab; location.hash = tab; openBot = null; openKit = null; selected.clear(); bulkFrom = ""; if (tab === "history") historyRows = null; if (tab === "civilians") CIV = null; render(); window.scrollTo(0, 0); return; }
   const act = el.dataset.act;
-  if (act === "openBot") {
+  if (act === "openBot" || act === "openKit") {
     if (ev.target.closest("input,select,button") && ev.target.closest("[data-act]") !== el) return;
-    openBot = openBot === el.dataset.name ? null : el.dataset.name; render(); return;
+    if (act === "openBot") openBot = openBot === el.dataset.name ? null : el.dataset.name;
+    else openKit = openKit === el.dataset.name ? null : el.dataset.name;
+    render(); return;
   }
+  if (act === "sideView") { sideView = el.dataset.view; localStorage.setItem("roster.view", sideView); render(); return; }
   if (act === "pick") { ev.stopPropagation(); if (el.checked) selected.add(el.dataset.name); else selected.delete(el.dataset.name); render(); return; }
-  if (act === "selectShown") { const s = model.sides[sideIndex(tab)]; s.bots.filter((b) => matches(b, filter)).forEach((b) => selected.add(b.name)); render(); return; }
+  if (act === "selectShown") { const s = model.sides[sideIndex(tab)]; s.bots.filter((b) => matches(s, b, filter)).forEach((b) => selected.add(b.name)); render(); return; }
   if (act === "selectNone") { selected.clear(); render(); return; }
-  if (act === "shape" || (act === "color" && el.tagName === "SELECT")) return;
-  const si = Number(el.dataset.side), bi = Number(el.dataset.bot), li = Number(el.dataset.lo);
+  if (act === "shape" || ((act === "color" || act === "slotItem" || act === "slotGrade" || act === "loKit") && el.tagName === "SELECT")) return;
+  if (act === "loName" || act === "kitName") return;
+  const si = Number(el.dataset.side), bi = Number(el.dataset.bot), li = Number(el.dataset.lo), ki = Number(el.dataset.kit);
   const bot = () => model.sides[si].bots[bi];
   if (act === "color") edit((m) => pairSet(m.sides[si].bots[bi].colors, el.dataset.key, Number(el.dataset.value)), si);
+  else if (act === "unown") {
+    const path = el.dataset.path, slot = el.dataset.slot;
+    edit((m) => { delete get(path, m).own[slot]; }, sideOfPath(path));
+  }
+  else if (act === "loReset") {
+    edit((m) => {
+      const lo = m.sides[si].bots[bi].loadouts[li];
+      for (const sl of Object.keys(lo.own || {})) if (sl !== "suit" && !LOOKS.includes(sl)) delete lo.own[sl];
+    }, si);
+  }
+  else if (act === "promote") {
+    const s = model.sides[si], lo = s.bots[bi].loadouts[li];
+    const name = (prompt(`A name for the new named loadout (${factionLabel(s.faction)}'s). Its weapons, shield, armor and looks go in it; this bot's bodysuit stays its own.`,
+      uniqueName(kitOf(s, lo.name) ? lo.name + " 2" : lo.name || "New loadout", loadoutNames(s))) || "").trim();
+    if (!name) return;
+    if (loadoutNames(s).has(name)) { toast(`A loadout is called ${name} already: pick another name.`, true); return; }
+    edit((m) => {
+      const side = m.sides[si], l = side.bots[bi].loadouts[li];
+      const r = R(side, l);
+      const kit = { comment: [], name, own: {} };
+      for (const sl of ALLSLOTS) if (sl !== "suit" && r[sl].id) kit.own[sl] = { id: r[sl].id, grade: r[sl].grade };
+      side.kits.push(kit);
+      l.name = name;
+      l.own = r.suit.id ? { suit: { id: r.suit.id, grade: "" } } : {};
+    }, si);
+    toast(`${name} is one of ${factionLabel(s.faction)}'s named loadouts now: give it to other bots from their loadouts' lists, or edit it under Loadouts.`);
+  }
+  else if (act === "addKit") {
+    const s = model.sides[si];
+    const name = uniqueName("Unnamed", loadoutNames(s));
+    edit((m) => m.sides[si].kits.push({ comment: [], name, own: {} }), si);
+    openKit = name; kitFilter = ""; render();
+  }
+  else if (act === "dupKit") {
+    const s = model.sides[si], k = s.kits[ki];
+    const name = uniqueName(k.name + " 2", loadoutNames(s));
+    edit((m) => { const c = clone(m.sides[si].kits[ki]); c.name = name; c.comment = []; m.sides[si].kits.push(c); }, si);
+    openKit = name; render();
+  }
+  else if (act === "delKit") {
+    const s = model.sides[si], k = s.kits[ki], u = kitUse(s)[k.name] || { loadouts: 0, bots: 0 };
+    if (!confirm(u.bots ? `Delete the ${k.name} loadout? The ${u.loadouts} loadouts of ${u.bots} bots that are it keep its gear, each as its own.` : `Delete the ${k.name} loadout?`)) return;
+    edit((m) => {
+      const side = m.sides[si], name = side.kits[ki].name;
+      for (const b of side.bots) for (const lo of b.loadouts) if (lo.name === name) detach(side, lo, name);
+      side.kits.splice(ki, 1);
+    }, si);
+    openKit = null; render();
+  }
+  else if (act === "kitBots") {
+    const s = model.sides[si];
+    selected = new Set(s.bots.filter((b) => b.loadouts.some((lo) => lo.name === el.dataset.name)).map((b) => b.name));
+    sideView = "bots"; localStorage.setItem("roster.view", sideView); filter = el.dataset.name; openBot = null; render(); window.scrollTo(0, 0);
+  }
   else if (act === "randomName") {
-    const b = bot(), name = randomName(model.sides[si].faction, (b.loadouts[0] || {}).suit || "");
+    const b = bot(), name = randomName(model.sides[si].faction, (b.loadouts[0] ? R(model.sides[si], b.loadouts[0]).suit.id : ""));
     if (openBot === b.name) openBot = name;
     edit((m) => { m.sides[si].bots[bi].name = name; }, si);
   }
@@ -775,8 +1072,8 @@ document.addEventListener("click", async (ev) => {
     // Like the side's first bot (its gear a start), with a name and body of its own.
     const base = s.bots[0] ? clone(s.bots[0]) : { comment: [], species: "human", gender: "male", height: 50, shape: [], colors: [], hair: "", every_battle: false, loadouts: [] };
     base.comment = []; base.every_battle = false;
-    while (base.loadouts.length < LOADOUTS) base.loadouts.push(blankLoadout("Loadout " + (base.loadouts.length + 1)));
-    base.name = randomName(s.faction, (base.loadouts[0] || {}).suit || "");
+    while (base.loadouts.length < LOADOUTS) base.loadouts.push(blankLoadout(s, "Loadout " + (base.loadouts.length + 1)));
+    base.name = randomName(s.faction, base.loadouts[0] ? R(s, base.loadouts[0]).suit.id : "");
     Object.assign(base, randomBody(base));
     edit((m) => m.sides[si2].bots.unshift(base), si2);
     openBot = base.name; filter = ""; render(); window.scrollTo(0, 0);
@@ -788,25 +1085,55 @@ document.addEventListener("click", async (ev) => {
     openBot = copy.name; render();
   }
   else if (act === "delBot") { const b = bot(); if (confirm(`Delete ${b.name}?`)) { openBot = null; selected.delete(b.name); edit((m) => m.sides[si].bots.splice(bi, 1), si); } }
-  else if (act === "addLoadout") edit((m) => { const b = m.sides[si].bots[bi]; b.loadouts.push(b.loadouts.length ? clone(b.loadouts[b.loadouts.length - 1]) : blankLoadout("Loadout 1")); }, si);
+  else if (act === "addLoadout") edit((m) => { const s = m.sides[si], b = s.bots[bi]; b.loadouts.push(b.loadouts.length ? clone(b.loadouts[b.loadouts.length - 1]) : blankLoadout(s, "Loadout 1")); }, si);
   else if (act === "delLoadout") edit((m) => m.sides[si].bots[bi].loadouts.splice(li, 1), si);
   else if (act === "copyLoadout") {
     if (!confirm(`Copy ${bot().loadouts[li].name || "this loadout"} over its other ${bot().loadouts.length - 1} loadouts?`)) return;
     edit((m) => { const b = m.sides[si].bots[bi]; const src = b.loadouts[li]; b.loadouts = b.loadouts.map((lo, i) => (i === li ? lo : Object.assign(clone(src), { comment: lo.comment }))); }, si);
+  }
+  else if (act === "bulkKit") {
+    const idx = $("#bulkLoIdx").value, name = $("#bulkLoKit").value;
+    if (!name) return;
+    let n = 0;
+    edit((m) => {
+      const s = m.sides[si];
+      for (const b of s.bots) {
+        if (!selected.has(b.name)) continue;
+        b.loadouts.forEach((lo, i) => { if (idx === "all" || Number(idx) === i) { reassign(s, lo, name); n++; } });
+      }
+    }, si);
+    toast(`${n} loadouts are the ${name} now.`);
+  }
+  else if (act === "bulkSwap") {
+    const from = $("#bulkSwapFrom").value, to = $("#bulkSwapTo").value;
+    if (!from || !to || from === to) return;
+    let n = 0;
+    edit((m) => {
+      const s = m.sides[si];
+      for (const b of s.bots) if (selected.has(b.name)) for (const lo of b.loadouts) if (lo.name === from) { reassign(s, lo, to); n++; }
+    }, si);
+    toast(`${n} loadouts are the ${to} now (were the ${from}).`);
+  }
+  else if (act === "bulkReset") {
+    edit((m) => {
+      const s = m.sides[si];
+      for (const b of s.bots) if (selected.has(b.name)) for (const lo of b.loadouts) {
+        if (!kitOf(s, lo.name)) continue;
+        for (const sl of Object.keys(lo.own || {})) if (sl !== "suit" && !LOOKS.includes(sl)) delete lo.own[sl];
+      }
+    }, si);
   }
   else if (act === "bulkReplace") {
     const from = $("#bulkFrom").value, to = $("#bulkTo").value;
     if (!from) return;
     let n = 0;
     edit((m) => {
-      for (const b of m.sides[si].bots) {
+      const s = m.sides[si];
+      for (const b of s.bots) {
         if (!selected.has(b.name)) continue;
         for (const lo of b.loadouts) {
-          lo.weapons.forEach((w) => { if (w.id === from) { w.id = to; if (!to) w.grade = ""; n++; } });
-          if (lo.shield.id === from) { lo.shield.id = to; if (!to) lo.shield.grade = ""; n++; }
-          const at = lo.armor.findIndex((a) => a.id === from);
-          if (at >= 0) { if (to) lo.armor[at].id = to; else lo.armor.splice(at, 1); n++; }
-          if (lo.suit === from) { lo.suit = to; n++; }
+          const kit = kitOf(s, lo.name), r = resolve(kit, lo);
+          for (const sl of [...GRADED, "suit"]) if (r[sl].id === from) { setOwn(kit, lo, sl, { id: to, grade: to ? r[sl].grade : "" }); n++; }
         }
       }
     }, si);
@@ -815,9 +1142,13 @@ document.addEventListener("click", async (ev) => {
   else if (act === "bulkGrade") {
     const what = $("#bulkGradeWhat").value, g = $("#bulkGrade").value;
     edit((m) => {
-      for (const b of m.sides[si].bots) {
+      const s = m.sides[si];
+      for (const b of s.bots) {
         if (!selected.has(b.name)) continue;
-        for (const lo of b.loadouts) for (const it of [...lo.weapons, lo.shield, ...lo.armor]) if (it.id && (!what || it.id === what)) it.grade = g;
+        for (const lo of b.loadouts) {
+          const kit = kitOf(s, lo.name), r = resolve(kit, lo);
+          for (const sl of GRADED) if (r[sl].id && (!what || r[sl].id === what)) setOwn(kit, lo, sl, { id: r[sl].id, grade: g });
+        }
       }
     }, si);
   }
@@ -827,7 +1158,10 @@ document.addEventListener("click", async (ev) => {
   }
   else if (act === "bulkSuit") {
     const suit = $("#bulkSuit").value;
-    edit((m) => { for (const b of m.sides[si].bots) if (selected.has(b.name)) for (const lo of b.loadouts) lo.suit = suit; }, si);
+    edit((m) => {
+      const s = m.sides[si];
+      for (const b of s.bots) if (selected.has(b.name)) for (const lo of b.loadouts) setOwn(kitOf(s, lo.name), lo, "suit", { id: suit, grade: "" });
+    }, si);
   }
   else if (act === "bulkEvery") {
     const on = !!el.dataset.on;
@@ -841,7 +1175,7 @@ document.addEventListener("click", async (ev) => {
   else if (act === "loadVersion") {
     try {
       const r = await api("/api/version?sha=" + encodeURIComponent(el.dataset.sha));
-      edit((m) => { Object.keys(m).forEach((k) => delete m[k]); Object.assign(m, r.model); });
+      edit((m) => { Object.keys(m).forEach((k) => delete m[k]); Object.assign(m, r.model); for (const s of m.sides) s.kits = s.kits || []; });
       toast("Loaded " + el.dataset.sha.slice(0, 7) + " as your draft: commit it to bring it back.");
     } catch (e) { toast(e.message, true); }
   }

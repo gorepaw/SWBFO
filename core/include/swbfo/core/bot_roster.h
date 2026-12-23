@@ -15,14 +15,18 @@ namespace swbfo::core {
 
 // --- The roster: game/items/bot_roster.ini ---
 //
-// Every playable side's bots, each written out in full: its name, its body
-// (species, gender, height, shape, colors, hair: a player's choices in the
-// character creator), and its five loadouts, each its own weapons, shield
-// and armor (every piece at its own grade) and, optionally, its look: a
-// bodysuit over everything, or items shown in place of what it wears. A
-// side's pool is its bots: a battle drafts its bots from it at random. The
-// file is built into the game (core/CMakeLists.txt embeds it:
-// stock_roster_def()), and edited with the Roster Editor (tools/roster).
+// Every playable side's named loadouts and its bots. A named loadout ([kit])
+// is a set of gear: weapons, shield and armor (every piece at its grade) and,
+// optionally, a look: a bodysuit over everything, or items shown in place of
+// what's worn. A bot is written out: its name, its body (species, gender,
+// height, shape, colors, hair: a player's choices in the character creator),
+// and its five loadouts. A bot's loadout named as one of its side's named
+// loadouts takes that one's gear, but for what it writes itself, slot by
+// slot: an item of its own (or none), or a grade alone (the named loadout's
+// item at another grade). A loadout whose name is none of them has only
+// what it writes. A side's pool is its bots: a battle drafts its bots from
+// it at random. The file is built into the game (core/CMakeLists.txt embeds
+// it: stock_roster_def()), and edited with the Roster Editor (tools/roster).
 
 // An item and the grade it's at (Standard where none is written).
 struct BotItem {
@@ -41,20 +45,30 @@ struct BotItem {
 inline constexpr int default_loadout_weight = 10;  // a [loadout] without a Weight
 inline constexpr int max_loadout_weight = 1000;
 
+// The slots a loadout fills, as the file names them (each a key: Primary,
+// Sidearm, Secondary, Shield, Helmet ... Back).
+inline constexpr std::array<std::string_view, 3> bot_weapon_slots{"primary", "sidearm", "secondary"};
+
+// A loadout as it's built: a [kit] (a named loadout), or a bot's [loadout]
+// with its named loadout's gear in it.
 struct BotLoadoutPlan {
     std::string name;
     // How often it's the one a life takes, against its bot's other loadouts'
     // (0..1000; a share of their sum: Bot::choose_loadout,
-    // spawn_loadout_weights). 0: never.
+    // spawn_loadout_weights). 0: never. (A bot's loadout's own: a named
+    // loadout has none.)
     int weight = default_loadout_weight;
     std::array<BotItem, 3> weapons;  // primary, sidearm, secondary (an empty id: none)
     BotItem shield;                  // its deflector shield (an empty id: none)
-    std::vector<BotItem> armor;      // what it wears, a piece a slot: what it's worth
+    // What it wears, a piece on each worn slot (worn_slots' order; an empty
+    // id: none): what it's worth.
+    std::array<BotItem, worn_slots.size()> armor;
     // Its look. A bodysuit (an item id; empty: none) shows in place of
     // everything; without one, its body shows in what it wears, each of
-    // `looks` (items, a slot each) in place of what's worn there.
+    // `looks` (an item a worn slot, worn_slots' order; empty: as worn) in
+    // place of what's worn there.
     std::string suit;
-    std::vector<std::string> looks;
+    std::array<std::string, worn_slots.size()> looks;
 
     friend bool operator==(const BotLoadoutPlan&, const BotLoadoutPlan&) = default;
 };
@@ -86,7 +100,13 @@ struct RosterBot {
 struct RosterSide {
     std::string faction;   // normalized: rebellion | empire | republic | separatists
     std::string fallback;  // what a bot wears with no catalog: a model path (its side's soldier)
+    // Its named loadouts ([kit]s): its bots' loadouts of their names take
+    // their gear (each bot's `loadouts` already has it in).
+    std::vector<BotLoadoutPlan> kits;
     std::vector<RosterBot> bots;
+
+    // Its named loadout called `name` (the first, if two are), or nullptr.
+    const BotLoadoutPlan* kit(std::string_view name) const;
 };
 
 struct RosterDef {
@@ -95,15 +115,20 @@ struct RosterDef {
     const RosterSide* side(std::string_view faction) const;
 };
 
-// Reads a roster file's text. Throws std::runtime_error (naming `where` and
-// the section) on what it can't read: a bot outside a [side], a loadout
-// outside a [bot], a grade or number that isn't one.
+// Reads a roster file's text, each bot's loadouts with their named
+// loadouts' gear in. Throws std::runtime_error (naming `where` and the
+// section) on what it can't read: a bot or named loadout outside a [side], a
+// loadout outside a [bot], a grade or number that isn't one, a key it hasn't
+// got.
 RosterDef parse_bot_roster(std::string_view text, std::string_view where = "bot_roster.ini");
 
 // What's wrong with a roster, in words, for the editor and the tests: a side
-// missing, two bots with one name, a bot without five loadouts, a slider out
-// of 0..100, a Mk out of 0..10; with a catalog, items it hasn't got, or of the wrong kind, slot
-// or side, and what a bot can't use (see BotLoadoutPlan).
+// missing, two bots with one name, two named loadouts with one, a bot
+// without five loadouts, a slider out of 0..100, a Mk out of 0..10, a grade
+// with no item to be at; with a catalog, items it hasn't got, or of the wrong
+// kind, slot or side, and what a bot can't use (see BotLoadoutPlan). A named
+// loadout's problem is said once, as its own ("the Rifleman loadout
+// (rebellion): ..."), not again for each bot's loadout that has it.
 std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalog* catalog);
 
 // The roster built into the game: game/items/bot_roster.ini as it was built.

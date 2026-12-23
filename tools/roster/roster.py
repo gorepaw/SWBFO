@@ -3,11 +3,12 @@
   python -I tools/roster/roster.py [--port 8660] [--no-open] [--exe <swbfo_roster.exe>]
 
 Serves http://127.0.0.1:<port>/ to this machine only. It edits
-game/items/bot_roster.ini (core/include/swbfo/core/bot_roster.h): every bot of
-every side, written out: its name, its body (as a player's in the character
-creator) and its five loadouts, each its own weapons, shield and armor at
-their grades, and its look (a bodysuit, or items shown in place of what it
-wears). Every edit is kept as a draft (in %LOCALAPPDATA%\\swbfo_roster,
+game/items/bot_roster.ini (core/include/swbfo/core/bot_roster.h): each side's
+named loadouts (weapons, shield and armor at their grades, and a look: a
+bodysuit, or items shown in place of what's worn), and every bot of every
+side, written out: its name, its body (as a player's in the character
+creator) and its five loadouts, each one of the named loadouts with what
+it has of its own, or its own alone. Every edit is kept as a draft (in %LOCALAPPDATA%\\swbfo_roster,
 outside the repository) and checked through the game's own code
 (swbfo_roster, server/roster_tool.cpp), which also says what each loadout
 shows (its worn models).
@@ -250,8 +251,13 @@ class Editor:
 
     def committed(self, blob, text):
         if self._committed[0] != blob:
-            self._committed = (blob, rosterfile.parse(text))
+            self._committed = (blob, rosterfile.parse(text, self.slot_of))
         return self._committed[1]
+
+    def slot_of(self, item_id):
+        """An item's worn slot, from the catalog (for reading the roster's old
+        form, which wrote armor as a list)."""
+        return ((self.catalog().get("items") or {}).get("wearables", {}).get(item_id) or {}).get("slot")
 
     def item_namer(self, dump):
         items = (dump or {}).get("items") or {}
@@ -279,32 +285,42 @@ class Editor:
                              "error": dump.get("error")}
         return self._catalog
 
+    def draft(self):
+        """The draft, its model in today's shape (one saved by an older editor
+        isn't)."""
+        d = read_draft()
+        if d and isinstance(d.get("model"), dict):
+            rosterfile.upgrade(d["model"], self.slot_of)
+        return d
+
     def state(self, with_model=True):
         head, blob, text = head_roster()
         committed = self.committed(blob, text)
-        draft = read_draft()
+        draft = self.draft()
         out = {"head": head, "blob": blob, "exe": self.checker.exe, "is_draft": bool(draft)}
         if draft:
             model = draft["model"]
             dtext = rosterfile.serialize(model)
             dump = self.checker.dump(dtext)
-            changes, changed = describing.describe(committed, model, self.item_namer(dump))
+            changes, changed, changed_kits = describing.describe(committed, model, self.item_namer(dump))
             out.update(draft_base=draft.get("base_blob"), stale=draft.get("base_blob") != blob, same=dtext == text,
-                       changes=changes, changed=changed)
+                       changes=changes, changed=changed, changed_kits=changed_kits)
         else:
             model = committed
-            dump = self.checker.dump(text)
-            out.update(stale=False, same=True, changes=[], changed={})
+            # (as written today: a commit from before named loadouts, read
+            # through the old keys, checks as the game would read it now)
+            dump = self.checker.dump(rosterfile.serialize(model))
+            out.update(stale=False, same=True, changes=[], changed={}, changed_kits={})
         out.update(problems=dump.get("problems") or [], error=dump.get("error"), worn=dump.get("worn") or {})
-        pics, jobs = pictures.plan(model, dump)
+        pics, kit_pics, jobs = pictures.plan(model, dump)
         pictures.request(jobs)
-        out.update(pics=pics, missing=sorted(jobs), pictures_why=pictures.why)
+        out.update(pics=pics, kit_pics=kit_pics, missing=sorted(jobs), pictures_why=pictures.why)
         if with_model:
             out["model"] = model
         return out
 
     def save(self, model, base_blob=None):
-        clean(model)
+        rosterfile.upgrade(clean(model), self.slot_of)
         with self.lock:
             head, blob, text = head_roster()
             prior = read_draft()
@@ -329,7 +345,7 @@ class Editor:
 
     def commit(self, message, force):
         with self.lock:
-            draft = read_draft()
+            draft = self.draft()
             if not draft:
                 raise Refused("there's no draft to commit")
             text = rosterfile.serialize(draft["model"])
@@ -340,7 +356,7 @@ class Editor:
                 raise Refused("fix the draft's problems first (%d)" % len(dump["problems"]))
             if not message.strip():
                 head, blob, committed = head_roster()
-                changes, _ = describing.describe(self.committed(blob, committed), draft["model"], self.item_namer(dump))
+                changes = describing.describe(self.committed(blob, committed), draft["model"], self.item_namer(dump))[0]
                 message = describing.commit_message(changes)
             sha = commit_roster(text, message.strip() + "\n", draft.get("base_blob"), force)
             os.remove(DRAFT)
@@ -351,7 +367,7 @@ class Editor:
     def version(self, sha):
         if not all(c in "0123456789abcdef" for c in sha) or not 7 <= len(sha) <= 40:
             raise Refused("not a commit")
-        return rosterfile.parse(lf(git_bytes("show", "%s:%s" % (sha, REL))).decode("utf-8"))
+        return rosterfile.parse(lf(git_bytes("show", "%s:%s" % (sha, REL))).decode("utf-8"), self.slot_of)
 
 
 def make_handler(editor, port, token):
@@ -502,9 +518,9 @@ class Pictures:
         self.why = None  # why nothing is drawn, if it can't be
 
     @staticmethod
-    def key(lo, bot, worn, appearance):
-        if lo.get("suit"):
-            return lo["suit"]
+    def key(suit, bot, worn, appearance):
+        if suit:
+            return suit
         h = hashlib.sha1("|".join([bot.get("species") or "human", bot.get("gender") or "male", appearance or "",
                                    worn or ""]).encode("utf-8")).hexdigest()[:20]
         return "look_" + h
@@ -514,9 +530,10 @@ class Pictures:
         return os.path.isfile(os.path.join(THUMBS, key + ".png"))
 
     def plan(self, model, dump):
-        """{bot name: [each loadout's picture]}, and the jobs for those not drawn."""
+        """{bot name: [each loadout's picture]}, {faction: {named loadout: its
+        picture (on a human man)}}, and the jobs for those not drawn."""
         worn, looks = dump.get("worn") or {}, dump.get("appearance") or {}
-        pics, jobs = {}, {}
+        pics, kit_pics, jobs = {}, {}, {}
         for side in model.get("sides") or []:
             for b in side.get("bots") or []:
                 ws = worn.get(b.get("name")) or []
@@ -526,15 +543,27 @@ class Pictures:
                     if not w:
                         row.append("")
                         continue
-                    k = self.key(lo, b, w, looks.get(b.get("name"), ""))
+                    suit_id = rosterfile.resolved(side, lo)[0]["suit"]["id"]
+                    k = self.key(suit_id, b, w, looks.get(b.get("name"), ""))
                     row.append(k)
                     if k not in jobs and not self.ready(k):
-                        suit = bool(lo.get("suit"))
+                        suit = bool(suit_id)
                         jobs[k] = {"species": "human" if suit else (b.get("species") or "human"),
                                    "gender": "male" if suit else (b.get("gender") or "male"),
                                    "appearance": "" if suit else looks.get(b.get("name"), ""), "worn": w}
                 pics[b.get("name")] = row
-        return pics, jobs
+            kit_worn = (dump.get("kit_worn") or {}).get(side.get("faction")) or {}
+            row = kit_pics.setdefault(side.get("faction"), {})
+            for k in side.get("kits") or []:
+                w = kit_worn.get(k.get("name")) or ""
+                if not w:
+                    continue
+                suit_id = rosterfile.resolve(k, None)["suit"]["id"]
+                key = self.key(suit_id, {}, w, "")
+                row[k.get("name")] = key
+                if key not in jobs and not self.ready(key):
+                    jobs[key] = {"species": "human", "gender": "male", "appearance": "", "worn": w}
+        return pics, kit_pics, jobs
 
     def request(self, jobs):
         """Queues what isn't drawn and starts the worker if it's needed."""

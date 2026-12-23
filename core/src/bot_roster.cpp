@@ -60,6 +60,63 @@ std::vector<std::string> entries(std::string_view s) {
 
 // --- Reading the file ---
 
+// What a [kit] or [loadout] writes about one slot.
+struct SlotText {
+    enum class Is : uint8_t {
+        unwritten,  // its named loadout's
+        item,       // `item`: its own (an empty id: none)
+        grade,      // its named loadout's item at item.grade
+    };
+    Is is = Is::unwritten;
+    BotItem item;
+};
+
+// A [kit] or [loadout] as it's written, slot by slot.
+struct LoadoutText {
+    std::array<SlotText, 3> weapons;
+    SlotText shield;
+    std::array<SlotText, worn_slots.size()> armor;
+    SlotText suit;
+    std::array<SlotText, worn_slots.size()> looks;
+};
+
+BotItem take(const SlotText& own, const BotItem& theirs) {
+    switch (own.is) {
+    case SlotText::Is::item:
+        return own.item;
+    case SlotText::Is::grade:
+        return {theirs.id, own.item.grade};
+    case SlotText::Is::unwritten:
+        break;
+    }
+    return theirs;
+}
+
+// `text` over `kit` (a named loadout's gear; nothing for one that stands
+// alone): its gear.
+void fill(BotLoadoutPlan& plan, const LoadoutText& text, const BotLoadoutPlan& kit) {
+    for (size_t i = 0; i < plan.weapons.size(); ++i) plan.weapons[i] = take(text.weapons[i], kit.weapons[i]);
+    plan.shield = take(text.shield, kit.shield);
+    for (size_t i = 0; i < plan.armor.size(); ++i) plan.armor[i] = take(text.armor[i], kit.armor[i]);
+    plan.suit = take(text.suit, {kit.suit}).id;
+    for (size_t i = 0; i < plan.looks.size(); ++i) plan.looks[i] = take(text.looks[i], {kit.looks[i]}).id;
+}
+
+// A worn slot by its key (Helmet ... Back), or -1.
+int worn_slot_index(std::string_view key) {
+    for (size_t i = 0; i < worn_slots.size(); ++i) {
+        if (same(key, worn_slots[i])) return int(i);
+    }
+    return -1;
+}
+
+int weapon_slot_index(std::string_view key) {
+    for (size_t i = 0; i < bot_weapon_slots.size(); ++i) {
+        if (same(key, bot_weapon_slots[i])) return int(i);
+    }
+    return -1;
+}
+
 struct Reader {
     std::string_view where;
     const Ini::Section* section = nullptr;
@@ -98,27 +155,56 @@ struct Reader {
         return *g;
     }
 
-    // "<id>" or "<id> <grade>"; "none" (or nothing): no item.
-    BotItem item(std::string_view key, std::string_view text) const {
-        const auto w = words(text);
-        if (w.empty() || (w.size() == 1 && same(w[0], "none"))) return {};
-        if (w.size() > 2) fail(std::format("{} = {}: an item id and its grade", key, text));
-        BotItem it{w[0], ItemGrade::standard};
-        if (w.size() == 2) {
-            const auto g = item_grade_from_name(w[1]);
-            if (!g) fail(std::format("{}: no grade {} (Flawed, Standard, Fine, Exceptional, Legendary)", key, w[1]));
-            it.grade = *g;
-        }
-        return it;
+    ItemGrade grade(std::string_view key, std::string_view text) const {
+        const auto g = item_grade_from_name(text);
+        if (!g) fail(std::format("{}: no grade {} (Flawed, Standard, Fine, Exceptional, Legendary)", key, text));
+        return *g;
     }
 
-    std::vector<BotItem> items(std::string_view key, std::string_view text) const {
-        std::vector<BotItem> out;
-        for (const std::string& e : entries(text)) {
-            BotItem it = item(key, e);
-            if (!it.id.empty()) out.push_back(std::move(it));
+    // A slot's value: "<id>" or "<id> <grade>" (its own item); "none" (or
+    // nothing): no item; a grade alone: its named loadout's item at it.
+    SlotText slot(std::string_view key, std::string_view text) const {
+        const auto w = words(text);
+        if (w.empty() || (w.size() == 1 && same(w[0], "none"))) return {SlotText::Is::item, {}};
+        if (w.size() == 1 && item_grade_from_name(w[0])) return {SlotText::Is::grade, {"", grade(key, w[0])}};
+        if (w.size() > 2) fail(std::format("{} = {}: an item id and its grade, none, or a grade alone", key, text));
+        return {SlotText::Is::item, {w[0], w.size() == 2 ? grade(key, w[1]) : ItemGrade::standard}};
+    }
+
+    // "<id>" or "none": an item with no grade (a bodysuit, a look).
+    SlotText bare(std::string_view key, std::string_view text) const {
+        const auto w = words(text);
+        if (w.empty() || (w.size() == 1 && same(w[0], "none"))) return {SlotText::Is::item, {}};
+        if (w.size() > 1) fail(std::format("{} = {}: an item id, or none", key, text));
+        return {SlotText::Is::item, {w[0], ItemGrade::standard}};
+    }
+
+    // A slot's key of a [kit] or [loadout] into `out`; false for any other key.
+    bool gear(LoadoutText& out, const std::string& key, std::string_view value) const {
+        if (const int w = weapon_slot_index(key); w >= 0) {
+            out.weapons[size_t(w)] = slot(key, value);
+        } else if (same(key, "Shield")) {
+            out.shield = slot(key, value);
+        } else if (const int a = worn_slot_index(key); a >= 0) {
+            out.armor[size_t(a)] = slot(key, value);
+        } else if (same(key, "Suit")) {
+            out.suit = bare(key, value);
+        } else if (same(key, "Look")) {
+            // "<slot> <id>, ...": what shows on each slot ("<slot> none": as worn).
+            for (const std::string& e : entries(value)) {
+                const auto w = words(e);
+                const int at = w.size() == 2 ? worn_slot_index(w[0]) : -1;
+                if (at < 0) fail(std::format("Look = ...{}...: a worn slot and what shows there, each (helmet armor_x_helmet)", e));
+                out.looks[size_t(at)] = bare(key, w[1]);
+            }
+        } else if (same(key, "Weapons")) {
+            fail("Weapons: each weapon goes on its own key: Primary, Sidearm, Secondary");
+        } else if (same(key, "Armor")) {
+            fail("Armor: each piece goes on its slot's key: Helmet, Chest, Biceps, Bracers, Gloves, Belt, Leggings, Boots, Back");
+        } else {
+            return false;
         }
-        return out;
+        return true;
     }
 
     // "<name> <number>, ...".
@@ -159,12 +245,28 @@ const RosterSide* RosterDef::side(std::string_view faction) const {
     return nullptr;
 }
 
+const BotLoadoutPlan* RosterSide::kit(std::string_view name) const {
+    for (const BotLoadoutPlan& k : kits) {
+        if (k.name == name) return &k;
+    }
+    return nullptr;
+}
+
 RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
     const Ini ini = Ini::parse(text);
     RosterDef def;
     Reader rd{where};
     RosterSide* side = nullptr;
     RosterBot* bot = nullptr;
+    // What each named loadout and bot's loadout writes, slot by slot: their
+    // gear goes in once the whole file's read (a named loadout may come after
+    // a bot that has it).
+    struct Written {
+        size_t side, bot, loadout;  // bot == npos: the side's named loadout `loadout`
+        LoadoutText text;
+    };
+    constexpr size_t npos = size_t(-1);
+    std::vector<Written> written;
     const auto& sections = ini.sections();
     for (size_t si = 0; si < sections.size(); ++si) {
         const Ini::Section& sec = sections[si];
@@ -185,6 +287,21 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
                 } else if (same(k, "Fallback")) {
                     side->fallback = trim(v);
                 } else {
+                    rd.fail("no key " + k);
+                }
+            }
+        } else if (same(name, "kit")) {
+            if (side == nullptr) rd.fail("comes before any [side]: it belongs to the [side] above it");
+            rd.bot.clear();
+            bot = nullptr;  // (a [loadout] after it is no bot's)
+            Written& w = written.emplace_back(Written{def.sides.size() - 1, npos, side->kits.size(), {}});
+            BotLoadoutPlan& kit = side->kits.emplace_back();
+            for (const auto& [k, v] : sec.values) {
+                if (same(k, "Name")) {
+                    kit.name = trim(v);
+                } else if (same(k, "Weight")) {
+                    rd.fail("a named loadout has no Weight: each bot's loadout has its own");
+                } else if (!rd.gear(w.text, k, v)) {
                     rd.fail("no key " + k);
                 }
             }
@@ -218,34 +335,36 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
             }
         } else if (same(name, "loadout")) {
             if (bot == nullptr) rd.fail("comes before any [bot]: it belongs to the [bot] above it");
+            Written& w = written.emplace_back(
+                Written{def.sides.size() - 1, side->bots.size() - 1, bot->loadouts.size(), {}});
             BotLoadoutPlan& lo = bot->loadouts.emplace_back();
             for (const auto& [k, v] : sec.values) {
                 if (same(k, "Name")) {
                     lo.name = trim(v);
                 } else if (same(k, "Weight")) {
                     lo.weight = rd.integer(k, v);
-                } else if (same(k, "Weapons")) {
-                    const auto e = entries(v);
-                    if (e.size() != 3) rd.fail(std::format("Weapons = {}: three, primary, sidearm, secondary (none for none)", v));
-                    for (size_t i = 0; i < 3; ++i) lo.weapons[i] = rd.item(k, e[i]);
-                } else if (same(k, "Shield")) {
-                    lo.shield = rd.item(k, v);
-                } else if (same(k, "Armor")) {
-                    lo.armor = rd.items(k, v);
-                } else if (same(k, "Suit")) {
-                    lo.suit = trim(v);
-                    if (same(lo.suit, "none")) lo.suit.clear();
-                } else if (same(k, "Look")) {
-                    for (const std::string& e : entries(v)) {
-                        if (!e.empty()) lo.looks.push_back(e);
-                    }
-                } else {
+                } else if (!rd.gear(w.text, k, v)) {
                     rd.fail("no key " + k);
                 }
             }
         } else {
-            rd.fail("no section [" + name + "] in a roster (side, bot, loadout)");
+            rd.fail("no section [" + name + "] in a roster (side, kit, bot, loadout)");
         }
+    }
+    // The named loadouts' gear, then each bot's loadout's over its named one's.
+    static const BotLoadoutPlan nothing;
+    for (const Written& w : written) {
+        if (w.bot == npos) {
+            BotLoadoutPlan& kit = def.sides[w.side].kits[w.loadout];
+            fill(kit, w.text, nothing);
+        }
+    }
+    for (const Written& w : written) {
+        if (w.bot == npos) continue;
+        const RosterSide& s = def.sides[w.side];
+        BotLoadoutPlan& lo = def.sides[w.side].bots[w.bot].loadouts[w.loadout];
+        const BotLoadoutPlan* kit = s.kit(lo.name);
+        fill(lo, w.text, kit ? *kit : nothing);
     }
     return def;
 }
@@ -266,6 +385,116 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
         const auto ours = [&](const ItemDef& d) {
             return d.faction.empty() || d.faction == "neutral" || d.faction == s.faction;
         };
+        // A loadout's gear, said as `lw`'s. A bot's loadout with a named
+        // loadout's gear: only what it has of its own (what's the same is
+        // the named loadout's, said as its own).
+        const auto check_gear = [&](const std::string& lw, const BotLoadoutPlan& lo, const BotLoadoutPlan* kit) {
+            const auto theirs = [&](const BotItem& mine, const BotItem& kits) {
+                return kit != nullptr && mine == kits;
+            };
+            if (lo.weapons[0].id.empty() && !theirs(lo.weapons[0], kit ? kit->weapons[0] : BotItem{})) {
+                say(lw + " has no primary");
+            }
+            // A grade with nothing to be at (a grade alone on a slot its
+            // named loadout leaves empty).
+            const auto graded_nothing = [&](const BotItem& it, std::string_view slot, const BotItem& kits) {
+                if (it.id.empty() && it.grade != ItemGrade::standard && !theirs(it, kits)) {
+                    say(std::format("{}: its {} is {}, but it has no {}", lw, slot, item_grade_name(it.grade), slot));
+                }
+            };
+            for (size_t i = 0; i < 3; ++i) {
+                graded_nothing(lo.weapons[i], bot_weapon_slots[i], kit ? kit->weapons[i] : BotItem{});
+            }
+            graded_nothing(lo.shield, "shield", kit ? kit->shield : BotItem{});
+            for (size_t i = 0; i < worn_slots.size(); ++i) {
+                graded_nothing(lo.armor[i], worn_slots[i], kit ? kit->armor[i] : BotItem{});
+            }
+            if (catalog == nullptr) return;
+            for (size_t i = 0; i < 3; ++i) {
+                const std::string& id = lo.weapons[i].id;
+                const std::string_view slot = bot_weapon_slots[i];
+                if (id.empty() || (kit != nullptr && id == kit->weapons[i].id)) continue;
+                const ItemDef* d = catalog->find(id);
+                if (d == nullptr) {
+                    say(std::format("{}: its {} {} isn't in the catalog", lw, slot, id));
+                } else if (d->kind != ItemKind::weapon) {
+                    say(std::format("{}: its {} {} isn't a weapon", lw, slot, id));
+                } else if (!ours(*d)) {
+                    say(std::format("{}: its {} {} is the {}'s", lw, slot, id, d->faction));
+                } else if (d->slot != slot) {
+                    say(std::format("{}: its {} {} is a {}", lw, slot, id, d->slot));
+                } else if (i == 0) {
+                    // What a bot can't fire: a weapon to charge (held down,
+                    // it never lets go) or a flamer (in reach only).
+                    const WeaponDef wd = catalog->resolve_weapon(*d);
+                    if (wd.max_pressed_time > 0) {
+                        say(std::format("{}: its primary {} has to be charged, and bots can't", lw, id));
+                    }
+                    if (d->archetype == WeaponArchetype::flamer || d->archetype == WeaponArchetype::beam_cannon) {
+                        say(std::format("{}: its primary {} reaches too short for a bot's", lw, id));
+                    }
+                } else if (i == 2 && d->archetype != WeaponArchetype::grenade &&
+                           d->archetype != WeaponArchetype::placed && d->archetype != WeaponArchetype::utility) {
+                    // (A tactical shot, a wrist rocket's say: bug report 105.)
+                    say(std::format("{}: its secondary {} isn't a grenade, a mine or a tactical shot, all a bot uses",
+                                    lw, id));
+                }
+            }
+            if (!lo.shield.id.empty() && !(kit != nullptr && lo.shield.id == kit->shield.id)) {
+                const ItemDef* d = catalog->find(lo.shield.id);
+                if (d == nullptr || d->kind != ItemKind::deflector_shield) {
+                    say(std::format("{}: its Shield {} isn't a deflector shield", lw, lo.shield.id));
+                } else if (!ours(*d)) {
+                    say(std::format("{}: its Shield {} is the {}'s", lw, lo.shield.id, d->faction));
+                }
+            }
+            for (size_t i = 0; i < worn_slots.size(); ++i) {
+                const std::string& id = lo.armor[i].id;
+                if (id.empty() || (kit != nullptr && id == kit->armor[i].id)) continue;
+                const ItemDef* d = catalog->find(id);
+                if (d == nullptr) {
+                    say(std::format("{}: {} isn't in the catalog", lw, id));
+                } else if (!is_worn_slot(d->slot) || !item_fits_slot(*d, d->slot, false)) {
+                    say(std::format("{}: {} isn't something to wear", lw, id));
+                } else if (!ours(*d)) {
+                    say(std::format("{}: {} is the {}'s", lw, id, d->faction));
+                } else if (d->slot != worn_slots[i]) {
+                    say(std::format("{}: its {} {} goes on the {}", lw, worn_slots[i], id, d->slot));
+                }
+            }
+            if (!lo.suit.empty() && !(kit != nullptr && lo.suit == kit->suit)) {
+                const ItemDef* d = catalog->find(lo.suit);
+                if (d == nullptr || d->kind != ItemKind::bodysuit || d->slot != full_body_slot) {
+                    say(std::format("{}: {} isn't a bodysuit in the catalog", lw, lo.suit));
+                } else if (!ours(*d)) {
+                    say(std::format("{}: {} is the {}'s bodysuit", lw, lo.suit, d->faction));
+                }
+            }
+            for (size_t i = 0; i < worn_slots.size(); ++i) {
+                const std::string& id = lo.looks[i];
+                if (id.empty() || (kit != nullptr && id == kit->looks[i])) continue;
+                const ItemDef* d = catalog->find(id);
+                if (d == nullptr) {
+                    say(std::format("{}: its look {} isn't in the catalog", lw, id));
+                } else if (!is_worn_slot(d->slot) || !item_fits_slot(*d, d->slot, true)) {
+                    say(std::format("{}: {} can't be shown as a look", lw, id));
+                } else if (!ours(*d)) {
+                    say(std::format("{}: its look {} is the {}'s", lw, id, d->faction));
+                } else if (d->slot != worn_slots[i]) {
+                    say(std::format("{}: its {} look {} goes on the {}", lw, worn_slots[i], id, d->slot));
+                }
+            }
+        };
+        // Its named loadouts, each by its name.
+        std::set<std::string> kit_names;
+        for (const BotLoadoutPlan& k : s.kits) {
+            const std::string kw = std::format("the {} loadout ({})", k.name, who);
+            if (k.name.empty()) say(who + ": a named loadout with no Name");
+            if (!k.name.empty() && !kit_names.insert(k.name).second) {
+                say(std::format("{}: two of its named loadouts are called {}", who, k.name));
+            }
+            check_gear(kw, k, nullptr);
+        }
         for (const RosterBot& b : s.bots) {
             const std::string what = b.name.empty() ? who + ": a bot with no Name" : std::format("{} ({})", b.name, who);
             if (b.name.empty()) say(what);
@@ -295,80 +524,7 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
                 if (lo.weight < 0 || lo.weight > max_loadout_weight) {
                     say(std::format("{}: Weight runs 0..{}", lw, max_loadout_weight));
                 }
-                constexpr const char* slots[] = {"primary", "sidearm", "secondary"};
-                if (lo.weapons[0].id.empty()) say(lw + " has no primary");
-                if (catalog == nullptr) continue;
-                for (size_t i = 0; i < 3; ++i) {
-                    const std::string& id = lo.weapons[i].id;
-                    if (id.empty()) continue;
-                    const ItemDef* d = catalog->find(id);
-                    if (d == nullptr) {
-                        say(std::format("{}: its {} {} isn't in the catalog", lw, slots[i], id));
-                    } else if (d->kind != ItemKind::weapon) {
-                        say(std::format("{}: its {} {} isn't a weapon", lw, slots[i], id));
-                    } else if (!ours(*d)) {
-                        say(std::format("{}: its {} {} is the {}'s", lw, slots[i], id, d->faction));
-                    } else if (d->slot != slots[i]) {
-                        say(std::format("{}: its {} {} is a {}", lw, slots[i], id, d->slot));
-                    } else if (i == 0) {
-                        // What a bot can't fire: a weapon to charge (held down,
-                        // it never lets go) or a flamer (in reach only).
-                        const WeaponDef wd = catalog->resolve_weapon(*d);
-                        if (wd.max_pressed_time > 0) {
-                            say(std::format("{}: its primary {} has to be charged, and bots can't", lw, id));
-                        }
-                        if (d->archetype == WeaponArchetype::flamer || d->archetype == WeaponArchetype::beam_cannon) {
-                            say(std::format("{}: its primary {} reaches too short for a bot's", lw, id));
-                        }
-                    } else if (i == 2 && d->archetype != WeaponArchetype::grenade &&
-                               d->archetype != WeaponArchetype::placed && d->archetype != WeaponArchetype::utility) {
-                        // (A tactical shot, a wrist rocket's say: bug report 105.)
-                        say(std::format("{}: its secondary {} isn't a grenade, a mine or a tactical shot, all a bot uses",
-                                        lw, id));
-                    }
-                }
-                if (!lo.shield.id.empty()) {
-                    const ItemDef* d = catalog->find(lo.shield.id);
-                    if (d == nullptr || d->kind != ItemKind::deflector_shield) {
-                        say(std::format("{}: its Shield {} isn't a deflector shield", lw, lo.shield.id));
-                    } else if (!ours(*d)) {
-                        say(std::format("{}: its Shield {} is the {}'s", lw, lo.shield.id, d->faction));
-                    }
-                }
-                std::set<std::string> gear_slots;
-                for (const BotItem& piece : lo.armor) {
-                    const ItemDef* d = catalog->find(piece.id);
-                    if (d == nullptr) {
-                        say(std::format("{}: {} isn't in the catalog", lw, piece.id));
-                    } else if (!is_worn_slot(d->slot) || !item_fits_slot(*d, d->slot, false)) {
-                        say(std::format("{}: {} isn't something to wear", lw, piece.id));
-                    } else if (!ours(*d)) {
-                        say(std::format("{}: {} is the {}'s", lw, piece.id, d->faction));
-                    } else if (!gear_slots.insert(d->slot).second) {
-                        say(std::format("{}: two pieces on its {} ({} and another)", lw, d->slot, piece.id));
-                    }
-                }
-                if (!lo.suit.empty()) {
-                    const ItemDef* d = catalog->find(lo.suit);
-                    if (d == nullptr || d->kind != ItemKind::bodysuit || d->slot != full_body_slot) {
-                        say(std::format("{}: {} isn't a bodysuit in the catalog", lw, lo.suit));
-                    } else if (!ours(*d)) {
-                        say(std::format("{}: {} is the {}'s bodysuit", lw, lo.suit, d->faction));
-                    }
-                }
-                std::set<std::string> look_slots;
-                for (const std::string& id : lo.looks) {
-                    const ItemDef* d = catalog->find(id);
-                    if (d == nullptr) {
-                        say(std::format("{}: its look {} isn't in the catalog", lw, id));
-                    } else if (!is_worn_slot(d->slot) || !item_fits_slot(*d, d->slot, true)) {
-                        say(std::format("{}: {} can't be shown as a look", lw, id));
-                    } else if (!ours(*d)) {
-                        say(std::format("{}: its look {} is the {}'s", lw, id, d->faction));
-                    } else if (!look_slots.insert(d->slot).second) {
-                        say(std::format("{}: two looks on its {} ({} and another)", lw, d->slot, id));
-                    }
-                }
+                check_gear(lw, lo, lo.name.empty() ? nullptr : s.kit(lo.name));
             }
         }
     }

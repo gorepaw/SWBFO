@@ -1,5 +1,6 @@
 // The bot roster file (game/items/bot_roster.ini): read, checked, built, and
 // drafted from.
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -52,11 +53,18 @@ std::string without_cr(std::string s) {
 constexpr std::string_view loadout_text = R"(
 [loadout]
 Name = Rifleman
-Weapons = wp_bf2_all_rifle Fine, wp_pistol_dl44, wp_grenade_thermal
+Primary = wp_bf2_all_rifle Fine
+Sidearm = wp_pistol_dl44
+Secondary = wp_grenade_thermal
 Shield = psg_mark1 Exceptional
-Armor = armor_rebel_battle_helmet, armor_rebel_battle_chest Flawed
+Helmet = armor_rebel_battle_helmet
+Chest = armor_rebel_battle_chest Flawed
 Suit = suit_all_pilot
 )";
+
+size_t slot_of(std::string_view slot) {
+    return size_t(std::find(worn_slots.begin(), worn_slots.end(), slot) - worn_slots.begin());
+}
 
 // Every side, one bot each (the Rebellion's two), five loadouts apiece.
 std::string small_roster(const std::string& rebel_extra = "") {
@@ -128,11 +136,13 @@ int run() {
         CHECK(b.body.colors.size() == 2 && b.body.colors[1].second == 2);
         CHECK(!b.every_battle && def.sides[0].bots[1].every_battle);
         const BotLoadoutPlan& lo = b.loadouts[0];
-        CHECK(lo.name == "Rifleman" && lo.suit == "suit_all_pilot" && lo.looks.empty());
+        CHECK(lo.name == "Rifleman" && lo.suit == "suit_all_pilot" && lo.looks == decltype(lo.looks){});
         CHECK(lo.weapons[0] == (BotItem{"wp_bf2_all_rifle", ItemGrade::fine}));
         CHECK(lo.weapons[1] == (BotItem{"wp_pistol_dl44", ItemGrade::standard}));
         CHECK(lo.shield == (BotItem{"psg_mark1", ItemGrade::exceptional}));
-        CHECK(lo.armor.size() == 2 && lo.armor[1] == (BotItem{"armor_rebel_battle_chest", ItemGrade::flawed}));
+        CHECK(lo.armor[slot_of("helmet")] == (BotItem{"armor_rebel_battle_helmet", ItemGrade::standard}));
+        CHECK(lo.armor[slot_of("chest")] == (BotItem{"armor_rebel_battle_chest", ItemGrade::flawed}));
+        CHECK(lo.armor[slot_of("boots")].id.empty() && lo.armor[slot_of("back")].id.empty());
         CHECK(bot_appearance_json(b.body) ==
               R"({"height":0.4,"sliders":{"muscle":0.7,"jaw":0.2},"colors":{"index_color_skin":3,"index_style_beard":2},"hair":"hum_m_hair_s04"})");
 
@@ -175,13 +185,13 @@ int run() {
             return d == nullptr ? std::string("?") : d->model_path.substr(0, d->model_path.find("{g}"));
         };
         CHECK(armored.find(stem("armor_rebel_battle_helmet")) != std::string::npos);
-        bare.plans[0].looks = {"armor_composite_helmet"};
+        bare.plans[0].looks[slot_of("helmet")] = "armor_composite_helmet";
         const std::string shown = build_bot_loadouts(bare, &catalog).worn[0];
         CHECK(shown.find(stem("armor_composite_helmet")) != std::string::npos);
         CHECK(shown.find(stem("armor_rebel_battle_helmet")) == std::string::npos);
         // Nothing worn at all: plain clothes, as a player's.
-        bare.plans[0].armor.clear();
-        bare.plans[0].looks.clear();
+        bare.plans[0].armor = {};
+        bare.plans[0].looks = {};
         CHECK(build_bot_loadouts(bare, &catalog).worn[0] == plain_clothes(catalog, Species::human, Gender::male));
         // With no catalog: named, in its side's soldier's look.
         const BotLoadouts named = build_bot_loadouts(e, nullptr);
@@ -225,13 +235,21 @@ int run() {
     CHECK(throws("[side]\nFaction = empire\n[bot]\nHeight = tall\n"));     // not a number
     CHECK(throws("[side]\nFaction = empire\n[bot]\nSpecies = gundark\n"));  // no such species
     CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nShield = psg_mark1 Shiny\n"));  // no such grade
-    CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nWeapons = a, b\n"));  // three weapons, always
+    CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nWeapons = a, b, c\n"));  // a key a weapon
+    CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nArmor = armor_x_helmet\n"));  // a key a slot
+    CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nLook = armor_x_helmet\n"));  // a look on its slot
+    CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nLook = tail armor_x_tail\n"));  // a worn slot's
+    CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nSuit = suit_x Fine\n"));  // no grade on a suit
+    CHECK(throws("[side]\nFaction = empire\n[bot]\n[loadout]\nPrimary = a Fine Fine\n"));
     CHECK(throws("[side]\nFaction = empire\nBots = 250\n"));               // no such key
-    CHECK(throws("[kit]\n"));                                              // no such section
+    CHECK(throws("[kit]\nName = x\n"));                                   // a named loadout outside a side
+    CHECK(throws("[side]\nFaction = empire\n[kit]\nWeight = 60\n"));      // a bot's loadout's, not a named one's
+    CHECK(throws("[side]\nFaction = empire\n[kit]\n[loadout]\n"));        // a loadout after a named one: no bot's
+    CHECK(throws("[side]\nFaction = empire\n[pool]\n"));                   // no such section
     CHECK(!throws(small_roster()));
     {
         const RosterDef def = parse_bot_roster(
-            "[side]\nFaction = empire\n[bot]\nName = x\n[loadout]\nWeapons = wp_a, none, none\nSuit = none\n");
+            "[side]\nFaction = empire\n[bot]\nName = x\n[loadout]\nPrimary = wp_a\nSidearm = none\nSuit = none\n");
         const BotLoadoutPlan& lo = def.sides[0].bots[0].loadouts[0];
         CHECK(lo.weapons[0].id == "wp_a" && lo.weapons[1].id.empty() && lo.weapons[2].id.empty() && lo.suit.empty());
         CHECK(def.sides[0].bots[0].mark == 0);
@@ -258,8 +276,9 @@ int run() {
         lo.weapons[0].id = "wp_pistol_dl44";            // a sidearm in the primary's place
         lo.weapons[2].id = "wp_bf2_imp_thermal";        // the Empire's
         lo.suit = "armor_rebel_battle_helmet";          // not a bodysuit
-        lo.armor.push_back({"armor_padded_helmet", ItemGrade::standard});  // a second helmet
-        lo.looks = {"wp_bf2_all_rifle"};                // nothing to show
+        lo.armor[slot_of("chest")] = {"armor_padded_helmet", ItemGrade::standard};  // a helmet on its chest
+        lo.armor[slot_of("back")].grade = ItemGrade::fine;  // a grade on nothing
+        lo.looks[slot_of("helmet")] = "wp_bf2_all_rifle";  // nothing to show
         BotLoadoutPlan& other = rebels.bots[0].loadouts[1];
         other.weapons[0].id.clear();                    // no primary
         other.suit = "suit_imp_scout_trooper";          // the Empire's bodysuit
@@ -273,13 +292,97 @@ int run() {
         CHECK(says(problems, "its primary wp_pistol_dl44 is a sidearm"));
         CHECK(says(problems, "wp_bf2_imp_thermal is the empire's"));
         CHECK(says(problems, "armor_rebel_battle_helmet isn't a bodysuit"));
-        CHECK(says(problems, "two pieces on its helmet"));
+        CHECK(says(problems, "its chest armor_padded_helmet goes on the helmet"));
+        CHECK(says(problems, "its back is Fine, but it has no back"));
         CHECK(says(problems, "wp_bf2_all_rifle can't be shown as a look"));
         CHECK(says(problems, "loadout 2 (Rifleman) has no primary"));
         CHECK(says(problems, "suit_imp_scout_trooper is the empire's bodysuit"));
         RosterDef missing = parse_bot_roster(small_roster());
         missing.sides.pop_back();
         CHECK(says(check_bot_roster(missing, nullptr), "no [side] for separatists"));
+    }
+
+    // Named loadouts: a bot's loadout named as one has its gear, but for what
+    // it writes itself (an item, none, or a grade alone), wherever in its
+    // side the named one is written; any other name has only its own.
+    {
+        const std::string text = R"(
+[side]
+Faction = rebellion
+Fallback = x.gltf
+[bot]
+Name = Early
+[loadout]
+Name = Rifleman
+Weight = 60
+Primary = Fine
+Sidearm = none
+Boots = armor_rebel_assault_boots Exceptional
+Suit = none
+Look = helmet armor_composite_helmet, boots none
+[loadout]
+Name = Own
+Primary = wp_bf2_all_rifle
+[kit]
+Name = Rifleman
+Primary = wp_bf2_all_rifle
+Sidearm = wp_pistol_dl44 Fine
+Secondary = wp_grenade_thermal
+Shield = psg_mark1
+Helmet = armor_rebel_battle_helmet
+Boots = armor_rebel_battle_boots
+Suit = suit_all_pilot
+Look = boots armor_rebel_assault_boots
+[bot]
+Name = Late
+[loadout]
+Name = Rifleman
+)";
+        const RosterDef def = parse_bot_roster(text);
+        const RosterSide& s = def.sides[0];
+        CHECK(s.kits.size() == 1 && s.kit("Rifleman") == &s.kits[0] && s.kit("rifleman") == nullptr);
+        const BotLoadoutPlan& kit = s.kits[0];
+        CHECK(kit.weapons[1] == (BotItem{"wp_pistol_dl44", ItemGrade::fine}) && kit.suit == "suit_all_pilot");
+        CHECK(kit.armor[slot_of("helmet")].id == "armor_rebel_battle_helmet" && kit.armor[slot_of("chest")].id.empty());
+        // All its named loadout's.
+        const BotLoadoutPlan& late = s.bots[1].loadouts[0];
+        CHECK(late.name == "Rifleman" && late.weight == default_loadout_weight);
+        CHECK(late.weapons == kit.weapons && late.shield == kit.shield && late.armor == kit.armor &&
+              late.suit == kit.suit && late.looks == kit.looks);
+        // Some of its own.
+        const BotLoadoutPlan& early = s.bots[0].loadouts[0];
+        CHECK(early.weight == 60);
+        CHECK(early.weapons[0] == (BotItem{"wp_bf2_all_rifle", ItemGrade::fine}));  // its grade, their rifle
+        CHECK(early.weapons[1].id.empty());                                        // none
+        CHECK(early.weapons[2] == kit.weapons[2] && early.shield == kit.shield);
+        CHECK(early.armor[slot_of("helmet")] == kit.armor[slot_of("helmet")]);
+        CHECK(early.armor[slot_of("boots")] == (BotItem{"armor_rebel_assault_boots", ItemGrade::exceptional}));
+        CHECK(early.suit.empty());
+        CHECK(early.looks[slot_of("helmet")] == "armor_composite_helmet" && early.looks[slot_of("boots")].empty());
+        // No named loadout of its name: only its own.
+        const BotLoadoutPlan& own = s.bots[0].loadouts[1];
+        CHECK(own.weapons[0].id == "wp_bf2_all_rifle" && own.weapons[1].id.empty() && own.shield.id.empty());
+        CHECK(own.armor == decltype(own.armor){} && own.suit.empty());
+        // Built as written.
+        CHECK(build_bot_roster(def)[1].plans[0] == late);
+
+        // A named loadout's problem is said once, as its own; a bot's own
+        // gear's as the bot's.
+        std::string broken = text;
+        broken.replace(broken.find("Primary = wp_bf2_all_rifle\nSidearm = wp_pistol_dl44"), 26, "Primary = wp_pistol_dl44  ");
+        broken.replace(broken.find("Name = Own\nPrimary = wp_bf2_all_rifle"), 37, "Name = Own\nBack = Fine\nPrimary = none");
+        broken += "Helmet = armor_rebel_battle_boots\n[kit]\nName = Rifleman\n[kit]\nPrimary = wp_bf2_all_rifle\n";
+        const RosterDef bad = parse_bot_roster(broken);
+        const auto problems = check_bot_roster(bad, &catalog);
+        CHECK(says(problems, "the Rifleman loadout (rebellion): its primary wp_pistol_dl44 is a sidearm"));
+        for (const std::string& p : problems) CHECK(p.find("loadout 1 (Rifleman): its primary") == std::string::npos);
+        CHECK(says(problems, "Early (rebellion), loadout 2 (Own) has no primary"));
+        CHECK(says(problems, "Early (rebellion), loadout 2 (Own): its back is Fine, but it has no back"));
+        CHECK(says(problems, "Late (rebellion), loadout 1 (Rifleman): its helmet armor_rebel_battle_boots goes on the boots"));
+        CHECK(says(problems, "rebellion: two of its named loadouts are called Rifleman"));
+        CHECK(says(problems, "rebellion: a named loadout with no Name"));
+        // (Early's loadout 1 has a primary: the named loadout's, at Fine.)
+        for (const std::string& p : problems) CHECK(p.find("loadout 1 (Rifleman) has no primary") == std::string::npos);
     }
 
     return swbfo::test::finish("roster_test");

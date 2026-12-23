@@ -1,13 +1,17 @@
 """What changed between two roster models (rosterfile's), in plain words: a
-clause per change for the page and the commit message, and which bots
-changed (for the page to mark them).
+clause per change for the page and the commit message, which bots changed
+and which named loadouts (for the page to mark them).
 
-A change to one bot names it ("Kell Varo's Rifleman carries the DLT-19 in
-place of the A280"); the same change across many bots is said once, with
-how many ("52 loadouts of 40 Empire bots carry the DLT-19 in place of the
-E-11").
+A change to a named loadout is said once, as its own ("the Empire's
+Stormtrooper loadout carries the DLT-19 in place of the E-11"), not again for
+each bot's loadout that has it. A change to one bot names it ("Kell Varo's
+Rifleman has its primary at Fine"); the same change across many bots is said
+once, with how many ("52 loadouts of 40 Empire bots carry the DLT-19 in place
+of the E-11").
 """
 from collections import OrderedDict
+
+import rosterfile as rf
 
 FACTION_NAMES = {"rebellion": "the Rebellion", "empire": "the Empire", "republic": "the Republic",
                  "separatists": "the Separatists"}
@@ -58,12 +62,8 @@ def _entries(b):
     out = {("species",): b.get("species")}
     for i, lo in enumerate(b.get("loadouts") or []):
         out[(i, "name")] = lo.get("name")
-        out[(i, "suit")] = lo.get("suit")
-        for j, w in enumerate(lo.get("weapons") or []):
-            out[(i, "w", j)] = w.get("id")
-        out[(i, "shield")] = (lo.get("shield") or {}).get("id")
-        out[(i, "armor")] = tuple(sorted(a.get("id") or "" for a in lo.get("armor") or []))
-        out[(i, "looks")] = tuple(sorted(lo.get("looks") or []))
+        for slot, e in (lo.get("own") or {}).items():
+            out[(i, slot)] = (e.get("id"), e.get("grade"))
     return out
 
 
@@ -76,39 +76,41 @@ def _alike(x, y):
 RENAMED_AT = 0.6  # a gone and a new bot this alike are one bot renamed
 
 
-def _loadout_diffs(a, b, item):
-    """What changed in one loadout: (kind, *what) tuples."""
+def _gear_diffs(a, b):
+    """What changed in a loadout's gear (two rosterfile.resolve results):
+    (kind, *what) tuples."""
     out = []
-    if a.get("name") != b.get("name"):
-        out.append(("renamed", a.get("name"), b.get("name")))
-    if a.get("weight", 10) != b.get("weight", 10):
-        out.append(("weight", a.get("weight", 10), b.get("weight", 10)))
-    slots = ("primary", "sidearm", "secondary")
-    aw, bw = a.get("weapons") or [{}] * 3, b.get("weapons") or [{}] * 3
-    for i in range(3):
-        x, y = aw[i] if i < len(aw) else {}, bw[i] if i < len(bw) else {}
-        if x.get("id") != y.get("id"):
-            out.append(("weapon", slots[i], x.get("id") or "", y.get("id") or "", y.get("grade") or ""))
-        elif x.get("id") and _grade(x.get("grade")) != _grade(y.get("grade")):
-            out.append(("grade", x["id"], _grade(x.get("grade")), _grade(y.get("grade"))))
-    x, y = a.get("shield") or {}, b.get("shield") or {}
-    if x.get("id") != y.get("id"):
-        out.append(("shield", x.get("id") or "", y.get("id") or "", y.get("grade") or ""))
-    elif x.get("id") and _grade(x.get("grade")) != _grade(y.get("grade")):
-        out.append(("grade", x["id"], _grade(x.get("grade")), _grade(y.get("grade"))))
-    old = {p["id"]: _grade(p.get("grade")) for p in a.get("armor") or [] if p.get("id")}
-    new = {p["id"]: _grade(p.get("grade")) for p in b.get("armor") or [] if p.get("id")}
-    for pid in new:
-        if pid not in old:
-            out.append(("armor+", pid, "" if new[pid] == "Standard" else new[pid]))
-        elif old[pid] != new[pid]:
-            out.append(("grade", pid, old[pid], new[pid]))
-    out += [("armor-", pid) for pid in old if pid not in new]
-    if (a.get("suit") or "") != (b.get("suit") or ""):
-        out.append(("suit", a.get("suit") or "", b.get("suit") or ""))
-    ol, nl = a.get("looks") or [], b.get("looks") or []
-    out += [("look+", x) for x in nl if x not in ol]
-    out += [("look-", x) for x in ol if x not in nl]
+    for slot in rf.WEAPON_SLOTS:
+        x, y = a[slot], b[slot]
+        if x["id"] != y["id"]:
+            out.append(("weapon", slot, x["id"], y["id"], y["grade"]))
+        elif x["id"] and _grade(x["grade"]) != _grade(y["grade"]):
+            out.append(("grade", x["id"], _grade(x["grade"]), _grade(y["grade"])))
+    x, y = a["shield"], b["shield"]
+    if x["id"] != y["id"]:
+        out.append(("shield", x["id"], y["id"], y["grade"]))
+    elif x["id"] and _grade(x["grade"]) != _grade(y["grade"]):
+        out.append(("grade", x["id"], _grade(x["grade"]), _grade(y["grade"])))
+    for slot in rf.WORN_SLOTS:
+        x, y = a[slot], b[slot]
+        if x["id"] != y["id"]:
+            if not x["id"]:
+                out.append(("armor+", y["id"], y["grade"]))
+            elif not y["id"]:
+                out.append(("armor-", x["id"]))
+            else:
+                out.append(("armor", x["id"], y["id"], y["grade"]))
+        elif x["id"] and _grade(x["grade"]) != _grade(y["grade"]):
+            out.append(("grade", x["id"], _grade(x["grade"]), _grade(y["grade"])))
+    if a["suit"]["id"] != b["suit"]["id"]:
+        out.append(("suit", a["suit"]["id"], b["suit"]["id"]))
+    for slot in rf.LOOKS:
+        x, y = a[slot]["id"], b[slot]["id"]
+        if x != y:
+            if y:
+                out.append(("look+", y))
+            if x:
+                out.append(("look-", x))
     return out
 
 
@@ -123,6 +125,8 @@ def _phrase(d, item, many=False):
         return "%s %s (was %s)" % (v("weighs", "weigh"), d[2], d[1])
     if kind == "renamed":
         return "%s %s (was %s)" % (v("is called", "are called"), d[2] or "nothing", d[1] or "nothing")
+    if kind == "kit":
+        return "%s the %s now (%s the %s)" % (v("is", "are"), d[2], v("was", "were"), d[1] or "nothing")
     if kind == "weapon":
         _, slot, a, b, g = d
         if not b:
@@ -142,6 +146,8 @@ def _phrase(d, item, many=False):
         return "%s %s" % (v("wears", "wear"), graded(d[1], d[2]))
     if kind == "armor-":
         return "no longer %s the %s" % (v("wears", "wear"), item(d[1]))
+    if kind == "armor":
+        return "%s %s in place of the %s" % (v("wears", "wear"), graded(d[2], d[3]), item(d[1]))
     if kind == "suit":
         _, a, b = d
         if not b:
@@ -154,10 +160,79 @@ def _phrase(d, item, many=False):
     return str(d)
 
 
+def _kit_renames(o, s):
+    """{old name: new name} of the side's named loadouts renamed: one gone and
+    one new with the same gear, or most of the bots' loadouts that had the gone
+    one now naming the new one (a few may have been given others since)."""
+    old_names = [k.get("name") for k in o.get("kits") or []]
+    new_names = [k.get("name") for k in s.get("kits") or []]
+    gone = [n for n in old_names if n not in new_names]
+    added = [n for n in new_names if n not in old_names]
+    out = {}
+    for g in gone:
+        og = rf.kit_of(o, g)
+        for n in added:
+            if n not in out.values() and (og.get("own") or {}) == (rf.kit_of(s, n).get("own") or {}):
+                out[g] = n
+                break
+    ob = {b.get("name"): b for b in o.get("bots") or []}
+    for g in gone:
+        if g in out:
+            continue
+        now = {}
+        for b in s.get("bots") or []:
+            p = ob.get(b.get("name"))
+            for i, lo in enumerate((p or {}).get("loadouts") or []):
+                if lo.get("name") == g and i < len(b.get("loadouts") or []):
+                    n = b["loadouts"][i].get("name")
+                    now[n] = now.get(n, 0) + 1
+        if now:
+            n, count = max(now.items(), key=lambda x: x[1])
+            if n in added and n not in out.values() and count * 2 > sum(now.values()):
+                out[g] = n
+    return out
+
+
+def _describe_kits(o, s, item, out):
+    """The side's named loadouts' changes into `out`; returns ({old: new}
+    renames, [the named loadouts that changed or are new])."""
+    f = s.get("faction")
+    side = FACTION_NAMES.get(f, f)
+    renames = _kit_renames(o, s)
+    changed = []
+    old_names = [k.get("name") for k in o.get("kits") or []]
+    for g, n in renames.items():
+        out.append("%s %s loadout is called %s now" % (_possessive(side), g, n))
+    added = [k.get("name") for k in s.get("kits") or []
+             if k.get("name") not in old_names and k.get("name") not in renames.values()]
+    gone = [n for n in old_names if rf.kit_of(s, n) is None and n not in renames]
+    if added:
+        out.append("%s has %s: %s" % (side, "a new loadout" if len(added) == 1 else "%d new loadouts" % len(added),
+                                      _list(added)))
+        changed += added
+    if gone:
+        out.append("%s %s %s gone" % (_possessive(side), _list(gone), "loadout is" if len(gone) == 1 else "loadouts are"))
+    was = {n: g for g, n in renames.items()}
+    for k in s.get("kits") or []:
+        name = k.get("name")
+        before = rf.kit_of(o, was.get(name, name))
+        if before is None or name in added:
+            continue
+        if name in was:
+            changed.append(name)
+        diffs = _gear_diffs(rf.resolve(before, None), rf.resolve(k, None))
+        if diffs and name not in changed:
+            changed.append(name)
+        for d in diffs:
+            out.append("%s %s loadout %s" % (_possessive(side), name, _phrase(d, item)))
+    return renames, changed
+
+
 def describe(old, new, item=lambda i: i):
-    """(clauses, changed) from model `old` to `new`; changed: {faction: [bot names]}
-    of the new model's bots that are new or differ."""
-    out, changed = [], {}
+    """(clauses, changed, changed_kits) from model `old` to `new`; changed:
+    {faction: [bot names]} of the new model's bots that are new or differ;
+    changed_kits: {faction: [named loadouts]} new or changed."""
+    out, changed, changed_kits = [], {}, {}
     os_ = {s.get("faction"): s for s in old.get("sides") or []}
     for s in new.get("sides") or []:
         f = s.get("faction")
@@ -166,9 +241,11 @@ def describe(old, new, item=lambda i: i):
         if o is None:
             out.append("new side %s, %d bots" % (f, len(s.get("bots") or [])))
             changed[f] = [b.get("name") for b in s.get("bots") or []]
+            changed_kits[f] = [k.get("name") for k in s.get("kits") or []]
             continue
         if o.get("fallback") != s.get("fallback"):
             out.append("%s fallback model is %s" % (_possessive(side), s.get("fallback")))
+        renames, changed_kits[f] = _describe_kits(o, s, item, out)
         ob = OrderedDict((b.get("name"), b) for b in o.get("bots") or [])
         nb = OrderedDict((b.get("name"), b) for b in s.get("bots") or [])
         mark = changed.setdefault(f, [])
@@ -216,7 +293,7 @@ def describe(old, new, item=lambda i: i):
                                            "is" if len(gone) == 1 else "are", _names(gone)))
         bodies, every_on, every_off, counts = [], [], [], []
         marks = OrderedDict()  # new Mk -> [(bot, its old Mk)]
-        groups = OrderedDict()  # diff -> [(bot, loadout name)]
+        groups = OrderedDict()  # diff -> [(bot, loadout label)]
         grade_was = {}  # (item, new grade) -> the grades it was
         for name, b in nb.items():
             if name not in ob and name not in was:
@@ -224,23 +301,46 @@ def describe(old, new, item=lambda i: i):
             p = ob[was.get(name, name)]
             if _content(p) == _content(b):
                 continue
-            if name not in mark:
-                mark.append(name)
+            changed_here = False
             if _body(p) != _body(b):
                 bodies.append(name)
+                changed_here = True
             if int(p.get("mark") or 0) != int(b.get("mark") or 0):
                 marks.setdefault(int(b.get("mark") or 0), []).append((name, int(p.get("mark") or 0)))
+                changed_here = True
             if bool(p.get("every_battle")) != bool(b.get("every_battle")):
                 (every_on if b.get("every_battle") else every_off).append(name)
+                changed_here = True
             pl, bl = p.get("loadouts") or [], b.get("loadouts") or []
             if len(pl) != len(bl):
                 counts.append("%s has %d loadouts (was %d)" % (name, len(bl), len(pl)))
+                changed_here = True
             for i in range(min(len(pl), len(bl))):
-                for d in _loadout_diffs(pl[i], bl[i], item):
+                a, c = pl[i], bl[i]
+                nk = rf.kit_of(s, c.get("name"))
+                mapped = renames.get(a.get("name"), a.get("name"))
+                moved = mapped != c.get("name")
+                # Both as today's named loadouts build them (a gone one: as it
+                # was), so a named loadout's own change isn't said again here.
+                if moved and nk is not None:
+                    base = nk
+                else:
+                    base = rf.kit_of(s, mapped) or rf.kit_of(o, a.get("name"))
+                diffs = []
+                if moved:
+                    diffs.append(("kit" if nk is not None else "renamed", a.get("name") or "", c.get("name") or ""))
+                if a.get("weight", 10) != c.get("weight", 10):
+                    diffs.append(("weight", a.get("weight", 10), c.get("weight", 10)))
+                diffs += _gear_diffs(rf.resolve(base, a), rf.resolve(nk, c))
+                for d in diffs:
+                    changed_here = True
                     if d[0] == "grade":  # the same new grade is one change, whatever each was
                         grade_was.setdefault((d[1], d[3]), set()).add(d[2])
                         d = ("grade", d[1], None, d[3])
-                    groups.setdefault(d, []).append((name, bl[i].get("name") or "loadout %d" % (i + 1)))
+                    label = "loadout %d" % (i + 1) if d[0] in ("kit", "renamed") else c.get("name") or "loadout %d" % (i + 1)
+                    groups.setdefault(d, []).append((name, label))
+            if changed_here and name not in mark:
+                mark.append(name)
         for d, where in groups.items():
             if d[0] == "grade":
                 olds = grade_was[(d[1], d[3])]
@@ -257,12 +357,12 @@ def describe(old, new, item=lambda i: i):
             out.append(("%s body changed" % _possessive(bodies[0])) if len(bodies) == 1 else
                        "%d %s bots' bodies changed: %s" % (len(bodies), adj, _names(bodies)))
         for mk, who in marks.items():
-            olds = {o for _, o in who}
-            was = " (was %s)" % _mk(next(iter(olds))) if len(olds) == 1 else ""
+            olds = {o_ for _, o_ in who}
+            was_mk = " (was %s)" % _mk(next(iter(olds))) if len(olds) == 1 else ""
             if len(who) == 1:
-                out.append("%s gear is %s%s" % (_possessive(who[0][0]), _mk(mk), was))
+                out.append("%s gear is %s%s" % (_possessive(who[0][0]), _mk(mk), was_mk))
             else:
-                out.append("%d %s bots' gear is %s%s: %s" % (len(who), adj, _mk(mk), was, _names(n for n, _ in who)))
+                out.append("%d %s bots' gear is %s%s: %s" % (len(who), adj, _mk(mk), was_mk, _names(n for n, _ in who)))
         if every_on:
             out.append("%s %s in every battle %s fights" % (_list(every_on[:SHOWN]) if len(every_on) <= SHOWN else
                                                             "%d bots" % len(every_on),
@@ -275,7 +375,7 @@ def describe(old, new, item=lambda i: i):
             out.append("side %s is gone" % f)
     if old.get("header") != new.get("header"):
         out.append("the file's notes changed")
-    return out, {f: v for f, v in changed.items() if v}
+    return out, {f: v for f, v in changed.items() if v}, {f: v for f, v in changed_kits.items() if v}
 
 
 def commit_message(changes):
