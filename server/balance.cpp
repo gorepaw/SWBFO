@@ -11,6 +11,8 @@
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
 //   swbfo_balance flags [--hub hubs/mos_eisley.ini]
 //   swbfo_balance hangars [--hub hubs/mos_eisley.ini]
+//   swbfo_balance hunt --out <file> ...   (the open world: balance_hunt.cpp)
+//   swbfo_balance hunt-report <file> [--run <id>]...
 //
 // Run from the game folder, as the server is: its battles are the hub's
 // (--hub: every battlefield it queues, in every mode each offers; --only keeps
@@ -111,7 +113,9 @@ int usage() {
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
                  "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n"
                  "       swbfo_balance hangars [--hub hubs/mos_eisley.ini]\n"
-                 "       swbfo_balance posts [--hub hubs/mos_eisley.ini] [--only <text>]...\n";
+                 "       swbfo_balance posts [--hub hubs/mos_eisley.ini] [--only <text>]...\n"
+                 "       swbfo_balance hunt --out <file> ...  (the open world: hunt alone for its options)\n"
+                 "       swbfo_balance hunt-report <file> [--run <id>]...\n";
     return 2;
 }
 
@@ -2112,7 +2116,13 @@ int posts_command(int argc, char** argv) {
     }
 }
 
+// The open world (balance_hunt.cpp).
+int hunt_command(int argc, char** argv);
+int hunt_report_command(int argc, char** argv);
+
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "hunt") return hunt_command(argc, argv);
+    if (argc >= 2 && std::string(argv[1]) == "hunt-report") return hunt_report_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "posts") return posts_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "hangars") return hangars_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "flags") return flags_command(argc, argv);

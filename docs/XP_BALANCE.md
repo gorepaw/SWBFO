@@ -1128,6 +1128,15 @@ The longest typical path of any profession, as the owner asked.
    - After two weeks, compare each profession's real hours per level against Part 8's targets and tune the multiples.
    - The time model's scripts can become `tools/balance/xp_audit.py`, run on every data change. It recomputes hours by method, the Legacy table and Part 4.4's band table from the ini files.
 10. **Add an open-world mode to `swbfo_balance`** for kills per hour and damage taken per kill by weapon archetype and level. The model assumes them equal by archetype.
+    - **Built 2026-12-24:** `swbfo_balance hunt` and `hunt-report` (`server/balance_hunt.cpp`).
+      - Each hunt is one stock bot on flat ground, holding one archetype's weapon, with gear at the level's Mk and its weapon and armor professions at the level.
+      - Planet foes (every `*_spawns.ini`, bosses left out) within 3 levels come at it one pack at a time, as a quest's ambush does. A pack is taken away after 90 s or when the bot falls, and the next comes 10 s after the last falls.
+      - It records kills, fighting time, health and shield lost, deaths and the kills' experience, in a database of its own.
+    - **The first screen** (13 archetypes, levels 10 to 90, 30 minutes each against outlaws and against creatures) finds kill rates far from equal by archetype:
+      - Against outlaws, guns that hit at once or spray kill 1.3 to 1.8 times the level's mean: beam rifles and cannons, the wrist trishot, snipers and rifles. Carbines kill 1.25 times the mean, shotguns about 1. Blades, sabers and pistols kill 0.35 to 0.7 times the mean, and take 3 to 5 times the damage a kill.
+      - Against creatures it turns over. Sabers kill 3 to 5 times the mean and blades 2 to 3. Every gun is at 0.25 to 0.75 and takes about 500 damage a kill: creatures close in and bite, and a bot doesn't back off.
+      - Flamers and launchers read near 0. That comes from the bot's habits, not their stats: it doesn't close to a flamer's reach, and its rockets run dry until it falls.
+    - **Open, for the owner:** whether the time model takes per-archetype kill rates, or creatures and outlaws are tuned toward even rates. Bots fight differently from players, so the ledger's two weeks (step 9) should come first.
 11. **Help on how experience works** (the owner's request, 2026-12-22: after everything above is done):
     - Find the help systems there are (in-game help, the wiki, the site) and build on them.
     - Cover the rules this rebalance adds that players need to know but no tooltip states: one DNA sample per creature, dyeing only when colours change, re-slicing at a tenth, the Merchant's sale caps, the 10% floor for overlevelled content, armor from hits taken, specialists' effective use, mission levels from the profession's level.
