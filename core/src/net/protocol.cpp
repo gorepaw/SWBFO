@@ -1087,7 +1087,6 @@ void put_companion(ByteWriter& out, const CompanionRecord& r) {
     out.put_string(r.template_id);
     out.put_string(r.name);
     out.put_string(r.origin);
-    out.put(float(r.quality));
     out.put(float(r.health));
     out.put(float(r.damage));
     out.put(float(r.speed));
@@ -1095,6 +1094,17 @@ void put_companion(ByteWriter& out, const CompanionRecord& r) {
     out.put(uint8_t(std::min<size_t>(r.modules.size(), 8)));
     for (size_t i = 0; i < r.modules.size() && i < 8; ++i) out.put_string(r.modules[i]);
     out.put(uint8_t(uint8_t(r.mount) | (uint8_t(r.tactical) << 1)));
+    // docs/COMPANIONS.md (protocol 153): Mk, grade, lean, sockets, perks.
+    out.put(int8_t(std::clamp(r.mark, -1, companion_max_mark)));
+    out.put(float(r.mark_xp));
+    out.put(uint8_t(r.grade));
+    out.put(uint8_t(r.lean));
+    out.put(uint8_t(std::clamp(r.sockets, 0, companion_max_sockets)));
+    for (int i = 0; i < companion_max_sockets; ++i) {
+        out.put_string(i < r.sockets && size_t(i) < r.augments.size() ? r.augments[size_t(i)] : std::string());
+    }
+    for (const uint8_t p : r.perks) out.put(p);
+    out.put(r.behaviors_off);
 }
 
 CompanionRecord get_companion(ByteReader& in) {
@@ -1103,7 +1113,6 @@ CompanionRecord get_companion(ByteReader& in) {
     r.template_id = in.get_string();
     r.name = in.get_string();
     r.origin = in.get_string();
-    r.quality = in.get<float>();
     r.health = in.get<float>();
     r.damage = in.get<float>();
     r.speed = in.get<float>();
@@ -1114,6 +1123,17 @@ CompanionRecord get_companion(ByteReader& in) {
     const uint8_t flags = in.get<uint8_t>();
     r.mount = (flags & 1) != 0;
     r.tactical = (flags & 2) != 0;
+    r.mark = std::clamp<int>(in.get<int8_t>(), -1, companion_max_mark);
+    r.mark_xp = std::max(0.0f, in.get<float>());
+    r.grade = clamp_grade(in.get<uint8_t>());
+    r.lean = CompanionLean(std::min<int>(in.get<uint8_t>(), companion_lean_count - 1));
+    r.sockets = std::min<int>(in.get<uint8_t>(), companion_max_sockets);
+    for (int i = 0; i < companion_max_sockets; ++i) {
+        std::string a = in.get_string();
+        if (i < r.sockets) r.augments.push_back(std::move(a));
+    }
+    for (uint8_t& p : r.perks) p = std::min<uint8_t>(in.get<uint8_t>(), 3);
+    r.behaviors_off = in.get<uint16_t>();
     return r;
 }
 

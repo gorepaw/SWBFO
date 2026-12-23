@@ -22,6 +22,9 @@
 # The controller (SpecialistUI) sets the data; requests go out as `request`.
 extends "res://ui/bf2_screen.gd"
 
+const ItemGrade = preload("res://ui/item_grade.gd")
+const MARK_NUMERALS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
 signal request(action: int, id: String, target: int, position: Vector3, amount: int, item_id: int, text: String)
 signal closed
 signal city_page_requested(hall: int, city: String)  # Civic Office robes: a city's page from anywhere in it
@@ -252,9 +255,14 @@ func _paint_companions(body: Rect2) -> void:
 		var rect := Rect2(body.position.x, y, body.size.x, 46 * u)
 		_row(rect, "", id == active or id == second)
 		var title := "%s  (%s, %s)" % [str(c.get("name", "")), str(tpl.get("name", c.get("template", ""))), str(c.get("origin", ""))]
-		text("gamefont_small", title, Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", ACCENT if id == active or id == second else TEXT)
-		var traits := "Q%d  health x%.2f  damage x%.2f  %s%s%s" % [roundi(float(c.get("quality", 0.5)) * 100),
-				float(c.get("health", 1.0)), float(c.get("damage", 1.0)), str(tpl.get("role", "")),
+		# Its name in its grade's color, as items' (docs/COMPANIONS.md).
+		text("gamefont_small", title, Vector2(rect.position.x + 8 * u, y + 3 * u), "Left",
+				ItemGrade.color_of(int(c.get("grade", 1))))
+		var mark := int(c.get("mark", 0))
+		var traits := "Mk %s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
+				MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", str(c.get("grade_name", "Standard")),
+				str(c.get("lean", "Balanced")), roundi(float(c.get("max_health", 0.0))), roundi(float(c.get("hit_damage", 0.0))),
+				str(tpl.get("role", "")),
 				"  ·  " + ", ".join(c.get("modules", PackedStringArray())) if not (c.get("modules", PackedStringArray()) as PackedStringArray).is_empty() else "",
 				"  ·  mount trained" if bool(c.get("mount", false)) else ""]
 		text("gamefont_tiny", traits, Vector2(rect.position.x + 8 * u, y + 25 * u), "Left", DIM, 0.9)

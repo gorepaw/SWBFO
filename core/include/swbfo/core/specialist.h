@@ -337,26 +337,65 @@ std::optional<Gear> effects_gear(std::span<const TimedEffect> effects);
 // ---------------------------------------------------------------------------
 // Companions
 
+// A companion's lean (docs/COMPANIONS.md, 2): a sidegrade it's born with.
+enum class CompanionLean : uint8_t { balanced, sturdy, fierce, swift };
+inline constexpr int companion_lean_count = 4;
+std::string_view companion_lean_name(CompanionLean lean);  // "Balanced" ...
+struct CompanionLeanMults {
+    double health = 1, damage = 1, speed = 1;
+};
+CompanionLeanMults companion_lean_mults(CompanionLean lean);
+
+// A companion's Mk (docs/COMPANIONS.md, 1): 0 to X, earned by fighting with
+// it out; each one scales it by mark_scale and opens a companion perk choice.
+inline constexpr int companion_max_mark = 10;
+// The companion perk picks: one of three (1, 2, 3; 0: none) at Mk I to X.
+inline constexpr int companion_perk_tiers = 10;
+// Companion augment sockets, as gear's (docs/AUGMENTS.md): at most 3.
+inline constexpr int companion_max_sockets = 3;
+
 // One of a character's companions, as their datapad keeps it.
 struct CompanionRecord {
     uint64_t id = 0;
     std::string template_id;
     std::string name;
     std::string origin = "tamed";  // tamed, hatched or assembled
-    double quality = 0.5;          // 0..1: how good its traits came out
-    double health = 1, damage = 1, speed = 1;  // trait multipliers
+    // Baked-in bonuses (multipliers, 1: none): a spliced egg's (Hybrid
+    // Vigor's, splicing's), and what a companion saved before grades had over
+    // its quality's (docs/COMPANIONS.md, 10).
+    double health = 1, damage = 1, speed = 1;
     uint16_t colors = 0;           // a seed clients vary its look's colors by (0: its own)
     std::vector<std::string> modules;  // a droid's
     bool mount = false;                // trained as a mount (its mount item granted)
     bool tactical = false;             // a Bio-Engineer's Tactical Strain: bred small, tactical-sized
     bool extra_bay = false;            // a Droid Engineer's Extra Bay: one more module bay
     bool hardened = false;             // a Droid Engineer's Hardened Circuits: half the extra ion damage
+    // docs/COMPANIONS.md:
+    int mark = 0;           // Mk 0..10; -1: saved before Mks (the server sets it from its owner's level)
+    double mark_xp = 0;     // kill units toward the next Mk
+    ItemGrade grade = ItemGrade::standard;
+    CompanionLean lean = CompanionLean::balanced;
+    int sockets = 0;                    // 0..3
+    std::vector<std::string> augments;  // fitted, in socket order ("": empty)
+    std::array<uint8_t, companion_perk_tiers> perks{};  // per Mk I..X: 0 none, 1..3 the pick
+    uint16_t behaviors_off = 0;         // companion perk behaviors switched off (a bit per Mk tier)
 
     friend bool operator==(const CompanionRecord&, const CompanionRecord&) = default;
 };
 
-// What a companion fights with, fielded: its template with its traits, its
-// modules and its handler's or operator's level.
+// A companion saved before grades: its grade from its quality (under 0.4
+// Flawed, under 0.7 Standard, under 0.9 Fine, else Exceptional).
+ItemGrade companion_grade_from_quality(double quality);
+// The Mk a companion saved before Mks takes: its owner's handling profession
+// level (Creature Handler, Droid Operations) / 10, rounded down.
+int companion_mark_for_level(int handling_level);
+// The handling profession level a Mk needs (10 per Mk, as gear's mark_level).
+int companion_mark_level(int mark);
+// Augments fitted (not empty sockets).
+int companion_filled_sockets(const CompanionRecord& record);
+
+// What a companion fights with, fielded: its template, Mk, grade, lean,
+// sockets and modules.
 struct CompanionStats {
     double max_health = 200;
     double damage = 15;
@@ -367,8 +406,7 @@ struct CompanionStats {
     double mitigation = 0;
     CompanionRole role = CompanionRole::combat;
 };
-CompanionStats companion_stats(const SpecialistBook& book, const CompanionTemplate& tpl, const CompanionRecord& record,
-                               int handler_level);
+CompanionStats companion_stats(const SpecialistBook& book, const CompanionTemplate& tpl, const CompanionRecord& record);
 
 // Whether a droid's modules fit its chassis and the engineer's level: one
 // primary function, no more than its bays (and `extra_bays`: an Extra Bay's),

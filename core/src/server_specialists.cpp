@@ -374,6 +374,13 @@ void GameServer::load_specialist_data(Client& client) {
         }
         start = end + 1;
     }
+    // Saved before Mks (docs/COMPANIONS.md, 10): its Mk from its owner's
+    // Creature Handler or Droid Operations level, once.
+    for (CompanionRecord& r : spec.companions) {
+        if (r.mark >= 0) continue;
+        r.mark = companion_mark_for_level(handling_level(client, r.template_id));
+        spec.dirty = true;
+    }
     spec.samples = parse_samples(store_->get_extra(client.character, "dna"));
     for (const DnaSample& s : spec.samples) spec.next_sample_id = std::max(spec.next_sample_id, s.id + 1);
     spec.bounty_flag = store_->get_extra(client.character, "bounty_flag") == "1";
@@ -485,6 +492,17 @@ int GameServer::specialist_level(const Client& client, const std::string& profes
         }
     }
     return 0;
+}
+
+int GameServer::handling_level(const Client& client, std::string_view template_id) const {
+    // From what's learned, not a loadout's levels (loadouts aren't built yet
+    // when the datapad loads).
+    const SpecialistBook* book = config_.specialists;
+    const CompanionTemplate* tpl = book ? book->companion(template_id) : nullptr;
+    const std::string profession = tpl && tpl->kind == CompanionKind::droid ? "droid_operations" : "creature_handler";
+    if (config_.professions == nullptr || client.professions.empty()) return specialist_level(client, profession);
+    if (!licensed(*config_.professions, client.professions, profession)) return 0;
+    return profession_standing(*config_.professions, client.professions, profession).level;
 }
 
 void GameServer::earn_specialist_xp(Client& client, const std::string& profession, int64_t xp) {
@@ -1989,9 +2007,7 @@ void GameServer::finish_channel(Client& client) {
     r.template_id = tpl->id;
     r.name = tpl->name;
     r.origin = "tamed";
-    r.quality = std::min(1.0, 0.35 + random_unit() * 0.3 + (beast_master ? 0.1 : 0.0));
-    r.health = 0.9 + r.quality * 0.2;
-    r.damage = 0.9 + r.quality * 0.2;
+    r.grade = companion_grade_from_quality(std::min(1.0, 0.35 + random_unit() * 0.3 + (beast_master ? 0.1 : 0.0)));
     r.colors = n->colors;
     client.spec.companions.push_back(r);
     client.spec.dirty = true;
@@ -2041,6 +2057,12 @@ void GameServer::summon_companion(Client& client, uint64_t record_id) {
                                           tpl->level));
         return;
     }
+    // docs/COMPANIONS.md, 1: a Mk N companion needs level 10 N, as gear does.
+    if (level < companion_mark_level(record->mark)) {
+        notify(client.entity, std::format("{} is {}: fielding it needs {} {}", record->name, mark_name(record->mark),
+                                          droid ? "Droid Operations" : "Creature Handler", companion_mark_level(record->mark)));
+        return;
+    }
     // (Bred small by a Bio-Engineer's Tactical Strain: tactical-sized, anywhere.)
     const bool strain = record->tactical && !tpl->tactical();
     if (conquest_ && !tpl->tactical() && !strain) {
@@ -2074,7 +2096,7 @@ void GameServer::summon_companion(Client& client, uint64_t record_id) {
     if (const auto it = std::find(looks_.begin(), looks_.end(), tpl->look); it != looks_.end()) {
         look = uint16_t(it - looks_.begin() + 1);
     }
-    CompanionStats stats = companion_stats(*book, *tpl, *record, level);
+    CompanionStats stats = companion_stats(*book, *tpl, *record);
     // A Creature Handler's Pack Leader and Fierce Bond: their creatures tougher, fiercer.
     if (!droid && granted(client, "creature_handler", "pack_leader")) stats.max_health *= 1.15;
     if (!droid && granted(client, "creature_handler", "fierce_bond")) stats.damage *= 1.15;
@@ -4768,8 +4790,8 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
                 mutated = std::format(", mutated: +15% {}", which == 0 ? "health" : which == 1 ? "damage" : "speed");
             }
             grant("bio_creature_egg", std::format("{} Egg", tpl->name), companion_payload(egg));
-            notify(client.entity, std::format("Engineered a {} egg (quality {}{}{})", tpl->name,
-                                              int(std::round(egg.quality * 100)), mutated, n == 1 ? ", a twin" : ""));
+            notify(client.entity, std::format("Engineered a {} egg ({}{}{})", tpl->name, item_grade_name(egg.grade),
+                                              mutated, n == 1 ? ", a twin" : ""));
         }
         earn_specialist_xp(client, "bio_engineer", 1920 + tpl->tier * 320);
         changed();
@@ -4813,6 +4835,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         if (!consume(item->id)) return;
         r->id = spec.next_companion_id++;
         r->mount = false;
+        if (r->mark < 0) r->mark = companion_mark_for_level(st.level);  // (made before Mks)
         // A Creature Handler's Breeder: what they hatch, 10% stronger.
         if (!droid && granted(client, "creature_handler", "breeder")) {
             r->health *= 1.1;
@@ -5563,14 +5586,12 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     r.template_id = chassis->id;
     r.name = chassis->name;
     r.origin = "assembled";
-    r.quality = std::clamp(droid_quality(preview.material_score, plan.level) + bonus, 0.0, 1.0);
-    r.health = 0.9 + r.quality * 0.25;
-    r.damage = 0.9 + r.quality * 0.25;
+    r.grade = companion_grade_from_quality(std::clamp(droid_quality(preview.material_score, plan.level) + bonus, 0.0, 1.0));
     r.modules = modules;
     r.extra_bay = extra_bay;
     r.hardened = granted(client, "droid_engineer", "hardened_circuits");
     store_->grant_item({0, client.character, schematic.output_item, ItemGrade::standard,
-                        std::format("{} (Q{})", chassis->name, int(std::round(r.quality * 100))), companion_payload(r)});
+                        std::format("{} ({})", chassis->name, item_grade_name(r.grade)), companion_payload(r)});
     client.items = store_->list_items(client.character);
     ++client.inventory_rev;
     client.last_sync_tick = 0;
@@ -5579,7 +5600,7 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     earn_profession_xp(client, schematic.profession, schematic.base_xp);
     quest_event(client, "craft", schematic.profession + "," + schematic.output_item + "," + chassis->id);
     show_action(client, "craft", 0, client.state.position);
-    notify(client.entity, std::format("Assembled a {} (Q{})", chassis->name, int(std::round(r.quality * 100))));
+    notify(client.entity, std::format("Assembled a {} ({})", chassis->name, item_grade_name(r.grade)));
 }
 
 } // namespace swbfo::core

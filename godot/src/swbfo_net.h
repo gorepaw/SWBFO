@@ -466,6 +466,9 @@ private:
 
     std::chrono::steady_clock::time_point start_time_ = std::chrono::steady_clock::now();
     core::net::ImpairedLink::Settings impairment_;
+    // get_specialist_book's last book: the datapad's companions' fielded stats
+    // (companion_stats, docs/COMPANIONS.md).
+    std::shared_ptr<const core::SpecialistBook> companion_book_;
     std::vector<float> city_doors_;  // move_city_doors'
     // get_vendors', get_quest_npcs' and get_mission_terminals' lists as last
     // built (bug report 99: a town's hundreds, built anew every frame), kept

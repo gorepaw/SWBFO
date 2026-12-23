@@ -2370,6 +2370,8 @@ private:
     // (Client::enemy_hurt), the part a heal teaches for.
     double heal(Client& client, double amount, double* from_enemies = nullptr);
     int specialist_level(const Client& client, const std::string& profession) const;
+    // A companion's handling profession level (Creature Handler, Droid Operations), from what's learned.
+    int handling_level(const Client& client, std::string_view template_id) const;
     void earn_specialist_xp(Client& client, const std::string& profession, int64_t xp);
     bool is_enemy(const Client& a, uint32_t entity) const;
     void summon_companion(Client& client, uint64_t record_id);

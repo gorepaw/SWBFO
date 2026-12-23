@@ -539,18 +539,64 @@ std::optional<Gear> effects_gear(std::span<const TimedEffect> effects) {
 // ---------------------------------------------------------------------------
 // Companions
 
-CompanionStats companion_stats(const SpecialistBook& book, const CompanionTemplate& tpl, const CompanionRecord& record,
-                               int handler_level) {
+std::string_view companion_lean_name(CompanionLean lean) {
+    switch (lean) {
+    case CompanionLean::sturdy: return "Sturdy";
+    case CompanionLean::fierce: return "Fierce";
+    case CompanionLean::swift: return "Swift";
+    case CompanionLean::balanced: break;
+    }
+    return "Balanced";
+}
+
+CompanionLeanMults companion_lean_mults(CompanionLean lean) {
+    // A sidegrade (docs/COMPANIONS.md, 2): what it gains, it gives up.
+    switch (lean) {
+    case CompanionLean::sturdy: return {1.06, 0.95, 1.0};
+    case CompanionLean::fierce: return {0.95, 1.06, 1.0};
+    case CompanionLean::swift: return {0.96, 1.0, 1.08};
+    case CompanionLean::balanced: break;
+    }
+    return {};
+}
+
+ItemGrade companion_grade_from_quality(double quality) {
+    return quality < 0.4 ? ItemGrade::flawed
+           : quality < 0.7 ? ItemGrade::standard
+           : quality < 0.9 ? ItemGrade::fine
+                           : ItemGrade::exceptional;
+}
+
+int companion_mark_for_level(int handling_level) {
+    return std::clamp(handling_level / 10, 0, companion_max_mark);
+}
+
+int companion_mark_level(int mark) {
+    return std::clamp(mark, 0, companion_max_mark) * 10;
+}
+
+int companion_filled_sockets(const CompanionRecord& record) {
+    int filled = 0;
+    for (size_t i = 0; i < record.augments.size() && int(i) < std::clamp(record.sockets, 0, companion_max_sockets); ++i) {
+        if (!record.augments[i].empty()) ++filled;
+    }
+    return filled;
+}
+
+CompanionStats companion_stats(const SpecialistBook& book, const CompanionTemplate& tpl, const CompanionRecord& record) {
     CompanionStats out;
-    const double level = std::clamp(handler_level, 0, profession_max_level);
-    // ASSUMPTION: a master's companion is half again as tough and a quarter
-    // again as fierce as a novice's.
-    out.max_health = tpl.health * record.health * (1 + level / 200);
-    out.damage = tpl.damage * record.damage * (1 + level / 400);
+    // docs/COMPANIONS.md: its Mk (x1 to x2, as gear's), its grade, and each
+    // filled socket's 2.5% (augment_socket_bonus) on health and damage; its
+    // lean and baked-in bonuses as they are.
+    const CompanionLeanMults lean = companion_lean_mults(record.lean);
+    const double power = mark_scale(std::clamp(record.mark, 0, companion_max_mark)) * grade_stat_mult(record.grade) *
+                         (1 + augment_socket_bonus * companion_filled_sockets(record));
+    out.max_health = tpl.health * lean.health * record.health * power;
+    out.damage = tpl.damage * lean.damage * record.damage * power;
     out.damage_type = tpl.damage_type;
     out.attack_range = tpl.attack_range;
     out.attack_cooldown = tpl.attack_cooldown;
-    out.speed = tpl.speed * record.speed;
+    out.speed = tpl.speed * lean.speed * record.speed;
     out.mitigation = tpl.mitigation;
     out.role = tpl.role;
     for (const std::string& id : record.modules) {
@@ -619,19 +665,28 @@ CompanionRecord engineer_egg(const DnaSample& a, const DnaSample* b, int bio_lev
     r.origin = "hatched";
     double q = b ? a.quality * 0.6 + b->quality * 0.4 : a.quality;
     q = std::clamp(q + std::clamp(bio_level, 0, profession_max_level) * 0.001 + std::max(0.0, quality_bonus), 0.0, 1.0);
-    r.quality = q;
-    r.health = 0.85 + q * 0.35;
-    r.damage = 0.85 + q * 0.3;
-    r.speed = 0.95 + q * 0.1;
+    // (docs/COMPANIONS.md: its quality is its grade now; the sample-driven
+    // odds come with the egg rework.)
+    r.grade = companion_grade_from_quality(q);
     if (b && b->template_id != a.template_id) {
         // Another creature's DNA spliced in: hardier, a little slower.
-        r.health += 0.1 + std::max(0.0, hybrid_bonus);
-        r.damage += std::max(0.0, hybrid_bonus);
-        r.speed -= 0.03;
+        r.health = 1.1 + std::max(0.0, hybrid_bonus);
+        r.damage = 1 + std::max(0.0, hybrid_bonus);
+        r.speed = 0.97;
     }
     r.colors = colors == 0 ? 1 : colors;
     return r;
 }
+
+namespace {
+
+// A companion saved before Mks and grades: what its traits had over its
+// quality's (a spliced egg's, a mutation's) stays, as baked-in bonuses.
+double old_trait_bonus(double trait, double base, double lo, double hi) {
+    return base > 0 ? std::clamp(trait / base, lo, hi) : 1.0;
+}
+
+}  // namespace
 
 std::string format_companion(const CompanionRecord& r) {
     std::string modules;
@@ -639,9 +694,19 @@ std::string format_companion(const CompanionRecord& r) {
         if (i) modules += ',';
         modules += escape(r.modules[i]);
     }
-    return std::format("{}|{}|{}|{}|{:.4f}|{:.4f}|{:.4f}|{:.4f}|{}|{}|{}|{}|{}|{}", r.id, escape(r.template_id),
-                       escape(r.name), escape(r.origin), r.quality, r.health, r.damage, r.speed, r.colors, modules,
-                       r.mount ? 1 : 0, r.tactical ? 1 : 0, r.extra_bay ? 1 : 0, r.hardened ? 1 : 0);
+    std::string augments;
+    for (size_t i = 0; i < r.augments.size(); ++i) {
+        if (i) augments += ',';
+        augments += escape(r.augments[i]);
+    }
+    std::string perks;
+    for (const uint8_t p : r.perks) perks += char('0' + std::min<uint8_t>(p, 3));
+    // Field 4 was its quality before Mks and grades (docs/COMPANIONS.md); it's
+    // its grade now, and 21 fields mark the new layout.
+    return std::format("{}|{}|{}|{}|{}|{:.4f}|{:.4f}|{:.4f}|{}|{}|{}|{}|{}|{}|{}|{:.2f}|{}|{}|{}|{}|{}", r.id,
+                       escape(r.template_id), escape(r.name), escape(r.origin), int(r.grade), r.health, r.damage,
+                       r.speed, r.colors, modules, r.mount ? 1 : 0, r.tactical ? 1 : 0, r.extra_bay ? 1 : 0,
+                       r.hardened ? 1 : 0, r.mark, r.mark_xp, int(r.lean), r.sockets, augments, perks, r.behaviors_off);
 }
 
 std::optional<CompanionRecord> parse_companion(std::string_view line) {
@@ -652,7 +717,6 @@ std::optional<CompanionRecord> parse_companion(std::string_view line) {
     r.template_id = unescape(f[1]);
     r.name = unescape(f[2]);
     r.origin = unescape(f[3]);
-    r.quality = std::clamp(to_double(f[4], 0.5), 0.0, 1.0);
     r.health = std::clamp(to_double(f[5], 1), 0.1, 3.0);
     r.damage = std::clamp(to_double(f[6], 1), 0.1, 3.0);
     r.speed = std::clamp(to_double(f[7], 1), 0.1, 3.0);
@@ -666,6 +730,40 @@ std::optional<CompanionRecord> parse_companion(std::string_view line) {
     r.tactical = f.size() > 11 && f[11] == "1";  // (saved before Tactical Strain: not)
     r.extra_bay = f.size() > 12 && f[12] == "1";  // (and before the Droid Engineer's perks)
     r.hardened = f.size() > 13 && f[13] == "1";
+    if (f.size() >= 21) {
+        r.grade = clamp_grade(int(to_int(f[4])));
+        r.mark = int(std::clamp<int64_t>(to_int(f[14]), -1, companion_max_mark));
+        r.mark_xp = std::max(0.0, to_double(f[15], 0));
+        r.lean = CompanionLean(std::clamp<int64_t>(to_int(f[16]), 0, companion_lean_count - 1));
+        r.sockets = int(std::clamp<int64_t>(to_int(f[17]), 0, companion_max_sockets));
+        if (!f[18].empty() || r.sockets > 0) {
+            for (const std::string& a : split(f[18], ',')) r.augments.push_back(unescape(a));
+        }
+        r.augments.resize(size_t(r.sockets));
+        for (size_t i = 0; i < r.perks.size() && i < f[19].size(); ++i) {
+            const char c = f[19][i];
+            r.perks[i] = c >= '0' && c <= '3' ? uint8_t(c - '0') : 0;
+        }
+        r.behaviors_off = uint16_t(std::clamp<int64_t>(to_int(f[20]), 0, 65535));
+    } else {
+        // Saved before Mks and grades (docs/COMPANIONS.md, 10): its quality
+        // becomes its grade, what its traits had over that quality's stays as
+        // baked-in bonuses, and its Mk waits for its owner's level (-1).
+        const double q = std::clamp(to_double(f[4], 0.5), 0.0, 1.0);
+        r.grade = companion_grade_from_quality(q);
+        double bh = 0.9 + 0.2 * q, bd = 0.9 + 0.2 * q, bs = 1.0;  // tamed
+        if (r.origin == "hatched") {
+            bh = 0.85 + 0.35 * q;
+            bd = 0.85 + 0.3 * q;
+            bs = 0.95 + 0.1 * q;
+        } else if (r.origin == "assembled") {
+            bh = bd = 0.9 + 0.25 * q;
+        }
+        r.health = old_trait_bonus(r.health, bh, 1.0, 1.6);
+        r.damage = old_trait_bonus(r.damage, bd, 1.0, 1.6);
+        r.speed = old_trait_bonus(r.speed, bs, 0.9, 1.3);
+        r.mark = -1;
+    }
     if (r.template_id.empty()) return std::nullopt;
     return r;
 }

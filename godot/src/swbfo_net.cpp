@@ -1920,13 +1920,35 @@ godot::Dictionary SwbfoClient::get_roulette_wheel() const {
 
 namespace {
 
-godot::Dictionary companion_dictionary(const core::CompanionRecord& r) {
+godot::Dictionary companion_dictionary(const core::CompanionRecord& r, const core::SpecialistBook* book) {
     godot::Dictionary d;
     d["id"] = int64_t(r.id);
     d["template"] = godot::String::utf8(r.template_id.c_str());
     d["name"] = godot::String::utf8(r.name.c_str());
     d["origin"] = godot::String::utf8(r.origin.c_str());
-    d["quality"] = r.quality;
+    // docs/COMPANIONS.md: its Mk and progress, grade, lean, sockets and perks.
+    d["mark"] = int64_t(std::max(0, r.mark));
+    d["mark_xp"] = r.mark_xp;
+    d["grade"] = int64_t(r.grade);
+    d["grade_name"] = godot::String::utf8(std::string(core::item_grade_name(r.grade)).c_str());
+    d["lean"] = godot::String::utf8(std::string(core::companion_lean_name(r.lean)).c_str());
+    d["sockets"] = int64_t(r.sockets);
+    godot::PackedStringArray augments;
+    for (const std::string& a : r.augments) augments.push_back(godot::String::utf8(a.c_str()));
+    d["augments"] = augments;
+    godot::PackedInt32Array perks;
+    for (const uint8_t p : r.perks) perks.push_back(p);
+    d["perks"] = perks;
+    d["behaviors_off"] = int64_t(r.behaviors_off);
+    // What it fields with, before its owner's perks (Pack Leader and the rest).
+    if (const core::CompanionTemplate* tpl = book ? book->companion(r.template_id) : nullptr) {
+        const core::CompanionStats st = core::companion_stats(*book, *tpl, r);
+        d["max_health"] = st.max_health;
+        d["hit_damage"] = st.damage;
+        d["attack_cooldown"] = st.attack_cooldown;
+        d["run_speed"] = st.speed;
+        d["mitigation"] = st.mitigation;
+    }
     d["health"] = r.health;
     d["damage"] = r.damage;
     d["speed"] = r.speed;
@@ -2015,7 +2037,7 @@ godot::Dictionary SwbfoClient::get_specialist() const {
     }
     out["effects"] = effects;
     godot::Array companions;
-    for (const core::CompanionRecord& r : s.companions) companions.push_back(companion_dictionary(r));
+    for (const core::CompanionRecord& r : s.companions) companions.push_back(companion_dictionary(r, companion_book_.get()));
     out["companions"] = companions;
     out["active_companion"] = int64_t(s.active_companion);
     out["companion_entity"] = int64_t(s.companion_entity);
@@ -2240,6 +2262,7 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         inspirations.push_back(d);
     }
     out["inspirations"] = inspirations;
+    companion_book_ = std::make_shared<const core::SpecialistBook>(std::move(book));
     return out;
 }
 

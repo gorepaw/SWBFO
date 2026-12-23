@@ -1,0 +1,253 @@
+# Companion progression: Mk, grade, sockets, companion perks
+
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+
+Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
+
+| Layer | What it is | Set when | Changes later |
+|---|---|---|---|
+| **Mk** | 0 to X: the companion's level. x1 to x2 health and damage, and a companion perk chosen at each Mk | starts at Mk 0 | earned by fighting with it out |
+| **Grade** | Flawed to Exceptional, x0.92 to x1.16 | tamed, hatched or built | no |
+| **Sockets** | 0 to 3, for companion augments (sidegrades) | the same | augments swap in and out |
+
+Grade and sockets copy gear's rules ([AUGMENTS.md](AUGMENTS.md), [CRAFTING.md](CRAFTING.md)). The Mk is gear's power tier (`mark_scale`), but a companion earns it as eleven big levels rather than being crafted at it. Each Mk from I to X offers three companion perks, of which the companion knows one, as a profession's perk tier offers two ([PERKS.md](PERKS.md)).
+
+## Part 1: today
+
+The numbers come from `core/src/specialist.cpp` (`companion_stats`, `engineer_egg`, `droid_quality`), `core/src/server_specialists.cpp` (taming, assembling) and `game/professions/specialists.ini` (133 templates: 127 creatures, 6 droid chassis; 8 droid modules).
+
+### Quality barely shows
+
+A companion's record holds a quality (0 to 1) and three trait multipliers that come from it (health, damage, speed).
+
+| Origin | Quality | Health trait | Damage trait |
+|---|---|---|---|
+| Tamed | 0.35 to 0.65 (Beast Master +0.1) | x0.97 to x1.03 | x0.97 to x1.03 |
+| Hatched | the samples' (0.2 + 0.004 x Bio-Engineer level + up to 0.35 luck), +0.001 a level | x0.92 to x1.2 (x1.4 spliced, with Hybrid Vigor) | x0.91 to x1.15 |
+| Assembled | 0.7 x materials + 0.003 x Droid Engineer level (+5%, +10% perks) | x0.9 to x1.15 | x0.9 to x1.15 |
+
+A tame's quality moves its stats by 3% at most. The datapad shows "Q52", which tells a player nothing they can act on.
+
+### The owner's level is the only growth
+
+- **Fielded strength** is template x traits x the handler's level: health x (1 + level / 200), damage x (1 + level / 400). A level-100 Creature Handler's companion has 1.5x the health and 1.25x the damage of a novice's.
+- **The companion itself never changes** after you get it. A droid can be refitted (a perk); a creature can't change at all.
+- **Gear grows more:** a Mk X player has twice a Mk 0 player's health and damage, so pets fall behind their owners at the top, in matches and PvP most. In the open world a companion fights at its owner's level (`level_damage_factor`), which hides some of it against NPCs.
+
+### Species is the main stat
+
+| Tier | Kinds | Health (average, range) | Damage a second | Tactical-sized |
+|---|---|---|---|---|
+| 1 | 32 | 212 (160-280) | 9.6 | 24 |
+| 2 | 39 | 401 (310-520) | 18.6 | 27 |
+| 3 | 31 | 509 (390-630) | 30.1 | 23 |
+| 4 | 19 | 834 (720-900) | 36.6 | 11 |
+| 5 | 6 | 1,310 | 41.2 | 0 |
+
+A tier-5 creature has six times a tier-1's health and four times its damage. The kind you like the look of is the wrong kind once you can tame a stronger one.
+
+### Other gaps
+
+- **No specials:** wild creatures use their Galaxies specials ([NPC_ABILITIES.md](NPC_ABILITIES.md)); the same creature tamed uses none.
+- **Droid modules are power, not choices:** Armor Plating is health x1.25, Reinforced Chassis x1.4, Servo Motors speed x1.2, with little given up. Every droid of a chassis ends up with the same best modules.
+- **Trading:** eggs and droids are items, so they trade. A tamed creature can't leave its datapad.
+- **Behaviors planned and never built:** PROFESSIONS.md (Animal Taming) promised leveling would unlock behaviors (Flank, Sniff Stealth/Mines, Fetch Loot, Interception/Stagger). Nothing does.
+
+## Part 2: the design
+
+### 1. Mk: the companion's progression
+
+- **What it scales:** max health, hit damage and a support droid's healing, by `mark_scale` (1 + 0.1 x Mk: x1 at Mk 0, x2 at Mk X), as on weapons. It replaces the handler-level multipliers in `companion_stats`. Each Mk from I to X also opens that Mk's companion perk choice (3, below).
+- **Every new companion starts at Mk 0,** however it was got: tamed, hatched or assembled. There's no other way up: no crafted upgrades, no consumables.
+- **Experience, from fighting only.** Counted in kill units (a kill of an enemy at the owner's combat level or above is 1), scaled by the level-gap rule against the owner's combat level ([XP_BALANCE.md](XP_BALANCE.md), 4.2), never below 10%:
+
+  | Source | Units |
+  |---|---|
+  | A kill by the companion or its owner while it's out (within the 60 m leash) | 1; an elite 3; a boss 10; a dungeon boss 25 |
+  | A queued battle with it in the loadout, by the participation rule | 1 a minute, at most 20 |
+
+  Two companions out (The Pack, Droid Commander) each earn in full. The handler's own Creature Handler or Droid Operations experience doesn't change.
+- **The curve:** Mk N to N + 1 takes 30 x (N + 1) units. Mk I comes after 30 (about 10 minutes), Mk V after 450 (about 2.5 hours) and Mk X after 1,650 (about 9 hours), at about 3 kills a minute at your level. The early Mks come fast, so a new companion is soon useful beside an established one.
+- **The handler's cap:** a Mk N companion needs Creature Handler (a creature) or Droid Operations (a droid) level 10 N to field, as gear needs its profession's level (`mark_level`). Above that the datapad refuses it and says why ("Mk VI: Creature Handler 60"). A companion can't be trained beyond its owner: it earns nothing toward a Mk its owner couldn't field. A Mk V companion gains no progress toward Mk VI until its owner's Creature Handler (or Droid Operations) is 60; the datapad says so ("Mk VI at Creature Handler 60").
+- **What carries:** the Mk stays with the companion when it's traded (a Creature Carrier, or a droid item), so a raised companion is worth more. A buyer below its Mk can't field it until they reach the level.
+
+### 2. Grade
+
+- **It replaces quality** on companions. Flawed, Standard, Fine and Exceptional scale health, damage and healing by `grade_stat_mult` (x0.92, x1, x1.08, x1.16), and names show in the grade's color, as items do. Legendary is never tamed, hatched or built: it's left for boss familiars later, as gear's is for endgame items.
+- **Hatched: the DNA sample's quality decides it.** Samples keep their quality (0 to 1, `dna_quality`), and it's the main thing behind an egg's grade and sockets. With s the sample's quality (two samples: 0.6 / 0.4, as now; Gene Splicer the better of the two):
+  - **Exceptional** is rolled first, as gear's is: (0.4% + 1.2% x s) x √m, where m = 1 + 9 x s², times Master Geneticist's 2.
+  - **Flawed, Standard and Fine** share the rest on gear's bell, centered at 0.3 + 1.5 x s + 0.3 x (Bio-Engineer level / 100), stopped at 1.8.
+
+  | Sample quality | Flawed / Standard / Fine / Exceptional |
+  |---|---|
+  | 0.3 (a new engineer's usual) | 28 / 54 / 17 / 1 |
+  | 0.6 | 8 / 46 / 44 / 2 |
+  | 0.95 (a master's best) | 3 / 33 / 59 / 4.7 (9.4 with Master Geneticist) |
+
+  The table's middle three are estimates from the bell; `specialist_test` pins the real ones. An egg costs only its samples, as now.
+- **Assembled:** gear's rule exactly (AUGMENTS.md, 3): Exceptional rolled first at (0.4% + 1.2% x q) x Masterwork x √m, with q = 0.7 x materials + 0.3 x level; the rest on the bell. Droid schematics get Experimentation Focus, which costs materials as gear's does and buys Exceptional x√m and socket odds.
+- **Tamed:** rolled when it bonds, like a drop:
+
+  | Creature | Flawed / Standard / Fine / Exceptional |
+  |---|---|
+  | Wild | 25 / 55 / 18 / **2** |
+  | Wild, Beast Master | 10 / 55 / 31 / **4** |
+  | Elite: a lair's boss, a Ranger's quarry, a capture-alive job's creature | 0 / 40 / 50 / **10** |
+  | Elite, Beast Master | 0 / 35 / 45 / **20** |
+
+  The named beasts become the creatures worth hunting: "Old Scar the Kreetle" tamed is a Fine-or-better kreetle. That needs elites to be tameable, which they aren't today (a quarry is killed, not bonded).
+- **Traits become a lean.** The three trait multipliers stay, as a sidegrade that sums to nothing, named so players can read it: Balanced, Sturdy (health x1.06, damage x0.95), Fierce (damage x1.06, health x0.95) or Swift (speed x1.08, health x0.96). Rolled at birth; a spliced egg leans toward the second creature (Sturdy if it was tougher, as splicing's "hardier, a little slower" does now).
+
+### 3. Companion perks: one of three at each Mk
+
+At each Mk from I to X the companion learns one of three companion perks. Like a profession's perks: changing a pick is free, in the datapad, out of combat, and a companion can only pick from Mks it has reached. Ten picks across thirty options means two companions of the same kind and Mk can play very differently.
+
+Every behavior is automatic: the companion uses it itself, so none takes an ability button (the two-button rule holds). Each behavior can be switched off in the datapad (Taunt beside a group's tank, say). The columns are themes, not trees: any mix of picks is allowed.
+
+| Mk | A: Assault | B: Guardian | C: Cunning |
+|---|---|---|---|
+| I | **Ferocity:** hit damage +4% | **Toughness:** health +4% | **Fleet:** speed +8%, and its sprint lasts a quarter longer |
+| II | **Quick Strikes:** attacks 5% more often | **Thick Skin:** mitigation +4 points | **Keen Senses:** recon and support reach +3 m; it picks up enemies 5 m further out |
+| III | **Signature:** a creature uses its wild kind's own Galaxies specials (the `Specials` and `Spit` its spawn entries give it: a womp rat's knockdown, a kliknik's acid spit), on wildlife's timing (about every 7 s), tells and all; a kind with none gets a lunge (0.5 s stagger). A droid gets its primary function's burst (a blaster's three quick shots at x1.5, a stun emitter's 1 s stagger). | **Taunt:** every 15 s, NPCs within 10 m that are hitting its owner turn on it for 4 s. Players can't be taunted. | **Sniff:** cloaked enemies and mines within 10 m show to its owner (and their side, in a match) |
+| IV | **Pounce:** on a new target it leaps or charges from up to 12 m and staggers it 0.5 s (a droid: an opening shot at x1.5) | **Bodyguard:** it takes 15% of the damage meant for its owner within 6 m | **Fetch:** out of combat, it brings in its owner's own loot within 20 m (corpses whose loot is theirs alone, round-robin's included; never a group roll) |
+| V | **Ferocity II:** hit damage +4% | **Toughness II:** health +4% | **Fleet II:** speed +8% |
+| VI | **Flank:** it circles to its target's side or back before attacking, +15% damage from there | **Intercept:** it charges whoever hits its owner within 15 m and staggers them 0.75 s (every 20 s at most; the stun rule's 4 s spare applies) | **Hunter's Mark:** its target takes 5% more damage from its owner |
+| VII | **Rend:** its hits bleed a further 20% of the hit over 4 s | **Rally:** its owner takes 5% less damage within 8 m of it | **Distract:** whoever it hits deals 10% less damage to its owner for 3 s |
+| VIII | **Bloodlust:** after a kill it attacks 20% more often for 6 s | **Thick Skin II:** mitigation +4 points | **Evasion:** a 30% chance to step out of a special's or a spit's tell |
+| IX | **Ferocity III:** hit damage +5% | **Toughness III:** health +5% | **Fleet III:** speed +8%, and reach +3 m |
+| X | **Go for the Throat:** +25% damage to targets under 25% health | **Last Stand:** once a fielding, at 20% health it takes half damage for 6 s | **Second Wind:** once a fielding, when its owner drops under 25% health, it gives them 15% back |
+
+- **Support droids** (a Bacta Sprayer) read every damage perk as healing, and the Assault behaviors as their healing counterparts: Signature a burst heal, Pounce a first heal on someone x1.5, Flank +15% healing on allies under half health, Rend its heals carrying 20% more over 4 s, Bloodlust healing 20% faster for 6 s after an ally is saved from under 25%, Go for the Throat +25% healing on allies under 25%.
+- **In matches:** everything works but Taunt (players can't be taunted) and Fetch (there's no loot).
+- **All-in on one stat** (A at I, V and IX): +13% damage, about a grade and a half.
+- **The numbers are a starting point,** set in Phase 6 with the simulator.
+
+### 4. Sockets and companion augments
+
+- **Every companion rolls 0 to 3 sockets** when it's tamed, hatched or built, apart from its grade, by gear's formula (`socket_odds`: at least 1 = 16% x m^0.5, at least 2 = 6% x m^0.85, at least 3 = 1% x m^1.3):
+
+  | Source | m | 1 / 2 / 3 sockets |
+  |---|---|---|
+  | Hatched | 1 + 9 x s² (the sample's quality, as for grade) | s 0.3: 12 / 8 / 2%; s 0.6: 12 / 14 / 6.5%; s 0.95: 9 / 21.5 / 17.5% |
+  | Assembled | 1 + 9 x focus, as gear | 10 / 5 / 1% at no focus, 8 / 22.5 / 20% at full |
+  | Tamed, wild | loot odds (`loot_socket_share`) | 5 / 2.5 / 0.5% |
+  | Tamed, elite, or wild with Beast Master | 1 | 10 / 5 / 1% |
+
+  So a great sample is the way to a 3-socket creature, as full focus is to a 3-socket droid.
+- **Fitting:** gear's rules. Anyone, out of combat, from the datapad, with the companion stored or fielded. Fitting over a filled socket destroys the augment there. Duplicates fit.
+- **Worth:** each augment keeps its tradeoff, and each filled socket adds 2.5% to what the grade scales (health, damage, healing), as `augment_socket_bonus` does for gear.
+- **Budget:** every augment is a sidegrade. `specialist_test` checks every triple against a companion sidegrade score, as `crafting_test` checks weapons.
+
+Creature augments are a Bio-Engineer's (one an Armorsmith's), droid augments a Droid Engineer's. Each is a workbench schematic, group Companion Augments. The numbers are a starting point:
+
+| Augment | Fits | Tuning | Crafter (level) |
+|---|---|---|---|
+| Thickened Hide Graft | creatures | mitigation +6 points, speed x0.94 | Bio-Engineer (10) |
+| Adrenal Graft | creatures | attacks x1.06 as often, health x0.95 | Bio-Engineer (15) |
+| Predator Musculature | creatures | hit damage x1.06, attacks x0.95 as often | Bio-Engineer (20) |
+| Fleet Sinew | creatures | speed x1.10, health x0.96 | Bio-Engineer (25) |
+| Regenerative Gland | creatures | mends 2% a second 5 s clear of a fight, health x0.95 | Bio-Engineer (35) |
+| Venom Sac | creatures | its hits are bio damage, damage x0.95 | Bio-Engineer (40) |
+| Shock Organ | creatures | its hits are electro (good against droids and shields), damage x0.93 | Bio-Engineer (50) |
+| Beast Barding | creatures | mitigation +10 points, speed x0.90 | Armorsmith (30) |
+| Armor Plating | droids | health x1.08, speed x0.93 | Droid Engineer (25) |
+| Servo Motors | droids | speed x1.12, health x0.95 | Droid Engineer (25) |
+| Scanner / Jammer | droids | spots enemies within 25 m for your side, damage x0.94 | Droid Engineer (25) |
+| Overclocked Actuators | droids | attacks x1.06 as often, health x0.95 | Droid Engineer (35) |
+| Targeting Matrix | droids | hit damage x1.06, attacks x0.95 as often | Droid Engineer (40) |
+| Capacitor Booster | droids | healing x1.08, health x0.95 | Droid Engineer (45) |
+| Ion Baffles | droids | the extra ion damage they take x0.75, damage x0.96 | Droid Engineer (50) |
+| Reinforced Chassis | droids | mitigation +8 points, speed x0.92 | Droid Engineer (75) |
+
+**Droid modules collapse into sockets.** The primary function stays a fixed bay, chosen at assembly: it's what the droid *is* (Light Blaster, Repeating Blaster, Stun / EMP Emitter, Bacta Sprayer). The core and utility modules become the droid augments above (Armor Plating, Servo Motors, Scanner / Jammer and Reinforced Chassis keep their names and items, reworked as sidegrades), as AUGMENTS.md did to gear's modules. A chassis's `Bays` goes away.
+
+### 5. Species: a sidegrade at its Mk
+
+With Mk carrying power, species doesn't as well: gear's rule is that weapons and armor are sidegrades and Mk and grade are power.
+
+- **The budget:** a role's (combat, recon or support) health x damage a second at Mk 0 is the same for every kind. Each template keeps its own ratio of health to damage, its speed, reach, attack rate and size, so a bantha is tough and slow and a nexu quick and fierce, with neither stronger overall.
+- **Big creatures** (not tactical-sized, so open world only) get +10% on the budget. They can't go into matches and they make bigger targets.
+- **Tier still gates when you can tame a kind** (Creature Handler level), its mount, and its Signature (high tiers have more and stronger Galaxies specials).
+- **The result:** a Mk X womp rat is as strong as a Mk X rancor, built differently. The kind you like can go all the way.
+
+The budget's size is set in Phase 6 with the balance simulator. The aim: a Mk X Standard companion with an even spread of perks, against a Mk X player, matches what today's level-100 handler's companion does against a level-100 player (time to kill, both ways). Grade, sockets and perk picks make the spread around that.
+
+**Best case, health** (Mk 0 Standard = 1): Mk X x2 x Exceptional 1.16 x three filled sockets 1.075 x Toughness I, II and III 1.13 = **2.82**; with Breeder and Pack Leader (x1.1, x1.15) 3.6. Today's best is 1.5 (handler level 100) x 1.4 (a quality-1 spliced egg with Hybrid Vigor) x 1.1 x 1.15 = 2.66, but only for that one egg; a typical tame tops out near 1.5 x 1.03 x 1.15 = 1.78. The simulator pass decides whether the base comes down to compensate.
+
+### 6. Perks
+
+Same perk ids, so whoever has one keeps it (as AUGMENTS.md did).
+
+| Perk | Today | Now |
+|---|---|---|
+| Beast Master (Creature Handler 85) | taming +15% likelier, tamed +10% quality | taming +15% likelier; tamed grade odds a step up and full socket odds (tables above) |
+| Breeder (Creature Handler 1) | hatched +10% health and damage | unchanged |
+| Pack Leader, Fierce Bond, Frenzy, Mend Companion, Quick Recovery, The Pack | | unchanged |
+| Hybrid Vigor (Bio-Engineer 25) | spliced egg +10% health and damage | unchanged |
+| Gene Splicer (Bio-Engineer 45) | a two-sample egg takes the better quality | unchanged (the better sample's quality sets grade and sockets) |
+| Mutation (Bio-Engineer 65) | one egg in seven +15% to a trait | one egg in seven rolls one more socket, up to 3 (gear's Socket Craft, as a mutation) |
+| Master Geneticist (Bio-Engineer 85) | eggs +10% quality, samples +5% | eggs' Exceptional x2 (Masterwork); samples +5% quality |
+| Precision Assembly (Droid Engineer 1) | droids +5% quality | +0.15 on the droid's grade roll (as Experimentation) |
+| Extra Bay (Droid Engineer 25) | one more module bay | a droid that rolls a socket has a 15% chance of one more (Socket Craft) |
+| Refit (Droid Engineer 65) | change a carried droid's modules | change a carried droid's primary function (anyone fits augments) |
+| Masterwork Droids (Droid Engineer 85) | droids +10% quality, Exceptional x2 | Exceptional x2 (Masterwork) |
+| Droid Operations perks, Hardened Circuits, Tactical Strain | | unchanged |
+
+### 7. Trading, the datapad and mounts
+
+- **Creature Carrier:** stores a tamed creature as an item, as an egg holds a record, so it can be traded, sold on the bazaar or banked. Everything goes with it: Mk and its progress, grade, lean, sockets, augments and perk picks. A raised, socketed Exceptional companion becomes something a handler can sell. Droids already trade as items, and keep the same.
+- **The datapad stays at 20** (`max_companions`).
+- **Mounts:** a mount item trained from a creature takes the creature's grade (mounts' hull already scales by grade; mounts have no Mk). Companion perks don't touch mounts.
+
+### 8. What players see
+
+- **The datapad's companion card:** name in its grade's color; "Mk VI · Fine · Sturdy"; the progress bar to the next Mk (or, held, "Mk VII at Creature Handler 70"); health, damage or healing, attacks a second, speed, mitigation; "Augments: Adrenal Graft, empty"; the companion perk picker (ten rows of three, those not reached greyed); the behavior switches.
+- **Eggs, droids and carriers as items** (bazaar, loot, inventory, trade): the same lines in `item_tooltip.gd`, as gear shows its Mk, grade and sockets. An egg shows its grade and sockets once hatched; before, its samples' quality.
+- **The workbench and Gene Lab:** grade and socket odds before you make it (for a droid at the focus set; for an egg from the samples picked).
+- **A fielded companion's nameplate:** its name in its grade's color and its Mk.
+
+### 9. Data and wire
+
+- **`CompanionRecord`:** gains `mark` (0-10), `mark_xp`, `grade`, `lean`, `sockets` (0-3), `augments`, `perks` (ten picks, 0 for none) and `behaviors_off` (a bitmask). `quality` is read from old lines for the conversion, then dropped. `format_companion` appends the fields; `parse_companion` already accepts short lines (11 fields and up).
+- **`DnaSample`:** unchanged; its quality stays and now sets an egg's grade and socket odds.
+- **`companion_stats`:** reads Mk, grade, lean, augments, sockets and perks; the handler's level no longer scales it and is checked only against the Mk.
+- **`specialists.ini`:** `[companion_augment]` sections; `[companion_perk]` sections (Mk, column, effect) as data; templates normalized to the budget (Phase 6); droid chassis lose `Bays`.
+- **Schematics:** the augments; droid schematics take focus.
+- **Requests:** fit an augment to a companion, pick a companion perk, switch a behavior, package into a carrier. A protocol bump.
+- **The server:** `update_companions` runs the behaviors; a creature's Signature goes through the wildlife special path (`creature_special`, `server_npc_specials.cpp`), which already handles companions as NPCs. Kills and battles credit the fielded companions' `mark_xp`.
+
+### 10. Companions that exist
+
+- **Mk:** the owner's Creature Handler (a creature) or Droid Operations (a droid) level / 10, rounded down, with its progress toward the next at 0, the first time its owner logs in (`load_specialist_data`; an old egg or droid item when it's hatched or registered). A level-100 handler's companions come in at Mk X, at x2, which is more than today's x1.5 health and x1.25 damage. Below level 10 a companion can come out a few percent weaker at Mk 0: its owner's level already added up to 4.5% health, and a quality between grades rounds down. The live check (2026-12-22) found 5 companions on the server, all one character's (Creature Handler 3, Droid Operations 9), each 2 to 8% down in health and up to 6% in damage until it earns Mk I. That was taken over a permanent hidden bonus.
+- **Perks:** none picked; the datapad says so until they are.
+- **Grade from quality:** under 0.4 Flawed, under 0.7 Standard, under 0.9 Fine, else Exceptional. Today's tames (0.35 to 0.65) come out mostly Standard; good eggs and droids Fine or Exceptional, as old gear kept its grades. Unhatched eggs hatch under the new rules from the quality they carry.
+- **Sockets:** droids' core and utility modules become filled sockets (at most 3; a fourth comes back as an item); creatures 0.
+- **Lean:** Balanced, so nothing loses a stat. What an old record's traits had over its quality's (a spliced egg's, Hybrid Vigor's, a mutation's) stays as baked-in bonuses on the record (`health`, `damage`, `speed`, `parse_companion`).
+
+Checked with a read-only query of the live datapads (old fielded health and damage against the new), above.
+
+## Part 3: build order
+
+Each phase ships on its own, with its patch notes in news.json first.
+
+1. **Records and stats:** the new fields, Mk / grade / sockets / lean in `companion_stats`, the conversion, the wire, the datapad card. Every companion converted; no new content yet.
+2. **Mk progression:** experience from kills and battles, the curve, the handler cap, the progress bar.
+3. **Sources:** taming, eggs and droids roll grade and sockets (eggs from sample quality, droids from materials and focus); odds shown at the Gene Lab and workbench.
+4. **Augments:** the 16 augments, fitting, the budget test, droid modules collapsed into sockets, Extra Bay and Refit reworked.
+5. **Companion perks:** the thirty perks, the picker, behaviors in `update_companions` (Signatures through the specials path), switches.
+6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned.
+7. **Around it:** the Creature Carrier, elites tameable, capture-alive jobs at scout terminals ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, proposed there), dungeon familiars, wiki and Data Pond pages.
+
+Tests at each step: `specialist_test` (stats, the conversion, rolls, augment budgets, the Mk curve and cap, the wire, a live server raising a companion a Mk, picking and changing perks), `stage4_test` (tooltips), and a scripted live run fielding a raised companion.
+
+## Decisions (the owner, 2026-12-22)
+
+- **Progression is the Mk itself:** eleven big levels, Mk 0 to X, earned by the companion's own experience. No separate level, no Growth Serum or Chassis Upgrade Kit.
+- **Companion perks:** one of three at each Mk from I to X, like profession perks (one of two).
+- **DNA sample quality** stays, and is the main thing behind an egg's grade and socket odds. Companions themselves no longer have a quality.
+- **A.** Species is a sidegrade at each Mk.
+- **C.** Droid core and utility modules collapse into augment sockets; the primary function stays.
+- **D.** A companion above its owner's Mk is refused, and none earns progress toward a Mk its owner couldn't field (Mk V gains nothing toward Mk VI before the handling profession is 60).
+- **E.** Mk comes from fighting only (no treats or data cards).
+- **F.** Tamed creatures can be traded (Creature Carrier).
+- **Existing companions:** Mk from the owner's handling profession level (Creature Handler or Droid Operations) / 10.

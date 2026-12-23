@@ -194,11 +194,11 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     const DnaSample b{2, "bantha", 0.6};
     const CompanionRecord plain = engineer_egg(a, nullptr, 50, 7);
     const CompanionRecord spliced = engineer_egg(a, &b, 50, 7);
-    CHECK(plain.template_id == "womp_rat" && plain.origin == "hatched" && plain.quality > 0.8);
-    CHECK(spliced.health > plain.health && spliced.quality < plain.quality);
+    CHECK(plain.template_id == "womp_rat" && plain.origin == "hatched" && plain.grade == ItemGrade::fine);
+    CHECK(spliced.health > plain.health && plain.health == 1 && plain.mark == 0);
     CHECK(dna_quality(100, 1) > dna_quality(1, 1) && dna_quality(1, 0) >= 0.2);
     // A Master Geneticist's better; Hybrid Vigor's spliced egg hardier and harder-hitting still.
-    CHECK(engineer_egg(a, nullptr, 50, 7, 0.1).quality > plain.quality);
+    CHECK(engineer_egg(a, nullptr, 50, 7, 0.1).grade == ItemGrade::exceptional);
     const CompanionRecord vigor = engineer_egg(a, &b, 50, 7, 0, 0.1);
     CHECK(vigor.health > spliced.health && vigor.damage > spliced.damage);
     CompanionRecord bred = plain;
@@ -207,11 +207,36 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(bred_back && bred_back->tactical && !parse_companion(format_companion(plain))->tactical);
 
     // Records survive saving, names with separators too.
-    CompanionRecord r{42, "droid_battle", "Rex|One, 100%", "assembled", 0.7, 1.1, 1.2, 1, 99,
+    CompanionRecord r{42, "droid_battle", "Rex|One, 100%", "assembled", 1.1, 1.2, 1, 99,
                       {"dmod_blaster", "dmod_armor_plating"}, true};
+    r.mark = 6;
+    r.mark_xp = 12.5;
+    r.grade = ItemGrade::exceptional;
+    r.lean = CompanionLean::swift;
+    r.sockets = 2;
+    r.augments = {"", "aug_x"};
+    r.perks[0] = 2;
+    r.perks[5] = 3;
+    r.behaviors_off = 4;
     const auto back = parse_companion(format_companion(r));
     CHECK(back && back->name == r.name && back->modules == r.modules && back->mount && near(back->damage, 1.2, 1e-3));
     CHECK(!back->extra_bay && !back->hardened);
+    // docs/COMPANIONS.md: Mk, progress, grade, lean, sockets, perks and switches survive saving.
+    CHECK(back && back->mark == 6 && near(back->mark_xp, 12.5, 1e-3) && back->grade == ItemGrade::exceptional);
+    CHECK(back && back->lean == CompanionLean::swift && back->sockets == 2 && back->augments == r.augments);
+    CHECK(back && back->perks == r.perks && back->behaviors_off == 4 && companion_filled_sockets(*back) == 1);
+    // A companion saved before Mks: its quality becomes its grade, what its
+    // traits had over that quality's stays, and its Mk waits for its owner (-1).
+    const auto old_tame = parse_companion("5|womp_rat|Biter|tamed|0.5000|1.0000|1.0000|1.0000|0||0|0|0|0");
+    CHECK(old_tame && old_tame->mark == -1 && old_tame->grade == ItemGrade::standard && near(old_tame->health, 1, 1e-3));
+    // (A quality-1 egg spliced with Hybrid Vigor: 1.4 health, over 1.2 from its quality.)
+    const auto old_egg = parse_companion("6|womp_rat|Pup|hatched|1.0000|1.4000|1.2500|1.0200|3||0|1|0|0");
+    CHECK(old_egg && old_egg->grade == ItemGrade::exceptional && near(old_egg->health, 1.4 / 1.2, 1e-3));
+    CHECK(old_egg && near(old_egg->damage, 1.25 / 1.15, 1e-3) && old_egg->tactical);
+    CHECK(companion_grade_from_quality(0.39) == ItemGrade::flawed && companion_grade_from_quality(0.69) == ItemGrade::standard);
+    CHECK(companion_grade_from_quality(0.89) == ItemGrade::fine && companion_grade_from_quality(0.9) == ItemGrade::exceptional);
+    CHECK(companion_mark_for_level(0) == 0 && companion_mark_for_level(59) == 5 && companion_mark_for_level(100) == 10);
+    CHECK(companion_mark_level(0) == 0 && companion_mark_level(6) == 60);
     CompanionRecord built = r;
     built.extra_bay = built.hardened = true;
     const auto built_back = parse_companion(format_companion(built));
@@ -231,10 +256,20 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     // An Extra Bay's fourth (one primary still).
     const std::vector<std::string> four{"dmod_blaster", "dmod_armor_plating", "dmod_servo_motors", "dmod_scanner"};
     CHECK(check_droid_modules(book, b1, four, 100, 1).empty());
-    CompanionRecord droid{1, "droid_battle", "B1", "assembled", 0.5, 1, 1, 1, 0, {"dmod_blaster", "dmod_bacta_sprayer"}};
-    const CompanionStats st = companion_stats(book, b1, droid, 100);
-    CHECK(near(st.max_health, b1.health * 1.5) && st.role == CompanionRole::support);
-    CHECK(near(st.damage, b1.damage * 1.25 * 1.5));
+    CompanionRecord droid{1, "droid_battle", "B1", "assembled", 1, 1, 1, 0, {"dmod_blaster", "dmod_bacta_sprayer"}};
+    const CompanionStats st0 = companion_stats(book, b1, droid);
+    CHECK(near(st0.max_health, b1.health) && st0.role == CompanionRole::support && near(st0.damage, b1.damage * 1.5));
+    // docs/COMPANIONS.md: its Mk (x2 at Mk X), grade, and 2.5% a filled socket.
+    droid.mark = 10;
+    droid.grade = ItemGrade::exceptional;
+    droid.sockets = 2;
+    droid.augments = {"aug_a", ""};
+    const CompanionStats st = companion_stats(book, b1, droid);
+    CHECK(near(st.max_health, b1.health * 2 * 1.16 * 1.025) && near(st.damage, b1.damage * 1.5 * 2 * 1.16 * 1.025));
+    // A lean is a sidegrade: what it gains, it gives up.
+    droid.lean = CompanionLean::sturdy;
+    const CompanionStats sturdy = companion_stats(book, b1, droid);
+    CHECK(sturdy.max_health > st.max_health && sturdy.damage < st.damage && near(sturdy.speed, st.speed));
 
     // The bazaar: shop slots and fees by Merchant level; price trends.
     // Anyone's 10 listings, more with Merchant levels; a Trader's 2 points off, a Tycoon's half.
@@ -300,7 +335,15 @@ void test_wire() {
     sync.revision = 9;
     sync.abilities = {{"bh_toxin_dart", 3.5f}};
     sync.effects = {{"inspired", "Inspired", 12, 20, effect_flag::inspired}};
-    sync.companions = {{3, "womp_rat", "Biter", "tamed", 0.5, 1, 1, 1, 4, {}, false}};
+    sync.companions = {{3, "womp_rat", "Biter", "tamed", 1, 1, 1, 4, {}, false}};
+    sync.companions[0].mark = 7;
+    sync.companions[0].mark_xp = 33.5;
+    sync.companions[0].grade = ItemGrade::fine;
+    sync.companions[0].lean = CompanionLean::fierce;
+    sync.companions[0].sockets = 3;
+    sync.companions[0].augments = {"aug_a", "", "aug_b"};
+    sync.companions[0].perks[9] = 3;
+    sync.companions[0].behaviors_off = 2;
     sync.active_companion = 3;
     sync.companion_entity = 77;
     sync.samples = {{1, "dewback", 0.75}};
@@ -310,6 +353,8 @@ void test_wire() {
     const auto decoded = std::get<net::SpecialistSync>(net::decode(net::encode(sync)));
     CHECK(decoded.revision == 9 && decoded.abilities == sync.abilities && decoded.effects == sync.effects);
     CHECK(decoded.companions.size() == 1 && decoded.companions[0].name == "Biter");
+    // docs/COMPANIONS.md (protocol 153): the whole record crosses.
+    CHECK(decoded.companions.size() == 1 && decoded.companions[0] == sync.companions[0]);
     CHECK(decoded.prices.size() == 1 && decoded.prices[0].second.average == 200);
     CHECK(decoded.performing && decoded.inspiration_choice == "insp_fleet");
 
@@ -2751,7 +2796,7 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     const CharacterRecord mark_rec = store.create("Mark", {3, 0, 0}, 0);
     store.save_professions(mark_rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
     store.set_extra(mark_rec.id, "perks:creature_handler", "ch_perk_tamer");
-    store.set_extra(mark_rec.id, "datapad", format_companion({1, "womp_rat", "Biter", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n");
+    store.set_extra(mark_rec.id, "datapad", format_companion({1, "womp_rat", "Biter", "tamed", 1, 1, 1, 0, {}, false}) + "\n");
     const CharacterRecord poster_rec = store.create("Poster", {0, 0, 3}, 0);
     store.update_economy(poster_rec.id, 5000, 0, 0, 0);
 
@@ -3507,9 +3552,9 @@ void test_mount_training(const SpecialistBook& book, const ProfessionBook& profe
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
     store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
     std::string datapad;
-    datapad += format_companion({1, "bantha", "Big", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
-    datapad += format_companion({2, "bantha", "Bigger", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
-    datapad += format_companion({3, "eopie", "Slow", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+    datapad += format_companion({1, "bantha", "Big", "tamed", 1, 1, 1, 0, {}, false}) + "\n";
+    datapad += format_companion({2, "bantha", "Bigger", "tamed", 1, 1, 1, 0, {}, false}) + "\n";
+    datapad += format_companion({3, "eopie", "Slow", "tamed", 1, 1, 1, 0, {}, false}) + "\n";
     store.set_extra(rec.id, "datapad", datapad);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
@@ -3550,6 +3595,61 @@ void test_mount_training(const SpecialistBook& book, const ProfessionBook& profe
     CHECK(train(2) == xp_floor(2400));
     CHECK(train(3) == full);  // another kind
     CHECK(xp_floor(0) == 0 && xp_floor(5) == 1 && xp_floor(300) == 30);
+}
+
+// docs/COMPANIONS.md: a companion saved before Mks takes its owner's
+// handling level's Mk on login, and one above its owner's Mk is refused.
+void test_companion_marks(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(35), 0}});
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    CompanionRecord proud{2, "womp_rat", "Proud", "tamed", 1, 1, 1, 0, {}, false};
+    proud.mark = 6;
+    std::string datapad = "1|womp_rat|Old|tamed|0.9500|1.0000|1.0000|1.0000|0||0|0|0|0\n";
+    datapad += format_companion(proud) + "\n";
+    store.set_extra(rec.id, "datapad", datapad);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Handler"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const auto& spec = client.specialist();
+    CHECK(spec.companions.size() == 2);
+    if (spec.companions.size() != 2) return;
+    // Creature Handler 35: Mk III; its quality 0.95, Exceptional.
+    CHECK(spec.companions[0].mark == 3 && spec.companions[0].grade == ItemGrade::exceptional);
+    CHECK(spec.companions[1].mark == 6);
+    const auto summon = [&](int64_t id) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::companion_summon;
+        r.amount = id;
+        client.specialist_request(r);
+        run(0.5);
+    };
+    summon(2);
+    CHECK(client.specialist().active_companion == 0);
+    CHECK(client.player_status().notice == "Proud is Mk VI: fielding it needs Creature Handler 60");
+    summon(1);
+    CHECK(client.specialist().active_companion == 1);
 }
 
 // Merchant experience from sales to other players (docs/XP_BALANCE.md,
@@ -3841,7 +3941,8 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     const auto built = parse_companion(carried_record(item->color_json));
     CHECK(built && built->template_id == "droid_probe" && built->modules.size() == 3 && built->extra_bay &&
           built->hardened);
-    CHECK(built && built->quality >= 100 * 0.003 + 0.05 - 1e-9);  // (Precision Assembly's 5%)
+    // A grade, no quality (docs/COMPANIONS.md); a new droid starts at Mk 0.
+    CHECK(built && built->grade != ItemGrade::legendary && built->mark == 0 && built->health == 1);
     CHECK(near(droid_quality(1.0, 100), 1.0) && near(droid_quality(0.5, 50), 0.5));
     // Refit: armor plating out, servos in. The servos' item is fitted, the
     // plating's comes back; no materials.
@@ -3859,7 +3960,7 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     CHECK(refitted && refitted->id == item->id && again);
     CHECK(again && std::find(again->modules.begin(), again->modules.end(), "dmod_servo_motors") != again->modules.end() &&
           std::find(again->modules.begin(), again->modules.end(), "dmod_armor_plating") == again->modules.end());
-    CHECK(again && again->extra_bay && again->hardened && near(again->quality, built->quality, 1e-3));
+    CHECK(again && again->extra_bay && again->hardened && again->grade == built->grade && again->mark == built->mark);
     CHECK(vault_total() == before_refit);
     CHECK(items_of("dmod_servo_motors").empty() && items_of("dmod_armor_plating").size() == 1);
     // A module not carried can't be fitted.
@@ -3906,9 +4007,11 @@ void test_droid_operations(const SpecialistBook& book, const ProfessionBook& pro
                     "do_perk_self_repair,do_perk_self_destruct,do_perk_frame,do_perk_reboot,do_perk_commander");
     store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
     std::string datapad;
-    datapad += format_companion({1, "droid_probe", "Probe", "assembled", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
-    datapad += format_companion({2, "droid_mse6", "Mouse", "assembled", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
-    datapad += format_companion({3, "womp_rat", "Biter", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+    // Saved before Mks (docs/COMPANIONS.md, 10): Droid Operations and Creature
+    // Handler 100 make them Mk X on login.
+    datapad += "1|droid_probe|Probe|assembled|0.5000|1.0250|1.0250|1.0000|0||0|0|0|0\n";
+    datapad += "2|droid_mse6|Mouse|assembled|0.5000|1.0250|1.0250|1.0000|0||0|0|0|0\n";
+    datapad += "3|womp_rat|Biter|tamed|0.5000|1.0000|1.0000|1.0000|0||0|0|0|0\n";
     store.set_extra(rec.id, "datapad", datapad);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
@@ -3954,7 +4057,7 @@ void test_droid_operations(const SpecialistBook& book, const ProfessionBook& pro
     CHECK(spec->active_companion == 1 && spec->second_companion == 2);
     const CompanionTemplate* probe = book.companion("droid_probe");
     const auto first = server.npc_info(spec->companion_entity);
-    CHECK(probe && first && near(first->max_health, probe->health * 1.0 * 1.5 * 1.15, 0.5));  // Reinforced Frame
+    CHECK(probe && first && near(first->max_health, probe->health * mark_scale(10) * 1.15, 0.5));  // Mk X, Reinforced Frame
     // A creature beside the newer droid (no The Pack needed with Droid Commander).
     order(net::SpecialistRequest::companion_summon, 3);
     CHECK(spec->active_companion == 2 && spec->second_companion == 3);
@@ -4006,7 +4109,8 @@ void test_creature_handler(const SpecialistBook& book, const ProfessionBook& pro
     store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_mend,ch_perk_pack_leader,ch_perk_recovery,ch_perk_pack");
     std::string datapad;
     for (uint64_t id = 1; id <= 3; ++id) {
-        datapad += format_companion({id, "womp_rat", std::format("Biter {}", id), "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+        // (Saved before Mks: Creature Handler 100 makes it Mk X on login.)
+        datapad += std::format("{}|womp_rat|Biter {}|tamed|0.5000|1.0000|1.0000|1.0000|0||0|0|0|0\n", id, id);
     }
     store.set_extra(rec.id, "datapad", datapad);
     net::LoopbackHub links;
@@ -4046,10 +4150,10 @@ void test_creature_handler(const SpecialistBook& book, const ProfessionBook& pro
     CHECK(spec->active_companion == 1 && spec->second_companion == 2);
     CHECK(spec->companion_entity != 0 && spec->second_entity != 0 && spec->companion_entity != spec->second_entity);
     CHECK(client.specialist().second_companion == 2);  // (sent)
-    // Pack Leader's: 15% tougher than its handler's level alone makes it.
+    // Pack Leader's: 15% tougher than its Mk (X) alone makes it.
     const CompanionTemplate* rat = book.companion("womp_rat");
     const auto pet = server.npc_info(spec->companion_entity);
-    CHECK(rat && pet && near(pet->max_health, rat->health * 1.0 * 1.5 * 1.15, 0.5));
+    CHECK(rat && pet && near(pet->max_health, rat->health * mark_scale(10) * 1.15, 0.5));
     // A third: the first goes back to the datapad.
     order(net::SpecialistRequest::companion_summon, 3);
     CHECK(spec->active_companion == 2 && spec->second_companion == 3);
@@ -4081,7 +4185,7 @@ void test_companion_ai(const SpecialistBook& book, const ProfessionBook& profess
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     const int64_t master = professions.xp_for_level(100);
     const std::string datapad =
-        format_companion({1, "womp_rat", "Biter", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+        format_companion({1, "womp_rat", "Biter", "tamed", 1, 1, 1, 0, {}, false}) + "\n";
     {
         // A wall 30 m wide across the way to its post.
         MapCollision wall;
@@ -4465,7 +4569,7 @@ void test_match(const SpecialistBook& book, const ProfessionBook& professions) {
     kit.abilities = {"rg_cloak", "sl_strike", "sl_rally", "rg_track"};
     kit.grants = {"squad_leader:spawn_point"};
     kit.specialist_levels = {{"ranger", 100}, {"squad_leader", 100}, {"creature_handler", 60}};
-    kit.companion = format_companion({7, "womp_rat", "Biter", "tamed", 0.5, 1, 1, 1, 0, {}, false});
+    kit.companion = format_companion({7, "womp_rat", "Biter", "tamed", 1, 1, 1, 0, {}, false});
     kit.inspiration = format_inspiration({"insp_endurance", 600, 1.0});  // built in the hub
     server.set_player_loadouts(ea, {kit});
     a.request_spawn(0, 0);
@@ -4534,7 +4638,7 @@ void test_match(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(server.alive(ea) && server.deployable_count() == 1);
     CHECK(inspired());  // a death in a match doesn't end it
     // A bantha is too big for a battle.
-    kit.companion = format_companion({8, "bantha", "Big", "tamed", 0.5, 1, 1, 1, 0, {}, false});
+    kit.companion = format_companion({8, "bantha", "Big", "tamed", 1, 1, 1, 0, {}, false});
     server.set_player_loadouts(ea, {kit});
     run(31);  // the womp rat's cooldown, had it fallen (it was only sent home)
     a.specialist_request(summon);
@@ -4892,6 +4996,7 @@ int main() {
     test_merchant(book, professions, catalog);
     test_trade_xp(catalog);
     test_mount_training(book, professions, catalog);
+    test_companion_marks(book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);
     test_gigs(professions, catalog);
