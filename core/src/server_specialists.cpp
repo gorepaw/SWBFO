@@ -682,6 +682,13 @@ void GameServer::pay_enemies(Client& client, const AbilityDef& a, const std::vec
     }
 }
 
+void GameServer::pay_sample(Client& client, const Npc& creature, const CompanionTemplate& tpl) {
+    const int level = std::max(1, creature.level > 0 ? creature.level : tpl.level);
+    int64_t kill = npc_kill_xp ? npc_kill_xp(creature.entity) : 0;
+    if (kill <= 0) kill = level_unit_xp(level);
+    earn_specialist_xp(client, "bio_engineer", std::max<int64_t>(1, kill * 3 / 4), level);
+}
+
 // An order or buff (4.5): 0.5 u for each ally in a fight it reached (not
 // yourself: nothing alone), at their level, up to use_most_allies.
 void GameServer::pay_allies(Client& client, const AbilityDef& a, const std::vector<Client*>& allies) {
@@ -2204,7 +2211,7 @@ void GameServer::finish_channel(Client& client) {
         client.spec.samples.push_back(s);
         client.spec.dirty = true;
         notify(client.entity, std::format("DNA sample: {} (quality {})", tpl->name, int(std::round(s.quality * 100))));
-        earn_specialist_xp(client, a->profession, a->xp + tpl->tier * 160);
+        pay_sample(client, *n, *tpl);  // ((60 + 20 a tier) x 8 until 2026-12-22)
         return;
     }
     if (n->life != Life::alive) {
@@ -2744,7 +2751,7 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
             ++hunter->spec.revision;
             hunter->spec.sync_tick = 0;
             notify(hunter->entity, std::format("DNA sample: {} (quality {})", tpl->name, int(std::round(s.quality * 100))));
-            earn_specialist_xp(*hunter, "bio_engineer", 480 + tpl->tier * 160);
+            pay_sample(*hunter, *n, *tpl);
         }
     }
     // A Forager's Field Dresser: a creature they kill harvested where it falls.
@@ -5105,7 +5112,9 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             notify(client.entity, std::format("Engineered a {} egg ({}{}{})", tpl->name, item_grade_name(egg.grade),
                                               mutated, n == 1 ? ", a twin" : ""));
         }
-        earn_specialist_xp(client, "bio_engineer", 1920 + tpl->tier * 320);
+        // (4 u at the egg's level: docs/XP_BALANCE.md, Bio-Engineer; (240 + 40
+        // a tier) x 8 until 2026-12-22.)
+        earn_specialist_xp(client, "bio_engineer", 4 * level_unit_xp(std::max(1, tpl->level)), std::max(1, tpl->level));
         changed();
         return;
     }

@@ -2453,6 +2453,9 @@ private:
     void pay_escape(Client& client, const AbilityDef& a, double radius, bool needed);
     void pay_enemies(Client& client, const AbilityDef& a, const std::vector<uint32_t>& enemies, bool hurts = false);
     void pay_allies(Client& client, const AbilityDef& a, const std::vector<Client*>& allies);
+    // A DNA sample's Bio-Engineer experience: 75% of the creature's kill
+    // experience, the level gap at its level (docs/XP_BALANCE.md, Bio-Engineer).
+    void pay_sample(Client& client, const Npc& creature, const CompanionTemplate& tpl);
     bool is_enemy(const Client& a, uint32_t entity) const;
     void summon_companion(Client& client, uint64_t record_id);
     void dismiss_companion(Client& client, bool destroyed);
