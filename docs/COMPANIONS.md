@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks); of Phase 7, the wiki and Data Pond pages, capture-alive jobs, the Creature Carrier, elites tameable and dungeon familiars. Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks), Phase 6 (the species budget); of Phase 7, the wiki and Data Pond pages, capture-alive jobs, the Creature Carrier, elites tameable and dungeon familiars.** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -128,7 +128,7 @@ Every behavior is automatic: the companion uses it itself, so none takes an abil
 - **Support droids** (a Bacta Sprayer) read every damage perk as healing, and the Assault behaviors as their healing counterparts: Signature a burst heal, Pounce a first heal on someone x1.5, Flank +15% healing on allies under half health, Rend its heals carrying 20% more over 4 s, Bloodlust healing 20% faster for 6 s after an ally is saved from under 25%, Go for the Throat +25% healing on allies under 25%.
 - **In matches:** everything works but Taunt (players can't be taunted) and Fetch (there's no loot).
 - **All-in on one stat** (A at I, V and IX): +13% damage, about a grade and a half.
-- **The numbers are a starting point,** set in Phase 6 with the simulator.
+- **The numbers are a starting point,** to be tuned with the simulator once it fields companions (Phase 6 left them as they are).
 
 Built (Phase 5): `[companion_perk]` in specialists.ini (`CompanionPerk`: Mk, column, stat multipliers, `Behavior`), applied in `companion_stats` for each Mk reached (a support companion reads damage and attack rate as healing). Picking is `SpecialistRequest::pick_companion_perk` and switching `switch_companion_behavior` (protocol 155), from the datapad's companion detail (More, then Perks): ten rows of three, those not reached greyed but described on hover, an On / Off beside a pick it does itself. A new pick starts switched on; picks are refused in a fight, switches aren't. The behaviors run in `update_companions` (`companion_behaviors`, `companion_strike`, `companion_signature`, `companion_support_pulse`), with their numbers at the top of that code. Notes on how each was built:
 
@@ -191,6 +191,43 @@ With Mk carrying power, species doesn't as well: gear's rule is that weapons and
 The budget's size is set in Phase 6 with the balance simulator. The aim: a Mk X Standard companion with an even spread of perks, against a Mk X player, matches what today's level-100 handler's companion does against a level-100 player (time to kill, both ways). Grade, sockets and perk picks make the spread around that.
 
 **Best case, health** (Mk 0 Standard = 1): Mk X x2 x Exceptional 1.16 x three filled sockets 1.075 x Toughness I, II and III 1.13 = **2.82**; with Breeder and Pack Leader (x1.1, x1.15) 3.6. Today's best is 1.5 (handler level 100) x 1.4 (a quality-1 spliced egg with Hybrid Vigor) x 1.1 x 1.15 = 2.66, but only for that one egg; a typical tame tops out near 1.5 x 1.03 x 1.15 = 1.78. The simulator pass decides whether the base comes down to compensate.
+
+Built (Phase 6: the species budget, 2026-12-23):
+
+- **The score:** a template's effective health (health / (1 - mitigation)) x damage a second (damage / attack cooldown), at Mk 0, Standard, Balanced, with no augments or perks (`companion_template_score`). A support droid's score is its effective health alone: every medic heals the same 25 a pulse x its power.
+- **The budgets** (`companion_template_budget`, specialist.h):
+  - combat 12,500;
+  - recon half of that (6,250), since spotting for its side is the rest of what it does;
+  - support 506 effective health, which is what a combat companion of median shape (effective health / damage a second = 20.5) has at the combat budget;
+  - not tactical-sized: +10%.
+- **Where 12,500 comes from:** a level-100 player before Mks and a Mk X player now have the same gear, so the player side cancels out of "time to kill, both ways". What's left is the companion's own score. Today's level-100 handler fields a tier-4 tactical creature (median score 30,400) at x1.5 health and x1.25 damage, so 57,000. A Mk X Standard companion with an even spread of perks is x2 x x2 (Mk) x 1.138 (the perks' stat picks, each Mk's three averaged). 57,000 / (4 x 1.138) = 12,500.
+- **Every template rescaled:** `game/professions/specialists.ini` was rewritten. Health and damage were both multiplied by the square root of budget / score, so each kind keeps its ratio, speed, reach, attack rate, size and mitigation:
+  - a worrt went from 160 health and 12 a hit to 500 and 37.5;
+  - a rancor from 1,310 and 83 to 622 and 39.4;
+  - a droideka from 700 and 26 to 376 and 14 (its 0.3 mitigation and 28 m reach unchanged);
+  - the R2 from 260 health to 456.
+
+  `specialist_test` holds every template within 3% of its budget (`companion_budget_slack`).
+- **Droid primary functions are sidegrades:** health x damage = 1, which `specialist_test` checks.
+  - Light Blaster: laser damage, no longer x1.5.
+  - Repeating Blaster: damage x1.2 and health x0.83 (was x1.9 and x0.9).
+  - Stun / EMP Emitter: electro, no longer x1.2.
+  - Bacta Sprayer: unchanged.
+- **The open world:** with the combat level bonus at the handler's level, a handler's companion (Mk = level / 10, Standard, even perks) against the hubs' wild creatures of its level (medians, bosses left out):
+
+  | Level | Wild health, a second | Companion health, a second | Bonus | Companion kills it in | It kills the companion in |
+  |---|---|---|---|---|---|
+  | 0-4 | 110, 9.2 | 506, 24.7 | x1 | 4.5 s | 55 s |
+  | 10s | 530, 23.3 | 564, 27.5 | x1.15 | 17 s | 28 s |
+  | 20s | 1,050, 46.2 | 625, 30.5 | x1.41 | 25 s | 19 s |
+  | 40s | 790, 35.3 | 729, 35.6 | x1.82 | 12 s | 38 s |
+  | 60s | 1,160, 47.9 | 844, 41.2 | x2.13 | 13 s | 38 s |
+  | 80s | 1,995, 93.9 | 956, 46.6 | x2.38 | 18 s | 24 s |
+  | 90s | 3,020, 88.0 | 1,026, 50.0 | x2.48 | 24 s | 29 s |
+
+  From level 10 on, a companion kills a creature of its level in 12 to 25 s and lasts 19 to 38 s against one. Below level 10 it is far stronger than the few level 1 to 4 kinds. That's gear's pattern too: Mk 0 is sized for level 10.
+- **Companions that exist:** they take the new numbers when next fielded. The live check (2026-12-22) found 5, all one character's.
+- **Not done:** balance-simulator runs with companions in matches and fights. `swbfo_balance` fields no companions yet; the hunt runs (one bot against the wild) are the place to add one. Until then the budget rests on the reference match above and the table, and the perks' numbers (3) are unchanged.
 
 ### 6. Perks
 
@@ -274,7 +311,7 @@ Each phase ships on its own, with its patch notes in news.json first.
 3. **Sources:** taming, eggs and droids roll grade and sockets (eggs from sample quality, droids from materials and focus); odds shown at the Gene Lab and workbench.
 4. **Augments:** the 16 augments, fitting, the budget test, droid modules collapsed into sockets, Extra Bay and Refit reworked.
 5. **Companion perks:** the thirty perks, the picker, behaviors in `update_companions` (Signatures through the specials path), switches.
-6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned. Waits on the open-world level bonus (Decisions, 2026-12-23), proposed in [OPEN_WORLD_SCALING.md](OPEN_WORLD_SCALING.md).
+6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned. Built: the budget, every template and droid primary function on it, and the open-world check (5, Built). The simulator runs are still to do: `swbfo_balance` fields no companions yet.
 7. **Around it:** the Creature Carrier, elites tameable, capture-alive jobs at scout terminals ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, proposed there), dungeon familiars, wiki and Data Pond pages. Built: the Creature Carrier (7), elites tameable (2), dungeon familiars (7).
 
    **Built: the wiki and Data Pond pages.** `swbfo_wiki_export` has a `companions` block, every figure from specialist.h's own functions: the Mk curve (`companion_mark_level`, `companion_mark_cost`, `mark_scale`), grades, leans, kill units by level gap (`companion_kill_units`), the odds of grade and sockets for tames and eggs (`tamed_grade_odds`, `tamed_socket_odds`, `egg_grade_odds`, `egg_socket_odds`), each template's health, damage or healing, attack rate and speed at Mk 0, V and X (`companion_stats`, Standard grade, Balanced, no augments or perks), and the perks' behaviors and augments' scores. `derive.py` turns it into computed fields on the companion records (Job, Handler, Tactical, DPS and health at Mk V and X, healing a pulse for a medic) and in words, from their own fields, what each augment and perk changes (`effects_of`; Theme, Mk and Acts on its own for perks). The wiki has a Companions guide (`#/companions`: the layers, the Mk table, grade, lean and socket odds by source, the perk table by Mk and column, the augments, droid primary functions, kinds by tier, trading), a page for each template (stats by Mk, the wild creature it comes from), augment and perk, and lists with facets and presets for all three; the Data Pond lists the same kinds under Professions (Companions & pets, Companion augments, Companion perks). `python -I tools/pond/derive_test.py` tests the derived fields. The guide mentions the Creature Carrier in one line, and its odds table already has the elite rows.
@@ -303,4 +340,4 @@ The owner: "wild creatures growing 20x in health and damage from level 10 to 90 
 
 So:
 - **Mk stays x1 to x2** (`mark_scale`), for players' gear and companions alike: that's what keeps PvP balanced.
-- **Keeping up with the wild** becomes an open-world, NPC-only bonus from levels: combat professions' for players, the handling professions' (Creature Handler, Droid Operations) for companions, on top of `level_damage_factor`'s gap rule. It isn't designed yet, and Phase 6's species budget waits on it: the budget is sized for PvP (a Mk X companion against a Mk X player), and the level bonus carries a companion, as it carries its owner, against the wild.
+- **Keeping up with the wild** becomes an open-world, NPC-only bonus from levels: combat professions' for players, the handling professions' (Creature Handler, Droid Operations) for companions, on top of `level_damage_factor`'s gap rule. Built as the combat level bonus ([OPEN_WORLD_SCALING.md](OPEN_WORLD_SCALING.md)), with Phase 6 after it: the budget is sized for PvP (a Mk X companion against a Mk X player), and the level bonus carries a companion, as it carries its owner, against the wild.

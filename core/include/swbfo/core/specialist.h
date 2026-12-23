@@ -559,6 +559,26 @@ std::string fit_companion_augment(CompanionRecord& record, std::string_view augm
 // is within companion_augment_budget of 0 (specialist_test).
 double companion_augment_score(const CompanionAugment& augment);
 inline constexpr double companion_augment_budget = 0.06;
+
+// The species budget (docs/COMPANIONS.md, 5): a companion's kind is a
+// sidegrade at its Mk, as a weapon's is. A template's score, at Mk 0,
+// Standard, Balanced, with no augments or perks: effective health (health /
+// (1 - mitigation)) x damage a second (damage / attack cooldown); a support
+// droid's, its effective health alone (its healing is every medic's). Each
+// kind keeps its own ratio of the two, its speed, reach and size. Sized
+// (Phase 6) so a Mk X Standard companion with an even spread of companion
+// perks (x1.138) matches a level-100 handler's tier-4 tactical companion
+// before Mks (x1.5 health, x1.25 damage), against the same level-100 / Mk X
+// player. Every template is within companion_budget_slack of its budget, and
+// every droid primary function's health x damage within it of 1
+// (specialist_test).
+inline constexpr double companion_combat_budget = 12500;
+inline constexpr double companion_recon_share = 0.5;     // spotting for its side carries the rest
+inline constexpr double companion_support_health = 506;  // a combat companion's of median shape, at the budget
+inline constexpr double companion_big_bonus = 1.1;       // not tactical-sized: open world only, a bigger target
+inline constexpr double companion_budget_slack = 0.03;   // specialists.ini's rounding
+double companion_template_score(const CompanionTemplate& tpl);
+double companion_template_budget(const CompanionTemplate& tpl);
 // A droid saved before augments: its core and utility modules (Armor
 // Plating, Servo Motors, Scanner / Jammer, Reinforced Chassis) move into
 // filled sockets, at most 3 (parse_companion does it).

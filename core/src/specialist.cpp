@@ -892,6 +892,22 @@ double companion_augment_score(const CompanionAugment& a) {
            std::log(1 / (1 - std::clamp(a.mitigation, -0.5, 0.5))) + a.worth;
 }
 
+double companion_template_score(const CompanionTemplate& tpl) {
+    const double effective_health = tpl.health / (1 - std::clamp(tpl.mitigation, 0.0, 0.8));
+    if (tpl.role == CompanionRole::support) return effective_health;
+    return effective_health * tpl.damage / std::max(tpl.attack_cooldown, 0.1);
+}
+
+double companion_template_budget(const CompanionTemplate& tpl) {
+    const double size = tpl.tactical() ? 1.0 : companion_big_bonus;
+    switch (tpl.role) {
+        case CompanionRole::support: return companion_support_health * size;
+        case CompanionRole::recon: return companion_combat_budget * companion_recon_share * size;
+        case CompanionRole::combat: break;
+    }
+    return companion_combat_budget * size;
+}
+
 void migrate_droid_modules(CompanionRecord& record) {
     static constexpr std::array<std::string_view, 4> became_augments{"dmod_armor_plating", "dmod_servo_motors",
                                                                      "dmod_scanner", "dmod_reinforced_chassis"};

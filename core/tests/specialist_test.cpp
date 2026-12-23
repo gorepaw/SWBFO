@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <format>
+#include <iostream>
 #include <set>
 #include <vector>
 
@@ -288,20 +289,36 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
           migrated->augments == (std::vector<std::string>{"dmod_armor_plating", "dmod_scanner"}));
     CompanionRecord droid{1, "droid_battle", "B1", "assembled", 1, 1, 1, 0, {"dmod_blaster", "dmod_bacta_sprayer"}};
     const CompanionStats st0 = companion_stats(book, b1, droid);
-    CHECK(near(st0.max_health, b1.health) && st0.role == CompanionRole::support && near(st0.damage, b1.damage * 1.5));
+    CHECK(near(st0.max_health, b1.health) && st0.role == CompanionRole::support && near(st0.damage, b1.damage));
     // docs/COMPANIONS.md: its Mk (x2 at Mk X), grade, and 2.5% a filled socket.
     droid.mark = 10;
     droid.grade = ItemGrade::exceptional;
     droid.sockets = 2;
     droid.augments = {"aug_a", ""};
     const CompanionStats st = companion_stats(book, b1, droid);
-    CHECK(near(st.max_health, b1.health * 2 * 1.16 * 1.025) && near(st.damage, b1.damage * 1.5 * 2 * 1.16 * 1.025));
+    CHECK(near(st.max_health, b1.health * 2 * 1.16 * 1.025) && near(st.damage, b1.damage * 2 * 1.16 * 1.025));
     // A lean is a sidegrade: what it gains, it gives up.
     droid.lean = CompanionLean::sturdy;
     const CompanionStats sturdy = companion_stats(book, b1, droid);
     CHECK(sturdy.max_health > st.max_health && sturdy.damage < st.damage && near(sturdy.speed, st.speed));
     // Augments (docs/COMPANIONS.md, 4): sixteen sidegrades, each within the budget.
     CHECK(book.augments().size() == 16);
+    // The species budget (docs/COMPANIONS.md, 5): every kind on its role's,
+    // and a droid's primary function a sidegrade.
+    for (const CompanionTemplate& t : book.companions()) {
+        const double off = companion_template_score(t) / companion_template_budget(t) - 1;
+        if (std::abs(off) > companion_budget_slack) {
+            std::cerr << t.id << ": " << companion_template_score(t) << " against a budget of "
+                      << companion_template_budget(t) << "\n";
+        }
+        CHECK(std::abs(off) <= companion_budget_slack);
+    }
+    for (const DroidModule& m : book.modules()) {
+        CHECK(std::abs(m.health * m.damage - 1) <= companion_budget_slack);
+    }
+    const CompanionTemplate* worrt = book.companion("worrt");
+    const CompanionTemplate* rancor = book.companion("rancor");
+    CHECK(worrt && rancor && near(companion_template_budget(*rancor), companion_template_budget(*worrt) * 1.1));
     for (const CompanionAugment& a : book.augments()) {
         CHECK(std::abs(companion_augment_score(a)) <= companion_augment_budget);
     }

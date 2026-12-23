@@ -110,7 +110,7 @@ At level 85, x4. With the bonus's divide by 2.4 and the player's x1.7 health, th
 
 ### Companions and Phase 6
 
-Phase 6 (COMPANIONS.md) can now size species for PvP alone: a Mk X companion against a Mk X player, in matches and the open world's PvP. The bonus carries it against the wild.
+Phase 6 (COMPANIONS.md, 5, Built) sizes species for PvP alone: a Mk X companion against a Mk X player, in matches and the open world's PvP. The bonus carries it against the wild.
 
 ### What players see
 
