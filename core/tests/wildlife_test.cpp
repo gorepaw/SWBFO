@@ -51,8 +51,9 @@ void test_load_tatooine_spawns() {
     CHECK(!spawns_path.empty());
     if (spawns_path.empty()) return;
     const WorldSpawns spawns = load_world_spawns(spawns_path);
-    CHECK(spawns.creatures.size() == 12);
-    CHECK(spawns.bandits.size() == 10);
+    // (12 and 10, and 12 and 13 more at levels 13 to 25: docs/XP_BALANCE.md, Part 5.)
+    CHECK(spawns.creatures.size() == 24);
+    CHECK(spawns.bandits.size() == 23);
     // Each with its lair's look (a Galaxies lair object of its own, or a generic one).
     for (const CreatureArchetype& c : spawns.creatures) {
         CHECK(c.lair_template.starts_with("object/tangible/lair/") && c.lair_template != default_lair_template);
@@ -60,9 +61,10 @@ void test_load_tatooine_spawns() {
     // Mos Eisley's 21 lairs and 8 camps, the other towns' (Stage 13), and the
     // landmarks' (game/hubs/landmarks/tatooine.ini): the Krayt Graveyard's 4
     // lairs and Fort Tusken's 5 camps, 4 in the fort's own rooms (a floor's
-    // height), its chieftain's for Joss Varrin's quest alone.
-    CHECK(spawns.lairs.size() == 68);
-    CHECK(spawns.camps.size() == 26);
+    // height), its chieftain's for Joss Varrin's quest alone; and 20 lairs and
+    // 6 camps at levels 13 to 25 out in the wastes.
+    CHECK(spawns.lairs.size() == 88);
+    CHECK(spawns.camps.size() == 32);
     for (const CampSpawn& camp : spawns.camps) {
         const bool in_fort = camp.name.starts_with("Fort Tusken ") && camp.name != "Fort Tusken Sentries";
         if (camp.name == "Tusken Chieftain") {
@@ -96,8 +98,11 @@ void test_load_tatooine_spawns() {
     };
     CHECK(bandit("durr_roddack") != nullptr && bandit("durr_roddack")->boss);
     CHECK(bandit("swoop_gang_punk") != nullptr && !bandit("swoop_gang_punk")->boss);
-    // (The open world's gangs; Fort Tusken's chieftain is one alone.)
-    for (const BanditArchetype& b : spawns.bandits) CHECK(b.boss == (b.id == "tusken_chieftain"));
+    // (The open world's gangs; Fort Tusken's chieftain is one alone, as are
+    // the leaders of the Dune Stalkers' stronghold and the Alkhara's.)
+    for (const BanditArchetype& b : spawns.bandits) {
+        CHECK(b.boss == (b.id == "tusken_chieftain" || b.id == "dune_stalker_leader" || b.id == "alkhara_bandit_king"));
+    }
     // ...and squill on the Squill cave's deepest floor, not on the desert over it.
     bool cave_squill = false;
     for (const LairSpawn& l : legacy.lairs) {

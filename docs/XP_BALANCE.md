@@ -219,7 +219,7 @@ Three sources set the bands, and they agree except on Tatooine:
 
 | Planet | Legacy band | Planet range (2026-12-06) | Placed NPCs: range (middle half) | Mission band |
 |---|---|---|---|---|
-| Tatooine | 1 to 22 (parts 1 and 2, Jabba's Theme Park) | 1 to 25 | 0 to 12 (0 to 2); lairs and camps at 12 to 25 to be added (Part 5) | 1 to 25 |
+| Tatooine | 1 to 22 (parts 1 and 2, Jabba's Theme Park) | 1 to 25 | 0 to 12 (0 to 2); lairs and camps at 13 to 25 added 2026-12-23 (Part 9, step 7) | 1 to 25 |
 | Naboo | 22 to 30 (parts 3 to 5) | 15 to 30 | 15 to 30 (17 to 22) | 15 to 30 |
 | Corellia | 30 to 39 (parts 6 to 12) | 30 to 40 | 30 to 40 (31 to 36) | 30 to 40 |
 | Talus | 40 to 43 (13 to 16) | 40 to 45 | 40 to 45 (41 to 43) | 40 to 45 |
@@ -1107,6 +1107,10 @@ The longest typical path of any profession, as the owner asked.
      - registering a droid pays each time: a registered droid is used up, so each one is a new droid.
 6. **The Legacy's trim (Part 5):** `Xp` x0.7 in `hubs/legacy/quests` from part 3 on, and in `hubs/legacy/spawns` for Naboo onward. `quest_test` checks the totals. **Built 2026-12-22.**
 7. **Tatooine's lairs and camps at 12 to 25** (Part 5): new creature and bandit types, and lairs and camps away from the towns, checked with `hub_audit` like the other planets' spawns.
+   - **Built 2026-12-23** (`tatooine_spawns.ini`): Galaxies' own Tatooine kinds at their SWGEmu levels, 12 creatures and 13 outlaws, in 20 lairs and 6 camps where nothing was:
+     - 13 to 17, two and a half to four and a half km from the towns: mutant and variegated womp rats, dune beetles, swarming lesser dewbacks, dune banthas; the Desert Demons' warband, the Alkhara raiders' rest, a Dune Stalker outpost;
+     - 20 to 25, in the far east, the north and the Jundland Wastes: sunstained dune lizards, mountain and cannibal dewbacks, great squills, mountain squill hunters, bonecracker banthas and a bantha matriarch (a boss); a Tusken hunting party, and the Dune Stalkers' and Alkhara's strongholds, each with a boss.
+   - Health, bite and experience go by tier and (15 + level), as Naboo's do, so the two planets meet at 15 to 25. Loot is their base kinds' tables. `hub_audit --quests` finds every new lair and camp on walkable ground a player reaches.
 8. **Per-profession numbers (Part 8).** **Built 2026-12-22:** crafting, gathering, Merchant, Politician, Entertainer, companions, Bio-Engineer, dungeons and Pilot, as Part 8 says, but riding at 0.1 u a kilometre (above).
 9. **Check, with humans:**
    - Add an experience ledger to the live database: per character, per hour, per profession, per source (kill, armor hit, quest, mission kind, battle, ability use, craft, gather, performance, trade, civic).
