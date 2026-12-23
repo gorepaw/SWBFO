@@ -886,7 +886,8 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 				draw_texture_rect(icon, Rect2(at - Vector2(icon_size, icon_size) * 0.5, Vector2(icon_size, icon_size)),
 						false, marker_color))
 			continue
-		dots.append([at, dot_size, marker_color, big and post_icon != null])
+		var blip: Array = skin.radar_blip(str(marker.get("kind", "")), radius) if skin != null and not big else []
+		dots.append([at, dot_size, marker_color, big and post_icon != null, blip])
 	if not dots.is_empty():
 		# (One entry for them all: a town's radar has a hundred. A dot is the
 		# disc's picture, tinted: drawn as a circle it was a polygon built
@@ -899,10 +900,19 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 				var at: Vector2 = dot[0]
 				var dot_size: float = dot[1]
 				var marker_color: Color = dot[2]
+				var blip: Array = dot[4]
 				if dot[3]:
 					# Battlefront's command post icon, in the owner's color.
 					draw_texture_rect(post_icon, Rect2(at - Vector2(dot_size, dot_size) * 0.5, Vector2(dot_size, dot_size)),
 							false, marker_color)
+				elif not blip.is_empty():
+					# Galaxies' blip (the skin's) in the marker's color, on a
+					# dark copy a little larger to stand out on the light map.
+					var blip_size: Vector2 = blip[2]
+					var back_size := blip_size * 1.4
+					draw_texture_rect_region(blip[0], Rect2(at - back_size * 0.5, back_size), blip[1],
+							Color(0, 0, 0, 0.55 * marker_color.a))
+					draw_texture_rect_region(blip[0], Rect2(at - blip_size * 0.5, blip_size), blip[1], marker_color)
 				else:
 					var half := dot_size * 0.5 * grow
 					var back := (dot_size * 0.5 + 1.0) * grow

@@ -315,6 +315,35 @@ func draw_ham_bar(canvas: CanvasItem, rect: Rect2, kind: String, fraction: float
 				Color(1, 1, 1, 0.3), scale)
 
 
+# Galaxies' radar blips (ui_ground_hud_radar's own images.blips, cut from
+# ui_rebel_final), by our markers' kinds: [cut, its longest side in
+# Galaxies' radar pixels (its map was 128 across)]. People are its dot,
+# quest givers its ring, places (terminals, shops, workbenches) its
+# structure square, a waypoint its triangle, a friend its group brackets.
+# Drawn at BLIP_SHARE of Galaxies' size: a town's radar here has a hundred
+# places, and at Galaxies' size they crowded it.
+const BLIP_SOURCE := "ui_rebel_final"
+const BLIP_SHARE := 0.6
+const BLIPS := {"dot": [Rect2(400, 39, 8, 7), 8.0], "ring": [Rect2(455, 283, 15, 15), 11.0],
+		"structure": [Rect2(401, 47, 8, 7), 8.0], "waypoint": [Rect2(400, 62, 8, 8), 9.0],
+		"bracket": [Rect2(399, 99, 9, 8), 10.0], "corpse": [Rect2(400, 55, 8, 7), 8.0]}
+const BLIP_KINDS := {"giver": "ring", "quest": "ring", "terminal": "structure", "shop": "structure",
+		"service": "structure", "craft": "structure", "battle": "structure", "cantina": "structure",
+		"dungeon": "structure", "waypoint": "waypoint", "friend": "bracket"}
+
+
+# A marker's blip on a radar of `radius` pixels: [texture, region, size
+# (pixels)], or [] if there's none.
+func radar_blip(kind: String, radius: float) -> Array:
+	var t := _texture(str(get_meta("dir")), BLIP_SOURCE)
+	if t == null:
+		return []
+	var blip: Array = BLIPS[str(BLIP_KINDS.get(kind, "dot"))]
+	var region: Rect2 = blip[0]
+	var size := region.size * (float(blip[1]) / maxf(region.size.x, region.size.y)) * radius / 64.0 * BLIP_SHARE
+	return [t, region, size]
+
+
 # Galaxies' radar ring (ui_ground_hud_radar's compass: ui_radar_2, a
 # texture only that layout uses, exported for this), in the scheme's radar
 # colour: [texture, region, its half-width for a disc of `radius` (its

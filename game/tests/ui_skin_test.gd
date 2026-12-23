@@ -65,6 +65,9 @@ func _check_names(skin: RefCounted) -> void:
 			"a HAM bar's left end is its right end mirrored")
 	var ring: Array = skin.radar_ring(50.0)
 	_check(not ring.is_empty() and ring[0] != null, "the radar's ring is exported (ui_radar_2, a HUD layout's texture)")
+	for kind: String in ["soldier", "giver", "terminal", "waypoint", "friend"]:
+		var blip: Array = skin.radar_blip(kind, 64.0)
+		_check(not blip.is_empty() and (blip[2] as Vector2).x > 0.0, "the radar's %s blip is there (ui_rebel_final)" % kind)
 	for yell: bool in [false, true]:
 		var bubble: Array = SwgSkin.BUBBLES[yell]
 		_check(skin.has_style(bubble[0]) and skin.image_atlas(bubble[1]) != null,
