@@ -1126,6 +1126,34 @@ std::vector<DnaSample> parse_samples(std::string_view text) {
 }
 
 // ---------------------------------------------------------------------------
+// Companions as items (docs/COMPANIONS.md, 7)
+
+int familiar_sockets(ItemGrade grade) {
+    return grade >= ItemGrade::legendary ? 3 : grade >= ItemGrade::exceptional ? 2 : 1;
+}
+
+CompanionRecord familiar_companion(const ItemDef& def, double lean_roll) {
+    CompanionRecord r;
+    r.template_id = def.companion;
+    r.origin = "familiar";
+    r.grade = def.grade.value_or(ItemGrade::exceptional);
+    r.sockets = familiar_sockets(r.grade);
+    r.lean = roll_companion_lean(lean_roll);
+    if (!def.companion_module.empty()) r.modules.push_back(def.companion_module);
+    return r;
+}
+
+std::optional<CompanionRecord> carried_companion(const ItemDef& def, const ItemInstance& inst) {
+    if (!def.companion.empty()) return familiar_companion(def);
+    if (!is_companion_item(def)) return std::nullopt;
+    return parse_companion(item_json_field(inst.color_json, "companion"));
+}
+
+bool is_companion_item(const ItemDef& def) {
+    return def.id == creature_egg_item || def.id == companion_droid_item || def.id == creature_carrier_item || !def.companion.empty();
+}
+
+// ---------------------------------------------------------------------------
 // Terminal jobs
 
 std::string job_quest_id(uint64_t id) {

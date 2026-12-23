@@ -10,6 +10,7 @@ const AbilityBar = preload("res://ui/ability_bar.gd")
 const AbilityIcons = preload("res://ui/ability_icons.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")
 const DatapadScreen = preload("res://ui/datapad_screen.gd")
+const ItemTooltip = preload("res://ui/item_tooltip.gd")
 const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
 const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const FieldEffects = preload("res://rendering/field_effects.gd")
@@ -168,6 +169,34 @@ func _initialize() -> void:
 			ProjectSettings.globalize_path("res://imported_assets/items")) == OK)
 	assert(crafting.load_crafting(ProjectSettings.globalize_path("res://crafting/resources.ini"),
 			ProjectSettings.globalize_path("res://crafting/schematics.ini")) == OK)
+	# A Creature Carrier (docs/COMPANIONS.md, 7): Pack asks twice, then sends
+	# PACK_COMPANION; the carrier's tooltip shows what's inside.
+	var packer := DatapadScreen.new(art)
+	packer.spec = spec
+	packer.book = book
+	var sent: Array = []
+	packer.request.connect(func(action: int, _id: String, _t: int, _p: Vector3, amount: int, _i: int, _x: String) -> void:
+		sent.append([action, amount]))
+	packer._on_click("detail:1", Vector2.ZERO)
+	packer._on_click("pack:1", Vector2.ZERO)
+	assert(sent.is_empty())
+	packer._on_click("pack:1", Vector2.ZERO)
+	assert(sent.size() == 1 and int(sent[0][0]) == DatapadScreen.PACK_COMPANION and int(sent[0][1]) == 1)
+	packer.free()
+	var defs := {}
+	for d: Dictionary in crafting.get_catalog():
+		defs[str(d.get("id", ""))] = d
+	assert(bool(defs["creature_carrier"].get("companion_item", false)) and ItemTooltip.use_label(defs["creature_carrier"]) == "Unpack")
+	var scar := "7|womp_rat|Old Scar|tamed|2|1.0000|1.0000|1.0000|0||1|0|0|0|6|12.50|1|2|caug_adrenal_graft,|1230000000|5"
+	var carried := {"id": 30, "def_id": "creature_carrier", "grade": 1, "custom_name": "Creature Carrier: Old Scar",
+			"color_json": JSON.stringify({"companion": scar, "packed": "1"})}
+	var tip_lines: Array = ItemTooltip.build_lines(defs["creature_carrier"], carried, crafting).map(
+			func(l: Dictionary) -> String: return str(l["text"]))
+	assert(tip_lines.has("Companion: Mk VI  ·  Fine  ·  Sturdy"), str(tip_lines))
+	assert(tip_lines.has("Fielding it needs Creature Handler 60") and tip_lines.has("Toward Mk VII: 12 / 210"), str(tip_lines))
+	assert(tip_lines.has("Augments: Adrenal Graft, empty") and tip_lines.has("Companion perks: 3 picked"), str(tip_lines))
+	assert(tip_lines.has("Trained as a mount already"), str(tip_lines))
+	print("creature carrier: OK")
 	for station: Array in [["food", "lab"], ["weapon", ""], ["clothing", ""], ["structure", ""], ["general", "lab"]]:
 		var bench := WorkbenchScreen.new(art)
 		bench.spec = spec

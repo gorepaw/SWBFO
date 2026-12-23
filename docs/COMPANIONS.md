@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks), Phase 7's wiki and Data Pond pages. Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks); of Phase 7, the wiki and Data Pond pages and the Creature Carrier. Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -50,7 +50,7 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
 
 - **No specials:** wild creatures use their Galaxies specials ([NPC_ABILITIES.md](NPC_ABILITIES.md)); the same creature tamed uses none.
 - **Droid modules are power, not choices:** Armor Plating is health x1.25, Reinforced Chassis x1.4, Servo Motors speed x1.2, with little given up. Every droid of a chassis ends up with the same best modules.
-- **Trading:** eggs and droids are items, so they trade. A tamed creature can't leave its datapad.
+- **Trading:** eggs and droids are items, so they trade. A tamed creature can't leave its datapad (until Phase 7's Creature Carrier).
 - **Behaviors planned and never built:** PROFESSIONS.md (Animal Taming) promised leveling would unlock behaviors (Flank, Sniff Stealth/Mines, Fetch Loot, Interception/Stagger). Nothing does.
 
 ## Part 2: the design
@@ -211,6 +211,17 @@ Same perk ids, so whoever has one keeps it (as AUGMENTS.md did).
 - **The datapad stays at 20** (`max_companions`).
 - **Mounts:** a mount item trained from a creature takes the creature's grade (mounts' hull already scales by grade; mounts have no Mk). Companion perks don't touch mounts.
 
+Built (Phase 7: the Creature Carrier):
+
+- **Packing:** the companion detail's Pack button (More, then Pack, then Sure?), `SpecialistRequest::pack_companion` (action 37, protocol 156). Refused while the companion is out at your side or you're in a fight. It leaves every loadout's Companion Slot.
+- **A creature** goes into a Creature Carrier (`creature_carrier`) and uses one Empty Creature Carrier (`creature_carrier_empty`), sold by every gear vendor for 500 credits. A plain vendor item was chosen over a crafted one: the carrier is a container, not a source of power, so it needs no crafter, and "vendors basics-only" holds.
+- **A droid** goes back into its droid item (`companion_droid`), with no carrier.
+- **What travels:** the whole record, in the item's color_json `companion` field as eggs and droids keep theirs: name, Mk and progress, grade, lean, sockets, augments, perk picks, behavior switches, colors, and the mount flag. A creature already trained as a mount stays trained, so one creature never gives two mount items.
+- **Unpacking:** the item's Use button (Unpack; eggs say Hatch, droids Register), or the datapad's Lab tab (Eggs, droids and carriers you carry). It goes through `hatch_egg`, which now takes any companion item (`is_companion_item`, `carried_companion`). The carrier is used up. Refused if the datapad is at `max_companions` (20) or the handling profession isn't trained.
+- **No loops:** a packed item is marked (`"packed": "1"`). Unpacking it pays no Creature Handler or Droid Operations experience and adds no Breeder bonus.
+- **A buyer below its Mk** can own it but not field it (Decision D): the datapad says "Mk VI: fielding it needs Creature Handler 60".
+- **Tooltips:** eggs, droids, carriers and familiars show the companion inside (`SwbfoCharacterStore.companion_item`, `ItemTooltip.companion_lines`): "Companion: Mk VI · Fine · Sturdy" in the grade's color, the level fielding it needs, progress to the next Mk, its augment sockets, how many perks are picked, and whether it's trained as a mount.
+
 ### 8. What players see
 
 - **The datapad's companion card:** name in its grade's color; "Mk VI · Fine · Sturdy"; the progress bar to the next Mk (or, held, "Mk VII at Creature Handler 70"); health, damage or healing, attacks a second, speed, mitigation; "Augments: Adrenal Graft, empty"; the companion perk picker (ten rows of three, those not reached greyed); the behavior switches.
@@ -225,7 +236,7 @@ Same perk ids, so whoever has one keeps it (as AUGMENTS.md did).
 - **`companion_stats`:** reads Mk, grade, lean, augments, sockets and perks; the handler's level no longer scales it and is checked only against the Mk.
 - **`specialists.ini`:** `[companion_augment]` sections; `[companion_perk]` sections (Mk, column, effect) as data; templates normalized to the budget (Phase 6); droid chassis lose `Bays`.
 - **Schematics:** the augments; droid schematics take focus.
-- **Requests:** fit an augment to a companion, pick a companion perk, switch a behavior, package into a carrier. A protocol bump.
+- **Requests:** fit an augment to a companion, pick a companion perk, switch a behavior, package into a carrier (`pack_companion`, protocol 156). A protocol bump.
 - **The server:** `update_companions` runs the behaviors; a creature's Signature goes through the wildlife special path (`creature_special`, `server_npc_specials.cpp`), which already handles companions as NPCs. Kills and battles credit the fielded companions' `mark_xp`.
 
 ### 10. Companions that exist

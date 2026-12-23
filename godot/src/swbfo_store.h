@@ -76,6 +76,13 @@ public:
     // docs/AUGMENTS.md.
     int64_t item_sockets(const godot::String& def_id, const godot::String& color_json) const;
     bool augment_fits(const godot::String& augment_def_id, const godot::String& item_def_id) const;
+    // The companion an item holds (an egg, a droid, a Creature Carrier, a
+    // dungeon familiar: core carried_companion), for its tooltip ({} for
+    // anything else): {template, name, origin, droid, mark, mark_xp,
+    // mark_cost, grade, grade_name, lean ("" for a familiar: rolled when
+    // unpacked), sockets, augments (names, "" empty), perks (picks made),
+    // mount}. docs/COMPANIONS.md, 7 and 8.
+    godot::Dictionary companion_item(const godot::String& def_id, const godot::String& color_json) const;
     // A grade's name ("Fine"), and a slot's materials for a craft at a mark
     // and Experimentation Focus (core craft_material_amount).
     static godot::String grade_name(int64_t grade);

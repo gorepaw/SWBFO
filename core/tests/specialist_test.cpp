@@ -4274,6 +4274,178 @@ void test_companion_perks(const SpecialistBook& book, const ProfessionBook& prof
 // Merchant experience from sales to other players (docs/XP_BALANCE.md,
 // Merchant): the price counts up to twice the item's reference value, and a
 // buyer and seller pay for 5 sales a day, a buyback the 10% floor.
+// docs/COMPANIONS.md, 7 (the owner's decision F, "let tamed creatures be
+// traded"): a creature packed into a Creature Carrier, its whole record with
+// it; a droid back into its droid item; unpacked by a buyer who can own a Mk
+// above them but not field it.
+void test_creature_carrier(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    // The items: an empty carrier gear vendors sell, a full one nobody does.
+    const ItemDef* empty_def = catalog.find(std::string(empty_creature_carrier_item));
+    const ItemDef* carrier_def = catalog.find(std::string(creature_carrier_item));
+    CHECK(empty_def && carrier_def && empty_def->kind == ItemKind::supply && carrier_def->kind == ItemKind::supply);
+    if (empty_def == nullptr || carrier_def == nullptr) return;
+    CHECK(gear_vendor_sells(*empty_def) && !gear_vendor_sells(*carrier_def));
+    CHECK(is_companion_item(*carrier_def) && !is_companion_item(*empty_def));
+    CHECK(carrier_def->use_label == "Unpack");
+    // The record through an item and back, every field.
+    CompanionRecord scar{7, "womp_rat", "Old Scar", "tamed", 1, 1, 1, 321, {}, true};
+    scar.mark = 6;
+    scar.mark_xp = 12.5;
+    scar.grade = ItemGrade::fine;
+    scar.lean = CompanionLean::sturdy;
+    scar.sockets = 2;
+    scar.augments = {"caug_adrenal_graft", ""};
+    scar.perks = {1, 2, 3, 2, 1, 3, 0, 0, 0, 0};
+    scar.behaviors_off = 0x5;
+    ItemInstance held;
+    held.def_id = std::string(creature_carrier_item);
+    held.color_json = with_item_json_field(with_item_json_field("{}", "companion", format_companion(scar)), "packed", "1");
+    const auto back = carried_companion(*carrier_def, held);
+    CHECK(back && *back == scar);
+    ItemInstance plain;
+    CHECK(!carried_companion(*empty_def, plain));
+
+    // Live: a Creature Handler 100 with Old Scar (Mk VI) and a probe droid.
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const int64_t master = professions.xp_for_level(100);
+    const CharacterRecord rec = store.create("Keeper", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0},
+                                                                   {"droid_operations", master, 0}});
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(rec.id, "perks:droid_operations",
+                    "do_perk_self_repair,do_perk_self_destruct,do_perk_frame,do_perk_reboot,do_perk_commander");
+    CompanionRecord probe{8, "droid_probe", "Seeker", "assembled", 1, 1, 1, 0, {"dmod_blaster"}, false};
+    probe.mark = 3;
+    store.set_extra(rec.id, "datapad", format_companion(scar) + "\n" + format_companion(probe) + "\n");
+    ensure_starter_kit(store, rec.id);
+    store.grant_item({0, rec.id, std::string(empty_creature_carrier_item)});
+    // A buyer: Creature Handler 10, 19 companions already.
+    const CharacterRecord buyer_rec = store.create("Buyer", {3, 0, 3}, 0);
+    store.save_professions(buyer_rec.id,
+                           std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(10), 0}});
+    store.set_extra(buyer_rec.id, "perks:creature_handler", "ch_perk_tamer");
+    std::string full;
+    for (uint64_t id = 1; id <= max_companions - 1; ++id) {
+        full += format_companion({id, "womp_rat", std::format("Rat {}", id), "tamed", 1, 1, 1, 0, {}, false}) + "\n";
+    }
+    store.set_extra(buyer_rec.id, "datapad", full);
+    ensure_starter_kit(store, buyer_rec.id);
+
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    net::LoopbackLink buyer_link{links, {3, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_looks({"object/mobile/shared_womp_rat.iff", "object/mobile/shared_probot.iff"});
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Keeper"});
+    std::optional<GameClient> buyer;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+            if (buyer) buyer->update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const SpecialistState* spec = server.specialist_state(client.entity_id());
+    CHECK(spec && spec->companions.size() == 2);
+    if (spec == nullptr || spec->companions.size() != 2) return;
+    const auto order = [&](GameClient& who, uint8_t action, int64_t amount, uint64_t item = 0) {
+        net::SpecialistRequest r;
+        r.action = action;
+        r.amount = amount;
+        r.item_id = item;
+        who.specialist_request(r);
+        run(0.4);
+    };
+    const auto count = [&](const GameClient& who, std::string_view def_id) {
+        return std::count_if(who.items().begin(), who.items().end(), [&](const ItemInstance& i) { return i.def_id == def_id; });
+    };
+    const auto find_item = [&](const GameClient& who, std::string_view def_id) -> const ItemInstance* {
+        for (const ItemInstance& i : who.items()) {
+            if (i.def_id == def_id) return &i;
+        }
+        return nullptr;
+    };
+    const auto xp_of = [&](const GameClient& who, const char* profession) {
+        const auto* p = server.professions_of(who.entity_id());
+        return p ? profession_xp(*p, profession) : 0;
+    };
+    // Out at our side: refused.
+    order(client, net::SpecialistRequest::companion_summon, 7);
+    CHECK(spec->active_companion == 7);
+    order(client, net::SpecialistRequest::pack_companion, 7);
+    CHECK(spec->companions.size() == 2 && count(client, creature_carrier_item) == 0);
+    CHECK(client.player_status().notice == "Store Old Scar first: a companion at your side can't be packed");
+    order(client, net::SpecialistRequest::companion_dismiss, 0);
+    // Stored: packed, an empty carrier used, the whole record in the carrier.
+    order(client, net::SpecialistRequest::pack_companion, 7);
+    CHECK(spec->companions.size() == 1 && spec->companions[0].id == 8);
+    CHECK(count(client, creature_carrier_item) == 1 && count(client, empty_creature_carrier_item) == 0);
+    const ItemInstance* packed = find_item(client, creature_carrier_item);
+    CHECK(packed && packed->custom_name == "Creature Carrier: Old Scar");
+    const auto inside = packed ? carried_companion(*carrier_def, *packed) : std::nullopt;
+    CHECK(inside && *inside == scar && item_json_field(packed->color_json, "packed") == "1");
+    const std::string colors = packed ? packed->color_json : std::string();  // (kept: the list changes)
+    // A droid packs into its droid item, with no carrier.
+    order(client, net::SpecialistRequest::pack_companion, 8);
+    CHECK(spec->companions.empty() && count(client, companion_droid_item) == 1);
+    // Registered again: its record back, no experience paid twice.
+    const int64_t ops_before = xp_of(client, "droid_operations");
+    if (const ItemInstance* d = find_item(client, companion_droid_item)) {
+        client.use_item(d->id);
+        run(0.4);
+    }
+    CHECK(spec->companions.size() == 1 && spec->companions[0].name == "Seeker" && spec->companions[0].mark == 3 &&
+          spec->companions[0].modules == probe.modules && count(client, companion_droid_item) == 0);
+    CHECK(xp_of(client, "droid_operations") == ops_before);
+
+    // The buyer holds two carriers of it (traded; the store stands in).
+    store.grant_item({0, buyer_rec.id, std::string(creature_carrier_item), ItemGrade::standard, "Creature Carrier: Old Scar", colors});
+    store.grant_item({0, buyer_rec.id, std::string(creature_carrier_item), ItemGrade::standard, "Creature Carrier: Old Scar", colors});
+    buyer.emplace(buyer_link, world, ClientConfig{.server = server_ep, .name = "Buyer"});
+    run(1.0);
+    CHECK(buyer->status() == GameClient::Status::connected);
+    const SpecialistState* bspec = server.specialist_state(buyer->entity_id());
+    CHECK(bspec && bspec->companions.size() == max_companions - 1 && count(*buyer, creature_carrier_item) == 2);
+    if (bspec == nullptr) return;
+    const int64_t ch_before = xp_of(*buyer, "creature_handler");
+    if (const ItemInstance* c = find_item(*buyer, creature_carrier_item)) {
+        buyer->use_item(c->id);
+        run(0.4);
+    }
+    // Unpacked: the same companion, a new datapad id, no experience for it.
+    CHECK(bspec->companions.size() == max_companions && count(*buyer, creature_carrier_item) == 1);
+    const CompanionRecord& got = bspec->companions.back();
+    CHECK(got.name == "Old Scar" && got.mark == 6 && near(got.mark_xp, 12.5) && got.grade == ItemGrade::fine &&
+          got.lean == CompanionLean::sturdy && got.sockets == 2 && got.augments == scar.augments &&
+          got.perks == scar.perks && got.behaviors_off == 0x5 && got.mount && got.colors == 321);
+    CHECK(xp_of(*buyer, "creature_handler") == ch_before);
+    // Owned, but Mk VI is beyond Creature Handler 10 to field (Decision D).
+    order(*buyer, net::SpecialistRequest::companion_summon, int64_t(got.id));
+    CHECK(bspec->active_companion == 0);
+    CHECK(buyer->player_status().notice == "Old Scar is Mk VI: fielding it needs Creature Handler 60");
+    // The datapad's 20: the second carrier stays a carrier.
+    order(*buyer, net::SpecialistRequest::hatch_egg, 0, find_item(*buyer, creature_carrier_item)->id);
+    CHECK(bspec->companions.size() == max_companions && count(*buyer, creature_carrier_item) == 1);
+    CHECK(buyer->player_status().notice == "Your datapad is full");
+    // Packing with no Empty Creature Carrier: refused, and it stays.
+    order(*buyer, net::SpecialistRequest::pack_companion, int64_t(got.id));
+    CHECK(bspec->companions.size() == max_companions);
+    CHECK(buyer->player_status().notice == "Packing a creature takes an Empty Creature Carrier (gear vendors sell them)");
+}
+
 void test_trade_xp(const ItemCatalog& catalog) {
     // The reference: the catalog price, x Mk and grade.
     const ItemDef* e11 = catalog.find("wp_rifle_e11");
@@ -5626,6 +5798,7 @@ int main() {
     test_companion_sources(book);
     test_companion_marks(book, professions, catalog);
     test_companion_perks(book, professions, catalog);
+    test_creature_carrier(book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
     test_capture_alive(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);

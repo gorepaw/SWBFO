@@ -467,6 +467,11 @@ struct ItemDef {
     // `Grade = legendary`: every copy's grade (a graded item's), or the color
     // it shows (any other's; white if unset).
     std::optional<ItemGrade> grade;
+    // A dungeon boss's familiar (docs/COMPANIONS.md, 7; Kind = supply): the
+    // companion template it unpacks into ("Companion = bantha"), Mk 0 at its
+    // Grade, and a droid's primary function ("CompanionModule = dmod_repeater").
+    std::string companion;
+    std::string companion_module;
 
     // Armor: how its class's typed resistance is spread ("Resist = laser:0.6,
     // ballistic:0.4", shares summing to 1), and its own small perk (its

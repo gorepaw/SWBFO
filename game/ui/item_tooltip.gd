@@ -45,7 +45,7 @@ static func armor_class_label(armor_class: String) -> String:
 static func socket_text(names: PackedStringArray, sockets: int, label := "Augments") -> String:
 	var parts := PackedStringArray()
 	for i in sockets:
-		parts.append(names[i] if i < names.size() else "empty")
+		parts.append(names[i] if i < names.size() and names[i] != "" else "empty")
 	return label + ": " + ", ".join(parts)
 
 
@@ -339,6 +339,10 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			lines.append({"text": "Restores %d Health (out of combat)" % roundi(heal), "color": GOOD})
 		if str(inst.get("color_json", "")).contains("\"platter\""):
 			lines.append({"text": "Platter: your group within 15 m shares it", "color": GOOD})
+	# The companion an egg, a droid, a Creature Carrier or a dungeon familiar
+	# holds (docs/COMPANIONS.md, 7 and 8): what it unpacks into.
+	if bool(def.get("companion_item", false)) and store != null and store.has_method("companion_item"):
+		lines.append_array(companion_lines(store.companion_item(def_id, str(inst.get("color_json", "{}")))))
 	# What a vendor pays: its SellValue x its Mk x its grade (item_sell_value).
 	var sell_v := int(def.get("sell_value", 0))
 	if sell_v > 0 and store != null and store.has_method("item_sell_value"):
@@ -486,6 +490,36 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 
 
 # "On hit: Burning (12 laser dmg/s, -20% Run Speed) for 3s, 35% chance".
+## A carried companion's lines (SwbfoCharacterStore.companion_item): its Mk,
+## grade (in its color) and lean; the level fielding it needs; progress to
+## its next Mk; its augment sockets; its perk picks. docs/COMPANIONS.md, 8.
+static func companion_lines(c: Dictionary) -> Array:
+	var out: Array = []
+	if c.is_empty():
+		return out
+	var mark := clampi(int(c.get("mark", 0)), 0, 10)
+	var lean := str(c.get("lean", ""))
+	out.append({"text": "Companion: Mk %s  ·  %s  ·  %s" % [MARK_NUMERALS[mark] if mark > 0 else "0",
+			str(c.get("grade_name", "Standard")), lean if lean != "" else "its lean rolled when unpacked"],
+			"color": ItemGrade.color_of(int(c.get("grade", 1)))})
+	var prof := "Droid Operations" if bool(c.get("droid", false)) else "Creature Handler"
+	if mark > 0:
+		out.append({"text": "Fielding it needs %s %d" % [prof, mark * 10], "color": Bf2Screen.ACCENT})
+	var cost := int(c.get("mark_cost", 0))
+	if mark < 10 and cost > 0 and float(c.get("mark_xp", 0.0)) > 0.0:
+		out.append({"text": "Toward Mk %s: %d / %d" % [MARK_NUMERALS[mark + 1], floori(float(c.get("mark_xp", 0.0))), cost],
+				"color": Bf2Screen.DIM})
+	var sockets := int(c.get("sockets", 0))
+	if sockets > 0:
+		out.append({"text": socket_text(c.get("augments", PackedStringArray()), sockets), "color": Bf2Screen.ACCENT})
+	var picks := int(c.get("perks", 0))
+	if picks > 0:
+		out.append({"text": "Companion perks: %d picked" % picks, "color": Bf2Screen.TEXT})
+	if bool(c.get("mount", false)):
+		out.append({"text": "Trained as a mount already", "color": Bf2Screen.DIM})
+	return out
+
+
 static func effect_line(e: Dictionary) -> Dictionary:
 	var parts: PackedStringArray = []
 	var dps := float(e.get("damage_per_second", 0.0))

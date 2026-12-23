@@ -27,7 +27,6 @@ constexpr int64_t mount_training_xp = 2400;
 // (x0.55 with crafting's BaseXP on 2026-12-22: 800 and 400 before.)
 constexpr int64_t refit_base_xp = 440;
 constexpr int64_t refit_module_xp = 220;
-constexpr size_t max_companions = 20;
 constexpr int64_t slice_cost = 250;
 
 // A slice's Smuggler experience: 960 + 16 a slice level the
@@ -6025,18 +6024,26 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         return;  // (the Lab's tissues and additives are gone: a workbench crafts them)
     case R::hatch_egg:
     case R::register_droid: {
-        if (!world || book == nullptr) return;
+        // An egg, a droid, a Creature Carrier or a dungeon familiar
+        // (docs/COMPANIONS.md, 7): into the datapad.
+        if (!world || book == nullptr || config_.catalog == nullptr) return;
         ItemInstance* item = owned(request.item_id);
-        const char* wanted = request.action == R::hatch_egg ? "bio_creature_egg" : "companion_droid";
-        if (item == nullptr || item->def_id != wanted) return;
-        auto r = parse_companion(json_value(item->color_json, "companion"));
+        const ItemDef* def = item ? config_.catalog->find(item->def_id) : nullptr;
+        if (def == nullptr || !is_companion_item(*def)) return;
+        auto r = carried_companion(*def, *item);
         const CompanionTemplate* tpl = r ? book->companion(r->template_id) : nullptr;
         if (tpl == nullptr) return;
         const bool droid = tpl->kind == CompanionKind::droid;
+        const bool egg = def->id == creature_egg_item;
+        const bool carrier = def->id == creature_carrier_item;
+        const bool familiar = !def->companion.empty();
+        // (Been in a datapad before: no experience, no Breeder, again.)
+        const bool packed = carrier || item_json_field(item->color_json, "packed") == "1";
         const ProfessionStanding st = standing(droid ? "droid_operations" : "creature_handler");
         if (st.trained < 1) {
             notify(client.entity, droid ? "Registering droids takes Droid Operations training"
-                                        : "Hatching eggs takes Creature Handler training");
+                                  : egg ? "Hatching eggs takes Creature Handler training"
+                                        : "Keeping creatures takes Creature Handler training");
             return;
         }
         if (spec.companions.size() >= max_companions) {
@@ -6045,10 +6052,11 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         }
         if (!consume(item->id)) return;
         r->id = spec.next_companion_id++;
-        r->mount = false;
+        if (!carrier) r->mount = false;  // (a carrier's keeps it: no second mount item from one creature)
         if (r->mark < 0) r->mark = companion_mark_for_level(st.level);  // (made before Mks)
+        if (familiar) r->lean = roll_companion_lean(random_unit());
         // A Creature Handler's Breeder: what they hatch, 10% stronger.
-        if (!droid && granted(client, "creature_handler", "breeder")) {
+        if (egg && !packed && granted(client, "creature_handler", "breeder")) {
             r->health *= 1.1;
             r->damage *= 1.1;
         }
@@ -6056,10 +6064,57 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         spec.companions.push_back(*r);
         notify(client.entity, std::format("{} joins your datapad", r->name));
         // (A droid registered 5 u at its level, an egg hatched 2 u: docs/XP_BALANCE.md,
-        // Droid Operations and Creature Handler; 800 either until 2026-12-22.)
+        // Droid Operations and Creature Handler; 800 either until 2026-12-22.
+        // A familiar pays as they do; anything packed before, nothing.)
         const int companion_level = std::max(1, tpl->level);
-        earn_specialist_xp(client, droid ? "droid_operations" : "creature_handler",
-                           (droid ? 5 : 2) * level_unit_xp(companion_level), companion_level);
+        if (!packed) {
+            earn_specialist_xp(client, droid ? "droid_operations" : "creature_handler",
+                               (droid ? 5 : 2) * level_unit_xp(companion_level), companion_level);
+        }
+        changed();
+        return;
+    }
+    case R::pack_companion: {
+        // docs/COMPANIONS.md, 7 (the owner's decision F, "let tamed creatures
+        // be traded"): a creature into a Creature Carrier, an Empty one used;
+        // a droid back into its droid item. Its whole record goes with it.
+        if (!world || book == nullptr) return;
+        CompanionRecord* r = record(request.amount);
+        const CompanionTemplate* tpl = r ? book->companion(r->template_id) : nullptr;
+        if (tpl == nullptr) return;
+        if (spec.active_companion == r->id || spec.second_companion == r->id) {
+            notify(client.entity, std::format("Store {} first: a companion at your side can't be packed", r->name));
+            return;
+        }
+        if (in_combat(client)) {
+            notify(client.entity, "Not in a fight: pack a companion once it's over");
+            return;
+        }
+        const bool droid = tpl->kind == CompanionKind::droid;
+        if (!droid) {
+            const auto empty = std::find_if(client.items.begin(), client.items.end(), [&](const ItemInstance& i) {
+                return i.def_id == empty_creature_carrier_item && !item_in_any_loadout(client, i.id);
+            });
+            if (empty == client.items.end()) {
+                notify(client.entity, "Packing a creature takes an Empty Creature Carrier (gear vendors sell them)");
+                return;
+            }
+            if (!consume(empty->id)) return;
+        }
+        const CompanionRecord packed = *r;
+        const uint64_t packed_id = packed.id;
+        grant(std::string(droid ? companion_droid_item : creature_carrier_item),
+              droid ? packed.name : std::format("Creature Carrier: {}", packed.name),
+              with_item_json_field(companion_payload(packed), "packed", "1"));
+        std::erase_if(spec.companions, [&](const CompanionRecord& c) { return c.id == packed_id; });
+        for (CharacterLoadout& cl : client.char_loadouts) {
+            if (cl.companion == std::to_string(packed_id)) {
+                cl.companion.clear();
+                store_->save_loadout(client.character, cl);
+            }
+        }
+        notify(client.entity, droid ? std::format("{} is packed: its droid item is in your inventory", packed.name)
+                                    : std::format("{} is packed into a Creature Carrier in your inventory", packed.name));
         changed();
         return;
     }
@@ -6252,6 +6307,19 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
 
 // Pharmaceuticals and droid repair kits used from the inventory.
 bool GameServer::use_specialist_item(Client& client, const ItemDef& def, uint64_t item_id) {
+    // An egg, a droid, a Creature Carrier or a familiar, used: into the
+    // datapad, as its Hatch / Register / Unpack (docs/COMPANIONS.md, 7).
+    if (is_companion_item(def)) {
+        net::SpecialistRequest unpack;
+        unpack.action = net::SpecialistRequest::hatch_egg;
+        unpack.item_id = item_id;
+        datapad_action(client, unpack);
+        return true;
+    }
+    if (def.id == empty_creature_carrier_item) {
+        notify(client.entity, "Pack a creature into it from your datapad (Companions, More)");
+        return true;
+    }
     if (def.id == "droid_repair_kit" || def.id == "droid_repair_kit_advanced") {
         ActiveCompanion* comp = nullptr;
         for (ActiveCompanion& c : companions_) {

@@ -201,6 +201,8 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["use_label"] = godot::String::utf8(d.use_label.c_str());
     out["meal"] = core::is_meal(d);
     out["structure_kit"] = core::is_structure_kit(d);
+    out["companion"] = godot::String::utf8(d.companion.c_str());  // a dungeon familiar's template (docs/COMPANIONS.md, 7)
+    out["companion_item"] = core::is_companion_item(d);           // an egg, a droid, a carrier or a familiar
     out["town"] = godot::String::utf8(d.town.c_str());  // a city quartermaster's blueprint: its town's id
     if (!d.cost_tokens.empty()) {
         // A token quartermaster's price (docs/DUNGEONS.md, E5): [{id, name, count}].
@@ -1033,6 +1035,42 @@ bool SwbfoCharacterStore::augment_fits(const godot::String& augment_def_id, cons
            core::module_fits(*augment, *item);
 }
 
+godot::Dictionary SwbfoCharacterStore::companion_item(const godot::String& def_id, const godot::String& color_json) const {
+    godot::Dictionary out;
+    const core::ItemDef* def = catalog_.find(to_std(def_id));
+    if (def == nullptr) return out;
+    core::ItemInstance inst;
+    inst.color_json = to_std(color_json);
+    const std::optional<core::CompanionRecord> r = core::carried_companion(*def, inst);
+    if (!r) return out;
+    out["template"] = godot::String::utf8(r->template_id.c_str());
+    out["name"] = godot::String::utf8(r->name.c_str());
+    out["origin"] = godot::String::utf8(r->origin.c_str());
+    out["droid"] = r->template_id.starts_with("droid_");  // (the datapad's own test: docs/COMPANIONS.md)
+    out["mark"] = int64_t(std::max(0, r->mark));
+    out["mark_xp"] = r->mark_xp;
+    out["mark_cost"] = int64_t(core::companion_mark_cost(std::max(0, r->mark)));
+    out["grade"] = int64_t(r->grade);
+    out["grade_name"] = godot::String::utf8(std::string(core::item_grade_name(r->grade)).c_str());
+    out["lean"] = def->companion.empty() ? godot::String::utf8(std::string(core::companion_lean_name(r->lean)).c_str())
+                                         : godot::String();
+    out["sockets"] = int64_t(r->sockets);
+    godot::PackedStringArray augments;
+    for (int i = 0; i < r->sockets; ++i) {
+        const std::string id = size_t(i) < r->augments.size() ? r->augments[size_t(i)] : std::string();
+        const core::ItemDef* a = id.empty() ? nullptr : catalog_.find(id);
+        std::string name = a != nullptr ? a->display_name : id;
+        if (const size_t colon = name.find(": "); colon != std::string::npos) name = name.substr(colon + 2);  // ("Creature Augment: ")
+        augments.push_back(godot::String::utf8(name.c_str()));
+    }
+    out["augments"] = augments;
+    int64_t picks = 0;
+    for (const uint8_t p : r->perks) picks += p > 0 ? 1 : 0;
+    out["perks"] = picks;
+    out["mount"] = r->mount;
+    return out;
+}
+
 godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& def_id, int64_t grade, int64_t mark,
                                                         const godot::String& color_json) const {
     godot::Dictionary out;
@@ -1367,6 +1405,7 @@ void SwbfoCharacterStore::_bind_methods() {
                          &SwbfoCharacterStore::resolve_item_stats, DEFVAL(1), DEFVAL(0), DEFVAL("{}"));
     ClassDB::bind_method(D_METHOD("item_sockets", "def_id", "color_json"), &SwbfoCharacterStore::item_sockets);
     ClassDB::bind_method(D_METHOD("augment_fits", "augment_def_id", "item_def_id"), &SwbfoCharacterStore::augment_fits);
+    ClassDB::bind_method(D_METHOD("companion_item", "def_id", "color_json"), &SwbfoCharacterStore::companion_item);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("grade_name", "grade"), &SwbfoCharacterStore::grade_name);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("name_problem", "name"), &SwbfoCharacterStore::name_problem);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("craft_material_amount", "amount", "mark", "focus_pct"),

@@ -1441,6 +1441,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.grade = item_grade_from_name(*g);
             if (!def.grade) throw std::runtime_error(where + " (" + def.id + "): unknown Grade " + *g);
         }
+        def.companion = s.get("Companion").value_or("");  // (a familiar: docs/COMPANIONS.md, 7)
+        def.companion_module = s.get("CompanionModule").value_or("");
         for (const auto& [k, v] : s.values) {
             if (k == "Modifier") {
                 def.modifiers.push_back(parse_catalog_modifier(v, where + " (" + def.id + ")"));

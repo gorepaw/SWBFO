@@ -51,6 +51,7 @@ const DISCARD_SAMPLE := 33
 const FIT_COMPANION_AUGMENT := 34
 const PICK_COMPANION_PERK := 35
 const SWITCH_COMPANION_BEHAVIOR := 36
+const PACK_COMPANION := 37  # a creature into a Creature Carrier, a droid into its item (docs/COMPANIONS.md, 7)
 
 const TABS := ["Kit", "Companions", "Lab", "Slicing", "Inspiration", "Structures"]
 const STRUCTURES_TAB := 5
@@ -90,6 +91,7 @@ var _detail := -1
 var _detail_tab := 0  # a companion's detail: 0 its augments, 1 its companion perks
 var _aug_socket := -1
 var _confirm_fit := -1
+var _confirm_pack := -1  # a companion's id: Pack clicked once, "Sure?" now
 # The Structures tab.
 var structures: Array = []      # take_structure_reply()'s, merged by id
 var civic_hall := 0             # the hall of the city you stand in, while you wear a Civic Office robe
@@ -324,8 +326,11 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 	var y := body.position.y
 	button(Rect2(x, y, 92 * u, 26 * u), "Back", "detail:-1")
 	button(Rect2(x + 96 * u, y, 92 * u, 26 * u), "Rename", "rename:%d" % id)
+	# Into a Creature Carrier (an Empty one used) or, a droid, its droid item:
+	# to trade, sell or bank (docs/COMPANIONS.md, 7). Asks twice.
+	button(Rect2(x + 192 * u, y, 92 * u, 26 * u), "Sure?" if _confirm_pack == id else "Pack", "pack:%d" % id)
 	text("gamefont_small", "%s  (%s, %s)" % [str(c.get("name", "")), str(tpl.get("name", c.get("template", ""))),
-			str(c.get("origin", ""))], Vector2(x + 200 * u, y + 4 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
+			str(c.get("origin", ""))], Vector2(x + 296 * u, y + 4 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
 	button(Rect2(body.end.x - 188 * u, y, 92 * u, 26 * u), "Augments", "dtab:0", _detail_tab == 0)
 	button(Rect2(body.end.x - 92 * u, y, 92 * u, 26 * u), "Perks", "dtab:1", _detail_tab == 1)
 	y += 34 * u
@@ -503,20 +508,23 @@ func _paint_lab(body: Rect2) -> void:
 	# Eggs and droids carried.
 	x += half + 18 * u
 	y = body.position.y
-	text("gamefont_small", "Eggs and droids you carry", Vector2(x, y), "Left", TEXT)
+	text("gamefont_small", "Eggs, droids and carriers you carry", Vector2(x, y), "Left", TEXT)
 	y += 26 * u
 	var any := false
 	for item: Dictionary in items:
 		var def_id := str(item.get("def_id", ""))
-		if def_id != "bio_creature_egg" and def_id != "companion_droid":
+		var familiar := str(_def(def_id).get("companion", "")) != ""  # (a dungeon boss's)
+		if def_id != "bio_creature_egg" and def_id != "companion_droid" and def_id != "creature_carrier" and not familiar:
 			continue
+		if y > body.end.y - 64 * u:
+			break
 		any = true
 		var rect := Rect2(x, y, half, 30 * u)
 		_row(rect, "")
 		text("gamefont_tiny", _item_name(item), Vector2(rect.position.x + 8 * u, y + 8 * u), "Left", TEXT)
-		var egg := def_id == "bio_creature_egg"
-		button(Rect2(rect.end.x - 96 * u, y + 2 * u, 90 * u, 26 * u), "Hatch" if egg else "Register",
-				("hatch:%d" if egg else "register:%d") % int(item["id"]))
+		var label := "Hatch" if def_id == "bio_creature_egg" else ("Register" if def_id == "companion_droid" else "Unpack")
+		button(Rect2(rect.end.x - 96 * u, y + 2 * u, 90 * u, 26 * u), label,
+				("register:%d" if def_id == "companion_droid" else "hatch:%d") % int(item["id"]))
 		y += 34 * u
 	if not any:
 		text("gamefont_tiny", "None. Eggs are engineered at a Food & Chemical station, droids built at a Weapon & Droid one.",
@@ -805,6 +813,14 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_detail_tab = 0
 		_aug_socket = -1
 		_confirm_fit = -1
+		_confirm_pack = -1
+	elif id.begins_with("pack:"):
+		var cid := int(id.substr(5))
+		if _confirm_pack == cid:
+			_send(PACK_COMPANION, cid)
+			_confirm_pack = -1
+		else:
+			_confirm_pack = cid
 	elif id.begins_with("dtab:"):
 		_detail_tab = int(id.substr(5))
 	elif id.begins_with("perk:"):

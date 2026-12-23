@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 155;
+inline constexpr uint16_t protocol_version = 156;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -985,7 +985,7 @@ struct SpecialistRequest {
         companion_release = 5,  // `amount`: a datapad id
         companion_mount = 6,    // `amount`: a datapad id: trained as a mount, its mount item granted
         engineer_egg = 7,       // `amount`: a DNA sample's id; `item_id`: a second's (0: none)
-        hatch_egg = 8,          // `item_id`: an egg
+        hatch_egg = 8,          // `item_id`: an egg, a droid, a Creature Carrier or a familiar: into the datapad (docs/COMPANIONS.md, 7)
         grow_tissue = 9,        // `amount`: a DNA sample's id; `id`: "tissue" or "additive"
         assemble_droid = 10,    // (retired: a droid is its schematic's craft, CraftRequest)
         register_droid = 11,    // `item_id`: a droid: into the datapad
@@ -1012,6 +1012,7 @@ struct SpecialistRequest {
         fit_companion_augment = 34,  // `amount`: a datapad id; `item_id`: a companion augment carried; `target`: the socket (0..2) (docs/COMPANIONS.md, 4)
         pick_companion_perk = 35,    // `amount`: a datapad id; `target`: Mk (1..10) x 4 + the pick (1..3; 0: none) (docs/COMPANIONS.md, 3)
         switch_companion_behavior = 36,  // `amount`: a datapad id; `target`: Mk (1..10); `id`: "on" or "off" (its pick's behavior)
+        pack_companion = 37,  // `amount`: a datapad id: a creature into a Creature Carrier (an Empty one used), a droid into its droid item (docs/COMPANIONS.md, 7)
     };
     uint8_t action = 0;
     std::string id;

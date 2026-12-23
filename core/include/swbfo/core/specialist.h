@@ -443,6 +443,8 @@ inline constexpr int companion_max_mark = 10;
 inline constexpr int companion_perk_tiers = 10;
 // Companion augment sockets, as gear's (docs/AUGMENTS.md): at most 3.
 inline constexpr int companion_max_sockets = 3;
+// A datapad holds at most this many companions (docs/COMPANIONS.md, 7).
+inline constexpr size_t max_companions = 20;
 
 // One of a character's companions, as their datapad keeps it.
 struct CompanionRecord {
@@ -631,6 +633,30 @@ std::string format_companion(const CompanionRecord& record);
 std::optional<CompanionRecord> parse_companion(std::string_view line);
 std::string format_samples(std::span<const DnaSample> samples);
 std::vector<DnaSample> parse_samples(std::string_view text);
+
+// Companions as items (docs/COMPANIONS.md, 7). A Creature Carrier holds a
+// tamed, hatched or familiar creature packed from a datapad, its whole record
+// (Mk and progress, grade, lean, sockets, augments, perk picks, switches,
+// name) in its color_json's "companion", as an egg or a droid item holds
+// one; packing uses an Empty Creature Carrier (gear vendors sell it), and
+// unpacking uses the carrier up. A droid packs back into its droid item.
+// "packed" = "1" marks a record that has been in a datapad: unpacking it
+// pays no experience and adds no Breeder bonus (no pack-and-unpack loop).
+inline constexpr std::string_view creature_carrier_item = "creature_carrier";
+inline constexpr std::string_view empty_creature_carrier_item = "creature_carrier_empty";
+inline constexpr std::string_view creature_egg_item = "bio_creature_egg";
+inline constexpr std::string_view companion_droid_item = "companion_droid";
+// A dungeon boss's familiar (an item whose def names a Companion): Mk 0 at
+// its def's Grade (Legendary or Exceptional), its sockets by grade (empty),
+// its lean rolled when it's unpacked (Balanced until then), its name its
+// kind's. Legendary companions scale as Legendary gear does (grade_stat_mult).
+int familiar_sockets(ItemGrade grade);  // Legendary 3, Exceptional 2, else 1
+CompanionRecord familiar_companion(const ItemDef& def, double lean_roll = 0);
+// The companion an item holds: an egg's, a droid's or a Creature Carrier's
+// (its color_json's "companion"), or a familiar's; none for anything else.
+std::optional<CompanionRecord> carried_companion(const ItemDef& def, const ItemInstance& inst);
+// Whether an item is one a datapad takes in (egg, droid, carrier, familiar).
+bool is_companion_item(const ItemDef& def);
 
 // The companion a fielded one is: a character's own, with the commands it's given.
 enum class CompanionMode : uint8_t { follow, attack, guard };
