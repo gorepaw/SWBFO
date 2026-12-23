@@ -22,6 +22,7 @@
 #include "swbfo/core/profession.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/specialist.h"
+#include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
 #include "test.h"
 
@@ -2263,10 +2264,118 @@ void test_server_overheat_lockout() {
             if (const MoveState* s = arena.server.state_of(a_id)) locked |= s->combat.weapons[0].overheated;
         });
         // 3 s: 5 shots, 2 s locked out, then a few more (30 with no heat).
+        // Rhythm's heat off each hit lets 7 out before the lockout, not
+        // through it (it was 22 when a hit ended the overheat).
         std::printf("server overheat lockout%s: %d hits in 3 s\n", rhythm ? " (heat off a hit)" : "", hits);
-        CHECK(locked && hits >= 5 && hits <= 10);
+        CHECK(locked && hits >= 5 && hits <= (rhythm ? 12 : 10));
         CHECK(arena.server.alive(b_id));
     }
+}
+
+// Shots a second, a trigger held a minute with no heat or clip to stop it:
+// whole cycles of its salvo (one shot for most), first shot to first shot.
+double measured_rate(WeaponDef w) {
+    w.heat_per_shot = 0;
+    w.rounds_per_clip = 0;
+    w.ammo = 0;
+    w.ammo_class = AmmoClass::none;
+    w.max_pressed_time = 0;
+    Loadout loadout;
+    loadout.weapons = {};
+    loadout.weapons[0] = w;
+    MoveState state;
+    reset_loadout(state, loadout, stats_for(loadout));
+    uint32_t sequence = 0;
+    std::vector<int> at;
+    for (int i = 0; i < 60 * 30; ++i) {
+        if (hold(state, loadout, MoveInput::fire, 1, sequence)) at.push_back(i);
+    }
+    const size_t cycle = size_t(std::max(1, w.salvo_count));
+    if (at.size() <= cycle) return 0;
+    const size_t whole = (at.size() - 1) / cycle * cycle;
+    return double(whole) / ((at[whole] - at[0]) * dt);
+}
+
+// Every gun fires at its Battlefront II rate (bug report 213, "match BF2
+// fire rates"): 1/ShotDelay, an item's RateMult in it, a salvo's shots
+// SalvoDelay apart, within 1% over a minute, now that its refire timer
+// carries the part of a tick a shot was late by to the next (loadout.h,
+// count_down_refire). Rounded up to whole ticks and one more, a 0.2 s rifle
+// fired 4.3 shots a second for Battlefront's 5, and a RateMult under a tick's
+// worth did nothing. The catalog's guns, and every vehicle's, starship's and
+// turret's. (A delay under a tick fires every tick: one shot a tick at most.)
+void test_fire_rates() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini")) {
+        std::printf("fire rates: run from the repo root\n");
+        CHECK(false);
+        return;
+    }
+    int checked = 0, off = 0, sub_tick = 0, rate_mults = 0;
+    double worst = 0;
+    std::string worst_name;
+    std::map<std::string, std::tuple<double, double, double>> seen;  // a Battlefront weapon: delay, expected, measured
+    const auto check = [&](const std::string& name, const std::string& bf2, const WeaponDef& w, double expected) {
+        const double rate = measured_rate(w);
+        const double miss = std::abs(rate / expected - 1);
+        ++checked;
+        if (std::min(w.shot_delay, w.salvo_count > 1 ? w.salvo_delay : 1.0) < weapon_tick) ++sub_tick;
+        if (miss > 0.01) {
+            ++off;
+            std::printf("  OFF: %s %.3f a second, expected %.3f\n", name.c_str(), rate, expected);
+        }
+        if (miss > worst) worst = miss, worst_name = name;
+        if (!bf2.empty()) seen.try_emplace(bf2, w.shot_delay, expected, rate);
+    };
+    // Its delays' average, one shot a tick at most.
+    const auto expected_rate = [](const WeaponDef& w, double delay) {
+        const int shots = std::max(1, w.salvo_count);
+        return shots / std::max(shots * weapon_tick, (shots - 1) * w.salvo_delay + delay);
+    };
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini", "game/imported_assets/items");
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind != ItemKind::weapon || is_melee_archetype(def.archetype) ||
+            (def.slot != "primary" && def.slot != "sidearm")) {
+            continue;
+        }
+        ItemDef plain = def;
+        plain.rate_mult = 1;
+        const WeaponDef stock = catalog.resolve_weapon(plain);
+        const WeaponDef w = catalog.resolve_weapon(def);
+        // 1/(ShotDelay / RateMult): the item's own RateMult on its Battlefront delay.
+        check(def.id, def.rate_mult == 1 ? def.bf2_base : "", w, expected_rate(w, stock.shot_delay / std::max(0.1, def.rate_mult)));
+        rate_mults += def.rate_mult != 1;
+    }
+    const auto vehicles_dir = std::filesystem::path("game") / "imported_assets" / "vehicles";
+    if (std::filesystem::exists(vehicles_dir)) {
+        std::vector<VehicleClass> vehicles;
+        for (const auto& entry : std::filesystem::directory_iterator(vehicles_dir)) {
+            const auto file = entry.path() / (entry.path().filename().string() + ".ini");
+            if (entry.is_directory() && std::filesystem::exists(file)) vehicles.push_back(load_vehicle_class(file));
+        }
+        for (const VehicleClass& v : vehicles) {
+            std::vector<const Loadout*> loadouts{&v.loadout};
+            for (const VehicleSeat& seat : v.seats) loadouts.push_back(&seat.loadout);
+            for (const Loadout* lo : loadouts) {
+                for (int slot = 0; slot < weapon_slots; ++slot) {
+                    const WeaponDef* w = weapon_in_slot(*lo, slot);
+                    if (w == nullptr || w->projectile == Projectile::melee) continue;
+                    check(v.name + "/" + w->name, w->name, *w, expected_rate(*w, w->shot_delay));
+                }
+            }
+        }
+    } else {
+        std::printf("fire rates: no exported vehicles (tools/assets/rebuild_imported_assets.py)\n");
+        CHECK(false);
+    }
+    std::printf("fire rates (ShotDelay: Battlefront II's shots a second / ours):\n");
+    for (const auto& [name, numbers] : seen) {
+        const auto& [delay, expected, rate] = numbers;
+        std::printf("  %-34s %5.3f s: %6.3f / %6.3f\n", name.c_str(), delay, expected, rate);
+    }
+    std::printf("fire rates: %d guns (%d with an item's RateMult, %d a delay under a tick), %d off by over 1%%, worst %.2f%% (%s)\n",
+                checked, rate_mults, sub_tick, off, worst * 100, worst_name.c_str());
+    CHECK(checked > 200 && rate_mults > 0 && off == 0);
 }
 
 // Every gun on heat in the catalog, at every grade and Mk, and with the
@@ -2425,6 +2534,7 @@ void test_heat_progression() {
 }
 
 int main() {
+    test_fire_rates();
     test_heat_progression();
     test_server_overheat_lockout();
     test_overheat_lockout();

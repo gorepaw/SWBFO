@@ -521,6 +521,32 @@ struct WeaponModifier {
 };
 void apply_weapon_modifier(WeaponDef& weapon, const WeaponModifier& modifier);
 
+// Refire (simulate_weapons, combat.cpp): a gun's refire timer counts down a
+// tick at a time while it runs (count_down_refire), the gun fires once it's
+// run out (refire_ready), and a shot adds its ShotDelay (SalvoDelay within
+// a salvo) to what's left (add_refire). A shot that came part of a tick
+// late takes that off the next, so a gun fires at exactly 1/ShotDelay on
+// average, as in Battlefront II, each shot on the first tick at or after
+// its time. (Clamping the timer at 0 rounded every delay up to whole ticks
+// and one more: 0.2 s took 7 ticks, 4.3 shots a second for Battlefront's
+// 5.) A gun ready that doesn't fire stops its timer at 0, so it banks
+// nothing. One shot a tick at most (weapon_tick: ServerConfig's tick_rate,
+// 30): a shot whose next is due already (a salvo's shots with no delay
+// between, Battlefront's twin cannons fired at once) fires it the next tick,
+// and the time it's late by is owed the same way (up to max_refire_owed).
+// A vehicle's weapons not in hand count theirs down to 0.
+inline constexpr double weapon_tick = 1.0 / 30;
+inline constexpr double refire_epsilon = 1e-6;  // (a delay of whole ticks fires on the tick)
+inline constexpr double max_refire_owed = 1.0;  // s (only delays under a tick a shot reach it)
+constexpr double count_down_refire(double left, double dt) { return left > 0 ? left - dt : left; }
+constexpr bool refire_ready(double left) { return left <= refire_epsilon; }
+// What's left after a shot: due already, it's counted down for the coming
+// tick at once (count_down_refire leaves a timer at or under 0 alone).
+constexpr double add_refire(double left, double delay, double dt) {
+    const double next = left + delay;
+    return next > 0 ? next : (next - dt > -max_refire_owed ? next - dt : -max_refire_owed);
+}
+
 // Heat (bug report 213). Firing at full rate, a gun cools a little between
 // shots (heat_carry: HeatRecoverRate x the time a shot takes, a salvo's
 // shots their SalvoDelay apart), so what each shot really adds is its heat
@@ -529,18 +555,18 @@ void apply_weapon_modifier(WeaponDef& weapon, const WeaponModifier& modifier);
 // ammo, its grade, a slice, a trainer perk) scales that net part, not the
 // whole: cutting the whole by as little as a fifth left some guns with none
 // and endless fire. heat_shots_from_cold: shots from cold at full rate
-// before it overheats (0: never). The time a shot takes is what the
-// simulation really waits, in its ticks (weapon_tick: ServerConfig's
-// tick_rate, 30), not ShotDelay itself: a rifle's net heat is a fifth of
-// its heat a shot, so the difference matters.
-inline constexpr double weapon_tick = 1.0 / 30;
-double full_rate_shot_time(const WeaponDef& weapon);
+// before it overheats (0: never), counted on simulate_weapons' own ticks
+// and refire timer, heat a float as there.
+double full_rate_shot_time(const WeaponDef& weapon);  // its shots' average time apart, firing non-stop
 double heat_carry(const WeaponDef& weapon);
 double net_heat_per_shot(const WeaponDef& weapon);
 double heat_shots_from_cold(const WeaponDef& weapon);
-double heat_shots_exact(const WeaponDef& weapon);  // (the same, not rounded up)
-// The heat a shot that has it overheat after `shots` from cold at full rate
-// (the rest of its numbers as they are).
+double heat_shots_exact(const WeaponDef& weapon);  // (the same)
+// Seconds from a held trigger's first shot to its `shot`th (shot 1: 0) on
+// simulate_weapons' refire timer, between whole shots in proportion.
+double full_rate_elapsed(const WeaponDef& weapon, double shot);
+// The heat a shot that has it overheat on its `shots`th from cold at full
+// rate (the rest of its numbers as they are).
 double heat_for_shots(const WeaponDef& weapon, double shots);
 // Its heat a shot with the net part times `mult` (at least 0); `capped`:
 // never so low it fires more than heat_shots_cap shots from cold (nor

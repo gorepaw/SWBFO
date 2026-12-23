@@ -276,62 +276,94 @@ void apply_weapon_modifier(WeaponDef& w, const WeaponModifier& m) {
 
 namespace {
 
-// How long simulate_weapons really waits out a refire of `delay`: whole
-// ticks, counted down as it counts them (a delay of exactly 6 ticks, 0.2 s,
-// takes 7 there, its sum a hair over 0; at least one).
-double simulated_wait(double delay) {
-    double left = delay;
-    int ticks = 0;
-    do {
-        left = std::max(0.0, left - weapon_tick);
-        ++ticks;
-    } while (left > 0 && ticks < 100000);
-    return ticks * weapon_tick;
-}
+// A trigger held from a ready gun on simulate_weapons' refire timer
+// (count_down_refire, refire_ready; a salvo's shots SalvoDelay apart, then
+// ShotDelay to the next): step() runs a tick, true when it fired.
+struct RefireClock {
+    const WeaponDef& w;
+    double left = 0;
+    int burst = 0;
+    bool step() {
+        left = count_down_refire(left, weapon_tick);
+        if (!refire_ready(left)) return false;
+        if (burst > 0) {
+            --burst;
+        } else if (w.salvo_count > 1) {
+            burst = std::min(63, w.salvo_count - 1);
+        }
+        left = add_refire(left, burst > 0 ? w.salvo_delay : w.shot_delay, weapon_tick);
+        return true;
+    }
+};
+
+// Shots counted one by one; past these, at their average.
+constexpr int counted_shots = 4096;
+constexpr long counted_ticks = 10'000'000;
 
 } // namespace
 
 double full_rate_shot_time(const WeaponDef& w) {
-    // A trigger's salvo is its shots SalvoDelay apart, then ShotDelay to the
-    // next (simulate_weapons): its shots' average.
-    if (w.salvo_count > 1) {
-        return ((w.salvo_count - 1) * simulated_wait(w.salvo_delay) + simulated_wait(w.shot_delay)) / w.salvo_count;
-    }
-    return simulated_wait(w.shot_delay);
+    // Exactly its delays, but never two shots a tick (refire). (A salvo's
+    // delays under a tick each, though their sum isn't, come out a little
+    // slower than this.)
+    const int shots = std::max(1, w.salvo_count);
+    const double cycle = (shots - 1) * w.salvo_delay + w.shot_delay;
+    return std::max(weapon_tick, cycle / shots);
 }
 
 double heat_carry(const WeaponDef& w) { return std::max(0.0, w.heat_recover_rate) * full_rate_shot_time(w); }
 
 double net_heat_per_shot(const WeaponDef& w) { return w.heat_per_shot - heat_carry(w); }
 
-namespace {
-
-// What it cools after a trigger's last shot, before the next pull: from
-// cold, it's hottest just after a salvo's last shot (a gun with no salvo:
-// every shot), and n shots in it's at n x net + this.
-double heat_tail(const WeaponDef& w) { return std::max(0.0, w.heat_recover_rate) * simulated_wait(w.shot_delay); }
-
-} // namespace
+double full_rate_elapsed(const WeaponDef& w, double shot) {
+    shot = std::max(1.0, shot);
+    const int whole = int(std::min<double>(std::floor(shot), counted_shots));
+    RefireClock clock{w};
+    double at_whole = 0, at_next = 0;
+    int fired = 0;
+    for (long tick = 0; fired <= whole && tick < counted_ticks; ++tick) {
+        if (!clock.step()) continue;
+        ++fired;
+        if (fired == whole) at_whole = double(tick) * weapon_tick;
+        if (fired == whole + 1) at_next = double(tick) * weapon_tick;
+    }
+    if (shot > counted_shots) return at_whole + (shot - counted_shots) * full_rate_shot_time(w);
+    return at_whole + (shot - whole) * (at_next - at_whole);
+}
 
 double heat_shots_exact(const WeaponDef& w) {
+    // simulate_weapons' own sums, heat a float as there: it cools at the top
+    // of each tick, then a shot adds its heat, and it's overheated at 1.
     const double net = net_heat_per_shot(w);
     if (w.heat_per_shot <= 0 || net <= 0) return 0;
-    return std::max(1.0, (1.0 - heat_tail(w)) / net);
+    const double cooling = std::max(0.0, w.heat_recover_rate) * weapon_tick;
+    RefireClock clock{w};
+    float heat = 0;
+    int shots = 0;
+    for (long tick = 0; shots < counted_shots && tick < counted_ticks; ++tick) {
+        heat = float(std::max(0.0, double(heat) - cooling));
+        if (!clock.step()) continue;
+        heat = float(std::min(1.0, double(heat) + w.heat_per_shot));
+        ++shots;
+        if (heat >= 1) return shots;
+    }
+    return shots + std::ceil((1.0 - double(heat)) / net);
 }
 
-double heat_shots_from_cold(const WeaponDef& w) {
-    const double shots = heat_shots_exact(w);
-    return shots <= 0 ? 0 : std::max(1.0, std::ceil(shots - 1e-9));
-}
+double heat_shots_from_cold(const WeaponDef& w) { return heat_shots_exact(w); }
 
 double heat_for_shots(const WeaponDef& w, double shots) {
-    // n x net + tail reaches 1 at n (and a hair over, for the float heat's
-    // rounding, so it's the nth shot and not the next).
-    return heat_carry(w) + std::max(0.0, 1.0 - heat_tail(w)) / std::max(1.0, shots) + 1e-5;
+    // n shots' heat less what it cools by the nth reaches 1 there (and a
+    // hair over, for the float heat's rounding, so it's the nth and not the
+    // next).
+    shots = std::max(1.0, shots);
+    return (1.0 + std::max(0.0, w.heat_recover_rate) * full_rate_elapsed(w, shots)) / shots + 1e-5;
 }
 
 double heat_shots_floor(const WeaponDef& w) {
-    if (w.heat_shots_cap <= 0 || w.heat_per_shot <= 0 || heat_tail(w) >= 1) return 0;
+    // (Cooling a whole overheat away between shots, it never overheats.)
+    const double gap = std::max(weapon_tick, w.shot_delay);
+    if (w.heat_shots_cap <= 0 || w.heat_per_shot <= 0 || std::max(0.0, w.heat_recover_rate) * gap >= 1) return 0;
     return heat_for_shots(w, w.heat_shots_cap);
 }
 

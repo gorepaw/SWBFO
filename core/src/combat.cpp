@@ -222,7 +222,7 @@ std::optional<Shot> step_melee_combo(MoveState& state, const MoveInput& input, c
         for (size_t i = 0; i < c.combo_pressed.size(); ++i) run.pressed_at[i] = c.combo_pressed[i];
     }
     uint8_t down = 0;
-    if (input.held(MoveInput::fire) && c.cooldown <= 0) down |= combo_bit(ComboButton::fire);
+    if (input.held(MoveInput::fire) && refire_ready(c.cooldown)) down |= combo_bit(ComboButton::fire);
     if (input.held(MoveInput::jump)) down |= combo_bit(ComboButton::jump);
     if (input.held(MoveInput::crouch)) down |= combo_bit(ComboButton::crouch);
     if (input.held(MoveInput::sprint)) down |= combo_bit(ComboButton::sprint);
@@ -442,7 +442,9 @@ int remaining_unified_ammo(const CombatState& combat, const Loadout& loadout, Am
     return reserve < 0 ? loadout.unified_ammo(ac) : (reserve + clip_sum);
 }
 
-std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed, const Loadout& loadout, double dt) {
+namespace {
+
+std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, const Loadout& loadout, double dt) {
     // Rolling, staggered, or blocking: cannot fire, throw or reload (a
     // perk's weapon fires while rolling: Roll Shot, Teras Kasi Master).
     MoveInput input = pressed;
@@ -454,7 +456,9 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         const bool fires = in_hand != nullptr && in_hand->fire_rolling;
         input.buttons &= uint8_t(~(MoveInput::secondary | MoveInput::reload | (fires ? 0 : MoveInput::fire)));
     }
-    c.cooldown = std::max(0.0, c.cooldown - dt);
+    // Its refire runs down, a part of a tick late carried to the next shot
+    // (loadout.h, count_down_refire): exactly 1/ShotDelay on average.
+    c.cooldown = count_down_refire(c.cooldown, dt);
     c.idle = std::min(60.0f, c.idle + float(dt));
     for (int i = 0; i < weapon_slots; ++i) {
         const WeaponDef* def = weapon_in_slot(loadout, i);
@@ -470,7 +474,8 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         if (w.overheated && w.heat <= def->heat_threshold) {
             w.overheated = false;
         }
-        // A vehicle's weapon not in hand counts down its own refire.
+        // A vehicle's weapon not in hand counts down its own refire (to 0:
+        // not fired, it's owed nothing).
         if (i != c.weapon && w.cooldown > 0) {
             w.cooldown = float(std::max(0.0, double(w.cooldown) - dt));
         }
@@ -522,7 +527,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
             c.weapons[secondary_slot].out = false;
         }
     }
-    if (thrown != nullptr && tactical_down && c.cooldown <= 0 && c.reload <= 0) {
+    if (thrown != nullptr && tactical_down && refire_ready(c.cooldown) && c.reload <= 0) {
         WeaponState& throwables = c.weapons[secondary_slot];
         const Vec3 eye = state.position + Vec3{0, eye_height_of(state), 0};
         const double pitch = std::min(1.5, double(input.pitch) + thrown->shot_elevate);
@@ -531,7 +536,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
             // Its second press: set off, brought down, switched off.
             if (tactical_press) {
                 throwables.out = false;
-                c.cooldown += std::max(0.25, thrown->shot_delay);
+                c.cooldown = add_refire(c.cooldown, std::max(0.25, thrown->shot_delay), dt);
                 Shot shot{eye, {aim_direction(input.yaw, pitch)}, secondary_slot};
                 shot.release = true;
                 return shot;
@@ -553,7 +558,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
                 used = true;
             }
             if (used) {
-                c.cooldown += thrown->shot_delay;
+                c.cooldown = add_refire(c.cooldown, thrown->shot_delay, dt);
                 throwables.out = toggles;
                 return Shot{eye, {aim_direction(input.yaw, pitch)}, secondary_slot};
             }
@@ -620,7 +625,8 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
     bool trigger = input.held(MoveInput::fire) || c.burst > 0;
     double charge = 0;
     if (def.max_pressed_time > 0 && c.burst == 0) {
-        const bool ready = c.cooldown <= 0 && c.reload <= 0 && !weapon.overheated && !(uses_clip && weapon.rounds <= 0);
+        const bool ready =
+            refire_ready(c.cooldown) && c.reload <= 0 && !weapon.overheated && !(uses_clip && weapon.rounds <= 0);
         if (trigger && ready) {
             c.charge = float(std::min(def.max_pressed_time, double(c.charge) + dt));
             return std::nullopt;
@@ -631,7 +637,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         }
         c.charge = 0;
     }
-    if (!trigger || c.cooldown > 0 || c.reload > 0) {
+    if (!trigger || !refire_ready(c.cooldown) || c.reload > 0) {
         return std::nullopt;
     }
     if (uses_clip && weapon.rounds <= 0) {
@@ -655,7 +661,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
     } else if (def.salvo_count > 1) {
         c.burst = uint8_t(std::min(63, def.salvo_count - 1));  // six bits on the wire
     }
-    c.cooldown += (c.burst > 0 ? def.salvo_delay : def.shot_delay) * perk.speed;
+    c.cooldown = add_refire(c.cooldown, (c.burst > 0 ? def.salvo_delay : def.shot_delay) * perk.speed, dt);
     c.idle = 0;
     // Firing gives a stealth field away.
     if (thrown != nullptr && thrown->projectile == Projectile::cloak) {
@@ -720,6 +726,18 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         shot.directions.push_back(aim_direction(yaw, pitch));
     }
     c.spread = std::min(def.spread_limit, c.spread + def.spread_per_shot * perk.spread * perk.bloom);
+    return shot;
+}
+
+} // namespace
+
+std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& input, const Loadout& loadout, double dt) {
+    std::optional<Shot> shot = step_weapons(state, input, loadout, dt);
+    // A gun ready that didn't fire this tick (not wanted, reloading,
+    // overheated, charging) isn't owed a shot: its refire stops at 0
+    // (loadout.h), so the next comes its whole delay after the one it fires.
+    CombatState& c = state.combat;
+    if (c.cooldown < 0 && !(shot && shot->weapon == c.weapon)) c.cooldown = 0;
     return shot;
 }
 
@@ -789,7 +807,7 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
             const double wait = held ? c.cooldown : double(w.cooldown);
             const double reloading = held ? c.reload : double(w.reload);
             const bool spent = def->rounds_per_clip > 0 && w.rounds <= 0 && w.reserve == 0;
-            return wait <= dt && reloading <= dt && !w.overheated && !spent;
+            return refire_ready(count_down_refire(wait, dt)) && reloading <= dt && !w.overheated && !spent;
         };
         const bool second = input.held(MoveInput::secondary) && weapon_in_slot(vehicle.loadout, 1) != nullptr;
         const bool first = input.held(MoveInput::fire);
@@ -818,7 +836,7 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
         if (aimed.weapon != c.weapon && aimed.weapon < hand_slots && weapon_in_slot(vehicle.loadout, aimed.weapon)) {
             WeaponState& put = c.weapons[c.weapon];
             put.reload = float(c.reload);
-            put.cooldown = float(c.cooldown);
+            put.cooldown = float(std::max(0.0, c.cooldown));  // (not fired now: owed nothing)
             c.weapon = uint8_t(aimed.weapon);
             WeaponState& brought = c.weapons[c.weapon];
             c.reload = double(brought.reload);

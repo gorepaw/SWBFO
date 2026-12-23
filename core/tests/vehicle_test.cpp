@@ -1209,6 +1209,33 @@ void test_vehicle_weapons_own_refire() {
     }
     CHECK(beams == 2);
     CHECK(cannon_shots >= 10);
+
+    // Each at Battlefront II's rate exactly (bug report 213's follow-up),
+    // the part of a tick a shot was late by carried to the next: the cannon
+    // (heat off) 24 shots in 6 s, 7.5 ticks apart, and the beam held alone
+    // every 60 ticks. (Rounded up to whole ticks and one more, it was 23 and
+    // every 61.)
+    spider.loadout.weapons[0]->heat_per_shot = 0;
+    const std::vector<VehicleClass> cool{spider};
+    MoveState fresh;
+    fresh.vehicle = 0;
+    reset_loadout(fresh, spider.loadout, CharacterStats{});
+    const auto fire = [&](uint8_t buttons) {
+        MoveInput input;
+        input.sequence = ++sequence;
+        input.yaw = fresh.yaw;
+        input.buttons = buttons;
+        const auto shot = simulate_character(fresh, input, true, world, Loadout{}, CharacterStats{}, dt, cool);
+        return shot ? shot->weapon : -1;
+    };
+    cannon_shots = 0;
+    for (int i = 0; i < 180; ++i) cannon_shots += fire(MoveInput::fire) == 0;
+    CHECK(cannon_shots == 24);
+    std::vector<int> beam_ticks;
+    for (int i = 0; i < 181; ++i) {
+        if (fire(MoveInput::secondary) == 1) beam_ticks.push_back(i);
+    }
+    CHECK(beam_ticks.size() == 4 && beam_ticks[1] - beam_ticks[0] == 60 && beam_ticks[3] - beam_ticks[2] == 60);
 }
 
 // A flyer: landed, it lifts off with the jump button (not the throttle),
