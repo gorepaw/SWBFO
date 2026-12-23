@@ -232,8 +232,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                    LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, L"SwbfoLauncher", nullptr};
     RegisterClassExW(&wc);
     const float scale = ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"SWBFO", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                              int(1040 * scale), int(700 * scale), nullptr, nullptr, instance, nullptr);
+    // Room for the ready screen's three columns (account, play, news), within the work area.
+    RECT work{0, 0, 1920, 1040};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int win_w = std::min(int(1200 * scale), int(work.right - work.left));
+    const int win_h = std::min(int(740 * scale), int(work.bottom - work.top));
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"SWBFO", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, win_w,
+                              win_h, nullptr, nullptr, instance, nullptr);
     dark_title_bar(hwnd);
     if (!create_device(hwnd)) {
         release_device();

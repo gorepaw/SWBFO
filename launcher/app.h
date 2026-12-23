@@ -3,6 +3,8 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <unordered_map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -12,6 +14,7 @@
 #include "extract/discovery.h"
 #include "account.h"
 #include "install.h"
+#include "news.h"
 #include "update.h"
 
 namespace swbfo::launcher {
@@ -22,6 +25,7 @@ struct Config {
     std::string url;  // update server base URL; empty: no updates
     std::string api = "https://swbfo.com/api";  // the accounts API (docs/BACKEND.md)
     std::string server = "galaxy-1";            // the game server to join (an id the API lists)
+    std::string site = "https://swbfo.com";     // the website: news.json, and where its links go
 };
 Config load_config(const std::filesystem::path& file);
 Config parse_config(const std::string& text);
@@ -83,6 +87,10 @@ private:
     void choose_install_folder();
     void set_install_target(const std::filesystem::path& dir);
     void do_uninstall();
+    // The website's news: fetched once on a thread of its own (it may outlive
+    // the App), kept in state/news.json for when the site can't be reached.
+    void start_news();
+    void draw_news();  // the News kicker, the posts (scrolling), a link to all of them
 
     void draw_install();
     void draw_installing();
@@ -95,6 +103,14 @@ private:
     void draw_extracting();
     void draw_ready();
     void draw_failed();
+
+    struct NewsFeed {
+        std::mutex mutex;
+        std::vector<NewsPost> posts;
+        bool done = false;
+        bool stale = false;  // the last copy kept, the site unreachable
+        std::string error;
+    };
 
     std::filesystem::path exe_;
     std::filesystem::path dir_;  // install dir
@@ -139,6 +155,14 @@ private:
     std::string account_status_;
     char email_[256] = {};
     char password_[256] = {};
+
+    // News (main thread only, but for news_feed_'s own mutex).
+    std::shared_ptr<NewsFeed> news_feed_;
+    std::vector<NewsPost> news_;
+    bool news_done_ = false;
+    bool news_stale_ = false;
+    std::string news_error_;
+    std::unordered_map<const NewsBlock*, std::pair<float, float>> news_heights_;  // block -> width, height
 
     // Progress.
     std::atomic<uint64_t> done_{0};

@@ -2,7 +2,7 @@
 # and starting the game (docs/DISTRIBUTION.md).
 
 # Update manifests, signatures, downloads.
-add_library(swbfo_update STATIC update.cpp account.cpp install.cpp)
+add_library(swbfo_update STATIC update.cpp account.cpp install.cpp news.cpp)
 target_include_directories(swbfo_update PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(swbfo_update
   PUBLIC swbfo_extract_lib
@@ -33,3 +33,8 @@ add_executable(install_test tests/install_test.cpp)
 target_link_libraries(install_test PRIVATE swbfo_update)
 swbfo_target_warnings(install_test)
 add_test(NAME install_test COMMAND install_test)
+
+add_executable(news_test tests/news_test.cpp)
+target_link_libraries(news_test PRIVATE swbfo_update)
+swbfo_target_warnings(news_test)
+add_test(NAME news_test COMMAND news_test)

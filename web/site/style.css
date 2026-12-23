@@ -416,6 +416,7 @@ details.q .a ul, details.q .a ol { margin: 0 0 10px; }
 .news-filters button:hover { color: var(--text); background: rgba(111, 214, 255, 0.05); }
 .news-filters button[aria-pressed="true"] { color: var(--gold-ink); background: var(--gold); border-color: var(--gold); }
 .news-feed { display: grid; gap: 18px; }
+.news-post { scroll-margin-top: 20px; }
 .news-post h2 { font-size: clamp(16px, 2.2vw, 21px); margin: 0 0 10px; }
 .news-meta { display: flex; gap: 12px; align-items: center; margin: 0 0 8px; font-size: 14px; color: var(--faint); }
 .news-tag {

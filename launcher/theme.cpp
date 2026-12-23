@@ -176,9 +176,12 @@ void setup(float s) {
     st.ScaleAllSizes(s);
 
     ImGuiIO& io = ImGui::GetIO();
+    // Latin-1 plus the punctuation and arrows the news uses (dashes, quotes, ellipsis, ->).
+    static const ImWchar body_ranges[] = {0x0020, 0x00FF, 0x2010, 0x205E, 0x2190, 0x2199, 0x2212, 0x2212, 0};
     for (const char* f : {"C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"}) {
         std::error_code ec;
-        if (std::filesystem::exists(f, ec) && (g_fonts.body = io.Fonts->AddFontFromFileTTF(f, 18.0f * s))) {
+        if (std::filesystem::exists(f, ec) &&
+            (g_fonts.body = io.Fonts->AddFontFromFileTTF(f, 18.0f * s, nullptr, body_ranges))) {
             break;
         }
     }

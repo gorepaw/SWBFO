@@ -125,6 +125,8 @@ Measured on the developer's machine: the quick search takes under a second. Read
 
 Screens: **Updating** → **Welcome / permission** (look in the usual places, search every drive, or choose folders) → **Found installs** (one Battlefront II, any Galaxies sources, each with a note; unusable ones shown greyed with the reason; add a folder) → **Checking the files** (discs read out to `state/swg_discs/` and kept for later updates; coverage per content group) → **Extract** (progress, current step, log, pause; resumes) → **Ready** (Play, change game folders, open the logs). The chosen folders are saved in `state/setup.json`, so on later starts an update whose recipe has new or changed steps is extracted without asking again.
 
+**News.** The Ready screen's third column (and the Updating screen, below the progress) shows the website's latest six posts from `<site>/news.json` ([`launcher/news.cpp`](../launcher/news.cpp); `site` in `launcher.cfg`, default `https://swbfo.com`), patch notes in full. Each title opens the post on the site at its anchor (`news.html#v<version>` for patch notes, else `#<date>-<title slug>`, as [`web/site/news.js`](../web/site/news.js) gives it; keep the two in step), and links in a post's body open their pages. The last copy fetched is kept in `state/news.json` and shown, marked offline, when the site can't be reached. The fetch runs on a thread of its own, so a slow site never delays play or quitting.
+
 ### 7. Updates on Cloudflare R2
 
 Everything is published as **content-addressed blobs** plus a **signed manifest** per channel.

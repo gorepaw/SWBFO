@@ -45,6 +45,86 @@ std::string read_text(const fs::path& p) {
     return s.str();
 }
 
+// Opens a web page in the player's browser: http(s) only.
+void open_url(const std::string& url) {
+    if (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0) {
+        ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
+
+// One news block's text, wrapped to the space left on the line: bold runs in
+// full white, links in hologram blue (they open in the browser), the rest dim.
+// Draws nothing outside the window's visible part.
+void news_text(const NewsBlock& block, float indent) {
+    const float s = theme::scale();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float left = start.x + indent;
+    const float right = start.x + ImGui::GetContentRegionAvail().x;
+    const float line = ImGui::GetTextLineHeight() + 2 * s;
+    const float space = ImGui::CalcTextSize(" ").x;
+    const float clip_top = draw->GetClipRectMin().y, clip_bottom = draw->GetClipRectMax().y;
+    const bool hovered_window = ImGui::IsWindowHovered();
+    ImVec2 pos(left, start.y);
+    bool first = true;
+    bool spaced = false;  // carried across runs: a run may end in the space before the next
+    for (const auto& run : block.runs) {
+        bool joined = false;  // a word of this run already drawn
+        const ImVec4 color = !run.href.empty() ? theme::holo
+                             : run.strong || block.kind == NewsBlock::heading ? theme::text
+                                                                               : theme::dim;
+        size_t i = 0;
+        while (i < run.text.size()) {
+            while (i < run.text.size() && run.text[i] == ' ') {
+                spaced = true;
+                ++i;
+            }
+            size_t end = i;
+            while (end < run.text.size() && run.text[end] != ' ') {
+                ++end;
+            }
+            if (end == i) {
+                break;
+            }
+            const char* word = run.text.data() + i;
+            const char* word_end = run.text.data() + end;
+            const ImVec2 size = ImGui::CalcTextSize(word, word_end);
+            float gap = spaced && !first ? space : 0;
+            if (!first && pos.x + gap + size.x > right) {
+                pos = ImVec2(left, pos.y + line);
+                gap = 0;
+            }
+            pos.x += gap;
+            const bool visible = pos.y + line >= clip_top && pos.y <= clip_bottom;
+            if (visible) {
+                draw->AddText(pos, ImGui::GetColorU32(color), word, word_end);
+                if (!run.href.empty()) {
+                    const ImVec2 to(pos.x + size.x, pos.y + size.y);
+                    // The space before a word joins its link when the word before is in the same link.
+                    const float from = pos.x - (gap > 0 && joined ? gap : 0);
+                    const bool hover = hovered_window && ImGui::IsMouseHoveringRect(ImVec2(from, pos.y), to);
+                    const ImVec4 under = hover ? theme::gold_hot : theme::holo;
+                    draw->AddLine(ImVec2(from, to.y), to,
+                                  ImGui::GetColorU32(ImVec4(under.x, under.y, under.z, hover ? 1.0f : 0.4f)), 1.0f * s);
+                    if (hover) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        ImGui::SetTooltip("%s", run.href.c_str());
+                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                            open_url(run.href);
+                        }
+                    }
+                }
+            }
+            pos.x += size.x;
+            first = false;
+            spaced = false;
+            joined = true;
+            i = end;
+        }
+    }
+    ImGui::Dummy(ImVec2(right - start.x, pos.y + line - start.y));
+}
+
 std::string megabytes(uint64_t bytes) {
     return std::format("{:.0f} MB", double(bytes) / (1024.0 * 1024.0));
 }
@@ -153,6 +233,11 @@ Config parse_config(const std::string& text) {
             }
         } else if (key == "server") {
             c.server = value;
+        } else if (key == "site") {
+            c.site = value;
+            while (!c.site.empty() && c.site.back() == '/') {
+                c.site.pop_back();
+            }
         } else if (key == "url") {
             c.url = value;
             while (!c.url.empty() && c.url.back() == '/') {
@@ -949,13 +1034,19 @@ bool App::frame() {
     ImGui::TextColored(th::dim, "A Star Wars Galaxies Private Server with the Gameplay of Battlefront II");
     ImGui::Dummy(ImVec2(0, 6 * s));
 
-    // The screen, in a panel down the middle; the horizon shows below it.
+    const Screen screen = screen_.load();
+    if (!news_feed_ && (screen == Screen::ready || screen == Screen::updating)) {
+        start_news();
+    }
+
+    // The screen, in a panel down the middle; the horizon shows below it. The
+    // ready screen is wider, for the news.
     const float avail = ImGui::GetContentRegionAvail().x;
-    const float width = std::min(avail, 940 * s);
+    const float width = std::min(avail, (screen == Screen::ready ? 1140 : 940) * s);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - width) / 2);
     const float height = std::clamp(ImGui::GetContentRegionAvail().y - 110 * s, 200 * s, 600 * s);
     th::begin_panel("##screen", ImVec2(width, height));
-    switch (screen_.load()) {
+    switch (screen) {
     case Screen::install: draw_install(); break;
     case Screen::installing: draw_installing(); break;
     case Screen::uninstall: draw_uninstall(); break;
@@ -1122,6 +1213,8 @@ void App::draw_updating() {
             cancel_ = true;
         }
     }
+    ImGui::Dummy(ImVec2(0, 8 * theme::scale()));
+    draw_news();
 }
 
 void App::draw_welcome() {
@@ -1335,9 +1428,12 @@ void App::draw_extracting() {
 void App::draw_ready() {
     std::lock_guard lock(mutex_);
     const float s = theme::scale();
-    if (!ImGui::BeginTable("##ready", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+    if (!ImGui::BeginTable("##ready", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) {
         return;
     }
+    ImGui::TableSetupColumn("account", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("deploy", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("news", ImGuiTableColumnFlags_WidthStretch, 1.45f);
     ImGui::TableNextRow();
 
     // Left: the account.
@@ -1420,12 +1516,11 @@ void App::draw_ready() {
     }
     ImGui::Dummy(ImVec2(0, 8 * s));
     if (!portable_) {
-        if (theme::button("Change game folders", false, true, 0, 36 * s)) {
+        if (theme::button("Change game folders", false, true, wide, 36 * s)) {
             screen_ = Screen::welcome;
         }
-        ImGui::SameLine();
     }
-    if (theme::button("Open the logs", false, true, 0, 36 * s)) {
+    if (theme::button("Open the logs", false, true, wide, 36 * s)) {
         const fs::path logs = dir_ / "state" / "logs";
         fs::create_directories(logs);
         ShellExecuteW(nullptr, L"open", logs.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -1434,7 +1529,148 @@ void App::draw_ready() {
     if (theme::link("Join the SWBFO Discord")) {
         ShellExecuteW(nullptr, L"open", L"https://discord.gg/8amYCakcZR", nullptr, nullptr, SW_SHOWNORMAL);
     }
+
+    // Far right: the website's news.
+    ImGui::TableSetColumnIndex(2);
+    draw_news();
     ImGui::EndTable();
+}
+
+void App::start_news() {
+    auto feed = std::make_shared<NewsFeed>();
+    news_feed_ = feed;
+    const std::string site = config_.site;
+    const fs::path cache = dir_ / "state" / "news.json";
+    const bool keep = !preview_;
+    // Detached: a slow site must not hold up quitting. It touches only `feed`.
+    std::thread([feed, site, cache, keep] {
+        std::vector<NewsPost> posts;
+        std::string error;
+        bool stale = false;
+        const HttpResponse r = http_get(site + "/news.json");
+        try {
+            if (r.status != 200) {
+                throw std::runtime_error(r.status == 0 ? r.error : "HTTP " + std::to_string(r.status));
+            }
+            posts = parse_news(r.body, site);
+            if (keep) {
+                std::error_code ec;
+                fs::create_directories(cache.parent_path(), ec);
+                std::ofstream(cache, std::ios::binary | std::ios::trunc) << r.body;
+            }
+        } catch (const std::exception& e) {
+            error = e.what();
+            try {
+                posts = parse_news(read_text(cache), site);
+                stale = true;
+            } catch (const std::exception&) {
+                posts.clear();
+            }
+        }
+        std::lock_guard lock(feed->mutex);
+        feed->posts = std::move(posts);
+        feed->error = error;
+        feed->stale = stale;
+        feed->done = true;
+    }).detach();
+}
+
+void App::draw_news() {
+    const float s = theme::scale();
+    if (news_feed_ && !news_done_) {
+        std::lock_guard lock(news_feed_->mutex);
+        if (news_feed_->done) {
+            news_ = std::move(news_feed_->posts);
+            news_error_ = news_feed_->error;
+            news_stale_ = news_feed_->stale;
+            news_done_ = true;
+            news_heights_.clear();
+        }
+    }
+    theme::kicker("News");
+    ImGui::Spacing();
+    const float footer = ImGui::GetTextLineHeightWithSpacing() + 6 * s;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.012f, 0.024f, 0.055f, 0.55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 10 * s));
+    const float box = std::max(ImGui::GetContentRegionAvail().y - footer, 90 * s);
+    if (ImGui::BeginChild("##news", ImVec2(0, box), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
+        if (!news_done_) {
+            ImGui::TextDisabled("Loading the news...");
+        } else if (news_.empty()) {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextDisabled("The news couldn't be loaded%s. It's on swbfo.com.",
+                                news_error_.empty() ? "" : (" (" + news_error_ + ")").c_str());
+            ImGui::PopTextWrapPos();
+        }
+        if (news_stale_ && !news_.empty()) {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(theme::warn, "Offline: the news as it was last seen.");
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+        }
+        const ImVec2 clip_min = ImGui::GetWindowDrawList()->GetClipRectMin();
+        const ImVec2 clip_max = ImGui::GetWindowDrawList()->GetClipRectMax();
+        const size_t shown = std::min<size_t>(news_.size(), 6);
+        for (size_t p = 0; p < shown; ++p) {
+            const NewsPost& post = news_[p];
+            ImGui::PushID(int(p));
+            if (p > 0) {
+                ImGui::Dummy(ImVec2(0, 6 * s));
+                ImGui::Separator();
+                ImGui::Dummy(ImVec2(0, 4 * s));
+            }
+            // The tag and date, then the title: a link to the post on the site.
+            ImGui::PushFont(theme::fonts().label);
+            ImGui::TextColored(post.tag == "patch" ? theme::gold : theme::holo, "%s",
+                               post.tag == "patch" ? "PATCH" : "NEWS");
+            ImGui::PopFont();
+            ImGui::SameLine(0, 10 * s);
+            ImGui::TextDisabled("%s", news_date_text(post.date).c_str());
+            NewsBlock title;
+            title.kind = NewsBlock::heading;
+            title.runs.push_back({post.title, true, post.url});
+            news_text(title, 0);
+            ImGui::Spacing();
+            for (const NewsBlock& block : post.blocks) {
+                const float width = ImGui::GetContentRegionAvail().x;
+                const float y = ImGui::GetCursorScreenPos().y;
+                const auto known = news_heights_.find(&block);
+                // A block known to be off screen only takes its space.
+                if (known != news_heights_.end() && known->second.first == width &&
+                    (y + known->second.second < clip_min.y || y > clip_max.y)) {
+                    ImGui::Dummy(ImVec2(width, known->second.second));
+                    continue;
+                }
+                if (block.kind == NewsBlock::heading) {
+                    ImGui::Dummy(ImVec2(0, 2 * s));
+                    ImGui::PushFont(theme::fonts().label);
+                    news_text(block, 0);
+                    ImGui::PopFont();
+                } else if (block.kind == NewsBlock::item) {
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    const float line = ImGui::GetTextLineHeight();
+                    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + 5 * s, at.y + line * 0.55f), 2.2f * s,
+                                                                ImGui::GetColorU32(theme::holo), 8);
+                    news_text(block, 16 * s);
+                } else {
+                    news_text(block, 0);
+                }
+                // What it took, less the spacing the Dummy above adds back.
+                news_heights_[&block] = {width, ImGui::GetCursorScreenPos().y - y - ImGui::GetStyle().ItemSpacing.y};
+            }
+            ImGui::Spacing();
+            if (theme::link(post.tag == "patch" ? "These patch notes on swbfo.com" : "This post on swbfo.com")) {
+                open_url(post.url);
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (theme::link("All news on swbfo.com")) {
+        open_url(config_.site + "/news.html");
+    }
 }
 
 void App::draw_failed() {
