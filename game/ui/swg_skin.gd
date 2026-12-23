@@ -223,12 +223,15 @@ func _style_pieces(path: String) -> Dictionary:
 
 # A rectangle style over `rect`: its corners at their size (times `scale`,
 # screen pixels per art pixel; less where the rect is too small), its edges
-# and middle stretched between them, tinted by its own colour and `tint`.
-func draw_style(canvas: CanvasItem, path: String, rect: Rect2, tint := Color.WHITE, scale := 1.0) -> void:
+# and middle stretched between them, tinted by its own colour and `tint`
+# (`tint` alone if not `own_color`: a style recoloured, its palette colour
+# set aside).
+func draw_style(canvas: CanvasItem, path: String, rect: Rect2, tint := Color.WHITE, scale := 1.0,
+		own_color := true) -> void:
 	var pieces := _style_pieces(path)
 	if pieces.is_empty() or rect.size.x <= 0.0 or rect.size.y <= 0.0:
 		return
-	var base := _own_color(_styles["rectanglestyle"].get(path, {})) * tint
+	var base := _own_color(_styles["rectanglestyle"].get(path, {})) * tint if own_color else tint
 	var size_of := func(key: String) -> Vector2:
 		return (pieces[key][1] as Rect2).size * scale if pieces.has(key) else Vector2.ZERO
 	var left := maxf(maxf(size_of.call("nw").x, size_of.call("w").x), size_of.call("sw").x)
@@ -290,9 +293,11 @@ const HAM_BODY := "styles.ham_new.bar.rs_default"
 const HAM_COLORS := {"health": "health", "stamina": "stamina", "shield": "mind", "force": "#9e80ff"}
 
 
-func draw_ham_plate(canvas: CanvasItem, rect: Rect2) -> void:
+func draw_ham_plate(canvas: CanvasItem, rect: Rect2, ornament := true) -> void:
 	var scale := art_scale(canvas)
 	draw_layers(canvas, [[HAM_PLATE, "", 0.92, 0.38]], rect)
+	if not ornament:
+		return
 	var corner := Vector2(14, 14) * scale
 	draw_style(canvas, HAM_CORNER, Rect2(Vector2(rect.end.x - corner.x, rect.position.y), corner), Color.WHITE, scale)
 
@@ -340,6 +345,14 @@ func draw_toolbar_slot(canvas: CanvasItem, rect: Rect2) -> void:
 
 func draw_toolbar_mark(canvas: CanvasItem, rect: Rect2, tint: Color) -> void:
 	draw_style(canvas, TOOLBAR_MARK, rect, tint, art_scale(canvas))
+
+
+# A buff's or debuff's pill: the toolbar slot's background and rim in its
+# colour (`tone`: green or red, as Battlefront's look shows them).
+func draw_effect_pill(canvas: CanvasItem, rect: Rect2, tone: Color) -> void:
+	var scale := art_scale(canvas)
+	draw_style(canvas, TOOLBAR_SLOT[0][0], rect, Color(tone.r * 0.3, tone.g * 0.3, tone.b * 0.3, 0.85), scale, false)
+	draw_style(canvas, TOOLBAR_SLOT[1][0], rect, tone, scale, false)
 
 
 # ---- What Bf2Art hands over ----

@@ -132,12 +132,16 @@ func _paint_members() -> void:
 	var x0 := 14.0 * u
 	var y0 := size.y * 0.3
 	text("gamefont_tiny", "GROUP (%d)" % members.size(), Vector2(x0, y0 - 18 * u), "Left", ACCENT, 0.9)
+	var skin: Variant = art.skin() if art != null else null  # (the Galaxies UI skin: its group window's status plates)
 	for i in members.size():
 		var m: Dictionary = members[i]
 		var col := i / PER_COLUMN
 		var row := i % PER_COLUMN
 		var box := Rect2(x0 + col * (COLUMN + 8) * u, y0 + row * ROW * u, COLUMN * u, (ROW - 3) * u)
-		draw_rect(box, ui(Color(0.06, 0.08, 0.12, 0.7)))
+		if skin != null:
+			skin.draw_ham_plate(self, box, false)
+		else:
+			draw_rect(box, ui(Color(0.06, 0.08, 0.12, 0.7)))
 		var name := str(m.get("name", ""))
 		var label := ("* " if bool(m.get("leader", false)) else "") + name
 		var entity := int(m.get("entity", 0))
@@ -150,10 +154,13 @@ func _paint_members() -> void:
 		var bar := Rect2(box.position.x + 5 * u, box.end.y - 5 * u, box.size.x - 10 * u, 3 * u)
 		if entity != 0 and _health.has(entity):
 			var hp: float = _health[entity]
-			draw_rect(bar, ui(Color(0.2, 0.05, 0.05, 0.9)))
-			if hp >= 0.0:
-				draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), ui(HEALTH))
+			if skin != null:
+				skin.draw_ham_bar(self, bar, "health", maxf(hp, 0.0))
 			else:
+				draw_rect(bar, ui(Color(0.2, 0.05, 0.05, 0.9)))
+				if hp >= 0.0:
+					draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), ui(HEALTH))
+			if hp < 0.0:
 				text("gamefont_tiny", "Dead", Vector2(box.end.x - 5 * u, box.position.y + 1 * u), "Right", DIM, 0.75)
 		elif entity == 0:
 			text("gamefont_tiny", where if where != "" else "Offline",

@@ -165,8 +165,11 @@ func _paint() -> void:
 		var pill := Rect2(col_right - w, ey, w, h)
 		col_left = minf(col_left, pill.position.x)
 		var tone: Color = DEBUFF if EffectIcons.is_debuff(e, parts) else BUFF
-		draw_rect(pill, Color(tone.r * 0.2, tone.g * 0.2, tone.b * 0.2, 0.8))
-		draw_rect(pill, tone, false, 1.0)
+		if skin != null:
+			skin.draw_effect_pill(self, pill, tone)
+		else:
+			draw_rect(pill, Color(tone.r * 0.2, tone.g * 0.2, tone.b * 0.2, 0.8))
+			draw_rect(pill, tone, false, 1.0)
 		var lead := EffectIcons.texture(EffectIcons.lead_icon(e, parts))
 		if lead != null:
 			draw_texture_rect(lead, Rect2(pill.position.x + 5 * u, ey + 2.5 * u, 13 * u, 13 * u), false, tone)
