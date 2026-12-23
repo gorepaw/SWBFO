@@ -31,6 +31,9 @@ inline constexpr int slot_reel_stops = 64;
 inline constexpr std::array<int64_t, 4> slot_bets{10, 25, 50, 100};
 // The least time between one player's spins, in seconds (the reels' show).
 inline constexpr double slot_spin_interval = 2.0;
+// Each pull also earns this much standing with the town whose machine it
+// is (GameServer::town_at, as a quest's giver's town): a trickle, quietly.
+inline constexpr int64_t slot_pull_reputation = 1;
 
 using SlotReels = std::array<SlotSymbol, 3>;
 

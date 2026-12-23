@@ -126,6 +126,8 @@ void test_server_spins() {
                 client.update(now);
             }
         };
+        // The machine's town: each pull earns a point of standing with it.
+        server.set_towns({{"testtown", "Testtown", {0, 0, 0}, 100}});
         // A roulette wheel at hand isn't a slot machine.
         server.set_vendors({{"Roulette Wheel", "gambling", {0, 0, 0}, 4, "Test Gaming"}});
         run(0.5);
@@ -163,6 +165,9 @@ void test_server_spins() {
             // The lifetime record counts each pull, its bet and what it paid.
             CHECK(spin.lifetime_pulls == int64_t(n) && spin.lifetime_staked == 10 * int64_t(n) &&
                   spin.lifetime_paid == paid);
+            // And a point of the town's standing.
+            const auto rep = client.reputation().find("town:testtown");
+            CHECK(rep != client.reputation().end() && rep->second == int64_t(n) * slot_pull_reputation);
             // Again before the reels stop: nothing.
             client.service(net::ServiceRequest::slot_spin, "", 10, 0);
             run(0.3);
@@ -172,6 +177,7 @@ void test_server_spins() {
         CHECK(store.find_by_name("Gambler").value_or(CharacterRecord{}).credits == credits);  // saved as it goes
         const PersistentId gambler = store.find_by_name("Gambler").value_or(CharacterRecord{}).id;
         CHECK(gambler != 0 && store.get_extra(gambler, "slots_lifetime") == std::format("5 50 {}", paid));
+        CHECK(store.list_reputation(gambler)["town:testtown"] == 5);  // (saved as it goes)
 
         // Away from the machine: no play, and nothing on the record.
         server.set_vendors({{"Slot Machine", "gambling", {50, 0, 50}, 4, "Test Gaming"}});
@@ -179,7 +185,7 @@ void test_server_spins() {
         client.service(net::ServiceRequest::slot_spin, "", 10, 0);
         run(0.3);
         CHECK(client.slot_spin().serial == 5 && client.player_status().credits == credits);
-        CHECK(client.slot_spin().lifetime_pulls == 5);
+        CHECK(client.slot_spin().lifetime_pulls == 5 && client.reputation().at("town:testtown") == 5);
         client.disconnect();
         run(0.2);
     }

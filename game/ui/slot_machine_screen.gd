@@ -470,7 +470,7 @@ func _paint() -> void:
 	button(Rect2(box.end.x - 110 * u, box.position.y + 12 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	var x0 := box.position.x + 22 * u
 	text("gamefont_medium", detail if detail != "" else "Standard Lugjack", Vector2(x0, box.position.y + 14 * u), "Left", TEXT)
-	text("gamefont_tiny", "Standard Lugjack  -  three reels, one line", Vector2(x0, box.position.y + 40 * u), "Left", DIM)
+	text("gamefont_tiny", "Standard Lugjack  -  three reels, one line  -  +1 standing with this town a pull", Vector2(x0, box.position.y + 40 * u), "Left", DIM)
 
 	# The reels.
 	var window: Rect2 = lay["window"]

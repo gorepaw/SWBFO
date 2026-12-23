@@ -36,6 +36,9 @@ inline constexpr std::array<int, roulette_pockets> roulette_wheel{
 inline constexpr std::array<int64_t, 4> roulette_stakes{10, 20, 50, 100};
 // The least time between one player's spins, in seconds (the wheel's show).
 inline constexpr double roulette_spin_interval = 6.0;
+// Each spin also earns this much standing with the town whose wheel it is
+// (as a Lugjack's pull: slot_pull_reputation).
+inline constexpr int64_t roulette_spin_reputation = 1;
 
 // A number's colour: blue (where a common wheel has red) or orange (black).
 // The zero is neither.

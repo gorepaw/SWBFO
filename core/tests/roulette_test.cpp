@@ -128,6 +128,8 @@ void test_server_spins() {
                 client.update(now);
             }
         };
+        // The wheel's town: each spin earns a point of standing with it.
+        server.set_towns({{"testtown", "Testtown", {0, 0, 0}, 100}});
         // A slot machine at hand isn't a wheel.
         server.set_vendors({{"Slot Machine", "gambling", {0, 0, 0}, 4, "Test Gaming"}});
         run(0.5);
@@ -162,6 +164,9 @@ void test_server_spins() {
             // The lifetime record (bug report 196) counts each spin, its stake and what it paid.
             CHECK(spin.lifetime_spins == int64_t(n) && spin.lifetime_staked == 10 * int64_t(n) &&
                   spin.lifetime_paid == paid);
+            // And a point of the town's standing.
+            const auto rep = client.reputation().find("town:testtown");
+            CHECK(rep != client.reputation().end() && rep->second == int64_t(n) * roulette_spin_reputation);
             // Another bet while the ball rolls: nothing.
             client.service(net::ServiceRequest::roulette_spin, "orange", 10, 0);
             run(0.3);
@@ -171,6 +176,7 @@ void test_server_spins() {
         CHECK(store.find_by_name("Croupier").value_or(CharacterRecord{}).credits == credits);
         CHECK(store.get_extra(store.find_by_name("Croupier").value_or(CharacterRecord{}).id, "roulette_lifetime") ==
               "4 40 " + std::to_string(paid));
+        CHECK(store.list_reputation(store.find_by_name("Croupier").value_or(CharacterRecord{}).id)["town:testtown"] == 4);
 
         // Away from the wheel: no bet.
         server.set_vendors({{"Roulette Wheel", "gambling", {50, 0, 50}, 4, "Test Gaming"}});

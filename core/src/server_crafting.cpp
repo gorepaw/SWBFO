@@ -146,11 +146,12 @@ const GameServer::TownArea* GameServer::town_at(Vec3 at) const {
     return best;
 }
 
-void GameServer::earn_town_reputation(Client& client, const TownArea& town, int64_t amount) {
-    earn_reputation(client, town_reputation_key(town.id), town.name, amount);
+void GameServer::earn_town_reputation(Client& client, const TownArea& town, int64_t amount, bool quiet) {
+    earn_reputation(client, town_reputation_key(town.id), town.name, amount, quiet);
 }
 
-void GameServer::earn_reputation(Client& client, const std::string& key, const std::string& name, int64_t amount) {
+void GameServer::earn_reputation(Client& client, const std::string& key, const std::string& name, int64_t amount,
+                                 bool quiet) {
     if (amount == 0 || client.character == 0) return;
     const RepTier before = reputation_tier(client.reputation[key]);
     client.reputation[key] = clamp_reputation(client.reputation[key] + amount);
@@ -164,6 +165,7 @@ void GameServer::earn_reputation(Client& client, const std::string& key, const s
     }
     ++client.inventory_rev;  // (reputation rides with the inventory)
     client.last_sync_tick = 0;
+    if (quiet && after == before) return;
     notify(client.entity, after != before
                               ? std::format("{:+} {} reputation: you are now {}", amount, name,
                                             reputation_tier_name(after))

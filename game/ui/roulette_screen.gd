@@ -384,7 +384,7 @@ func _paint() -> void:
 	button(Rect2(box.end.x - 110 * u, box.position.y + 12 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	var x0 := box.position.x + 22 * u
 	text("gamefont_medium", detail if detail != "" else "Jubilee Wheel", Vector2(x0, box.position.y + 14 * u), "Left", TEXT)
-	text("gamefont_tiny", "Jubilee Wheel  -  single zero, one bet a spin", Vector2(x0, box.position.y + 40 * u), "Left", DIM)
+	text("gamefont_tiny", "Jubilee Wheel  -  single zero, one bet a spin  -  +1 standing with this town a spin", Vector2(x0, box.position.y + 40 * u), "Left", DIM)
 
 	var hub := Vector2(box.position.x + 196 * u, box.position.y + 242 * u)
 	_paint_wheel(hub, 140.0 * u)

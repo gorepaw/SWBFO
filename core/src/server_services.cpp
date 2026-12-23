@@ -707,12 +707,17 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         if (payout >= req.amount * 100) {
             say(std::format("{} hit {}x on {} ({} Cr)", client.name, payout / req.amount, machine->name, payout));
         }
+        // Standing with the machine's town, a point a pull.
+        if (const TownArea* town = town_at(machine->position)) {
+            earn_town_reputation(client, *town, slot_pull_reputation, true);
+        }
         quest_event(client, "gamble", "slots");
         return;
     }
     case net::ServiceRequest::roulette_spin: {
         // A Jubilee Wheel (roulette.h): one bet a spin, `amount` on the spot `id`.
-        if (gambling_near("Roulette") == nullptr) {
+        const net::Vendor* wheel = gambling_near("Roulette");
+        if (wheel == nullptr) {
             notify(client.entity, "You are too far from the wheel to bet.");
             return;
         }
@@ -741,6 +746,10 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
                           gamble_record(spin.lifetime_spins, spin.lifetime_staked, spin.lifetime_paid));
         ++client.inventory_rev;  // (the result goes in InventorySync)
         client.last_sync_tick = 0;
+        // Standing with the wheel's town, a point a spin (as at the Lugjack).
+        if (const TownArea* town = town_at(wheel->position)) {
+            earn_town_reputation(client, *town, roulette_spin_reputation, true);
+        }
         quest_event(client, "gamble", "roulette");
         return;
     }

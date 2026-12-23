@@ -2101,11 +2101,12 @@ private:
     // isn't one.
     bool learn_blueprint(Client& client, const ItemDef& def, uint64_t item_id);
     // City reputation (docs/CRAFTING.md): `amount` more with a town, saved and
-    // told to the player.
-    void earn_town_reputation(Client& client, const TownArea& town, int64_t amount);
+    // told to the player (`quiet`: told only if it changes their tier).
+    void earn_town_reputation(Client& client, const TownArea& town, int64_t amount, bool quiet = false);
     // Any reputation (a town's, a guild faction's: `key`, called `name`):
-    // `amount` more, saved and told.
-    void earn_reputation(Client& client, const std::string& key, const std::string& name, int64_t amount);
+    // `amount` more, saved and told (`quiet`: told only if it changes their tier).
+    void earn_reputation(Client& client, const std::string& key, const std::string& name, int64_t amount,
+                         bool quiet = false);
     // A quest's guild faction rewards (QuestReward::reputation, ranks).
     void grant_group_rewards(Client& client, const QuestReward& reward);
     // A quest reward's standing, ranks and blessing as the offer says them.
