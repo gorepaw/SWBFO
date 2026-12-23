@@ -1082,6 +1082,66 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             }
         }
     }
+    // A starfighter's contrails (ContrailEffect, each with its
+    // ContrailAttachPoint node and ContrailAttachOffset, in the model's
+    // space), thin and thick ones at each wingtip, growing from
+    // ContrailEffectMinScale to MaxScale as it speeds up from
+    // ContrailEffectMinSpeed (of its boosted speed) to boosting: written as
+    // Contrail = <effect> x y z <min speed> <min scale> <max scale> (bug
+    // report 218: only the first effect was kept, drawn at the tail).
+    {
+        struct Contrail {
+            std::string effect, node;
+            std::array<float, 3> offset{};
+            double min_speed = 0, min = 1, max = 1;
+        };
+        std::vector<Contrail> contrails;
+        for (const auto& [hash, value] : vehicle.properties) {
+            if (hash == odf_hash("ContrailEffect") && !value.empty()) {
+                contrails.push_back({lowercase(first_token(value))});
+            } else if (contrails.empty()) {
+                continue;
+            } else if (hash == odf_hash("ContrailAttachPoint")) {
+                contrails.back().node = first_token(value);
+            } else if (hash == odf_hash("ContrailAttachOffset")) {
+                auto& o = contrails.back().offset;
+                std::istringstream(value) >> o[0] >> o[1] >> o[2];
+            } else if (hash == odf_hash("ContrailEffectMinSpeed")) {
+                std::istringstream(value) >> contrails.back().min_speed;
+            } else if (hash == odf_hash("ContrailEffectMinScale")) {
+                std::istringstream(value) >> contrails.back().min;
+            } else if (hash == odf_hash("ContrailEffectMaxScale")) {
+                std::istringstream(value) >> contrails.back().max;
+            }
+        }
+        if (!contrails.empty()) {
+            Skeleton skeleton;
+            if (const UcfbNode* skel = library.skeleton(geometry)) {
+                skeleton = read_skeleton(*skel);
+            }
+            for (const Contrail& c : contrails) {
+                const auto p = skeleton.model_transform(c.node).apply(c.offset);
+                out << std::format("Contrail = {} {:.3f} {:.3f} {:.3f} {:g} {:g} {:g}\n", c.effect, p[0], p[1], p[2],
+                                   c.min_speed, c.min, c.max);
+            }
+        }
+    }
+    // Its boost sounds (BoostSound: a sound, the speed it plays at, of its
+    // boosted speed, and whether going up past it, 1, or down, 0): the
+    // engine's shifts, the highest up going into a boost and down coming
+    // out of it (bug report 218).
+    for (const auto& [hash, value] : vehicle.properties) {
+        if (hash != odf_hash("BoostSound")) {
+            continue;
+        }
+        std::istringstream fields(value);
+        std::string sound;
+        double at = 0;
+        int up = 0;
+        if (fields >> sound >> at >> up) {
+            out << std::format("BoostSound = {} {:g} {}\n", lowercase(sound), at, up != 0 ? 1 : 0);
+        }
+    }
     // Its explosion when destroyed: damage and reach, for whoever's near.
     const auto explosion_name = vehicle.get("ExplosionName").has_value() ? vehicle.get("ExplosionName")
                                                                          : vehicle.get("ExplosionDestruct");
@@ -4209,13 +4269,19 @@ int cmd_export_audio(const std::vector<std::string>& args) {
         }
         for (const OdfClass& odf : odfs.all()) {
             const OdfClass resolved = odfs.resolve(odf.type);
+            // (Every value a key has: a flyer's BoostSound lists one for each
+            // speed it shifts at, bug report 218.)
             for (const char* key : {"FireSound", "FireEmptySound", "ReloadSound", "OverheatSound", "OverheatStopSound",
                                     "WeaponChangeSound", "ChangeModeSound", "FireLoopSound", "BarrelSound",
                                     "OrdnanceSound", "CollisionOtherSound", "SoundProperty", "PowerupSound",
                                     "HurtSound", "DeathSound", "OpenSound", "CloseSound", "EngineSound", "TurnOnSound",
                                     "TurnOffSound", "SkidSound", "BoostSound", "FootstepSound"}) {
-                if (const auto v = resolved.get(key)) {
-                    const std::string tok = lowercase(first_token(*v));
+                const uint32_t key_hash = odf_hash(key);
+                for (const auto& [hash, v] : resolved.properties) {
+                    if (hash != key_hash) {
+                        continue;
+                    }
+                    const std::string tok = lowercase(first_token(v));
                     if (!tok.empty()) {
                         names.insert(tok);
                     }

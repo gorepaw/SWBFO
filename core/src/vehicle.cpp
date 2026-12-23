@@ -206,6 +206,27 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
                 v.thrusts.push_back(t);
             }
         }
+        if (key.size() == 8 &&
+            std::equal(key.begin(), key.end(), "contrail", [](char a, char b) { return std::tolower(uint8_t(a)) == b; })) {
+            // Contrail = <effect> x y z <min speed> <min scale> <max scale>
+            VehicleClass::Contrail c;
+            std::istringstream in(val);
+            if (in >> c.effect >> c.at.x >> c.at.y >> c.at.z >> c.min_speed >> c.min_scale >> c.max_scale) {
+                v.contrails.push_back(c);
+            }
+        }
+        if (key.size() == 10 &&
+            std::equal(key.begin(), key.end(), "boostsound",
+                       [](char a, char b) { return std::tolower(uint8_t(a)) == b; })) {
+            // BoostSound = <sound> <speed, of its boosted speed> <1 going up, 0 down>
+            VehicleClass::BoostSound b;
+            int up = 1;
+            std::istringstream in(val);
+            if (in >> b.sound >> b.at >> up) {
+                b.up = up != 0;
+                v.boost_sounds.push_back(b);
+            }
+        }
         if (key.size() == 10 &&
             std::equal(key.begin(), key.end(), "spawnpoint",
                        [](char a, char b) { return std::tolower(uint8_t(a)) == b; })) {

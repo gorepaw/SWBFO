@@ -18,7 +18,10 @@
 # a hover vehicle on the move trails its wake (dust).
 # Its engine runs while someone drives it (its class's EngineSound: loops
 # whose pitch and gain follow its speed, acceleration, health and how long
-# it's been on or off), and a walker's feet stomp as they land.
+# it's been on or off), and a walker's feet stomp as they land. A
+# starfighter's engine shifts as it speeds up and slows (BoostSound: the
+# highest going into a boost), and its wingtips trail contrails that grow as
+# it boosts (ContrailEffect).
 # Destroyed (seen to go: not one already gone when first seen), it ends as
 # its class has it: its explosion where it goes off and the sound it dies
 # with; a walker (or a creature) falls (its death clip), a walker's last
@@ -53,6 +56,15 @@ const TILT_MAX := deg_to_rad(40.0)
 const TILT_FADE := Vector2(0.3, 1.3)  # m off its ride height: tilted up to x, level from y
 const WHEEL_EASE := 10.0  # 1/s: how fast the speed and turn its wheels roll by follow what's drawn
 const WHEEL_JUMP := 150.0  # m/s: drawn moving faster (put somewhere new), it didn't roll there
+# A starfighter's contrails are drawn within CONTRAIL_NEAR m of the camera
+# and stop past CONTRAIL_FAR (their puffs are under 0.5 m: past that a pixel
+# or two; a space battle's dozens of ships each trailed 4 to 8).
+const CONTRAIL_NEAR := 250.0
+const CONTRAIL_FAR := 300.0
+const CONTRAIL_KEYS: Array[String] = ["contrail0", "contrail1", "contrail2", "contrail3", "contrail4", "contrail5",
+		"contrail6", "contrail7", "contrail8", "contrail9", "contrail10", "contrail11"]
+const BOOST_SOUND_GAP := 0.4  # s: one of its boost sounds plays at most this often
+const _NONE: Array = []
 
 var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_battlefield)
 var _root: Node3D
@@ -69,6 +81,8 @@ var _dying: Array = []       # fallen, falling: {node, class, age, until, landed
 var _wrecks: Array = []      # turrets' wrecks left standing: Node3D
 var _wreck_templates := {}   # file -> Node3D (null: it failed)
 var _clock := 0.0
+var _view := Vector3.ZERO     # the camera's place this frame (contrails' reach)
+var _view_known := false
 # The drawn terrain's height at game (x, z), NAN where there's none (the
 # session's SwbfoTerrain; not set: nothing is tilted to the ground).
 var ground_height: Callable
@@ -198,6 +212,9 @@ func _load(model: String) -> Node3D:
 # ones), for driven vehicles.
 func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 	_clock += delta
+	var camera := _root.get_viewport().get_camera_3d() if _root != null and _root.is_inside_tree() else null
+	_view_known = camera != null
+	_view = camera.global_position if camera != null else Vector3.ZERO
 	_update_dying(delta)
 	var seen := {}
 	for v: Dictionary in vehicles:
@@ -336,11 +353,17 @@ func _update_effects(entry: Dictionary, v: Dictionary) -> void:
 	if wake != "":
 		var moving := (v["velocity"] as Vector3).length() > 3.0 and bool(v["alive"])
 		_run(node, running, "wake", wake, Vector3(0, -float(c.get("altitude", 0.0)), 0), moving)
+	var contrails: Array = c.get("contrails", _NONE)
 	var contrail := str(c.get("contrail_effect", ""))
-	if contrail != "":
-		var flying := bool(v["alive"]) and not bool(v.get("grounded", false)) and (v["velocity"] as Vector3).length() > 15.0
-		var bmin: Vector3 = c.get("bounds_min", Vector3.ZERO)
-		_run(node, running, "contrail", contrail, Vector3(0, 0, bmin.z * 0.85), flying)
+	if not contrails.is_empty() or contrail != "":
+		var speed := (v["velocity"] as Vector3).length()
+		var flying := bool(v["alive"]) and not bool(v.get("grounded", false)) and speed > 15.0
+		if contrails.is_empty():
+			# (A class written without them: one, at its tail.)
+			var bmin: Vector3 = c.get("bounds_min", Vector3.ZERO)
+			_run(node, running, "contrail", contrail, Vector3(0, 0, bmin.z * 0.85), flying)
+		else:
+			_update_contrails(entry, node, running, c, contrails, speed, flying)
 	# A starfighter's engines' glow while it's flown, swelling from its least
 	# speed to boosting (Battlefront's ThrustEffect, Min/MaxScale).
 	var thrusts: Array = c.get("thrusts", [])
@@ -363,6 +386,33 @@ func _update_effects(entry: Dictionary, v: Dictionary) -> void:
 				var size := lerpf(float(th.get("min_scale", 1.0)), float(th.get("max_scale", 1.0)), t)
 				(running[key] as Node3D).scale = Vector3.ONE * maxf(0.05, size)
 	entry["effects"] = running
+
+
+# A starfighter's contrails, Battlefront's (bug report 218): thin and thick
+# ones at each wingtip (its ContrailEffect sets), each from its least speed
+# (min_speed, of its boosted speed), growing from its min_scale there to its
+# max_scale boosting flat out. ASSUMPTION: Battlefront's files give no speed
+# for the thin ones; they show from a standstill too (the thick ones' 0), and
+# the growth is on the boosted speed, as its engine's Speed is (engine_top).
+# Drawn near the camera only (CONTRAIL_NEAR, off past CONTRAIL_FAR).
+func _update_contrails(entry: Dictionary, node: Node3D, running: Dictionary, c: Dictionary, contrails: Array,
+		speed: float, flying: bool) -> void:
+	var near := not _view_known
+	if _view_known:
+		var reach := CONTRAIL_FAR if bool(entry.get("contrails_near", false)) else CONTRAIL_NEAR
+		near = node.global_position.distance_squared_to(_view) < reach * reach
+	entry["contrails_near"] = near
+	var fraction := speed / engine_top(c)
+	for i in mini(contrails.size(), CONTRAIL_KEYS.size()):
+		var e: Dictionary = contrails[i]
+		var key: String = CONTRAIL_KEYS[i]
+		var least := float(e.get("min_speed", 0.0))
+		var on := flying and near and fraction >= least
+		_run(node, running, key, str(e["effect"]), e["at"], on)
+		if on and running.has(key) and is_instance_valid(running[key]):
+			var t := clampf((fraction - least) / maxf(0.01, 1.0 - least), 0.0, 1.0)
+			var size := lerpf(float(e.get("min_scale", 1.0)), float(e.get("max_scale", 1.0)), t)
+			(running[key] as Node3D).scale = Vector3.ONE * maxf(0.05, size)
 
 
 # An engine's glow: its effect held to the engine (its particles go with
@@ -414,9 +464,12 @@ func _update_engine(entry: Dictionary, v: Dictionary, delta: float) -> void:
 		if engine.is_empty():
 			return
 	var node: Node3D = entry["node"]
-	var top := maxf(1.0, float(c.get("top_speed", 20.0)))
-	var raw := (v["velocity"] as Vector3).dot(node.global_basis.z.normalized()) / top  # models face +z
+	var raw := (v["velocity"] as Vector3).dot(node.global_basis.z.normalized()) / engine_top(c)  # models face +z
+	var heard := state.has("held")  # (not the first frame it's heard: no shifts up from 0 as one comes in sight)
+	var was := float(state.get("eased", raw))
 	var speed := engine_speed(state, raw, delta)
+	if heard and bool(state["on"]):
+		_boost_sounds(entry, c, node, was, speed)
 	var change := clampf((speed - float(state["speed"])) / delta * 2.0, -1.0, 1.0)
 	state["acceleration"] = lerpf(float(state["acceleration"]), change, minf(1.0, 4.0 * delta))
 	state["speed"] = speed
@@ -427,6 +480,39 @@ func _update_engine(entry: Dictionary, v: Dictionary, delta: float) -> void:
 		"turn_off_time": 0.0 if bool(state["on"]) else float(state["off_time"]),
 		"health": float(v["health"]) / maxf(1.0, float(v["max_health"])),
 	})
+
+
+# What an engine's speed is of, Battlefront's: a starfighter's boosted speed
+# (its graphs' knees are at its cruise, the X-wing's 0.63 its 95 of 150, the
+# gunships' 0.6 their 60 of 100, so boosting raises its pitch: bug report
+# 218), anything else's top speed ahead (theirs go on past 1 boosting).
+static func engine_top(c: Dictionary) -> float:
+	var top := float(c.get("top_speed", 20.0))
+	if str(c.get("kind", "")) == "flyer":
+		top = maxf(top, float(c.get("boost_speed", 0.0)))
+	return maxf(1.0, top)
+
+
+# Its boost sounds (Battlefront's BoostSound): each as its engine's speed
+# (of its boosted speed, smoothed: engine_speed) passes the speed it's
+# for, going up or down as it's for: the highest going up kicks in its
+# boost. Each at most every BOOST_SOUND_GAP s.
+func _boost_sounds(entry: Dictionary, c: Dictionary, node: Node3D, was: float, now: float) -> void:
+	var list: Array = c.get("boost_sounds", _NONE)
+	if list.is_empty() or is_equal_approx(was, now):
+		return
+	for i in list.size():
+		var b: Dictionary = list[i]
+		var at := float(b["at"])
+		var passed := (was < at and now >= at) if bool(b["up"]) else (was > at and now <= at)
+		if not passed:
+			continue
+		var last: Dictionary = entry.get("boost_played", {})
+		if _clock - float(last.get(i, -99.0)) < BOOST_SOUND_GAP:
+			continue
+		last[i] = _clock
+		entry["boost_played"] = last
+		_audio.play_3d(str(b["sound"]), node.global_position, _view if _view_known else node.global_position)
 
 
 # The speed (of top speed) an engine's pitch follows: the real one with its

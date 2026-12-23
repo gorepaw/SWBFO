@@ -190,6 +190,25 @@ struct VehicleClass {
         double min_scale = 1, max_scale = 1;
     };
     std::vector<Thrust> thrusts;
+    // Its contrails (Battlefront's ContrailEffect, thin and thick ones at
+    // each wingtip): the effect, where (its model's space), the least speed
+    // it shows from (of its boosted speed) and how big from there to
+    // boosting.
+    struct Contrail {
+        std::string effect;
+        Vec3 at;
+        double min_speed = 0, min_scale = 1, max_scale = 1;
+    };
+    std::vector<Contrail> contrails;
+    // Its boost sounds (Battlefront's BoostSound, a starfighter's engine
+    // shifting): each plays as its speed (of its boosted speed) passes `at`,
+    // going up (`up`) or down: the highest going up as it boosts.
+    struct BoostSound {
+        std::string sound;
+        double at = 0;
+        bool up = true;
+    };
+    std::vector<BoostSound> boost_sounds;
     bool is_transport = false;
     std::vector<Vec3> spawn_points;  // local offsets in game space (commandflyer mobile spawns)
     // A walker's footfalls: the sound and the effect as each foot lands.

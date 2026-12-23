@@ -803,9 +803,14 @@ def run(steps, log_dir):
 # fire sound is its BarrelSound (the tri-fighter's cannon, the Hailfire's,
 # the AT-TE's rear gun, the Z-6's fired with a rifle's sound: bug report
 # 217).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 12, "bf2tool export-effects": 7,
+# bf2tool export-audio 7: every value of a sound key (a flyer's BoostSound
+# lists one a speed: bug report 218).
+# bf2tool export-vehicle 13: a starfighter's contrails (Contrail: each
+# ContrailEffect where it's attached, its least speed and its scales) and
+# its BoostSounds (bug report 218).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 13, "bf2tool export-effects": 7,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
-                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 6, "swgtool": 1,
+                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 18, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 4, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}

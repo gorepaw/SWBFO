@@ -2598,6 +2598,28 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
             thrusts.push_back(e);
         }
         entry["thrusts"] = thrusts;
+        // Its contrails and boost sounds (Battlefront's ContrailEffect and
+        // BoostSound, bug report 218: vehicles.gd).
+        godot::Array contrails;
+        for (const core::VehicleClass::Contrail& c : v.contrails) {
+            godot::Dictionary e;
+            e["effect"] = godot::String::utf8(c.effect.c_str());
+            e["at"] = to_godot(c.at);
+            e["min_speed"] = c.min_speed;
+            e["min_scale"] = c.min_scale;
+            e["max_scale"] = c.max_scale;
+            contrails.push_back(e);
+        }
+        entry["contrails"] = contrails;
+        godot::Array boost_sounds;
+        for (const core::VehicleClass::BoostSound& b : v.boost_sounds) {
+            godot::Dictionary e;
+            e["sound"] = godot::String::utf8(b.sound.c_str());
+            e["at"] = b.at;
+            e["up"] = b.up;
+            boost_sounds.push_back(e);
+        }
+        entry["boost_sounds"] = boost_sounds;
         // Its guns, each seat's (0: the driver's), with the sound each fires
         // with (bug report 217: tests/vehicle_sounds_test.gd).
         godot::Array guns;
