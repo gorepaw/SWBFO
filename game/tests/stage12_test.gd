@@ -196,6 +196,12 @@ func _initialize() -> void:
 	assert(tip_lines.has("Fielding it needs Creature Handler 60") and tip_lines.has("Toward Mk VII: 12 / 210"), str(tip_lines))
 	assert(tip_lines.has("Augments: Adrenal Graft, empty") and tip_lines.has("Companion perks: 3 picked"), str(tip_lines))
 	assert(tip_lines.has("Trained as a mount already"), str(tip_lines))
+	# A dungeon familiar: Mk 0, its def's grade, its sockets empty.
+	var familiar: Array = ItemTooltip.build_lines(defs["familiar_tk_bantha_legendary"],
+			{"id": 31, "def_id": "familiar_tk_bantha_legendary", "grade": 1, "color_json": "{}"}, crafting).map(
+			func(l: Dictionary) -> String: return str(l["text"]))
+	assert(familiar.has("Companion: Mk 0  ·  Legendary  ·  its lean rolled when unpacked"), str(familiar))
+	assert(familiar.has("Augments: empty, empty, empty") and ItemTooltip.use_label(defs["familiar_tk_bantha_legendary"]) == "Unpack", str(familiar))
 	print("creature carrier: OK")
 	for station: Array in [["food", "lab"], ["weapon", ""], ["clothing", ""], ["structure", ""], ["general", "lab"]]:
 		var bench := WorkbenchScreen.new(art)

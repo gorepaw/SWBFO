@@ -16,6 +16,7 @@
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/loot.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
@@ -4528,6 +4529,130 @@ void test_elite_tame(const SpecialistBook& book, const ProfessionBook& professio
     CHECK(gone && gone->hidden);
 }
 
+// docs/COMPANIONS.md, 7 (docs/DUNGEONS.md: boss drops' "familiars
+// companions"): a heroic's last boss rarely drops its familiar, Mk 0,
+// Exceptional or Legendary with empty sockets, unpacked into the datapad.
+void test_familiars(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
+                    const ItemCatalog& catalog) {
+    // Every familiar names a real kind (a droid with its primary function),
+    // at Exceptional or Legendary, and drops from one dungeon boss's table.
+    std::vector<LootTableSet> sets(4);  // (a set loads one file)
+    const char* files[] = {"tusken_king_loot.ini", "axkva_loot.ini", "ig88_loot.ini", "lsd_loot.ini"};
+    for (size_t i = 0; i < sets.size(); ++i) sets[i].load(root / "game" / "hubs" / "dungeons" / files[i]);
+    const LootTableSet& tables = sets[0];  // (the Tusken King's)
+    int familiars = 0;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.companion.empty()) continue;
+        ++familiars;
+        const CompanionTemplate* tpl = book.companion(def.companion);
+        CHECK(tpl != nullptr && def.kind == ItemKind::supply && is_companion_item(def) && def.use_label == "Unpack");
+        if (tpl == nullptr) continue;
+        CHECK(def.grade == ItemGrade::exceptional || def.grade == ItemGrade::legendary);
+        CHECK((tpl->kind == CompanionKind::droid) == !def.companion_module.empty());
+        if (!def.companion_module.empty()) CHECK(book.module(def.companion_module) != nullptr);
+        int sources = 0;
+        for (const LootTableSet& set : sets) {
+            for (const char* table : {"loot_tk_king", "loot_axkva_min", "loot_ig_88", "loot_lsd_sait"}) {
+                if (const LootTable* t = set.find(table)) {
+                    for (const LootEntry& e : t->rare_pool) sources += e.item_id == def.id ? 1 : 0;
+                }
+            }
+        }
+        CHECK(sources == 1);
+        const CompanionRecord r = familiar_companion(def);
+        CHECK(r.mark == 0 && r.origin == "familiar" && r.grade == *def.grade && r.augments.empty() &&
+              r.sockets == (def.grade == ItemGrade::legendary ? 3 : 2) && r.lean == CompanionLean::balanced);
+    }
+    CHECK(familiars == 8);
+    // A drop: the Tusken King's, about 3% and 0.5% a kill.
+    uint64_t rng = 12345;
+    int exceptional = 0, legendary = 0;
+    constexpr int kills = 20000;
+    for (int i = 0; i < kills; ++i) {
+        for (const RolledLootItem& item : tables.roll("loot_tk_king", rng, 90).items) {
+            exceptional += item.def_id == "familiar_tk_bantha" ? 1 : 0;
+            legendary += item.def_id == "familiar_tk_bantha_legendary" ? 1 : 0;
+        }
+    }
+    CHECK(exceptional > kills * 0.02 && exceptional < kills * 0.04);
+    CHECK(legendary > kills * 0.0025 && legendary < kills * 0.0075);
+    // Legendary scales as Legendary gear does (grade_stat_mult).
+    const CompanionTemplate* bantha = book.companion("bantha");
+    const ItemDef* legend = catalog.find("familiar_tk_bantha_legendary");
+    CHECK(bantha && legend);
+    if (bantha == nullptr || legend == nullptr) return;
+    CompanionRecord standard{1, "bantha", "Bantha", "tamed", 1, 1, 1, 0, {}, false};
+    CHECK(near(companion_stats(book, *bantha, familiar_companion(*legend)).max_health,
+               companion_stats(book, *bantha, standard).max_health * grade_stat_mult(ItemGrade::legendary), 1e-6));
+
+    // Live: unpacked by a Creature Handler, used from the inventory.
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Raider", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(30), 0}});
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    ensure_starter_kit(store, rec.id);
+    store.grant_item({0, rec.id, "familiar_tk_bantha_legendary"});
+    store.grant_item({0, rec.id, "familiar_ig88_droideka"});
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_looks({"object/mobile/shared_bantha.iff"});
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Raider"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const SpecialistState* spec = server.specialist_state(client.entity_id());
+    CHECK(spec && spec->companions.empty());
+    if (spec == nullptr) return;
+    const auto held = [&](std::string_view def_id) -> uint64_t {
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == def_id) return i.id;
+        }
+        return 0;
+    };
+    const auto ch_xp = [&] {
+        const auto* p = server.professions_of(client.entity_id());
+        return p ? profession_xp(*p, "creature_handler") : 0;
+    };
+    const int64_t before = ch_xp();
+    client.use_item(held("familiar_tk_bantha_legendary"));
+    run(0.4);
+    CHECK(spec->companions.size() == 1 && held("familiar_tk_bantha_legendary") == 0);
+    if (spec->companions.size() != 1) return;
+    const CompanionRecord& got = spec->companions[0];
+    CHECK(got.template_id == "bantha" && got.name == "Bantha" && got.origin == "familiar" && got.mark == 0 &&
+          got.grade == ItemGrade::legendary && got.sockets == 3);
+    CHECK(ch_xp() > before);  // (a new companion, as an egg hatched)
+    // A droid familiar takes Droid Operations: kept as an item without it.
+    client.use_item(held("familiar_ig88_droideka"));
+    run(0.4);
+    CHECK(spec->companions.size() == 1 && held("familiar_ig88_droideka") != 0);
+    CHECK(client.player_status().notice == "Registering droids takes Droid Operations training");
+    // Fielded: Bantha needs Creature Handler 25 (its kind's level), and has it.
+    net::SpecialistRequest summon;
+    summon.action = net::SpecialistRequest::companion_summon;
+    summon.amount = int64_t(got.id);
+    client.specialist_request(summon);
+    run(0.5);
+    CHECK(spec->active_companion == got.id);
+}
+
 void test_trade_xp(const ItemCatalog& catalog) {
     // The reference: the catalog price, x Mk and grade.
     const ItemDef* e11 = catalog.find("wp_rifle_e11");
@@ -5882,6 +6007,7 @@ int main() {
     test_companion_perks(book, professions, catalog);
     test_creature_carrier(book, professions, catalog);
     test_elite_tame(book, professions, catalog);
+    test_familiars(root, book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
     test_capture_alive(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);

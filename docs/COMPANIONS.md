@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks); of Phase 7, the wiki and Data Pond pages, the Creature Carrier and elites tameable. Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks); of Phase 7, the wiki and Data Pond pages, capture-alive jobs, the Creature Carrier, elites tameable and dungeon familiars. Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -75,7 +75,7 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
 
 ### 2. Grade
 
-- **It replaces quality** on companions. Flawed, Standard, Fine and Exceptional scale health, damage and healing by `grade_stat_mult` (x0.92, x1, x1.08, x1.16), and names show in the grade's color, as items do. Legendary is never tamed, hatched or built: it's left for boss familiars later, as gear's is for endgame items.
+- **It replaces quality** on companions. Flawed, Standard, Fine and Exceptional scale health, damage and healing by `grade_stat_mult` (x0.92, x1, x1.08, x1.16), and names show in the grade's color, as items do. Legendary is never tamed, hatched or built: it's left for boss familiars (built: 7), as gear's is for endgame items. A Legendary companion scales by gear's Legendary `grade_stat_mult`, x1.16 for now, the same as Exceptional; when gear's Legendary multiplier is decided, companions follow it.
 - **Hatched: the DNA sample's quality decides it.** Samples keep their quality (0 to 1, `dna_quality`), and it's the main thing behind an egg's grade and sockets. With s the sample's quality (two samples: 0.6 / 0.4, as now; Gene Splicer the better of the two):
   - **Exceptional** is rolled first, as gear's is: (0.4% + 1.2% x s) x √m, where m = 1 + 9 x s², times Master Geneticist's 2.
   - **Flawed, Standard and Fine** share the rest on gear's bell, centered at 0.3 + 1.5 x s + 0.3 x (Bio-Engineer level / 100), stopped at 1.8.
@@ -217,7 +217,7 @@ Same perk ids, so whoever has one keeps it (as AUGMENTS.md did).
 - **The datapad stays at 20** (`max_companions`).
 - **Mounts:** a mount item trained from a creature takes the creature's grade (mounts' hull already scales by grade; mounts have no Mk). Companion perks don't touch mounts.
 
-Built (Phase 7: the Creature Carrier):
+Built (Phase 7: the Creature Carrier and dungeon familiars):
 
 - **Packing:** the companion detail's Pack button (More, then Pack, then Sure?), `SpecialistRequest::pack_companion` (action 37, protocol 156). Refused while the companion is out at your side or you're in a fight. It leaves every loadout's Companion Slot.
 - **A creature** goes into a Creature Carrier (`creature_carrier`) and uses one Empty Creature Carrier (`creature_carrier_empty`), sold by every gear vendor for 500 credits. A plain vendor item was chosen over a crafted one: the carrier is a container, not a source of power, so it needs no crafter, and "vendors basics-only" holds.
@@ -226,6 +226,16 @@ Built (Phase 7: the Creature Carrier):
 - **Unpacking:** the item's Use button (Unpack; eggs say Hatch, droids Register), or the datapad's Lab tab (Eggs, droids and carriers you carry). It goes through `hatch_egg`, which now takes any companion item (`is_companion_item`, `carried_companion`). The carrier is used up. Refused if the datapad is at `max_companions` (20) or the handling profession isn't trained.
 - **No loops:** a packed item is marked (`"packed": "1"`). Unpacking it pays no Creature Handler or Droid Operations experience and adds no Breeder bonus.
 - **A buyer below its Mk** can own it but not field it (Decision D): the datapad says "Mk VI: fielding it needs Creature Handler 60".
+- **Dungeon familiars** (Phase 7; [DUNGEONS.md](DUNGEONS.md): boss drops' "familiars companions"): a heroic's last boss rarely drops its familiar, an item that unpacks as a carrier does. Each is a catalog item with `Companion = <template>` (and a droid's `CompanionModule`, its primary function) and a fixed `Grade`. It unpacks at Mk 0, origin "familiar", with empty sockets by grade (`familiar_sockets`: Legendary 3, Exceptional 2) and its lean rolled then. It pays the handler's experience as a hatched egg or a registered droid does, once. Existing templates only:
+
+  | Boss (heroic) | Familiar | Kind | Fielding needs |
+  |---|---|---|---|
+  | The Tusken King | Tusken King's Bantha | bantha | Creature Handler 25 |
+  | Axkva Min | Axkva Min's Rancor (her sisters keep rancors: Gorvo, Nandina the tamer) | rancor | Creature Handler 100 |
+  | IG-88 | IG-88's Droideka (Repeating Blaster) | droid_droideka | Droid Operations 100 |
+  | Grand Admiral Sait (the Lost Star Destroyer) | Grand Admiral Sait's Probe Droid (Light Blaster) | droid_probe | Droid Operations 1 |
+
+  Each is a `Rare` on its boss's table, its only source: Exceptional 3% a kill, Legendary 0.5% (dungeons have no lockout, so they stay rare). Exar Kun, Echo Base and the Corvette have no familiar: none of our templates fits them (no Hoth creatures, no Massassi beasts), and none was invented. Familiars are Green or better, so a group rolls Need / Greed on them.
 - **Tooltips:** eggs, droids, carriers and familiars show the companion inside (`SwbfoCharacterStore.companion_item`, `ItemTooltip.companion_lines`): "Companion: Mk VI · Fine · Sturdy" in the grade's color, the level fielding it needs, progress to the next Mk, its augment sockets, how many perks are picked, and whether it's trained as a mount.
 
 ### 8. What players see
@@ -265,7 +275,7 @@ Each phase ships on its own, with its patch notes in news.json first.
 4. **Augments:** the 16 augments, fitting, the budget test, droid modules collapsed into sockets, Extra Bay and Refit reworked.
 5. **Companion perks:** the thirty perks, the picker, behaviors in `update_companions` (Signatures through the specials path), switches.
 6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned. Waits on the open-world level bonus (Decisions, 2026-12-23), proposed in [OPEN_WORLD_SCALING.md](OPEN_WORLD_SCALING.md).
-7. **Around it:** the Creature Carrier, elites tameable, capture-alive jobs at scout terminals ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, proposed there), dungeon familiars, wiki and Data Pond pages.
+7. **Around it:** the Creature Carrier, elites tameable, capture-alive jobs at scout terminals ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, proposed there), dungeon familiars, wiki and Data Pond pages. Built: the Creature Carrier (7), elites tameable (2), dungeon familiars (7).
 
    **Built: the wiki and Data Pond pages.** `swbfo_wiki_export` has a `companions` block, every figure from specialist.h's own functions: the Mk curve (`companion_mark_level`, `companion_mark_cost`, `mark_scale`), grades, leans, kill units by level gap (`companion_kill_units`), the odds of grade and sockets for tames and eggs (`tamed_grade_odds`, `tamed_socket_odds`, `egg_grade_odds`, `egg_socket_odds`), each template's health, damage or healing, attack rate and speed at Mk 0, V and X (`companion_stats`, Standard grade, Balanced, no augments or perks), and the perks' behaviors and augments' scores. `derive.py` turns it into computed fields on the companion records (Job, Handler, Tactical, DPS and health at Mk V and X, healing a pulse for a medic) and in words, from their own fields, what each augment and perk changes (`effects_of`; Theme, Mk and Acts on its own for perks). The wiki has a Companions guide (`#/companions`: the layers, the Mk table, grade, lean and socket odds by source, the perk table by Mk and column, the augments, droid primary functions, kinds by tier, trading), a page for each template (stats by Mk, the wild creature it comes from), augment and perk, and lists with facets and presets for all three; the Data Pond lists the same kinds under Professions (Companions & pets, Companion augments, Companion perks). `python -I tools/pond/derive_test.py` tests the derived fields. The guide mentions the Creature Carrier in one line, and its odds table already has the elite rows.
 
