@@ -7,6 +7,7 @@
 # Quality (Settings.lighting_quality: LOW, MEDIUM, HIGH).
 #
 #   Lighting.set_quality(Lighting.HIGH)                 # Settings.apply(); re-tunes the world live
+#   Lighting.set_brightness(1.1)                        # Settings.apply_graphics(); the same
 #   Lighting.setup_swg(environment, sun, look, world, planet, sky_material)
 #   Lighting.setup_bf2(environment, sun)                # after Bf2Map.setup_environment
 #   Lighting.update(delta, indoors)                     # each frame
@@ -65,6 +66,7 @@ const SOAK := 0.02
 const DRY := 0.006
 
 static var quality := HIGH
+static var brightness := 1.0           # the player's (Settings.brightness): the world's, after the tonemapper
 static var _kind := Kind.SWG
 static var _environment: Environment   # the current world's (re-tuned when the quality changes)
 static var _sun: DirectionalLight3D
@@ -102,6 +104,20 @@ static func set_quality(value: int) -> void:
 	RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_LOW, true, 0.5, 4, 50.0, 300.0)
 	RenderingServer.environment_set_volumetric_fog_volume_size(96 if quality == HIGH else 64, 64)
 	_retune()
+
+
+# The player's brightness (0.5..1.5: Settings.apply_graphics), on this
+# world and every one after: a multiplier after the tonemapper, so the
+# lighting's look (AgX) holds and only the whole is lighter or darker.
+static func set_brightness(value: float) -> void:
+	brightness = clampf(value, 0.5, 1.5)
+	if _environment != null:
+		_brighten(_environment)
+
+
+static func _brighten(env: Environment) -> void:
+	env.adjustment_enabled = not is_equal_approx(brightness, 1.0)
+	env.adjustment_brightness = brightness
 
 
 static func quality_name(value: int) -> String:
@@ -316,6 +332,7 @@ static func _retune() -> void:
 	env.volumetric_fog_sky_affect = 0.6
 	env.volumetric_fog_emission_energy = 1.0
 	_tonemap(env)
+	_brighten(env)
 	_apply_air()
 	_tick_clock()
 

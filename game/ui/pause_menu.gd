@@ -33,7 +33,7 @@ var settings: Settings
 var music: Node              # the music player (audio/music_player.gd): the jukebox's; null, no jukebox
 var in_match := false        # in a match
 var can_return := false      # a match a hub sent us to: "Leave Match" goes back there
-var _page := "main"         # "main", "settings", "keybinds", "jukebox", "bug" or "report"
+var _page := "main"         # "main", "settings", "graphics", "keybinds", "jukebox", "bug" or "report"
 var _rebinding := ""         # action waiting for a key
 var _scroll := 0             # the keybinds' first row shown
 var _bug_edit: TextEdit      # Report Bug's text
@@ -152,6 +152,14 @@ func _init_report_edits() -> void:
 
 func is_rebinding() -> bool:
 	return _rebinding != ""
+
+
+# Closed from an options page (Escape resumes from any page): what was
+# changed there is kept, as Back keeps it.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not visible and settings != null \
+			and _page in ["settings", "graphics", "keybinds"]:
+		settings.save_file()
 
 
 func open() -> void:
@@ -447,6 +455,8 @@ func _paint_options() -> void:
 	OptionsView.paint_tabs(self, box, _page)
 	if _page == "keybinds":
 		_scroll = OptionsView.paint_keybinds(self, box, settings, _rebinding, _scroll)
+	elif _page == "graphics":
+		OptionsView.paint_graphics(self, box, settings)
 	else:
 		OptionsView.paint_settings(self, box, settings)
 	button(Rect2(Vector2(box.get_center().x - 80 * u, box.end.y - 50 * u), Vector2(160, 34) * u), art.localize("common.back"),
@@ -491,7 +501,7 @@ func _on_click(id: String, at: Vector2) -> void:
 		"desktop":
 			quit_requested.emit()
 		"back":
-			if _page == "settings" or _page == "keybinds":
+			if _page == "settings" or _page == "graphics" or _page == "keybinds":
 				settings.save_file()
 			_show_page("main")
 		_:
@@ -520,6 +530,12 @@ func _on_click(id: String, at: Vector2) -> void:
 
 func _on_drag(id: String, at: Vector2) -> void:
 	OptionsView.drag(self, id, at, settings)
+
+
+func _on_release(id: String, _at: Vector2) -> void:
+	if settings != null:
+		OptionsView.release(id, settings)
+		queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:

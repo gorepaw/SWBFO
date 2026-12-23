@@ -1,5 +1,6 @@
 # Player settings: controls (rebindable, as Godot input actions), mouse,
-# view and display. Saved in user://settings.cfg.
+# view, graphics (the window, resolution and rendering) and audio. Saved in
+# user://settings.cfg.
 # Each action has a keyboard or mouse binding and a controller one (a
 # gamepad's or joystick's button, stick or trigger: bug report 201).
 #
@@ -18,6 +19,54 @@ const REBOUND := ["block", "loadout_1", "loadout_2", "loadout_3", "loadout_4", "
 		"ability_1", "ability_2", "ability_3", "ability_4", "ability_5", "ability_6",
 		"roll_need", "roll_greed", "roll_pass"]
 const Lighting = preload("res://rendering/lighting.gd")
+const FpsCounter = preload("res://ui/fps_counter.gd")
+
+# Graphics: the choices OptionsView's Graphics page cycles through.
+enum { WINDOWED, BORDERLESS, FULLSCREEN }
+enum { VSYNC_OFF, VSYNC_ON, VSYNC_ADAPTIVE, VSYNC_FAST }
+enum { UPSCALE_BILINEAR, UPSCALE_FSR, UPSCALE_FSR2 }
+enum { AA_OFF, AA_FXAA, AA_SMAA, AA_TAA }
+const WINDOW_MODE_NAMES := ["Windowed", "Borderless", "Fullscreen"]
+const VSYNC_NAMES := ["Off", "On", "Adaptive", "Fast"]
+const UPSCALER_NAMES := ["Bilinear", "FSR 1", "FSR 2"]
+const AA_NAMES := ["Off", "FXAA", "SMAA", "TAA"]
+const MSAA_NAMES := ["Off", "2x", "4x", "8x"]
+const QUALITY_NAMES := ["Low", "Medium", "High", "Ultra"]
+const FILTER_NAMES := ["Off", "2x", "4x", "8x", "16x"]
+const SHADOW_SIZES := [1024, 2048, 4096, 8192]  # pixels a side, of the sun's shadow atlas and the lamps'
+# The frame-rate limit's stops, the last none.
+const FPS_LIMITS := [30, 60, 75, 90, 120, 144, 165, 240, 360, 0]
+const RENDER_SCALE_MIN := 0.5
+const RENDER_SCALE_MAX := 2.0
+# Resolutions offered, every common shape: 4:3, 5:4, 3:2, 16:10, 16:9, 21:9
+# and 32:9, from 640x360 to 8K (the screen's own is added if it's not here).
+# Listed smallest first by pixel count (resolutions()).
+const RESOLUTIONS := [
+	Vector2i(640, 360), Vector2i(640, 480), Vector2i(800, 600), Vector2i(854, 480), Vector2i(960, 540),
+	Vector2i(1024, 576), Vector2i(1024, 768), Vector2i(1152, 648), Vector2i(1152, 864), Vector2i(1280, 720),
+	Vector2i(1280, 800), Vector2i(1280, 960), Vector2i(1280, 1024), Vector2i(1360, 768), Vector2i(1366, 768),
+	Vector2i(1400, 1050), Vector2i(1440, 900), Vector2i(1440, 1080), Vector2i(1600, 900), Vector2i(1600, 1200),
+	Vector2i(1680, 1050), Vector2i(1920, 1080), Vector2i(1920, 1200), Vector2i(1920, 1440), Vector2i(2048, 1536),
+	Vector2i(2160, 1440), Vector2i(2256, 1504), Vector2i(2560, 1080), Vector2i(2560, 1440), Vector2i(2560, 1600),
+	Vector2i(2880, 1800), Vector2i(3000, 2000), Vector2i(3200, 1800), Vector2i(3440, 1440), Vector2i(3840, 1080),
+	Vector2i(3840, 1600), Vector2i(3840, 2160), Vector2i(3840, 2400), Vector2i(5120, 1440), Vector2i(5120, 2160),
+	Vector2i(5120, 2880), Vector2i(7680, 2160), Vector2i(7680, 4320),
+]
+# Quality presets: what each sets. A page whose settings match none shows Custom.
+const PRESETS := [
+	{"render_scale": 0.75, "upscaler": UPSCALE_FSR, "anti_aliasing": AA_FXAA, "msaa": 0, "shadow_quality": 0,
+			"lighting_quality": 0, "texture_filtering": 1, "ground_cover": false},
+	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_FXAA, "msaa": 0, "shadow_quality": 1,
+			"lighting_quality": 1, "texture_filtering": 2, "ground_cover": true},
+	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_SMAA, "msaa": 0, "shadow_quality": 2,
+			"lighting_quality": 2, "texture_filtering": 3, "ground_cover": true},
+	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_SMAA, "msaa": 2, "shadow_quality": 3,
+			"lighting_quality": 2, "texture_filtering": 4, "ground_cover": true},
+]
+# The window's mode, size and screen last set (apply_display): set again only
+# when one changes, so a keybind or a volume applied, or another scene's
+# Settings loaded, doesn't snap a window the player moved or resized.
+static var _display_applied := ""
 
 # Actions in the order the options screen lists them: name, label, default
 # (a physical key, or a mouse button as "mouse:<button>").
@@ -148,8 +197,25 @@ var first_person := false
 # Your own name over your head as others see theirs (bug report 202), in third
 # person only: from your eyes it would stand in the view.
 var show_own_name := false
-var fullscreen := false
-var vsync := true
+# Graphics (OptionsView's Graphics page). The defaults are the High preset.
+var window_mode := WINDOWED  # WINDOWED, BORDERLESS (fullscreen in a borderless window) or FULLSCREEN (exclusive)
+# What the game renders at (the 2D screens too). ZERO: the screen's own
+# (fullscreen) or the window's size as it is (windowed). Fullscreen never
+# changes the monitor's mode: another resolution is scaled to the screen
+# (bars where its shape differs; above the screen's, supersampled).
+# Windowed, the window takes that size, or as near as fits the screen.
+var resolution := Vector2i.ZERO
+var monitor := -1            # the screen to play on (0..); -1: wherever the window is
+var vsync_mode := VSYNC_ON   # VSYNC_OFF, VSYNC_ON, VSYNC_ADAPTIVE, VSYNC_FAST (mailbox)
+var max_fps := 0             # frames a second at most; 0: unlimited
+var brightness := 1.0        # 0.5..1.5, of the 3D world only (the HUD keeps its own)
+var render_scale := 1.0      # the 3D view's share of the resolution (0.5..2.0); the HUD stays sharp
+var upscaler := UPSCALE_BILINEAR  # how a render scale below 1 is brought up: UPSCALE_BILINEAR, UPSCALE_FSR, UPSCALE_FSR2
+var anti_aliasing := AA_SMAA # AA_OFF, AA_FXAA, AA_SMAA, AA_TAA (FSR 2 does its own)
+var msaa := 0                # 0 off, 1 2x, 2 4x, 3 8x (Viewport.MSAA_*)
+var shadow_quality := 2      # 0..3: the shadow maps' size (SHADOW_SIZES)
+var texture_filtering := 3   # anisotropic filtering, Viewport.ANISOTROPY_*: 0 off, 1 2x, 2 4x, 3 8x, 4 16x
+var show_fps := false        # the frame-rate counter (FpsCounter)
 var ground_cover := true     # Galaxies' bushes and grass (SwgFlora); off on a slow machine (trees that stop you stay)
 var lighting_quality := 2    # Lighting.LOW, MEDIUM, HIGH: shadows' reach, occlusion, volumetric haze
 var master_volume := 0.8
@@ -181,8 +247,25 @@ func load_file() -> void:
 		field_of_view = float(file.get_value("view", "field_of_view", field_of_view))
 		first_person = bool(file.get_value("view", "first_person", first_person))
 		show_own_name = bool(file.get_value("view", "show_own_name", show_own_name))
-		fullscreen = bool(file.get_value("display", "fullscreen", fullscreen))
-		vsync = bool(file.get_value("display", "vsync", vsync))
+		# (A file from before the Graphics page has Fullscreen and Vertical Sync as on/off.)
+		var was_fullscreen := bool(file.get_value("display", "fullscreen", false))
+		window_mode = clampi(int(file.get_value("display", "window_mode", BORDERLESS if was_fullscreen else window_mode)),
+				WINDOWED, FULLSCREEN)
+		var was_vsync := bool(file.get_value("display", "vsync", true))
+		vsync_mode = clampi(int(file.get_value("display", "vsync_mode", VSYNC_ON if was_vsync else VSYNC_OFF)),
+				VSYNC_OFF, VSYNC_FAST)
+		var res: Variant = file.get_value("display", "resolution", resolution)
+		resolution = res if res is Vector2i and (res == Vector2i.ZERO or (res.x >= 320 and res.y >= 200)) else Vector2i.ZERO
+		monitor = int(file.get_value("display", "monitor", monitor))
+		max_fps = maxi(0, int(file.get_value("display", "max_fps", max_fps)))
+		brightness = clampf(float(file.get_value("display", "brightness", brightness)), 0.5, 1.5)
+		render_scale = clampf(float(file.get_value("display", "render_scale", render_scale)), RENDER_SCALE_MIN, RENDER_SCALE_MAX)
+		upscaler = clampi(int(file.get_value("display", "upscaler", upscaler)), UPSCALE_BILINEAR, UPSCALE_FSR2)
+		anti_aliasing = clampi(int(file.get_value("display", "anti_aliasing", anti_aliasing)), AA_OFF, AA_TAA)
+		msaa = clampi(int(file.get_value("display", "msaa", msaa)), 0, 3)
+		shadow_quality = clampi(int(file.get_value("display", "shadow_quality", shadow_quality)), 0, 3)
+		texture_filtering = clampi(int(file.get_value("display", "texture_filtering", texture_filtering)), 0, 4)
+		show_fps = bool(file.get_value("display", "show_fps", show_fps))
 		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
 		lighting_quality = clampi(int(file.get_value("display", "lighting_quality", lighting_quality)), 0, 2)
 		master_volume = clampf(float(file.get_value("audio", "master", master_volume)), 0.0, 1.0)
@@ -216,8 +299,19 @@ func save_file() -> void:
 	file.set_value("view", "field_of_view", field_of_view)
 	file.set_value("view", "first_person", first_person)
 	file.set_value("view", "show_own_name", show_own_name)
-	file.set_value("display", "fullscreen", fullscreen)
-	file.set_value("display", "vsync", vsync)
+	file.set_value("display", "window_mode", window_mode)
+	file.set_value("display", "resolution", resolution)
+	file.set_value("display", "monitor", monitor)
+	file.set_value("display", "vsync_mode", vsync_mode)
+	file.set_value("display", "max_fps", max_fps)
+	file.set_value("display", "brightness", brightness)
+	file.set_value("display", "render_scale", render_scale)
+	file.set_value("display", "upscaler", upscaler)
+	file.set_value("display", "anti_aliasing", anti_aliasing)
+	file.set_value("display", "msaa", msaa)
+	file.set_value("display", "shadow_quality", shadow_quality)
+	file.set_value("display", "texture_filtering", texture_filtering)
+	file.set_value("display", "show_fps", show_fps)
 	file.set_value("display", "ground_cover", ground_cover)
 	file.set_value("display", "lighting_quality", lighting_quality)
 	file.set_value("audio", "master", master_volume)
@@ -247,10 +341,7 @@ func apply() -> void:
 		var pad := pad_event(str(pad_bindings.get(name, "")))
 		if pad != null:
 			InputMap.action_add_event(name, pad)
-	if DisplayServer.get_name() != "headless":
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen
-				else DisplayServer.WINDOW_MODE_WINDOWED)
-		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
+	apply_graphics()
 	Lighting.set_quality(lighting_quality)
 	for pair: Array in [["Master", master_volume], ["SFX", sfx_volume], ["Music", music_volume], ["Voice", voice_volume]]:
 		var idx := AudioServer.get_bus_index(pair[0])
@@ -258,6 +349,200 @@ func apply() -> void:
 			var v := clampf(float(pair[1]), 0.0, 1.0)
 			AudioServer.set_bus_mute(idx, v <= 0.001)
 			AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(v, 0.0001)))
+
+
+# The graphics settings, on the main window: its mode, size and screen
+# (apply_display), vsync and the frame-rate limit, the 3D view's render
+# scale, upscaler, anti-aliasing and texture filtering, the shadow maps'
+# size, the world's brightness and the frame-rate counter.
+func apply_graphics() -> void:
+	var root := _root()
+	if root == null:
+		return
+	apply_display()
+	Engine.max_fps = max_fps
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_vsync_mode([DisplayServer.VSYNC_DISABLED, DisplayServer.VSYNC_ENABLED,
+				DisplayServer.VSYNC_ADAPTIVE, DisplayServer.VSYNC_MAILBOX][vsync_mode])
+	root.scaling_3d_mode = [Viewport.SCALING_3D_MODE_BILINEAR, Viewport.SCALING_3D_MODE_FSR,
+			Viewport.SCALING_3D_MODE_FSR2][upscaler]
+	root.scaling_3d_scale = effective_render_scale()
+	# FSR 2 smooths edges itself (temporally): the others are left off under it.
+	var fsr2 := upscaler == UPSCALE_FSR2
+	root.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if fsr2 else [Viewport.SCREEN_SPACE_AA_DISABLED,
+			Viewport.SCREEN_SPACE_AA_FXAA, Viewport.SCREEN_SPACE_AA_SMAA, Viewport.SCREEN_SPACE_AA_DISABLED][anti_aliasing]
+	root.use_taa = anti_aliasing == AA_TAA and not fsr2
+	root.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X][msaa]
+	# (Galaxies' terrain, its buildings' and creatures' textures and Battlefront's
+	# water sample anisotropically: they sharpen at a glancing angle.)
+	root.anisotropic_filtering_level = [Viewport.ANISOTROPY_DISABLED, Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X,
+			Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_16X][texture_filtering]
+	var shadows: int = SHADOW_SIZES[shadow_quality]
+	if root.positional_shadow_atlas_size != shadows:
+		RenderingServer.directional_shadow_atlas_set_size(shadows, true)
+		root.positional_shadow_atlas_size = shadows
+	Lighting.set_brightness(brightness)
+	FpsCounter.show_on(root, show_fps)
+
+
+# The window's mode, screen and size, and the resolution rendered at (the
+# root viewport's content scale): when one changed since it was last set.
+func apply_display() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var key := "%d %s %d" % [window_mode, resolution, monitor]
+	if key == _display_applied:
+		return
+	_display_applied = key
+	var root := _root()
+	if monitor >= 0 and monitor < DisplayServer.get_screen_count() and DisplayServer.window_get_current_screen() != monitor:
+		DisplayServer.window_set_current_screen(monitor)
+	var mode: DisplayServer.WindowMode = [DisplayServer.WINDOW_MODE_WINDOWED, DisplayServer.WINDOW_MODE_FULLSCREEN,
+			DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN][window_mode]
+	if DisplayServer.window_get_mode() != mode:
+		DisplayServer.window_set_mode(mode)
+	var render := Vector2i.ZERO  # ZERO: the window's own size
+	if window_mode == WINDOWED:
+		if resolution != Vector2i.ZERO:
+			var screen := DisplayServer.window_get_current_screen()
+			var frame := DisplayServer.window_get_size_with_decorations() - DisplayServer.window_get_size()
+			var fit := window_fit(resolution, DisplayServer.screen_get_usable_rect(screen).size - frame)
+			root.size = fit
+			root.move_to_center()
+			if fit != resolution:
+				render = resolution
+	elif resolution != Vector2i.ZERO and resolution != screen_size():
+		render = resolution
+	if render == Vector2i.ZERO:
+		root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		root.content_scale_size = Vector2i.ZERO
+	else:
+		# Rendered at that size and stretched to the window, bars where its
+		# shape differs (the Battlefront screens lay out by the height).
+		root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+		root.content_scale_size = render
+
+
+# The render scale as applied: FSR 1 and 2 only scale up (at most 1).
+func effective_render_scale() -> float:
+	return render_scale if upscaler == UPSCALE_BILINEAR else minf(render_scale, 1.0)
+
+
+# The largest size of `wanted`'s shape that fits `room` (`wanted` if it does).
+static func window_fit(wanted: Vector2i, room: Vector2i) -> Vector2i:
+	if wanted.x <= room.x and wanted.y <= room.y or room.x <= 0 or room.y <= 0:
+		return wanted
+	var scale := minf(float(room.x) / wanted.x, float(room.y) / wanted.y)
+	return Vector2i(maxi(1, floori(wanted.x * scale)), maxi(1, floori(wanted.y * scale)))
+
+
+# The screen's own resolution (the one played on); 1920x1080 with no screen.
+static func screen_size() -> Vector2i:
+	if DisplayServer.get_name() == "headless":
+		return Vector2i(1920, 1080)
+	var size := DisplayServer.screen_get_size(DisplayServer.window_get_current_screen())
+	return size if size.x > 0 and size.y > 0 else Vector2i(1920, 1080)
+
+
+# The resolutions the Graphics page offers: RESOLUTIONS and the screen's own,
+# smallest first by pixel count.
+static func resolutions() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	out.assign(RESOLUTIONS)
+	var native := screen_size()
+	if not out.has(native):
+		out.append(native)
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.x * a.y < b.x * b.y or (a.x * a.y == b.x * b.y and a.x < b.x))
+	return out
+
+
+# The resolution rendered at now: the one chosen, else the screen's
+# (fullscreen) or the window's (windowed).
+func shown_resolution() -> Vector2i:
+	if resolution != Vector2i.ZERO:
+		return resolution
+	if window_mode == WINDOWED and DisplayServer.get_name() != "headless":
+		return DisplayServer.window_get_size()
+	return screen_size()
+
+
+# Where `size` stands in `list`: its own place, else the nearest by pixel count.
+static func resolution_index(list: Array[Vector2i], size: Vector2i) -> int:
+	var at := list.find(size)
+	if at >= 0:
+		return at
+	var best := 0
+	for i in list.size():
+		if absi(list[i].x * list[i].y - size.x * size.y) < absi(list[best].x * list[best].y - size.x * size.y):
+			best = i
+	return best
+
+
+# A resolution's shape: "16:9", "21:9" (any ultrawide from 2.3:1 to 2.45:1),
+# else its ratio ("1.85:1").
+static func aspect_name(size: Vector2i) -> String:
+	if size.y <= 0:
+		return ""
+	var ratio := float(size.x) / size.y
+	for shape: Array in [[1.25, "5:4"], [4.0 / 3.0, "4:3"], [1.5, "3:2"], [1.6, "16:10"], [16.0 / 9.0, "16:9"],
+			[32.0 / 9.0, "32:9"]]:
+		if absf(ratio - float(shape[0])) < 0.02:
+			return shape[1]
+	if ratio > 2.3 and ratio < 2.45:
+		return "21:9"
+	return "%.2f:1" % ratio
+
+
+# What the resolution does on this screen, for the Graphics page: its shape
+# and whether it's the screen's own, scaled, supersampled or letterboxed.
+func resolution_note() -> String:
+	var size := shown_resolution()
+	var shape := aspect_name(size)
+	var native := screen_size()
+	if window_mode == WINDOWED:
+		if resolution == Vector2i.ZERO:
+			return shape + ", the window's size"
+		var frame := Vector2i(16, 40)  # (about a window's frame, for the note)
+		if DisplayServer.get_name() != "headless":
+			frame = DisplayServer.window_get_size_with_decorations() - DisplayServer.window_get_size()
+			native = DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen()).size
+		if window_fit(size, native - frame) != size:
+			return shape + ", too big for a window: scaled down"
+		return shape + " window"
+	if size == native:
+		return shape + ", your screen's own"
+	var bars := "" if aspect_name(native) == shape else ", with bars"
+	if size.x > native.x or size.y > native.y:
+		return shape + ", supersampled" + bars
+	return shape + ", scaled up" + bars
+
+
+# The quality preset the settings match (0 Low .. 3 Ultra), or -1 (Custom).
+func preset_index() -> int:
+	for i in PRESETS.size():
+		var matches := true
+		for key: String in PRESETS[i]:
+			var want: Variant = PRESETS[i][key]
+			var same: bool = is_equal_approx(float(get(key)), want) if want is float else get(key) == want
+			if not same:
+				matches = false
+				break
+		if matches:
+			return i
+	return -1
+
+
+func apply_preset(index: int) -> void:
+	var preset: Dictionary = PRESETS[clampi(index, 0, PRESETS.size() - 1)]
+	for key: String in preset:
+		set(key, preset[key])
+
+
+static func _root() -> Window:
+	var tree := Engine.get_main_loop() as SceneTree
+	return tree.root if tree != null else null
 
 
 # A keyboard binding's event; null for none ("").

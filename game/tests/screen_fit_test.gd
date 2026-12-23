@@ -32,10 +32,12 @@ const SCREENS := [
 # Pages painted besides the default one: [screen, label, {property: value}].
 const PAGES := [
 	["pause_menu", "settings", {"_page": "settings", "settings": SETTINGS}],
+	["pause_menu", "graphics", {"_page": "graphics", "settings": SETTINGS}],
 	["pause_menu", "keybinds", {"_page": "keybinds", "settings": SETTINGS}],
 	["pause_menu", "bug report", {"_page": "bug"}],
 	["pause_menu", "player report", {"_page": "report"}],
 	["character_creator_screen", "game master", {"gm_allowed": true}],
+	["settings_screen", "graphics", {"_page": "graphics", "settings": SETTINGS}],
 	["settings_screen", "keybinds", {"_page": "keybinds", "settings": SETTINGS}],
 	["vendor_screen", "sell", {"_mode": "sell"}],
 	["roulette_screen", "docked", {"dock_left": true}],

@@ -106,6 +106,11 @@ func _on_drag(_id: String, _at: Vector2) -> void:
 	pass
 
 
+# The press on region `_id` let go (a slider applies what was dragged to).
+func _on_release(_id: String, _at: Vector2) -> void:
+	pass
+
+
 func region(rect: Rect2, id: String) -> void:
 	_regions.append({"rect": rect, "id": id})
 
@@ -341,7 +346,10 @@ func _gui_input(event: InputEvent) -> void:
 			elif _dead_buttons.any(func(r: Rect2) -> bool: return r.has_point(event.position)):
 				UiSounds.play(&"error")
 		else:
+			var held := _pressed
 			_pressed = ""
+			if held != "" and not held.begins_with("scrollbar:"):
+				_on_release(held, event.position)
 		accept_event()
 
 

@@ -9,7 +9,7 @@ const OptionsView = preload("res://ui/options_view.gd")
 
 var settings: Settings
 var _rebinding := ""
-var _page := "settings"   # or "keybinds" (OptionsView's pages)
+var _page := "settings"   # or "graphics", "keybinds" (OptionsView's pages)
 var _scroll := 0
 
 
@@ -34,6 +34,8 @@ func _paint() -> void:
 	OptionsView.paint_tabs(self, box, _page)
 	if _page == "keybinds":
 		_scroll = OptionsView.paint_keybinds(self, box, settings, _rebinding, _scroll)
+	elif _page == "graphics":
+		OptionsView.paint_graphics(self, box, settings)
 	else:
 		OptionsView.paint_settings(self, box, settings)
 
@@ -65,6 +67,12 @@ func _on_click(id: String, at: Vector2) -> void:
 func _on_drag(id: String, at: Vector2) -> void:
 	if settings != null:
 		OptionsView.drag(self, id, at, settings)
+
+
+func _on_release(id: String, _at: Vector2) -> void:
+	if settings != null:
+		OptionsView.release(id, settings)
+		queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
