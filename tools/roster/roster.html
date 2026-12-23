@@ -741,7 +741,7 @@ function renderEditor(f, si, bi, b) {
 
 function renderBody(P, si, bi, b, f) {
   const o = bodyOpts(b);
-  let html = `<details${f === "separatists" ? "" : " open"}><summary style="cursor:pointer;margin-top:10px" class="muted">BODY ${f === "separatists" ? "— a droid shows its bodysuit; its body shows only without one" : "— shown wherever a loadout has no bodysuit"}</summary>
+  let html = `<details><summary style="cursor:pointer;margin-top:10px" class="muted">BODY ${f === "separatists" ? "— a droid shows its bodysuit; its body shows only without one" : "— shown wherever a loadout has no bodysuit"}</summary>
     <div class="flex" style="margin:6px 0"><button class="btn mini" data-act="randomBody" data-side="${si}" data-bot="${bi}">Random body</button>
     ${o ? "" : `<span class="faint">No exported body for ${esc(bodyKey(b))}: its sliders and colors are kept as written.</span>`}</div>
     <div class="body">
