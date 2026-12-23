@@ -10,6 +10,7 @@
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/crafting.h"
+#include "swbfo/core/fall_damage.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
@@ -456,8 +457,10 @@ void test_rescue_beacon() {
 
 // Fallen out of the world (deep under the ground with nothing below, as
 // through a seam or out of a cellar under the terrain): brought to the
-// nearest clone bay, with nothing a death costs (no credits lost, no death),
-// and told so. A long fall onto the ground is just a fall.
+// nearest clone bay, with nothing a death costs (no credits lost, no death,
+// no health), and told so. A long fall onto the ground is a fall
+// (fall_damage.h: at most fall_most_damage of its health, never a death
+// from full).
 void test_fall_rescue() {
     const auto db_path = std::filesystem::temp_directory_path() / "swbfo_fall_rescue_test.sqlite";
     std::filesystem::remove(db_path);
@@ -492,13 +495,16 @@ void test_fall_rescue() {
             const Vec3 at = server.state_of(client.entity_id())->position;
             return std::hypot(at.x - p.x, at.z - p.z);
         };
-        // From 300 m up: a long fall, onto the ground, and nothing more.
+        // From 300 m up: a long fall, onto the ground: the most a fall takes.
+        const double full = server.health_of(client.entity_id());
         MoveState state = *server.state_of(client.entity_id());
         state.position = {-20, 300, 20};
         state.grounded = false;
         server.set_state(client.entity_id(), state);
         run(9);
         CHECK(server.state_of(client.entity_id())->grounded && distance_to({-20, 0, 20}) < 1);
+        const double landed = server.health_of(client.entity_id());
+        CHECK(std::abs(landed - full * (1 - fall_most_damage)) < 1e-6);
         // Through the ground, 20 m under it: brought to the clone bay.
         state = *server.state_of(client.entity_id());
         state.position = {-20, -20, 20};
@@ -507,6 +513,7 @@ void test_fall_rescue() {
         run(1);
         CHECK(distance_to(near_bay) < 8 && server.state_of(client.entity_id())->position.y > -0.01);
         CHECK(server.alive(client.entity_id()) && client.self().deaths == 0);
+        CHECK(server.health_of(client.entity_id()) == landed);
         CHECK(client.player_status().credits == credits);
         CHECK(client.player_status().notice.find("fell out of the world") != std::string::npos);
         CHECK(std::any_of(said.begin(), said.end(), [](const std::string& l) { return l.find("fell out of the world") != std::string::npos; }));
@@ -565,6 +572,151 @@ void test_npc_fall_rescue() {
     server.set_state(creature, shallow);
     run(1);
     CHECK(server.state_of(creature)->position.y < -4);
+}
+
+// Fall damage's curve (bug report 216, fall_damage.h): nothing to
+// fall_safe_height, then more the higher, to fall_most_damage of most
+// health from fall_worst_height up. A higher jumper (Force Jump's 1.8
+// times) falls further unhurt.
+void test_fall_damage_curve() {
+    constexpr double g = 9.8;
+    const auto from = [&](double height) { return std::sqrt(2 * g * height); };  // the speed it lands at
+    const auto share = [&](double height, double jump = fall_base_jump_height) {
+        return fall_damage_share(from(height), g, jump);
+    };
+    CHECK(std::abs(fall_height(from(12.5), g) - 12.5) < 1e-9 && fall_height(-3, g) == 0);
+    CHECK(share(0.5) == 0 && share(5) == 0 && share(9.99) == 0);
+    CHECK(std::abs(share(15) - 0.06) < 1e-9);
+    CHECK(std::abs(share(20) - 0.12) < 1e-9);
+    CHECK(std::abs(share(30) - 0.24) < 1e-9);
+    CHECK(std::abs(share(35) - fall_most_damage) < 1e-9);
+    CHECK(share(50) == fall_most_damage && share(5000) == fall_most_damage);
+    // Force Jump: 18 m unhurt, the most from 63 m.
+    const double force_jump = fall_base_jump_height * 1.8;
+    CHECK(share(17.9, force_jump) == 0 && share(30, force_jump) > 0 && share(30, force_jump) < share(30));
+    CHECK(std::abs(share(63, force_jump) - fall_most_damage) < 1e-9);
+    // A lower jumper (a species') is held to the usual heights, no stricter.
+    CHECK(share(9.99, 1.0) == 0 && std::abs(share(30, 1.0) - 0.24) < 1e-9);
+    static_assert(fall_most_damage < 1);  // so a full-health character never dies of one
+}
+
+// Falls on the server: a player dropped from a height lands hurt by the
+// curve's share of its most health, straight off its health (its shields
+// as they were); not from a low height, into water, through the ground onto
+// a cave's floor, or brought back from under the world; in a cave, from its
+// ledge to its floor, yes. Only from low health does one kill: a death
+// nobody dealt, said as a fall's. From full health, never.
+void test_fall_damage() {
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_fall_damage_test.sqlite";
+    std::filesystem::remove(db_path);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    // A lake 3 m deep over x 60..100, z -40..40.
+    WaterTable lake;
+    lake.name = "lake";
+    lake.height = 3;
+    lake.outline = {{{60, -40}}, {{100, -40}}, {{100, 40}}, {{60, 40}}};
+    lake.min_x = 60, lake.min_z = -40, lake.max_x = 100, lake.max_z = 40;
+    ground.set_water({lake});
+    World world{ground};
+    // A cave under the ground: its floor 40 m down over x 30..50, z -10..10,
+    // and a ledge 8 m down over x 30..50, z 20..30.
+    BuildingCollision cave;
+    const auto square = [&](double x0, double x1, double z0, double z1, double y) {
+        cave.floors.push_back({{x0, y, z0}, {x0, y, z1}, {x1, y, z1}});
+        cave.floors.push_back({{x0, y, z0}, {x1, y, z1}, {x1, y, z0}});
+    };
+    square(30, 50, -10, 10, -40);
+    square(30, 50, 20, 30, -8);
+    world.add_building(cave, {});
+    CHECK(world.terrain().water_at(80, 0) && !world.fallen_out({40, -30, 0}));
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        config.base_stats.shield_capacity = 150;
+        GameServer server(srv_link, world, config, &store);
+        std::vector<std::string> said;
+        server.log = [&](const std::string& line) { said.push_back(line); };
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Jumper"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const uint32_t me = client.entity_id();
+        const double full = server.health_of(me), shield = server.shield_of(me);
+        CHECK(full > 0 && shield == 150);
+        // Dropped from `at` (from rest), and given time to land.
+        const auto drop = [&](Vec3 at) {
+            MoveState state = *server.state_of(me);
+            state.position = at;
+            state.velocity = {};
+            state.grounded = false;
+            server.set_state(me, state);
+            run(std::sqrt(2 * (at.y + 60) / 9.8) + 0.6);
+        };
+        const auto hurt = [&](double health, double share) { return std::abs(health - full * (1 - share)) < full * 0.01; };
+        // 5 m and 9 m: nothing.
+        drop({-20, 5, 20});
+        drop({-20, 9, 20});
+        CHECK(server.state_of(me)->grounded && server.health_of(me) == full);
+        // 30 m: the curve's 24%, straight off health; the shield untouched.
+        drop({-20, 30, 20});
+        const double after_30 = server.health_of(me);
+        CHECK(server.state_of(me)->grounded && hurt(after_30, 0.24));
+        CHECK(server.shield_of(me) == shield && server.alive(me));
+        // 40 m into the lake: nothing.
+        drop({80, 40, 0});
+        CHECK(server.state_of(me)->grounded && server.state_of(me)->position.y > 1);
+        CHECK(server.health_of(me) == after_30);
+        // Through the ground (as through a seam in it) onto the cave's floor 40 m down: nothing.
+        drop({40, -1, 0});
+        CHECK(server.state_of(me)->grounded && std::abs(server.state_of(me)->position.y + 40) < 0.01);
+        CHECK(server.health_of(me) == after_30);
+        // Off the cave's ledge onto its floor, 32 m: a fall (26.4%).
+        MoveState ledge = *server.state_of(me);
+        ledge.position = {40, -8, 25};
+        ledge.velocity = {};
+        ledge.grounded = true;
+        server.set_state(me, ledge);
+        run(0.3);
+        CHECK(server.state_of(me)->grounded && std::abs(server.state_of(me)->position.y + 8) < 0.01);
+        drop({40, -8, 5});
+        const double after_ledge = server.health_of(me);
+        CHECK(std::abs(server.state_of(me)->position.y + 40) < 0.01 && hurt(after_ledge, 0.24 + 0.264));
+        // Fallen out of the world (nothing under it): brought back, nothing more lost.
+        drop({-20, -20, 20});
+        CHECK(server.alive(me) && client.self().deaths == 0 && server.health_of(me) == after_ledge);
+        CHECK(server.state_of(me)->position.y > -0.01);
+        // 300 m: the most, 30%; still alive at 20% left.
+        drop({-20, 300, 20});
+        CHECK(server.alive(me) && hurt(server.health_of(me), 0.24 + 0.264 + 0.30));
+        CHECK(std::none_of(said.begin(), said.end(), [](const std::string& l) { return l.find(" died") != std::string::npos; }));
+        // Again, at 20%: the end of them, by no one.
+        drop({-20, 300, 20});
+        CHECK(!server.alive(me) && server.health_of(me) == 0 && server.shield_of(me) == 0);
+        run(0.3);
+        CHECK(client.self().deaths == 1);
+        CHECK(std::any_of(said.begin(), said.end(), [](const std::string& l) { return l.find("Jumper died of a fall") != std::string::npos; }));
+        CHECK(std::none_of(said.begin(), said.end(), [](const std::string& l) { return l.find(" killed ") != std::string::npos; }));
+        // Back at full health: the highest fall leaves 70%.
+        run(config.respawn_delay + 1);
+        CHECK(server.alive(me) && server.health_of(me) == full && server.shield_of(me) == shield);
+        drop({-20, 300, 20});
+        CHECK(server.alive(me) && std::abs(server.health_of(me) - full * (1 - fall_most_damage)) < 1e-6);
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
 }
 
 // A lift (an elevator cell, World::lift_at) between the ground and a floor
@@ -1478,6 +1630,8 @@ int main() {
     test_standard_ammo();
     test_fall_rescue();
     test_npc_fall_rescue();
+    test_fall_damage_curve();
+    test_fall_damage();
     test_gates();
     test_forge();
     test_keypads();

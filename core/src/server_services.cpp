@@ -15,6 +15,7 @@
 #include <optional>
 #include <sstream>
 
+#include "swbfo/core/fall_damage.h"
 #include "swbfo/core/roulette.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/slots.h"
@@ -963,8 +964,67 @@ void GameServer::rescue_fallen(Client& client) {
     client.state.velocity = {};
     client.state.grounded = true;
     client.history.clear();
-    ++client.spawn_count;  // clients jump there rather than glide
+    ++client.spawn_count;  // clients jump there rather than glide (and no landing of theirs hurts: fall_watch)
     notify(client.entity, std::format("You fell out of the world and were brought {}. Nothing was lost.", where));
+}
+
+std::optional<double> GameServer::fall_watch(Client& client) {
+    if (client.fall_spawn != client.spawn_count) {
+        // Spawned, cloned, brought back or moved since the last step: the
+        // fall it's in, if any, is the move's (and so spared), not its own.
+        client.fall_spawn = client.spawn_count;
+        client.fall_safe = true;
+    }
+    if (client.life != Life::alive || client.state.vehicle >= 0) {
+        client.fall_safe = true;  // (riding: out of it, its first landing is spared)
+        return std::nullopt;
+    }
+    if (client.state.grounded) {
+        client.fall_safe = false;
+        client.fall_from = client.state.position;
+        return std::nullopt;
+    }
+    return client.state.velocity.y;
+}
+
+void GameServer::land(Client& client, double sinking, double dt) {
+    if (!client.state.grounded) return;  // still in the air
+    const bool spared = client.fall_safe;
+    client.fall_safe = false;
+    if (spared || client.life != Life::alive || client.state.vehicle >= 0 || client.gm || client.spectating) return;
+    // Its speed down as it met the ground: the step's (simulate_move takes
+    // gravity's off it, then stops it there).
+    const MoveParams& move = client.stats.move;
+    const double impact = move.gravity * dt - sinking;
+    const double share = fall_damage_share(impact, move.gravity, fall_height(move.jump_speed, move.gravity));
+    if (share <= 0) return;
+    const Vec3 feet = client.state.position;
+    const Heightfield& ground = world_.terrain();
+    // Into water, wading or swimming (not in a cave under a lake's bed): spared.
+    if (const std::optional<double> surface = ground.water_at(feet.x, feet.z);
+        surface && feet.y <= *surface + 0.05 && !ground.cut_at(feet.x, feet.z) &&
+        feet.y >= ground.height_at(feet.x, feet.z) - World::under_bed) {
+        return;
+    }
+    // Down through the ground's surface (where it isn't cut away) onto
+    // something under it, a cave's floor or a cellar's: through a seam, as
+    // the old terrain lets fast movers fall, and spared as the rescue of
+    // someone falling with nothing under them is (rescue_fallen).
+    if (client.fall_from.y >= ground.height_at(client.fall_from.x, client.fall_from.z) - 0.5 &&
+        feet.y < ground.height_at(feet.x, feet.z) - 2 && !ground.cut_at(feet.x, feet.z)) {
+        return;
+    }
+    // Straight to health: past shields, armor and perks.
+    const double amount = share * client.stats.max_health;
+    client.health = std::max(0.0, client.health - amount);
+    events_.push_back({net::CombatEvent::hit, 0, client.entity, float(amount)});
+    if (client.health > 0) return;
+    // Only from under fall_most_damage: a death as any other nobody dealt
+    // (a match's death region's): its reinforcement or ticket, and in a match
+    // the assists of whoever hurt it lately; out in the world, a death's cost.
+    say(std::format("{} died of a fall ({:.0f} m)", client.name, fall_height(impact, move.gravity)));
+    notify(client.entity, "That fall was the end of you.");
+    kill(client, 0);
 }
 
 void GameServer::handle_lift(Client& client, int64_t direction) {

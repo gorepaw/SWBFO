@@ -419,7 +419,8 @@ bool item_equipped_in_loadouts(const std::vector<CharacterLoadout>& loadouts, ui
 inline constexpr double out_of_combat_delay = 10.0;
 // Seconds someone stays fallen out of the world (World::fallen_out: deep
 // under the terrain with nothing below) before they're brought back
-// (GameServer::rescue_fallen). No fall hurts: Galaxies' drops are for fun.
+// (GameServer::rescue_fallen), unhurt: that's no fall (fall_damage.h's are
+// landings).
 inline constexpr double fall_rescue_time = 0.5;
 
 // Authoritative game server. Clients send inputs; the server simulates every
@@ -1239,6 +1240,13 @@ private:
         std::optional<net::SpawnRequest> wants_spawn;
         double outside = 0;  // seconds out of bounds
         double fallen = 0;   // seconds fallen out of the world (World::fallen_out): rescued at fall_rescue_time
+        // Falls (fall_damage.h; GameServer::fall_watch, land): the spawn it
+        // was last seen in (another since: moved, so the fall it's in isn't
+        // its own), where it last stood, and whether its landing is spared
+        // (a jump pack's hop, a move, a vehicle left).
+        uint8_t fall_spawn = 0;
+        Vec3 fall_from;
+        bool fall_safe = false;
         int remote_chair = -1;
         uint16_t kills = 0, deaths = 0, captures = 0;
         // In a match, toward taking part (took_part): seconds alive, assists,
@@ -1805,6 +1813,14 @@ private:
     // home), unhurt: no kill, no loot, nothing their spawner hears of.
     void rescue_fallen(double dt);
     void rescue_fallen(Client& client);
+    // Falls (fall_damage.h), around each step of a client's simulation:
+    // fall_watch before it, its speed going down if it's in the air on foot
+    // (none on the ground, riding, or dead); land after it, with that, for a
+    // step that landed: the fall's damage, if any, straight to health past
+    // shields and armor, a kill by nobody (a match's assists still count)
+    // if it was the last of it.
+    std::optional<double> fall_watch(Client& client);
+    void land(Client& client, double sinking, double dt);
     bool is_mobile_spawn(const Vehicle& vehicle, int team, const Battlefield& field,
                          std::span<const VehicleClass> classes) const;
     bool can_spawn_at(int team, size_t post) const;

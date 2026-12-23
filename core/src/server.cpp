@@ -2405,9 +2405,11 @@ void GameServer::step() {
             // Doors shut to them are walls to them (docs/HOUSING.md, Locked doors).
             refresh_locks(client);
             client.stats.move.locked_structures = client.locked_structures;
+            const std::optional<double> falling = fall_watch(client);  // (fall_damage.h)
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
                                                  loadout_of(client), client.stats, dt, vehicle_classes(), field);
             client.stats.move.locked_structures = {};
+            if (falling) land(client, *falling, dt);
             stepped = true;
             update_targeting(client, input, dt);
             if (shot) {
@@ -3065,7 +3067,7 @@ void GameServer::run_match() {
         // Under a space battle's floor, a flyer dies. Anyone else fallen that
         // far under a map (out through a hole or a wall where no death
         // region waits) is brought back to the spawn screen with nothing
-        // lost (rescue_fallen: no fall kills).
+        // lost (rescue_fallen: that's no fall, fall_damage.h).
         const double death_y = (in_flyer && field.is_space()) ? field.min_fly_y - 50.0 : -1e18;
         // (Not Orbital Assault's pilots: its maps' death regions are walls
         // against soldiers climbing out, Yavin 4's 175 m tall, and pilots have
@@ -3537,6 +3539,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         s.velocity.y = weapon.jump;
         s.grounded = false;
         set_state(shooter.entity, s);
+        shooter.fall_safe = true;  // (its landing never hurts: fall_damage.h)
         return;
     }
     if (weapon.projectile == Projectile::heal) {

@@ -4527,7 +4527,9 @@ func _update_events() -> void:
 			if _hub_ui != null:
 				_hub_ui.record_target_event(event)
 			# A blow we gave or took: a fight's music (out in the world; a match has its own).
-			if _music != null and (mine or int(event["victim"]) == me) and int(event["victim"]) != int(event["attacker"]):
+			# Not one nobody dealt (a fall's, fall_damage.h; a damage region's).
+			if _music != null and (mine or int(event["victim"]) == me) and int(event["victim"]) != int(event["attacker"]) \
+					and int(event["attacker"]) != 0:
 				_music.note_combat()
 			var vid := int(event["victim"])
 			var victim := _soldier_of(vid)
@@ -4552,6 +4554,11 @@ func _update_events() -> void:
 					_hurt_vo_cd[vid] = _elapsed
 					_audio.play_3d(vside + "_inf_com_chatter_wound", victim.model.global_position,
 							_camera.global_position)
+				elif vside == "" and vid == me and int(event["attacker"]) == 0:
+					# Our own fall out in the world (or a damage region's hurt):
+					# Battlefront II's wound grunt, as a battle's soldier gives.
+					_hurt_vo_cd[vid] = _elapsed
+					_audio.play_2d("all_inf_com_chatter_wound")
 		if event["kind"] == "deflected":
 			# A lightsaber sent a bolt back: a spark off the blade, and its sound.
 			var deflector := _soldier_of(int(event["attacker"]))
