@@ -307,6 +307,12 @@ int run() {
         CHECK(says(tool_problems, "its secondary wp_bf2_all_detpack isn't a grenade"));
         CHECK(bot_uses_secondary(*catalog.find("wp_bf2_all_fusioncutter")) &&
               !bot_uses_secondary(*catalog.find("wp_bf2_all_detpack")));
+        for (const char* pack : {"wp_bf2_rep_jetpack", "wp_bf2_imp_dark_jumppack", "wp_bf2_hero_jango_jetpack",
+                                 "wp_bf2_hero_boba_jetpack"}) {
+            const ItemDef* d = catalog.find(pack);
+            CHECK(d != nullptr && bot_uses_secondary(*d) &&
+                  catalog.resolve_weapon(*d).projectile == Projectile::jet);
+        }
         RosterDef missing = parse_bot_roster(small_roster());
         missing.sides.pop_back();
         CHECK(says(check_bot_roster(missing, nullptr), "no [side] for separatists"));

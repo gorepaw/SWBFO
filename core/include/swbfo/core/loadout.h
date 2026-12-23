@@ -152,7 +152,7 @@ double mitigated_damage(const CharacterStats& stats, double amount, DamageType t
 // unseen until the next press (the stealth field). A `saber` is a thrown
 // lightsaber in flight (docs/JEDI.md, J5c: the Force's Saber Throw, never a
 // weapon's own): the server flies it, harming as it goes, and draws it.
-enum class Projectile : uint8_t { bolt, missile, grenade, melee, heal, jump, cone, dispense, repair, cloak, saber };
+enum class Projectile : uint8_t { bolt, missile, grenade, melee, heal, jump, cone, dispense, repair, cloak, saber, jet };
 // Its name in data files and to scripts ("bolt", "cone", ...), and back.
 const char* projectile_name(Projectile p);
 std::optional<Projectile> projectile_from_name(std::string_view name);
@@ -381,6 +381,23 @@ struct WeaponDef {
     // A jump pack (Projectile::jump): how fast it lifts its user, m/s up
     // (and 0.6 times that forward).
     double jump = 0;
+    // A jetpack (Projectile::jet: Battlefront II's soldier classes' Jet*
+    // keys, step_jetpack). A press lights it, lifting its user `jet_jump`
+    // m/s (a hover pack, from the ground, a jump's on top; a jump pack
+    // leaps that fast ahead and up), for `jet_fuel_initial` of a full tank,
+    // with at least `jet_fuel_min` in it. A hover pack held in the air then
+    // holds its user up: gravity off, rising or falling eased to a stop at
+    // `jet_push` m/s^2, steered at `jet_acceleration` (half again a run's
+    // speed), `jet_fuel_cost` of the tank a second. Unlit, the tank fills
+    // `jet_fuel_recharge` a second. The tank is the slot's heat, spent.
+    bool jet_hover = false;
+    double jet_jump = 0;
+    double jet_push = 0;
+    double jet_acceleration = 0;
+    double jet_fuel_recharge = 0;
+    double jet_fuel_cost = 0;
+    double jet_fuel_initial = 0;
+    double jet_fuel_min = 0;
     double shot_elevate = 0;         // ShotElevate: radians a throw is aimed above the crosshair
     double explosion_damage = 0;     // explosion Damage: full within the inner radius...
     double explosion_inner = 0;      // DamageRadiusInner, m

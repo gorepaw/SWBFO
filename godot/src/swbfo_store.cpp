@@ -1051,6 +1051,13 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
         out["heal"] = w.heal;  // a medpack's (its grade and mark in it), over heal_time s (0: at once)
         out["heal_time"] = w.heal_time;
         out["jump"] = w.jump;  // a jump pack's lift, m/s
+        // A jetpack's (core step_jetpack): its lift, whether it hovers, and its
+        // tank: a launch's share, a second's held, refilled a second.
+        out["jet_hover"] = w.jet_hover;
+        out["jet_jump"] = w.jet_jump;
+        out["jet_fuel_initial"] = w.jet_fuel_initial;
+        out["jet_fuel_cost"] = w.jet_fuel_cost;
+        out["jet_fuel_recharge"] = w.jet_fuel_recharge;
         out["carried"] = int64_t(w.ammo);  // a tactical item's, a life (in hand and in reserve)
         out["melee_range"] = w.melee_range;
         out["melee_arc"] = w.melee_arc;

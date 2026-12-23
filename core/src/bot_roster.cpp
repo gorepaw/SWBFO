@@ -372,7 +372,9 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
 bool bot_uses_secondary(const ItemDef& def) {
     return def.archetype == WeaponArchetype::grenade || def.archetype == WeaponArchetype::placed ||
            def.archetype == WeaponArchetype::utility ||
-           (def.archetype == WeaponArchetype::gadget && def.gadget == "repair");
+           (def.archetype == WeaponArchetype::gadget &&
+            (def.gadget == "repair" || def.gadget == "jetpack" || def.gadget == "hero_jetpack" ||
+             def.gadget == "dark_jumppack"));
 }
 
 std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalog* catalog) {
@@ -441,8 +443,8 @@ std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalo
                     }
                 } else if (i == 2 && !bot_uses_secondary(*d)) {
                     // (A tactical shot, a wrist rocket's say: bug report 105.)
-                    say(std::format("{}: its secondary {} isn't a grenade, a mine, a tactical shot or a fusion cutter, "
-                                    "all a bot uses",
+                    say(std::format("{}: its secondary {} isn't a grenade, a mine, a tactical shot, a fusion cutter or a "
+                                    "jetpack, all a bot uses",
                                     lw, id));
                 }
             }

@@ -133,6 +133,13 @@ inline constexpr int free_battle_standard_ammo = 99;
 // whether it changed anything (not: no standard pool).
 bool issue_free_standard_ammo(Loadout& loadout, int rounds);
 
+// A jetpack in the tactical slot (Projectile::jet; WeaponDef::jet_*), its
+// step before the move: lit by a press of the tactical button (a launch, a
+// jump pack's leap), a hover pack held up while the button stays down in
+// the air; `params` set for the move (gravity off, steering), the state's
+// velocity, jetting and tank (its tactical slot's heat, spent).
+void step_jetpack(MoveState& state, const MoveInput& input, const WeaponDef& jet, MoveParams& params, double dt);
+
 // One tick of a character: movement (with its statistics), then weapons. A
 // dead character stands still with its weapons idle. Driving a vehicle (its
 // state's vehicle, an index into `vehicles`), the vehicle moves and its

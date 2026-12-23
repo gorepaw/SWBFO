@@ -242,7 +242,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
     out.put(state.force);
     out.put(uint8_t(state.sprinting));
     out.put(uint8_t(uint8_t(state.crouched) | (uint8_t(state.crouch_held) << 1) | (uint8_t(state.blocking) << 2) |
-                    (uint8_t(state.stowed) << 3)));
+                    (uint8_t(state.stowed) << 3) | (uint8_t(state.jetting) << 4)));
     out.put(state.scanner);
     out.put(state.roll);
     out.put(state.roll_yaw);
@@ -305,7 +305,9 @@ void put_remote_state(ByteWriter& out, const MoveState& state) {
                     (uint8_t(state.crouch_held) << 3) | (uint8_t(state.blocking) << 4) |
                     (uint8_t(state.combat.reload > 0) << 5) | (uint8_t(state.slide > 0) << 6) |
                     (uint8_t(state.stowed) << 7)));
-    out.put(state.scanner);  // the resource scanner in hand (its mode), drawn in place of the weapon
+    // The resource scanner in hand (its mode), drawn in place of the weapon;
+    // its top bit, a jetpack burning (its flame).
+    out.put(uint8_t(state.scanner | (uint8_t(state.jetting) << 7)));
     out.put(state.roll);
     out.put(state.roll_yaw);
     out.put(state.stagger);
@@ -336,7 +338,9 @@ MoveState get_remote_state(ByteReader& in) {
     state.combat.reload = (bits & 32) != 0 ? 1.0 : 0.0;
     state.slide = (bits & 64) != 0 ? 1.0f : 0.0f;  // (sliding; how long, not drawn)
     state.stowed = (bits & 128) != 0;
-    state.scanner = in.get<uint8_t>();
+    const uint8_t scanner = in.get<uint8_t>();
+    state.jetting = (scanner & 0x80) != 0;
+    state.scanner = uint8_t(scanner & 0x7f);
     if (state.scanner > scanner_modes) throw PacketError("bad scanner mode");
     state.roll = in.get<float>();
     state.roll_yaw = in.get<float>();
@@ -367,6 +371,7 @@ MoveState get_state(ByteReader& in) {
     state.crouch_held = (posture & 2) != 0;
     state.blocking = (posture & 4) != 0;
     state.stowed = (posture & 8) != 0;
+    state.jetting = (posture & 16) != 0;
     state.scanner = in.get<uint8_t>();
     if (state.scanner > scanner_modes) throw PacketError("bad scanner mode");
     state.roll = in.get<float>();
@@ -794,6 +799,11 @@ void put_weapon_def(ByteWriter& out, const WeaponDef& w) {
     out.put(double(w.heal));
     out.put(double(w.heal_time));
     out.put(double(w.jump));
+    out.put(uint8_t(w.jet_hover));
+    for (const double v : {w.jet_jump, w.jet_push, w.jet_acceleration, w.jet_fuel_recharge, w.jet_fuel_cost,
+                           w.jet_fuel_initial, w.jet_fuel_min}) {
+        out.put(v);
+    }
     out.put(double(w.shot_elevate));
     out.put(double(w.explosion_damage));
     out.put(double(w.explosion_inner));
@@ -887,7 +897,7 @@ WeaponDef get_weapon_def(ByteReader& in) {
     if (dt >= damage_type_count) throw PacketError("bad damage type");
     w.damage_type = DamageType(dt);
     const uint8_t proj = in.get<uint8_t>();
-    if (proj > uint8_t(Projectile::cloak)) throw PacketError("bad projectile");
+    if (proj > uint8_t(Projectile::jet)) throw PacketError("bad projectile");
     w.projectile = Projectile(proj);
     w.ammo = in.get<int16_t>();
     w.shot_delay = in.get<double>();
@@ -925,6 +935,11 @@ WeaponDef get_weapon_def(ByteReader& in) {
     w.heal = in.get<double>();
     w.heal_time = in.get<double>();
     w.jump = in.get<double>();
+    w.jet_hover = in.get<uint8_t>() != 0;
+    for (double* v : {&w.jet_jump, &w.jet_push, &w.jet_acceleration, &w.jet_fuel_recharge, &w.jet_fuel_cost,
+                      &w.jet_fuel_initial, &w.jet_fuel_min}) {
+        *v = in.get<double>();
+    }
     w.shot_elevate = in.get<double>();
     w.explosion_damage = in.get<double>();
     w.explosion_inner = in.get<double>();

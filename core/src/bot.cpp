@@ -2322,6 +2322,44 @@ void Bot::update(GameClient& client, const World& world, double now) {
         }
     }
 
+    // A jetpack (Projectile::jet, step_jetpack), as Battlefront II's jet
+    // troopers and dark troopers. A hover pack: now and then in a fight up
+    // and held there a moment, shooting down; up to where it's going when
+    // that's well over it and near (a ledge, a roof). A jump pack: a leap at
+    // someone 15 to 40 m off, or on along its way when that's long; never
+    // where the leap would carry it over a deadly edge. Stuck, either (below).
+    const WeaponDef* jetpack = tactical != nullptr && tactical->projectile == Projectile::jet ? tactical : nullptr;
+    const double jet_fuel = 1.0 - double(me.combat.weapons[secondary_slot].heat);
+    const bool jet_free = jetpack != nullptr && now >= next_jet_ && now >= jet_until_ && !carrying_flag_ &&
+                          !mend_in_reach && now >= throw_until_ && me.vehicle < 0;
+    if (jet_free && jetpack->jet_hover && jet_fuel > 0.7) {
+        const double above = destination ? destination->y - me.position.y : 0.0;
+        if (target != nullptr && now - target_since_ >= skill_.reaction && random() < 0.4) {
+            jet_until_ = now + 1.0 + random() * 1.5;
+            next_jet_ = now + 8 + random() * 8;
+        } else if (target == nullptr && above > 2.5 && to_go < 15) {
+            jet_until_ = now + std::min(2.5, 0.6 + above * 0.25);
+            next_jet_ = now + 4;
+        } else {
+            next_jet_ = now + 1;
+        }
+    } else if (jet_free && !jetpack->jet_hover && jet_fuel >= jetpack->jet_fuel_min && me.grounded) {
+        const double leap_reach = jetpack->jet_jump * 1.3;  // m (21: about 27)
+        const bool at_foe = target != nullptr && target_distance > 15 && target_distance < 40 &&
+                            target->state.vehicle < 0 && now - target_since_ >= skill_.reaction;
+        const bool on_way = target == nullptr && to_go > 35 && move.length() > 0.5;
+        Vec3 way = move;
+        if (at_foe) way = Vec3{target->state.position.x - me.position.x, 0, target->state.position.z - me.position.z};
+        if ((at_foe || on_way) && way.length() > 0.1 &&
+            !over_edge(world, field, nav, planner, me.position, way, step_up, leap_reach)) {
+            move = way * (1.0 / way.length());
+            jet_until_ = now + 0.1;
+            next_jet_ = now + 4 + random() * 6;
+        } else {
+            next_jet_ = now + 1;
+        }
+    }
+
     // Stuck against something: jump and sidestep for a moment; not over a
     // deadly edge, nor up beside one (straight on, then, if that's clear).
     const bool wants_to_move = move.length() > 0.1;
@@ -2342,6 +2380,10 @@ void Bot::update(GameClient& client, const World& world, double now) {
         constexpr double leap = 3;  // m a jump carries it
         if (!over_edge(world, field, nav, planner, me.position, move, step_up, leap)) {
             controls.jump = true;
+            // (Over it on a jetpack: a hover pack's lift held a moment.)
+            if (jetpack != nullptr && jetpack->jet_hover && jet_fuel > 0.4 && now >= jet_until_ && now >= throw_until_) {
+                jet_until_ = now + 0.9;
+            }
             if (!over_edge(world, field, nav, planner, me.position, aside, step_up, leap)) {
                 move = aside;
             }
@@ -2363,6 +2405,9 @@ void Bot::update(GameClient& client, const World& world, double now) {
     const Vec3 right{c, 0, -s};
     controls.forward = std::clamp(move.dot(forward), -1.0, 1.0);
     controls.right = std::clamp(move.dot(right), -1.0, 1.0);
+    if (jetpack != nullptr && now < jet_until_) {
+        controls.secondary = true;
+    }
     // A press crouches or stands still, rolls on the move: a roll aside in
     // a fight (strafing), else crouching behind low cover once there, and
     // standing up out of it.

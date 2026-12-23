@@ -52,6 +52,7 @@ godot::Dictionary to_dictionary(const core::MoveState& state) {
     out["slide"] = double(state.slide);        // seconds of sliding left (a perk's; others': 1 while sliding)
     out["blocking"] = state.blocking;
     out["stowed"] = state.stowed;              // its weapon put away
+    out["jetting"] = state.jetting;            // its jetpack burning (its flame and engine)
     out["scanner"] = int64_t(state.scanner);   // the resource scanner in hand: 0 away, else 1 + its mode
     out["stagger"] = double(state.stagger);
     out["vehicle"] = int64_t(state.vehicle);    // the vehicle class it rides in; -1 on foot
@@ -3326,6 +3327,11 @@ godot::Dictionary SwbfoClient::get_presented() const {
     out["saber"] = godot::String::utf8(held ? held->saber_color.c_str() : "");
     out["max_force"] = client()->character_stats().move.max_force;  // 0: the Force not open to them
     out["ghost"] = ghost_of(*client(), uint32_t(client()->entity_id()));  // spectating (bug report 56)
+    // A jetpack in the tactical slot: its tank, 0..1 (the HUD's ring); -1 none.
+    const core::WeaponDef* tactical = core::weapon_in_slot(loadout(), core::secondary_slot);
+    out["jet_fuel"] = tactical != nullptr && tactical->projectile == core::Projectile::jet
+                          ? 1.0 - double(client()->presented().combat.weapons[core::secondary_slot].heat)
+                          : -1.0;
     return out;
 }
 

@@ -639,6 +639,39 @@ WeaponDef gadget_weapon(std::string_view kind) {
         w.shot_delay = 0.5;
         w.cloak_drain = 20;
         w.fire_sound.clear();
+    } else if (kind == "jetpack" || kind == "hero_jetpack" || kind == "dark_jumppack") {
+        // Not a weapon in Battlefront II but its class's (step_jetpack):
+        // rep_inf_default_jettrooper's JetType hover, JetJump 5, JetPush 8,
+        // JetAcceleration 30, JetFuelRechargeRate 0.12, JetFuelCost 0.16,
+        // JetFuelInitialCost 0.25 and 0.24 to light it (JetFuelMinBorn's
+        // place); the Fetts' (cis_hero_jangofett, imp_hero_bobafett) the same
+        // but JetJump 7 and JetFuelCost 0.15; imp_inf_default_dark_trooper's
+        // no hover (a leap), JetJump 21, JetAcceleration 10, recharging 0.075
+        // and 0.5 a leap (0.49 to light). Its sounds are the classes' own
+        // (TurnOnSound, TurnOffSound, EngineSound).
+        w.projectile = Projectile::jet;
+        w.rounds_per_clip = 0;
+        w.ammo = 0;
+        w.trigger_single = false;
+        w.shot_delay = 0;
+        w.fire_sound = "rep_weap_jetpack_turnon";
+        if (kind == "dark_jumppack") {
+            w.jet_jump = 21;
+            w.jet_acceleration = 10;
+            w.jet_fuel_recharge = 0.075;
+            w.jet_fuel_initial = 0.5;
+            w.jet_fuel_min = 0.49;
+        } else {
+            const bool hero = kind == "hero_jetpack";
+            w.jet_hover = true;
+            w.jet_jump = hero ? 7 : 5;
+            w.jet_push = 8;
+            w.jet_acceleration = 30;
+            w.jet_fuel_recharge = 0.12;
+            w.jet_fuel_cost = hero ? 0.15 : 0.16;
+            w.jet_fuel_initial = 0.25;
+            w.jet_fuel_min = 0.24;
+        }
     } else {
         w.name.clear();
     }
@@ -1223,7 +1256,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.combo = s.get("Combo").value_or("");
             def.blade_color = s.get("BladeColor").value_or(def.archetype == WeaponArchetype::lightsaber ? "blue" : "");
             def.bf2_base = s.get("Bf2Base").value_or(info.bf2_weapon_base);
-            def.battlefront = def.bf2_base != info.bf2_weapon_base || s.get("Bf2Weapon").has_value();
+            // (Battlefront = yes: Battlefront's but no weapon there, so neither key: a
+            // class's jetpack.)
+            def.battlefront = def.bf2_base != info.bf2_weapon_base || s.get("Bf2Weapon").has_value() ||
+                              ascii_lower(s.get("Battlefront").value_or("no")) == "yes";
         } else {
             const char* default_slot = "chest";
             if (def.kind == ItemKind::deflector_shield) default_slot = "deflector_shield";
@@ -1378,7 +1414,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         if (def.kind == ItemKind::weapon && def.archetype == WeaponArchetype::gadget &&
             gadget_weapon(def.gadget).name.empty()) {
             throw std::runtime_error(where + " (" + def.id + "): a gadget needs Gadget = detpack, timebomb, turret, "
-                                     "drone, dispenser, repair or cloak");
+                                     "drone, dispenser, repair, cloak, jetpack, hero_jetpack or dark_jumppack");
         }
         def.hit_effect = s.get("OnHit").value_or("");
         if (const auto sp = s.get("Species")) {
@@ -2493,6 +2529,9 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     if (def.archetype == WeaponArchetype::gadget) {
         if (def.carried > 0 && w.rounds_per_clip > 0) w.ammo = def.carried;
         w.heal *= g_mult * mark_scale(mark);  // (a fusion cutter's mending, as a weapon's damage)
+        // A jetpack's tank fills faster with its grade and mark (how long it
+        // burns and how high it lifts stay Battlefront's).
+        w.jet_fuel_recharge *= g_mult * mark_scale(mark);
     }
     if (def.ammo_class != AmmoClass::none) {
         w.ammo_class = def.ammo_class;

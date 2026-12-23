@@ -86,7 +86,7 @@ const TABLE_OUTPUT := "6903ed32"
 var bindings := {}        # event -> bool, float, String, Color, Array
 var shield_fraction := -1.0  # 0..1 when wearing a Deflector Shield (PSG), < 0 when none
 var force_fraction := -1.0  # 0..1 the Force pool (docs/JEDI.md, J4), < 0 when the Force isn't open
-var tactical_recharge := -1.0  # the open world: how far the tactical slot's next charge has come (0..1); < 0 none
+var tactical_recharge := -1.0  # the open world: how far the tactical slot's next charge has come (0..1), a jetpack's tank; < 0 none
 var tactical_seconds := 0      # ... and the seconds left
 var minimap := {}         # {texture, left_x, top_z, right_x, bottom_z} (game space), or empty
 var map_range := MAP_RANGE  # meters to the small map's edge (a hub's open world shows further)
@@ -274,8 +274,9 @@ func _add_stat_panel() -> void:
 			draw_rect(r, STAT_TRACK_COLOR))
 
 
-# The tactical slot's next charge coming back: a ring filling clockwise at
-# the right of its panel (the second weapon's), the seconds left in it.
+# The tactical slot's next charge coming back (a jetpack's tank): a ring
+# filling clockwise at the right of its panel (the second weapon's), the
+# seconds left in it.
 func _draw_tactical_ring(screen: Vector2) -> void:
 	var panel: Rect2 = _panels.get("player1weapon2", Rect2())
 	if panel.size.x <= 0.0:

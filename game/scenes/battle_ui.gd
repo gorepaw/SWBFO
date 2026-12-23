@@ -1010,7 +1010,13 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		if not driving.is_empty() and float(driving.get("max_shield", 0.0)) > 0.0:
 			_bf2_hud.shield_fraction = clampf(float(driving.get("shield", 0.0)) / float(driving["max_shield"]), 0.0, 1.0)
 		var next := int(client.get_player_status().get("tactical_next", 0))
-		if next > 0 and client.get_match().is_empty() and driving.is_empty():
+		var jet_fuel := float(own.get("jet_fuel", -1.0))
+		if jet_fuel >= 0.0 and driving.is_empty():
+			# A jetpack in the tactical slot: its tank in the ring.
+			_tactical_left = 0.0
+			_bf2_hud.tactical_recharge = clampf(jet_fuel, 0.0, 1.0)
+			_bf2_hud.tactical_seconds = 0
+		elif next > 0 and client.get_match().is_empty() and driving.is_empty():
 			_tactical_left = maxf(0.0, _tactical_left - delta)
 			if absf(_tactical_left - float(next) + 0.5) > 0.75:
 				_tactical_left = float(next) - 0.5

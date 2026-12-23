@@ -108,6 +108,7 @@ PerkHandling perk_handling(const Loadout& loadout, const MoveState& state, int s
 
 void reset_loadout(MoveState& state, const Loadout& loadout, const CharacterStats& stats) {
     state.combat = {};
+    state.jetting = false;
     state.perk_time = {};
     state.still = 0;
     state.slide = 0;
@@ -535,7 +536,8 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
             c.weapons[secondary_slot].out = false;
         }
     }
-    if (thrown != nullptr && tactical_down && refire_ready(c.cooldown) && c.reload <= 0) {
+    if (thrown != nullptr && thrown->projectile != Projectile::jet && tactical_down && refire_ready(c.cooldown) &&
+        c.reload <= 0) {
         WeaponState& throwables = c.weapons[secondary_slot];
         const Vec3 eye = state.position + Vec3{0, eye_height_of(state), 0};
         const double pitch = std::min(1.5, double(input.pitch) + thrown->shot_elevate);
@@ -749,6 +751,63 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& input, c
     return shot;
 }
 
+void step_jetpack(MoveState& state, const MoveInput& input, const WeaponDef& jet, MoveParams& params, double dt) {
+    WeaponState& tank = state.combat.weapons[secondary_slot];
+    const bool down = input.held(MoveInput::secondary);
+    const bool press = down && !state.combat.tactical_held;  // (simulate_weapons keeps it, after)
+    const bool able = !state.rolling() && state.stagger <= 0 && !state.blocking;
+    double fuel = 1.0 - double(tank.heat);
+    bool burning = false;
+    const double s = std::sin(double(input.yaw)), c = std::cos(double(input.yaw));
+    const double f = input.forward / 127.0, r = input.right / 127.0;
+    const bool steering = f * f + r * r > 0.09;
+    if (press && able && fuel >= jet.jet_fuel_min) {
+        // Lit: up (from the ground, on top of a jump: Battlefront's jump,
+        // then jet), or a leap the way its stick points (else ahead).
+        fuel -= jet.jet_fuel_initial;
+        burning = true;
+        if (jet.jet_hover) {
+            state.velocity.y = std::max(0.0, state.velocity.y) + jet.jet_jump + (state.grounded ? params.jump_speed : 0.0);
+        } else {
+            Vec3 way{-s, 0, -c};
+            if (steering) {
+                way = Vec3{-s, 0, -c} * f + Vec3{c, 0, -s} * r;
+                way = way * (1.0 / way.length());
+            }
+            state.velocity = way * (jet.jet_jump * 0.6);
+            state.velocity.y = jet.jet_jump * 0.5;
+        }
+        state.grounded = false;
+        state.crouched = false;
+        state.sprinting = false;
+    }
+    const bool lit = burning || state.jetting;
+    if (jet.jet_hover && lit && down && able && !state.grounded && fuel > 0) {
+        // Held up: no gravity, its rise or fall eased to a stop, steered as
+        // its class's ControlSpeed jet (1.5 a run's speed, 1.25 a strafe's)
+        // at its JetAcceleration.
+        burning = true;
+        fuel -= jet.jet_fuel_cost * dt;
+        params.gravity = 0;
+        const double vy = state.velocity.y, ease = jet.jet_push * dt;
+        state.velocity.y = vy > 0 ? std::max(0.0, vy - ease) : std::min(0.0, vy + ease);
+        params.air_accel = std::max(params.air_accel, jet.jet_acceleration);
+        params.run_speed *= 1.5;
+        params.strafe_speed *= 1.25;
+    } else if (!jet.jet_hover && lit && !state.grounded) {
+        // Mid-leap: on at its speed, steered by its stick (let go, it flies on).
+        burning = true;
+        const double speed = std::hypot(state.velocity.x, state.velocity.z);
+        params.run_speed = params.strafe_speed = std::max(params.run_speed, speed);
+        params.air_accel = steering ? jet.jet_acceleration : 0.0;
+    }
+    if (!burning) fuel += jet.jet_fuel_recharge * dt;
+    fuel = std::clamp(fuel, 0.0, 1.0);
+    tank.heat = float(1.0 - fuel);
+    tank.overheated = fuel < jet.jet_fuel_min;  // (too little to light: the HUD's)
+    state.jetting = burning;
+}
+
 std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input, bool alive, const World& world,
                                        const Loadout& loadout, const CharacterStats& stats, double dt,
                                        std::span<const VehicleClass> vehicles, const Battlefield* field) {
@@ -864,6 +923,7 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
         MoveInput idle;
         idle.sequence = input.sequence;
         idle.yaw = state.yaw;
+        state.jetting = false;
         state = simulate_move(state, idle, world, stats.move, dt);
         return std::nullopt;
     }
@@ -886,6 +946,11 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
     if (active_w != nullptr && active_w->projectile == Projectile::melee) {
         params.block_cost = active_w->block_cost;
         params.parry_window *= active_w->parry_window;
+    }
+    if (const WeaponDef* jet = weapon_in_slot(loadout, secondary_slot); jet && jet->projectile == Projectile::jet) {
+        step_jetpack(state, char_input, *jet, params, dt);
+    } else {
+        state.jetting = false;
     }
     state = simulate_move(state, char_input, world, params, dt);
     if (!loadout.triggered.empty()) {

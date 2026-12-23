@@ -1823,6 +1823,7 @@ func _dispose_resources() -> void:
 		_pickups.dispose()
 		_pickups = null
 	if _effects != null:
+		Soldier.effects = null
 		_effects.dispose()
 		_effects = null
 	if _audio != null:
@@ -5230,6 +5231,7 @@ func _setup_scene() -> void:
 	_audio = Bf2Audio.new(self, AUDIO_DIR)
 	_audio.apply_volumes(_settings)
 	Soldier.audio = _audio  # (its lightsaber's sounds)
+	Soldier.effects = _effects  # (its jetpack's flame)
 	UiSounds.setup(_audio)
 	if _bot == "":
 		_world_audio = WorldAudio.new(self)

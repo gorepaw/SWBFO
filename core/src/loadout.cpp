@@ -571,8 +571,8 @@ std::string default_weapon_model(std::string_view name) {
 }
 
 namespace {
-constexpr std::array<const char*, 11> projectile_names{"bolt", "missile", "grenade", "melee", "heal",
-                                                       "jump", "cone", "dispense", "repair", "cloak", "saber"};
+constexpr std::array<const char*, 12> projectile_names{"bolt", "missile", "grenade", "melee", "heal",  "jump",
+                                                       "cone", "dispense", "repair",  "cloak", "saber", "jet"};
 } // namespace
 
 const char* projectile_name(Projectile p) {

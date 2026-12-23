@@ -430,6 +430,8 @@ private:
     double unstick_until_ = 0;
     double next_grenade_ = 0;
     double throw_until_ = 0;
+    double jet_until_ = 0;      // its jetpack's button held till then (a press: a moment)
+    double next_jet_ = 0;       // may light it again then
     double grenade_pitch_ = 0;
     int queue_team_ = 0;
     bool queue_team_set_ = false;  // set_queue_team, or picked from the hub's sides

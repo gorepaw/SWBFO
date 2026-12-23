@@ -2013,6 +2013,111 @@ void test_medpacks() {
     }
 }
 
+// Battlefront II's jetpacks in the Tactical slot (step_jetpack): a hover
+// pack's tap lifts its user (a jump and its JetJump), held it holds them up
+// until the tank's spent, unlit it fills again; the dark trooper's leaps
+// ahead, twice on a full tank.
+void test_jetpacks() {
+    Heightfield flat{201, 1.0, -100, -100, std::vector<float>(201 * 201, 0.0f)};
+    World world(flat);
+    const CharacterStats stats;
+    const auto fuel = [](const MoveState& s) { return 1.0 - double(s.combat.weapons[secondary_slot].heat); };
+    struct Flight {
+        double peak = 0;
+        double airborne = 0;
+        bool jetted = false;
+    };
+    // `hold` s with the button down (0: a tick's press), then let go until
+    // landed (or `seconds` in all).
+    const auto fly = [&](MoveState& s, const Loadout& lo, double hold, double seconds, int8_t forward = 0) {
+        Flight out;
+        const double from = s.position.y;
+        for (double t = 0; t < seconds; t += dt) {
+            MoveInput in;
+            in.forward = forward;
+            if (t < std::max(hold, dt / 2)) in.buttons = MoveInput::secondary;
+            simulate_character(s, in, true, world, lo, stats, dt);
+            out.peak = std::max(out.peak, s.position.y - from);
+            out.jetted = out.jetted || s.jetting;
+            if (!s.grounded) out.airborne += dt;
+            if (s.grounded && t > hold + dt) break;
+        }
+        return out;
+    };
+    Loadout hover;
+    hover.weapons[secondary_slot] = gadget_weapon("jetpack");
+    CHECK(hover.weapons[secondary_slot]->projectile == Projectile::jet && hover.weapons[secondary_slot]->jet_hover);
+    MoveState s;
+    reset_loadout(s, hover, stats);
+    CHECK(near(fuel(s), 1));
+    // A tap: a jump and the pack's 5 m/s at once, (5.9 + 5)^2 / 2g up.
+    const double tap_peak = (5.9 + 5) * (5.9 + 5) / (2 * 9.8);
+    const Flight tap = fly(s, hover, 0, 5);
+    std::printf("jetpack: a tap lifts %.2f m (expected %.2f), %.2f s up\n", tap.peak, tap_peak, tap.airborne);
+    CHECK(std::abs(tap.peak - tap_peak) < 0.4 && tap.jetted);
+    // Held 3 s: higher (no gravity, its rise eased off at 8 m/s^2: 10.9^2 / 16), and held there.
+    reset_loadout(s, hover, stats);
+    MoveState held = s;
+    double at_one = 0, at_three = 0;
+    for (double t = 0; t < 3.0; t += dt) {
+        MoveInput in;
+        in.buttons = MoveInput::secondary;
+        simulate_character(held, in, true, world, hover, stats, dt);
+        if (std::abs(t - 1.5) < dt / 2) at_one = held.position.y;
+        at_three = held.position.y;
+    }
+    const double hover_peak = 10.9 * 10.9 / 16;
+    std::printf("jetpack: held, %.2f m at 1.5 s, %.2f m at 3 s (expected %.2f), tank %.2f\n", at_one, at_three,
+                hover_peak, fuel(held));
+    CHECK(std::abs(at_three - hover_peak) < 0.5 && std::abs(at_three - at_one) < 0.3 && held.jetting);
+    CHECK(std::abs(fuel(held) - (1 - 0.25 - 0.16 * 3)) < 0.03);
+    // Held on: out of fuel it falls (the tank filling as it does), and
+    // won't light again until there's 0.24 in it.
+    double emptied = -1;
+    for (double t = 0; t < 4.0 && !(emptied >= 0 && held.grounded); t += dt) {
+        MoveInput in;
+        in.buttons = MoveInput::secondary;
+        simulate_character(held, in, true, world, hover, stats, dt);
+        if (emptied < 0 && !held.jetting) emptied = t;
+    }
+    const double landed_with = fuel(held);
+    std::printf("jetpack: empty %.2f s on, landed with %.2f of a tank\n", emptied, landed_with);
+    CHECK(emptied > 1.0 && emptied < 2.0 && held.grounded && landed_with < 0.24);
+    MoveInput press;
+    press.buttons = MoveInput::secondary;
+    simulate_character(held, MoveInput{}, true, world, hover, stats, dt);
+    simulate_character(held, press, true, world, hover, stats, dt);
+    CHECK(held.grounded && !held.jetting);
+    for (double t = 0; t < 1.0; t += dt) simulate_character(held, MoveInput{}, true, world, hover, stats, dt);
+    simulate_character(held, press, true, world, hover, stats, dt);
+    CHECK(!held.grounded && held.jetting);
+    // A Mk X pack fills twice as fast (its grade's on top).
+    ItemCatalog catalog;
+    ItemDef item;
+    item.id = "pack";
+    item.kind = ItemKind::weapon;
+    item.archetype = WeaponArchetype::gadget;
+    item.gadget = "jetpack";
+    const WeaponDef plain = catalog.resolve_weapon(item, ItemGrade::standard, 0);
+    const WeaponDef marked = catalog.resolve_weapon(item, ItemGrade::standard, 10);
+    CHECK(near(marked.jet_fuel_recharge, plain.jet_fuel_recharge * 2, 1e-9) && near(plain.jet_fuel_recharge, 0.12));
+
+    // The dark trooper's: a leap ahead (21 m/s: 0.6 of it on, 0.5 up), two on a full tank.
+    Loadout dark;
+    dark.weapons[secondary_slot] = gadget_weapon("dark_jumppack");
+    MoveState d;
+    reset_loadout(d, dark, stats);
+    const double leap_range = 21 * 0.6 * (2 * 21 * 0.5 / 9.8);
+    const Flight first = fly(d, dark, 0, 5);
+    const double went = std::hypot(d.position.x, d.position.z);
+    std::printf("dark trooper's jump pack: %.1f m on (expected %.1f), %.2f m up, tank %.2f\n", went, leap_range,
+                first.peak, fuel(d));
+    CHECK(std::abs(went - leap_range) < 2 && std::abs(first.peak - 10.5 * 10.5 / 19.6) < 0.4);
+    const Flight second = fly(d, dark, 0, 5);
+    const Flight third = fly(d, dark, 0, 1);
+    CHECK(second.jetted && second.peak > 4 && !third.jetted && third.peak < 0.01);
+}
+
 // A jump pack: a tap of the Tactical slot lifts its user, Carried times a life.
 void test_jump_pack() {
     const std::filesystem::path ini = "swbfo_jump_pack_test_catalog.ini";
@@ -2704,6 +2809,7 @@ int main() {
     test_unified_ammo();
     test_medpacks();
     test_jump_pack();
+    test_jetpacks();
     test_bursts_and_charge();
     test_tactical_toggles();
     test_bf2_weapons_on_server();

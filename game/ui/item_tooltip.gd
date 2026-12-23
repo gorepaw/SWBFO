@@ -376,6 +376,24 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			var eq_lift := float(eq_stats.get("jump", lift)) if not eq_stats.is_empty() else lift
 			lines.append(_cmp_line("Lift", lift, eq_lift, "%.0f m/s" % lift, true, not eq_stats.is_empty()))
 			lines.append({"text": "Carried: %d hops a life" % int(stats.get("carried", 3)), "color": Bf2Screen.TEXT})
+		elif str(stats.get("projectile", "")) == "jet":
+			# A jetpack: its lift, how long a full tank holds it up (or how
+			# many leaps it has), and how fast the tank refills (its grade and
+			# mark in that).
+			var has_eq := not eq_stats.is_empty()
+			var lift := float(stats.get("jet_jump", 0.0))
+			var refill := float(stats.get("jet_fuel_recharge", 0.0))
+			var eq_refill := float(eq_stats.get("jet_fuel_recharge", refill)) if has_eq else refill
+			var launch := maxf(0.01, float(stats.get("jet_fuel_initial", 0.25)))
+			if bool(stats.get("jet_hover", false)):
+				var cost := maxf(0.01, float(stats.get("jet_fuel_cost", 0.16)))
+				lines.append({"text": "Lift: %.0f m/s   Hover: %.1f s on a full tank" % [lift, (1.0 - launch) / cost],
+						"color": Bf2Screen.TEXT})
+			else:
+				lines.append({"text": "Leap: %.0f m/s   %d leaps on a full tank" % [lift, int(1.0 / launch + 0.01)],
+						"color": Bf2Screen.TEXT})
+			lines.append(_cmp_line("Tank Refill", refill * 100.0, eq_refill * 100.0, "%.1f%% /s" % (refill * 100.0),
+					true, has_eq))
 		elif str(stats.get("projectile", "")) == "melee":
 			var eq_dmg := float(eq_stats.get("damage", dmg)) if not eq_stats.is_empty() else dmg
 			var eq_rof := 1.0 / maxf(0.01, float(eq_stats.get("shot_delay", delay))) if not eq_stats.is_empty() else rof

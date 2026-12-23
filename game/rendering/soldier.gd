@@ -400,6 +400,20 @@ var _combo_sound_key := ""       # the combo state whose sound it played last
 # The game's sounds (game_session's Bf2Audio), for lightsabers' hum, on and
 # off, and each combo state's own; null: silent (tests, tools).
 static var audio: Object = null
+# The game's effects (game_session's Bf2Effects), for a jetpack's flame;
+# null: none (tests, tools).
+static var effects: Object = null
+# A jetpack burning (state "jetting": core step_jetpack): Battlefront II's jet
+# trooper's flame (JetEffect) on its back, its engine (EngineSound) while it
+# burns, and its TurnOnSound and TurnOffSound.
+const JET_EFFECT := "rep_sfx_jetpack"
+const JET_ENGINE := "rep_inf_jetpack_engine_parameterized"
+const JET_ON := "rep_weap_jetpack_turnon"
+const JET_OFF := "rep_weap_jetpack_turnoff"
+const JET_AT := Vector3(0.0, 1.15, -0.22)  # on its back (the model faces +Z)
+var _jetting := false
+var _jet_flame: Node3D = null
+var _jet_engine := {}
 # A city battle's spectator (bug report 56; game_session draws it a ghost):
 # its lightsaber's sounds quiet too.
 var ghost := false
@@ -1293,6 +1307,7 @@ func _upper_body_paths() -> Array[NodePath]:
 
 # state: position, velocity, yaw, pitch, alive, reloading (SwbfoClient).
 func pose(state: Dictionary, delta: float) -> void:
+	_jetpack(state)
 	var alive := bool(state.get("alive", true))
 	if _grounder != null:
 		_grounder.plant = 0.0  # (crouched only: set with the posture below)
@@ -1969,6 +1984,42 @@ func _saber_sounds(state: Dictionary) -> void:
 				# Galaxies' swing of its weapon, not the saber's; its guard silent.
 				_file_here(MeleeSounds.swing_path(MeleeSounds.kind_of(_wanted_weapon, _anim_set)))
 
+
+
+# A jetpack's flame, engine and sounds as it lights and goes out (its
+# engine's pitch with its speed).
+func _jetpack(state: Dictionary) -> void:
+	var on := bool(state.get("jetting", false)) and bool(state.get("alive", true))
+	if on and not _jet_engine.is_empty() and audio != null:
+		var v: Vector3 = state.get("velocity", Vector3.ZERO)
+		audio.update_engine(_jet_engine, {"speed": clampf(v.length() / 10.0, 0.0, 1.0), "acceleration": 1.0})
+	if on == _jetting:
+		return
+	_jetting = on
+	if on:
+		if audio != null:
+			_sound_here(JET_ON)
+			_jet_engine = audio.start_engine(JET_ENGINE, model)
+		if effects != null:
+			var anchor := model.get_node_or_null(^"Jetpack") as Node3D
+			if anchor == null:
+				anchor = Node3D.new()
+				anchor.name = "Jetpack"
+				anchor.position = JET_AT
+				anchor.rotation = Vector3(PI, 0.0, 0.0)  # (its emitters' up: down, behind it)
+				model.add_child(anchor)
+			if ghost:
+				anchor.set_meta("ghost", true)
+			_jet_flame = effects.attach_trail(anchor, JET_EFFECT)
+	else:
+		if audio != null:
+			_sound_here(JET_OFF)
+			if not _jet_engine.is_empty():
+				audio.stop_engine(_jet_engine)
+		_jet_engine = {}
+		if effects != null and _jet_flame != null and is_instance_valid(_jet_flame):
+			effects.detach_trail(_jet_flame)
+		_jet_flame = null
 
 
 func _sound_here(sound: String) -> void:

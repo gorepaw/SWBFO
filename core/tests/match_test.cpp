@@ -957,6 +957,47 @@ void test_bot_fusion_cutter() {
     CHECK(health(1) <= 0);  // (its own side wants it down)
 }
 
+// Bots with jetpacks: a jet trooper in a fight goes up and hovers there; a
+// dark trooper leaps at an enemy 25 m off. Its flame is seen by the others.
+void test_bot_jetpacks() {
+    for (const char* kind : {"jetpack", "dark_jumppack"}) {
+        Battlefield battlefield = three_posts();
+        battlefield.warmup = 60;
+        Loadout& kit = battlefield.teams[0].loadouts[0];
+        kit.weapons = {std::nullopt, std::nullopt, gadget_weapon(kind)};  // (unarmed: its target lives)
+        Field field(battlefield);
+        GameClient& trooper = field.join("trooper");  // (team 0)
+        GameClient& enemy = field.join("enemy");      // (team 1)
+        field.run(0.4);
+        trooper.request_spawn(0, 0);
+        enemy.request_spawn(0, 2);
+        field.run(0.4);
+        CHECK(trooper.alive() && enemy.alive());
+        MoveState placed = *field.server->state_of(enemy.entity_id());
+        placed.position = trooper.predicted().position + Vec3{25, 0, 0};
+        field.server->set_state(enemy.entity_id(), placed);
+        field.run(0.3);
+        const Vec3 from = trooper.predicted().position;
+        Bot bot(9);
+        double highest = 0, closest = 25;
+        bool seen_burning = false;
+        field.run(12, [&] {
+            bot.update(trooper, field.world, field.now);
+            const MoveState& me = trooper.predicted();
+            highest = std::max(highest, me.position.y - from.y);
+            const Vec3 gap = enemy.predicted().position - me.position;
+            closest = std::min(closest, std::hypot(gap.x, gap.z));
+            for (const auto& r : enemy.remotes()) {
+                if (r.id == trooper.entity_id() && r.state.jetting) seen_burning = true;
+            }
+        }, 1.0 / 30);
+        std::printf("bot %s: up to %.1f m, as near as %.1f m to its enemy, flame seen %d\n", kind, highest, closest,
+                    int(seen_burning));
+        CHECK(seen_burning && highest > 3);
+        if (std::string_view(kind) == "dark_jumppack") CHECK(closest < 12);
+    }
+}
+
 void test_destructible_droids() {
     Battlefield battlefield = three_posts();
     battlefield.warmup = 60;
@@ -1660,6 +1701,7 @@ int main() {
     test_building_scale();
     test_fusion_cutter_rebuilds();
     test_bot_fusion_cutter();
+    test_bot_jetpacks();
     test_drop_pace();
     test_battlefield_file();
     test_capture();

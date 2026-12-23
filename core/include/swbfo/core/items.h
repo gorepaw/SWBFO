@@ -208,10 +208,12 @@ std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name)
 // Battlefront II's gadgets, by their `Gadget` names: detpack, timebomb,
 // turret (the auto-turret dispenser), drone (the recon droid), dispenser
 // (the powerup dispenser), repair (the fusion cutter), cloak (the stealth
-// field). gadget_weapon gives one's weapon, from Battlefront's numbers;
-// none else has an empty name.
-inline constexpr std::array<std::string_view, 7> gadget_kinds{"detpack", "timebomb", "turret", "drone",
-                                                              "dispenser", "repair",   "cloak"};
+// field), and the jetpacks Battlefront gives its classes: jetpack (the jet
+// trooper's), hero_jetpack (the Fetts'), dark_jumppack (the dark trooper's
+// leap). gadget_weapon gives one's weapon, from Battlefront's numbers; none
+// else has an empty name.
+inline constexpr std::array<std::string_view, 10> gadget_kinds{
+    "detpack", "timebomb", "turret", "drone", "dispenser", "repair", "cloak", "jetpack", "hero_jetpack", "dark_jumppack"};
 WeaponDef gadget_weapon(std::string_view kind);
 std::optional<ItemKind> item_kind_from_name(std::string_view name);
 std::string_view item_kind_name(ItemKind k);

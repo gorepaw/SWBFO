@@ -54,7 +54,7 @@ QUEST_NPC_KEYS = ("Giver", "DoneFrom", "Npc")
 DROP_KEYS = {
     "Position", "Height", "Radius", "Yaw", "Forward", "Template", "Model", "ModelMuzzle", "ModelForward",
     "OrdnanceModel", "Look", "Lair", "Center", "Spawn", "Bake", "Seed", "PeakX", "PeakZ", "Legacy", "AnimSet",
-    "Bf2Base", "Bf2Weapon", "Minimap", "Map", "CloningFacility", "Spawns", "LootTables", "Quests", "Resources",
+    "Bf2Base", "Bf2Weapon", "Battlefront", "Minimap", "Map", "CloningFacility", "Spawns", "LootTables", "Quests", "Resources",
     "Schematics", "Hub", "Area", "Object", "Track", "Bounds", "TerrainLayer", "Triangle", "Row", "Wave",
     "Available", "FirstPerk", "Pool", "Placed", "Container", "Station", "Terminal", "TimeoutAmbush", "Ambush",
     "SkipTo", "Animation",

@@ -4101,6 +4101,11 @@ int cmd_export_effects(const std::vector<std::string>& args) {
                     }
                 }
             }
+            // A soldier class's jetpack flame (the jet trooper's, the dark
+            // trooper's, the Fetts'): our jetpacks' (items.cpp gadget_weapon).
+            if (const auto jet = resolved.get("JetEffect"); jet && !jet->empty()) {
+                effect_names.insert(lowercase(first_token(*jet)));
+            }
             continue;
         }
         if (odf.kind != "wpnc" && odf.kind != "ordc" && odf.kind != "expc") {

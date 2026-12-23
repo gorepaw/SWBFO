@@ -137,6 +137,9 @@ struct MoveState {
     uint8_t scanner = 0;       // the resource scanner in hand (MoveInput::scanner); never in a vehicle
     float parry_window = 0;    // seconds of timed parry left
     float stagger = 0;         // seconds of melee stagger left
+    // Its jetpack burning (step_jetpack): a hover pack held up, a jump pack
+    // mid-leap. Others see its flame.
+    bool jetting = false;
     // The vehicle it drives (an index into the battlefield's vehicle
     // classes), -1 on foot. Driving, the state is the vehicle's: its yaw is
     // its heading, its weapons and energy (boost) the vehicle's.
