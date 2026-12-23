@@ -666,6 +666,7 @@ enum class JobKind : uint8_t {
     harvest,     // harvest `needed` units of a resource (`item`) from here on, and bring them to the terminal (Foraging)
     salvage_site, // a wreck at the waypoint, its guards down, salvaged there (Salvaging)
     supply_run,  // carry `needed` of a crafted item (`item`) to another town's terminal on the planet (the crafters)
+    capture,     // tame a named elite creature near the waypoint, alive (Creature Handler); killed, it fails
 };
 
 struct Job {
@@ -735,6 +736,13 @@ inline constexpr double fortified_camp_cover = 0.15;
 inline constexpr std::string_view structure_cover_effect = "structure_cover";
 // A supply run's destination is this far at least (another town's terminal).
 inline constexpr double supply_run_distance = 300;
+// A capture-alive job (a scout terminal's, for Creature Handlers who can
+// tame: docs/XP_BALANCE.md, Creature Handler): its creature, an elite of the
+// handler's level clamped to the planet's band, tamed pays this times its
+// kill experience (an elite's 3 kills at its level, quarry_elite_xp) in
+// Creature Handler experience, and bonds at an elite's grade and socket odds.
+inline constexpr double capture_job_xp = 1.25;
+inline constexpr int capture_job_offers = 2;  // a window's, as hunts'
 // How far from its terminal a survey mission's extraction must be.
 inline constexpr double survey_mission_distance = 300;
 // Faction missions: the other terminal a dispatch goes to is this far at

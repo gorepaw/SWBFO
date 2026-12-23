@@ -1727,6 +1727,11 @@ void Hub::add_people() {
         server_.on_spawn_quarry = [this](const std::string& name, Vec3 at, int level) {
             return population_->spawn_quarry(name, at, level);
         };
+        // A capture-alive job's creature: a quarry its taker can tame.
+        server_.on_spawn_capture = [this](const std::string& name, Vec3 at, int level,
+                                          const std::function<bool(std::string_view)>& tameable) {
+            return population_->spawn_capture(name, at, level, tameable);
+        };
         // A quest's ambush.
         server_.on_spawn_ambush = [this](const std::string& type, int count, Vec3 at, uint32_t target, bool on_spot) {
             return population_->spawn_ambush(type, count, at, target, on_spot);
@@ -1934,6 +1939,7 @@ Hub::~Hub() {
     server_.on_spawn_squad = nullptr;
     server_.on_retire_mark = nullptr;
     server_.on_spawn_quarry = nullptr;
+    server_.on_spawn_capture = nullptr;
     server_.on_spawn_ambush = nullptr;
     server_.on_roll_loot = nullptr;
     for (auto& battle : battles_) {

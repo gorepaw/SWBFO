@@ -2269,6 +2269,7 @@ void GameServer::finish_channel(Client& client) {
         notify(client.entity, std::format("The {} shies away ({}% chance)", tpl->name, int(std::round(chance * 100))));
         return;  // (a try that fails teaches nothing: docs/XP_BALANCE.md 4.5)
     }
+    const bool elite = capture_job_target(target);  // (a capture-alive job's creature: Phase 7)
     CompanionRecord r;
     r.id = client.spec.next_companion_id++;
     r.template_id = tpl->id;
@@ -2276,8 +2277,8 @@ void GameServer::finish_channel(Client& client) {
     r.origin = "tamed";
     // Its grade and sockets, as a drop's (docs/COMPANIONS.md, 2 and 4; elites
     // aren't tameable yet, so a wild one's odds), and its lean.
-    r.grade = roll_companion_grade(tamed_grade_odds(false, beast_master), random_unit());
-    r.sockets = roll_sockets(tamed_socket_odds(false, beast_master), random_unit());
+    r.grade = roll_companion_grade(tamed_grade_odds(elite, beast_master), random_unit());
+    r.sockets = roll_sockets(tamed_socket_odds(elite, beast_master), random_unit());
     r.lean = roll_companion_lean(random_unit());
     r.colors = n->colors;
     client.spec.companions.push_back(r);
@@ -2298,6 +2299,7 @@ void GameServer::finish_channel(Client& client) {
     const bool first = first_time(client.character, "tame:" + tpl->id);
     const XpSource xp_from(*this, "tame");
     earn_specialist_xp(client, a->profession, first ? tame_xp : xp_floor(tame_xp), first ? tamed_level : 0);
+    capture_job_tamed(client, target);
 }
 
 // ---------------------------------------------------------------------------
@@ -4185,6 +4187,38 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.reward.experience = units_xp(2.0 * 3.0, ranger);  // (2x the quarry's 3 kills' worth)
             offer(std::move(j), ranger);
         }
+        // Capture alive (docs/XP_BALANCE.md, Creature Handler), only for those
+        // who can tame: a named elite beast of a kind they could tame, at
+        // their Creature Handler level clamped to the planet's band, out in
+        // the wilds as a hunt's is. Tamed, it pays capture_job_xp times its
+        // kill experience (an elite's 3 kills) and bonds at an elite's odds;
+        // killed, the job fails. Its pay's tier is a tier every 25 levels.
+        if (can_capture(client)) {
+            const int handler = mission_at("creature_handler");
+            const int handler_tier = std::clamp(1 + std::max(1, specialist_level(client, "creature_handler")) / 25, 1, 5);
+            for (int i = 0; i < capture_job_offers; ++i) {
+                const auto spot = bounty_spot(at);
+                if (!spot) continue;
+                Job j;
+                j.kind = JobKind::capture;
+                j.profession = "creature_handler";
+                j.target_name = quarry_name(random_unit());
+                j.waypoint = *spot;
+                j.radius = 100;
+                j.tier = handler_tier;
+                j.quest.title = std::format("Capture Alive: {}", j.target_name);
+                j.quest.summary = std::format("Capture alive: a level {} elite beast of a kind you can tame, somewhere "
+                                              "within 100 m of the waypoint. Tame it (wounded or tranquilized, it takes "
+                                              "to you more easily); killed, the job fails. It bonds at an elite's odds "
+                                              "of a better grade and sockets.",
+                                              handler);
+                j.quest.steps = {step(QuestStepKind::kill, "Find and tame " + j.target_name + " (alive)", *spot, j.radius)};
+                j.quest.steps[0].target = j.target_name;
+                j.quest.reward.credits = job_reward(j.kind, handler_tier, flat_distance(*spot, at));
+                j.quest.reward.experience = units_xp(capture_job_xp * 3.0, handler);  // (1.25x its 3 kills' worth)
+                offer(std::move(j), handler);
+            }
+        }
     } else if (t.kind == "entertainer") {
         // Gigs at the town's busy places: by its quest people and service
         // points, within gig_reach of the terminal (else the nearest ones:
@@ -4641,15 +4675,20 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
             return;
         }
     }
+    if (taken.kind == JobKind::capture && !can_capture(client)) {
+        notify(client.entity, "That's work for a Creature Handler who can tame");
+        return;
+    }
     // No stacking the same work (docs/XP_BALANCE.md, 4.4).
     if (taken.kind == JobKind::faction_dispatch || taken.kind == JobKind::supply_run ||
-        taken.kind == JobKind::faction_recon) {
+        taken.kind == JobKind::faction_recon || taken.kind == JobKind::capture) {
         const bool stacked = std::any_of(client.jobs.begin(), client.jobs.end(), [&](const Job& j) {
             return j.kind == taken.kind && j.planet == taken.planet &&
                    flat_distance(j.waypoint, taken.waypoint) < job_same_place;
         });
         if (stacked) {
             notify(client.entity, taken.kind == JobKind::faction_recon ? std::string("You already have a recon of that site")
+                                  : taken.kind == JobKind::capture ? std::string("You already have a capture there")
                                   : taken.kind == JobKind::supply_run
                                       ? std::format("You already have a supply run to {}", taken.target_name)
                                       : std::format("You already carry a dispatch to {}", taken.target_name));
@@ -4695,6 +4734,42 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
         }
         job.target_entity = quarry;
         spawned = {quarry};
+    } else if (job.kind == JobKind::capture) {
+        // The creature, somewhere within 100 m of the waypoint: an elite of a
+        // wild kind its taker can tame (the planet's, else any they could).
+        const double angle = random_unit() * 2 * std::numbers::pi;
+        const double dist = random_unit() * 80.0;
+        Vec3 at = world_.clamp(job.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
+        at.y = world_.terrain().height_at(at.x, at.z);
+        const auto tameable = [&](std::string_view look) { return capture_kind(client, look) != nullptr; };
+        uint32_t beast = on_spawn_capture ? on_spawn_capture(job.target_name, at, job.quest.level, tameable) : 0;
+        if (beast == 0 && config_.specialists != nullptr) {
+            const CompanionTemplate* pick = nullptr;
+            for (const CompanionTemplate& c : config_.specialists->companions()) {
+                if (c.kind != CompanionKind::creature || capture_kind(client, c.look) != &c) continue;
+                const bool fits = c.level <= job.quest.level;
+                const bool picked_fits = pick != nullptr && pick->level <= job.quest.level;
+                if (pick == nullptr || (fits && (!picked_fits || c.level > pick->level)) ||
+                    (!fits && !picked_fits && c.level < pick->level)) {
+                    pick = &c;
+                }
+            }
+            const auto look = pick ? std::find(looks_.begin(), looks_.end(), pick->look) : looks_.end();
+            if (look != looks_.end()) {
+                NpcCombatSpec spec;
+                spec.actor_kind = 2;
+                spec.max_health = 150 * (2.0 + 0.5 * job.tier);
+                beast = add_combat_npc(std::format("{} the {}", job.target_name, pick->name), at, 0,
+                                       uint16_t(look - looks_.begin() + 1), spec);
+            }
+        }
+        if (const Npc* n = find_npc(beast)) {
+            job.target_name = n->name;
+            job.quest.steps[0].target = n->name;
+            job.quest.steps[0].text = "Find and tame " + n->name + " (alive)";
+        }
+        job.target_entity = beast;
+        if (beast != 0) spawned = {beast};
     } else if (job.kind == JobKind::salvage_site && job.step == 0) {
         // The wreck's guards, about it (a bounty gang's wits).
         const Vec3 camp = job.waypoint + Vec3{5, 0, 3};
@@ -4745,6 +4820,55 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
     // What it spawned fights at the mission's level, the taker's combat level when offered.
     for (const uint32_t e : spawned) set_npc_level(e, job.quest.level);
     bounty_marks_.push_back({client.entity, job.id, std::move(spawned)});
+}
+
+bool GameServer::can_capture(const Client& client) const {
+    const ProfessionBook* professions = config_.professions;
+    const SpecialistBook* book = config_.specialists;
+    if (professions == nullptr || book == nullptr) return false;
+    const ProfessionDef* def = professions->find("creature_handler");
+    if (def == nullptr) return false;
+    // A Creature Handler perk known that teaches a tame (Beast Tamer's).
+    for (const ProfessionProgress& p : client.professions) {
+        if (p.id != def->id) continue;
+        for (const ProfessionPerkDef& perk : def->perks) {
+            if (std::find(p.perks.begin(), p.perks.end(), perk.id) == p.perks.end()) continue;
+            for (const std::string& id : perk.abilities) {
+                const AbilityDef* a = book->ability(id);
+                if (a != nullptr && a->effect == AbilityEffect::tame) return true;
+            }
+        }
+    }
+    return false;
+}
+
+const CompanionTemplate* GameServer::capture_kind(const Client& client, std::string_view look) const {
+    if (config_.specialists == nullptr || look.empty()) return nullptr;
+    const CompanionTemplate* tpl = config_.specialists->companion_for_look(look);
+    const int level = specialist_level(client, "creature_handler");
+    // (What taming asks: its tier within reach, and its level reached.)
+    return tpl != nullptr && tpl->tier <= tameable_tier(level) && level >= tpl->level ? tpl : nullptr;
+}
+
+bool GameServer::capture_job_target(uint32_t entity) const {
+    if (entity == 0) return false;
+    for (const Client& c : clients_) {
+        for (const Job& j : c.jobs) {
+            if (j.kind == JobKind::capture && j.target_entity == entity) return true;
+        }
+    }
+    return false;
+}
+
+void GameServer::capture_job_tamed(Client& client, uint32_t entity) {
+    for (Job& j : client.jobs) {
+        if (j.kind == JobKind::capture && j.target_entity == entity && entity != 0) {
+            const uint64_t id = j.id;
+            pay_job(client, j);
+            end_job(client, id);
+            return;
+        }
+    }
 }
 
 std::string GameServer::job_planet() const {
@@ -4807,6 +4931,7 @@ void GameServer::restore_jobs(Client& client) {
                 break;
             case JobKind::npc_mark:
             case JobKind::track:
+            case JobKind::capture:
                 spawn_job_targets(client, j);
                 break;
             case JobKind::contraband:
@@ -4966,6 +5091,7 @@ static const char* job_ledger_source(JobKind kind) {
     case JobKind::harvest: return "mission_harvest";
     case JobKind::salvage_site: return "mission_salvage_site";
     case JobKind::supply_run: return "mission_supply_run";
+    case JobKind::capture: return "mission_capture";
     }
     return "mission";
 }
@@ -5067,7 +5193,7 @@ void GameServer::pay_job(Client& client, Job& j) {
     // jobs sized by what they send you to defeat; gigs, orders, supply runs,
     // surveys and harvests by their own (none yet).
     const bool fights = j.kind == JobKind::npc_mark || j.kind == JobKind::pvp_mark || j.kind == JobKind::contraband ||
-                        j.kind == JobKind::track || j.kind == JobKind::salvage_site;
+                        j.kind == JobKind::track || j.kind == JobKind::salvage_site || j.kind == JobKind::capture;
     const int gap_level = fights && !floored ? j.quest.level : 0;
     std::string paid = std::format("+{} Cr", reward);
     if (j.profession.empty()) {
@@ -5218,6 +5344,14 @@ void GameServer::update_jobs(Client& client) {
             // Done by the kill (specialist_kill); asleep out of sight it's still there.
             const Npc* n = find_npc(j.target_entity);
             if (n == nullptr || n->life != Life::alive) why = "someone else got to it";
+            break;
+        }
+        case JobKind::capture: {
+            // Done by the tame (capture_job_tamed); killed, it can't be taken alive.
+            const Npc* n = find_npc(j.target_entity);
+            if (n == nullptr || n->life != Life::alive) {
+                why = n != nullptr && n->hidden ? "someone else tamed it" : "it was killed, and had to be taken alive";
+            }
             break;
         }
         case JobKind::npc_mark:

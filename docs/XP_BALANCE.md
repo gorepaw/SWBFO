@@ -793,7 +793,10 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 - **Hatching:** 2 u at the egg's level.
 - **Frenzy and Mend pay for effective use (4.5).**
 
-**Mission terminal:** none. **Proposed:** "capture alive" jobs at scout terminals: tame a named creature. The creature's level is Creature Handler level clamped to the band. It pays 1.25x its kill experience.
+**Mission terminal:** "capture alive" jobs at scout terminals: tame a named creature. The creature's level is Creature Handler level clamped to the band. It pays 1.25x its kill experience.
+
+- **Built 2026-12-23:** `JobKind::capture`, two a window (`capture_job_offers`) beside the hunts, offered only to a Creature Handler who knows a perk teaching a tame (Beast Tamer: `can_capture`), and refused on taking to anyone else. Its level is `mission_level` of the Creature Handler level. Taken, the creature spawns within 100 m of the waypoint (`WorldPopulation::spawn_capture`): a quarry's elite (x3 health, x1.5 bite, x3 experience, grown to the level) of the toughest wild kind up to that level that taming would allow (its tier within `tameable_tier`, its Creature Handler level reached: `capture_kind`). Tamed by its taker, the job's done (`capture_job_tamed`): `capture_job_xp` (1.25) x an elite's 3 kills at its level in Creature Handler experience, gapped as the fighting jobs are, credits as a bounty mark's (`job_reward`), the town's reputation, and the tame's own experience on top. It bonds at an elite's odds (`capture_job_target`: COMPANIONS.md, 2). Killed, the job fails ("it was killed, and had to be taken alive"); tamed by someone else, it fails for its taker. It never respawns: abandon and take another, as with a hunt. No stacking two at one waypoint (`job_same_place`). Ledger source `mission_capture`. `specialist_test` (`test_capture_alive`) pins the offers, the band clamp, the pay, the elite odds and the kill.
+  - Assumptions: credits as a hunt's (a tier every 25 Creature Handler levels, `job_reward`'s mark formula); no once-a-day rule (hunts have none). On a planet with no wild kind the taker could tame, it's the toughest companion kind they could tame, standing where it spawns (as a hunt's fallback quarry).
 
 ### Droid Operations
 

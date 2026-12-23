@@ -3616,6 +3616,195 @@ void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& pr
     CHECK(spec->companions.size() == 2);
 }
 
+// Capture-alive jobs at scout terminals (docs/XP_BALANCE.md, Creature
+// Handler; docs/COMPANIONS.md, Phase 7): offered only to a Creature Handler
+// who can tame, at their Creature Handler level clamped to the planet's band;
+// the creature taken, a named elite of a kind they can tame; tamed, the job
+// done, paying 1.25x its kill experience (an elite's 3 kills) and its
+// credits, and bonding at an elite's odds (never Flawed); killed, it fails.
+void test_capture_alive(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    // A scout terminal's capture offers for a character with these professions and perks, in this band.
+    const auto offered = [&](std::vector<ProfessionProgress> progress, std::vector<std::pair<std::string, std::string>> perks,
+                             int low, int high) {
+        Heightfield ground{401, 2.0, -400, -400, std::vector<float>(401 * 401, 0.0f)};
+        World world{ground};
+        MemoryCharacterStore store;
+        const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
+        store.save_professions(rec.id, progress);
+        for (const auto& [id, list] : perks) store.set_extra(rec.id, "perks:" + id, list);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink link{links, {2, 1}};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &professions;
+        config.specialists = &book;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_mission_band(low, high);
+        server.set_quests(&no_quests, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Handler"});
+        double now = 0;
+        for (const double end = now + 1.5; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+        client.use_mission_terminal(0);
+        for (const double end = now + 0.5; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+        std::vector<Job> out;
+        for (const Job& j : server.job_offers_of(client.entity_id())) {
+            if (j.kind == JobKind::capture) out.push_back(j);
+        }
+        return out;
+    };
+    const int64_t at30 = professions.xp_for_level(30);
+    // Not a tamer: a Ranger, or a Creature Handler who breeds and doesn't tame.
+    CHECK(offered({{"ranger", at30, 0}}, {{"ranger", "rg_perk_tracking"}}, 1, 100).empty());
+    CHECK(offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_breeder"}}, 1, 100).empty());
+    // A tamer: two, at their level within the band, clamped up or down to it.
+    const std::vector<Job> mid = offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_tamer"}}, 1, 100);
+    CHECK(mid.size() == size_t(capture_job_offers));
+    if (mid.empty()) return;
+    CHECK(mid[0].quest.level == 30 && mid[0].profession == "creature_handler" && mid[0].target_entity == 0);
+    CHECK(mid[0].quest.title.starts_with("Capture Alive: ") && mid[0].quest.summary.find("level 30 elite") != std::string::npos);
+    CHECK(mid[0].quest.reward.experience == std::llround(capture_job_xp * 3.0 * double(level_unit_xp(30))));
+    CHECK(mid[0].quest.reward.credits == job_reward(JobKind::capture, 2, std::hypot(mid[0].waypoint.x, mid[0].waypoint.z)));
+    const std::vector<Job> raised = offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_tamer"}}, 40, 60);
+    CHECK(!raised.empty() && raised[0].quest.level == 40);
+    const std::vector<Job> lowered = offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_tamer"}}, 1, 20);
+    CHECK(!lowered.empty() && lowered[0].quest.level == 20);
+
+    // A live server: a master tamer takes capture jobs.
+    Heightfield ground{401, 2.0, -400, -400, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord vet = store.create("Tamer", {0, 0, 0}, 0);
+    store.save_professions(vet.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(90), 0}});
+    store.set_extra(vet.id, "trained:creature_handler", "90");
+    store.set_extra(vet.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_steady");
+    ensure_starter_kit(store, vet.id);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    config.job_offer_window = 0;  // (new offers each time it's asked)
+    GameServer server(srv_link, world, config, &store);
+    server.set_looks({"object/mobile/shared_womp_rat.iff"});
+    server.set_quests(&no_quests, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
+    uint32_t beast = 0;
+    int beast_level = 0;
+    bool rat_ok = false, unknown_ok = true;
+    server.on_spawn_capture = [&](const std::string& name, Vec3, int level,
+                                  const std::function<bool(std::string_view)>& tameable) {
+        beast_level = level;
+        rat_ok = tameable("object/mobile/shared_womp_rat.iff");
+        unknown_ok = tameable("object/mobile/shared_no_such_beast.iff");
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 2;
+        spec.max_health = 400;
+        beast = server.add_combat_npc(name + " the Womp Rat", {4, 0, 0}, 0, 1, spec);
+        return beast;
+    };
+    server.on_retire_mark = [&](const std::vector<uint32_t>& gone) {
+        for (const uint32_t e : gone) server.remove_npc(e);
+    };
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tamer"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.6);
+    CHECK(client.status() == GameClient::Status::connected);
+    const uint32_t me = client.entity_id();
+    const SpecialistState* spec = server.specialist_state(me);
+    CHECK(spec != nullptr);
+    if (spec == nullptr) return;
+    const auto xp_of = [&] {
+        const auto* p = server.professions_of(me);
+        return p ? profession_xp(*p, "creature_handler") : 0;
+    };
+    // Takes a capture job: its creature spawned, of a kind they can tame.
+    const auto take = [&]() -> std::optional<Job> {
+        client.use_mission_terminal(0);
+        run(0.5);
+        for (const Job& j : server.job_offers_of(me)) {
+            if (j.kind != JobKind::capture) continue;
+            client.accept_quest(job_quest_id(j.id));
+            run(0.5);
+            return j;
+        }
+        return std::nullopt;
+    };
+    // Tames it (Steady Hand's 3 s bond), trying again after a failed try's cooldown.
+    const auto tame = [&] {
+        bool tamed = false;
+        for (int attempt = 0; attempt < 12 && !tamed; ++attempt) {
+            const size_t had = spec->companions.size();
+            net::SpecialistRequest r;
+            r.action = net::SpecialistRequest::use_ability;
+            r.id = "ch_tame";
+            r.target = beast;
+            client.specialist_request(r);
+            run(3.4);
+            tamed = spec->companions.size() > had;
+            if (!tamed) run(7.5);
+        }
+        return tamed;
+    };
+
+    // Tamed: the job done, its credits and 1.25x the kill's experience (on top
+    // of the first womp rat's tame, 10 u at its level), an elite's grade.
+    std::optional<Job> job = take();
+    CHECK(job.has_value() && beast != 0 && beast_level == 90 && rat_ok && !unknown_ok);
+    if (!job) return;
+    CHECK(server.jobs_of(me).size() == 1 && server.jobs_of(me)[0].target_entity == beast);
+    CHECK(server.jobs_of(me)[0].target_name.find("the Womp Rat") != std::string::npos);
+    CHECK(job->quest.reward.experience == std::llround(1.25 * 3.0 * double(level_unit_xp(90))));
+    const int64_t credits = client.player_status().credits;
+    const int64_t xp = xp_of();
+    CHECK(tame());
+    run(0.5);
+    CHECK(server.jobs_of(me).empty());
+    CHECK(client.player_status().credits == credits + job->quest.reward.credits);
+    CHECK(xp_of() - xp == 10 * level_unit_xp(90) + job->quest.reward.experience);
+    CHECK(!spec->companions.empty() && spec->companions.back().grade != ItemGrade::flawed);
+    // More of them: an elite's odds are never Flawed (a wild one's are 25%).
+    for (int i = 0; i < 5; ++i) {
+        job = take();
+        CHECK(job.has_value() && server.jobs_of(me).size() == 1);
+        if (!job) return;
+        CHECK(tame());
+        run(0.5);
+        CHECK(server.jobs_of(me).empty());
+    }
+    CHECK(std::none_of(spec->companions.begin(), spec->companions.end(),
+                       [](const CompanionRecord& r) { return r.grade == ItemGrade::flawed; }));
+
+    // Killed: the job fails, unpaid.
+    job = take();
+    CHECK(job.has_value() && server.jobs_of(me).size() == 1);
+    if (!job) return;
+    const int64_t before_kill = client.player_status().credits;
+    server.npc_melee(me, beast, 1e6, DamageType::laser);
+    run(1.0);
+    const auto killed = server.npc_info(beast);
+    CHECK((!killed || killed->life != Life::alive) && server.jobs_of(me).empty());
+    CHECK(client.player_status().credits == before_kill);
+}
+
 // Training a mount: the first of each kind pays in full, another of a kind
 // trained before the floor (tame, train, release was a loop: docs/XP_BALANCE.md).
 void test_mount_training(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
@@ -5438,6 +5627,7 @@ int main() {
     test_companion_marks(book, professions, catalog);
     test_companion_perks(book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
+    test_capture_alive(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);
     test_gigs(professions, catalog);
     test_pilot(root, book, professions, catalog);

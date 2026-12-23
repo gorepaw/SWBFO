@@ -1222,7 +1222,7 @@ std::vector<Job> parse_jobs(std::string_view text) {
         if (key == "job") {
             const int64_t kind = to_int(value, -1);
             s = nullptr;
-            if (kind < 0 || kind > int64_t(JobKind::supply_run)) {
+            if (kind < 0 || kind > int64_t(JobKind::capture)) {
                 j = nullptr;  // (one this server doesn't know: its lines are skipped)
                 continue;
             }
@@ -1302,6 +1302,7 @@ int64_t job_reward(JobKind kind, int tier, double distance) {
     case JobKind::harvest: return int64_t(100 + 70 * std::max(1, tier));
     case JobKind::salvage_site: return int64_t(180 * std::max(1, tier) + d * 0.4);
     case JobKind::supply_run: return int64_t(50 * std::max(1, tier) + d * 0.1);  // an item's
+    case JobKind::capture: return int64_t(150 * std::max(1, tier) + d * 0.5);  // (a fighting job's: a mark's)
     }
     return 0;
 }

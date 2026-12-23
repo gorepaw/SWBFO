@@ -1013,6 +1013,12 @@ public:
     // marks are, and retired the same way; an elite of `level`, the hunt's
     // (the Ranger's level: bug report 170).
     std::function<uint32_t(const std::string& name, Vec3 at, int level)> on_spawn_quarry;
+    // A capture-alive job's creature (its entity; 0: none to make): as a
+    // quarry, an elite of `level`, of the toughest wild kind up to it whose
+    // look (its Galaxies template) `tameable` says its taker can tame.
+    std::function<uint32_t(const std::string& name, Vec3 at, int level,
+                           const std::function<bool(std::string_view look)>& tameable)>
+        on_spawn_capture;
     // Bounties players have put up, outstanding (saved with the world).
     const std::vector<PostedBounty>& posted_bounties() const { return posted_; }
     // The field as a player sees it (what their snapshots carry).
@@ -2901,6 +2907,15 @@ private:
     // What a taken or restored job puts in the world: a mark and their gang,
     // a quarry, a squad, a wreck's guards (those not down yet).
     void spawn_job_targets(Client& client, Job& job);
+    // Capture-alive jobs (docs/XP_BALANCE.md, Creature Handler): whether a
+    // character can take one (a Creature Handler who knows how to tame),
+    // the creature kind they could tame by its look (nullptr: none), whether
+    // an NPC is a capture job's creature (an elite to tame: its odds), and
+    // the job done when its taker tames it.
+    bool can_capture(const Client& client) const;
+    const CompanionTemplate* capture_kind(const Client& client, std::string_view look) const;
+    bool capture_job_target(uint32_t entity) const;
+    void capture_job_tamed(Client& client, uint32_t entity);
     // This server's planet as a job keeps it, and whether a job is played
     // here (its planet's server, not an instance).
     std::string job_planet() const;
