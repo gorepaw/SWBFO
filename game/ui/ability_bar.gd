@@ -90,11 +90,15 @@ func _paint() -> void:
 		x0 = clampf(maxf(x0, pet_x + (PET_W + PET_GAP) * u), x0, maxf(x0, size.x - width - 8 * u))
 		pet_x = maxf(pet_x, x0 - (PET_W + PET_GAP) * u)
 	var top := bottom - SLOT * u
+	var skin: Variant = art.skin() if art != null else null  # (the Galaxies UI skin: its toolbar's slots)
 	for i in shown.size():
 		var s: Dictionary = shown[i]
 		var rect := Rect2(x0 + i * (SLOT + GAP) * u, top, SLOT * u, SLOT * u)
-		draw_rect(rect, ui(Color(0.06, 0.08, 0.12, 0.8)))
-		frame(rect, "border_popup")
+		if skin != null:
+			skin.draw_toolbar_slot(self, rect)
+		else:
+			draw_rect(rect, ui(Color(0.06, 0.08, 0.12, 0.8)))
+			frame(rect, "border_popup")
 		var name := str(s.get("name", ""))
 		var id := str(s.get("id", ""))
 		var icon := AbilityIcons.texture(id)
@@ -116,7 +120,9 @@ func _paint() -> void:
 		var total := maxf(0.001, float(s.get("total", 1.0)))
 		if cd > 0.05:
 			var share := clampf(cd / total, 0.0, 1.0)
-			draw_rect(Rect2(rect.position.x, rect.position.y + rect.size.y * (1.0 - share), rect.size.x, rect.size.y * share), ui(COOLING))
+			var shade := rect.grow(-2.0 * u) if skin != null else rect  # (inside Galaxies' rounded rim)
+			draw_rect(Rect2(shade.position.x, shade.position.y + shade.size.y * (1.0 - share), shade.size.x, shade.size.y * share),
+					ui(COOLING))
 			text("gamefont_small", "%d" % ceili(cd), Vector2(rect.get_center().x,
 					rect.get_center().y - art.line_height("gamefont_small", u) * 0.5), "Center", TEXT)
 		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 3 * u, rect.end.y - 13 * u), "Left", ACCENT, 0.8)
@@ -127,7 +133,9 @@ func _paint() -> void:
 			var color: Color = AIMED if tone == "ally" else DEBUFF if tone == "far" else DIM
 			var label := fit_text("gamefont_tiny", str(aim.get("label", "")), rect.size.x + GAP * u, 0.8)
 			text("gamefont_tiny", label, Vector2(rect.get_center().x, rect.position.y - 14 * u), "Center", color, 0.8)
-			if tone == "ally":
+			if tone == "ally" and skin != null:
+				skin.draw_toolbar_mark(self, rect, AIMED)
+			elif tone == "ally":
 				draw_rect(rect, ui(AIMED), false, maxf(1.0, 1.5 * u))
 	_paint_ally_mark()
 	# Effects, at the top right: a column of pills right-aligned against the

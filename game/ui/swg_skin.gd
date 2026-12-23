@@ -326,6 +326,22 @@ func radar_ring(radius: float) -> Array:
 	return [t, RADAR_RING[1], radius * 0.97 / RADAR_INNER, tone.lightened(0.35)]
 
 
+# A toolbar slot (ui_ground_hud_toolbar's: Icon.neutral's background and
+# rim), and its current-action brackets (an ally ability's target in reach,
+# in `tint`).
+const TOOLBAR_SLOT := [["styles.icon.neutral.background_default", "", 0.92, 0.7],
+		["styles.icon.neutral.rs_default", "", 1.0]]
+const TOOLBAR_MARK := "styles.uiv2.toolbar.action.rs_current"
+
+
+func draw_toolbar_slot(canvas: CanvasItem, rect: Rect2) -> void:
+	draw_layers(canvas, TOOLBAR_SLOT, rect)
+
+
+func draw_toolbar_mark(canvas: CanvasItem, rect: Rect2, tint: Color) -> void:
+	draw_style(canvas, TOOLBAR_MARK, rect, tint, art_scale(canvas))
+
+
 # ---- What Bf2Art hands over ----
 
 # A frame in place of Battlefront's `style`: true if the skin drew it (false
