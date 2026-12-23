@@ -2286,7 +2286,9 @@ private:
     // Inspiration (docs/PROFESSIONS.md): `gain` seconds of it from a
     // performer of this standing, built toward the listener's choice;
     // whether any was. Its effect kept in step with what's built.
-    bool inspire(Client& listener, const Client& performer, double gain);
+    // (`added`: the seconds of Inspiration it gave them, 0 for a listener
+    // whose is full: docs/XP_BALANCE.md, Entertainer.)
+    bool inspire(Client& listener, const Client& performer, double gain, double* added = nullptr);
     // A Musician's instrument (docs/PROFESSIONS.md, Instruments): the one in
     // the active loadout's Instrument slot, else the first one carried;
     // nullptr if they have none (or aren't a Musician).

@@ -525,6 +525,7 @@ struct Job {
     // for when it's spawned on accepting.
     int tier = 0;
     int guards = 0;
+    int listeners = 0;      // a gig's: the most listeners building Inspiration at once (its pay)
     bool ambushed = false;  // a contraband run's: its ambush has sprung
     // A crafting order's: what counts, at least this Mk and grade (an
     // ItemGrade); its title says so.
@@ -806,14 +807,22 @@ double inspiration_strength(int entertainer_level);
 // while there are few players): 1 credit, 2 from level 50, 3 at 100, and
 // 1 more for each of up to 8 watching.
 int64_t performance_tips(int entertainer_level, int audience);
-// A performance left to run untouched pays less as it goes: pressing Perform
-// again (while performing) starts the clock over. `base` is a pulse's
-// experience as it used to be; `seconds` the time since the last press. A
-// quarter of `base` at first, easing down to a twentieth over the first hour,
-// then to 2 a pulse (or less, if a twentieth already is) over the next, and
-// that from then on. Fractional: the caller carries the remainder.
-inline constexpr double performance_taper = 3600;  // s: each leg of the taper, and an empty room's tips
-double performance_xp(double base, double seconds);
+// A performance's experience each pulse (docs/XP_BALANCE.md, Entertainer):
+// this for performing, this for each minute of Inspiration it added to
+// listeners still building theirs, and this for each bandmate while one is.
+// Until 2026-12-22 a pulse paid by its audience, whole or not, tapering over
+// two hours unless Perform was pressed again.
+inline constexpr double performance_base_xp = 8;
+inline constexpr double performance_minute_xp = 24;
+inline constexpr double performance_band_xp = 4;
+// A gig (docs/XP_BALANCE.md, Entertainer): counted while this many listeners
+// build Inspiration, paid gig_xp x (1 + gig_listener_share a listener, the
+// most at once, at most gig_most_x).
+inline constexpr int gig_listeners = 2;
+inline constexpr int64_t gig_xp = 2400;
+inline constexpr double gig_listener_share = 0.25;
+inline constexpr double gig_most_x = 3;
+inline constexpr double performance_taper = 3600;  // s: an empty room's tips, after Perform's pressed
 // Its buff for this many seconds watched, from a band of `band_size`
 // (a Band Leader's band counts double), a flourish doubling it.
 double inspiration_gain(double seconds, int band_size, bool band_leader, bool flourish);
@@ -953,7 +962,7 @@ struct SpecialistState {
     double companion_cooldown = 0;   // seconds until another can be fielded
     bool performing = false;
     double perform_pulse = 0;
-    double perform_elapsed = 0;   // s since Perform was last pressed (performance_xp's taper, an empty room's tips)
+    double perform_elapsed = 0;   // s since Perform was last pressed (an empty room's tips)
     double perform_xp_carry = 0;  // a pulse's fraction of experience, toward the next whole point
     // What they perform (/startdance, /startmusic: core/performance.h); this
     // session's, the defaults until chosen.

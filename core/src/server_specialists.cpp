@@ -794,7 +794,7 @@ double GameServer::performer_radius(const Client& client) const {
     return 20.0 + (instrument ? instrument->audience_radius : 0.0);
 }
 
-bool GameServer::inspire(Client& listener, const Client& performer_client, double gain) {
+bool GameServer::inspire(Client& listener, const Client& performer_client, double gain, double* added) {
     const SpecialistBook* book = config_.specialists;
     const ProfessionStanding performer = entertainer_standing(performer_client);
     if (book == nullptr || performer.trained < 1 || gain <= 0 || listener.life != Life::alive) return false;
@@ -828,7 +828,9 @@ bool GameServer::inspire(Client& listener, const Client& performer_client, doubl
         insp.strength = std::max(insp.strength, strength);
     }
     const double cap = virtuoso ? virtuoso_inspiration_cap : inspiration_cap;
+    const double before = insp.remaining;
     insp.remaining = std::max(insp.remaining, std::min(cap, insp.remaining + gain));
+    if (added != nullptr) *added = std::max(0.0, insp.remaining - before);
     std::erase_if(spec.effects, [](const TimedEffect& e) { return e.id == "inspiration"; });
     sync_inspiration(listener);
     return true;
@@ -3027,17 +3029,24 @@ void GameServer::update_specialists(double dt) {
         const double gain = inspiration_gain(performance_pulse, band, has("band_leader"), flourish) *
                             (has("dancer") ? 1.25 : 1.0) * (instrument ? instrument->inspire_mult : 1.0);
         const double radius = performer_radius(performer);  // (the field's performers say so too)
-        int audience = 0;
+        int audience = 0, building = 0;
+        double delivered = 0;  // seconds of Inspiration given
         for (Client& listener : clients_) {
             if (&listener == &performer || listener.spec.performing || listener.life != Life::alive ||
                 flat_distance(listener.state.position, performer.state.position) > radius) {
                 continue;
             }
-            if (inspire(listener, performer, gain)) ++audience;
+            double added = 0;
+            if (inspire(listener, performer, gain, &added)) ++audience;
+            if (added > 0) {
+                ++building;
+                delivered += added;
+            }
         }
-        // Tapering the longer it's left untouched (Perform again starts it over).
-        performer.spec.perform_xp_carry += performance_xp(96 + 96 * std::min(audience, 8) + 48 * (band - 1),
-                                                          performer.spec.perform_elapsed);
+        // Paid for the Inspiration delivered (docs/XP_BALANCE.md, Entertainer):
+        // a full room pays the base till someone new comes or a buff runs down.
+        performer.spec.perform_xp_carry += performance_base_xp + performance_minute_xp * delivered / 60.0 +
+                                           (building > 0 ? performance_band_xp * double(band - 1) : 0.0);
         const double whole = std::floor(performer.spec.perform_xp_carry);
         performer.spec.perform_xp_carry -= whole;
         if (whole >= 1) earn_specialist_xp(performer, "entertainer", int64_t(whole));
@@ -3048,8 +3057,11 @@ void GameServer::update_specialists(double dt) {
             save_economy(performer);
         }
         for (Job& j : performer.jobs) {
-            if (j.kind == JobKind::gig && job_here(j) && flat_distance(performer.state.position, j.waypoint) <= j.radius) {
+            // (A gig counts while gig_listeners or more are building theirs.)
+            if (j.kind == JobKind::gig && job_here(j) && flat_distance(performer.state.position, j.waypoint) <= j.radius &&
+                building >= gig_listeners) {
                 j.progress += performance_pulse;
+                j.listeners = std::max(j.listeners, building);
                 ++performer.quest_rev;  // (its count in the log)
                 performer.quest_sync_tick = 0;
             }
@@ -3151,8 +3163,10 @@ void GameServer::update_specialists(double dt) {
                         ++audience;
                     }
                 }
+                // (Half a performance's base while it reaches anyone, no
+                // listener share: docs/XP_BALANCE.md, Entertainer.)
                 if (Client* o = find(d.owner); o != nullptr && audience > 0) {
-                    earn_specialist_xp(*o, "entertainer", 32 * std::min(audience, 8));
+                    earn_specialist_xp(*o, "entertainer", int64_t(performance_base_xp / 2));
                 }
             }
             break;
@@ -3518,13 +3532,15 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.target_name = place;
             j.waypoint = where;
             j.radius = 15;
-            j.needed = 180;  // an audience or not
+            j.needed = 180;  // (counted while 2 or more listeners build Inspiration)
             j.quest.title = std::format("Gig: {}", place);
-            j.quest.summary = std::format("Perform by {} for three minutes.", place);
+            j.quest.summary = std::format("Perform by {} for three minutes to two or more listeners still building "
+                                          "their Inspiration (more pay more).",
+                                          place);
             j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} (seconds)", place), j.waypoint,
                                   j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, 1, 0);
-            j.quest.reward.experience = 3200;
+            j.quest.reward.experience = gig_xp;  // (x its audience when paid: pay_job)
             offer(std::move(j));
         };
         for (size_t i = 0; i < gig_offers && !venues.empty(); ++i) {
@@ -4215,6 +4231,10 @@ bool GameServer::order_counts(const Client& client, const Job& j, const ItemInst
 void GameServer::pay_job(Client& client, Job& j) {
     int64_t reward = j.quest.reward.credits;
     int64_t xp = j.quest.reward.experience;
+    // A gig by its audience (docs/XP_BALANCE.md, Entertainer).
+    if (j.kind == JobKind::gig) {
+        xp = int64_t(std::llround(double(xp) * std::min(gig_most_x, 1.0 + gig_listener_share * double(j.listeners))));
+    }
     bool floored = false;  // (a repeat's floor, which the level gap doesn't cut again: 4.2)
     switch (j.kind) {
     case JobKind::contraband:
