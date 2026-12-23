@@ -300,6 +300,13 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
         Loadout& loadout = seat == 0 ? v.loadout : v.seats[size_t(seat - 1)].loadout;
         WeaponDef& w = *(loadout.weapons[size_t(slots[size_t(seat)]++)] =
                              weapon_from_section(ini, i, where, v.name + "_weapon"));
+        // A gun its file gives no FireSound fires silently (Battlefront's
+        // AT-ST guided rocket: its rocket's hum alone), not with the rifle's
+        // sound a soldier's weapon starts from (bug report 217: the chainguns,
+        // whose sound is their BarrelSound, fired with an E-11's).
+        if (!ini.sections()[i].get("FireSound")) {
+            w.fire_sound.clear();
+        }
         // A vehicle's or turret's guns never run dry: a WeaponAmmo there
         // (the beam turret's 1, an AT-ST's 6) left one clip and no spare, so
         // after a shot or a few it was dead for good. Clips still reload.

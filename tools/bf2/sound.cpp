@@ -4,7 +4,9 @@
 #include <array>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <stdexcept>
+#include <vector>
 
 namespace swbfo::bf2 {
 
@@ -57,6 +59,10 @@ constexpr uint32_t HASH_NUM_ITEMS   = 0x40fbdebd;
 constexpr uint32_t HASH_NUM_SAMPLES = 0x98b889ce;
 constexpr uint32_t HASH_SUBSTREAMS  = 0x7aaf1a1c;
 constexpr uint32_t HASH_INTERLEAVE  = 0x740fdb0c;
+// An entry's Alias: the sample whose data it plays. It has none of its own
+// in the bank's data (common.bnk's 1438th, the only one in Battlefront II's
+// banks: its Size is its sample's, 0x3df61b84's).
+constexpr uint32_t HASH_ALIAS       = 0x7d268157;  // sound_name_hash("Alias")
 
 constexpr std::array<int, 89> IMA_STEP_TABLE = {
     7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,    25,    28,
@@ -396,30 +402,58 @@ void SoundLibrary::add_file(const std::filesystem::path& path) {
             pos += 8;
         }
 
-        uint64_t cur_offset = 0;
-        while (pos + 48 <= info.size()) {
-            SoundClipRef clip;
-            if (!parse_clip_entry(info.data() + pos, path, data_base, is_stream ? stream_hash : 0, channels, format,
-                                  substreams, interleave, cur_offset, clip)) {
-                break;
-            }
+        const auto add = [&](const SoundClipRef& clip) {
             if (is_stream) {
                 segments_.try_emplace({stream_hash, clip.sample_hash}, clip);
                 segments_by_hash_.try_emplace(clip.sample_hash, clip);
             } else {
                 samples_.try_emplace(clip.sample_hash, clip);
             }
+        };
+        uint64_t cur_offset = 0;
+        std::vector<std::pair<SoundClipRef, uint32_t>> aliases;  // an entry, the sample it plays
+        std::map<uint32_t, SoundClipRef> in_bank;                // this bank's own, by hash
+        while (pos + 48 <= info.size()) {
+            SoundClipRef clip;
+            const uint64_t at = cur_offset;
+            if (!parse_clip_entry(info.data() + pos, path, data_base, is_stream ? stream_hash : 0, channels, format,
+                                  substreams, interleave, cur_offset, clip)) {
+                break;
+            }
             // An entry is 48 bytes, ending in its end marker, but one can carry
             // more key/value pairs before it (common.bnk's 1438th: the
             // starfighters' cannons and the rest after it were lost).
             size_t end = pos + 44;
+            uint32_t alias = 0;
             while (end + 4 <= info.size() && read_u32(info.data() + end) != HASH_ENTRY_END && end < pos + 44 + 64) {
+                if (end + 8 <= info.size() && read_u32(info.data() + end) == HASH_ALIAS) {
+                    alias = read_u32(info.data() + end + 4);
+                }
                 end += 8;
             }
             if (end + 4 > info.size() || read_u32(info.data() + end) != HASH_ENTRY_END) {
                 break;
             }
+            // An alias takes no room in the data: the entries after it start
+            // where it would have (counted in, it put the 129 after
+            // common.bnk's alias 79,338 bytes late, each playing the end of
+            // itself and the start of the next: the starfighters' cannons,
+            // torpedoes and engines, bug report 217).
+            if (alias != 0) {
+                cur_offset = at;
+                aliases.emplace_back(clip, alias);
+            } else {
+                in_bank.try_emplace(clip.sample_hash, clip);
+                add(clip);
+            }
             pos = end + 4;
+        }
+        for (const auto& [entry, target] : aliases) {
+            if (const auto it = in_bank.find(target); it != in_bank.end()) {
+                SoundClipRef clip = it->second;
+                clip.sample_hash = entry.sample_hash;
+                add(clip);
+            }
         }
     };
 

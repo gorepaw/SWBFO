@@ -5,6 +5,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -229,6 +231,62 @@ void test_library_bank_stream_and_inherit() {
     std::filesystem::remove(lvl_path);
 }
 
+// A bank entry with an Alias plays another sample's data and has none of its
+// own (common.bnk's 1438th): the entries after it start where it would have
+// (bug report 217: counted in, the 129 after common.bnk's played the wrong
+// stretch of the bank, the starfighters' cannons among them).
+void test_alias_takes_no_data() {
+    const auto check = [](bool ok, const char* what) {
+        if (!ok) throw std::runtime_error(std::string("alias: ") + what);
+    };
+    const uint32_t first = sound_name_hash("alias_test_first");
+    const uint32_t alias = sound_name_hash("alias_test_alias");
+    const uint32_t last = sound_name_hash("alias_test_last");
+    const auto entry = [](std::vector<uint8_t>& info, uint32_t hash, uint32_t bytes, uint32_t aliased) {
+        push_u32(info, 0x96e382a7u);  // entry start
+        push_u32(info, 0x37386ae0u); push_u32(info, hash);
+        push_u32(info, 0x2fb31c01u); push_u32(info, 22050);
+        push_u32(info, 0x23a0d95cu); push_u32(info, bytes);
+        push_u32(info, 0x1d48feefu); push_u32(info, bytes / 2);
+        push_u32(info, 0x809608b6u); push_u32(info, 0);
+        if (aliased != 0) {
+            push_u32(info, sound_name_hash("Alias")); push_u32(info, aliased);
+        }
+        push_u32(info, 0x2e789fb4u);  // entry end
+    };
+    std::vector<uint8_t> info;
+    push_u32(info, sound_name_hash("Name")); push_u32(info, sound_name_hash("alias_bank"));
+    push_u32(info, sound_name_hash("Format")); push_u32(info, 2);
+    push_u32(info, 0x8ebf7143u);  // end marker
+    entry(info, first, 4, 0);
+    entry(info, alias, 4, first);  // (its Size is its sample's)
+    entry(info, last, 4, 0);
+    std::vector<uint8_t> data_pay;
+    for (int16_t s : {int16_t(11), int16_t(22), int16_t(33), int16_t(44)}) {
+        push_i16(data_pay, s);
+    }
+    std::vector<uint8_t> inner;
+    append(inner, make_chunk(0x0fb40705u, info));
+    append(inner, make_chunk(0xd872e2a5u, data_pay));
+    const auto lvl_path = std::filesystem::path("swbfo_sound_alias_test.lvl");
+    {
+        std::ofstream out(lvl_path, std::ios::binary);
+        const auto full = make_chunk_str("ucfb", make_chunk(0x5e262256u, make_chunk(0x9a644d15u, inner)));
+        out.write(reinterpret_cast<const char*>(full.data()), std::streamsize(full.size()));
+    }
+    SoundLibrary lib;
+    lib.add_file(lvl_path);
+    check(lib.sample_count() == 3, "three samples");
+    const SoundClipRef* a = lib.find_sample(first);
+    const SoundClipRef* b = lib.find_sample(alias);
+    const SoundClipRef* c = lib.find_sample(last);
+    check(a && b && c, "all found");
+    check(decode_clip(*a) == std::vector<int16_t>{11, 22}, "the first plays its own");
+    check(decode_clip(*b) == std::vector<int16_t>{11, 22}, "the alias plays its sample's");
+    check(decode_clip(*c) == std::vector<int16_t>{33, 44}, "the one after the alias starts where it would have");
+    std::filesystem::remove(lvl_path);
+}
+
 } // namespace
 
 #include <iostream>
@@ -238,6 +296,7 @@ int main() {
         test_hashes();
         test_adpcm_and_wav();
         test_library_bank_stream_and_inherit();
+        test_alias_takes_no_data();
     } catch (const std::exception& e) {
         std::cerr << "sound_test exception: " << e.what() << "\n";
         return 1;

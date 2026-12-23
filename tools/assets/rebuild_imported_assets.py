@@ -794,9 +794,18 @@ def run(steps, log_dir):
 # for the music player and its jukebox (game/audio/music_catalog.gd).
 # bf2tool export-hud 4: capture the flag's flags, Battlefront's own: each
 # side's pole, standing and carried, and their cloth banners (bug report 104).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 6, "bf2tool export-vehicle": 11, "bf2tool export-effects": 7,
-                   "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 4,
-                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 5, "swgtool": 1,
+# bf2tool export-audio 6: a sample bank's Alias entry (common.bnk's one)
+# takes no room in its data: counted in, the 129 samples after it each
+# played the wrong stretch of the bank (the starfighters' cannons, torpedoes
+# and engines, blast doors: bug report 217). Chainguns' BarrelSound, and the
+# sounds every side's and space map's ODFs name (the turrets' guns).
+# bf2tool export-vehicle 12, export-weapon 6, export-loadout 6: a chaingun's
+# fire sound is its BarrelSound (the tri-fighter's cannon, the Hailfire's,
+# the AT-TE's rear gun, the Z-6's fired with a rifle's sound: bug report
+# 217).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 12, "bf2tool export-effects": 7,
+                   "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
+                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 6, "swgtool": 1,
                    "swgtool export-city": 18, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 4, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}

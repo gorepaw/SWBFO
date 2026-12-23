@@ -30,6 +30,10 @@ const FALLBACK_SUFFIXES := [
 			"rep_weap_fly_gunship_cannon_fire"]],
 	["_engine_parameterized", ["all_fly_snowspeeder_engine_parameterized", "all_fly_gunship_engine_parameterized",
 			"rep_fly_gunship_engine_parameterized", "imp_fly_tiefighter_engine_parameterized"]],
+	# Battlefront II's banks have no sample for this one (the gunships' and
+	# the troop transport's guided rockets, their gunner's): a flyer's guided
+	# rocket launching, the same ordnance (bug report 217).
+	["com_weap_rocket_launcher_fire", ["imp_weap_fly_guided_rocket_fire"]],
 ]
 
 var _root: Node

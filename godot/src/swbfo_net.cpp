@@ -2598,6 +2598,24 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
             thrusts.push_back(e);
         }
         entry["thrusts"] = thrusts;
+        // Its guns, each seat's (0: the driver's), with the sound each fires
+        // with (bug report 217: tests/vehicle_sounds_test.gd).
+        godot::Array guns;
+        const auto add_guns = [&guns](const core::Loadout& loadout, int seat) {
+            for (const auto& w : loadout.weapons) {
+                if (!w) continue;
+                godot::Dictionary e;
+                e["seat"] = int64_t(seat);
+                e["name"] = godot::String::utf8(w->name.c_str());
+                e["fire_sound"] = godot::String::utf8(w->fire_sound.c_str());
+                guns.push_back(e);
+            }
+        };
+        add_guns(v.loadout, 0);
+        for (size_t s = 0; s < v.seats.size(); ++s) {
+            add_guns(v.seats[s].loadout, int(s + 1));
+        }
+        entry["guns"] = guns;
         godot::Array spawn_points;
         for (const core::Vec3& p : v.spawn_points) {
             spawn_points.push_back(to_godot(p));

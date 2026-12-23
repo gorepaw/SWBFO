@@ -481,6 +481,14 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
     if (fire_sound.empty()) {
         fire_sound = first_token(weapon.get("FireLoopSound").value_or(""));
     }
+    // A chaingun's (com_weap_veh_chaingun's, com_weap_veh_fly_chaingun's and
+    // their children: the tri-fighter's cannon, the Hailfire's, the troop
+    // transport's turret, the AT-TE's rear gun, the space maps' chaingun
+    // turrets; the Z-6's) is its BarrelSound (its WarmUpSound spins it up).
+    // Without it they fired with a rifle's sound (bug report 217).
+    if (fire_sound.empty()) {
+        fire_sound = first_token(weapon.get("BarrelSound").value_or(""));
+    }
     if (!fire_sound.empty()) {
         out << "FireSound = " << fire_sound << "\n";
     }
@@ -4170,15 +4178,28 @@ int cmd_export_audio(const std::vector<std::string>& args) {
         }
     }
 
-    // Collect sound names referenced by ODFs in ingame.lvl and side/*.lvl.
+    // Collect sound names referenced by ODFs in ingame.lvl, every side/*.lvl
+    // and the space maps' levels: the turrets (side/tur.lvl) and the space
+    // ships' turrets (spa/spa*.lvl) are exported as vehicles too, and their
+    // guns were silent while only the four armies' sides were read (bug
+    // report 217).
     std::set<std::string> names;
     {
         OdfLibrary odfs;
         std::vector<std::filesystem::path> lvl_files{lvl_dir / "ingame.lvl"};
-        for (const char* side : {"imp", "all", "rep", "cis"}) {
-            if (const auto p = lvl_dir / "side" / (std::string(side) + ".lvl"); std::filesystem::exists(p)) {
-                lvl_files.push_back(p);
+        for (const char* folder : {"side", "spa"}) {
+            const std::filesystem::path dir = lvl_dir / folder;
+            if (!std::filesystem::exists(dir)) {
+                continue;
             }
+            std::vector<std::filesystem::path> found;
+            for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+                if (entry.is_regular_file() && lowercase(entry.path().extension().string()) == ".lvl") {
+                    found.push_back(entry.path());
+                }
+            }
+            std::sort(found.begin(), found.end());
+            lvl_files.insert(lvl_files.end(), found.begin(), found.end());
         }
         for (const auto& file : lvl_files) {
             if (std::filesystem::exists(file)) {
@@ -4189,10 +4210,10 @@ int cmd_export_audio(const std::vector<std::string>& args) {
         for (const OdfClass& odf : odfs.all()) {
             const OdfClass resolved = odfs.resolve(odf.type);
             for (const char* key : {"FireSound", "FireEmptySound", "ReloadSound", "OverheatSound", "OverheatStopSound",
-                                    "WeaponChangeSound", "ChangeModeSound", "FireLoopSound", "OrdnanceSound",
-                                    "CollisionOtherSound", "SoundProperty", "PowerupSound", "HurtSound", "DeathSound",
-                                    "OpenSound", "CloseSound", "EngineSound", "TurnOnSound", "TurnOffSound",
-                                    "SkidSound", "BoostSound", "FootstepSound"}) {
+                                    "WeaponChangeSound", "ChangeModeSound", "FireLoopSound", "BarrelSound",
+                                    "OrdnanceSound", "CollisionOtherSound", "SoundProperty", "PowerupSound",
+                                    "HurtSound", "DeathSound", "OpenSound", "CloseSound", "EngineSound", "TurnOnSound",
+                                    "TurnOffSound", "SkidSound", "BoostSound", "FootstepSound"}) {
                 if (const auto v = resolved.get(key)) {
                     const std::string tok = lowercase(first_token(*v));
                     if (!tok.empty()) {
@@ -4305,7 +4326,17 @@ int cmd_export_audio(const std::vector<std::string>& args) {
     std::ofstream json(out_dir / "sounds.json", std::ios::binary);
     json << "{\n  \"sounds\": {\n";
     size_t resolved_count = 0;
+    // The names nothing was written for (a name each iteration checks for the
+    // one before it, as every way out of one is a continue).
+    std::vector<std::string> unresolved;
+    const std::string* previous = nullptr;
+    size_t count_before = 0;
     for (const std::string& name : names) {
+        if (previous && resolved_count == count_before) {
+            unresolved.push_back(*previous);
+        }
+        previous = &name;
+        count_before = resolved_count;
         // An engine: its SoundLayered's loops, each with the graphs that set
         // its pitch and gain from the vehicle's state.
         if (const SoundParameterized* engine = library.find_parameterized(sound_name_hash(name))) {
@@ -4430,9 +4461,19 @@ int cmd_export_audio(const std::vector<std::string>& args) {
         json << "]}";
     }
     json << "\n  }\n}\n";
+    if (previous && resolved_count == count_before) {
+        unresolved.push_back(*previous);
+    }
 
     std::cout << std::format("{} sounds ({} sfx, {} vo, {} music, {:.1f} MB)\n", resolved_count, sfx_count, vo_count,
                              music_count, double(total_bytes) / (1024.0 * 1024.0));
+    if (!unresolved.empty()) {
+        std::cout << unresolved.size() << " named sounds have none in the banks:";
+        for (const std::string& name : unresolved) {
+            std::cout << " " << name;
+        }
+        std::cout << "\n";
+    }
     return 0;
 }
 
