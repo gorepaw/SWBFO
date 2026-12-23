@@ -5,7 +5,7 @@
 #    Pass), then the invite (Need's key accepts, Pass's declines; Greed's
 #    leaves it be).
 # 3. Drawn without errors: members (here with health, dead, elsewhere,
-#    offline), rolls waiting and answered, an invite.
+#    offline), rolls waiting and answered (one with augment sockets), an invite.
 # Pass a path as the first user argument to save a screenshot.
 extends SceneTree
 
@@ -77,7 +77,8 @@ func _initialize() -> void:
 		"invite_from": "",
 		"rolls": [
 			{"id": 9, "def_id": "wp_rifle_e11", "grade": 2, "mark": 3, "seconds_left": 41.0, "choice": "", "from": "Womp Rat"},
-			{"id": 7, "def_id": "wp_rifle_e11", "grade": 3, "mark": 3, "seconds_left": 12.0, "choice": "", "from": "Krayt"},
+			{"id": 7, "def_id": "wp_rifle_e11", "grade": 3, "mark": 3, "sockets": 2, "seconds_left": 12.0, "choice": "",
+					"from": "Krayt"},
 			{"id": 5, "def_id": "wp_rifle_e11", "grade": 1, "mark": 0, "seconds_left": 30.0, "choice": "greed", "from": "Rat"},
 		],
 	}

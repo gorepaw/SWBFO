@@ -10,7 +10,7 @@ signal loot_taken(corpse_entity: int, slot: int)
 signal corpse_harvested(corpse_entity: int)
 signal closed
 
-var corpse: Dictionary = {}  # {entity_id, name, position, items: [{slot, def_id, grade, mark}]}
+var corpse: Dictionary = {}  # {entity_id, name, position, items: [{slot, def_id, grade, mark, sockets}]}
 var catalog: Array = []
 var store: Object = null
 var feedback := ""
@@ -101,6 +101,10 @@ func _paint() -> void:
 				sub = "Supply  |  +%d HP" % roundi(float(def.get("heal_amount", 0.0)))
 			else:
 				sub = kind.replace("_", " ").capitalize() + ("  |  " + grade_label if grade_label != "" else "")
+			# Gear that dropped with augment sockets (docs/AUGMENTS.md).
+			var sockets_text := ItemTooltip.socket_count_text(int(entry.get("sockets", 0)))
+			if sockets_text != "":
+				sub += "  |  " + sockets_text
 			text("gamefont_tiny", sub, Vector2(x + 12 * u, ry + 21 * u), "Left", DIM)
 			var slot := int(entry.get("slot", 0))
 			button(Rect2(box.end.x - 108 * u, ry + 5 * u, 80 * u, 28 * u), "Take", "take:%d" % slot)
@@ -117,7 +121,8 @@ func _paint() -> void:
 		var hdid := str(_hover_entry.get("def_id", ""))
 		var hdef: Dictionary = _def_by_id.get(hdid, {})
 		var hinst := {"def_id": hdid, "grade": int(_hover_entry.get("grade", 1)),
-				"mark": int(_hover_entry.get("mark", 0))}
+				"mark": int(_hover_entry.get("mark", 0)),
+				"color_json": ItemTooltip.sockets_json(int(_hover_entry.get("sockets", 0)))}
 		var lines := ItemTooltip.build_lines(hdef, hinst, store)
 		ItemTooltip.draw(self, _mouse_pos, ItemTooltip.item_name(hdef, hinst), lines, ItemTooltip.name_color(hdef, hinst))
 

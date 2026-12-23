@@ -57,6 +57,17 @@ static func slot_label(slot: String) -> String:
 	return slot.replace("_", " ").capitalize()
 
 
+## A drop's empty augment sockets in a loot list ("2 sockets"; "" for none),
+## and the color_json they make for its tooltip (core sockets_json):
+## docs/AUGMENTS.md.
+static func socket_count_text(sockets: int) -> String:
+	return "" if sockets <= 0 else "%d socket%s" % [sockets, "" if sockets == 1 else "s"]
+
+
+static func sockets_json(sockets: int) -> String:
+	return "{}" if sockets <= 0 else JSON.stringify({"sockets": str(mini(sockets, 3))})
+
+
 # The word on an item's inventory button, for what using it does (bug report
 # 173). Every button and tooltip that names the action asks here. An item's own
 # `UseLabel =` (its def's "use_label") wins; else it comes from what the use

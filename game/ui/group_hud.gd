@@ -215,6 +215,10 @@ func _paint_prompts() -> void:
 			var tone: Color = NEED if chosen == "need" else (GREED if chosen == "greed" else DIM)
 			text("gamefont_tiny", "You chose %s: waiting on the others" % chosen.capitalize(),
 					Vector2(x, box.position.y + 24 * u), "Left", tone, 0.9)
+		# Its augment sockets, if it dropped with any (docs/AUGMENTS.md).
+		var sockets_text := ItemTooltip.socket_count_text(int(p.get("sockets", 0)))
+		if sockets_text != "":
+			text("gamefont_tiny", sockets_text, Vector2(box.end.x - 10 * u, box.position.y + 24 * u), "Right", ACCENT, 0.9)
 		var left := clampf(float(p.get("seconds_left", 0.0)) / ROLL_SECONDS, 0.0, 1.0)
 		var bar := Rect2(box.position.x + 6 * u, box.end.y - 7 * u, box.size.x - 12 * u, 3 * u)
 		draw_rect(bar, Color(0, 0, 0, 0.6))

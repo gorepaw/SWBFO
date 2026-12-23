@@ -586,6 +586,7 @@ godot::Array SwbfoClient::get_corpses() const {
                 idict["def_id"] = godot::String::utf8(it.def_id.c_str());
                 idict["grade"] = int64_t(it.grade);
                 idict["mark"] = int64_t(it.mark);
+                idict["sockets"] = int64_t(it.sockets);  // (docs/AUGMENTS.md)
                 items.push_back(idict);
             }
             entry["items"] = items;
@@ -838,6 +839,7 @@ godot::Dictionary SwbfoClient::get_group() const {
         entry["def_id"] = godot::String::utf8(r.item.def_id.c_str());
         entry["grade"] = int64_t(r.item.grade);
         entry["mark"] = int64_t(r.item.mark);
+        entry["sockets"] = int64_t(r.item.sockets);  // (docs/AUGMENTS.md)
         entry["seconds_left"] = std::max(0.0, double(r.seconds_left) - age);
         entry["choice"] = choices[std::min<size_t>(r.choice, 3)];
         entry["from"] = godot::String::utf8(r.from.c_str());

@@ -1,8 +1,10 @@
 # Checks fitting an augment from the inventory (docs/AUGMENTS.md):
 # game/ui/inventory_screen.gd's Fit Augment, the tooltip's sockets line
 # (ItemTooltip.socket_text) and the workbench's socket odds line
-# (WorkbenchScreen.socket_odds_text).
-# 1. The two text helpers.
+# (WorkbenchScreen.socket_odds_text), and a drop's sockets in the loot window
+# and group rolls (ItemTooltip.socket_count_text, sockets_json).
+# 1. The text helpers, and a dropped rifle's tooltip as the loot window asks
+#    for it: its sockets, empty.
 # 2. The flow, as clicks: Fit Augment on an augment shows only what it fits
 #    with sockets (not armor, not a rifle without sockets); an item picked
 #    asks for a socket; an empty one fits at once, a filled one asks first
@@ -104,6 +106,17 @@ func _check_text() -> String:
 	t = WorkbenchScreen.socket_odds_text(PackedFloat64Array([0.494, 0.081, 0.225, 0.2]))
 	if t != "Sockets: 1 8.1%, 2 23%, 3 20%":
 		return "socket_odds_text at full focus: \"%s\"" % t
+	if ItemTooltip.socket_count_text(0) != "" or ItemTooltip.socket_count_text(1) != "1 socket" \
+			or ItemTooltip.socket_count_text(2) != "2 sockets":
+		return "socket_count_text: \"%s\", \"%s\"" % [ItemTooltip.socket_count_text(1), ItemTooltip.socket_count_text(2)]
+	if ItemTooltip.sockets_json(0) != "{}":
+		return "sockets_json(0): %s" % ItemTooltip.sockets_json(0)
+	var drop := {"def_id": "wp_rifle_e11", "grade": 1, "mark": 0, "color_json": ItemTooltip.sockets_json(2)}
+	var seen := false
+	for line: Dictionary in ItemTooltip.build_lines(CATALOG[2], drop, StubStore.new()):
+		seen = seen or str(line.get("text", "")) == "Augments: empty, empty"
+	if not seen:
+		return "a dropped rifle with 2 sockets (%s): its tooltip doesn't say \"Augments: empty, empty\"" % drop["color_json"]
 	if not InventoryScreen.is_augment(CATALOG[0]) or InventoryScreen.is_augment(CATALOG[1]) \
 			or InventoryScreen.is_augment(CATALOG[2]):
 		return "is_augment: a Heat Sink is one; a Stim Additive and a rifle aren't"
