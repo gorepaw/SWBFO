@@ -196,34 +196,47 @@ A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its g
 - **Odds:** `CraftingBook::grade_odds` places the roll's center from Flawed (0) to Exceptional (3), and spreads it as a bell (0.75 wide). The center starts at 0.3 and goes up with:
   - **materials:** +1.2 × their score, 0 to 1 (their stats, as the schematic weighs them)
   - **crafter level:** +0.6 from level 1 to 100, and +0.15 for each Experimentation perk ([Perks](PERKS.md#gathering-and-crafting)); a Masterwork perk doubles the Exceptional odds, and an Armorsmith's Shield Specialist moves a Deflector Shield's odds a grade up (`raise_grade_odds`)
-  - **modules:** +0.2 each, up to 2 (`module_grade_step`; twice that with Gunsmith's Modules)
+  - **modules:** +0.2 each, up to 2 (`module_grade_step`), on what still takes them (not gear: Augments, below)
   - **Experimentation Focus:** +0.8 at 100%
 
-  A level-1 crafter on average materials makes mostly Standard (about 26% Flawed, 54% Standard, 19% Fine, 1% Exceptional). A master on great materials with two modules and full focus makes mostly Exceptional. The workbench shows the four odds.
-- **Experimentation Focus costs materials:** 0 to 100% in steps of 10, multiplying every slot's amount by up to 10 (`focus_material_mult`: 1 + 9 × focus; half the extra with Focused Experimentation, `focus_cost`), on top of the mark's (`craft_material_amount`). It starts at 0. It does nothing, and costs nothing, on an output without a grade.
-- **Batches:** each item rolls its own grade. The notice lists them ("Crafted 3x ... (1 Exceptional, 2 Fine)").
+  A level-1 crafter on average materials makes mostly Standard (about 26% Flawed, 54% Standard, 19% Fine, 1% Exceptional). The workbench shows the four odds.
+- **Gear (2026-12-22, [AUGMENTS.md](AUGMENTS.md)):** a weapon, armor piece or Deflector Shield rolls Exceptional on its own first: (0.4% + 1.2% × q) × Masterwork's 2 × √(focus's materials multiplier), at most 50%, where q = 0.7 × materials + 0.3 × level + the perks' and station's grade bonus (`gear_exceptional_base`, `gear_exceptional_step`). That's 0.8% for a new crafter to 3.5% for a master on the best materials with Masterwork, at no focus; x3.2 at full focus. Flawed, Standard and Fine share the rest on the bell above over three grades, its center stopped at 1.8 (`gear_center_cap`), so Fine tops out near 59%. Shield Specialist's grade up moves Standard and Fine up together and leaves Exceptional alone. Before, a master made 45 to 61% Exceptional at no focus and all of it at full focus.
+- **Experimentation Focus costs materials:** 0 to 100% in steps of 10, multiplying every slot's amount by up to 10 (`focus_material_mult`: 1 + 9 × focus; half the extra with Focused Experimentation, `focus_cost`), on top of the mark's (`craft_material_amount`). It starts at 0. It does nothing, and costs nothing, on an output without a grade. On gear it buys Exceptional x√m and the socket odds (Augments, below): plain crafts are the quickest way to a plain purple, full focus the cheapest way to 3 sockets. A craft's experience is multiplied by the materials multiplier it actually used, so experience per material is the same at any focus ([XP balance](XP_BALANCE.md)).
+- **Batches:** each item rolls its own grade. The notice lists them ("Crafted 3x ... (1 Exceptional, 2 Fine)"), and the gear that rolled sockets ("; 1 with 2 sockets").
+- **Its maker:** a crafted item that isn't a stack carries its crafter's character id (`"crafter"` in its `color_json`).
 
-## Modules ✅
+## Augments and modules ✅
 
-Crafted into an item at the workbench: up to its schematic's module slots (0 to 2). Each module betters the grade odds (Grades, above). One with a `ModuleFor` also tunes the item: something better for something worse, within the item's budget. The owned copy lists its modules in its `color_json` (`"mods"`), and `ItemCatalog::tuned` applies them wherever its stats are worked out (loadouts, tooltips).
+**Augments** (2026-12-22, [AUGMENTS.md](AUGMENTS.md)) go in gear's sockets. A crafted weapon, armor piece or Deflector Shield rolls 0 to 3 sockets apart from its grade: with m = 1 + 9 × focus, at least 1 = 16% × m^0.5, at least 2 = 6% × m^0.85, at least 3 = 1% × m^1.3 (`socket_odds`). That's 10 / 5 / 1% for 1 / 2 / 3 at no focus and 8 / 22.5 / 20% at full. The odds follow the focus percentage, not the materials paid, and not level or materials. Socket Craft (Weaponsmith, Armorsmith 45) gives a 15% chance of one more. Loot drops roll at half the no-focus odds (`loot_socket_share`); quartermasters' gear and quest rewards have none. A factory's gear rolls at its preset's focus. The item keeps its count in `color_json` (`"sockets"`).
 
-| Module | Fits | Tuning | Crafter |
+- **Fitting** (`CraftRequest::fit_augment`): from the inventory, out of combat, anywhere, by anyone. An augment that doesn't fit is refused. Fitting over a filled socket destroys the augment that was there.
+- **Worth:** each keeps its tradeoff, and each filled socket adds 2.5% to what the item's grade scales (`augment_socket_bonus`: damage and healing; health, resistances, shield capacity and recharge). Three filled are almost a grade (7.5% against 8%).
+- **Duplicates fit:** three Heat Sinks, say.
+- **Gear crafted before** keeps its modules as filled sockets (its socket count is how many it has, `item_sockets`).
+
+**Modules** are crafted into everything else at the workbench: up to its schematic's module slots. Each betters the grade odds (Grades, above). Gear schematics have none. The owned copy lists its augments or modules in its `color_json` (`"mods"`, in socket order), and `ItemCatalog::tuned` applies them wherever its stats are worked out (loadouts, tooltips).
+
+| Augment or module | Fits | Tuning | Crafter |
 |---|---|---|---|
 | Precision Barrel | ranged weapons | spread x0.85, rate of fire x0.94 | Weaponsmith |
 | Heat Sink | ranged weapons | net heat a shot x0.8 (25% more shots before it overheats, within the 1.5x cap: WEAPONS.md, Heat), damage x0.935 | Weaponsmith |
 | Extended Power Cell | ranged weapons | clip x1.3 (a rifle, carbine, sniper rifle or shotgun on heat: 30% more shots before it overheats), reload x1.15 (a gun on heat: an overheat takes 15% longer to clear, WEAPONS.md, Heat), damage x0.98 | Weaponsmith |
 | Weighted Blade | melee weapons | damage x1.05, swings x0.95 | Weaponsmith |
+| Balanced Hilt | melee weapons | swings x1.05, damage x0.95 | Weaponsmith (15) |
+| Honed Edge | melee weapons | critical chance +8 points, damage x0.96 | Weaponsmith (25) |
 | Reinforced Armor Plating | armor | a quarter of the typed resistance to ballistic and melee | Armorsmith |
 | Blast Padding | armor | a quarter to explosive | Armorsmith |
 | Ballistic Armor-Weave Lining | armor | a quarter to laser and electro | Tailor |
 | Organic Armor Tissue | armor | a quarter to bio | Bio-Engineer |
 | Capacitor Bank | Deflector Shields | capacity x1.15, recharge x0.85 | Armorsmith |
+| Rapid Regulator | Deflector Shields | recharge x1.15, capacity x0.87 | Armorsmith (30) |
+| Quick-Start Emitter | Deflector Shields | recharge delay x0.8, capacity x0.9 | Armorsmith (35) |
 | Stim Additive | anything (medicine and food) | nothing yet: medicine has no grade | Bio-Engineer |
 
 **Budget:**
 
-- **Weapons:** a weapon module never raises a weapon's sidegrade score ([WEAPONS.md](WEAPONS.md), Balance), alone or paired. `crafting_test` checks every weapon against every pair.
-- **Armor:** an armor module moves typed resistance but leaves the class budget whole (`module_resist_share`).
+- **Weapons:** weapon augments never raise a weapon's sidegrade score ([WEAPONS.md](WEAPONS.md), Balance), one, two or three, the same one again too (the socket bonus is on top, as a grade's is). `crafting_test` checks every weapon against every three.
+- **Armor:** an armor augment moves a quarter of the typed resistance but leaves the class budget whole (`module_resist_share`; three move three quarters).
 
 A module that doesn't fit the schematic's output is refused, not wasted.
 

@@ -206,6 +206,23 @@ int main() {
         CHECK(catalog.resolve_gear(psg, ItemGrade::standard, 0).modifiers.size() == 3);  // (Mk 0: none)
         const Gear g_light = catalog.resolve_gear(psg, ItemGrade::exceptional, 10, false, 460);
         CHECK(g_light.modifiers.size() == 4 && near(g_light.modifiers[3].add, 1.16 * 0.3 * 460));
+        // Filled augment sockets (docs/AUGMENTS.md): 2.5% each on what its
+        // grade scales: a shield's capacity, recharge and Mk health, a gun's
+        // damage (not its heat).
+        ItemDef psg2 = psg;
+        psg2.socket_bonus = 2 * augment_socket_bonus;
+        const Gear g2 = catalog.resolve_gear(psg2, ItemGrade::standard, 10);
+        CHECK(g2.modifiers.size() == 4 && near(g2.modifiers[0].add, 200 * 1.05) && near(g2.modifiers[1].add, 40 * 1.05) &&
+              near(g2.modifiers[3].add, 150 * 1.05));
+        const ItemDef* e11 = catalog.find("wp_rifle_e11");
+        CHECK(e11 != nullptr);
+        if (e11 != nullptr) {
+            ItemDef e11_three = *e11;
+            e11_three.socket_bonus = 3 * augment_socket_bonus;
+            const WeaponDef plain = catalog.resolve_weapon(*e11, ItemGrade::fine, 2);
+            const WeaponDef three = catalog.resolve_weapon(e11_three, ItemGrade::fine, 2);
+            CHECK(near(three.damage, plain.damage * 1.075) && near(three.heat_per_shot, plain.heat_per_shot));
+        }
     }
 
     // Whole kits (bug report 204, docs/GEAR_SCALING.md): every Standard kit

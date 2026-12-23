@@ -1436,6 +1436,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
                 rolled.items.push_back(std::move(*bp));
             }
             settle_loot(*catalog, rolled);
+            roll_loot_sockets(*catalog, rolled, loot_rng_);  // (docs/AUGMENTS.md)
         }
         // At most its table's MostItems in all, the rarer kept (bug report 150).
         if (const LootTable* table = config_.loot_tables.find(table_id)) cap_loot(rolled, table->most_items);
@@ -1450,7 +1451,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             entries.reserve(rolled.items.size());
             for (size_t i = 0; i < rolled.items.size() && i < 250; ++i) {
                 entries.push_back({uint8_t(i), rolled.items[i].def_id, rolled.items[i].grade,
-                                   uint8_t(rolled.items[i].mark)});
+                                   uint8_t(rolled.items[i].mark), uint8_t(rolled.items[i].sockets)});
             }
             server_.drop_loot(npc_entity, party, info->name, info->state.position, std::move(entries));
         }
@@ -1696,7 +1697,10 @@ void Hub::add_people() {
     // A dungeon's container (D2): a roll of its loot table, as a kill's.
     server_.on_roll_loot = [this](const std::string& table, int level) {
         RolledLoot rolled = config_.loot_tables.roll(table, loot_rng_, level);
-        if (const ItemCatalog* catalog = server_.catalog()) settle_loot(*catalog, rolled);
+        if (const ItemCatalog* catalog = server_.catalog()) {
+            settle_loot(*catalog, rolled);
+            roll_loot_sockets(*catalog, rolled, loot_rng_);  // (docs/AUGMENTS.md)
+        }
         return rolled;
     };
 }

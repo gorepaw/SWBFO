@@ -1528,6 +1528,7 @@ struct Encoder {
                 out.put_string(c.items[ii].def_id);
                 out.put(uint8_t(c.items[ii].grade));
                 out.put(c.items[ii].mark);
+                out.put(uint8_t(std::min<int>(c.items[ii].sockets, max_sockets)));
             }
         }
         out.put(uint8_t(m.match.has_value()));
@@ -2580,6 +2581,7 @@ struct Encoder {
             out.put_string(r.item.def_id);
             out.put(uint8_t(r.item.grade));
             out.put(uint8_t(clamp_mark(r.item.mark)));
+            out.put(uint8_t(std::min<int>(r.item.sockets, max_sockets)));
             out.put(r.seconds_left);
             out.put(r.choice);
             out.put_string(r.from);
@@ -3017,6 +3019,7 @@ Message decode(std::span<const uint8_t> packet) {
                 entry.def_id = in.get_string();
                 entry.grade = clamp_grade(in.get<uint8_t>());
                 entry.mark = uint8_t(clamp_mark(in.get<uint8_t>()));
+                entry.sockets = uint8_t(std::min<int>(in.get<uint8_t>(), max_sockets));
                 c.items.push_back(std::move(entry));
             }
             m.corpses.push_back(std::move(c));
@@ -3454,7 +3457,7 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::craft_request: {
         CraftRequest m;
         const uint8_t action = in.get<uint8_t>();
-        if (action > uint8_t(CraftRequest::dye) || action == 3) throw PacketError("bad craft action");
+        if (action > uint8_t(CraftRequest::fit_augment) || action == 3) throw PacketError("bad craft action");
         m.action = CraftRequest::Action(action);
         m.schematic_id = in.get_string();
         const size_t rcount = in.get<uint8_t>();
@@ -4172,6 +4175,7 @@ Message decode(std::span<const uint8_t> packet) {
             r.item.def_id = in.get_string();
             r.item.grade = clamp_grade(in.get<uint8_t>());
             r.item.mark = uint8_t(clamp_mark(in.get<uint8_t>()));
+            r.item.sockets = uint8_t(std::min<int>(in.get<uint8_t>(), max_sockets));
             r.seconds_left = in.get<float>();
             r.choice = in.get<uint8_t>();
             if (r.choice > GroupRequest::pass) throw PacketError("bad roll choice");

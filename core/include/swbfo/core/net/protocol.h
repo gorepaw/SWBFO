@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 149;
+inline constexpr uint16_t protocol_version = 150;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -215,6 +215,7 @@ struct LootItemEntry {
     std::string def_id;
     ItemGrade grade = ItemGrade::standard;
     uint8_t mark = 0;
+    uint8_t sockets = 0;  // augment sockets (docs/AUGMENTS.md), 0..max_sockets
 
     friend bool operator==(const LootItemEntry&, const LootItemEntry&) = default;
 };
@@ -951,7 +952,9 @@ struct GatherRequest {
 // Client -> server: craft item(s), manage recipe presets, or dye.
 struct CraftRequest {
     // (3 was a workbench's work order: they're the artisan terminals' orders now.)
-    enum Action : uint8_t { craft = 0, save_preset = 1, delete_preset = 2, dye = 4 };
+    // fit_augment (docs/AUGMENTS.md): `item_id` the gear, `enhancement_item_ids`
+    // its one augment, `batch_count` the socket (0..2); anywhere, no station.
+    enum Action : uint8_t { craft = 0, save_preset = 1, delete_preset = 2, dye = 4, fit_augment = 5 };
     Action action = craft;
     std::string schematic_id;
     std::vector<std::string> resource_ids;

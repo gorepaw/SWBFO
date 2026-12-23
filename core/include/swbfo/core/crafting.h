@@ -53,6 +53,9 @@ struct SchematicDef {
     std::vector<SchematicSlot> slots;
     std::vector<StatWeight> weights;
     bool marks = false;  // its output takes Mk tiers (item_takes_marks)
+    // Its output rolls augment sockets (item_takes_sockets, docs/AUGMENTS.md):
+    // gear's grade odds (CraftingBook::grade_odds), and no enhancement slots.
+    bool sockets = false;
     // `Blueprint = yes`: hidden and unmakeable until its blueprint is learned
     // (an item with `Teaches = <this id>`, used); otherwise everyone knows it.
     bool blueprint = false;
@@ -71,9 +74,21 @@ bool item_takes_marks(const ItemDef& def);
 // its schematic's), two a craft.
 inline constexpr int lining_specialist_level = 25;
 inline constexpr std::string_view armor_weave_item = "mod_armor_weave";
-// A module's pull on the grade (grade_odds: 0.2 each, two at most); a
-// crafting perk's `module_grade` adds this x that a module.
+// A module's pull on the grade (grade_odds: 0.2 each, two at most). Only what
+// has no augment sockets takes modules at the workbench (docs/AUGMENTS.md);
+// the Gunsmith's and Armorer's Modules perks (each counted twice) became
+// Socket Craft on 2026-12-22.
 inline constexpr double module_grade_step = 0.2;
+// Gear's grades (docs/AUGMENTS.md): Exceptional is its own roll, (base + step
+// x q) x the Masterwork multiplier x sqrt(focus's material multiplier), where
+// q = 0.7 x materials + 0.3 x level (0..1) + the perks' and station's grade
+// bonus: 0.8% for a new crafter on average materials, 3.5% for a master on the
+// best with Masterwork, x3.2 at full focus. Flawed, Standard and Fine share
+// the rest on the bell, its center at most gear_center_cap (Fine about 59%).
+inline constexpr double gear_exceptional_base = 0.004;
+inline constexpr double gear_exceptional_step = 0.012;
+inline constexpr double gear_exceptional_most = 0.5;
+inline constexpr double gear_center_cap = 1.8;
 // (`above`: marks past the level's, a Weaponsmith's Ahead of the Curve.)
 int craft_max_mark(int crafter_level, int above = 0);
 // amount x (1 + per_mark a mark), rounded up (per_mark: 0.25, less with a
@@ -140,13 +155,17 @@ struct ExperimentOdds {
 };
 // The odds `steps` grades better (an Armorsmith's Shield Specialist: Flawed
 // becomes Standard, ..., Fine and Exceptional both Exceptional; a craft never
-// makes Legendary).
-ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps);
+// makes Legendary). `gear` (docs/AUGMENTS.md): Exceptional only ever from its
+// own roll, so Fine stays Fine.
+ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps, bool gear = false);
 
 struct CraftPreview {
     double material_score = 0.5;  // 0..1: its materials' stats, as its schematic weighs them
     double material_mult = 1.0;   // its materials x this, for its focus (focus_material_mult)
     ExperimentOdds odds;
+    // Its odds of 0..3 augment sockets (socket_odds; none but 0 where its
+    // schematic's output takes none).
+    std::array<double, 4> sockets{1.0, 0.0, 0.0, 0.0};
 };
 
 enum class AutoFillMode : uint8_t { best_quality, best_stat, cheapest };
@@ -214,13 +233,17 @@ public:
     // grade_bonus: where the roll centers moves up (a crafting perk's
     // Experimentation: 0.15 each); exceptional_mult: the Exceptional odds
     // times that, the rest scaled to fit (Masterwork: 2).
+    // gear: a weapon's, armor's or a Deflector Shield's (SchematicDef::sockets,
+    // docs/AUGMENTS.md): Exceptional its own small roll (gear_exceptional_*),
+    // which exceptional_mult multiplies, and no modules.
     static ExperimentOdds grade_odds(double material_score, int crafter_level, int enhancement_count, int focus_pct,
-                                     double grade_bonus = 0.0, double exceptional_mult = 1.0);
-    // (focus_scale: focus_material_mult's, for material_mult.)
+                                     double grade_bonus = 0.0, double exceptional_mult = 1.0, bool gear = false);
+    // (focus_scale: focus_material_mult's, for material_mult. socket_extra:
+    // a Socket Craft perk's, socket_odds'.)
     CraftPreview preview_craft(const SchematicDef& schematic, std::span<const std::string> resource_ids,
                                int enhancement_count, int crafter_level, uint8_t focus_pct,
                                double grade_bonus = 0.0, double exceptional_mult = 1.0,
-                               double focus_scale = 1.0) const;
+                               double focus_scale = 1.0, double socket_extra = 0.0) const;
     // A craft's grade for a 0..1 roll (Flawed to Exceptional).
     static ItemGrade roll_craft_grade(const CraftPreview& preview, double unit_roll);
 

@@ -64,6 +64,7 @@ struct RolledLootItem {
     std::string def_id;
     ItemGrade grade = ItemGrade::standard;
     int mark = 0;
+    int sockets = 0;  // augment sockets (roll_loot_sockets, docs/AUGMENTS.md)
 };
 
 struct RolledLoot {
@@ -133,6 +134,10 @@ std::optional<RolledLootItem> roll_jewelry_piece(const ItemCatalog& catalog, int
 // Deflector Shields, clothing) keeps a Mk, and only what's graded when it
 // drops (item_takes_grade, not crafted_grade_only) keeps a grade.
 void settle_loot(const ItemCatalog& catalog, RolledLoot& loot);
+// Dropped gear's augment sockets (docs/AUGMENTS.md): each weapon, armor piece
+// or Deflector Shield that takes them rolls at loot_socket_share of a plain
+// craft's odds (5 / 2.5 / 0.5% for 1 / 2 / 3).
+void roll_loot_sockets(const ItemCatalog& catalog, RolledLoot& loot, uint64_t& rng_state);
 
 // A table's MostItems (`most`; 0 or less: no limit): over it, the last rolled
 // are kept. A roll goes junk, gear, rares, then the hub's own finds, so the

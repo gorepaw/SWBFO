@@ -568,6 +568,17 @@ void GameClient::dye_item(uint64_t item_id, const std::string& dye) {
     }
 }
 
+void GameClient::fit_augment(uint64_t item_id, uint64_t augment_id, int socket) {
+    if (status_ == Status::connected && item_id != 0 && augment_id != 0) {
+        net::CraftRequest req;
+        req.action = net::CraftRequest::fit_augment;
+        req.item_id = item_id;
+        req.enhancement_item_ids = {augment_id};
+        req.batch_count = uint8_t(std::clamp(socket, 0, 2));
+        link_.send(config_.server, net::encode(req));
+    }
+}
+
 void GameClient::save_recipe_preset(const std::string& name, const std::string& schematic_id,
                                     std::vector<std::string> resource_ids, std::vector<std::string> enhancement_defs,
                                     int exp_quality_pct, int mark) {

@@ -393,6 +393,17 @@ func _current_mark(sch: Dictionary) -> int:
 	return top if _mark < 0 else mini(_mark, top)
 
 
+## The workbench's socket odds line: "Sockets: 1 10%, 2 5%, 3 1%" (the
+## odds of exactly 1, 2 and 3; none is the rest).
+static func socket_odds_text(odds: PackedFloat64Array) -> String:
+	var parts := PackedStringArray()
+	for n in range(1, 4):
+		var p := (float(odds[n]) if n < odds.size() else 0.0) * 100.0
+		var shown := str(roundi(p)) if p >= 10.0 or absf(p - roundf(p)) < 0.05 else "%.1f" % p
+		parts.append("%d %s%%" % [n, shown])
+	return "Sockets: " + ", ".join(parts)
+
+
 # Whether a module tunes an item (core module_fits); one for nothing in
 # particular (a medicine's) goes in anything.
 static func _module_fits(module: Dictionary, item: Dictionary) -> bool:
@@ -522,10 +533,13 @@ func _auto_fill(mode: String) -> void:
 
 
 # The unequipped modules that go in the current schematic's output (a
-# droid's: droid modules, and only they).
+# droid's: droid modules, and only they). None for gear: its augments go in
+# its sockets afterwards, from the inventory (docs/AUGMENTS.md).
 func _enhancement_items() -> Array:
 	var eq := _equipped_ids()
 	var sch := _current_schematic()
+	if bool(sch.get("sockets", false)):
+		return []
 	var output: Dictionary = _cat_by_id.get(str(sch.get("output_item", "")), {})
 	var out: Array = []
 	for inst: Dictionary in inventory:
@@ -836,7 +850,14 @@ func _paint_workbench(rect: Rect2) -> void:
 			var part := "%s %d%%" % [ItemGrade.NAMES[g], roundi(float(prev[key]) * 100.0)]
 			text("gamefont_tiny", part, Vector2(ox, ry), "Left", ItemGrade.COLORS[g])
 			ox += art.text_width("gamefont_tiny", part, u) + 10 * u
-		ry += 24 * u
+		ry += 20 * u
+		# Gear's augment sockets, rolled apart from the grade (docs/AUGMENTS.md):
+		# focus raises them, three the most.
+		if bool(prev.get("sockets", false)):
+			text("gamefont_tiny", socket_odds_text(prev.get("socket_odds", PackedFloat64Array())),
+					Vector2(rx, ry), "Left", TEXT)
+			ry += 20 * u
+		ry += 4 * u
 		text("gamefont_tiny", "Experimentation Focus: %d%%" % _exp_quality_pct, Vector2(rx, ry), "Left", TEXT)
 		button(Rect2(rx + 210 * u, ry - 2 * u, 28 * u, 20 * u), "-", "exp:-10", false, false, _exp_quality_pct > 0)
 		button(Rect2(rx + 242 * u, ry - 2 * u, 28 * u, 20 * u), "+", "exp:+10", false, false, _exp_quality_pct < 100)

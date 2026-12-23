@@ -108,6 +108,7 @@ signal dye_requested(item_id: int, dye: String)
 signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int, mark: int)
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
+signal augment_fit_requested(item_id: int, augment_id: int, socket: int)  # docs/AUGMENTS.md
 # A station's Gene Lab egg, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal service_requested(action: int, id: String, amount: int, item_id: int)
@@ -297,6 +298,8 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		close_all_screens())
 	_inv_screen.item_destroyed.connect(func(iid: int) -> void: item_destroyed.emit(iid))
 	_inv_screen.item_salvaged.connect(func(iid: int) -> void: item_salvaged.emit(iid))  # (bug report 191)
+	_inv_screen.augment_fit_requested.connect(func(iid: int, aid: int, socket: int) -> void:
+		augment_fit_requested.emit(iid, aid, socket))
 	_inv_screen.item_used.connect(func(iid: int) -> void: item_used.emit(iid))
 	_inv_screen.deed_used.connect(func(iid: int, structure: String) -> void:
 		close_all_screens()

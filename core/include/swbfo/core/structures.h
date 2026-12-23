@@ -177,6 +177,9 @@ struct FactoryRun {
     int quantity = 1;       // each one's stack (ammunition, kits; 1: a single item)
     bool graded = false;    // rolls a grade (else Standard)
     ExperimentOdds odds;    // its grade odds
+    // Its odds of 0..3 augment sockets (docs/AUGMENTS.md), rolled each craft
+    // and put in its json ("sockets").
+    std::array<double, 4> sockets{1.0, 0.0, 0.0, 0.0};
     double extra = 0;       // a crafting perk's chance a craft makes its copies twice
     std::vector<MaterialStack> materials;  // what a craft takes from its input hopper
     // The modules a craft takes (ItemDef ids, one each; a def twice, two),

@@ -779,6 +779,14 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         return;
     }
 
+    // An augment into a socket (docs/AUGMENTS.md): no station, no profession.
+    if (req.action == net::CraftRequest::fit_augment) {
+        if (!req.enhancement_item_ids.empty()) {
+            fit_augment(client, req.item_id, req.enhancement_item_ids[0], int(req.batch_count));
+        }
+        return;
+    }
+
     // At a station for a profession's work (where the world has stations at all).
     // (The best one's grade: a private station's, docs/HOUSING.md, Part 5.)
     std::optional<double> station_bonus;
@@ -929,25 +937,29 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const CraftPreview preview =
             craft_odds(*sch, *plan, req.resource_ids, int(enh_ids.size()), station_bonus.value_or(0.0));
         std::array<int, item_grade_count> made{};
+        std::array<int, max_sockets + 1> socketed{};
         int extras = 0;
         const bool steady = plan->graded && wears_garb(client, "steady_hands");
         for (int i = 0; i < batch; ++i) {
             ItemGrade grade = plan->graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
             // Steady Hands: a Flawed one made again, once. A Field Workshop's:
-            // no better than Standard (docs/TAILORING.md).
+            // no better than Standard (docs/TAILORING.md), and no sockets.
             if (steady && grade == ItemGrade::flawed) grade = CraftingBook::roll_craft_grade(preview, random_unit());
             if (field) grade = std::min(grade, field_workshop_best);
+            // Its augment sockets, a roll of their own (docs/AUGMENTS.md).
+            const int sockets = plan->sockets && !field ? roll_sockets(preview.sockets, random_unit()) : 0;
             // A crafting perk's chance of one more, of the same grade.
             const int copies =
                 (plan->extra_chance > 0.0 && random_unit() < plan->extra_chance ? 2 : 1) * plan->copies;
             extras += copies - 1;
             for (int c = 0; c < copies; ++c) {
                 ++made[size_t(grade)];
+                ++socketed[size_t(sockets)];
                 if (plan->stacked) {
                     grant_stacked_item(client, *out_def, plan->unit_count, grade);
                 } else {
-                    client.items.push_back(store_->grant_item(
-                        {0, client.character, output_id, grade, "", craft_json(*plan, mods, grade), 1, mark}));
+                    client.items.push_back(store_->grant_item({0, client.character, output_id, grade, "",
+                                                               craft_json(*plan, mods, grade, sockets), 1, mark}));
                 }
             }
         }
@@ -956,7 +968,10 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         client.last_sync_tick = 0;
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
-        const int64_t craft_xp = mark_craft_xp(sch->base_xp, mark) * batch;
+        // (Times what its focus cost in materials: the same experience per
+        // material at any focus, docs/AUGMENTS.md.)
+        const int64_t craft_xp =
+            int64_t(std::llround(double(mark_craft_xp(sch->base_xp, mark) * batch) * plan->focus_xp_mult));
         earn_profession_xp(client, sch->profession, craft_xp);
         // Apprentice's Share (docs/TAILORING.md): group members near who are
         // trained in the craft learn a quarter as much from watching.
@@ -992,6 +1007,15 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             grades += (grades.empty() ? "" : ", ") +
                       (batch + extras > 1 ? std::format("{} {}", made[size_t(g)], name) : std::string(name));
         }
+        // "... (2 Fine, 1 Standard; 1 with 3 sockets, 1 with 1 socket)".
+        std::string sockets_said;
+        for (int n = max_sockets; plan->sockets && n >= 1; --n) {
+            if (socketed[size_t(n)] == 0) continue;
+            const std::string what = std::format("{} socket{}", n, n == 1 ? "" : "s");
+            sockets_said += (sockets_said.empty() ? "" : ", ") +
+                            (batch + extras > 1 ? std::format("{} with {}", socketed[size_t(n)], what) : what);
+        }
+        if (!sockets_said.empty()) grades += (grades.empty() ? "" : "; ") + sockets_said;
         show_action(client, "craft", 0, client.state.position);
         notify(client.entity, std::format("Crafted {}x {}{}", batch + extras,
                                           out_def ? item_display_name(*out_def, mark) : sch->name,
@@ -1060,6 +1084,11 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
     plan.focus = plan.graded ? std::clamp(focus_asked, 0, 100) : 0;
     const double per_mark = std::max(0.0, mark_material_step - bonus("mark_cost"));
     plan.focus_scale = std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0);  // a Focused Experimentation's
+    plan.focus_xp_mult = focus_material_mult(plan.focus, plan.focus_scale);
+    // Gear's augment sockets (docs/AUGMENTS.md): a Socket Craft's one more, sometimes.
+    plan.sockets = sch->sockets && out_def != nullptr && item_takes_sockets(*out_def);
+    plan.socket_extra = plan.sockets ? std::clamp(bonus("socket_extra"), 0.0, 1.0) : 0.0;
+    plan.crafter = client.character;
     if (resources.size() < sch->slots.size()) {
         why = "Fill every material slot first.";
         return std::nullopt;
@@ -1097,7 +1126,6 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
     plan.grade_bonus = bonus("grade") + (speeder_mechanic ? 0.15 : 0.0);
     // (A Research Center city's limits, H8f.)
     if (const CitySpecialization* spec = specialization_at(where, "research_center")) plan.grade_bonus += spec->value;
-    plan.module_grade = bonus("module_grade");
     plan.exceptional_mult = 1.0 + bonus("exceptional");
     // (An Armorsmith's Shield Specialist: a Deflector Shield a grade better.
     // A Shipwright's Test Pilot: a speeder or ship part a grade better.)
@@ -1163,17 +1191,81 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
 CraftPreview GameServer::craft_odds(const SchematicDef& schematic, const CraftPlan& plan,
                                     std::span<const std::string> resources, int modules, double station_bonus) const {
     const int n = std::min(2, modules + (plan.pharmacologist ? 1 : 0));
-    // (A Gunsmith's Modules: each module's pull on the grade counts again.)
-    CraftPreview preview = config_.crafting->preview_craft(
-        schematic, resources, n, plan.level, uint8_t(plan.focus),
-        plan.grade_bonus + station_bonus + module_grade_step * double(n) * plan.module_grade, plan.exceptional_mult,
-        plan.focus_scale);
-    if (plan.raise != 0) preview.odds = raise_grade_odds(preview.odds, plan.raise);
+    CraftPreview preview =
+        config_.crafting->preview_craft(schematic, resources, n, plan.level, uint8_t(plan.focus),
+                                        plan.grade_bonus + station_bonus, plan.exceptional_mult, plan.focus_scale,
+                                        plan.socket_extra);
+    // (Gear's Exceptional stays its own roll: Shield Specialist lifts the rest.)
+    if (plan.raise != 0) preview.odds = raise_grade_odds(preview.odds, plan.raise, schematic.sockets);
     return preview;
 }
 
-std::string GameServer::craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade) const {
+void GameServer::fit_augment(Client& client, uint64_t item_id, uint64_t augment_id, int socket) {
+    if (store_ == nullptr || client.character == 0 || config_.catalog == nullptr || item_id == augment_id) return;
+    const auto find_item = [&](uint64_t id) {
+        return std::find_if(client.items.begin(), client.items.end(), [&](const ItemInstance& inst) { return inst.id == id; });
+    };
+    const auto item = find_item(item_id);
+    const auto augment = find_item(augment_id);
+    if (item == client.items.end() || augment == client.items.end()) return;
+    const ItemDef* def = config_.catalog->find(item->def_id);
+    const ItemDef* adef = config_.catalog->find(augment->def_id);
+    if (def == nullptr || adef == nullptr) return;
+    if (adef->kind != ItemKind::enhancement || adef->module_for.empty() || adef->module_for == "droid") {
+        notify(client.entity, std::format("{} isn't an augment.", adef->display_name));
+        return;
+    }
+    const int sockets = item_takes_sockets(*def) ? item_sockets(*item) : 0;
+    if (sockets == 0) {
+        notify(client.entity, std::format("{} has no augment sockets.", def->display_name));
+        return;
+    }
+    if (!module_fits(*adef, *def)) {
+        notify(client.entity, std::format("{} doesn't fit {}.", adef->display_name, def->display_name));
+        return;
+    }
+    if (socket < 0 || socket >= sockets) return;
+    if (in_combat(client)) {
+        notify(client.entity, "Not in a fight: fitting an augment takes a steady hand.");
+        return;
+    }
+    // Into that socket: an augment already there is destroyed; an empty one
+    // takes it after those fitted (they fill in order).
+    std::vector<std::string> mods = item_modules(*item);
+    std::string destroyed;
+    if (socket < int(mods.size())) {
+        if (const ItemDef* old = config_.catalog->find(mods[size_t(socket)])) destroyed = old->display_name;
+        mods[size_t(socket)] = adef->id;
+    } else {
+        mods.push_back(adef->id);
+    }
+    std::string list;
+    for (const std::string& id : mods) list += (list.empty() ? "" : ",") + id;
+    std::string json = with_item_json_field(item->color_json, "mods", list);
+    json = with_item_json_field(json, "sockets", std::to_string(sockets));
+    if (!store_->update_item_colors(item->id, json)) return;
+    item->color_json = json;
+    // The augment is spent (one of a stack).
+    if (augment->quantity > 1) {
+        --augment->quantity;
+        store_->update_item_quantity(augment->id, augment->quantity);
+    } else {
+        store_->remove_item(augment_id);
+        client.items.erase(augment);
+    }
+    rebuild_client_loadouts(client);
+    ++client.inventory_rev;
+    client.last_sync_tick = 0;
+    notify(client.entity, destroyed.empty()
+                              ? std::format("Fitted {} into {}.", adef->display_name, def->display_name)
+                              : std::format("Fitted {} into {}; the {} in that socket is destroyed.", adef->display_name,
+                                            def->display_name, destroyed));
+}
+
+std::string GameServer::craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade, int sockets) const {
     std::string json = with_item_json_field(plan.json, "mods", mods);
+    if (sockets > 0) json = with_item_json_field(json, "sockets", std::to_string(std::clamp(sockets, 0, max_sockets)));
+    if (plan.crafter != 0) json = with_item_json_field(json, "crafter", std::to_string(plan.crafter));
     if (plan.couture && grade >= ItemGrade::exceptional) json = with_item_json_field(json, "couture", "1");
     if (plan.simmer > 0) json = with_item_json_field(json, "simmer", std::format("{}", 1.0 + plan.simmer));
     if (plan.signature > 0 && grade >= ItemGrade::exceptional) {

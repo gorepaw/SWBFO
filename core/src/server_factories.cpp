@@ -321,8 +321,10 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
         next.copies = std::max(1, plan->copies);
         next.quantity = plan->stacked ? std::max(1, plan->unit_count) : 1;
         next.graded = plan->graded;
-        next.odds =
-            craft_odds(*sch, *plan, preset->resource_ids, int(modules.size()), station_grade_bonus(s.grade)).odds;
+        const CraftPreview odds =
+            craft_odds(*sch, *plan, preset->resource_ids, int(modules.size()), station_grade_bonus(s.grade));
+        next.odds = odds.odds;
+        if (plan->sockets) next.sockets = odds.sockets;  // (docs/AUGMENTS.md)
         next.extra = plan->extra_chance;
         for (const auto& [rid, amt] : plan->materials) next.materials.push_back({rid, amt});
         next.modules = modules;

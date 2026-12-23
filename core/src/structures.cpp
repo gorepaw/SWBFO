@@ -678,7 +678,10 @@ bool factory_craft(PlacedStructure& s, const StructureType& type) {
     // (A perk's twice as many: as many as fit.)
     const int copies = std::min(run.copies * (run.extra > 0 && factory_roll(s.id, run.made, 2) < run.extra ? 2 : 1),
                                 std::max(run.copies, factory_capacity(type, s.grade) - factory_output_count(s)));
-    const std::string& json = grade >= ItemGrade::exceptional && !run.json_top.empty() ? run.json_top : run.json;
+    const std::string& plain = grade >= ItemGrade::exceptional && !run.json_top.empty() ? run.json_top : run.json;
+    // Its augment sockets, a roll of their own (docs/AUGMENTS.md).
+    const int sockets = run.sockets[0] < 1.0 ? roll_sockets(run.sockets, factory_roll(s.id, run.made, 3)) : 0;
+    const std::string json = sockets > 0 ? with_item_json_field(plain, "sockets", std::to_string(sockets)) : plain;
     auto it = std::find_if(s.output.begin(), s.output.end(), [&](const FactoryOutput& o) {
         return o.item == run.item && o.grade == int(grade) && o.mark == run.mark && o.quantity == run.quantity &&
                o.json == json;
@@ -835,6 +838,9 @@ std::string factory_run_text(const FactoryRun& r) {
     put("quantity", std::to_string(r.quantity));
     put("graded", r.graded ? "1" : "0");
     put("odds", std::format("{}\t{}\t{}\t{}", r.odds.flawed, r.odds.standard, r.odds.fine, r.odds.exceptional), true);
+    if (r.sockets[0] < 1.0) {
+        put("sockets", std::format("{}\t{}\t{}\t{}", r.sockets[0], r.sockets[1], r.sockets[2], r.sockets[3]), true);
+    }
     put("extra", std::format("{}", r.extra));
     for (const MaterialStack& m : r.materials) {
         put("material", std::format("{}\t{}", flat(m.resource_id), m.amount), true);
@@ -867,6 +873,8 @@ FactoryRun parse_factory_run(std::string_view text) {
         else if (key == "graded") r.graded = value == "1";
         else if (key == "odds" && f.size() >= 5) {
             r.odds = {number(f[1]), number(f[2]), number(f[3]), number(f[4])};
+        } else if (key == "sockets" && f.size() >= 5) {
+            r.sockets = {number(f[1]), number(f[2]), number(f[3]), number(f[4])};
         } else if (key == "extra") r.extra = number(value);
         else if (key == "material" && f.size() >= 3) r.materials.push_back({value, int64_t(number(f[2]))});
         else if (key == "module" && !value.empty()) r.modules.push_back(value);

@@ -2332,6 +2332,10 @@ void SwbfoClient::dye_item(int64_t item_id, const godot::String& dye) {
     if (client()) client()->dye_item(uint64_t(item_id), to_std(dye));
 }
 
+void SwbfoClient::fit_augment(int64_t item_id, int64_t augment_id, int64_t socket) {
+    if (client()) client()->fit_augment(uint64_t(item_id), uint64_t(augment_id), int(socket));
+}
+
 void SwbfoClient::save_recipe_preset(const godot::String& name, const godot::String& schematic_id,
                                    const godot::PackedStringArray& resource_ids,
                                    const godot::PackedStringArray& enhancement_defs, int64_t exp_quality_pct,
@@ -3920,6 +3924,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("craft_item", "schematic_id", "resource_ids", "enhancement_ids", "exp_quality_pct", "batch_count", "mark"),
                          &SwbfoClient::craft_item, DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("dye_item", "item_id", "dye"), &SwbfoClient::dye_item);
+    ClassDB::bind_method(D_METHOD("fit_augment", "item_id", "augment_id", "socket"), &SwbfoClient::fit_augment);
     ClassDB::bind_method(D_METHOD("save_recipe_preset", "name", "schematic_id", "resource_ids", "enhancement_defs", "exp_quality_pct", "mark"),
                          &SwbfoClient::save_recipe_preset, DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("delete_recipe_preset", "name"), &SwbfoClient::delete_recipe_preset);

@@ -172,11 +172,11 @@ A licence at 1; no buttons. A droid's remains (or a walker's: `mechanical_look` 
 
 | Level | A | B |
 |---|---|---|
-| 1 | **Scrapper**: 15% more per salvage (`yield`) | **Tinkerer**: breaking an item down gives back the modules crafted into it |
+| 1 | **Scrapper**: 15% more per salvage (`yield`) | **Tinkerer**: breaking an item down gives back the modules crafted into it and the augments fitted in it |
 | 25 | **Reclaimer**: breaking down, +15% a Mk, Fine ×1.5, Exceptional ×2 | **Circuit Recovery**: weapons, shields and droid parts give electronics too |
 | 45 | **Spare Parts**: 15% chance of a double haul | **Wreck Missions**: wreck missions pay 50% more (`order_pay`) |
 | 65 | **Wreck Diver**: a wreck in 5 s, 30% more from it | **Seasoned Salvager**: 25% more Salvaging experience |
-| 85 | **Battlefield Scavenger**: droids you kill salvaged where they fall, no channel | **Treasure in the Trash**: one salvage in 10 turns up a crafting module |
+| 85 | **Battlefield Scavenger**: droids you kill salvaged where they fall, no channel | **Treasure in the Trash**: one salvage in 10 turns up a crafting module or augment |
 
 #### Weaponsmith
 
@@ -186,7 +186,7 @@ A licence at 1; no buttons. Artisan terminals take Weaponsmith crafting orders (
 |---|---|---|
 | 1 | **Weapon Experimentation**: better grades (`grade` 0.15) | **Thrifty Gunsmith**: 20% fewer materials (`materials`) |
 | 25 | **Ammo Press**: ammunition and grenades come out doubled (`ammo_batch`) | **Contract Gunsmith**: orders and supply runs pay 50% more (`order_pay`) |
-| 45 | **Gunsmith's Modules**: each module's pull on the grade counts twice (`module_grade`) | **Efficient Tooling**: each Mk takes 15% more materials, not 25% (`mark_cost` 0.1) |
+| 45 | **Socket Craft** (was Gunsmith's Modules, 2026-12-22): a craft that rolls augment sockets has a 15% chance of one more, up to 3 (`socket_extra`, [AUGMENTS.md](AUGMENTS.md)) | **Efficient Tooling**: each Mk takes 15% more materials, not 25% (`mark_cost` 0.1) |
 | 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Production Line**: 25% chance of one more (`extra_item`) |
 | 85 | **Masterwork Weapons**: Exceptional twice as likely (`exceptional`) | **Ahead of the Curve**: one Mk above your level, Mk X from 90 (`mark_above`) |
 
@@ -212,7 +212,7 @@ A licence at 1; no buttons. The same crafting keys as the Weaponsmith's from 45 
 |---|---|---|
 | 1 | **Armor Experimentation**: better grades (`grade` 0.15) | **Thrifty Plating**: 20% fewer materials (`materials`) |
 | 25 | **Shield Specialist**: Deflector Shields come out a grade better, never Legendary (`shield_grade`, `raise_grade_odds`) | **Contract Armorer**: orders and supply runs pay 50% more (`order_pay`) |
-| 45 | **Armorer's Modules**: each module's pull on the grade counts twice (`module_grade`) | **Efficient Forging**: each Mk takes 15% more materials, not 25% (`mark_cost` 0.1) |
+| 45 | **Socket Craft** (was Armorer's Modules, 2026-12-22): a craft that rolls augment sockets has a 15% chance of one more, up to 3 (`socket_extra`, [AUGMENTS.md](AUGMENTS.md)) | **Efficient Forging**: each Mk takes 15% more materials, not 25% (`mark_cost` 0.1) |
 | 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Production Line**: 25% chance of one more (`extra_item`) |
 | 85 | **Masterwork Armor**: Exceptional twice as likely (`exceptional`) | **Ahead of the Curve**: one Mk above your level, Mk X from 90 (`mark_above`) |
 

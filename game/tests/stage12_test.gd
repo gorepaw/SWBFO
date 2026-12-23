@@ -479,9 +479,11 @@ func _droid_bench(bench: Object) -> void:
 	# Back to a new droid: empty bays.
 	bench._on_click("refitpick", Vector2.ZERO)
 	assert(bench._refit == 0 and bench._slot_enhancements == [0, 0, 0])
-	# A weapon's slots take weapon modules, not droid ones.
+	# A weapon takes no modules: it rolls augment sockets, and the Heat Sink
+	# carried goes in one from the inventory (docs/AUGMENTS.md).
 	bench._on_click("sch:sch_wp_rifle_dlt20a", Vector2.ZERO)
+	assert(bool(bench._current_schematic().get("sockets", false)))
 	fits = bench._enhancement_items().map(func(e: Dictionary) -> int: return int(e["inst"]["id"]))
-	assert(fits == [15], "a rifle takes weapon modules: %s" % [fits])
+	assert(fits.is_empty(), "a rifle takes no modules: %s" % [fits])
 	bench._on_click("sch:sch_droid_droideka", Vector2.ZERO)
 	print("droid schematics: OK")

@@ -15,6 +15,7 @@ signal loadout_activated(slot_index: int)
 signal loadout_copied(from_slot: int, to_slot: int)  # every slot of one into another (bug report 187)
 signal item_destroyed(item_id: int)
 signal item_salvaged(item_id: int)
+signal augment_fit_requested(item_id: int, augment_id: int, socket: int)  # docs/AUGMENTS.md
 signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)  # a deed to place (docs/HOUSING.md)
 signal decor_used(item_id: int, def_id: String)  # decor to place in a structure (docs/HOUSING.md, Part 2)
@@ -141,6 +142,14 @@ var copy_popup_rect := Rect2()   # and its chooser, while open
 # green or better one (ItemGrade.salvage_asks); where it was last drawn.
 var _salvage_ask_id := 0
 var salvage_popup_rect := Rect2()
+# Fitting an augment (docs/AUGMENTS.md): the augment being fitted (0: not
+# fitting; the list shows only what it fits that has sockets), the item
+# picked (its sockets asked), and a filled socket picked (asked first: its
+# augment is destroyed; -1 none). Where the chooser was last drawn.
+var _fit_aug_id := 0
+var _fit_item_id := 0
+var _fit_socket := -1
+var fit_popup_rect := Rect2()
 var bottom_line_rects: Array[Rect2] = []  # the left panel's foot lines as last drawn
 # The item tooltip as last drawn (the list's, or an equipped slot's: bug
 # report 203), and its title; empty when none showed
@@ -492,18 +501,105 @@ func _paint_copy_popup(left: Rect2) -> void:
 # Closes the Copy From chooser or Salvage's question if one is open
 # (Escape, or a panel key: it goes before the screen does). True if it was.
 func close_popup() -> bool:
-	if _copy_step == "" and _salvage_ask_id == 0:
+	if _copy_step == "" and _salvage_ask_id == 0 and _fit_aug_id == 0:
 		return false
 	_copy_step = ""
 	_copy_from = -1
 	_salvage_ask_id = 0
+	_stop_fitting()
 	queue_redraw()
 	return true
 
 
-# Whether a chooser or question is open over the screen.
+# Whether a chooser or question is open over the screen. (Picking the item
+# an augment goes in isn't: that's the list.)
 func _popup_open() -> bool:
-	return _copy_step != "" or _salvage_ask_id != 0
+	return _copy_step != "" or _salvage_ask_id != 0 or _fit_item_id != 0
+
+
+func _stop_fitting() -> void:
+	_fit_aug_id = 0
+	_fit_item_id = 0
+	_fit_socket = -1
+
+
+## Whether an item definition is an augment, fitted into gear's sockets from
+## here (docs/AUGMENTS.md); droid modules and the Stim Additive aren't.
+static func is_augment(def: Dictionary) -> bool:
+	return str(def.get("kind", "")) == "enhancement" \
+			and str(def.get("module_for", "")) in ["ranged", "melee", "armor", "shield"]
+
+
+# An item's sockets and the augments in them, in order: [count, names].
+func _sockets_of(inst: Dictionary) -> Array:
+	if store == null or inst.is_empty():
+		return [0, PackedStringArray()]
+	var stats: Dictionary = store.resolve_item_stats(str(inst.get("def_id", "")), int(inst.get("grade", 1)),
+			int(inst.get("mark", 0)), str(inst.get("color_json", "{}")))
+	return [int(stats.get("sockets", 0)), stats.get("modules", PackedStringArray())]
+
+
+# The socket chooser over the item list: "Fit <augment> into <item>", a
+# button a socket ("Socket 2: Heat Sink"), Cancel. A filled one asks first
+# (fit_ask, as Salvage's question). Gone if the augment or item is.
+func _paint_fit_popup(right: Rect2) -> void:
+	var aug := _inst_by_id(_fit_aug_id)
+	var inst := _inst_by_id(_fit_item_id)
+	if aug.is_empty() or inst.is_empty():
+		_stop_fitting()
+		return
+	var adef: Dictionary = _def_by_id.get(str(aug.get("def_id", "")), {})
+	var idef: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+	var held := _sockets_of(inst)
+	var count := int(held[0])
+	var names: PackedStringArray = held[1]
+	if _fit_socket >= 0 and _fit_socket < names.size():
+		fit_popup_rect = confirm_popup(right, "Destroy the %s?" % names[_fit_socket],
+				"Fitting the %s into socket %d of the %s destroys the %s in it, for good."
+				% [ItemTooltip.item_name(adef, aug), _fit_socket + 1, ItemTooltip.item_name(idef, inst), names[_fit_socket]],
+				"Fit", "fit_ask")
+		return
+	_fit_socket = -1
+	region(Rect2(Vector2.ZERO, size), "fit:cancel")
+	draw_rect(right, Color(0, 0, 0, 0.55))
+	var pad := 14.0 * u
+	var w := minf(right.size.x - 40 * u, 330 * u)
+	var row_h := 26.0 * u
+	var gap := 6.0 * u
+	var title_h: float = art.line_height("gamefont_small", u) + 2 * u
+	var tiny_h: float = art.line_height("gamefont_tiny", u) + 2 * u
+	var title_lines := wrap_lines("gamefont_small", "Fit the %s into the %s"
+			% [ItemTooltip.item_name(adef, aug), ItemTooltip.item_name(idef, inst)], w - pad * 2)
+	var body_lines := wrap_lines("gamefont_tiny", "Pick a socket. Fitting over an augment destroys it.", w - pad * 2)
+	var h := pad + title_lines.size() * title_h + gap + body_lines.size() * tiny_h + gap * 2 \
+			+ (count + 1) * (row_h + gap) + pad
+	var box := Rect2(right.get_center().x - w * 0.5, right.get_center().y - h * 0.5, w, h)
+	draw_rect(box, Color(0.02, 0.03, 0.06, 0.96))
+	frame(box, "border_popup")
+	region(box, "fit:panel")
+	fit_popup_rect = box
+	var ty := box.position.y + pad
+	for line in title_lines:
+		text("gamefont_small", line, Vector2(box.get_center().x, ty), "Center", ACCENT)
+		ty += title_h
+	ty += gap
+	for line in body_lines:
+		text("gamefont_tiny", line, Vector2(box.get_center().x, ty), "Center", TEXT)
+		ty += tiny_h
+	ty += gap * 2
+	for i in count:
+		var label := "Socket %d: %s" % [i + 1, names[i] if i < names.size() else "empty"]
+		button(Rect2(box.position.x + pad, ty, w - pad * 2, row_h), label, "fit:socket:%d" % i)
+		ty += row_h + gap
+	button(Rect2(box.get_center().x - 60 * u, ty, 120 * u, row_h), "Cancel", "fit:cancel")
+
+
+# Fits the augment into a socket of the item picked, and stops fitting.
+func _fit_into(socket: int) -> void:
+	if _fit_aug_id > 0 and _fit_item_id > 0 and socket >= 0:
+		augment_fit_requested.emit(_fit_item_id, _fit_aug_id, socket)
+		_selected_item_id = _fit_item_id
+	_stop_fitting()
 
 
 # Salvage's question over the item list: "Salvage <item>?", Salvage and
@@ -649,6 +745,13 @@ func _gui_input(event: InputEvent) -> void:
 					_rotating = true
 					accept_event()
 					return
+				if not _hover_inst.is_empty() and _fit_aug_id != 0:
+					# Fitting an augment: the item it goes in; its sockets asked.
+					_fit_item_id = int(_hover_inst.get("id", 0))
+					_fit_socket = -1
+					queue_redraw()
+					accept_event()
+					return
 				if not _hover_inst.is_empty():
 					_dragging_inst = _hover_inst
 					_drag_origin = event.position
@@ -737,6 +840,8 @@ func _paint() -> void:
 		_paint_copy_popup(left)
 	if _salvage_ask_id != 0:
 		_paint_salvage_popup(right)
+	if _fit_item_id != 0:
+		_paint_fit_popup(right)
 
 
 func _paint_paperdoll(box: Rect2) -> void:
@@ -1044,11 +1149,20 @@ func _paint_inventory(box: Rect2) -> void:
 	var needle := _search_edit.text.strip_edges().to_lower()
 
 	_filtered.clear()
+	# Fitting an augment: only what it fits, with sockets (docs/AUGMENTS.md).
+	var fit_def_id := str(_inst_by_id(_fit_aug_id).get("def_id", "")) if _fit_aug_id != 0 else ""
+	if _fit_aug_id != 0 and (fit_def_id == "" or store == null):
+		_stop_fitting()
 	for inst: Dictionary in inventory:
 		var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
 		var k := str(def.get("kind", ""))
 		if needle != "" and not ItemTooltip.item_name(def, inst).to_lower().contains(needle) \
 				and not str(inst.get("custom_name", "")).to_lower().contains(needle):
+			continue
+		if _fit_aug_id != 0:
+			var did := str(inst.get("def_id", ""))
+			if store.augment_fits(fit_def_id, did) and store.item_sockets(did, str(inst.get("color_json", "{}"))) > 0:
+				_filtered.append(inst)
 			continue
 		if _category == "other":
 			if _tab_of_kind(k) != "":
@@ -1077,7 +1191,9 @@ func _paint_inventory(box: Rect2) -> void:
 			_rows_visible, _filtered.size())
 	if _filtered.size() > _rows_visible:
 		row_w -= 14 * u  # (room for the scroll bar)
-	if _filtered.is_empty() and needle != "":
+	if _filtered.is_empty() and _fit_aug_id != 0:
+		text("gamefont_small", "Nothing carried has a socket this fits.", Vector2(x + row_w * 0.5, y + 30 * u), "Center", DIM)
+	elif _filtered.is_empty() and needle != "":
 		text("gamefont_small", "Nothing carried matches \"%s\"." % needle, Vector2(x + row_w * 0.5, y + 30 * u), "Center", DIM)
 	for row_i in _rows_visible:
 		var idx := _scroll + row_i
@@ -1150,7 +1266,15 @@ func _paint_inventory(box: Rect2) -> void:
 	# can be broken down), then the item's own action. foot_right is where they end.
 	var foot_right := x
 	var foot_gap := 8.0 * u
-	if _selected_item_id > 0:
+	if _fit_aug_id != 0:
+		# Fitting an augment: what's asked, and a way out.
+		button(Rect2(x, foot_y, 88 * u, 26 * u), "Stop", "fit:stop")
+		var fit_def: Dictionary = _def_by_id.get(fit_def_id, {})
+		text("gamefont_tiny", "Fitting the %s: pick the item it goes in."
+				% ItemTooltip.item_name(fit_def, _inst_by_id(_fit_aug_id)),
+				Vector2(x + 96 * u, foot_y + 7 * u), "Left", ACCENT)
+		foot_right = box.end.x
+	elif _selected_item_id > 0:
 		var sel_inst := _inst_by_id(_selected_item_id)
 		var sel_def: Dictionary = _def_by_id.get(str(sel_inst.get("def_id", "")), {})
 		var can_destroy := can_destroy_def(sel_def)
@@ -1164,6 +1288,10 @@ func _paint_inventory(box: Rect2) -> void:
 		if can_salvage(sel_def, at_bench or field_workshop, _loadout_badges(_selected_item_id) != ""):
 			button(Rect2(bx, foot_y, 88 * u, 26 * u), "Salvage", "salvage", _salvage_ask_id == _selected_item_id)
 			bx += 88 * u + foot_gap
+			foot_right = bx - foot_gap
+		if is_augment(sel_def) and store != null:
+			button(Rect2(bx, foot_y, 112 * u, 26 * u), "Fit Augment", "fit:open")
+			bx += 112 * u + foot_gap
 			foot_right = bx - foot_gap
 		var in_loadouts := _loadout_badges(_selected_item_id).strip_edges()
 		if confirming and in_loadouts != "":
@@ -1469,6 +1597,31 @@ func _on_click(id: String, _at: Vector2) -> void:
 				_selected_item_id = 0
 	elif id == "salvage_ask:cancel":
 		_salvage_ask_id = 0
+	elif id == "fit:open" and _selected_item_id > 0:
+		if is_augment(_def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})):
+			_fit_aug_id = _selected_item_id
+			_fit_item_id = 0
+			_fit_socket = -1
+			_scroll = 0
+			_confirm_destroy_id = 0
+			_copy_step = ""
+			_name_edit.visible = false
+	elif id == "fit:stop":
+		_stop_fitting()
+	elif id == "fit:cancel":
+		_fit_item_id = 0
+		_fit_socket = -1
+	elif id.begins_with("fit:socket:"):
+		var socket := int(id.substr(11))
+		var names: PackedStringArray = _sockets_of(_inst_by_id(_fit_item_id))[1]
+		if socket < names.size():
+			_fit_socket = socket  # (filled: asked first)
+		else:
+			_fit_into(socket)
+	elif id == "fit_ask:yes":
+		_fit_into(_fit_socket)
+	elif id == "fit_ask:cancel":
+		_fit_socket = -1
 	elif id == "destroy" and _selected_item_id > 0:
 		if not can_destroy_def(_def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})):
 			_confirm_destroy_id = 0

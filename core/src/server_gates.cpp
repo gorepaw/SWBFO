@@ -382,11 +382,12 @@ void GameServer::use_container(Client& client, size_t index) {
         credits = rolled.credits;
         for (const RolledLootItem& item : rolled.items) {
             if (store_ != nullptr && client.character != 0) {
-                store_->grant_item({0, client.character, item.def_id, item.grade, "", "{}", 1, item.mark});
+                store_->grant_item(
+                    {0, client.character, item.def_id, item.grade, "", sockets_json(item.sockets), 1, item.mark});
             } else {
                 uint64_t next_id = 1;
                 for (const ItemInstance& have : client.items) next_id = std::max(next_id, have.id + 1);
-                client.items.push_back({next_id, 0, item.def_id, item.grade, "", "{}", 1, item.mark});
+                client.items.push_back({next_id, 0, item.def_id, item.grade, "", sockets_json(item.sockets), 1, item.mark});
             }
             found.emplace_back(item.def_id, item.grade);
         }

@@ -410,12 +410,12 @@ void GameServer::settle_roll(LootRoll& roll) {
 
 void GameServer::give_loot_item(Client& client, const net::LootItemEntry& entry) {
     if (store_ != nullptr && client.character != 0) {
-        store_->grant_item({0, client.character, entry.def_id, entry.grade, "", "{}", 1, entry.mark});
+        store_->grant_item({0, client.character, entry.def_id, entry.grade, "", sockets_json(entry.sockets), 1, entry.mark});
         client.items = store_->list_items(client.character);
     } else {
         uint64_t next_id = 1;
         for (const ItemInstance& cur : client.items) next_id = std::max(next_id, cur.id + 1);
-        client.items.push_back({next_id, 0, entry.def_id, entry.grade, "", "{}", 1, entry.mark});
+        client.items.push_back({next_id, 0, entry.def_id, entry.grade, "", sockets_json(entry.sockets), 1, entry.mark});
     }
     ++client.inventory_rev;
     client.last_sync_tick = 0;

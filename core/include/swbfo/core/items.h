@@ -464,6 +464,10 @@ struct ItemDef {
     // (module_resist_share of the piece's spread moves to its Resist), a
     // shield's Modifier lines.
     std::string module_for;
+    // Set only on a copy ItemCatalog::tuned makes: augment_socket_bonus for
+    // each filled socket, on everything its grade scales (resolve_weapon,
+    // resolve_gear).
+    double socket_bonus = 0.0;
 
     // Stat modifiers for armor, deflector shields, or weapon carry penalties.
     std::vector<StatModifier> modifiers;
@@ -604,6 +608,37 @@ bool module_fits(const ItemDef& module, const ItemDef& item);
 // The share of a piece's typed resistance each armor module moves to its own
 // spread.
 inline constexpr double module_resist_share = 0.25;
+
+// Augment sockets (docs/AUGMENTS.md): a crafted weapon, armor piece or
+// Deflector Shield rolls 0 to max_sockets of them (its color_json's
+// "sockets"), and the modules fitted in them afterwards are its augments
+// ("mods", in socket order). Not grenades, mines, tacticals or gadgets.
+inline constexpr int max_sockets = 3;
+bool item_takes_sockets(const ItemDef& def);
+// An owned item's sockets: its "sockets", and never fewer than the modules in
+// it (gear crafted before sockets keeps its crafted-in modules as filled
+// ones), 0..max_sockets.
+int item_sockets(const ItemInstance& inst);
+// A new item's color_json with its sockets ("{}" with none: dropped gear's).
+std::string sockets_json(int sockets);
+// Each filled socket (an augment that fits the item) adds this to the stats
+// its grade scales (ItemDef::socket_bonus): damage; health, resistances,
+// shield capacity and recharge. Three are 7.5%, about a grade (8%).
+inline constexpr double augment_socket_bonus = 0.025;
+// The odds of 0, 1, 2 and 3 sockets (summing to 1) for a craft's
+// Experimentation Focus (0..100): with m = 1 + 9 x focus, at least one is
+// 16% x m^0.5, at least two 6% x m^0.85, at least three 1% x m^1.3, so at no
+// focus 84 / 10 / 5 / 1 and at full 49.4 / 8.1 / 22.5 / 20. Focus is the
+// cheapest way to three per material, plain crafts to one or two. `extra`:
+// a Socket Craft perk's chance that a craft with any gets one more.
+// `share`: the odds of any times this, the rest none (dropped gear's
+// loot_socket_share).
+inline constexpr std::array<double, 3> socket_base_odds{0.16, 0.06, 0.01};
+inline constexpr std::array<double, 3> socket_focus_power{0.5, 0.85, 1.3};
+inline constexpr double loot_socket_share = 0.5;
+std::array<double, 4> socket_odds(int focus_pct, double extra = 0.0, double share = 1.0);
+// Sockets for a 0..1 roll (the most on the lowest rolls).
+int roll_sockets(const std::array<double, 4>& odds, double unit_roll);
 // A new item's color_json, painted in a faction's scheme if it has one
 // (a Katarn from the Imperial quartermaster), else "{}".
 std::string painted_color_json(const ItemDef& def, std::string_view faction);

@@ -1393,12 +1393,13 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     const std::vector<std::string> ids{"wsmith_ammo_press", "wsmith_gunsmiths_modules", "wsmith_efficient_tooling",
                                        "wsmith_focused_experimentation", "wsmith_ahead_of_the_curve"};
     const std::span<const std::string> known(ids);
-    CHECK(perk_bonus(professions, known, "ammo_batch") == 1.0 && perk_bonus(professions, known, "module_grade") == 1.0);
+    CHECK(perk_bonus(professions, known, "ammo_batch") == 1.0 &&
+          std::abs(perk_bonus(professions, known, "socket_extra") - 0.15) < 1e-9);
     CHECK(std::abs(perk_bonus(professions, known, "mark_cost") - 0.1) < 1e-9);
     CHECK(perk_bonus(professions, known, "focus_cost") == 0.5 && perk_bonus(professions, known, "mark_above") == 1.0);
-    // Two modules pulling twice: better odds of Exceptional.
-    CHECK(CraftingBook::grade_odds(0.5, 50, 2, 0, 2 * module_grade_step).exceptional >
-          CraftingBook::grade_odds(0.5, 50, 2, 0).exceptional);
+    // Socket Craft (docs/AUGMENTS.md): one more socket, sometimes: 3 sockets
+    // 1.75% at no focus (1% without).
+    CHECK(std::abs(socket_odds(0, 0.15)[3] - 0.0175) < 1e-9 && std::abs(socket_odds(0)[3] - 0.01) < 1e-9);
 
     CraftingBook crafting;
     crafting.load_resources(root / "game" / "crafting" / "resources.ini");

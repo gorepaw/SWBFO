@@ -39,6 +39,15 @@ static func armor_class_label(armor_class: String) -> String:
 	return armor_class.capitalize() + " Armor"
 
 
+## Gear's sockets as the tooltip shows them: "Augments: Heat Sink, empty"
+## (docs/AUGMENTS.md); the names fill the sockets in order.
+static func socket_text(names: PackedStringArray, sockets: int) -> String:
+	var parts := PackedStringArray()
+	for i in sockets:
+		parts.append(names[i] if i < names.size() else "empty")
+	return "Augments: " + ", ".join(parts)
+
+
 # A slot's name for the player: the "secondary" slot is the Tactical slot.
 static func slot_label(slot: String) -> String:
 	if slot == "secondary":
@@ -305,7 +314,11 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		eq_stats = store.resolve_item_stats(str(equipped_def.get("id", "")), eq_g,
 				int(equipped_inst.get("mark", 0)), str(equipped_inst.get("color_json", "{}")))
 	var modules: PackedStringArray = stats.get("modules", PackedStringArray())
-	if not modules.is_empty():
+	var sockets := int(stats.get("sockets", 0))
+	if sockets > 0:
+		# Gear's augment sockets, filled in order (docs/AUGMENTS.md).
+		lines.append({"text": socket_text(modules, sockets), "color": Bf2Screen.ACCENT})
+	elif not modules.is_empty():
 		lines.append({"text": "Modules: " + ", ".join(modules), "color": Bf2Screen.ACCENT})
 
 	if kind == "weapon" and not stats.is_empty():

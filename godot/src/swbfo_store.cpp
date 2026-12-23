@@ -766,6 +766,7 @@ godot::Array SwbfoCharacterStore::get_schematics() const {
         d["output_item"] = godot::String::utf8(s.output_item.c_str());
         d["base_xp"] = s.base_xp;
         d["enhancement_slots"] = int64_t(s.enhancement_slots);
+        d["sockets"] = s.sockets;  // gear: rolls augment sockets, takes no modules (docs/AUGMENTS.md)
         d["droid"] = godot::String::utf8(s.droid.c_str());  // a droid's schematic: its chassis
         godot::Array slots, weights;
         for (const core::SchematicSlot& sl : s.slots) {
@@ -832,18 +833,18 @@ godot::Dictionary SwbfoCharacterStore::preview_craft(const godot::String& schema
     // The crafter's perks in its profession (docs/PERKS.md): Experimentation, Masterwork.
     std::vector<std::string> known;
     for (int i = 0; i < perks.size(); ++i) known.push_back(to_std(perks[i]));
-    // (A Gunsmith's Modules: each module's pull counts again; Focused
-    // Experimentation: focus costs less.)
+    // (Focused Experimentation: focus costs less; Socket Craft: a socket
+    // more, sometimes, docs/AUGMENTS.md.)
     const auto bonus = [&](const char* key) {
         return core::perk_bonus(professions_, std::span<const std::string>(known), key);
     };
     core::CraftPreview p = crafting_.preview_craft(
         *s, rids, int(enhancement_count), int(crafter_level), uint8_t(std::clamp<int64_t>(focus_pct, 0, 100)),
-        bonus("grade") + core::module_grade_step * double(std::clamp<int64_t>(enhancement_count, 0, 2)) * bonus("module_grade"),
-        1.0 + bonus("exceptional"), std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0));
-    // (Shield Specialist: a Deflector Shield a grade better.)
+        bonus("grade"), 1.0 + bonus("exceptional"), std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0),
+        s->sockets ? std::clamp(bonus("socket_extra"), 0.0, 1.0) : 0.0);
+    // (Shield Specialist: a Deflector Shield a grade better; never into Exceptional.)
     if (const core::ItemDef* out = catalog_.find(s->output_item); out && out->kind == core::ItemKind::deflector_shield) {
-        p.odds = core::raise_grade_odds(p.odds, int(std::lround(bonus("shield_grade"))));
+        p.odds = core::raise_grade_odds(p.odds, int(std::lround(bonus("shield_grade"))), s->sockets);
     }
     out["material_score"] = p.material_score;
     out["material_mult"] = p.material_mult;
@@ -851,6 +852,11 @@ godot::Dictionary SwbfoCharacterStore::preview_craft(const godot::String& schema
     out["standard"] = p.odds.standard;
     out["fine"] = p.odds.fine;
     out["exceptional"] = p.odds.exceptional;
+    // Its odds of 0..3 augment sockets (docs/AUGMENTS.md); none for what takes none.
+    out["sockets"] = s->sockets;
+    godot::PackedFloat64Array sockets;
+    for (const double v : p.sockets) sockets.push_back(v);
+    out["socket_odds"] = sockets;
     return out;
 }
 
@@ -979,6 +985,21 @@ godot::Dictionary SwbfoCharacterStore::quartermaster_gear(const godot::String& d
     return out;
 }
 
+int64_t SwbfoCharacterStore::item_sockets(const godot::String& def_id, const godot::String& color_json) const {
+    const core::ItemDef* def = catalog_.find(to_std(def_id));
+    if (def == nullptr || !core::item_takes_sockets(*def)) return 0;
+    core::ItemInstance inst;
+    inst.color_json = to_std(color_json);
+    return core::item_sockets(inst);
+}
+
+bool SwbfoCharacterStore::augment_fits(const godot::String& augment_def_id, const godot::String& item_def_id) const {
+    const core::ItemDef* augment = catalog_.find(to_std(augment_def_id));
+    const core::ItemDef* item = catalog_.find(to_std(item_def_id));
+    return augment != nullptr && item != nullptr && !augment->module_for.empty() && core::item_takes_sockets(*item) &&
+           core::module_fits(*augment, *item);
+}
+
 godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& def_id, int64_t grade, int64_t mark,
                                                         const godot::String& color_json) const {
     godot::Dictionary out;
@@ -994,6 +1015,8 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
         if (const core::ItemDef* m = catalog_.find(id)) module_names.push_back(godot::String::utf8(m->display_name.c_str()));
     }
     out["modules"] = module_names;
+    // Its augment sockets (docs/AUGMENTS.md): "modules" fills them in order.
+    out["sockets"] = int64_t(core::item_takes_sockets(*found) ? core::item_sockets(inst) : 0);
     if (def->kind == core::ItemKind::weapon) {
         const core::WeaponDef w = catalog_.resolve_weapon(*def, core::clamp_grade(int(grade)), int(mark));
         out["damage"] = w.damage;
@@ -1299,6 +1322,8 @@ void SwbfoCharacterStore::_bind_methods() {
                          &SwbfoCharacterStore::set_active_loadout);
     ClassDB::bind_method(D_METHOD("resolve_item_stats", "def_id", "grade", "mark", "color_json"),
                          &SwbfoCharacterStore::resolve_item_stats, DEFVAL(1), DEFVAL(0), DEFVAL("{}"));
+    ClassDB::bind_method(D_METHOD("item_sockets", "def_id", "color_json"), &SwbfoCharacterStore::item_sockets);
+    ClassDB::bind_method(D_METHOD("augment_fits", "augment_def_id", "item_def_id"), &SwbfoCharacterStore::augment_fits);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("grade_name", "grade"), &SwbfoCharacterStore::grade_name);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("name_problem", "name"), &SwbfoCharacterStore::name_problem);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("craft_material_amount", "amount", "mark", "focus_pct"),

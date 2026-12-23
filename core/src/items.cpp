@@ -2125,6 +2125,59 @@ std::vector<std::string> item_modules(const ItemInstance& inst) {
     return out;
 }
 
+bool item_takes_sockets(const ItemDef& def) {
+    if (def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield) return true;
+    if (def.kind != ItemKind::weapon) return false;
+    switch (def.archetype) {
+    case WeaponArchetype::grenade:
+    case WeaponArchetype::placed:
+    case WeaponArchetype::utility:
+    case WeaponArchetype::medpack:
+    case WeaponArchetype::jump_pack:
+    case WeaponArchetype::gadget: return false;
+    default: return true;
+    }
+}
+
+int item_sockets(const ItemInstance& inst) {
+    const std::string field = item_json_field(inst.color_json, "sockets");
+    int n = 0;
+    if (!field.empty() && field.size() <= 2 &&
+        std::all_of(field.begin(), field.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) {
+        n = std::stoi(field);
+    }
+    return std::clamp(std::max(n, int(item_modules(inst).size())), 0, max_sockets);
+}
+
+std::string sockets_json(int sockets) {
+    const int n = std::clamp(sockets, 0, max_sockets);
+    return n > 0 ? with_item_json_field("{}", "sockets", std::to_string(n)) : std::string("{}");
+}
+
+std::array<double, 4> socket_odds(int focus_pct, double extra, double share) {
+    const double m = 1.0 + 9.0 * double(std::clamp(focus_pct, 0, 100)) / 100.0;
+    std::array<double, 3> at_least{};
+    double cap = 1.0;
+    for (size_t k = 0; k < at_least.size(); ++k) {
+        at_least[k] = std::min(cap, socket_base_odds[k] * std::pow(m, socket_focus_power[k]));
+        cap = at_least[k];
+    }
+    std::array<double, 4> p{1.0 - at_least[0], at_least[0] - at_least[1], at_least[1] - at_least[2], at_least[2]};
+    // A Socket Craft's: one more, sometimes, for a craft with any.
+    const double e = std::clamp(extra, 0.0, 1.0);
+    p = {p[0], p[1] * (1.0 - e), p[2] * (1.0 - e) + p[1] * e, p[3] + p[2] * e};
+    const double s = std::clamp(share, 0.0, 1.0);
+    return {1.0 - s * (1.0 - p[0]), p[1] * s, p[2] * s, p[3] * s};
+}
+
+int roll_sockets(const std::array<double, 4>& odds, double unit_roll) {
+    const double r = std::clamp(unit_roll, 0.0, 0.999999);
+    if (r < odds[3]) return 3;
+    if (r < odds[3] + odds[2]) return 2;
+    if (r < odds[3] + odds[2] + odds[1]) return 1;
+    return 0;
+}
+
 bool module_fits(const ItemDef& module, const ItemDef& item) {
     if (module.kind != ItemKind::enhancement) return false;
     if (module.module_for == "armor") return item.kind == ItemKind::armor;
@@ -2138,9 +2191,11 @@ ItemDef ItemCatalog::tuned(const ItemDef& def, const ItemInstance& inst) const {
     ItemDef out = def;
     std::vector<const ItemDef*> mods;
     for (const std::string& id : item_modules(inst)) {
-        if (const ItemDef* m = find(id); m && module_fits(*m, def)) mods.push_back(m);
+        if (const ItemDef* m = find(id); m && module_fits(*m, def) && int(mods.size()) < max_sockets) mods.push_back(m);
     }
     if (mods.empty()) return out;
+    // Its filled sockets (docs/AUGMENTS.md): a little more of what its grade scales.
+    if (item_takes_sockets(def)) out.socket_bonus = augment_socket_bonus * double(mods.size());
     if (def.kind == ItemKind::weapon) {
         for (const ItemDef* m : mods) combine_knobs(out, *m);
     } else if (def.kind == ItemKind::armor) {
@@ -2325,8 +2380,11 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     // Its grade moves damage by -8% to +16% within its level (and cools it a
     // little: half its step off the heat a shot adds); its mark scales damage
     // along the level curve (x1 at Mk 0 to x2 at Mk X), and nothing else.
-    const double g_mult = grade_stat_mult(def.grade.value_or(grade));
-    const double grade_heat = 1.0 / (1.0 + (g_mult - 1.0) * 0.5);
+    // (Its filled augment sockets add to what the grade scales, but not to
+    // its cooling: docs/AUGMENTS.md.)
+    const double grade_only = grade_stat_mult(def.grade.value_or(grade));
+    const double grade_heat = 1.0 / (1.0 + (grade_only - 1.0) * 0.5);
+    const double g_mult = grade_only * (1.0 + std::max(0.0, def.socket_bonus));
     scale_damage(w, g_mult * mark_scale(mark));
     w.heat_per_shot = scaled_heat_per_shot(w, grade_heat, true);
     // A converted gun: a cold one fires its clip's worth of shots non-stop
@@ -2398,7 +2456,8 @@ Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark, bo
     Gear g;
     g.name = def.id;
     g.slot = def.slot;
-    const double g_mult = grade_stat_mult(def.grade.value_or(grade));
+    // (Its filled augment sockets add to what the grade scales: docs/AUGMENTS.md.)
+    const double g_mult = grade_stat_mult(def.grade.value_or(grade)) * (1.0 + std::max(0.0, def.socket_bonus));
     if (is_line_garb(def)) {
         // Doctor's and Force garb (docs/TAILORING.md): every number its grade
         // and Mk grow, a multiplier's part over 1 as an add (x1.05 at Mk 0 is

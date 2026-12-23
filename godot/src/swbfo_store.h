@@ -71,6 +71,11 @@ public:
     // `grade`: core ItemGrade (0 Flawed .. 4 Legendary).
     godot::Dictionary resolve_item_stats(const godot::String& def_id, int64_t grade = 1, int64_t mark = 0,
                                            const godot::String& color_json = "{}") const;
+    // An owned copy's augment sockets (core item_sockets; 0 for what takes
+    // none), and whether an augment fits an item (core module_fits):
+    // docs/AUGMENTS.md.
+    int64_t item_sockets(const godot::String& def_id, const godot::String& color_json) const;
+    bool augment_fits(const godot::String& augment_def_id, const godot::String& item_def_id) const;
     // A grade's name ("Fine"), and a slot's materials for a craft at a mark
     // and Experimentation Focus (core craft_material_amount).
     static godot::String grade_name(int64_t grade);

@@ -330,7 +330,8 @@ void test_session() {
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 100000});
     store.save_materials(wex.id, stocked);
     const ItemInstance deed = store.grant_item({0, wex.id, "deed_factory_weapon"});
-    // A module for her pistols, three of them.
+    // A weapon augment, three of them: a pistol has sockets now, no module
+    // slots (docs/AUGMENTS.md), so a preset's augment stays with her.
     const ItemDef* pistol_def = catalog.find(pistol->output_item);
     const ItemDef* module = nullptr;
     for (const ItemDef& def : catalog.all()) {
@@ -339,7 +340,7 @@ void test_session() {
             module = &def;
         }
     }
-    CHECK(module != nullptr && pistol->enhancement_slots >= 1);
+    CHECK(module != nullptr && pistol->enhancement_slots == 0 && pistol->sockets);
     if (module == nullptr) return;
     for (int i = 0; i < 3; ++i) store.grant_item({0, wex.id, module->id});
     int64_t clock = 1796169600;
@@ -455,16 +456,22 @@ void test_session() {
     CHECK(reply && !reply->ok && reply->message.find("empty") != std::string::npos);
     int made_pistols = 0;
     int graded[5] = {};
+    int socketed = 0;
     for (const GameClient* who : {&client, &pell_client}) {
         for (const ItemInstance& i : who->items()) {
             if (i.def_id != pistol->output_item) continue;
             ++made_pistols;
             ++graded[std::clamp(int(i.grade), 0, 4)];
-            CHECK(i.mark == 5);
+            CHECK(i.mark == 5 && item_modules(i).empty() && item_sockets(i) <= max_sockets);
+            socketed += item_sockets(i) > 0 ? 1 : 0;
+            CHECK(item_json_field(i.color_json, "crafter") == std::to_string(wex.id));
         }
     }
     CHECK(made_pistols == 20);
     CHECK(graded[1] > 0 && graded[4] == 0);  // (rolled; never Legendary)
+    // Sockets rolled as a hand craft's, at the preset's 40% focus (a third
+    // or so with any): some, not all.
+    CHECK(socketed > 0 && socketed < 20);
     reply = ask(client, A::collect, {}, 0, id);
     CHECK(reply && !reply->ok);
 
@@ -498,22 +505,20 @@ void test_session() {
         for (const ItemInstance& i : client.items()) n += i.def_id == module->id ? 1 : 0;
         return n;
     };
-    // A preset's Mk and modules: Mk III, and its module from her inventory,
-    // one a craft: her three for three of the five; unloaded, back.
+    // A preset's Mk: Mk III. Its augment isn't taken (a pistol has no module
+    // slots: an augment goes in a socket by hand); all five supplied.
     reply = ask(client, A::factory_load, "Modded", 5, id2);
     CHECK(reply && reply->ok && !reply->structures.empty());
     if (!reply || reply->structures.empty()) return;
     const net::StructureDetail& m = reply->structures[0];
-    CHECK(m.factory_mark == 3 && m.factory_supplied == 3 && m.factory_modules.size() == 1);
-    CHECK(!m.factory_modules.empty() && m.factory_modules[0].item == module->id &&
-          m.factory_modules[0].per_craft == 1 && m.factory_modules[0].held == 3);
+    CHECK(m.factory_mark == 3 && m.factory_supplied == 5 && m.factory_modules.empty());
     run(0.5);
-    CHECK(modules_held() == 0);
+    CHECK(modules_held() == 3);
     reply = ask(client, A::factory_unload, {}, 0, id2);
     CHECK(reply && reply->ok);
     run(0.5);
     CHECK(modules_held() == 3);
-    // Two made: Mk III, the module in them; one module left with her.
+    // Two made: Mk III, no augment in them; her three still with her.
     CHECK(ask(client, A::factory_load, "Modded", 2, id2)->ok);
     CHECK(ask(client, A::start, {}, 0, id2)->ok);
     clock += 3600;
@@ -525,10 +530,10 @@ void test_session() {
     for (const ItemInstance& i : client.items()) {
         if (i.def_id == pistol->output_item && i.mark == 3) {
             ++modded;
-            CHECK(item_json_field(i.color_json, "mods") == module->id);
+            CHECK(item_modules(i).empty());
         }
     }
-    CHECK(modded == 2 && modules_held() == 1);
+    CHECK(modded == 2 && modules_held() == 3);
     CHECK(ask(client, A::factory_load, "Pistols", 3, id2)->ok);
     CHECK(ask(client, A::start, {}, 0, id2)->ok);
     clock += 3600;

@@ -186,6 +186,14 @@ void settle_loot(const ItemCatalog& catalog, RolledLoot& loot) {
     }
 }
 
+void roll_loot_sockets(const ItemCatalog& catalog, RolledLoot& loot, uint64_t& rng_state) {
+    static const std::array<double, 4> odds = socket_odds(0, 0.0, loot_socket_share);
+    for (RolledLootItem& item : loot.items) {
+        const ItemDef* def = catalog.find(item.def_id);
+        item.sockets = def != nullptr && item_takes_sockets(*def) ? roll_sockets(odds, next_unit(rng_state)) : 0;
+    }
+}
+
 void cap_loot(RolledLoot& loot, int most) {
     if (most <= 0 || loot.items.size() <= size_t(most)) return;
     loot.items.erase(loot.items.begin(), loot.items.end() - most);

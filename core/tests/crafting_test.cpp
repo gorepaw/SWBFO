@@ -122,6 +122,60 @@ void test_crafting_book() {
         const ExperimentOdds master = CraftingBook::grade_odds(0.9, 100, 2, 100);
         CHECK(master.exceptional > 0.6 && master.flawed < 0.01);
     }
+    // Gear's grades (docs/AUGMENTS.md): Exceptional its own small roll, 0.8%
+    // for a new crafter on average materials to 3.5% for a master on the best
+    // with Masterwork, x sqrt(10) at full focus; modules count for nothing; Fine
+    // tops out under 60%; plain crafts give more purples per material than focus.
+    {
+        const auto gear = [](double score, int level, int mods, int focus, double bonus = 0.0, double mw = 1.0) {
+            return CraftingBook::grade_odds(score, level, mods, focus, bonus, mw, true);
+        };
+        const auto sum = [](const ExperimentOdds& o) { return o.flawed + o.standard + o.fine + o.exceptional; };
+        const ExperimentOdds fresh = gear(0.5, 1, 0, 0);
+        CHECK(std::abs(fresh.exceptional - 0.0082) < 1e-9 && std::abs(sum(fresh) - 1.0) < 1e-9);
+        CHECK(fresh.standard > fresh.flawed && fresh.standard > fresh.fine);
+        const ExperimentOdds best = gear(0.95, 100, 0, 0, 0.15, 2.0);
+        CHECK(std::abs(best.exceptional - 2.0 * (0.004 + 0.012 * (0.7 * 0.95 + 0.3 + 0.15))) < 1e-9);
+        CHECK(best.exceptional > 0.034 && best.exceptional < 0.035 && best.fine < 0.6);
+        const ExperimentOdds focused = gear(0.95, 100, 0, 100, 0.15, 2.0);
+        CHECK(std::abs(focused.exceptional - best.exceptional * std::sqrt(10.0)) < 1e-9 && focused.fine < 0.6);
+        CHECK(best.exceptional / 1.0 > focused.exceptional / 10.0);  // (per material)
+        CHECK(gear(0.5, 50, 2, 0) == gear(0.5, 50, 0, 0));
+        CHECK(std::abs(sum(focused) - 1.0) < 1e-9);
+        // Shield Specialist lifts Flawed to Standard and Standard to Fine, never into Exceptional.
+        const ExperimentOdds raised = raise_grade_odds(best, 1, true);
+        CHECK(raised.flawed == 0.0 && raised.exceptional == best.exceptional &&
+              std::abs(raised.fine - (best.standard + best.fine)) < 1e-12);
+    }
+    // Augment sockets (docs/AUGMENTS.md): 84 / 10 / 5 / 1% at no focus, 3 at
+    // full 20% (twice as many per material); 2 or more fewer per material with
+    // focus; dropped gear half the no-focus odds.
+    {
+        const auto near = [](const std::array<double, 4>& a, std::array<double, 4> b, double eps = 1e-9) {
+            for (size_t i = 0; i < 4; ++i) {
+                if (std::abs(a[i] - b[i]) > eps) return false;
+            }
+            return true;
+        };
+        CHECK(near(socket_odds(0), {0.84, 0.10, 0.05, 0.01}));
+        const std::array<double, 4> full = socket_odds(100);
+        CHECK(near(full, {0.494, 0.081, 0.225, 0.200}, 0.002));
+        CHECK(std::abs(full[0] + full[1] + full[2] + full[3] - 1.0) < 1e-9);
+        CHECK(full[3] / 10.0 > 1.9 * socket_odds(0)[3] && (full[2] + full[3]) / 10.0 < 0.06);
+        for (int f = 10; f <= 100; f += 10) {  // (3 sockets ever cheaper per material)
+            CHECK(socket_odds(f)[3] / focus_material_mult(f) > socket_odds(f - 10)[3] / focus_material_mult(f - 10));
+        }
+        CHECK(near(socket_odds(0, 0.0, loot_socket_share), {0.92, 0.05, 0.025, 0.005}));
+        CHECK(roll_sockets(socket_odds(0), 0.0) == 3 && roll_sockets(socket_odds(0), 0.0101) == 2 &&
+              roll_sockets(socket_odds(0), 0.061) == 1 && roll_sockets(socket_odds(0), 0.161) == 0);
+        // An item's sockets: its "sockets", and at least the modules crafted into it before.
+        ItemInstance inst;
+        inst.color_json = R"({"mods":"mod_precision_barrel,mod_heat_sink"})";
+        CHECK(item_sockets(inst) == 2);
+        inst.color_json = R"({"sockets":"3","mods":"mod_heat_sink"})";
+        CHECK(item_sockets(inst) == 3 && item_sockets(ItemInstance{}) == 0);
+        CHECK(sockets_json(2) == R"({"sockets":"2"})" && sockets_json(0) == "{}");
+    }
     // Focus costs materials: up to 10x, on top of the mark's.
     CHECK(craft_material_amount(4, 0, 0) == 4 && craft_material_amount(4, 0, 100) == 40);
     CHECK(craft_material_amount(4, 2, 50) == 33);  // 6 at Mk II, x5.5
@@ -369,10 +423,12 @@ void test_families() {
     const SchematicDef* chest = book.find_schematic("sch_armor_padded_chest");
     const SchematicDef* gloves = book.find_schematic("sch_armor_padded_gloves");
     CHECK(chest && gloves && chest->group == "Medium Armor" && chest->profession == "armorsmith");
-    CHECK(chest->required_level == 1 && chest->enhancement_slots == 2 && chest->marks);
+    // (Gear rolls augment sockets and takes no modules: docs/AUGMENTS.md.)
+    CHECK(chest->required_level == 1 && chest->enhancement_slots == 0 && chest->sockets && chest->marks);
     CHECK(chest->slots.size() == 3 && chest->slots[0].amount == 7 && gloves->slots[0].amount == 2);
     const SchematicDef* shirt = book.find_schematic("sch_cloth_shirt_s04");
-    CHECK(shirt && shirt->group == "Shirts" && shirt->profession == "tailor" && !shirt->marks);
+    CHECK(shirt && shirt->group == "Shirts" && shirt->profession == "tailor" && !shirt->marks && !shirt->sockets);
+    CHECK(book.find_schematic("sch_cloth_shirt_tunic")->enhancement_slots == 1);  // (a Stim Additive's, for its grade)
     const SchematicDef* speeder = book.find_schematic("sch_vehicle_speeder_bike");
     CHECK(speeder && speeder->profession == "shipwright" && !speeder->marks && speeder->required_level == 1);
     CHECK(book.find_schematic("sch_vehicle_landspeeder_x34")->required_level == 25);
@@ -819,23 +875,40 @@ void test_modules() {
     CHECK(std::abs(tuned.spread_mult - dh17.spread_mult * 0.85) < 1e-9);
     CHECK(std::abs(tuned.rate_mult - dh17.rate_mult * 0.94) < 1e-9 && tuned.damage_mult == dh17.damage_mult);
 
-    // Within the sidegrade budget: no module (or pair) scores a weapon higher.
+    // Within the sidegrade budget: no augment, pair or three (a weapon's
+    // sockets, docs/AUGMENTS.md; the same one again too) scores a weapon higher.
+    // (A filled socket's augment_socket_bonus is on top, as a grade's is.)
     std::vector<std::string> weapon_mods;
     for (const ItemDef& d : catalog.all()) {
         if (d.kind == ItemKind::enhancement && (d.module_for == "ranged" || d.module_for == "melee")) {
             weapon_mods.push_back(d.id);
         }
     }
-    CHECK(weapon_mods.size() >= 4);
+    CHECK(weapon_mods.size() >= 6);
     for (const ItemDef& w : catalog.all()) {
         if (w.kind != ItemKind::weapon) continue;
-        for (const std::string& a : weapon_mods) {
-            for (const std::string& b : weapon_mods) {
-                ItemInstance two{1, 1, w.id};
-                two.color_json = with_item_json_field("{}", "mods", a + "," + b);
-                CHECK(sidegrade_score(catalog.tuned(w, two)) <= sidegrade_score(w) * (1 + 1e-9));
+        const double base = sidegrade_score(w);
+        for (size_t i = 0; i < weapon_mods.size(); ++i) {
+            for (size_t j = i; j < weapon_mods.size(); ++j) {
+                for (size_t k = j; k < weapon_mods.size(); ++k) {
+                    ItemInstance three{1, 1, w.id};
+                    three.color_json =
+                        with_item_json_field("{}", "mods", weapon_mods[i] + "," + weapon_mods[j] + "," + weapon_mods[k]);
+                    const ItemDef t = catalog.tuned(w, three);
+                    if (sidegrade_score(t) > base * (1 + 1e-9)) {
+                        std::fprintf(stderr, "%s with %s, %s, %s: %.4f over %.4f\n", w.id.c_str(), weapon_mods[i].c_str(),
+                                     weapon_mods[j].c_str(), weapon_mods[k].c_str(), sidegrade_score(t), base);
+                    }
+                    CHECK(sidegrade_score(t) <= base * (1 + 1e-9));
+                }
             }
         }
+    }
+    // A fourth past three sockets does nothing.
+    {
+        ItemInstance four{1, 1, "wp_pistol_dh17"};
+        four.color_json = with_item_json_field("{}", "mods", "mod_heat_sink,mod_heat_sink,mod_heat_sink,mod_heat_sink");
+        CHECK(std::abs(catalog.tuned(dh17, four).socket_bonus - 3 * augment_socket_bonus) < 1e-12);
     }
 
     // Armor: a quarter of the piece's typed resistance moves to the module's
@@ -923,6 +996,11 @@ void test_marks_modules_and_dyes() {
         store.save_materials(smith.id, vault);
         const ItemInstance barrel = store.grant_item({0, smith.id, "mod_precision_barrel"});
         const ItemInstance plating = store.grant_item({0, smith.id, "mod_armor_plating"});
+        // A pistol with two augment sockets, and two more augments for it (docs/AUGMENTS.md).
+        const ItemInstance socketed =
+            store.grant_item({0, smith.id, "wp_pistol_d18", ItemGrade::standard, "", sockets_json(2)});
+        const ItemInstance heat_sink = store.grant_item({0, smith.id, "mod_heat_sink"});
+        const ItemInstance power_cell = store.grant_item({0, smith.id, "mod_power_cell"});
         const ItemInstance shirt = store.grant_item({0, smith.id, "cloth_shirt_s04"});
         // Its palette's entry 12 is Crimson: a color dyed with once its formula's learned.
         const ItemInstance crimson = store.grant_item({0, smith.id, "dye_crimson"});
@@ -963,7 +1041,7 @@ void test_marks_modules_and_dyes() {
         CHECK(client.status() == GameClient::Status::connected);
         // (And the rescue beacon everyone's given on joining, and the 2,000
         // standard rounds given once, bug report 189.)
-        CHECK(client.items().size() == 7);
+        CHECK(client.items().size() == 10);
         CHECK(owned("ammo_tibanna_standard").size() == 1 &&
               owned("ammo_tibanna_standard")[0].quantity == starting_standard_ammo);
         // The client asks what its vault's materials are: a class's too, so the
@@ -1109,26 +1187,61 @@ void test_marks_modules_and_dyes() {
         run(0.4);
         CHECK(owned("wp_pistol_dh17").empty());
         CHECK(client.player_status().notice.find("level 30") != std::string::npos);
-        // Armor plating doesn't fit a pistol.
-        client.craft_item(sch->id, rids, {plating.id}, 0, 1, 2);
-        run(0.4);
-        CHECK(owned("wp_pistol_dh17").empty() && owned("mod_armor_plating").size() == 1);
-        // Mk II with the barrel: tuned, the barrel used, half again the
-        // materials (less Thrifty's 20%).
-        client.craft_item(sch->id, rids, {barrel.id}, 0, 1, 2);
+        // Mk II: half again the materials (less Thrifty's 20%). Gear takes no
+        // modules at the workbench (docs/AUGMENTS.md): the barrel and plating
+        // offered stay in the inventory, and nothing is crafted in. It
+        // carries its crafter (docs/XP_BALANCE.md).
+        const int64_t xp0 = profession_xp(client.professions().professions, "weaponsmith");
+        client.craft_item(sch->id, rids, {plating.id, barrel.id}, 0, 1, 2);
         run(0.4);
         const auto pistols = owned("wp_pistol_dh17");
         CHECK(pistols.size() == 1 && pistols[0].mark == 2);
-        CHECK(item_modules(pistols[0]) == std::vector<std::string>{"mod_precision_barrel"});
-        CHECK(owned("mod_precision_barrel").empty());
+        CHECK(item_modules(pistols[0]).empty() && item_json_field(pistols[0].color_json, "crafter") == std::to_string(smith.id));
+        CHECK(owned("mod_precision_barrel").size() == 1 && owned("mod_armor_plating").size() == 1);
         const int64_t thrifty = std::max<int64_t>(
             1, int64_t(std::ceil(double(mark_material_amount(sch->slots[0].amount, 2)) * 0.8 - 1e-6)));
         CHECK(thrifty < mark_material_amount(sch->slots[0].amount, 2));
         CHECK(material_amount(client.crafting().materials, rids[0]) == mineral_before - thrifty);
+        const int64_t plain_xp = profession_xp(client.professions().professions, "weaponsmith") - xp0;
+        CHECK(plain_xp > 0);
+
+        // Augments go in afterwards, anywhere (docs/AUGMENTS.md): only what fits,
+        // only into a socket it has; one over a filled socket destroys that one.
+        // Each filled socket adds augment_socket_bonus to what its grade scales.
+        const auto socketed_now = [&]() { return owned("wp_pistol_d18")[0]; };
+        client.fit_augment(socketed.id, plating.id, 0);
+        run(0.4);
+        CHECK(item_modules(socketed_now()).empty() && owned("mod_armor_plating").size() == 1);
+        CHECK(client.player_status().notice.find("doesn't fit") != std::string::npos);
+        client.fit_augment(shirt.id, barrel.id, 0);  // (clothing has none)
+        run(0.4);
+        CHECK(owned("mod_precision_barrel").size() == 1 && client.player_status().notice.find("no augment sockets") != std::string::npos);
+        client.fit_augment(socketed.id, barrel.id, 0);
+        run(0.4);
+        CHECK(item_modules(socketed_now()) == std::vector<std::string>{"mod_precision_barrel"});
+        CHECK(owned("mod_precision_barrel").empty() && item_sockets(socketed_now()) == 2);
+        client.fit_augment(socketed.id, heat_sink.id, 1);
+        run(0.4);
+        CHECK((item_modules(socketed_now()) == std::vector<std::string>{"mod_precision_barrel", "mod_heat_sink"}));
+        CHECK(std::abs(catalog.tuned(*catalog.find("wp_pistol_d18"), socketed_now()).socket_bonus -
+                       2 * augment_socket_bonus) < 1e-12);
+        client.fit_augment(socketed.id, power_cell.id, 0);
+        run(0.4);
+        CHECK((item_modules(socketed_now()) == std::vector<std::string>{"mod_power_cell", "mod_heat_sink"}));
+        CHECK(owned("mod_power_cell").empty() && owned("mod_precision_barrel").empty());
+        CHECK(client.player_status().notice.find("destroyed") != std::string::npos);
+        // Focus's experience: times what it cost in materials (5.5x at 50%),
+        // the same per material (docs/AUGMENTS.md).
+        const int64_t xp1 = profession_xp(client.professions().professions, "weaponsmith");
+        client.craft_item(sch->id, rids, {}, 50, 1, 2);
+        run(0.4);
+        const int64_t focus_xp = profession_xp(client.professions().professions, "weaponsmith") - xp1;
+        std::printf("craft xp: %lld plain, %lld at 50%% focus\n", (long long)plain_xp, (long long)focus_xp);
+        CHECK(std::abs(double(focus_xp) - 5.5 * double(plain_xp)) <= 5.5);
         // By default, the highest it may make: Mk II at level 20.
         client.craft_item(sch->id, rids, {}, 0, 1);
         run(0.4);
-        CHECK(owned("wp_pistol_dh17").size() == 2 && owned("wp_pistol_dh17").back().mark == 2);
+        CHECK(owned("wp_pistol_dh17").size() == 3 && owned("wp_pistol_dh17").back().mark == 2);
 
         // The Tailor dyes the shirt (a chemical's two units); a bad dye is refused.
         int64_t chemical = 0;

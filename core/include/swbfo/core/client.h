@@ -376,6 +376,8 @@ public:
                     std::vector<uint64_t> enhancement_item_ids, int exp_quality_pct, int batch_count, int mark = -1);
     // Dyes an owned piece ("index_color_1=5&..."; "" takes the dye out).
     void dye_item(uint64_t item_id, const std::string& dye);
+    // Fits an augment carried into a carried item's socket (0..2; docs/AUGMENTS.md).
+    void fit_augment(uint64_t item_id, uint64_t augment_id, int socket);
     // (`mark`: its Mk, -1 for the highest the crafter may make.)
     void save_recipe_preset(const std::string& name, const std::string& schematic_id,
                             std::vector<std::string> resource_ids, std::vector<std::string> enhancement_defs,

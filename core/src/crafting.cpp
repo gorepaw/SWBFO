@@ -176,9 +176,10 @@ bool item_takes_marks(const ItemDef& def) {
            def.kind == ItemKind::ship_part || is_line_garb(def);  // (Doctor's and Force garb: docs/TAILORING.md)
 }
 
-ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps) {
+ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps, bool gear) {
     for (int i = 0; i < steps; ++i) {
-        odds = {0.0, odds.flawed, odds.standard, odds.fine + odds.exceptional};
+        odds = gear ? ExperimentOdds{0.0, odds.flawed, odds.standard + odds.fine, odds.exceptional}
+                    : ExperimentOdds{0.0, odds.flawed, odds.standard, odds.fine + odds.exceptional};
     }
     return odds;
 }
@@ -357,6 +358,10 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         const ItemDef* out = catalog->find(def.output_item);
         if (out == nullptr) throw std::runtime_error(where + " (" + def.id + "): no catalog item " + def.output_item);
         def.marks = item_takes_marks(*out);
+        // Gear rolls augment sockets and takes its augments afterwards
+        // (docs/AUGMENTS.md): nothing is crafted into it.
+        def.sockets = item_takes_sockets(*out);
+        if (def.sockets) def.enhancement_slots = 0;
         if (taught.contains(def.id)) def.blueprint = true;
         if (out->basic) def.blueprint = false;  // anyone makes the basics (catalog [basic])
     }
@@ -470,16 +475,35 @@ std::vector<std::string> CraftingBook::auto_fill(const SchematicDef& schematic, 
 }
 
 ExperimentOdds CraftingBook::grade_odds(double material_score, int crafter_level, int enhancement_count,
-                                        int focus_pct, double grade_bonus, double exceptional_mult) {
+                                        int focus_pct, double grade_bonus, double exceptional_mult, bool gear) {
     // Where the roll centers, from Flawed (0) to Exceptional (3), spread
     // around it as a bell: a fresh crafter on average materials makes mostly
     // Standard; a master on great ones, two modules and full focus mostly
     // Exceptional.
     const double t = std::clamp(double(crafter_level - 1) / 99.0, 0.0, 1.0);
-    const double center = 0.3 + 1.2 * std::clamp(material_score, 0.0, 1.0) + 0.6 * t +
-                          0.2 * std::clamp(enhancement_count, 0, 2) + 0.8 * double(std::clamp(focus_pct, 0, 100)) / 100.0 +
-                          std::max(0.0, grade_bonus);  // crafting perks' Experimentation
+    const double score = std::clamp(material_score, 0.0, 1.0);
+    const double focus = double(std::clamp(focus_pct, 0, 100)) / 100.0;
+    const double center = 0.3 + 1.2 * score + 0.6 * t + (gear ? 0.0 : 0.2 * std::clamp(enhancement_count, 0, 2)) +
+                          0.8 * focus + std::max(0.0, grade_bonus);  // crafting perks' Experimentation
     constexpr double spread = 0.75;
+    if (gear) {
+        // Gear (docs/AUGMENTS.md): Exceptional its own small roll, focus's
+        // share of it the root of what focus costs (fewer per material than
+        // plain crafts); the rest the bell over Flawed, Standard and Fine.
+        const double q = 0.7 * score + 0.3 * t + std::max(0.0, grade_bonus);
+        const double ex = std::min(gear_exceptional_most, (gear_exceptional_base + gear_exceptional_step * q) *
+                                                              std::max(1.0, exceptional_mult) *
+                                                              std::sqrt(focus_material_mult(focus_pct)));
+        const double c = std::min(center, gear_center_cap);
+        std::array<double, 3> w{};
+        double total = 0.0;
+        for (size_t k = 0; k < w.size(); ++k) {
+            const double d = double(k) - c;
+            w[k] = std::exp(-d * d / (2.0 * spread * spread));
+            total += w[k];
+        }
+        return {w[0] / total * (1.0 - ex), w[1] / total * (1.0 - ex), w[2] / total * (1.0 - ex), ex};
+    }
     std::array<double, 4> w{};
     double total = 0.0;
     for (size_t k = 0; k < w.size(); ++k) {
@@ -499,7 +523,8 @@ ExperimentOdds CraftingBook::grade_odds(double material_score, int crafter_level
 
 CraftPreview CraftingBook::preview_craft(const SchematicDef& schematic, std::span<const std::string> resource_ids,
                                          int enhancement_count, int crafter_level, uint8_t focus_pct,
-                                         double grade_bonus, double exceptional_mult, double focus_scale) const {
+                                         double grade_bonus, double exceptional_mult, double focus_scale,
+                                         double socket_extra) const {
     double weighted_sum = 0.0;
     double weight_total = 0.0;
     for (size_t i = 0; i < schematic.slots.size(); ++i) {
@@ -521,7 +546,9 @@ CraftPreview CraftingBook::preview_craft(const SchematicDef& schematic, std::spa
     CraftPreview out;
     out.material_score = weight_total > 0.0 ? weighted_sum / weight_total : 0.5;
     out.material_mult = focus_material_mult(focus_pct, focus_scale);
-    out.odds = grade_odds(out.material_score, crafter_level, enhancement_count, focus_pct, grade_bonus, exceptional_mult);
+    out.odds = grade_odds(out.material_score, crafter_level, enhancement_count, focus_pct, grade_bonus, exceptional_mult,
+                          schematic.sockets);
+    if (schematic.sockets) out.sockets = socket_odds(focus_pct, socket_extra);
     return out;
 }
 

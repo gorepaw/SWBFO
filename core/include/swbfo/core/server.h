@@ -2044,7 +2044,6 @@ private:
         int focus = 0;
         std::map<std::string, int64_t> materials;  // one craft's
         double grade_bonus = 0;       // its perks' Experimentation (and a Vehicle Mechanic's)
-        double module_grade = 0;      // a Gunsmith's Modules: each module's pull again
         double exceptional_mult = 1;  // Masterwork
         double focus_scale = 1;       // Focused Experimentation
         int raise = 0;                // grades better (Shield Specialist, Test Pilot)
@@ -2059,6 +2058,18 @@ private:
         double simmer = 0, signature = 0;
         bool platter = false;         // a Banquet apron's meal (docs/TAILORING.md)
         bool reinforced = false;
+        // Augment sockets (docs/AUGMENTS.md): whether it rolls them, and a
+        // Socket Craft perk's chance of one more.
+        bool sockets = false;
+        double socket_extra = 0;
+        // Its experience x this: the materials multiplier its focus costs
+        // (focus_material_mult, after Focused Experimentation's discount), so
+        // experience per material is the same at any focus (docs/AUGMENTS.md,
+        // agreed with docs/XP_BALANCE.md's crafting rules).
+        double focus_xp_mult = 1;
+        // Who made it: every item it makes carries "crafter" (the character
+        // id) for docs/XP_BALANCE.md's own-crafts rules.
+        uint64_t crafter = 0;
     };
     // nullopt and why not: a level too low, a blueprint not learned, a mark
     // too high, a material that doesn't fit a slot. (`mark`:
@@ -2070,7 +2081,12 @@ private:
                                         std::string& why, std::optional<Vec3> at = std::nullopt) const;
     CraftPreview craft_odds(const SchematicDef& schematic, const CraftPlan& plan,
                             std::span<const std::string> resources, int modules, double station_bonus) const;
-    std::string craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade) const;
+    // (`sockets`: the augment sockets it rolled, docs/AUGMENTS.md.)
+    std::string craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade, int sockets = 0) const;
+    // Fits an augment (a module item carried) into a carried item's socket
+    // (docs/AUGMENTS.md): anywhere out of a fight, by anyone; one already in
+    // that socket is destroyed.
+    void fit_augment(Client& client, uint64_t item_id, uint64_t augment_id, int socket);
     // A droid's schematic crafted (docs/CRAFTING.md, Droids): its plan's
     // materials, and the droid module items in its bays (check_droid_modules),
     // assembled into one droid item carrying its record. One at a time.
