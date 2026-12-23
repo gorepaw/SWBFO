@@ -378,6 +378,15 @@ void test_perks() {
     CHECK(std::abs(level_damage_factor(1, 100) - level_damage_floor) < 1e-9);
     CHECK(std::abs(level_damage_factor(100, 1) - 5.95) < 1e-9);
 
+    // The combat level against NPCs (docs/OPEN_WORLD_SCALING.md): x1 to level
+    // 10, then the world's growth over gear's: x2.43 at 90, x2.53 at 100.
+    CHECK(combat_level_bonus(1) == 1.0 && combat_level_bonus(10) == 1.0);
+    CHECK(std::abs(world_growth(90) - 4.2) < 1e-9 && std::abs(gear_growth(90) - 1.9 / 1.1) < 1e-9);
+    CHECK(std::abs(combat_level_bonus(30) - 1.8 / (1.3 / 1.1)) < 1e-9);
+    CHECK(std::abs(combat_level_bonus(90) - 2.43) < 0.01);
+    CHECK(std::abs(combat_level_bonus(100) - 2.53) < 0.01);
+    for (int l = 10; l < 100; ++l) CHECK(combat_level_bonus(l + 1) > combat_level_bonus(l));
+
     // A marked item asks for its own profession's level: a rifle Rifles', light
     // armor Light Armor's; a Deflector Shield the character's highest.
     {
@@ -851,6 +860,76 @@ void test_server_level_damage() {
         CHECK(base > 0);
         CHECK(near(taken(tough), base * 1.5, 1e-6 * base + 1e-9));
         CHECK(near(taken(unlevelled), base, 1e-6 * base + 1e-9));
+        client.disconnect();
+        server.update(now += 0.1);
+    }
+    std::filesystem::remove(db_path);
+}
+
+// The combat level against NPCs (docs/OPEN_WORLD_SCALING.md): a level-90
+// character hits a level-90 NPC x combat_level_bonus(90) and takes its hits
+// divided by it; an unlevelled NPC (a city battle's bots) neither.
+void test_server_npc_bonus() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_npc_bonus_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook book;
+    book.load(root / "game" / "professions" / "professions.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        const CharacterRecord vet = store.create("Veteran", {0, 0, 0}, 0);
+        ensure_starter_kit(store, vet.id);
+        std::vector<ProfessionProgress> all;
+        for (const ProfessionDef& def : book.all()) all.push_back({def.id, book.xp_for_level(90)});
+        store.save_professions(vet.id, all);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_womp_rat.iff"});
+        const auto rat_of = [&](int level, Vec3 at) {
+            GameServer::NpcCombatSpec spec;
+            spec.actor_kind = 2;
+            spec.passive = true;
+            spec.max_health = 1000;
+            spec.level = level;
+            return server.add_combat_npc("Womp Rat", at, 0, 0, spec);
+        };
+        const uint32_t even = rat_of(90, {30, 0, 30}), unlevelled = rat_of(0, {32, 0, 30});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Veteran"});
+        double now = 0;
+        for (const double end = now + 0.6; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+        CHECK(client.status() == GameClient::Status::connected);
+        CHECK(client.player_status().combat_level == 90);
+        const uint32_t me = client.entity_id();
+        const auto lost = [&](uint32_t rat) {
+            server.npc_melee(me, rat, 100, DamageType::melee);
+            const auto info = server.npc_info(rat);
+            return info ? info->max_health - info->health : -1.0;
+        };
+        CHECK(near(lost(even), 100 * combat_level_bonus(90), 1e-6));
+        CHECK(near(lost(unlevelled), 100));
+        const auto taken = [&](uint32_t rat) {
+            const double before = server.health_of(me) + server.shield_of(me);
+            server.npc_melee(rat, me, 20, DamageType::melee);
+            return before - (server.health_of(me) + server.shield_of(me));
+        };
+        const double base = taken(unlevelled);
+        CHECK(base > 0);
+        CHECK(near(taken(even), base / combat_level_bonus(90), 1e-6 * base + 1e-9));
         client.disconnect();
         server.update(now += 0.1);
     }
@@ -2184,6 +2263,7 @@ int main() {
         test_triggers();
         test_server_triggers();
         test_server_level_damage();
+    test_server_npc_bonus();
         test_kill_assists();
         test_mechanics();
         test_server_mechanics();

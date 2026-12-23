@@ -3851,7 +3851,7 @@ void GameServer::fire_npc(Npc& shooter, const Shot& shot) {
     // Open-world NPCs' guns hit lighter (open_world_npc_ranged_damage_scale,
     // bug report 206): the bolt, its fall-off and its blast, before an armed
     // special builds on it.
-    if (const double scale = npc_ranged_scale(); scale != 1.0) {
+    if (const double scale = npc_ranged_scale() * npc_gun_growth(shooter); scale != 1.0) {
         weapon.damage *= scale;
         if (weapon.damage_final >= 0) weapon.damage_final *= scale;
         weapon.explosion_damage *= scale;
@@ -5570,6 +5570,12 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
             for (const XpHelpLine& line : experience_help(config_.professions)) tell(line.text);
             return;
         }
+        if (topic == "combat" || topic == "level" || topic == "combat level") {
+            // (combat_level_help: the rules' own numbers, as the wiki's page.)
+            tell("How combat level works (with a table on swbfo.com/wiki, How combat level works):");
+            for (const XpHelpLine& line : combat_level_help()) tell(line.text);
+            return;
+        }
         tell("Chat: what you type goes to everyone. Commands:");
         tell(std::format("/say (/s) <text>: those near you hear it ({:.0f} m), over your head. "
                          "/yell (/y) <text>: in capitals, farther ({:.0f} m).",
@@ -5589,7 +5595,7 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
         tell(std::format("Ignore (up to {}): /ignore <name> hides what they say, whisper and emote, and their "
                          "invites; /unignore <name>; /ignores lists them.",
                          ignores_max));
-        tell("/help xp: how experience works.");
+        tell("/help xp: how experience works. /help combat: how combat level works.");
         return;
     }
     case K::dance:

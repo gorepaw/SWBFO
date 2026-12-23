@@ -448,6 +448,9 @@ func _paint_statistics(rect: Rect2) -> void:
 				["Battle points", str(n.call("points"))], ["Killing spree", str(n.call("best_streak"))],
 				["Most points in a life", str(n.call("best_points"))]]],
 		["Character", [["Combat level", str(int(character_stats.get("combat_level", 1)))],
+				# Against NPCs (combat_level_bonus, /help combat): dealt x it, taken / it.
+				["Against NPCs", "x%.2f dealt, %d%% taken" % [float(character_stats.get("npc_bonus", 1.0)),
+						roundi(100.0 / maxf(1.0, float(character_stats.get("npc_bonus", 1.0))))]],
 				["Experience", _count(int(character_stats.get("experience", 0)))],
 				["Credits", _count(int(character_stats.get("credits", 0)))],
 				["Bank", _count(int(character_stats.get("bank", 0)))],

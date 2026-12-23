@@ -667,6 +667,18 @@ double level_damage_factor(int attacker_level, int victim_level) {
     return std::max(level_damage_floor, 1.0 + level_damage_step * double(attacker_level - victim_level));
 }
 
+double world_growth(int level) {
+    return (world_growth_base + std::clamp(level, 1, 100)) / (world_growth_base + world_growth_reference);
+}
+
+double gear_growth(int level) {
+    return (1.0 + 0.01 * std::clamp(level, 1, 100)) / (1.0 + 0.01 * world_growth_reference);
+}
+
+double combat_level_bonus(int level) {
+    return std::max(1.0, world_growth(level) / gear_growth(level));
+}
+
 const ProfessionDef* mark_profession(const ProfessionBook& book, const ItemDef& def) {
     if (def.kind == ItemKind::weapon) return book.for_archetype(weapon_archetype_info(def.archetype).id);
     if (def.kind == ItemKind::armor) return book.for_armor(def.armor_class);

@@ -103,4 +103,35 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
     return out;
 }
 
+std::vector<XpHelpLine> combat_level_help() {
+    std::vector<XpHelpLine> out;
+    out.push_back({"level", "Your combat level is the average of the levels of your weapon's profession and your "
+                            "armor's (rounded, halves up); just the armor's with no weapon. Quests, missions and "
+                            "foes are levelled against it. A companion fights at its handler's level in Creature "
+                            "Handler or Droid Operations, the level its Mk is held to."});
+    const int floor_at = int(std::ceil((1.0 - level_damage_floor) / level_damage_step - 1e-9));
+    out.push_back({"gap", std::format("Out of battles, damage goes up {} for each combat level you are above whoever "
+                                      "you hit, and down {} for each level below, never under {} ({} or more levels "
+                                      "below).",
+                                      percent(level_damage_step), percent(level_damage_step),
+                                      percent(level_damage_floor), floor_at)});
+    std::string table;
+    for (const int level : {30, 50, 70, 90, 100}) {
+        if (!table.empty()) table += ", ";
+        table += std::format("x{:.2f} and {} at {}", combat_level_bonus(level), percent(1.0 / combat_level_bonus(level)),
+                             level);
+    }
+    out.push_back({"npc", std::format("Against NPCs your combat level counts on its own as well. NPCs grow faster than "
+                                      "gear does, so from level {} on you hit them harder and they hit you softer by "
+                                      "the same amount: {}. A fight against an NPC of your own level takes as long "
+                                      "and costs about the same share of your health at any level.",
+                                      world_growth_reference, table)});
+    out.push_back({"guns", std::format("NPCs' guns grow with their level past {}, as creatures' bites do: x{:.1f} at "
+                                       "level 50 and x{:.1f} at 90.",
+                                       world_growth_reference, world_growth(50), world_growth(90))});
+    out.push_back({"where", "None of this applies between players, in battles, or to hazards that take a share of "
+                            "your health. Healing is never changed by it."});
+    return out;
+}
+
 }  // namespace swbfo::core

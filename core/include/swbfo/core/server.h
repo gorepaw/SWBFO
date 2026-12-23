@@ -2114,9 +2114,18 @@ private:
     // companion's owner's, an NPC's own; 0: none (no level difference).
     int fight_level(uint32_t entity) const;
     // Times the damage `attacker` deals `victim`: level_damage_factor of
-    // their combat levels in the open world; 1 in a match, from nobody, to
+    // their combat levels outside matches, and the combat level against NPCs
+    // (combat_level_bonus: times the player's or companion's when it hits an
+    // NPC, divided by it when an NPC hits it); 1 in a match, from nobody, to
     // oneself, or for anyone without a level.
     double level_factor(uint32_t attacker, uint32_t victim) const;
+    // A levelled NPC: not a player, not a companion, with a level (wildlife,
+    // outlaws, troops, mission foes; not a city battle's bots).
+    bool levelled_npc(uint32_t entity) const;
+    // What a levelled NPC's guns are times outside matches: world_growth of
+    // its level past 10 (docs/OPEN_WORLD_SCALING.md: outlaws' guns grow as
+    // creatures' bites do), so a high-level outlaw still hurts.
+    double npc_gun_growth(const Npc& shooter) const;
     // What an NPC's ranged shot's damage is times here: the open world's
     // open_world_npc_ranged_damage_scale; 1 in a match and in an instance.
     double npc_ranged_scale() const { return conquest_ || config_.instance ? 1.0 : open_world_npc_ranged_damage_scale; }

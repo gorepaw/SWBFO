@@ -31,4 +31,11 @@ LevelGapShape level_gap_shape();
 // What a repeat pays of the full amount (xp_floor's share).
 double repeat_share();
 
+// How combat level works (docs/OPEN_WORLD_SCALING.md), the same way: what
+// /help combat says and the wiki's page shows, from level_damage_factor's and
+// combat_level_bonus's own numbers. Topics: level, gap, npc, guns, where.
+std::vector<XpHelpLine> combat_level_help();
+// The levels combat_level_help's npc line quotes (and the wiki tabulates).
+inline constexpr int combat_level_help_levels[] = {10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+
 }  // namespace swbfo::core

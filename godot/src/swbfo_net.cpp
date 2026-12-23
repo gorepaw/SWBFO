@@ -18,6 +18,7 @@
 #include "swbfo/core/awards.h"
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/npc_special.h"
+#include "swbfo/core/profession.h"
 #include "swbfo/core/roulette.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/slots.h"
@@ -420,6 +421,8 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["extract_spacing"] = double(status.extract_spacing);
         out["forage_spacing"] = double(status.forage_spacing);
         out["combat_level"] = int64_t(status.combat_level);
+        // Against NPCs: damage dealt times this, taken divided by it (combat_level_bonus).
+        out["npc_bonus"] = swbfo::core::combat_level_bonus(int(status.combat_level));
         out["inventory_rev"] = int64_t(status.inventory_rev);
         out["tactical_next"] = int64_t(status.tactical_next);
         out["target"] = int64_t(status.target);

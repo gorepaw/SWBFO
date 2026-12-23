@@ -160,18 +160,41 @@ int GameServer::fight_level(uint32_t entity) const {
     if (const Client* c = find(entity)) return combat_level_of(*c);
     for (const ActiveCompanion& c : companions_) {
         if (c.entity != entity) continue;
+        // Its owner's handling level (docs/OPEN_WORLD_SCALING.md: the owner,
+        // 2026-12-23), what its Mk is held to; 1 if unlicensed.
         const Client* owner = find(c.owner);
-        return owner != nullptr ? combat_level_of(*owner) : 0;
+        return owner != nullptr ? std::max(1, handling_level(*owner, c.template_id)) : 0;
     }
     const Npc* npc = find_npc(entity);
     return npc != nullptr ? npc->level : 0;
+}
+
+bool GameServer::levelled_npc(uint32_t entity) const {
+    if (entity == 0 || find(entity) != nullptr) return false;
+    for (const ActiveCompanion& c : companions_) {
+        if (c.entity == entity) return false;
+    }
+    const Npc* npc = find_npc(entity);
+    return npc != nullptr && npc->level > 0;
 }
 
 double GameServer::level_factor(uint32_t attacker, uint32_t victim) const {
     if (conquest_ || attacker == 0 || attacker == victim) return 1.0;
     const int a = fight_level(attacker);
     const int v = a > 0 ? fight_level(victim) : 0;
-    return a > 0 && v > 0 ? level_damage_factor(a, v) : 1.0;
+    if (a <= 0 || v <= 0) return 1.0;
+    double factor = level_damage_factor(a, v);
+    // The combat level against NPCs (combat_level_bonus): a player's or
+    // companion's side only, never NPC on NPC.
+    const bool from_npc = levelled_npc(attacker), to_npc = levelled_npc(victim);
+    if (to_npc && !from_npc) factor *= combat_level_bonus(a);
+    if (from_npc && !to_npc) factor /= combat_level_bonus(v);
+    return factor;
+}
+
+double GameServer::npc_gun_growth(const Npc& shooter) const {
+    if (conquest_ || shooter.level <= world_growth_reference || !levelled_npc(shooter.entity)) return 1.0;
+    return world_growth(shooter.level);
 }
 
 void GameServer::set_npc_level(uint32_t entity, int level) {

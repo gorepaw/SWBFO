@@ -262,6 +262,23 @@ inline constexpr double level_damage_step = 0.05;
 inline constexpr double level_damage_floor = 0.1;
 double level_damage_factor(int attacker_level, int victim_level);
 
+// The combat level against NPCs (docs/OPEN_WORLD_SCALING.md; the owner,
+// 2026-12-23: Mk stays x1 to x2 for PvP, and "our combat and companion
+// profession levels give more open world npc only bonuss beyond that which we
+// get from level differential"). The world's NPCs grow by world_growth: a
+// level-L one is (15 + L) / 25 times a level-10 one (level_growth's rule).
+// Gear grows by gear_growth: the Mk a level opens, x1.1 at level 10 to x2 at
+// 100, smoothed. combat_level_bonus makes up the difference, never under 1:
+// against an NPC, a player's (or companion's) damage is times it and the
+// NPC's damage to them divided by it, so an even-level fight takes as long
+// and costs the same share of health at any level (x1 to level 10, x2.43 at
+// 90). Never between players, in a match, or from a share-of-health hazard.
+inline constexpr double world_growth_base = 15.0;
+inline constexpr int world_growth_reference = 10;
+double world_growth(int level);
+double gear_growth(int level);
+double combat_level_bonus(int level);
+
 // The profession whose level a marked item asks for: a weapon's archetype's,
 // armor's class's, a ship part's Pilot; nullptr for anything else (a Deflector Shield, ammo),
 // which asks for the character's highest profession level.

@@ -2006,7 +2006,8 @@ func _sync_statistics(client: Object) -> void:
 	for p: Dictionary in professions:
 		profession_xp += int(p.get("xp", 0))
 	_quest_screen.character_stats = {
-		"combat_level": int(status.get("combat_level", 1)), "experience": int(status.get("experience", 0)),
+		"combat_level": int(status.get("combat_level", 1)), "npc_bonus": float(status.get("npc_bonus", 1.0)),
+		"experience": int(status.get("experience", 0)),
 		"credits": int(status.get("credits", 0)), "faction_points": int(status.get("faction_points", 0)),
 		"bank": int(client.get_bank().get("credits", 0)), "items": client.get_inventory().size(),
 		"professions": professions.size(), "profession_xp": profession_xp,
