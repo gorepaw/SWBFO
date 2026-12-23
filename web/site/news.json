@@ -1,6 +1,13 @@
 [
   {
     "date": "2026-12-23",
+    "title": "Patch notes: 2026.12.23.2",
+    "tag": "patch",
+    "version": "2026.12.23.2",
+    "body_html": "<p>A small update on top of this morning's. The launcher re-runs one setup step: every planet's towns, for their new wall collision. Its first start takes a few minutes longer than usual.</p><h3>Changes</h3><ul><li><strong>Town walls.</strong> Shots, scorch marks and bodies now stop at Galaxies' town walls as they're drawn. Before, Galaxies' own collision sat a few centimetres inside its adobe walls and up to a metre off some yard walls and outpost panels, so blaster marks above head height were hidden inside the wall and shots hit thin air in front of others. Every exported town on every planet is fitted, and doorways stay open. Some props (Corellia's improvised walls, tents, small bridges, fences) are still a little off.</li><li><strong>Companions on one budget.</strong> Every companion kind now has the same strength for its role at the same Mk, with its own mix of health and damage. Small kinds got much stronger and the biggest weaker: a worrt goes from 160 health and 12 a hit to 500 and 37.5, a rancor from 1,310 and 83 to 622 and 39.4, a droideka from 700 and 26 to 376 and 14, and an R2 from 260 health to 456. Recon companions get half the combat budget, since spotting is the rest of their job. Droid primary functions are trade-offs now: the Light Blaster deals laser damage (no longer x1.5), the Repeating Blaster x1.2 damage for x0.83 health (was x1.9 and x0.9), and the Stun / EMP Emitter electro damage (no longer x1.2). Your companions take the new numbers when next called.</li></ul><h3>Fixes</h3><ul><li><strong>Shut-in people.</strong> Shipwright Jexis on Corellia, an Imperial camp in a Corellia foyer and a quest terminal on Yavin 4 can be reached again.</li></ul>"
+  },
+  {
+    "date": "2026-12-23",
     "title": "Patch notes: 2026.12.23.1",
     "tag": "patch",
     "version": "2026.12.23.1",
