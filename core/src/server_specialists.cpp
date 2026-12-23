@@ -4547,7 +4547,8 @@ net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool
 int64_t GameServer::player_sale_xp(uint64_t seller, uint64_t buyer, const ItemInstance& item, int64_t price) {
     const ItemDef* def = config_.catalog != nullptr ? config_.catalog->find(item.def_id) : nullptr;
     const int64_t counted = def != nullptr ? trade_counted_price(*def, item, price) : price;
-    const int64_t full = std::max<int64_t>(80, counted * 4 / 5);
+    // (1 a credit counted since 2026-12-22, docs/XP_BALANCE.md, Merchant: 0.8 before.)
+    const int64_t full = std::max<int64_t>(80, counted);
     const bool paid = bazaar_home().trade_ledger_.record(seller, buyer, item.def_id, epoch_seconds());
     return paid ? full : xp_floor(full);
 }
@@ -5731,7 +5732,9 @@ int64_t GameServer::haggled(const Client& client, int64_t price) const {
 }
 
 void GameServer::vendor_trade_xp(Client& client, int64_t value) {
-    earn_profession_xp(client, "merchant", std::max<int64_t>(16, value * 8 / 5));
+    // 1 a credit, at least 10 (docs/XP_BALANCE.md, Merchant: 1.6, at least 16,
+    // until 2026-12-22).
+    earn_profession_xp(client, "merchant", std::max<int64_t>(10, value));
 }
 
 void GameServer::request_slice(Client& owner, uint64_t item_id, const std::string& slice_id, const std::string& smuggler) {

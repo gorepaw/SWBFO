@@ -749,8 +749,7 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
         if (const ItemDef* sold_def = catalog.find(def_id); sold_def != nullptr) {
             const int64_t counted = trade_counted_price(*sold_def, listed_item, 1000);
             CHECK(counted <= 1000);
-            CHECK(seller_merchant_xp() - seller_xp_before ==
-                  std::max<int64_t>(80, counted * 4 / 5));
+            CHECK(seller_merchant_xp() - seller_xp_before == std::max<int64_t>(80, counted));  // (1 a credit)
         }
     }
 
