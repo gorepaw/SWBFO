@@ -1,6 +1,6 @@
 # Checks for the Graphics page (game/ui/settings.gd, game/ui/options_view.gd):
 # each setting really reaches the window and the renderer.
-# 1. The defaults are the High preset; a settings file from before the page
+# 1. The defaults are the High preset, the look from before the page; a settings file from before the page
 #    (Fullscreen and Vertical Sync on/off) keeps what it chose; every graphics
 #    setting saves and loads (to a test file, not the player's).
 # 2. The resolutions offered: every common shape from 640x360 to 8K and the
@@ -70,6 +70,16 @@ func _fresh() -> Settings:
 func _defaults_and_file() -> void:
 	var settings := _fresh()
 	_check(settings.preset_index() == 2, "defaults are the High preset (got %d)" % settings.preset_index())
+	# High is the look from before the Graphics page: the window as Godot sets
+	# it up (nothing's applied to it yet here).
+	_check(settings.anti_aliasing == Settings.AA_OFF and not root.use_taa
+			and root.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED and settings.msaa == int(root.msaa_3d)
+			and settings.texture_filtering == int(root.anisotropic_filtering_level)
+			and Settings.SHADOW_SIZES[settings.shadow_quality] == root.positional_shadow_atlas_size
+			and Settings.SHADOW_SIZES[settings.shadow_quality]
+					== int(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/size"))
+			and is_equal_approx(settings.render_scale, root.scaling_3d_scale),
+			"the defaults render as before the page")
 	_check(settings.window_mode == Settings.WINDOWED and settings.resolution == Vector2i.ZERO,
 			"windowed at the window's size by default")
 	# An older file: Fullscreen on, Vertical Sync off.
@@ -259,7 +269,8 @@ func _page() -> void:
 			"choice:texture_filtering:1", "toggle:ground_cover", "page:settings", "page:graphics", "page:keybinds"]:
 		_check(ids.has(id), "the page has " + id)
 	screen._on_click("choice:anti_aliasing:1", Vector2.ZERO)
-	_check(s.anti_aliasing == Settings.AA_TAA and root.use_taa, "AA: SMAA -> TAA, applied")
+	_check(s.anti_aliasing == Settings.AA_FXAA and root.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA,
+			"AA: Off -> FXAA, applied")
 	_check(s.preset_index() == -1, "Custom once a setting differs")
 	screen._on_click("choice:preset:-1", Vector2.ZERO)
 	_check(s.preset_index() == 3 and root.msaa_3d == Viewport.MSAA_4X, "Custom back a step: Ultra, applied")

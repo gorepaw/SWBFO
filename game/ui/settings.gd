@@ -53,13 +53,16 @@ const RESOLUTIONS := [
 	Vector2i(5120, 2880), Vector2i(7680, 2160), Vector2i(7680, 4320),
 ]
 # Quality presets: what each sets. A page whose settings match none shows Custom.
+# High is the game's look from before the Graphics page (no anti-aliasing,
+# 4x anisotropic, 4096 shadows), and the default; Low's FXAA hides its
+# lower render scale's jaggies cheaply.
 const PRESETS := [
 	{"render_scale": 0.75, "upscaler": UPSCALE_FSR, "anti_aliasing": AA_FXAA, "msaa": 0, "shadow_quality": 0,
-			"lighting_quality": 0, "texture_filtering": 1, "ground_cover": false},
-	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_FXAA, "msaa": 0, "shadow_quality": 1,
-			"lighting_quality": 1, "texture_filtering": 2, "ground_cover": true},
-	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_SMAA, "msaa": 0, "shadow_quality": 2,
-			"lighting_quality": 2, "texture_filtering": 3, "ground_cover": true},
+			"lighting_quality": 0, "texture_filtering": 0, "ground_cover": false},
+	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_OFF, "msaa": 0, "shadow_quality": 1,
+			"lighting_quality": 1, "texture_filtering": 1, "ground_cover": true},
+	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_OFF, "msaa": 0, "shadow_quality": 2,
+			"lighting_quality": 2, "texture_filtering": 2, "ground_cover": true},
 	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_SMAA, "msaa": 2, "shadow_quality": 3,
 			"lighting_quality": 2, "texture_filtering": 4, "ground_cover": true},
 ]
@@ -197,7 +200,8 @@ var first_person := false
 # Your own name over your head as others see theirs (bug report 202), in third
 # person only: from your eyes it would stand in the view.
 var show_own_name := false
-# Graphics (OptionsView's Graphics page). The defaults are the High preset.
+# Graphics (OptionsView's Graphics page). The defaults are the High preset:
+# the look from before the page.
 var window_mode := WINDOWED  # WINDOWED, BORDERLESS (fullscreen in a borderless window) or FULLSCREEN (exclusive)
 # What the game renders at (the 2D screens too). ZERO: the screen's own
 # (fullscreen) or the window's size as it is (windowed). Fullscreen never
@@ -211,10 +215,10 @@ var max_fps := 0             # frames a second at most; 0: unlimited
 var brightness := 1.0        # 0.5..1.5, of the 3D world only (the HUD keeps its own)
 var render_scale := 1.0      # the 3D view's share of the resolution (0.5..2.0); the HUD stays sharp
 var upscaler := UPSCALE_BILINEAR  # how a render scale below 1 is brought up: UPSCALE_BILINEAR, UPSCALE_FSR, UPSCALE_FSR2
-var anti_aliasing := AA_SMAA # AA_OFF, AA_FXAA, AA_SMAA, AA_TAA (FSR 2 does its own)
+var anti_aliasing := AA_OFF  # AA_OFF, AA_FXAA, AA_SMAA, AA_TAA (FSR 2 does its own)
 var msaa := 0                # 0 off, 1 2x, 2 4x, 3 8x (Viewport.MSAA_*)
 var shadow_quality := 2      # 0..3: the shadow maps' size (SHADOW_SIZES)
-var texture_filtering := 3   # anisotropic filtering, Viewport.ANISOTROPY_*: 0 off, 1 2x, 2 4x, 3 8x, 4 16x
+var texture_filtering := 2   # anisotropic filtering, Viewport.ANISOTROPY_*: 0 off, 1 2x, 2 4x, 3 8x, 4 16x
 var show_fps := false        # the frame-rate counter (FpsCounter)
 var ground_cover := true     # Galaxies' bushes and grass (SwgFlora); off on a slow machine (trees that stop you stay)
 var lighting_quality := 2    # Lighting.LOW, MEDIUM, HIGH: shadows' reach, occlusion, volumetric haze
