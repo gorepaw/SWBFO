@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -123,6 +123,14 @@ Every behavior is automatic: the companion uses it itself, so none takes an abil
 - **In matches:** everything works but Taunt (players can't be taunted) and Fetch (there's no loot).
 - **All-in on one stat** (A at I, V and IX): +13% damage, about a grade and a half.
 - **The numbers are a starting point,** set in Phase 6 with the simulator.
+
+Built (Phase 5): `[companion_perk]` in specialists.ini (`CompanionPerk`: Mk, column, stat multipliers, `Behavior`), applied in `companion_stats` for each Mk reached (a support companion reads damage and attack rate as healing). Picking is `SpecialistRequest::pick_companion_perk` and switching `switch_companion_behavior` (protocol 155), from the datapad's companion detail (More, then Perks): ten rows of three, those not reached greyed but described on hover, an On / Off beside a pick it does itself. A new pick starts switched on; picks are refused in a fight, switches aren't. The behaviors run in `update_companions` (`companion_behaviors`, `companion_strike`, `companion_signature`, `companion_support_pulse`), with their numbers at the top of that code. Notes on how each was built:
+
+- **Signature:** a creature's comes from its wild kind's spawn entries on every planet (`SpecialistBook::load_signatures` reads game/hubs' `*_spawns.ini` and npc_specials.ini beside the professions folder), so it works in matches too. The tell is the wild one's, and the hit and its states go through `special_states` credited to the owner. A spit is drawn and lands as it's thrown. A droid's blaster burst is three quick shots of half a hit each, x1.5 a hit between them, on top of its own attacks; read as x1.5 a shot, it would be close to doubling a droid's damage.
+- **Taunt:** the wild's creatures and outlaws ask `GameServer::taunted_by` each update and turn on the companion while it lasts. Dungeon bosses' own targeting doesn't ask yet.
+- **Sniff:** cloaked enemies within 10 m of it aren't hidden from its owner (`hidden_from`; in a match, from its side). Mines are already drawn for everyone, so there's nothing more for it to show.
+- **Evasion:** a hop aside on the tell (`npc_special_tell`); blows and areas then miss it (`npc_special_hit`). Hostile spits don't hit companions at all today.
+- **Fetch:** only bodies whose loot is its owner's alone (`CorpseLoot::owner_entity`); a group's rolls stay rolls.
 
 ### 4. Sockets and companion augments
 

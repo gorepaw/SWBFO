@@ -2237,6 +2237,7 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         d["description"] = godot::String::utf8(m.description.c_str());
         d["bay"] = godot::String::utf8(m.bay.c_str());
         d["level"] = int64_t(m.level);
+        d["role"] = godot::String::utf8(m.role ? std::string(core::companion_role_name(*m.role)).c_str() : "");
         modules.push_back(d);
     }
     out["modules"] = modules;
@@ -2253,6 +2254,21 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         augments.push_back(d);
     }
     out["augments"] = augments;
+    // Companion perks (docs/COMPANIONS.md, 3): three at each Mk, I to X.
+    godot::Array companion_perks;
+    for (const core::CompanionPerk& p : book.companion_perks()) {
+        godot::Dictionary d;
+        d["id"] = godot::String::utf8(p.id.c_str());
+        d["name"] = godot::String::utf8(p.name.c_str());
+        d["description"] = godot::String::utf8(p.description.c_str());
+        d["support"] = godot::String::utf8(p.support.c_str());
+        d["mark"] = int64_t(p.mark);
+        d["column"] = int64_t(p.column);
+        d["behavior"] = godot::String::utf8(
+            p.behavior == core::CompanionBehavior::none ? "" : std::string(core::companion_behavior_name(p.behavior)).c_str());
+        companion_perks.push_back(d);
+    }
+    out["companion_perks"] = companion_perks;
     godot::Array slices;
     for (const core::SliceDef& s : book.slices()) {
         godot::Dictionary d;

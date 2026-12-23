@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 154;
+inline constexpr uint16_t protocol_version = 155;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1010,6 +1010,8 @@ struct SpecialistRequest {
         // 32 was a wreck's salvage: the wreck is its quest step's object now (QuestRequest use).
         discard_sample = 33,      // `amount`: a DNA sample's id: destroyed (samples aren't items, so this is the only way out of the case)
         fit_companion_augment = 34,  // `amount`: a datapad id; `item_id`: a companion augment carried; `target`: the socket (0..2) (docs/COMPANIONS.md, 4)
+        pick_companion_perk = 35,    // `amount`: a datapad id; `target`: Mk (1..10) x 4 + the pick (1..3; 0: none) (docs/COMPANIONS.md, 3)
+        switch_companion_behavior = 36,  // `amount`: a datapad id; `target`: Mk (1..10); `id`: "on" or "off" (its pick's behavior)
     };
     uint8_t action = 0;
     std::string id;

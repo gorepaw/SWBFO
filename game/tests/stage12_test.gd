@@ -54,6 +54,8 @@ func _initialize() -> void:
 	assert((book.get("companions", {}) as Dictionary).has("dewback"))
 	# (Droids' primary functions, and companion augments: docs/COMPANIONS.md, 4.)
 	assert((book.get("modules", []) as Array).size() >= 4 and (book.get("augments", []) as Array).size() >= 16)
+	# Companion perks (docs/COMPANIONS.md, 3): three at each Mk, I to X.
+	assert((book.get("companion_perks", []) as Array).size() == 30)
 	assert((book.get("slices", []) as Array).size() >= 7)
 	assert((client.get_specialist() as Dictionary).is_empty())  # not connected
 	print("specialist book: OK")

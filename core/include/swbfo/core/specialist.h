@@ -15,6 +15,7 @@
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/loadout.h"
+#include "swbfo/core/npc_special.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
 #include "swbfo/core/vec3.h"
@@ -235,6 +236,59 @@ struct CompanionAugment {
     double worth = 0;  // its utility's worth in the sidegrade budget (companion_augment_score)
 };
 
+// A companion perk's behavior (docs/COMPANIONS.md, 3): the companion uses it
+// itself (no button); each can be switched off in the datapad.
+enum class CompanionBehavior : uint8_t {
+    none,
+    signature,     // its wild kind's specials (a creature), its primary function's burst (a droid)
+    taunt,         // NPCs hitting its owner turn on it
+    sniff,         // cloaked enemies near it show to its owner
+    pounce,        // an opening leap and stagger on a new target
+    bodyguard,     // takes a share of what's meant for its owner
+    fetch,         // brings in its owner's own loot
+    flank,         // circles to its target's side or back, hitting harder there
+    intercept,     // charges whoever hits its owner
+    hunters_mark,  // its target takes more from its owner
+    rend,          // its hits bleed
+    rally,         // its owner takes less near it
+    distract,      // whoever it hits deals its owner less
+    bloodlust,     // attacks faster after a kill
+    evasion,       // may step out of a special's tell
+    throat,        // hits harder on the nearly dead
+    last_stand,    // once a fielding, half damage when low
+    second_wind,   // once a fielding, heals its owner when low
+};
+std::optional<CompanionBehavior> companion_behavior_from_name(std::string_view name);
+std::string_view companion_behavior_name(CompanionBehavior behavior);
+constexpr uint32_t companion_behavior_bit(CompanionBehavior behavior) {
+    return behavior == CompanionBehavior::none ? 0u : 1u << (int(behavior) - 1);
+}
+
+// A companion perk (docs/COMPANIONS.md, 3): one of three at each Mk from I
+// to X, the companion knowing one. Stats multiply (mitigation, reach and
+// notice add); a support companion reads damage and attack rate as healing.
+struct CompanionPerk {
+    std::string id;
+    std::string name;
+    std::string description;
+    std::string support;  // what a support companion reads it as (empty: the same)
+    int mark = 1;         // 1..10
+    int column = 0;       // 0 A (Assault), 1 B (Guardian), 2 C (Cunning)
+    double health = 1, damage = 1, rate = 1, speed = 1;
+    double mitigation = 0;
+    double reach = 0;   // m more on recon and support reach
+    double notice = 0;  // m further it picks up enemies
+    double sprint = 1;  // its sprint's energy drain times this
+    CompanionBehavior behavior = CompanionBehavior::none;
+};
+
+// A creature's Signature (docs/COMPANIONS.md, 3): its wild kind's specials
+// and spit, as the hubs' spawn entries give that look.
+struct CompanionSignature {
+    std::vector<SpecialUse> uses;
+    std::optional<size_t> spit;  // into the NPC specials' spits
+};
+
 // A permanent sidegrade a Smuggler slices into a weapon or a piece of armor:
 // something better, something worse.
 struct SliceDef {
@@ -273,6 +327,15 @@ public:
     const std::vector<CompanionAugment>& augments() const { return augments_; }
     const std::vector<SliceDef>& slices() const { return slices_; }
     const std::vector<InspirationDef>& inspirations() const { return inspirations_; }
+    const std::vector<CompanionPerk>& companion_perks() const { return perks_; }
+    // At Mk `mark` (1..10), column `column` (0..2).
+    const CompanionPerk* companion_perk(int mark, int column) const;
+    // The hubs' NPC specials (game/hubs/npc_specials.ini) and what each
+    // creature look's Signature is (its spawn entries' Specials and Spit):
+    // load reads them from the hubs folder beside the professions one.
+    void load_signatures(const std::filesystem::path& hubs);
+    const NpcSpecialBook& npc_specials() const { return npc_specials_; }
+    const CompanionSignature* signature(std::string_view look) const;
     const AbilityDef* ability(std::string_view id) const;
     const CompanionTemplate* companion(std::string_view id) const;
     // The creature companion a wild creature (by its look) becomes.
@@ -289,6 +352,9 @@ private:
     std::vector<CompanionAugment> augments_;
     std::vector<SliceDef> slices_;
     std::vector<InspirationDef> inspirations_;
+    std::vector<CompanionPerk> perks_;
+    NpcSpecialBook npc_specials_;
+    std::vector<std::pair<std::string, CompanionSignature>> signatures_;  // by look
 };
 
 // A profession's level, and the highest perk tier known (1: licensed; 0: not).
@@ -455,8 +521,23 @@ struct CompanionStats {
     double spot = 0;
     double mend = 0;
     double ion_taken = 1;
+    // docs/COMPANIONS.md, 3: its companion perks' reach (m more on recon and
+    // support reach), notice (m further it picks up enemies), sprint drain,
+    // and behaviors (companion_behavior_bit; those switched off left out).
+    double reach = 0;
+    double notice = 0;
+    double sprint_drain = 1;
+    uint32_t behaviors = 0;
+    bool has(CompanionBehavior b) const { return (behaviors & companion_behavior_bit(b)) != 0; }
 };
 CompanionStats companion_stats(const SpecialistBook& book, const CompanionTemplate& tpl, const CompanionRecord& record);
+
+// Companion perks (docs/COMPANIONS.md, 3). Why `record` can't take pick
+// `choice` (1..3; 0: none) at Mk `mark` (1..10): only from Mks it has
+// reached (empty: it can). Changing a pick is free.
+std::string companion_perk_pick_problem(const CompanionRecord& record, int mark, int choice);
+// The behavior its pick at Mk `mark` gives (none: no pick, or a stat perk).
+CompanionBehavior companion_pick_behavior(const SpecialistBook& book, const CompanionRecord& record, int mark);
 
 // Whether a droid's modules fit its chassis and the engineer's level: at
 // most one, a primary function, known. Returns why not (empty: they fit).
@@ -996,6 +1077,34 @@ struct ActiveCompanion {
     double route_age = 0;  // seconds
     Vec3 progress_at;      // where it was when it last got anywhere
     double stuck = 0;      // seconds trying to move without getting anywhere
+    // docs/COMPANIONS.md, 3: its companion perks' behaviors (seconds, as
+    // the rest).
+    std::string primary;          // a droid's primary function (its module's id)
+    double signature_ready = 0;   // until it may use its Signature again
+    int signature_pending = -3;   // winding up: its Signature's use, -1 its spit, -2 a lunge (-3: none)
+    double signature_at = 0;      // until it lands
+    std::vector<double> special_ready;  // each of its Signature's specials' own cooldown
+    int burst_left = 0;           // a droid's burst: shots left, and until the next
+    double burst_next = 0;
+    double taunt_ready = 0;
+    uint32_t pounced = 0;         // the target it last opened on (Pounce)
+    double opening_stagger = 0;   // its next hit on its target staggers this long (Pounce, Intercept)
+    double opening_mult = 1;      // ...and hits this much harder (a droid's opening shot)
+    double intercept_ready = 0;
+    double fetch_ready = 0;
+    double bloodlust = 0;         // left (attacks or heals faster)
+    double last_stand = 0;        // left (half damage)
+    bool last_stand_used = false;
+    bool second_wind_used = false;
+    double evade = 0;             // stepping out of a special's tell (Evasion)
+    double flank_time = 0;        // circling its target so far (Flank: 2 s at most a target)
+    struct Hitter {
+        uint32_t entity = 0;
+        uint32_t tick = 0;
+    };
+    std::vector<Hitter> hitters;  // who's lately hit its owner (Taunt, Intercept)
+    std::vector<std::pair<uint32_t, double>> distracted;  // whom it hit, and left (Distract)
+    std::vector<std::pair<uint32_t, double>> healed;      // a support's patients, and since healed
 };
 
 // A character's Stage 12 state on the server: its kit's cooldowns, the

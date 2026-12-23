@@ -58,6 +58,21 @@ void GameServer::npc_special_tell(uint32_t npc_entity, const NpcSpecial& special
     a.ongoing = seconds > 0.3;
     std::erase_if(npc_actions_, [&](const NpcAction& x) { return x.action.entity == npc_entity; });
     npc_actions_.push_back({std::move(a), std::max(seconds, 0.5)});
+    // A companion's Evasion (docs/COMPANIONS.md, 3): a 30% chance it steps
+    // out of a tell meant for it, a hop aside, and the blow misses.
+    for (ActiveCompanion& c : companions_) {
+        if (c.entity != target || c.evade > 0 || !c.stats.has(CompanionBehavior::evasion)) continue;
+        if (random_unit() >= 0.3) break;
+        c.evade = seconds + 0.4;
+        if (Npc* me = find_npc(c.entity); me != nullptr && me->state.grounded) {
+            const Vec3 d{me->state.position.x - npc->state.position.x, 0, me->state.position.z - npc->state.position.z};
+            const double l = std::hypot(d.x, d.z);
+            const Vec3 aside = l > 1e-3 ? Vec3{-d.z / l, 0, d.x / l} : Vec3{1, 0, 0};
+            me->state.velocity += aside * 6.0 + Vec3{0, 2.5, 0};
+            me->state.grounded = false;
+        }
+        break;
+    }
 }
 
 void GameServer::update_npc_actions(double dt) {
@@ -254,7 +269,7 @@ std::vector<uint32_t> GameServer::special_victims(uint32_t attacker, Vec3 at, do
 
 void GameServer::npc_special_hit(uint32_t attacker, uint32_t victim, const NpcSpecial& s, int rank, double raw) {
     const Npc* me = find_npc(attacker);
-    if (me == nullptr) return;
+    if (me == nullptr || companion_evading(victim)) return;  // (stepped out of its tell: Evasion)
     const Vec3 from = me->state.position;
     const DamageType type = s.damage_type.value_or(DamageType::melee);
     const double amount = raw * special_damage(s, rank);

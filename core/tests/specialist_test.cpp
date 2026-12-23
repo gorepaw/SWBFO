@@ -3843,6 +3843,245 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     CHECK(client.specialist().companions.size() == 3 && client.specialist().companions[2].augments[0] == "caug_fleet_sinew");
 }
 
+// Companion perks (docs/COMPANIONS.md, 3): the thirty, what picks do to a
+// companion's stats, the pick rules, and a raised companion's behaviors on
+// a live server.
+void test_companion_perks(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    CHECK(book.companion_perks().size() == 30);
+    for (int mk = 1; mk <= 10; ++mk) {
+        for (int col = 0; col < 3; ++col) CHECK(book.companion_perk(mk, col) != nullptr);
+    }
+    CHECK(book.companion_perk(3, 0) && book.companion_perk(3, 0)->behavior == CompanionBehavior::signature);
+    CHECK(book.companion_perk(10, 2) && book.companion_perk(10, 2)->name == "Second Wind");
+    CHECK(book.companion_perk(1, 0) && book.companion_perk(1, 0)->behavior == CompanionBehavior::none);
+    // A creature's Signature: its wild kind's specials, from the hubs' spawns.
+    const CompanionTemplate* rat = book.companion("womp_rat");
+    CHECK(rat != nullptr);
+    if (rat == nullptr) return;
+    const CompanionSignature* sig = book.signature(rat->look);
+    CHECK(sig != nullptr && !sig->uses.empty());
+    if (sig != nullptr && !sig->uses.empty()) {
+        CHECK(book.npc_specials().specials()[sig->uses[0].special].id == "intimidationattack");
+    }
+
+    // Stats: a pick at each Mk reached, none above it; one switched off.
+    CompanionRecord r{1, "womp_rat", "Rex", "tamed", 1, 1, 1, 0, {}, false};
+    r.mark = 5;
+    const CompanionStats plain = companion_stats(book, *rat, r);
+    r.perks = {1, 2, 3, 2, 1, 0, 1, 0, 0, 0};  // Ferocity, Thick Skin, Sniff, Bodyguard, Ferocity II; Rend at Mk VII
+    CompanionStats picked = companion_stats(book, *rat, r);
+    CHECK(near(picked.damage, plain.damage * 1.04 * 1.04, 1e-9));
+    CHECK(near(picked.mitigation, plain.mitigation + 0.04, 1e-9));
+    CHECK(near(picked.max_health, plain.max_health, 1e-9));
+    CHECK(picked.has(CompanionBehavior::sniff) && picked.has(CompanionBehavior::bodyguard));
+    CHECK(!picked.has(CompanionBehavior::rend));  // (Mk VII not reached)
+    r.behaviors_off = 1u << 3;                    // Bodyguard off
+    picked = companion_stats(book, *rat, r);
+    CHECK(picked.has(CompanionBehavior::sniff) && !picked.has(CompanionBehavior::bodyguard));
+    // Fleet and Keen Senses: speed, its sprint, reach and notice.
+    r.perks = {3, 3, 0, 0, 3, 0, 0, 0, 0, 0};
+    picked = companion_stats(book, *rat, r);
+    CHECK(near(picked.speed, plain.speed * 1.08 * 1.08, 1e-9) && near(picked.sprint_drain, 0.8, 1e-9));
+    CHECK(near(picked.reach, 3, 1e-9) && near(picked.notice, 5, 1e-9));
+    // A support droid reads damage and attack rate as healing.
+    CompanionRecord medic{2, "droid_surgical", "Medic", "assembled", 1, 1, 1, 0, {"dmod_bacta_sprayer"}, false};
+    medic.mark = 2;
+    if (const CompanionTemplate* surgical = book.companion("droid_surgical")) {
+        const CompanionStats before = companion_stats(book, *surgical, medic);
+        medic.perks = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0};  // Ferocity, Quick Strikes
+        const CompanionStats after = companion_stats(book, *surgical, medic);
+        CHECK(before.role == CompanionRole::support);
+        CHECK(near(after.healing, before.healing * 1.04 * 1.05, 1e-9));
+        CHECK(near(after.damage, before.damage, 1e-9) && near(after.attack_cooldown, before.attack_cooldown, 1e-9));
+    } else {
+        CHECK(false);
+    }
+    // The pick rules.
+    CHECK(companion_perk_pick_problem(r, 6, 1) == "Rex isn't Mk VI yet");
+    CHECK(companion_perk_pick_problem(r, 6, 0).empty());
+    CHECK(companion_perk_pick_problem(r, 5, 2).empty());
+    CHECK(companion_perk_pick_problem(r, 11, 1) == "no such Mk");
+    CHECK(companion_perk_pick_problem(r, 1, 4) == "no such companion perk");
+    // Saved and read back.
+    r.behaviors_off = 0x2A;
+    const auto back = parse_companion(format_companion(r));
+    CHECK(back && back->perks == r.perks && back->behaviors_off == 0x2A);
+
+    // Live: a Creature Handler 100 with a Mk X womp rat and a Mk II one.
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Keeper", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    CompanionRecord rex{2, "womp_rat", "Rex", "tamed", 1, 1, 1, 0, {}, false};
+    rex.mark = 10;
+    CompanionRecord pup{3, "womp_rat", "Pup", "tamed", 1, 1, 1, 0, {}, false};
+    pup.mark = 2;
+    store.set_extra(rec.id, "datapad", format_companion(rex) + "\n" + format_companion(pup) + "\n");
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Keeper"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const SpecialistState* state = server.specialist_state(client.entity_id());
+    CHECK(state != nullptr && state->companions.size() == 2);
+    if (state == nullptr || state->companions.size() != 2) return;
+    const auto request = [&](uint8_t action, int64_t amount, uint32_t target, const std::string& id = {}) {
+        net::SpecialistRequest q;
+        q.action = action;
+        q.amount = amount;
+        q.target = target;
+        q.id = id;
+        client.specialist_request(q);
+        run(0.4);
+    };
+    const auto pick = [&](int64_t companion, int mk, int choice) {
+        request(net::SpecialistRequest::pick_companion_perk, companion, uint32_t(mk * 4 + choice));
+    };
+    const auto turn = [&](int64_t companion, int mk, bool on) {
+        request(net::SpecialistRequest::switch_companion_behavior, companion, uint32_t(mk), on ? "on" : "off");
+    };
+    const auto said = [&] { return client.player_status().notice; };
+    const double full = server.health_of(client.entity_id());  // (at full health: its max)
+    request(net::SpecialistRequest::companion_summon, 2, 0);
+    CHECK(client.specialist().active_companion == 2);
+    const auto out = [&] { return server.companion_of(client.entity_id()); };
+    const auto base = out();
+    CHECK(base.has_value());
+    if (!base) return;
+    pick(3, 3, 1);
+    CHECK(said() == "Pup isn't Mk III yet" && state->companions[1].perks[2] == 0);
+    pick(2, 1, 1);  // Ferocity
+    CHECK(said() == "Rex knows Ferocity (Mk I).");
+    pick(2, 2, 2);   // Thick Skin
+    pick(2, 3, 2);   // Taunt
+    pick(2, 4, 3);   // Fetch
+    pick(2, 7, 2);   // Rally
+    pick(2, 10, 3);  // Second Wind
+    CHECK(said() == "Rex knows Second Wind (Mk X).");
+    CHECK(state->companions[0].perks == (std::array<uint8_t, 10>{1, 2, 2, 3, 0, 0, 2, 0, 0, 3}));
+    CHECK(client.specialist().companions.size() == 2 && client.specialist().companions[0].perks[9] == 3);
+    // Out, it fights with them at once.
+    const auto picked_out = out();
+    CHECK(picked_out && near(picked_out->stats.damage, base->stats.damage * 1.04, 1e-9));
+    CHECK(picked_out && near(picked_out->stats.mitigation, base->stats.mitigation + 0.04, 1e-9));
+    CHECK(picked_out && picked_out->stats.has(CompanionBehavior::fetch) && picked_out->stats.has(CompanionBehavior::taunt));
+    turn(2, 1, false);
+    CHECK(said() == "That pick isn't something it does itself: nothing to switch.");
+
+    // Fetch: out of a fight, its owner's own loot in from 10 m.
+    const auto carried = [&](const std::string& def) {
+        for (const ItemInstance& i : store.list_items(rec.id)) {
+            if (i.def_id == def) return true;
+        }
+        return false;
+    };
+    server.set_corpse_loot(0xF1000001u, client.entity_id(), "a womp rat", {10, 0, 0},
+                           {net::LootItemEntry{0, "caug_venom_sac", ItemGrade::standard, 0, 0}});
+    server.set_corpse_loot(0xF1000002u, 0, "a free one", {6, 0, 0},
+                           {net::LootItemEntry{0, "caug_shock_organ", ItemGrade::standard, 0, 0}});
+    run(2.0);
+    CHECK(carried("caug_venom_sac") && !carried("caug_shock_organ"));  // (not a body anyone may loot)
+    CHECK(said().starts_with("Rex fetches"));
+
+    // Bodyguard and Rally: a foe 3 m off hits its owner.
+    pick(2, 4, 2);  // Bodyguard, for Fetch
+    GameServer::NpcCombatSpec foe_spec;
+    foe_spec.actor_kind = 2;
+    foe_spec.max_health = 100000;
+    const uint32_t foe = server.add_combat_npc("Foe", {3, 0, 0}, 0, 0, foe_spec);
+    const uint32_t me = client.entity_id();
+    const uint32_t rex_entity = out() ? out()->entity : 0;
+    turn(2, 4, false);
+    CHECK(said() == "Rex: Bodyguard off.");
+    turn(2, 7, false);
+    double h0 = server.health_of(me);
+    server.npc_melee(foe, me, 100, DamageType::melee);
+    const double plain_loss = h0 - server.health_of(me);
+    turn(2, 4, true);
+    turn(2, 7, true);
+    CHECK(said() == "Rex: Rally on.");
+    const double rex_before = server.npc_info(rex_entity) ? server.npc_info(rex_entity)->health : 0;
+    h0 = server.health_of(me);
+    server.npc_melee(foe, me, 100, DamageType::melee);
+    const double guarded_loss = h0 - server.health_of(me);
+    const double rex_loss = rex_before - (server.npc_info(rex_entity) ? server.npc_info(rex_entity)->health : 0);
+    const double rex_mit = out() ? out()->stats.mitigation : 0;
+    std::printf("companion perks: owner took %.1f, guarded %.1f, Rex %.2f\n", plain_loss, guarded_loss, rex_loss);
+    CHECK(plain_loss > 0 && near(guarded_loss, plain_loss * 0.95 * 0.85, plain_loss * 0.02));
+    CHECK(near(rex_loss, 100 * 0.95 * 0.15 * (1 - rex_mit), 0.01));
+    // Taunt: the foe hitting its owner, near it, turns on it.
+    run(0.2);
+    CHECK(server.taunted_by(foe) == rex_entity);
+    // Second Wind: dropped under 25%, its owner gets 15% back, once. (Small
+    // hits: a hit of 20 takes at most 20, so the one it answers ends 40 up.)
+    double before_hit = 0, after_hit = 0;
+    for (int i = 0; i < 200 && server.health_of(me) > 0; ++i) {
+        before_hit = server.health_of(me);
+        server.npc_melee(foe, me, 20, DamageType::melee);
+        after_hit = server.health_of(me);
+        if (after_hit > before_hit) break;
+    }
+    CHECK(after_hit > before_hit + 0.15 * full - 20 - 1e-6 && before_hit < 0.25 * full + 20);
+    run(0.2);
+    CHECK(said() == "Rex gives you a second wind");
+    // Once a fielding: under 25% again, nothing.
+    while (server.health_of(me) >= 0.25 * full) server.npc_melee(foe, me, 20, DamageType::melee);
+    before_hit = server.health_of(me);
+    server.npc_melee(foe, me, 5, DamageType::melee);
+    CHECK(server.health_of(me) <= before_hit);
+    // In a fight, no new pick.
+    pick(2, 10, 2);
+    CHECK(said() == "Not in a fight: a companion learns a new way of fighting out of one.");
+    CHECK(state->companions[0].perks[9] == 3);
+    // Out of it (the foe out of sight, so Rex lets it be), Last Stand for Second Wind.
+    server.clear_corpse_loot(0xF1000002u);
+    server.set_npc_hidden(foe, true);
+    run(out_of_combat_delay + 0.5);
+    pick(2, 10, 2);
+    CHECK(said() == "Rex knows Last Stand (Mk X).");
+    // At 20%, it takes half a while.
+    const auto rex_health = [&] { return server.npc_info(rex_entity) ? server.npc_info(rex_entity)->health : 0.0; };
+    const double rex_max = server.npc_info(rex_entity) ? server.npc_info(rex_entity)->max_health : 1;
+    server.npc_melee(foe, rex_entity, (rex_health() - 0.15 * rex_max) / (1 - rex_mit), DamageType::melee);
+    run(0.1);
+    CHECK(said() == "Rex makes its last stand");
+    const double stand_before = rex_health();
+    server.npc_melee(foe, rex_entity, 40, DamageType::melee);
+    CHECK(near(stand_before - rex_health(), 40 * 0.5 * (1 - rex_mit), 0.01));
+
+    // Signature: out of a fight again, it takes up the foe and uses its
+    // wild kind's Intimidation on it.
+    run(out_of_combat_delay + 0.5);
+    pick(2, 3, 1);
+    CHECK(said() == "Rex knows Signature (Mk III).");
+    server.heal_npc(rex_entity, 1e6);
+    server.set_npc_hidden(foe, false);
+    server.npc_melee(foe, me, 1, DamageType::melee);  // (its owner hit: it takes up the foe)
+    run(3.0);
+    // (Intimidation lands 85% of the time: that it was used is what's sure.)
+    const auto signed_out = out();
+    CHECK(signed_out && signed_out->special_ready.size() == 1 && signed_out->special_ready[0] > 0);
+    CHECK(signed_out && signed_out->signature_ready > 0);
+}
+
 // Merchant experience from sales to other players (docs/XP_BALANCE.md,
 // Merchant): the price counts up to twice the item's reference value, and a
 // buyer and seller pay for 5 sales a day, a buyback the 10% floor.
@@ -5197,6 +5436,7 @@ int main() {
     test_mount_training(book, professions, catalog);
     test_companion_sources(book);
     test_companion_marks(book, professions, catalog);
+    test_companion_perks(book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);
     test_gigs(professions, catalog);

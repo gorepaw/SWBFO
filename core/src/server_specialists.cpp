@@ -233,6 +233,8 @@ bool GameServer::hidden_from(uint32_t viewer, uint32_t entity) const {
     const double apart = flat_distance(who->state.position, target->state.position);
     // Keen Senses (a Ranger's 45): within 15 m nothing hides from them.
     if (hidden && apart <= 15.0 && granted(*who, "ranger", "keen_senses")) return false;
+    // A companion's Sniff (docs/COMPANIONS.md, 3): within 10 m of it.
+    if (hidden && sniffed(*who, *target)) return false;
     return hidden && apart > reveal_radius;
 }
 
@@ -533,6 +535,7 @@ void GameServer::refresh_fielded_companion(const Client& client, const Companion
             npc->mitigation = c.stats.mitigation;
             npc->walk_speed = c.stats.speed * 0.5;
             npc->run_speed = c.stats.speed;
+            npc->sprint_drain = c.stats.sprint_drain;
         }
     }
 }
@@ -2347,6 +2350,541 @@ void GameServer::fit_companion_augment_request(Client& client, uint64_t record_i
                                                        augment->name, rec->name, old->name));
 }
 
+// ---------------------------------------------------------------------------
+// Companion perks (docs/COMPANIONS.md, 3): picks, switches and behaviors
+
+namespace {
+
+// Its behaviors' numbers (docs/COMPANIONS.md, 3: a starting point, Phase 6's to tune).
+constexpr double taunt_every = 15, taunt_reach = 10, taunt_time = 4;
+constexpr double bodyguard_reach = 6, bodyguard_share = 0.15;
+constexpr double fetch_reach = 20, fetch_every = 1.5;
+constexpr double intercept_reach = 15, intercept_every = 20, intercept_stagger = 0.75;
+constexpr double rally_reach = 8, rally_taken = 0.95;
+constexpr double distract_time = 3, distract_dealt = 0.9;
+constexpr double bloodlust_time = 6;
+constexpr double last_stand_at = 0.2, last_stand_time = 6;
+constexpr double second_wind_at = 0.25, second_wind_heal = 0.15;
+constexpr double sniff_reach = 10;
+constexpr double flank_bonus = 1.15, throat_bonus = 1.25, throat_below = 0.25;
+constexpr double rend_share = 0.2, rend_time = 4;
+constexpr double mark_bonus = 1.05;
+constexpr double first_heal_bonus = 1.5, first_heal_gap = 15;
+constexpr double burst_share = 0.5;  // each of a droid's three burst shots, of a hit
+constexpr double support_burst = 2;  // a support's burst heal, of a heal
+
+// A special made for a companion's own blow: a stagger (a lunge, an
+// opening, a stun burst).
+NpcSpecial companion_blow(std::string id, std::string name, double stagger) {
+    NpcSpecial s;
+    s.id = std::move(id);
+    s.name = std::move(name);
+    s.delivery = SpecialDelivery::melee;
+    s.clip = pose_special_1;
+    s.windup = 0.4;
+    s.stagger = stagger;
+    return s;
+}
+
+// Whether `from` is beside or behind someone facing `yaw` at `at` (out of
+// the 120 degrees before them).
+bool beside_or_behind(Vec3 at, float yaw, Vec3 from) {
+    const Vec3 facing{-std::sin(double(yaw)), 0, -std::cos(double(yaw))};
+    const Vec3 d{from.x - at.x, 0, from.z - at.z};
+    const double l = std::hypot(d.x, d.z);
+    return l > 1e-3 && (facing.x * d.x + facing.z * d.z) / l <= 0.5;
+}
+
+}  // namespace
+
+void GameServer::pick_companion_perk_request(Client& client, uint64_t record_id, int mark, int choice) {
+    const SpecialistBook* book = config_.specialists;
+    if (book == nullptr) return;
+    const auto rec = std::find_if(client.spec.companions.begin(), client.spec.companions.end(),
+                                  [&](const CompanionRecord& r) { return r.id == record_id; });
+    if (rec == client.spec.companions.end()) return;
+    if (const std::string why = companion_perk_pick_problem(*rec, mark, choice); !why.empty()) {
+        notify(client.entity, why);
+        return;
+    }
+    if (rec->perks[size_t(mark - 1)] == choice) return;
+    // Free to change, as a profession's perks, but out of a fight.
+    if (in_combat(client)) {
+        notify(client.entity, "Not in a fight: a companion learns a new way of fighting out of one.");
+        return;
+    }
+    rec->perks[size_t(mark - 1)] = uint8_t(choice);
+    rec->behaviors_off = uint16_t(rec->behaviors_off & ~(1u << (mark - 1)));  // (a new pick starts switched on)
+    refresh_fielded_companion(client, *rec);
+    client.spec.dirty = true;
+    ++client.spec.revision;
+    client.spec.sync_tick = 0;
+    const CompanionPerk* p = choice > 0 ? book->companion_perk(mark, choice - 1) : nullptr;
+    notify(client.entity, p != nullptr ? std::format("{} knows {} ({}).", rec->name, p->name, mark_name(mark))
+                                       : std::format("{} has no {} companion perk now.", rec->name, mark_name(mark)));
+}
+
+void GameServer::switch_companion_behavior_request(Client& client, uint64_t record_id, int mark, bool on) {
+    const SpecialistBook* book = config_.specialists;
+    if (book == nullptr || mark < 1 || mark > companion_perk_tiers) return;
+    const auto rec = std::find_if(client.spec.companions.begin(), client.spec.companions.end(),
+                                  [&](const CompanionRecord& r) { return r.id == record_id; });
+    if (rec == client.spec.companions.end()) return;
+    if (companion_pick_behavior(*book, *rec, mark) == CompanionBehavior::none) {
+        notify(client.entity, "That pick isn't something it does itself: nothing to switch.");
+        return;
+    }
+    const auto bit = uint16_t(1u << (mark - 1));
+    const bool was_on = (rec->behaviors_off & bit) == 0;
+    if (was_on == on) return;
+    rec->behaviors_off = uint16_t(on ? rec->behaviors_off & ~bit : rec->behaviors_off | bit);
+    refresh_fielded_companion(client, *rec);
+    client.spec.dirty = true;
+    ++client.spec.revision;
+    client.spec.sync_tick = 0;
+    const CompanionPerk* p = book->companion_perk(mark, rec->perks[size_t(mark - 1)] - 1);
+    notify(client.entity, std::format("{}: {} {}.", rec->name, p != nullptr ? p->name : "that", on ? "on" : "off"));
+}
+
+bool GameServer::companion_signature(ActiveCompanion& c, Client& owner, Npc& npc, double dt) {
+    const SpecialistBook* book = config_.specialists;
+    const CompanionTemplate* tpl = book != nullptr ? book->companion(c.template_id) : nullptr;
+    if (tpl == nullptr) return false;
+    const Vec3 me = npc.state.position;
+    const auto interval = [&] { return special_interval * (1.0 + 0.5 * random_unit()); };
+    // A support's: a burst heal, when someone in its reach is hurt.
+    if (c.stats.role == CompanionRole::support) {
+        if (c.signature_ready > 0) return false;
+        const double reach = 8 + c.stats.reach;
+        const auto patient = [&](const Client& t) {
+            return t.life == Life::alive && flat_distance(t.state.position, me) <= reach &&
+                   (&t == &owner || (conquest_ ? allied(t.team, owner.team) : true));
+        };
+        if (std::none_of(clients_.begin(), clients_.end(), [&](const Client& t) {
+                return patient(t) && t.health < t.stats.max_health * 0.6;
+            })) {
+            return false;
+        }
+        c.signature_ready = interval();
+        for (Client& t : clients_) {
+            if (patient(t)) heal(t, c.stats.healing * support_burst);
+        }
+        return false;
+    }
+    const MoveState* ts = state_of(c.target);
+    // A droid's burst: its three shots, a little apart.
+    if (c.burst_left > 0) {
+        c.burst_next -= dt;
+        if (ts == nullptr) {
+            c.burst_left = 0;
+            return false;
+        }
+        if (c.burst_next <= 0) {
+            --c.burst_left;
+            c.burst_next = 0.15;
+            const Vec3 aim = ts->position + Vec3{0, 1.0, 0};
+            if (flat_distance(ts->position, me) <= c.stats.attack_range + 0.5 && !shot_hit(me + Vec3{0, 1.0, 0}, aim)) {
+                companion_strike(c, owner, npc, c.target, c.stats.damage * burst_share, c.stats.damage_type);
+                impacts_.push_back({c.entity, 0, aim, {0, 1, 0}, true});
+            }
+        }
+        return false;
+    }
+    static const NpcSpecial lunge = companion_blow("lunge", "Lunge", 0.5);
+    static const NpcSpecial stun = companion_blow("stunattack", "Stun Burst", 1.0);
+    const CompanionSignature* sig = tpl->kind == CompanionKind::creature ? book->signature(tpl->look) : nullptr;
+    const auto special_of = [&](int pick) -> const NpcSpecial& {
+        return pick >= 0 ? book->npc_specials().specials()[sig->uses[size_t(pick)].special] : lunge;
+    };
+    if (c.signature_pending == -3) {
+        if (ts == nullptr || c.signature_ready > 0) return false;
+        const double dist = flat_distance(ts->position, me);
+        const bool sees = !shot_hit(me + Vec3{0, 1.0, 0}, ts->position + Vec3{0, 1.0, 0});
+        if (tpl->kind == CompanionKind::droid) {
+            // Its primary function's: a stun emitter's stagger, else a blaster's burst.
+            if (dist > c.stats.attack_range + 0.5 || !sees) return false;
+            c.signature_ready = interval();
+            if (c.primary == "dmod_stun_emitter") {
+                companion_strike(c, owner, npc, c.target, c.stats.damage, c.stats.damage_type, &stun);
+                impacts_.push_back({c.entity, 0, ts->position + Vec3{0, 1.0, 0}, {0, 1, 0}, true});
+            } else {
+                c.burst_left = 3;
+                c.burst_next = 0;
+            }
+            return false;
+        }
+        int pick = -3;
+        if (sig != nullptr && !sig->uses.empty()) {
+            if (c.special_ready.size() != sig->uses.size()) c.special_ready.assign(sig->uses.size(), 0.0);
+            std::vector<int> usable;
+            for (size_t i = 0; i < sig->uses.size(); ++i) {
+                if (c.special_ready[i] > 0) continue;
+                const NpcSpecial& s = book->npc_specials().specials()[sig->uses[i].special];
+                bool in_reach = false;
+                switch (s.delivery) {
+                case SpecialDelivery::melee:
+                case SpecialDelivery::shot: in_reach = dist <= c.stats.attack_range + s.reach; break;
+                case SpecialDelivery::area: in_reach = dist <= s.radius + tpl->radius; break;
+                case SpecialDelivery::ranged:
+                    in_reach = sig->spit.has_value() && dist <= (s.reach > 0 ? s.reach : 30.0) && sees;
+                    break;
+                default: break;  // (a boss's circles, heals and the rest: not a companion's)
+                }
+                if (in_reach) usable.push_back(int(i));
+            }
+            if (!usable.empty()) pick = usable[std::min(usable.size() - 1, size_t(random_unit() * double(usable.size())))];
+        } else if (dist <= c.stats.attack_range + 0.5) {
+            pick = -2;  // a kind with none lunges
+        }
+        if (pick == -3) return false;
+        const NpcSpecial& s = special_of(pick);
+        c.signature_pending = pick;
+        c.signature_at = s.windup;
+        c.signature_ready = interval();
+        if (pick >= 0) c.special_ready[size_t(pick)] = s.cooldown;
+        npc.pose = s.clip;
+        npc_special_tell(c.entity, s, c.target, s.windup);
+        return true;
+    }
+    // Winding up, it stands; then it strikes.
+    c.signature_at -= dt;
+    if (ts == nullptr || (c.signature_pending >= 0 && (sig == nullptr || size_t(c.signature_pending) >= sig->uses.size()))) {
+        c.signature_pending = -3;
+        npc.pose = 0;
+        return false;
+    }
+    if (c.signature_at > 0) return true;
+    const int pick = c.signature_pending;
+    c.signature_pending = -3;
+    const NpcSpecial& s = special_of(pick);
+    const int rank = pick >= 0 ? sig->uses[size_t(pick)].rank : 1;
+    const double dist = flat_distance(ts->position, me);
+    const DamageType type = s.damage_type.value_or(c.stats.damage_type);
+    const double amount = c.stats.damage * special_damage(s, rank);
+    npc.pose = pose_attack;
+    switch (s.delivery) {
+    case SpecialDelivery::melee:
+    case SpecialDelivery::shot:
+        // (Stepped out of its reach meanwhile: a miss.)
+        if (dist <= c.stats.attack_range + s.reach + 0.6) companion_strike(c, owner, npc, c.target, amount, type, &s, rank);
+        break;
+    case SpecialDelivery::area: {
+        const double r = s.radius + tpl->radius;
+        std::vector<uint32_t> foes;
+        for (const Client& t : clients_) {
+            if (t.life == Life::alive && flat_distance(t.state.position, me) <= r &&
+                std::abs(t.state.position.y - me.y) <= r + 2 && is_enemy(owner, t.entity) &&
+                !hidden_from(owner.entity, t.entity)) {
+                foes.push_back(t.entity);
+            }
+        }
+        for (const Npc& n : npcs_) {
+            if (n.actor_kind >= 2 && !n.hidden && n.life == Life::alive && n.entity != c.entity &&
+                flat_distance(n.state.position, me) <= r && std::abs(n.state.position.y - me.y) <= r + 2 &&
+                is_enemy(owner, n.entity)) {
+                foes.push_back(n.entity);
+            }
+        }
+        for (const uint32_t v : foes) companion_strike(c, owner, npc, v, amount, type, &s, rank);
+        break;
+    }
+    case SpecialDelivery::ranged:
+        if (sig != nullptr && sig->spit && *sig->spit < max_spits) {
+            // Its spit as drawn (harming nothing: the hit lands as it's thrown).
+            const Vec3 mouth = me + Vec3{0, tpl->height * 0.7, 0};
+            const Vec3 chest = ts->position + Vec3{0, 1.0, 0};
+            Vec3 d = chest - mouth;
+            const double length = d.length();
+            if (length > 1e-3 && !shot_hit(mouth, chest)) {
+                d = d * (1.0 / length);
+                Bolt bolt;
+                bolt.id = next_bolt_++;
+                bolt.owner = c.entity;
+                bolt.team = field_team(owner);
+                bolt.weapon = uint8_t(spit_weapon_base + *sig->spit);
+                bolt.position = mouth;
+                bolt.def.name = "creature_spit";
+                bolt.def.projectile = Projectile::bolt;
+                bolt.def.bolt_speed = s.speed;
+                bolt.def.bolt_gravity = 0;
+                bolt.def.bolt_life = length / std::max(1.0, s.speed);
+                bolt.velocity = d * s.speed;
+                bolt.life = bolt.def.bolt_life;
+                bolt.visual = true;
+                bolts_.push_back(std::move(bolt));
+                companion_strike(c, owner, npc, c.target, amount, type, &s, rank);
+            }
+        }
+        break;
+    default: break;
+    }
+    return true;
+}
+
+void GameServer::companion_support_pulse(ActiveCompanion& c, Client& owner, const Npc& npc) {
+    const bool linked = c.template_id.starts_with("droid_") && granted(owner, "droid_operations", "sensor_link");
+    const double reach = (linked ? 12.0 : 8.0) + c.stats.reach;
+    for (Client& t : clients_) {
+        if (t.life != Life::alive || flat_distance(t.state.position, npc.state.position) > reach) continue;
+        if (&t != &owner && !(conquest_ ? allied(t.team, owner.team) : true)) continue;
+        double amount = c.stats.healing * (c.overcharge > 0 ? c.overcharge_factor : 1);
+        const double max = std::max(1.0, t.stats.max_health);
+        const double share = t.health / max;
+        // A support's reading of its perks (docs/COMPANIONS.md, 3).
+        if (c.stats.has(CompanionBehavior::flank) && share < 0.5) amount *= flank_bonus;
+        if (c.stats.has(CompanionBehavior::throat) && share < throat_below) amount *= throat_bonus;
+        if (c.stats.has(CompanionBehavior::pounce)) {
+            const auto it = std::find_if(c.healed.begin(), c.healed.end(), [&](const auto& h) { return h.first == t.entity; });
+            if (it == c.healed.end()) {
+                amount *= first_heal_bonus;
+                c.healed.emplace_back(t.entity, 0.0);
+            } else {
+                it->second = 0;
+            }
+        }
+        heal(t, amount);
+        if (c.stats.has(CompanionBehavior::rend)) {
+            TimedEffect e;
+            e.id = "companion:rend";
+            e.name = "Mending";
+            e.source = owner.entity;
+            e.remaining = e.duration = rend_time;
+            e.heal_per_second = amount * rend_share / rend_time;
+            give_effect(t, std::move(e));
+        }
+        if (c.stats.has(CompanionBehavior::bloodlust) && share < 0.25 && t.health / max >= 0.25) c.bloodlust = bloodlust_time;
+    }
+}
+
+void GameServer::companion_strike(ActiveCompanion& c, Client& owner, const Npc& npc, uint32_t victim, double amount,
+                                  DamageType type, const NpcSpecial* special, int rank) {
+    (void)rank;  // (its damage is in `amount`)
+    Client* tc = find(victim);
+    Npc* tn = tc == nullptr ? find_npc(victim) : nullptr;
+    if ((tc == nullptr || tc->life != Life::alive) && (tn == nullptr || tn->life != Life::alive)) return;
+    const MoveState& ts = tc != nullptr ? tc->state : tn->state;
+    const double share = tc != nullptr ? tc->health / std::max(1.0, tc->stats.max_health)
+                                       : tn->health / std::max(1.0, tn->max_health);
+    const Vec3 me = npc.state.position;
+    if (c.stats.has(CompanionBehavior::throat) && share < throat_below) amount *= throat_bonus;
+    if (c.stats.has(CompanionBehavior::flank) && beside_or_behind(ts.position, ts.yaw, me)) amount *= flank_bonus;
+    const bool opening = victim == c.pounced && (c.opening_stagger > 0 || c.opening_mult != 1);
+    if (opening) amount *= c.opening_mult;
+    companion_striking_ = true;
+    if (tc != nullptr) {
+        damage(*tc, amount, type, owner.entity);
+    } else {
+        damage_npc(*tn, amount, type, owner.entity);
+    }
+    companion_striking_ = false;
+    // (Found again: a kill may have changed who's where.)
+    tc = find(victim);
+    tn = tc == nullptr ? find_npc(victim) : nullptr;
+    const bool alive_now = (tc != nullptr && tc->life == Life::alive) || (tn != nullptr && tn->life == Life::alive);
+    const double base = c.stats.damage;
+    const auto states = [&](const NpcSpecial& s) {
+        if (tc != nullptr) {
+            special_states(*tc, s, base, owner.entity, me);
+        } else if (tn != nullptr) {
+            special_states(*tn, s, base, owner.entity, me);
+        }
+    };
+    if (special != nullptr) states(*special);
+    if (opening) {
+        if (c.opening_stagger > 0 && alive_now) states(companion_blow("posturedownattack", "Off Balance", c.opening_stagger));
+        c.opening_stagger = 0;
+        c.opening_mult = 1;
+    }
+    if (alive_now && c.stats.has(CompanionBehavior::rend) && base > 0) {
+        NpcSpecial bleed;
+        bleed.id = "rend";
+        bleed.name = "Rend";
+        bleed.damage = 0;
+        bleed.dot = "bleed";
+        bleed.dot_time = rend_time;
+        bleed.dot_damage = amount * rend_share / rend_time / base;  // (a share of `base` a second)
+        bleed.dot_type = type;
+        states(bleed);
+    }
+    if (alive_now && c.stats.has(CompanionBehavior::distract)) {
+        const auto it = std::find_if(c.distracted.begin(), c.distracted.end(), [&](const auto& d) { return d.first == victim; });
+        if (it == c.distracted.end()) {
+            c.distracted.emplace_back(victim, distract_time);
+        } else {
+            it->second = distract_time;
+        }
+    }
+    if (!alive_now && c.stats.has(CompanionBehavior::bloodlust)) c.bloodlust = bloodlust_time;
+}
+
+void GameServer::companion_behaviors(ActiveCompanion& c, Client& owner, Npc& npc, double dt) {
+    for (double* t : {&c.signature_ready, &c.taunt_ready, &c.intercept_ready, &c.fetch_ready, &c.bloodlust,
+                      &c.last_stand, &c.evade}) {
+        *t = std::max(0.0, *t - dt);
+    }
+    for (double& r : c.special_ready) r = std::max(0.0, r - dt);
+    const auto recent = uint32_t(3 * config_.tick_rate);
+    std::erase_if(c.hitters, [&](const ActiveCompanion::Hitter& h) { return tick_ - h.tick > recent; });
+    for (auto& d : c.distracted) d.second -= dt;
+    std::erase_if(c.distracted, [](const auto& d) { return d.second <= 0; });
+    for (auto& h : c.healed) h.second += dt;
+    std::erase_if(c.healed, [](const auto& h) { return h.second > first_heal_gap; });
+    if (c.stats.behaviors == 0) return;
+    companion_hurt(npc);
+    const Vec3 me = npc.state.position;
+    const bool support = c.stats.role == CompanionRole::support;
+    // Taunt: NPCs near it hitting its owner turn on it a while.
+    if (c.stats.has(CompanionBehavior::taunt) && c.taunt_ready <= 0) {
+        bool any = false;
+        for (const ActiveCompanion::Hitter& h : c.hitters) {
+            const Npc* n = find_npc(h.entity);
+            if (n == nullptr || n->actor_kind < 2 || n->actor_kind == 4 || n->life != Life::alive || n->hidden) continue;
+            if (flat_distance(n->state.position, me) > taunt_reach) continue;
+            const auto it = std::find_if(taunts_.begin(), taunts_.end(), [&](const Taunt& t) { return t.npc == n->entity; });
+            if (it == taunts_.end()) {
+                taunts_.push_back({n->entity, c.entity, taunt_time});
+            } else {
+                *it = {n->entity, c.entity, taunt_time};
+            }
+            any = true;
+        }
+        if (any) c.taunt_ready = taunt_every;
+    }
+    // Intercept: it charges whoever just hit its owner, its first hit staggering.
+    if (c.stats.has(CompanionBehavior::intercept) && !support && c.intercept_ready <= 0 &&
+        c.mode != CompanionMode::attack && !c.hitters.empty()) {
+        const ActiveCompanion::Hitter h = c.hitters.back();
+        const MoveState* hs = state_of(h.entity);
+        if (hs != nullptr && tick_ - h.tick <= uint32_t(config_.tick_rate) && alive(h.entity) &&
+            is_enemy(owner, h.entity) && !hidden_from(owner.entity, h.entity) &&
+            flat_distance(hs->position, owner.state.position) <= intercept_reach) {
+            c.intercept_ready = intercept_every;
+            if (c.target != h.entity) {
+                c.target = h.entity;
+                c.route.clear();
+                c.route_age = 0;
+                c.flank_time = 0;
+            }
+            c.pounced = h.entity;
+            c.opening_stagger = intercept_stagger;
+            c.opening_mult = 1;
+            c.rethink = 1.0;  // (on it a moment before it looks around again)
+            const Vec3 to{hs->position.x - me.x, 0, hs->position.z - me.z};
+            const double apart = std::hypot(to.x, to.z);
+            if (!c.template_id.starts_with("droid_") && npc.state.grounded && apart > c.stats.attack_range + 1.0 &&
+                apart <= intercept_reach) {
+                const double pace = std::min(apart / 0.55, 18.0);
+                npc.state.velocity = Vec3{to.x / apart * pace, 4.5, to.z / apart * pace};
+                npc.state.grounded = false;
+            }
+        }
+    }
+    // Fetch: out of a fight, its owner's own loot in (theirs alone; a
+    // group's rolls never: they're the roll's).
+    if (c.stats.has(CompanionBehavior::fetch) && c.fetch_ready <= 0 && !conquest_ && c.target == 0 && !in_combat(owner)) {
+        c.fetch_ready = fetch_every;
+        for (auto it = corpse_loots_.begin(); it != corpse_loots_.end(); ++it) {
+            if (it->owner_entity != owner.entity || it->items.empty()) continue;
+            if (flat_distance(it->position, owner.state.position) > fetch_reach) continue;
+            const std::vector<net::LootItemEntry> taken = std::move(it->items);
+            it->items.clear();
+            for (const net::LootItemEntry& entry : taken) give_loot_item(owner, entry);
+            const ItemDef* def = taken.size() == 1 && config_.catalog != nullptr ? config_.catalog->find(taken[0].def_id) : nullptr;
+            notify(owner.entity, def != nullptr ? std::format("{} fetches {}", c.name, item_display_name(*def, taken[0].mark))
+                                                : std::format("{} fetches {} items", c.name, taken.size()));
+            quest_event(owner, "loot");
+            if (it->harvested || config_.crafting == nullptr) corpse_loots_.erase(it);
+            break;
+        }
+    }
+}
+
+void GameServer::companion_hurt(Npc& npc) {
+    if (npc.actor_kind != 4 || npc.life != Life::alive || npc.health <= 0) return;
+    for (ActiveCompanion& c : companions_) {
+        if (c.entity != npc.entity) continue;
+        if (c.stats.has(CompanionBehavior::last_stand) && !c.last_stand_used &&
+            npc.health <= npc.max_health * last_stand_at) {
+            c.last_stand_used = true;
+            c.last_stand = last_stand_time;
+            if (const Client* o = find(c.owner)) notify(o->entity, std::format("{} makes its last stand", c.name));
+        }
+        return;
+    }
+}
+
+double GameServer::companion_guard_owner(Client& victim, double raw, DamageType type, uint32_t attacker) {
+    if (attacker == 0 || attacker == victim.entity || raw <= 0 || companions_.empty()) return raw;
+    for (size_t i = 0; i < companions_.size(); ++i) {
+        ActiveCompanion& c = companions_[i];
+        if (c.owner != victim.entity || c.stats.behaviors == 0 || c.entity == attacker) continue;
+        Npc* npc = find_npc(c.entity);
+        if (npc == nullptr || npc->life != Life::alive) continue;
+        const double apart = flat_distance(npc->state.position, victim.state.position);
+        if (c.stats.has(CompanionBehavior::rally) && apart <= rally_reach) raw *= rally_taken;
+        if (c.stats.has(CompanionBehavior::distract) &&
+            std::any_of(c.distracted.begin(), c.distracted.end(), [&](const auto& d) { return d.first == attacker; })) {
+            raw *= distract_dealt;
+        }
+        if (c.stats.has(CompanionBehavior::bodyguard) && apart <= bodyguard_reach) {
+            const double share = raw * bodyguard_share;
+            raw -= share;
+            damage_npc(*npc, share, type, attacker);  // (it may fall to it)
+        }
+    }
+    return raw;
+}
+
+void GameServer::companion_owner_hurt(Client& victim) {
+    if (victim.life != Life::alive || victim.health <= 0 || victim.health >= victim.stats.max_health * second_wind_at) return;
+    for (ActiveCompanion& c : companions_) {
+        if (c.owner != victim.entity || c.second_wind_used || !c.stats.has(CompanionBehavior::second_wind)) continue;
+        const Npc* npc = find_npc(c.entity);
+        if (npc == nullptr || npc->life != Life::alive) continue;
+        c.second_wind_used = true;
+        heal(victim, victim.stats.max_health * second_wind_heal);
+        notify(victim.entity, std::format("{} gives you a second wind", c.name));
+        return;
+    }
+}
+
+double GameServer::hunters_mark_factor(uint32_t attacker, uint32_t victim) const {
+    if (companion_striking_ || attacker == 0 || companions_.empty()) return 1;
+    for (const ActiveCompanion& c : companions_) {
+        if (c.owner == attacker && c.target == victim && c.stats.has(CompanionBehavior::hunters_mark)) return mark_bonus;
+    }
+    return 1;
+}
+
+bool GameServer::sniffed(const Client& viewer, const Client& target) const {
+    for (const ActiveCompanion& c : companions_) {
+        if (!c.stats.has(CompanionBehavior::sniff)) continue;
+        if (c.owner != viewer.entity) {
+            const Client* owner = conquest_ ? find(c.owner) : nullptr;
+            if (owner == nullptr || !allied(owner->team, viewer.team)) continue;
+        }
+        const Npc* npc = find_npc(c.entity);
+        if (npc != nullptr && npc->life == Life::alive && flat_distance(npc->state.position, target.state.position) <= sniff_reach) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool GameServer::companion_evading(uint32_t entity) const {
+    for (const ActiveCompanion& c : companions_) {
+        if (c.entity == entity) return c.evade > 0;
+    }
+    return false;
+}
+
+uint32_t GameServer::taunted_by(uint32_t npc_entity) const {
+    for (const Taunt& t : taunts_) {
+        if (t.npc == npc_entity && t.remaining > 0) return t.companion;
+    }
+    return 0;
+}
+
 CompanionStats GameServer::fielded_companion_stats(const Client& client, const CompanionTemplate& tpl,
                                                    const CompanionRecord& record) const {
     CompanionStats stats = companion_stats(*config_.specialists, tpl, record);
@@ -2444,6 +2982,7 @@ void GameServer::summon_companion(Client& client, uint64_t record_id) {
     const Vec3 beside = client.state.position + Vec3{std::cos(yaw) * side, 0, -std::sin(yaw) * side};
     const uint32_t entity = add_combat_npc(record->name, beside, yaw, look, spec, record->colors);
     if (Npc* n = strain ? find_npc(entity) : nullptr) n->scale = uint8_t(std::clamp<long>(std::lround(shrink * 100), 10, 100));
+    if (Npc* n = find_npc(entity)) n->sprint_drain = stats.sprint_drain;  // (Fleet)
     ActiveCompanion active;
     active.entity = entity;
     active.owner = client.entity;
@@ -2452,6 +2991,7 @@ void GameServer::summon_companion(Client& client, uint64_t record_id) {
     active.name = record->name;
     active.stats = stats;
     active.hardened = record->hardened;
+    if (!record->modules.empty()) active.primary = record->modules.front();
     companions_.push_back(active);
     if (client.spec.active_companion == 0) {
         client.spec.active_companion = record->id;
@@ -2534,10 +3074,12 @@ double GameServer::companion_hit(uint32_t npc_entity, uint32_t attacker, double 
         // Droids take bonus electro (ion) damage (docs/PROFESSIONS.md); a
         // Droid Engineer's Hardened Circuits halve the extra.
         // (Ion Baffles: less of the extra, docs/COMPANIONS.md, 4.)
+        // Last Stand (docs/COMPANIONS.md, 3): half, while it lasts.
+        const double stand = c.last_stand > 0 ? 0.5 : 1.0;
         if (tpl && tpl->kind == CompanionKind::droid && type == DamageType::electro) {
-            return raw * (1 + (c.hardened ? 0.25 : 0.5) * c.stats.ion_taken);
+            return raw * (1 + (c.hardened ? 0.25 : 0.5) * c.stats.ion_taken) * stand;
         }
-        return raw;
+        return raw * stand;
     }
     return raw;
 }
@@ -2570,6 +3112,12 @@ const NavGrid* GameServer::companion_navigation() {
 }
 
 void GameServer::update_companions(double dt) {
+    // Taunts run out (docs/COMPANIONS.md, 3), or go with their companion.
+    for (Taunt& t : taunts_) t.remaining -= dt;
+    std::erase_if(taunts_, [&](const Taunt& t) {
+        const Npc* n = find_npc(t.companion);
+        return t.remaining <= 0 || n == nullptr || n->life != Life::alive;
+    });
     int searches = companion_routes_per_tick;
     const NavGrid* nav = companions_.empty() ? nullptr : companion_navigation();
     const auto grudge = uint32_t(companion_grudge_seconds * config_.tick_rate);
@@ -2608,6 +3156,7 @@ void GameServer::update_companions(double dt) {
         c.overcharge = std::max(0.0, c.overcharge - dt);
         c.recall_cooldown = std::max(0.0, c.recall_cooldown - dt);
         c.pulse -= dt;
+        companion_behaviors(c, *owner, *npc, dt);  // (docs/COMPANIONS.md, 3)
         // A Droid Operator's Self-Repair Routines, and a Regenerative Gland
         // (docs/COMPANIONS.md, 4): 2% a second, 5 s clear of a fight.
         const double mend = std::max(c.stats.mend, c.template_id.starts_with("droid_") &&
@@ -2693,10 +3242,12 @@ void GameServer::update_companions(double dt) {
                     return !shot_hit(eye, aim) || !shot_hit(owner_eye, aim);
                 };
                 double best = 1e30;
+                // (Keen Senses: further.)
+                const double pvp_reach = companion_pvp_reach + c.stats.notice;
                 for (const Client& t : clients_) {
                     if (t.life != Life::alive || t.entity == owner->entity) continue;
                     const double d = flat_distance(t.state.position, anchor);
-                    if (d < companion_pvp_reach && d < best && within(t.entity, companion_pvp_reach) &&
+                    if (d < pvp_reach && d < best && within(t.entity, pvp_reach) &&
                         is_enemy(*owner, t.entity) && !hidden_from(owner->entity, t.entity) && seen(t.state.position)) {
                         best = d;
                         pick = t.entity;
@@ -2707,13 +3258,13 @@ void GameServer::update_companions(double dt) {
                     const double d = flat_distance(n.state.position, anchor);
                     if (n.actor_kind == 4) {
                         // An enemy's companion: weighed a little further off (its owner first).
-                        if (d < companion_pvp_reach && d + 8 < best && within(n.entity, companion_pvp_reach) &&
+                        if (d < pvp_reach && d + 8 < best && within(n.entity, pvp_reach) &&
                             is_enemy(*owner, n.entity) && seen(n.state.position)) {
                             best = d + 8;
                             pick = n.entity;
                         }
                     } else if (n.last_attacker == owner->entity && tick_ - n.last_damaged_tick < grudge &&
-                               d < companion_npc_reach && d < best) {
+                               d < companion_npc_reach + c.stats.notice && d < best) {
                         best = d;
                         pick = n.entity;
                     }
@@ -2723,30 +3274,58 @@ void GameServer::update_companions(double dt) {
                 c.target = pick;
                 c.route.clear();
                 c.route_age = 0;
+                c.flank_time = 0;
             }
         }
         // Support: heal its owner and their side nearby. Recon: spot enemies.
         if (c.pulse <= 0) {
-            c.pulse = c.stats.role == CompanionRole::support ? 3.0 : 2.0;
+            // (Bloodlust, a support's: 20% more often a while.)
+            c.pulse = c.stats.role == CompanionRole::support
+                          ? 3.0 / (c.bloodlust > 0 && c.stats.has(CompanionBehavior::bloodlust) ? 1.2 : 1.0)
+                          : 2.0;
             // (A Droid Operator's Sensor Link: further.)
             const bool linked = c.template_id.starts_with("droid_") && granted(*owner, "droid_operations", "sensor_link");
-            if (c.stats.role == CompanionRole::support) {
-                for (Client& t : clients_) {
-                    if (t.life == Life::alive && flat_distance(t.state.position, me) <= (linked ? 12 : 8) &&
-                        (&t == owner || (conquest_ ? allied(t.team, owner->team) : true))) {
-                        heal(t, c.stats.healing * (c.overcharge > 0 ? c.overcharge_factor : 1));
-                    }
-                }
-            }
-            // A recon one's, or a Scanner / Jammer's (docs/COMPANIONS.md, 4).
+            if (c.stats.role == CompanionRole::support) companion_support_pulse(c, *owner, *npc);
+            // A recon one's, or a Scanner / Jammer's (docs/COMPANIONS.md, 4);
+            // Keen Senses and Fleet III reach further.
             if (c.stats.spot > 0) {
                 const int team = field_team(*owner);
                 for (const Client& t : clients_) {
-                    if (t.life == Life::alive && flat_distance(t.state.position, me) <= c.stats.spot * (linked ? 1.6 : 1.0) &&
+                    if (t.life == Life::alive &&
+                        flat_distance(t.state.position, me) <= c.stats.spot * (linked ? 1.6 : 1.0) + c.stats.reach &&
                         is_enemy(*owner, t.entity) &&
                         !hidden_from(owner->entity, t.entity)) {
                         mark_entity(t.entity, team, owner->entity, 3, net::FieldMark::marked);
                     }
+                }
+            }
+        }
+        // Its Signature (docs/COMPANIONS.md, 3): winding one up, it stands
+        // facing its target.
+        if (c.stats.has(CompanionBehavior::signature) && companion_signature(c, *owner, *npc, dt)) {
+            MoveInput still;
+            still.yaw = npc->state.yaw;
+            if (const MoveState* ts = state_of(c.target)) {
+                still.yaw = float(std::atan2(-(ts->position.x - me.x), -(ts->position.z - me.z)));
+            }
+            npc->input = still;
+            continue;
+        }
+        // Pounce: a new target, an opening (a leap from up to 12 m for a
+        // creature, staggering on its first hit; a droid's opening shot x1.5).
+        const bool droid_kind = tpl != nullptr && tpl->kind == CompanionKind::droid;
+        if (c.target != 0 && c.target != c.pounced && c.stats.has(CompanionBehavior::pounce) &&
+            c.stats.role != CompanionRole::support) {
+            c.pounced = c.target;
+            c.opening_stagger = droid_kind ? 0.0 : 0.5;
+            c.opening_mult = droid_kind ? 1.5 : 1.0;
+            if (const MoveState* ts = state_of(c.target); ts != nullptr && !droid_kind && npc->state.grounded) {
+                const Vec3 to{ts->position.x - me.x, 0, ts->position.z - me.z};
+                const double apart = std::hypot(to.x, to.z);
+                if (apart > c.stats.attack_range + 1.0 && apart <= 12.0) {
+                    const double pace = std::min(apart / 0.55, 18.0);
+                    npc->state.velocity = Vec3{to.x / apart * pace, 4.5, to.z / apart * pace};
+                    npc->state.grounded = false;
                 }
             }
         }
@@ -2771,6 +3350,23 @@ void GameServer::update_companions(double dt) {
                 }
                 if (apart <= c.stats.attack_range + 0.5) {
                     in_reach = melee || !shot_hit(me + Vec3{0, 1.0, 0}, target_at + Vec3{0, 1.0, 0});
+                }
+                // Flank (docs/COMPANIONS.md, 3): a biter in front of its
+                // target circles to its side or back first (2 s at most a target).
+                if (melee && c.stats.has(CompanionBehavior::flank) && c.flank_time < 2.0 && apart < 6.0) {
+                    const Vec3 facing{-std::sin(double(ts->yaw)), 0, -std::cos(double(ts->yaw))};
+                    const Vec3 from_it{me.x - target_at.x, 0, me.z - target_at.z};
+                    const double l = std::hypot(from_it.x, from_it.z);
+                    if (l > 1e-3 && (facing.x * from_it.x + facing.z * from_it.z) / l > 0.5) {
+                        c.flank_time += dt;
+                        // Round the nearer side, to beside and behind it.
+                        const double side = facing.x * from_it.z - facing.z * from_it.x >= 0 ? 1.0 : -1.0;
+                        const double turn = side * 2.1;  // (about 120 degrees off its facing)
+                        const double cs = std::cos(turn), sn = std::sin(turn);
+                        const Vec3 spot{facing.x * cs - facing.z * sn, 0, facing.x * sn + facing.z * cs};
+                        goal = target_at + spot * std::max(1.0, c.stats.attack_range * 0.8);
+                        in_reach = false;
+                    }
                 }
                 // It stands to hit once it can; till then it closes in.
                 stop = in_reach ? c.stats.attack_range * (melee ? 0.6 : 0.8) : 0.5;
@@ -2816,14 +3412,11 @@ void GameServer::update_companions(double dt) {
         // Attacking: within reach, its hit lands (a droid's needs a clear line).
         if (c.target != 0 && c.next_attack <= 0 && c.stats.damage > 0 && in_reach) {
             const Vec3 aim = target_at + Vec3{0, 1.0, 0};
-            c.next_attack = c.stats.attack_cooldown;
+            // (Bloodlust: 20% more often a while after a kill.)
+            c.next_attack = c.stats.attack_cooldown / (c.bloodlust > 0 && c.stats.has(CompanionBehavior::bloodlust) ? 1.2 : 1.0);
             const double amount = c.stats.damage * (c.overcharge > 0 ? c.overcharge_factor : 1);
             // Its owner gets the credit (and the creature's attention).
-            if (Client* tc = find(c.target)) {
-                damage(*tc, amount, c.stats.damage_type, owner->entity);
-            } else if (Npc* tn = find_npc(c.target)) {
-                damage_npc(*tn, amount, c.stats.damage_type, owner->entity);
-            }
+            companion_strike(c, *owner, *npc, c.target, amount, c.stats.damage_type);
             if (!melee) {
                 impacts_.push_back({c.entity, 0, aim, {0, 1, 0}, true});
             }
@@ -5275,6 +5868,12 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
     case R::fit_companion_augment:
         fit_companion_augment_request(client, uint64_t(request.amount), request.item_id, int(request.target));
         return;
+    case R::pick_companion_perk:
+        pick_companion_perk_request(client, uint64_t(request.amount), int(request.target / 4), int(request.target % 4));
+        return;
+    case R::switch_companion_behavior:
+        switch_companion_behavior_request(client, uint64_t(request.amount), int(request.target), request.id == "on");
+        return;
     case R::discard_sample: {
         // Anywhere, no licence: samples aren't items (nothing to drop or sell),
         // and a full case otherwise refuses the next Sample DNA.
@@ -5764,6 +6363,12 @@ void GameServer::specialist_hit(uint32_t attacker, uint32_t victim) {
     // they hurt, and whoever hurts them or the companion.
     const auto grudge = uint32_t(companion_grudge_seconds * config_.tick_rate);
     for (ActiveCompanion& c : companions_) {
+        // Who's hitting its owner (Taunt, Intercept: docs/COMPANIONS.md, 3).
+        if (victim == c.owner && attacker != c.entity) {
+            std::erase_if(c.hitters, [&](const ActiveCompanion::Hitter& h) { return h.entity == attacker; });
+            c.hitters.push_back({attacker, tick_});
+            if (c.hitters.size() > 8) c.hitters.erase(c.hitters.begin());
+        }
         if (attacker == c.owner && victim != c.entity) {
             if (c.focus != victim) c.rethink = 0;  // (at once)
             c.focus = victim;

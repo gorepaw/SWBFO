@@ -758,6 +758,10 @@ public:
     // Whether a character or NPC has a special's state on it now (an
     // effect id: "npc:dizzy"); for tests and the population's choices.
     bool has_special_state(uint32_t entity, std::string_view effect_id) const;
+    // The fielded companion whose Taunt an NPC is under (docs/COMPANIONS.md,
+    // 3): it turns on that companion while it lasts (0: none). The
+    // population's creatures and outlaws ask.
+    uint32_t taunted_by(uint32_t npc_entity) const;
     // `profession`: the one it's for (an assist's, KillAssist::profession);
     // empty, the weapon held now (credit_profession). `content_level`: the
     // foe's (the level-gap rule, level_gap_xp; 0 none).
@@ -1718,6 +1722,7 @@ private:
         // (arm_npc_special).
         std::shared_ptr<const BoltSpecial> armed;
         double armed_until = 0;
+        double sprint_drain = 1;  // its sprint's energy drain times this (a companion's Fleet)
     };
     struct Bolt {
         uint32_t id = 0;
@@ -2486,6 +2491,32 @@ private:
     // A fielded companion's stats again from its record (a Mk reached, an
     // augment fitted), its health kept in proportion.
     void refresh_fielded_companion(const Client& client, const CompanionRecord& record);
+    // docs/COMPANIONS.md, 3: a companion perk picked or switched in the
+    // datapad (SpecialistRequest::pick_companion_perk, switch_companion_behavior).
+    void pick_companion_perk_request(Client& client, uint64_t record_id, int mark, int choice);
+    void switch_companion_behavior_request(Client& client, uint64_t record_id, int mark, bool on);
+    // Companion perks' behaviors, in update_companions: its Signature (true
+    // while it winds one up or bursts, standing), a support's heal pulse,
+    // its hit on its target (Flank, Rend, Distract, Go for the Throat,
+    // Bloodlust, an opening's stagger) and the rest each tick.
+    bool companion_signature(ActiveCompanion& c, Client& owner, Npc& npc, double dt);
+    void companion_support_pulse(ActiveCompanion& c, Client& owner, const Npc& npc);
+    void companion_strike(ActiveCompanion& c, Client& owner, const Npc& npc, uint32_t victim, double amount,
+                          DamageType type, const NpcSpecial* special = nullptr, int rank = 1);
+    void companion_behaviors(ActiveCompanion& c, Client& owner, Npc& npc, double dt);
+    // What its companions do to a hit on their owner, before it lands
+    // (Rally, Distract, Bodyguard's share), and after (Second Wind).
+    double companion_guard_owner(Client& victim, double raw, DamageType type, uint32_t attacker);
+    void companion_owner_hurt(Client& victim);
+    // Hunter's Mark: a hit by `attacker` on its companions' target, times this.
+    double hunters_mark_factor(uint32_t attacker, uint32_t victim) const;
+    // A fielded companion hurt (Last Stand at 20%).
+    void companion_hurt(Npc& npc);
+    // Sniff: `target` (hidden) is within reach of a sniffing companion of
+    // `viewer`'s (their side's, in a match).
+    bool sniffed(const Client& viewer, const Client& target) const;
+    // Evasion: whether a fielded companion is stepping out of a tell now.
+    bool companion_evading(uint32_t entity) const;
     void dismiss_companion(Client& client, bool destroyed);
     // Just the one fielded from `record` (a second stays out).
     void dismiss_one(Client& client, uint64_t record);
@@ -3133,6 +3164,14 @@ private:
     std::vector<Hazard> hazards_;
     std::vector<PendingStrike> strikes_;
     std::vector<ActiveCompanion> companions_;
+    // Taunts (docs/COMPANIONS.md, 3): an NPC, the companion it's turned on, seconds left.
+    struct Taunt {
+        uint32_t npc = 0;
+        uint32_t companion = 0;
+        double remaining = 0;
+    };
+    std::vector<Taunt> taunts_;
+    bool companion_striking_ = false;  // a companion's own hit (no Hunter's Mark on it)
     const NavGrid* companion_nav_ = nullptr;     // set_companion_navigation's
     std::shared_ptr<NavGrid> match_nav_;         // a match's own, worked out where companions go
     uint64_t match_nav_destroyed_ = 0;           // (what of the battlefield stood when it last looked: a hash)

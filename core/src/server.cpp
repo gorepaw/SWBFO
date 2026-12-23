@@ -2537,6 +2537,7 @@ void GameServer::step() {
                 own = stats_for(npc.loadout, config_.base_stats);
                 own.move.radius = npc.radius > 0 ? npc.radius : stats.move.radius;
                 own.move.run_speed = (npc.input.buttons & MoveInput::sprint) ? npc.run_speed : npc.walk_speed;
+                own.move.energy_drain_sprint *= npc.sprint_drain;  // (a companion's Fleet)
                 const Loadout& npc_lo = npc.actor_kind == 3 ? npc.loadout : config_.loadout;
                 const auto shot = simulate_character(npc.state, npc.input, true, world_, npc_lo, own, dt);
                 if (shot && npc.actor_kind == 3) {
@@ -4955,7 +4956,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
         return;  // a city battle's spectator hurts nothing (bug report 43)
     }
     raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr) *
-           intimidated_factor(attacker);
+           intimidated_factor(attacker) * hunters_mark_factor(attacker, npc.entity);
     raw = companion_hit(npc.entity, attacker, raw, type) * npc_damage_taken(npc.entity);  // Stage 12
     raw *= npc.taken[size_t(type)];  // (docs/DUNGEONS.md, E3: its type's Resists)
     if (raw <= 0) {
@@ -4969,6 +4970,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
         }
     }
     npc.health = std::max(0.0, npc.health - amount);
+    if (npc.actor_kind == 4) companion_hurt(npc);  // (a companion's Last Stand)
     specialist_hit(attacker, npc.entity);  // (Spotter)
     npc.last_attacker = attacker;
     npc.last_damaged_tick = tick_;
@@ -5020,7 +5022,9 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
         return;  // a city battle's spectator hurts no one (bug report 43)
     }
     raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim) *
-           intimidated_factor(attacker);
+           intimidated_factor(attacker) * hunters_mark_factor(attacker, victim.entity);
+    // Its companions' Rally, Distract and Bodyguard (docs/COMPANIONS.md, 3).
+    raw = companion_guard_owner(victim, raw, type, attacker);
     if (armor_factor != 1.0) {
         // A weapon made for armor (or poor against it): its factor in full on
         // a whole heavy kit, in part on lighter or less armor.
@@ -5113,6 +5117,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
             }
         }
     }
+    companion_owner_hurt(victim);  // (a companion's Second Wind)
     // Lucky (a Smuggler's 85): once a life, a killing blow leaves 1 health.
     if (victim.health <= 0 && !victim.spec.lucky_used && granted(victim, "smuggler", "lucky")) {
         victim.spec.lucky_used = true;

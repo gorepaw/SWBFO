@@ -49,6 +49,8 @@ const SLICE_REQUEST := 29
 const SLICE_ANSWER := 30
 const DISCARD_SAMPLE := 33
 const FIT_COMPANION_AUGMENT := 34
+const PICK_COMPANION_PERK := 35
+const SWITCH_COMPANION_BEHAVIOR := 36
 
 const TABS := ["Kit", "Companions", "Lab", "Slicing", "Inspiration", "Structures"]
 const STRUCTURES_TAB := 5
@@ -85,6 +87,7 @@ var _renaming := -1
 # A companion's detail (docs/COMPANIONS.md, 4): its id (-1: the list), the
 # socket picked (-1: none), and an augment clicked once over a filled socket.
 var _detail := -1
+var _detail_tab := 0  # a companion's detail: 0 its augments, 1 its companion perks
 var _aug_socket := -1
 var _confirm_fit := -1
 # The Structures tab.
@@ -323,9 +326,14 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 	button(Rect2(x + 96 * u, y, 92 * u, 26 * u), "Rename", "rename:%d" % id)
 	text("gamefont_small", "%s  (%s, %s)" % [str(c.get("name", "")), str(tpl.get("name", c.get("template", ""))),
 			str(c.get("origin", ""))], Vector2(x + 200 * u, y + 4 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
+	button(Rect2(body.end.x - 188 * u, y, 92 * u, 26 * u), "Augments", "dtab:0", _detail_tab == 0)
+	button(Rect2(body.end.x - 92 * u, y, 92 * u, 26 * u), "Perks", "dtab:1", _detail_tab == 1)
 	y += 34 * u
 	text("gamefont_tiny", _traits(c, tpl), Vector2(x, y), "Left", DIM, 0.9)
 	y += 26 * u
+	if _detail_tab == 1:
+		_paint_companion_perks(Rect2(x, y, body.size.x, body.end.y - y), c, tpl)
+		return
 	var half := (body.size.x - 18 * u) * 0.5
 	var sockets := clampi(int(c.get("sockets", 0)), 0, 3)
 	var fitted: PackedStringArray = c.get("augments", PackedStringArray())
@@ -370,6 +378,61 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 				"Droid" if kind == "droid" else "Creature"), Vector2(rx + 8 * u, ry + 6 * u), "Left", DIM, 0.85)
 	text("gamefont_tiny", "Pick a socket, then an augment. Fitting over one destroys it. Not in a fight.",
 			Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.85)
+
+
+# A companion's perks (docs/COMPANIONS.md, 3): at each Mk it has reached, one
+# of three (free to change, out of a fight); a pick it does itself can be
+# switched off. The one under the mouse is described below.
+func _paint_companion_perks(body: Rect2, c: Dictionary, tpl: Dictionary) -> void:
+	var x := body.position.x
+	var y := body.position.y
+	var mark := int(c.get("mark", 0))
+	var picks: PackedInt32Array = c.get("perks", PackedInt32Array())
+	var off := int(c.get("behaviors_off", 0))
+	var support := str(tpl.get("role", "")) == "support"
+	for m in c.get("modules", PackedStringArray()):
+		support = support or str(_book_entry("modules", m).get("role", "")) == "support"
+	var label_w := 52 * u
+	var switch_w := 60 * u
+	var col_w := (body.size.x - label_w - switch_w - 12 * u) / 3.0
+	var row_h := 27 * u
+	var hovered := {}
+	for t in 10:
+		var mk := t + 1
+		var reached := mark >= mk
+		var ry := y + t * row_h
+		text("gamefont_tiny", "Mk %s" % MARK_NUMERALS[mk], Vector2(x, ry + 6 * u), "Left", TEXT if reached else DIM)
+		var picked := picks[t] if t < picks.size() else 0
+		for col in 3:
+			var perk := _perk_at(mk, col)
+			var bid := "perk:%d:%d" % [mk, col + 1]
+			var rect := Rect2(x + label_w + col * col_w, ry, col_w - 4 * u, row_h - 3 * u)
+			button(rect, str(perk.get("name", "?")), bid, picked == col + 1, false, reached)
+			if not reached:
+				region(rect, "pinfo:%d:%d" % [mk, col + 1])  # (described, not picked)
+			if _hover == bid or _hover == "pinfo:%d:%d" % [mk, col + 1]:
+				hovered = perk
+		var chosen := _perk_at(mk, picked - 1) if picked > 0 else {}
+		if str(chosen.get("behavior", "")) != "":
+			var is_on := (off & (1 << t)) == 0
+			button(Rect2(body.end.x - switch_w, ry, switch_w, row_h - 3 * u), "On" if is_on else "Off",
+					"behav:%d:%d" % [mk, 0 if is_on else 1], is_on)
+	var hint := "At each Mk it has reached it knows one of three. Free to change, out of a fight; what it does itself can be switched off."
+	if mark <= 0:
+		hint = "No companion perks yet: it learns its first at Mk I, from fighting with it out."
+	if not hovered.is_empty():
+		var said := str(hovered.get("support", "")) if support else ""
+		hint = "%s (Mk %s): %s" % [str(hovered.get("name", "")), MARK_NUMERALS[int(hovered.get("mark", 1))],
+				said if said != "" else str(hovered.get("description", ""))]
+	text("gamefont_tiny", hint, Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.85)
+
+
+# The companion perk at Mk `mk`, column `col` (0..2) ({} if none).
+func _perk_at(mk: int, col: int) -> Dictionary:
+	for p: Dictionary in book.get("companion_perks", []):
+		if int(p.get("mark", 0)) == mk and int(p.get("column", -1)) == col:
+			return p
+	return {}
 
 
 # Toward its next Mk (docs/COMPANIONS.md, 1): "(45/120)", or, held by its
@@ -739,8 +802,17 @@ func _on_click(id: String, _at: Vector2) -> void:
 		bar_edit.emit(parts[1], -1 if bar_ids.size() > slot and bar_ids[slot] == parts[1] else slot)
 	elif id.begins_with("detail:"):
 		_detail = int(id.substr(7))
+		_detail_tab = 0
 		_aug_socket = -1
 		_confirm_fit = -1
+	elif id.begins_with("dtab:"):
+		_detail_tab = int(id.substr(5))
+	elif id.begins_with("perk:"):
+		var parts := id.split(":")
+		_send(PICK_COMPANION_PERK, _detail, 0, "", "", int(parts[1]) * 4 + int(parts[2]))
+	elif id.begins_with("behav:"):
+		var parts := id.split(":")
+		_send(SWITCH_COMPANION_BEHAVIOR, _detail, 0, "on" if parts[2] == "1" else "off", "", int(parts[1]))
 	elif id.begins_with("socket:"):
 		_aug_socket = int(id.substr(7))
 		_confirm_fit = -1

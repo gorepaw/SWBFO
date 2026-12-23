@@ -1179,6 +1179,8 @@ void WorldPopulation::update_creatures(double now) {
                 }
             }
         }
+        // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.
+        if (const uint32_t taunter = server_.taunted_by(mob.entity); taunter != 0 && !mob.returning) mob.target = taunter;
 
         // Fleeing (passive creatures)
         if (arch.behavior == CreatureBehavior::passive && now < mob.flee_until) {
@@ -1382,6 +1384,11 @@ void WorldPopulation::update_bandits(double now) {
                 mob.returning = false;  // (hit on the way home: it turns back)
             }
             alert_camp(mob.camp, mob.entity, pos, info->last_attacker);
+        }
+        // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.
+        if (const uint32_t taunter = server_.taunted_by(mob.entity); taunter != 0 && !mob.returning) {
+            mob.target = taunter;
+            mob.lost_target_at = 0;
         }
 
         if (mob.returning) {

@@ -194,6 +194,66 @@ std::string_view companion_role_name(CompanionRole role) {
 
 void SpecialistBook::load(const std::filesystem::path& path) {
     parse(Ini::load(path), path.string());
+    // Creatures' Signatures (docs/COMPANIONS.md, 3): the hubs folder beside
+    // the professions one (game/professions/specialists.ini: game/hubs).
+    const std::filesystem::path hubs = path.parent_path().parent_path() / "hubs";
+    std::error_code ec;
+    if (std::filesystem::exists(hubs / "npc_specials.ini", ec)) load_signatures(hubs);
+}
+
+void SpecialistBook::load_signatures(const std::filesystem::path& hubs) {
+    npc_specials_ = NpcSpecialBook::load(hubs / "npc_specials.ini");
+    signatures_.clear();
+    std::vector<std::filesystem::path> files;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(hubs, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (entry.is_regular_file() && name.size() > 11 && name.ends_with("_spawns.ini")) files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());  // (the same merge on every machine)
+    for (const std::filesystem::path& file : files) {
+        const Ini ini = Ini::load(file);
+        for (const Ini::Section& sec : ini.sections()) {
+            if (!same(sec.name, "creature_type")) continue;
+            const std::string look = sec.get("Template").value_or("");
+            if (look.empty()) continue;
+            auto it = std::find_if(signatures_.begin(), signatures_.end(),
+                                   [&](const auto& e) { return same(e.first, look); });
+            if (it == signatures_.end()) {
+                signatures_.push_back({look, {}});
+                it = signatures_.end() - 1;
+            }
+            // Every planet's entries for the look, merged: each special once
+            // (its highest rank), the first spit.
+            const std::vector<std::string> entries = split_words(sec.get("Specials").value_or(""));
+            for (const SpecialUse& use : npc_specials_.resolve_all(entries)) {
+                auto have = std::find_if(it->second.uses.begin(), it->second.uses.end(),
+                                         [&](const SpecialUse& u) { return u.special == use.special; });
+                if (have == it->second.uses.end()) {
+                    it->second.uses.push_back(use);
+                } else {
+                    have->rank = std::max(have->rank, use.rank);
+                }
+            }
+            if (!it->second.spit) {
+                if (const auto spit = sec.get("Spit"); spit && !spit->empty()) it->second.spit = npc_specials_.spit_index(*spit);
+            }
+        }
+    }
+}
+
+const CompanionSignature* SpecialistBook::signature(std::string_view look) const {
+    for (const auto& [l, sig] : signatures_) {
+        if (same(l, look)) return &sig;
+    }
+    return nullptr;
+}
+
+const CompanionPerk* SpecialistBook::companion_perk(int mark, int column) const {
+    for (const CompanionPerk& p : perks_) {
+        if (p.mark == mark && p.column == column) return &p;
+    }
+    return nullptr;
 }
 
 void SpecialistBook::parse(const Ini& ini, const std::string& where) {
@@ -202,6 +262,7 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
     modules_.clear();
     augments_.clear();
     slices_.clear();
+    perks_.clear();
     for (const Ini::Section& s : ini.sections()) {
         const std::string here = where + " [" + s.name + "] " + s.get("Id").value_or("?");
         if (same(s.name, "ability")) {
@@ -346,6 +407,37 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             refuse_materials(s, here);
             if (augment(a.id) || module(a.id)) throw std::runtime_error(here + ": a second augment or module " + a.id);
             augments_.push_back(std::move(a));
+        } else if (same(s.name, "companion_perk")) {
+            CompanionPerk p;
+            p.id = s.get("Id").value_or("");
+            p.name = s.get("Name").value_or(p.id);
+            p.description = s.get("Description").value_or("");
+            p.support = s.get("Support").value_or("");
+            if (p.id.empty() || p.description.empty()) throw std::runtime_error(here + ": a companion perk needs Id and Description");
+            p.mark = int(s.number("Mk", 0));
+            if (p.mark < 1 || p.mark > companion_perk_tiers) throw std::runtime_error(here + ": Mk is 1 to 10");
+            const std::string column = lower(s.get("Column").value_or(""));
+            if (column != "a" && column != "b" && column != "c") throw std::runtime_error(here + ": Column is A, B or C");
+            p.column = column[0] - 'a';
+            p.health = std::max(0.1, s.number("Health", 1));
+            p.damage = std::max(0.1, s.number("Damage", 1));
+            p.rate = std::max(0.1, s.number("Rate", 1));
+            p.speed = std::max(0.1, s.number("Speed", 1));
+            p.mitigation = std::clamp(s.number("Mitigation", 0), 0.0, 0.2);
+            p.reach = std::clamp(s.number("Reach", 0), 0.0, 10.0);
+            p.notice = std::clamp(s.number("Notice", 0), 0.0, 20.0);
+            p.sprint = std::clamp(s.number("Sprint", 1), 0.2, 1.0);
+            if (const auto b = s.get("Behavior")) {
+                const auto parsed = companion_behavior_from_name(*b);
+                if (!parsed || *parsed == CompanionBehavior::none) throw std::runtime_error(here + ": unknown Behavior " + *b);
+                p.behavior = *parsed;
+            }
+            refuse_materials(s, here);
+            if (companion_perk(p.mark, p.column)) throw std::runtime_error(here + ": a second perk at that Mk and column");
+            for (const CompanionPerk& other : perks_) {
+                if (other.id == p.id) throw std::runtime_error(here + ": a second companion perk " + p.id);
+            }
+            perks_.push_back(std::move(p));
         } else if (same(s.name, "slice")) {
             SliceDef sl;
             sl.id = s.get("Id").value_or("");
@@ -389,6 +481,10 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
         if (c.mountable && c.mount_item.empty()) {
             throw std::runtime_error(where + ": mountable companion " + c.id + " needs MountItem");
         }
+    }
+    // Companion perks: none (a book without them), or all thirty.
+    if (!perks_.empty() && perks_.size() != size_t(companion_perk_tiers) * 3) {
+        throw std::runtime_error(where + ": companion perks are three at each Mk from I to X (thirty)");
     }
 }
 
@@ -695,8 +791,63 @@ CompanionStats companion_stats(const SpecialistBook& book, const CompanionTempla
         out.spot = std::max(out.spot, a->spot);
         if (a->damage_type) out.damage_type = *a->damage_type;
     }
+    // Its companion perks (docs/COMPANIONS.md, 3): a pick at each Mk it has
+    // reached. A support companion reads damage and attack rate as healing.
+    const bool support = out.role == CompanionRole::support;
+    for (int t = 0; t < companion_perk_tiers && t < record.mark; ++t) {
+        const int pick = record.perks[size_t(t)];
+        const CompanionPerk* p = pick >= 1 && pick <= 3 ? book.companion_perk(t + 1, pick - 1) : nullptr;
+        if (p == nullptr) continue;
+        out.max_health *= p->health;
+        if (support) {
+            out.healing *= p->damage * p->rate;
+        } else {
+            out.damage *= p->damage;
+            out.attack_cooldown /= p->rate;
+        }
+        out.speed *= p->speed;
+        out.mitigation += p->mitigation;
+        out.reach += p->reach;
+        out.notice += p->notice;
+        out.sprint_drain *= p->sprint;
+        if ((record.behaviors_off & (1u << t)) == 0) out.behaviors |= companion_behavior_bit(p->behavior);
+    }
     out.mitigation = std::clamp(out.mitigation, 0.0, 0.8);
     return out;
+}
+
+std::string companion_perk_pick_problem(const CompanionRecord& record, int mark, int choice) {
+    if (mark < 1 || mark > companion_perk_tiers) return "no such Mk";
+    if (choice < 0 || choice > 3) return "no such companion perk";
+    if (choice != 0 && record.mark < mark) {
+        return std::format("{} isn't {} yet", record.name, mark_name(mark));
+    }
+    return {};
+}
+
+CompanionBehavior companion_pick_behavior(const SpecialistBook& book, const CompanionRecord& record, int mark) {
+    if (mark < 1 || mark > companion_perk_tiers) return CompanionBehavior::none;
+    const int pick = record.perks[size_t(mark - 1)];
+    const CompanionPerk* p = pick >= 1 && pick <= 3 ? book.companion_perk(mark, pick - 1) : nullptr;
+    return p != nullptr ? p->behavior : CompanionBehavior::none;
+}
+
+namespace {
+constexpr std::array<std::string_view, 18> behavior_names{
+    "none",    "signature", "taunt",    "sniff",     "pounce",   "bodyguard", "fetch",      "flank",      "intercept",
+    "hunters_mark", "rend", "rally",    "distract",  "bloodlust", "evasion", "throat",     "last_stand", "second_wind"};
+}  // namespace
+
+std::optional<CompanionBehavior> companion_behavior_from_name(std::string_view name) {
+    for (size_t i = 0; i < behavior_names.size(); ++i) {
+        if (same(name, behavior_names[i])) return CompanionBehavior(i);
+    }
+    return std::nullopt;
+}
+
+std::string_view companion_behavior_name(CompanionBehavior behavior) {
+    const auto i = size_t(behavior);
+    return i < behavior_names.size() ? behavior_names[i] : std::string_view("none");
 }
 
 std::string check_droid_modules(const SpecialistBook& book, const CompanionTemplate& chassis,
