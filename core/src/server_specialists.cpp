@@ -2221,10 +2221,7 @@ void GameServer::finish_channel(Client& client) {
         n->last_attacker = client.entity;  // it takes offense
         n->last_damaged_tick = tick_;
         notify(client.entity, std::format("The {} shies away ({}% chance)", tpl->name, int(std::round(chance * 100))));
-        // (A kind tamed before teaches the floor: docs/XP_BALANCE.md.)
-        const bool new_kind = first_time(client.character, "tame:" + tpl->id, false);
-        earn_specialist_xp(client, a->profession, new_kind ? a->xp / 4 : xp_floor(a->xp / 4));
-        return;
+        return;  // (a try that fails teaches nothing: docs/XP_BALANCE.md 4.5)
     }
     CompanionRecord r;
     r.id = client.spec.next_companion_id++;
@@ -2243,11 +2240,12 @@ void GameServer::finish_channel(Client& client) {
     n->hidden = true;
     clear_corpse_loot(n->entity);
     notify(client.entity, std::format("Tamed a {}! It's in your datapad.", tpl->name));
-    // The first of each kind pays in full; another, the floor (tame, release,
-    // tame again was a loop: docs/XP_BALANCE.md).
-    const int64_t tame_xp = a->xp + tpl->tier * 640;
-    earn_specialist_xp(client, a->profession,
-                       first_time(client.character, "tame:" + tpl->id) ? tame_xp : xp_floor(tame_xp));
+    // The first of each kind pays 10 u at its level; another, the floor (tame,
+    // release, tame again was a loop: docs/XP_BALANCE.md, Creature Handler).
+    const int tamed_level = std::max(1, n->level > 0 ? n->level : tpl->level);
+    const int64_t tame_xp = 10 * level_unit_xp(tamed_level);
+    const bool first = first_time(client.character, "tame:" + tpl->id);
+    earn_specialist_xp(client, a->profession, first ? tame_xp : xp_floor(tame_xp), first ? tamed_level : 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -2718,7 +2716,8 @@ void GameServer::update_companions(double dt) {
             }
             npc->pose = 2;
             npc->input.yaw = float(std::atan2(-(target_at.x - me.x), -(target_at.z - me.z)));
-            earn_specialist_xp(*owner, c.template_id.starts_with("droid_") ? "droid_operations" : "creature_handler", 32);
+            // (Its hits pay nothing since 2026-12-22: its kills' share does,
+            // companion_share_xp; docs/XP_BALANCE.md, Creature Handler.)
         }
     }
 }
@@ -5157,7 +5156,11 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         if (r->name.empty()) r->name = tpl->name;
         spec.companions.push_back(*r);
         notify(client.entity, std::format("{} joins your datapad", r->name));
-        earn_specialist_xp(client, droid ? "droid_operations" : "creature_handler", 800);
+        // (A droid registered 5 u at its level, an egg hatched 2 u: docs/XP_BALANCE.md,
+        // Droid Operations and Creature Handler; 800 either until 2026-12-22.)
+        const int companion_level = std::max(1, tpl->level);
+        earn_specialist_xp(client, droid ? "droid_operations" : "creature_handler",
+                           (droid ? 5 : 2) * level_unit_xp(companion_level), companion_level);
         changed();
         return;
     }

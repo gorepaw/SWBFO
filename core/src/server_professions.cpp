@@ -135,7 +135,10 @@ int64_t GameServer::route_xp(Client& client, int64_t xp, bool battle, int conten
 
 void GameServer::companion_share_xp(Client& client, const std::string& profession, int64_t xp, int content_level) {
     const ProfessionDef* def = config_.professions != nullptr ? config_.professions->find(profession) : nullptr;
-    if (def == nullptr || def->category != ProfessionCategory::weapon || xp / 2 <= 0) return;
+    // 60% of a weapon's (docs/XP_BALANCE.md, Creature Handler: on the steep
+    // curve about 3 levels behind at 100; half until 2026-12-22).
+    const int64_t share = xp * 3 / 5;
+    if (def == nullptr || def->category != ProfessionCategory::weapon || share <= 0) return;
     // Each kind out once (The Pack's two creatures earn it once; a droid
     // beside a creature, each its own).
     bool creature = false, droid = false;
@@ -143,8 +146,8 @@ void GameServer::companion_share_xp(Client& client, const std::string& professio
         if (c.owner != client.entity) continue;
         (c.template_id.starts_with("droid_") ? droid : creature) = true;
     }
-    if (creature) earn_profession_xp(client, "creature_handler", xp / 2, false, content_level);
-    if (droid) earn_profession_xp(client, "droid_operations", xp / 2, false, content_level);
+    if (creature) earn_profession_xp(client, "creature_handler", share, false, content_level);
+    if (droid) earn_profession_xp(client, "droid_operations", share, false, content_level);
 }
 
 int GameServer::combat_level_of(const Client& client) const {

@@ -3544,7 +3544,9 @@ void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& pr
     run(3.5);
     CHECK(spec->samples.size() == 2 && xp_of("bio_engineer") > bio_after_one);
 
-    // Tamed: the first womp rat in full; another (respawned), the floor.
+    // Tamed: the first womp rat 10 u at its level, the level gap's tenth for a
+    // master (docs/XP_BALANCE.md 4.2); another (respawned), the floor, not cut
+    // again; a failed try, nothing.
     const AbilityDef* tame = book.ability("ch_tame");
     const CompanionTemplate* womp = book.companion("womp_rat");
     CHECK(tame != nullptr && womp != nullptr);
@@ -3562,11 +3564,11 @@ void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& pr
         }
         return tamed;
     };
-    const int64_t tame_xp = tame->xp + womp->tier * 640;
-    CHECK(tame_once(tame_xp, tame->xp / 4));
+    const int64_t tame_xp = 10 * level_unit_xp(womp->level);
+    CHECK(tame_once(level_gap_xp(tame_xp, 90, womp->level), 0));
     server.respawn_npc(rat, {4, 0, 0}, 0);
     run(7.5);
-    CHECK(tame_once(xp_floor(tame_xp), xp_floor(tame->xp / 4)));
+    CHECK(tame_once(xp_floor(tame_xp), 0));
     CHECK(spec->companions.size() == 2);
 }
 
@@ -4469,15 +4471,15 @@ void test_bio_engineer(const SpecialistBook& book, const ProfessionBook& profess
         if (pet && e.id == pet->entity) small = e.scale < 100 && e.scale >= 50;
     }
     CHECK(small);
-    // Bug report 129: with it out, a kill's weapon experience (the open
-    // world's, unpaced) gives half as much Creature Handler experience too.
+    // Bug report 129: with it out, a kill's weapon experience gives three
+    // fifths as much Creature Handler experience too (half until 2026-12-22).
     const auto xp_in = [&](const char* id) {
         const auto* p = server.professions_of(client.entity_id());
         return p ? profession_xp(*p, id) : 0;
     };
     const int64_t handler_before = xp_in("creature_handler");
     server.award_xp(client.entity_id(), 100);
-    CHECK(xp_in("creature_handler") - handler_before == 50);
+    CHECK(xp_in("creature_handler") - handler_before == 60);
 }
 
 // Pilots on speeder bikes: a Hotshot's goes faster, Afterburner boosts on no
