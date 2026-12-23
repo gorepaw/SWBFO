@@ -48,7 +48,7 @@ struct SchematicDef {
     int required_level = 1;
     std::string output_item;
     int output_count = 1;
-    int64_t base_xp = 60;
+    int64_t base_xp = 480;
     int enhancement_slots = 1;  // 0..2 optional enhancement modules (a droid's: its chassis's bays)
     std::vector<SchematicSlot> slots;
     std::vector<StatWeight> weights;
@@ -107,15 +107,15 @@ int64_t mark_craft_xp(int64_t base_xp, int mark);  // x (1 + 0.15 a mark)
 // Dyes (docs/CRAFTING.md): an owned piece's colors, its model's customization
 // values as a query string, "index_color_1=5&index_color_2=12": at most
 // max_dye_values, names of [a-z0-9_/], indices 0..255 ("" is no dye). A dye
-// costs dye_cost units of one chemical and earns dye_xp (before the Pace);
+// costs dye_cost units of one chemical and earns dye_xp;
 // a Master Dyer's costs nothing and earns dye_master_xp, half (docs/XP_BALANCE.md:
 // it was twice, 40, and dyeing for nothing over and over was a free loop). Only a
 // dye that changes the piece's colors teaches, each piece once per dye_xp_every.
 // 40 and 80 until 2026-12-21, halved as crafting's experience was (bug report 190).
 inline constexpr size_t max_dye_values = 6;
 inline constexpr int64_t dye_cost = 2;
-inline constexpr int64_t dye_xp = 20;
-inline constexpr int64_t dye_master_xp = 10;
+inline constexpr int64_t dye_xp = 160;
+inline constexpr int64_t dye_master_xp = 80;
 inline constexpr double dye_xp_every = 3600;  // s
 // Ground worked by hand tires (docs/XP_BALANCE.md, Surveying: two sites
 // 25 m apart could be taken in turns forever). Of a resource category, the

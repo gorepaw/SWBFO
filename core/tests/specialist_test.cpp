@@ -518,12 +518,12 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     vet_client.specialist_request(cancel);
     run(0.5);
     CHECK(spec && !spec->performing);
-    // The taper: a quarter at first, a twentieth at an hour, 2 a pulse from two
-    // (1 before bug report 150 doubled experience).
-    CHECK(near(performance_xp(54, 0), 13.5) && near(performance_xp(54, 1800), 8.1) &&
-          near(performance_xp(54, 3600), 2.7) && near(performance_xp(54, 5400), 2.35) &&
-          near(performance_xp(54, 7200), 2.0) && near(performance_xp(54, 20000), 2.0));
-    CHECK(near(performance_xp(6, 0), 1.5) && near(performance_xp(6, 3600), 0.3) && near(performance_xp(6, 9000), 0.3));
+    // The taper: a quarter at first, a twentieth at an hour, 16 a pulse from two
+    // (2 at the Pace until 2026-12-22; 1 before bug report 150 doubled experience).
+    CHECK(near(performance_xp(432, 0), 108) && near(performance_xp(432, 1800), 64.8) &&
+          near(performance_xp(432, 3600), 21.6) && near(performance_xp(432, 5400), 18.8) &&
+          near(performance_xp(432, 7200), 16) && near(performance_xp(432, 20000), 16));
+    CHECK(near(performance_xp(48, 0), 12) && near(performance_xp(48, 3600), 2.4) && near(performance_xp(48, 9000), 2.4));
 
     // DNA from the wounded rat, then taming it: Steady Hand drugs it as the bonding begins.
     use("bio_sample", rat, {});
@@ -657,7 +657,7 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
             const int64_t counted = trade_counted_price(*sold_def, listed_item, 1000);
             CHECK(counted <= 1000);
             CHECK(seller_merchant_xp() - seller_xp_before ==
-                  std::llround(double(std::max<int64_t>(10, counted / 10)) * professions.xp_pace()));
+                  std::max<int64_t>(80, counted * 4 / 5));
         }
     }
 
@@ -1538,14 +1538,15 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     CHECK(supply.has_value());
     if (!supply) return;
     CHECK(supply->target_name == "Far Artisan Terminal" && supply->quest.reward.credits > 0);
-    // Its experience: the schematic's for each item, and 1 for every 20 m
-    // between the terminals (598 m: 29; it was a metre in 10 until 2026-12-21).
+    // Its experience: the schematic's for each item, and 8 for every 20 m
+    // between the terminals (598 m: 239; 1 at the Pace until 2026-12-22, and
+    // a metre in 10 until 2026-12-21).
     {
         const auto sch = std::find_if(crafting.schematics().begin(), crafting.schematics().end(),
                                       [&](const SchematicDef& s) { return s.output_item == supply->item && !s.blueprint; });
         CHECK(sch != crafting.schematics().end());
         if (sch != crafting.schematics().end()) {
-            CHECK(supply->quest.reward.experience == sch->base_xp * int64_t(supply->needed) + 29);
+            CHECK(supply->quest.reward.experience == sch->base_xp * int64_t(supply->needed) + 239);
         }
     }
     accept(*supply);
@@ -2308,7 +2309,7 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(server.health_of(el) > hurt_l + 80 && server.health_of(er) > hurt_r + 80);
     // At the Pace: at least the dart's XP (30) times it.
     std::printf("open-world dart: +%lld Doctor XP\n", (long long)(doctor_xp() - xp_start));
-    CHECK(doctor_xp() >= xp_start + int64_t(std::llround(30 * professions.xp_pace())));
+    CHECK(doctor_xp() >= xp_start + 240);
     const SpecialistState* ls = server.specialist_state(el);
     CHECK(ls && std::any_of(ls->effects.begin(), ls->effects.end(), [](const TimedEffect& e) { return e.id == "doc_lingering_bacta"; }));
     run(7.0);  // the dart's cooldown
@@ -2453,7 +2454,7 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     hub_config.specialists = &book;
     GameServer hub(hub_link, world, hub_config, &store);
     const int64_t paid = hub.award_profession_xp("Medic", figures["Medic"], 0, true);
-    const int64_t due = std::llround(double(earned) * professions.battle_pace());
+    const int64_t due = earned;
     std::printf("match dart at the hub: +%lld Doctor XP (due %lld)\n", (long long)paid, (long long)due);
     CHECK(paid == due && profession_xp(store.list_professions(medic.id), "doctor") == due);
 
@@ -2527,7 +2528,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     run(0.5);
     const double healed_pal = server.health_of(ep) - hurt_pal;
     const int64_t on_ally = doctor_xp() - before;
-    CHECK(healed_pal > 50 && on_ally >= int64_t(std::llround(30 * professions.xp_pace())));
+    CHECK(healed_pal > 50 && on_ally >= 240);
     run(7.0);  // the dart's cooldown
     // On themselves, hurt by as much: a quarter of that.
     server.npc_melee(0, em, 200, DamageType::ballistic);
@@ -2541,7 +2542,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     std::printf("open-world dart: on an ally +%lld Doctor XP (healed %.0f), on themselves +%lld (healed %.0f)\n",
                 (long long)on_ally, healed_pal, (long long)on_self, healed_self);
     CHECK(healed_self > 50);
-    CHECK(on_self > 0 && std::llabs(on_self * 4 - on_ally) <= int64_t(std::ceil(4 * professions.xp_pace())));
+    CHECK(on_self > 0 && std::llabs(on_self * 4 - on_ally) <= 32);
     run(7.0);
     // And the ally's again: unchanged.
     server.npc_melee(0, ep, 200, DamageType::ballistic);
@@ -2942,8 +2943,8 @@ void test_pvp_mark_once_a_day(const SpecialistBook& book, const ProfessionBook& 
         CHECK(server.jobs_of(hunter.entity_id()).empty());
         return {hunter.player_status().credits - credits, bh_xp() - xp};
     };
-    const int64_t full_xp = std::llround(800 * professions.xp_pace());
-    const int64_t floor_xp = std::llround(double(xp_floor(800)) * professions.xp_pace());
+    const int64_t full_xp = 6400;
+    const int64_t floor_xp = xp_floor(6400);
     // Opened to hunters just now: only what's posted (nothing).
     CHECK(collect() == Pay(0, floor_xp));
     CHECK(hunter.player_status().notice.find("opened to hunters too lately") != std::string::npos ||
@@ -3042,12 +3043,12 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     CHECK(sliced != held.end() && item_slice(*sliced) == "slice_overclock" && std::abs(item_slice_power(*sliced) - 1.5) < 1e-9);
     const SliceDef strong = scaled_slice(*book.slice("slice_overclock"), 1.5);
     CHECK(std::abs(strong.rate - 1.18) < 1e-9 && std::abs(strong.heat - 1.3) < 1e-9);
-    // The first slice of a piece teaches in full (120 + 2 a slice level, at the
-    // Pace); slicing it again, a tenth (docs/XP_BALANCE.md: re-slicing was a loop).
+    // The first slice of a piece teaches in full (960 + 16 a slice level);
+    // slicing it again, a tenth (docs/XP_BALANCE.md: re-slicing was a loop).
     {
-        const int64_t full = 120 + 2 * int64_t(book.slice("slice_overclock")->level);
+        const int64_t full = 960 + 16 * int64_t(book.slice("slice_overclock")->level);
         const int64_t first_gain = smuggler_xp() - smuggler_before;
-        CHECK(first_gain == std::llround(double(full) * professions.xp_pace()));
+        CHECK(first_gain == full);
         const int64_t before_again = smuggler_xp();
         act(owner, R::slice_request, 0, rifle.id, "slice_overclock", "Runner");
         run(0.5);
@@ -3057,7 +3058,7 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
             run(0.5);
         }
         CHECK(owner.player_status().credits == 2000 - 2 * slice_job_fee);
-        CHECK(smuggler_xp() - before_again == std::llround(double(full / 10) * professions.xp_pace()));
+        CHECK(smuggler_xp() - before_again == full / 10);
     }
 
     // Lucky: the first killing blow leaves 1 health; the next kills.
@@ -3387,12 +3388,12 @@ void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& pr
             use("ch_tame");
             run(3.4);  // (Steady Hand's 3 s bonding)
             tamed = spec->companions.size() > had;
-            CHECK(xp_of("creature_handler") - before == std::llround(double(tamed ? full : tried) * professions.xp_pace()));
+            CHECK(xp_of("creature_handler") - before == (tamed ? full : tried));
             if (!tamed) run(7.5);  // its cooldown
         }
         return tamed;
     };
-    const int64_t tame_xp = tame->xp + womp->tier * 80;
+    const int64_t tame_xp = tame->xp + womp->tier * 640;
     CHECK(tame_once(tame_xp, tame->xp / 4));
     server.respawn_npc(rat, {4, 0, 0}, 0);
     run(7.5);
@@ -3448,9 +3449,9 @@ void test_mount_training(const SpecialistBook& book, const ProfessionBook& profe
         run(0.4);
         return ch_xp() - before;
     };
-    const int64_t full = std::llround(300 * professions.xp_pace());
+    const int64_t full = 2400;
     CHECK(train(1) == full);
-    CHECK(train(2) == std::llround(double(xp_floor(300)) * professions.xp_pace()));
+    CHECK(train(2) == xp_floor(2400));
     CHECK(train(3) == full);  // another kind
     CHECK(xp_floor(0) == 0 && xp_floor(5) == 1 && xp_floor(300) == 30);
 }
@@ -3742,7 +3743,7 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     const int64_t xp_before_refit = engineer_xp();
     request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_blaster,dmod_servo_motors,dmod_scanner");
     // A module new to this droid: in full (100 + 50 a module, before the Pace).
-    CHECK(engineer_xp() - xp_before_refit == std::llround(150 * professions.xp_pace()));
+    CHECK(engineer_xp() - xp_before_refit == 1200);
     const auto refitted = droid_item();
     const auto again = refitted ? parse_companion(carried_record(refitted->color_json)) : std::nullopt;
     CHECK(refitted && refitted->id == item->id && again);
@@ -3761,7 +3762,7 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     for (const char* modules : {"dmod_blaster,dmod_armor_plating,dmod_scanner", "dmod_blaster,dmod_servo_motors,dmod_scanner"}) {
         const int64_t xp_before = engineer_xp();
         request(net::SpecialistRequest::refit_droid, "", item->id, modules);
-        CHECK(engineer_xp() - xp_before == std::llround(double(xp_floor(100) + xp_floor(50)) * professions.xp_pace()));
+        CHECK(engineer_xp() - xp_before == xp_floor(800) + xp_floor(400));
     }
     const auto back = droid_item() ? parse_companion(carried_record(droid_item()->color_json)) : std::nullopt;
     CHECK(back && back->modules == again->modules);
@@ -4208,7 +4209,7 @@ void test_bio_engineer(const SpecialistBook& book, const ProfessionBook& profess
         return p ? profession_xp(*p, id) : 0;
     };
     const int64_t handler_before = xp_in("creature_handler");
-    server.award_xp(client.entity_id(), 100, false);
+    server.award_xp(client.entity_id(), 100);
     CHECK(xp_in("creature_handler") - handler_before == 50);
 }
 

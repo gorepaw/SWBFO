@@ -1711,14 +1711,14 @@ void test_fusion_cutter_mends_ships() {
             const auto seen = std::find_if(client.vehicles().begin(), client.vehicles().end(),
                                            [&](const net::VehicleState& v) { return v.id == ship->id; });
             CHECK(seen != client.vehicles().end() && seen->health >= seen->max_health - 1);
-            // Its experience: a use's mending is a tenth of 10 points (a use
-            // every half second, 10 a 5 s), its whole points paid, paced.
-            const double owed = 0.75 * 2250 / heal * 10.0 * every / 5.0;
-            const double paced = std::floor(owed + 1e-9) * book.xp_pace();
+            // Its experience: a use's mending is a tenth of 80 points (a use
+            // every half second, 80 a 5 s), its whole points paid.
+            const double owed = 0.75 * 2250 / heal * 80.0 * every / 5.0;
+            const double due = std::floor(owed + 1e-9);
             carried = owed - std::floor(owed + 1e-9);
             const int64_t got = tactician() - xp0;
-            std::printf("fusion cutter: %lld Tactician experience for it (expected %.0f)\n", (long long)got, paced);
-            CHECK(got > 0 && std::abs(double(got) - paced) <= 4);
+            std::printf("fusion cutter: %lld Tactician experience for it (expected %.0f)\n", (long long)got, due);
+            CHECK(got > 0 && std::abs(double(got) - due) <= 4);
         }
 
         // A speeder of theirs (a ground vehicle): the ship put away first,
@@ -1738,8 +1738,8 @@ void test_fusion_cutter_mends_ships() {
             const double took = hold_on(*ride, expect + 7.0);
             std::printf("fusion cutter: speeder 25%% to whole in %.2f s (expected %.2f)\n", took, expect);
             CHECK(took > 0 && std::abs(took - expect) <= every + 0.1);
-            const double paced = std::floor(carried + 750 / heal * 10.0 * every / 5.0 + 1e-9) * book.xp_pace();
-            CHECK(std::abs(double(tactician() - xp0) - paced) <= 4);
+            const double due = std::floor(carried + 750 / heal * 80.0 * every / 5.0 + 1e-9);
+            CHECK(std::abs(double(tactician() - xp0) - due) <= 4);
         }
         client.disconnect();
         run(0.2);

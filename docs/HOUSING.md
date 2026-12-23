@@ -565,7 +565,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Schematics** (`schematics.ini`, Architect: deeds and furniture): `[family]`s with `Kind = deed` and `Kind = decor` make 355 schematics: 50 deeds (every one but the 4 factories', which wait for H7 and what factories do) and 305 pieces of furniture (every one but Kashyyyk's 24 rewards and the 2 Legacy eggs), beside the 3 field kits. Each is called `sch_<item>`.
     - **Housing:** small houses (level 10; 60 mineral, 30 chemical, 20 flora), merchant tents (20), medium houses (35; x1.5), large houses (55; x2.5) and guild halls (75; x4 and 10 salvage).
     - **Installations:** personal harvesters (5; 20 mineral, 10 chemical, 6 gas), medium (30) and heavy (60) harvesters, solar and wind generators (25), photo-bio and fusion generators (50).
-    - **Furniture:** the plain set (level 1), household furniture and rustic (cheap) furniture (1), plants and pillows (5), storage (5), the town styles (15), curios (20), modern, technical and elegant (30), the network terminal (30), private crafting stations (40), and imperial, Jedi and starship furniture (50). The rest of a level 1 to 100 climb is experience: a small house is 400 base (3,200 at the profession pace), a guild hall 1,500, a piece of furniture 40 to 110.
+    - **Furniture:** the plain set (level 1), household furniture and rustic (cheap) furniture (1), plants and pillows (5), storage (5), the town styles (15), curios (20), modern, technical and elegant (30), the network terminal (30), private crafting stations (40), and imperial, Jedi and starship furniture (50). The rest of a level 1 to 100 climb is experience: a small house is 3,200 base, a guild hall 12,000, a piece of furniture 320 to 2,400.
     - **The basics** (no blueprint): the generic small houses, the personal harvesters and the plain set with its chest (the one container). `BlueprintMatch` puts the rest of a family behind blueprints.
   - **Blueprints** (`city_quartermasters.ini`, Architect blueprints): 55 more `[blueprint]`s teach every other Architect schematic.
     - Each style's houses at its planet's towns: generic medium at Mos Eisley and large at Coronet, Tatooine's at Bestine and Mos Espa, Naboo's at Theed and Moenia, Corellia's at Coronet and Tyrena. Merchant tents are at Mos Entha. Guild halls are at Dearic and the three capitals, Revered.
@@ -617,7 +617,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Start** and **stop**, as an installation's.
   - **Redeed and pack-up:** redeeding waits until the output is collected and the input unloaded. Any other pack-up puts the input into the owner's vault, and the output and modules into their inventory, wherever they are (into the store if they're offline).
   - **Store:** the SQLite table `structure_factories` (run, with its modules and their stock, and output as text: `factory_run_text`, `factory_output_text`), written only when there's any. `recipe_presets` gains a `mark` column (added to older databases, 255 for their presets).
-  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 600 base experience) is behind blueprints at Honored for 10,000 credits each:
+  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 4,800 base experience) is behind blueprints at Honored for 10,000 credits each:
     - the weapon factory at Bestine;
     - the clothing factory at Keren;
     - the food factory at Dantooine's agro outpost;
@@ -686,17 +686,18 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Missed deadline:** the hourly sweep packs the hall up (its deed back to the mayor) and the city with it.
     - **Weekly update:** from when it stood, a rank up or down (weeks missed while the server was down count one each).
     - **Ending:** a hall packed up or redeeded ends its city.
-  - **Mayor's experience** (Politician; paced like the rest):
-    - 100 for each citizen moving in;
-    - 500 when the city stands;
-    - 500 times the rank it grows to.
+  - **Mayor's experience** (Politician):
+    - 800 for each citizen moving in, in full the first time that character lives in the city and a tenth after (`first_time`, docs/XP_BALANCE.md);
+    - 4,000 when the city stands;
+    - 4,000 times the rank it grows to.
+    - (x8 since 2026-12-22, when the Pace went into the numbers: no one earns more or less for it.)
     - (Doubled 2026-12-20, bug report 150, as every amount here.)
     - When the mayor is offline, it goes to the store (`earn_xp_anywhere`).
   - **The Politician** (`professions.ini`):
     - Specialist category, Pool noncombat, licence at 1. Its own trainers teach it: a Councilor beside each of the 20 Traders (Mos Eisley's Councilor Dresh gives the Getting Started quest).
     - Civic Planner (`civic_upkeep` 0.15, used from H8c) or Campaigner (`campaigner`: 48 hours).
     - The eight specializations at 25 to 85 can be learned now, marked `Needs = mechanic` until H8f.
-  - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 800 base experience).
+  - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 6,400 base experience).
     - Blueprints sell at Honored for 12,000: Tatooine's at Mos Eisley, Naboo's at Theed, Corellia's at Coronet.
     - `/deed` hands out city halls too.
   - **Protocol 106:**

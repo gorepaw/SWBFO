@@ -1263,12 +1263,13 @@ void test_marks_modules_and_dyes() {
         client.dye_item(shirt.id, "index_color_1=12&index_color_2=3");
         run(0.4);
         CHECK(item_json_field(owned("cloth_shirt_s04")[0].color_json, "dye") == "index_color_1=12&index_color_2=3");
-        // A dye's experience: dye_xp (20, halved from 40 on 2026-12-21) at the Pace.
+        // A dye's experience: dye_xp (160: 20 at the Pace, x8, written in on
+        // 2026-12-22; halved from 40 on 2026-12-21).
         const int64_t dyed_xp = profession_xp(client.professions().professions, "tailor") - tailor_xp;
         std::printf("dye: +%lld Tailor XP\n", (long long)dyed_xp);
         // (A Master Dyer's free dye half: docs/XP_BALANCE.md.)
-        CHECK(dye_xp == 20 && dye_master_xp == 10);
-        CHECK(dyed_xp == std::llround(double(dye_xp) * professions.xp_pace()));
+        CHECK(dye_xp == 160 && dye_master_xp == 80);
+        CHECK(dyed_xp == dye_xp);
         int64_t chemical_after = 0;
         for (const MaterialStack& st : client.crafting().materials) {
             if (crafting.find_resource(st.resource_id)->category == ResourceCategory::chemical) chemical_after += st.amount;

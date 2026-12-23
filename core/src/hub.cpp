@@ -1391,14 +1391,14 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         const int64_t xp = population_->xp_for(npc_entity);
         const int64_t xp_each = xp > 0 ? std::max<int64_t>(1, xp / shares) : 0;
         for (const uint32_t member : party) {
-            server_.award_xp(member, xp_each, false);  // (the open world's kills aren't paced)
+            server_.award_xp(member, xp_each);
         }
         // Its assists (assists.h, bug report 165): a player outside that party
         // who hurt it enough, lately enough, earns half a member's share, for
         // the profession they hurt it with. (The party has its share already.)
         for (const KillAssist& assist : server_.npc_assists(npc_entity, killer_entity)) {
             if (std::find(party.begin(), party.end(), assist.entity) != party.end()) continue;
-            server_.award_xp(assist.entity, assist_xp(xp_each), false, assist.profession);
+            server_.award_xp(assist.entity, assist_xp(xp_each), assist.profession);
         }
         // One who gives up (Surrenders) has nothing to loot.
         const bool gave_up = population_->surrenders(npc_entity);
@@ -2339,7 +2339,7 @@ void Hub::start_battle(const QueueKey& key) {
         const std::string fought_faction =
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
         server_.award_battle_rewards(player.name, fought_faction, due.reward);
-        // (What reached their professions, at the BattlePace, for the line at
+        // (What reached their professions, for the line at
         // the end; a level reached, told in the battle, as it would be here.)
         std::vector<std::string> level_ups;
         b->paid[player.name].profession_total +=

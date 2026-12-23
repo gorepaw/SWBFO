@@ -138,8 +138,6 @@ void test_roster() {
     CHECK(book.level_for(800) == 2);
     CHECK(book.level_for(661319) == 99);
     CHECK(book.level_for(661320) == 100);
-    CHECK(book.xp_pace() == 8);
-    CHECK(book.battle_pace() == 2.5);  // a battle's: slower (2026-12-06)
     CHECK(book.level_for(10'000'000) == 100);
     CHECK(book.xp_to_next(100) == 0);
 
@@ -1656,16 +1654,16 @@ void test_server_professions() {
         CHECK(client.status() == GameClient::Status::connected);
         const uint32_t me = client.entity_id();
 
-        // Experience with the starter E-11 in hand trains Carbines: paced
-        // (a contract's, say), 150 is 1200; an open-world kill's isn't.
-        server.award_xp(me, 150);
+        // Experience with the starter E-11 in hand trains Carbines (a
+        // contract's, say, 1200), as an open-world kill's does.
+        server.award_xp(me, 1200);
         run(0.3);
         const auto* mine = server.professions_of(me);
         CHECK(mine && profession_xp(*mine, "carbines") == 1200);
         CHECK(client.professions().professions.size() == 1 &&
               client.professions().professions[0].id == "carbines" && client.professions().professions[0].xp == 1200);
         CHECK(client.player_status().notice.find("Carbines reached level 2") != std::string::npos);
-        server.award_xp(me, 30, false);  // a womp rat's, out in the world
+        server.award_xp(me, 30);  // a womp rat's, out in the world
         run(0.2);
         CHECK(mine && profession_xp(*mine, "carbines") == 1230);
         // A kill made from a vehicle (a starfighter's guns) trains Pilot, not
@@ -1675,7 +1673,7 @@ void test_server_professions() {
             MoveState seated = afoot;
             seated.vehicle = 0;
             server.set_state(me, seated);
-            server.award_xp(me, 30, false);
+            server.award_xp(me, 30);
             CHECK(profession_xp(*mine, "pilot") == 30 && profession_xp(*mine, "carbines") == 1230);
             server.set_state(me, afoot);
             run(0.2);
@@ -1709,7 +1707,7 @@ void test_server_professions() {
         client.service(net::ServiceRequest::learn_perk, "carbines_burst_control", 0, 0);  // Carbines 2: not yet
         run(0.3);
         CHECK(client.professions().professions[0].perks.empty());
-        server.award_xp(me, 400);  // Carbines 5
+        server.award_xp(me, 3200);  // Carbines 5
         server.award_credits(me, 600);
         run(0.3);
         const int64_t credits = client.player_status().credits;
@@ -1738,7 +1736,7 @@ void test_server_professions() {
         // new character's C-22, thrown with the grenade key): the kill is the
         // weapon's that dealt it (credit_profession), not the one held.
         {
-            server.on_npc_killed = [&](uint32_t, uint32_t killer) { server.award_xp(killer, 30, false); };
+            server.on_npc_killed = [&](uint32_t, uint32_t killer) { server.award_xp(killer, 30); };
             GameServer::NpcCombatSpec frail;
             frail.actor_kind = 2;
             frail.passive = true;
@@ -1769,25 +1767,25 @@ void test_server_professions() {
         CHECK(mine && profession_xp(*mine, "foraging") == 0);
 
         // Quest and mission experience goes to the carried weapon's and the worn armor's professions.
-        server.award_profession_xp("Trainee", {{"pistols", 40}}, 60);
+        server.award_profession_xp("Trainee", {{"pistols", 320}}, 480);
         run(0.3);
-        CHECK(mine && profession_xp(*mine, "pistols") == 320);     // 40, paced
-        CHECK(mine && profession_xp(*mine, "carbines") == 4670);  // (+ 400, paced, for Carbines 5) + 60's half, paced
+        CHECK(mine && profession_xp(*mine, "pistols") == 320);
+        CHECK(mine && profession_xp(*mine, "carbines") == 4670);  // (+ 3200 for Carbines 5) + 480's half
         CHECK(mine && profession_xp(*mine, "unarmored") == 262);  // the world's hits (22) + 240
-        // A battle's, at its BattlePace: 40 x 2.5.
-        CHECK(server.award_profession_xp("Trainee", {{"pistols", 40}}, 0, true) == 100);  // (the match line's figure)
+        // A battle's, as given.
+        CHECK(server.award_profession_xp("Trainee", {{"pistols", 100}}, 0, true) == 100);  // (the match line's figure)
         run(0.2);
         CHECK(mine && profession_xp(*mine, "pistols") == 420);
         // Studious (10% more) back from the battle: the match applied it to
         // what it sends, so the hub doesn't again; elsewhere it does.
         server.apply_match_inspiration("Trainee", "insp_studious 3600 1.000");
         run(0.3);
-        server.award_profession_xp("Trainee", {{"pistols", 40}}, 0, true);
+        server.award_profession_xp("Trainee", {{"pistols", 100}}, 0, true);
         run(0.2);
-        CHECK(mine && profession_xp(*mine, "pistols") == 520);  // 40 x 2.5, not x 1.1
-        server.award_profession_xp("Trainee", {{"pistols", 40}}, 0);
+        CHECK(mine && profession_xp(*mine, "pistols") == 520);  // 100, not x 1.1
+        server.award_profession_xp("Trainee", {{"pistols", 320}}, 0);
         run(0.2);
-        CHECK(mine && profession_xp(*mine, "pistols") == 872);  // 40 x 1.1 = 44, x 8
+        CHECK(mine && profession_xp(*mine, "pistols") == 872);  // 320 x 1.1
         server.apply_match_inspiration("Trainee", "");
         run(0.3);
 
@@ -1821,14 +1819,14 @@ void test_server_professions() {
         config.catalog = &catalog;
         config.professions = &book;
         GameServer server(srv_link, world, config, &store);
-        server.award_profession_xp("Trainee", {{"carbines", 25}, {"bounty_hunter", 99}}, 30);
+        server.award_profession_xp("Trainee", {{"carbines", 200}, {"bounty_hunter", 792}}, 240);
         const auto later = saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{};
-        CHECK(profession_xp(later, "carbines") == 4990);  // + (25 + 15) x 8: paced away too
+        CHECK(profession_xp(later, "carbines") == 4990);  // + 200 + 120: away too
         CHECK(profession_xp(later, "bounty_hunter") == 0);  // no licence: none, as here (bug report 76)
         CHECK(profession_xp(later, "rifles") == 0);
         CHECK(profession_xp(later, "unarmored") >= 393);  // 262 + 120 (+ the killing blow's above)
-        // A battle's while away: at its BattlePace too (10 x 2.5).
-        CHECK(server.award_profession_xp("Trainee", {{"carbines", 10}}, 0, true) == 25);
+        // A battle's while away, as given.
+        CHECK(server.award_profession_xp("Trainee", {{"carbines", 25}}, 0, true) == 25);
         CHECK(profession_xp(saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{}, "carbines") ==
               5015);
     }
@@ -1945,7 +1943,7 @@ void test_server_force() {
         CHECK(force_perks().empty());
 
         // Melee to 100, a second: the Force calls; standing at the ruins, it's done at once.
-        const int64_t to_100 = (book.xp_for_level(100) - book.xp_for_level(99)) / book.xp_pace() + 1;
+        const int64_t to_100 = book.xp_for_level(100) - book.xp_for_level(99) + 1;
         server.award_profession_xp("Seeker", {{"melee", to_100}}, 0);
         run(0.5);
         CHECK(quest_state() != nullptr && quest_state()->done);
@@ -1953,7 +1951,7 @@ void test_server_force() {
         CHECK(server.state_of(me)->force > 0);
         CHECK(save_saber());
         // Its experience counts now; at 5 the trainer teaches Push.
-        server.award_profession_xp("Seeker", {{"force", book.xp_for_level(5) / book.xp_pace() + 1}}, 0);
+        server.award_profession_xp("Seeker", {{"force", book.xp_for_level(5)}}, 0);
         run(0.3);
         CHECK(book.level_for(profession_xp(*server.professions_of(me), "force")) == 5);
         client.service(net::ServiceRequest::learn_perk, "force_push", 0, 0);
@@ -2003,7 +2001,7 @@ void test_server_force() {
         const auto pulled = server.npc_info(far_one);
         CHECK(pulled && std::hypot(pulled->state.position.x, pulled->state.position.z) < 4.5);
         // Heal (85): 250 health back, for 60 of the pool.
-        server.award_profession_xp("Seeker", {{"force", book.xp_for_level(85) / book.xp_pace() + 1}}, 0);
+        server.award_profession_xp("Seeker", {{"force", book.xp_for_level(85)}}, 0);
         server.award_credits(me, 500000);
         run(0.3);
         client.service(net::ServiceRequest::learn_perk, "force_heal", 0, 0);

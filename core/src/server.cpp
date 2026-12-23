@@ -21,19 +21,24 @@ namespace swbfo::core {
 namespace {
 
 // Professions: a point of armor experience for each 5 damage taken
-// (ASSUMPTION), each 10 in a match (dying a dozen times a battle out-earned
+// (ASSUMPTION), each 4 in a match (dying a dozen times a battle out-earned
 // every kill: 2026-12-06; both halved again the same day, then doubled
 // back the same day: armor fell behind; all experience doubled 2026-12-20,
-// bug report 150), and 50 for a weapon's kill of a soldier in a match (as a
-// battle's reward counts a kill).
+// bug report 150), and 125 for a weapon's kill of a soldier in a match (as a
+// battle's reward counts a kill). A match's were 10 and 50 until 2026-12-22,
+// when its BattlePace (x2.5) went into them (docs/XP_BALANCE.md 4.1).
 constexpr double armor_damage_per_xp = 5;
-constexpr double battle_armor_damage_per_xp = 10;
-constexpr int64_t match_kill_profession_xp = 50;
+constexpr double battle_armor_damage_per_xp = 4;
+constexpr int64_t match_kill_profession_xp = 125;
+// A kill from a vehicle in a match: Pilot's, five times a soldier's (combat
+// vehicles earn what mounts do otherwise, which is too slow).
+constexpr int64_t match_vehicle_kill_xp = 5 * match_kill_profession_xp;
 // An assist on a match's kill (assists.h, bug report 165): half a kill's.
 constexpr int64_t match_assist_profession_xp = int64_t(match_kill_profession_xp * assist_xp_share);
+constexpr int64_t match_vehicle_assist_xp = int64_t(match_vehicle_kill_xp * assist_xp_share);
 // A Tactician's gadget that kills nothing (a dispenser, a repair tool, a
 // stealth field): this much experience a use, at most once this often.
-constexpr int64_t tactician_use_xp = 10;
+constexpr int64_t tactician_use_xp = 80;
 constexpr double tactician_use_every = 5.0;
 // Encoded snapshots kept per client as packing baselines: about a second's worth.
 constexpr size_t max_sent_snapshots = 32;
@@ -911,15 +916,15 @@ void GameServer::npc_melee(uint32_t attacker_entity, uint32_t victim_entity, dou
     }
 }
 
-void GameServer::award_xp(uint32_t entity, int64_t xp, bool paced, const std::string& profession) {
+void GameServer::award_xp(uint32_t entity, int64_t xp, const std::string& profession) {
     Client* client = find(entity);
     if (!client || xp <= 0) return;
     client->experience += xp;
     if (const std::string held = profession.empty() ? credit_profession(*client) : profession; !held.empty()) {
-        earn_profession_xp(*client, held, xp, paced);
-        companion_share_xp(*client, held, xp, paced);  // (bug report 129)
+        earn_profession_xp(*client, held, xp);
+        companion_share_xp(*client, held, xp);  // (bug report 129)
     } else {
-        route_xp(*client, xp, paced);
+        route_xp(*client, xp);
     }
     if (store_ != nullptr && client->character != 0) {
         try {
@@ -5021,7 +5026,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
             if (part >= 1) {
                 const auto points = int64_t(part);
                 part -= double(points);
-                earn_profession_xp(victim, armor, points, conquest_.has_value());  // (the open world's hits aren't paced)
+                earn_profession_xp(victim, armor, points);
             }
         }
     }
@@ -5108,8 +5113,9 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
         }
         if (conquest_ && !allied(killer->team, victim.team)) {
             if (const std::string held = credit_profession(*killer); !held.empty()) {
-                earn_profession_xp(*killer, held, match_kill_profession_xp);
-                companion_share_xp(*killer, held, match_kill_profession_xp, true);  // (bug report 129)
+                const int64_t xp = held == "pilot" ? match_vehicle_kill_xp : match_kill_profession_xp;
+                earn_profession_xp(*killer, held, xp);
+                companion_share_xp(*killer, held, xp);  // (bug report 129)
             }
         }
     }
@@ -5122,8 +5128,9 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             Client* helper = find(assist.entity);
             if (helper == nullptr || helper == &victim || assist.profession.empty()) continue;
             ++helper->match_assists;
-            earn_profession_xp(*helper, assist.profession, match_assist_profession_xp);
-            companion_share_xp(*helper, assist.profession, match_assist_profession_xp, true);
+            const int64_t xp = assist.profession == "pilot" ? match_vehicle_assist_xp : match_assist_profession_xp;
+            earn_profession_xp(*helper, assist.profession, xp);
+            companion_share_xp(*helper, assist.profession, xp);
         }
     }
     victim.assists.clear();

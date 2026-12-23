@@ -239,7 +239,7 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             const std::string where_used = s.get("Where").value_or("both");
             a.match_only = same(where_used, "match");
             a.world_only = same(where_used, "world");
-            a.xp = int64_t(std::max(0.0, s.number("XP", 40)));
+            a.xp = int64_t(std::max(0.0, s.number("XP", 320)));
             a.flair = truthy(s.get("Flair").value_or("false"));
             a.unmark = truthy(s.get("Unmark").value_or("false"));
             a.force = std::max(0.0, s.number("Force", 0));
@@ -739,7 +739,7 @@ std::string format_jobs(std::span<const Job> jobs) {
         put("giver", j.quest.giver);
         put("level", num(j.quest.level));
         put("credits", num(j.quest.reward.credits));
-        put("xp", num(j.quest.reward.experience));
+        put("experience", num(j.quest.reward.experience));
         put("target", j.target_name);
         put("waypoint", job_vec(j.waypoint));
         put("radius", num(j.radius));
@@ -825,7 +825,9 @@ std::vector<Job> parse_jobs(std::string_view text) {
         else if (key == "giver") j->quest.giver = value;
         else if (key == "level") j->quest.level = int(std::clamp<int64_t>(to_int(value, 1), 1, 100));
         else if (key == "credits") j->quest.reward.credits = std::max<int64_t>(0, to_int(value));
-        else if (key == "xp") j->quest.reward.experience = std::max<int64_t>(0, to_int(value));
+        else if (key == "experience") j->quest.reward.experience = std::max<int64_t>(0, to_int(value));
+        // (Saved before the Pace was written into the numbers, 2026-12-22: x8.)
+        else if (key == "xp") j->quest.reward.experience = 8 * std::max<int64_t>(0, to_int(value));
         else if (key == "target") j->target_name = value;
         else if (key == "waypoint") j->waypoint = parse_job_vec(value).value_or(Vec3{});
         else if (key == "radius") j->radius = std::max(0.0, to_double(value, 10));
@@ -1112,7 +1114,7 @@ double performance_xp(double base, double seconds) {
     seconds = std::max(0.0, seconds);
     const double hour_mark = base * 0.05;
     if (seconds <= performance_taper) return base * (0.25 + (0.05 - 0.25) * seconds / performance_taper);
-    const double floor = std::min(hour_mark, 2.0);
+    const double floor = std::min(hour_mark, 16.0);
     const double t = std::min(1.0, (seconds - performance_taper) / performance_taper);
     return hour_mark + (floor - hour_mark) * t;
 }

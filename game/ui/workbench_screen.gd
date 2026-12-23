@@ -717,7 +717,7 @@ func _paint_workbench(rect: Rect2) -> void:
 	var prof := str(sch.get("profession", ""))
 	var req := _req_level(sch)
 	var lv := _prof_level(prof)
-	text("gamefont_tiny", "%s (Lv %d / Req %d)   +%d XP" % [prof.capitalize(), lv, req, int(sch.get("base_xp", 60))],
+	text("gamefont_tiny", "%s (Lv %d / Req %d)   +%d XP" % [prof.capitalize(), lv, req, int(sch.get("base_xp", 480))],
 			Vector2(cx, cy), "Left", GOOD if lv >= req else BAD)
 	cy += 18 * u
 	if station_kind == "none":

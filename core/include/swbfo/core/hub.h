@@ -226,7 +226,7 @@ struct BattlePaid {
     uint16_t kills = 0, captures = 0, vehicle_kills = 0;
     std::map<std::string, int64_t> profession_xp;  // the match's earned (PlayerResult's), paid for
     BattleReward total;                            // given so far (Inspirations in)
-    int64_t profession_total = 0;                  // what reached their professions (paced)
+    int64_t profession_total = 0;                  // what reached their professions
     bool ended = false;                            // the outcome's share paid (once)
 };
 struct BattlePay {

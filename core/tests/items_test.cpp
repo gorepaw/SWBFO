@@ -421,13 +421,13 @@ int main() {
 
     // Reward calculation: always Gear-Matters rules (+15% FP & Credits).
     const BattleReward gear_win = compute_battle_reward(true, false, 4, 2);
-    CHECK(gear_win.xp == 940 && gear_win.faction_points == 218 && gear_win.credits == 391);
+    CHECK(gear_win.xp == 2350 && gear_win.faction_points == 218 && gear_win.credits == 391);
     // Leaving early keeps the kills' and captures' share, not the outcome's.
     const BattleReward left = compute_left_battle_reward(4, 2);
-    CHECK(left.xp == 440 && left.faction_points == 103 && left.credits == 161);
+    CHECK(left.xp == 1100 && left.faction_points == 103 && left.credits == 161);
     // Kills from a vehicle: their share of the experience is Pilot's (at the
     // Inspiration's gain), never more than the reward's.
-    CHECK(battle_vehicle_kill_xp(gear_win.xp, 3, 1.0) == 150 && battle_vehicle_kill_xp(gear_win.xp, 3, 1.2) == 180 &&
+    CHECK(battle_vehicle_kill_xp(gear_win.xp, 3, 1.0) == 375 && battle_vehicle_kill_xp(gear_win.xp, 3, 1.2) == 450 &&
           battle_vehicle_kill_xp(40, 3, 1.0) == 40 && battle_vehicle_kill_xp(gear_win.xp, 0, 1.0) == 0);
     static_assert(max_character_loadouts == 5);
 

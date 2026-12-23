@@ -688,7 +688,7 @@ void GameServer::earn_xp_anywhere(uint64_t character, const std::string& profess
             }
         }
     }
-    // Away: into the store, as it would have been (the pace, their xp perks).
+    // Away: into the store, as it would have been (their xp perks).
     const ProfessionBook* book = config_.professions;
     if (store_ == nullptr || book == nullptr) return;
     try {
@@ -696,7 +696,7 @@ void GameServer::earn_xp_anywhere(uint64_t character, const std::string& profess
         std::vector<ProfessionProgress> progress = stored_professions(character);
         if (!licensed(*book, progress, profession)) return;
         const double more = 1.0 + std::max(0.0, perk_bonus(*book, progress, profession, "xp"));
-        add_profession_xp(progress, profession, int64_t(std::llround(double(xp) * book->xp_pace() * more)));
+        add_profession_xp(progress, profession, int64_t(std::llround(double(xp) * more)));
         store_->save_professions(character, progress);
     } catch (const std::exception& error) {
         say(std::format("experience save error for character {}: {}", character, error.what()));

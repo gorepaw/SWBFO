@@ -22,19 +22,19 @@ constexpr double cohesion_radius = 12;
 constexpr double reveal_radius = 4;     // a cloaked enemy this close shows anyway
 constexpr uint32_t sync_resend_ticks = 20;
 constexpr size_t max_samples = 100;  // (SpecialistSync carries up to 128)
-// Before the Pace (docs/XP_BALANCE.md: in full the first time only).
-constexpr int64_t mount_training_xp = 300;
-constexpr int64_t refit_base_xp = 100;
-constexpr int64_t refit_module_xp = 50;
+// In full the first time only (docs/XP_BALANCE.md).
+constexpr int64_t mount_training_xp = 2400;
+constexpr int64_t refit_base_xp = 800;
+constexpr int64_t refit_module_xp = 400;
 constexpr size_t max_companions = 20;
 constexpr int64_t slice_cost = 250;
 
-// A slice's Smuggler experience (before the Pace): 120 + 2 a slice level the
+// A slice's Smuggler experience: 960 + 16 a slice level the
 // first time an item is sliced; re-slicing one that already carries a slice
 // teaches a tenth, the floor content never goes below (docs/XP_BALANCE.md):
 // re-slicing the same piece over and over was a loop.
 int64_t slice_xp(const SliceDef& slice, bool first) {
-    const int64_t full = 120 + 2 * int64_t(slice.level);
+    const int64_t full = 960 + 16 * int64_t(slice.level);
     return first ? full : xp_floor(full);
 }
 
@@ -757,7 +757,7 @@ double GameServer::gunnery(uint32_t attacker) const {
 void GameServer::ride_xp(Client& client, double dt) {
     // A minute riding on the move (driving, or in a gunner's seat): Pilot experience.
     constexpr double ride_minute = 60;
-    constexpr int64_t ride_minute_xp = 12;
+    constexpr int64_t ride_minute_xp = 96;
     if (client.life != Life::alive || client.state.vehicle < 0) return;
     // (A driver's state is the vehicle's; a gunner rides on its.)
     const Vehicle* gunned = client.state.seat > 0 ? vehicle_gunned_by(client.entity) : nullptr;
@@ -1102,7 +1102,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         const double ability_xp = doctor && t == &client ? double(a.xp) * self_heal_share : double(a.xp);
         earn_specialist_xp(client, profession,
-                           healed > 0 ? int64_t(ability_xp + healed_for_xp / 5) : int64_t(ability_xp / 4));
+                           healed > 0 ? int64_t(ability_xp + healed_for_xp * 1.6) : int64_t(ability_xp / 4));
         return true;
     }
     case AbilityEffect::blind: {
@@ -1129,7 +1129,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         for (Client* t : near) {
             healed += heal(*t, a.amount);
         }
-        earn_specialist_xp(client, profession, a.xp + int64_t(healed / 5));
+        earn_specialist_xp(client, profession, a.xp + int64_t(healed * 1.6));
         return true;
     }
     case AbilityEffect::damage_area: {
@@ -1459,7 +1459,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             }
         }
         notify(client.entity, found ? std::format("You pick up {} trail(s)", found) : "No tracks here");
-        earn_specialist_xp(client, profession, found ? a.xp + std::min(found, 10) * 4 : a.xp / 4);
+        earn_specialist_xp(client, profession, found ? a.xp + std::min(found, 10) * 32 : a.xp / 4);
         return true;
     }
     case AbilityEffect::seeker: {
@@ -1955,7 +1955,7 @@ void GameServer::finish_channel(Client& client) {
         client.spec.samples.push_back(s);
         client.spec.dirty = true;
         notify(client.entity, std::format("DNA sample: {} (quality {})", tpl->name, int(std::round(s.quality * 100))));
-        earn_specialist_xp(client, a->profession, a->xp + tpl->tier * 20);
+        earn_specialist_xp(client, a->profession, a->xp + tpl->tier * 160);
         return;
     }
     if (n->life != Life::alive) {
@@ -1998,7 +1998,7 @@ void GameServer::finish_channel(Client& client) {
     notify(client.entity, std::format("Tamed a {}! It's in your datapad.", tpl->name));
     // The first of each kind pays in full; another, the floor (tame, release,
     // tame again was a loop: docs/XP_BALANCE.md).
-    const int64_t tame_xp = a->xp + tpl->tier * 80;
+    const int64_t tame_xp = a->xp + tpl->tier * 640;
     earn_specialist_xp(client, a->profession,
                        first_time(client.character, "tame:" + tpl->id) ? tame_xp : xp_floor(tame_xp));
 }
@@ -2465,7 +2465,7 @@ void GameServer::update_companions(double dt) {
             }
             npc->pose = 2;
             npc->input.yaw = float(std::atan2(-(target_at.x - me.x), -(target_at.z - me.z)));
-            earn_specialist_xp(*owner, c.template_id.starts_with("droid_") ? "droid_operations" : "creature_handler", 4);
+            earn_specialist_xp(*owner, c.template_id.starts_with("droid_") ? "droid_operations" : "creature_handler", 32);
         }
     }
 }
@@ -2492,7 +2492,7 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
             ++hunter->spec.revision;
             hunter->spec.sync_tick = 0;
             notify(hunter->entity, std::format("DNA sample: {} (quality {})", tpl->name, int(std::round(s.quality * 100))));
-            earn_specialist_xp(*hunter, "bio_engineer", 60 + tpl->tier * 20);
+            earn_specialist_xp(*hunter, "bio_engineer", 480 + tpl->tier * 160);
         }
     }
     // A Forager's Field Dresser: a creature they kill harvested where it falls.
@@ -2532,10 +2532,11 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
         give_effect(*hunter, {"bh_clean_getaway", "Clean Getaway", hunter->entity, 4, 4, {{Stat::run_speed, 0, 1.2}}});
         hunter->shield_recharge_timer = 0;
     }
-    // A kill from a vehicle: Pilot experience (anyone's; a player's, in a match),
-    // and a Pilot's Ace patches the hull.
+    // A kill from a vehicle: Pilot experience (anyone's; a player's, in a match:
+    // 80 at the match's x5 and its BattlePace, x2.5, until 2026-12-22), and a
+    // Pilot's Ace patches the hull.
     if (hunter->state.vehicle >= 0) {
-        if (!npc && conquest_) earn_specialist_xp(*hunter, "pilot", 80);
+        if (!npc && conquest_) earn_specialist_xp(*hunter, "pilot", 1000);
         if (granted(*hunter, "pilot", "ace")) {
             const auto classes = vehicle_classes();
             if (Vehicle* v = vehicle_of(hunter->entity); v != nullptr && size_t(v->cls) < classes.size()) {
@@ -2549,7 +2550,7 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
         if (m.entity == victim && m.owner != killer && m.kind == net::FieldMark::marked) {
             if (Client* marker = find(m.owner)) {
                 const char* profession = specialist_level(*marker, "squad_leader") > 0 ? "squad_leader" : "bounty_hunter";
-                earn_specialist_xp(*marker, profession, 20);
+                earn_specialist_xp(*marker, profession, 160);
             }
         }
     }
@@ -2779,7 +2780,7 @@ void GameServer::update_specialists(double dt) {
             if (inspire(listener, performer, gain)) ++audience;
         }
         // Tapering the longer it's left untouched (Perform again starts it over).
-        performer.spec.perform_xp_carry += performance_xp(12 + 12 * std::min(audience, 8) + 6 * (band - 1),
+        performer.spec.perform_xp_carry += performance_xp(96 + 96 * std::min(audience, 8) + 48 * (band - 1),
                                                           performer.spec.perform_elapsed);
         const double whole = std::floor(performer.spec.perform_xp_carry);
         performer.spec.perform_xp_carry -= whole;
@@ -2865,7 +2866,7 @@ void GameServer::update_specialists(double dt) {
             if (healed > 0 && tick_ % 30 == 0) {
                 if (Client* o = find(d.owner)) {
                     const AbilityDef* a = book->ability(d.ability);
-                    earn_specialist_xp(*o, a ? a->profession : d.ability.starts_with("arch_") ? "architect" : "doctor", 4);
+                    earn_specialist_xp(*o, a ? a->profession : d.ability.starts_with("arch_") ? "architect" : "doctor", 32);
                 }
             }
             break;
@@ -2886,7 +2887,7 @@ void GameServer::update_specialists(double dt) {
                     }
                 }
                 if (Client* o = find(d.owner); o != nullptr && audience > 0) {
-                    earn_specialist_xp(*o, "entertainer", 4 * std::min(audience, 8));
+                    earn_specialist_xp(*o, "entertainer", 32 * std::min(audience, 8));
                 }
             }
             break;
@@ -2954,7 +2955,7 @@ void GameServer::update_specialists(double dt) {
                                         DamageType::ballistic, d.owner, false});
             }
             mark_entity(caught, d.team, d.owner, 5, net::FieldMark::marked);
-            if (o) earn_specialist_xp(*o, a ? a->profession : "ranger", a ? a->xp : 40);
+            if (o) earn_specialist_xp(*o, a ? a->profession : "ranger", a ? a->xp : 320);
             break;
         }
         case DeployKind::spawn_beacon:
@@ -3081,7 +3082,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.steps = {step(QuestStepKind::kill, "Bring in " + j.target_name, *spot, 0)};
             j.quest.steps[0].target = j.target_name;
             j.quest.reward.credits = job_reward(j.kind, mark_tier, flat_distance(*spot, at)) * pay_times;
-            j.quest.reward.experience = 240 + mark_tier * 80;
+            j.quest.reward.experience = 1920 + mark_tier * 640;
             offer(std::move(j));
         };
         for (int i = 0; i < 3; ++i) mark(tier, 2, 1);
@@ -3105,7 +3106,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                   other.state.position, 0)};
             j.quest.steps[0].target = other.name;
             j.quest.reward.credits = pvp_bounty_base + posted;
-            j.quest.reward.experience = 800;
+            j.quest.reward.experience = 6400;
             offer(std::move(j));
             if (++players >= 4) break;
         }
@@ -3133,7 +3134,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                           cargo, int(std::lround(flat_distance(p, at) / 10) * 10));
             j.quest.steps = {step(QuestStepKind::go_to, std::format("Carry the {} to the drop point", cargo), p, j.radius)};
             j.quest.reward.credits = job_reward(j.kind, 1, flat_distance(p, at));
-            j.quest.reward.experience = 360;
+            j.quest.reward.experience = 2880;
             offer(std::move(j));
         }
     } else if (t.kind == "scout") {
@@ -3161,7 +3162,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.steps = {step(QuestStepKind::kill, "Track down and kill " + j.target_name, *spot, j.radius)};
             j.quest.steps[0].target = j.target_name;
             j.quest.reward.credits = job_reward(JobKind::npc_mark, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 280 + tier * 80;
+            j.quest.reward.experience = 2240 + tier * 640;
             offer(std::move(j), ranger);
         }
     } else if (t.kind == "entertainer") {
@@ -3226,7 +3227,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} (seconds)", place), j.waypoint,
                                   j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, 1, 0);
-            j.quest.reward.experience = 400;
+            j.quest.reward.experience = 3200;
             offer(std::move(j));
         };
         for (size_t i = 0; i < gig_offers && !venues.empty(); ++i) {
@@ -3370,9 +3371,9 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                 j.quest.steps = {step(QuestStepKind::event, std::format("Carry {} to {}", o.what, where), j.waypoint,
                                       j.radius, int(j.needed))};
                 j.quest.reward.credits = job_reward(j.kind, tier, d) * count;
-                // (The distance's share: a metre in 20, half the credits' metre in 10
-                // since 2026-12-21, as crafting's experience was halved.)
-                j.quest.reward.experience = s.base_xp * count + int64_t(d / 20);
+                // (The distance's share: 8 for every 20 metres, half the credits'
+                // metre in 10 since 2026-12-21, as crafting's experience was halved.)
+                j.quest.reward.experience = s.base_xp * count + int64_t(d * 0.4);
                 offer(std::move(j));
             }
         }
@@ -3416,7 +3417,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                               int(std::lround(j.needed * 100)), int(j.radius), t.name),
                                   std::nullopt, 0)};
             j.quest.reward.credits = job_reward(j.kind, tier, 0);
-            j.quest.reward.experience = 200 + 80 * tier;
+            j.quest.reward.experience = 1600 + 640 * tier;
             offer(std::move(j));
         }
         // A wreck mission (Salvaging): a wreck out in the wilds, a gang
@@ -3444,7 +3445,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             salvage.spots = {*spot};
             j.quest.steps = {guards, salvage};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 280 + 100 * tier;
+            j.quest.reward.experience = 2240 + 800 * tier;
             offer(std::move(j));
         }
         // A harvest mission (Foraging): so much of one organic, harvested from
@@ -3472,7 +3473,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                   int(j.needed)),
                              step(QuestStepKind::go_to, std::format("Bring the {} to {}", r.name, t.name), j.waypoint, j.radius)};
             j.quest.reward.credits = job_reward(j.kind, tier, 0);
-            j.quest.reward.experience = 180 + 80 * tier;
+            j.quest.reward.experience = 1440 + 640 * tier;
             offer(std::move(j));
         }
     } else if (t.kind == "imperial" || t.kind == "rebel") {
@@ -3501,7 +3502,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.steps = {step(QuestStepKind::kill, "Destroy " + j.target_name, *spot, 30, j.guards + 1)};
             j.quest.steps[0].target = j.target_name;
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 300 + 100 * tier;
+            j.quest.reward.experience = 2400 + 800 * tier;
             offer(std::move(j));
         }
         if (const auto spot = bounty_spot(at)) {
@@ -3517,7 +3518,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.summary = "Reach the site at the waypoint and hold it for 10 seconds.";
             j.quest.steps = {step(QuestStepKind::event, "Hold the site (seconds)", *spot, j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
-            j.quest.reward.experience = 200 + 60 * tier;
+            j.quest.reward.experience = 1600 + 480 * tier;
             offer(std::move(j));
         }
         // Orders to the same side's terminal in another town.
@@ -3544,7 +3545,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.summary = std::format("Carry a dispatch to {}.", where);
             j.quest.steps = {step(QuestStepKind::go_to, "Carry the dispatch to " + where, j.waypoint, j.radius)};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(o.position, t.position));
-            j.quest.reward.experience = 160 + 40 * tier;
+            j.quest.reward.experience = 1280 + 320 * tier;
             offer(std::move(j));
         }
     }
@@ -4220,7 +4221,7 @@ net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool
 int64_t GameServer::player_sale_xp(uint64_t seller, uint64_t buyer, const ItemInstance& item, int64_t price) {
     const ItemDef* def = config_.catalog != nullptr ? config_.catalog->find(item.def_id) : nullptr;
     const int64_t counted = def != nullptr ? trade_counted_price(*def, item, price) : price;
-    const int64_t full = std::max<int64_t>(10, counted / 10);
+    const int64_t full = std::max<int64_t>(80, counted * 4 / 5);
     const bool paid = bazaar_home().trade_ledger_.record(seller, buyer, item.def_id, epoch_seconds());
     return paid ? full : xp_floor(full);
 }
@@ -4756,7 +4757,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             notify(client.entity, std::format("Engineered a {} egg (quality {}{}{})", tpl->name,
                                               int(std::round(egg.quality * 100)), mutated, n == 1 ? ", a twin" : ""));
         }
-        earn_specialist_xp(client, "bio_engineer", 240 + tpl->tier * 40);
+        earn_specialist_xp(client, "bio_engineer", 1920 + tpl->tier * 320);
         changed();
         return;
     }
@@ -4806,7 +4807,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         if (r->name.empty()) r->name = tpl->name;
         spec.companions.push_back(*r);
         notify(client.entity, std::format("{} joins your datapad", r->name));
-        earn_specialist_xp(client, droid ? "droid_operations" : "creature_handler", 100);
+        earn_specialist_xp(client, droid ? "droid_operations" : "creature_handler", 800);
         changed();
         return;
     }
@@ -5403,7 +5404,7 @@ int64_t GameServer::haggled(const Client& client, int64_t price) const {
 }
 
 void GameServer::vendor_trade_xp(Client& client, int64_t value) {
-    earn_profession_xp(client, "merchant", std::max<int64_t>(2, value / 5));
+    earn_profession_xp(client, "merchant", std::max<int64_t>(16, value * 8 / 5));
 }
 
 void GameServer::request_slice(Client& owner, uint64_t item_id, const std::string& slice_id, const std::string& smuggler) {

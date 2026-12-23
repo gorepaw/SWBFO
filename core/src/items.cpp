@@ -2666,7 +2666,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
 namespace {
 
 BattleReward battle_reward(BattleReward r, uint16_t kills, uint16_t captures) {
-    r.xp += int64_t(kills) * battle_kill_xp + int64_t(captures) * 120;
+    r.xp += int64_t(kills) * battle_kill_xp + int64_t(captures) * 300;
     r.faction_points += int64_t(kills) * 10 + int64_t(captures) * 25;
     r.credits += int64_t(kills) * 15 + int64_t(captures) * 40;
     // Gear-Matters rules always award +15% faction points & credits.
@@ -2679,12 +2679,12 @@ BattleReward battle_reward(BattleReward r, uint16_t kills, uint16_t captures) {
 
 BattleReward compute_battle_reward(bool won, bool draw, uint16_t kills, uint16_t captures) {
     if (won) {
-        return battle_reward({500, 100, 200}, kills, captures);
+        return battle_reward({1250, 100, 200}, kills, captures);
     }
     if (draw) {
-        return battle_reward({300, 60, 120}, kills, captures);
+        return battle_reward({750, 60, 120}, kills, captures);
     }
-    return battle_reward({200, 40, 80}, kills, captures);
+    return battle_reward({500, 40, 80}, kills, captures);
 }
 
 BattleReward compute_left_battle_reward(uint16_t kills, uint16_t captures) {

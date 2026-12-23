@@ -120,8 +120,9 @@ struct BattleReward {
     friend bool operator==(const BattleReward&, const BattleReward&) = default;
 };
 
-// What a battle's reward gives each kill in experience.
-inline constexpr int64_t battle_kill_xp = 50;
+// What a battle's reward gives each kill in experience (50 until 2026-12-22,
+// when the BattlePace, x2.5, went into it: docs/XP_BALANCE.md 4.1).
+inline constexpr int64_t battle_kill_xp = 125;
 BattleReward compute_battle_reward(bool won, bool draw, uint16_t kills, uint16_t captures);
 // The share of a battle's reward experience (`xp`, its Inspirations already
 // in it: `xp_gain`) its kills from a vehicle earned: Pilot's, not the

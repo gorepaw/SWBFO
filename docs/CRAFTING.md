@@ -43,7 +43,7 @@ Not crafted:
 
 **Hand-written `[schematic]`s** cover:
 
-- ammunition, among it **Standard Tibanna Cells** (`sch_ammo_tibanna_standard`, back with bug report 189 now that standard rounds are spent): any Weaponsmith from level 1, 2 gas and 1 mineral for 200 rounds (Ammo Press doubles it), 28 experience (on bug report 190's halved scale), no modules; conductivity (60%) and quality (40%) weigh the grade. Bought instead, they're 25 credits for 100 from gear vendors and the bazaar's General Store, so a craft's 200 rounds are worth 50 credits;
+- ammunition, among it **Standard Tibanna Cells** (`sch_ammo_tibanna_standard`, back with bug report 189 now that standard rounds are spent): any Weaponsmith from level 1, 2 gas and 1 mineral for 200 rounds (Ammo Press doubles it), 224 experience (bug report 190's halved 28, x8 since the Pace went into the numbers), no modules; conductivity (60%) and quality (40%) weigh the grade. Bought instead, they're 25 credits for 100 from gear vendors and the bazaar's General Store, so a craft's 200 rounds are worth 50 credits;
 - modules;
 - food, medicine, camp kits and droid parts;
 - the first few weapons, whose ids tests and presets use.
@@ -248,9 +248,9 @@ A Droid Engineer crafts droids at a Weapon & Droid station the way everything el
 - **Droids:** each chassis has a schematic (`sch_droid_*`, group Droids; `Droid = <chassis>`, `Output = companion_droid`). Its level is the chassis's `BuildLevel`, its material slots are the chassis's materials, and its enhancement slots are the chassis's `Bays`: they take droid modules and nothing else. An Extra Bay adds one. The modules must fit (`check_droid_modules`): one primary function, no module twice, none above the engineer's level. `specialist_test` holds every chassis and module to its schematic.
 - **Quality, not a grade:** a droid is ungraded. Its quality is its materials' score as the schematic weighs them (quality 60%, conductivity 40%) × 0.7, plus 0.003 a Droid Engineer level (`droid_quality`), plus Precision Assembly and Masterwork Droids. The workbench shows it before you craft.
 - **The generic crafting rules apply:** a materials perk (Salvage Engineer, Heavy Industry) and a Manufacturing Center city take materials off droids and modules alike, and presets save a droid's materials and modules. A droid is crafted one at a time (each takes its own modules), and a factory doesn't run droid schematics: it would have no record to give the droid (`craft_droid`).
-- **Refit** (a perk): with a droid schematic selected, Make picks a carried droid of that chassis. Its bays then show its own modules. A module item put in a bay is fitted; a module taken out comes back as an item. No materials are spent, and its quality stays its own. Experience: 100 for the refit and 50 for each module fitted (before the Pace), in full only for a module that droid hasn't had before (what it was built with counts as had); otherwise a tenth, so refitting back and forth isn't a loop ([XP balance](XP_BALANCE.md)).
+- **Refit** (a perk): with a droid schematic selected, Make picks a carried droid of that chassis. Its bays then show its own modules. A module item put in a bay is fitted; a module taken out comes back as an item. No materials are spent, and its quality stays its own. Experience: 800 for the refit and 400 for each module fitted, in full only for a module that droid hasn't had before (what it was built with counts as had); otherwise a tenth, so refitting back and forth isn't a loop ([XP balance](XP_BALANCE.md)).
 
-ASSUMPTION: the module schematics' XP (30; bug report 150 doubled it to 60 and bug report 190 halved crafting experience back) and the droids' material weights are a starting point, to tune in play.
+ASSUMPTION: the module schematics' XP (240: 30 before the Pace went into the numbers; bug report 150 doubled it to 60 and bug report 190 halved crafting experience back) and the droids' material weights are a starting point, to tune in play.
 
 ## Dyes ✅
 
@@ -259,7 +259,7 @@ ASSUMPTION: the module schematics' XP (30; bug report 150 doubled it to 60 and b
 **What a dye is:**
 
 - The colors come from the piece's own model palettes: the Dye tab offers each of its customization variables, with the palette's first 96 entries.
-- A dye costs two units of a chemical and gives a little XP: 20 before the Pace, a Master Dyer's free dye 10 (`dye_xp`, `dye_master_xp`; 40 and 80 until 2026-12-21, halved as crafting's experience was; the Master Dyer's was twice a paid dye's until 2026-12-22). Only a dye that changes the piece's colors teaches, and each piece once an hour (`dye_xp_every`, docs/XP_BALANCE.md): dyeing for nothing over and over was a free loop.
+- A dye costs two units of a chemical and gives a little XP: 160, a Master Dyer's free dye 80 (`dye_xp`, `dye_master_xp`; 20 and 10 at the Pace until 2026-12-22, 40 and 80 until 2026-12-21, halved as crafting's experience was; the Master Dyer's was twice a paid dye's until 2026-12-22). Only a dye that changes the piece's colors teaches, and each piece once an hour (`dye_xp_every`, docs/XP_BALANCE.md): dyeing for nothing over and over was a free loop.
 
 **How it's stored:** the owned copy keeps its dye in its `color_json` (`"dye"`, a query string like a paint's). `resolve_worn_models` writes it after the piece's paint, so a dye wins over a paint scheme. Removing the dye restores the piece's own colors (or its paint).
 

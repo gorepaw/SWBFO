@@ -575,8 +575,8 @@ public:
     // Professions: experience a player earned in a match (by profession), and
     // `routed` more for the professions their active loadout routes it to
     // (routed_professions); saved, and shown if they're here. `battle`: a
-    // battle's, at the curve's BattlePace (otherwise its Pace). Returns what
-    // went to the professions in all (paced, perks applied, licensed only).
+    // battle's (no Studious here: it was in the match's). Returns what went to
+    // the professions in all (perks applied, licensed only).
     // Away (in a battle), their level-ups' lines go to `level_ups` if given,
     // for the server they're on to show. `routed_to`, if given: the
     // professions `routed` goes to (a battle's loadout's, PlayerResult::routed),
@@ -738,10 +738,9 @@ public:
     // Whether a character or NPC has a special's state on it now (an
     // effect id: "npc:dizzy"); for tests and the population's choices.
     bool has_special_state(uint32_t entity, std::string_view effect_id) const;
-    // `paced`: times the curve's Pace (ProfessionBook::xp_pace); the open
-    // world's kills aren't. `profession`: the one it's for (an assist's,
-    // KillAssist::profession); empty, the weapon held now (credit_profession).
-    void award_xp(uint32_t entity, int64_t xp, bool paced = true, const std::string& profession = {});
+    // `profession`: the one it's for (an assist's, KillAssist::profession);
+    // empty, the weapon held now (credit_profession).
+    void award_xp(uint32_t entity, int64_t xp, const std::string& profession = {});
     void award_credits(uint32_t entity, int64_t credits);
     void set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, const std::string& name, Vec3 position,
                          std::vector<net::LootItemEntry> items);
@@ -1933,27 +1932,26 @@ private:
     };
     KillCredit credit_;
 
-    // `paced`: times the curve's Pace, if the hub keeps it (a match's is
-    // paced when the hub gets it). Not: the open world's kills, the hits
-    // taken there, quests. `battle`: a battle's, at its BattlePace instead.
+    // `xp` as granted (docs/XP_BALANCE.md 4.1), before perks. `battle`: a
+    // battle's reward, paid at the hub (its Studious was in the match's).
     // Returns what the profession got (0: none, or a match's, kept for the hub).
-    int64_t earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced = true, bool battle = false);
+    int64_t earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool battle = false);
     // What `xp` for profession `id` comes to for a character with these
     // professions and quests, as earn_profession_xp gives it: its perks, the
-    // `gain` (a Studious Inspiration's), the Pace and its gates (the licence,
-    // an Unlock quest). Nullopt: it can't earn it. Both a player here and one
-    // away in a battle (award_profession_xp: bug report 76) go by it.
+    // `gain` (a Studious Inspiration's) and its gates (the licence, an Unlock
+    // quest). Nullopt: it can't earn it. Both a player here and one away in a
+    // battle (award_profession_xp: bug report 76) go by it.
     std::optional<int64_t> profession_xp_due(std::span<const ProfessionProgress> professions,
                                              std::span<const QuestProgress> quests, const std::string& id,
-                                             int64_t xp, double gain, bool paced, bool battle) const;
+                                             int64_t xp, double gain) const;
     // A profession's level-up line (and the perks a trainer can teach now).
     static std::string level_up_line(const ProfessionDef& def, int before, int after);
     // Experience for what isn't one profession's: to the active loadout's routed professions.
-    int64_t route_xp(Client& client, int64_t xp, bool paced = true, bool battle = false);  // (what they got)
+    int64_t route_xp(Client& client, int64_t xp, bool battle = false);  // (what they got)
     // Bug report 129: `xp` just given to `profession`, a weapon's (a kill's,
     // a quest's or a mission's), with a companion out: half of it to the
     // companion's profession too (Creature Handler, Droid Operations).
-    void companion_share_xp(Client& client, const std::string& profession, int64_t xp, bool paced);
+    void companion_share_xp(Client& client, const std::string& profession, int64_t xp);
     void save_professions(Client& client);
     void send_profession_sync(Client& client);
     void apply_professions(const Client& client, const CharacterLoadout& cl, Loadout& loadout) const;

@@ -1061,6 +1061,13 @@ The longest typical path of any profession, as the owner asked.
 1. **Curve and one scale:**
    - `[curve]` takes the new formula (`ProfessionBook::xp_to_next` gets the squared and doubling terms).
    - Pace, BattlePace and Pilot's factor are baked into the data and removed, so abilities pay the same in battles.
+     - **Built 2026-12-22:**
+       - every ability's `XP`, schematic's `BaseXP` and job's experience, and the constants in core, x8;
+       - a battle's kills, captures, outcome and hits x2.5;
+       - Pilot's battle x5 in its vehicle kills and assists (625 and 312);
+       - `xp_pace`, `battle_pace` and `battle_pilot_factor` are gone, and a `[curve]` with Pace or BattlePace is refused;
+       - jobs saved before it carry their experience as `xp` and are read x8.
+     - **What changes for players:** only abilities, gadgets and marks in battles, which pay what they do in the open world (x8, not x2.5), and Pilot's abilities and riding in battles (x8, not x12.5). Everything else pays what it did.
    - Saved experience is mapped level for level.
    - The datapad reads levels from the server.
    - `profession_test` checks the table above and the mapping.

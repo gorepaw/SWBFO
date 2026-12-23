@@ -545,7 +545,7 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    earn_profession_xp(client, prof, 14);
+    earn_profession_xp(client, prof, 112);
     notify(client.entity, std::format("{} {} from {}", salvage ? "Salvaged" : "Harvested", summary, name));
     if (salvage) salvage_treasure(client);
     quest_event(client, "harvest", salvage ? "salvage,corpse,salvaging" : "organic,corpse,foraging");
@@ -666,7 +666,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    const int64_t xp = std::max<int64_t>(1, int64_t(std::llround((7.5 + conc * 12.5) * tired)));
+    const int64_t xp = std::max<int64_t>(1, int64_t(std::llround((60 + conc * 100) * tired)));
     earn_profession_xp(client, prof, xp);
     if (tired < 1.0) extra += std::format("; this ground is tiring ({}%): move on", int(std::lround(tired * 100)));
     notify(client.entity, std::format("Extracted {}x {} ({}% concentration){}", qty, res->name, int(conc * 100.0), extra));

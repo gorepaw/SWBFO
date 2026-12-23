@@ -163,13 +163,9 @@ void ProfessionBook::parse(const Ini& ini, const std::string& where) {
         if (same(s.name, "curve")) {
             curve_base_ = int64_t(s.number("Base", double(curve_base_)));
             curve_per_level_ = int64_t(s.number("PerLevel", double(curve_per_level_)));
-            xp_pace_ = s.number("Pace", xp_pace_);
-            if (xp_pace_ <= 0) {
-                throw std::runtime_error(where + ": [curve] Pace must be more than 0");
-            }
-            battle_pace_ = s.number("BattlePace", battle_pace_);
-            if (battle_pace_ < 0) {
-                throw std::runtime_error(where + ": [curve] BattlePace can't be less than 0");
+            if (s.get("Pace") || s.get("BattlePace")) {
+                throw std::runtime_error(where + ": [curve] Pace and BattlePace are gone: every amount is written "
+                                                 "as granted (docs/XP_BALANCE.md, 4.1)");
             }
             if (curve_base_ <= 0 || curve_per_level_ < 0) {
                 throw std::runtime_error(where + ": [curve] needs Base > 0 and PerLevel >= 0");

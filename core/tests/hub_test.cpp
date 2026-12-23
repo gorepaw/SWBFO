@@ -1546,7 +1546,7 @@ void test_battle_pay_keeps_perks_and_licences() {
     std::vector<std::string> level_ups;
     const int64_t away = server.award_profession_xp("away", earned, 0, true, &level_ups);  // (a battle's player)
     const int64_t on = server.award_profession_xp("here", earned, 0, true);                // (one on this server)
-    const int64_t due = std::llround(double(std::llround(100 * 1.25)) * book.battle_pace());
+    const int64_t due = std::llround(100 * 1.25);
     std::printf("battle pay: away %lld, here %lld, due %lld\n", (long long)away, (long long)on, (long long)due);
     CHECK(away == due && on == due);
     for (const char* name : {"away", "here"}) {
@@ -1559,7 +1559,7 @@ void test_battle_pay_keeps_perks_and_licences() {
     }
     // A level reached while away: its line, for the battle to tell them.
     CHECK(level_ups.empty());
-    const auto enough = int64_t(std::ceil(double(book.xp_to_next(65)) / book.battle_pace())) + 1;
+    const auto enough = book.xp_to_next(65) + 1;
     server.award_profession_xp("away", {{"surveying", enough}}, 0, true, &level_ups);
     CHECK(level_ups.size() == 1 && level_ups[0].starts_with("Surveying & Mining reached level 6"));
 
@@ -1574,7 +1574,7 @@ void test_battle_pay_keeps_perks_and_licences() {
                                                                       {.id = "doctor", .xp = 0}});
     store.set_extra(stored.id, "perks:surveying", "survey_prospectors_scanner,survey_seasoned_prospector");
     store.set_extra(stored.id, "perks:doctor", "doc_perk_heal_dart");
-    const int64_t doctor_due = std::llround(100 * book.battle_pace());  // (no xp perk)
+    const int64_t doctor_due = 100;  // (no xp perk)
     const int64_t stored_got = server.award_profession_xp("stored", earned, 0, true);
     std::printf("battle pay (perks in extras): %lld, due %lld + %lld\n", (long long)stored_got, (long long)due,
                 (long long)doctor_due);
@@ -1623,7 +1623,7 @@ void test_battle_pay_keeps_perks_and_licences() {
     for (const char* name : {"away", "here"}) {
         const int64_t carbines = routed_xp(name, "carbines"), rifles = routed_xp(name, "rifles");
         const int64_t got = server.award_profession_xp(name, {}, 100, true, nullptr, &fought_with);
-        const int64_t share = std::llround(50 * book.battle_pace());
+        const int64_t share = 50;
         std::printf("battle pay routed (%s): +%lld, rifles +%lld, carbines +%lld\n", name, (long long)got,
                     (long long)(routed_xp(name, "rifles") - rifles), (long long)(routed_xp(name, "carbines") - carbines));
         CHECK(got == 2 * share);

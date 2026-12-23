@@ -32,15 +32,9 @@ bool GameServer::profession_open(std::span<const QuestProgress> quests, const st
                        [&](const QuestProgress& q) { return q.done && q.id == def->unlock; });
 }
 
-namespace {
-// Pilot experience in a terminal battle: five times the open world's
-// (combat vehicles earn what mounts do otherwise, which is too slow).
-constexpr int64_t battle_pilot_factor = 5;
-}  // namespace
-
 std::optional<int64_t> GameServer::profession_xp_due(std::span<const ProfessionProgress> professions,
                                                      std::span<const QuestProgress> quests, const std::string& id,
-                                                     int64_t xp, double gain, bool paced, bool battle) const {
+                                                     int64_t xp, double gain) const {
     const ProfessionBook* book = config_.professions;
     const ProfessionDef* def = book ? book->find(id) : nullptr;
     if (def == nullptr || !def->available || xp <= 0) {
@@ -49,10 +43,6 @@ std::optional<int64_t> GameServer::profession_xp_due(std::span<const ProfessionP
     // The Studious Inspiration's gain, and the profession's own xp perks.
     const double perks = std::max(0.0, perk_bonus(*book, professions, id, "xp"));
     xp = int64_t(std::llround(double(xp) * std::max(0.0, gain) * (1.0 + perks)));
-    if (conquest_ && id == "pilot") xp *= battle_pilot_factor;
-    if (paced) {
-        xp = int64_t(std::llround(double(xp) * (battle ? book->battle_pace() : book->xp_pace())));
-    }
     if (!licensed(*book, professions, id)) {
         return std::nullopt;  // only a licence holder levels it (docs/PERKS.md)
     }
@@ -86,7 +76,7 @@ std::string GameServer::credit_profession(const Client& client) const {
     return held_profession(client);
 }
 
-int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced, bool battle) {
+int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool battle) {
     const ProfessionBook* book = config_.professions;
     const ProfessionDef* def = book ? book->find(id) : nullptr;
     if (def == nullptr || !def->available || xp <= 0) {
@@ -96,14 +86,13 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     // hub's routed share, at the reward): not twice.
     const double gain = battle ? 1.0 : std::max(0.0, client.stats.xp_gain);
     if (store_ == nullptr || client.character == 0) {
-        // A match: the hub saves it with the battle's rewards, its perks,
-        // Pace and gates there (profession_xp_due, as here: bug report 76).
+        // A match: the hub saves it with the battle's rewards, its perks and
+        // gates there (profession_xp_due, as here: bug report 76).
         xp = int64_t(std::llround(double(xp) * gain));
-        if (conquest_ && id == "pilot") xp *= battle_pilot_factor;
         client.battle_profession_xp[id] += xp;
         return 0;
     }
-    const std::optional<int64_t> due = profession_xp_due(client.professions, client.quests, id, xp, gain, paced, battle);
+    const std::optional<int64_t> due = profession_xp_due(client.professions, client.quests, id, xp, gain);
     if (!due) {
         return 0;
     }
@@ -122,7 +111,7 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     return xp;
 }
 
-int64_t GameServer::route_xp(Client& client, int64_t xp, bool paced, bool battle) {
+int64_t GameServer::route_xp(Client& client, int64_t xp, bool battle) {
     if (config_.professions == nullptr || xp <= 0) {
         return 0;
     }
@@ -133,13 +122,13 @@ int64_t GameServer::route_xp(Client& client, int64_t xp, bool paced, bool battle
     const int64_t share = std::max<int64_t>(1, xp / int64_t(ids.size()));
     int64_t got = 0;
     for (const std::string& id : ids) {
-        got += earn_profession_xp(client, id, share, paced, battle);
-        if (!battle) companion_share_xp(client, id, share, paced);  // (a battle's reward: its companions aren't out here)
+        got += earn_profession_xp(client, id, share, battle);
+        if (!battle) companion_share_xp(client, id, share);  // (a battle's reward: its companions aren't out here)
     }
     return got;
 }
 
-void GameServer::companion_share_xp(Client& client, const std::string& profession, int64_t xp, bool paced) {
+void GameServer::companion_share_xp(Client& client, const std::string& profession, int64_t xp) {
     const ProfessionDef* def = config_.professions != nullptr ? config_.professions->find(profession) : nullptr;
     if (def == nullptr || def->category != ProfessionCategory::weapon || xp / 2 <= 0) return;
     // Each kind out once (The Pack's two creatures earn it once; a droid
@@ -149,8 +138,8 @@ void GameServer::companion_share_xp(Client& client, const std::string& professio
         if (c.owner != client.entity) continue;
         (c.template_id.starts_with("droid_") ? droid : creature) = true;
     }
-    if (creature) earn_profession_xp(client, "creature_handler", xp / 2, paced);
-    if (droid) earn_profession_xp(client, "droid_operations", xp / 2, paced);
+    if (creature) earn_profession_xp(client, "creature_handler", xp / 2);
+    if (droid) earn_profession_xp(client, "droid_operations", xp / 2);
 }
 
 int GameServer::combat_level_of(const Client& client) const {
@@ -211,22 +200,22 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
     for (Client& client : clients_) {
         if (client.name == name && client.character != 0) {
             for (const auto& [id, xp] : earned) {
-                got += earn_profession_xp(client, id, xp, true, battle);
+                got += earn_profession_xp(client, id, xp, battle);
             }
             if (routed_to != nullptr) {
                 if (routed > 0 && !routed_to->empty()) {
                     const int64_t share = std::max<int64_t>(1, routed / int64_t(routed_to->size()));  // (as route_xp's)
-                    for (const std::string& id : *routed_to) got += earn_profession_xp(client, id, share, true, battle);
+                    for (const std::string& id : *routed_to) got += earn_profession_xp(client, id, share, battle);
                 }
             } else {
-                got += route_xp(client, routed, true, battle);
+                got += route_xp(client, routed, battle);
             }
             save_professions(client);
             return got;
         }
     }
     // Not here (on a battle's server): saved, as it would be here (their
-    // perks, the Pace, the licence and Unlock gates: profession_xp_due), and
+    // perks, the licence and Unlock gates: profession_xp_due), and
     // shown by the battle (bug report 76). A battle's gain is 1 here too; a
     // Studious Inspiration is only known while they're on. Their perks are
     // their extras' (stored_professions): without them no licensed
@@ -240,7 +229,7 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
         std::vector<ProfessionProgress> progress = stored_professions(saved->id);
         const std::vector<QuestProgress> quests = store_->list_quests(saved->id);
         const auto earn = [&](const std::string& id, int64_t xp) {
-            const std::optional<int64_t> due = profession_xp_due(progress, quests, id, xp, 1.0, true, battle);
+            const std::optional<int64_t> due = profession_xp_due(progress, quests, id, xp, 1.0);
             if (!due) return;
             const int before = book->level_for(profession_xp(progress, id));
             const int after = book->level_for(add_profession_xp(progress, id, *due));
