@@ -200,6 +200,7 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
     abilities_.clear();
     companions_.clear();
     modules_.clear();
+    augments_.clear();
     slices_.clear();
     for (const Ini::Section& s : ini.sections()) {
         const std::string here = where + " [" + s.name + "] " + s.get("Id").value_or("?");
@@ -289,7 +290,6 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             c.radius = std::max(0.1, s.number("Radius", c.radius));
             c.height = std::max(0.1, s.number("Height", c.height));
             c.mitigation = std::clamp(s.number("Mitigation", 0), 0.0, 0.8);
-            c.bays = std::clamp(int(s.number("Bays", 0)), 0, 6);
             c.mountable = truthy(s.get("Mountable").value_or("false"));
             c.mount_item = s.get("MountItem").value_or("");
             refuse_materials(s, here);
@@ -301,9 +301,11 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             m.name = s.get("Name").value_or(m.id);
             m.description = s.get("Description").value_or("");
             if (m.id.empty()) throw std::runtime_error(here + ": a module needs Id");
-            m.bay = lower(s.get("Bay").value_or("core"));
-            if (m.bay != "core" && m.bay != "primary" && m.bay != "utility") {
-                throw std::runtime_error(here + ": Bay is core, primary or utility");
+            // (Only primary functions since docs/COMPANIONS.md, 4: the core
+            // and utility modules are [companion_augment]s.)
+            if (const auto bay = s.get("Bay"); bay && !same(*bay, "primary")) {
+                throw std::runtime_error(here + ": a droid module is a primary function; core and utility ones are "
+                                                "[companion_augment]s");
             }
             m.level = std::clamp(int(s.number("Level", 25)), 1, profession_max_level);
             m.health = std::max(0.1, s.number("Health", 1));
@@ -316,7 +318,34 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
                                                                                                : CompanionRole::combat;
             }
             refuse_materials(s, here);
+            if (module(m.id)) throw std::runtime_error(here + ": a second droid module " + m.id);
             modules_.push_back(std::move(m));
+        } else if (same(s.name, "companion_augment")) {
+            CompanionAugment a;
+            a.id = s.get("Id").value_or("");
+            a.name = s.get("Name").value_or(a.id);
+            a.description = s.get("Description").value_or("");
+            if (a.id.empty()) throw std::runtime_error(here + ": an augment needs Id");
+            const std::string fits = lower(s.get("Fits").value_or(""));
+            if (fits != "creature" && fits != "droid") throw std::runtime_error(here + ": Fits is creature or droid");
+            a.fits = fits == "droid" ? CompanionKind::droid : CompanionKind::creature;
+            a.profession = s.get("Profession").value_or("");
+            if (a.profession.empty()) throw std::runtime_error(here + ": an augment needs the Profession that crafts it");
+            a.level = std::clamp(int(s.number("Level", 1)), 1, profession_max_level);
+            a.health = std::max(0.1, s.number("Health", 1));
+            a.damage = std::max(0.1, s.number("Damage", 1));
+            a.rate = std::max(0.1, s.number("Rate", 1));
+            a.speed = std::max(0.1, s.number("Speed", 1));
+            a.healing = std::max(0.1, s.number("Healing", 1));
+            a.ion_taken = std::clamp(s.number("IonTaken", 1), 0.0, 2.0);
+            a.mitigation = std::clamp(s.number("Mitigation", 0), -0.5, 0.5);
+            a.mend = std::clamp(s.number("Mend", 0), 0.0, 0.2);
+            a.spot = std::clamp(s.number("Spot", 0), 0.0, 100.0);
+            a.worth = s.number("Worth", 0);
+            if (s.get("DamageType")) a.damage_type = read_damage_type(s, "DamageType", DamageType::melee, here);
+            refuse_materials(s, here);
+            if (augment(a.id) || module(a.id)) throw std::runtime_error(here + ": a second augment or module " + a.id);
+            augments_.push_back(std::move(a));
         } else if (same(s.name, "slice")) {
             SliceDef sl;
             sl.id = s.get("Id").value_or("");
@@ -387,6 +416,13 @@ const CompanionTemplate* SpecialistBook::companion_for_look(std::string_view loo
 const DroidModule* SpecialistBook::module(std::string_view id) const {
     for (const DroidModule& m : modules_) {
         if (m.id == id) return &m;
+    }
+    return nullptr;
+}
+
+const CompanionAugment* SpecialistBook::augment(std::string_view id) const {
+    for (const CompanionAugment& a : augments_) {
+        if (a.id == id) return &a;
     }
     return nullptr;
 }
@@ -627,6 +663,9 @@ CompanionStats companion_stats(const SpecialistBook& book, const CompanionTempla
     out.speed = tpl.speed * lean.speed * record.speed;
     out.mitigation = tpl.mitigation;
     out.role = tpl.role;
+    out.healing = 25 * power;
+    out.spot = tpl.role == CompanionRole::recon ? 25 : 0;
+    // Its primary function (a droid's).
     for (const std::string& id : record.modules) {
         const DroidModule* m = book.module(id);
         if (m == nullptr) continue;
@@ -635,30 +674,91 @@ CompanionStats companion_stats(const SpecialistBook& book, const CompanionTempla
         out.speed *= m->speed;
         out.mitigation += m->mitigation;
         if (m->damage_type) out.damage_type = *m->damage_type;
-        if (m->role) out.role = *m->role;
+        if (m->role) {
+            out.role = *m->role;
+            if (out.role == CompanionRole::recon) out.spot = std::max(out.spot, 25.0);
+        }
+    }
+    // Its augments (docs/COMPANIONS.md, 4), each socket's.
+    const int sockets = std::clamp(record.sockets, 0, companion_max_sockets);
+    for (int i = 0; i < sockets && i < int(record.augments.size()); ++i) {
+        const CompanionAugment* a = book.augment(record.augments[size_t(i)]);
+        if (a == nullptr || a->fits != tpl.kind) continue;
+        out.max_health *= a->health;
+        out.damage *= a->damage;
+        out.attack_cooldown /= a->rate;
+        out.speed *= a->speed;
+        out.healing *= a->healing;
+        out.ion_taken *= a->ion_taken;
+        out.mitigation += a->mitigation;
+        out.mend = std::max(out.mend, a->mend);
+        out.spot = std::max(out.spot, a->spot);
+        if (a->damage_type) out.damage_type = *a->damage_type;
     }
     out.mitigation = std::clamp(out.mitigation, 0.0, 0.8);
     return out;
 }
 
 std::string check_droid_modules(const SpecialistBook& book, const CompanionTemplate& chassis,
-                                std::span<const std::string> modules, int engineer_level, int extra_bays) {
+                                std::span<const std::string> modules, int engineer_level) {
     if (chassis.kind != CompanionKind::droid) return chassis.name + " isn't a droid chassis";
-    const int bays = chassis.bays + std::max(0, extra_bays);
-    if (int(modules.size()) > bays) {
-        return std::format("{} has {} bay(s), not {}", chassis.name, bays, modules.size());
-    }
-    int primaries = 0;
-    for (size_t i = 0; i < modules.size(); ++i) {
-        const DroidModule* m = book.module(modules[i]);
-        if (m == nullptr) return "unknown module " + modules[i];
-        if (m->level > engineer_level) return std::format("{} needs Droid Engineer {}", m->name, m->level);
-        if (m->bay == "primary" && ++primaries > 1) return "one primary function per droid";
-        if (std::find(modules.begin(), modules.begin() + std::ptrdiff_t(i), modules[i]) != modules.begin() + std::ptrdiff_t(i)) {
-            return "the same module twice";
+    // One bay: its primary function (docs/COMPANIONS.md, 4).
+    for (const std::string& id : modules) {
+        if (const CompanionAugment* a = book.augment(id)) {
+            return a->name + " is an augment now: fit it into a socket from the datapad";
         }
+        const DroidModule* m = book.module(id);
+        if (m == nullptr) return "unknown module " + id;
+        if (m->level > engineer_level) return std::format("{} needs Droid Engineer {}", m->name, m->level);
     }
+    if (modules.size() > 1) return "one primary function per droid";
     return {};
+}
+
+std::string companion_augment_fit_problem(const CompanionAugment& augment, const CompanionTemplate& tpl,
+                                          const CompanionRecord& record, int socket) {
+    if (augment.fits != tpl.kind) {
+        return std::format("{} fits {}, not {}", augment.name, augment.fits == CompanionKind::droid ? "droids" : "creatures",
+                           record.name.empty() ? tpl.name : record.name);
+    }
+    const int sockets = std::clamp(record.sockets, 0, companion_max_sockets);
+    if (sockets == 0) return std::format("{} has no augment sockets", record.name.empty() ? tpl.name : record.name);
+    if (socket < 0 || socket >= sockets) return "no such socket";
+    return {};
+}
+
+std::string fit_companion_augment(CompanionRecord& record, std::string_view augment_id, int socket) {
+    const int sockets = std::clamp(record.sockets, 0, companion_max_sockets);
+    if (socket < 0 || socket >= sockets) return {};
+    if (int(record.augments.size()) < sockets) record.augments.resize(size_t(sockets));
+    std::string destroyed = std::move(record.augments[size_t(socket)]);
+    record.augments[size_t(socket)] = std::string(augment_id);
+    return destroyed;
+}
+
+double companion_augment_score(const CompanionAugment& a) {
+    return std::log(a.health) + std::log(a.damage * a.rate * a.healing) + 0.5 * std::log(a.speed) +
+           std::log(1 / (1 - std::clamp(a.mitigation, -0.5, 0.5))) + a.worth;
+}
+
+void migrate_droid_modules(CompanionRecord& record) {
+    static constexpr std::array<std::string_view, 4> became_augments{"dmod_armor_plating", "dmod_servo_motors",
+                                                                     "dmod_scanner", "dmod_reinforced_chassis"};
+    std::vector<std::string> moved;
+    std::erase_if(record.modules, [&](const std::string& id) {
+        if (std::find(became_augments.begin(), became_augments.end(), id) == became_augments.end()) return false;
+        moved.push_back(id);
+        return true;
+    });
+    if (moved.empty()) return;
+    // Filled sockets, after any already there (at most 3; the live check
+    // found no droid with modules, so a fourth is dropped).
+    std::erase(record.augments, std::string());
+    for (std::string& id : moved) {
+        if (int(record.augments.size()) >= companion_max_sockets) break;
+        record.augments.push_back(std::move(id));
+    }
+    record.sockets = std::clamp(std::max(record.sockets, int(record.augments.size())), 0, companion_max_sockets);
 }
 
 CompanionGradeOdds tamed_grade_odds(bool elite, bool beast_master) {
@@ -852,6 +952,7 @@ std::optional<CompanionRecord> parse_companion(std::string_view line) {
         r.mark = -1;
     }
     if (r.template_id.empty()) return std::nullopt;
+    migrate_droid_modules(r);
     return r;
 }
 

@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -162,6 +162,8 @@ Creature augments are a Bio-Engineer's (one an Armorsmith's), droid augments a D
 | Reinforced Chassis | droids | mitigation +8 points, speed x0.92 | Droid Engineer (75) |
 
 **Droid modules collapse into sockets.** The primary function stays a fixed bay, chosen at assembly: it's what the droid *is* (Light Blaster, Repeating Blaster, Stun / EMP Emitter, Bacta Sprayer). The core and utility modules become the droid augments above (Armor Plating, Servo Motors, Scanner / Jammer and Reinforced Chassis keep their names and items, reworked as sidegrades), as AUGMENTS.md did to gear's modules. A chassis's `Bays` goes away.
+
+Built (Phase 4): `[companion_augment]` in specialists.ini (`CompanionAugment`, `companion_stats`), items `ModuleFor = companion` (the 12 new ones `caug_*`, the 4 old modules keeping their `dmod_*` ids), schematics in group Companion Augments. Fitting is `SpecialistRequest::fit_companion_augment` (protocol 154) from the datapad's companion detail (More): pick a socket, then an augment carried; over a filled one it asks twice. A fielded companion takes the new stats at once (`refresh_fielded_companion`, also on reaching a Mk). `specialist_test` holds every augment within `companion_augment_budget` (0.06) of `companion_augment_score`: ln health + ln (damage x rate x healing) + 0.5 ln speed + ln (1 / (1 - mitigation)) + `Worth` (a utility's: spotting 0.06, mending 0.05, bio 0.05, electro 0.07, ion baffles 0.04). Healing (a support companion's 25 a pulse) now scales with Mk, grade and sockets, as the doc says. Old droids' modules move into sockets when read (`migrate_droid_modules`); the live check found none, so a fourth is dropped rather than returned.
 
 ### 5. Species: a sidegrade at its Mk
 

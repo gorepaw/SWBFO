@@ -48,6 +48,7 @@ const CHOOSE_INSPIRATION := 27
 const SLICE_REQUEST := 29
 const SLICE_ANSWER := 30
 const DISCARD_SAMPLE := 33
+const FIT_COMPANION_AUGMENT := 34
 
 const TABS := ["Kit", "Companions", "Lab", "Slicing", "Inspiration", "Structures"]
 const STRUCTURES_TAB := 5
@@ -81,6 +82,11 @@ var _confirm_discard := -1  # a DNA sample's id: Destroy clicked once, "Sure?" n
 var _defs := {}
 var _name_edit: LineEdit
 var _renaming := -1
+# A companion's detail (docs/COMPANIONS.md, 4): its id (-1: the list), the
+# socket picked (-1: none), and an augment clicked once over a filled socket.
+var _detail := -1
+var _aug_socket := -1
+var _confirm_fit := -1
 # The Structures tab.
 var structures: Array = []      # take_structure_reply()'s, merged by id
 var civic_hall := 0             # the hall of the city you stand in, while you wear a Civic Office robe
@@ -247,6 +253,11 @@ func _paint_companions(body: Rect2) -> void:
 	if _renaming >= 0:
 		_name_edit.position = Vector2(body.position.x, body.end.y - 30 * u)
 		_name_edit.size = Vector2(300 * u, 26 * u)
+	for c: Dictionary in list:
+		if int(c["id"]) == _detail:
+			_paint_companion_detail(Rect2(body.position.x, y, body.size.x, body.end.y - y), c)
+			return
+	_detail = -1
 	_scroll = clampi(_scroll, 0, maxi(0, list.size() - 7))
 	for i in mini(7, list.size() - _scroll):
 		var c: Dictionary = list[_scroll + i]
@@ -258,17 +269,10 @@ func _paint_companions(body: Rect2) -> void:
 		# Its name in its grade's color, as items' (docs/COMPANIONS.md).
 		text("gamefont_small", title, Vector2(rect.position.x + 8 * u, y + 3 * u), "Left",
 				ItemGrade.color_of(int(c.get("grade", 1))))
-		var mark := int(c.get("mark", 0))
-		var traits := "Mk %s%s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
-				MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", _mark_progress(c, tpl), str(c.get("grade_name", "Standard")),
-				str(c.get("lean", "Balanced")) + _sockets_note(int(c.get("sockets", 0))), roundi(float(c.get("max_health", 0.0))), roundi(float(c.get("hit_damage", 0.0))),
-				str(tpl.get("role", "")),
-				"  ·  " + ", ".join(c.get("modules", PackedStringArray())) if not (c.get("modules", PackedStringArray()) as PackedStringArray).is_empty() else "",
-				"  ·  mount trained" if bool(c.get("mount", false)) else ""]
-		text("gamefont_tiny", traits, Vector2(rect.position.x + 8 * u, y + 25 * u), "Left", DIM, 0.9)
+		text("gamefont_tiny", _traits(c, tpl), Vector2(rect.position.x + 8 * u, y + 25 * u), "Left", DIM, 0.9)
 		var bx := rect.end.x - 8 * u
 		var buttons := [["Release" if _confirm_release != id else "Sure?", "release:%d" % id],
-				["Rename", "rename:%d" % id],
+				["More", "detail:%d" % id],
 				["Slot" if slot != id else "Slotted", "slot:%d" % id]]
 		if bool(tpl.get("mountable", false)) and not bool(c.get("mount", false)):
 			buttons.append(["Train mount", "mount:%d" % id])
@@ -283,6 +287,91 @@ func _paint_companions(body: Rect2) -> void:
 	scrollbar(Rect2(body.end.x + 5 * u, body.position.y + 28 * u, 8 * u, 7 * 50 * u - 4 * u), "_scroll", 7, list.size())
 
 
+# A companion's line: Mk and progress, grade, lean, sockets, health, a
+# hit, role, primary function and augments.
+func _traits(c: Dictionary, tpl: Dictionary) -> String:
+	var mark := int(c.get("mark", 0))
+	var modules: PackedStringArray = c.get("modules", PackedStringArray())
+	var names := PackedStringArray()
+	for m in modules:
+		names.append(str(_book_entry("modules", m).get("name", m)))
+	return "Mk %s%s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
+			MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", _mark_progress(c, tpl), str(c.get("grade_name", "Standard")),
+			str(c.get("lean", "Balanced")) + _sockets_note(int(c.get("sockets", 0))), roundi(float(c.get("max_health", 0.0))),
+			roundi(float(c.get("hit_damage", 0.0))), str(tpl.get("role", "")),
+			"  ·  " + ", ".join(names) if not names.is_empty() else "",
+			"  ·  mount trained" if bool(c.get("mount", false)) else ""]
+
+
+# The specialist book's module or augment of an id ({} if none).
+func _book_entry(list: String, id: String) -> Dictionary:
+	for e: Dictionary in book.get(list, []):
+		if str(e.get("id", "")) == id:
+			return e
+	return {}
+
+
+# A companion's detail: rename, and its augment sockets (docs/COMPANIONS.md,
+# 4): pick a socket, then an augment you carry that fits. Fitting over a
+# filled socket destroys what's there (as gear's), so that asks twice.
+func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
+	var id := int(c["id"])
+	var tpl := _companion_template(str(c.get("template", "")))
+	var x := body.position.x
+	var y := body.position.y
+	button(Rect2(x, y, 92 * u, 26 * u), "Back", "detail:-1")
+	button(Rect2(x + 96 * u, y, 92 * u, 26 * u), "Rename", "rename:%d" % id)
+	text("gamefont_small", "%s  (%s, %s)" % [str(c.get("name", "")), str(tpl.get("name", c.get("template", ""))),
+			str(c.get("origin", ""))], Vector2(x + 200 * u, y + 4 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
+	y += 34 * u
+	text("gamefont_tiny", _traits(c, tpl), Vector2(x, y), "Left", DIM, 0.9)
+	y += 26 * u
+	var half := (body.size.x - 18 * u) * 0.5
+	var sockets := clampi(int(c.get("sockets", 0)), 0, 3)
+	var fitted: PackedStringArray = c.get("augments", PackedStringArray())
+	text("gamefont_small", "Augment sockets", Vector2(x, y), "Left", TEXT)
+	var ly := y + 26 * u
+	if _aug_socket >= sockets:
+		_aug_socket = -1
+	for s in sockets:
+		var aid := str(fitted[s]) if s < fitted.size() else ""
+		var rect := Rect2(x, ly, half, 28 * u)
+		_row(rect, "socket:%d" % s, s == _aug_socket)
+		text("gamefont_tiny", "Socket %d: %s" % [s + 1, str(_book_entry("augments", aid).get("name", aid)) if aid != "" else "empty"],
+				Vector2(rect.position.x + 8 * u, ly + 7 * u), "Left", ACCENT if s == _aug_socket else (TEXT if aid != "" else DIM))
+		ly += 30 * u
+	if sockets == 0:
+		text("gamefont_tiny", "No augment sockets: a companion rolls 0 to 3 when it's tamed, hatched or built.",
+				Vector2(x + 8 * u, ly + 6 * u), "Left", DIM, 0.9)
+	# The augments carried that fit it (a creature's or a droid's).
+	var rx := x + half + 18 * u
+	text("gamefont_small", "Augments you carry", Vector2(rx, y), "Left", TEXT)
+	var ry := y + 26 * u
+	var kind := str(tpl.get("kind", "creature"))
+	var any := false
+	for item: Dictionary in items:
+		var aug := _book_entry("augments", str(item.get("def_id", "")))
+		if aug.is_empty() or str(aug.get("fits", "")) != kind:
+			continue
+		if ry > body.end.y - 64 * u:
+			break
+		any = true
+		var iid := int(item["id"])
+		var rect := Rect2(rx, ry, half, 40 * u)
+		_row(rect, "")
+		text("gamefont_tiny", str(aug.get("name", _item_name(item))), Vector2(rect.position.x + 8 * u, ry + 4 * u), "Left", TEXT)
+		text("gamefont_tiny", str(aug.get("description", "")), Vector2(rect.position.x + 8 * u, ry + 21 * u), "Left", DIM, 0.8)
+		var filled := _aug_socket >= 0 and _aug_socket < fitted.size() and str(fitted[_aug_socket]) != ""
+		button(Rect2(rect.end.x - 76 * u, ry + 7 * u, 70 * u, 26 * u), "Sure?" if _confirm_fit == iid and filled else "Fit",
+				"fitaug:%d" % iid, false, false, _aug_socket >= 0)
+		ry += 44 * u
+	if not any:
+		text("gamefont_tiny", "None that fit. %s augments are crafted at a workbench (Companion Augments)." % (
+				"Droid" if kind == "droid" else "Creature"), Vector2(rx + 8 * u, ry + 6 * u), "Left", DIM, 0.85)
+	text("gamefont_tiny", "Pick a socket, then an augment. Fitting over one destroys it. Not in a fight.",
+			Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.85)
+
+
 # Toward its next Mk (docs/COMPANIONS.md, 1): "(45/120)", or, held by its
 # owner's level, "(Mk VII at Creature Handler 70)"; nothing at Mk X.
 func _mark_progress(c: Dictionary, tpl: Dictionary) -> String:
@@ -294,6 +383,23 @@ func _mark_progress(c: Dictionary, tpl: Dictionary) -> String:
 	if _level("droid_operations" if droid else "creature_handler") < need:
 		return " (Mk %s at %s %d)" % [MARK_NUMERALS[mark + 1], "Droid Operations" if droid else "Creature Handler", need]
 	return " (%d/%d)" % [floori(float(c.get("mark_xp", 0.0))), int(c.get("mark_cost", 0))]
+
+
+# Fits augment item `iid` into the picked socket of the companion shown; over
+# a filled one, only on the second click.
+func _fit_augment(iid: int) -> void:
+	if _detail < 0 or _aug_socket < 0:
+		return
+	for c: Dictionary in spec.get("companions", []):
+		if int(c["id"]) != _detail:
+			continue
+		var fitted: PackedStringArray = c.get("augments", PackedStringArray())
+		var filled := _aug_socket < fitted.size() and str(fitted[_aug_socket]) != ""
+		if filled and _confirm_fit != iid:
+			_confirm_fit = iid
+			return
+		_send(FIT_COMPANION_AUGMENT, _detail, iid, "", "", _aug_socket)
+		_confirm_fit = -1
 
 
 # ", 2 sockets" (docs/COMPANIONS.md, 4); nothing with none.
@@ -631,6 +737,15 @@ func _on_click(id: String, _at: Vector2) -> void:
 		var parts := id.split(":")
 		var slot := int(parts[2])
 		bar_edit.emit(parts[1], -1 if bar_ids.size() > slot and bar_ids[slot] == parts[1] else slot)
+	elif id.begins_with("detail:"):
+		_detail = int(id.substr(7))
+		_aug_socket = -1
+		_confirm_fit = -1
+	elif id.begins_with("socket:"):
+		_aug_socket = int(id.substr(7))
+		_confirm_fit = -1
+	elif id.begins_with("fitaug:"):
+		_fit_augment(int(id.substr(7)))
 	elif id.begins_with("field:"):
 		_send(SUMMON, int(id.substr(6)))
 	elif id.begins_with("store:"):

@@ -513,7 +513,28 @@ void GameServer::companion_progress(Client& client, CompanionRecord& record, dou
     client.spec.dirty = true;
     ++client.spec.revision;
     client.spec.sync_tick = 0;
-    if (gained > 0) notify(client.entity, std::format("{} is {} now", record.name, mark_name(record.mark)));
+    if (gained > 0) {
+        refresh_fielded_companion(client, record);  // (out now: stronger at once)
+        notify(client.entity, std::format("{} is {} now", record.name, mark_name(record.mark)));
+    }
+}
+
+void GameServer::refresh_fielded_companion(const Client& client, const CompanionRecord& record) {
+    const CompanionTemplate* tpl = config_.specialists ? config_.specialists->companion(record.template_id) : nullptr;
+    if (tpl == nullptr) return;
+    for (ActiveCompanion& c : companions_) {
+        if (c.owner != client.entity || c.record != record.id) continue;
+        c.stats = fielded_companion_stats(client, *tpl, record);
+        if (Npc* npc = find_npc(c.entity)) {
+            // Its health kept in proportion.
+            const double share = npc->max_health > 0 ? npc->health / npc->max_health : 1;
+            npc->max_health = c.stats.max_health;
+            npc->health = npc->max_health * share;
+            npc->mitigation = c.stats.mitigation;
+            npc->walk_speed = c.stats.speed * 0.5;
+            npc->run_speed = c.stats.speed;
+        }
+    }
 }
 
 void GameServer::award_companion_kill(uint32_t entity, int enemy_level, double weight) {
@@ -2274,6 +2295,67 @@ void GameServer::finish_channel(Client& client) {
 // ---------------------------------------------------------------------------
 // Companions
 
+void GameServer::fit_companion_augment_request(Client& client, uint64_t record_id, uint64_t item_id, int socket) {
+    const SpecialistBook* book = config_.specialists;
+    if (book == nullptr || store_ == nullptr || config_.catalog == nullptr || client.character == 0) return;
+    const auto rec = std::find_if(client.spec.companions.begin(), client.spec.companions.end(),
+                                  [&](const CompanionRecord& r) { return r.id == record_id; });
+    const auto item = std::find_if(client.items.begin(), client.items.end(),
+                                   [&](const ItemInstance& i) { return i.id == item_id; });
+    if (rec == client.spec.companions.end() || item == client.items.end()) return;
+    const CompanionTemplate* tpl = book->companion(rec->template_id);
+    const CompanionAugment* augment = book->augment(item->def_id);
+    if (tpl == nullptr) return;
+    if (augment == nullptr) {
+        const ItemDef* def = config_.catalog->find(item->def_id);
+        notify(client.entity, std::format("{} isn't a companion augment.", def ? def->display_name : item->def_id));
+        return;
+    }
+    if (const std::string why = companion_augment_fit_problem(*augment, *tpl, *rec, socket); !why.empty()) {
+        notify(client.entity, why);
+        return;
+    }
+    // Anyone, anywhere, as gear's (docs/AUGMENTS.md), out of a fight.
+    if (in_combat(client)) {
+        notify(client.entity, "Not in a fight: fitting an augment takes a steady hand.");
+        return;
+    }
+    const std::string destroyed = fit_companion_augment(*rec, augment->id, socket);
+    // The augment is spent (one of a stack).
+    if (item->quantity > 1) {
+        --item->quantity;
+        store_->update_item_quantity(item->id, item->quantity);
+    } else {
+        store_->remove_item(item->id);
+        client.items.erase(item);
+    }
+    ++client.inventory_rev;
+    client.last_sync_tick = 0;
+    // Out now: it fights as fitted at once.
+    refresh_fielded_companion(client, *rec);
+    client.spec.dirty = true;
+    ++client.spec.revision;
+    client.spec.sync_tick = 0;
+    const CompanionAugment* old = destroyed.empty() ? nullptr : book->augment(destroyed);
+    notify(client.entity, old == nullptr ? std::format("Fitted {} into {}.", augment->name, rec->name)
+                                         : std::format("Fitted {} into {}; the {} in that socket is destroyed.",
+                                                       augment->name, rec->name, old->name));
+}
+
+CompanionStats GameServer::fielded_companion_stats(const Client& client, const CompanionTemplate& tpl,
+                                                   const CompanionRecord& record) const {
+    CompanionStats stats = companion_stats(*config_.specialists, tpl, record);
+    const bool droid = tpl.kind == CompanionKind::droid;
+    // A Creature Handler's Pack Leader and Fierce Bond: their creatures tougher, fiercer.
+    if (!droid && granted(client, "creature_handler", "pack_leader")) stats.max_health *= 1.15;
+    if (!droid && granted(client, "creature_handler", "fierce_bond")) stats.damage *= 1.15;
+    // A Droid Operator's Reinforced Frame, Targeting Uplink and Combat Programming.
+    if (droid && granted(client, "droid_operations", "reinforced_frame")) stats.max_health *= 1.15;
+    if (droid && granted(client, "droid_operations", "targeting_uplink")) stats.damage *= 1.15;
+    if (droid && granted(client, "droid_operations", "combat_programming")) stats.attack_cooldown /= 1.25;
+    return stats;
+}
+
 void GameServer::summon_companion(Client& client, uint64_t record_id) {
     const SpecialistBook* book = config_.specialists;
     if (book == nullptr || client.life != Life::alive) return;
@@ -2341,14 +2423,7 @@ void GameServer::summon_companion(Client& client, uint64_t record_id) {
     if (const auto it = std::find(looks_.begin(), looks_.end(), tpl->look); it != looks_.end()) {
         look = uint16_t(it - looks_.begin() + 1);
     }
-    CompanionStats stats = companion_stats(*book, *tpl, *record);
-    // A Creature Handler's Pack Leader and Fierce Bond: their creatures tougher, fiercer.
-    if (!droid && granted(client, "creature_handler", "pack_leader")) stats.max_health *= 1.15;
-    if (!droid && granted(client, "creature_handler", "fierce_bond")) stats.damage *= 1.15;
-    // A Droid Operator's Reinforced Frame, Targeting Uplink and Combat Programming.
-    if (droid && granted(client, "droid_operations", "reinforced_frame")) stats.max_health *= 1.15;
-    if (droid && granted(client, "droid_operations", "targeting_uplink")) stats.damage *= 1.15;
-    if (droid && granted(client, "droid_operations", "combat_programming")) stats.attack_cooldown /= 1.25;
+    const CompanionStats stats = fielded_companion_stats(client, *tpl, *record);
     NpcCombatSpec spec;
     spec.actor_kind = 4;
     spec.max_health = stats.max_health;
@@ -2453,7 +2528,10 @@ double GameServer::companion_hit(uint32_t npc_entity, uint32_t attacker, double 
         const CompanionTemplate* tpl = config_.specialists ? config_.specialists->companion(c.template_id) : nullptr;
         // Droids take bonus electro (ion) damage (docs/PROFESSIONS.md); a
         // Droid Engineer's Hardened Circuits halve the extra.
-        if (tpl && tpl->kind == CompanionKind::droid && type == DamageType::electro) return raw * (c.hardened ? 1.25 : 1.5);
+        // (Ion Baffles: less of the extra, docs/COMPANIONS.md, 4.)
+        if (tpl && tpl->kind == CompanionKind::droid && type == DamageType::electro) {
+            return raw * (1 + (c.hardened ? 0.25 : 0.5) * c.stats.ion_taken);
+        }
         return raw;
     }
     return raw;
@@ -2525,10 +2603,15 @@ void GameServer::update_companions(double dt) {
         c.overcharge = std::max(0.0, c.overcharge - dt);
         c.recall_cooldown = std::max(0.0, c.recall_cooldown - dt);
         c.pulse -= dt;
-        // A Droid Operator's Self-Repair Routines: 2% a second, 5 s clear of a fight.
-        if (c.target == 0 && npc->health < npc->max_health && tick_ - npc->last_damaged_tick > 150 &&
-            c.template_id.starts_with("droid_") && granted(*owner, "droid_operations", "self_repair")) {
-            npc->health = std::min(npc->max_health, npc->health + npc->max_health * 0.02 * dt);
+        // A Droid Operator's Self-Repair Routines, and a Regenerative Gland
+        // (docs/COMPANIONS.md, 4): 2% a second, 5 s clear of a fight.
+        const double mend = std::max(c.stats.mend, c.template_id.starts_with("droid_") &&
+                                                           granted(*owner, "droid_operations", "self_repair")
+                                                       ? 0.02
+                                                       : 0.0);
+        if (mend > 0 && c.target == 0 && npc->health < npc->max_health &&
+            tick_ - npc->last_damaged_tick > uint32_t(5 * config_.tick_rate)) {
+            npc->health = std::min(npc->max_health, npc->health + npc->max_health * mend * dt);
         }
         const Vec3 me = npc->state.position;
         const Vec3 home = owner->state.position;
@@ -2646,13 +2729,15 @@ void GameServer::update_companions(double dt) {
                 for (Client& t : clients_) {
                     if (t.life == Life::alive && flat_distance(t.state.position, me) <= (linked ? 12 : 8) &&
                         (&t == owner || (conquest_ ? allied(t.team, owner->team) : true))) {
-                        heal(t, 25 * (c.overcharge > 0 ? c.overcharge_factor : 1));
+                        heal(t, c.stats.healing * (c.overcharge > 0 ? c.overcharge_factor : 1));
                     }
                 }
-            } else if (c.stats.role == CompanionRole::recon) {
+            }
+            // A recon one's, or a Scanner / Jammer's (docs/COMPANIONS.md, 4).
+            if (c.stats.spot > 0) {
                 const int team = field_team(*owner);
                 for (const Client& t : clients_) {
-                    if (t.life == Life::alive && flat_distance(t.state.position, me) <= (linked ? 40 : 25) &&
+                    if (t.life == Life::alive && flat_distance(t.state.position, me) <= c.stats.spot * (linked ? 1.6 : 1.0) &&
                         is_enemy(*owner, t.entity) &&
                         !hidden_from(owner->entity, t.entity)) {
                         mark_entity(t.entity, team, owner->entity, 3, net::FieldMark::marked);
@@ -3667,12 +3752,13 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         // town's artisan terminal on this planet (weapons, armor and shields
         // perhaps to a faction's terminal, one whose side doesn't hate you),
         // paid by the distance.
-        if (!makeable.empty()) {
-            const SchematicDef& s = *makeable[size_t(random_unit() * double(makeable.size())) % makeable.size()];
+        const auto military_item = [&](const SchematicDef& s) {
             const ItemDef* def = config_.catalog->find(s.output_item);
-            const bool military = def != nullptr && (def->kind == ItemKind::weapon || def->kind == ItemKind::armor ||
-                                                     def->kind == ItemKind::deflector_shield);
-            const TownArea* here = town_at(t.position);
+            return def != nullptr && (def->kind == ItemKind::weapon || def->kind == ItemKind::armor ||
+                                      def->kind == ItemKind::deflector_shield);
+        };
+        const TownArea* here = town_at(t.position);
+        const auto dests_for = [&](bool military) {
             std::vector<const net::MissionTerminal*> dests;
             for (const net::MissionTerminal& o : mission_terminals_) {
                 const bool garrison = o.kind == "imperial" || o.kind == "rebel";
@@ -3686,6 +3772,18 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                 }
                 dests.push_back(&o);
             }
+            return dests;
+        };
+        // (Only what has somewhere to go: an Armorsmith's Beast Barding isn't
+        // for a garrison, docs/COMPANIONS.md, 4.)
+        const bool any_artisan = !dests_for(false).empty();
+        std::vector<const SchematicDef*> carried;
+        for (const SchematicDef* s : makeable) {
+            if (any_artisan || military_item(*s)) carried.push_back(s);
+        }
+        if (!carried.empty()) {
+            const SchematicDef& s = *carried[size_t(random_unit() * double(carried.size())) % carried.size()];
+            const std::vector<const net::MissionTerminal*> dests = dests_for(military_item(s));
             if (!dests.empty()) {
                 const net::MissionTerminal& to = *dests[size_t(random_unit() * double(dests.size())) % dests.size()];
                 const int tier = std::clamp(s.required_level / 25 + 1, 1, 5);
@@ -5141,6 +5239,9 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         changed();
         return;
     }
+    case R::fit_companion_augment:
+        fit_companion_augment_request(client, uint64_t(request.amount), request.item_id, int(request.target));
+        return;
     case R::discard_sample: {
         // Anywhere, no licence: samples aren't items (nothing to drop or sell),
         // and a full case otherwise refuses the next Sample DNA.
@@ -5230,7 +5331,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
                 item += c;
             }
         }
-        if (const std::string why = check_droid_modules(*book, *chassis, modules, de.level, old->extra_bay ? 1 : 0);
+        if (const std::string why = check_droid_modules(*book, *chassis, modules, de.level);
             !why.empty()) {
             notify(client.entity, why);
             return;
@@ -5898,9 +5999,8 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
             return;
         }
     }
-    // Its bays: droid module items (ModuleFor = droid), each the module of
-    // its id; as many as the chassis has bays, one more with Extra Bay.
-    const bool extra_bay = granted(client, "droid_engineer", "extra_bay");
+    // Its one bay: a primary function, a droid module item (ModuleFor =
+    // droid) of its id (docs/COMPANIONS.md, 4).
     std::vector<uint64_t> used;
     std::vector<std::string> modules;
     for (const uint64_t id : req.enhancement_item_ids) {
@@ -5909,6 +6009,11 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
                                      [&](const ItemInstance& i) { return i.id == id; });
         if (it == client.items.end()) continue;
         const ItemDef* def = config_.catalog->find(it->def_id);
+        if (def != nullptr && def->module_for == "companion") {
+            notify(client.entity, std::format("{} is an augment: fit it into a companion's socket from the datapad.",
+                                              def->display_name));
+            return;
+        }
         if (def == nullptr || def->kind != ItemKind::enhancement || def->module_for != "droid") {
             notify(client.entity, std::format("{} doesn't go in a droid.", def ? def->display_name : it->def_id));
             return;
@@ -5916,7 +6021,7 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
         used.push_back(id);
         modules.push_back(def->id);
     }
-    if (const std::string why = check_droid_modules(*book, *chassis, modules, plan.level, extra_bay ? 1 : 0);
+    if (const std::string why = check_droid_modules(*book, *chassis, modules, plan.level);
         !why.empty()) {
         notify(client.entity, why);
         return;
@@ -5932,7 +6037,8 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     // and Masterwork Droids' (the plan's grade bonus and Masterwork).
     const CraftPreview preview = config_.crafting->preview_craft(schematic, req.resource_ids, 0, plan.level,
                                                                  uint8_t(plan.focus), plan.grade_bonus,
-                                                                 plan.exceptional_mult, plan.focus_scale);
+                                                                 plan.exceptional_mult, plan.focus_scale,
+                                                                 plan.socket_extra);
     CompanionRecord r;
     r.template_id = chassis->id;
     r.name = chassis->name;
@@ -5941,7 +6047,6 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     r.sockets = roll_sockets(preview.sockets, random_unit());
     r.lean = roll_companion_lean(random_unit());
     r.modules = modules;
-    r.extra_bay = extra_bay;
     r.hardened = granted(client, "droid_engineer", "hardened_circuits");
     store_->grant_item({0, client.character, schematic.output_item, ItemGrade::standard,
                         std::format("{} ({})", chassis->name, item_grade_name(r.grade)), companion_payload(r)});

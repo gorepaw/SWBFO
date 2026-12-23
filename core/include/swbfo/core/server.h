@@ -2458,6 +2458,16 @@ private:
     void pay_sample(Client& client, const Npc& creature, const CompanionTemplate& tpl);
     bool is_enemy(const Client& a, uint32_t entity) const;
     void summon_companion(Client& client, uint64_t record_id);
+    // What a companion fights with, fielded by `client`: companion_stats and
+    // their handling perks (Pack Leader, Fierce Bond, Reinforced Frame ...).
+    CompanionStats fielded_companion_stats(const Client& client, const CompanionTemplate& tpl,
+                                           const CompanionRecord& record) const;
+    // docs/COMPANIONS.md, 4: an augment item into one of a datapad
+    // companion's sockets (SpecialistRequest::fit_companion_augment).
+    void fit_companion_augment_request(Client& client, uint64_t record_id, uint64_t item_id, int socket);
+    // A fielded companion's stats again from its record (a Mk reached, an
+    // augment fitted), its health kept in proportion.
+    void refresh_fielded_companion(const Client& client, const CompanionRecord& record);
     void dismiss_companion(Client& client, bool destroyed);
     // Just the one fielded from `record` (a second stays out).
     void dismiss_one(Client& client, uint64_t record);

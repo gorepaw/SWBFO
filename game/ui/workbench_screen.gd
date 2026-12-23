@@ -110,7 +110,6 @@ var _lab_scroll := 0
 # modules are changed (its item id; 0: a new droid assembled). Its bays then
 # hold its own modules (their ids, Strings) beside module items (ids, ints).
 var _refit := 0
-var _refit_extra := false  # whether it has an Extra Bay
 
 var _tab := "workbench"
 var _prof_filter := "all"
@@ -444,13 +443,10 @@ func _clear_enhancements() -> void:
 		_slot_enhancements[i] = 0
 
 
-# A schematic's module slots: a droid's are its chassis's bays, and an Extra
-# Bay's (the engineer's for a new droid, the droid's own when refitting).
+# A schematic's module slots: a droid's one bay, its primary function
+# (docs/COMPANIONS.md, 4: the rest are augments, fitted from the datapad).
 func _enh_slots(sch: Dictionary) -> int:
-	var n := int(sch.get("enhancement_slots", 0))
-	if not _is_droid(sch):
-		return n
-	return n + (1 if (_refit_extra if _refit != 0 else _de_perk("de_perk_extra_bay")) else 0)
+	return 1 if _is_droid(sch) else int(sch.get("enhancement_slots", 0))
 
 
 func _is_droid(sch: Dictionary) -> bool:
@@ -488,7 +484,6 @@ func _choose_refit(item_id: int) -> void:
 	_refit = item_id
 	var record := _droid_record_of(item_id)
 	var fitted := record[9].split(",", false) if record.size() > 9 else PackedStringArray()
-	_refit_extra = record.size() > 12 and record[12] == "1"
 	_clear_enhancements()
 	for i in mini(fitted.size(), _slot_enhancements.size()):
 		_slot_enhancements[i] = fitted[i]
@@ -780,8 +775,8 @@ func _paint_workbench(rect: Rect2) -> void:
 		var bays_label := "Optional Enhancement Slots (%d):" % enh_n
 		if droid:
 			var chassis: Dictionary = (book.get("companions", {}) as Dictionary).get(str(sch["droid"]), {})
-			bays_label = "%s droid: %d bays%s, one primary" % [str(chassis.get("role", "")).capitalize(), enh_n,
-					" (Extra Bay)" if enh_n > int(chassis.get("bays", enh_n)) else ""]
+			bays_label = "%s droid: its primary function (augments go in from the datapad)" % \
+					str(chassis.get("role", "")).capitalize()
 		text("gamefont_tiny", bays_label, Vector2(cx, cy), "Left", ACCENT)
 		cy += 18 * u
 		# (A droid with more bays than fit: the slots shrink to fit the column.)
@@ -791,7 +786,7 @@ func _paint_workbench(rect: Rect2) -> void:
 			var er := Rect2(cx, cy, center.size.x - 24 * u, slot_h)
 			frame(er, "border_3_pieces", Color(0.7, 0.85, 1.0, 0.7))
 			region(er, "eslot:%d" % ei)
-			var elabel := ("Empty bay (click to fit a droid module)" if droid else "Empty module slot (click to attach)") \
+			var elabel := ("Empty bay (click to fit a primary function)" if droid else "Empty module slot (click to attach)") \
 					if entry.is_empty() else str(entry[0])
 			var edesc := "" if entry.is_empty() or slot_h < 30 * u else str(entry[1])
 			text("gamefont_tiny", elabel, er.position + Vector2(8, 3 if edesc != "" else 10) * u, "Left",

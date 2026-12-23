@@ -382,14 +382,14 @@ A licence at 1 (no creature without it); two buttons at most. The tier you can t
 
 ### Droid Engineer
 
-A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels: their schematics' levels ([CRAFTING.md](CRAFTING.md#droids)). Droids, droid modules and kits are all Droid Engineer schematics, so the materials perks reach every one, and the grade perks the droids (a droid's grade and sockets are gear's); speeders are the Shipwright's (2026-12-05). Extra Bay and Hardened Circuits are baked into the droid (`CompanionRecord::extra_bay`, `hardened`), so a buyer gets them.
+A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels: their schematics' levels ([CRAFTING.md](CRAFTING.md#droids)). Droids, droid modules and kits are all Droid Engineer schematics, so the materials perks reach every one, and the grade perks the droids (a droid's grade and sockets are gear's); speeders are the Shipwright's (2026-12-05). Hardened Circuits is baked into the droid (`CompanionRecord::hardened`), so a buyer gets it; Extra Bay's socket is the droid's own once rolled.
 
 | Level | A | B |
 |---|---|---|
 | 1 | **Precision Assembly**: better grades (`Bonus = grade 0.15`), droids included | **Salvage Engineer**: 20% fewer materials |
-| 25 | **Extra Bay**: one more module bay on droids you build; one primary still | **Repair Bay**: Advanced Droid Repair Kits (60%), four at a time |
+| 25 | **Extra Bay**: a droid you build that rolls an augment socket has a 15% chance of one more (`Bonus = socket_extra 0.15`, gear's Socket Craft; a droid has one bay since [COMPANIONS.md](COMPANIONS.md), 4) | **Repair Bay**: Advanced Droid Repair Kits (60%), four at a time |
 | 45 | **Hardened Circuits**: droids you build take ×1.25 ion damage, not ×1.5 | **Engineer's Notes**: 25% more Droid Engineer experience |
-| 65 | **Refit**: change a carried droid's modules, fitting module items carried; those taken out come back as items (`SpecialistRequest::refit_droid`, protocol 57; from the droid's schematic) | **Field Kits**: plain droid repair kits two at a time (`field_kits`; Speeder Mechanic went to the Shipwright) |
+| 65 | **Refit**: change a carried droid's primary function, fitting a module item carried; the one taken out comes back as an item (augments anyone fits, from the datapad) (`SpecialistRequest::refit_droid`, protocol 57; from the droid's schematic) | **Field Kits**: plain droid repair kits two at a time (`field_kits`; Speeder Mechanic went to the Shipwright) |
 | 85 | **Masterwork Droids**: exceptional grades twice as likely, droids included | **Heavy Industry**: 35% fewer materials |
 
 ### Droid Operations

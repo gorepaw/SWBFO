@@ -190,7 +190,6 @@ struct CompanionTemplate {
     double radius = 0.5;
     double height = 1.0;
     double mitigation = 0;
-    int bays = 0;  // a droid's module bays
     bool mountable = false;
     std::string mount_item;  // the item (ItemKind::vehicle) it becomes as a mount
 
@@ -198,13 +197,15 @@ struct CompanionTemplate {
     bool tactical() const { return height <= 2.0 && radius <= 0.9; }
 };
 
-// A plug-in for a droid's bays: what it does. It's crafted as the catalog
-// item of its id (ModuleFor = droid, schematics.ini's sch_<id>).
+// A droid's primary function (docs/COMPANIONS.md, 4): its one fixed bay,
+// chosen at assembly, what it is. It's crafted as the catalog item of its id
+// (ModuleFor = droid, schematics.ini's sch_<id>). (Core and utility modules
+// became companion augments.)
 struct DroidModule {
     std::string id;
     std::string name;
     std::string description;
-    std::string bay = "core";  // core, primary or utility
+    std::string bay = "primary";  // (always, since docs/COMPANIONS.md, 4)
     int level = 25;            // the Droid Engineer level to fit it
     double health = 1;         // multiplies the chassis'
     double damage = 1;
@@ -212,6 +213,26 @@ struct DroidModule {
     double mitigation = 0;     // added
     std::optional<DamageType> damage_type;   // a primary function's own (stun/EMP: electro)
     std::optional<CompanionRole> role;       // e.g. a bacta sprayer makes it a support droid
+};
+
+// A companion augment (docs/COMPANIONS.md, 4): fitted into a creature's or
+// droid's socket from the datapad, a sidegrade. It's the catalog item of its
+// id (ModuleFor = companion), crafted at a workbench.
+struct CompanionAugment {
+    std::string id;
+    std::string name;
+    std::string description;
+    CompanionKind fits = CompanionKind::creature;
+    std::string profession;  // who crafts it
+    int level = 1;           // at what level
+    // Multipliers: health, a hit's damage, attacks as often, speed, healing;
+    // the extra ion damage a droid takes.
+    double health = 1, damage = 1, rate = 1, speed = 1, healing = 1, ion_taken = 1;
+    double mitigation = 0;  // added (0.06: 6 points)
+    double mend = 0;        // its health's share a second, 5 s clear of a fight
+    double spot = 0;        // spots enemies within so many metres
+    std::optional<DamageType> damage_type;
+    double worth = 0;  // its utility's worth in the sidegrade budget (companion_augment_score)
 };
 
 // A permanent sidegrade a Smuggler slices into a weapon or a piece of armor:
@@ -249,6 +270,7 @@ public:
     const std::vector<AbilityDef>& abilities() const { return abilities_; }
     const std::vector<CompanionTemplate>& companions() const { return companions_; }
     const std::vector<DroidModule>& modules() const { return modules_; }
+    const std::vector<CompanionAugment>& augments() const { return augments_; }
     const std::vector<SliceDef>& slices() const { return slices_; }
     const std::vector<InspirationDef>& inspirations() const { return inspirations_; }
     const AbilityDef* ability(std::string_view id) const;
@@ -256,6 +278,7 @@ public:
     // The creature companion a wild creature (by its look) becomes.
     const CompanionTemplate* companion_for_look(std::string_view look) const;
     const DroidModule* module(std::string_view id) const;
+    const CompanionAugment* augment(std::string_view id) const;
     const SliceDef* slice(std::string_view id) const;
     const InspirationDef* inspiration(std::string_view id) const;
 
@@ -263,6 +286,7 @@ private:
     std::vector<AbilityDef> abilities_;
     std::vector<CompanionTemplate> companions_;
     std::vector<DroidModule> modules_;
+    std::vector<CompanionAugment> augments_;
     std::vector<SliceDef> slices_;
     std::vector<InspirationDef> inspirations_;
 };
@@ -423,14 +447,39 @@ struct CompanionStats {
     double speed = 6;
     double mitigation = 0;
     CompanionRole role = CompanionRole::combat;
+    // docs/COMPANIONS.md, 4: a support companion's heal a pulse; how far it
+    // spots enemies (0: it doesn't; a recon one 25 m); its mend a second (a
+    // share of its health, clear of a fight); the extra ion damage it takes,
+    // times this.
+    double healing = 25;
+    double spot = 0;
+    double mend = 0;
+    double ion_taken = 1;
 };
 CompanionStats companion_stats(const SpecialistBook& book, const CompanionTemplate& tpl, const CompanionRecord& record);
 
-// Whether a droid's modules fit its chassis and the engineer's level: one
-// primary function, no more than its bays (and `extra_bays`: an Extra Bay's),
-// each known. Returns why not (empty: they fit).
+// Whether a droid's modules fit its chassis and the engineer's level: at
+// most one, a primary function, known. Returns why not (empty: they fit).
 std::string check_droid_modules(const SpecialistBook& book, const CompanionTemplate& chassis,
-                                std::span<const std::string> modules, int engineer_level, int extra_bays = 0);
+                                std::span<const std::string> modules, int engineer_level);
+
+// Companion augments (docs/COMPANIONS.md, 4).
+// Why `augment` can't go into socket `socket` (0..) of `record`, a `tpl`
+// (empty: it can). Fitting over a filled socket destroys what's there.
+std::string companion_augment_fit_problem(const CompanionAugment& augment, const CompanionTemplate& tpl,
+                                          const CompanionRecord& record, int socket);
+// Fits it (companion_augment_fit_problem first), returning the id of the
+// augment it destroyed ("": the socket was empty).
+std::string fit_companion_augment(CompanionRecord& record, std::string_view augment_id, int socket);
+// Its sidegrade score: ln health + ln (damage x rate x healing) + 0.5 x ln
+// speed + ln (1 / (1 - mitigation)) + its utility's worth. Every augment
+// is within companion_augment_budget of 0 (specialist_test).
+double companion_augment_score(const CompanionAugment& augment);
+inline constexpr double companion_augment_budget = 0.06;
+// A droid saved before augments: its core and utility modules (Armor
+// Plating, Servo Motors, Scanner / Jammer, Reinforced Chassis) move into
+// filled sockets, at most 3 (parse_companion does it).
+void migrate_droid_modules(CompanionRecord& record);
 
 // Where a companion's grade and sockets come from (docs/COMPANIONS.md, 2 and
 // 4), rolled when it's tamed, engineered or assembled. (An assembled droid's

@@ -100,14 +100,14 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
     }
     CHECK(live == 13);
     CHECK(professions.all().size() == 33);  // (the Force since J4)
-    // Companions: creatures by their wildlife look, droids with bays; mounts with items in the catalog.
+    // Companions: creatures by their wildlife look, droids; mounts with items in the catalog.
     const CompanionTemplate* dewback = book.companion_for_look("object/mobile/shared_dewback.iff");
     CHECK(dewback && dewback->id == "dewback" && dewback->mountable && !dewback->tactical());
     CHECK(dewback && catalog.find(dewback->mount_item) && catalog.find(dewback->mount_item)->kind == ItemKind::vehicle);
     const CompanionTemplate* rat = book.companion("womp_rat");
     CHECK(rat && rat->tactical() && rat->kind == CompanionKind::creature);
     const CompanionTemplate* b1 = book.companion("droid_battle");
-    CHECK(b1 && b1->kind == CompanionKind::droid && b1->bays == 3);
+    CHECK(b1 && b1->kind == CompanionKind::droid);
     // Every planet's and the Legacy's wildlife, not just Tatooine's first ten: a
     // tempest rill samples as a Rill; the apex beasts take Creature Handler 100;
     // a one-of-a-kind boss's own body is none.
@@ -213,8 +213,7 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(bred_back && bred_back->tactical && !parse_companion(format_companion(plain))->tactical);
 
     // Records survive saving, names with separators too.
-    CompanionRecord r{42, "droid_battle", "Rex|One, 100%", "assembled", 1.1, 1.2, 1, 99,
-                      {"dmod_blaster", "dmod_armor_plating"}, true};
+    CompanionRecord r{42, "droid_battle", "Rex|One, 100%", "assembled", 1.1, 1.2, 1, 99, {"dmod_blaster"}, true};
     r.mark = 6;
     r.mark_xp = 12.5;
     r.grade = ItemGrade::exceptional;
@@ -269,19 +268,23 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(built_back && built_back->extra_bay && built_back->hardened);
     CHECK(parse_samples(format_samples(std::vector<DnaSample>{a, b})).size() == 2);
 
-    // Droid modules: bays, levels, one primary function.
+    // Droid modules: one bay, its primary function (docs/COMPANIONS.md, 4).
     const CompanionTemplate& b1 = *book.companion("droid_battle");
-    const std::vector<std::string> fit{"dmod_blaster", "dmod_armor_plating"};
+    const std::vector<std::string> fit{"dmod_blaster"};
     CHECK(check_droid_modules(book, b1, fit, 50).empty());
     const std::vector<std::string> two_primaries{"dmod_blaster", "dmod_repeater"};
-    CHECK(!check_droid_modules(book, b1, two_primaries, 100).empty());
-    const std::vector<std::string> too_many{"dmod_blaster", "dmod_armor_plating", "dmod_servo_motors", "dmod_scanner"};
-    CHECK(!check_droid_modules(book, b1, too_many, 100).empty());
+    CHECK(check_droid_modules(book, b1, two_primaries, 100) == "one primary function per droid");
+    const std::vector<std::string> augment_in_bay{"dmod_blaster", "dmod_armor_plating"};
+    CHECK(check_droid_modules(book, b1, augment_in_bay, 100) ==
+          "Armor Plating is an augment now: fit it into a socket from the datapad");
     const std::vector<std::string> above{"dmod_repeater"};
     CHECK(!check_droid_modules(book, b1, above, 30).empty());
-    // An Extra Bay's fourth (one primary still).
-    const std::vector<std::string> four{"dmod_blaster", "dmod_armor_plating", "dmod_servo_motors", "dmod_scanner"};
-    CHECK(check_droid_modules(book, b1, four, 100, 1).empty());
+    // An old droid's core and utility modules become filled sockets.
+    CompanionRecord old_droid{5, "droid_battle", "Old", "assembled", 1, 1, 1, 0,
+                              {"dmod_blaster", "dmod_armor_plating", "dmod_scanner"}};
+    const auto migrated = parse_companion(format_companion(old_droid));
+    CHECK(migrated && migrated->modules == std::vector<std::string>{"dmod_blaster"} && migrated->sockets == 2 &&
+          migrated->augments == (std::vector<std::string>{"dmod_armor_plating", "dmod_scanner"}));
     CompanionRecord droid{1, "droid_battle", "B1", "assembled", 1, 1, 1, 0, {"dmod_blaster", "dmod_bacta_sprayer"}};
     const CompanionStats st0 = companion_stats(book, b1, droid);
     CHECK(near(st0.max_health, b1.health) && st0.role == CompanionRole::support && near(st0.damage, b1.damage * 1.5));
@@ -296,6 +299,41 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     droid.lean = CompanionLean::sturdy;
     const CompanionStats sturdy = companion_stats(book, b1, droid);
     CHECK(sturdy.max_health > st.max_health && sturdy.damage < st.damage && near(sturdy.speed, st.speed));
+    // Augments (docs/COMPANIONS.md, 4): sixteen sidegrades, each within the budget.
+    CHECK(book.augments().size() == 16);
+    for (const CompanionAugment& a : book.augments()) {
+        CHECK(std::abs(companion_augment_score(a)) <= companion_augment_budget);
+    }
+    CompanionRecord plated{6, "droid_battle", "Plated", "assembled", 1, 1, 1, 0, {"dmod_blaster"}};
+    plated.sockets = 3;
+    const CompanionStats bare = companion_stats(book, b1, plated);
+    CHECK(bare.spot == 0 && near(bare.ion_taken, 1) && near(bare.healing, 25));
+    plated.augments = {"dmod_armor_plating", "dmod_scanner", "caug_ion_baffles"};
+    const CompanionStats fitted = companion_stats(book, b1, plated);
+    const double socketed = 1 + 3 * augment_socket_bonus;
+    CHECK(near(fitted.max_health, bare.max_health * 1.08 * socketed, 1e-6) && near(fitted.speed, bare.speed * 0.93, 1e-6));
+    CHECK(near(fitted.damage, bare.damage * socketed * 0.94 * 0.96, 1e-6) && near(fitted.spot, 25) &&
+          near(fitted.ion_taken, 0.75) && near(fitted.healing, 25 * socketed, 1e-6));
+    // A creature's on a droid count for nothing; a creature's on a creature do.
+    plated.augments = {"caug_adrenal_graft", "", ""};
+    CHECK(near(companion_stats(book, b1, plated).attack_cooldown, bare.attack_cooldown, 1e-9));
+    const CompanionTemplate& rat_tpl = *book.companion("womp_rat");
+    CompanionRecord biter{7, "womp_rat", "Biter", "tamed", 1, 1, 1, 0, {}};
+    biter.sockets = 2;
+    const CompanionStats plain_rat = companion_stats(book, rat_tpl, biter);
+    biter.augments = {"caug_adrenal_graft", "caug_venom_sac"};
+    const CompanionStats grafted = companion_stats(book, rat_tpl, biter);
+    CHECK(near(grafted.attack_cooldown, plain_rat.attack_cooldown / 1.06, 1e-9) && grafted.damage_type == DamageType::bio);
+    // Fitting: a socket it has, of its kind; over a filled one, the old destroyed.
+    const CompanionAugment& hide = *book.augment("caug_thickened_hide");
+    CHECK(companion_augment_fit_problem(hide, rat_tpl, biter, 1).empty());
+    CHECK(companion_augment_fit_problem(hide, rat_tpl, biter, 2) == "no such socket");
+    CHECK(companion_augment_fit_problem(*book.augment("dmod_servo_motors"), rat_tpl, biter, 0) ==
+          "Servo Motors fits droids, not Biter");
+    CHECK(fit_companion_augment(biter, "caug_thickened_hide", 1) == "caug_venom_sac" && biter.augments[1] == "caug_thickened_hide");
+    CompanionRecord bare_rat{8, "womp_rat", "Bare", "tamed", 1, 1, 1, 0, {}};
+    CHECK(companion_augment_fit_problem(hide, rat_tpl, bare_rat, 0) == "Bare has no augment sockets");
+    CHECK(fit_companion_augment(bare_rat, "caug_thickened_hide", 0).empty() && bare_rat.augments.empty());
 
     // The bazaar: shop slots and fees by Merchant level; price trends.
     // Anyone's 10 listings, more with Merchant levels; a Trader's 2 points off, a Tycoon's half.
@@ -3694,6 +3732,11 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     proud.mark = 6;
     CompanionRecord young{3, "womp_rat", "Young", "tamed", 1, 1, 1, 0, {}, false};
     young.mark = 2;
+    young.sockets = 2;
+    // Augments to fit (docs/COMPANIONS.md, 4).
+    const ItemInstance graft = store.grant_item({0, rec.id, "caug_adrenal_graft"});
+    const ItemInstance sinew = store.grant_item({0, rec.id, "caug_fleet_sinew"});
+    const ItemInstance plating = store.grant_item({0, rec.id, "dmod_armor_plating"});
     std::string datapad = "1|womp_rat|Old|tamed|0.9500|1.0000|1.0000|1.0000|0||0|0|0|0\n";
     datapad += format_companion(proud) + "\n";
     datapad += format_companion(young) + "\n";
@@ -3752,12 +3795,52 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     run(0.5);
     CHECK(state->companions[2].mark == 3 && near(state->companions[2].mark_xp, 10, 1e-6));
     CHECK(client.player_status().notice == "Young is Mk III now");
+    // Out, it's stronger at once (Mk II's x1.2 to Mk III's x1.3).
+    const auto mk3 = server.companion_of(client.entity_id());
+    CHECK(mk3 && near(mk3->stats.max_health, book.companion("womp_rat")->health * 1.3, 1e-6));
     CHECK(client.specialist().companions.size() == 3 && client.specialist().companions[2].mark == 3);
     // Not out, no progress: Old's datapad record stays as it was.
     CHECK(state->companions[1].mark == 6 && state->companions[1].mark_xp == 0);
     // A battle's units: here, at once.
     server.award_companion_battle("Handler", 3, 20);
     CHECK(near(state->companions[2].mark_xp, 30, 1e-6));
+
+    // Fitting augments (docs/COMPANIONS.md, 4), from the datapad, Young out.
+    const auto fit = [&](int64_t companion, uint64_t item, uint32_t socket) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::fit_companion_augment;
+        r.amount = companion;
+        r.item_id = item;
+        r.target = socket;
+        client.specialist_request(r);
+        run(0.4);
+    };
+    const auto carried = [&](const std::string& def) {
+        for (const ItemInstance& i : store.list_items(rec.id)) {
+            if (i.def_id == def) return true;
+        }
+        return false;
+    };
+    const auto out_before = server.companion_of(client.entity_id());
+    CHECK(out_before && out_before->record == 3);
+    fit(3, plating.id, 0);
+    CHECK(client.player_status().notice == "Armor Plating fits droids, not Young" && carried("dmod_armor_plating"));
+    fit(1, graft.id, 0);
+    CHECK(client.player_status().notice == "Old has no augment sockets" && carried("caug_adrenal_graft"));
+    fit(3, graft.id, 2);
+    CHECK(client.player_status().notice == "no such socket" && carried("caug_adrenal_graft"));
+    fit(3, graft.id, 0);
+    CHECK(client.player_status().notice == "Fitted Adrenal Graft into Young." && !carried("caug_adrenal_graft"));
+    CHECK(state->companions[2].augments.size() == 2 && state->companions[2].augments[0] == "caug_adrenal_graft");
+    // Out now, it fights as fitted: quicker, and its health in proportion.
+    const auto out_after = server.companion_of(client.entity_id());
+    CHECK(out_before && out_after && near(out_after->stats.attack_cooldown, out_before->stats.attack_cooldown / 1.06, 1e-9));
+    CHECK(out_after && near(out_after->stats.max_health, out_before->stats.max_health * 0.95 * 1.025, 1e-6));
+    // Over a filled socket: the old one destroyed.
+    fit(3, sinew.id, 0);
+    CHECK(client.player_status().notice == "Fitted Fleet Sinew into Young; the Adrenal Graft in that socket is destroyed.");
+    CHECK(state->companions[2].augments[0] == "caug_fleet_sinew" && !carried("caug_fleet_sinew"));
+    CHECK(client.specialist().companions.size() == 3 && client.specialist().companions[2].augments[0] == "caug_fleet_sinew");
 }
 
 // Merchant experience from sales to other players (docs/XP_BALANCE.md,
@@ -3969,13 +4052,22 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
         run(0.4);
     };
 
-    // Every droid chassis has its schematic, at its level, with its bays;
-    // every module is an item (ModuleFor = droid) with its schematic, at its level.
+    // Every droid chassis has its schematic, at its level, with its one bay;
+    // every module is an item (ModuleFor = droid) with its schematic, at its
+    // level; every companion augment an item (ModuleFor = companion) with its
+    // crafter's schematic (docs/COMPANIONS.md, 4).
     for (const CompanionTemplate& c : book.companions()) {
         if (c.kind != CompanionKind::droid) continue;
         const SchematicDef* sch = crafting.find_schematic("sch_" + c.id);
         CHECK(sch && sch->droid == c.id && sch->profession == "droid_engineer" && sch->output_item == "companion_droid");
-        CHECK(sch && sch->required_level == c.build_level && sch->enhancement_slots == c.bays && !sch->slots.empty());
+        CHECK(sch && sch->required_level == c.build_level && sch->enhancement_slots == 1 && !sch->slots.empty());
+    }
+    for (const CompanionAugment& a : book.augments()) {
+        const ItemDef* def = catalog.find(a.id);
+        CHECK(def && def->kind == ItemKind::enhancement && def->module_for == "companion");
+        const SchematicDef* sch = crafting.find_schematic("sch_" + a.id);
+        CHECK(sch && sch->output_item == a.id && sch->required_level == a.level && sch->profession == a.profession &&
+              sch->group == "Companion Augments" && sch->droid.empty());
     }
     for (const DroidModule& m : book.modules()) {
         const ItemDef* def = catalog.find(m.id);
@@ -3987,10 +4079,9 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     for (const SchematicDef& sch : crafting.schematics()) {
         if (!sch.droid.empty()) CHECK(book.companion(sch.droid) && book.companion(sch.droid)->kind == CompanionKind::droid);
     }
-    // A probe has two bays: three modules with Extra Bay.
     const CompanionTemplate* probe = book.companion("droid_probe");
     const SchematicDef* probe_sch = crafting.find_schematic("sch_droid_probe");
-    CHECK(probe && probe->bays == 2 && probe_sch);
+    CHECK(probe && probe_sch);
     if (probe == nullptr || probe_sch == nullptr) return;
     // The modules first, crafted (at the Weapon & Droid station).
     server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {0, 0, 0}, 6.0, "weapon"}});
@@ -4019,68 +4110,66 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
         items_of("dmod_servo_motors").empty() || items_of("dmod_repeater").empty()) {
         return;
     }
-    const std::vector<uint64_t> three{items_of("dmod_blaster")[0], items_of("dmod_armor_plating")[0],
-                                      items_of("dmod_scanner")[0]};
+    const std::vector<uint64_t> blaster{items_of("dmod_blaster")[0]};
     const int64_t before = vault_total();
     // Droids are built at a Weapon & Droid station: not at another kind, nor away from one.
     server.set_crafting(&crafting, {{"Structure & Machinery Crafting Station", {0, 0, 0}, 6.0, "structure"}});
-    craft("sch_droid_probe", three);
+    craft("sch_droid_probe", blaster);
     CHECK(!droid_item() && vault_total() == before && items_of("dmod_blaster").size() == 1);
     CHECK(client.player_status().notice == "Arakyd Probe Droid is done at a Weapon & Droid Crafting Station.");
     server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {60, 0, 60}, 6.0, "weapon"}});
-    craft("sch_droid_probe", three);
+    craft("sch_droid_probe", blaster);
     CHECK(!droid_item() && vault_total() == before);
     server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {0, 0, 0}, 6.0, "weapon"}});
-    // Four modules don't fit three bays, and two primary functions don't go in one droid: nothing taken.
-    std::vector<uint64_t> four = three;
-    four.push_back(items_of("dmod_servo_motors")[0]);
-    craft("sch_droid_probe", four);
-    CHECK(!droid_item() && vault_total() == before && items_of("dmod_servo_motors").size() == 1);
-    CHECK(client.player_status().notice == "Arakyd Probe Droid has 3 bay(s), not 4");
+    // An augment doesn't go in its bay, and two primary functions don't go in one droid: nothing taken.
+    craft("sch_droid_probe", {items_of("dmod_blaster")[0], items_of("dmod_armor_plating")[0]});
+    CHECK(!droid_item() && vault_total() == before && items_of("dmod_armor_plating").size() == 1);
+    CHECK(client.player_status().notice ==
+          "Droid Augment: Armor Plating is an augment: fit it into a companion's socket from the datapad.");
     craft("sch_droid_probe", {items_of("dmod_blaster")[0], items_of("dmod_repeater")[0]});
     CHECK(!droid_item() && vault_total() == before && items_of("dmod_repeater").size() == 1);
     CHECK(client.player_status().notice == "one primary function per droid");
-    craft("sch_droid_probe", three);
+    craft("sch_droid_probe", blaster);
     const auto item = droid_item();
     CHECK(item.has_value());
     if (!item) return;
     CHECK(before - vault_total() == cost(*probe_sch));  // (Heavy Industry: 35% fewer)
-    CHECK(items_of("dmod_blaster").empty() && items_of("dmod_armor_plating").empty() && items_of("dmod_scanner").empty());
+    CHECK(items_of("dmod_blaster").empty() && items_of("dmod_armor_plating").size() == 1 && items_of("dmod_scanner").size() == 1);
     const auto built = parse_companion(carried_record(item->color_json));
-    CHECK(built && built->template_id == "droid_probe" && built->modules.size() == 3 && built->extra_bay &&
+    CHECK(built && built->template_id == "droid_probe" && built->modules == std::vector<std::string>{"dmod_blaster"} &&
           built->hardened);
     // A grade, no quality (docs/COMPANIONS.md); a new droid starts at Mk 0.
     CHECK(built && built->grade != ItemGrade::legendary && built->mark == 0 && built->health == 1);
     // (Its sockets are gear's: 0 to 3, none fitted yet.)
     CHECK(built && built->sockets >= 0 && built->sockets <= companion_max_sockets && built->augments.empty());
-    // Refit: armor plating out, servos in. The servos' item is fitted, the
-    // plating's comes back; no materials.
+    // Refit: its primary function changed, the blaster out, the repeater in.
+    // The repeater's item is fitted, the blaster's comes back; no materials.
     const int64_t before_refit = vault_total();
     const auto engineer_xp = [&] {
         const auto* p = server.professions_of(client.entity_id());
         return p ? profession_xp(*p, "droid_engineer") : 0;
     };
     const int64_t xp_before_refit = engineer_xp();
-    request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_blaster,dmod_servo_motors,dmod_scanner");
+    request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_repeater");
     // A module new to this droid: in full (440 and 220 a module since
     // crafting's x0.55, docs/XP_BALANCE.md).
     CHECK(engineer_xp() - xp_before_refit == 660);
     const auto refitted = droid_item();
     const auto again = refitted ? parse_companion(carried_record(refitted->color_json)) : std::nullopt;
     CHECK(refitted && refitted->id == item->id && again);
-    CHECK(again && std::find(again->modules.begin(), again->modules.end(), "dmod_servo_motors") != again->modules.end() &&
-          std::find(again->modules.begin(), again->modules.end(), "dmod_armor_plating") == again->modules.end());
-    CHECK(again && again->extra_bay && again->hardened && again->grade == built->grade && again->mark == built->mark);
+    CHECK(again && again->modules == std::vector<std::string>{"dmod_repeater"});
+    CHECK(again && again->hardened && again->grade == built->grade && again->mark == built->mark &&
+          again->sockets == built->sockets);
     CHECK(vault_total() == before_refit);
-    CHECK(items_of("dmod_servo_motors").empty() && items_of("dmod_armor_plating").size() == 1);
+    CHECK(items_of("dmod_repeater").empty() && items_of("dmod_blaster").size() == 1);
     // A module not carried can't be fitted.
-    request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_blaster,dmod_servo_motors,dmod_reinforced_chassis");
+    request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_stun_emitter");
     const auto unchanged = droid_item() ? parse_companion(carried_record(droid_item()->color_json)) : std::nullopt;
     CHECK(unchanged && unchanged->modules == again->modules);
-    CHECK(client.player_status().notice == "Fitting Droid Module: Reinforced Chassis takes the module: craft one first");
-    // Back and forth: the plating it was built with, then the servos again,
+    CHECK(client.player_status().notice == "Fitting Droid Module: Stun / EMP Emitter takes the module: craft one first");
+    // Back and forth: the blaster it was built with, then the repeater again,
     // each a module it has had, so the floor (docs/XP_BALANCE.md).
-    for (const char* modules : {"dmod_blaster,dmod_armor_plating,dmod_scanner", "dmod_blaster,dmod_servo_motors,dmod_scanner"}) {
+    for (const char* modules : {"dmod_blaster", "dmod_repeater"}) {
         const int64_t xp_before = engineer_xp();
         request(net::SpecialistRequest::refit_droid, "", item->id, modules);
         CHECK(engineer_xp() - xp_before == xp_floor(440) + xp_floor(220));

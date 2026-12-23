@@ -52,7 +52,9 @@ func _initialize() -> void:
 	assert(abilities.size() >= 30, "abilities: %d" % abilities.size())
 	assert(str((abilities["doc_heal_dart"] as Dictionary)["profession"]) == "doctor")
 	assert((book.get("companions", {}) as Dictionary).has("dewback"))
-	assert((book.get("modules", []) as Array).size() >= 8 and (book.get("slices", []) as Array).size() >= 7)
+	# (Droids' primary functions, and companion augments: docs/COMPANIONS.md, 4.)
+	assert((book.get("modules", []) as Array).size() >= 4 and (book.get("augments", []) as Array).size() >= 16)
+	assert((book.get("slices", []) as Array).size() >= 7)
 	assert((client.get_specialist() as Dictionary).is_empty())  # not connected
 	print("specialist book: OK")
 	_check_bar_layout()
@@ -170,14 +172,16 @@ func _initialize() -> void:
 		bench.book = book
 		bench.store = crafting
 		bench.schematics = crafting.get_schematics()
-		# A probe carried (an Extra Bay its own, a blaster fitted), a droid
-		# module and a weapon module.
+		# A probe carried (a blaster its primary function), a primary
+		# function, a droid augment (fitted from the datapad, not here) and a
+		# weapon module.
 		bench.inventory = items + [{"id": 13, "def_id": "companion_droid", "grade": 1, "custom_name": "Probe",
 				"color_json": JSON.stringify({"companion": "0|droid_probe|Probe|assembled|0.6|1|1|1|0|dmod_blaster|0|0|1|0"})},
-				{"id": 14, "def_id": "dmod_scanner", "grade": 1, "custom_name": "", "color_json": ""},
+				{"id": 14, "def_id": "dmod_stun_emitter", "grade": 1, "custom_name": "", "color_json": ""},
+				{"id": 16, "def_id": "dmod_scanner", "grade": 1, "custom_name": "", "color_json": ""},
 				{"id": 15, "def_id": "mod_heat_sink", "grade": 1, "custom_name": "", "color_json": ""}]
 		bench.catalog = crafting.get_catalog()
-		bench.perks = {"droid_engineer": PackedStringArray(["de_perk_refit", "de_perk_extra_bay"])}
+		bench.perks = {"droid_engineer": PackedStringArray(["de_perk_refit"])}
 		layer.add_child(bench)
 		bench.open_screen(str(station[0]), "Station")
 		var shown: Array = tab_ids.call(bench)
@@ -474,11 +478,12 @@ func _process(_delta: float) -> bool:
 # crafted one at a time.
 func _droid_bench(bench: Object) -> void:
 	var groups: Array = bench._groups()
-	assert(groups.has("Droids") and groups.has("Droid Modules"), "groups: %s" % [groups])
+	assert(groups.has("Droids") and groups.has("Droid Modules") and groups.has("Companion Augments"), "groups: %s" % [groups])
 	bench._on_click("sch:sch_droid_probe", Vector2.ZERO)
-	assert(bench._is_droid(bench._current_schematic()) and bench._slot_enhancements.size() == 3)
+	# One bay, its primary function (docs/COMPANIONS.md, 4).
+	assert(bench._is_droid(bench._current_schematic()) and bench._slot_enhancements.size() == 1)
 	var fits: Array = bench._enhancement_items().map(func(e: Dictionary) -> int: return int(e["inst"]["id"]))
-	assert(fits == [14], "a droid's bays take droid modules: %s" % [fits])
+	assert(fits == [14], "a droid's bay takes a primary function, not an augment: %s" % [fits])
 	var crafted: Array = []
 	bench.craft_requested.connect(func(sid: String, _r: PackedStringArray, eids: PackedInt64Array, _q: int, n: int, _m: int) -> void:
 		crafted.append([sid, Array(eids), n]))
@@ -489,18 +494,17 @@ func _droid_bench(bench: Object) -> void:
 	assert(bench._slot_enhancements[0] == 14)
 	bench._on_click("craft:5", Vector2.ZERO)
 	assert(crafted == [["sch_droid_probe", [14], 1]], "crafted: %s" % [crafted])
-	# Refit the probe carried: its blaster in its first bay, its own Extra Bay.
+	# Refit the probe carried: its blaster in its bay, swapped for the emitter.
 	bench._on_click("refitpick", Vector2.ZERO)
-	assert(bench._refit == 13 and bench._refit_extra and bench._slot_enhancements.size() == 3)
-	assert(bench._slot_enhancements[0] == "dmod_blaster" and bench._slot_enhancements[1] is int)
-	# The next bay offers the scanner (the blaster's in a bay already).
-	bench._on_click("eslot:1", Vector2.ZERO)
-	assert(bench._slot_enhancements[1] is int and bench._slot_enhancements[1] == 14, "%s" % [bench._slot_enhancements])
+	assert(bench._refit == 13 and bench._slot_enhancements.size() == 1)
+	assert(bench._slot_enhancements[0] == "dmod_blaster")
+	bench._on_click("eslot:0", Vector2.ZERO)
+	assert(bench._slot_enhancements[0] is int and bench._slot_enhancements[0] == 14, "%s" % [bench._slot_enhancements])
 	bench._on_click("craft:1", Vector2.ZERO)
-	assert(refits == [[WorkbenchScreen.REFIT, 13, "dmod_blaster,dmod_scanner"]], "refits: %s" % [refits])
-	# Back to a new droid: empty bays.
+	assert(refits == [[WorkbenchScreen.REFIT, 13, "dmod_stun_emitter"]], "refits: %s" % [refits])
+	# Back to a new droid: an empty bay.
 	bench._on_click("refitpick", Vector2.ZERO)
-	assert(bench._refit == 0 and bench._slot_enhancements == [0, 0, 0])
+	assert(bench._refit == 0 and bench._slot_enhancements == [0])
 	# A weapon takes no modules: it rolls augment sockets, and the Heat Sink
 	# carried goes in one from the inventory (docs/AUGMENTS.md).
 	bench._on_click("sch:sch_wp_rifle_dlt20a", Vector2.ZERO)

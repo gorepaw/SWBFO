@@ -2222,7 +2222,6 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         d["build_level"] = int64_t(c.build_level);
         d["health"] = c.health;
         d["damage"] = c.damage;
-        d["bays"] = int64_t(c.bays);
         d["mountable"] = c.mountable;
         d["tactical"] = c.tactical();
         d["radius"] = c.radius;
@@ -2241,6 +2240,19 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         modules.push_back(d);
     }
     out["modules"] = modules;
+    // Companion augments (docs/COMPANIONS.md, 4): what each fits and does.
+    godot::Array augments;
+    for (const core::CompanionAugment& a : book.augments()) {
+        godot::Dictionary d;
+        d["id"] = godot::String::utf8(a.id.c_str());
+        d["name"] = godot::String::utf8(a.name.c_str());
+        d["description"] = godot::String::utf8(a.description.c_str());
+        d["fits"] = godot::String::utf8(std::string(core::companion_kind_name(a.fits)).c_str());
+        d["profession"] = godot::String::utf8(a.profession.c_str());
+        d["level"] = int64_t(a.level);
+        augments.push_back(d);
+    }
+    out["augments"] = augments;
     godot::Array slices;
     for (const core::SliceDef& s : book.slices()) {
         godot::Dictionary d;

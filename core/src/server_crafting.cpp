@@ -1118,7 +1118,8 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
     plan.focus_xp_mult = focus_material_mult(plan.focus, plan.focus_scale);
     // Gear's augment sockets (docs/AUGMENTS.md): a Socket Craft's one more, sometimes.
     plan.sockets = sch->sockets && out_def != nullptr && item_takes_sockets(*out_def);
-    plan.socket_extra = plan.sockets ? std::clamp(bonus("socket_extra"), 0.0, 1.0) : 0.0;
+    // (A droid's too: Extra Bay, docs/COMPANIONS.md, 4.)
+    plan.socket_extra = plan.sockets || !sch->droid.empty() ? std::clamp(bonus("socket_extra"), 0.0, 1.0) : 0.0;
     plan.crafter = client.character;
     if (resources.size() < sch->slots.size()) {
         why = "Fill every material slot first.";
@@ -1258,6 +1259,10 @@ void GameServer::fit_augment(Client& client, uint64_t item_id, uint64_t augment_
             notify(client.entity, why);
             return;
         }
+    } else if (adef->module_for == "companion") {
+        // (docs/COMPANIONS.md, 4: a companion's, from the datapad.)
+        notify(client.entity, std::format("{} goes into a companion's socket: fit it from the datapad.", adef->display_name));
+        return;
     } else if (adef->kind != ItemKind::enhancement || adef->module_for.empty() || adef->module_for == "droid") {
         notify(client.entity, std::format("{} isn't an augment.", adef->display_name));
         return;
