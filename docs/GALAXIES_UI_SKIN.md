@@ -86,7 +86,7 @@ Added 2026-12-23, after Tier 2 shipped. First, the open world's last Battlefront
 - **Chat bubbles** → Galaxies' own (`ui_rebel_chat_bubbles`): white bubbles with dark text and a spout.
 - **The ally mark** (an ally ability's target) → Galaxies' current-action brackets and a HAM bar.
 
-Then the extras from Part 2's "Other art", each optional and each its own step: the open world's space HUD (`ui_space_hud`, `ui_space_radar*`), the radar's cut lines (`ui_radar_cuts`), and Galaxies' planet maps (`ui_map_*`) on the world map screen. Name tags over heads are 3D holograms in the world, not UI, and stay as they are.
+Then the extras from Part 2's "Other art", each optional and each its own step: the open world's space HUD (`ui_space_hud`, `ui_space_radar*`), Galaxies' radar blips (`images.blips.*`: dots, rings, waypoint, structure and corpse marks, in place of Battlefront's marker shapes), and Galaxies' planet maps (`ui_map_*`) on the world map screen. (Part 4's radar "cut lines" aren't an extra: Galaxies' ground radar layout never uses `ui_radar_cuts`.) Name tags over heads are 3D holograms in the world, not UI, and stay as they are.
 
 ## Out of scope
 
