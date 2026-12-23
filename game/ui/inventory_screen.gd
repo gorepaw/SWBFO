@@ -1063,10 +1063,12 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 		var m: Dictionary = stats.get("mods", {})
 		var lines: Array = []
 		if bool(m.get("cannons", false)):
-			lines.append(["Guns", "damage %s, fire rate %s, heat %s" % [_pct(m, "damage"), _pct(m, "fire_rate"),
-					_pct(m, "heat")]])
+			lines.append(["Guns", "damage %s, fire rate %s" % [_pct(m, "damage"), _pct(m, "fire_rate")]])
 		else:
 			lines.append(["Guns", "none fitted"])
+		var heat := ship_heat_text(m)
+		if heat != "":
+			lines.append(["Heat", heat])
 		if bool(m.get("ordnance", false)):
 			var rounds := int(m.get("rounds", 0))
 			lines.append(["Ordnance", "damage %s, reload %s%s" % [_pct(m, "ordnance_damage"), _pct(m, "ordnance_reload"),
@@ -1081,7 +1083,7 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 		lines.append(["Hull", _pct(m, "hull")])
 		# Gunner seats: a transport's turrets, the TIE Bomber's tail gun.
 		var turret_bits := []
-		for key: Array in [["turret_damage", "damage"], ["turret_fire_rate", "fire rate"], ["turret_heat", "heat"]]:
+		for key: Array in [["turret_damage", "damage"], ["turret_fire_rate", "fire rate"]]:
 			if _pct(m, key[0]) != "stock":
 				turret_bits.append("%s %s" % [key[1], _pct(m, key[0])])
 		lines.append(["Turrets", ", ".join(turret_bits) + " (gunner seats)" if not turret_bits.is_empty()
@@ -1097,11 +1099,24 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 			Vector2(x, box.end.y - 24 * u), "Left", DIM)
 
 
-# A modifier as a change from stock: "+5%", "-15%", "stock".
-func _pct(m: Dictionary, key: String) -> String:
-	var v := float(m.get(key, 1.0))
-	var d := roundi((v - 1.0) * 100.0)
+# A modifier as a change from stock: "+5%", "-15%", "stock". A part's heat
+# shows as its guns' shots before overheating, as the tooltip has it
+# (ItemTooltip.ship_stat_shown: heat 1.15, -13%).
+static func _pct(m: Dictionary, key: String) -> String:
+	var d := roundi((ItemTooltip.ship_stat_shown(m, key) - 1.0) * 100.0)
 	return "stock" if d == 0 else ("%+d%%" % d)
+
+
+# The ship view's Heat line: its guns' and turrets' shots before overheating
+# against stock ("shots before overheating: guns -13%"); "" when no guns are
+# fitted and the turrets are stock.
+static func ship_heat_text(m: Dictionary) -> String:
+	var bits := []
+	if bool(m.get("cannons", false)):
+		bits.append("guns " + _pct(m, "heat"))
+	if _pct(m, "turret_heat") != "stock":
+		bits.append("turrets " + _pct(m, "turret_heat"))
+	return "" if bits.is_empty() else "shots before overheating: " + ", ".join(bits)
 
 
 # The tab (CATEGORIES' id) an item kind is listed under; "" for none of

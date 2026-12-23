@@ -227,6 +227,17 @@ const SHIP_STATS := [["damage", "Cannon Damage", true], ["fire_rate", "Fire Rate
 		["turret_fire_rate", "Turret Fire Rate", true], ["turret_heat", "Turret Shots Before Overheating", true, true]]
 
 
+# A ship stat as shown, against stock (1.0): its heat as its guns' shots from
+# cold (1 / heat). The tooltip and the inventory's ship view both use it.
+static func ship_stat_shown(stats: Dictionary, key: String) -> float:
+	var v := float(stats.get(key, 1.0))
+	if v > 0.0:
+		for s: Array in SHIP_STATS:
+			if s[0] == key and s.size() > 3:
+				return 1.0 / v
+	return v
+
+
 static func ship_part_lines(stats: Dictionary) -> Array:
 	var lines: Array = []
 	if stats.is_empty():
@@ -237,9 +248,7 @@ static func ship_part_lines(stats: Dictionary) -> Array:
 	if int(stats.get("rounds", 0)) != 0:
 		lines.append({"text": "Ordnance Rounds: %+d a clip" % int(stats["rounds"]), "color": GOOD})
 	for s: Array in SHIP_STATS:
-		var v := float(stats.get(s[0], 1.0))
-		if s.size() > 3 and v > 0.0:
-			v = 1.0 / v
+		var v := ship_stat_shown(stats, s[0])
 		if absf(v - 1.0) > 1e-3:
 			var good: bool = (v > 1.0) == bool(s[2])
 			lines.append({"text": "%s: %+d%%" % [s[1], roundi((v - 1.0) * 100.0)], "color": GOOD if good else BAD})

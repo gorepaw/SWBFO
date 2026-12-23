@@ -6,12 +6,15 @@
 # II's clip, 6 Exceptional (grade cools it), 7 with a Heat Sink; the E-11 50;
 # Mk never moves it. A converted gun recovers in its reload time, and a Power
 # Cell's slower reload (ReloadMult 1.15) slows it as much; a Power Cell's clip
-# gives Battlefront's own heat pistol 30% more shots from cold. Needs the built
-# GDExtension.
+# gives Battlefront's own heat pistol 30% more shots from cold. A ship part's
+# heat shows as its guns' shots before overheating, the same in its tooltip and
+# the inventory's ship view (the Heavy Laser Cannon's heat 1.15: -13%). Needs
+# the built GDExtension.
 #   godot --headless --path game --script res://tests/heat_tooltip_test.gd
 extends SceneTree
 
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
+const InventoryScreen = preload("res://ui/inventory_screen.gd")
 
 var _failed := 0
 
@@ -84,6 +87,19 @@ func _initialize() -> void:
 	var pistol_slower := float(pistol_cell.get("heat_recovery", 0.0)) / maxf(0.001, float(pistol.get("heat_recovery", 0.0)))
 	_check(absf(pistol_slower - 1.15) < 0.01,
 			"wp_bf2_imp_pistol with a Power Cell recovers x%.3f as long (x1.15)" % pistol_slower)
+
+	# A ship part's heat: its tooltip and the inventory's ship view give the
+	# same shots before overheating (ships.cpp, tune_ship_gun: stock / heat).
+	for case: Array in [["ship_weapon_cannon_heavy", "-13%"], ["ship_weapon_cannon_rapid", "-17%"],
+			["ship_weapon_cannon", "stock"]]:
+		var part: Dictionary = store.ship_part_stats(case[0], 1, 1, "{}")
+		var shots := ""
+		for line: Dictionary in ItemTooltip.ship_part_lines(part):
+			if str(line.get("text", "")).begins_with("Shots Before Overheating: "):
+				shots = str(line["text"]).trim_prefix("Shots Before Overheating: ")
+		var view := InventoryScreen.ship_heat_text({"cannons": true, "heat": part.get("heat", 1.0)})
+		_check((shots if shots != "" else "stock") == case[1] and view == "shots before overheating: guns " + case[1],
+				"%s: tooltip \"%s\", ship view \"%s\" (%s)" % [case[0], shots, view, case[1]])
 
 	print("heat_tooltip_test: %s" % ("all passed" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed > 0 else 0)
