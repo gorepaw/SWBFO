@@ -3713,7 +3713,9 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                               int(std::lround(j.needed * 100)), int(j.radius), t.name),
                                   std::nullopt, 0)};
             j.quest.reward.credits = job_reward(j.kind, tier, 0);
-            j.quest.reward.experience = 1600 + 640 * tier;
+            // (15 extractions' worth at its concentration: docs/XP_BALANCE.md,
+            // Surveying; 1,600 + 640 a tier until 2026-12-22.)
+            j.quest.reward.experience = int64_t(std::llround(15.0 * (78.0 + 130.0 * j.needed)));
             offer(std::move(j));
         }
         // A wreck mission (Salvaging): a wreck out in the wilds, a gang
@@ -3770,8 +3772,15 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                                   int(j.needed)),
                              step(QuestStepKind::go_to, std::format("Bring the {} to {}", r.name, t.name), j.waypoint, j.radius)};
             j.quest.reward.credits = job_reward(j.kind, tier, 0);
-            j.quest.reward.experience = 1440 + 640 * tier;
-            offer(std::move(j));
+            // (3x what harvesting that many bodies pays: bodies of the
+            // Forager's level in the band, at their yield (harvest_remains);
+            // docs/XP_BALANCE.md, Foraging. 1,440 + 640 a tier until 2026-12-22.)
+            const int body_level = mission_at("foraging");
+            const double per_body = double(std::max(3, 4 + std::max(1, specialist_level(client, "foraging")) / 12));
+            const double bodies = std::ceil(j.needed / per_body);
+            j.quest.reward.experience =
+                int64_t(std::llround(3.0 * bodies * (60.0 + 0.15 * double(level_unit_xp(body_level)))));
+            offer(std::move(j), body_level);
         }
     } else if (t.kind == "imperial" || t.kind == "rebel") {
         // Faction missions (docs/PROFESSIONS.md): for anyone the side isn't

@@ -482,6 +482,10 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         // isn't a second way to level (docs/XP_BALANCE.md, Part 6).
         const bool floored = item_json_field(it->color_json, "crafter") == std::to_string(client.character) ||
                              !item_json_field(it->color_json, "bought").empty();
+        // 40 x (1 + Mk) x its grade (docs/XP_BALANCE.md, Salvaging: 144, junk
+        // 80, until 2026-12-22), as a Reclaimer's yield counts them.
+        const double grade_x = it->grade >= ItemGrade::exceptional ? 2.0 : it->grade == ItemGrade::fine ? 1.5 : 1.0;
+        const auto breakdown_xp = int64_t(std::llround(40.0 * double(1 + clamp_mark(it->mark)) * grade_x));
         if (!store_->remove_item(item_id)) return;
         client.items.erase(it);
         for (const std::string& m : recovered) {
@@ -498,7 +502,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         client.last_sync_tick = 0;
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
-        earn_profession_xp(client, "salvaging", floored ? xp_floor(yield.xp) : yield.xp);
+        earn_profession_xp(client, "salvaging", floored ? xp_floor(breakdown_xp) : breakdown_xp);
         std::string summary;
         for (const MaterialStack& st : yield.materials) {
             const ResourceDef* r = book.find_resource(st.resource_id);
@@ -559,7 +563,13 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    earn_profession_xp(client, prof, 112);
+    // 60 + 15% of its kill experience, the level gap at its level, so a
+    // higher creature's body teaches more (docs/XP_BALANCE.md, Foraging and
+    // Salvaging; a flat 112 until 2026-12-22).
+    const int body_level = fight_level(npc_entity);
+    int64_t kill = npc_kill_xp ? npc_kill_xp(npc_entity) : 0;
+    if (kill <= 0) kill = level_unit_xp(std::max(1, body_level));
+    earn_profession_xp(client, prof, 60 + kill * 15 / 100, false, body_level);
     notify(client.entity, std::format("{} {} from {}", salvage ? "Salvaged" : "Harvested", summary, name));
     if (salvage) salvage_treasure(client);
     quest_event(client, "harvest", salvage ? "salvage,corpse,salvaging" : "organic,corpse,foraging");
@@ -680,7 +690,9 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    const int64_t xp = std::max<int64_t>(1, int64_t(std::llround((60 + conc * 100) * tired)));
+    // (x1.3 for the new curve on 2026-12-22, docs/XP_BALANCE.md, Surveying:
+    // 60 + 100 x concentration before.)
+    const int64_t xp = std::max<int64_t>(1, int64_t(std::llround((78 + conc * 130) * tired)));
     earn_profession_xp(client, prof, xp);
     if (tired < 1.0) extra += std::format("; this ground is tiring ({}%): move on", int(std::lround(tired * 100)));
     notify(client.entity, std::format("Extracted {}x {} ({}% concentration){}", qty, res->name, int(conc * 100.0), extra));
