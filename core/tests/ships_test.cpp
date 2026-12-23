@@ -1209,9 +1209,13 @@ ShipHeatRun run_ship_gun(WeaponDef w) {
 // overheats stock still does, after at most max_heat_shots_gain (1.5) times
 // its stock shots from cold, and over a minute fires no faster than its
 // rate change allows past that (bug report 213, as an item's: combat_test's
-// test_heat_progression). A part's heat cut scales only the net heat, what a
-// shot adds beyond what the gun cools between shots; cutting the whole, a
-// fifth off a TIE's cannons left it none.
+// test_heat_progression). A part's heat divides the stock gun's shots from
+// cold whatever its fire rate, so the Heavy Laser Cannon (heat 1.15) fires
+// 85 to 90% of the stock cannon's shots from cold on every ship, and no more
+// shots a second over a minute. (Scaling the net heat, 0d1449d's rule, a
+// slower part cooled more between shots and fired more than stock from
+// cold; cutting the whole, before that, a fifth off a TIE's cannons left it
+// none.)
 void test_ship_heat() {
     const std::filesystem::path game = game_dir();
     const std::filesystem::path vehicles = game.empty() ? std::filesystem::path{} : world_ships_dir(game / "vehicles");
@@ -1239,8 +1243,8 @@ void test_ship_heat() {
     }
     const size_t catalog_parts = parts.size();
     CHECK(catalog_parts >= 4);
-    int checked = 0, endless = 0, over_cap = 0, too_fast = 0, was_endless = 0;
-    std::printf("ship heat (shots from cold / shots a second over a minute; was: cutting the whole heat):\n");
+    int checked = 0, endless = 0, over_cap = 0, too_fast = 0, was_endless = 0, heavies = 0, heavy_off = 0;
+    std::printf("ship heat (shots from cold / shots a second over a minute; was: scaling the net heat, 0d1449d):\n");
     for (const VehicleClass& base : load_world_ships(vehicles)) {
         const VehicleClass stock_class = derive_ship_class(base, quantize_ship_mods(stock_ship_mods()));
         // Its guns: the pilot's (seat 0), then each gunner's.
@@ -1278,10 +1282,12 @@ void test_ship_heat() {
                     const WeaponDef w = gun_of(derive_ship_class(base, m), at);
                     const ShipHeatRun r = run_ship_gun(w);
                     ++checked;
-                    // Before: the rate changed and the whole heat a shot cut.
+                    // Before (0d1449d): the rate changed, then the net heat scaled.
                     WeaponDef was = stock_gun;
+                    was.heat_shots_cap = stock.cold * max_heat_shots_gain;
                     was.shot_delay /= std::max(0.1, at.first == 0 ? m.fire_rate : m.turret_fire_rate);
-                    was.heat_per_shot *= at.first == 0 ? m.heat : m.turret_heat;
+                    enforce_heat_cap(was);
+                    was.heat_per_shot = scaled_heat_per_shot(was, at.first == 0 ? m.heat : m.turret_heat, true);
                     const ShipHeatRun before = run_ship_gun(was);
                     // Never overheating but firing no faster than the stock gun
                     // overheating (so slow it cools a whole overheat between
@@ -1296,6 +1302,18 @@ void test_ship_heat() {
                         const auto shots = [](const ShipHeatRun& x) { return x.cold == 0 ? std::string("-") : std::to_string(x.cold); };
                         standard += std::format(" | {} {}/{:.2f} (was {}/{:.2f})", part.id, shots(r), r.sustained, shots(before),
                                                 before.sustained);
+                    }
+                    if (part.id == "ship_weapon_cannon_heavy" && grade == ItemGrade::standard) {
+                        // Heavier hits, paid for in shots: 85 to 90% of stock's
+                        // from cold (a gun that overheats in a shot or two can't
+                        // drop one), and no more a second over a minute.
+                        const double share = double(r.cold) / stock.cold;
+                        const bool off = r.cold == 0 || r.sustained > stock.sustained + 1e-9 ||
+                                         (stock.cold >= 5 ? share < 0.85 || share > 0.90 : r.cold > stock.cold);
+                        ++heavies;
+                        heavy_off += off;
+                        if (off) std::printf("  HEAVY OFF: %s %d/%.2f of stock %d/%.2f\n", base.name.c_str(), r.cold, r.sustained,
+                                             stock.cold, stock.sustained);
                     }
                     if (!stops) {
                         ++endless;
@@ -1319,9 +1337,11 @@ void test_ship_heat() {
                         worst_rate.sustained, was_cold.c_str(), over || fast ? "  <-- over" : "");
         }
     }
-    std::printf("ship heat: %d builds, %d endless (%d cutting the whole heat), %d over the shots cap, %d too fast sustained\n",
-                checked, endless, was_endless, over_cap, too_fast);
+    std::printf("ship heat: %d builds, %d endless (%d scaling the net heat), %d over the shots cap, %d too fast sustained; "
+                "Heavy Laser Cannon on %d guns, %d off 85-90%% of stock's shots from cold\n",
+                checked, endless, was_endless, over_cap, too_fast, heavies, heavy_off);
     CHECK(checked > 100 && endless == 0 && over_cap == 0 && too_fast == 0);
+    CHECK(heavies >= 8 && heavy_off == 0);
 }
 
 // Bug report 46: a starship's least speed is half Battlefront's, at most 15

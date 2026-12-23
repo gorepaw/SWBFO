@@ -2544,9 +2544,11 @@ void test_heat_progression() {
 // heat is its overheat, so the Quick-Release Power Cell slice (Reload 0.8,
 // a Master Slicer's 0.7), a Power Cell module (ReloadMult 1.15) and Last
 // Stand's moment (reload x0.8) change how fast it cools. It fires as many
-// shots from cold (a Power Cell's clip still adds to a converted gun's),
-// clears an overheat in that much of the time, and keeps up more over a
-// minute, within the heat caps (Last Stand on top while it lasts).
+// shots from cold, clears an overheat in that much of the time, and keeps
+// up more over a minute, within the heat caps (Last Stand on top while it
+// lasts). A Power Cell's clip (x1.3) gives any gun on heat 30% more shots
+// from cold, a converted one's clip or Battlefront's own heat guns' (a
+// pistol's 9 to 12), within the shots cap.
 void test_heat_recovery() {
     if (!std::filesystem::exists("game/items/swg_catalog.ini")) {
         std::printf("heat recovery: run from the repo root\n");
@@ -2615,12 +2617,14 @@ void test_heat_recovery() {
             CHECK(r.cold == p.cold && r.sustained > p.sustained);
             CHECK(r.lockout < p.lockout && r.lockout <= int(std::ceil(p.lockout * 0.8)) + 1);
         }
-        // A Power Cell's slower reload: an overheat takes 15% longer to clear.
+        // A Power Cell: 30% more shots from cold (within the cap), and its
+        // slower reload: an overheat takes 15% longer to clear.
         if (const std::optional<WeaponDef> cell = build(id, "mod_power_cell")) {
             const HeatRun r = run_heat(*cell);
+            const int more = std::min(int(std::lround(p.cold * 1.3)), int(std::floor(plain->heat_shots_cap)));
             std::printf(" | %3d %4.2fs %5.2f/s", r.cold, heat_recovery_time(*cell), r.sustained);
             CHECK(std::abs(heat_recovery_time(*cell) / recovery - 1.15) < 0.005);
-            CHECK(r.cold >= p.cold);
+            CHECK(r.cold >= std::max(p.cold, more - 1) && r.cold <= std::max(p.cold, more) + 1);
         }
         std::printf("\n");
     }

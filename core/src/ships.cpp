@@ -53,17 +53,27 @@ void combine(ShipMods& into, const ShipMods& part) {
     into.ordnance = into.ordnance || part.ordnance;
 }
 
-// A ship gun's fire rate and heat from its parts, by an item's rules (bug
-// report 213, loadout.h): its rate first, then a heat change scales only the
-// heat it builds beyond what it cools between shots, and however cooled it
-// fires at most max_heat_shots_gain times the stock gun's shots from cold
-// before it overheats (a slower rate cools more between shots too).
+// A ship gun's fire rate and heat from its parts (bug report 213): a part's
+// heat divides the stock gun's shots from cold, whatever its fire rate, as an
+// item's HeatMult divides a converted gun's clip (heat 1.15: 87% as many),
+// and however cooled it fires at most max_heat_shots_gain times the stock
+// gun's shots from cold before it overheats. (Scaling the net heat, as
+// 0d1449d did, a slower part cooled more between shots and fired more from
+// cold than stock, by how much differing ship to ship.) A gun that never
+// overheats firing non-stop has its heat scaled whole; the stock part
+// leaves the gun as Battlefront II has it.
 void tune_ship_gun(WeaponDef& gun, double fire_rate, double heat) {
     const double stock_shots = heat_shots_exact(gun);
     gun.heat_shots_cap = stock_shots > 0 ? stock_shots * max_heat_shots_gain : 0;
+    if (fire_rate == 1 && heat == 1) return;
     gun.shot_delay /= std::max(0.1, fire_rate);
+    if (stock_shots > 0) {
+        const double shots = std::max(1.0, std::round(stock_shots / std::max(0.01, heat)));
+        gun.heat_per_shot = heat_for_shots(gun, std::min(shots, gun.heat_shots_cap));
+    } else {
+        gun.heat_per_shot = scaled_heat_per_shot(gun, heat, true);
+    }
     enforce_heat_cap(gun);
-    gun.heat_per_shot = scaled_heat_per_shot(gun, heat, true);
 }
 
 std::string clean_name(std::string_view name, int slot) {

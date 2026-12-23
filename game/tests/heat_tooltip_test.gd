@@ -5,7 +5,8 @@
 # not its heat per shot: the Geonosian Drill (a shotgun) 5 as Battlefront
 # II's clip, 6 Exceptional (grade cools it), 7 with a Heat Sink; the E-11 50;
 # Mk never moves it. A converted gun recovers in its reload time, and a Power
-# Cell's slower reload (ReloadMult 1.15) slows it as much. Needs the built
+# Cell's slower reload (ReloadMult 1.15) slows it as much; a Power Cell's clip
+# gives Battlefront's own heat pistol 30% more shots from cold. Needs the built
 # GDExtension.
 #   godot --headless --path game --script res://tests/heat_tooltip_test.gd
 extends SceneTree
@@ -73,6 +74,16 @@ func _initialize() -> void:
 				"%s recovers in its reload time (%.2f s; reload %.2f s)" % [id, recovery, reload])
 		var slower := float(cell.get("heat_recovery", 0.0)) / maxf(0.001, recovery)
 		_check(absf(slower - 1.15) < 0.01, "%s with a Power Cell recovers x%.3f as long (x1.15)" % [id, slower])
+
+	# Battlefront II's own heat pistol: a Power Cell's clip gives it 30% more
+	# shots from cold too (9 to 12), and its slower reload 15% longer to clear.
+	var pistol: Dictionary = store.resolve_item_stats("wp_bf2_imp_pistol", 1, 1, "{}")
+	var pistol_cell: Dictionary = store.resolve_item_stats("wp_bf2_imp_pistol", 1, 1, "{\"mods\":\"mod_power_cell\"}")
+	_check(int(pistol_cell.get("heat_shots", -1)) == 12,
+			"wp_bf2_imp_pistol with a Power Cell: 12 shots from cold (got %d)" % int(pistol_cell.get("heat_shots", -1)))
+	var pistol_slower := float(pistol_cell.get("heat_recovery", 0.0)) / maxf(0.001, float(pistol.get("heat_recovery", 0.0)))
+	_check(absf(pistol_slower - 1.15) < 0.01,
+			"wp_bf2_imp_pistol with a Power Cell recovers x%.3f as long (x1.15)" % pistol_slower)
 
 	print("heat_tooltip_test: %s" % ("all passed" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed > 0 else 0)

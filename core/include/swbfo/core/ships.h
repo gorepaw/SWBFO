@@ -90,8 +90,9 @@ inline ShipMods quantize_ship_mods(const ShipMods& mods) { return unpack_ship_mo
 // A chassis's class with its parts' modifiers (docs/SHIPS.md, Derived
 // classes): hull, speeds, turning, boost and energy scaled; its shield set;
 // its guns and second weapon kept (scaled) only if fitted. A gun's heat
-// change works as an item's (loadout.h, Heat): on its net heat, and never
-// past max_heat_shots_gain times its stock shots from cold.
+// change divides its stock shots from cold, whatever its fire rate (as an
+// item's HeatMult a converted gun's clip), never past max_heat_shots_gain
+// times them.
 VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& mods);
 
 // A space hangar's plan (docs/SHIPS.md, Part 4), the same on the server and

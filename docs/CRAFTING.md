@@ -220,7 +220,7 @@ A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its g
 |---|---|---|---|
 | Precision Barrel | ranged weapons | spread x0.85, rate of fire x0.94 | Weaponsmith |
 | Heat Sink | ranged weapons | net heat a shot x0.8 (25% more shots before it overheats, within the 1.5x cap: WEAPONS.md, Heat), damage x0.935 | Weaponsmith |
-| Extended Power Cell | ranged weapons | clip x1.3 (a rifle, carbine, sniper rifle or shotgun on heat: 30% more shots before it overheats), reload x1.15 (a gun on heat: an overheat takes 15% longer to clear, WEAPONS.md, Heat), damage x0.98 | Weaponsmith |
+| Extended Power Cell | ranged weapons | clip x1.3 (a gun on heat: 30% more shots before it overheats, within the 1.5x cap), reload x1.15 (a gun on heat: an overheat takes 15% longer to clear, WEAPONS.md, Heat), damage x0.98 | Weaponsmith |
 | Weighted Blade | melee weapons | damage x1.05, swings x0.95 | Weaponsmith |
 | Balanced Hilt | melee weapons | swings x1.05, damage x0.95 | Weaponsmith (15) |
 | Honed Edge | melee weapons | critical chance +8 points, damage x0.96 | Weaponsmith (25) |

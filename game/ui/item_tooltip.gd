@@ -216,13 +216,15 @@ static func format_modifier(m: Dictionary) -> String:
 
 
 # A ship part's modifiers (SwbfoCharacterStore.ship_part_stats, at its grade
-# and Mk), each against a stock ship's: [stat, label, more is better].
+# and Mk), each against a stock ship's: [stat, label, more is better, shown
+# as its inverse]. A part's heat divides its guns' shots from cold (ships.cpp,
+# tune_ship_gun), so it shows as those shots: heat 1.15, -13%.
 const SHIP_STATS := [["damage", "Cannon Damage", true], ["fire_rate", "Fire Rate", true],
-		["heat", "Heat / Shot", false], ["ordnance_damage", "Ordnance Damage", true],
+		["heat", "Shots Before Overheating", true, true], ["ordnance_damage", "Ordnance Damage", true],
 		["ordnance_reload", "Ordnance Reload Time", false], ["speed", "Top Speed", true], ["turn", "Turning", true],
 		["boost", "Boost Speed", true], ["energy", "Energy Regained", true], ["hull", "Hull", true],
 		["shield_recharge", "Shield Recharge", true], ["turret_damage", "Turret Damage", true],
-		["turret_fire_rate", "Turret Fire Rate", true], ["turret_heat", "Turret Heat / Shot", false]]
+		["turret_fire_rate", "Turret Fire Rate", true], ["turret_heat", "Turret Shots Before Overheating", true, true]]
 
 
 static func ship_part_lines(stats: Dictionary) -> Array:
@@ -236,6 +238,8 @@ static func ship_part_lines(stats: Dictionary) -> Array:
 		lines.append({"text": "Ordnance Rounds: %+d a clip" % int(stats["rounds"]), "color": GOOD})
 	for s: Array in SHIP_STATS:
 		var v := float(stats.get(s[0], 1.0))
+		if s.size() > 3 and v > 0.0:
+			v = 1.0 / v
 		if absf(v - 1.0) > 1e-3:
 			var good: bool = (v > 1.0) == bool(s[2])
 			lines.append({"text": "%s: %+d%%" % [s[1], roundi((v - 1.0) * 100.0)], "color": GOOD if good else BAD})

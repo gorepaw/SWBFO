@@ -985,9 +985,18 @@ const std::array knobs{
              if (w.projectile == Projectile::melee) w.melee_range *= v;
              w.damage_transition_delay *= v;
          }},
+    // Its clip; on a gun on heat in Battlefront II too (a pistol, a beam), as
+    // many times its shots from cold, as a converted gun's clip gives it
+    // (within its heat_shots_cap).
     Knob{"ClipMult", "Clip", &ItemDef::clip_mult, Combine::multiply, 1, 0.15, true,
          [](WeaponDef& w, double v) {
-             if (w.rounds_per_clip > 0) w.rounds_per_clip = std::max(1, int(std::lround(w.rounds_per_clip * v)));
+             if (w.rounds_per_clip > 0) {
+                 w.rounds_per_clip = std::max(1, int(std::lround(w.rounds_per_clip * v)));
+             } else if (const double shots = w.heat_per_shot > 0 ? heat_shots_exact(w) : 0; shots > 0) {
+                 const double more = std::max(1.0, std::round(shots * v));
+                 w.heat_per_shot = heat_for_shots(w, w.heat_shots_cap > 0 ? std::min(more, w.heat_shots_cap) : more);
+                 enforce_heat_cap(w);
+             }
          }},
     // Its reload time; on a gun on heat, how fast it cools (loadout.h,
     // apply_heat_recovery). A gun converted to heat is still on its clip
