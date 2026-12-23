@@ -189,17 +189,23 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(tame_chance(ronto, 30, true, 0.1) == 0);
     CHECK(tame_chance(rat, 1, false, 1) > 0.3 && tame_chance(rat, 1, true, 0.2) > tame_chance(rat, 1, false, 1));
 
-    // Eggs: traits from samples; a second creature's DNA makes it hardier.
+    // Eggs: grade and sockets from samples; a second creature's DNA makes it hardier.
     const DnaSample a{1, "womp_rat", 0.8};
     const DnaSample b{2, "bantha", 0.6};
     const CompanionRecord plain = engineer_egg(a, nullptr, 50, 7);
     const CompanionRecord spliced = engineer_egg(a, &b, 50, 7);
+    // (A middling roll: at 0.8 Fine is the likeliest, and no sockets.)
     CHECK(plain.template_id == "womp_rat" && plain.origin == "hatched" && plain.grade == ItemGrade::fine);
+    CHECK(plain.sockets == 0 && plain.lean == CompanionLean::balanced);
     CHECK(spliced.health > plain.health && plain.health == 1 && plain.mark == 0);
     CHECK(dna_quality(100, 1) > dna_quality(1, 1) && dna_quality(1, 0) >= 0.2);
-    // A Master Geneticist's better; Hybrid Vigor's spliced egg hardier and harder-hitting still.
-    CHECK(engineer_egg(a, nullptr, 50, 7, 0.1).grade == ItemGrade::exceptional);
-    const CompanionRecord vigor = engineer_egg(a, &b, 50, 7, 0, 0.1);
+    // The best rolls: Exceptional, three sockets; the worst, Flawed and none.
+    const CompanionRecord lucky = engineer_egg(a, nullptr, 50, 7, {0.0, 0.0, 0.99});
+    CHECK(lucky.grade == ItemGrade::exceptional && lucky.sockets == 3 && lucky.lean == CompanionLean::swift);
+    const CompanionRecord unlucky = engineer_egg(a, nullptr, 50, 7, {0.9999, 0.9999, 0.3});
+    CHECK(unlucky.grade == ItemGrade::flawed && unlucky.sockets == 0 && unlucky.lean == CompanionLean::sturdy);
+    // Hybrid Vigor's spliced egg hardier and harder-hitting still.
+    const CompanionRecord vigor = engineer_egg(a, &b, 50, 7, {}, 1.0, 0.1);
     CHECK(vigor.health > spliced.health && vigor.damage > spliced.damage);
     CompanionRecord bred = plain;
     bred.tactical = true;
@@ -3629,6 +3635,54 @@ void test_mount_training(const SpecialistBook& book, const ProfessionBook& profe
 
 // docs/COMPANIONS.md: a companion saved before Mks takes its owner's
 // handling level's Mk on login, and one above its owner's Mk is refused.
+// docs/COMPANIONS.md, Phase 3: where grades and sockets come from.
+void test_companion_sources(const SpecialistBook& book) {
+    const auto sums_to_one = [](const auto& odds) {
+        double t = 0;
+        for (const double v : odds) t += v;
+        return near(t, 1, 1e-9);
+    };
+    // Tamed, as a drop; Beast Master a step up.
+    const CompanionGradeOdds wild = tamed_grade_odds(false, false);
+    CHECK(sums_to_one(wild) && near(wild[0], 0.25) && near(wild[3], 0.02));
+    CHECK(near(tamed_grade_odds(false, true)[3], 0.04) && near(tamed_grade_odds(true, false)[0], 0) &&
+          near(tamed_grade_odds(true, true)[3], 0.2) && sums_to_one(tamed_grade_odds(true, true)));
+    // Sockets: a wild tame at loot odds (5 / 2.5 / 0.5%), a Beast Master's a plain craft's (10 / 5 / 1%).
+    const auto wild_sockets = tamed_socket_odds(false, false);
+    CHECK(near(wild_sockets[1], 0.05, 1e-9) && near(wild_sockets[2], 0.025, 1e-9) && near(wild_sockets[3], 0.005, 1e-9));
+    const auto bm_sockets = tamed_socket_odds(false, true);
+    CHECK(near(bm_sockets[1], 0.10, 1e-9) && near(bm_sockets[3], 0.01, 1e-9) && sums_to_one(bm_sockets));
+    // Eggs: the sample's quality the main thing. The doc's table, pinned.
+    const CompanionGradeOdds low = egg_grade_odds(0.3, 10);
+    const CompanionGradeOdds mid = egg_grade_odds(0.6, 50);
+    const CompanionGradeOdds high = egg_grade_odds(0.95, 100);
+    CHECK(sums_to_one(low) && sums_to_one(mid) && sums_to_one(high));
+    CHECK(near(low[0], 0.319, 1e-3) && near(low[1], 0.525, 1e-3) && near(low[2], 0.146, 1e-3) && near(low[3], 0.0102, 1e-4));
+    CHECK(near(mid[0], 0.109, 1e-3) && near(mid[1], 0.492, 1e-3) && near(mid[2], 0.377, 1e-3) && near(mid[3], 0.0231, 1e-4));
+    CHECK(near(high[0], 0.034, 1e-3) && near(high[1], 0.340, 1e-3) && near(high[2], 0.580, 1e-3) &&
+          near(high[3], 0.0465, 1e-4) && near(egg_grade_odds(0.95, 100, 2)[3], 0.093, 1e-3));
+    // (The level moves the bell, not Exceptional.)
+    CHECK(egg_grade_odds(0.5, 100)[2] > egg_grade_odds(0.5, 1)[2] && near(egg_grade_odds(0.5, 100)[3], egg_grade_odds(0.5, 1)[3]));
+    // Sockets: a master's best sample 9 / 21.5 / 17.7%.
+    const auto best = egg_socket_odds(0.95);
+    CHECK(near(best[1], 0.091, 2e-3) && near(best[2], 0.215, 2e-3) && near(best[3], 0.177, 2e-3));
+    CHECK(egg_socket_odds(0.3)[3] < 0.025 && sums_to_one(egg_socket_odds(0.3)));
+    CHECK(near(egg_sample_quality(DnaSample{1, "a", 0.8}, nullptr), 0.8));
+    const DnaSample sb{2, "b", 0.3};
+    CHECK(near(egg_sample_quality(DnaSample{1, "a", 0.8}, &sb), 0.6));
+    // Rolls: the best on the lowest.
+    CHECK(roll_companion_grade(wild, 0.0) == ItemGrade::exceptional && roll_companion_grade(wild, 0.05) == ItemGrade::fine &&
+          roll_companion_grade(wild, 0.5) == ItemGrade::standard && roll_companion_grade(wild, 0.9) == ItemGrade::flawed);
+    CHECK(roll_companion_lean(0) == CompanionLean::balanced && roll_companion_lean(1) == CompanionLean::swift);
+    // A spliced egg leans toward the second creature.
+    const CompanionTemplate& rat = *book.companion("womp_rat");
+    const CompanionTemplate& bantha = *book.companion("bantha");
+    CHECK(spliced_lean(rat, bantha, 0) == CompanionLean::sturdy);
+    CHECK(spliced_lean(rat, rat, 0.99) == CompanionLean::swift);  // (nothing to lean toward: rolled)
+    CHECK(companion_sockets_note(0).empty() && companion_sockets_note(1) == ", 1 socket" &&
+          companion_sockets_note(2) == ", 2 sockets");
+}
+
 void test_companion_marks(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
@@ -3997,7 +4051,8 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
           built->hardened);
     // A grade, no quality (docs/COMPANIONS.md); a new droid starts at Mk 0.
     CHECK(built && built->grade != ItemGrade::legendary && built->mark == 0 && built->health == 1);
-    CHECK(near(droid_quality(1.0, 100), 1.0) && near(droid_quality(0.5, 50), 0.5));
+    // (Its sockets are gear's: 0 to 3, none fitted yet.)
+    CHECK(built && built->sockets >= 0 && built->sockets <= companion_max_sockets && built->augments.empty());
     // Refit: armor plating out, servos in. The servos' item is fitted, the
     // plating's comes back; no materials.
     const int64_t before_refit = vault_total();
@@ -5051,6 +5106,7 @@ int main() {
     test_merchant(book, professions, catalog);
     test_trade_xp(catalog);
     test_mount_training(book, professions, catalog);
+    test_companion_sources(book);
     test_companion_marks(book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);

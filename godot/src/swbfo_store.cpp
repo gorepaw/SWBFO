@@ -10,6 +10,7 @@
 #include "swbfo/core/name_rules.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/ships.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/species.h"
 
 namespace swbfo::godot_bindings {
@@ -869,6 +870,25 @@ godot::Dictionary SwbfoCharacterStore::preview_craft(const godot::String& schema
     return out;
 }
 
+godot::Dictionary SwbfoCharacterStore::preview_egg(double quality_a, double quality_b, int64_t bio_level,
+                                                 bool gene_splicer, bool master_geneticist) {
+    // As the server engineers it (server_specialists.cpp, engineer_egg).
+    core::DnaSample a{0, {}, quality_a};
+    core::DnaSample b{0, {}, quality_b};
+    if (quality_b >= 0 && gene_splicer) a.quality = b.quality = std::max(quality_a, quality_b);
+    const double s = core::egg_sample_quality(a, quality_b >= 0 ? &b : nullptr);
+    const core::CompanionGradeOdds odds = core::egg_grade_odds(s, int(bio_level), master_geneticist ? 2.0 : 1.0);
+    godot::Dictionary out;
+    out["flawed"] = odds[0];
+    out["standard"] = odds[1];
+    out["fine"] = odds[2];
+    out["exceptional"] = odds[3];
+    godot::PackedFloat64Array sockets;
+    for (const double v : core::egg_socket_odds(s)) sockets.push_back(v);
+    out["socket_odds"] = sockets;
+    return out;
+}
+
 double SwbfoCharacterStore::perk_bonus(const godot::PackedStringArray& perks, const godot::String& key) const {
     std::vector<std::string> known;
     for (int i = 0; i < perks.size(); ++i) known.push_back(to_std(perks[i]));
@@ -1381,6 +1401,10 @@ void SwbfoCharacterStore::_bind_methods() {
                                   "perks"),
                          &SwbfoCharacterStore::preview_craft, DEFVAL(godot::PackedStringArray()));
     ClassDB::bind_method(D_METHOD("perk_bonus", "perks", "key"), &SwbfoCharacterStore::perk_bonus);
+    ClassDB::bind_static_method("SwbfoCharacterStore",
+                                D_METHOD("preview_egg", "quality_a", "quality_b", "bio_level", "gene_splicer",
+                                         "master_geneticist"),
+                                &SwbfoCharacterStore::preview_egg);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("get_species_list"),
                                 &SwbfoCharacterStore::get_species_list);
 }

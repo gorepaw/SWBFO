@@ -548,9 +548,11 @@ CraftPreview CraftingBook::preview_craft(const SchematicDef& schematic, std::spa
     CraftPreview out;
     out.material_score = weight_total > 0.0 ? weighted_sum / weight_total : 0.5;
     out.material_mult = focus_material_mult(focus_pct, focus_scale);
+    // Gear, and a droid (docs/COMPANIONS.md, 2: its grade and sockets are gear's).
+    const bool gear = schematic.sockets || !schematic.droid.empty();
     out.odds = grade_odds(out.material_score, crafter_level, enhancement_count, focus_pct, grade_bonus, exceptional_mult,
-                          schematic.sockets);
-    if (schematic.sockets) out.sockets = socket_odds(focus_pct, socket_extra);
+                          gear);
+    if (gear) out.sockets = socket_odds(focus_pct, socket_extra);
     return out;
 }
 

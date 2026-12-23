@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "swbfo/core/crafting.h"
 #include "swbfo/core/ships.h"
 
 namespace swbfo::core {
@@ -660,9 +661,67 @@ std::string check_droid_modules(const SpecialistBook& book, const CompanionTempl
     return {};
 }
 
-double droid_quality(double material_score, int engineer_level) {
-    return std::clamp(std::clamp(material_score, 0.0, 1.0) * 0.7 + std::clamp(engineer_level, 0, profession_max_level) * 0.003,
-                      0.0, 1.0);
+CompanionGradeOdds tamed_grade_odds(bool elite, bool beast_master) {
+    if (elite) return beast_master ? CompanionGradeOdds{0, 0.35, 0.45, 0.2} : CompanionGradeOdds{0, 0.4, 0.5, 0.1};
+    return beast_master ? CompanionGradeOdds{0.1, 0.55, 0.31, 0.04} : CompanionGradeOdds{0.25, 0.55, 0.18, 0.02};
+}
+
+std::array<double, 4> tamed_socket_odds(bool elite, bool beast_master) {
+    return socket_odds(0, 0.0, elite || beast_master ? 1.0 : loot_socket_share);
+}
+
+double egg_sample_quality(const DnaSample& a, const DnaSample* b) {
+    return std::clamp(b ? a.quality * 0.6 + b->quality * 0.4 : a.quality, 0.0, 1.0);
+}
+
+CompanionGradeOdds egg_grade_odds(double sample_quality, int bio_level, double exceptional_mult) {
+    const double s = std::clamp(sample_quality, 0.0, 1.0);
+    const double m = 1 + 9 * s * s;
+    const double ex = std::min(gear_exceptional_most, (gear_exceptional_base + gear_exceptional_step * s) *
+                                                          std::sqrt(m) * std::max(1.0, exceptional_mult));
+    // Gear's bell (CraftingBook::grade_odds) over Flawed, Standard and Fine.
+    const double center =
+        std::min(gear_center_cap, 0.3 + 1.5 * s + 0.3 * std::clamp(bio_level, 0, profession_max_level) / 100.0);
+    constexpr double spread = 0.75;
+    std::array<double, 3> w{};
+    double total = 0;
+    for (size_t k = 0; k < w.size(); ++k) {
+        const double d = double(k) - center;
+        w[k] = std::exp(-d * d / (2 * spread * spread));
+        total += w[k];
+    }
+    return {w[0] / total * (1 - ex), w[1] / total * (1 - ex), w[2] / total * (1 - ex), ex};
+}
+
+std::array<double, 4> egg_socket_odds(double sample_quality) {
+    // (socket_odds' m = 1 + 9 x focus: focus s².)
+    const double s = std::clamp(sample_quality, 0.0, 1.0);
+    return socket_odds(int(std::lround(100 * s * s)));
+}
+
+ItemGrade roll_companion_grade(const CompanionGradeOdds& odds, double unit_roll) {
+    const double r = std::clamp(unit_roll, 0.0, 0.999999);
+    if (r < odds[3]) return ItemGrade::exceptional;
+    if (r < odds[3] + odds[2]) return ItemGrade::fine;
+    if (r < odds[3] + odds[2] + odds[1]) return ItemGrade::standard;
+    return ItemGrade::flawed;
+}
+
+std::string companion_sockets_note(int sockets) {
+    return sockets <= 0 ? std::string() : std::format(", {} socket{}", sockets, sockets == 1 ? "" : "s");
+}
+
+CompanionLean roll_companion_lean(double unit_roll) {
+    return CompanionLean(std::clamp(int(std::clamp(unit_roll, 0.0, 1.0) * companion_lean_count), 0, companion_lean_count - 1));
+}
+
+CompanionLean spliced_lean(const CompanionTemplate& first, const CompanionTemplate& second, double unit_roll) {
+    if (second.health > first.health) return CompanionLean::sturdy;
+    if (second.damage / std::max(0.1, second.attack_cooldown) > first.damage / std::max(0.1, first.attack_cooldown)) {
+        return CompanionLean::fierce;
+    }
+    if (second.speed > first.speed) return CompanionLean::swift;
+    return roll_companion_lean(unit_roll);
 }
 
 int tameable_tier(int level) {
@@ -686,15 +745,16 @@ double dna_quality(int bio_level, double luck) {
 }
 
 CompanionRecord engineer_egg(const DnaSample& a, const DnaSample* b, int bio_level, uint16_t colors,
-                             double quality_bonus, double hybrid_bonus) {
+                             const CompanionRolls& rolls, double exceptional_mult, double hybrid_bonus) {
     CompanionRecord r;
     r.template_id = a.template_id;
     r.origin = "hatched";
-    double q = b ? a.quality * 0.6 + b->quality * 0.4 : a.quality;
-    q = std::clamp(q + std::clamp(bio_level, 0, profession_max_level) * 0.001 + std::max(0.0, quality_bonus), 0.0, 1.0);
-    // (docs/COMPANIONS.md: its quality is its grade now; the sample-driven
-    // odds come with the egg rework.)
-    r.grade = companion_grade_from_quality(q);
+    // docs/COMPANIONS.md, 2 and 4: its samples' quality is the main thing
+    // behind its grade and sockets.
+    const double s = egg_sample_quality(a, b);
+    r.grade = roll_companion_grade(egg_grade_odds(s, bio_level, exceptional_mult), rolls.grade);
+    r.sockets = roll_sockets(egg_socket_odds(s), rolls.sockets);
+    r.lean = roll_companion_lean(rolls.lean);
     if (b && b->template_id != a.template_id) {
         // Another creature's DNA spliced in: hardier, a little slower.
         r.health = 1.1 + std::max(0.0, hybrid_bonus);

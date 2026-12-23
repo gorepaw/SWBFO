@@ -1110,7 +1110,8 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
         }
     }
     // Focus buys a better grade, so it costs nothing on what has none.
-    plan.graded = out_def != nullptr && item_takes_grade(*out_def) && !out_def->grade;
+    // (A droid's grade and sockets are gear's: docs/COMPANIONS.md, 2.)
+    plan.graded = (out_def != nullptr && item_takes_grade(*out_def) && !out_def->grade) || !sch->droid.empty();
     plan.focus = plan.graded ? std::clamp(focus_asked, 0, 100) : 0;
     const double per_mark = std::max(0.0, mark_material_step - bonus("mark_cost"));
     plan.focus_scale = std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0);  // a Focused Experimentation's

@@ -376,8 +376,11 @@ static func _craft_amount(amount: int, mark: int, focus: int, per_mark: float = 
 
 
 # The focus a craft uses: none for an output without a grade to better (the
-# server ignores it there too).
+# server ignores it there too). A new droid's grade and sockets are gear's
+# (docs/COMPANIONS.md, 2); a refit makes nothing.
 func _focus(sch: Dictionary) -> int:
+	if _is_droid(sch):
+		return _exp_quality_pct if _refit == 0 else 0
 	var output: Dictionary = _cat_by_id.get(str(sch.get("output_item", "")), {})
 	return _exp_quality_pct if bool(output.get("graded", false)) and int(output.get("grade", -1)) < 0 else 0
 
@@ -497,13 +500,6 @@ func _droid_module(id: String) -> Dictionary:
 		if str(m.get("id", "")) == id:
 			return m
 	return {}
-
-
-# A droid's quality (core droid_quality, and Precision Assembly's and
-# Masterwork Droids' droid_quality), 0..1, from its materials' score.
-func _droid_quality(material_score: float, level: int) -> float:
-	return clampf(clampf(material_score, 0.0, 1.0) * 0.7 + clampi(level, 0, 100) * 0.003
-			+ _bonus("droid_engineer", "droid_quality"), 0.0, 1.0)
 
 
 # What's in an enhancement slot: [name, description] (a module item's, or
@@ -835,7 +831,8 @@ func _paint_workbench(rect: Rect2) -> void:
 		if eid is int and int(eid) > 0:
 			enh_count += 1
 	var output_def: Dictionary = _cat_by_id.get(str(sch.get("output_item", "")), {})
-	var graded := bool(output_def.get("graded", false)) and int(output_def.get("grade", -1)) < 0
+	var graded := (bool(output_def.get("graded", false)) and int(output_def.get("grade", -1)) < 0) \
+			or (droid and not refitting)
 	var focus := _focus(sch)
 	var prev: Dictionary = store.preview_craft(str(sch.get("id", "")), PackedStringArray(_slot_resources),
 			enh_count, lv, focus, perks.get(prof, PackedStringArray())) if store != null and graded else {}
@@ -853,7 +850,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		ry += 20 * u
 		# Gear's augment sockets, rolled apart from the grade (docs/AUGMENTS.md):
 		# focus raises them, three the most.
-		if bool(prev.get("sockets", false)):
+		if bool(prev.get("sockets", false)) or droid:
 			text("gamefont_tiny", socket_odds_text(prev.get("socket_odds", PackedFloat64Array())),
 					Vector2(rx, ry), "Left", TEXT)
 			ry += 20 * u
@@ -865,19 +862,9 @@ func _paint_workbench(rect: Rect2) -> void:
 		text("gamefont_tiny", "Materials x%.1f" % float(prev["material_mult"]), Vector2(rx, ry), "Left",
 				WARN if focus > 0 else DIM)
 		ry += 22 * u
-	elif droid:
-		# A droid isn't graded: its materials make its quality.
-		if refitting:
-			text("gamefont_tiny", "Its quality stays its own.", Vector2(rx, ry), "Left", DIM)
-		elif store != null:
-			var dprev: Dictionary = store.preview_craft(str(sch.get("id", "")), PackedStringArray(_slot_resources), 0, lv, 0,
-					perks.get(prof, PackedStringArray()))
-			if not dprev.is_empty():
-				text("gamefont_small", "Materials: %d%%" % roundi(float(dprev["material_score"]) * 100.0),
-						Vector2(rx, ry), "Left", TEXT)
-				ry += 22 * u
-				text("gamefont_tiny", "Droid quality: Q%d" % roundi(_droid_quality(float(dprev["material_score"]), lv) * 100.0),
-						Vector2(rx, ry), "Left", GOOD)
+	elif refitting:
+		# A refit keeps the droid's own grade and sockets.
+		text("gamefont_tiny", "Its grade and sockets stay its own.", Vector2(rx, ry), "Left", DIM)
 		ry += 24 * u
 	elif not output_def.is_empty():
 		var fixed := int(output_def.get("grade", -1))
@@ -1312,9 +1299,10 @@ func _paint_lab(body: Rect2) -> void:
 	text("gamefont_small", "DNA samples %d/%d (Bio-Engineer %d)" % [samples.size(), MAX_SAMPLES, _prof_level("bio_engineer")],
 			Vector2(x, y), "Left", TEXT)
 	y += 26 * u
-	# The case holds up to MAX_SAMPLES: as many rows as fit above the button, the wheel scrolls.
+	# The case holds up to MAX_SAMPLES: as many rows as fit above the odds and
+	# the button, the wheel scrolls.
 	var list_top := y
-	var shown := maxi(1, int((body.end.y - 62 * u - list_top) / (30 * u)))
+	var shown := maxi(1, int((body.end.y - 104 * u - list_top) / (30 * u)))
 	_lab_scroll = clampi(_lab_scroll, 0, maxi(0, samples.size() - shown))
 	for i in mini(shown, samples.size() - _lab_scroll):
 		var s: Dictionary = samples[_lab_scroll + i]
@@ -1334,6 +1322,20 @@ func _paint_lab(body: Rect2) -> void:
 	button(Rect2(x, by, 150 * u, 28 * u), "Engineer egg", "egg", false, false, _sample_a >= 0)
 	text("gamefont_tiny", "Click a sample for A, another for B (optional: splices in its toughness).",
 			Vector2(x, by - 20 * u), "Left", DIM, 0.85)
+	# The egg's odds from the samples picked (docs/COMPANIONS.md, 2 and 4): the
+	# better the samples, the better its grade and the more sockets.
+	if _sample_a >= 0:
+		var bio: PackedStringArray = perks.get("bio_engineer", PackedStringArray())
+		var odds := SwbfoCharacterStore.preview_egg(_sample_quality(_sample_a), _sample_quality(_sample_b),
+				_prof_level("bio_engineer"), bio.has("bio_perk_splicer"), bio.has("bio_perk_master"))
+		var ox := x
+		for g in 4:
+			var key: String = ["flawed", "standard", "fine", "exceptional"][g]
+			var part := "%s %s%%" % [ItemGrade.NAMES[g], _odds_pct(float(odds[key]))]
+			text("gamefont_tiny", part, Vector2(ox, by - 62 * u), "Left", ItemGrade.COLORS[g])
+			ox += art.text_width("gamefont_tiny", part, u) + 10 * u
+		text("gamefont_tiny", socket_odds_text(odds.get("socket_odds", PackedFloat64Array())),
+				Vector2(x, by - 42 * u), "Left", TEXT)
 	# The eggs carried, to hatch from the datapad.
 	x += half + 18 * u
 	y = body.position.y
@@ -1354,8 +1356,21 @@ func _paint_lab(body: Rect2) -> void:
 	text("gamefont_tiny", "A Creature Handler hatches them from the datapad's Lab.", Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.9)
 
 
+# A DNA sample's quality, by its id (-1: none picked).
+func _sample_quality(sid: int) -> float:
+	for s: Dictionary in spec.get("samples", []):
+		if int(s.get("id", 0)) == sid:
+			return float(s.get("quality", 0.0))
+	return -1.0
+
+
+# A percentage for odds: whole, or to a tenth under 10 ("1.4").
+static func _odds_pct(p: float) -> String:
+	return "%d" % roundi(p * 100.0) if p >= 0.095 else "%.1f" % (p * 100.0)
+
+
 # A droid item's companion record, split: [id, template, name, origin,
-# quality, health, damage, speed, colors, modules, mount, tactical, extra_bay, hardened].
+# grade, health, damage, speed, colors, modules, mount, tactical, extra_bay, hardened].
 func _droid_record(item: Dictionary) -> PackedStringArray:
 	var parsed: Variant = JSON.parse_string(str(item.get("color_json", "")))
 	if not parsed is Dictionary:

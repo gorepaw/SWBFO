@@ -432,10 +432,41 @@ CompanionStats companion_stats(const SpecialistBook& book, const CompanionTempla
 std::string check_droid_modules(const SpecialistBook& book, const CompanionTemplate& chassis,
                                 std::span<const std::string> modules, int engineer_level, int extra_bays = 0);
 
-// An assembled droid's quality (0..1) before its engineer's perks: its
-// materials' score (0..1, as its schematic weighs them) and the engineer's
-// Droid Engineer level.
-double droid_quality(double material_score, int engineer_level);
+// Where a companion's grade and sockets come from (docs/COMPANIONS.md, 2 and
+// 4), rolled when it's tamed, engineered or assembled. (An assembled droid's
+// are gear's: CraftingBook::preview_craft, its focus and perks.)
+// Grade odds: Flawed, Standard, Fine, Exceptional, summing to 1.
+using CompanionGradeOdds = std::array<double, 4>;
+// Tamed, as a drop: wild 25 / 55 / 18 / 2, with Beast Master 10 / 55 / 31 / 4;
+// an elite 0 / 40 / 50 / 10, with Beast Master 0 / 35 / 45 / 20.
+CompanionGradeOdds tamed_grade_odds(bool elite, bool beast_master);
+// A wild tame's sockets at dropped gear's odds (loot_socket_share); an
+// elite's, or a Beast Master's, at a plain craft's (10 / 5 / 1%).
+std::array<double, 4> tamed_socket_odds(bool elite, bool beast_master);
+// An egg's sample quality s: the first sample's, or 0.6 / 0.4 of two.
+struct DnaSample;
+double egg_sample_quality(const DnaSample& a, const DnaSample* b);
+// An egg's grade odds: Exceptional first, (0.4% + 1.2% x s) x sqrt(m), m =
+// 1 + 9 x s², times `exceptional_mult` (Master Geneticist's 2); Flawed,
+// Standard and Fine sharing the rest on gear's bell, centered at 0.3 + 1.5 x
+// s + 0.3 x (Bio-Engineer level / 100), at most gear_center_cap.
+CompanionGradeOdds egg_grade_odds(double sample_quality, int bio_level, double exceptional_mult = 1);
+// An egg's sockets: gear's socket_odds with the same m.
+std::array<double, 4> egg_socket_odds(double sample_quality);
+// A grade for a 0..1 roll (the best on the lowest rolls).
+ItemGrade roll_companion_grade(const CompanionGradeOdds& odds, double unit_roll);
+// A lean for a 0..1 roll, each a quarter.
+CompanionLean roll_companion_lean(double unit_roll);
+// A spliced egg's lean, toward the second creature: Sturdy if it's tougher
+// than the first, else Fierce if it hits harder, else Swift if it's faster;
+// none of those, rolled.
+CompanionLean spliced_lean(const CompanionTemplate& first, const CompanionTemplate& second, double unit_roll);
+// A companion's rolls at birth: grade, sockets and lean (0..1 each).
+struct CompanionRolls {
+    double grade = 0.5, sockets = 0.999, lean = 0;
+};
+// ", 2 sockets", ", 1 socket" or "" (none), for notices.
+std::string companion_sockets_note(int sockets);
 
 // The highest creature tier a Creature Handler of `level` can tame.
 int tameable_tier(int level);
@@ -454,13 +485,16 @@ struct DnaSample {
 // A sample's quality: luck in a band that rises with the engineer's level.
 double dna_quality(int bio_level, double luck);
 
-// What an engineered egg hatches into: the first sample's creature, its
-// traits from both samples (a second of another creature brings its
-// toughness), and the engineer's level.
-// (A Bio-Engineer's perks: `quality_bonus` on its quality, Master Geneticist;
-// `hybrid_bonus` more health and damage when spliced, Hybrid Vigor.)
+// What an engineered egg hatches into: the first sample's creature, its grade
+// and sockets rolled from its samples' quality and the engineer's level
+// (egg_grade_odds, egg_socket_odds), its lean rolled (a spliced egg's the
+// server sets: spliced_lean), a second of another creature bringing its
+// toughness.
+// (A Bio-Engineer's perks: `exceptional_mult` on its Exceptional odds, Master
+// Geneticist; `hybrid_bonus` more health and damage when spliced, Hybrid Vigor.)
 CompanionRecord engineer_egg(const DnaSample& a, const DnaSample* b, int bio_level, uint16_t colors,
-                             double quality_bonus = 0.0, double hybrid_bonus = 0.0);
+                             const CompanionRolls& rolls = {}, double exceptional_mult = 1.0,
+                             double hybrid_bonus = 0.0);
 
 // Records on a line each, as datapads, eggs and droid items keep them.
 std::string format_companion(const CompanionRecord& record);

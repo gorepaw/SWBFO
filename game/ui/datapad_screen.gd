@@ -261,7 +261,7 @@ func _paint_companions(body: Rect2) -> void:
 		var mark := int(c.get("mark", 0))
 		var traits := "Mk %s%s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
 				MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", _mark_progress(c, tpl), str(c.get("grade_name", "Standard")),
-				str(c.get("lean", "Balanced")), roundi(float(c.get("max_health", 0.0))), roundi(float(c.get("hit_damage", 0.0))),
+				str(c.get("lean", "Balanced")) + _sockets_note(int(c.get("sockets", 0))), roundi(float(c.get("max_health", 0.0))), roundi(float(c.get("hit_damage", 0.0))),
 				str(tpl.get("role", "")),
 				"  ·  " + ", ".join(c.get("modules", PackedStringArray())) if not (c.get("modules", PackedStringArray()) as PackedStringArray).is_empty() else "",
 				"  ·  mount trained" if bool(c.get("mount", false)) else ""]
@@ -294,6 +294,11 @@ func _mark_progress(c: Dictionary, tpl: Dictionary) -> String:
 	if _level("droid_operations" if droid else "creature_handler") < need:
 		return " (Mk %s at %s %d)" % [MARK_NUMERALS[mark + 1], "Droid Operations" if droid else "Creature Handler", need]
 	return " (%d/%d)" % [floori(float(c.get("mark_xp", 0.0))), int(c.get("mark_cost", 0))]
+
+
+# ", 2 sockets" (docs/COMPANIONS.md, 4); nothing with none.
+static func _sockets_note(n: int) -> String:
+	return "" if n <= 0 else ", %d socket%s" % [n, "" if n == 1 else "s"]
 
 
 func _paint_lab(body: Rect2) -> void:

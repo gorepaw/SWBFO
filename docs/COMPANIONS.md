@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -82,11 +82,11 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
 
   | Sample quality | Flawed / Standard / Fine / Exceptional |
   |---|---|
-  | 0.3 (a new engineer's usual) | 28 / 54 / 17 / 1 |
-  | 0.6 | 8 / 46 / 44 / 2 |
-  | 0.95 (a master's best) | 3 / 33 / 59 / 4.7 (9.4 with Master Geneticist) |
+  | 0.3 (a new engineer's usual, Bio-Engineer 10) | 32 / 52.5 / 14.5 / 1 |
+  | 0.6 (Bio-Engineer 50) | 11 / 49 / 38 / 2.3 |
+  | 0.95 (a master's best, Bio-Engineer 100) | 3.5 / 34 / 58 / 4.7 (9.3 with Master Geneticist) |
 
-  The table's middle three are estimates from the bell; `specialist_test` pins the real ones. An egg costs only its samples, as now.
+  `specialist_test` pins these (`egg_grade_odds`). An egg costs only its samples, as now. The grade, sockets and lean are rolled when the egg is engineered, so an egg traded or sold is what it will hatch into, and the Gene Lab shows the odds for the samples picked.
 - **Assembled:** gear's rule exactly (AUGMENTS.md, 3): Exceptional rolled first at (0.4% + 1.2% x q) x Masterwork x √m, with q = 0.7 x materials + 0.3 x level; the rest on the bell. Droid schematics get Experimentation Focus, which costs materials as gear's does and buys Exceptional x√m and socket odds.
 - **Tamed:** rolled when it bonds, like a drop:
 
@@ -97,7 +97,7 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
   | Elite: a lair's boss, a Ranger's quarry, a capture-alive job's creature | 0 / 40 / 50 / **10** |
   | Elite, Beast Master | 0 / 35 / 45 / **20** |
 
-  The named beasts become the creatures worth hunting: "Old Scar the Kreetle" tamed is a Fine-or-better kreetle. That needs elites to be tameable, which they aren't today (a quarry is killed, not bonded).
+  The named beasts become the creatures worth hunting: "Old Scar the Kreetle" tamed is a Fine-or-better kreetle. That needs elites to be tameable, which they aren't today (a quarry is killed, not bonded): until Phase 7 every tame rolls a wild one's odds (`tamed_grade_odds`, `tamed_socket_odds`).
 - **Traits become a lean.** The three trait multipliers stay, as a sidegrade that sums to nothing, named so players can read it: Balanced, Sturdy (health x1.06, damage x0.95), Fierce (damage x1.06, health x0.95) or Swift (speed x1.08, health x0.96). Rolled at birth; a spliced egg leans toward the second creature (Sturdy if it was tougher, as splicing's "hardier, a little slower" does now).
 
 ### 3. Companion perks: one of three at each Mk
@@ -204,7 +204,7 @@ Same perk ids, so whoever has one keeps it (as AUGMENTS.md did).
 ### 8. What players see
 
 - **The datapad's companion card:** name in its grade's color; "Mk VI · Fine · Sturdy"; the progress bar to the next Mk (or, held, "Mk VII at Creature Handler 70"); health, damage or healing, attacks a second, speed, mitigation; "Augments: Adrenal Graft, empty"; the companion perk picker (ten rows of three, those not reached greyed); the behavior switches.
-- **Eggs, droids and carriers as items** (bazaar, loot, inventory, trade): the same lines in `item_tooltip.gd`, as gear shows its Mk, grade and sockets. An egg shows its grade and sockets once hatched; before, its samples' quality.
+- **Eggs, droids and carriers as items** (bazaar, loot, inventory, trade): the same lines in `item_tooltip.gd`, as gear shows its Mk, grade and sockets. An egg's grade, sockets and lean are rolled when it's engineered, so the egg shows them.
 - **The workbench and Gene Lab:** grade and socket odds before you make it (for a droid at the focus set; for an egg from the samples picked).
 - **A fielded companion's nameplate:** its name in its grade's color and its Mk.
 

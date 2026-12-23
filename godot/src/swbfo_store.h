@@ -132,6 +132,11 @@ public:
     godot::Dictionary preview_craft(const godot::String& schematic_id, const godot::PackedStringArray& resource_ids,
                                     int64_t enhancement_count, int64_t crafter_level,
                                     int64_t focus_pct, const godot::PackedStringArray& perks) const;
+    // An egg's odds before it's engineered (docs/COMPANIONS.md, 2 and 4), from
+    // its samples' quality (`quality_b` < 0: one sample) and the engineer's
+    // level and perks: {flawed, standard, fine, exceptional, socket_odds}.
+    static godot::Dictionary preview_egg(double quality_a, double quality_b, int64_t bio_level, bool gene_splicer,
+                                         bool master_geneticist);
     // The sum of a perk Bonus key across perk ids (docs/PERKS.md).
     double perk_bonus(const godot::PackedStringArray& perks, const godot::String& key) const;
 

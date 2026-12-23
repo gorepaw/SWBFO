@@ -364,9 +364,9 @@ A licence at 1 (you can't do the profession without samples); one button at most
 |---|---|---|
 | 1 | **DNA Sampling** *(button)*: sample a creature, living or dead | **Field Harvester**: no button; half the creatures you kill give a sample, its quality the worse of two rolls (the best still possible, only rarer) |
 | 25 | **Hybrid Vigor**: a spliced egg +10% health and damage | **Twin Clutch**: one egg in five comes as two |
-| 45 | **Gene Splicer**: a two-sample egg takes the better quality | **Tissue Culture**: crafted tissues and additives two at a time |
-| 65 | **Mutation**: one egg in seven +15% health, damage or speed | **Geneticist's Notes**: 25% more Bio-Engineer experience |
-| 85 | **Master Geneticist**: eggs +10% quality, samples +5% | **Tactical Strain**: hatched creatures bred small (`CompanionRecord::tactical`; drawn at `EntityState::scale`), tactical-sized, so they go into battles |
+| 45 | **Gene Splicer**: a two-sample egg takes the better sample quality (its grade and socket odds) | **Tissue Culture**: crafted tissues and additives two at a time |
+| 65 | **Mutation**: one egg in seven rolls an augment socket more, up to 3 ([COMPANIONS.md](COMPANIONS.md)) | **Geneticist's Notes**: 25% more Bio-Engineer experience |
+| 85 | **Master Geneticist**: eggs' Exceptional odds x2 (as gear's Masterwork), samples +5% quality | **Tactical Strain**: hatched creatures bred small (`CompanionRecord::tactical`; drawn at `EntityState::scale`), tactical-sized, so they go into battles |
 
 ### Creature Handler
 
@@ -378,19 +378,19 @@ A licence at 1 (no creature without it); two buttons at most. The tier you can t
 | 25 | **Frenzy** *(button)*: your creatures hit half again as hard for 10 s | **Mend Companion** *(button)*: a third of their health back |
 | 45 | **Pack Leader**: your creatures +15% health | **Fierce Bond**: your creatures +15% damage |
 | 65 | **Steady Hand**: Tame drugs it as it begins, bonding in 3 s | **Quick Recovery**: half the wait after a companion falls (`companion_death_wait`) |
-| 85 | **Beast Master**: taming +15% likelier, tamed +10% quality | **The Pack**: two companions out at once in the open world (`SpecialistSync::second_companion`; a third sends the first back) |
+| 85 | **Beast Master**: taming +15% likelier; a tame's grade odds a step up (10 / 55 / 31 / 4) and a plain craft's socket odds, not a drop's ([COMPANIONS.md](COMPANIONS.md)) | **The Pack**: two companions out at once in the open world (`SpecialistSync::second_companion`; a third sends the first back) |
 
 ### Droid Engineer
 
-A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels: their schematics' levels ([CRAFTING.md](CRAFTING.md#droids)). Droids, droid modules and kits are all Droid Engineer schematics, so the materials perks reach every one, and the quality perks the droids; speeders are the Shipwright's (2026-12-05). Extra Bay and Hardened Circuits are baked into the droid (`CompanionRecord::extra_bay`, `hardened`), so a buyer gets them.
+A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels: their schematics' levels ([CRAFTING.md](CRAFTING.md#droids)). Droids, droid modules and kits are all Droid Engineer schematics, so the materials perks reach every one, and the grade perks the droids (a droid's grade and sockets are gear's); speeders are the Shipwright's (2026-12-05). Extra Bay and Hardened Circuits are baked into the droid (`CompanionRecord::extra_bay`, `hardened`), so a buyer gets them.
 
 | Level | A | B |
 |---|---|---|
-| 1 | **Precision Assembly**: droids +5% quality (`Bonus = droid_quality`), better grades | **Salvage Engineer**: 20% fewer materials |
+| 1 | **Precision Assembly**: better grades (`Bonus = grade 0.15`), droids included | **Salvage Engineer**: 20% fewer materials |
 | 25 | **Extra Bay**: one more module bay on droids you build; one primary still | **Repair Bay**: Advanced Droid Repair Kits (60%), four at a time |
 | 45 | **Hardened Circuits**: droids you build take ×1.25 ion damage, not ×1.5 | **Engineer's Notes**: 25% more Droid Engineer experience |
 | 65 | **Refit**: change a carried droid's modules, fitting module items carried; those taken out come back as items (`SpecialistRequest::refit_droid`, protocol 57; from the droid's schematic) | **Field Kits**: plain droid repair kits two at a time (`field_kits`; Speeder Mechanic went to the Shipwright) |
-| 85 | **Masterwork Droids**: droids +10% quality, exceptional grades twice as likely | **Heavy Industry**: 35% fewer materials |
+| 85 | **Masterwork Droids**: exceptional grades twice as likely, droids included | **Heavy Industry**: 35% fewer materials |
 
 ### Droid Operations
 

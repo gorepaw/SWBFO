@@ -2246,7 +2246,11 @@ void GameServer::finish_channel(Client& client) {
     r.template_id = tpl->id;
     r.name = tpl->name;
     r.origin = "tamed";
-    r.grade = companion_grade_from_quality(std::min(1.0, 0.35 + random_unit() * 0.3 + (beast_master ? 0.1 : 0.0)));
+    // Its grade and sockets, as a drop's (docs/COMPANIONS.md, 2 and 4; elites
+    // aren't tameable yet, so a wild one's odds), and its lean.
+    r.grade = roll_companion_grade(tamed_grade_odds(false, beast_master), random_unit());
+    r.sockets = roll_sockets(tamed_socket_odds(false, beast_master), random_unit());
+    r.lean = roll_companion_lean(random_unit());
     r.colors = n->colors;
     client.spec.companions.push_back(r);
     client.spec.dirty = true;
@@ -2257,7 +2261,8 @@ void GameServer::finish_channel(Client& client) {
     n->state.velocity = {};
     n->hidden = true;
     clear_corpse_loot(n->entity);
-    notify(client.entity, std::format("Tamed a {}! It's in your datapad.", tpl->name));
+    notify(client.entity, std::format("Tamed a {}! It's in your datapad ({}{}).", tpl->name, item_grade_name(r.grade),
+                                      companion_sockets_note(r.sockets)));
     // The first of each kind pays 10 u at its level; another, the floor (tame,
     // release, tame again was a loop: docs/XP_BALANCE.md, Creature Handler).
     const int tamed_level = std::max(1, n->level > 0 ? n->level : tpl->level);
@@ -5100,7 +5105,8 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         if (second && granted(client, "bio_engineer", "gene_splicer")) {
             first.quality = second->quality = std::max(first.quality, second->quality);
         }
-        const double quality_bonus = granted(client, "bio_engineer", "master_geneticist") ? 0.1 : 0.0;
+        // (Master Geneticist: Exceptional twice as likely, as gear's Masterwork.)
+        const double exceptional_mult = granted(client, "bio_engineer", "master_geneticist") ? 2.0 : 1.0;
         const double hybrid_bonus = granted(client, "bio_engineer", "hybrid_vigor") ? 0.1 : 0.0;
         const bool twins = granted(client, "bio_engineer", "twin_clutch") && random_unit() < 0.2;
         const bool mutation = granted(client, "bio_engineer", "mutation");
@@ -5108,20 +5114,26 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         const uint64_t a_id = a->id, b_id = b ? b->id : 0;
         std::erase_if(spec.samples, [&](const DnaSample& s) { return s.id == a_id || (b_id && s.id == b_id); });
         for (int n = 0; n < (twins ? 2 : 1); ++n) {
+            const CompanionRolls rolls{random_unit(), random_unit(), random_unit()};
             CompanionRecord egg = engineer_egg(first, second ? &*second : nullptr, bio.level,
-                                               uint16_t(1 + random_unit() * 65534), quality_bonus, hybrid_bonus);
+                                               uint16_t(1 + random_unit() * 65534), rolls, exceptional_mult, hybrid_bonus);
             egg.name = tpl->name;
             egg.tactical = strain;
+            // Spliced, it leans toward the second creature (docs/COMPANIONS.md, 2).
+            if (second && second->template_id != first.template_id) {
+                if (const CompanionTemplate* other = book->companion(second->template_id)) {
+                    egg.lean = spliced_lean(*tpl, *other, rolls.lean);
+                }
+            }
+            // Mutation: one egg in seven rolls one more socket, up to 3.
             std::string mutated;
-            if (mutation && random_unit() < 1.0 / 7.0) {
-                const int which = std::min(2, int(random_unit() * 3));
-                double& trait = which == 0 ? egg.health : which == 1 ? egg.damage : egg.speed;
-                trait *= 1.15;
-                mutated = std::format(", mutated: +15% {}", which == 0 ? "health" : which == 1 ? "damage" : "speed");
+            if (mutation && random_unit() < 1.0 / 7.0 && egg.sockets < companion_max_sockets) {
+                ++egg.sockets;
+                mutated = ", mutated: a socket more";
             }
             grant("bio_creature_egg", std::format("{} Egg", tpl->name), companion_payload(egg));
-            notify(client.entity, std::format("Engineered a {} egg ({}{}{})", tpl->name, item_grade_name(egg.grade),
-                                              mutated, n == 1 ? ", a twin" : ""));
+            notify(client.entity, std::format("Engineered a {} egg ({}{}{}{})", tpl->name, item_grade_name(egg.grade),
+                                              companion_sockets_note(egg.sockets), mutated, n == 1 ? ", a twin" : ""));
         }
         // (4 u at the egg's level: docs/XP_BALANCE.md, Bio-Engineer; (240 + 40
         // a tier) x 8 until 2026-12-22.)
@@ -5915,16 +5927,19 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     }
     for (const auto& [rid, amount] : plan.materials) add_material(client.materials, rid, -amount);
     save_materials(client);
-    // Better materials, a better droid (as the schematic weighs them); its
-    // engineer's level, and Precision Assembly's and Masterwork Droids'.
-    const CraftPreview preview = config_.crafting->preview_craft(schematic, req.resource_ids, 0, plan.level, 0);
-    const double bonus =
-        config_.professions ? perk_bonus(*config_.professions, client.professions, "droid_engineer", "droid_quality") : 0.0;
+    // Its grade and sockets are gear's (docs/COMPANIONS.md, 2 and 4): its
+    // materials, its engineer's level, its focus, and Precision Assembly's
+    // and Masterwork Droids' (the plan's grade bonus and Masterwork).
+    const CraftPreview preview = config_.crafting->preview_craft(schematic, req.resource_ids, 0, plan.level,
+                                                                 uint8_t(plan.focus), plan.grade_bonus,
+                                                                 plan.exceptional_mult, plan.focus_scale);
     CompanionRecord r;
     r.template_id = chassis->id;
     r.name = chassis->name;
     r.origin = "assembled";
-    r.grade = companion_grade_from_quality(std::clamp(droid_quality(preview.material_score, plan.level) + bonus, 0.0, 1.0));
+    r.grade = CraftingBook::roll_craft_grade(preview, random_unit());
+    r.sockets = roll_sockets(preview.sockets, random_unit());
+    r.lean = roll_companion_lean(random_unit());
     r.modules = modules;
     r.extra_bay = extra_bay;
     r.hardened = granted(client, "droid_engineer", "hardened_circuits");
@@ -5935,10 +5950,14 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     client.last_sync_tick = 0;
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    earn_profession_xp(client, schematic.profession, schematic.base_xp, false, schematic.required_level);  // (the gap: 4.2)
+    // (Per material, the same at any focus: docs/AUGMENTS.md; the level gap
+    // at its required level: docs/XP_BALANCE.md 4.2.)
+    earn_profession_xp(client, schematic.profession, int64_t(std::lround(double(schematic.base_xp) * plan.focus_xp_mult)),
+                       false, schematic.required_level);
     quest_event(client, "craft", schematic.profession + "," + schematic.output_item + "," + chassis->id);
     show_action(client, "craft", 0, client.state.position);
-    notify(client.entity, std::format("Assembled a {} ({})", chassis->name, item_grade_name(r.grade)));
+    notify(client.entity, std::format("Assembled a {} ({}{})", chassis->name, item_grade_name(r.grade),
+                                      companion_sockets_note(r.sockets)));
 }
 
 } // namespace swbfo::core
