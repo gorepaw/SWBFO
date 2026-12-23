@@ -720,6 +720,11 @@ ARMOR_STATS = {"stops": "StopsAny", "health": "HealthBonus", "run_speed": "RunSp
 for _t in DAMAGE_TYPES:
     ARMOR_STATS["stops_" + _t] = "Stops" + _t.title()
 
+# How experience works, from the same export ("experience": the rules in words as /help xp says them, from
+# core xp_help.h; each level's step and total; u by level; the level gap's share by levels below), for the
+# wiki's page on it. Empty until load_stats has read an export.
+EXPERIENCE = {}
+
 
 def load_stats(path=None, exe=None, game=".", bf2_items=None):
     """Item stats by item id: a JSON file swbfo_wiki_export wrote, or run it on a game folder.
@@ -738,6 +743,8 @@ def load_stats(path=None, exe=None, game=".", bf2_items=None):
     # for when no export is at hand.
     for key, k in doc.get("knobs", {}).items():
         LABELS[key] = k["label"] + (" ×" if k.get("multiply") else "")
+    EXPERIENCE.clear()
+    EXPERIENCE.update(doc.get("experience") or {})
     return {**doc.get("weapons", {}), **{i: {"armor": 1, **st} for i, st in doc.get("armor", {}).items()}}
 
 

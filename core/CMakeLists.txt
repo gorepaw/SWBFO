@@ -31,6 +31,7 @@ add_library(swbfo_core STATIC
   src/net/udp.cpp
   src/persistence.cpp
   src/profession.cpp
+  src/xp_help.cpp
   src/planet_control.cpp
   src/pvp.cpp
   src/quest.cpp

@@ -433,6 +433,18 @@ inline constexpr double out_of_combat_delay = 10.0;
 inline constexpr double use_repeat_seconds = 30.0;
 inline constexpr int use_most_enemies = 4;
 inline constexpr int use_most_allies = 6;
+// ...in u at the level of whoever it reached: a heal for each full health bar
+// given back of what enemies took (this share of it on yourself; a revive a
+// full bar's), an order or buff for each ally in a fight, an attack, slow or debuff for each enemy in a
+// fight, a scan for each enemy the last one didn't find, an escape or defence
+// when needed with an enemy near; the Force's share (but its heals in full).
+inline constexpr double use_heal_bar_units = 4.0;
+inline constexpr double use_self_heal_share = 0.25;
+inline constexpr double use_ally_units = 0.5;
+inline constexpr double use_enemy_units = 1.0;
+inline constexpr double use_found_units = 0.25;
+inline constexpr double use_escape_units = 1.0;
+inline constexpr double use_force_share = 0.5;
 // Seconds someone stays fallen out of the world (World::fallen_out: deep
 // under the terrain with nothing below) before they're brought back
 // (GameServer::rescue_fallen), unhurt: that's no fall (fall_damage.h's are

@@ -1,16 +1,21 @@
 // Every weapon's stats as the game works them out (ItemCatalog::resolve_weapon:
 // the Battlefront II or archetype base, then the item's multipliers), and each
 // armor piece's (resolve_gear's modifiers worn alone), as JSON, for the
-// website's wiki (tools/wiki/build_wiki.py --stats) and the Data Pond.
+// website's wiki (tools/wiki/build_wiki.py --stats) and the Data Pond; and how
+// experience works (xp_help.h: the rules as /help xp says them, the level
+// curve, u and the level gap), for the wiki's page on it.
 //
 //   swbfo_wiki_export [--game <game dir>] [--catalog items/swg_catalog.ini]
-//                     [--bf2-items imported_assets/items] [--out <file>]
+//                     [--bf2-items imported_assets/items]
+//                     [--professions professions/professions.ini] [--out <file>]
 //
 // Paths are relative to the game folder (default: the current directory).
 // A Standard-grade, Mk 0 weapon each: grades move damage by -8% to +16% and
 // marks scale it up to x2 at Mk X (see grade_stat_mult, mark_scale).
 #include "swbfo/core/items.h"
 #include "swbfo/core/loadout.h"
+#include "swbfo/core/profession.h"
+#include "swbfo/core/xp_help.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,16 +57,19 @@ std::string num(double v) {
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     std::string game = ".", catalog_path = "items/swg_catalog.ini", bf2_items = "imported_assets/items", out_path;
+    std::string professions_path = "professions/professions.ini";
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
         if (arg == "--game" && has) game = argv[++i];
         else if (arg == "--catalog" && has) catalog_path = argv[++i];
         else if (arg == "--bf2-items" && has) bf2_items = argv[++i];
+        else if (arg == "--professions" && has) professions_path = argv[++i];
         else if (arg == "--out" && has) out_path = argv[++i];
         else {
             std::cerr << "usage: swbfo_wiki_export [--game <dir>] [--catalog items/swg_catalog.ini]\n"
-                         "                         [--bf2-items imported_assets/items] [--out <file>]\n";
+                         "                         [--bf2-items imported_assets/items]\n"
+                         "                         [--professions professions/professions.ini] [--out <file>]\n";
             return 2;
         }
     }
@@ -159,7 +167,35 @@ int main(int argc, char** argv) {
           << ",\"multiply\":" << (k.combine == swbfo::core::WeaponKnob::Combine::multiply ? "true" : "false") << "}";
         first = false;
     }
-    o << "}}\n";
+    o << "}";
+    // How experience works: the rules in words (experience_help, as /help xp),
+    // each level's step and total, u by level, and the level gap's share by
+    // levels below (content at level 10, under content_top_level's cap).
+    swbfo::core::ProfessionBook book;
+    const bool have_book = fs::exists(root / professions_path);
+    if (have_book) book.load(root / professions_path);
+    o << ",\"experience\":{\"rules\":[";
+    first = true;
+    for (const swbfo::core::XpHelpLine& line : swbfo::core::experience_help(have_book ? &book : nullptr)) {
+        o << (first ? "" : ",") << "{\"topic\":" << json_string(line.topic) << ",\"text\":" << json_string(line.text)
+          << "}";
+        first = false;
+    }
+    o << "],\"levels\":[";
+    for (int l = 1; have_book && l <= swbfo::core::profession_max_level; ++l) {
+        o << (l == 1 ? "" : ",") << "[" << l << "," << book.xp_to_next(l) << "," << book.xp_for_level(l) << "]";
+    }
+    o << "],\"unit\":[";
+    for (int l = 1; l <= swbfo::core::profession_max_level; ++l) {
+        o << (l == 1 ? "" : ",") << "[" << l << "," << swbfo::core::level_unit_xp(l) << "]";
+    }
+    o << "],\"gap\":[";
+    const swbfo::core::LevelGapShape gap = swbfo::core::level_gap_shape();
+    for (int below = 0; below <= gap.floor_from + 1; ++below) {
+        o << (below == 0 ? "" : ",") << "[" << below << "," << num(swbfo::core::level_gap_share(10 + below, 10)) << "]";
+    }
+    o << "],\"top\":" << swbfo::core::content_top_level << ",\"repeat\":" << num(swbfo::core::repeat_share())
+      << "}}\n";
     if (out_path.empty()) {
         std::cout << o.str();
     } else {

@@ -222,7 +222,7 @@ ChatCommand parse_chat_command(std::string_view line) {
     if (is({"yell", "y", "shout"})) return {K::yell, {}, std::string(rest)};
     if (is({"me", "em", "emote"})) return {K::emote, {}, std::string(rest)};
     if (is({"reply", "r"})) return {K::reply, {}, std::string(rest)};
-    if (is({"help", "?"})) return {K::help, {}, {}};
+    if (is({"help", "?"})) return {K::help, {}, std::string(rest)};
     if (is({"emotes", "socials"})) return {K::emotes, {}, std::string(rest)};
     if (is({"startdance", "changedance"})) return {K::dance, {}, std::string(rest)};
     if (is({"startmusic", "changemusic", "song"})) return {K::song, {}, std::string(rest)};

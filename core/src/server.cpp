@@ -15,6 +15,7 @@
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/name_rules.h"
 #include "swbfo/core/performance.h"
+#include "swbfo/core/xp_help.h"
 
 namespace swbfo::core {
 
@@ -27,12 +28,8 @@ namespace {
 // bug report 150), and 125 for a weapon's kill of a soldier in a match (as a
 // battle's reward counts a kill). A match's were 10 and 50 until 2026-12-22,
 // when its BattlePace (x2.5) went into them (docs/XP_BALANCE.md 4.1).
-// Armor (docs/XP_BALANCE.md 4.3, 2026-12-22): 6 a point taken out in the
-// world (5 points for 1 before), each enemy teaching at most its kill's a life;
-// in a battle a level-appropriate kill's worth (u) for every 300 taken (4 for 1
-// before), in lives that hit an enemy.
-constexpr double armor_xp_per_damage = 6;
-constexpr double battle_armor_damage_per_unit = 300;
+// (Armor's rates since 2026-12-22: armor_xp_per_damage and
+// battle_armor_damage_per_unit, profession.h.)
 // A battle's kill (docs/XP_BALANCE.md, Part 8): 3 level-appropriate kills'
 // worth (u, at the killing profession's level), Melee's 4 for closing the
 // distance, Pilot's from a vehicle 3 as anyone's; an assist half (assists.h).
@@ -5564,7 +5561,15 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
     case K::ignores:
         social_command(client, command);
         return;
-    case K::help:
+    case K::help: {
+        std::string topic = command.text;
+        for (char& c : topic) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (topic == "xp" || topic == "exp" || topic == "experience") {
+            // (experience_help: the rules' own numbers, as the wiki's page.)
+            tell("How experience works (with tables on swbfo.com/wiki, How experience works):");
+            for (const XpHelpLine& line : experience_help(config_.professions)) tell(line.text);
+            return;
+        }
         tell("Chat: what you type goes to everyone. Commands:");
         tell(std::format("/say (/s) <text>: those near you hear it ({:.0f} m), over your head. "
                          "/yell (/y) <text>: in capitals, farther ({:.0f} m).",
@@ -5584,7 +5589,9 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
         tell(std::format("Ignore (up to {}): /ignore <name> hides what they say, whisper and emote, and their "
                          "invites; /unignore <name>; /ignores lists them.",
                          ignores_max));
+        tell("/help xp: how experience works.");
         return;
+    }
     case K::dance:
     case K::song: {
         const bool dance = command.kind == K::dance;

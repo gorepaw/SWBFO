@@ -227,6 +227,9 @@ details.chg .chips, details.chg > ul { margin-top: 8px; }
 .encounters { margin: 0; padding-left: 22px; }
 .encounters li { margin-bottom: 12px; color: var(--text); }
 .encounters li::marker { color: var(--gold); font-family: var(--display); font-size: 12px; }
+.xprules { margin: 0 0 12px; padding-left: 20px; }
+.xprules li { margin-bottom: 10px; color: var(--text); }
+.xprules li::marker { color: var(--gold); }
 .encounters li div, .enc li div { color: var(--dim); }
 .enc { list-style: none; padding: 0; margin: 0 0 8px; }
 .chainlist { margin: 0; padding-left: 28px; }

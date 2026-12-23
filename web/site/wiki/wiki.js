@@ -22,7 +22,7 @@ const CATS = [
 // Pages that are not one kind's list.
 const GUIDES = [
   ["Themeparks", "#/themeparks"], ["Questlines", "#/questlines"], ["Dungeons & heroics", "#/dungeons"],
-  ["Landmarks", "#/k/site"], ["What changed", "#/changes"],
+  ["Landmarks", "#/k/site"], ["How experience works", "#/experience"], ["What changed", "#/changes"],
 ];
 const KIND_HREF = { instance: "#/dungeons" };
 const LABEL = {
@@ -1346,6 +1346,44 @@ function viewDungeons() {
     `<p class="fine">Also: <a href="#/k/encounter">all encounters</a>, <a href="#/k/container">chests and containers</a>, <a href="#/k/zone">hazard zones</a>, <a href="#/k/ward_type">dungeon allies</a>.</p>`;
 }
 
+// ------------------------------------------------------------ how experience works
+// D.experience: swbfo_wiki_export's, from the game's own rules (core xp_help.h): the rules in words,
+// as /help xp says them in the game; [level, to the next, in all]; [level, u]; [levels below, share].
+function viewExperience() {
+  const X = D.experience;
+  const head = pageHead("Guides", "How experience works", "Each profession levels on its own experience, from what it's used for. What pays, and how much, by the game's own numbers.");
+  if (!X) return head + card("Not in this copy", `<p class="muted">This page's numbers come from the game when a release is built, and this copy of the wiki was built without them.</p>`);
+  const uAt = new Map((X.unit || []).map(([l, u]) => [l, u]));
+  const levels = (X.levels || []).map(([l, next, total]) => ({ l, next, total, u: uAt.get(l) }));
+  const planets = (byKind.get("planet") || []).filter((p) => val(p, "MissionBand"));
+  const band = (p) => (val(p, "MissionBand") || "").trim().split(/\s+/).map(Number);
+  const profs = byKind.get("profession") || [];
+  const pct = (s) => `${Math.round(s * 100)}%`;
+  return head +
+    card("The rules", `<ul class="xprules">${(X.rules || []).map((r) => `<li>${esc(r.text)}</li>`).join("")}</ul><p class="fine">In the game, <code>/help xp</code> says the same.</p>`) +
+    (levels.length ? card("Experience for each level", sortTable([
+      { label: "Level", num: true, get: (r) => r.l, fmt: (r) => r.l },
+      { label: "To the next", num: true, get: (r) => r.next || null, fmt: (r) => r.next ? num(r.next) : "" },
+      { label: "In all", num: true, get: (r) => r.total, fmt: (r) => num(r.total) },
+      { label: "u at this level", num: true, get: (r) => r.u, fmt: (r) => num(r.u) },
+      { label: "Kills at this level to the next", num: true, get: (r) => r.next && r.u ? r.next / r.u : null, fmt: (r) => r.next && r.u ? num(r.next / r.u) : "" },
+    ], levels, { limit: 20 }), `to level ${levels[levels.length - 1].l}`) : "") +
+    card("Content below a profession's level", `<p>A profession counts as level ${esc(X.top)} at most for this.</p>` + sortTable([
+      { label: "Levels below", num: true, get: (g) => g[0], fmt: (g) => g[0] === X.gap.length - 1 ? `${g[0]} or more` : g[0] },
+      { label: "Pays", num: true, get: (g) => g[1], fmt: (g) => pct(g[1]) },
+    ], X.gap || [], { limit: 30 })) +
+    (planets.length ? card("Mission levels by planet", `<p>Mission terminals set missions at your profession's level, kept within the planet's band.</p>` + sortTable([
+      { label: "Planet", get: (p) => p.n, fmt: (p) => rlink(p) },
+      { label: "Lowest", num: true, get: (p) => band(p)[0], fmt: (p) => band(p)[0] },
+      { label: "Highest", num: true, get: (p) => band(p)[1], fmt: (p) => band(p)[1] },
+    ], planets, { sort: 1, limit: 30 }), planets.length) : "") +
+    (profs.length ? card("What each profession learns from", sortTable([
+      { label: "Profession", get: (p) => p.n, fmt: (p) => rlink(p) },
+      { label: "Kind", get: (p) => val(p, "Category") || "", fmt: (p) => esc(nice(val(p, "Category") || "")) },
+      { label: "Learns from", get: (p) => val(p, "Earns") || "", fmt: (p) => esc(val(p, "Earns") || "") },
+    ], profs, { sort: 1, limit: 80 }), profs.length) : "");
+}
+
 // ------------------------------------------------------------ what changed
 function loadChanges() {
   if (!changesPromise) changesPromise = fetch("/wiki/changes.json").then((res) => { if (!res.ok) throw new Error(res.status); return res.json(); }).then((j) => Array.isArray(j) ? j : []).catch(() => []);
@@ -1547,6 +1585,7 @@ function route() {
   else if (kind === "questlines") { html = viewQuestlines(); active = "#/questlines"; }
   else if (kind === "dungeons") { html = viewDungeons(); active = "instance"; }
   else if (kind === "changes") { html = viewChanges(); active = "#/changes"; }
+  else if (kind === "experience") { html = viewExperience(); active = "#/experience"; }
   else if (kind === "compare") { html = viewCompare(arg); }
   else { html = viewHome(); home = true; }
   document.body.dataset.route = home ? "home" : kind;

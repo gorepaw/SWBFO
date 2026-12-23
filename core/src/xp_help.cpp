@@ -1,0 +1,106 @@
+#include "swbfo/core/xp_help.h"
+
+#include <cmath>
+#include <format>
+
+#include "swbfo/core/crafting.h"
+#include "swbfo/core/profession.h"
+#include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
+
+namespace swbfo::core {
+
+namespace {
+
+// 13140597 -> "13,140,597".
+std::string grouped(int64_t n) {
+    const std::string digits = std::to_string(n < 0 ? -n : n);
+    std::string out;
+    for (size_t i = 0; i < digits.size(); ++i) {
+        if (i > 0 && (digits.size() - i) % 3 == 0) out += ',';
+        out += digits[i];
+    }
+    return n < 0 ? "-" + out : out;
+}
+
+// 0.1 -> "10%".
+std::string percent(double share) { return std::format("{}%", std::lround(share * 100)); }
+
+}  // namespace
+
+LevelGapShape level_gap_shape() {
+    // Probed from level_gap_share itself, at a content level low enough that
+    // the profession's cap (content_top_level) never comes into it.
+    constexpr int content = 10;
+    LevelGapShape s;
+    int over = 0;
+    while (over < 60 && level_gap_share(content + over, content) >= 1.0) ++over;
+    s.full_until = over - 1;
+    s.step = 1.0 - level_gap_share(content + over, content);
+    s.floor = level_gap_share(content + 60, content);
+    s.floor_from = over;
+    while (s.floor_from < 60 && level_gap_share(content + s.floor_from, content) > s.floor) ++s.floor_from;
+    return s;
+}
+
+double repeat_share() { return double(xp_floor(1'000'000)) / 1'000'000.0; }
+
+std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
+    std::vector<XpHelpLine> out;
+    if (book != nullptr) {
+        const int64_t total = book->xp_for_level(profession_max_level);
+        int half = 1;
+        while (half < profession_max_level && book->xp_for_level(half) * 2 < total) ++half;
+        out.push_back({"levels", std::format("Each profession levels from 1 to {} on its own experience: {} for level 2, "
+                                             "{} in all for level {}. Level {} is halfway there.",
+                                             profession_max_level, grouped(book->xp_for_level(2)), grouped(total),
+                                             profession_max_level, half)});
+    }
+    out.push_back({"unit", std::format("Most experience is counted in u, what killing one of a planet's foes at your "
+                                       "level teaches: {} at level 1, {} at 50 and {} from level {} on.",
+                                       grouped(level_unit_xp(1)), grouped(level_unit_xp(50)),
+                                       grouped(level_unit_xp(content_top_level)), content_top_level)});
+    const LevelGapShape gap = level_gap_shape();
+    out.push_back({"gap", std::format("Content below a profession's level pays less: in full up to {} levels below it, "
+                                      "then {} less for each level more, never under {} ({} or more levels below). "
+                                      "A profession counts as level {} at most for this. Battle rewards and anything "
+                                      "with no level always pay in full.",
+                                      gap.full_until, percent(gap.step), percent(gap.floor), gap.floor_from,
+                                      content_top_level)});
+    out.push_back({"armor", std::format("Armor learns only from hits you take wearing it: {:g} experience a point of "
+                                        "damage out in the world, each enemy teaching at most its kill's experience "
+                                        "a life; in battles, 1 u for every {:g} damage taken in lives that hit an "
+                                        "enemy. Quest, mission and battle rewards are split between your loadout's "
+                                        "weapon and armor professions.",
+                                        armor_xp_per_damage, battle_armor_damage_per_unit)});
+    out.push_back({"use", std::format("Abilities pay only when they do something, in u at the level of whoever they "
+                                      "reach: a heal {:g} u for each full health bar it gives back of what enemies "
+                                      "took ({} of that on yourself), and a revive as much as a full bar; an order or "
+                                      "buff {:g} u for each ally in a fight "
+                                      "(up to {} a use, never yourself); an attack, slow or debuff {:g} u for each "
+                                      "enemy in a fight it lands on (up to {}); a scan {:g} u for each enemy it finds "
+                                      "that your last scan didn't; an escape or defence {:g} u when you needed it, with an "
+                                      "enemy near. "
+                                      "The same ability pays for the same target once in {:g} seconds. Force powers "
+                                      "pay {} of this (their cooldowns are under a second); Force heals pay in full.",
+                                      use_heal_bar_units, percent(use_self_heal_share), use_ally_units,
+                                      use_most_allies, use_enemy_units, use_most_enemies, use_found_units,
+                                      use_escape_units, use_repeat_seconds, percent(use_force_share))});
+    out.push_back({"samples", "Each creature gives one DNA sample."});
+    out.push_back({"dye", std::format("Dyeing teaches only when it changes a piece's colours, each piece once in {:g} "
+                                      "minutes: {} experience, or {} for a Master Dyer, whose dyes cost nothing.",
+                                      dye_xp_every / 60, grouped(dye_xp), grouped(dye_master_xp))});
+    out.push_back({"slice", std::format("Slicing an item teaches in full the first time; re-slicing one that's already "
+                                        "sliced teaches {}.",
+                                        percent(repeat_share()))});
+    out.push_back({"trade", std::format("Merchant experience comes from sales to other players, on the price, counted "
+                                        "up to {} times the item's value. A sale pays {} instead once the same seller and "
+                                        "buyer have traded {} times that day, or when the buyer sold the same item in the "
+                                        "last day.",
+                                        trade_value_cap, percent(repeat_share()), trade_pair_daily)});
+    out.push_back({"missions", "Mission terminals set their missions at your profession's level, kept within the "
+                               "planet's mission band."});
+    return out;
+}
+
+}  // namespace swbfo::core

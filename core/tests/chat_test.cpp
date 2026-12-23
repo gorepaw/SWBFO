@@ -191,6 +191,7 @@ void test_commands() {
     CHECK(is(parse_chat_command("/reply ok"), K::reply, "", "ok"));
     CHECK(is(parse_chat_command("/me waves"), K::emote, "", "waves"));
     CHECK(is(parse_chat_command("/help"), K::help, "", ""));
+    CHECK(is(parse_chat_command("/help XP"), K::help, "", "XP"));
     CHECK(is(parse_chat_command("/emotes b"), K::emotes, "", "b"));
     CHECK(is(parse_chat_command("/Bow Leia"), K::social, "bow", "Leia"));
     CHECK(is(parse_chat_command("/cheer"), K::social, "cheer", ""));

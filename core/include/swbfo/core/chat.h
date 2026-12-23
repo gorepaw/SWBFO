@@ -137,7 +137,7 @@ struct ChatCommand {
         emote,    // /me, /em, /emote: `text` is what you do
         whisper,  // /whisper, /w, /tell, /t: `name` the one, `text` what
         reply,    // /reply, /r: `text` to whoever whispered you last
-        help,     // /help, /?
+        help,     // /help [topic] (xp: how experience works), /?
         emotes,   // /emotes, /socials: `text` an optional start to list those of
         dance,    // /startdance, /changedance (/dance stays the emote): `text` the dance (core/performance.h), empty to list them
         song,     // /startmusic, /changemusic, /song: `text` the song's number, empty to list them

@@ -157,6 +157,12 @@ int64_t level_unit_xp(int level);
 int64_t level_gap_xp(int64_t xp, int profession_level, int content_level);
 // ...and its share (1 to 0.1), for experience paid in pieces (a heal aura's).
 double level_gap_share(int profession_level, int content_level);
+// Armor (docs/XP_BALANCE.md 4.3, 2026-12-22): 6 a point taken out in the
+// world (5 points for 1 before), each enemy teaching at most its kill's a life;
+// in a battle a level-appropriate kill's worth (u) for every 300 taken (4 for 1
+// before), in lives that hit an enemy.
+inline constexpr double armor_xp_per_damage = 6;
+inline constexpr double battle_armor_damage_per_unit = 300;
 
 // The roster, from game/professions/professions.ini: [curve], then each
 // [profession] followed by its [perk]s.

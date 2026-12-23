@@ -441,6 +441,8 @@ def main():
     if not stats:
         print("wiki: no weapon stats (--stats or --export): weapons show their multipliers only")
     data = build(files, stats)
+    if derive.EXPERIENCE:  # (the export's: How experience works)
+        data["experience"] = derive.EXPERIENCE
     data["ref"] = ref
     data["built"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)

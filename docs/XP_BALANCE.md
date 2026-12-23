@@ -1128,7 +1128,7 @@ The longest typical path of any profession, as the owner asked.
    - After two weeks, compare each profession's real hours per level against Part 8's targets and tune the multiples.
    - The time model's scripts can become `tools/balance/xp_audit.py`, run on every data change. It recomputes hours by method, the Legacy table and Part 4.4's band table from the ini files.
 10. **Add an open-world mode to `swbfo_balance`** for kills per hour and damage taken per kill by weapon archetype and level. The model assumes them equal by archetype.
-    - **Built 2026-12-24:** `swbfo_balance hunt` and `hunt-report` (`server/balance_hunt.cpp`).
+    - **Built 2026-12-23:** `swbfo_balance hunt` and `hunt-report` (`server/balance_hunt.cpp`).
       - Each hunt is one stock bot on flat ground, holding one archetype's weapon, with gear at the level's Mk and its weapon and armor professions at the level.
       - Planet foes (every `*_spawns.ini`, bosses left out) within 3 levels come at it one pack at a time, as a quest's ambush does. A pack is taken away after 90 s or when the bot falls, and the next comes 10 s after the last falls.
       - It records kills, fighting time, health and shield lost, deaths and the kills' experience, in a database of its own.
@@ -1141,6 +1141,12 @@ The longest typical path of any profession, as the owner asked.
     - Find the help systems there are (in-game help, the wiki, the site) and build on them.
     - Cover the rules this rebalance adds that players need to know but no tooltip states: one DNA sample per creature, dyeing only when colours change, re-slicing at a tenth, the Merchant's sale caps, the 10% floor for overlevelled content, armor from hits taken, specialists' effective use, mission levels from the profession's level.
     - Generate as much of it as possible from the data, through the Data Pond and wiki pipeline in the release process, so it stays current with every change.
+    - **Built 2026-12-23.** The help there was: `/help` in chat (chat commands only), each profession's Description and Earns on the profession screen and the wiki, and the wiki's pages, built from the game's data at each release.
+      - `experience_help` (core `xp_help.h`) writes the rules in players' words from the constants and functions the server pays by: the curve, u, the level gap's shape (read back from `level_gap_share`), armor's rates, effective use's units and caps, dyeing, re-slicing, the Merchant's caps, mission bands. A changed number changes the text.
+      - In the game, `/help xp` (or `exp`, `experience`) says it; `/help` points to it.
+      - `swbfo_wiki_export` adds an `experience` block: those rules, each level's step and total, u by level, and the level gap's share by levels below. `derive.load_stats` keeps it and `build_wiki.py` writes it into `data.json`, so the release's wiki build (`--export`) brings it up to date.
+      - The wiki's **How experience works** guide (`#/experience`) shows the rules, a table for each level (to the next, in all, u, kills at that level to the next), the level gap, each planet's mission band (from `galaxy.ini`) and what each profession learns from (its `Earns`).
+      - `profession_test` checks the rules' shape against the numbers; `chat_test` the `/help xp` parse.
 
 ## Part 10: decisions
 
