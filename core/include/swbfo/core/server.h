@@ -1368,6 +1368,9 @@ private:
         std::vector<MaterialStack> materials;
         std::vector<RecipePreset> presets;
         std::vector<std::string> blueprints;  // `Blueprint = yes` schematics learned (CraftingSync)
+        // When each item last taught dyeing (perk_clock seconds): once an hour
+        // each (dye_xp_every), and only when its colors change (docs/XP_BALANCE.md).
+        std::unordered_map<uint64_t, double> dye_xp_at;
         uint32_t crafting_rev = 0;
         uint32_t acked_crafting_rev = 0;
         uint32_t crafting_sync_tick = 0;
@@ -2643,6 +2646,9 @@ private:
     // The journal saved: its jobs left out (saved apart, save_jobs).
     void save_journal(Client& client);
     void bazaar_action(Client& client, const net::SpecialistRequest& request);
+    // The seller's Merchant experience for a sale to another player (the
+    // bazaar or a vendor), recorded in the galaxy's TradeLedger (on bazaar_home).
+    int64_t player_sale_xp(uint64_t seller, uint64_t buyer, const ItemInstance& item, int64_t price);
     GameServer& bazaar_home();
     void load_bazaar();
     void save_bazaar();
@@ -2958,6 +2964,7 @@ private:
     std::vector<BazaarListing> bazaar_;
     std::vector<BazaarSale> bazaar_sales_;
     bool bazaar_loaded_ = false;
+    TradeLedger trade_ledger_;  // sales between players, the last day's (player_sale_xp)
     struct BountyMark {
         uint32_t hunter = 0;
         uint64_t job = 0;

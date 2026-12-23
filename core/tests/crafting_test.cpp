@@ -1153,13 +1153,27 @@ void test_marks_modules_and_dyes() {
         // A dye's experience: dye_xp (20, halved from 40 on 2026-12-21) at the Pace.
         const int64_t dyed_xp = profession_xp(client.professions().professions, "tailor") - tailor_xp;
         std::printf("dye: +%lld Tailor XP\n", (long long)dyed_xp);
-        CHECK(dye_xp == 20 && dye_master_xp == 40);
+        // (A Master Dyer's free dye half: docs/XP_BALANCE.md.)
+        CHECK(dye_xp == 20 && dye_master_xp == 10);
         CHECK(dyed_xp == std::llround(double(dye_xp) * professions.xp_pace()));
         int64_t chemical_after = 0;
         for (const MaterialStack& st : client.crafting().materials) {
             if (crafting.find_resource(st.resource_id)->category == ResourceCategory::chemical) chemical_after += st.amount;
         }
         CHECK(chemical_after == chemical - dye_cost);
+        // The same colors again teach nothing, and new ones on the same piece
+        // nothing within the hour (dye_xp_every): dyeing over and over was a loop.
+        const int64_t after_first = profession_xp(client.professions().professions, "tailor");
+        client.dye_item(shirt.id, "index_color_1=12&index_color_2=3");
+        run(0.4);
+        CHECK(profession_xp(client.professions().professions, "tailor") == after_first);
+        client.dye_item(shirt.id, "index_color_1=3&index_color_2=12");
+        run(0.4);
+        CHECK(item_json_field(owned("cloth_shirt_s04")[0].color_json, "dye") == "index_color_1=3&index_color_2=12");
+        CHECK(profession_xp(client.professions().professions, "tailor") == after_first);
+        CHECK(dye_xp_every == 3600);
+        client.dye_item(shirt.id, "index_color_1=12&index_color_2=3");
+        run(0.4);
         client.dye_item(shirt.id, "index_color_1=999");
         run(0.4);
         CHECK(item_json_field(owned("cloth_shirt_s04")[0].color_json, "dye") == "index_color_1=12&index_color_2=3");

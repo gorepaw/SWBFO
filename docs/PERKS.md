@@ -224,7 +224,7 @@ A licence at 1 (crafting clothing and dyeing it take it); no buttons. Clothing a
 |---|---|---|
 | 1 | **Fine Stitching**: better grades (`grade` 0.15) | **Thrifty Patterns**: 20% fewer materials (`materials`) |
 | 25 | **Lining Specialist**: Armor-Weave Linings from level 25, not 50, two a craft (`lining`) | **Contract Tailor**: orders and supply runs pay 50% more (`order_pay`) |
-| 45 | **Master Dyer**: dyeing costs no Chemical, twice the experience (`dye_master`) | **Production Line**: 25% chance of one more (`extra_item`) |
+| 45 | **Master Dyer**: dyeing costs no Chemical, at half a paid dye's experience (`dye_master`) | **Production Line**: 25% chance of one more (`extra_item`) |
 | 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Seasoned Tailor**: 25% more Tailor experience |
 | 85 | **Masterwork Clothing**: Exceptional twice as likely (`exceptional`) | **Couturier**: Exceptional clothing you craft gives twice its bonus, 8% a piece (`couture`, the piece's `"couture"` json field) |
 

@@ -563,6 +563,35 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
         CHECK(spec->samples.size() == 1 && spec->samples[0].id == kept);
         CHECK(vet_client.player_status().notice == "Destroyed the Womp Rat DNA sample");
     }
+    // One sample per creature (docs/XP_BALANCE.md): the one just sampled is
+    // refused, with no sample and no experience, even with room in the case
+    // (one was destroyed above); respawned, it's a new creature.
+    {
+        const auto bio_xp = [&] {
+            const auto* p = server.professions_of(me);
+            return p ? profession_xp(*p, "bio_engineer") : 0;
+        };
+        const size_t held = spec ? spec->samples.size() : 0;
+        const int64_t xp_before = bio_xp();
+        run(1.5);  // Sample DNA's cooldown
+        use("bio_sample", target, {});
+        run(3.5);
+        CHECK(spec && spec->samples.size() == held && spec->channel.empty());
+        CHECK(vet_client.player_status().notice == "You've already taken a sample from this Womp Rat");
+        CHECK(bio_xp() == xp_before);
+        server.respawn_npc(target, {4, 0, 0}, 0);
+        run(1.5);
+        use("bio_sample", target, {});
+        run(3.5);
+        CHECK(spec && spec->samples.size() == held + 1);
+        CHECK(bio_xp() > xp_before);
+        // (Destroyed again: the egg below takes the one kept above.)
+        if (spec && spec->samples.size() == held + 1) {
+            act(vet_client, net::SpecialistRequest::discard_sample, int64_t(spec->samples.back().id));
+            run(0.3);
+            CHECK(spec->samples.size() == held);
+        }
+    }
 
     // Fielded: one companion, an NPC at our side; our own shots don't hurt it.
     act(vet_client, net::SpecialistRequest::companion_summon, int64_t(spec ? spec->companions[0].id : 0));
@@ -620,6 +649,12 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     if (listed != nullptr) {
         const std::string def_id = listed->def_id;
         const int64_t seller_before = vet_client.player_status().credits;
+        const ItemInstance listed_item = *listed;
+        const auto seller_merchant_xp = [&] {
+            const auto* p = server.professions_of(me);
+            return p ? profession_xp(*p, "merchant") : 0;
+        };
+        const int64_t seller_xp_before = seller_merchant_xp();
         act(vet_client, net::SpecialistRequest::bazaar_list, 1000, listed->id);
         run(0.5);
         CHECK(server.bazaar_listings().size() == 1);
@@ -645,6 +680,14 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
         CHECK(vet_client.player_status().credits == seller_before + 1000 - bazaar_fee(1000, 100));
         CHECK(std::any_of(buyer.items().begin(), buyer.items().end(), [&](const ItemInstance& i) { return i.def_id == def_id; }));
         CHECK(!store.get_extra(0, "bazaar_sales").empty());
+        // The seller's Merchant experience counts the price only up to twice
+        // the item's reference value (docs/XP_BALANCE.md, Merchant).
+        if (const ItemDef* sold_def = catalog.find(def_id); sold_def != nullptr) {
+            const int64_t counted = trade_counted_price(*sold_def, listed_item, 1000);
+            CHECK(counted <= 1000);
+            CHECK(seller_merchant_xp() - seller_xp_before ==
+                  std::llround(double(std::max<int64_t>(10, counted / 10)) * professions.xp_pace()));
+        }
     }
 
     // The general store: a basic at its price, never sold out, nobody paid,
@@ -2883,6 +2926,11 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     run(1.0);
     CHECK(runner.status() == GameClient::Status::connected && owner.status() == GameClient::Status::connected);
 
+    const auto smuggler_xp = [&] {
+        const auto* p = server.professions_of(runner.entity_id());
+        return p ? profession_xp(*p, "smuggler") : 0;
+    };
+    const int64_t smuggler_before = smuggler_xp();
     // Asked, and done: the fee to the Smuggler (less the parts), the slice half again as strong.
     act(owner, R::slice_request, 0, rifle.id, "slice_overclock", "Runner");
     run(0.5);
@@ -2898,6 +2946,23 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     CHECK(sliced != held.end() && item_slice(*sliced) == "slice_overclock" && std::abs(item_slice_power(*sliced) - 1.5) < 1e-9);
     const SliceDef strong = scaled_slice(*book.slice("slice_overclock"), 1.5);
     CHECK(std::abs(strong.rate - 1.18) < 1e-9 && std::abs(strong.heat - 1.3) < 1e-9);
+    // The first slice of a piece teaches in full (120 + 2 a slice level, at the
+    // Pace); slicing it again, a tenth (docs/XP_BALANCE.md: re-slicing was a loop).
+    {
+        const int64_t full = 120 + 2 * int64_t(book.slice("slice_overclock")->level);
+        const int64_t first_gain = smuggler_xp() - smuggler_before;
+        CHECK(first_gain == std::llround(double(full) * professions.xp_pace()));
+        const int64_t before_again = smuggler_xp();
+        act(owner, R::slice_request, 0, rifle.id, "slice_overclock", "Runner");
+        run(0.5);
+        CHECK(runner.specialist().slice_jobs.size() == 1);
+        if (!runner.specialist().slice_jobs.empty()) {
+            act(runner, R::slice_answer, int64_t(runner.specialist().slice_jobs[0].id), 0, {}, {}, 1);
+            run(0.5);
+        }
+        CHECK(owner.player_status().credits == 2000 - 2 * slice_job_fee);
+        CHECK(smuggler_xp() - before_again == std::llround(double(full / 10) * professions.xp_pace()));
+    }
 
     // Lucky: the first killing blow leaves 1 health; the next kills.
     const uint32_t er = runner.entity_id();
@@ -3138,6 +3203,48 @@ void test_gigs(const ProfessionBook& professions, const ItemCatalog& catalog) {
 // A Merchant at a gear vendor: a Haggler pays 10% less, and buying there and
 // selling junk to a junk dealer earn Merchant experience (gear isn't bought
 // back); anyone sells on the bazaar.
+// Merchant experience from sales to other players (docs/XP_BALANCE.md,
+// Merchant): the price counts up to twice the item's reference value, and a
+// buyer and seller pay for 5 sales a day, a buyback the 10% floor.
+void test_trade_xp(const ItemCatalog& catalog) {
+    // The reference: the catalog price, x Mk and grade.
+    const ItemDef* e11 = catalog.find("wp_rifle_e11");
+    CHECK(e11 != nullptr && e11->cost_credits == 100);
+    if (e11 != nullptr) {
+        CHECK(trade_reference_value(*e11, ItemGrade::standard, 0) == 100);
+        CHECK(trade_reference_value(*e11, ItemGrade::fine, 5) == std::llround(100 * 1.5 * 1.08));
+        ItemInstance rifle;
+        rifle.def_id = "wp_rifle_e11";
+        CHECK(trade_counted_price(*e11, rifle, 150) == 150);
+        CHECK(trade_counted_price(*e11, rifle, 1'000'000) == 200);
+    }
+    // No catalog price: 3 x what a vendor pays, for each of a stack.
+    const ItemDef* womp = catalog.find("junk_womp_rat_hide");
+    CHECK(womp != nullptr && womp->cost_credits == 0 && womp->sell_value > 0);
+    if (womp != nullptr) {
+        ItemInstance hides;
+        hides.def_id = "junk_womp_rat_hide";
+        hides.quantity = 4;
+        CHECK(trade_counted_price(*womp, hides, 1'000'000) == 2 * 3 * womp->sell_value * 4);
+    }
+    // Neither: trade_value_floor.
+    const ItemDef* biceps = catalog.find("armor_stormtrooper_biceps");
+    CHECK(biceps != nullptr && biceps->cost_credits == 0 && biceps->sell_value == 0);
+    if (biceps != nullptr) CHECK(trade_reference_value(*biceps, ItemGrade::standard, 0) == trade_value_floor);
+
+    // The ledger: 5 sales a day between the same seller and buyer.
+    TradeLedger ledger;
+    for (int i = 0; i < trade_pair_daily; ++i) CHECK(ledger.record(1, 2, "wp_rifle_e11", 1000 + i));
+    CHECK(!ledger.record(1, 2, "wp_rifle_e11", 1100));
+    CHECK(ledger.record(1, 3, "junk_womp_rat_hide", 1100));  // another buyer
+    // Selling back what the buyer sold today: the floor; something else pays.
+    CHECK(!ledger.record(2, 1, "wp_rifle_e11", 1200));
+    CHECK(ledger.record(2, 1, "arch_field_camp", 1200));
+    // A day on, it pays again; the day-old sales are forgotten.
+    CHECK(ledger.record(1, 2, "wp_rifle_e11", 1200 + trade_day));
+    CHECK(ledger.sales.size() == 1);
+}
+
 void test_merchant(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
@@ -4404,6 +4511,7 @@ int main() {
     test_smuggler(book, professions, catalog);
     test_ranger(book, professions, catalog);
     test_merchant(book, professions, catalog);
+    test_trade_xp(catalog);
     test_gigs(professions, catalog);
     test_pilot(root, book, professions, catalog);
     test_bio_engineer(book, professions, catalog);

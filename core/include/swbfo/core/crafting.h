@@ -91,13 +91,16 @@ int64_t mark_craft_xp(int64_t base_xp, int mark);  // x (1 + 0.15 a mark)
 // Dyes (docs/CRAFTING.md): an owned piece's colors, its model's customization
 // values as a query string, "index_color_1=5&index_color_2=12": at most
 // max_dye_values, names of [a-z0-9_/], indices 0..255 ("" is no dye). A dye
-// costs dye_cost units of one chemical and earns dye_xp (before the Pace),
-// a Master Dyer's dye_master_xp: 40 and 80 until 2026-12-21, halved as
-// crafting's experience was (bug report 190).
+// costs dye_cost units of one chemical and earns dye_xp (before the Pace);
+// a Master Dyer's costs nothing and earns dye_master_xp, half (docs/XP_BALANCE.md:
+// it was twice, 40, and dyeing for nothing over and over was a free loop). Only a
+// dye that changes the piece's colors teaches, each piece once per dye_xp_every.
+// 40 and 80 until 2026-12-21, halved as crafting's experience was (bug report 190).
 inline constexpr size_t max_dye_values = 6;
 inline constexpr int64_t dye_cost = 2;
 inline constexpr int64_t dye_xp = 20;
-inline constexpr int64_t dye_master_xp = 40;
+inline constexpr int64_t dye_master_xp = 10;
+inline constexpr double dye_xp_every = 3600;  // s
 bool dye_values_ok(std::string_view dye);
 
 inline constexpr uint8_t preset_top_mark = 255;

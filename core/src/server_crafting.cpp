@@ -799,7 +799,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const std::string profession = def->kind == ItemKind::armor ? "armorsmith" : "tailor";
         if (!at_station(profession, "Dyeing " + def->display_name)) return;
         // Dyeing is a Tailor's (armor an Armorsmith's): it takes the licence.
-        // A Master Dyer's costs nothing and teaches twice as much.
+        // A Master Dyer's costs nothing and teaches half as much.
         if (!require_licence(client, profession)) return;
         const bool master_dyer = config_.professions != nullptr &&
                                  perk_bonus(*config_.professions, client.professions, profession, "dye_master") > 0;
@@ -818,6 +818,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             }
         }
         const std::string colors = with_item_json_field(it->color_json, "dye", req.dye_values);
+        const bool recolored = colors != it->color_json;
         if (!store_->update_item_colors(it->id, colors)) return;
         it->color_json = colors;
         if (dye_stuff != nullptr) {
@@ -826,7 +827,15 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             ++client.crafting_rev;
             client.crafting_sync_tick = 0;
         }
-        if (!req.dye_values.empty()) earn_profession_xp(client, profession, master_dyer ? dye_master_xp : dye_xp);
+        // Experience only for new colors, and each piece once an hour (docs/XP_BALANCE.md).
+        if (!req.dye_values.empty() && recolored) {
+            const double now = perk_clock();
+            const auto last = client.dye_xp_at.find(it->id);
+            if (last == client.dye_xp_at.end() || now - last->second >= dye_xp_every) {
+                client.dye_xp_at[it->id] = now;
+                earn_profession_xp(client, profession, master_dyer ? dye_master_xp : dye_xp);
+            }
+        }
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         show_action(client, "dye", 0, client.state.position);

@@ -25,6 +25,15 @@ constexpr size_t max_samples = 100;  // (SpecialistSync carries up to 128)
 constexpr size_t max_companions = 20;
 constexpr int64_t slice_cost = 250;
 
+// A slice's Smuggler experience (before the Pace): 120 + 2 a slice level the
+// first time an item is sliced; re-slicing one that already carries a slice
+// teaches a tenth, the floor content never goes below (docs/XP_BALANCE.md):
+// re-slicing the same piece over and over was a loop.
+int64_t slice_xp(const SliceDef& slice, bool first) {
+    const int64_t full = 120 + 2 * int64_t(slice.level);
+    return first ? full : std::max<int64_t>(1, full / 10);
+}
+
 // Companions on the move (update_companions). Surfaces a route may look at
 // (NavGrid::find_path's `most`, as a hub's walkers: across Mos Eisley about
 // 13000); without a way in that many, it goes as near as was found.
@@ -1588,6 +1597,11 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             notify(client.entity, sampling ? "No creature to sample in reach" : "No wild creature you could tame in reach");
             return false;
         }
+        // One sample per creature: once it respawns it's a new one (docs/XP_BALANCE.md).
+        if (sampling && client.spec.has_sampled(n->entity, n->spawn_count)) {
+            notify(client.entity, std::format("You've already taken a sample from this {}", tpl->name));
+            return false;
+        }
         if (!sampling) {
             const int level = specialist_level(client, "creature_handler");
             if (tpl->tier > tameable_tier(level) || level < tpl->level) {
@@ -1927,6 +1941,11 @@ void GameServer::finish_channel(Client& client) {
         return;
     }
     if (a->effect == AbilityEffect::sample_dna) {
+        if (client.spec.has_sampled(n->entity, n->spawn_count)) {  // (sampled some other way meanwhile)
+            notify(client.entity, std::format("You've already taken a sample from this {}", tpl->name));
+            return;
+        }
+        client.spec.mark_sampled(n->entity, n->spawn_count);
         DnaSample s{client.spec.next_sample_id++, tpl->id, sample_quality(client, false)};
         client.spec.samples.push_back(s);
         client.spec.dirty = true;
@@ -2454,7 +2473,8 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
                                            ? config_.specialists->companion_for_look(looks_[size_t(n->look) - 1])
                                            : nullptr;
         if (tpl != nullptr && tpl->kind == CompanionKind::creature && hunter->spec.samples.size() < max_samples &&
-            random_unit() < 0.5) {
+            !hunter->spec.has_sampled(n->entity, n->spawn_count) && random_unit() < 0.5) {
+            hunter->spec.mark_sampled(n->entity, n->spawn_count);
             const DnaSample s{hunter->spec.next_sample_id++, tpl->id, sample_quality(*hunter, true)};
             hunter->spec.samples.push_back(s);
             hunter->spec.dirty = true;
@@ -4150,6 +4170,14 @@ net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool
 // The galaxy's one bazaar, kept by its first planet's server: every planet's
 // reads and writes it there (each holding its own copy of the store's one
 // record, the last to save would undo the others' sales and listings).
+int64_t GameServer::player_sale_xp(uint64_t seller, uint64_t buyer, const ItemInstance& item, int64_t price) {
+    const ItemDef* def = config_.catalog != nullptr ? config_.catalog->find(item.def_id) : nullptr;
+    const int64_t counted = def != nullptr ? trade_counted_price(*def, item, price) : price;
+    const int64_t full = std::max<int64_t>(10, counted / 10);
+    const bool paid = bazaar_home().trade_ledger_.record(seller, buyer, item.def_id, epoch_seconds());
+    return paid ? full : std::max<int64_t>(1, full / 10);
+}
+
 GameServer& GameServer::bazaar_home() {
     if (galaxy_servers) {
         const std::vector<GameServer*> all = galaxy_servers();
@@ -4467,7 +4495,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         // Posted as the general store: all of it, and no Merchant experience.
         const bool store_post = posted_as_store(sold);
         const int64_t share = store_post ? sold.price : sold.price - bazaar_fee(sold.price, seller_level, fee_cut, fee_halved);
-        const int64_t xp = store_post ? 0 : std::max<int64_t>(10, sold.price / 10);
+        const int64_t xp = store_post ? 0 : player_sale_xp(sold.seller, client.character, sold.item, sold.price);
         if (seller != nullptr) {
             seller->credits += share;
             save_economy(*seller);
@@ -4819,6 +4847,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             return;
         }
         ItemInstance sliced = *item;
+        const bool first_slice = item_slice(*item).empty();  // (a slice never comes out)
         set_item_slice(sliced, slice->id, granted(client, "smuggler", "master_slicer") ? 1.5 : 1.0);
         if (!store_->update_item_colors(item->id, sliced.color_json)) return;
         client.credits -= slice_cost;
@@ -4829,7 +4858,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         notify(client.entity, std::format("Sliced {} into {}", slice->name, def->display_name));
-        earn_specialist_xp(client, "smuggler", 120 + 2 * slice->level);
+        earn_specialist_xp(client, "smuggler", slice_xp(*slice, first_slice));
         return;
     }
     case R::choose_inspiration:
@@ -5360,6 +5389,7 @@ void GameServer::answer_slice(Client& smuggler, uint64_t job_id, bool accept) {
         return;
     }
     ItemInstance sliced = *item;
+    const bool first_slice = item_slice(*item).empty();
     set_item_slice(sliced, slice->id, granted(smuggler, "smuggler", "master_slicer") ? 1.5 : 1.0);
     if (!store_->update_item_colors(item->id, sliced.color_json)) return;
     item->color_json = sliced.color_json;
@@ -5374,7 +5404,7 @@ void GameServer::answer_slice(Client& smuggler, uint64_t job_id, bool accept) {
     notify(owner->entity, std::format("{} sliced {} into your {} (-{} cr)", smuggler.name, slice->name, job.item_name, job.fee));
     notify(smuggler.entity, std::format("Sliced {} into {}'s {} (+{} cr, {} for parts)", slice->name, owner->name,
                                         job.item_name, job.fee, slice_cost));
-    earn_specialist_xp(smuggler, "smuggler", 120 + 2 * slice->level);
+    earn_specialist_xp(smuggler, "smuggler", slice_xp(*slice, first_slice));
 }
 
 void GameServer::craft_droid(Client& client, const SchematicDef& schematic, const CraftPlan& plan,

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -613,6 +615,51 @@ inline constexpr int64_t bazaar_max_price = 100'000'000;
 inline constexpr size_t bazaar_history = 500;  // sales remembered for price trends
 inline constexpr int64_t bazaar_listing_days = 14;
 
+// Merchant experience from sales to other players (the bazaar and player
+// vendors; docs/XP_BALANCE.md, Merchant), so two friends can't trade a fortune
+// back and forth into a Merchant:
+// - the price counts up to trade_value_cap x the item's reference value (its
+//   catalog price, else 3 x what a vendor pays for it, else trade_value_floor;
+//   x its Mk and grade, x its quantity);
+// - the same buyer and seller pay for trade_pair_daily sales a day, and a sale
+//   of something the buyer itself sold in the last day pays the 10% floor.
+inline constexpr int64_t trade_value_cap = 2;
+inline constexpr int64_t trade_value_floor = 100;  // credits, an item with no catalog value
+inline constexpr int trade_pair_daily = 5;
+inline constexpr int64_t trade_day = 86'400;  // s
+inline int64_t trade_reference_value(const ItemDef& def, ItemGrade grade, int mark) {
+    const int64_t base = def.cost_credits > 0 ? def.cost_credits
+                         : def.sell_value > 0 ? 3 * def.sell_value
+                                              : trade_value_floor;
+    const std::optional<ItemGrade> g = shown_grade(def, grade);
+    return std::max<int64_t>(1, std::llround(double(base) * mark_scale(mark) * (g ? grade_stat_mult(*g) : 1.0)));
+}
+// The price a sale's experience counts.
+inline int64_t trade_counted_price(const ItemDef& def, const ItemInstance& item, int64_t price) {
+    const int64_t cap = trade_value_cap * trade_reference_value(def, item.grade, item.mark) * std::max(1, item.quantity);
+    return std::clamp<int64_t>(price, 0, cap);
+}
+struct TradeLedger {
+    struct Sale {
+        uint64_t seller = 0, buyer = 0;
+        std::string def_id;
+        int64_t at = 0;  // seconds since the epoch
+    };
+    std::vector<Sale> sales;  // the last day's
+    // Records a sale; whether it pays in full (else the 10% floor).
+    bool record(uint64_t seller, uint64_t buyer, const std::string& def_id, int64_t now) {
+        std::erase_if(sales, [&](const Sale& s) { return now - s.at >= trade_day; });
+        int pair = 0;
+        bool bought_back = false;
+        for (const Sale& s : sales) {
+            if (s.seller == seller && s.buyer == buyer) ++pair;
+            if (s.seller == buyer && s.def_id == def_id) bought_back = true;
+        }
+        sales.push_back({seller, buyer, def_id, now});
+        return pair < trade_pair_daily && !bought_back;
+    }
+};
+
 struct PriceStats {
     int count = 0;
     int64_t low = 0, high = 0, average = 0, last = 0;
@@ -814,6 +861,19 @@ struct SpecialistState {
     uint64_t next_companion_id = 1;
     uint64_t next_sample_id = 1;
     std::vector<DnaSample> samples;
+    // The creatures sampled (each spawn of one: entity and its spawn count), so a
+    // creature gives one sample (docs/XP_BALANCE.md). This session's, the last
+    // sampled_kept of them.
+    std::vector<uint64_t> sampled;
+    static constexpr size_t sampled_kept = 2048;
+    static uint64_t sample_key(uint32_t entity, uint8_t spawn_count) { return (uint64_t(entity) << 8) | spawn_count; }
+    bool has_sampled(uint32_t entity, uint8_t spawn_count) const {
+        return std::find(sampled.begin(), sampled.end(), sample_key(entity, spawn_count)) != sampled.end();
+    }
+    void mark_sampled(uint32_t entity, uint8_t spawn_count) {
+        if (sampled.size() >= sampled_kept) sampled.erase(sampled.begin());
+        sampled.push_back(sample_key(entity, spawn_count));
+    }
     uint64_t active_companion = 0;   // the fielded one's record (0: none)
     uint32_t companion_entity = 0;
     uint64_t second_companion = 0;   // a second fielded at once (a Creature Handler's The Pack; 0: none)

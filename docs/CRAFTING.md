@@ -246,7 +246,7 @@ ASSUMPTION: the module schematics' XP (30; bug report 150 doubled it to 60 and b
 **What a dye is:**
 
 - The colors come from the piece's own model palettes: the Dye tab offers each of its customization variables, with the palette's first 96 entries.
-- A dye costs two units of a chemical and gives a little XP: 20 before the Pace, a Master Dyer's 40 (`dye_xp`, `dye_master_xp`; 40 and 80 until 2026-12-21, halved as crafting's experience was).
+- A dye costs two units of a chemical and gives a little XP: 20 before the Pace, a Master Dyer's free dye 10 (`dye_xp`, `dye_master_xp`; 40 and 80 until 2026-12-21, halved as crafting's experience was; the Master Dyer's was twice a paid dye's until 2026-12-22). Only a dye that changes the piece's colors teaches, and each piece once an hour (`dye_xp_every`, docs/XP_BALANCE.md): dyeing for nothing over and over was a free loop.
 
 **How it's stored:** the owned copy keeps its dye in its `color_json` (`"dye"`, a query string like a paint's). `resolve_worn_models` writes it after the piece's paint, so a dye wins over a paint scheme. Removing the dye restores the piece's own colors (or its paint).
 

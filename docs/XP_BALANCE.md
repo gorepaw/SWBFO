@@ -905,7 +905,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 - **Crafted items carry their crafter.**
   - Only your own crafts count for your orders and supply runs.
   - Your own crafts salvage at the 10% floor.
-- **Dyeing pays only when the item's colours change,** once per item per minute. A Master Dyer's free dye pays half.
+- **Dyeing pays only when the item's colours change,** once per item an hour (a minute left a loop for anyone holding many pieces). A Master Dyer's free dye pays half a paid one's (built 2026-12-22).
 - **Hours on the new curve:**
   - about 150 with materials you gather (gathering levels alongside);
   - 45 to 60 with bought materials, like OSRS's buyable skills, limited by the market.
@@ -977,6 +977,11 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 - **Sales to other players pay 1 experience per credit, up to twice the item's reference value** (catalog value x Mk x grade).
 - **The same buyer and seller pay for 5 sales a day;** after that, the 10% floor.
 - **Buying back an item you sold in the last day pays the 10% floor.**
+- **Built 2026-12-22 (the wash-trading fix, at today's price / 10 rate):**
+  - The reference value is `trade_reference_value`: the item's CostCredits, else 3 x its SellValue, else 100 credits; x its Mk scale and grade, x its quantity.
+  - "Buying back" is by item kind: the seller is paid the floor when the buyer sold an item of the same kind in the last day. Bought items get new ids, so the item itself can't be followed.
+  - The day is a rolling 24 hours, kept in memory on the bazaar's server (`TradeLedger`), so a restart forgets it.
+  - **Open:** catalog prices are what NPC vendors charge for basic gear. A Weaponsmith's Mk V rifle sold for 20,000 credits counts about 330 (2 x 100 x 1.5 x 1.08 for an E-11), so real trade in crafted gear earns far less than the 13 million credits of trade assumed above. A better reference for crafted items (their inputs' value, or the bazaar's price history from several sellers) is needed before the 1-per-credit rate.
 - **Vendor buys and junk sales pay 1 per credit** (from 1.6).
 - **About 13 million credits of trade to 100:** a trader's long game, slower than any active profession, faster than Entertainer.
 
@@ -1079,6 +1084,10 @@ The longest typical path of any profession, as the owner asked.
    - After two weeks, compare each profession's real hours per level against Part 8's targets and tune the multiples.
    - The time model's scripts can become `tools/balance/xp_audit.py`, run on every data change. It recomputes hours by method, the Legacy table and Part 4.4's band table from the ini files.
 10. **Add an open-world mode to `swbfo_balance`** for kills per hour and damage taken per kill by weapon archetype and level. The model assumes them equal by archetype.
+11. **Help on how experience works** (the owner's request, 2026-12-22: after everything above is done):
+    - Find the help systems there are (in-game help, the wiki, the site) and build on them.
+    - Cover the rules this rebalance adds that players need to know but no tooltip states: one DNA sample per creature, dyeing only when colours change, re-slicing at a tenth, the Merchant's sale caps, the 10% floor for overlevelled content, armor from hits taken, specialists' effective use, mission levels from the profession's level.
+    - Generate as much of it as possible from the data, through the Data Pond and wiki pipeline in the release process, so it stays current with every change.
 
 ## Part 10: decisions
 
