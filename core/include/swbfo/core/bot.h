@@ -143,8 +143,16 @@ double drop_pace(Vec3 position, const std::vector<Vec3>& path, size_t corner);
 std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, const Battlefield* field,
                                     Vec3 position, Vec3 enemy_eye, double step_up, uint64_t& rng,
                                     bool& out_crouch);
+// `aim_height`: how far above the target's feet it aims (a person's chest;
+// a creature's, bot_aim_height).
 bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& weapon, double gravity,
-                   double aim_error_deg, double now, double aim_phase, float& out_yaw, float& out_pitch);
+                   double aim_error_deg, double now, double aim_phase, float& out_yaw, float& out_pitch,
+                   double aim_height = 1.2);
+// Where a bot aims on someone, above their feet: a person's chest (1.2 m);
+// a creature or a lair's den low, inside the smallest one's body (a hit
+// counts from the feet up to its height, 0.4 m at least: at 1.2 m its
+// shots went over worrts and kreetles).
+double bot_aim_height(const net::EntityState& target);
 
 // A fighter with a melee weapon (docs/JEDI.md, J2): within its reach it
 // presses fire as its combo wants (a press each other step: a combo counts

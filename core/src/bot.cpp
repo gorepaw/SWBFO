@@ -1334,10 +1334,15 @@ std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, cons
     return best;
 }
 
+double bot_aim_height(const net::EntityState& target) {
+    return target.actor_kind == 2 || target.actor_kind == 5 ? 0.25 : 1.2;
+}
+
 bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& weapon, double gravity,
-                   double aim_error_deg, double now, double aim_phase, float& out_yaw, float& out_pitch) {
+                   double aim_error_deg, double now, double aim_phase, float& out_yaw, float& out_pitch,
+                   double aim_height) {
     const bool lobbed = weapon.projectile == Projectile::grenade;
-    const Vec3 point = target_pos + Vec3{0, lobbed ? 0.2 : 1.2, 0};
+    const Vec3 point = target_pos + Vec3{0, lobbed ? std::min(0.2, aim_height) : aim_height, 0};
     const double distance = (target_pos - eye).length();
     const double flight = distance / std::max(1.0, weapon.bolt_speed);
     const Vec3 d = point + target_vel * flight - eye;
@@ -1910,7 +1915,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
     for (const GameClient::Remote& other : remotes) {
         const bool enemy = in_match  ? !client.config().battlefield->allied(self.team, other.team)
                            : in_city ? other.pvp_side >= 0 && other.pvp_side != city_side
-                                     : true;
+                                     : other.actor_kind != 4;  // (out in the world, not a companion: its own walks beside it)
         if (!enemy || !other.alive()) {
             continue;
         }
@@ -1919,7 +1924,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
             nearest_any = distance;
             destination = other.state.position;
         }
-        const Vec3 chest = other.state.position + Vec3{0, 1.2, 0};
+        const Vec3 chest = other.state.position + Vec3{0, bot_aim_height(other), 0};
         if ((armor_gun || armor_tactical) && other.state.vehicle >= 0 && distance < armor_distance &&
             !world.raycast(eye, chest)) {
             armor_distance = distance;
@@ -2156,7 +2161,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
         float aim_yaw = float(controls.yaw);
         float aim_pitch = float(controls.pitch);
         const bool has_arc = aim_at_target(eye, target->state.position, target->state.velocity, weapon, gravity,
-                                           skill_.aim_error, now, aim_phase_, aim_yaw, aim_pitch);
+                                           skill_.aim_error, now, aim_phase_, aim_yaw, aim_pitch,
+                                           bot_aim_height(*target));
         controls.yaw = aim_yaw;
         controls.pitch = aim_pitch;
         controls.fire = has_arc && now - target_since_ >= skill_.reaction && (!armor_gun || me.combat.weapon == gun);

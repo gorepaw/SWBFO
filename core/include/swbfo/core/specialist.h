@@ -566,17 +566,25 @@ inline constexpr double companion_augment_budget = 0.06;
 // (1 - mitigation)) x damage a second (damage / attack cooldown); a support
 // droid's, its effective health alone (its healing is every medic's). Each
 // kind keeps its own ratio of the two, its speed, reach and size. Sized
-// (Phase 6) so a Mk X Standard companion with an even spread of companion
-// perks (x1.138) matches a level-100 handler's tier-4 tactical companion
-// before Mks (x1.5 health, x1.25 damage), against the same level-100 / Mk X
-// player. Every template is within companion_budget_slack of its budget, and
-// every droid primary function's health x damage within it of 1
-// (specialist_test).
-inline constexpr double companion_combat_budget = 12500;
+// on its owner's damage (the owner, 2026-12-23): an at-level companion
+// deals 20 to 30% of what its owner deals (companion_owner_damage below).
+// Measured with swbfo_balance hunt (a soldier's damage a fighting second
+// at each level, against a companion's while it fights, the combat level
+// bonus on both): its health as first set (12,500 here), its damage twice
+// that: 22 to 30% from level 10 to 80, 18% at 90 and 15% at 100, where
+// weapons' profession perks add to the owner's. Every template is
+// within companion_budget_slack of its budget, and every droid primary
+// function's health x damage within it of 1 (specialist_test).
+inline constexpr double companion_combat_budget = 25000;
 inline constexpr double companion_recon_share = 0.5;     // spotting for its side carries the rest
 inline constexpr double companion_support_health = 506;  // a combat companion's of median shape, at the budget
 inline constexpr double companion_big_bonus = 1.1;       // not tactical-sized: open world only, a bigger target
 inline constexpr double companion_budget_slack = 0.03;   // specialists.ini's rounding
+// The owner's own damage while a companion is out (docs/COMPANIONS.md, 5):
+// what an at-level companion adds (20 to 30% of its owner's damage) costs
+// this much of theirs, so a player who wants single enemies down fastest
+// fights without one. (The owner's, 2026-12-23.)
+inline constexpr double companion_owner_damage = 0.9;
 double companion_template_score(const CompanionTemplate& tpl);
 double companion_template_budget(const CompanionTemplate& tpl);
 // A droid saved before augments: its core and utility modules (Armor

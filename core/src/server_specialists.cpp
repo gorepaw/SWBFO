@@ -2889,6 +2889,14 @@ double GameServer::hunters_mark_factor(uint32_t attacker, uint32_t victim) const
     return 1;
 }
 
+double GameServer::companion_out_factor(uint32_t attacker) const {
+    if (companion_striking_ || attacker == 0 || companions_.empty()) return 1;
+    for (const ActiveCompanion& c : companions_) {
+        if (c.owner == attacker) return companion_owner_damage;
+    }
+    return 1;
+}
+
 bool GameServer::sniffed(const Client& viewer, const Client& target) const {
     for (const ActiveCompanion& c : companions_) {
         if (!c.stats.has(CompanionBehavior::sniff)) continue;

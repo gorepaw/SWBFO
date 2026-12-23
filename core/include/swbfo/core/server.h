@@ -1113,6 +1113,9 @@ public:
 
     std::function<void(const std::string&)> log;
     std::function<void(uint32_t npc_entity, uint32_t killer_entity)> on_npc_killed;
+    // Each hit on an NPC, as it lands (after its mitigation): by whom (a
+    // companion's is its owner's, `companion` set). The balance simulator's.
+    std::function<void(uint32_t npc_entity, uint32_t attacker, double amount, bool companion)> on_npc_damaged;
     // What a creature or bandit counts as for quests (the hub's population
     // knows): for using a quest's item on one. Empty type: not one.
     std::function<KillTags(uint32_t npc_entity)> kill_tags_of;
@@ -2549,6 +2552,9 @@ private:
     void companion_owner_hurt(Client& victim);
     // Hunter's Mark: a hit by `attacker` on its companions' target, times this.
     double hunters_mark_factor(uint32_t attacker, uint32_t victim) const;
+    // companion_owner_damage on a hit by a player with a companion out
+    // (not the companion's own), else 1.
+    double companion_out_factor(uint32_t attacker) const;
     // A fielded companion hurt (Last Stand at 20%).
     void companion_hurt(Npc& npc);
     // Sniff: `target` (hidden) is within reach of a sniffing companion of

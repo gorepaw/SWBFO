@@ -4953,7 +4953,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
         return;  // a city battle's spectator hurts nothing (bug report 43)
     }
     raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr) *
-           intimidated_factor(attacker) * hunters_mark_factor(attacker, npc.entity);
+           intimidated_factor(attacker) * hunters_mark_factor(attacker, npc.entity) * companion_out_factor(attacker);
     raw = companion_hit(npc.entity, attacker, raw, type) * npc_damage_taken(npc.entity);  // Stage 12
     raw *= npc.taken[size_t(type)];  // (docs/DUNGEONS.md, E3: its type's Resists)
     if (raw <= 0) {
@@ -4966,7 +4966,9 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
             damage(*back, amount * npc.reflect, type, npc.entity);
         }
     }
+    const double landed = std::min(npc.health, amount);
     npc.health = std::max(0.0, npc.health - amount);
+    if (on_npc_damaged && landed > 0) on_npc_damaged(npc.entity, attacker, landed, companion_striking_);
     if (npc.actor_kind == 4) companion_hurt(npc);  // (a companion's Last Stand)
     specialist_hit(attacker, npc.entity);  // (Spotter)
     npc.last_attacker = attacker;
@@ -5019,7 +5021,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
         return;  // a city battle's spectator hurts no one (bug report 43)
     }
     raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim) *
-           intimidated_factor(attacker) * hunters_mark_factor(attacker, victim.entity);
+           intimidated_factor(attacker) * hunters_mark_factor(attacker, victim.entity) * companion_out_factor(attacker);
     // Its companions' Rally, Distract and Bodyguard (docs/COMPANIONS.md, 3).
     raw = companion_guard_owner(victim, raw, type, attacker);
     if (armor_factor != 1.0) {

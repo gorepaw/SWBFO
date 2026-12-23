@@ -46,8 +46,10 @@
 // level / 10, Standard, an even spread of companion perks), with the
 // bot's Creature Handler or Droid Operations at the level, so the combat
 // level bonus is its handler's; a kind the level can't field yet is left
-// out. Kept with the hunt: the kills that were its own, its falls, and
-// the seconds it was out.
+// out. Kept with the hunt: the kills that were its own, its falls, the
+// seconds it was out, and the damage it and its owner dealt (the owner's
+// is kept without one too): the companion's is meant to be 20 to 30% of
+// what its owner deals without one (docs/COMPANIONS.md, 5).
 
 #include <algorithm>
 #include <atomic>
@@ -156,6 +158,8 @@ public:
         add_column("hunt_results", "companion_kills", "INTEGER NOT NULL DEFAULT 0");
         add_column("hunt_results", "companion_deaths", "INTEGER NOT NULL DEFAULT 0");
         add_column("hunt_results", "companion_seconds", "REAL NOT NULL DEFAULT 0");
+        add_column("hunt_results", "owner_damage", "REAL NOT NULL DEFAULT 0");
+        add_column("hunt_results", "companion_damage", "REAL NOT NULL DEFAULT 0");
     }
     void add_column(const std::string& table, const std::string& column, const std::string& type) {
         sqlite3_stmt* st = prepare(std::format("PRAGMA table_info({})", table).c_str());
@@ -225,6 +229,7 @@ struct HuntResult {
     // and the seconds it was out.
     int64_t companion_kills = 0, companion_deaths = 0;
     double companion_seconds = 0;
+    double owner_damage = 0, companion_damage = 0;  // dealt to NPCs (a companion's: its own)
     std::string error;
 };
 
@@ -322,6 +327,10 @@ HuntResult play_hunt(const HuntShared& shared, const Hunt& hunt) {
                 out.kill_xp += population.xp_for(npc);
                 if (server.companion_striking()) ++out.companion_kills;
             }
+        };
+        server.on_npc_damaged = [&](uint32_t, uint32_t attacker, double amount, bool companion) {
+            if (attacker != bot || bot == 0) return;
+            (companion ? out.companion_damage : out.owner_damage) += amount;
         };
         uint32_t pet_entity = 0;  // its companion's NPC, while it's out
         const auto pack_killed = server.on_npc_killed;
@@ -664,8 +673,8 @@ int hunt_command(int argc, char** argv) {
                 Statement st{db.prepare(
                     "INSERT INTO hunt_results (run_id, archetype, weapon, level, foes, foe_kinds, foe_levels,"
                     " sim_seconds, fight_seconds, packs, unfinished, kills, deaths, health_lost, shield_lost, kill_xp,"
-                    " error, companion, companion_kills, companion_deaths, companion_seconds)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+                    " error, companion, companion_kills, companion_deaths, companion_seconds, owner_damage,"
+                    " companion_damage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
                 bind_value(st.st, 1, run_id);
                 bind_value(st.st, 2, h.archetype);
                 bind_value(st.st, 3, h.weapon);
@@ -687,13 +696,16 @@ int hunt_command(int argc, char** argv) {
                 bind_value(st.st, 19, r.companion_kills);
                 bind_value(st.st, 20, r.companion_deaths);
                 bind_value(st.st, 21, r.companion_seconds);
+                bind_value(st.st, 22, r.owner_damage);
+                bind_value(st.st, 23, r.companion_damage);
                 if (sqlite3_step(st.st) != SQLITE_DONE) std::cerr << "can't record a hunt\n";
                 ++done;
                 const double hours = r.fight_seconds / 3600;
                 const std::string pet = h.companion.empty() ? std::string()
-                                        : std::format(" +{} ({} its own, {} falls, out {:.0f}%)", h.companion,
-                                                      r.companion_kills, r.companion_deaths,
-                                                      r.sim_seconds > 0 ? 100 * r.companion_seconds / r.sim_seconds : 0.0);
+                                        : std::format(" +{} ({} its own, {} falls, out {:.0f}%, its damage {:.0f}% of its owner's)",
+                                                      h.companion, r.companion_kills, r.companion_deaths,
+                                                      r.sim_seconds > 0 ? 100 * r.companion_seconds / r.sim_seconds : 0.0,
+                                                      r.owner_damage > 0 ? 100 * r.companion_damage / r.owner_damage : 0.0);
                 std::cout << std::format("[{}/{}] {} {}{} L{} vs {}s L{}: {} kills, {:.0f}/fighting h, {:.0f} damage a kill, "
                                          "{} deaths, {} unfinished{}\n",
                                          done, hunts.size(), h.archetype, h.weapon, pet, h.level, h.foes, h.foe_levels, r.kills,
@@ -729,7 +741,7 @@ int hunt_report_command(int argc, char** argv) {
             double fight = 0, sim = 0, lost = 0;
             int64_t kills = 0, deaths = 0, xp = 0, unfinished = 0, packs = 0;
             int64_t pet_kills = 0, pet_deaths = 0;
-            double pet_seconds = 0;
+            double pet_seconds = 0, owner_damage = 0, pet_damage = 0;
             std::string weapon, foe_levels;
         };
         // foes -> level -> archetype
@@ -737,7 +749,8 @@ int hunt_report_command(int argc, char** argv) {
         int errors = 0;
         Statement st{db.prepare("SELECT run_id, archetype, weapon, level, foes, sim_seconds, fight_seconds, packs,"
                                 " unfinished, kills, deaths, health_lost + shield_lost, kill_xp, error, foe_levels,"
-                                " companion, companion_kills, companion_deaths, companion_seconds FROM hunt_results")};
+                                " companion, companion_kills, companion_deaths, companion_seconds, owner_damage,"
+                                " companion_damage FROM hunt_results")};
         while (sqlite3_step(st.st) == SQLITE_ROW) {
             const int64_t run = sqlite3_column_int64(st.st, 0);
             if (!runs.empty() && std::find(runs.begin(), runs.end(), run) == runs.end()) continue;
@@ -750,6 +763,8 @@ int hunt_report_command(int argc, char** argv) {
             s.pet_kills += sqlite3_column_int64(st.st, 16);
             s.pet_deaths += sqlite3_column_int64(st.st, 17);
             s.pet_seconds += sqlite3_column_double(st.st, 18);
+            s.owner_damage += sqlite3_column_double(st.st, 19);
+            s.pet_damage += sqlite3_column_double(st.st, 20);
             s.weapon = text_at(st.st, 2);
             s.foe_levels = text_at(st.st, 14);
             s.sim += sqlite3_column_double(st.st, 5);
@@ -765,7 +780,8 @@ int hunt_report_command(int argc, char** argv) {
         for (const auto& [foes, by_level] : sums) {
             std::cout << std::format("\n=== against {}s: kills per fighting hour (x the level's mean) | damage taken a kill "
                                      "| deaths an hour | kill experience an hour (with the gaps) | unfinished packs"
-                                     " | a companion's: its share of the kills, its falls an hour out\n",
+                                     " | a companion's: its share of the kills, its falls an hour out, its damage a"
+                                     " fighting second as a share of the same archetype's alone (the owner's with it)\n",
                                      foes);
             for (const auto& [level, by_arch] : by_level) {
                 double mean = 0;
@@ -780,11 +796,19 @@ int hunt_report_command(int argc, char** argv) {
                 mean = n > 0 ? mean / n : 0;
                 std::cout << std::format("-- level {}, against level {} (mean {:.0f} kills/h)\n", level, foe_levels, mean);
                 for (const auto& [a, s] : by_arch) {
+                    // The same archetype alone: its damage a fighting second.
+                    const std::string base = a.substr(0, a.find('+'));
+                    const auto alone = by_arch.find(base);
+                    const double alone_dps = alone != by_arch.end() && alone->second.fight > 0
+                                                 ? alone->second.owner_damage / alone->second.fight : 0.0;
                     const double rate = s.fight > 0 ? double(s.kills) / (s.fight / 3600) : 0;
                     const double hours = s.sim / 3600;
                     const std::string pet = s.pet_seconds <= 0 ? std::string()
-                                            : std::format(" | {:>3.0f}% | {:>5.2f}", s.kills > 0 ? 100.0 * double(s.pet_kills) / double(s.kills) : 0.0,
-                                                          double(s.pet_deaths) / (s.pet_seconds / 3600));
+                                            : std::format(" | {:>3.0f}% | {:>5.2f} | {:>3.0f}% ({:.0f}%)",
+                                                          s.kills > 0 ? 100.0 * double(s.pet_kills) / double(s.kills) : 0.0,
+                                                          double(s.pet_deaths) / (s.pet_seconds / 3600),
+                                                          alone_dps > 0 && s.fight > 0 ? 100 * s.pet_damage / s.fight / alone_dps : 0.0,
+                                                          alone_dps > 0 && s.fight > 0 ? 100 * s.owner_damage / s.fight / alone_dps : 0.0);
                     std::cout << std::format("  {:<36} {:<28} {:>6.0f}/h (x{:.2f}) | {:>7.1f} | {:>5.2f} | {:>8.0f} | {}/{}{}\n",
                                              a, s.weapon, rate, mean > 0 ? rate / mean : 0.0,
                                              s.kills > 0 ? s.lost / double(s.kills) : 0.0,
