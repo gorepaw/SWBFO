@@ -28,6 +28,9 @@ constexpr int64_t mount_training_xp = 2400;
 constexpr int64_t refit_base_xp = 440;
 constexpr int64_t refit_module_xp = 220;
 constexpr int64_t slice_cost = 250;
+// An elite bonds only worn down: under this share of its health
+// (docs/COMPANIONS.md, 2), so a boss isn't tamed in its first seconds.
+constexpr double elite_tame_health = 0.5;
 
 // A slice's Smuggler experience: 960 + 16 a slice level the
 // first time an item is sliced; re-slicing one that already carries a slice
@@ -1902,6 +1905,17 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 notify(client.entity, std::format("A {} is beyond you (Creature Handler {})", tpl->name, tpl->level));
                 return false;
             }
+            // (A capture-alive job's creature is made for its handler: no gate.)
+            if (tame_target_is_elite(n->entity) && !capture_job_target(n->entity)) {
+                if (level < n->level) {
+                    notify(client.entity, std::format("{} is beyond you (Creature Handler {})", n->name, n->level));
+                    return false;
+                }
+                if (n->max_health > 0 && n->health > n->max_health * elite_tame_health) {
+                    notify(client.entity, std::format("Wear {} down first: an elite bonds only under half its health", n->name));
+                    return false;
+                }
+            }
             if (client.spec.companions.size() >= max_companions) {
                 notify(client.entity, "Your datapad is full");
                 return false;
@@ -2268,14 +2282,17 @@ void GameServer::finish_channel(Client& client) {
         notify(client.entity, std::format("The {} shies away ({}% chance)", tpl->name, int(std::round(chance * 100))));
         return;  // (a try that fails teaches nothing: docs/XP_BALANCE.md 4.5)
     }
-    const bool elite = capture_job_target(target);  // (a capture-alive job's creature: Phase 7)
+    // (A lair's boss, a Ranger's quarry, a capture-alive job's creature.)
+    const bool elite = tame_target_is_elite(target);
     CompanionRecord r;
     r.id = client.spec.next_companion_id++;
     r.template_id = tpl->id;
-    r.name = tpl->name;
+    // (An elite keeps its own name: "Old Scar the Kreetle".)
+    const std::string elite_name = elite ? clean_name(n->name) : std::string();
+    r.name = elite_name.empty() || elite_name.starts_with("a ") || elite_name.starts_with("an ") ? tpl->name : elite_name;
     r.origin = "tamed";
-    // Its grade and sockets, as a drop's (docs/COMPANIONS.md, 2 and 4; elites
-    // aren't tameable yet, so a wild one's odds), and its lean.
+    // Its grade and sockets, as a drop's (docs/COMPANIONS.md, 2 and 4: an
+    // elite's better), and its lean.
     r.grade = roll_companion_grade(tamed_grade_odds(elite, beast_master), random_unit());
     r.sockets = roll_sockets(tamed_socket_odds(elite, beast_master), random_unit());
     r.lean = roll_companion_lean(random_unit());
@@ -2289,8 +2306,8 @@ void GameServer::finish_channel(Client& client) {
     n->state.velocity = {};
     n->hidden = true;
     clear_corpse_loot(n->entity);
-    notify(client.entity, std::format("Tamed a {}! It's in your datapad ({}{}).", tpl->name, item_grade_name(r.grade),
-                                      companion_sockets_note(r.sockets)));
+    notify(client.entity, std::format("Tamed {}! It's in your datapad ({}{}{}).", elite ? n->name : "a " + tpl->name,
+                                      elite ? "elite, " : "", item_grade_name(r.grade), companion_sockets_note(r.sockets)));
     // The first of each kind pays 10 u at its level; another, the floor (tame,
     // release, tame again was a loop: docs/XP_BALANCE.md, Creature Handler).
     const int tamed_level = std::max(1, n->level > 0 ? n->level : tpl->level);
@@ -2299,6 +2316,21 @@ void GameServer::finish_channel(Client& client) {
     const XpSource xp_from(*this, "tame");
     earn_specialist_xp(client, a->profession, first ? tame_xp : xp_floor(tame_xp), first ? tamed_level : 0);
     capture_job_tamed(client, target);
+    // A Ranger's quarry bonded is taken, as killed: the hunt's done.
+    for (Job& j : client.jobs) {
+        if (j.kind == JobKind::track && j.target_entity == target) {
+            const uint64_t id = j.id;
+            pay_job(client, j);
+            end_job(client, id);
+            break;
+        }
+    }
+}
+
+bool GameServer::tame_target_is_elite(uint32_t entity) const {
+    // A capture-alive job's creature (capture_job_target), or a lair's boss
+    // or a Ranger's quarry (the hub's population knows).
+    return capture_job_target(entity) || (npc_is_elite && npc_is_elite(entity));
 }
 
 // ---------------------------------------------------------------------------

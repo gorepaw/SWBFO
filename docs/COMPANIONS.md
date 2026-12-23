@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks); of Phase 7, the wiki and Data Pond pages and the Creature Carrier. Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks); of Phase 7, the wiki and Data Pond pages, the Creature Carrier and elites tameable. Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -97,7 +97,13 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
   | Elite: a lair's boss, a Ranger's quarry, a capture-alive job's creature | 0 / 40 / 50 / **10** |
   | Elite, Beast Master | 0 / 35 / 45 / **20** |
 
-  The named beasts become the creatures worth hunting: "Old Scar the Kreetle" tamed is a Fine-or-better kreetle. That needs elites to be tameable, which they aren't today (a quarry is killed, not bonded): until Phase 7 every tame rolls a wild one's odds (`tamed_grade_odds`, `tamed_socket_odds`).
+  The named beasts become the creatures worth hunting: "Old Scar the Kreetle" tamed is a Fine-or-better kreetle.
+
+  Built (Phase 7: elites tameable): an elite is a creature the hub's population calls a boss (`WorldPopulation::boss_level`: a lair's `Boss = yes` creature, or a Ranger's quarry), asked through `GameServer::npc_is_elite` and tested in one place, `tame_target_is_elite`, with capture-alive jobs' creatures (`capture_job_target`). Tamed, it rolls the elite rows above (`tamed_grade_odds(true, ...)`, `tamed_socket_odds(true, ...)`). Taming's own rules still apply (the kind's tier and level against Creature Handler, `tame_chance`), and a lair's boss or a quarry adds two (a capture-alive job's creature, made for its handler, doesn't):
+  - **Its level:** Creature Handler at least the elite's own combat level ("Old Scar the Kreetle is beyond you (Creature Handler 50)"). A quarry is an elite of the hunter's Ranger level, a lair's boss of its type's level.
+  - **Worn down first:** bonding starts only under half its health (`elite_tame_health`, 0.5), so a boss isn't tamed in a fight's first seconds. Taming had no health floor before, only a better chance the more hurt the creature is; that still applies.
+
+  It keeps its own name ("Old Scar the Kreetle"; a name starting "a " or "an " gives its kind's), and the notice says "elite". A Ranger's quarry bonded by the Ranger hunting it counts as taken: the hunt's job is paid and ends, as a kill would.
 - **Traits become a lean.** The three trait multipliers stay, as a sidegrade that sums to nothing, named so players can read it: Balanced, Sturdy (health x1.06, damage x0.95), Fierce (damage x1.06, health x0.95) or Swift (speed x1.08, health x0.96). Rolled at birth; a spliced egg leans toward the second creature (Sturdy if it was tougher, as splicing's "hardier, a little slower" does now).
 
 ### 3. Companion perks: one of three at each Mk

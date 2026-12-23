@@ -4446,6 +4446,88 @@ void test_creature_carrier(const SpecialistBook& book, const ProfessionBook& pro
     CHECK(buyer->player_status().notice == "Packing a creature takes an Empty Creature Carrier (gear vendors sell them)");
 }
 
+// docs/COMPANIONS.md, 2: an elite (a lair's boss, a Ranger's quarry) is
+// tameable, only by a handler of its level and only worn under half its
+// health, and rolls an elite's odds (never Flawed), keeping its own name.
+void test_elite_tame(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    CHECK(near(tamed_grade_odds(true, false)[0], 0) && near(tamed_grade_odds(true, false)[3], 0.10));
+    CHECK(near(tamed_socket_odds(true, false)[1], 0.10, 1e-9));
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Tamer", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(40), 0}});
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_steady");
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_looks({"object/mobile/shared_womp_rat.iff"});
+    GameServer::NpcCombatSpec boss_spec;
+    boss_spec.actor_kind = 2;
+    boss_spec.max_health = 1000;
+    boss_spec.level = 30;
+    const uint32_t boss = server.add_combat_npc("Old Scar the Womp Rat", {2, 0, 0}, 0, 1, boss_spec);
+    boss_spec.level = 50;
+    const uint32_t big = server.add_combat_npc("Grand Gnaw the Womp Rat", {-2, 0, 0}, 0, 1, boss_spec);
+    // (The hub's population says who's an elite: WorldPopulation::boss_level.)
+    server.npc_is_elite = [&](uint32_t e) { return e == boss || e == big; };
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tamer"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const SpecialistState* spec = server.specialist_state(client.entity_id());
+    CHECK(spec != nullptr);
+    if (spec == nullptr) return;
+    const auto tame = [&](uint32_t at) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::use_ability;
+        r.id = "ch_tame";
+        r.target = at;
+        client.specialist_request(r);
+        run(0.4);
+    };
+    // Above the handler's level: refused.
+    tame(big);
+    CHECK(spec->channel.empty() && client.player_status().notice == "Grand Gnaw the Womp Rat is beyond you (Creature Handler 50)");
+    run(7.5);
+    // Unhurt: refused.
+    tame(boss);
+    CHECK(spec->channel.empty() &&
+          client.player_status().notice == "Wear Old Scar the Womp Rat down first: an elite bonds only under half its health");
+    // Worn down: it bonds, with its name, an elite.
+    server.npc_melee(0, boss, 700, DamageType::melee);
+    const auto hurt = server.npc_info(boss);
+    CHECK(hurt && hurt->health < 500 && hurt->life == Life::alive);
+    std::string tamed_notice;
+    for (int attempt = 0; attempt < 10 && spec->companions.empty(); ++attempt) {
+        run(7.5);  // (its cooldown)
+        tame(boss);
+        run(3.4);  // (Steady Hand's 3 s bonding)
+        tamed_notice = client.player_status().notice;
+    }
+    CHECK(spec->companions.size() == 1);
+    if (spec->companions.size() != 1) return;
+    const CompanionRecord& got = spec->companions[0];
+    CHECK(got.name == "Old Scar the Womp Rat" && got.template_id == "womp_rat" && got.grade != ItemGrade::flawed);
+    CHECK(tamed_notice.starts_with("Tamed Old Scar the Womp Rat! It's in your datapad (elite, "));
+    const auto gone = server.npc_info(boss);
+    CHECK(gone && gone->hidden);
+}
+
 void test_trade_xp(const ItemCatalog& catalog) {
     // The reference: the catalog price, x Mk and grade.
     const ItemDef* e11 = catalog.find("wp_rifle_e11");
@@ -5799,6 +5881,7 @@ int main() {
     test_companion_marks(book, professions, catalog);
     test_companion_perks(book, professions, catalog);
     test_creature_carrier(book, professions, catalog);
+    test_elite_tame(book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
     test_capture_alive(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);

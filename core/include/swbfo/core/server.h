@@ -1112,6 +1112,10 @@ public:
     // What a creature or bandit counts as for quests (the hub's population
     // knows): for using a quest's item on one. Empty type: not one.
     std::function<KillTags(uint32_t npc_entity)> kill_tags_of;
+    // Whether a creature is an elite (the hub's population: a lair's boss,
+    // Boss = yes, or a Ranger's quarry): tamed, it rolls an elite's grade and
+    // socket odds (docs/COMPANIONS.md, 2). Unset: none is.
+    std::function<bool(uint32_t npc_entity)> npc_is_elite;
     // An NPC's kill experience (the hub's population), the most its hits can
     // teach a player's armor in a life (docs/XP_BALANCE.md 4.3). Unset or 0:
     // a level-appropriate kill's (level_unit_xp of its level).
@@ -2317,6 +2321,10 @@ private:
     // What `client` is seen doing now, if anything.
     std::optional<net::FieldAction> field_action(const Client& client) const;
     void finish_channel(Client& client);
+    // Whether a creature being tamed is an elite (docs/COMPANIONS.md, 2):
+    // its grade and sockets roll an elite's odds, and it bonds only to a
+    // handler of its own level, worn under elite_tame_health.
+    bool tame_target_is_elite(uint32_t entity) const;
     // A channel stopped short (the Cancel Action key, knocked away, death):
     // the remains it was salvaging or harvesting left to take again.
     void drop_channel(Client& client);

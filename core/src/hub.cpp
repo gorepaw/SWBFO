@@ -1403,6 +1403,10 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.kill_tags_of = [this](uint32_t npc_entity) {
         return population_ ? population_->kill_tags(npc_entity) : KillTags{};
     };
+    // (A lair's boss or a Ranger's quarry: taming one rolls an elite's odds.)
+    server_.npc_is_elite = [this](uint32_t npc_entity) {
+        return population_ && population_->boss_level(npc_entity) > 0;
+    };
     server_.npc_kill_xp = [this](uint32_t npc_entity) -> int64_t {
         return population_ ? population_->xp_for(npc_entity) : 0;
     };
