@@ -7,7 +7,7 @@
 //   swbfo_balance hunt --out <file> [--spawns hubs/naboo_spawns.ini]... [--catalog items/swg_catalog.ini]
 //                 [--bf2-items imported_assets/items] [--levels 10,30,50,70,90] [--archetypes <id>,...]
 //                 [--foes creature,bandit] [--minutes <n>] [--pack <n>] [--gap <s>] [--threads <n>]
-//                 [--seed <n>] [--label <text>]
+//                 [--seed <n>] [--label <text>] [--companions none,tactical,<id>,...]
 //   swbfo_balance hunt-report <file> [--run <id>]...
 //
 // Run from the game folder. Each hunt is one bot, on flat open ground, on a
@@ -38,6 +38,16 @@
 // `hunt-report` prints, for each sort of foe, kills per fighting hour (and
 // against the level's mean), damage taken a kill, deaths an hour and the
 // kills' experience an hour (the gaps counted), by archetype and level.
+//
+// --companions (docs/COMPANIONS.md, Phase 6): each hunt again with a
+// companion out, for each kind named ("none": without one, "tactical":
+// every kind that may go into a battle, "all"). It's fielded from the
+// loadout's Companion Slot as a battle's are (balance_companions.h: Mk =
+// level / 10, Standard, an even spread of companion perks), with the
+// bot's Creature Handler or Droid Operations at the level, so the combat
+// level bonus is its handler's; a kind the level can't field yet is left
+// out. Kept with the hunt: the kills that were its own, its falls, and
+// the seconds it was out.
 
 #include <algorithm>
 #include <atomic>
@@ -72,6 +82,8 @@
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 
+#include "balance_companions.h"
+
 namespace core = swbfo::core;
 
 namespace {
@@ -99,7 +111,7 @@ int hunt_usage() {
     std::cerr << "usage: swbfo_balance hunt --out <file> [--spawns hubs/naboo_spawns.ini]... [--catalog items/swg_catalog.ini]\n"
                  "                     [--bf2-items imported_assets/items] [--levels 10,30,50,70,90] [--archetypes <id>,...]\n"
                  "                     [--foes creature,bandit] [--minutes <n>] [--pack <n>] [--gap <s>] [--threads <n>]\n"
-                 "                     [--seed <n>] [--label <text>]\n"
+                 "                     [--seed <n>] [--label <text>] [--companions none,tactical,<id>,...]\n"
                  "       swbfo_balance hunt-report <file> [--run <id>]...\n";
     return 2;
 }
@@ -139,6 +151,21 @@ public:
              " deaths INTEGER NOT NULL, health_lost REAL NOT NULL, shield_lost REAL NOT NULL,"
              " kill_xp INTEGER NOT NULL, error TEXT NOT NULL)");
         exec("CREATE INDEX IF NOT EXISTS hunt_results_run ON hunt_results(run_id)");
+        // A companion out (--companions), in files made before it.
+        add_column("hunt_results", "companion", "TEXT NOT NULL DEFAULT ''");
+        add_column("hunt_results", "companion_kills", "INTEGER NOT NULL DEFAULT 0");
+        add_column("hunt_results", "companion_deaths", "INTEGER NOT NULL DEFAULT 0");
+        add_column("hunt_results", "companion_seconds", "REAL NOT NULL DEFAULT 0");
+    }
+    void add_column(const std::string& table, const std::string& column, const std::string& type) {
+        sqlite3_stmt* st = prepare(std::format("PRAGMA table_info({})", table).c_str());
+        bool has = false;
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const auto* name = reinterpret_cast<const char*>(sqlite3_column_text(st, 1));
+            has = has || (name != nullptr && column == name);
+        }
+        sqlite3_finalize(st);
+        if (!has) exec(std::format("ALTER TABLE {} ADD COLUMN {} {}", table, column, type).c_str());
     }
     ~HuntDb() { sqlite3_close(db_); }
     HuntDb(const HuntDb&) = delete;
@@ -188,11 +215,16 @@ struct Hunt {
     std::vector<std::string> kinds;  // the foes' type ids
     std::string foe_levels;          // theirs, "7-13"
     uint64_t seed = 0;
+    std::string companion;           // the kind it fields (--companions; "": none)
 };
 
 struct HuntResult {
     double sim_seconds = 0, fight_seconds = 0, health_lost = 0, shield_lost = 0;
     int64_t packs = 0, unfinished = 0, kills = 0, deaths = 0, kill_xp = 0;
+    // Its companion's: the kills (of `kills`) that were its own, its falls,
+    // and the seconds it was out.
+    int64_t companion_kills = 0, companion_deaths = 0;
+    double companion_seconds = 0;
     std::string error;
 };
 
@@ -245,6 +277,15 @@ HuntResult play_hunt(const HuntShared& shared, const Hunt& hunt) {
                 progress.professions.push_back({.id = id, .xp = shared.professions->xp_for_level(hunt.level)});
             }
         }
+        // Its companion (--companions): in the loadout's Companion Slot, as a
+        // battle's is, its handling profession at the level.
+        const core::CompanionTemplate* pet = nullptr;
+        if (!hunt.companion.empty()) {
+            pet = shared.specialists != nullptr ? shared.specialists->companion(hunt.companion) : nullptr;
+            if (pet == nullptr || shared.professions == nullptr) throw std::runtime_error("no companion " + hunt.companion);
+            kit.loadouts[0].companion = core::format_companion(swbfo::balance::sim_companion(*pet, hunt.level / 10));
+            progress.professions.push_back(swbfo::balance::sim_handler(*shared.professions, *pet, hunt.level));
+        }
 
         core::net::LoopbackHub network;
         core::net::LoopbackLink server_link(network, core::net::Endpoint{1, 1});
@@ -279,7 +320,17 @@ HuntResult play_hunt(const HuntShared& shared, const Hunt& hunt) {
             if (killer == bot && bot != 0) {
                 ++out.kills;
                 out.kill_xp += population.xp_for(npc);
+                if (server.companion_striking()) ++out.companion_kills;
             }
+        };
+        uint32_t pet_entity = 0;  // its companion's NPC, while it's out
+        const auto pack_killed = server.on_npc_killed;
+        server.on_npc_killed = [&, pack_killed](uint32_t npc, uint32_t killer) {
+            if (npc == pet_entity && pet_entity != 0) {
+                ++out.companion_deaths;
+                pet_entity = 0;
+            }
+            pack_killed(npc, killer);
         };
 
         core::ClientConfig base;
@@ -299,6 +350,7 @@ HuntResult play_hunt(const HuntShared& shared, const Hunt& hunt) {
 
         constexpr double step = 1.0 / 120;
         double now = 0, pack_started = 0, next_pack = 5;  // (a few seconds to join and spawn)
+        double last_tick = 0, next_summon = 0;
         bool fighting = false, was_alive = false;
         float health = 0, shield = 0;
         size_t next_kind = size_t(random() % std::max<size_t>(1, hunt.kinds.size()));
@@ -334,6 +386,20 @@ HuntResult play_hunt(const HuntShared& shared, const Hunt& hunt) {
                     shield = self->shield;
                 }
                 was_alive = alive;
+                // Its companion: out (and for how long), else asked for again
+                // (it waits out its recovery after a fall).
+                if (pet != nullptr) {
+                    const std::optional<core::ActiveCompanion> out_now = bot != 0 ? server.companion_of(bot) : std::nullopt;
+                    pet_entity = out_now ? out_now->entity : 0;
+                    if (out_now) out.companion_seconds += now - last_tick;
+                    if (!out_now && alive && now >= next_summon) {
+                        core::net::SpecialistRequest q;
+                        q.action = core::net::SpecialistRequest::companion_summon;
+                        bots.client_at(0).specialist_request(q);
+                        next_summon = now + 3;
+                    }
+                }
+                last_tick = now;
                 // The pack: down (the fighting ends where its last fell), or given up on.
                 if (fighting) {
                     std::erase_if(pack, [&](uint32_t e) {
@@ -433,7 +499,7 @@ FoeKinds foe_kinds(const core::WorldSpawns& spawns, const std::string& foes, int
 
 int hunt_command(int argc, char** argv) {
     std::string out_path, catalog_path = "items/swg_catalog.ini", bf2_items = "imported_assets/items", label;
-    std::vector<std::string> spawn_files, archetypes;
+    std::vector<std::string> spawn_files, archetypes, companions{"none"};
     std::vector<int> levels{10, 30, 50, 70, 90};
     std::vector<std::string> foes{"creature", "bandit"};
     double minutes = 30, gap = 10;
@@ -449,6 +515,7 @@ int hunt_command(int argc, char** argv) {
         else if (arg == "--label" && has) label = argv[++i];
         else if (arg == "--archetypes" && has) archetypes = split_list(argv[++i]);
         else if (arg == "--foes" && has) foes = split_list(argv[++i]);
+        else if (arg == "--companions" && has) companions = split_list(argv[++i]);
         else if (arg == "--minutes" && has) minutes = std::atof(argv[++i]);
         else if (arg == "--gap" && has) gap = std::atof(argv[++i]);
         else if (arg == "--pack" && has) pack = std::atoi(argv[++i]);
@@ -546,13 +613,30 @@ int hunt_command(int argc, char** argv) {
                         std::cerr << "no weapon of archetype " << a << "\n";
                         return hunt_usage();
                     }
-                    hunts.push_back({a, w->second, level, f, kinds.ids, kinds.levels, seeds()});
+                    const uint64_t s = seeds();  // (the same for each companion: the same foes)
+                    for (const std::string& c : companions) {
+                        if (c == "none") {
+                            hunts.push_back({a, w->second, level, f, kinds.ids, kinds.levels, s, ""});
+                            continue;
+                        }
+                        const auto kinds_of = swbfo::balance::sim_companion_kinds(specialists, {c});
+                        if (kinds_of.empty()) {
+                            std::cerr << "no companion kind " << c << "\n";
+                            return hunt_usage();
+                        }
+                        for (const core::CompanionTemplate* t : kinds_of) {
+                            if (t->level > level) continue;  // (not fielded at this level yet)
+                            hunts.push_back({a, w->second, level, f, kinds.ids, kinds.levels, s, t->id});
+                        }
+                    }
                 }
             }
         }
         std::string settings = std::format("soldier={} minutes={} pack={} gap={} levels=", shared.soldier.name, minutes,
                                            pack, gap);
         for (size_t i = 0; i < levels.size(); ++i) settings += (i ? "," : "") + std::to_string(levels[i]);
+        settings += " companions=";
+        for (size_t i = 0; i < companions.size(); ++i) settings += (i ? "," : "") + companions[i];
         {
             Statement st{db.prepare("INSERT INTO hunt_runs (started_at, version, label, seed, settings) VALUES (?, ?, ?, ?, ?)")};
             bind_value(st.st, 1, int64_t(std::time(nullptr)));
@@ -580,7 +664,8 @@ int hunt_command(int argc, char** argv) {
                 Statement st{db.prepare(
                     "INSERT INTO hunt_results (run_id, archetype, weapon, level, foes, foe_kinds, foe_levels,"
                     " sim_seconds, fight_seconds, packs, unfinished, kills, deaths, health_lost, shield_lost, kill_xp,"
-                    " error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+                    " error, companion, companion_kills, companion_deaths, companion_seconds)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
                 bind_value(st.st, 1, run_id);
                 bind_value(st.st, 2, h.archetype);
                 bind_value(st.st, 3, h.weapon);
@@ -598,12 +683,20 @@ int hunt_command(int argc, char** argv) {
                 bind_value(st.st, 15, r.shield_lost);
                 bind_value(st.st, 16, r.kill_xp);
                 bind_value(st.st, 17, r.error);
+                bind_value(st.st, 18, h.companion);
+                bind_value(st.st, 19, r.companion_kills);
+                bind_value(st.st, 20, r.companion_deaths);
+                bind_value(st.st, 21, r.companion_seconds);
                 if (sqlite3_step(st.st) != SQLITE_DONE) std::cerr << "can't record a hunt\n";
                 ++done;
                 const double hours = r.fight_seconds / 3600;
-                std::cout << std::format("[{}/{}] {} {} L{} vs {}s L{}: {} kills, {:.0f}/fighting h, {:.0f} damage a kill, "
+                const std::string pet = h.companion.empty() ? std::string()
+                                        : std::format(" +{} ({} its own, {} falls, out {:.0f}%)", h.companion,
+                                                      r.companion_kills, r.companion_deaths,
+                                                      r.sim_seconds > 0 ? 100 * r.companion_seconds / r.sim_seconds : 0.0);
+                std::cout << std::format("[{}/{}] {} {}{} L{} vs {}s L{}: {} kills, {:.0f}/fighting h, {:.0f} damage a kill, "
                                          "{} deaths, {} unfinished{}\n",
-                                         done, hunts.size(), h.archetype, h.weapon, h.level, h.foes, h.foe_levels, r.kills,
+                                         done, hunts.size(), h.archetype, h.weapon, pet, h.level, h.foes, h.foe_levels, r.kills,
                                          hours > 0 ? double(r.kills) / hours : 0.0,
                                          r.kills > 0 ? (r.health_lost + r.shield_lost) / double(r.kills) : 0.0,
                                          r.deaths, r.unfinished, r.error.empty() ? "" : " ERROR " + r.error);
@@ -635,14 +728,16 @@ int hunt_report_command(int argc, char** argv) {
         struct Sum {
             double fight = 0, sim = 0, lost = 0;
             int64_t kills = 0, deaths = 0, xp = 0, unfinished = 0, packs = 0;
+            int64_t pet_kills = 0, pet_deaths = 0;
+            double pet_seconds = 0;
             std::string weapon, foe_levels;
         };
         // foes -> level -> archetype
         std::map<std::string, std::map<int, std::map<std::string, Sum>>> sums;
         int errors = 0;
         Statement st{db.prepare("SELECT run_id, archetype, weapon, level, foes, sim_seconds, fight_seconds, packs,"
-                                " unfinished, kills, deaths, health_lost + shield_lost, kill_xp, error, foe_levels"
-                                " FROM hunt_results")};
+                                " unfinished, kills, deaths, health_lost + shield_lost, kill_xp, error, foe_levels,"
+                                " companion, companion_kills, companion_deaths, companion_seconds FROM hunt_results")};
         while (sqlite3_step(st.st) == SQLITE_ROW) {
             const int64_t run = sqlite3_column_int64(st.st, 0);
             if (!runs.empty() && std::find(runs.begin(), runs.end(), run) == runs.end()) continue;
@@ -650,7 +745,11 @@ int hunt_report_command(int argc, char** argv) {
                 ++errors;
                 continue;
             }
-            Sum& s = sums[text_at(st.st, 4)][sqlite3_column_int(st.st, 3)][text_at(st.st, 1)];
+            const std::string pet = text_at(st.st, 15);
+            Sum& s = sums[text_at(st.st, 4)][sqlite3_column_int(st.st, 3)][text_at(st.st, 1) + (pet.empty() ? "" : "+" + pet)];
+            s.pet_kills += sqlite3_column_int64(st.st, 16);
+            s.pet_deaths += sqlite3_column_int64(st.st, 17);
+            s.pet_seconds += sqlite3_column_double(st.st, 18);
             s.weapon = text_at(st.st, 2);
             s.foe_levels = text_at(st.st, 14);
             s.sim += sqlite3_column_double(st.st, 5);
@@ -665,7 +764,8 @@ int hunt_report_command(int argc, char** argv) {
         if (errors > 0) std::cout << errors << " hunt(s) with errors left out\n";
         for (const auto& [foes, by_level] : sums) {
             std::cout << std::format("\n=== against {}s: kills per fighting hour (x the level's mean) | damage taken a kill "
-                                     "| deaths an hour | kill experience an hour (with the gaps) | unfinished packs\n",
+                                     "| deaths an hour | kill experience an hour (with the gaps) | unfinished packs"
+                                     " | a companion's: its share of the kills, its falls an hour out\n",
                                      foes);
             for (const auto& [level, by_arch] : by_level) {
                 double mean = 0;
@@ -682,11 +782,14 @@ int hunt_report_command(int argc, char** argv) {
                 for (const auto& [a, s] : by_arch) {
                     const double rate = s.fight > 0 ? double(s.kills) / (s.fight / 3600) : 0;
                     const double hours = s.sim / 3600;
-                    std::cout << std::format("  {:<15} {:<28} {:>6.0f}/h (x{:.2f}) | {:>7.1f} | {:>5.2f} | {:>8.0f} | {}/{}\n",
+                    const std::string pet = s.pet_seconds <= 0 ? std::string()
+                                            : std::format(" | {:>3.0f}% | {:>5.2f}", s.kills > 0 ? 100.0 * double(s.pet_kills) / double(s.kills) : 0.0,
+                                                          double(s.pet_deaths) / (s.pet_seconds / 3600));
+                    std::cout << std::format("  {:<36} {:<28} {:>6.0f}/h (x{:.2f}) | {:>7.1f} | {:>5.2f} | {:>8.0f} | {}/{}{}\n",
                                              a, s.weapon, rate, mean > 0 ? rate / mean : 0.0,
                                              s.kills > 0 ? s.lost / double(s.kills) : 0.0,
                                              hours > 0 ? double(s.deaths) / hours : 0.0,
-                                             hours > 0 ? double(s.xp) / hours : 0.0, s.unfinished, s.packs);
+                                             hours > 0 ? double(s.xp) / hours : 0.0, s.unfinished, s.packs, pet);
                 }
             }
         }

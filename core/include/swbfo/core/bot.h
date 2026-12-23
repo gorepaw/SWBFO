@@ -564,6 +564,8 @@ public:
     // a fight). False if none of them is on it.
     bool retire(int team);
     size_t size() const { return players_.size(); }
+    // The `i`th bot's client (the balance simulator asks for its companion through it).
+    GameClient& client_at(size_t i) { return players_[i]->client; }
     // Seconds spent in update() since the last call: thinking (routes
     // included) and the bots' clients (prediction, packets).
     struct Perf {

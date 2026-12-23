@@ -7,8 +7,9 @@
 //                 [--modes conquest,ctf,1flag,deathmatch] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
 //                 [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--loadout-trace]
-//                 [--detail] [--battlefield <file>]...
+//                 [--detail] [--battlefield <file>]... [--companions <share>] [--companion-kinds tactical,<id>,...]
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
+//   swbfo_balance companions-report <file> [--run <id>]...
 //   swbfo_balance flags [--hub hubs/mos_eisley.ini]
 //   swbfo_balance hangars [--hub hubs/mos_eisley.ini]
 //   swbfo_balance hunt --out <file> ...   (the open world: balance_hunt.cpp)
@@ -40,6 +41,15 @@
 // objectives falling, and each bot's points; for one battlefield studied
 // closely. --battlefield fights these files instead of the hub's (variants
 // of one battlefield), with the hub's roster.
+// --companions (docs/COMPANIONS.md, Phase 6): that share of the ground
+// battles' bots (0 to 1, drawn apart from the draft, so the same seed
+// drafts the same bots) take a companion into every loadout's Companion
+// Slot, a kind drawn from --companion-kinds (default "tactical": every kind
+// that may go into a battle) at the bot's Mk (balance_companions.h), and
+// field it whenever they're alive without it. Each such bot's participant
+// row has the kind, the kills that were its own (in its owner's), its
+// falls and the seconds it was out; `companions-report` sums them up by
+// kind, against the soldiers' own rates in the same battles.
 //
 // `report` sums up the runs in a file (all of them, or --run's): each era's
 // sides on the ground and in space, with a 95% interval on the win rate,
@@ -97,6 +107,8 @@
 #include "swbfo/core/telemetry.h"
 #include "swbfo/core/world.h"
 
+#include "balance_companions.h"
+
 namespace core = swbfo::core;
 
 namespace {
@@ -110,7 +122,9 @@ int usage() {
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
                  "                     [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace]\n"
                  "                     [--loadout-trace] [--detail] [--battlefield <file>]...\n"
+                 "                     [--companions <share>] [--companion-kinds tactical,<id>,...]\n"
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
+                 "       swbfo_balance companions-report <file> [--run <id>]...\n"
                  "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n"
                  "       swbfo_balance hangars [--hub hubs/mos_eisley.ini]\n"
                  "       swbfo_balance posts [--hub hubs/mos_eisley.ini] [--only <text>]...\n"
@@ -159,6 +173,12 @@ public:
              " name TEXT NOT NULL, team INTEGER NOT NULL, look TEXT NOT NULL, gear_tier REAL NOT NULL,"
              " kills INTEGER NOT NULL, deaths INTEGER NOT NULL, captures INTEGER NOT NULL,"
              " primary_weapon TEXT NOT NULL, weapon_kills TEXT NOT NULL)");
+        // Its seconds alive, and its companion (--companions), in files made before them.
+        add_column("balance_participants", "seconds_alive", "REAL NOT NULL DEFAULT 0");
+        add_column("balance_participants", "companion", "TEXT NOT NULL DEFAULT ''");
+        add_column("balance_participants", "companion_kills", "INTEGER NOT NULL DEFAULT 0");
+        add_column("balance_participants", "companion_deaths", "INTEGER NOT NULL DEFAULT 0");
+        add_column("balance_participants", "companion_seconds", "REAL NOT NULL DEFAULT 0");
         // A space battle's sides, watched (docs/SHIPS.md, Monitoring the bottleneck).
         exec("CREATE TABLE IF NOT EXISTS balance_space ("
              " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, team INTEGER NOT NULL,"
@@ -211,6 +231,15 @@ public:
             sqlite3_free(error);
             throw std::runtime_error(std::format("sqlite: {} ({})", why, sql));
         }
+    }
+
+    void add_column(const std::string& table, const std::string& column, const std::string& type) {
+        bool has = false;
+        query(std::format("PRAGMA table_info({})", table).c_str(), {}, [&](sqlite3_stmt* st) {
+            const auto* name = reinterpret_cast<const char*>(sqlite3_column_text(st, 1));
+            has = has || (name != nullptr && column == name);
+        });
+        if (!has) exec(std::format("ALTER TABLE {} ADD COLUMN {} {}", table, column, type).c_str());
     }
 
     using Value = std::variant<int64_t, double, std::string>;
@@ -280,6 +309,12 @@ struct Participant {
     int kills = 0, deaths = 0, captures = 0;
     std::string primary_weapon;
     std::map<std::string, uint16_t> weapon_kills;
+    double seconds_alive = 0;
+    // Its companion (--companions; "": none): the kills that were its own
+    // (of `kills`), its falls, the seconds it was out.
+    std::string companion;
+    int companion_kills = 0, companion_deaths = 0;
+    double companion_seconds = 0;
 };
 
 // A battle won on tickets (its end told by them, not a score): Conquest and
@@ -412,6 +447,8 @@ struct Shared {
     bool orbital_trace = false;  // --orbital-trace: an Orbital Assault's pilots and capital ships, on the log
     bool loadout_trace = false;  // --loadout-trace: the loadouts bots spawn with, on the log
     bool detail = false;  // --detail: kills, captures, spawns, vehicles and a timeline, in balance_detail_*
+    double companion_share = 0;  // --companions: the share of a ground battle's bots with one
+    std::vector<const core::CompanionTemplate*> companion_kinds;  // --companion-kinds
 };
 
 // Its worlds, by bake: one per worker, since a battle's server marks what's
@@ -479,6 +516,33 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         base.ticket = bot_ticket;
         std::vector<core::DraftedBot> drafted = core::draft_battle_bots(
             shared.roster, field, 2 * out.team_size, {0, 0}, base, shared.catalog, random, {});
+        // --companions: a share of the bots take one into every loadout (drawn
+        // apart from the draft's random numbers: the same seed, the same bots).
+        struct Pet {
+            size_t bot = 0;  // in `drafted` (and the bots' clients)
+            std::string kind;
+            uint32_t owner = 0, entity = 0;  // as last seen
+            int kills = 0, deaths = 0;
+            double seconds = 0;
+        };
+        std::map<std::string, Pet> pets;  // by owner's name
+        if (shared.companion_share > 0 && !field.is_space() && !shared.companion_kinds.empty()) {
+            std::mt19937_64 pet_random(job.seed ^ 0x9e3779b97f4a7c15ull);
+            for (size_t i = 0; i < drafted.size(); ++i) {
+                core::DraftedBot& bot = drafted[i];
+                const bool takes = std::uniform_real_distribution<double>(0, 1)(pet_random) < shared.companion_share;
+                const core::CompanionTemplate* kind =
+                    shared.companion_kinds[size_t(pet_random() % shared.companion_kinds.size())];
+                if (!takes || bot.entry == nullptr) continue;
+                const std::string record = core::format_companion(swbfo::balance::sim_companion(*kind, bot.entry->mark));
+                const std::string handling = kind->kind == core::CompanionKind::droid ? "droid_operations" : "creature_handler";
+                for (core::Loadout& lo : bot.loadouts.loadouts) {
+                    lo.companion = record;
+                    lo.specialist_levels[handling] = core::profession_max_level;
+                }
+                pets[bot.config.name] = Pet{.bot = i, .kind = kind->id};
+            }
+        }
         std::map<std::string, const core::DraftedBot*> by_name;
         for (const core::DraftedBot& bot : drafted) by_name[bot.config.name] = &bot;
 
@@ -1087,8 +1151,65 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             }
         };
 
+        // Each bot's figures so far, counted here: a timed-out battle's
+        // participants, when it fields companions (a run without them keeps
+        // finished battles' only, as before). By entity, named once a second.
+        std::map<std::string, core::PlayerResult> so_far;
+        std::map<uint32_t, std::string> named;
+        // Companions: their own kills (credited to their owners) and falls.
+        if (!pets.empty()) {
+            auto earlier_kill = server.on_match_kill;
+            server.on_match_kill = [&, earlier_kill](const core::GameServer::MatchKill& k) {
+                if (earlier_kill) earlier_kill(k);
+                if (const auto v = named.find(k.victim); v != named.end()) ++so_far[v->second].deaths;
+                if (k.attacker != 0 && k.attacker != k.victim && k.attacker_team != k.victim_team) {
+                    if (const auto a = named.find(k.attacker); a != named.end()) ++so_far[a->second].kills;
+                }
+                if (!server.companion_striking() || k.attacker == 0) return;
+                for (auto& [name, pet] : pets) {
+                    if (pet.owner == k.attacker) ++pet.kills;
+                }
+            };
+            auto earlier_npc = server.on_npc_killed;
+            server.on_npc_killed = [&, earlier_npc](uint32_t npc, uint32_t killer) {
+                if (earlier_npc) earlier_npc(npc, killer);
+                for (auto& [name, pet] : pets) {
+                    if (pet.entity != 0 && pet.entity == npc) {
+                        ++pet.deaths;
+                        pet.entity = 0;
+                    }
+                }
+            };
+        }
+        // Once a simulated second: each companion out (and for how long), else
+        // asked for by its living owner (it waits out its recovery after a fall).
+        const auto tend_pets = [&] {
+            for (const core::DraftedBot& bot : drafted) {
+                const std::optional<uint32_t> e = server.entity_named(bot.config.name);
+                if (!e) continue;
+                named[*e] = bot.config.name;
+                core::PlayerResult& p = so_far[bot.config.name];
+                p.name = bot.config.name;
+                if (const auto who = server.describe(*e)) p.team = who->team;
+                if (server.alive(*e)) p.seconds_alive += 1;
+            }
+            for (auto& [name, pet] : pets) {
+                const std::optional<uint32_t> owner = server.entity_named(name);
+                pet.owner = owner.value_or(0);
+                const auto out_now = owner ? server.companion_of(*owner) : std::nullopt;
+                pet.entity = out_now ? out_now->entity : 0;
+                if (out_now) {
+                    pet.seconds += 1;
+                } else if (owner && server.alive(*owner) && pet.bot < bots.size()) {
+                    core::net::SpecialistRequest q;
+                    q.action = core::net::SpecialistRequest::companion_summon;
+                    bots.client_at(pet.bot).specialist_request(q);
+                }
+            }
+        };
         for (int ticks = 0; !result && now < shared.max_seconds; ++ticks) {
             server.update(now);
+            if (!pets.empty() && ticks % 120 == 0) tend_pets();
             if (shared.loadout_trace && ticks % 4 == 0) trace_loadouts();
             if (shared.detail && ticks % 4 == 0) trace_detail(ticks);
             if (shared.flag_trace && !field.flags.empty() && ticks % 4 == 0) {
@@ -1213,7 +1334,15 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             out.captures = result->captures;
             out.space_monitored = result->space_monitored;
             out.space_sides = result->space;
-            for (const core::PlayerResult& p : result->players) {
+        }
+        std::vector<core::PlayerResult> players_at_end;
+        if (result) {
+            players_at_end = result->players;
+        } else if (!pets.empty()) {
+            for (const auto& [name, p] : so_far) players_at_end.push_back(p);
+        }
+        {
+            for (const core::PlayerResult& p : players_at_end) {
                 Participant part;
                 part.name = p.name;
                 part.team = p.team;
@@ -1227,6 +1356,13 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 part.captures = p.captures;
                 part.primary_weapon = p.primary_weapon;
                 part.weapon_kills = p.weapon_kills;
+                part.seconds_alive = p.seconds_alive;
+                if (const auto pet = pets.find(p.name); pet != pets.end()) {
+                    part.companion = pet->second.kind;
+                    part.companion_kills = pet->second.kills;
+                    part.companion_deaths = pet->second.deaths;
+                    part.companion_seconds = pet->second.seconds;
+                }
                 out.participants.push_back(std::move(part));
                 if (out.detailed) {
                     out.extras.push_back({p.name, p.team, p.points, int(p.headshots), int(p.vehicles_destroyed),
@@ -1255,9 +1391,11 @@ void record(Db& db, int64_t run, const Outcome& o) {
         const int64_t match = db.last_id();
         for (const Participant& p : o.participants) {
             db.run("INSERT INTO balance_participants (match_id, name, team, look, gear_tier, kills, deaths, captures,"
-                   " primary_weapon, weapon_kills) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   " primary_weapon, weapon_kills, seconds_alive, companion, companion_kills, companion_deaths,"
+                   " companion_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    {match, p.name, int64_t(p.team), p.look, p.gear_tier, int64_t(p.kills), int64_t(p.deaths),
-                    int64_t(p.captures), p.primary_weapon, core::encode_weapon_kills(p.weapon_kills)});
+                    int64_t(p.captures), p.primary_weapon, core::encode_weapon_kills(p.weapon_kills), p.seconds_alive,
+                    p.companion, int64_t(p.companion_kills), int64_t(p.companion_deaths), p.companion_seconds});
         }
         if (o.space_monitored) {
             for (int team = 0; team < 2; ++team) {
@@ -1347,6 +1485,8 @@ int run_command(int argc, char** argv) {
     double max_minutes = 60, max_wall_minutes = 30;
     bool flag_trace = false, space_trace = false, orbital_trace = false, loadout_trace = false, detail = false;
     std::vector<std::string> battlefield_files;
+    double companion_share = 0;
+    std::vector<std::string> companion_kinds{"tactical"};
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
@@ -1366,6 +1506,8 @@ int run_command(int argc, char** argv) {
         else if (arg == "--orbital-trace") orbital_trace = true;
         else if (arg == "--loadout-trace") loadout_trace = true;
         else if (arg == "--detail") detail = true;
+        else if (arg == "--companions" && has) companion_share = std::atof(argv[++i]);
+        else if (arg == "--companion-kinds" && has) companion_kinds = split(argv[++i], ',');
         else if (arg == "--battlefield" && has) battlefield_files.push_back(argv[++i]);
         else if (arg == "--only" && has) only.push_back(argv[++i]);
         else if (arg == "--ground") space = false;
@@ -1417,6 +1559,13 @@ int run_command(int argc, char** argv) {
         shared.orbital_trace = orbital_trace;
         shared.loadout_trace = loadout_trace;
         shared.detail = detail;
+        shared.companion_share = std::clamp(companion_share, 0.0, 1.0);
+        if (shared.companion_share > 0) {
+            if (shared.specialists == nullptr) throw std::runtime_error("--companions needs professions/specialists.ini");
+            shared.companion_kinds = swbfo::balance::sim_companion_kinds(specialists, companion_kinds);
+            std::erase_if(shared.companion_kinds, [](const core::CompanionTemplate* t) { return !t->tactical(); });
+            if (shared.companion_kinds.empty()) throw std::runtime_error("no tactical companion kind in --companion-kinds");
+        }
         // --battlefield: these files instead of the hub's (a variant of one
         // battlefield, say); the hub still gives the roster and team size.
         if (!battlefield_files.empty()) {
@@ -1611,6 +1760,132 @@ struct SideStats {
     std::map<std::string, std::array<int, 3>> looks;    // look -> fielded, kills, deaths
     std::map<std::string, std::array<int, 2>> weapons;  // weapon -> kills, carried
 };
+
+// `companions-report`: the --companions runs' companions by kind, against
+// the soldiers' own rates in the same battles. A companion's kills a minute
+// out and its seconds out a fall set beside a soldier's kills a minute alive
+// and seconds alive a death: how fast it kills, and how fast it's killed.
+// Run from the game folder, it sums the kinds by group too (creature or
+// droid, its role, melee or ranged: professions/specialists.ini's).
+int companions_report_command(int argc, char** argv) {
+    if (argc < 3) return usage();
+    const std::string path = argv[2];
+    std::vector<int64_t> runs;
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--run" && i + 1 < argc) runs.push_back(std::atoll(argv[++i]));
+        else return usage();
+    }
+    if (!std::filesystem::exists(path)) {
+        std::cerr << "swbfo_balance: no " << path << "\n";
+        return 1;
+    }
+    try {
+        Db db(path);
+        std::string where = " WHERE m.space = 0";
+        for (size_t i = 0; i < runs.size(); ++i) where += (i == 0 ? " AND m.run_id IN (" : ", ") + std::to_string(runs[i]);
+        if (!runs.empty()) where += ")";
+        struct Sum {
+            int64_t n = 0, kills = 0, deaths = 0, pet_kills = 0, pet_deaths = 0;
+            double alive = 0, out = 0;
+        };
+        Sum without, with;
+        std::map<std::string, Sum> kinds;
+        db.query(("SELECT p.companion, p.kills, p.deaths, p.seconds_alive, p.companion_kills, p.companion_deaths,"
+                  " p.companion_seconds FROM balance_participants p JOIN balance_matches m ON m.id = p.match_id" +
+                  where).c_str(),
+                 {}, [&](sqlite3_stmt* st) {
+                     const auto* c = reinterpret_cast<const char*>(sqlite3_column_text(st, 0));
+                     const std::string kind = c != nullptr ? c : "";
+                     Sum s;
+                     s.n = 1;
+                     s.kills = sqlite3_column_int64(st, 1);
+                     s.deaths = sqlite3_column_int64(st, 2);
+                     s.alive = sqlite3_column_double(st, 3);
+                     s.pet_kills = sqlite3_column_int64(st, 4);
+                     s.pet_deaths = sqlite3_column_int64(st, 5);
+                     s.out = sqlite3_column_double(st, 6);
+                     const auto add = [&](Sum& t) {
+                         t.n += s.n;
+                         t.kills += s.kills;
+                         t.deaths += s.deaths;
+                         t.alive += s.alive;
+                         t.pet_kills += s.pet_kills;
+                         t.pet_deaths += s.pet_deaths;
+                         t.out += s.out;
+                     };
+                     if (kind.empty()) {
+                         add(without);
+                     } else {
+                         add(with);
+                         add(kinds[kind]);
+                     }
+                 });
+        const auto per_min = [](double n, double seconds) { return seconds > 0 ? 60 * n / seconds : 0.0; };
+        const auto per_fall = [](double seconds, int64_t falls) { return seconds / double(std::max<int64_t>(1, falls)); };
+        const auto kd = [](int64_t k, int64_t d) { return double(k) / double(std::max<int64_t>(1, d)); };
+        std::cout << std::format("Ground battles' soldiers: {} without a companion, {} with one\n", without.n, with.n);
+        std::cout << std::format("  without: K/D {:.2f}, {:.2f} kills a minute alive, {:.0f} s alive a death\n",
+                                 kd(without.kills, without.deaths), per_min(double(without.kills), without.alive),
+                                 per_fall(without.alive, without.deaths));
+        std::cout << std::format("  with:    K/D {:.2f} (its own {:.2f}), {:.2f} kills a minute alive (its own {:.2f}), "
+                                 "{:.0f} s alive a death\n",
+                                 kd(with.kills, with.deaths), kd(with.kills - with.pet_kills, with.deaths),
+                                 per_min(double(with.kills), with.alive), per_min(double(with.kills - with.pet_kills), with.alive),
+                                 per_fall(with.alive, with.deaths));
+        std::cout << std::format("  companions: {:.2f} kills a minute out, {:.0f} s out a fall, out {:.0f}% of their "
+                                 "owners' time alive\n",
+                                 per_min(double(with.pet_kills), with.out), per_fall(with.out, with.pet_deaths),
+                                 with.alive > 0 ? 100 * with.out / with.alive : 0.0);
+        const double soldier_rate = per_min(double(without.kills), without.alive);
+        const double soldier_life = per_fall(without.alive, without.deaths);
+        const auto line = [&](const std::string& label, const Sum& s) {
+            const double rate = per_min(double(s.pet_kills), s.out);
+            const double life = per_fall(s.out, s.pet_deaths);
+            std::cout << std::format("  {:<26} {:>4} | {:>5.2f} ({:.2f}) | {:>5.2f} (x{:.2f}) | {:>5.0f} (x{:.2f}) | {:>3.0f}%\n",
+                                     label, s.n, kd(s.kills, s.deaths), kd(s.kills - s.pet_kills, s.deaths), rate,
+                                     soldier_rate > 0 ? rate / soldier_rate : 0.0, life,
+                                     soldier_life > 0 ? life / soldier_life : 0.0,
+                                     s.kills > 0 ? 100.0 * double(s.pet_kills) / double(s.kills) : 0.0);
+        };
+        const char* columns = " owners | K/D (theirs alone) | the companion's kills a minute out (x a soldier's a"
+                              " minute alive) | its seconds out a fall (x a soldier's alive a death) | its share of"
+                              " its owners' kills\n";
+        if (std::filesystem::exists("professions/specialists.ini")) {
+            core::SpecialistBook book;
+            book.load("professions/specialists.ini");
+            std::map<std::string, Sum> groups;
+            for (const auto& [kind, s] : kinds) {
+                const core::CompanionTemplate* t = book.companion(kind);
+                std::string group = "unknown";
+                if (t != nullptr) {
+                    group = std::format("{} {}{}", core::companion_kind_name(t->kind), core::companion_role_name(t->role),
+                                        t->role != core::CompanionRole::combat ? "" : t->attack_range > 5 ? " ranged" : " melee");
+                }
+                Sum& g = groups[group];
+                g.n += s.n;
+                g.kills += s.kills;
+                g.deaths += s.deaths;
+                g.alive += s.alive;
+                g.pet_kills += s.pet_kills;
+                g.pet_deaths += s.pet_deaths;
+                g.out += s.out;
+            }
+            std::cout << "\nBy group:" << columns;
+            for (const auto& [group, s] : groups) line(group, s);
+        }
+        std::cout << "\nBy kind:" << columns;
+        std::vector<std::pair<std::string, Sum>> sorted(kinds.begin(), kinds.end());
+        std::sort(sorted.begin(), sorted.end(), [&](const auto& a, const auto& b) {
+            return per_min(double(a.second.pet_kills), a.second.out) > per_min(double(b.second.pet_kills), b.second.out);
+        });
+        for (const auto& [kind, s] : sorted) line(kind, s);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << "\n";
+        return 1;
+    }
+    return 0;
+}
 
 int report_command(int argc, char** argv) {
     if (argc < 3) return usage();
@@ -2128,5 +2403,6 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "flags") return flags_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "run") return run_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "report") return report_command(argc, argv);
+    if (argc >= 2 && std::string(argv[1]) == "companions-report") return companions_report_command(argc, argv);
     return usage();
 }

@@ -995,6 +995,10 @@ public:
     void refresh_resource_spawns();
     const SpecialistState* specialist_state(uint32_t entity) const;
     std::optional<ActiveCompanion> companion_of(uint32_t owner) const;
+    // Whether the hit being dealt now is a fielded companion's own (its
+    // owner is credited with it): for on_npc_killed and on_match_kill to
+    // tell its kills from its owner's (the balance simulator's).
+    bool companion_striking() const { return companion_striking_; }
     size_t deployable_count() const { return deployables_.size(); }
     size_t hazard_count() const { return hazards_.size(); }
     // A bazaar terminal's listings, everyone's (they're saved with the world).
