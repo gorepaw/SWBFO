@@ -510,6 +510,12 @@ size_t export_ui_skin(TreLibrary& library, const std::filesystem::path& out_dir,
             std::format("{{\"line_height\": {}, \"pages\": [{}], \"glyphs\": [{}]}}", line, page_list, glyphs);
     }
 
+    // Textures only Galaxies' HUD layouts use (not a style): the skin's
+    // open-world HUD draws them (game/ui/swg_skin.gd: the radar's ring).
+    for (const char* hud : {"ui_radar_2"}) {
+        export_texture(library, hud, hud, out_dir, textures, log);
+    }
+
     std::ofstream out(out_dir / "skin.json", std::ios::binary);
     out << "{\n\"source\": \"Galaxies ui/ui_styles.inc and ui/font (swgtool export-ui-skin)\",\n\"styles\": {";
     bool first_tag = true;

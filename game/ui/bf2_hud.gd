@@ -797,7 +797,18 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 			for ring: Array in rings:
 				draw_polyline(ring[0], ring[1], ring_width, true))
 	var backdrop := _child(node, "BackdropSmall")
-	var mask := _texture(str(_prop(backdrop, "Mask").get("text", "map_mask")))
+	var ring: Array = skin.radar_ring(radius) if skin != null else []
+	if not ring.is_empty():
+		# Galaxies' radar ring in place of Battlefront's backdrop, turned with
+		# the map so its north mark points north (game +z, Galaxies' north: at
+		# the map's foot facing yaw 0, which is -z).
+		var ring_xf := xf * Transform2D(yaw + PI, Vector2.ZERO)
+		var half := float(ring[2])
+		var ring_color: Color = ring[3] * Color(1, 1, 1, color.a)
+		_add(z - 0.8, func() -> void:
+			draw_set_transform_matrix(ring_xf)
+			draw_texture_rect_region(ring[0], Rect2(-Vector2(half, half), Vector2(half, half) * 2), ring[1], ring_color))
+	var mask := _texture(str(_prop(backdrop, "Mask").get("text", "map_mask"))) if ring.is_empty() else null
 	if mask != null:
 		# The whole mask is the disc. (BackdropSmall's texture rectangle is left
 		# alone: ASSUMPTION, it's the part of the map image shown.)
@@ -874,7 +885,7 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 							Color(0, 0, 0, 0.6 * marker_color.a))
 					draw_texture_rect(disc, Rect2(at.x - half, at.y - half, half * 2.0, half * 2.0), false, marker_color))
 	var north := _texture("hud_map_northpointer")
-	if north != null:
+	if north != null and ring.is_empty():  # (Galaxies' ring has its own north mark)
 		# North is +z (the game's -x is east), so it's world (0, 1) put through
 		# the map's turn; the arrow points out from the middle that way. (It
 		# was placed at (0, -1), which is south: bug report 45.)

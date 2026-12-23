@@ -310,6 +310,22 @@ func draw_ham_bar(canvas: CanvasItem, rect: Rect2, kind: String, fraction: float
 				Color(1, 1, 1, 0.3), scale)
 
 
+# Galaxies' radar ring (ui_ground_hud_radar's compass: ui_radar_2, a
+# texture only that layout uses, exported for this), in the scheme's radar
+# colour: [texture, region, its half-width for a disc of `radius` (its
+# inner edge, RADAR_INNER of the half-width, just over the disc's), colour].
+const RADAR_RING := ["ui_radar_2", Rect2(31, 37, 175, 175)]
+const RADAR_INNER := 72.0 / 87.5
+
+
+func radar_ring(radius: float) -> Array:
+	var t := _texture(str(get_meta("dir")), str(RADAR_RING[0]))
+	if t == null:
+		return []
+	var tone := color("radar", Color(0.0, 0.55, 0.66))
+	return [t, RADAR_RING[1], radius * 0.97 / RADAR_INNER, tone.lightened(0.35)]
+
+
 # ---- What Bf2Art hands over ----
 
 # A frame in place of Battlefront's `style`: true if the skin drew it (false
