@@ -1,6 +1,6 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks). Phase 6 waits on an open-world level bonus (Decisions, 2026-12-23).** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
 Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
 
@@ -247,7 +247,7 @@ Each phase ships on its own, with its patch notes in news.json first.
 3. **Sources:** taming, eggs and droids roll grade and sockets (eggs from sample quality, droids from materials and focus); odds shown at the Gene Lab and workbench.
 4. **Augments:** the 16 augments, fitting, the budget test, droid modules collapsed into sockets, Extra Bay and Refit reworked.
 5. **Companion perks:** the thirty perks, the picker, behaviors in `update_companions` (Signatures through the specials path), switches.
-6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned.
+6. **Species budget and balance:** templates normalized, simulator runs (matches with tactical companions, and open-world fights), numbers tuned. Waits on the open-world level bonus (Decisions, 2026-12-23).
 7. **Around it:** the Creature Carrier, elites tameable, capture-alive jobs at scout terminals ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, proposed there), dungeon familiars, wiki and Data Pond pages.
 
 Tests at each step: `specialist_test` (stats, the conversion, rolls, augment budgets, the Mk curve and cap, the wire, a live server raising a companion a Mk, picking and changing perks), `stage4_test` (tooltips), and a scripted live run fielding a raised companion.
@@ -263,3 +263,13 @@ Tests at each step: `specialist_test` (stats, the conversion, rolls, augment bud
 - **E.** Mk comes from fighting only (no treats or data cards).
 - **F.** Tamed creatures can be traded (Creature Carrier).
 - **Existing companions:** Mk from the owner's handling profession level (Creature Handler or Droid Operations) / 10.
+
+### 2026-12-23: Mk keeps gear's x2; the wild is a level bonus's job
+
+Asked before Phase 6: the wild grows about 20x in health x damage a second from level 10 to 90 (the hubs' spawn entries: level 10s' median ~400 health and ~39 a second, level 80s' ~2,000 and ~117), but a companion's Mk gives x1 to x2 on health and on damage (x4 on the two together). One budget for every kind, sized so Mk X matches today's level-100 companion, would make a Mk 0 companion about 12x a level-1 creature. Today's companions keep up only because a kind's tier rises with its handler's level.
+
+The owner: "wild creatures growing 20x in health and damage from level 10 to 90 is probably an issue in terms of the player character being able to kill them at all. keep the Mk 1-10 is 2x rule, because thats what keeps the balance in pvp. to scale with the npc's in the open world, we will probably need to have our combat and companion profession levels give more open world npc only bonuses beyond that which we get from level differential".
+
+So:
+- **Mk stays x1 to x2** (`mark_scale`), for players' gear and companions alike: that's what keeps PvP balanced.
+- **Keeping up with the wild** becomes an open-world, NPC-only bonus from levels: combat professions' for players, the handling professions' (Creature Handler, Droid Operations) for companions, on top of `level_damage_factor`'s gap rule. It isn't designed yet, and Phase 6's species budget waits on it: the budget is sized for PvP (a Mk X companion against a Mk X player), and the level bonus carries a companion, as it carries its owner, against the wild.
