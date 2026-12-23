@@ -280,7 +280,14 @@ struct MapGate {
     // forges threw the group out of the bunker.
     struct Forge {
         std::vector<std::string> inputs;
-        std::vector<std::pair<std::string, std::string>> recipes;
+        // Recipe = <item> <made> [: <need>, <a>/<b>, ...]: the item held for
+        // what's made, with the Inputs, or with its own needs where it names
+        // them (the jetpack's parts), each need one item or a choice of them.
+        struct Recipe {
+            std::string from, made;
+            std::optional<std::vector<std::vector<std::string>>> needs;
+        };
+        std::vector<Recipe> recipes;
         Vec3 exit;
         double eject_after = 10;
     };

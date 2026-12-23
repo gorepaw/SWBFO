@@ -425,26 +425,52 @@ void GameServer::use_forge(Client& client, size_t index, const std::vector<Clien
         notify(client.entity, "The " + gate.name + " is cooling down");
         return;
     }
+    // The first recipe whose item they hold (so the jetpack's base, its
+    // first, means the jetpack, whatever armor's carried too).
     const auto recipe = std::find_if(gate.forge->recipes.begin(), gate.forge->recipes.end(),
-                                     [&](const auto& r) { return held_count(client, r.first) > 0; });
+                                     [&](const auto& r) { return held_count(client, r.from) > 0; });
     if (recipe == gate.forge->recipes.end()) {
-        notify(client.entity, "Nothing to work on: the " + gate.name + " takes Bounty Hunter armor");
+        // What it takes: Bounty Hunter armor, and whatever else (a Jetpack Base).
+        std::string takes = "Bounty Hunter armor";
+        for (const auto& r : gate.forge->recipes) {
+            const ItemDef* def = config_.catalog != nullptr ? config_.catalog->find(r.from) : nullptr;
+            if (def != nullptr && def->kind == ItemKind::armor) continue;
+            takes += " or the " + item_name(r.from);
+        }
+        notify(client.entity, "Nothing to work on: the " + gate.name + " takes " + takes);
         return;
     }
-    for (const std::string& item : gate.forge->inputs) {
-        if (held_count(client, item) <= 0) {
-            notify(client.entity, "The " + gate.name + " needs the " + item_name(item));
+    // Its needs, each the first of its choices held.
+    std::vector<std::vector<std::string>> needs;
+    if (recipe->needs) {
+        needs = *recipe->needs;
+    } else {
+        for (const std::string& item : gate.forge->inputs) needs.push_back({item});
+    }
+    std::vector<std::string> taken;
+    for (const std::vector<std::string>& choice : needs) {
+        const auto held = std::find_if(choice.begin(), choice.end(), [&](const std::string& item) {
+            const int wanted = 1 + int(std::count(taken.begin(), taken.end(), item)) + (item == recipe->from ? 1 : 0);
+            return held_count(client, item) >= wanted;
+        });
+        if (held == choice.end()) {
+            std::string names;
+            for (size_t i = 0; i < choice.size(); ++i) {
+                names += (i == 0 ? "the " : i + 1 == choice.size() ? " or the " : ", the ") + item_name(choice[i]);
+            }
+            notify(client.entity, "The " + gate.name + " needs " + names);
             return;
         }
+        taken.push_back(*held);
     }
-    for (const std::string& item : gate.forge->inputs) take_items(client, item, 1);
-    take_items(client, recipe->first, 1);
+    for (const std::string& item : taken) take_items(client, item, 1);
+    take_items(client, recipe->from, 1);
     const int level = config_.professions != nullptr
                           ? config_.professions->level_for(profession_xp(client.professions, gate.trade))
                           : 0;
-    const ItemDef* made = config_.catalog != nullptr ? config_.catalog->find(recipe->second) : nullptr;
+    const ItemDef* made = config_.catalog != nullptr ? config_.catalog->find(recipe->made) : nullptr;
     const int mark = made != nullptr && item_takes_marks(*made) ? craft_max_mark(level) : 0;
-    ItemInstance item{0, client.character, recipe->second, ItemGrade::exceptional, "", "{}", 1, mark};
+    ItemInstance item{0, client.character, recipe->made, ItemGrade::exceptional, "", "{}", 1, mark};
     if (store_ != nullptr && client.character != 0) {
         store_->grant_item(item);
         client.items = store_->list_items(client.character);
@@ -456,12 +482,12 @@ void GameServer::use_forge(Client& client, size_t index, const std::vector<Clien
     }
     ++client.inventory_rev;
     client.last_sync_tick = 0;
-    notify(client.entity, std::format("The {} makes your {} (Exceptional, Mk {})", gate.name, item_name(recipe->second),
+    notify(client.entity, std::format("The {} makes your {} (Exceptional, Mk {})", gate.name, item_name(recipe->made),
                                       std::max(1, mark)));
     state.eject.clear();
     for (const Client* c : party) {
         state.eject.push_back(c->name);
-        if (c != &client) notify(c->entity, std::format("{} has made the {}", client.name, item_name(recipe->second)));
+        if (c != &client) notify(c->entity, std::format("{} has made the {}", client.name, item_name(recipe->made)));
     }
     state.eject_at = now_ + gate.forge->eject_after;
     for (const Client* c : party) {

@@ -390,13 +390,14 @@ void test_families() {
                            [&](const SchematicDef& s) { return s.output_item == item; });
     };
     // Every neutral weapon but the trap (the scout's, later), the Zicx bug
-    // bomb (Goru Rainstealer's quest's alone) and the vendors' and loot's
-    // medpacks ("supply_", a Doctor makes their own) and lightsabers (the
-    // Force profession builds those, docs/JEDI.md J3d); every Tailor's piece;
-    // every vehicle and Deflector Shield.
+    // bomb (Goru Rainstealer's quest's alone), the Mandalorian jetpack (the
+    // Death Watch Bunker's forge's alone, docs/DUNGEONS.md E7) and the
+    // vendors' and loot's medpacks ("supply_", a Doctor makes their own) and
+    // lightsabers (the Force profession builds those, docs/JEDI.md J3d);
+    // every Tailor's piece; every vehicle and Deflector Shield.
     for (const ItemDef& def : catalog.all()) {
         if (def.kind == ItemKind::weapon && def.faction == "neutral" && def.id != "wp_trap_laser" &&
-            def.id != "wp_grenade_zicx" && !def.id.starts_with("supply_") &&
+            def.id != "wp_grenade_zicx" && def.id != "wp_dwb_mandalorian_jetpack" && !def.id.starts_with("supply_") &&
             def.archetype != WeaponArchetype::lightsaber) {
             CHECK(made(def.id));
         }

@@ -728,10 +728,33 @@ HubConfig load_hub(const std::filesystem::path& path) {
             }
             for (const auto& [key, value] : s.values) {
                 if (!same_name(key, "Recipe")) continue;
-                std::istringstream in(value);
-                std::string from, to;
-                if (!(in >> from >> to)) throw std::runtime_error(where + ": [forge] " + gate.name + ": Recipe = <item> <item>");
-                forge.recipes.emplace_back(from, to);
+                // "<item> <made>", then ": <need>, <a>/<b>, ..." for needs of its own.
+                const size_t colon = value.find(':');
+                std::istringstream in(value.substr(0, colon));
+                MapGate::Forge::Recipe recipe;
+                std::string extra;
+                if (!(in >> recipe.from >> recipe.made) || (in >> extra)) {
+                    throw std::runtime_error(where + ": [forge] " + gate.name +
+                                             ": Recipe = <item> <item> [: <need>, <item>/<item>, ...]");
+                }
+                if (colon != std::string::npos) {
+                    std::vector<std::vector<std::string>> needs;
+                    std::istringstream list(value.substr(colon + 1));
+                    std::string need;
+                    while (std::getline(list, need, ',')) {
+                        std::erase_if(need, [](char c) { return c == ' ' || c == '\t'; });
+                        if (need.empty()) continue;
+                        std::vector<std::string> choice;
+                        std::istringstream alternatives(need);
+                        for (std::string one; std::getline(alternatives, one, '/');) {
+                            if (!one.empty()) choice.push_back(one);
+                        }
+                        if (!choice.empty()) needs.push_back(std::move(choice));
+                    }
+                    if (needs.empty()) throw std::runtime_error(where + ": [forge] " + gate.name + ": Recipe " + recipe.from + ": nothing after ':'");
+                    recipe.needs = std::move(needs);
+                }
+                forge.recipes.push_back(std::move(recipe));
             }
             if (forge.recipes.empty()) throw std::runtime_error(where + ": [forge] " + gate.name + " has no Recipe");
             std::istringstream exit(s.get("Exit").value_or(""));

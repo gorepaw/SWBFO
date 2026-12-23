@@ -886,8 +886,10 @@ void test_gates() {
 
 // docs/DUNGEONS.md, E7: a forge room's door opens for its trade's master
 // holding one of its Keys (kept) and its Needs (kept); its forge turns a
-// Recipe's first item and its Inputs into the second, at Exceptional and the
-// crafter's top Mk, then sends the crafter out.
+// Recipe's first item and its Inputs (or its own needs, each one item or a
+// choice: the jetpack's parts) into the second, at Exceptional and the
+// crafter's top Mk, then sends the crafter out. The first recipe whose item
+// is held decides: short of its needs, nothing is taken.
 void test_forge() {
     const auto root = repo_root();
     const auto db_path = std::filesystem::temp_directory_path() / "swbfo_forge_test.sqlite";
@@ -922,15 +924,23 @@ void test_forge() {
     forge.trade = "armorsmith";
     forge.trade_level = 85;
     forge.reach = 40;
-    forge.forge = MapGate::Forge{{"deed_civic_cityhall_tatooine"},
-                                 {{"armor_bounty_hunter_chest", "armor_mandalorian_chest"}},
-                                 {-50, std::numeric_limits<double>::quiet_NaN(), -50},
-                                 2};
+    // The helmet's recipe wants gloves; the chest's the deed and bracers or boots.
+    forge.forge = MapGate::Forge{
+        {"deed_civic_cityhall_tatooine"},
+        {{"armor_bounty_hunter_helmet", "armor_mandalorian_helmet",
+          std::vector<std::vector<std::string>>{{"armor_bounty_hunter_gloves"}}},
+         {"armor_bounty_hunter_chest", "armor_mandalorian_chest",
+          std::vector<std::vector<std::string>>{{"deed_civic_cityhall_tatooine"},
+                                                {"armor_bounty_hunter_bracers", "armor_bounty_hunter_boots"}}}},
+        {-50, std::numeric_limits<double>::quiet_NaN(), -50},
+        2};
     {
         SqliteCharacterStore store(db_path);
         const CharacterRecord smith = store.create("Smith", {0, 0, 0}, 0);
         store.grant_item({0, smith.id, "deed_civic_cityhall_tatooine"});
         store.grant_item({0, smith.id, "armor_bounty_hunter_chest"});
+        store.grant_item({0, smith.id, "armor_bounty_hunter_helmet"});
+        store.grant_item({0, smith.id, "armor_bounty_hunter_boots"});
         const std::vector<ProfessionProgress> trades{{"armorsmith", book.xp_for_level(85)}};
         store.save_professions(smith.id, trades);
         net::LoopbackHub links;
@@ -944,10 +954,10 @@ void test_forge() {
         config.spawn = {0, 0, 0};
         GameServer server(srv_link, world, config, &store);
         // Two more doors beside the first: one for a level 100 armorsmith,
-        // one keyed by the helmet alone.
+        // one keyed by the gloves alone (not held).
         MapGate master = door, helmet = door;
         master.from = {10, 0, 13}, master.to = {10, 0, 19}, master.panel.z = 20, master.trade_level = 100;
-        helmet.from = {10, 0, -19}, helmet.to = {10, 0, -13}, helmet.panel.z = -12, helmet.key = "armor_bounty_hunter_helmet";
+        helmet.from = {10, 0, -19}, helmet.to = {10, 0, -13}, helmet.panel.z = -12, helmet.key = "armor_bounty_hunter_gloves";
         server.set_gates({door, forge, master, helmet});
         GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Smith"});
         double now = 0;
@@ -992,11 +1002,25 @@ void test_forge() {
         CHECK(!shut() && notice().find("opens") != std::string::npos);
         CHECK(count("armor_bounty_hunter_chest") == 1 && count("deed_civic_cityhall_tatooine") == 1);
 
-        // The forge: the chest and the input for the Mandalorian chest.
+        // The forge, holding the helmet: its recipe (the first) wants gloves,
+        // so nothing is made or taken, though the chest's could be.
         stand({20, 0, 2});
         client.use_quest_object("gate:1", 0);
         run(0.5);
-        CHECK(count("armor_bounty_hunter_chest") == 0 && count("deed_civic_cityhall_tatooine") == 0);
+        CHECK(notice().find("needs the Bounty Hunter Gloves") != std::string::npos);
+        CHECK(count("armor_bounty_hunter_helmet") == 1 && count("armor_bounty_hunter_chest") == 1 &&
+              count("armor_bounty_hunter_boots") == 1 && count("deed_civic_cityhall_tatooine") == 1);
+        // Without the helmet: the chest, the deed and the boots (for want of
+        // bracers) for the Mandalorian chest.
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == "armor_bounty_hunter_helmet") client.destroy_item(i.id);
+        }
+        run(0.5);
+        CHECK(count("armor_bounty_hunter_helmet") == 0);
+        client.use_quest_object("gate:1", 0);
+        run(0.5);
+        CHECK(count("armor_bounty_hunter_chest") == 0 && count("deed_civic_cityhall_tatooine") == 0 &&
+              count("armor_bounty_hunter_boots") == 0);
         const auto made = std::find_if(client.items().begin(), client.items().end(),
                                        [](const ItemInstance& i) { return i.def_id == "armor_mandalorian_chest"; });
         CHECK(made != client.items().end() && made->grade == ItemGrade::exceptional &&
@@ -1010,7 +1034,9 @@ void test_forge() {
         stand({20, 0, 2});
         client.use_quest_object("gate:1", 0);
         run(0.3);
-        CHECK(notice().find("Nothing to work on") != std::string::npos);
+        CHECK(notice().find("Nothing to work on") != std::string::npos &&
+              notice().find("takes Bounty Hunter armor") != std::string::npos &&
+              notice().find(" or the ") == std::string::npos);
         client.disconnect();
         run(0.2);
     }
