@@ -202,7 +202,9 @@ int craft_material_amount(int amount, int mark, int focus_pct, double per_mark, 
 }
 
 int64_t mark_craft_xp(int64_t base_xp, int mark) {
-    return int64_t(std::llround(double(base_xp) * (1.0 + 0.15 * double(clamp_mark(mark)))));
+    // (0.25 a Mk, the materials' own step, so experience per material holds
+    // level with Mk: docs/XP_BALANCE.md, Crafting; 0.15 until 2026-12-22.)
+    return int64_t(std::llround(double(base_xp) * (1.0 + 0.25 * double(clamp_mark(mark)))));
 }
 
 bool dye_values_ok(std::string_view dye) {
@@ -238,7 +240,7 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         def.required_level = std::clamp(int(s.number("RequiredLevel", 1)), 1, 100);
         def.blueprint = same(s.get("Blueprint").value_or("no"), "yes");
         def.output_count = std::max(1, int(s.number("OutputCount", 1)));
-        def.base_xp = std::max<int64_t>(80, int64_t(s.number("BaseXP", 480)));
+        def.base_xp = std::max<int64_t>(44, int64_t(s.number("BaseXP", 264)));  // (80 and 480 until 2026-12-22: x0.55)
         def.droid = s.get("Droid").value_or("");
         def.enhancement_slots = std::clamp(int(s.number("Enhancements", 1)), 0, def.droid.empty() ? 2 : 6);
         for (const auto& [k, v] : s.values) {
@@ -338,7 +340,7 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
                 // A piece costs its slot's share of a chest's (as its stats).
                 const double scale = armor_slot_share(item.slot) / armor_slot_share("chest");
                 for (SchematicSlot& sl : def.slots) sl.amount = std::max(1, int(std::lround(sl.amount * scale)));
-                def.base_xp = std::max<int64_t>(80, int64_t(std::llround(double(def.base_xp) * std::max(0.4, scale))));
+                def.base_xp = std::max<int64_t>(44, int64_t(std::llround(double(def.base_xp) * std::max(0.4, scale))));
             }
             made.insert(item.id);
             schematics_.push_back(std::move(def));

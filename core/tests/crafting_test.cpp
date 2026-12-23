@@ -447,7 +447,7 @@ void test_families() {
     // Mk tiers: up to the crafter's level's, more materials the higher.
     CHECK(craft_max_mark(1) == 0 && craft_max_mark(19) == 1 && craft_max_mark(100) == max_mark);
     CHECK(mark_material_amount(4, 0) == 4 && mark_material_amount(4, 2) == 6 && mark_material_amount(5, 10) == 18);
-    CHECK(mark_craft_xp(100, 10) == 250);
+    CHECK(mark_craft_xp(100, 10) == 350 && mark_craft_xp(100, 1) == 125);  // (0.25 a Mk since 2026-12-22)
     std::vector<MaterialStack> some;
     for (const ResourceDef& r : book.resources()) add_material(some, r.id, 5);
     CHECK(!book.auto_fill(*d18, some, AutoFillMode::best_stat, 0)[0].empty());

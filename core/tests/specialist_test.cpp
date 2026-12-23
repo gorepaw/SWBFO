@@ -4012,8 +4012,9 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     };
     const int64_t xp_before_refit = engineer_xp();
     request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_blaster,dmod_servo_motors,dmod_scanner");
-    // A module new to this droid: in full (100 + 50 a module, before the Pace).
-    CHECK(engineer_xp() - xp_before_refit == 1200);
+    // A module new to this droid: in full (440 and 220 a module since
+    // crafting's x0.55, docs/XP_BALANCE.md).
+    CHECK(engineer_xp() - xp_before_refit == 660);
     const auto refitted = droid_item();
     const auto again = refitted ? parse_companion(carried_record(refitted->color_json)) : std::nullopt;
     CHECK(refitted && refitted->id == item->id && again);
@@ -4032,7 +4033,7 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     for (const char* modules : {"dmod_blaster,dmod_armor_plating,dmod_scanner", "dmod_blaster,dmod_servo_motors,dmod_scanner"}) {
         const int64_t xp_before = engineer_xp();
         request(net::SpecialistRequest::refit_droid, "", item->id, modules);
-        CHECK(engineer_xp() - xp_before == xp_floor(800) + xp_floor(400));
+        CHECK(engineer_xp() - xp_before == xp_floor(440) + xp_floor(220));
     }
     const auto back = droid_item() ? parse_companion(carried_record(droid_item()->color_json)) : std::nullopt;
     CHECK(back && back->modules == again->modules);

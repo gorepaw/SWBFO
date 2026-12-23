@@ -24,8 +24,9 @@ constexpr uint32_t sync_resend_ticks = 20;
 constexpr size_t max_samples = 100;  // (SpecialistSync carries up to 128)
 // In full the first time only (docs/XP_BALANCE.md).
 constexpr int64_t mount_training_xp = 2400;
-constexpr int64_t refit_base_xp = 800;
-constexpr int64_t refit_module_xp = 400;
+// (x0.55 with crafting's BaseXP on 2026-12-22: 800 and 400 before.)
+constexpr int64_t refit_base_xp = 440;
+constexpr int64_t refit_module_xp = 220;
 constexpr size_t max_companions = 20;
 constexpr int64_t slice_cost = 250;
 
@@ -5877,7 +5878,7 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
     client.last_sync_tick = 0;
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
-    earn_profession_xp(client, schematic.profession, schematic.base_xp);
+    earn_profession_xp(client, schematic.profession, schematic.base_xp, false, schematic.required_level);  // (the gap: 4.2)
     quest_event(client, "craft", schematic.profession + "," + schematic.output_item + "," + chassis->id);
     show_action(client, "craft", 0, client.state.position);
     notify(client.entity, std::format("Assembled a {} ({})", chassis->name, item_grade_name(r.grade)));

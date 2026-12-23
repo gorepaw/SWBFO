@@ -102,7 +102,7 @@ double focus_material_mult(int focus_pct, double scale = 1.0);  // 1 + 9 x focus
 // A slot's materials for a craft: its amount, for its mark and focus, rounded up.
 int craft_material_amount(int amount, int mark, int focus_pct, double per_mark = mark_material_step,
                           double focus_scale = 1.0);
-int64_t mark_craft_xp(int64_t base_xp, int mark);  // x (1 + 0.15 a mark)
+int64_t mark_craft_xp(int64_t base_xp, int mark);  // x (1 + 0.25 a mark)
 
 // Dyes (docs/CRAFTING.md): an owned piece's colors, its model's customization
 // values as a query string, "index_color_1=5&index_color_2=12": at most

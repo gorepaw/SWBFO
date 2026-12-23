@@ -986,7 +986,10 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         // material at any focus, docs/AUGMENTS.md.)
         const int64_t craft_xp =
             int64_t(std::llround(double(mark_craft_xp(sch->base_xp, mark) * batch) * plan->focus_xp_mult));
-        earn_profession_xp(client, sch->profession, craft_xp);
+        // (The level gap at the schematic's level or its Mk's, the higher:
+        // docs/XP_BALANCE.md, Crafting.)
+        const int craft_level = std::max(sch->required_level, mark_level(mark));
+        earn_profession_xp(client, sch->profession, craft_xp, false, craft_level);
         // Apprentice's Share (docs/TAILORING.md): group members near who are
         // trained in the craft learn a quarter as much from watching.
         if (wears_garb(client, "apprentice_share") && config_.professions != nullptr) {
@@ -997,7 +1000,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                     continue;
                 }
                 earn_profession_xp(*m, sch->profession,
-                                   std::max<int64_t>(1, int64_t(std::llround(double(craft_xp) * apprentice_share))));
+                                   std::max<int64_t>(1, int64_t(std::llround(double(craft_xp) * apprentice_share))), false,
+                                   craft_level);
             }
         }
         // What it was, for quests' Detail: the crafter's profession, the item,
