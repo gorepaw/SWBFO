@@ -657,11 +657,11 @@ function gearBlock(P, f, sp, r, kit, own, picture) {
   html += slotRow(P, "shield", "Shield", shieldEntries(f), "none", r, kit, own) + `</div></div>`;
   const pieces = SLOTS.filter((sl) => r[sl].id).length;
   const ownArmor = SLOTS.filter((sl) => differs(kit, own, sl)).length;
-  html += `<details${pieces ? "" : " open"}><summary>Armor · ${pieces} piece${pieces === 1 ? "" : "s"}${ownArmor ? ` <span class="gold">· ${ownArmor} its own</span>` : ""} <span class="faint">(what it's worth)</span></summary>`;
+  html += `<details${pieces ? "" : " open"}><summary>Armor · ${pieces} piece${pieces === 1 ? "" : "s"}${ownArmor ? ` <span class="gold">· ${ownArmor} its own</span>` : ""}</summary>`;
   for (const slot of SLOTS) html += slotRow(P, slot, slot, wearEntries(slot, f, sp, "gear"), "none", r, kit, own);
   html += `</details>`;
   const looks = LOOKS.filter((sl) => r[sl].id).length;
-  html += `<details${looks ? " open" : ""}><summary>Look · ${r.suit.id ? "under its bodysuit" : looks ? looks + " shown in place of what's worn" : "as worn"}</summary>`;
+  html += `<details${looks ? " open" : ""}><summary>Cosmetic override${looks && !r.suit.id ? ` · ${looks} slot${looks === 1 ? "" : "s"}` : ""}</summary>`;
   if (r.suit.id) html += `<div class="faint" style="font-size:11.5px;margin:4px 0">Its bodysuit shows over everything: take it off to show its body, its armor and these.</div>`;
   for (const slot of SLOTS) html += slotRow(P, "look." + slot, slot, wearEntries(slot, f, sp, "look"), "as worn", r, kit, own, !!r.suit.id);
   return html + `</details>`;
