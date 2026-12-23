@@ -89,7 +89,7 @@ Experience from level L to L+1:
 
 **step(L) = 500 + 16 L² + 2^((L − 18) / 4)**
 
-- **Total to 100:** 13,140,596 (OSRS's 99 is 13,034,431).
+- **Total to 100:** 13,140,597, each step rounded to a whole point (OSRS's 99 is 13,034,431).
 - **Halfway:** level 93 is 50.2%. That is exactly OSRS's 92-to-99 on a 100-level scale: the last 7 levels are half the experience.
 - **Early levels cost what they do now:**
   - Level 10 to 11 costs 2,100 (1,880 today); level 15, 4,101 (2,480).
@@ -100,19 +100,19 @@ Experience from level L to L+1:
 | Level | Step to next | Total at level | Share | Today: step / total |
 |---|---|---|---|---|
 | 10 | 2,100 | 9,060 | 0.1% | 1,880 / 11,520 |
-| 20 | 6,901 | 49,025 | 0.4% | 3,080 / 35,720 |
-| 30 | 14,908 | 151,420 | 1.2% | 4,280 / 71,920 |
-| 40 | 26,145 | 348,377 | 2.7% | 5,480 / 120,120 |
-| 50 | 40,756 | 672,651 | 5.1% | 6,680 / 180,320 |
-| 60 | 59,548 | 1,160,512 | 8.8% | 7,880 / 252,520 |
-| 65 | 71,544 | 1,481,241 | 11.3% | 8,480 / 293,120 |
-| 70 | 87,092 | 1,868,114 | 14.2% | 9,080 / 336,720 |
-| 80 | 149,241 | 2,964,098 | 22.6% | 10,280 / 432,920 |
-| 85 | 226,318 | 3,842,282 | 29.2% | 10,880 / 485,520 |
-| 90 | 392,244 | 5,253,424 | 40.0% | 11,480 / 541,120 |
-| 93 | 579,756 | 6,597,060 | 50.2% | 11,840 / 575,920 |
-| 95 | 768,387 | 7,842,980 | 59.7% | 12,080 / 599,720 |
-| 99 | 1,404,290 | 11,736,306 | 89.3% | 12,560 / 648,760 |
+| 20 | 6,901 | 49,026 | 0.4% | 3,080 / 35,720 |
+| 30 | 14,908 | 151,421 | 1.2% | 4,280 / 71,920 |
+| 40 | 26,145 | 348,378 | 2.7% | 5,480 / 120,120 |
+| 50 | 40,756 | 672,652 | 5.1% | 6,680 / 180,320 |
+| 60 | 59,548 | 1,160,513 | 8.8% | 7,880 / 252,520 |
+| 65 | 71,544 | 1,481,242 | 11.3% | 8,480 / 293,120 |
+| 70 | 87,092 | 1,868,115 | 14.2% | 9,080 / 336,720 |
+| 80 | 149,241 | 2,964,099 | 22.6% | 10,280 / 432,920 |
+| 85 | 226,318 | 3,842,283 | 29.2% | 10,880 / 485,520 |
+| 90 | 392,244 | 5,253,425 | 40.0% | 11,480 / 541,120 |
+| 93 | 579,756 | 6,597,061 | 50.2% | 11,840 / 575,920 |
+| 95 | 768,387 | 7,842,981 | 59.7% | 12,080 / 599,720 |
+| 99 | 1,404,290 | 11,736,307 | 89.3% | 12,560 / 648,760 |
 
 **Why 13 million and not a rescaled 661,000:**
 
@@ -459,7 +459,7 @@ Each profession has:
 
 **Proposal:**
 
-1. **Planet foes' `Xp` x1.3.** The Legacy's own foes stay as they are, apart from Part 5's trim.
+1. **Planet foes' `Xp` x1.3.** The Legacy's own foes stay as they are, apart from Part 5's trim. So do the dungeons' and heroics' foes: their quests' lump sums were sized to time instead (x0.65, item 6 below).
 2. **General missions pay 25% of the experience of what they send you to kill,** half each to weapon and armor, on top of the kills themselves. A lair's den counts as 3 kills, plus its members. This replaces (`Xp` x count / 2 + 20 x tier) x 8.
 3. **Battle experience is level-scaled,** so the queue is a real path at every level. L is the receiving profession's level.
 
@@ -734,7 +734,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 - **Healing keeps today's rate, about 4 u per full health bar of an ally in combat** (4.5), and pays the same in battles.
 - **Nothing for healing damage dealt by yourself or an ally** (self-blast, friendly fire).
 - **Defibrillator x3 only for an ally killed by an enemy.**
-- **Cleanse and Purge only with something to remove.**
+- **Cleanse and Purge only with something to remove:** 1 u for each ally freed of something, a quarter for yourself.
 - **Pharmaceuticals pay Doctor half the crafting rate,** so crafting isn't a quick way to max Doctor.
 
 **Mission terminal:**
@@ -768,7 +768,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 - **Abilities pay for effective use (4.5):**
   - Field Repair: by hull restored;
   - Evasive and Flares: only under fire or locked.
-- **Riding pays u per kilometre of net travel** (displacement over 30 s windows, so circling earns nothing).
+- **Riding pays 0.1 u per kilometre of net travel** (displacement over 30 s windows, at most a speeder's 25 m/s counted, so circling earns nothing). Riding alone is a trickle, about 2,000 hours to 100.
 - **About 200 hours in ground and space battles.**
 
 **Mission terminal:** none today. **Proposed** for when space is ready (docs/SHIPS.md): escort, patrol and intercept jobs at starport terminals. They pay Pilot 1.25x the ships to destroy, grown to the Pilot's level within the system's band.
@@ -1071,6 +1071,9 @@ The longest typical path of any profession, as the owner asked.
    - Saved experience is mapped level for level.
    - The datapad reads levels from the server.
    - `profession_test` checks the table above and the mapping.
+   - **The curve, built 2026-12-22, with steps 3 to 6 and 8 in the same release** (each is sized for the other: the new numbers on the old curve would be 5 to 30 times too fast, the new curve on the old numbers 20 times too slow):
+     - `[curve]` takes `Square` and `DoublesFrom`/`DoublesEvery` (`XpCurve`); saved experience is mapped level for level from the old curve (database schema 12);
+     - u is `level_unit_xp(level)`, the level counted at most 90 (`content_top_level`).
 2. **The loops (Part 6), each with its own test.** These can go out before the rest: they're bugs on any curve. The first is one sample per creature.
    - **Built 2026-12-22:**
      - the fix-now four (one sample per creature, dyeing, re-slicing, Merchant sales);
@@ -1084,9 +1087,9 @@ The longest typical path of any profession, as the owner asked.
      - crafting orders and supply runs take only items you made (their `"crafter"`, `order_counts`); ammunition carries no crafter, as a stack takes any of its item, so any counts. Breaking down your own craft, or what a vendor or quartermaster sold (a new `"bought"` stamp), pays the floor. A craft of several of anything but ammunition (a schematic's `OutputCount`, Repair Bay's and Field Kits' kits) now gives each as its own item with its crafter; until now it gave one. Items crafted before the stamp (the augments work, 2026-12-22) carry none, so they don't count toward orders.
    - **Not yet:**
      - registering droids needs nothing: a released droid is gone, so each registration is a new droid already;
-     - a medic who only heals doesn't take part by the rule above; healing done is counted with effective use (step 5) and joins the rule then;
-     - the Entertainer's taper reset goes with its rework (step 8).
+   - **Since built with the curve:** healing done counts toward a battle's 300 damage, so a medic who only heals takes part; the Entertainer's taper is gone (step 8).
 3. **Armor (4.3):** hit experience x30 in the world (6 a point), a per-enemy cap tied to the spawn, battle hits per 300 damage in lives that hit an enemy.
+   - **Built 2026-12-22:** each enemy's hits capped at its kill experience for each of your lives (`npc_kill_xp`, else u at its level); a battle's 1 u per 300 damage taken, held until that life hits an enemy.
 4. **Mission scaling (4.4):**
    - one `mission_level(profession level, band)` function;
    - grown spawns for every job;
@@ -1094,10 +1097,17 @@ The longest typical path of any profession, as the owner asked.
    - offers per 10-minute window;
    - no same-destination stacking;
    - the bands from Part 4.4's table, kept as data beside each planet's spawns.
+   - **Built 2026-12-22:** `MissionBand` per planet in `galaxy.ini` (`mission_level`); jobs pay in u at the mission's level (`units_xp`), a trip 1.25 u for each minute at a speeder's 25 m/s. The level gap applies to the fighting kinds only (bounties, player marks, contraband, hunts, wrecks), so crafting orders and supply runs aren't gapped by combat level. A harvest job asks bodies, not a named creature kind: 3 times the bodies a harvest needs at your Foraging level.
 5. **Specialists' effective use (4.5), shares (4.6), and the level-gap rule with its 10% floor and its cap at 90 (4.2).**
-6. **The Legacy's trim (Part 5):** `Xp` x0.7 in `hubs/legacy/quests` from part 3 on, and in `hubs/legacy/spawns` for Naboo onward. `quest_test` checks the totals.
+   - **Built 2026-12-22,** with these differences from 4.5's table:
+     - a strike's or trap's kills still go to the held weapon (there's no strike archetype to credit), the strike paying 1 u for each enemy it hits, up to 4;
+     - Force Lightning pays for the held target or the nearest enemy only;
+     - a use that does harm over time (a Toxin Dart) counts as a fight of its own, since its first tick lands after the use;
+     - the Tactician's repair tool pays 0.15 u at the Tactician's level for each 5 s of full mending (droids, vehicles and ships have no common hull bar), and a Tactician's kills 125%;
+     - registering a droid pays each time: a registered droid is used up, so each one is a new droid.
+6. **The Legacy's trim (Part 5):** `Xp` x0.7 in `hubs/legacy/quests` from part 3 on, and in `hubs/legacy/spawns` for Naboo onward. `quest_test` checks the totals. **Built 2026-12-22.**
 7. **Tatooine's lairs and camps at 12 to 25** (Part 5): new creature and bandit types, and lairs and camps away from the towns, checked with `hub_audit` like the other planets' spawns.
-8. **Per-profession numbers (Part 8).**
+8. **Per-profession numbers (Part 8).** **Built 2026-12-22:** crafting, gathering, Merchant, Politician, Entertainer, companions, Bio-Engineer, dungeons and Pilot, as Part 8 says, but riding at 0.1 u a kilometre (above).
 9. **Check, with humans:**
    - Add an experience ledger to the live database: per character, per hour, per profession, per source (kill, armor hit, quest, mission kind, battle, ability use, craft, gather, performance, trade, civic).
    - This is real players' play, not the balance simulator, which stays separate.
