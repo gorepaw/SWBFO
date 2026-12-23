@@ -2,7 +2,8 @@
 # game/ui/inventory_screen.gd's Fit Augment, the tooltip's sockets line
 # (ItemTooltip.socket_text) and the workbench's socket odds line
 # (WorkbenchScreen.socket_odds_text), and a drop's sockets in the loot window
-# and group rolls (ItemTooltip.socket_count_text, sockets_json).
+# and group rolls (ItemTooltip.socket_count_text, sockets_json), and in the
+# bazaar's rows and listing tooltips (ItemTooltip.socket_note).
 # 1. The text helpers, and a dropped rifle's tooltip as the loot window asks
 #    for it: its sockets, empty.
 # 2. The flow, as clicks: Fit Augment on an augment shows only what it fits
@@ -11,12 +12,15 @@
 #    (Cancel goes back to the sockets); Stop and close_popup stop fitting.
 # 3. At 1920x1080 and smaller windows, the socket chooser and its question
 #    stay inside the item list's panel, their buttons inside them and apart.
+# 4. The bazaar: a socketed listing's row says "2 sockets, 1 filled", and
+#    hovering it draws its tooltip.
 # Pass a path prefix as the first user argument to save a screenshot of
 # each size (<prefix>_fit_<w>x<h>.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const InventoryScreen = preload("res://ui/inventory_screen.gd")
+const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
 
@@ -64,6 +68,11 @@ class StubStore extends RefCounted:
 
 
 var _inv: InventoryScreen
+var _baz: BazaarScreen
+var _art: RefCounted
+const LISTING := {"id": 7, "seller": "Wex", "shop": "", "def_id": "wp_rifle_e11", "grade": 1, "mark": 0, "quantity": 1,
+		"custom_name": "", "color_json": "{\"mods\":\"mod_precision_barrel\",\"sockets\":\"2\"}", "price": 900,
+		"vendor": 0}
 var _shot := ""
 var _frames := 0
 var _fitted: Array = []
@@ -83,6 +92,7 @@ func _initialize() -> void:
 	var art := Bf2Art.load_from("res://imported_assets/hud")
 	if art == null:
 		return _fail("missing hud art")
+	_art = art
 	_inv = InventoryScreen.new(art)
 	root.add_child(_inv)
 	_inv.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -117,6 +127,11 @@ func _check_text() -> String:
 		seen = seen or str(line.get("text", "")) == "Augments: empty, empty"
 	if not seen:
 		return "a dropped rifle with 2 sockets (%s): its tooltip doesn't say \"Augments: empty, empty\"" % drop["color_json"]
+	var note := ItemTooltip.socket_note(StubStore.new(), LISTING)
+	if note != "2 sockets, 1 filled":
+		return "socket_note for a listing with 2 sockets, 1 filled: \"%s\"" % note
+	if ItemTooltip.socket_note(StubStore.new(), INVENTORY[2]) != "" or ItemTooltip.socket_note(null, LISTING) != "":
+		return "socket_note: something for no sockets, or with no store"
 	if not InventoryScreen.is_augment(CATALOG[0]) or InventoryScreen.is_augment(CATALOG[1]) \
 			or InventoryScreen.is_augment(CATALOG[2]):
 		return "is_augment: a Heat Sink is one; a Stim Additive and a rifle aren't"
@@ -257,6 +272,37 @@ func _process(_delta: float) -> bool:
 			root.get_texture().get_image().save_png("%s_fit_%dx%d%s.png" % [_shot, int(s.x), int(s.y),
 					"_ask" if asking else ""])
 		return false
+	# 4. The bazaar, a listing hovered.
+	if _baz == null:
+		_inv.visible = false
+		_baz = BazaarScreen.new(_art)
+		root.add_child(_baz)
+		_baz.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_baz.position = Vector2.ZERO
+		_baz.size = SIZES[2]
+		_baz.store = StubStore.new()
+		_baz.catalog = CATALOG.duplicate(true)
+		_baz.spec = {"bazaar": [LISTING.duplicate(true)], "my_listings": []}
+		_baz.visible = true
+		_baz.queue_redraw()
+		return false
+	if _baz._hover == "":
+		var tags := _baz._tags(CATALOG[2], LISTING)
+		if not tags.ends_with("2 sockets, 1 filled"):
+			_fail("the bazaar row's tags: \"%s\"" % tags)
+			return true
+		_baz._hover = "row:7"
+		_baz._mouse_pos = Vector2(_baz.size.x * 0.3, _baz.size.y * 0.3)
+		_baz.queue_redraw()
+		return false
+	if _frames % 2 == 1:
+		return false  # (a frame to paint it)
+	if _baz.listing_hovered().is_empty() or _baz.tooltip_rect.size.x <= 0.0 \
+			or not Rect2(Vector2.ZERO, _baz.size).encloses(_baz.tooltip_rect):
+		_fail("hovering a bazaar listing drew no tooltip on screen (%s)" % _baz.tooltip_rect)
+		return true
+	if _shot != "":
+		root.get_texture().get_image().save_png("%s_bazaar.png" % _shot)
 	print("augment_fit_test: all passed")
 	quit(0)
 	return true

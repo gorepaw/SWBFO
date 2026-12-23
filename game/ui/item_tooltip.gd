@@ -68,6 +68,23 @@ static func sockets_json(sockets: int) -> String:
 	return "{}" if sockets <= 0 else JSON.stringify({"sockets": str(mini(sockets, 3))})
 
 
+## An owned or listed item's sockets in a list row: "2 sockets", or "2
+## sockets, 1 filled" ("" for none, or with no store to ask): docs/AUGMENTS.md.
+static func socket_note(store: Object, inst: Dictionary) -> String:
+	if store == null or not store.has_method("item_sockets"):
+		return ""
+	var cj := str(inst.get("color_json", "{}"))
+	var n := int(store.item_sockets(str(inst.get("def_id", "")), cj))
+	if n <= 0:
+		return ""
+	var filled := 0
+	var d: Variant = JSON.parse_string(cj if cj != "" else "{}")
+	if d is Dictionary:
+		var mods := str((d as Dictionary).get("mods", ""))
+		filled = mini(n, 0 if mods == "" else mods.split(",").size())
+	return socket_count_text(n) + (", %d filled" % filled if filled > 0 else "")
+
+
 # The word on an item's inventory button, for what using it does (bug report
 # 173). Every button and tooltip that names the action asks here. An item's own
 # `UseLabel =` (its def's "use_label") wins; else it comes from what the use

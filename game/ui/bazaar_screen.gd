@@ -30,6 +30,9 @@ var items: Array = []    # what you carry
 var equipped := {}       # item id -> true, for what's in a loadout (listed only once confirmed)
 var _confirm_list := -1  # the item in a loadout whose listing waits on a second click
 var catalog: Array = []
+# The catalog store (SwbfoCharacterStore): an item's sockets on its row, and
+# a listing's tooltip on hover (docs/AUGMENTS.md). None: neither.
+var store: Object = null
 var credits := 0
 var merchant_level := 0
 var merchant_perks: Array = []  # the Merchant perks known (professions.ini: listings, fees)
@@ -44,6 +47,8 @@ var _selected := -1
 var _search: LineEdit
 var _price: LineEdit
 var _defs := {}
+var tooltip_rect := Rect2()  # the listing tooltip as last drawn (empty: none)
+var _mouse_pos := Vector2.ZERO
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -71,6 +76,10 @@ func _browse() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_mouse_pos = event.position
+		if not listing_hovered().is_empty():
+			queue_redraw()  # (a listing's tooltip follows the mouse)
 	if event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		var step := -1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1
@@ -90,6 +99,18 @@ func _def(def_id: String) -> Dictionary:
 		for d: Dictionary in catalog:
 			_defs[str(d.get("id", ""))] = d
 	return _defs.get(def_id, {})
+
+
+# A row's tags after its name: its grade and its sockets ("Fine, 2 sockets").
+func _tags(def: Dictionary, item: Dictionary) -> String:
+	var tags := PackedStringArray()
+	var grade := ItemGrade.label(def, item)
+	if grade != "":
+		tags.append(grade)
+	var sockets := ItemTooltip.socket_note(store, item)
+	if sockets != "":
+		tags.append(sockets)
+	return ", ".join(tags)
 
 
 func _name(def_id: String, custom := "", mark := 0) -> String:
@@ -158,9 +179,10 @@ func _paint() -> void:
 		var rect := Rect2(lx, y + i * 38 * u, half, 36 * u)
 		draw_rect(rect, Color(0.18, 0.22, 0.3, 0.5) if _hover == "buy:%d" % int(l["id"]) else Color(0.1, 0.13, 0.18, 0.4))
 		var ldef := _def(str(l["def_id"]))
-		var lgrade := ItemGrade.label(ldef, l)
+		region(rect, "row:%d" % int(l["id"]))  # (hovered: its tooltip; its button over it)
+		var ltags := _tags(ldef, l)
 		text("gamefont_tiny", "%s%s" % [_name(str(l["def_id"]), str(l.get("custom_name", "")), int(l.get("mark", 0))),
-				"  (" + lgrade + ")" if lgrade != "" else ""],
+				"  (" + ltags + ")" if ltags != "" else ""],
 				Vector2(rect.position.x + 8 * u, rect.position.y + 3 * u), "Left", ItemGrade.color(ldef, l))
 		var who := str(l.get("shop", "")) if str(l.get("shop", "")) != "" else str(l.get("seller", ""))
 		var at_vendor := int(l.get("vendor", 0)) != 0
@@ -200,7 +222,9 @@ func _paint() -> void:
 			break
 		var rect := Rect2(rx, ry, half, 28 * u)
 		draw_rect(rect, Color(0.1, 0.13, 0.18, 0.4))
-		text("gamefont_tiny", "%s  ·  %d Cr" % [_name(str(l["def_id"]), str(l.get("custom_name", "")), int(l.get("mark", 0))), int(l["price"])],
+		var mtags := _tags(_def(str(l["def_id"])), l)
+		text("gamefont_tiny", "%s%s  ·  %d Cr" % [_name(str(l["def_id"]), str(l.get("custom_name", "")), int(l.get("mark", 0))),
+				"  (" + mtags + ")" if mtags != "" else "", int(l["price"])],
 				Vector2(rect.position.x + 8 * u, ry + 7 * u), "Left", ItemGrade.color(_def(str(l["def_id"])), l))
 		button(Rect2(rect.end.x - 96 * u, ry + 1 * u, 90 * u, 26 * u), "Take back", "cancel:%d" % int(l["id"]))
 		ry += 30 * u
@@ -218,7 +242,9 @@ func _paint() -> void:
 		var iid := int(item["id"])
 		draw_rect(rect, Color(0.2, 0.25, 0.35, 0.6) if iid == _selected or _hover == "pick:%d" % iid else Color(0.1, 0.13, 0.18, 0.4))
 		# Its grade's color, as in the listings; the one picked shows by its row's highlight.
-		text("gamefont_tiny", _name(str(item["def_id"]), str(item.get("custom_name", "")), int(item.get("mark", 0))), Vector2(rect.position.x + 8 * u, ry + 6 * u),
+		var isock := ItemTooltip.socket_note(store, item)
+		text("gamefont_tiny", _name(str(item["def_id"]), str(item.get("custom_name", "")), int(item.get("mark", 0)))
+				+ ("  (" + isock + ")" if isock != "" else ""), Vector2(rect.position.x + 8 * u, ry + 6 * u),
 				"Left", ItemGrade.color(_def(str(item["def_id"])), item))
 		if equipped.has(iid):
 			text("gamefont_tiny", "in a loadout", Vector2(rect.end.x - 8 * u, ry + 6 * u), "Right", DIM)
@@ -234,6 +260,29 @@ func _paint() -> void:
 			"list", confirming, false, _selected >= 0)
 	if feedback != "":
 		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
+	# The listing under the mouse (its row or its button): the item tooltip,
+	# its stats and its sockets with what's fitted ("Augments: Heat Sink, empty").
+	tooltip_rect = Rect2()
+	var tip := listing_hovered()
+	if not tip.is_empty() and store != null:
+		var tdef := _def(str(tip.get("def_id", "")))
+		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, ItemTooltip.item_name(tdef, tip),
+				ItemTooltip.build_lines(tdef, tip, store), ItemTooltip.name_color(tdef, tip))
+
+
+## The listing whose row or button (Buy, or a vendor's Waypoint) is hovered
+## ({} for none).
+func listing_hovered() -> Dictionary:
+	var id := -1
+	for prefix: String in ["row:", "buy:", "way:"]:
+		if _hover.begins_with(prefix):
+			id = int(_hover.substr(prefix.length()))
+	if id < 0:
+		return {}
+	for l: Dictionary in spec.get("bazaar", []):
+		if int(l["id"]) == id:
+			return l
+	return {}
 
 
 func _on_click(id: String, _at: Vector2) -> void:

@@ -540,6 +540,7 @@ func _fill_bazaar(client: Object) -> void:
 	_bazaar.spec = _spec
 	_bazaar.items = client.get_inventory()
 	_bazaar.catalog = _catalog
+	_bazaar.store = professions_store  # (a listing's sockets and tooltip: docs/AUGMENTS.md)
 	_bazaar.equipped = _equipped(client)
 	var status: Dictionary = client.get_player_status()
 	_bazaar.credits = int(status.get("credits", 0))

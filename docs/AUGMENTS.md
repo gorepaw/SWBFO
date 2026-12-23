@@ -111,7 +111,7 @@ A level-50 surveyor at 70% concentration extracts about 20 units every 6 seconds
 
 ### 6. Gear from elsewhere
 
-Quartermasters' finished gear and quest rewards have no sockets. Loot: decision C, below. The loot window shows a drop's sockets on its row ("Weapon | Fine | 2 sockets") and in its tooltip ("Augments: empty, empty"), and a group's Need/Greed prompt shows them too.
+Quartermasters' finished gear and quest rewards have no sockets. Loot: decision C, below. The loot window shows a drop's sockets on its row ("Weapon | Fine | 2 sockets") and in its tooltip ("Augments: empty, empty"), and a group's Need/Greed prompt shows them too. In the bazaar each listing's row shows its sockets and how many are filled ("Standard, 2 sockets, 1 filled"), and hovering a listing shows its whole tooltip, augments included; your own listings and what you carry to list show their sockets too.
 
 ### 7. Items that exist
 
