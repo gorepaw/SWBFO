@@ -815,11 +815,15 @@ def run(steps, log_dir):
 # its BoostSounds (bug report 218).
 # bf2tool export-effects 8: soldier classes' JetEffect (rep_sfx_jetpack, the
 # flame of our jetpacks: game/rendering/soldier.gd).
+# swgtool export-city 19, export-structures 5: models' collision put on
+# their drawn walls where it stood off them (fit_to_drawn, bug report 214):
+# shots, scorch marks and bodies stop at the walls as drawn, not 2 to 12 cm
+# inside them or 30 cm out in front.
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 13, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 7, "swgtool": 1,
-                   "swgtool export-city": 18, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 4, "swgtool export-decor": 1, "swgtool export-people": 5,
+                   "swgtool export-city": 19, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 5, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole
 # catalog: swg_catalog.ini and every file its Path lines pull in (see

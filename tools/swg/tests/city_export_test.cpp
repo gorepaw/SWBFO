@@ -988,6 +988,292 @@ void test_building_shell() {
     CHECK(low.roofs.empty() && low.walls.empty());
 }
 
+// A box whose top is `lean` m in from its bottom on every side (an adobe
+// building's sloped walls), wound as box() winds.
+std::vector<std::array<Vec3, 3>> frustum(float x0, float x1, float y0, float y1, float z0, float z1, float lean) {
+    const Vec3 c[8] = {{x0, y0, z0},        {x1, y0, z0},        {x1, y0, z1},        {x0, y0, z1},
+                       {x0 + lean, y1, z0 + lean}, {x1 - lean, y1, z0 + lean}, {x1 - lean, y1, z1 - lean},
+                       {x0 + lean, y1, z1 - lean}};
+    const int faces[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    std::vector<std::array<Vec3, 3>> out;
+    for (const auto& f : faces) {
+        out.push_back({c[f[0]], c[f[1]], c[f[2]]});
+        out.push_back({c[f[0]], c[f[2]], c[f[3]]});
+    }
+    return out;
+}
+
+// How far along the ray from o (unit d) it first meets one of `triangles`,
+// either side; -1 if it doesn't within `reach`.
+float first_hit(const std::vector<std::array<Vec3, 3>>& triangles, Vec3 o, Vec3 d, float reach = 100) {
+    float best = -1;
+    for (const auto& t : triangles) {
+        const Vec3 e1 = t[1] - t[0], e2 = t[2] - t[0];
+        const Vec3 p = cross(d, e2);
+        const float det = dot(e1, p);
+        if (std::abs(det) < 1e-12f) continue;
+        const Vec3 s = o - t[0];
+        const float u = dot(s, p) / det;
+        const Vec3 q = cross(s, e1);
+        const float v = dot(d, q) / det;
+        const float along = dot(e2, q) / det;
+        if (u >= -1e-5f && v >= -1e-5f && u + v <= 1 + 1e-5f && along > 0 && along <= reach &&
+            (best < 0 || along < best)) {
+            best = along;
+        }
+    }
+    return best;
+}
+
+// Bug report 214: on Mos Eisley's adobe buildings (thm_tato_imprv_building_s03)
+// the shots went into the drawn walls, as the building's own collision mesh
+// lay up to 6 cm inside them, and in front of the walls' feet its yard's
+// floor-edge walls stood upright 26 to 48 cm out, so scorch marks and bodies
+// hung in the air there. Its collision put on what's drawn: a shot from any
+// side, at any height, stops at the drawn wall, within 2 cm, and nothing gets
+// through.
+void test_fit_to_drawn() {
+    // Drawn: 10 m square at its foot, 8 m high, its walls leaning in 0.4 m.
+    const std::vector<std::array<Vec3, 3>> house = frustum(-5, 5, 0, 8, -5, 5, 0.4f);
+    const StaticMesh drawn = drawn_mesh(house);
+    // Its collision mesh 6 cm inside at its foot, on the walls at the top
+    // (Galaxies' didn't follow the slope); its yard 0.3 m out round it, the
+    // yard's edges walls 2.5 m high.
+    std::vector<std::array<Vec3, 3>> solids = frustum(-4.94f, 4.94f, 0, 8, -4.94f, 4.94f, 0.34f);
+    std::vector<std::array<Vec3, 3>> walls;
+    const Vec3 yard[4] = {{-5.3f, 0, -5.3f}, {5.3f, 0, -5.3f}, {5.3f, 0, 5.3f}, {-5.3f, 0, 5.3f}};
+    for (int k = 0; k < 4; ++k) edge_wall(walls, yard[k], yard[(k + 1) % 4], 2.5f);
+    const std::vector<std::array<Vec3, 3>> inside_solids = solids;
+    const DrawnFit fit = fit_to_drawn(solids, walls, drawn);
+    // Its own collision, inside what's drawn, stays, the drawn walls in front added.
+    CHECK(fit.solid_pieces == 0 && fit.wall_pieces > 0 && fit.drawn > 0);
+    CHECK(solids.size() > inside_solids.size());
+    for (size_t i = 0; i < inside_solids.size(); ++i) {
+        for (size_t k = 0; k < 3; ++k) CHECK(length(solids[i][k] - inside_solids[i][k]) == 0);
+    }
+    CHECK(walls.empty());  // every piece of the yard's walls went: the drawn wall is 0.3 to 0.6 m behind
+    // Shots level at it, from 20 m out, every way and height: they stop on
+    // the drawn wall.
+    const auto shots_stop_on = [&](const std::vector<std::array<Vec3, 3>>& all) {
+        float worst = 0;
+        int through = 0;
+        for (int a = 0; a < 16; ++a) {
+            const float yaw = float(a) * 0.3927f + 0.05f;
+            const Vec3 d{std::sin(yaw), 0, std::cos(yaw)};
+            for (const float h : {0.2f, 0.9f, 1.7f, 2.4f, 3.5f, 5.0f, 7.5f}) {
+                for (const float side : {-2.0f, 0.0f, 2.0f}) {
+                    const Vec3 o = Vec3{d.z * side, h, -d.x * side} - d * 20.0f;
+                    const float stop = first_hit(all, o, d), seen = first_hit(house, o, d);
+                    if (seen < 0) continue;
+                    if (stop < 0 || stop > seen + 0.5f) {
+                        ++through;
+                    } else {
+                        worst = std::max(worst, std::abs(stop - seen));
+                    }
+                }
+            }
+        }
+        return through == 0 && worst <= drawn_fit_tolerance + 1e-3;
+    };
+    std::vector<std::array<Vec3, 3>> all = solids;
+    all.insert(all.end(), walls.begin(), walls.end());
+    CHECK(shots_stop_on(all));
+    // And from above: its roof.
+    CHECK(std::abs(first_hit(all, Vec3{1, 20, 1}, Vec3{0, -1, 0}) - 12) < 0.03f);
+
+    // Its collision an upright box on its foot instead, so up to 0.4 m in
+    // front of the leaning walls higher up: the box's sides go, the drawn
+    // walls in their place.
+    std::vector<std::array<Vec3, 3>> upright = box(-5, 5, 0, 8, -5, 5);
+    std::vector<std::array<Vec3, 3>> no_yard;
+    const DrawnFit proud = fit_to_drawn(upright, no_yard, drawn);
+    CHECK(proud.solid_pieces > 0 && proud.drawn > 0);
+    CHECK(shots_stop_on(upright));
+
+    // A wall at the edge, as drawn (within 2 cm), stays as it was; one with
+    // nothing drawn behind it (a walkway's open edge) or a drawn wall too far
+    // behind (2 m), likewise.
+    std::vector<std::array<Vec3, 3>> slab = box(0, 4, 0, 3, 0, 1);  // drawn x 0..4, z 0..1, 3 m high
+    std::vector<std::array<Vec3, 3>> edges, none;
+    edge_wall(edges, {0, 0, -0.01f}, {4, 0, -0.01f}, 3);  // on its z = 0 face
+    edge_wall(edges, {0, 0, 3.0f}, {4, 0, 3.0f}, 3);      // 2 m off its z = 1 face
+    edge_wall(edges, {10, 0, 0}, {14, 0, 0}, 3);          // nothing drawn near
+    const std::vector<std::array<Vec3, 3>> before = edges;
+    const DrawnFit stays = fit_to_drawn(none, edges, drawn_mesh(slab));
+    CHECK(stays.wall_pieces == 0 && stays.drawn == 0 && none.empty());
+    bool unchanged = edges.size() == before.size();
+    for (size_t i = 0; unchanged && i < edges.size(); ++i) {
+        for (size_t k = 0; k < 3; ++k) {
+            unchanged = unchanged && length(edges[i][k] - before[i][k]) == 0;
+        }
+    }
+    CHECK(unchanged);
+
+    // A wall's piece that went is put back on the drawn face both ways (it
+    // stopped bodies from either side); with `under`, only under that height.
+    std::vector<std::array<Vec3, 3>> one;
+    edge_wall(one, {0, 0, -0.3f}, {4, 0, -0.3f}, 3);  // 0.3 m in front of the z = 0 face, as high
+    std::vector<std::array<Vec3, 3>> added;
+    const DrawnFit moved = fit_to_drawn(added, one, drawn_mesh(slab), 2.5);
+    CHECK(one.empty() && moved.drawn > 0);
+    int facing_out = 0, facing_in = 0;
+    float top = -1e30f;
+    for (const auto& t : added) {
+        const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+        for (const Vec3& v : t) {
+            CHECK(std::abs(v.z) < 1e-4f);  // on the drawn face, z = 0
+            top = std::max(top, v.y);
+        }
+        (n.z < 0 ? facing_out : facing_in) += 1;
+    }
+    CHECK(facing_out > 0 && facing_out == facing_in);
+    CHECK(std::abs(top - 2.5f) < 1e-4f);  // the face is 3 m high, cut at 2.5
+    // With `backs`: the drawn face one way (out, where the wall's foot was),
+    // and the piece itself where it stood, facing the drawn face, 2 m high.
+    std::vector<std::array<Vec3, 3>> one_more, added_once, backs;
+    edge_wall(one_more, {0, 0, -0.3f}, {4, 0, -0.3f}, 2);
+    const DrawnFit backed = fit_to_drawn(added_once, one_more, drawn_mesh(slab), 2.5, &backs);
+    CHECK(one_more.empty() && backed.drawn > 0 && added_once.size() == size_t(backed.drawn));
+    for (const auto& t : added_once) CHECK(cross(t[1] - t[0], t[2] - t[0]).z < 0);
+    CHECK(backs.size() == 2);  // its columns alike: one panel
+    double back_area = 0;
+    for (const auto& t : backs) {
+        const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+        CHECK(n.z > 0);  // facing the drawn face (+z of it)
+        back_area += length(n) / 2;
+        for (const Vec3& v : t) CHECK(std::abs(v.z + 0.3f) < 1e-4f && v.y <= 2 + 1e-4f);
+    }
+    CHECK(std::abs(back_area - 8) < 1e-3);  // 4 m long, 2 m high
+    // With the floor's side known (the room at -z), the panel faces away from
+    // the room and never stands between it and the drawn face (core::World
+    // would read the room as inside something): the wall stood in front of
+    // the drawn face, so the panel stands just behind the drawn face.
+    for (const float wall_z : {-0.3f}) {
+        std::vector<std::array<Vec3, 3>> room_wall, room_added, room_backs;
+        edge_wall(room_wall, {0, 0, wall_z}, {4, 0, wall_z}, 2);
+        const std::vector<std::array<Vec3, 3>> room_floor{{Vec3{0, 0, wall_z}, Vec3{4, 0, wall_z}, Vec3{4, 0, -3}},
+                                                         {Vec3{0, 0, wall_z}, Vec3{4, 0, -3}, Vec3{0, 0, -3}}};
+        fit_to_drawn(room_added, room_wall, drawn_mesh(slab), 1e30, &room_backs, &room_floor);
+        CHECK(room_wall.empty() && !room_backs.empty());
+        const float expect_z = 0.02f;
+        for (const auto& t : room_backs) {
+            CHECK(cross(t[1] - t[0], t[2] - t[0]).z > 0);  // facing away from the room
+            for (const Vec3& v : t) CHECK(std::abs(v.z - expect_z) < 1e-3f);
+        }
+        // From the room, straight at the wall: the drawn face comes first.
+        for (const auto& t : room_added) {
+            for (const Vec3& v : t) CHECK(v.z < 1e-4f);
+        }
+    }
+    // A doorway: walls either side of a gap on a floor's edge, in front of
+    // one big drawn face over it all (a tent's front over its door). The face
+    // goes in either side and over the door, not in it, a body's height and
+    // more: no doorway shuts that was open.
+    std::vector<std::array<Vec3, 3>> door_walls, door_added, door_backs;
+    edge_wall(door_walls, {0, 0, -0.3f}, {1.5f, 0, -0.3f}, 3);
+    edge_wall(door_walls, {2.5f, 0, -0.3f}, {4, 0, -0.3f}, 3);
+    const std::vector<std::array<Vec3, 3>> door_floor{{Vec3{0, 0, 0.5f}, Vec3{4, 0, 0.5f}, Vec3{4, 0, -3}},
+                                                     {Vec3{0, 0, 0.5f}, Vec3{4, 0, -3}, Vec3{0, 0, -3}}};
+    const DrawnFit door = fit_to_drawn(door_added, door_walls, drawn_mesh(slab), 1e30, &door_backs, &door_floor);
+    CHECK(door_walls.empty() && door.drawn > 0 && door.doorways > 0);
+    bool left = false, right = false, over_door = false, in_door = false;
+    for (const auto& t : door_added) {
+        const Vec3 m = (t[0] + t[1] + t[2]) * (1.0f / 3);
+        left = left || m.x < 1.2f;
+        right = right || m.x > 2.8f;
+        const bool gap = m.x > 1.55f && m.x < 2.45f;
+        over_door = over_door || (gap && m.y > float(drawn_fit_doorway));
+        in_door = in_door || (gap && m.y < float(drawn_fit_doorway) - 0.05f);
+    }
+    CHECK(left && right && over_door && !in_door);
+    // Without the floor, as before: the face whole, over the door too.
+    std::vector<std::array<Vec3, 3>> shut_walls, shut_added;
+    edge_wall(shut_walls, {0, 0, -0.3f}, {1.5f, 0, -0.3f}, 3);
+    edge_wall(shut_walls, {2.5f, 0, -0.3f}, {4, 0, -0.3f}, 3);
+    fit_to_drawn(shut_added, shut_walls, drawn_mesh(slab), 1e30, &door_backs);
+    CHECK(shut_added.size() == 2);
+
+    // A drawn wall in hand-sized triangles (10 cm: 2,400 of them) goes in
+    // as a few big ones, still on it: shots stop on it, nothing through.
+    std::vector<std::array<Vec3, 3>> fine;
+    for (int i = 0; i < 40; ++i) {
+        for (int j = 0; j < 30; ++j) {
+            const float x0 = 0.1f * float(i), x1 = x0 + 0.1f, y0 = 0.1f * float(j), y1 = y0 + 0.1f;
+            fine.push_back({Vec3{x0, y0, 0}, Vec3{x1, y0, 0}, Vec3{x1, y1, 0}});  // (as box()'s z = 0 face is wound)
+            fine.push_back({Vec3{x0, y0, 0}, Vec3{x1, y1, 0}, Vec3{x0, y1, 0}});
+        }
+    }
+    for (const auto& t : box(0, 4, 0, 3, 0.05f, 1)) fine.push_back(t);  // (closed behind: a slab)
+    std::vector<std::array<Vec3, 3>> fine_wall, fine_added, fine_backs;
+    edge_wall(fine_wall, {0, 0, -0.3f}, {4, 0, -0.3f}, 2);
+    const DrawnFit simple = fit_to_drawn(fine_added, fine_wall, drawn_mesh(fine), 1e30, &fine_backs);
+    CHECK(fine_wall.empty() && simple.drawn > 0 && simple.drawn < 40);
+    for (const auto& t : fine_added) {
+        for (const Vec3& v : t) CHECK(std::abs(v.z) < 1e-4f);
+    }
+    int stopped = 0, missed = 0;
+    for (int i = 0; i < 39; ++i) {
+        for (int j = 0; j < 19; ++j) {
+            const float d = first_hit(fine_added, Vec3{0.05f + 0.1f * float(i) + 0.013f, 0.05f + 0.1f * float(j), -5},
+                                      Vec3{0, 0, 1});
+            (d > 0 && std::abs(d - 5) < 1e-3f ? stopped : missed) += 1;
+        }
+    }
+    CHECK(stopped > 0 && missed == 0);
+
+    // A curved drawn wall (a cylinder 3 m round, drawn in 2-degree strips 20 cm
+    // high) behind a box face standing up to 0.3 m off it: fewer triangles,
+    // and none more than drawn_fit_simplify off the drawn curve.
+    std::vector<std::array<Vec3, 3>> curve;
+    constexpr float radius = 3, step_angle = 2 * 3.14159265f / 180;
+    for (int i = 0; i < 20; ++i) {
+        const float a0 = -0.35f + step_angle * float(i), a1 = a0 + step_angle;
+        for (int j = 0; j < 10; ++j) {
+            const float y0 = 0.2f * float(j), y1 = y0 + 0.2f;
+            const Vec3 p0{radius * std::sin(a0), y0, radius * std::cos(a0) - radius};
+            const Vec3 p1{radius * std::sin(a1), y0, radius * std::cos(a1) - radius};
+            const Vec3 up{0, y1 - y0, 0};
+            curve.push_back({p0, p1, p1 + up});  // facing +z (out of the cylinder), as drawn
+            curve.push_back({p0, p1 + up, p0 + up});
+        }
+    }
+    // (Drawn faces facing out of the cylinder: drawn_mesh's are turned, so wound in.)
+    for (auto& t : curve) std::swap(t[1], t[2]);
+    const float x_lo = radius * std::sin(-0.35f), x_hi = radius * std::sin(-0.35f + 20 * step_angle);
+    // The rest of it drawn as a block behind the curve, the box's other
+    // faces on it.
+    for (const auto& t : box(x_lo - 0.2f, x_hi + 0.2f, 0, 2, -1.5f, -0.25f)) curve.push_back(t);
+    std::vector<std::array<Vec3, 3>> slab_box = box(x_lo - 0.2f, x_hi + 0.2f, 0, 2, -1.51f, 0.02f);
+    std::vector<std::array<Vec3, 3>> curve_walls;
+    const DrawnFit curved = fit_to_drawn(slab_box, curve_walls, drawn_mesh(curve));
+    CHECK(curved.solid_pieces > 0 && curved.drawn > 0 && size_t(curved.drawn) < 400 / 2);  // (the curve: 400)
+    float off_curve = 0;
+    for (const auto& t : slab_box) {
+        for (const Vec3& v : t) {
+            if (v.z > -0.2f && v.y > 0.01f && v.y < 1.99f && std::abs(v.x) < radius * std::sin(0.34f)) {
+                const float r = std::sqrt(v.x * v.x + (v.z + radius) * (v.z + radius));
+                off_curve = std::max(off_curve, std::abs(r - radius));
+            }
+        }
+    }
+    CHECK(off_curve <= drawn_fit_simplify + 1e-3);
+
+    // A solid across a hole in what's drawn (a window 1.5 m square in a wall
+    // 0.1 m thick, the wall's box 5 cm inside its faces) stays across the hole.
+    std::vector<std::array<Vec3, 3>> window_wall;
+    for (const auto& t : box(0, 6, 0, 1, 0, 0.1f)) window_wall.push_back(t);       // under the window
+    for (const auto& t : box(0, 6, 2.5f, 4, 0, 0.1f)) window_wall.push_back(t);    // over it
+    for (const auto& t : box(0, 2.25f, 1, 2.5f, 0, 0.1f)) window_wall.push_back(t);  // beside it
+    for (const auto& t : box(3.75f, 6, 1, 2.5f, 0, 0.1f)) window_wall.push_back(t);
+    std::vector<std::array<Vec3, 3>> wall_box = box(0, 6, 0, 4, -0.05f, 0.15f);  // 5 cm out of each face
+    std::vector<std::array<Vec3, 3>> no_walls;
+    fit_to_drawn(wall_box, no_walls, drawn_mesh(window_wall));
+    const float at_window = first_hit(wall_box, Vec3{3, 1.75f, -5}, Vec3{0, 0, 1});
+    CHECK(at_window > 0 && at_window < 5.0f);  // something across the window
+    const float at_wall = first_hit(wall_box, Vec3{1, 3, -5}, Vec3{0, 0, 1});
+    CHECK(std::abs(at_wall - 5) < 0.01f);  // on the drawn face, not 5 cm out
+}
+
 // A building's outside wall standing in a room (a cellar reaching past its
 // house's wall, an upper room past its outside): left out where a room's
 // floor is under it on both sides, less than 4 m down; a wall with the room
@@ -1124,6 +1410,7 @@ int main() {
     test_clip_solids_to_drawn();
     test_trim_solids_to_drawn();
     test_trim_keeps_enclosed();
+    test_fit_to_drawn();
     if (failures == 0) {
         std::printf("city_export_test: all passed\n");
     }

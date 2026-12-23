@@ -8,6 +8,7 @@
 #include <numbers>
 #include <optional>
 #include <ostream>
+#include <queue>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -54,6 +55,9 @@ struct Model {
     // Collides where it's placed outdoors; furniture in a building's rooms
     // stays walked through.
     std::vector<std::array<Vec3, 3>> stand_in;
+    // Where its floor-edge walls stood before fit_to_drawn put them on its
+    // drawn walls: facing those, for bodies only (fit_to_drawn's `backs`).
+    std::vector<std::array<Vec3, 3>> backs;
     std::vector<std::array<Vec3, 3>> rooms;  // a building's rooms' walked floors (every cell but the outside)
     std::vector<std::array<Vec3, 3>> drawn_rooms;  // and their drawn floors
     // Its rooms' shapes (glTF space), and which of them each of those
@@ -1007,6 +1011,1031 @@ size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const Draw
 
 namespace {
 
+// A triangle and the way it faces (unit).
+struct FacedTriangle {
+    std::array<Vec3, 3> t;
+    Vec3 n;
+};
+
+// A model's drawn triangles, each facing out: its vertices' normals' way,
+// else as Galaxies winds a drawn face (the other way round from ours, once
+// mirrored into glTF space), wound to face that way (building_shell's rule).
+std::vector<FacedTriangle> drawn_faces(const StaticMesh& drawn) {
+    std::vector<FacedTriangle> out;
+    for (const StaticMesh::Part& part : drawn.parts) {
+        const bool normals = part.normals.size() == part.positions.size();
+        for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const uint32_t ia = part.indices[i], ib = part.indices[i + 1], ic = part.indices[i + 2];
+            if (ia >= part.positions.size() || ib >= part.positions.size() || ic >= part.positions.size()) continue;
+            const Vec3 a = to_gltf(part.positions[ia]);
+            Vec3 b = to_gltf(part.positions[ib]), c = to_gltf(part.positions[ic]);
+            Vec3 n = cross(b - a, c - a);
+            if (length(n) < 1e-7f) continue;
+            Vec3 way = n * -1.0f;
+            if (normals) {
+                const Vec3 drawn_way = to_gltf(part.normals[ia] + part.normals[ib] + part.normals[ic]);
+                if (length(drawn_way) > 1e-3f) way = drawn_way;
+            }
+            if (dot(n, way) < 0) {
+                std::swap(b, c);
+                n = n * -1.0f;
+            }
+            out.push_back({{a, b, c}, normalized(n)});
+        }
+    }
+    return out;
+}
+
+// Where along the segment from o by d (0..1) it meets triangle t, either side.
+std::optional<float> segment_hits(Vec3 o, Vec3 d, const std::array<Vec3, 3>& t) {
+    const Vec3 e1 = t[1] - t[0], e2 = t[2] - t[0];
+    const Vec3 p = cross(d, e2);
+    const float det = dot(e1, p);
+    if (std::abs(det) < 1e-12f) return std::nullopt;
+    const float inv = 1.0f / det;
+    const Vec3 s = o - t[0];
+    const float u = dot(s, p) * inv;
+    if (u < -1e-5f || u > 1 + 1e-5f) return std::nullopt;
+    const Vec3 q = cross(s, e1);
+    const float v = dot(d, q) * inv;
+    if (v < -1e-5f || u + v > 1 + 1e-5f) return std::nullopt;
+    const float along = dot(e2, q) * inv;
+    if (along < 0 || along > 1) return std::nullopt;
+    return along;
+}
+
+// Triangles filed in 1 m cells, for the ones a short segment meets.
+class TriangleIndex {
+public:
+    explicit TriangleIndex(const std::vector<FacedTriangle>& tris) : tris_(tris), stamp_(tris.size(), 0) {
+        for (size_t i = 0; i < tris.size(); ++i) {
+            Vec3 lo = tris[i].t[0], hi = tris[i].t[0];
+            for (const Vec3& v : tris[i].t) {
+                lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+                hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+            }
+            const int64_t x0 = cell_of(lo.x), x1 = cell_of(hi.x), y0 = cell_of(lo.y), y1 = cell_of(hi.y);
+            const int64_t z0 = cell_of(lo.z), z1 = cell_of(hi.z);
+            if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 20000) {
+                big_.push_back(uint32_t(i));  // (a hull's 50 m faces: met by every segment)
+                continue;
+            }
+            for (int64_t x = x0; x <= x1; ++x) {
+                for (int64_t y = y0; y <= y1; ++y) {
+                    for (int64_t z = z0; z <= z1; ++z) cells_[key(x, y, z)].push_back(uint32_t(i));
+                }
+            }
+        }
+    }
+    // Each triangle the segment a..b meets: visit(index, where along it 0..1).
+    template <class F>
+    void each_hit(Vec3 a, Vec3 b, F&& visit) const {
+        ++now_;
+        const Vec3 d = b - a;
+        const auto test = [&](uint32_t i) {
+            if (stamp_[i] == now_) return;
+            stamp_[i] = now_;
+            if (const auto t = segment_hits(a, d, tris_[i].t)) visit(i, *t);
+        };
+        for (const uint32_t i : big_) test(i);
+        const int64_t x0 = cell_of(std::min(a.x, b.x)), x1 = cell_of(std::max(a.x, b.x));
+        const int64_t y0 = cell_of(std::min(a.y, b.y)), y1 = cell_of(std::max(a.y, b.y));
+        const int64_t z0 = cell_of(std::min(a.z, b.z)), z1 = cell_of(std::max(a.z, b.z));
+        for (int64_t x = x0; x <= x1; ++x) {
+            for (int64_t y = y0; y <= y1; ++y) {
+                for (int64_t z = z0; z <= z1; ++z) {
+                    const auto found = cells_.find(key(x, y, z));
+                    if (found == cells_.end()) continue;
+                    for (const uint32_t i : found->second) test(i);
+                }
+            }
+        }
+    }
+
+    // Whether any triangle lies within r of p.
+    bool near(Vec3 p, float r) const {
+        ++now_;
+        const auto close = [&](uint32_t i) {
+            if (stamp_[i] == now_) return false;
+            stamp_[i] = now_;
+            return length(closest_on(tris_[i].t, p) - p) <= r;
+        };
+        for (const uint32_t i : big_) {
+            if (close(i)) return true;
+        }
+        for (int64_t x = cell_of(p.x - r); x <= cell_of(p.x + r); ++x) {
+            for (int64_t y = cell_of(p.y - r); y <= cell_of(p.y + r); ++y) {
+                for (int64_t z = cell_of(p.z - r); z <= cell_of(p.z + r); ++z) {
+                    const auto found = cells_.find(key(x, y, z));
+                    if (found == cells_.end()) continue;
+                    for (const uint32_t i : found->second) {
+                        if (close(i)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+private:
+    // The point of triangle t nearest p (Ericson's, Real-Time Collision Detection 5.1.5).
+    static Vec3 closest_on(const std::array<Vec3, 3>& t, Vec3 p) {
+        const Vec3 a = t[0], b = t[1], c = t[2];
+        const Vec3 ab = b - a, ac = c - a, ap = p - a;
+        const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+        if (d1 <= 0 && d2 <= 0) return a;
+        const Vec3 bp = p - b;
+        const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+        if (d3 >= 0 && d4 <= d3) return b;
+        const float vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
+        const Vec3 cp = p - c;
+        const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+        if (d6 >= 0 && d5 <= d6) return c;
+        const float vb = d5 * d2 - d1 * d6;
+        if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
+        const float va = d3 * d6 - d5 * d4;
+        if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+        const float denom = 1.0f / (va + vb + vc);
+        return a + ab * (vb * denom) + ac * (vc * denom);
+    }
+    static int64_t cell_of(float v) { return int64_t(std::floor(v)); }
+    static int64_t key(int64_t x, int64_t y, int64_t z) {
+        return ((x & 0x1fffff) << 42) | ((y & 0x1fffff) << 21) | (z & 0x1fffff);
+    }
+    const std::vector<FacedTriangle>& tris_;
+    std::unordered_map<int64_t, std::vector<uint32_t>> cells_;
+    std::vector<uint32_t> big_;
+    mutable std::vector<uint32_t> stamp_;
+    mutable uint32_t now_ = 0;
+};
+
+// The solid pieces of a list of triangles (those sharing a corner, to the
+// millimetre), each its triangles' indices.
+std::vector<std::vector<size_t>> solid_pieces(const std::vector<std::array<Vec3, 3>>& solids) {
+    const size_t n = solids.size();
+    std::vector<size_t> parent(n);
+    for (size_t i = 0; i < n; ++i) parent[i] = i;
+    const auto root = [&](size_t i) {
+        while (parent[i] != i) i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    std::unordered_map<std::string, size_t> corner_of;
+    for (size_t i = 0; i < n; ++i) {
+        for (const Vec3& v : solids[i]) {
+            const std::string k =
+                std::format("{} {} {}", std::lround(v.x * 1000), std::lround(v.y * 1000), std::lround(v.z * 1000));
+            const auto [it, added] = corner_of.emplace(k, i);
+            if (!added) parent[root(i)] = root(it->second);
+        }
+    }
+    std::map<size_t, std::vector<size_t>> by_root;
+    for (size_t i = 0; i < n; ++i) by_root[root(i)].push_back(i);
+    std::vector<std::vector<size_t>> out;
+    for (auto& [_, tris] : by_root) out.push_back(std::move(tris));
+    return out;
+}
+
+// The part of a triangle under height `under`: at most four corners, fanned
+// (building_shell's cut, the other way up).
+std::vector<std::array<Vec3, 3>> part_under(const std::array<Vec3, 3>& t, float under) {
+    if (std::max({t[0].y, t[1].y, t[2].y}) <= under) return {t};
+    Vec3 kept[4];
+    int count = 0;
+    for (int k = 0; k < 3; ++k) {
+        const Vec3& p = t[size_t(k)];
+        const Vec3& q = t[size_t((k + 1) % 3)];
+        if (p.y <= under) kept[count++] = p;
+        if ((p.y <= under) != (q.y <= under)) kept[count++] = p + (q - p) * ((under - p.y) / (q.y - p.y));
+    }
+    std::vector<std::array<Vec3, 3>> out;
+    for (int k = 1; k + 1 < count; ++k) out.push_back({kept[0], kept[k], kept[k + 1]});
+    return out;
+}
+
+// Faces put on what's drawn, in fewer, bigger triangles off them by no more
+// than `tolerance` (Garland and Heckbert's quadric edge collapses, each new
+// corner within `tolerance` of the plane of every face it stands for). A
+// patch's open edges move no more than that either (a corner on one goes
+// only along it, and only if it's that close to straight there); a corner
+// where three or more faces meet an edge stays. No face turns over (or past
+// 45 degrees). Faces keep facing as they did.
+std::vector<FacedTriangle> simplified(const std::vector<FacedTriangle>& faces, float tolerance) {
+    // A sum of planes' squared distances: a2 ab ac ad b2 bc bd c2 cd d2.
+    struct Quadric {
+        double q[10] = {};
+        void add_plane(double a, double b, double c, double d) {
+            const double p[4] = {a, b, c, d};
+            int k = 0;
+            for (int i = 0; i < 4; ++i) {
+                for (int j = i; j < 4; ++j) q[k++] += p[i] * p[j];
+            }
+        }
+        Quadric& operator+=(const Quadric& o) {
+            for (int k = 0; k < 10; ++k) q[k] += o.q[k];
+            return *this;
+        }
+        double at(Vec3 v) const {
+            const double x = v.x, y = v.y, z = v.z;
+            return q[0] * x * x + 2 * q[1] * x * y + 2 * q[2] * x * z + 2 * q[3] * x + q[4] * y * y + 2 * q[5] * y * z +
+                   2 * q[6] * y + q[7] * z * z + 2 * q[8] * z + q[9];
+        }
+    };
+    // Corners welded to half a millimetre.
+    std::vector<Vec3> pos;
+    std::unordered_map<std::string, uint32_t> id_of;
+    std::vector<std::array<uint32_t, 3>> tri;
+    for (const FacedTriangle& f : faces) {
+        std::array<uint32_t, 3> ids{};
+        for (size_t k = 0; k < 3; ++k) {
+            const Vec3& v = f.t[k];
+            const std::string key =
+                std::format("{} {} {}", std::lround(v.x * 2000), std::lround(v.y * 2000), std::lround(v.z * 2000));
+            const auto [it, added] = id_of.emplace(key, uint32_t(pos.size()));
+            if (added) pos.push_back(v);
+            ids[k] = it->second;
+        }
+        if (ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]) tri.push_back(ids);
+    }
+    const size_t nv = pos.size();
+    std::vector<Quadric> quad(nv);
+    std::vector<std::vector<uint32_t>> faces_of(nv);
+    std::unordered_map<uint64_t, int> uses;  // each edge's faces, at first
+    const auto edge = [](uint32_t a, uint32_t b) { return a < b ? (uint64_t(a) << 32) | b : (uint64_t(b) << 32) | a; };
+    std::vector<uint8_t> alive(tri.size(), 1);
+    for (uint32_t f = 0; f < tri.size(); ++f) {
+        const Vec3 a = pos[tri[f][0]], b = pos[tri[f][1]], c = pos[tri[f][2]];
+        const Vec3 raw = cross(b - a, c - a);
+        if (length(raw) < 1e-9f) {
+            alive[f] = 0;
+            continue;
+        }
+        const Vec3 n = normalized(raw);
+        for (const uint32_t v : tri[f]) {
+            quad[v].add_plane(n.x, n.y, n.z, -(double(n.x) * a.x + double(n.y) * a.y + double(n.z) * a.z));
+            faces_of[v].push_back(f);
+        }
+        for (int k = 0; k < 3; ++k) ++uses[edge(tri[f][size_t(k)], tri[f][size_t((k + 1) % 3)])];
+    }
+    std::vector<uint8_t> locked(nv, 0), dead(nv, 0);  // locked: on an edge three or more faces meet
+    for (const auto& [e, n] : uses) {
+        if (n > 2) locked[e >> 32] = locked[e & 0xffffffffu] = 1;
+    }
+    const auto has = [&](uint32_t f, uint32_t w) { return tri[f][0] == w || tri[f][1] == w || tri[f][2] == w; };
+    const auto faces_with = [&](uint32_t a, uint32_t b) {
+        int n = 0;
+        for (const uint32_t f : faces_of[a]) n += alive[f] && has(f, b);
+        return n;
+    };
+    // A corner's neighbours along open edges (an edge one face has).
+    const auto open_neighbours = [&](uint32_t v) {
+        std::vector<uint32_t> out;
+        for (const uint32_t f : faces_of[v]) {
+            if (!alive[f]) continue;
+            for (const uint32_t w : tri[f]) {
+                if (w != v && std::find(out.begin(), out.end(), w) == out.end() && faces_with(v, w) == 1) out.push_back(w);
+            }
+        }
+        return out;
+    };
+    std::vector<uint32_t> version(nv, 0);
+    const double limit = double(tolerance) * double(tolerance);
+    struct Candidate {
+        double cost;
+        uint32_t u, v, version_u, version_v;
+        Vec3 at;
+        bool operator<(const Candidate& o) const { return cost > o.cost; }  // (the cheapest on top)
+    };
+    std::priority_queue<Candidate> heap;
+    // Where u and v may meet: at u (v moving), at v, or (inside the patch,
+    // neither held) halfway.
+    const auto targets = [&](uint32_t u, uint32_t v, Vec3 out[3]) {
+        const int shared = faces_with(u, v);
+        if (shared == 0 || shared > 2 || (locked[u] && locked[v])) return 0;
+        int n = 0;
+        if (shared == 1) {  // an open edge: one end goes to the other
+            if (!locked[v]) out[n++] = pos[u];
+            if (!locked[u]) out[n++] = pos[v];
+            return n;
+        }
+        const bool open_u = !open_neighbours(u).empty(), open_v = !open_neighbours(v).empty();
+        if ((open_u || locked[u]) && (open_v || locked[v])) return 0;  // (it would pinch the patch)
+        if (open_u || locked[u]) {
+            out[n++] = pos[u];
+        } else if (open_v || locked[v]) {
+            out[n++] = pos[v];
+        } else {
+            out[n++] = pos[u];
+            out[n++] = pos[v];
+            out[n++] = (pos[u] + pos[v]) * 0.5f;
+        }
+        return n;
+    };
+    const auto consider = [&](uint32_t u, uint32_t v) {
+        Vec3 at[3];
+        const int n = targets(u, v, at);
+        Quadric q = quad[u];
+        q += quad[v];
+        for (int k = 0; k < n; ++k) {
+            const double cost = q.at(at[k]);
+            if (cost <= limit) heap.push({std::max(cost, 0.0), u, v, version[u], version[v], at[k]});
+        }
+    };
+    for (uint32_t f = 0; f < tri.size(); ++f) {
+        if (!alive[f]) continue;
+        for (int k = 0; k < 3; ++k) consider(tri[f][size_t(k)], tri[f][size_t((k + 1) % 3)]);
+    }
+    std::vector<uint32_t> mark_u(nv, 0), mark_v(nv, 0);
+    uint32_t stamp = 0;
+    const auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    while (!heap.empty()) {
+        const Candidate c = heap.top();
+        heap.pop();
+        const uint32_t u = c.u, v = c.v;
+        if (dead[u] || dead[v] || version[u] != c.version_u || version[v] != c.version_v) continue;
+        // Still a way they may meet (the patch round them changes as it goes).
+        Vec3 allowed[3];
+        const int n = targets(u, v, allowed);
+        bool ok = false;
+        for (int k = 0; k < n; ++k) ok = ok || same(allowed[k], c.at);
+        if (!ok) continue;
+        const int shared = faces_with(u, v);
+        if (shared == 1) {
+            // Along an open edge: the corner that goes, near enough the
+            // straight line between its two open neighbours.
+            const uint32_t going = same(c.at, pos[u]) ? v : u, staying = going == u ? v : u;
+            const std::vector<uint32_t> along = open_neighbours(going);
+            if (along.size() != 2) continue;
+            const uint32_t other = along[0] == staying ? along[1] : along[0];
+            if (other == staying || std::find(along.begin(), along.end(), staying) == along.end()) continue;
+            const Vec3 a = pos[staying], b = pos[other], p = pos[going];
+            const Vec3 ab = b - a;
+            const float t = std::clamp(dot(p - a, ab) / std::max(dot(ab, ab), 1e-12f), 0.0f, 1.0f);
+            if (length(a + ab * t - p) > tolerance) continue;
+        }
+        // The corners round both ends shared only by the faces on the edge
+        // (else the collapse would fold the patch).
+        ++stamp;
+        for (const uint32_t f : faces_of[u]) {
+            if (!alive[f]) continue;
+            for (const uint32_t w : tri[f]) mark_u[w] = stamp;
+        }
+        int common = 0;
+        for (const uint32_t f : faces_of[v]) {
+            if (!alive[f]) continue;
+            for (const uint32_t w : tri[f]) {
+                if (w != u && w != v && mark_u[w] == stamp && mark_v[w] != stamp) {
+                    mark_v[w] = stamp;
+                    ++common;
+                }
+            }
+        }
+        if (common != shared) continue;
+        bool turns = false;
+        for (const uint32_t w : {u, v}) {
+            for (const uint32_t f : faces_of[w]) {
+                if (!alive[f] || (has(f, u) && has(f, v))) continue;
+                Vec3 was[3], now[3];
+                for (size_t k = 0; k < 3; ++k) {
+                    was[k] = pos[tri[f][k]];
+                    now[k] = tri[f][k] == u || tri[f][k] == v ? c.at : was[k];
+                }
+                const Vec3 n0 = cross(was[1] - was[0], was[2] - was[0]), n1 = cross(now[1] - now[0], now[2] - now[0]);
+                if (length(n1) < 1e-7f || dot(normalized(n0), normalized(n1)) < 0.7071f) turns = true;
+            }
+        }
+        if (turns) continue;
+        for (const uint32_t f : faces_of[v]) {
+            if (!alive[f]) continue;
+            if (has(f, u)) {
+                alive[f] = 0;
+                continue;
+            }
+            for (uint32_t& w : tri[f]) {
+                if (w == v) w = u;
+            }
+            faces_of[u].push_back(f);
+        }
+        pos[u] = c.at;
+        quad[u] += quad[v];
+        locked[u] = locked[u] | locked[v];
+        dead[v] = 1;
+        ++version[u];
+        ++version[v];
+        std::erase_if(faces_of[u], [&](uint32_t f) { return !alive[f]; });
+        std::vector<uint32_t> round;
+        for (const uint32_t f : faces_of[u]) {
+            for (const uint32_t w : tri[f]) {
+                if (w != u && std::find(round.begin(), round.end(), w) == round.end()) round.push_back(w);
+            }
+        }
+        for (const uint32_t w : round) {
+            ++version[w];  // (their open edges may have changed: candidates from before go stale)
+        }
+        for (const uint32_t w : round) {
+            consider(u, w);
+            for (const uint32_t f : faces_of[w]) {
+                if (!alive[f]) continue;
+                for (const uint32_t x : tri[f]) {
+                    if (x != w && x != u) consider(w, x);
+                }
+            }
+        }
+    }
+    std::vector<FacedTriangle> out;
+    for (uint32_t f = 0; f < tri.size(); ++f) {
+        if (!alive[f]) continue;
+        const std::array<Vec3, 3> t{pos[tri[f][0]], pos[tri[f][1]], pos[tri[f][2]]};
+        const Vec3 raw = cross(t[1] - t[0], t[2] - t[0]);
+        if (length(raw) < 1e-9f) continue;
+        out.push_back({t, normalized(raw)});
+    }
+    return out;
+}
+
+} // namespace
+
+DrawnFit fit_to_drawn(std::vector<std::array<Vec3, 3>>& solids, std::vector<std::array<Vec3, 3>>& walls,
+                      const StaticMesh& drawn_mesh, double under, std::vector<std::array<Vec3, 3>>* backs,
+                      const std::vector<std::array<Vec3, 3>>* floors,
+                      const std::vector<std::array<Vec3, 3>>* standing) {
+    DrawnFit fit;
+    const std::vector<FacedTriangle> drawn = drawn_faces(drawn_mesh);
+    if (drawn.empty()) return fit;
+    const TriangleIndex index(drawn);
+    const float tolerance = float(drawn_fit_tolerance);
+    const float facing = std::cos(float(std::numbers::pi) / 4);  // within 45 degrees
+    // The signed distance along `dir` (unit) from s to the nearest drawn face
+    // between `back` behind and `ahead` in front of it, facing within 45
+    // degrees of `way`; none if there's none.
+    const auto drawn_along = [&](Vec3 s, Vec3 dir, float back, float ahead, Vec3 way) -> std::optional<float> {
+        std::optional<float> best;
+        index.each_hit(s - dir * back, s + dir * ahead, [&](uint32_t i, float t) {
+            if (dot(drawn[i].n, way) < facing) return;
+            const float u = -back + t * (back + ahead);
+            if (!best || std::abs(u) < std::abs(*best)) best = u;
+        });
+        return best;
+    };
+    // The floors, to find a doorway over, and the collision as it was, to
+    // find where none stood (claims below).
+    std::vector<FacedTriangle> floor_faces, before;
+    if (floors != nullptr && !floors->empty()) {
+        for (const auto& t : *floors) floor_faces.push_back({t, Vec3{0, 1, 0}});
+        for (const auto* group : {&solids, &walls}) {
+            for (const auto& t : *group) before.push_back({t, Vec3{0, 1, 0}});
+        }
+        if (standing != nullptr) {
+            for (const auto& t : *standing) before.push_back({t, Vec3{0, 1, 0}});
+        }
+    }
+    const TriangleIndex floor_index(floor_faces), before_index(before);
+
+    // Pieces taken away (or kept, with drawn faces in front of them), each
+    // facing the way the drawn faces put in their place face, and how far
+    // along that way (from them) they may be: from `back` behind to `ahead`
+    // in front.
+    struct Gone {
+        float back, ahead;
+        bool both_ways;  // a wall's: stopped bodies from either side
+    };
+    std::vector<FacedTriangle> gone;
+    std::vector<Gone> gone_reach;
+    // Samples on a triangle: its middle and its corners a sixth of the way in.
+    const auto samples = [](const std::array<Vec3, 3>& t) {
+        const Vec3 m = (t[0] + t[1] + t[2]) * (1.0f / 3);
+        return std::array<Vec3, 4>{m, t[0] + (m - t[0]) * 0.15f, t[1] + (m - t[1]) * 0.15f, t[2] + (m - t[2]) * 0.15f};
+    };
+
+    // Solids: each piece's triangles facing out (a closed piece wound in, as
+    // some test boxes are, turned). One standing in front of what's drawn
+    // somewhere (proud), and drawn all over (somewhere within the band at
+    // every sample), goes whole, the drawn faces it covered put in its
+    // place; one over nothing drawn in places too (a doorway's or a yard's),
+    // in quarters down to a metre, the quarters drawn all over going. One
+    // only on or inside what's drawn stays, the drawn faces in front of it
+    // added (what's drawn stops shots and bodies first). A piece mostly
+    // over nothing drawn (a box round a mast, a fence or a frame) stays as
+    // it is: holes in it where something's drawn near would be worse than
+    // either.
+    if (!solids.empty()) {
+        constexpr float most = 1.0f;  // m: a piece's longest side, split no further
+        constexpr float spacing = 0.5f;  // m between samples
+        const float band = float(drawn_fit_solid_band);
+        // A triangle's samples, each its sub-triangle's middle on a grid
+        // `spacing` across (at least four, at most 24 x 24).
+        const auto grid = [&](const std::array<Vec3, 3>& t, const auto& visit) {
+            const float longest = std::max({length(t[1] - t[0]), length(t[2] - t[1]), length(t[0] - t[2])});
+            const int n = std::clamp(int(std::ceil(longest / spacing)), 2, 24);
+            const Vec3 e1 = t[1] - t[0], e2 = t[2] - t[0];
+            const float f = 1.0f / float(n);
+            for (int u = 0; u < n; ++u) {
+                for (int v = 0; u + v < n; ++v) {
+                    visit(t[0] + e1 * ((float(u) + 1.0f / 3) * f) + e2 * ((float(v) + 1.0f / 3) * f));
+                    if (u + v + 1 < n) visit(t[0] + e1 * ((float(u) + 2.0f / 3) * f) + e2 * ((float(v) + 2.0f / 3) * f));
+                }
+            }
+        };
+        // Each sample: on what's drawn, in front of it (proud), inside it, or
+        // none of those: over air beside what's drawn (`open`: nothing drawn
+        // behind it, any way, within `deep`, nor somewhere `aside` from it,
+        // as beside a house's leaning corner) or over something drawn deeper
+        // in or round it (a doorway's, a recess's, a window's: `none`).
+        constexpr float deep = 3.0f, aside = 1.0f;  // m
+        struct Counts {
+            int none = 0, open = 0, on = 0, proud = 0, inside = 0;
+            int all() const { return none + open + on + proud + inside; }
+        };
+        const auto classify = [&](const std::array<Vec3, 3>& t, Vec3 n) {
+            Counts c;
+            const Vec3 t1 = normalized(t[1] - t[0]), t2 = cross(n, t1);
+            const auto behind = [&](Vec3 s) {
+                bool hit = false;
+                index.each_hit(s + n * band, s - n * deep, [&](uint32_t, float) { hit = true; });
+                return hit;
+            };
+            grid(t, [&](Vec3 s) {
+                const std::optional<float> u = drawn_along(s, n, band, band, n);
+                if (u) {
+                    (*u < -tolerance ? c.proud : *u > tolerance ? c.inside : c.on) += 1;
+                    return;
+                }
+                const bool round = behind(s) || (behind(s + t1 * aside) && behind(s - t1 * aside) &&
+                                                 behind(s + t2 * aside) && behind(s - t2 * aside));
+                (round ? c.none : c.open) += 1;
+            });
+            return c;
+        };
+        std::vector<std::array<Vec3, 3>> kept;
+        for (const std::vector<size_t>& piece : solid_pieces(solids)) {
+            double volume = 0;
+            for (const size_t i : piece) volume += dot(solids[i][0], cross(solids[i][1], solids[i][2])) / 6.0;
+            const bool inward = volume < 0;
+            std::vector<Vec3> normals(piece.size());
+            std::vector<bool> flat(piece.size(), true);  // (no area: kept as it is)
+            std::vector<Counts> counts(piece.size());
+            int none = 0, all = 0;
+            for (size_t k = 0; k < piece.size(); ++k) {
+                const std::array<Vec3, 3>& t = solids[piece[k]];
+                const Vec3 raw = cross(t[1] - t[0], t[2] - t[0]);
+                if (length(raw) < 1e-7f) continue;
+                normals[k] = normalized(raw) * (inward ? -1.0f : 1.0f);
+                flat[k] = false;
+                counts[k] = classify(t, normals[k]);
+                none += counts[k].none + counts[k].open;
+                all += counts[k].all();
+            }
+            if (none * 2 >= all) {
+                for (const size_t i : piece) kept.push_back(solids[i]);
+                continue;
+            }
+            for (size_t k = 0; k < piece.size(); ++k) {
+                const std::array<Vec3, 3>& whole = solids[piece[k]];
+                if (flat[k]) {
+                    kept.push_back(whole);
+                    continue;
+                }
+                const Vec3 n = normals[k];
+                // A piece of it: kept whole (true) or what's kept of it added.
+                std::vector<std::array<Vec3, 3>> out;
+                const auto take = [&](const std::array<Vec3, 3>& t) {
+                    gone.push_back({t, n});
+                    gone_reach.push_back({band, band, false});
+                    ++fit.solid_pieces;
+                    return false;
+                };
+                // (Kept: what's drawn in front of it, more than the tolerance, added.)
+                const auto keep = [&](const std::array<Vec3, 3>& t, Counts c) {
+                    if (c.inside * 50 >= c.all() && c.inside > 0) {
+                        gone.push_back({t, n});
+                        gone_reach.push_back({band, -tolerance, false});
+                    }
+                    return true;
+                };
+                const std::function<bool(const std::array<Vec3, 3>&, Counts)> settle =
+                    [&](const std::array<Vec3, 3>& t, Counts c) {
+                        const int samples_all = c.all();
+                        if (c.proud == 0 || c.proud * 50 < samples_all) return keep(t, c);  // (but a speck)
+                        if (c.none == 0) return take(t);
+                        const float longest = std::max({length(t[1] - t[0]), length(t[2] - t[1]), length(t[0] - t[2])});
+                        if (longest > most) {
+                            const Vec3 ab = (t[0] + t[1]) * 0.5f, bc = (t[1] + t[2]) * 0.5f, ca = (t[2] + t[0]) * 0.5f;
+                            const std::array<Vec3, 3> four[4] = {{t[0], ab, ca}, {ab, t[1], bc}, {ca, bc, t[2]}, {ab, bc, ca}};
+                            bool whole_kept[4];
+                            const size_t before = out.size();
+                            for (int q = 0; q < 4; ++q) whole_kept[q] = settle(four[q], classify(four[q], n));
+                            if (whole_kept[0] && whole_kept[1] && whole_kept[2] && whole_kept[3] && out.size() == before) {
+                                return true;
+                            }
+                            for (int q = 0; q < 4; ++q) {
+                                if (whole_kept[q]) out.push_back(four[q]);
+                            }
+                            return false;
+                        }
+                        if (c.none * 4 <= samples_all) return take(t);
+                        return keep(t, c);
+                    };
+                const size_t gone_before = gone.size(), taken_before = fit.solid_pieces;
+                if (settle(whole, counts[k])) {
+                    kept.push_back(whole);
+                    continue;
+                }
+                // Left in more pieces than one every 2 m2 or so (a box round a
+                // lattice or a frame, over what's drawn and the gaps in it at
+                // every turn): as it was, holes in it worse than its standing off.
+                const double area = 0.5 * length(cross(whole[1] - whole[0], whole[2] - whole[0]));
+                if (double(out.size()) > 8 + area / 2) {
+                    gone.resize(gone_before);
+                    gone_reach.resize(gone_before);
+                    fit.solid_pieces = taken_before;
+                    keep(whole, counts[k]);
+                    kept.push_back(whole);
+                    continue;
+                }
+                for (const auto& t : out) {
+                    // As it was wound (a piece wound in stays wound in).
+                    kept.push_back(t);
+                }
+            }
+        }
+        solids = std::move(kept);
+    }
+
+    // Floor-edge walls (add_floor_collision's: four triangles, both ways),
+    // in pieces 0.5 m across and high, from their foot up.
+    struct Edge {
+        size_t first;  // its four triangles in `walls`
+        Vec3 p, along, up, m;  // its foot's start, its foot's run, its height, across it (level)
+        int columns, rows;
+        std::vector<uint8_t> gone;  // by column, then row
+        std::vector<int8_t> back;   // likewise: the side the drawn wall a piece went for was on (+1 along m, -1 against)
+        std::vector<float> depth;   // likewise: how far off it that drawn wall was, at the most
+        int room = 0;               // the side its floor is on (+1 along m, -1 against), 0 if not known
+    };
+    std::vector<Edge> edges;
+    std::vector<std::array<Vec3, 3>> other_walls;  // (not an edge's: as they are)
+    constexpr float step = 0.5f;
+    const float wall_band = float(drawn_fit_wall_band), lean = float(drawn_fit_lean);
+    // A piece of an edge: its two triangles (facing one way), its middle and
+    // its corners a sixth of the way in.
+    const auto edge_piece = [](const Edge& e, int c, int r, std::array<Vec3, 3>& lower, std::array<Vec3, 3>& upper,
+                               Vec3 at[5]) {
+        const Vec3 cp = e.p + e.along * (float(c) / float(e.columns)), cq = e.p + e.along * (float(c + 1) / float(e.columns));
+        const float f0 = float(r) / float(e.rows), f1 = float(r + 1) / float(e.rows);
+        lower = {cp + e.up * f0, cq + e.up * f0, cq + e.up * f1};
+        upper = {cp + e.up * f0, cq + e.up * f1, cp + e.up * f1};
+        at[0] = (cp + cq) * 0.5f + e.up * ((f0 + f1) * 0.5f);
+        const Vec3 corners[4] = {lower[0], lower[1], lower[2], upper[2]};
+        for (int k = 0; k < 4; ++k) at[k + 1] = corners[k] + (at[0] - corners[k]) * 0.15f;
+    };
+    {
+        const auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+        size_t i = 0;
+        for (; i + 3 < walls.size(); i += 4) {
+            const Vec3 p = walls[i][0], q = walls[i][1];
+            const float height = walls[i][2].y - q.y;
+            const bool edge = same(walls[i + 1][0], p) && same(walls[i + 2][0], p) && same(walls[i + 3][0], p) &&
+                              height > 0 && walls[i][2].x == q.x && walls[i][2].z == q.z;
+            const Vec3 level{q.x - p.x, 0, q.z - p.z};
+            if (!edge || length(level) < 1e-3f) {
+                for (size_t k = 0; k < 4; ++k) other_walls.push_back(walls[i + k]);
+                continue;
+            }
+            Edge e{i, p, q - p, Vec3{0, height, 0}, normalized(Vec3{level.z, 0, -level.x}),
+                   std::max(1, int(std::ceil(length(level) / step))), std::max(1, int(std::ceil(height / step))), {}};
+            e.gone.assign(size_t(e.columns * e.rows), 0);
+            e.back.assign(size_t(e.columns * e.rows), 0);
+            e.depth.assign(size_t(e.columns * e.rows), 0);
+            if (!floor_faces.empty()) {
+                // Its floor's side: floor just off its foot's middle, at its
+                // height, on one side only.
+                bool on[2] = {false, false};
+                const Vec3 foot = p + (q - p) * 0.5f;
+                for (int k = 0; k < 2; ++k) {
+                    const Vec3 at = foot + e.m * (k == 0 ? 0.15f : -0.15f);
+                    floor_index.each_hit(at + Vec3{0, 0.05f, 0}, at - Vec3{0, 0.05f, 0}, [&](uint32_t, float) { on[k] = true; });
+                }
+                e.room = on[0] == on[1] ? 0 : on[0] ? 1 : -1;
+            }
+            for (int c = 0; c < e.columns; ++c) {
+                float side = 0;  // the side its foot went for (+1 along m, -1 against), 0 if it stayed
+                for (int r = 0; r < e.rows; ++r) {
+                    std::array<Vec3, 3> lower, upper;
+                    Vec3 at[5];
+                    edge_piece(e, c, r, lower, upper, at);
+                    float went = 0;
+                    for (const float s : {1.0f, -1.0f}) {
+                        if (side != 0 && s != side) continue;
+                        const float reach = side != 0 ? lean : wall_band;
+                        float farthest = -1e30f;
+                        bool backed = true;
+                        for (int k = 0; k < 5 && backed; ++k) {
+                            const std::optional<float> u = drawn_along(at[k], e.m * s, tolerance, reach, e.m * -s);
+                            backed = u.has_value();
+                            if (u) farthest = std::max(farthest, *u);
+                        }
+                        if (backed && farthest > tolerance) {
+                            went = s;
+                            e.depth[size_t(c * e.rows + r)] = farthest;
+                            gone.push_back({lower, e.m * -s});
+                            gone.push_back({upper, e.m * -s});
+                            gone_reach.push_back({tolerance, reach, true});
+                            gone_reach.push_back({tolerance, reach, true});
+                            break;
+                        }
+                    }
+                    if (r == 0) side = went;
+                    if (went != 0) {
+                        e.gone[size_t(c * e.rows + r)] = 1;
+                        e.back[size_t(c * e.rows + r)] = int8_t(went);
+                        ++fit.wall_pieces;
+                    }
+                }
+            }
+            edges.push_back(std::move(e));
+        }
+        for (; i < walls.size(); ++i) other_walls.push_back(walls[i]);
+    }
+
+    // The drawn triangles put in their place: each facing one of them, within
+    // its reach (sampled at its middle, its corners and every half meter).
+    // One that also reaches, a body's height or less over `floors`, where no
+    // piece went (a tent's front over its door, which no collision shut), is
+    // cut in quarters down to half a metre and put in only where it faces
+    // one: no doorway shuts that was open.
+    std::vector<FacedTriangle> added;
+    std::vector<bool> added_both_ways;
+    if (!gone.empty()) {
+        const TriangleIndex gone_index(gone);
+        float farthest = 0;
+        for (const Gone& g : gone_reach) farthest = std::max({farthest, g.back, g.ahead});
+        Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        for (const FacedTriangle& g : gone) {
+            for (const Vec3& v : g.t) {
+                lo = {std::min(lo.x, v.x - farthest), std::min(lo.y, v.y - farthest), std::min(lo.z, v.z - farthest)};
+                hi = {std::max(hi.x, v.x + farthest), std::max(hi.y, v.y + farthest), std::max(hi.z, v.z + farthest)};
+            }
+        }
+        const float doorway = float(drawn_fit_doorway);
+        for (const FacedTriangle& f : drawn) {
+            const auto outside = [&](int k) {
+                const auto coord = [&](const Vec3& v) { return k == 0 ? v.x : k == 1 ? v.y : v.z; };
+                const float l = k == 0 ? lo.x : k == 1 ? lo.y : lo.z, h = k == 0 ? hi.x : k == 1 ? hi.y : hi.z;
+                return std::max({coord(f.t[0]), coord(f.t[1]), coord(f.t[2])}) < l ||
+                       std::min({coord(f.t[0]), coord(f.t[1]), coord(f.t[2])}) > h;
+            };
+            if (outside(0) || outside(1) || outside(2)) continue;
+            bool both_ways = false;
+            // Whether a gone piece faces s within its reach (and both_ways if a wall's).
+            const auto probe = [&](Vec3 s) {
+                bool taken = false;
+                gone_index.each_hit(s - f.n * farthest, s + f.n * farthest, [&](uint32_t i, float t) {
+                    if (taken || dot(gone[i].n, f.n) < facing) return;
+                    // How far along f.n the piece is from the drawn face.
+                    const float u = -farthest + t * 2 * farthest;
+                    if (u < -gone_reach[i].back - 1e-4f || u > gone_reach[i].ahead + 1e-4f) return;
+                    if (u > 0.01f) {
+                        // Not if something else drawn stands between (a wall's
+                        // face behind its own trim, a slab behind a facing):
+                        // hidden there, it stops nothing first.
+                        bool hidden = false;
+                        index.each_hit(s + f.n * 0.005f, s + f.n * (u - 0.005f), [&](uint32_t, float) { hidden = true; });
+                        if (hidden) return;
+                    }
+                    taken = true;
+                    both_ways = both_ways || gone_reach[i].both_ways;
+                });
+                return taken;
+            };
+            // Whether s is in a doorway: a body's height or less over a floor
+            // (just either side of f), and no collision stood within
+            // drawn_fit_wall_band of it either way along f.n.
+            const auto in_doorway = [&](Vec3 s) {
+                if (floor_faces.empty()) return false;
+                bool stood = false;
+                const float band = float(drawn_fit_wall_band);
+                before_index.each_hit(s - f.n * band, s + f.n * band, [&](uint32_t, float) { stood = true; });
+                if (stood) return false;
+                bool over = false;
+                for (const float side : {0.0f, 0.3f, -0.3f}) {
+                    const Vec3 at = s + Vec3{f.n.x, 0, f.n.z} * side;
+                    floor_index.each_hit(at + Vec3{0, 0.1f, 0}, at - Vec3{0, doorway, 0}, [&](uint32_t, float) { over = true; });
+                    if (over) break;
+                }
+                return over;
+            };
+            // A part of f: none of it if no sample faces a gone piece; whole if
+            // none is in a doorway (as one with no gone piece facing it, over a
+            // floor); else in quarters while over half a metre, at the least
+            // put in if under half its samples are in the doorway.
+            const auto take = [&](const auto& self, const std::array<Vec3, 3>& t, bool whole_f) -> void {
+                const float longest = std::max({length(t[1] - t[0]), length(t[2] - t[1]), length(t[0] - t[2])});
+                const int n = std::clamp(int(std::ceil(longest / 0.5f)), 1, 200);
+                int hits = 0, open = 0, all = 0;
+                const auto count = [&](Vec3 s) {
+                    ++all;
+                    if (probe(s)) {
+                        ++hits;
+                    } else if (in_doorway(s)) {
+                        ++open;
+                    }
+                };
+                for (const Vec3& s : samples(t)) count(s);
+                for (int u = 1; u < n; ++u) {
+                    for (int v = 1; u + v < n; ++v) {
+                        count(t[0] + (t[1] - t[0]) * (float(u) / float(n)) + (t[2] - t[0]) * (float(v) / float(n)));
+                    }
+                }
+                if (hits == 0 && (whole_f || open > 0)) return;
+                if (open > 0 && longest > 0.5f) {
+                    if (whole_f) ++fit.doorways;
+                    const Vec3 ab = (t[0] + t[1]) * 0.5f, bc = (t[1] + t[2]) * 0.5f, ca = (t[2] + t[0]) * 0.5f;
+                    for (const std::array<Vec3, 3>& q : {std::array<Vec3, 3>{t[0], ab, ca}, std::array<Vec3, 3>{ab, t[1], bc},
+                                                         std::array<Vec3, 3>{ca, bc, t[2]}, std::array<Vec3, 3>{ab, bc, ca}}) {
+                        self(self, q, false);
+                    }
+                    return;
+                }
+                if (open * 2 >= all) return;
+                FacedTriangle part = f;
+                part.t = t;
+                added.push_back(part);
+                added_both_ways.push_back(both_ways);
+            };
+            take(take, f.t, true);
+        }
+    }
+
+    // An edge's piece left standing within a body's width of drawn walls
+    // that now collide, all over (where a building's corner turns away from
+    // its yard's corner), and not on what's drawn itself: no one fits between
+    // the two, so it goes too.
+    if (!added.empty()) {
+        const TriangleIndex added_index(added);
+        for (Edge& e : edges) {
+            for (int c = 0; c < e.columns; ++c) {
+                for (int r = 0; r < e.rows; ++r) {
+                    uint8_t& went = e.gone[size_t(c * e.rows + r)];
+                    if (went) continue;
+                    std::array<Vec3, 3> lower, upper;
+                    Vec3 at[5];
+                    edge_piece(e, c, r, lower, upper, at);
+                    bool close = true, on = false;
+                    for (int k = 0; k < 5 && close; ++k) {
+                        close = added_index.near(at[k], wall_band);
+                        for (const float s : {1.0f, -1.0f}) {
+                            const std::optional<float> u = drawn_along(at[k], e.m * s, tolerance, tolerance, e.m * -s);
+                            on = on || (u && std::abs(*u) <= tolerance);
+                        }
+                    }
+                    if (close && !on) {
+                        went = 1;
+                        ++fit.wall_pieces;
+                    }
+                }
+            }
+        }
+    }
+
+    // What's left of the walls: an edge whole if none of it went, else its
+    // columns' runs of pieces left (neighbouring columns left alike as one).
+    if (fit.wall_pieces > 0) {  // (else as they were, in their order)
+        std::vector<std::array<Vec3, 3>> kept = std::move(other_walls);
+        const auto panel = [&](const Edge& e, int c0, int c1, float f0, float f1) {
+            const Vec3 cp = e.p + e.along * (float(c0) / float(e.columns)), cq = e.p + e.along * (float(c1) / float(e.columns));
+            const Vec3 a = cp + e.up * f0, b = cq + e.up * f0, d = cq + e.up * f1, g = cp + e.up * f1;
+            kept.push_back({a, b, d});
+            kept.push_back({a, d, g});
+            kept.push_back({a, d, b});
+            kept.push_back({a, g, d});
+        };
+        for (const Edge& e : edges) {
+            if (std::find(e.gone.begin(), e.gone.end(), uint8_t(1)) == e.gone.end()) {
+                for (size_t k = 0; k < 4; ++k) kept.push_back(walls[e.first + k]);
+                continue;
+            }
+            const auto column = [&](int c) {
+                return std::vector<uint8_t>(e.gone.begin() + c * e.rows, e.gone.begin() + (c + 1) * e.rows);
+            };
+            for (int c = 0; c < e.columns;) {
+                const std::vector<uint8_t> left = column(c);
+                int to = c + 1;
+                while (to < e.columns && column(to) == left) ++to;
+                int run_from = -1;
+                for (int r = 0; r <= e.rows; ++r) {
+                    const bool standing = r < e.rows && !left[size_t(r)];
+                    if (standing && run_from < 0) run_from = r;
+                    if (!standing && run_from >= 0) {
+                        panel(e, c, to, float(run_from) / float(e.rows), float(r) / float(e.rows));
+                        run_from = -1;
+                    }
+                }
+                c = to;
+            }
+        }
+        walls = std::move(kept);
+    }
+
+    // Behind the drawn walls put in their pieces' place, a panel for
+    // bodies only: a body coming through the drawn wall from behind (where a
+    // building's walls are its rooms' only stop, no outside floor's edge
+    // walls round it) still stops. Shots stop at what's drawn. (A drawn
+    // face's turned copy would do as much at many times the triangles.)
+    // With its floor's side known, the panel faces away from the floor, at
+    // the piece where the drawn wall stood in front of it, else just behind
+    // the drawn wall (where the piece stood out in front of it): never
+    // between the room and what's drawn, which core::World would read as
+    // the room being inside something (World::inside_solid: its nav grid
+    // leaves such a room out). Not known, the piece faces the drawn wall
+    // where it stood.
+    if (backs != nullptr) {
+        for (const Edge& e : edges) {
+            // A piece's panel: its side (0: none) and how far along m from
+            // the piece it stands, the way it faces (+1 along m, -1 against).
+            struct Panel {
+                int8_t side = 0;
+                float off = 0;
+                int8_t faces = 0;
+                bool operator==(const Panel& o) const {
+                    return side == o.side && faces == o.faces && std::abs(off - o.off) < 0.05f;
+                }
+            };
+            const auto panel_of = [&](int c, int r) {
+                const size_t i = size_t(c * e.rows + r);
+                Panel p;
+                p.side = e.back[i];
+                if (p.side == 0) return p;
+                if (e.room == 0) {
+                    p.faces = p.side;
+                } else if (p.side == e.room) {
+                    p.faces = int8_t(-e.room);  // the drawn wall in front of it: where it stood
+                } else {
+                    p.faces = int8_t(-e.room);  // it stood in front: just behind the drawn wall
+                    p.off = float(p.side) * (e.depth[i] + 0.02f);
+                }
+                return p;
+            };
+            const auto column = [&](int c) {
+                std::vector<Panel> out;
+                for (int r = 0; r < e.rows; ++r) out.push_back(panel_of(c, r));
+                return out;
+            };
+            for (int c = 0; c < e.columns;) {
+                const std::vector<Panel> panels = column(c);
+                int to = c + 1;
+                while (to < e.columns && column(to) == panels) ++to;
+                for (int r = 0; r < e.rows;) {
+                    int r1 = r + 1;
+                    while (r1 < e.rows && panels[size_t(r1)] == panels[size_t(r)]) ++r1;
+                    const Panel& p = panels[size_t(r)];
+                    if (p.side != 0) {
+                        // The farthest off of those merged into it.
+                        float off = 0;
+                        for (int cc = c; cc < to; ++cc) {
+                            for (int rr = r; rr < r1; ++rr) {
+                                const float o = panel_of(cc, rr).off;
+                                if (std::abs(o) > std::abs(off)) off = o;
+                            }
+                        }
+                        const Vec3 shift = e.m * off;
+                        const Vec3 cp = e.p + e.along * (float(c) / float(e.columns)) + shift;
+                        const Vec3 cq = e.p + e.along * (float(to) / float(e.columns)) + shift;
+                        const float f0 = float(r) / float(e.rows), f1 = float(r1) / float(e.rows);
+                        const Vec3 a = cp + e.up * f0, b = cq + e.up * f0, d = cq + e.up * f1, g = cp + e.up * f1;
+                        // (a, b, d) faces against m.
+                        if (p.faces > 0) {
+                            backs->push_back({a, d, b});
+                            backs->push_back({a, g, d});
+                        } else {
+                            backs->push_back({a, b, d});
+                            backs->push_back({a, d, g});
+                        }
+                    }
+                    r = r1;
+                }
+                c = to;
+            }
+        }
+    }
+
+    // What's drawn put in, in fewer triangles (within drawn_fit_simplify).
+    std::vector<FacedTriangle> one_way, both_ways;
+    for (size_t k = 0; k < added.size(); ++k) (added_both_ways[k] && backs == nullptr ? both_ways : one_way).push_back(added[k]);
+    for (const auto* group : {&one_way, &both_ways}) {
+        for (const FacedTriangle& f : simplified(*group, float(drawn_fit_simplify))) {
+            for (const auto& t : part_under(f.t, float(under))) {
+                if (length(cross(t[1] - t[0], t[2] - t[0])) < 1e-6f) continue;
+                solids.push_back(t);
+                if (group == &both_ways) solids.push_back({t[0], t[2], t[1]});
+                ++fit.drawn;
+            }
+        }
+    }
+    return fit;
+}
+
+namespace {
+
 // How much of a collision mesh (m2) is nowhere near what's drawn: more than
 // half a metre from any drawn surface, sampled about every half metre.
 double undrawn_area(const std::vector<std::array<Vec3, 3>>& triangles, const DrawnPoints& drawn) {
@@ -1268,6 +2297,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         auto found = models.find(source);
         if (found == models.end()) {
             Model model;
+            DrawnFit fits;  // its collision put on what's drawn (fit_to_drawn)
             try {
                 if (building) {
                     // Every cell, with its lights (and its .collision for
@@ -1278,24 +2308,69 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     // SWBFO's changes to it (the starport's back gates), as export_building drew them.
                     const std::optional<BuildingPatch> patch = patch_building(library, source, layout, log);
                     std::set<int32_t> doorways;
+                    // Every cell's floor (patched or Galaxies'), and the whole
+                    // building's floors and collision as they were: a doorway
+                    // fit_to_drawn keeps clear may run from one cell's floor
+                    // under another's drawn arch.
+                    std::vector<std::optional<FloorMesh>> cell_floors(layout.cells.size());
+                    std::vector<std::array<Vec3, 3>> building_floors, building_standing;
                     for (size_t c = 0; c < layout.cells.size(); ++c) {
                         const PortalLayout::Cell& cell_layout = layout.cells[c];
                         if (c == 0) {
                             model.collision = collisions.load(cell_layout.appearance);  // the outside
                             model.collision.floors.clear();  // its own floors come with the cells below
                             model.collision.walls.clear();
+                            building_standing = model.collision.solids;
                         }
-                        std::optional<FloorMesh> patched_floor;
                         if (c == 0 && patch && patch->has_outside) {
-                            patched_floor = patch->outside_floor;
+                            cell_floors[c] = patch->outside_floor;
                         } else if (patch && patch->floors.contains(c)) {
-                            patched_floor = patch->floors.at(c);
+                            cell_floors[c] = patch->floors.at(c);
                         } else if (!cell_layout.floor.empty()) {
-                            patched_floor = parse_floor(library.read(cell_layout.floor));
+                            cell_floors[c] = parse_floor(library.read(cell_layout.floor));
                         }
+                    }
+                    const auto add_whole = [&](const FloorMesh& floor) {
+                        AppearanceCollision whole;
+                        add_floor_collision(floor, Mat4{}, whole);
+                        building_floors.insert(building_floors.end(), whole.floors.begin(), whole.floors.end());
+                        building_standing.insert(building_standing.end(), whole.walls.begin(), whole.walls.end());
+                    };
+                    for (const std::optional<FloorMesh>& floor : cell_floors) {
+                        if (floor) add_whole(*floor);
+                    }
+                    if (patch) {
+                        for (const BuildingPatch::Cell& cell : patch->cells) add_whole(cell.floor);
+                    }
+                    for (size_t c = 0; c < layout.cells.size(); ++c) {
+                        const PortalLayout::Cell& cell_layout = layout.cells[c];
+                        const std::optional<FloorMesh>& patched_floor = cell_floors[c];
+                        const StaticMesh drawn = c == 0 && patch && patch->has_outside
+                                                     ? patch->outside
+                                                     : load_static_appearance(library, cell_layout.appearance);
                         if (patched_floor) {
                             const FloorMesh& floor = *patched_floor;
-                            add_floor_collision(floor, Mat4{}, model.collision);
+                            // Its floor's edge walls (and the outside's own
+                            // collision) put on its walls as drawn where they
+                            // stand off them (bug report 214); the outside's
+                            // drawn walls only under shell_least, where its
+                            // shell (building_shell) starts.
+                            AppearanceCollision cell_collision;
+                            add_floor_collision(floor, Mat4{}, cell_collision);
+                            std::vector<std::array<Vec3, 3>> fitted;
+                            const DrawnFit fit = fit_to_drawn(c == 0 ? model.collision.solids : fitted,
+                                                              cell_collision.walls, drawn,
+                                                              c == 0 ? shell_least : 1e30, &model.backs,
+                                                              &building_floors, &building_standing);
+                            fits.solid_pieces += fit.solid_pieces;
+                            fits.wall_pieces += fit.wall_pieces;
+                            fits.drawn += fit.drawn;
+                            fits.doorways += fit.doorways;
+                            model.collision.solids.insert(model.collision.solids.end(), fitted.begin(), fitted.end());
+                            model.collision.floors.insert(model.collision.floors.end(), cell_collision.floors.begin(),
+                                                          cell_collision.floors.end());
+                            model.collision.walls.insert(model.collision.walls.end(), cell_collision.walls.begin(),
+                                                         cell_collision.walls.end());
                             if (c == 0) {
                                 AppearanceCollision outside;
                                 add_floor_collision(floor, Mat4{}, outside);
@@ -1311,9 +2386,13 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 }
                             }
                         }
-                        const StaticMesh drawn = c == 0 && patch && patch->has_outside
-                                                     ? patch->outside
-                                                     : load_static_appearance(library, cell_layout.appearance);
+                        if (c == 0 && !patched_floor) {  // (its outside's collision, no floor)
+                            std::vector<std::array<Vec3, 3>> no_walls;
+                            const DrawnFit fit = fit_to_drawn(model.collision.solids, no_walls, drawn, shell_least);
+                            fits.solid_pieces += fit.solid_pieces;
+                            fits.drawn += fit.drawn;
+                            fits.doorways += fit.doorways;
+                        }
                         add_drawn_floors(drawn, c > 0 ? model.drawn_rooms : model.drawn_outside);
                         if (c == 0) {
                             model.shell = building_shell(drawn);
@@ -1336,7 +2415,21 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     if (patch) {
                         // Its added cells are rooms like Galaxies' own.
                         for (const BuildingPatch::Cell& cell : patch->cells) {
-                            add_floor_collision(cell.floor, Mat4{}, model.collision);
+                            AppearanceCollision cell_collision;
+                            add_floor_collision(cell.floor, Mat4{}, cell_collision);
+                            std::vector<std::array<Vec3, 3>> fitted;
+                            const DrawnFit fit =
+                                fit_to_drawn(fitted, cell_collision.walls, cell.mesh, 1e30, &model.backs, &building_floors,
+                                             &building_standing);
+                            fits.solid_pieces += fit.solid_pieces;
+                            fits.wall_pieces += fit.wall_pieces;
+                            fits.drawn += fit.drawn;
+                            fits.doorways += fit.doorways;
+                            model.collision.solids.insert(model.collision.solids.end(), fitted.begin(), fitted.end());
+                            model.collision.floors.insert(model.collision.floors.end(), cell_collision.floors.begin(),
+                                                          cell_collision.floors.end());
+                            model.collision.walls.insert(model.collision.walls.end(), cell_collision.walls.begin(),
+                                                         cell_collision.walls.end());
                             AppearanceCollision room;
                             add_floor_collision(cell.floor, Mat4{}, room);
                             model.rooms.insert(model.rooms.end(), room.floors.begin(), room.floors.end());
@@ -1361,14 +2454,33 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     gltf.scene_nodes = {0};
                     gltf.write(out_dir / (name + ".gltf"));
                     model.collision = collisions.load(source);
+                    const bool extent = !model.collision.solids.empty();  // (not just fit_to_drawn's)
                     if (!model.collision.walls.empty() || !model.collision.solids.empty()) {
-                        const DrawnPoints drawn(load_static_appearance(library, source));
+                        const StaticMesh drawn_mesh = load_static_appearance(library, source);
+                        const DrawnPoints drawn(drawn_mesh);
                         if (const size_t lowered = clip_walls_to_drawn(model.collision.walls, drawn)) {
                             log << std::format("  {}: {} floor-edge walls cut to what's drawn\n", source, lowered);
                         }
                         if (const size_t cut = clip_solids_to_drawn(model.collision.solids, drawn)) {
                             log << std::format("  {}: {} solid pieces cut to what's drawn\n", source, cut);
                         }
+                        // Then put on what's drawn where it stands off it
+                        // (bug report 214): its floor-edge walls always, its
+                        // solids if it's drawn big enough (not furniture's
+                        // and crates' boxes).
+                        Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                        for (const StaticMesh::Part& part : drawn_mesh.parts) {
+                            for (const Vec3& raw : part.positions) {
+                                const Vec3 v = to_gltf(raw);
+                                lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+                                hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+                            }
+                        }
+                        const bool big = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z}) >= float(drawn_fit_least_size);
+                        std::vector<std::array<Vec3, 3>> fitted;
+                        fits = fit_to_drawn(big ? model.collision.solids : fitted, model.collision.walls, drawn_mesh, 1e30,
+                                            &model.backs, &model.collision.floors);
+                        model.collision.solids.insert(model.collision.solids.end(), fitted.begin(), fitted.end());
                         const double undrawn = undrawn_area(model.collision.solids, drawn);
                         if (undrawn > 0.5) {
                             log << std::format("  UNDRAWN {}: {:.1f} m2 of its solids drawn nowhere\n", source, undrawn);
@@ -1377,7 +2489,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     // A model stands outside: its floors are outside floors
                     // (a filler building's yard reached 20 m into a house).
                     model.outside_floors = model.collision.floors.size();
-                    if (model.collision.solids.empty()) {
+                    if (!extent || model.collision.solids.empty()) {
                         // Nothing to stop anyone (its extent none, or only a
                         // sphere bounding it): what it looks like, then, up
                         // to over a body's head (so a tent's canopy or a
@@ -1413,6 +2525,12 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 double volume = 0;
                 for (const auto& t : model.collision.solids) {
                     volume += dot(t[0], cross(t[1], t[2])) / 6.0;
+                }
+                if (fits.drawn > 0) {
+                    log << std::format("  {}: {} solid and {} wall pieces off what's drawn, {} drawn triangles in their "
+                                       "place, {} behind them for bodies, {} cut round doorways\n",
+                                       source, fits.solid_pieces, fits.wall_pieces, fits.drawn, model.backs.size(),
+                                       fits.doorways);
                 }
                 log << std::format("  {} {}: {} solid ({:.1f} m3), {} floor, {} wall triangles{}{}\n",
                                    building ? "building" : "model", source, model.collision.solids.size(), volume,
@@ -1607,6 +2725,11 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 }
                 collision.triangles.push_back({to_core(t[0]), to_core(t[1]), to_core(t[2])});
             }
+        }
+        for (const auto& b : model.backs) {  // (bodies only)
+            const std::array<Vec3, 3> t{p.apply(b[0]), p.apply(b[1]), p.apply(b[2])};
+            collision.triangles.push_back({to_core(t[0]), to_core(t[1]), to_core(t[2]),
+                                           uint8_t(core::blocks_characters | core::blocks_vehicles)});
         }
         for (const auto* list : {&model.shell.roofs, &model.shell.walls}) {
             for (const auto& s : *list) {

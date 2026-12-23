@@ -113,7 +113,9 @@ struct CityExport {
 // - <bake>.collision: what they stop (core::MapCollision, which the world
 //   on that bake loads): each model's collision extent (its collision mesh,
 //   boxes and cylinders) and its floors, with walls where floors can't be
-//   left. A building's: its outside's extent, every cell's floor, and its
+//   left, put on what's drawn where they stand off it (fit_to_drawn: a
+//   model's extent if it's drawn drawn_fit_least_size big or more, every
+//   cell's floor-edge walls). A building's: its outside's extent, every cell's floor, and its
 //   outside as drawn from shell_least up (building_shell: its roofs and
 //   upper walls), less what's buried or stands in a room (shell_wall_left,
 //   outside_floor_left). Outside floors (a building's cell 0's, a model's) are left out where
@@ -334,5 +336,93 @@ size_t clip_walls_to_drawn(std::vector<std::array<Vec3, 3>>& walls, const DrawnP
 // that's inside what's drawn, is ever cut away. Returns how many pieces it
 // cut.
 size_t clip_solids_to_drawn(std::vector<std::array<Vec3, 3>>& solids, const DrawnPoints& drawn);
+
+// Bug report 214, follow-up: meters a model's collision may stand off what's
+// drawn and still count as on it (fit_to_drawn leaves it as it is).
+inline constexpr double drawn_fit_tolerance = 0.02;
+// Meters of a solid's surface off what's drawn, either way, that fit_to_drawn
+// puts on what's drawn (past it, it's not that surface's). Corellia's and the
+// military's outpost walls are boxes standing up to 1.1 m off their thin
+// drawn panels; a box round a mast or a frame, mostly over nothing drawn,
+// stays as it is all the same.
+inline constexpr double drawn_fit_solid_band = 1.2;
+// Meters a floor-edge wall may stand in front of what's drawn and still be
+// moved back onto it: a body's width (core's radius 0.3 m, both sides), so no
+// one ever fitted in the gap between them. Higher up, once its foot has been,
+// the drawn wall may lean back to drawn_fit_lean from it.
+inline constexpr double drawn_fit_wall_band = 0.6;
+inline constexpr double drawn_fit_lean = 1.5;
+// Meters the drawn faces fit_to_drawn puts in collision may stand off what's
+// drawn once simplified into fewer, bigger triangles (Mos Eisley's adobe is
+// drawn in hand-sized ones, and every triangle costs core::World's movement
+// and shots).
+inline constexpr double drawn_fit_simplify = 0.01;
+// Meters a model is drawn high or across (the most of the two) under which its
+// solids stay as Galaxies made them: furniture, crates, terminals, whose boxes
+// are close enough, and whose drawn meshes would add more triangles than the
+// rest of the town.
+inline constexpr double drawn_fit_least_size = 3.0;
+// Meters over a floor that fit_to_drawn keeps doorways (where no collision
+// stood) clear of the drawn faces it puts in: a body's height (core::World's
+// 1.8 m) and a little, so a tent's front lower than that over its door
+// doesn't shut it.
+inline constexpr double drawn_fit_doorway = 1.9;
+
+// What fit_to_drawn changed.
+struct DrawnFit {
+    size_t solid_pieces = 0;  // pieces of its solids taken away for what's drawn there
+    size_t wall_pieces = 0;   // pieces (0.5 m) of its floor-edge walls, likewise
+    size_t drawn = 0;         // drawn triangles colliding in their place
+    size_t doorways = 0;      // drawn triangles cut round a doorway (with `floors`)
+};
+
+// Bug report 214, follow-up: a model's collision put on what's drawn where
+// the two disagree, so shots and bodies stop at the surface that's seen. glTF
+// space, `drawn` the model's drawn mesh (load_static_appearance's). On Mos
+// Eisley's adobe buildings the shots went 2 to 12 cm into the drawn walls
+// (their own collision mesh lay inside them, not quite following the slope),
+// and in front of the walls' feet their yards' floor-edge walls stood upright
+// 26 to 48 cm out, so scorch marks and bodies hung in the air there.
+//
+// - `solids` (closed pieces facing out, or as wound), sampled every 0.5 m
+//   against the drawn faces facing their way within drawn_fit_solid_band:
+//   a triangle standing in front of them, more than drawn_fit_tolerance, at
+//   more than a speck of its samples (2%), and with them, or open air beside
+//   what's drawn, at every sample, goes whole. One over something drawn
+//   deeper in at some samples (a doorway, a recess, a window, an open
+//   shell's missing face) is split down to 1 m, its quarters going likewise
+//   (at 1 m, those over that at no more than a quarter of their samples);
+//   split into more than one piece every 2 m2 or so (a lattice), it stays
+//   whole. One only on them or inside them stays, the drawn faces in front
+//   of it added. A piece with nothing drawn near at half its samples or more
+//   (a box round a mast or a frame) stays as it is.
+// - `walls` (add_floor_collision's edge walls, four triangles each; others
+//   stay as they are): a 0.5 m piece with drawn faces just behind it, facing
+//   it, more than drawn_fit_tolerance off and no farther than
+//   drawn_fit_wall_band (drawn_fit_lean over a piece that went at its foot),
+//   goes.
+// - Every drawn triangle facing a piece that went, within its reach, is
+//   added to `solids` as drawn and facing out (core::World stops a body
+//   only from in front of a face), but not hidden behind another drawn face
+//   (a wall's face behind its trim). With `floors` (the model's, or a
+//   building's, all its cells'), not in a doorway: a drawn triangle
+//   reaching, drawn_fit_doorway or less over them, where no piece went and
+//   no collision stood within drawn_fit_wall_band (that of `solids`,
+//   `walls` and `standing`, the rest of a building's as it was: a tent's
+//   front over its door, an arch over the way from one room to the next) is
+//   cut in quarters down to 0.5 m, put in only where it faces one. Then in fewer, bigger triangles, within
+//   drawn_fit_simplify. With `under`, only what's under that height (a
+//   building's outside: building_shell collides from shell_least).
+// - A wall's pieces stopped bodies both ways: with `backs`, the pieces that
+//   went are added to it as they stood, facing the drawn wall put in their
+//   place (one-sided, for core::blocks_characters and blocks_vehicles only:
+//   what stops a body coming through the drawn wall from behind, where it
+//   did); without, each drawn triangle put in their place is added turned
+//   too.
+DrawnFit fit_to_drawn(std::vector<std::array<Vec3, 3>>& solids, std::vector<std::array<Vec3, 3>>& walls,
+                      const StaticMesh& drawn, double under = 1e30,
+                      std::vector<std::array<Vec3, 3>>* backs = nullptr,
+                      const std::vector<std::array<Vec3, 3>>* floors = nullptr,
+                      const std::vector<std::array<Vec3, 3>>* standing = nullptr);
 
 } // namespace swbfo::swg
