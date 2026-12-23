@@ -279,7 +279,7 @@ func draw_frame(canvas: CanvasItem, rect: Rect2, style: String, tint: Color) -> 
 # A button: Galaxies' HUD button in its state (disabled, hovered, selected,
 # or not), its label in the button style's colour for that state.
 func draw_button(canvas: CanvasItem, rect: Rect2, label: String, highlighted: bool, header: bool,
-		font_name: String, enabled: bool, hovered: bool, bf2_line: float) -> void:
+		font_name: String, enabled: bool, hovered: bool, bf2_line: float, max_width := -1.0) -> void:
 	var family := HEADER_BUTTON if header else BUTTON
 	var state := "default"
 	if not enabled:
@@ -302,7 +302,7 @@ func draw_button(canvas: CanvasItem, rect: Rect2, label: String, highlighted: bo
 		tone = color(str(button[pal_key]), tone)
 	var scale := rect.size.y / 40.0
 	draw_text(canvas, font_name, bf2_line, label,
-			Vector2(rect.get_center().x, rect.get_center().y - bf2_line * scale * 0.5), scale, "Center", tone, false)
+			Vector2(rect.get_center().x, rect.get_center().y - bf2_line * scale * 0.5), scale, "Center", tone, false, max_width)
 
 
 # A list's scroll bar: Galaxies' HUD scroll track and thumb.
@@ -335,7 +335,13 @@ func _pick(font_name: String, bf2_line: float, scale: float) -> Array:
 	return [font, sub, (line - target) * 0.5]
 
 
-func text_width(font_name: String, bf2_line: float, text: String, scale: float) -> float:
+# How wide text is, squeezed to `max_width` if one is given (squeeze).
+func text_width(font_name: String, bf2_line: float, text: String, scale: float, max_width := -1.0) -> float:
+	var width := _natural_width(font_name, bf2_line, text, scale)
+	return width * squeeze(width, max_width)
+
+
+func _natural_width(font_name: String, bf2_line: float, text: String, scale: float) -> float:
 	var picked := _pick(font_name, bf2_line, scale)
 	if picked.is_empty():
 		return 0.0
@@ -347,17 +353,34 @@ func text_width(font_name: String, bf2_line: float, text: String, scale: float) 
 	return width * float(picked[1])
 
 
+# Text wider in Verdana than in Battlefront's font (`max_width`: its width
+# there) is narrowed to it, so the skin's text fits wherever Battlefront's
+# does (the screens' layouts are Battlefront's). Verdana runs up to about 6%
+# wider on 99 in 100 of the game's strings (14% on short codes like DS-10-9);
+# never past SQUEEZE_MOST (characters Battlefront's font lacks count nothing
+# there).
+const SQUEEZE_MOST := 0.85
+
+static func squeeze(width: float, max_width: float) -> float:
+	if max_width < 0.0 or width <= max_width or width <= 0.0:
+		return 1.0
+	return maxf(SQUEEZE_MOST, max_width / width)
+
+
 # Text in Galaxies' font for Battlefront's `font_name`, in the same line
 # box Battlefront's text would fill (its top at `at.y`), aligned on `at.x`.
 # Galaxies' text had no drop shadow; `shadow` gives it a faint one.
 func draw_text(canvas: CanvasItem, font_name: String, bf2_line: float, text: String, at: Vector2, scale: float,
-		align := "Left", tone := Color.WHITE, shadow := false) -> void:
+		align := "Left", tone := Color.WHITE, shadow := false, max_width := -1.0) -> void:
 	var picked := _pick(font_name, bf2_line, scale)
 	if picked.is_empty():
 		return
 	var font: Dictionary = picked[0]
 	var sub: float = picked[1]
-	var width := text_width(font_name, bf2_line, text, scale)
+	var natural := _natural_width(font_name, bf2_line, text, scale)
+	var narrow := squeeze(natural, max_width)
+	var across := Vector2(sub * narrow, sub)
+	var width := natural * narrow
 	var x := at.x - (width * 0.5 if align == "Center" else (width if align == "Right" else 0.0))
 	var y := at.y + float(picked[2])
 	var placed: Dictionary = font["placed"]
@@ -376,9 +399,9 @@ func draw_text(canvas: CanvasItem, font_name: String, bf2_line: float, text: Str
 				continue
 			var region: Rect2 = glyph[1]
 			# (On whole pixels: a glyph between two blurs.)
-			var spot := (Vector2(pen + float(glyph[2]) * sub, y + float(glyph[3]) * sub) + offset).round()
-			canvas.draw_texture_rect_region(glyph[0], Rect2(spot, (region.size * sub).round().max(Vector2.ONE)), region, c)
-			pen += float(glyph[4]) * sub
+			var spot := (Vector2(pen + float(glyph[2]) * across.x, y + float(glyph[3]) * sub) + offset).round()
+			canvas.draw_texture_rect_region(glyph[0], Rect2(spot, (region.size * across).round().max(Vector2.ONE)), region, c)
+			pen += float(glyph[4]) * across.x
 
 
 static func _placed_glyph(font: Dictionary, code: int) -> Array:

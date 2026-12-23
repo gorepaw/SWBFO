@@ -109,6 +109,15 @@ func _check_art(skin: RefCounted, art: RefCounted) -> void:
 				"%s keeps Battlefront's line height" % font)
 		var ratio: float = view.text_width(font, SAMPLE, 1.8) / maxf(1.0, widths[font])
 		_check(ratio > 0.8 and ratio < 1.15, "%s's text is about Battlefront's width (%.2f of it)" % [font, ratio])
+		# Never wider than Battlefront's (the layouts are Battlefront's): text
+		# Verdana runs wider is narrowed to it, at any scale.
+		for scale: float in [1.2, 1.28, 1.8, 2.4]:
+			for sample: String in [SAMPLE, "DS-10-9", "IG-88", "Weed III", "...And Found", "WWWWMMMM"]:
+				Bf2Art.set_ui_skin(null)
+				var bf2: float = view.text_width(font, sample, scale)
+				Bf2Art.set_ui_skin(skin)
+				_check(view.text_width(font, sample, scale) <= bf2 + 0.01,
+						"%s's \"%s\" at %.2f is no wider than Battlefront's" % [font, sample, scale])
 		_check(is_equal_approx(art.text_width(font, SAMPLE, 1.8), widths[font]), "the HUD's %s stays Battlefront's" % font)
 	_check(view.godot_font("gamefont_small") != null and view.godot_font("gamefont_small") != art.godot_font("gamefont_small"),
 			"Labels get Galaxies' font from the view")

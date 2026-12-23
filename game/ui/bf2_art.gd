@@ -25,6 +25,11 @@ static var _cursor_applied := false
 # hands its frames, buttons, scroll bars, text and some textures to it.
 static var ui_skin: RefCounted = null
 static var _bf2_cursor: Array = []  # Battlefront's pointer once applied: [image, hot spot]
+# For tests (skin_text_fit_test): while an array, every text and button
+# label painted is appended to it as {kind ("text"/"button"), font, text,
+# rect (the text's, or the button's), width (the label's)}.
+static var text_trace: Variant = null
+static var _tracing_button := false
 var skinnable := false
 var _ui_view: RefCounted = null
 
@@ -202,7 +207,13 @@ func line_height(font_name: String, scale := 1.0) -> float:
 func text_width(font_name: String, text: String, scale := 1.0) -> float:
 	var skin := _skin()
 	if skin != null:
-		return skin.text_width(font_name, _line(font_name), text, scale)
+		return skin.text_width(font_name, _line(font_name), text, scale, _bf2_width(font_name, text, scale))
+	return _bf2_width(font_name, text, scale)
+
+
+# How wide text is in Battlefront's font (the UI skin's text is never wider:
+# SwgSkin.squeeze).
+func _bf2_width(font_name: String, text: String, scale: float) -> float:
 	var glyphs: Dictionary = _fonts.get(font_name, {}).get("glyphs", {})
 	var width := 0.0
 	for c in text:
@@ -218,9 +229,15 @@ func draw_text(canvas: CanvasItem, font_name: String, text: String, at: Vector2,
 	var font: Dictionary = _fonts.get(font_name, {})
 	if font.is_empty():
 		return
+	if text_trace != null and not _tracing_button:
+		var w := text_width(font_name, text, scale)
+		var left := at.x - (w * 0.5 if align == "Center" else (w if align == "Right" else 0.0))
+		text_trace.append({"kind": "text", "font": font_name, "text": text, "width": w,
+				"rect": Rect2(left, at.y, w, line_height(font_name, scale))})
 	var skin := _skin()
 	if skin != null:
-		skin.draw_text(canvas, font_name, _line(font_name), text, at, scale, align, skin.remap(color), shadow)
+		skin.draw_text(canvas, font_name, _line(font_name), text, at, scale, align, skin.remap(color), shadow,
+				_bf2_width(font_name, text, scale))
 		return
 	var width := text_width(font_name, text, scale)
 	var x := at.x - (width * 0.5 if align == "Center" else (width if align == "Right" else 0.0))
@@ -285,9 +302,13 @@ func draw_frame(canvas: CanvasItem, rect: Rect2, style := "border_3_pieces", tin
 # hovered one from a selected one (the Galaxies skin shows them apart).
 func draw_button(canvas: CanvasItem, rect: Rect2, label: String, highlighted := false, header := false,
 		font_name := "gamefont_small", enabled := true, hovered := false) -> void:
+	if text_trace != null:
+		text_trace.append({"kind": "button", "font": font_name, "text": label, "rect": rect,
+				"width": text_width(font_name, label, rect.size.y / 40.0)})
 	var skin := _skin()
 	if skin != null:
-		skin.draw_button(canvas, rect, label, highlighted, header, font_name, enabled, hovered, _line(font_name))
+		skin.draw_button(canvas, rect, label, highlighted, header, font_name, enabled, hovered, _line(font_name),
+				_bf2_width(font_name, label, rect.size.y / 40.0))
 		return
 	var names: Array
 	if header:
@@ -301,8 +322,10 @@ func draw_button(canvas: CanvasItem, rect: Rect2, label: String, highlighted := 
 	var color := Color(0.05, 0.08, 0.15) if not header else Color(1, 0.92, 0.85)
 	if not enabled:
 		color.a = 0.5
+	_tracing_button = true
 	draw_text(canvas, font_name, label, Vector2(rect.get_center().x, rect.get_center().y - line_height(font_name, scale) * 0.5),
 			scale, "Center", color, header)
+	_tracing_button = false
 
 
 # Three textures as a horizontal pill: left cap, stretched middle, right cap
