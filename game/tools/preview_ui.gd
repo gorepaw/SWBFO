@@ -2,6 +2,7 @@
 # style) with sample data, without a match: for checking how they look.
 #
 #   godot --path game --script res://tools/preview_ui.gd -- <output_prefix> [<map bake prefix> <battlefield.ini>]
+#         [--skin galaxies[:<scheme>]]
 #
 # Writes <output_prefix>hud.png, pause.png, options.png, scores.png, end.png,
 # spawn.png, and a hub's: terminal.png (the war terminal), queued.png (its
@@ -10,7 +11,10 @@
 # giver's offer), questlog.png (the quest log) and quests.png (the tracker and
 # objective marker over the HUD, its radar on Tatooine's map when the
 # terrain bake is there). With a map, the minimap uses its image as the
-# battlefield file places it. Needs a real window and bf2tool export-hud's output.
+# battlefield file places it. --skin galaxies draws the screens (not the
+# HUD) in the Galaxies UI skin (docs/GALAXIES_UI_SKIN.md), in a colour
+# scheme of SwgSkin.SCHEMES (alpha_blue by default). Needs a real window and
+# bf2tool export-hud's output.
 extends SceneTree
 
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
@@ -21,6 +25,8 @@ const PauseMenu = preload("res://ui/pause_menu.gd")
 const WarTerminalScreen = preload("res://ui/war_terminal_screen.gd")
 const HubHud = preload("res://ui/hub_hud.gd")
 const QuestScreen = preload("res://ui/quest_screen.gd")
+const Bf2Art = preload("res://ui/bf2_art.gd")
+const SwgSkin = preload("res://ui/swg_skin.gd")
 
 const SHOTS := ["hud", "pause", "options", "bug", "scores", "end", "spawn", "terminal", "queued", "hub", "back",
 		"offers", "questlog", "quests"]
@@ -40,6 +46,12 @@ var _minimap := {}
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
+	var skin_at := args.find("--skin")
+	var skin_scheme := ""
+	if skin_at >= 0 and skin_at + 1 < args.size():
+		var spec := args[skin_at + 1].split(":")
+		skin_scheme = spec[1] if spec.size() > 1 else SwgSkin.SCHEMES[0][0]
+		args = args.slice(0, skin_at) + args.slice(skin_at + 2)
 	if args.is_empty():
 		printerr("usage: -- <output_prefix> [<map bake prefix> <battlefield.ini>]")
 		quit(2)
@@ -60,13 +72,26 @@ func _initialize() -> void:
 	layer.add_child(_hud)
 	if args.size() >= 3:
 		_minimap = _load_minimap(args[1], args[2])
-	_spawn = SpawnScreen.new(_hud.art)
-	_scores = ScoreScreen.new(_hud.art)
-	_pause = PauseMenu.new(_hud.art)
+	var ui_art: RefCounted = _hud.art.ui_view()
+	_spawn = SpawnScreen.new(ui_art)
+	_scores = ScoreScreen.new(ui_art)
+	_pause = PauseMenu.new(ui_art)
 	_pause.settings = Settings.new()
-	_terminal = WarTerminalScreen.new(_hud.art)
-	_hub = HubHud.new(_hud.art)
-	_quests = QuestScreen.new(_hud.art)
+	if skin_scheme != "":
+		var skin: RefCounted = SwgSkin.load_from()
+		if skin == null:
+			printerr("no Galaxies UI skin in game/imported_assets/ui/swg_skin (swgtool export-ui-skin)")
+			quit(1)
+			return
+		skin.set_scheme(skin_scheme)
+		Bf2Art.set_ui_skin(skin)
+		_pause.settings.ui_skin = Settings.SKIN_GALAXIES
+		for i in SwgSkin.SCHEMES.size():
+			if SwgSkin.SCHEMES[i][0] == skin_scheme:
+				_pause.settings.ui_scheme = i
+	_terminal = WarTerminalScreen.new(ui_art)
+	_hub = HubHud.new(ui_art)
+	_quests = QuestScreen.new(ui_art)
 	for screen: Control in [_spawn, _scores, _pause, _terminal, _hub, _quests]:
 		screen.visible = false
 		layer.add_child(screen)

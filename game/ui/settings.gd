@@ -20,6 +20,7 @@ const REBOUND := ["block", "loadout_1", "loadout_2", "loadout_3", "loadout_4", "
 		"roll_need", "roll_greed", "roll_pass"]
 const Lighting = preload("res://rendering/lighting.gd")
 const FpsCounter = preload("res://ui/fps_counter.gd")
+const SwgSkin = preload("res://ui/swg_skin.gd")
 
 # Graphics: the choices OptionsView's Graphics page cycles through.
 enum { WINDOWED, BORDERLESS, FULLSCREEN }
@@ -30,6 +31,9 @@ const WINDOW_MODE_NAMES := ["Windowed", "Borderless", "Fullscreen"]
 const VSYNC_NAMES := ["Off", "On", "Adaptive", "Fast"]
 const UPSCALER_NAMES := ["Bilinear", "FSR 1", "FSR 2"]
 const AA_NAMES := ["Off", "FXAA", "SMAA", "TAA"]
+# The UI skin (docs/GALAXIES_UI_SKIN.md): Battlefront II's look, or Galaxies'.
+enum { SKIN_BF2, SKIN_GALAXIES }
+const SKIN_NAMES := ["Battlefront II", "Galaxies"]
 const MSAA_NAMES := ["Off", "2x", "4x", "8x"]
 const QUALITY_NAMES := ["Low", "Medium", "High", "Ultra"]
 const FILTER_NAMES := ["Off", "2x", "4x", "8x", "16x"]
@@ -220,6 +224,8 @@ var msaa := 0                # 0 off, 1 2x, 2 4x, 3 8x (Viewport.MSAA_*)
 var shadow_quality := 2      # 0..3: the shadow maps' size (SHADOW_SIZES)
 var texture_filtering := 2   # anisotropic filtering, Viewport.ANISOTROPY_*: 0 off, 1 2x, 2 4x, 3 8x, 4 16x
 var show_fps := false        # the frame-rate counter (FpsCounter)
+var ui_skin := SKIN_BF2      # SKIN_BF2 or SKIN_GALAXIES: the menus' and screens' look (the battle HUD stays Battlefront's)
+var ui_scheme := 0           # the Galaxies skin's colour scheme: an index of SwgSkin.SCHEMES
 var ground_cover := true     # Galaxies' bushes and grass (SwgFlora); off on a slow machine (trees that stop you stay)
 var lighting_quality := 2    # Lighting.LOW, MEDIUM, HIGH: shadows' reach, occlusion, volumetric haze
 var master_volume := 0.8
@@ -270,6 +276,8 @@ func load_file() -> void:
 		shadow_quality = clampi(int(file.get_value("display", "shadow_quality", shadow_quality)), 0, 3)
 		texture_filtering = clampi(int(file.get_value("display", "texture_filtering", texture_filtering)), 0, 4)
 		show_fps = bool(file.get_value("display", "show_fps", show_fps))
+		ui_skin = clampi(int(file.get_value("interface", "skin", ui_skin)), SKIN_BF2, SKIN_GALAXIES)
+		ui_scheme = clampi(int(file.get_value("interface", "scheme", ui_scheme)), 0, SwgSkin.SCHEMES.size() - 1)
 		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
 		lighting_quality = clampi(int(file.get_value("display", "lighting_quality", lighting_quality)), 0, 2)
 		master_volume = clampf(float(file.get_value("audio", "master", master_volume)), 0.0, 1.0)
@@ -316,6 +324,8 @@ func save_file() -> void:
 	file.set_value("display", "shadow_quality", shadow_quality)
 	file.set_value("display", "texture_filtering", texture_filtering)
 	file.set_value("display", "show_fps", show_fps)
+	file.set_value("interface", "skin", ui_skin)
+	file.set_value("interface", "scheme", ui_scheme)
 	file.set_value("display", "ground_cover", ground_cover)
 	file.set_value("display", "lighting_quality", lighting_quality)
 	file.set_value("audio", "master", master_volume)
@@ -346,6 +356,7 @@ func apply() -> void:
 		if pad != null:
 			InputMap.action_add_event(name, pad)
 	apply_graphics()
+	apply_ui_skin()
 	Lighting.set_quality(lighting_quality)
 	for pair: Array in [["Master", master_volume], ["SFX", sfx_volume], ["Music", music_volume], ["Voice", voice_volume]]:
 		var idx := AudioServer.get_bus_index(pair[0])
@@ -353,6 +364,38 @@ func apply() -> void:
 			var v := clampf(float(pair[1]), 0.0, 1.0)
 			AudioServer.set_bus_mute(idx, v <= 0.001)
 			AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(v, 0.0001)))
+
+
+# The Galaxies skin, loaded the first time it's chosen (null if it wasn't
+# exported: Battlefront's look then).
+static var _swg_skin: RefCounted = null
+static var _swg_skin_looked := false
+
+
+# The UI skin: Battlefront's, or Galaxies' in its colour scheme, with
+# Galaxies' menu sounds. Every open screen redraws in it now (Bf2Screen's
+# group).
+func apply_ui_skin() -> void:
+	var skin: RefCounted = null
+	if ui_skin == SKIN_GALAXIES:
+		if not _swg_skin_looked:
+			_swg_skin_looked = true
+			_swg_skin = SwgSkin.load_from()
+		skin = _swg_skin
+		if skin != null:
+			skin.set_scheme(SwgSkin.SCHEMES[clampi(ui_scheme, 0, SwgSkin.SCHEMES.size() - 1)][0])
+	var art_script: GDScript = load("res://ui/bf2_art.gd")
+	art_script.set_ui_skin(skin)
+	var sounds: GDScript = load("res://audio/ui_sounds.gd")
+	sounds.galaxies = skin != null
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null:
+		tree.call_group(&"ui_skinned", "queue_redraw")
+
+
+# Whether the Galaxies skin can be chosen (it was exported).
+static func galaxies_skin_available() -> bool:
+	return FileAccess.file_exists(SwgSkin.DIR.path_join("skin.json"))
 
 
 # The graphics settings, on the main window: its mode, size and screen

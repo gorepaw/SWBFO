@@ -1,6 +1,6 @@
 # The options, as the pause menu and the main menu's Settings screen both
 # show them (in Battlefront II's style): three pages, General (page id
-# "settings": mouse, view, audio), Graphics (the window, resolution and
+# "settings": mouse, view, audio, the UI skin), Graphics (the window, resolution and
 # rendering quality) and Keybinds (every rebindable action with its keyboard
 # and controller bindings, scrolled with the wheel), with tabs between them.
 # Draws on and handles clicks for a Bf2Screen `s` (its text, buttons and
@@ -62,6 +62,16 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 			["Music", "music_volume", settings.music_volume], ["Voice", "voice_volume", settings.voice_volume]]:
 		_slider(s, Vector2(x, y), row[0], row[1], row[2], "%d%%" % roundi(float(row[2]) * 100.0))
 		y += 34 * u
+	# The look: Battlefront II's or Galaxies' (docs/GALAXIES_UI_SKIN.md), when
+	# Galaxies' was exported.
+	if Settings.galaxies_skin_available():
+		y += 12 * u
+		s.text("gamefont_medium", "Interface", Vector2(x, y), "Left", Bf2Screen.ACCENT)
+		y += 30 * u
+		_choice(s, Vector2(x, y), "UI Skin", "ui_skin", Settings.SKIN_NAMES[settings.ui_skin])
+		y += 34 * u
+		_choice(s, Vector2(x, y), "Colours", "ui_scheme", Settings.SwgSkin.SCHEMES[settings.ui_scheme][1],
+				settings.ui_skin == Settings.SKIN_GALAXIES)
 
 
 # The Graphics page: the display at the left (window mode, resolution,
@@ -226,6 +236,12 @@ static func _slider(s: Control, at: Vector2, label: String, id: String, fraction
 	# red-lit knob.
 	var track := Rect2(at + Vector2(label_w, 6) * u, Vector2(track_w, 10) * u)
 	var fill := clampf(fraction, 0, 1)
+	var skin: RefCounted = s.art.skin()
+	if skin != null:
+		skin.draw_slider(s, track, fill)
+		s.text("gamefont_small", value, at + Vector2(label_w + track_w + 12, 3) * u, "Left", Bf2Screen.DIM)
+		s.region(Rect2(track.position - Vector2(6, 8) * u, track.size + Vector2(12, 16) * u), "slider:" + id)
+		return
 	s.draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
 	var bar: Texture2D = s.art.texture("slider_bg")
 	if bar != null:
@@ -314,6 +330,8 @@ static func step_choice(settings: Settings, what: String, by: int) -> void:
 		"lighting": settings.lighting_quality = wrapi(settings.lighting_quality + by, Lighting.LOW, Lighting.HIGH + 1)
 		"texture_filtering":
 			settings.texture_filtering = wrapi(settings.texture_filtering + by, 0, Settings.FILTER_NAMES.size())
+		"ui_skin": settings.ui_skin = wrapi(settings.ui_skin + by, 0, Settings.SKIN_NAMES.size())
+		"ui_scheme": settings.ui_scheme = wrapi(settings.ui_scheme + by, 0, Settings.SwgSkin.SCHEMES.size())
 
 
 # A slider let go: the resolution's applied now (not while it's dragged: the

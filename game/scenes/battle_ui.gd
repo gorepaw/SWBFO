@@ -161,7 +161,8 @@ func setup(layer: CanvasLayer, world_root: Node3D, audio: Bf2Audio, hud_dir: Str
 		_scope.visible = false
 		layer.add_child(_scope)
 		layer.add_child(_bf2_hud)
-		_spawn_screen = SpawnScreen.new(_bf2_hud.art)
+		# The screens follow the UI skin; the HUD and the scope stay Battlefront's.
+		_spawn_screen = SpawnScreen.new(_bf2_hud.art.ui_view())
 		_spawn_screen.visible = false
 		_spawn_screen.click_cue = &"select_unit"  # (Battlefront's own, picking a unit or a post)
 		_spawn_screen.loadout_chosen.connect(func(i: int) -> void:
@@ -171,10 +172,10 @@ func setup(layer: CanvasLayer, world_root: Node3D, audio: Bf2Audio, hud_dir: Str
 			spawn_post = i
 			post_selected.emit(i))
 		_spawn_screen.spawn_requested.connect(func() -> void: spawn_requested.emit(spawn_loadout, spawn_post))
-		_score_screen = ScoreScreen.new(_bf2_hud.art)
+		_score_screen = ScoreScreen.new(_bf2_hud.art.ui_view())
 		_score_screen.visible = false
 		# The summon picker (docs/SHIPS.md): the Mount key on a space hangar's pad.
-		_ship_picker = ShipPicker.new(_bf2_hud.art)
+		_ship_picker = ShipPicker.new(_bf2_hud.art.ui_view())
 		_ship_picker.visible = false
 		_ship_picker.picked.connect(func(slot: int) -> void:
 			close_ship_picker()
@@ -302,7 +303,14 @@ func is_ship_picker_open() -> bool:
 	return _ship_picker != null and _ship_picker.visible
 
 
+# The art the screens paint with: the HUD's, following the UI skin
+# (Bf2Art.ui_view, docs/GALAXIES_UI_SKIN.md).
 func art() -> RefCounted:
+	return _bf2_hud.art.ui_view() if _bf2_hud != null and _bf2_hud.art != null else null
+
+
+# The HUD's own art: always Battlefront's.
+func hud_art() -> RefCounted:
 	return _bf2_hud.art if _bf2_hud != null else null
 
 

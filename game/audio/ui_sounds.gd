@@ -45,11 +45,23 @@ const CUES := {
 	&"refused": ["swg", "int_cannot_select.wav", -4.0],   # an ability key that can't fire (cooling down, no target...)
 	&"ability_ready": ["swg", "ui_increment_small.wav", -6.0],   # a long cooldown over
 }
+# The menus' cues in the Galaxies UI skin (docs/GALAXIES_UI_SKIN.md):
+# Galaxies' own, as its buttons (ui_styles.inc's MouseOverSound and
+# ReleaseSound) and windows played them. The rest stay as CUES has them.
+const GALAXIES_CUES := {
+	&"hover": ["swg", "ui_rollover.wav", -4.0],
+	&"click": ["swg", "ui_select_popup.wav", -4.0],
+	&"select_unit": ["swg", "ui_button_confirm.wav", -4.0],
+	&"open": ["swg", "ui_button_arrow_forward.wav", -4.0],
+	&"close": ["swg", "ui_close_window.wav", -4.0],
+	&"error": ["swg", "ui_negative.wav", -4.0],
+}
 # Cues of a screen opening: any of them silences a "close" in the same frame.
 const OPENING := [&"open", &"terminal", &"shop", &"container"]
 
 static var _audio: RefCounted = null  # the game's Bf2Audio
 static var _pending: Array[StringName] = []
+static var galaxies := false  # the Galaxies UI skin is on: GALAXIES_CUES (Settings.apply_ui_skin)
 
 
 static func setup(audio: RefCounted) -> void:
@@ -90,7 +102,7 @@ static func _flush() -> void:
 	for cue: StringName in cues:
 		if cue == &"close" and opening:
 			continue
-		var spec: Array = CUES[cue]
+		var spec: Array = GALAXIES_CUES[cue] if galaxies and GALAXIES_CUES.has(cue) else CUES[cue]
 		if str(spec[0]) == "bf2":
 			_audio.play_2d(str(spec[1]), db_to_linear(float(spec[2])))
 		else:

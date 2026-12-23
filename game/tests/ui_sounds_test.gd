@@ -1,7 +1,8 @@
 # The interface's sounds (game/audio/ui_sounds.gd): every cue names a sound
 # the import has (a Battlefront sound in sounds.json, a Galaxies file under
 # imported_assets/audio/swg), a frame's cues play once each with a screen
-# opening silencing the close under it, notices pick their cue by kind, and
+# opening silencing the close under it, notices pick their cue by kind, the
+# Galaxies UI skin's menu cues are Galaxies' (docs/GALAXIES_UI_SKIN.md), and
 # the screens that play them still load.
 #
 #   godot --headless --path game --script res://tests/ui_sounds_test.gd
@@ -37,6 +38,13 @@ func _check(ok: bool, what: String) -> void:
 
 func _initialize() -> void:
 	var audio := Bf2Audio.new(root, "res://imported_assets/audio")
+	for cue: StringName in UiSounds.GALAXIES_CUES:
+		_check(UiSounds.CUES.has(cue), "the Galaxies skin's %s stands in for a cue" % cue)
+		var spec: Array = UiSounds.GALAXIES_CUES[cue]
+		_check(str(spec[0]) == "swg", "the Galaxies skin's %s is a Galaxies sound" % cue)
+		_check(FileAccess.file_exists(UiSounds.SWG_DIR + str(spec[1])), "skin %s: Galaxies' %s is extracted" % [cue, spec[1]])
+		_check(FileAccess.get_file_as_string("res://audio/swg_audio_files.txt").contains("sample/" + str(spec[1])),
+				"skin %s: %s is in swg_audio_files.txt" % [cue, spec[1]])
 	for cue: StringName in UiSounds.CUES:
 		var spec: Array = UiSounds.CUES[cue]
 		if str(spec[0]) == "bf2":
@@ -73,6 +81,15 @@ func _process(_delta: float) -> bool:
 		UiSounds.play(&"close")
 	elif _frame == 4:
 		_check(_fake.played == ["shell_menu_exit"], "a close alone plays (%s)" % [_fake.played])
+		# In the Galaxies skin the menus click and close as Galaxies' did.
+		_fake.played.clear()
+		UiSounds.galaxies = true
+		UiSounds.play(&"click")
+		UiSounds.play(&"terminal")
+	elif _frame == 6:
+		UiSounds.galaxies = false
+		_check(_fake.played.has("ui_select_popup.wav") and _fake.played.has("ui_select_info.wav")
+				and not _fake.played.has("shell_menu_accept"), "the Galaxies skin's click (%s)" % [_fake.played])
 		print("ui_sounds_test: ", "PASS" if _failures == 0 else "%d FAILED" % _failures)
 		quit(1 if _failures > 0 else 0)
 	return false

@@ -69,6 +69,8 @@ func _ready() -> void:
 	_settings.load_file()
 	_art = Bf2Art.load_from(HUD_DIR)
 	Bf2Art.apply_cursor(_art)
+	if _art != null:
+		_art = _art.ui_view()  # (the menus follow the UI skin)
 	_audio = Bf2Audio.new(self, AUDIO_DIR)
 	UiSounds.setup(_audio)
 	_audio.apply_volumes(_settings)

@@ -350,7 +350,7 @@ func _start_interactive(cfg: Dictionary) -> void:
 		var load_layer := CanvasLayer.new()
 		load_layer.layer = 50
 		add_child(load_layer)
-		_loading_screen = LoadingScreen.new(art)
+		_loading_screen = LoadingScreen.new(art.ui_view() if art != null else null)
 		var info := LoadingScreen.pending
 		LoadingScreen.pending = {}
 		_loading_screen.show_loading(
@@ -3140,7 +3140,7 @@ func _name_tag(character: Dictionary) -> Label3D:
 func _name_font() -> Font:
 	if _hud_font == null and not _hud_font_looked:
 		_hud_font_looked = true
-		var art: RefCounted = _battle_ui.art() if _battle_ui != null else null
+		var art: RefCounted = _battle_ui.hud_art() if _battle_ui != null else null
 		if art == null:
 			art = Bf2Art.load_from(HUD_DIR)
 		if art != null and art.has_font(NAME_FONT):

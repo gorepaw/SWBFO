@@ -36,10 +36,13 @@ var _dead_buttons: Array[Rect2] = []  # disabled buttons painted this frame: a c
 var painted_frames: Array[Rect2] = []  # the frames (panels) painted this frame
 var _fits: Array[Vector2] = []  # what fit_width was asked this frame: [units across, full-height units beside]
 var _painting := false
+# Every screen: redrawn when the UI skin changes (Settings.apply_ui_skin).
+const SKINNED_GROUP := &"ui_skinned"
 
 
 func _init(shared_art: RefCounted = null) -> void:
 	art = shared_art
+	add_to_group(SKINNED_GROUP)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_ALL
@@ -116,7 +119,8 @@ func region(rect: Rect2, id: String) -> void:
 
 
 func button(rect: Rect2, label: String, id: String, selected := false, header := false, enabled := true) -> void:
-	art.draw_button(self, rect, label, selected or (enabled and _hover == id), header, "gamefont_small", enabled)
+	var hovered := enabled and _hover == id
+	art.draw_button(self, rect, label, selected or hovered, header, "gamefont_small", enabled, hovered)
 	if enabled:
 		region(rect, id)
 		_buttons[id] = true

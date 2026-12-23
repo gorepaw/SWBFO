@@ -308,6 +308,12 @@ sample/ui_journal_updated.wav
 sample/ui_negative.wav
 sample/int_cannot_select.wav
 sample/ui_increment_small.wav
+# The menus' sounds in the Galaxies UI skin (ui_sounds.gd's GALAXIES_CUES;
+# docs/GALAXIES_UI_SKIN.md): what Galaxies' buttons and windows played.
+sample/ui_rollover.wav
+sample/ui_button_confirm.wav
+sample/ui_button_arrow_forward.wav
+sample/ui_close_window.wav
 # Sabacc emblems' voices (docs/SABACC.md, Emblems; game/professions/action_looks.ini).
 sample/voc_darth_vader_breathe_lp.wav
 sample/dro_r2_1_babble.wav

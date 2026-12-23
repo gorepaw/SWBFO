@@ -20,6 +20,13 @@ var _strings := {}
 var _styles := {}
 var _godot_fonts := {}
 static var _cursor_applied := false
+# The Galaxies UI skin (SwgSkin, docs/GALAXIES_UI_SKIN.md) while the
+# settings' UI Skin is Galaxies, else null: a skinnable art (ui_view())
+# hands its frames, buttons, scroll bars, text and some textures to it.
+static var ui_skin: RefCounted = null
+static var _bf2_cursor: Array = []  # Battlefront's pointer once applied: [image, hot spot]
+var skinnable := false
+var _ui_view: RefCounted = null
 
 
 static func apply_cursor(art: RefCounted) -> void:
@@ -32,9 +39,29 @@ static func apply_cursor(art: RefCounted) -> void:
 	if img != null and not img.is_empty():
 		var scaled := img.duplicate() as Image
 		scaled.resize(img.get_width() * 2, img.get_height() * 2, Image.INTERPOLATE_NEAREST)
-		var cursor_tex := ImageTexture.create_from_image(scaled)
-		Input.set_custom_mouse_cursor(cursor_tex, Input.CURSOR_ARROW, Vector2(6, 2))
+		_bf2_cursor = [ImageTexture.create_from_image(scaled), Vector2(6, 2)]
 		_cursor_applied = true
+		_show_cursor()
+
+
+# The UI skin (null: Battlefront's own): the screens' art follows it from
+# their next redraw, and the pointer changes now.
+static func set_ui_skin(skin: RefCounted) -> void:
+	ui_skin = skin
+	_show_cursor()
+
+
+static func _show_cursor() -> void:
+	if DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	var pointer: Array = ui_skin.cursor() if ui_skin != null else []
+	if not pointer.is_empty():
+		var image: Image = (pointer[0] as Texture2D).get_image()
+		if image != null and not image.is_empty():
+			Input.set_custom_mouse_cursor(ImageTexture.create_from_image(image), Input.CURSOR_ARROW, pointer[1])
+			return
+	if not _bf2_cursor.is_empty():
+		Input.set_custom_mouse_cursor(_bf2_cursor[0], Input.CURSOR_ARROW, _bf2_cursor[1])
 
 
 static func load_from(directory: String) -> RefCounted:
@@ -55,9 +82,49 @@ static func ui_scale(screen: Vector2) -> float:
 	return screen.y / FONT_REFERENCE
 
 
+# This art as the screens use it: the same textures, fonts and strings, but
+# following the UI skin (ui_skin). The HUD keeps the art itself, always
+# Battlefront's: battles keep its HUD (docs/GALAXIES_UI_SKIN.md).
+func ui_view() -> RefCounted:
+	if skinnable:
+		return self
+	if _ui_view == null:
+		var view: RefCounted = load("res://ui/bf2_art.gd").new()
+		view.dir = dir
+		view._textures = _textures
+		view._fonts = _fonts
+		view._strings = _strings
+		view._styles = _styles
+		view.skinnable = true
+		if has_meta("data"):
+			view.set_meta("data", get_meta("data"))
+		_ui_view = view
+	return _ui_view
+
+
+func _skin() -> RefCounted:
+	return ui_skin if skinnable else null
+
+
+# The UI skin this art follows now (SwgSkin), or null for Battlefront's own:
+# for screens that draw a control of their own (a slider) in its look.
+func skin() -> RefCounted:
+	return _skin()
+
+
+# A Battlefront font's line height in its own pixels (16 for none).
+func _line(font_name: String) -> float:
+	return float(_fonts.get(font_name, {}).get("line", 16))
+
+
 func texture(name: String) -> Texture2D:
 	if name == "":
 		return null
+	var skin := _skin()
+	if skin != null:
+		var stand_in: Texture2D = skin.texture_for(name)
+		if stand_in != null:
+			return stand_in
 	var key := name.to_lower()
 	if not _textures.has(key):
 		var path := ProjectSettings.globalize_path(dir.path_join("textures").path_join(key + ".png"))
@@ -84,11 +151,16 @@ func has_font(font_name: String) -> bool:
 # and other sizes scale it (as the art's draw_text does). null if there's no
 # such font.
 func godot_font(font_name: String) -> Font:
-	if _godot_fonts.has(font_name):
-		return _godot_fonts[font_name]
+	var skin := _skin()
+	var key := font_name if skin == null else "swg:" + font_name
+	if _godot_fonts.has(key):
+		return _godot_fonts[key]
 	var font: Dictionary = _fonts.get(font_name, {})
 	if font.is_empty():
 		return null
+	if skin != null:
+		_godot_fonts[key] = skin.godot_font(font_name, _line(font_name))
+		return _godot_fonts[key]
 	var line := int(font["line"])
 	var file := FontFile.new()
 	file.fixed_size = line
@@ -128,6 +200,9 @@ func line_height(font_name: String, scale := 1.0) -> float:
 
 
 func text_width(font_name: String, text: String, scale := 1.0) -> float:
+	var skin := _skin()
+	if skin != null:
+		return skin.text_width(font_name, _line(font_name), text, scale)
 	var glyphs: Dictionary = _fonts.get(font_name, {}).get("glyphs", {})
 	var width := 0.0
 	for c in text:
@@ -142,6 +217,10 @@ func draw_text(canvas: CanvasItem, font_name: String, text: String, at: Vector2,
 		color := Color.WHITE, shadow := true) -> void:
 	var font: Dictionary = _fonts.get(font_name, {})
 	if font.is_empty():
+		return
+	var skin := _skin()
+	if skin != null:
+		skin.draw_text(canvas, font_name, _line(font_name), text, at, scale, align, skin.remap(color), shadow)
 		return
 	var width := text_width(font_name, text, scale)
 	var x := at.x - (width * 0.5 if align == "Center" else (width if align == "Right" else 0.0))
@@ -190,6 +269,9 @@ static func _placed_glyph(font: Dictionary, code: int) -> Array:
 # "border_popup" black). `margin` is the slice width in texture pixels
 # (6 for "listbox_hilight", the thin red outline around a selected row).
 func draw_frame(canvas: CanvasItem, rect: Rect2, style := "border_3_pieces", tint := Color.WHITE, margin := 18.0) -> void:
+	var skin := _skin()
+	if skin != null and skin.draw_frame(canvas, rect, style, tint):
+		return
 	var box := _style(style, margin)
 	if box != null:
 		box.modulate_color = tint
@@ -199,9 +281,14 @@ func draw_frame(canvas: CanvasItem, rect: Rect2, style := "border_3_pieces", tin
 
 
 # A pill button: Battlefront's chrome caps around a label; blue when
-# highlighted (hovered or selected), red for headers.
+# highlighted (hovered or selected), red for headers. `hovered` tells a
+# hovered one from a selected one (the Galaxies skin shows them apart).
 func draw_button(canvas: CanvasItem, rect: Rect2, label: String, highlighted := false, header := false,
-		font_name := "gamefont_small", enabled := true) -> void:
+		font_name := "gamefont_small", enabled := true, hovered := false) -> void:
+	var skin := _skin()
+	if skin != null:
+		skin.draw_button(canvas, rect, label, highlighted, header, font_name, enabled, hovered, _line(font_name))
+		return
 	var names: Array
 	if header:
 		names = ["headerbuttonleft", "headerbuttonmid", "headerbuttonright"]
@@ -241,6 +328,10 @@ func draw_pill(canvas: CanvasItem, rect: Rect2, names: Array, tint := Color.WHIT
 # showing and placed where the first row shown is. Returns the thumb.
 func draw_scrollbar(canvas: CanvasItem, track: Rect2, first: int, shown: int, total: int) -> Rect2:
 	var thumb := scrollbar_thumb(track, first, shown, total)
+	var skin := _skin()
+	if skin != null:
+		skin.draw_scrollbar(canvas, track, thumb)
+		return thumb
 	var box := texture("bf2_buttons_scroll_box")
 	var tab := texture("bf2_buttons_scroll_tab")
 	if box != null:
