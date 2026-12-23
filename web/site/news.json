@@ -1,6 +1,13 @@
 [
   {
     "date": "2026-12-23",
+    "title": "Patch notes: 2026.12.23.3",
+    "tag": "patch",
+    "version": "2026.12.23.3",
+    "body_html": "<p>A small update. The launcher updates itself first, then restarts with a news panel.</p><h3>New</h3><ul><li><strong>News in the launcher.</strong> The launcher's Ready screen has a third column with the latest six posts from swbfo.com's News, patch notes in full, and the Updating screen shows them under the progress bar. Each title opens the post on the site. With the site unreachable, the last copy shows, marked offline.</li></ul><h3>Changes</h3><ul><li><strong>Companions sized on their owner.</strong> A companion at its owner's level now adds about 20 to 30% to what its owner deals, and the owner's own damage is x0.9 while one is out, in the open world and in matches. To get there, every companion's damage is doubled from this morning's numbers (health unchanged). Killing with a companion out now comes to 1.0 to 1.17 times as fast as alone at every level; it was up to 3 times.</li></ul>"
+  },
+  {
+    "date": "2026-12-23",
     "title": "Patch notes: 2026.12.23.2",
     "tag": "patch",
     "version": "2026.12.23.2",
