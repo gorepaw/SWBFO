@@ -17,7 +17,8 @@ Run from the repository root after building the tools (cmake --build build\\msvc
             Galaxies' dances, music and actions retargeted onto them), the stormtrooper and
             natives, the catalog's weapons,
             armor and clothing, personal vehicles, the Mos Eisley test region, music,
-            and UI textures (game/ui/swg_ui_files.txt: the casinos' roulette wheel)
+            UI textures (game/ui/swg_ui_files.txt: the casinos' roulette wheel) and the
+            Galaxies UI skin (ui/swg_skin: docs/GALAXIES_UI_SKIN.md)
   planets   each planet in game/hubs/galaxy.ini: its 16 x 16 km bake, its towns
             (the hub file and its Town files) and their people
   check     every imported_assets path the repo's data and code name exists
@@ -343,6 +344,10 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "swg ui", [tool("swgtool"), "extract-list", swg,
                                         os.path.join("game", "ui", "swg_ui_files.txt"),
                                         os.path.join(OUT, "ui", "swg")]))
+    # The Galaxies UI skin (docs/GALAXIES_UI_SKIN.md): ui/ui_styles.inc's
+    # styles, the palettes and the bitmap fonts, and their textures.
+    steps.append(Step("swg", "swg ui skin", [tool("swgtool"), "export-ui-skin", swg,
+                                             os.path.join(OUT, "ui", "swg_skin")]))
     # Galaxies' emotes (/bow, /wave...), the chat's: core/socials.h.
     steps.append(Step("swg", "socials", [tool("swgtool"), "export-socials", swg,
                                          os.path.join(OUT, "chat", "socials.tsv")]))

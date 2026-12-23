@@ -43,6 +43,7 @@
 #include "swg/string_table.h"
 #include "swg/tre_archive.h"
 #include "swg/tre_scan.h"
+#include "swg/ui_skin.h"
 #include "swbfo/core/flora.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
@@ -96,6 +97,7 @@ files byte-identical to the reference's are read.
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --area <name> <x> <z> <radius>...
                      [--site <name> <x> <z> <radius>]... [--hub <hub.ini>]... [--restore-deleted]
   swgtool export-people <dir> <bake_prefix> --hub <hub.ini> [--bf2-lvl <ingame.lvl>]
+  swgtool export-ui-skin <dir> <out_dir>
 )";
 
 // Returns the value following `flag` in args, or an empty string.
@@ -1327,6 +1329,16 @@ int cmd_export_decor(const std::vector<std::string>& args) {
     }
     TreLibrary library(args[0]);
     return export_decor(library, args[1], args[2], std::cerr) > 0 ? 0 : 1;
+}
+
+// The Galaxies UI skin (docs/GALAXIES_UI_SKIN.md): skin.json and its textures.
+int cmd_export_ui_skin(const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::cerr << usage;
+        return 2;
+    }
+    TreLibrary library(args[0]);
+    return export_ui_skin(library, args[1], std::cerr) > 0 ? 0 : 1;
 }
 
 int cmd_export_building(const std::vector<std::string>& args) {
@@ -3021,6 +3033,9 @@ int main(int argc, char** argv) {
         }
         if (command == "export-decor") {
             return cmd_export_decor(args);
+        }
+        if (command == "export-ui-skin") {
+            return cmd_export_ui_skin(args);
         }
         if (command == "export-city") {
             return cmd_export_city(args);

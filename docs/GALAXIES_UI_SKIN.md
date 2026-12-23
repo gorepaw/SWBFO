@@ -1,0 +1,103 @@
+# Galaxies UI skin
+
+**Status: in progress (2026-12-22): the owner took all four recommendations (Decisions, at the end); Tier 1 first.** The owner's request: a UI switch from Battlefront II's look to Galaxies' look, for players who miss Galaxies. It's a skin, not a redesign. Layouts, screens, flow and behaviour stay exactly as they are (BF2-forward). Only the chrome changes: frames, buttons, fonts, colours, cursor, bars, and probably sounds. We'd have to extract much more of Galaxies' UI than we have now. This doc says what that takes and how big the job is.
+
+**Verdict: medium.** The menus and screens alone (Tier 1) take about **2 to 3 weeks of focused work**. Adding the HUD (Tier 2) brings it to **about 4 to 5 weeks**. The UI is already built in a way that makes this practical: almost every screen paints through one art object and one base class. The extraction part is easy because Galaxies' UI files are plain text. The work goes into three things: hard-coded colours, text that no longer fits once the font changes, and the HUD, which reads BF2's own layout file.
+
+## Part 1: how the UI is built today
+
+### One art object, one base screen
+
+- `game/ui/bf2_art.gd` (`Bf2Art`) loads BF2's exported UI (`imported_assets/hud/hud.json` plus about 500 textures). It provides `draw_text` (BF2 bitmap fonts), `draw_frame` (9-slice panels), `draw_button`, `draw_pill`, `draw_scrollbar`, `draw_icon`, `texture(name)` and the mouse cursor.
+- `game/ui/bf2_screen.gd` is the base class for **43 screens** (inventory, workbench, quests, datapad, Sabacc, bazaar, trainer, travel, war terminals, pause, options, spawn, scores, and the others). Screens call its helpers rather than `Bf2Art` directly:
+
+| Helper | Calls across `game/ui` + `game/scenes` |
+|---|---|
+| `text(...)` | 632 |
+| `button(...)` | 262 |
+| `frame(...)` | 86 (`border_3_pieces` 23, `border_popup` 13, one custom) |
+| `scrollbar(...)` | 32 |
+| `confirm_popup`, `carousel_row`, `wrapped_text` | 11 |
+
+- Fonts: everything uses five BF2 bitmap fonts (`gamefont_tiny` 495 uses, `_small` 382, `_medium` 87, `_large` 47, `_super_tiny` 6).
+
+So most of a skin swap happens in two files. Changing what `frame`, `button`, `text` and `scrollbar` draw re-skins most of every screen at once.
+
+### What doesn't go through the helpers
+
+- **Colours.** `bf2_screen.gd` has three constants, `TEXT`, `DIM` and `ACCENT`, used **833 times**. Separately there are **526 `Color(...)` literals** in `game/ui`, concentrated in `sabacc_screen` (42), `roulette_screen` (35), `world_map_screen` (34), `hub_ui` (32), `slot_machine_screen` (28), `game_session` (27), `hub_hud` (25) and `workbench_screen` (22). Some carry meaning (victory blue, defeat red, item grade colours, faction colours) and should stay the same in both skins. The rest are BF2 tints and need to follow the skin's palette.
+- **Raw drawing.** There are 232 `draw_rect` calls, plus `draw_circle`, `draw_line` and textured rects. These are bar fills, highlights, backdrops and dividers. Worst files: `workbench_screen` and `sabacc_screen` (17 each), `ability_bar` (14), `quest_screen` (13), `hub_hud` (10).
+- **Godot Control nodes.** 15 files use real `Label`, `Button`, `LineEdit`, `RichTextLabel` nodes or theme overrides: chat panel, settings, pause menu parts, bazaar/vendor stall search boxes, character load, `battle_ui`, `hub_ui`, `main_menu`. These need a Godot `Theme` built from the skin, not the painter helpers.
+- **The HUD.** `game/ui/bf2_hud.gd` (1243 lines) is an interpreter for BF2's own `1playerhud` layout. BF2's layout file decides the bars, reticle, minimap, ammo panels and message list, and the code adds the shield, force and stat panels. Skinning it is a different kind of work from the screens (Part 4).
+
+## Part 2: what Galaxies has
+
+The install we extract from (`E:\swg_te\extracted\Star_Wars_files`, the 2005 Total Experience client) holds Galaxies' complete UI. **This is the pre-NGE, Combat Upgrade-era look**: teal-green "rebel" chrome, HAM bars, the round radar. The NGE UI isn't in this client. Most nostalgic players probably mean this era anyway.
+
+All of it is in plain text. `swgtool extract-list` already pulls these files (we use it for `ui_gambling`, the ability icons and the buff glyphs: `game/ui/swg_ui_files.txt`, 6 textures today).
+
+| What | Files | Notes |
+|---|---|---|
+| Styles | `ui/ui_styles.inc` (1.4 MB) | 6333 `ImageStyle` (texture + `SourceRect`), 993 `RectangleStyle` (9-slice: `nw n ne w c e sw s se`), 205 `ButtonStyle` (text colour, margin, font and sound per state; a rect style per state), 22 sliders, 9 checkboxes, 12 lists, 3 tab panes, tooltip, radial menu, 34 cursors, **15 palettes** (each defined twice) |
+| Fonts | `ui/font/*.inc` (40) + `texture/font/*.dds` (120 pages) | Verdana 9 to 34, Verdana Bold 9 to 34, Lucida Console 10 to 18, Aurebesh 12/18/24. Bitmap glyph tables (`Code`, `Advance`, `AdvancePre`, `SourceRect` on a page), the same kind of font `Bf2Art.draw_text` already draws |
+| Chrome textures | `ui_rebel_final` (2226 style references, the main window art), `ui_rebel_new_style`, `ui_rebel_buttons`, `ui_rebel_hud`, `ui_rebel_icons(_add, b)`, `ui_rebel_radial*`, `ui_rebel_chat_bubbles` | |
+| HUD textures | `ui_ham` (health/action/mind bars), `ui_radar_2`, `ui_radar_mask`, `ui_radar_cuts`, `ui_space_hud`, `ui_space_radar*`, `ui_target_aim`, `ui_target_lead` | |
+| HUD layouts | `ui/ui_ground_hud_*.inc` (toolbar, `mfd_status` = self/target boxes, radar, group, chat window, combat queue, buttonbar) | Read for reference (sizes, which pieces go together), not run |
+| Screen layouts | `ui_pda_inventory`, `ui_craft_*`, `ui_planet_map`, `ui_auction`, `ui_skill`, `ui_mission`, about 120 more | Not needed, since layouts stay BF2's. Reference for colours and how pieces combine |
+| Cursors | 34 `ui_cursor_*` textures (default, attack, talk, loot, use, pickup, drag, resize, and others) | |
+| Other art | `ui_map_*` (planet maps), `ui_res_*` (resource icons), mission type icons, `ui_paperdoll`, planet select images, loading logos | Optional extras for specific screens |
+| Sounds | `ButtonStyle` names its sounds (`ui_rollover`, `ui_deselect`, `ui_button_arrow_forward`, and others) | We already extract Galaxies audio (`game/audio/swg_audio_files.txt`) |
+
+The 15 palettes are Galaxies' own colour schemes. Galaxies let players pick a UI colour scheme, so we could offer the same choice for very little extra cost.
+
+## Part 3: Tier 1, the menus and screens (2 to 3 weeks)
+
+Every `Bf2Screen` screen, the Control-node UIs, the cursor and the fonts. The HUD stays BF2's.
+
+| # | Work | Estimate |
+|---|---|---|
+| 1 | **Extraction.** New `swgtool export-ui-skin <swg> <out>`: parse `ui_styles.inc`, `ui_fonts.inc`, `ui/font/*.inc` and the palettes. Write `imported_assets/ui/swg_skin/skin.json` (in `hud.json`'s shape: fonts, frame/button/scrollbar/slider/checkbox styles, palettes, cursors) plus the PNG cut-outs. Add a step to `tools/assets/rebuild_imported_assets.py`. The format is simple, nested `<Tag Key='value'>` with a `Source` and a `SourceRect` on every image piece. | 2 to 3 days |
+| 2 | **Choosing the pieces.** Pick which Galaxies style stands in for each BF2 piece: `border_3_pieces` → main window frame, `border_popup` → dialog frame, button states, scrollbar, slider, radio/check, tooltip. Map the five `gamefont_*` fonts to Verdana / Verdana Bold sizes. This is a judgement pass done by eye, with screenshots. | 2 days |
+| 3 | **A skin interface.** `Bf2Art` gets a Galaxies counterpart with the same methods (`draw_frame`, `draw_button`, `draw_text`, `draw_scrollbar`, `draw_icon`, `texture`, cursor). `Bf2Screen` holds whichever one is active. BF2 texture names that screens ask for directly (`slider_bg`, `small_arrow`, `tooltipsborder`, `bf2_radiobutton_on`: about 10) go through a substitution table. | 2 days |
+| 4 | **Palette.** `TEXT`, `DIM` and `ACCENT` stop being constants and come from the skin, which updates all 833 uses at once. Then sort the 526 literals: keep the ones with meaning, and send BF2 tints through named palette roles (`panel_back`, `highlight`, `bar_fill`, ...). The bulk is in 8 files. | 3 to 4 days |
+| 5 | **Control-node UIs.** Build a Godot `Theme` from the skin (StyleBoxTexture from the 9-slices, the bitmap fonts as `FontFile`s) and apply it to the 15 files. | 2 days |
+| 6 | **The switch.** An Interface option, *UI skin: Battlefront II / Galaxies* (plus *Galaxies colour scheme* if we offer the palettes), in `settings.gd` and `options_view.gd`. Switching takes effect immediately: reload the art, redraw every open screen, apply the theme. Option: Galaxies' UI sounds follow the skin (`UiSounds`). | 1 day |
+| 7 | **Fit pass.** Verdana's widths and line heights differ from BF2's gamefonts, so labels sized for BF2 overflow or leave gaps. Go through all 43 screens and the Control UIs at 16:9, 4:3 and ultrawide, fixing with `fit_text` and widths. Add both skins to the screen tests (`game/tests/*_screen_test.gd`). | 4 to 5 days |
+
+Total: about 16 to 19 working days.
+
+## Part 4: Tier 2, the HUD (about 2 more weeks)
+
+Design stays BF2-forward, so pieces stay where they are and only their look changes:
+
+- **Health / shield / stamina bars** → Galaxies' HAM bar art (`ui_ham`) and the `mfd_status` box around them. The target box gets the same treatment.
+- **Minimap** → Galaxies' round radar (`ui_radar_2` with its mask and cut lines). Blips and objective icons stay as they are, maybe recoloured.
+- **Ability bar** → Galaxies' toolbar slots. The icons are already Galaxies' (`ui_new_icons_temp*`).
+- **Buff/debuff row, group HUD, chat bubbles** → Galaxies' frames (`ui_rebel_icons` is already used for the glyphs).
+- **Reticle, ammo panels, capture display, kill feed** stay BF2's. Galaxies had nothing like them on the ground.
+
+The difficulty is `bf2_hud.gd`. BF2's layout file decides what it draws, so this tier can't simply swap a texture name. It needs a substitution layer: per element, a Galaxies replacement texture with its own rect and 9-slice, which is easy for bitmaps and bars and harder for the 3D frame models around the bars. Alternatively, it could draw a small Galaxies set of the same pieces in the same positions. The first is less code but fiddly to tune. The second gives a cleaner result but needs code to feed both HUDs the same data. Estimate either way: **8 to 10 days**, including `hub_hud`, `group_hud`, `ability_bar` and `city_battle_hud`.
+
+## Out of scope
+
+- Galaxies' screen layouts (its inventory window, draggable/resizable windows, the radial menu, the PDA). That would be a second UI, not a skin, and every new feature would have to be built twice. It contradicts "design stays BF2-forward".
+- The NGE look. It isn't in our client, and adding it means another install and another extraction.
+- Anything on the server or in the protocol. The switch is client-only and stored in the local settings.
+
+## Risks and ongoing cost
+
+- **Every new screen costs a little more from now on.** Each one has to look right in both skins. This stays cheap only if screens keep using the helpers and palette roles rather than raw `Color(...)` values. A test that renders every screen in both skins enforces that. Expect roughly 10% extra on UI work afterwards.
+- **Bitmap fonts at high resolutions.** Galaxies' fonts are fixed pixel sizes (9 to 34). At 1440p and 4K the nearest size gets scaled up and looks soft. BF2's gamefonts already have the same problem, so it isn't new, but Verdana at small sizes shows it more.
+- **Game tables (Sabacc, roulette, slots)** paint their own table art with many literals. Recommendation: skin their frames and buttons only and leave the tables as they are.
+- **Assets** follow the existing rules: extracted from the owner's install into `game/imported_assets/`, never committed, the same as the BF2 UI and the six Galaxies textures we already use.
+
+## Decisions (the owner, 2026-12-22: "go with your recommendations")
+
+1. **In battles, which HUD?** Recommendation: the skin applies to menus everywhere and to the open-world HUD, while queued BF2 battles keep BF2's HUD regardless. Or should it be the skin everywhere?
+2. **Ship Tier 1 alone first?** Recommendation: yes. Menus are most of what people see and remember, and the HUD can follow once the skin interface has settled.
+3. **UI sounds follow the skin?** Recommendation: yes. It's cheap, and the click sounds are a big part of how the old UI felt.
+4. **Offer Galaxies' colour schemes** (its 15 palettes) as a second option? Recommendation: offer the 3 or 4 that look good, not all 15.
+
+## Progress
+
+- **Export (done):** `swgtool export-ui-skin <swg> <out>` (`tools/swg/ui_skin.cpp`) writes `imported_assets/ui/swg_skin/skin.json` (7604 styles, 15 palettes, 22 fonts) and 114 textures; the asset rebuild's step "swg ui skin". Fonts are Verdana and Verdana Bold 12 to 24, Lucida Console 12 and 14 and Aurebesh: the client's other sizes were emptied by a patch.
