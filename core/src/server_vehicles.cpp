@@ -857,7 +857,9 @@ void GameServer::call_vehicle(Client& client, const ItemDef& def, const ItemInst
         at = vehicle_to_world(client.state.position, client.state.yaw, {-vehicle.bounds_min.x + 1.2, 0, 0});
     }
     at = world_.clamp(at);
-    at.y = world_.ground_at(at.x, at.z, client.state.position.y + 1, 2).height +
+    // On the ground there at about its owner's level, never on what's over
+    // it (an awning: as bug report 215's roof over a rider getting off).
+    at.y = world_.ground_at(at.x, at.z, client.state.position.y, exit_climb).height +
            (vehicle.kind == VehicleKind::hover ? vehicle.altitude : 0);
     v.state.position = at;
     v.state.yaw = client.state.yaw;
@@ -909,15 +911,9 @@ void GameServer::leave_vehicle(Client& client) {
         return;
     }
     client.remote_chair = -1;
-    // Out on its left, clear of its body.
-    Vec3 out = vehicle_to_world(v->state.position, v->state.yaw, {vehicle.bounds_max.x + 0.8, 0, 0});
-    const Vec3 inside = v->state.position + Vec3{0, 0.5, 0};
-    if (world_.raycast(inside, out + Vec3{0, 0.5, 0})) {
-        out = vehicle_to_world(v->state.position, v->state.yaw, {vehicle.bounds_min.x - 0.8, 0, 0});
-    }
-    out = world_.clamp(out);
-    out.y = world_.ground_at(out.x, out.z, v->state.position.y + 2.0, 3).height;
-    client.state.position = out;
+    // Out on its left, clear of its body, else another side clear, at the
+    // level of the ground it's on (bug report 215: not on a roof over it).
+    client.state.position = vehicle_exit(world_, v->state, vehicle, client.stats.move);
     client.state.velocity = {};
     client.state.combat = own;
     client.state.grounded = true;

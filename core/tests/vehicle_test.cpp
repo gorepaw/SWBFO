@@ -28,6 +28,8 @@
 using namespace swbfo::core;
 using swbfo::test::near;
 
+void add_box(MapCollision& out, Vec3 lo, Vec3 hi);  // (below)
+
 namespace {
 
 constexpr double dt = 1.0 / 30;
@@ -1580,6 +1582,10 @@ void test_world_vehicles() {
     const ItemInstance item = store.grant_item({0, owner, "vehicle_speeder_bike", ItemGrade::standard, "", "{}"});
     Heightfield flat{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
     World world(flat);
+    // A roof 4.5 m over the street it rides off along (bug report 215).
+    MapCollision roof;
+    add_box(roof, {-40, 4.5, -190}, {40, 4.8, -20});
+    world.add_map_collision(roof);
     net::LoopbackHub hub;
     net::LoopbackLink server_link{hub, {1, 1}};
     ServerConfig config;
@@ -1630,10 +1636,14 @@ void test_world_vehicles() {
     const Vec3 start = rider.predicted().position;
     run(3, [&] { rider.set_input({.forward = 1, .yaw = 0}); });
     CHECK((rider.predicted().position - start).length() > 40);
-    // The item again: out, and the bike put away.
+    // The item again: out, and the bike put away. Under the roof: out on
+    // the street, not on the roof (bug report 215).
+    CHECK(rider.predicted().position.z < -25);
     rider.use_item(item.id);
     run(0.3, [&] { rider.set_input({}); });
     CHECK(rider.predicted().vehicle == -1 && rider.vehicles().empty());
+    run(1.5, [&] { rider.set_input({}); });  // (thrown clear at its speed: landed)
+    CHECK(rider.predicted().grounded && rider.predicted().position.y < 0.5);
 }
 
 // A bot by an empty bike gets in and drives it toward the post it wants;
@@ -1858,6 +1868,142 @@ void add_box(MapCollision& out, Vec3 lo, Vec3 hi) {
             out.triangles.push_back(t);
         }
     }
+}
+
+// Bug report 215: a rider getting off a speeder in a street gets out beside
+// it at the street's level, never onto what's over the street (a roof's
+// eaves 4.5 m up: the exit used to take any surface up to 5 m over the
+// vehicle). A wall on one side: out on the other. Walled in both sides: out
+// behind it. On a raised deck by its edge: out onto the deck, not down off
+// it. Boxed in: where it is. A flyer landed in a low hangar: out on the deck.
+void test_vehicle_exit() {
+    const VehicleClass v = bike();  // (yaw 0: facing -z, its left toward -x)
+    const MoveParams body;
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    MoveState state;
+    state.position = {0, v.altitude, 0};
+    state.vehicle = 0;
+    const auto beside = [&](Vec3 out) { return std::hypot(out.x - state.position.x, out.z - state.position.z); };
+    {
+        // Eaves over the street, over it and both sides of it.
+        MapCollision eaves;
+        add_box(eaves, {-10, 4.5, -10}, {10, 4.8, 10});
+        World world(flat);
+        world.add_map_collision(eaves);
+        CHECK(world.ground_at(-1.3, 0, v.altitude + 2.0, 3).height > 4.7);  // (the old exit's reach)
+        const Vec3 out = vehicle_exit(world, state, v, body);
+        CHECK(near(out.y, 0, 1e-6) && near(out.x, -1.3, 1e-6) && beside(out) < 2);
+    }
+    {
+        // A building against its left side, its roof over the street beside it.
+        MapCollision town;
+        add_box(town, {-8, -1, -10}, {-1.0, 4.5, 10});
+        add_box(town, {-8, 4.5, -10}, {3, 4.7, 10});
+        World world(flat);
+        world.add_map_collision(town);
+        const Vec3 out = vehicle_exit(world, state, v, body);
+        CHECK(near(out.y, 0, 1e-6) && near(out.x, 1.3, 1e-6) && near(out.z, 0, 1e-6));
+    }
+    {
+        // An alley: walls both sides of it. Out behind it.
+        MapCollision alley;
+        add_box(alley, {-8, -1, -10}, {-1.0, 4.5, 10});
+        add_box(alley, {1.0, -1, -10}, {8, 4.5, 10});
+        World world(flat);
+        world.add_map_collision(alley);
+        const Vec3 out = vehicle_exit(world, state, v, body);
+        CHECK(near(out.y, 0, 1e-6) && near(out.x, 0, 1e-6) && near(out.z, 0.8 - v.bounds_min.z, 1e-6));
+    }
+    {
+        // A raised deck 3 m up, its edge just off its left side.
+        MapCollision deck;
+        add_box(deck, {-0.9, -1, -20}, {20, 3, 20});
+        World world(flat);
+        world.add_map_collision(deck);
+        MoveState on = state;
+        on.position.y = 3 + v.altitude;
+        const Vec3 out = vehicle_exit(world, on, v, body);
+        CHECK(near(out.y, 3, 1e-6) && near(out.x, 1.3, 1e-6));
+    }
+    {
+        // Boxed in: walls close on every side. Where it is, on its ground.
+        MapCollision box;
+        add_box(box, {-8, -1, -10}, {-1.0, 4.5, 10});
+        add_box(box, {1.0, -1, -10}, {8, 4.5, 10});
+        add_box(box, {-1.0, -1, -10}, {1.0, 4.5, -2.1});
+        add_box(box, {-1.0, -1, 1.6}, {1.0, 4.5, 10});
+        World world(flat);
+        world.add_map_collision(box);
+        const Vec3 out = vehicle_exit(world, state, v, body);
+        CHECK(near(out.x, 0, 1e-9) && near(out.z, 0, 1e-9) && near(out.y, 0, 1e-6));
+    }
+    {
+        // A flyer landed on a hangar's deck (10 m up), its ceiling 4 m over it.
+        VehicleClass ship;
+        ship.kind = VehicleKind::flyer;
+        ship.landed_height = 0.5;
+        ship.bounds_min = {-3, -1, -3};
+        ship.bounds_max = {3, 1.5, 7};
+        MapCollision hangar;
+        add_box(hangar, {-30, 9, -30}, {30, 10, 30});
+        add_box(hangar, {-30, 14, -30}, {30, 14.3, 30});
+        World world(flat);
+        world.add_map_collision(hangar);
+        MoveState landed;
+        landed.position = {0, 10 + ship.landed_height, 0};
+        landed.vehicle = 0;
+        landed.grounded = true;
+        CHECK(world.ground_at(-3.8, 0, landed.position.y + 2.0, 3).height > 14);  // (the old exit's reach)
+        const Vec3 out = vehicle_exit(world, landed, ship, body);
+        CHECK(near(out.y, 10, 1e-6) && near(out.x, -3.8, 1e-6));
+    }
+}
+
+// Bug report 215 where it happened: Mos Eisley's starport, whose roof's
+// eaves overhang the street on its west side (Galaxies 3536-3538, -4799),
+// 4.5-5 m over it. Off a speeder bike anywhere along that street, facing
+// any way, a rider stands at the street's level, beside the bike.
+void test_vehicle_exit_mos_eisley() {
+    if (!std::filesystem::exists("game/imported_assets/terrain/tatooine.r32") ||
+        !std::filesystem::exists("game/vehicles/swg_speeder_bike.ini")) {
+        std::printf("vehicle exit at Mos Eisley: no Tatooine terrain here, skipped\n");
+        return;
+    }
+    const auto world = load_world("game/imported_assets/terrain/tatooine");
+    const VehicleClass bike = load_vehicle_class("game/vehicles/swg_speeder_bike.ini");
+    const MoveParams body;
+    int spots = 0, roofed = 0, on_roof = 0, far = 0;
+    for (double gx = 3532; gx <= 3539; gx += 0.5) {
+        for (double gz = -4806; gz <= -4792; gz += 1) {
+            const double x = -gx, z = gz;  // (game space: Galaxies x mirrored)
+            const double street = world->ground_at(x, z, 5.5, 0.5).height;
+            if (street > 5.7 || world->overlaps_walls({x, street, z}, bike.radius(), bike.height(), bike.walls_step())) {
+                continue;  // (no place for a bike: in the building)
+            }
+            for (int k = 0; k < 16; ++k) {
+                MoveState state;
+                state.position = {x, street + bike.altitude, z};
+                state.yaw = float(k * std::numbers::pi / 8);
+                state.vehicle = 0;
+                state.grounded = true;
+                ++spots;
+                // The old exit (on its left, from 5 m over the bike): on the eaves.
+                const Vec3 left = vehicle_to_world(state.position, state.yaw, {bike.bounds_max.x + 0.8, 0, 0});
+                roofed += world->ground_at(left.x, left.z, state.position.y + 2.0, 3).height > street + 3;
+                const Vec3 out = vehicle_exit(*world, state, bike, body);
+                if (out.y > street + exit_climb) {
+                    if (on_roof++ < 5) {
+                        std::printf("  off at Galaxies (%.1f, %.1f) facing %d/16: on something at %.2f, the street at %.2f\n", gx,
+                                    gz, k, out.y, street);
+                    }
+                }
+                far += std::hypot(out.x - x, out.z - z) > 4;
+            }
+        }
+    }
+    std::printf("vehicle exit at Mos Eisley: %d dismounts, %d the old way onto the eaves, %d now\n", spots, roofed, on_roof);
+    CHECK(spots > 200 && roofed > 20);  // (the spot still is what bug report 215 met)
+    CHECK(on_roof == 0 && far == 0);
 }
 
 // Bug report 95: over a planet, a city battle's capital ship (its
@@ -2125,6 +2271,8 @@ int main() {
     test_killed_from_a_vehicle();
     test_tow_cable();
     test_world_vehicles();
+    test_vehicle_exit();
+    test_vehicle_exit_mos_eisley();
     test_battlefield_vehicle_spawns();
     test_exported_wheels();
     return swbfo::test::finish("vehicle_test");

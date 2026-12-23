@@ -255,4 +255,17 @@ std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double
 // How far a point is from the vehicle's box (0 inside).
 double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle);
 
+// Where a rider getting out of a vehicle (at `state`: its place and heading)
+// stands, feet: beside it on its left, else its right, behind it or ahead of
+// it, the first a body of `body`'s size can walk straight out to and stand
+// in, on ground about as high as what the vehicle's on (at most
+// exit_climb up, exit_drop down); with none of them, where the vehicle is,
+// on that ground. Never on something over that level: a roof's eaves over
+// the street beside a speeder were in reach, so a rider getting off it by
+// Mos Eisley's starport was put on its roof (bug report 215). Over nothing
+// at all (in space), beside it, as it always was.
+inline constexpr double exit_climb = 1.0;
+inline constexpr double exit_drop = 2.0;
+Vec3 vehicle_exit(const World& world, const MoveState& state, const VehicleClass& vehicle, const MoveParams& body);
+
 } // namespace swbfo::core

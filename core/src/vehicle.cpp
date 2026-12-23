@@ -1,6 +1,7 @@
 #include "swbfo/core/vehicle.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <sstream>
@@ -847,6 +848,44 @@ double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleC
     const double dy = std::max({vehicle.bounds_min.y - p.y, 0.0, p.y - vehicle.bounds_max.y});
     const double dz = std::max({vehicle.bounds_min.z - p.z, 0.0, p.z - vehicle.bounds_max.z});
     return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+Vec3 vehicle_exit(const World& world, const MoveState& state, const VehicleClass& vehicle, const MoveParams& body) {
+    const Vec3 at = state.position;
+    const double yaw = state.yaw;
+    // Clear of its body on its left, else its right, behind it, ahead of it.
+    const std::array<Vec3, 4> sides{Vec3{vehicle.bounds_max.x + 0.8, 0, 0}, Vec3{vehicle.bounds_min.x - 0.8, 0, 0},
+                                    Vec3{0, 0, vehicle.bounds_min.z - 0.8}, Vec3{0, 0, vehicle.bounds_max.z + 0.8}};
+    // What it's on, or over (a hover vehicle rides its altitude over it, a
+    // landed flyer its landed height): never anything over it.
+    const World::Ground under = world.ground_at(at.x, at.z, at.y, 0.5);
+    if (under.height <= World::void_height) {
+        // Over nothing at all: beside it, as ever (no wall between).
+        Vec3 out = vehicle_to_world(at, yaw, sides[0]);
+        if (world.raycast(at + Vec3{0, 0.5, 0}, out + Vec3{0, 0.5, 0})) out = vehicle_to_world(at, yaw, sides[1]);
+        out = world.clamp(out);
+        out.y = world.ground_at(out.x, out.z, at.y + 2.0, 3).height;
+        return out;
+    }
+    const double base = under.height;
+    // Walked out to at a body's middle, nothing that stops shots or bodies
+    // (either face: a building's skin, a tree, a rise of the ground) between.
+    const double middle = std::min(1.0, body.height * 0.5);
+    for (const Vec3& side : sides) {
+        Vec3 out = world.clamp(vehicle_to_world(at, yaw, side));
+        if (world.raycast_hit({at.x, base + middle, at.z}, {out.x, base + middle, out.z},
+                              uint8_t(blocks_shots | blocks_characters))) {
+            continue;
+        }
+        // The ground there from a step over the vehicle's own: not a roof
+        // over the street, nor a drop off a ledge (a bridge's, a deck's).
+        const World::Ground ground = world.ground_at(out.x, out.z, base, exit_climb);
+        if (ground.height > base + exit_climb || ground.height < base - exit_drop) continue;
+        out.y = ground.height;
+        if (world.overlaps_walls(out, body.radius, body.height, body.step_up)) continue;
+        return out;
+    }
+    return {at.x, base, at.z};
 }
 
 bool towable(const VehicleClass& vehicle) {
