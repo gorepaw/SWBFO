@@ -38,7 +38,7 @@ func _init() -> void:
 	var model: Node3D = document.generate_scene(state)
 	root.add_child(model)
 	_soldier = Soldier.new(model)
-	_ids = Soldier.props().keys()
+	_ids = Soldier.props().keys().filter(func(id: String) -> bool: return not Soldier.props()[id].get("worn", false))  # (back props: pose_back.gd)
 
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR

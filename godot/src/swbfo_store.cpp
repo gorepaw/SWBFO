@@ -1188,6 +1188,8 @@ godot::String SwbfoCharacterStore::worn_models(const godot::String& species, con
             into[to_std(keys[i])] = uint64_t(int64_t(ids[keys[i]]));
         }
     }
+    // Its tactical: a jetpack takes the back (resolve_worn_models).
+    cl.secondary_id = loadout.has("secondary_id") ? uint64_t(int64_t(loadout["secondary_id"])) : 0;
     std::vector<core::ItemInstance> inv;
     inv.reserve(size_t(items.size()));
     for (int i = 0; i < items.size(); ++i) {

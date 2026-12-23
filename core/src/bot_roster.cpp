@@ -372,9 +372,7 @@ RosterDef parse_bot_roster(std::string_view text, std::string_view where) {
 bool bot_uses_secondary(const ItemDef& def) {
     return def.archetype == WeaponArchetype::grenade || def.archetype == WeaponArchetype::placed ||
            def.archetype == WeaponArchetype::utility ||
-           (def.archetype == WeaponArchetype::gadget &&
-            (def.gadget == "repair" || def.gadget == "jetpack" || def.gadget == "hero_jetpack" ||
-             def.gadget == "dark_jumppack"));
+           (def.archetype == WeaponArchetype::gadget && def.gadget == "repair") || is_jetpack(def);
 }
 
 std::vector<std::string> check_bot_roster(const RosterDef& def, const ItemCatalog* catalog) {
@@ -658,8 +656,12 @@ BotLoadouts build_bot_loadouts(const BotProfileEntry& bot, const ItemCatalog* ca
         built.unified_standard_ammo = -1;
         built.unified_heavy_ammo = -1;
         std::string worn = resolve_worn_models(*catalog, cl, inv, bot.species, bot.gender);
-        // Nothing worn at all: its plain clothes, as a player's.
-        if (worn.empty()) worn = plain_clothes(*catalog, bot.species, bot.gender);
+        // Nothing worn at all (a jetpack's model on its back aside): its
+        // plain clothes, as a player's.
+        if (worn.empty() || worn.starts_with("prop:")) {
+            const std::string plain = plain_clothes(*catalog, bot.species, bot.gender);
+            worn = plain.empty() ? worn : worn.empty() ? plain : plain + "," + worn;
+        }
         out.loadouts.push_back(std::move(built));
         out.worn.push_back(std::move(worn));
     }

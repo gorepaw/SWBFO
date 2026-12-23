@@ -489,6 +489,63 @@ int main() {
     CHECK(resolve_worn_models(worn_cat, scl, winv, Species::human, Gender::male) ==
           "override:characters/droid/droid.gltf?index_texture_1=3&index_color_1=7&index_color_1=2");
 
+    // A jetpack in the tactical slot takes the back: the back slot's piece,
+    // gear's or the override's, isn't shown, and a jetpack's Back prop (the
+    // Mandalorian jetpack's model) is, last; any other tactical leaves it.
+    {
+        const std::filesystem::path ini = "swbfo_worn_jetpack_catalog.ini";
+        {
+            std::ofstream out(ini);
+            out << "[item]\nId = pack\nKind = clothing\nSlot = back\nModel = clothing/pack_{g}.gltf\n"
+                << "[item]\nId = pack2\nKind = clothing\nSlot = back\nModel = clothing/pack2_{g}.gltf\n"
+                << "[item]\nId = shirt\nKind = clothing\nSlot = chest\nModel = clothing/shirt_{g}.gltf\n"
+                << "[item]\nId = trooper_pack\nKind = weapon\nArchetype = gadget\nGadget = jetpack\nModel = none\n"
+                << "[item]\nId = mando_pack\nKind = weapon\nArchetype = gadget\nGadget = hero_jetpack\n"
+                << "Back = jetpack_mandalorian\nModel = none\n"
+                << "[item]\nId = cutter\nKind = weapon\nArchetype = gadget\nGadget = repair\nModel = none\n";
+        }
+        ItemCatalog cat;
+        cat.load(ini);
+        std::filesystem::remove(ini);
+        CHECK(is_jetpack(*cat.find("trooper_pack")) && is_jetpack(*cat.find("mando_pack")) &&
+              !is_jetpack(*cat.find("cutter")) && !is_jetpack(*cat.find("pack")));
+        CHECK(cat.find("mando_pack")->back_prop == "jetpack_mandalorian" && cat.find("trooper_pack")->back_prop.empty());
+        const std::vector<ItemInstance> inv{{1, 1, "pack", ItemGrade::standard, "", "{}"},
+                                            {2, 1, "pack2", ItemGrade::standard, "", "{}"},
+                                            {3, 1, "shirt", ItemGrade::standard, "", "{}"},
+                                            {4, 1, "trooper_pack", ItemGrade::standard, "", "{}"},
+                                            {5, 1, "mando_pack", ItemGrade::standard, "", "{}"},
+                                            {6, 1, "cutter", ItemGrade::standard, "", "{}"}};
+        CharacterLoadout cl;
+        cl.gear_ids = {{"chest", 3}, {"back", 1}};
+        cl.secondary_id = 6;  // a fusion cutter: the backpack shows
+        CHECK(resolve_worn_models(cat, cl, inv, Species::human, Gender::male) ==
+              "clothing/pack_m.gltf,clothing/shirt_m.gltf");
+        cl.secondary_id = 4;  // the jet trooper's: no backpack, and no model of its own
+        CHECK(resolve_worn_models(cat, cl, inv, Species::human, Gender::male) == "clothing/shirt_m.gltf");
+        cl.appearance_ids["back"] = 2;  // nor the override's
+        cl.secondary_id = 5;  // the Mandalorian's model instead
+        CHECK(resolve_worn_models(cat, cl, inv, Species::human, Gender::female) ==
+              "clothing/shirt_f.gltf,prop:jetpack_mandalorian");
+        CharacterLoadout bare;
+        bare.secondary_id = 5;
+        CHECK(resolve_worn_models(cat, bare, inv, Species::human, Gender::male) == "prop:jetpack_mandalorian");
+        // Back is a jetpack's.
+        {
+            std::ofstream out(ini);
+            out << "[item]\nId = cutter\nKind = weapon\nArchetype = gadget\nGadget = repair\nBack = x\nModel = none\n";
+        }
+        bool refused = false;
+        try {
+            ItemCatalog bad;
+            bad.load(ini);
+        } catch (const std::exception&) {
+            refused = true;
+        }
+        std::filesystem::remove(ini);
+        CHECK(refused);
+    }
+
     // Reputation standing helpers + opposing faction calculation
     CHECK(normalize_faction("CIS") == "separatists" && normalize_faction("Imperial") == "empire");
     CHECK(opposing_faction("rebellion") == "empire" && opposing_faction("republic") == "separatists");

@@ -326,7 +326,7 @@ static func set_first_person(character: Dictionary, enabled: bool) -> void:
 	if character.has("soldier") and character["soldier"] != null:
 		(character["soldier"] as Soldier).first_person = enabled
 	var helmets: Array = character.get("helmet_nodes", [])
-	for h: Variant in helmets:
+	for h: Variant in helmets + (character.get("back_prop_meshes", []) as Array):
 		if h is Node3D and is_instance_valid(h):
 			(h as Node3D).visible = not enabled
 	var hair: Variant = character.get("hair", null)
@@ -349,11 +349,16 @@ static func set_worn_models(character: Dictionary, worn_csv: String) -> void:
 		(old_holder as Node).queue_free()
 	character["worn_holder"] = null
 	character["helmet_nodes"] = []
+	character["back_prop_meshes"] = []
 
 	var paths: PackedStringArray = PackedStringArray() if worn_csv.begins_with("override:") else worn_csv.split(",", false)
+	# A jetpack's model on the back ("prop:<id>": core resolve_worn_models,
+	# held_props.ini's back props), apart from what's worn.
+	var back_props := split_back_props(paths)
+	paths = back_props[0]
 	var sp_id := str(character.get("species", ""))
 	_set_wookiee_fur_hidden(model as Node3D, sp_id == "wookiee" and not paths.is_empty())
-	if paths.is_empty():
+	if paths.is_empty() and (back_props[1] as Array).is_empty():
 		var hair: Variant = character.get("hair", null)
 		var fp := character.has("soldier") and character["soldier"] != null and (character["soldier"] as Soldier).first_person
 		if hair is Node3D and is_instance_valid(hair):
@@ -435,6 +440,15 @@ static func set_worn_models(character: Dictionary, worn_csv: String) -> void:
 				mi.visible = not fp
 				helmets.append(mi)
 		scene.queue_free()
+	# (Its meshes hidden in first person, as a helmet is: its flame shows.)
+	var back_meshes: Array = []
+	for id: String in back_props[1]:
+		var back := Soldier.attach_back_prop(id, skeleton, holder)
+		if back != null:
+			for m: Node in back.find_children("*", "MeshInstance3D", true, false):
+				(m as MeshInstance3D).visible = not fp
+				back_meshes.append(m)
+	character["back_prop_meshes"] = back_meshes
 
 	character["helmet_nodes"] = helmets
 	var hair: Variant = character.get("hair", null)
@@ -442,6 +456,19 @@ static func set_worn_models(character: Dictionary, worn_csv: String) -> void:
 		(hair as Node3D).visible = not fp and helmets.is_empty()
 	# What's worn hides what it covers (a hair style under a helmet, nothing).
 	SwgOcclusion.apply(model as Node3D, [hair] if not helmets.is_empty() else [])
+
+
+# A worn list's models and its back props ("prop:<id>"): [models, ids].
+static func split_back_props(paths: PackedStringArray) -> Array:
+	var models := PackedStringArray()
+	var ids: Array[String] = []
+	for raw: String in paths:
+		var path := raw.strip_edges()
+		if path.begins_with("prop:"):
+			ids.append(path.substr(5))
+		else:
+			models.append(raw)
+	return [models, ids]
 
 
 static func _set_wookiee_fur_hidden(model: Node3D, hidden: bool) -> void:

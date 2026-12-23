@@ -1411,6 +1411,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         for (const WeaponKnob& k : knobs) def.*k.field = s.number(k.key, k.neutral);  // (weapon_knobs)
         def.trap_shots = std::max(0, int(s.number("TrapShots", 0)));
         def.gadget = s.get("Gadget").value_or("");
+        def.back_prop = s.get("Back").value_or("");
+        if (!def.back_prop.empty() && !is_jetpack(def)) {
+            throw std::runtime_error(where + " (" + def.id + "): Back is a jetpack's (Gadget = jetpack, hero_jetpack or dark_jumppack)");
+        }
         if (def.kind == ItemKind::weapon && def.archetype == WeaponArchetype::gadget &&
             gadget_weapon(def.gadget).name.empty()) {
             throw std::runtime_error(where + " (" + def.id + "): a gadget needs Gadget = detpack, timebomb, turret, "
@@ -2819,6 +2823,11 @@ std::string substitute_gender(std::string path, Gender gender) {
 
 } // namespace
 
+bool is_jetpack(const ItemDef& def) {
+    return def.kind == ItemKind::weapon && def.archetype == WeaponArchetype::gadget &&
+           (def.gadget == "jetpack" || def.gadget == "hero_jetpack" || def.gadget == "dark_jumppack");
+}
+
 std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoadout& cl,
                                 std::span<const ItemInstance> inventory, Species species, Gender gender) {
     // A layer's worn things by slot: only what fits there (a mount's model is
@@ -2869,6 +2878,16 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
 
     std::map<std::string, Worn> shown = gear;
     for (const auto& [slot, worn] : look) shown[slot] = worn;
+    // A jetpack in the tactical slot takes the back: nothing else shows there.
+    const ItemDef* jetpack = nullptr;
+    if (cl.secondary_id != 0) {
+        for (const ItemInstance& inst : inventory) {
+            if (inst.id != cl.secondary_id) continue;
+            if (const ItemDef* def = catalog.find(inst.def_id); def != nullptr && is_jetpack(*def)) jetpack = def;
+            break;
+        }
+    }
+    if (jetpack != nullptr) shown.erase(std::string(back_slot));
     // Whether the body shows a piece: any where it shows the slot; one cut for
     // this species (a Wookiee's own shirt) anywhere.
     const auto body_shows = [&](const ItemDef& def, const std::string& slot) {
@@ -2897,6 +2916,9 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
             if (!out.empty()) out += ',';
             out += paint.empty() ? model : model + "?" + paint;
         }
+    }
+    if (jetpack != nullptr && !jetpack->back_prop.empty()) {
+        out += (out.empty() ? "prop:" : ",prop:") + jetpack->back_prop;
     }
     return out;
 }

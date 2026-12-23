@@ -412,7 +412,7 @@ const JET_ON := "rep_weap_jetpack_turnon"
 const JET_OFF := "rep_weap_jetpack_turnoff"
 const JET_AT := Vector3(0.0, 1.15, -0.22)  # on its back (the model faces +Z)
 var _jetting := false
-var _jet_flame: Node3D = null
+var _jet_flames: Array[Node3D] = []
 var _jet_engine := {}
 # A city battle's spectator (bug report 56; game_session draws it a ghost):
 # its lightsaber's sounds quiet too.
@@ -2001,25 +2001,35 @@ func _jetpack(state: Dictionary) -> void:
 			_sound_here(JET_ON)
 			_jet_engine = audio.start_engine(JET_ENGINE, model)
 		if effects != null:
-			var anchor := model.get_node_or_null(^"Jetpack") as Node3D
-			if anchor == null:
-				anchor = Node3D.new()
-				anchor.name = "Jetpack"
-				anchor.position = JET_AT
-				anchor.rotation = Vector3(PI, 0.0, 0.0)  # (its emitters' up: down, behind it)
-				model.add_child(anchor)
-			if ghost:
-				anchor.set_meta("ghost", true)
-			_jet_flame = effects.attach_trail(anchor, JET_EFFECT)
+			# Its back prop's jets (a Mandalorian jetpack's), else a point on its back.
+			var anchors: Array[Node3D] = []
+			for jet: Node in model.find_children("JetFlame*", "Node3D", true, false):
+				anchors.append(jet as Node3D)
+			if anchors.is_empty():
+				var anchor := model.get_node_or_null(^"Jetpack") as Node3D
+				if anchor == null:
+					anchor = Node3D.new()
+					anchor.name = "Jetpack"
+					anchor.position = JET_AT
+					anchor.rotation = Vector3(PI, 0.0, 0.0)  # (its emitters' up: down, behind it)
+					model.add_child(anchor)
+				anchors.append(anchor)
+			for anchor: Node3D in anchors:
+				if ghost:
+					anchor.set_meta("ghost", true)
+				var flame: Node3D = effects.attach_trail(anchor, JET_EFFECT)
+				if flame != null:
+					_jet_flames.append(flame)
 	else:
 		if audio != null:
 			_sound_here(JET_OFF)
 			if not _jet_engine.is_empty():
 				audio.stop_engine(_jet_engine)
 		_jet_engine = {}
-		if effects != null and _jet_flame != null and is_instance_valid(_jet_flame):
-			effects.detach_trail(_jet_flame)
-		_jet_flame = null
+		for flame: Node3D in _jet_flames:
+			if effects != null and is_instance_valid(flame):
+				effects.detach_trail(flame)
+		_jet_flames.clear()
 
 
 func _sound_here(sound: String) -> void:
@@ -2466,7 +2476,7 @@ func _show_instrument(id: String) -> void:
 
 # A glTF model's scene, loaded the first time (null: not exported), kept to
 # duplicate.
-func _model_template(full: String) -> Node3D:
+static func _model_template(full: String) -> Node3D:
 	if not _weapon_models.has(full):
 		_weapon_models[full] = null
 		if FileAccess.file_exists(full):
@@ -2477,7 +2487,8 @@ func _model_template(full: String) -> Node3D:
 	return _weapon_models[full]
 
 
-# The held props (held_props.ini): Id -> {"path", "turn": Basis, "bone", "scanner", "clip"}.
+# The held props (held_props.ini): Id -> {"path", "turn": Basis, "bone", "scanner", "clip"}; a
+# back prop's (Bone) also "worn": true, "offset": Vector3 and "flames": its jets' points.
 static var _props := {}
 
 
@@ -2502,12 +2513,58 @@ static func props() -> Dictionary:
 					current["clip"] = value
 				elif key == "Hand":
 					current["bone"] = "hold_l" if value == "left" else "hold_r"
+				elif key == "Bone":
+					current["bone"] = value
+					current["worn"] = true
+				elif key == "Offset":
+					var o := value.split_floats(" ", false)
+					if o.size() == 3:
+						current["offset"] = Vector3(o[0], o[1], o[2])
+				elif key == "Flame":
+					var flames: Array = []
+					for point: String in value.split("|", false):
+						var f := point.split_floats(" ", false)
+						if f.size() == 3:
+							flames.append(Vector3(f[0], f[1], f[2]))
+					current["flames"] = flames
 				elif key == "Turn":
 					var d := value.split_floats(" ", false)
 					if d.size() == 3:
 						current["turn"] = Basis.from_euler(Vector3(deg_to_rad(d[0]), deg_to_rad(d[1]),
 								deg_to_rad(d[2])))
 	return _props
+
+
+# A back prop (held_props.ini, Bone: a jetpack's model) on `skeleton`, under
+# `holder` (freed with it), on its bone, turned by its Turn and moved by its
+# Offset (in its own space, after the Turn), with a
+# "JetFlame" node at each of its Flame points (the jetpack flame's, its
+# emitters' up turned down the pack). Null if there's no such prop, model or
+# bone.
+static func attach_back_prop(id: String, skeleton: Skeleton3D, holder: Node3D) -> Node3D:
+	var info: Dictionary = props().get(id, {})
+	if info.is_empty() or not bool(info.get("worn", false)) or skeleton == null:
+		return null
+	var template := _model_template(str(info["path"]))
+	if template == null or skeleton.find_bone(str(info["bone"])) < 0:
+		return null
+	var attachment := BoneAttachment3D.new()
+	attachment.name = "Back_" + id
+	holder.add_child(attachment)
+	attachment.use_external_skeleton = true
+	attachment.external_skeleton = attachment.get_path_to(skeleton)
+	attachment.bone_name = str(info["bone"])
+	var prop := template.duplicate() as Node3D
+	prop.name = id
+	attachment.add_child(prop)
+	prop.transform = Transform3D(info["turn"], (info["turn"] as Basis) * (info.get("offset", Vector3.ZERO) as Vector3))
+	for point: Vector3 in info.get("flames", []):
+		var flame := Node3D.new()
+		flame.name = "JetFlame"
+		flame.position = point
+		flame.rotation = Vector3(PI, 0.0, 0.0)  # (its emitters' up: down the pack)
+		prop.add_child(flame, true)
+	return attachment
 
 
 # The prop held for the scanner's state (0: away; else 1 + its mode,

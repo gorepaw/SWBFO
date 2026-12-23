@@ -438,6 +438,11 @@ struct ItemDef {
     // A gadget (Archetype = gadget): which of Battlefront II's it is
     // (`Gadget`, gadget_kinds: gadget_weapon), Carried a life (0: its own).
     std::string gadget;
+    // A jetpack's model on the back while it's the tactical (`Back`: a held
+    // prop's Id, game/items/held_props.ini, on its Bone): resolve_worn_models
+    // shows it in place of the back slot's. "": none (Battlefront's packs are
+    // their class bodies').
+    std::string back_prop;
     double velocity_mult = 1.0;  // >1 faster bolts (over the same reach)
     double headshot_mult = 1.0;  // times the base headshot multiplier
     double crit_chance = 0.0;    // added to the weapon's (0: none)
@@ -1006,6 +1011,10 @@ private:
 bool dye_allowed(const ItemCatalog& catalog, const ItemDef& piece, std::string_view dye,
                  std::span<const std::string> learned, const DyeColor** refused = nullptr);
 
+// A jetpack (Archetype = gadget, Gadget = jetpack, hero_jetpack or
+// dark_jumppack): in the tactical slot, it's what shows on the back.
+bool is_jetpack(const ItemDef& def);
+
 // The models a loadout shows (comma-separated, game/imported_assets/-relative;
 // "override:<path>" for a bodysuit): its gear's worn slots, each shown as
 // what its cosmetic override has there instead, if anything; or the
@@ -1016,7 +1025,10 @@ bool dye_allowed(const ItemCatalog& catalog, const ItemDef& piece, std::string_v
 // its paint as a query ("armor/katarn/chest_m.gltf?index_color_1=1&..."): its
 // own scheme, else its "neutral" one; then its dye, if it's dyed; a bodysuit's
 // too ("override:characters/swg_battle_droid/swg_battle_droid.gltf?index_texture_1=3&...").
-// What a shown robe covers (its legs) isn't drawn.
+// What a shown robe covers (its legs) isn't drawn. A jetpack in its tactical
+// slot (is_jetpack) takes the back: the back slot's piece, gear's or the
+// override's, isn't shown, and the jetpack's Back prop is, as "prop:<id>"
+// (last). A bodysuit shows alone still.
 std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoadout& cl,
                                 std::span<const ItemInstance> inventory, Species species, Gender gender);
 

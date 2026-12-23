@@ -187,6 +187,10 @@ func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle
 	if model == null or _skeleton == null:
 		return
 	_play_idle(weapon_model, anim_set)  # (bug reports 74, 176: held as the soldier holds it)
+	# A jetpack's model on the back ("prop:<id>"), apart from what's worn.
+	var split := PlayerAppearance.split_back_props(PackedStringArray(worn_paths.map(func(p: Variant) -> String: return str(p))))
+	worn_paths = Array(split[0])
+	var back_ids: Array = split[1]
 
 	var sp_id := str(species_meta.get("species", "human"))
 	var has_helmet := false
@@ -271,6 +275,14 @@ func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle
 						if body_blends.has(bname):
 							mi.set_blend_shape_value(i, float(body_blends[bname]))
 			scene.queue_free()
+
+	if not back_ids.is_empty():
+		if worn_node == null:
+			worn_node = Node3D.new()
+			worn_node.name = "StageWorn"
+			_skeleton.add_child(worn_node)
+		for id: String in back_ids:
+			PlayerAppearance.Soldier.attach_back_prop(id, _skeleton, worn_node)
 
 	if hair_node != null and is_instance_valid(hair_node):
 		hair_node.visible = not has_helmet
