@@ -510,9 +510,13 @@ size_t export_ui_skin(TreLibrary& library, const std::filesystem::path& out_dir,
             std::format("{{\"line_height\": {}, \"pages\": [{}], \"glyphs\": [{}]}}", line, page_list, glyphs);
     }
 
-    // Textures only Galaxies' HUD layouts use (not a style): the skin's
-    // open-world HUD draws them (game/ui/swg_skin.gd: the radar's ring).
-    for (const char* hud : {"ui_radar_2"}) {
+    // Textures only Galaxies' HUD layouts and screens use (not a style):
+    // the skin draws them (game/ui/swg_skin.gd): the radar's ring, and the
+    // planetary map's pictures of the ground planets (the world map zoomed
+    // out).
+    for (const char* hud : {"ui_radar_2", "ui_map_corellia", "ui_map_dantooine", "ui_map_dathomir", "ui_map_endor",
+                            "ui_map_lok", "ui_map_naboo", "ui_map_rori", "ui_map_talus", "ui_map_tatooine",
+                            "ui_map_yavin4"}) {
         export_texture(library, hud, hud, out_dir, textures, log);
     }
 

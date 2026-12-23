@@ -68,6 +68,11 @@ func _check_names(skin: RefCounted) -> void:
 	for kind: String in ["soldier", "giver", "terminal", "waypoint", "friend"]:
 		var blip: Array = skin.radar_blip(kind, 64.0)
 		_check(not blip.is_empty() and (blip[2] as Vector2).x > 0.0, "the radar's %s blip is there (ui_rebel_final)" % kind)
+	for planet: String in SwgSkin.PLANET_MAPS:
+		_check(skin.planet_map("Somewhere, " + planet.capitalize()) != null,
+				"Galaxies' planetary map of %s is exported (ui_map_%s)" % [planet, planet])
+	_check(skin.planet_map("Mos Eisley, Tatooine") == skin.planet_map("Tatooine")
+			and skin.planet_map("Dungeon1") == null, "a planet's map by the map's title's end; none for a dungeon")
 	for yell: bool in [false, true]:
 		var bubble: Array = SwgSkin.BUBBLES[yell]
 		_check(skin.has_style(bubble[0]) and skin.image_atlas(bubble[1]) != null,

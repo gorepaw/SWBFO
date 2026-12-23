@@ -818,7 +818,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 13, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 7, "swgtool": 1,
-                   "swgtool export-city": 18, "swgtool export-ui-skin": 2, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 18, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 4, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole
@@ -868,6 +868,8 @@ def implicit_inputs(command):
 
 # swgtool export-ui-skin 2: Galaxies' radar ring (ui_radar_2) for the UI skin's
 # open-world HUD.
+# swgtool export-ui-skin 3: Galaxies' planetary map pictures (ui_map_*) for
+# the UI skin's world map, zoomed out.
 
 def step_key(argv, copy):
     """A recipe step's key: its command, its tool's export version, and the

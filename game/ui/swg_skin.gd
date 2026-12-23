@@ -315,6 +315,27 @@ func draw_ham_bar(canvas: CanvasItem, rect: Rect2, kind: String, fraction: float
 				Color(1, 1, 1, 0.3), scale)
 
 
+# Galaxies' planetary map pictures (ui_map_<planet>: its planetary map
+# screen's), each all of a ground planet, 16384 m across round its middle,
+# north up and east right as the world map draws (checked against our
+# terrain: their edges line up unturned, unscaled, centred): by the planet's
+# name as the end of the map's title says it ("Mos Eisley, Tatooine").
+const PLANET_MAPS := ["corellia", "dantooine", "dathomir", "endor", "lok", "naboo", "rori", "talus", "tatooine",
+		"yavin4"]
+const PLANET_MAP_EXTENT := 16384.0
+
+
+func planet_map(title: String) -> Texture2D:
+	var key := ""
+	for c: String in title.to_lower():
+		if (c >= "a" and c <= "z") or (c >= "0" and c <= "9"):
+			key += c
+	for planet: String in PLANET_MAPS:
+		if key.ends_with(planet):
+			return _texture(str(get_meta("dir")), "ui_map_" + planet)
+	return null
+
+
 # Galaxies' radar blips (ui_ground_hud_radar's own images.blips, cut from
 # ui_rebel_final), by our markers' kinds: [cut, its longest side in
 # Galaxies' radar pixels (its map was 128 across)]. People are its dot,

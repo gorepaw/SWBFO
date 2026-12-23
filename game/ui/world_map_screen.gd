@@ -29,6 +29,7 @@ extends "res://ui/bf2_screen.gd"
 
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const GalaxyControl = preload("res://ui/galaxy_control.gd")
+const SwgSkin = preload("res://ui/swg_skin.gd")
 
 signal closed
 signal own_waypoint_changed(waypoint: Dictionary)  # {position, name}, or {} when cleared
@@ -241,8 +242,16 @@ func _paint() -> void:
 		# The planet's ground preview: north up, its columns run west to east
 		# (Galaxies' +x), so as it is puts east on the right. Zoomed in on it,
 		# the part in view.
-		var center := _planet_center()
-		_draw_part(planet["texture"], Vector3(center.x, 0.0, center.y), _planet_extent(), view, map_rect)
+		# In the Galaxies skin, all of the planet is Galaxies' own planetary
+		# map of it (centred on the planet's middle), where there's one. Not
+		# zoomed in on it: its 1024 pixels' compression shows at 3 km.
+		var skin: Variant = art.skin()
+		var galaxies_map: Texture2D = skin.planet_map(title) if skin != null and _whole_planet() else null
+		if galaxies_map != null:
+			_draw_part(galaxies_map, Vector3.ZERO, SwgSkin.PLANET_MAP_EXTENT, view, map_rect)
+		else:
+			var center := _planet_center()
+			_draw_part(planet["texture"], Vector3(center.x, 0.0, center.y), _planet_extent(), view, map_rect)
 	elif _picture != null:
 		# Where the picture's ground falls in the view (dragged, or rendered at
 		# another zoom), the part inside the map drawn (a new one's on its way).
