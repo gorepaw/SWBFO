@@ -3312,6 +3312,42 @@ void test_other_planets_quests() {
         const QuestEffects reported = book.on_talk(moved, "Steward Aren Velis", [](const std::string&) { return 0; });
         CHECK(reported.changed && moved.size() == 1 && moved[0].done);
     }
+    // The other planets' welcome quests lost theirs too (the owner,
+    // 2026-12-24: every planet's but Mos Eisley's Getting Started ones). Each
+    // had the perk step second to last, so the report back is the last step
+    // and a saved index past the new end is fitted onto it.
+    {
+        struct Welcome {
+            const char* id;
+            const char* npc;
+            size_t steps;
+        };
+        const Welcome welcomes[] = {
+            {"cor_arrival", "Sergeant Teva Ardane", 4},
+            {"dantooine_arrival", "Lieutenant Odan Vessk", 4},
+            {"dath_arrival", "Administrator Tevar Quill", 4},
+            {"endor_arrival", "Quartermaster Dessa Rook", 4},
+            {"lok_welcome", "Tobin Rask", 4},
+            {"rori_arrival", "Dispatcher Orra Vell", 4},
+            {"rori_restuss_arrival", "Marshal Ila Brandt", 4},
+            {"dearic_arrival", "Marshal Teran Vale", 4},
+            {"yavin4_mining_arrival", "Foreman Dessa Korr", 4},
+        };
+        for (const Welcome& w : welcomes) {
+            const QuestDef* def = book.find(w.id);
+            CHECK(def != nullptr);
+            if (def == nullptr || def->steps.empty()) continue;
+            CHECK(std::none_of(def->steps.begin(), def->steps.end(), [](const QuestStep& s) {
+                return s.kind == QuestStepKind::event && s.target == "learn";
+            }));
+            CHECK(def->steps.back().kind == QuestStepKind::talk_to);
+            CHECK(def->summary.find("trainer") == std::string::npos);
+            CHECK(def->steps.size() == w.steps && def->steps.back().npc == w.npc);
+            std::vector<QuestProgress> past = {{w.id, static_cast<int>(def->steps.size()), 0, false}};
+            CHECK(book.fit_saved(past));
+            CHECK(past[0].step == static_cast<int>(def->steps.size()) - 1 && !past[0].done);
+        }
+    }
     CHECK(std::none_of(book.quests().begin(), book.quests().end(),
                        [](const QuestDef& def) { return def.id == "gs_offworld"; }));
     const std::vector<std::string> givers = book.givers();
