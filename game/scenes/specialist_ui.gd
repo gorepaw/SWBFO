@@ -68,6 +68,9 @@ var prompt_up := false  # the hub's "Press E to ..." bar is showing: "Performing
 # not drawn), the hints going over them. AbilityBar.scanning.
 var scanning := false
 var scanner_top := 0.0
+# The player's status stack at the bottom left (BattleUI.status_stack: pixels; empty: none): the
+# companions' frames stand over it (bug report 256).
+var status_stack := Rect2()
 var _datapad: DatapadScreen
 var _bazaar: BazaarScreen
 var _field: FieldEffectsScript
@@ -371,20 +374,19 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	_bar.prompt_up = prompt_up
 	_bar.scanning = scanning
 	_bar.cover_top = scanner_top
-	# The fielded companion: its health from the snapshot.
+	_bar.status_stack = status_stack
+	# The fielded companions (two with The Pack or a Droid Commander): each's health from the snapshot.
 	var companion := {}
+	var companion2 := {}
 	var pet := int(_spec.get("companion_entity", 0))
 	if pet != 0:
-		for r: Dictionary in ClientLists.of(client, &"get_remotes"):
-			if int(r["id"]) == pet:
-				var name := ""
-				for c: Dictionary in _spec.get("companions", []):
-					if int(c["id"]) == int(_spec.get("active_companion", 0)):
-						name = str(c.get("name", ""))
-				companion = {"name": name if name != "" else str(r.get("name", "Companion")),
-						"health": float(r.get("health", 0.0)), "max_health": float(r.get("max_health", 1.0)),
-						"mode": "%s  (%s: command, %s: store)" % [MODE_NAMES[clampi(int(_spec.get("companion_mode", 0)), 0, 2)],
-								_key_name("companion_command"), _key_name("companion_summon")]}
+		companion = _pet_frame(client, pet, int(_spec.get("active_companion", 0)))
+		var second := int(_spec.get("second_entity", 0))
+		if second != 0:
+			companion2 = _pet_frame(client, second, int(_spec.get("second_companion", 0)))
+		if companion.is_empty():
+			companion = companion2
+			companion2 = {}
 	elif float(_spec.get("companion_cooldown", 0.0)) > 0:
 		# (Bug report 66: only while time is left. The last snapshot's wait runs
 		# out here before the next one comes, and an empty frame was left.)
@@ -392,6 +394,7 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 		if left > 0.0:
 			companion = {"name": "", "cooldown": left}
 	_bar.companion = companion
+	_bar.companion2 = companion2
 	var channel := str(_spec.get("channel", ""))
 	if channel != "":
 		var left := maxf(0.0, float(_spec.get("channel_remaining", 0.0)) - (_clock - _synced_at))
@@ -437,6 +440,23 @@ func pet_rect() -> Rect2:
 	if _bar == null or not _bar.is_visible_in_tree() or _bar.companion.is_empty():
 		return Rect2()
 	return _bar.pet_rect
+
+
+# A companion's frame: its name, health and what it's doing, from the remotes (`entity`) and its
+# record (`record`, for its given name); empty when it isn't in the snapshot.
+func _pet_frame(client: Object, entity: int, record: int) -> Dictionary:
+	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
+		if int(r["id"]) != entity:
+			continue
+		var name := ""
+		for c: Dictionary in _spec.get("companions", []):
+			if int(c["id"]) == record:
+				name = str(c.get("name", ""))
+		return {"name": name if name != "" else str(r.get("name", "Companion")),
+				"health": float(r.get("health", 0.0)), "max_health": float(r.get("max_health", 1.0)),
+				"mode": "%s  (%s: command, %s: store)" % [MODE_NAMES[clampi(int(_spec.get("companion_mode", 0)), 0, 2)],
+						_key_name("companion_command"), _key_name("companion_summon")]}
+	return {}
 
 
 func _key_name(action: String) -> String:

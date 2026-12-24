@@ -647,6 +647,12 @@ func add_feed_line(line: String) -> void:
 		_feed_lines.remove_at(0)
 
 
+# The player's status stack at the bottom left as drawn (Bf2Hud.stat_stack), pixels; empty without
+# one: where the companions' frames stand over it (bug report 256).
+func status_stack() -> Rect2:
+	return _bf2_hud.stat_stack() if _bf2_hud != null and _bf2_hud.visible else Rect2()
+
+
 func set_scope_visible(vis: bool, weapon_name: String, range_m := -1.0) -> void:
 	if _scope != null:
 		_scope.visible = vis

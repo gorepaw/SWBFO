@@ -23,9 +23,10 @@ const PAINTED := 35.0  # a Galaxies icon's side (units): most of the slot, as in
 # 166 units in, at 16:9 and 4:3 alike: a clear gap past it).
 # The frame every HUD panel is drawn in (the loadout box, the quest tracker): see-through, no fill under it.
 const PANEL_STYLE := "border_3_pieces"
-const PET_W := 160.0
-const PET_LEFT := 190.0
-const PET_GAP := 10.0
+const PET_W := 160.0   # (a frame's width where there's no health bar to match)
+const PET_LEFT := 14.0  # ... and where it starts
+const PET_GAP := 4.0    # between stacked frames
+const PET_CLEAR := 6.0  # over the weapon names
 # ... and while the resource scanner is out (bug report 149): smaller, its
 # name and health only, at PET_LEFT on the bottom, so the scanner's panels
 # can sit low beside it.
@@ -60,6 +61,10 @@ var slots: Array = []
 var ally_mark := {}
 var effects: Array = []      # [{name, remaining, debuff, id, flags, modifiers, heal_per_second, damage_per_second, damage_type}]
 var companion := {}          # {name, health, max_health, mode, cooldown}; empty: none
+var companion2 := {}         # a second, stacked over it (The Pack, a Droid Commander); empty: none
+# Where the player's own status stack is (Bf2Hud.stat_stack, pixels: the health bar's x and width, from the top
+# of the weapon names to its bottom); the companions' frames stand over it. Empty: no HUD, bottom left.
+var status_stack := Rect2()
 var channel := {}            # {name, progress (0..1)}; empty: none
 var hint := ""               # e.g. "Aim at an ally: Z heals" (the last ability used, or a target prompt)
 var performing := false
@@ -71,7 +76,8 @@ var prompt_up := false       # the hub's "Press E to ..." bar (hub_hud's tooltip
 # bar, which then sits just above them).
 var scanning := false
 var cover_top := 0.0
-var pet_rect := Rect2()      # the companion's frame as last drawn (pixels); empty: none
+var pet_rect := Rect2()      # the companions' frames as last drawn, together (pixels); empty: none
+var pet_rects: Array[Rect2] = []  # ... each one, the first at the bottom
 var channel_rect := Rect2()  # the channel's name, bar and share as last drawn (pixels); empty: none
 
 
@@ -85,12 +91,7 @@ func _paint() -> void:
 	var shown: Array = [] if scanning else slots
 	var width := shown.size() * (SLOT + GAP) * u - GAP * u
 	var x0 := (size.x - width) * 0.5
-	# A companion's frame keeps clear of the status bars; where the bar would
-	# run into it (many keys, a narrow screen), the bar moves right instead.
-	var pet_x := PET_LEFT * u
-	if not companion.is_empty() and not shown.is_empty():
-		x0 = clampf(maxf(x0, pet_x + (PET_W + PET_GAP) * u), x0, maxf(x0, size.x - width - 8 * u))
-		pet_x = maxf(pet_x, x0 - (PET_W + PET_GAP) * u)
+	# (The companions' frames stand at the left over the player's status bars: see below.)
 	var top := bottom - SLOT * u
 	var skin: Variant = art.skin() if art != null else null  # (the Galaxies UI skin: its toolbar's slots)
 	for i in shown.size():
@@ -207,27 +208,39 @@ func _paint() -> void:
 		hint_base = minf(hint_base, channel_top - 18 * u)
 	if performing:
 		text("gamefont_small", "Performing", Vector2(size.x * 0.5, perform_y), "Center", ACCENT)
-	# A fielded companion, to the left; while scanning, small (its name and
-	# health only) and at its leftmost.
+	# Fielded companions (two with The Pack), at the left over the player's status stack: the weapon names, panels
+	# and health bars (bug report 256). As wide as the health bar, the first just over the weapon names and the
+	# second over it; small while the resource scanner is out. With no HUD stack to stand over, at the bottom left.
 	pet_rect = Rect2()
-	if not companion.is_empty():
-		var box := Rect2(pet_x, bottom - PET_H_SMALL * u, PET_W_SMALL * u, PET_H_SMALL * u) if scanning \
-				else Rect2(pet_x, top, PET_W * u, SLOT * u)
-		pet_rect = box
+	pet_rects.clear()
+	var pets: Array[Dictionary] = []
+	for c: Dictionary in [companion, companion2]:
+		if not c.is_empty():
+			pets.append(c)
+	var stacked := status_stack.has_area()
+	var stack_x := status_stack.position.x if stacked else PET_LEFT * u
+	var stack_w := status_stack.size.x if stacked else PET_W * u
+	var stack_y := (status_stack.position.y if stacked else bottom) - PET_CLEAR * u
+	for pet: Dictionary in pets:
+		var box_h := (PET_H_SMALL if scanning else SLOT) * u
+		var box := Rect2(stack_x, stack_y - box_h, (PET_W_SMALL * u) if scanning else stack_w, box_h)
+		stack_y = box.position.y - PET_GAP * u
+		pet_rects.append(box)
+		pet_rect = box if not pet_rect.has_area() else pet_rect.merge(box)
 		frame(box, PANEL_STYLE)  # the loadout box's and the quest tracker's translucent grey, not "border_popup"'s black (bug report 253)
-		var cooldown := float(companion.get("cooldown", 0.0))
+		var cooldown := float(pet.get("cooldown", 0.0))
 		var inner := box.size.x - 14 * u
-		if str(companion.get("name", "")) != "":
+		if str(pet.get("name", "")) != "":
 			var name_scale := 0.8 if scanning else 0.9
-			text("gamefont_tiny", fit_text("gamefont_tiny", str(companion["name"]), inner, name_scale),
+			text("gamefont_tiny", fit_text("gamefont_tiny", str(pet["name"]), inner, name_scale),
 					Vector2(box.position.x + 7 * u, box.position.y + 3 * u), "Left", TEXT, name_scale)
-			var hp := clampf(float(companion.get("health", 0.0)) / maxf(1.0, float(companion.get("max_health", 1.0))), 0.0, 1.0)
+			var hp := clampf(float(pet.get("health", 0.0)) / maxf(1.0, float(pet.get("max_health", 1.0))), 0.0, 1.0)
 			var bar := Rect2(box.position.x + 7 * u, box.position.y + 16 * u, inner, 4 * u) if scanning \
 					else Rect2(box.position.x + 7 * u, box.position.y + 18 * u, inner, 5 * u)
 			draw_rect(bar, ui(Color(0.2, 0.05, 0.05, 0.9)))
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), ui(Color(0.35, 0.9, 0.4)))
 			if not scanning:
-				text("gamefont_tiny", fit_text("gamefont_tiny", str(companion.get("mode", "")), inner, 0.75),
+				text("gamefont_tiny", fit_text("gamefont_tiny", str(pet.get("mode", "")), inner, 0.75),
 						Vector2(box.position.x + 7 * u, box.position.y + 25 * u), "Left", DIM, 0.75)
 		elif cooldown > 0:
 			var wait_scale := 0.75 if scanning else 0.85

@@ -122,6 +122,7 @@ var _tables: Array = []   # color tables from hudtransforms
 var _meshes := {}
 var _health_rect := Rect2()  # where the health bar is drawn (all of it), this frame; the shield's goes above
 var _energy_rect := Rect2()  # ... and the stamina (energy) bar
+var _stack_top := INF  # the top of the weapon names and panels over them, this frame (bug report 256)
 var _health_fraction := 0.0
 var _energy_fraction := 0.0
 # The Galaxies UI skin (SwgSkin) in the open world while it's chosen, else
@@ -200,6 +201,7 @@ func _draw() -> void:
 	_draws.clear()
 	_health_rect = Rect2()
 	_energy_rect = Rect2()
+	_stack_top = INF
 	var screen := size
 	for node: Dictionary in _layout:
 		_element(node, Transform2D(), Color.WHITE, 128.0, true, screen)
@@ -218,6 +220,19 @@ func _draw() -> void:
 	if not perks.is_empty():
 		_draw_perks(screen)
 	CaptureDisplay.paint(self, art, screen, capture)
+
+
+# The bottom-left stack of the player's own status, as last drawn (pixels): the health bar's x and
+# width, from the top of what stands over it (the shield bar, the weapon panels, the weapon names)
+# down to the health bar's bottom. Empty when no health bar is drawn. What the companions' frames
+# (AbilityBar) stand over (bug report 256).
+func stat_stack() -> Rect2:
+	var health := _health_rect
+	if health.size.x <= 0.0:
+		return Rect2()
+	var top := minf(_stack_top, _shield_rect().position.y if shield_fraction >= 0.0 else health.position.y)
+	top = minf(top, health.position.y)
+	return Rect2(health.position.x, top, health.size.x, health.end.y - top)
 
 
 # The Deflector Shield's charge: a thin bar just above the health bar, as
@@ -535,6 +550,7 @@ func _model(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: V
 		var corner := placed * Vector2(box.position.x, box.position.y)
 		var far := placed * Vector2(box.end.x, box.end.y)
 		_panels[text.trim_suffix("backdrop")] = Rect2(corner, far - corner).abs()
+		_stack_top = minf(_stack_top, minf(corner.y, far.y))
 	elif text.ends_with("ammoInfinite"):
 		# The infinite-ammo disc sat a little left of its panel's backdrop:
 		# its left edge flush with the backdrop's.
@@ -611,6 +627,9 @@ func _text(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Ve
 	var font := str(_prop(node, "TextFont").get("text", "gamefont_small"))
 	if not art.has_font(font):
 		return
+	if not event_text.is_empty() and str(event_text["text"]).begins_with("player1.weapon") \
+			and str(event_text["text"]).ends_with(".name"):
+		_stack_top = minf(_stack_top, xf.origin.y)  # (the held weapons' names: the stack's top, bug report 256)
 	var scale := screen.y / FONT_REFERENCE
 	var text_scale := _prop(node, "TextScale")
 	if not text_scale.is_empty():

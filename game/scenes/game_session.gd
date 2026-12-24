@@ -770,6 +770,7 @@ func step_frame(delta: float) -> void:
 		# small at the left, the hints over the scanner's panels (bug report 149).
 		_specialist_ui.scanning = _hub_ui != null and _hub_ui.is_scanner_active()
 		_specialist_ui.scanner_top = _hub_ui.scanner_cover_top() if _hub_ui != null else 0.0
+		_specialist_ui.status_stack = _battle_ui.status_stack()
 		_specialist_ui.update(_client, _camera, _catalog, delta)
 	if _group_hud != null:
 		_group_hud.catalog = _catalog
