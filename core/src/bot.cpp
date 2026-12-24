@@ -1716,6 +1716,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         objective_ = -1;
         powerup_ = -1;
         board_system_ = -1;
+        leap_off_ = false;
         launch_dir_ = {};
         launch_done_ = false;
         cover_.reset();
@@ -2143,7 +2144,11 @@ void Bot::update(GameClient& client, const World& world, double now) {
         // into the middle of where it scores (some are slabs 0.2 m thin).
         const double stop = carrying_flag_ ? 0.1 : pickup_ != 0 || cover_ || chasing_flag_ ? 0.4 : 1.5;
         if (to_go > stop) {
-            const Vec3 toward = steer(me.position, *destination, now);
+            Vec3 toward = steer(me.position, *destination, now);
+            // A city battle's boarder done aboard (city_boarding): its route
+            // ends at the deck's edge in its hangar's mouth, short of the
+            // spot out past it; on, off the edge.
+            if (leap_off_ && stood_short(me.position, *destination)) toward = *destination;
             const Vec3 d{toward.x - me.position.x, 0, toward.z - me.position.z};
             route_reach = d.length();
             if (d.length() > 1e-3) {
@@ -3814,6 +3819,7 @@ std::optional<Vec3> Bot::city_boarding(GameClient& client, const World& world, d
     const MoveState& me = client.predicted();
     const int side = client.self().pvp_side;
     const int ship = fleet != nullptr && me.vehicle < 0 ? ship_at(fleet->field(), me.position) : -1;
+    leap_off_ = false;
     if (ship < 0 || ship == side) {
         board_system_ = -1;
         boarded_since_ = -1;
@@ -3824,7 +3830,23 @@ std::optional<Vec3> Bot::city_boarding(GameClient& client, const World& world, d
     const int sys = now - boarded_since_ > boarder_patience ? -1 : city_boarding_target(*fleet, ship, me.position);
     if (sys < 0) {
         board_system_ = -1;
-        return std::nullopt;  // (nothing left, or aboard too long: back to the battle, off its edge)
+        // Nothing left, or aboard too long: back to the battle, off the
+        // ship's edge, out of its hangar's mouth the way it came in, to a
+        // spot 30 m out past its box (its route there ends at the deck's
+        // edge, and it goes on from there: leap_off_). Sent for a post on
+        // the ground instead, its route ended on the deck, the nearest it
+        // could get, and a Republic boarder walked about the Star
+        // Destroyer's hangar over Mos Eisley for six minutes and more (bug
+        // report 219).
+        const CapitalShip* on = capital_ship(fleet->field(), ship);
+        if (on == nullptr || !client.city_battle()) return std::nullopt;
+        const Vec3 out = city_hangar_out(*on, client.city_battle()->center);
+        const Vec3 deck{on->at.x, me.position.y + 1, on->at.z};
+        double reach = 0;
+        while (reach < 5000 && on->contains(deck + out * reach)) reach += 10;
+        leap_off_ = true;
+        const Vec3 spot = on->at + out * (reach + 30);
+        return Vec3{spot.x, me.position.y, spot.z};
     }
     if (sys != board_system_) {
         board_system_ = sys;

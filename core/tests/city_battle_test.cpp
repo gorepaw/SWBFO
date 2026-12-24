@@ -2740,6 +2740,110 @@ void test_city_hangar_bots_take_off() {
     run(nullptr, 0.5);
 }
 
+// Bug report 219's boarder: a bot on foot aboard another side's capital ship,
+// done there (two minutes aboard, boarder_patience), leaves it off its edge
+// out of its hangar's mouth, back to the battle below. (A Republic boarder
+// walked about the Star Destroyer's hangar over Mos Eisley for six minutes and
+// more: sent for a post on the ground, its route ended on the deck.)
+void test_city_boarder_leaves_ship() {
+    if (!space_maps()) {
+        std::printf("test_city_boarder_leaves_ship: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    for (VehicleClass& t : load_world_turrets("game/imported_assets/vehicles")) config.world_vehicles.push_back(std::move(t));
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.bleed = 0;
+    setup.abandon_after = 1e9;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    const auto empire = std::find_if(ships.begin(), ships.end(), [](const CityShip& s) { return s.side == 1; });
+    CHECK(empire != ships.end());
+    if (empire == ships.end()) return;
+    const CapitalShip star_destroyer = empire->ship;
+    const Vec3 deck = empire->hangar.position;
+    GameServer server{server_link, world, config, &store};
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    ClientConfig cc{.server = server_at, .name = "Bo"};
+    cc.world_vehicles = config.world_vehicles;
+    cc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+        if (id == "space_yavin") return yavin;
+        if (id == "space_kashyyyk") return kashyyyk;
+        return std::nullopt;
+    };
+    GameClient bo{link, world, cc};
+    double now = 0;
+    std::optional<Bot> bot;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            if (bot) bot->update(bo, world, now);
+            bo.update(now);
+        }
+    };
+    run(1.0);
+    server.start_city_battle(setup, std::move(ships));
+    run(1.5);
+    // Bo, for the Rebellion, on the Star Destroyer's hangar deck, as a
+    // boarder that landed there and got out.
+    bo.service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(0.5);
+    bo.request_spawn(0, city_hangar_spawn);
+    run(0.5);
+    CHECK(bo.player_status().pvp_side == 0 && server.alive(bo.entity_id()));
+    MoveState s = *server.state_of(bo.entity_id());
+    s.position = deck;
+    s.velocity = {};
+    server.set_state(bo.entity_id(), s);
+    run(0.5);
+    CHECK(star_destroyer.contains(bo.predicted().position + Vec3{0, 1, 0}));
+    bot.emplace(7);  // (its own grid of the town, out over the ships: own_city_grid)
+    const double start = now;
+    double left = -1;
+    int deaths = 0;
+    bool was_alive = true;
+    Vec3 last = deck;
+    while (now - start < 240 && left < 0) {
+        run(0.5);
+        const bool alive = server.alive(bo.entity_id());
+        deaths += was_alive && !alive;
+        was_alive = alive;
+        if (!alive) continue;
+        last = bo.predicted().position;
+        if (!star_destroyer.contains(last + Vec3{0, 1, 0})) left = now - start;
+    }
+    std::printf("  city boarder leaves ship: %s after %.0f s (at %.0f %.0f %.0f), %d death(s)\n",
+                left >= 0 ? "off the Star Destroyer" : "still aboard", now - start, last.x, last.y, last.z, deaths);
+    CHECK(left >= 0);
+    // Not before its two minutes aboard (it had systems to go for).
+    CHECK(left < 0 || deaths > 0 || left > 100);
+    // Down on the ground under the ship, alive (a fall takes at most 30%).
+    for (int i = 0; i < 120 && left >= 0 && server.alive(bo.entity_id()) && bo.predicted().position.y > 1; ++i) run(0.5);
+    std::printf("  city boarder leaves ship: landed at %.0f m, %s\n", bo.predicted().position.y,
+                server.alive(bo.entity_id()) ? "alive" : "dead");
+    CHECK(left < 0 || (server.alive(bo.entity_id()) && bo.predicted().position.y < 1));
+    server.end_city_battle();
+    run(0.5);
+}
+
 // Bug report 87: the health and ammo droids aboard a city battle's capital
 // ships resupply whoever stands by them, any side's, as in a queued battle.
 void test_city_ship_droids() {
@@ -4066,6 +4170,7 @@ int main() {
     test_enemy_hangar_summon();
     test_city_hangar_loaners();
     test_city_hangar_bots_take_off();
+    test_city_boarder_leaves_ship();
     test_city_ship_droids();
     test_city_ship_doors();
     test_knocked_out_ship_goes();

@@ -502,6 +502,7 @@ private:
     int mission_ = 0;  // 0: the battle below; 1: boarding the enemy's capital ship; 2: its systems, from outside
     int board_system_ = -1;  // aboard the enemy's: the system it's after (its destructible), or -1
     Vec3 board_spot_;        // ... and where it fires from (its center, if it found nowhere)
+    bool leap_off_ = false;  // ... done there: off the ship's edge (city_boarding's spot past its hangar's mouth)
     Vec3 launch_dir_;        // out of its own hangar: a way clear of the hull (zero: not chosen)
     Vec3 bay_mouth_;         // Space Assault: the way out of the enemy's hangar (zero: not worked out)
     Vec3 launch_from_;       // ... from where it lifted to (the line it flies out along)
