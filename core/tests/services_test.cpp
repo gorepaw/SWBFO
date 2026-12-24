@@ -1645,7 +1645,116 @@ void test_standard_ammo() {
     }
 }
 
+// Bug report 261: Choosing Sides' "spend Faction Points at your side's
+// quartermaster" points at the war faction quartermaster of the side the
+// player stands best with (the nearest of the tied sides' for a new
+// character), never a city's or a token vendor's, follows their standing, and
+// counts only a war faction quartermaster's sale.
+void test_faction_quartermaster_step() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    const std::vector<net::Quartermaster> qms = {
+        {"Town Quartermaster", "", {5, 0, 0}, 4, "testtown", "Testtown"},
+        {"Imperial Quartermaster", "empire", {60, 0, 0}, 4, "", ""},
+        {"Rebel Quartermaster", "rebellion", {-30, 0, 0}, 4, "", ""},
+        {"Republic Quartermaster", "republic", {0, 0, 45}, 4, "", ""},
+        {"Token Quartermaster", "", {0, 0, -3}, 2, token_vendor_key("heroism"), ""}};
+    // Picking one.
+    CHECK(best_war_sides({}) == 0b1111);
+    CHECK(best_war_sides({{"empire", 500}, {"rebellion", -250}}) == 0b0001);
+    CHECK(faction_quartermaster_for(qms, {}, {0, 0, 0}) == 2);  // a tie: the nearest war faction's
+    CHECK(faction_quartermaster_for(qms, {{"empire", 500}, {"rebellion", -250}}, {0, 0, 0}) == 1);
+    CHECK(faction_quartermaster_for(qms, {{"separatists", 900}}, {0, 0, 0}) == 2);  // none of theirs here
+    CHECK(faction_quartermaster_for(qms, {{"rebellion", -100}}, {0, 0, 0}) == 3);  // the nearest of the tied
+    CHECK(faction_quartermaster_for({qms[0], qms[4]}, {}, {0, 0, 0}) == -1);
+    // What a sale tells the quests.
+    CHECK(quartermaster_buy_detail("empire", "x") == "quartermaster,faction_quartermaster,empire,x");
+    CHECK(quartermaster_buy_detail("testtown", "x") == "quartermaster,testtown,x");
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "sides";
+        def.title = "Sides";
+        def.giver = "Ilsa";
+        QuestStep spend;
+        spend.kind = QuestStepKind::event;
+        spend.target = "buy";
+        spend.detail = std::string(faction_quartermaster_tag);
+        spend.text = "Spend Faction Points at your side's quartermaster";
+        QuestStep back;
+        back.kind = QuestStepKind::talk_to;
+        back.npc = "Ilsa";
+        def.steps = {spend, back};
+        book.add(def);
+    }
+    {
+        std::vector<QuestProgress> journal;
+        book.accept(journal, *book.find("sides"));
+        CHECK(!book.on_event(journal, "buy", quartermaster_buy_detail("testtown", "bp_x")).changed);  // a city's
+        CHECK(!book.on_event(journal, "buy", "quartermaster,tokens,x").changed);
+        CHECK(!book.on_event(journal, "buy", "gear_vendor,x").changed);
+        CHECK(book.on_event(journal, "buy", quartermaster_buy_detail("separatists", "x")).changed && journal[0].step == 1);
+    }
+    // In a server: the waypoint, then its standing's, then a sale at it.
+    MemoryCharacterStore store;
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_quartermasters(qms);
+    const uint32_t ilsa = server.add_npc("Ilsa", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{ilsa, "Ilsa", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Recruit"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto sides = [&]() -> const net::QuestInfo* {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (q.id == "sides") return &q;
+        }
+        return nullptr;
+    };
+    run(0.5);
+    CHECK(client.status() == GameClient::Status::connected);
+    client.talk_to(ilsa);
+    run(0.3);
+    client.accept_quest("sides");
+    run(0.5);
+    // No standing yet: the nearest war faction's (the Rebels', not the town's at 5 m).
+    CHECK(sides() && sides()->has_waypoint && sides()->waypoint.x == -30);
+    // A battle for the Empire: the Empire's, sent again by itself.
+    server.award_battle_rewards("Recruit", "empire", BattleReward{.faction_points = 500});
+    run(0.5);
+    CHECK(sides() && sides()->has_waypoint && sides()->waypoint.x == 60 && sides()->step == 0);
+    // Faction Points spent at the Imperial Quartermaster: done.
+    MoveState at = *server.state_of(client.entity_id());
+    at.position = {60, 0, 0};
+    server.set_state(client.entity_id(), at);
+    run(0.3);
+    const int64_t fp = client.player_status().faction_points;
+    CHECK(fp >= 80);
+    client.buy_item("suit_imp_bf_stormtrooper", true);
+    run(0.5);
+    CHECK(client.player_status().faction_points == fp - 80);
+    CHECK(sides() && sides()->step == 1);
+    client.disconnect();
+    run(0.1);
+}
+
 int main() {
+    test_faction_quartermaster_step();
     test_lift();
     test_trivial_quests_grey();
     test_event_steps();

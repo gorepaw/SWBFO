@@ -451,6 +451,27 @@ inline constexpr double use_force_share = 0.5;
 // landings).
 inline constexpr double fall_rescue_time = 0.5;
 
+// A quest step that wants Faction Points spent at a war faction's
+// quartermaster (Target = buy, Detail = faction_quartermaster: Getting
+// Started's Choosing Sides, bug report 261); a city's quartermaster sells for
+// credits and city standing, a token vendor for tokens.
+inline constexpr std::string_view faction_quartermaster_tag = "faction_quartermaster";
+// The war's sides, as normalize_faction names them.
+inline constexpr std::array<std::string_view, 4> war_factions = {"empire", "rebellion", "republic", "separatists"};
+// Which sides a player stands best with (bit i: war_factions[i]): one, or
+// every one tied for best (all four for someone with no standing yet).
+uint8_t best_war_sides(const std::map<std::string, int64_t>& reputation);
+// The war faction quartermaster such a step sends them to (an index into
+// `quartermasters`): the nearest of their best side's (of the tied sides' on
+// a tie), else, none of those here, the nearest of any side's; -1 if there's
+// none. A city's, a token vendor's and a neutral one never are.
+int faction_quartermaster_for(const std::vector<net::Quartermaster>& quartermasters,
+                              const std::map<std::string, int64_t>& reputation, Vec3 from);
+// What a quartermaster's sale tells the quests (QuestBook::on_event's detail):
+// "quartermaster", the war faction or town key it sold for, and the item; a
+// war faction's sale (for Faction Points) carries faction_quartermaster_tag too.
+std::string quartermaster_buy_detail(std::string_view faction_or_town, std::string_view item);
+
 // Authoritative game server. Clients send inputs; the server simulates every
 // character from those inputs alone and sends each client a snapshot of the
 // world every tick. A character only moves when its inputs arrive, so the
@@ -1393,6 +1414,7 @@ private:
         uint32_t acked_quest_rev = 0;
         uint32_t quest_sync_tick = 0;
         uint32_t quest_inventory_rev = 0;  // the inventory revision quests last looked at
+        uint8_t quest_war_sides = 0;  // best_war_sides when the quest log last heard (a faction quartermaster step's waypoint)
         uint32_t settled_quest_rev = 0;    // the journal revision collections last settled (QuestBook::settle)
         std::optional<Vec3> quest_from;    // where quests last looked for the player (race checkpoints)
         // Where the player was when each running quest clock started, by

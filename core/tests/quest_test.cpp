@@ -3596,7 +3596,7 @@ void test_questlines() {
         {"terminal:rebel", {{"mission", "faction"}}},
         {"recruiter:ground", {{"queue", "ground"}}},
         {"recruiter:space", {{"queue", "space"}}},
-        {"quartermaster", {{"buy", "quartermaster"}}},
+        {"quartermaster", {{"buy", "quartermaster"}, {"buy", "faction_quartermaster"}}},
         {"target", {{"range", ""}}},
     };
     const auto covered = [&](const std::string& kind) {

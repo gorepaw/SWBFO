@@ -1718,8 +1718,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             ++client->inventory_rev;
                             client->last_sync_tick = 0;
                             notify(client->entity, std::format("Purchased {} (-{} FP)", def->display_name, fp_cost));
-                            quest_event(*client, "buy", "quartermaster," + normalize_faction(matched_qm->faction) +
-                                                            "," + def->id);
+                            quest_event(*client, "buy",
+                                        quartermaster_buy_detail(normalize_faction(matched_qm->faction), def->id));
                         }
                     }
                 } else if (!buy->use_faction_points && near_gear_vendor && def->cost_credits > 0 &&

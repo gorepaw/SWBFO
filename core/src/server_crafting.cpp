@@ -316,7 +316,7 @@ void GameServer::buy_quartermaster_gear(Client& client, const net::Quartermaster
     ++client.inventory_rev;
     client.last_sync_tick = 0;
     notify(client.entity, std::format("Purchased {} (-{} {})", item_display_name(def, mark), cost, fp ? "FP" : "Cr"));
-    quest_event(client, "buy", fp ? "quartermaster," + bp.faction + "," + def.id : "quartermaster," + qm.town + "," + def.id);
+    quest_event(client, "buy", quartermaster_buy_detail(fp ? bp.faction : qm.town, def.id));
 }
 
 // A haul with a gathering profession's perks: more from each (Bonus =

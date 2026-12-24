@@ -43,6 +43,54 @@ std::string faction_standing_name(std::string_view id) {
 
 } // namespace
 
+uint8_t best_war_sides(const std::map<std::string, int64_t>& reputation) {
+    uint8_t sides = 0;
+    int64_t best = std::numeric_limits<int64_t>::min();
+    for (size_t i = 0; i < war_factions.size(); ++i) {
+        const auto it = reputation.find(std::string(war_factions[i]));
+        const int64_t standing = it == reputation.end() ? 0 : it->second;
+        if (standing > best) {
+            best = standing;
+            sides = 0;
+        }
+        if (standing == best) sides |= uint8_t(1u << i);
+    }
+    return sides;
+}
+
+int faction_quartermaster_for(const std::vector<net::Quartermaster>& quartermasters,
+                              const std::map<std::string, int64_t>& reputation, Vec3 from) {
+    const uint8_t sides = best_war_sides(reputation);
+    int best = -1, any = -1;
+    double best_d = 1e300, any_d = 1e300;
+    for (size_t i = 0; i < quartermasters.size(); ++i) {
+        const net::Quartermaster& q = quartermasters[i];
+        if (!q.town.empty()) continue;  // a city's, a guild's or a token vendor's
+        const std::string side = normalize_faction(q.faction);
+        const auto at = std::find(war_factions.begin(), war_factions.end(), side);
+        if (at == war_factions.end()) continue;
+        const double d = flat_distance(q.position, from);
+        if (d < any_d) {
+            any_d = d;
+            any = int(i);
+        }
+        if ((sides >> (at - war_factions.begin()) & 1) != 0 && d < best_d) {
+            best_d = d;
+            best = int(i);
+        }
+    }
+    return best >= 0 ? best : any;
+}
+
+std::string quartermaster_buy_detail(std::string_view faction_or_town, std::string_view item) {
+    std::string detail = "quartermaster,";
+    const std::string side = normalize_faction(faction_or_town);
+    if (std::find(war_factions.begin(), war_factions.end(), side) != war_factions.end()) {
+        detail += std::string(faction_quartermaster_tag) + ",";
+    }
+    return detail + std::string(faction_or_town) + "," + std::string(item);
+}
+
 std::vector<std::string> GameServer::reward_standing_lines(const QuestReward& reward) const {
     std::vector<std::string> out;
     for (const auto& [id, amount] : reward.reputation) {
@@ -602,6 +650,13 @@ std::optional<Vec3> GameServer::event_place(const QuestStep& step, Vec3 from) co
     } else if (name == "buy") {
         if (detail == "quartermaster") {
             for (const net::Quartermaster& q : quartermasters_) consider(q.position);
+        } else if (detail == faction_quartermaster_tag) {
+            for (const net::Quartermaster& q : quartermasters_) {
+                const std::string side = normalize_faction(q.faction);
+                if (q.town.empty() && std::find(war_factions.begin(), war_factions.end(), side) != war_factions.end()) {
+                    consider(q.position);
+                }
+            }
         } else {
             vendors(detail == "garage" ? "garage" : "gear_vendor");
         }
@@ -662,6 +717,15 @@ void GameServer::check_quest_positions() {
     for (Client& client : clients_) {
         // Collections (docs/THEMEPARKS.md, T6): their slots in the journal
         // once open, and done once their slots are, after each change.
+        // A faction quartermaster step's waypoint follows the side they stand
+        // best with (bug report 261): the log is sent again when that changes.
+        if (const uint8_t sides = best_war_sides(client.reputation); sides != client.quest_war_sides) {
+            client.quest_war_sides = sides;
+            if (!client.quests.empty()) {
+                ++client.quest_rev;
+                client.quest_sync_tick = 0;
+            }
+        }
         if (client.settled_quest_rev != client.quest_rev) {
             client.settled_quest_rev = client.quest_rev;
             QuestEffects settled = quest_book_->settle(client.quests, &client.reputation);
@@ -1354,6 +1418,12 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
                 info.waypoint = state ? state->position : npc.position;
                 break;
             }
+        }
+    } else if (step.kind == QuestStepKind::event && step.target == "buy" && step.detail == faction_quartermaster_tag) {
+        // The war faction quartermaster of the side they stand best with (bug report 261).
+        if (const int at = faction_quartermaster_for(quartermasters_, client.reputation, client.state.position); at >= 0) {
+            info.has_waypoint = true;
+            info.waypoint = quartermasters_[size_t(at)].position;
         }
     } else if (step.kind == QuestStepKind::event) {
         if (const auto place = event_place(step, client.state.position)) {
