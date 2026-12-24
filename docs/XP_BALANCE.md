@@ -273,8 +273,8 @@ Experience for effective use, in u of the target's level (the level-gap rule app
 | A damaging, slowing or debuffing ability that lands on an enemy in a fight | 1 u per enemy, up to 4 a use; each enemy pays a given ability once per 30 s |
 | A kill by the ability itself (grenade, mine, strike, trap, saber throw) | The kill's experience, to the ability's profession |
 | Healing an ally in combat (hurt or fired within 10 s) | 4 u per full health bar healed (today's rate); self-heals half (the owner's call: a quarter 2026-12-21, half 2026-12-23) |
-| An order or buff reaching an ally in combat | 0.5 u per ally, up to 6 |
-| A supply or powerup pickup taken by an ally | 0.75 u per pickup |
+| An order or buff reaching an ally in combat | 0.5 u per ally, up to 6; half of that on yourself in a fight too (bug report 249, 2026-12-23) |
+| A supply or powerup pickup taken by an ally | 0.75 u per pickup (half of that if taken by yourself) |
 | Detection (probes, Track, Motion Sensor) | 0.25 u per enemy found that the last use didn't find, up to 4 |
 | An escape or defence that breaks an enemy's aim, sight or lock, or is used while under fire (Smoke, Getaway, Evasive, Flares, Cloak) | 1 u, once per 30 s |
 | Repairs to an ally's droid, vehicle or ship in combat | 2 u per full hull bar restored |
@@ -550,7 +550,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 - **Kills with tacticals pay 125% of the kill's experience,** for the recharge between throws.
 - **Gadgets pay for effect (4.5):**
-  - a dispenser's pickup taken by an ally: 0.75 u (a quarter if taken by yourself);
+  - a dispenser's pickup taken by an ally: 0.75 u (half if taken by yourself: a quarter until bug report 249, 2026-12-23);
   - a stealth field: 1 u while an enemy is within 30 m;
   - repairs: 2 u per hull bar.
 
@@ -701,8 +701,9 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 **Proposal:**
 
-- **Orders:** 0.5 u per ally in combat they reach, up to 6, so a Rally on a full squad in a fight is 3 u. Nothing alone.
-- **Supply Drop:** 0.75 u per pickup taken by an ally.
+- **Orders:** 0.5 u per ally in combat they reach, up to 6, so a Rally on a full squad in a fight is 3 u. On yourself, in a fight too, half of that (0.25 u: `use_self_buff_share`, bug report 249, 2026-12-23); it was nothing alone before, so a solo player couldn't level the profession. The same once-in-30-s-a-target rule and the abilities' own cooldowns (45 s) apply, so it can't be pressed faster. A self-buff meant for no one else (an Entertainer's Flourish, a Smuggler's Getaway) pays nothing new.
+- **Solo Squad Leader (estimate, full-time in a fight):** Rally and Steady Rally, both on a 45 s cooldown, pay 0.25 u each a cast: 2 x 0.25 x 80 casts an hour = 40 u an hour, against about 75 for a weapon at a typical pace and the 200-hour target's roughly 75. At a combat level of 90 (1,007 XP a u), that's about 40,000 an hour, so level 100 (13,140,597 XP) in about 330 hours; at combat level 50 (576 a u) about 570 hours. Real play isn't in a fight the whole time, so expect more. It's slower than the target on purpose: a squad pays 0.5 u an ally on top. If solo is to hit the target, `use_self_buff_share` would be about 1.0.
+- **Supply Drop:** 0.75 u per pickup taken by an ally, half that if taken by yourself.
 - **Strike:** the full experience of the enemies it kills, plus 1 u per enemy it hits.
 - **Spotter marks:** 25% of the marked enemies' kill experience.
 - **The same in battles as in the open world.**

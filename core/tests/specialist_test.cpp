@@ -2796,6 +2796,91 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     CHECK(healed_own > 50 && on_own > 0 && std::llabs(on_own - own_due) <= 2);
 }
 
+// Bug report 249 (2026-12-23): a Squad Leader's order earns on themselves
+// too, half of what an ally in a fight earns (use_self_buff_share), but only
+// while they're in a fight; so a solo player can level the profession.
+void test_squad_leader_self_order_xp(const SpecialistBook& book, const ProfessionBook& professions,
+                                     const ItemCatalog& catalog) {
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord leader = store.create("Leader", {0, 0, 0}, 0);
+    // Level 5: the gap to the level-1 content they're paid at is within 5, so no cut.
+    store.save_professions(leader.id, std::vector<ProfessionProgress>{{"squad_leader", professions.xp_for_level(5), 0}});
+    store.set_extra(leader.id, "perks:squad_leader", "sl_perk_rally");
+    store.create("Pal", {6, 0, 0}, 0);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink l_link{links, {2, 1}}, p_link{links, {3, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameClient l(l_link, world, ClientConfig{.server = server_ep, .name = "Leader"});
+    GameClient p(p_link, world, ClientConfig{.server = server_ep, .name = "Pal"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            l.update(now);
+            p.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(l.status() == GameClient::Status::connected && p.status() == GameClient::Status::connected);
+    const uint32_t el = l.entity_id(), ep = p.entity_id();
+    const auto rally = [&] {
+        net::SpecialistRequest q;
+        q.action = net::SpecialistRequest::use_ability;
+        q.id = "sl_rally";
+        l.specialist_request(q);
+    };
+    const auto squad_xp = [&] {
+        const std::vector<ProfessionProgress>* pr = server.professions_of(el);
+        return pr ? profession_xp(*pr, "squad_leader") : int64_t(-1);
+    };
+    GameServer::NpcCombatSpec brute_spec;
+    brute_spec.actor_kind = 2;
+    brute_spec.passive = true;
+    brute_spec.max_health = 1000;
+    const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
+    const double unit = double(level_unit_xp(1));
+    const int64_t ally_due = int64_t(std::llround(use_ally_units * unit));
+    const int64_t self_due = int64_t(std::llround(use_ally_units * use_self_buff_share * unit));
+    CHECK(ally_due > 0 && self_due > 0 && self_due < ally_due);
+    // Nobody in a fight: the order pays nothing, on anyone.
+    int64_t before = squad_xp();
+    CHECK(before >= 0);
+    rally();
+    run(0.5);
+    CHECK(squad_xp() == before);
+    run(46.0);  // the order's cooldown
+    // Only the leader in a fight (a solo player): the order pays on themselves.
+    server.npc_melee(brute, el, 20, DamageType::ballistic);
+    run(0.5);
+    before = squad_xp();
+    rally();
+    run(0.5);
+    const int64_t solo = squad_xp() - before;
+    std::printf("solo Rally in a fight: +%lld Squad Leader XP (due %lld)\n", (long long)solo, (long long)self_due);
+    CHECK(solo > 0 && std::llabs(solo - self_due) <= 1);
+    run(46.0);
+    // The ally in a fight too: theirs in full, and the leader's own half.
+    server.npc_melee(brute, el, 20, DamageType::ballistic);
+    server.npc_melee(brute, ep, 20, DamageType::ballistic);
+    run(0.5);
+    before = squad_xp();
+    rally();
+    run(0.5);
+    const int64_t with_ally = squad_xp() - before;
+    std::printf("Rally with an ally in the fight: +%lld Squad Leader XP (due %lld)\n", (long long)with_ally,
+                (long long)(ally_due + self_due));
+    CHECK(std::llabs(with_ally - (ally_due + self_due)) <= 2);
+}
+
 // Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a
 // saved Wrist Rocket pick loads as it; on an outlaw, a fifth more damage from
 // anyone for 10 s; on a player, a debuff that does the same and halves heals.
@@ -5845,6 +5930,7 @@ int main() {
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
     test_doctor_self_heal_xp(book, professions, catalog);
+    test_squad_leader_self_order_xp(book, professions, catalog);
     test_marked_for_death(book, professions, catalog);
     test_smuggler(book, professions, catalog);
     test_ranger(book, professions, catalog);

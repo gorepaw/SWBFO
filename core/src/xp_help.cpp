@@ -77,14 +77,14 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
                                       "reach: a heal {:g} u for each full health bar it gives back, whatever took "
                                       "it ({} of that on yourself), and a revive as much as a full bar; an order or "
                                       "buff {:g} u for each ally in a fight "
-                                      "(up to {} a use, never yourself); an attack, slow or debuff {:g} u for each "
+                                      "(up to {} a use; {} of that on yourself, in a fight too); an attack, slow or debuff {:g} u for each "
                                       "enemy in a fight it lands on (up to {}); a scan {:g} u for each enemy it finds "
                                       "that your last scan didn't; an escape or defence {:g} u when you needed it, with an "
                                       "enemy near. "
                                       "The same ability pays for the same target once in {:g} seconds. Force powers "
                                       "pay {} of this (their cooldowns are under a second); Force heals pay in full.",
                                       use_heal_bar_units, percent(use_self_heal_share), use_ally_units,
-                                      use_most_allies, use_enemy_units, use_most_enemies, use_found_units,
+                                      use_most_allies, percent(use_self_buff_share), use_enemy_units, use_most_enemies, use_found_units,
                                       use_escape_units, use_repeat_seconds, percent(use_force_share))});
     out.push_back({"samples", "Each creature gives one DNA sample."});
     out.push_back({"dye", std::format("Dyeing teaches only when it changes a piece's colours, each piece once in {:g} "

@@ -724,8 +724,11 @@ void GameServer::pay_sample(Client& client, const Npc& creature, const Companion
     earn_specialist_xp(client, "bio_engineer", std::max<int64_t>(1, kill * 3 / 4), level);
 }
 
-// An order or buff (4.5): 0.5 u for each ally in a fight it reached (not
-// yourself: nothing alone), at their level, up to use_most_allies.
+// An order or buff (4.5): 0.5 u for each ally in a fight it reached, at their
+// level, up to use_most_allies; and, if it reached you in a fight too (a
+// buff meant for others: not a self-buff alone, like a Flourish), use_self_buff_share
+// of that, by the same once-in-use_repeat_seconds rule (bug report 249: a solo
+// Squad Leader could earn nothing).
 void GameServer::pay_allies(Client& client, const AbilityDef& a, const std::vector<Client*>& allies) {
     int paid = 0;
     for (Client* t : allies) {
@@ -733,6 +736,11 @@ void GameServer::pay_allies(Client& client, const AbilityDef& a, const std::vect
         if (t == &client || !in_combat(*t) || !fresh_use(client, a.id, t->entity)) continue;
         ++paid;
         pay_use(client, a.profession, use_ally_units, combat_level_of(*t));
+    }
+    const bool for_others = a.radius > 0 || a.target == AbilityTarget::ally;
+    if (for_others && std::ranges::find(allies, &client) != allies.end() && in_combat(client) &&
+        fresh_use(client, a.id, client.entity)) {
+        pay_use(client, a.profession, use_ally_units * use_self_buff_share, combat_level_of(client));
     }
 }
 

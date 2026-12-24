@@ -441,6 +441,10 @@ inline constexpr int use_most_allies = 6;
 inline constexpr double use_heal_bar_units = 4.0;
 inline constexpr double use_self_heal_share = 0.5;  // (a quarter until bug report 245, 2026-12-23)
 inline constexpr double use_ally_units = 0.5;
+// ...an order or buff that reaches you pays this share of an ally's (bug report
+// 249: a solo Squad Leader earned nothing); so does picking up your own supply
+// drop or dispenser's pickup (this share of its 0.75 u).
+inline constexpr double use_self_buff_share = 0.5;
 inline constexpr double use_enemy_units = 1.0;
 inline constexpr double use_found_units = 0.25;
 inline constexpr double use_escape_units = 1.0;
