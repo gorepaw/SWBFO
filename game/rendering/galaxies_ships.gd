@@ -117,6 +117,13 @@ static func dress(entry: Dictionary, model: String, looks: Dictionary) -> void:
 				var found := node.find_child("hp_%s_%s" % [str(info.get("name", "")), hp], true, false)
 				if found != null:
 					(muzzles[slot] as Array).append([found])
+	# Guns built into the body (the TIE/In's: no gun pieces): its own muzzles.
+	if (muzzles[0] as Array).is_empty():
+		for hp: String in (data.get("hardpoints", {}) as Dictionary):
+			if hp.begins_with("muzzle"):
+				var found := node.find_child("hp_%s" % hp, true, false)
+				if found != null:
+					(muzzles[0] as Array).append([found])
 	# (Vehicles._gun_points keeps a ship's fire points by seat * 16 + slot.)
 	entry["gun_points"] = {0: muzzles[0], 1: muzzles[1]}
 
