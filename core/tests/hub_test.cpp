@@ -1,7 +1,9 @@
 // Hubs: hub files, the queue at war terminals, battles launched with bots
 // filling the teams, transfers there and back, and admission by ticket.
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -10,6 +12,7 @@
 #include <set>
 #include <numbers>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 
@@ -18,7 +21,9 @@
 #include "swbfo/core/hub.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
+#include "swbfo/core/quest.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 #include "test.h"
 
@@ -158,6 +163,174 @@ void test_city_quartermasters() {
         if (!stock.contains(town)) std::printf("%s sells no blueprints\n", town.c_str());
         CHECK(stock.contains(town));
     }
+}
+
+// Bug report 272 (The Census: "make sure the locations we scout match up
+// with the locations we clear"): a go_to step stands on the foes it's about.
+//  - One a fight follows straight away (a kill, or a DropFrom collect), no
+//    ambush and no area of its own (so its waypoint is the nearest of them):
+//    a camp or lair of them within near_enough m; one indoors (a cave's or
+//    bunker's, with a height) within indoor_reach m, its way in being the spot.
+//  - A survey ("Survey ...", "Scout ...", "Inspect ...", "Count ..."; not one
+//    from a vantage point, "... from the west hill"): a camp or lair within
+//    near_enough m of one of the kinds the quest, or its chain (Next, or
+//    quests requiring it, scouted_depth deep), fights later.
+void test_scouted_spots_hold_their_foes() {
+    constexpr double near_enough = 40;
+    constexpr double indoor_reach = 250;
+    constexpr int scouted_depth = 6;
+    auto root = std::filesystem::current_path();
+    while (!std::filesystem::exists(root / "game" / "hubs" / "galaxy.ini") && root.parent_path() != root) {
+        root = root.parent_path();
+    }
+    const auto hubs = root / "game" / "hubs";
+    const auto lower = [](std::string s) {
+        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    const auto specific = [&](const std::string& prey) {
+        const std::string p = lower(prey);
+        return !p.empty() && p != "any" && p != "creature" && p != "bandit" && !p.starts_with("lair");
+    };
+    const auto fights = [](const QuestStep& step) {
+        return step.ambush.empty() && (step.kind == QuestStepKind::kill ||
+                                       (step.kind == QuestStepKind::collect && !step.drop_from.empty()));
+    };
+    int checked = 0;
+    const std::pair<const char*, const char*> planets[] = {
+        {"mos_eisley.ini", "tatooine"},
+        {"theed.ini", "naboo"},
+        {"coronet.ini", "corellia"},
+        {"dearic.ini", "talus"},
+        {"narmle.ini", "rori"},
+        {"dantooine_imperial_outpost.ini", "dantooine"},
+        {"lok_nyms_stronghold.ini", "lok"},
+        {"yavin4_mining_outpost.ini", "yavin4"},
+        {"endor_research_outpost.ini", "endor"},
+        {"dathomir_science_outpost.ini", "dathomir"}};
+    for (const auto& [file, slug] : planets) {
+        const HubConfig hub = load_hub(hubs / file);
+        CHECK(hub.spawns.has_value());
+        if (!hub.spawns) continue;
+        const WorldSpawns& spawns = *hub.spawns;
+        QuestBook book = hub.quests;
+        book.set_planet(slug);
+        const auto here = [&](const QuestDef& def, const QuestStep& step) {
+            return book.here(step) && step.aboard.empty() &&
+                   !(step.planet.empty() && !def.planet.empty() && def.planet != slug);
+        };
+        // The nearest camp or lair holding any of `prey` to `at`: how far, and
+        // whether it's indoors.
+        const auto nearest = [&](const std::set<std::string>& prey, Vec3 at) {
+            std::pair<double, bool> best{1e9, false};
+            const auto holds = [&](const std::string& id) {
+                for (const CreatureArchetype& c : spawns.creatures) {
+                    if (c.id != id) continue;
+                    for (const std::string& p : prey) {
+                        if (target_matches(p, {c.id, "", false})) return true;
+                    }
+                }
+                for (const BanditArchetype& b : spawns.bandits) {
+                    if (b.id != id) continue;
+                    for (const std::string& p : prey) {
+                        if (target_matches(p, {b.id, b.gang, true})) return true;
+                    }
+                }
+                return false;
+            };
+            const auto consider = [&](Vec3 where, bool indoors) {
+                const double d = std::hypot(where.x - at.x, where.z - at.z);
+                if (d < best.first) best = {d, indoors};
+            };
+            for (const LairSpawn& lair : spawns.lairs) {
+                if (holds(lair.type_id)) consider(lair.position, lair.height.has_value());
+            }
+            for (const CampSpawn& camp : spawns.camps) {
+                if (std::any_of(camp.members.begin(), camp.members.end(), holds)) {
+                    consider(camp.position, camp.height.has_value());
+                }
+            }
+            return best;
+        };
+        const auto stands_on = [&](const std::pair<double, bool>& n) {
+            return n.first <= near_enough || (n.second && n.first <= indoor_reach);
+        };
+        std::map<std::string, const QuestDef*> by_id;
+        for (const QuestDef& def : book.quests()) by_id[def.id] = &def;
+        const auto chain_after = [&](const QuestDef& def) {
+            std::vector<const QuestDef*> out;
+            for (const std::string& id : def.next) {
+                if (const auto it = by_id.find(id); it != by_id.end()) out.push_back(it->second);
+            }
+            for (const QuestDef& other : book.quests()) {
+                if (std::find(other.prerequisites.begin(), other.prerequisites.end(), def.id) !=
+                    other.prerequisites.end()) {
+                    out.push_back(&other);
+                }
+            }
+            return out;
+        };
+        for (const QuestDef& def : book.quests()) {
+            for (size_t s = 0; s < def.steps.size(); ++s) {
+                const QuestStep& go = def.steps[s];
+                if (go.kind != QuestStepKind::go_to || !go.where || !here(def, go)) continue;
+                const std::string label = std::format("{} {} step {} ({:.0f} {:.0f})", slug, def.id, s + 1,
+                                                      -go.where->x, go.where->z);
+                // A fight straight after it, sent to the nearest of them.
+                if (s + 1 < def.steps.size()) {
+                    const QuestStep& next = def.steps[s + 1];
+                    const std::string& prey = quest_step_prey(next);
+                    if (fights(next) && specific(prey) && !next.where && here(def, next)) {
+                        const auto n = nearest({prey}, *go.where);
+                        ++checked;
+                        if (!stands_on(n)) {
+                            std::printf("  %s: the nearest %s is %.0f m away\n", label.c_str(), prey.c_str(),
+                                        n.first);
+                        }
+                        CHECK(stands_on(n));
+                    }
+                }
+                // A survey: of what the quest or its chain fights later.
+                const std::string text = lower(go.text);
+                const bool survey = (text.starts_with("survey") || text.starts_with("scout") ||
+                                     text.starts_with("inspect") || text.starts_with("count")) &&
+                                    text.find(" from ") == std::string::npos;
+                if (!survey) continue;
+                std::set<std::string> later;
+                for (size_t t = s + 1; t < def.steps.size(); ++t) {
+                    const QuestStep& step = def.steps[t];
+                    if (fights(step) && specific(quest_step_prey(step)) && here(def, step)) {
+                        later.insert(quest_step_prey(step));
+                    }
+                }
+                std::set<std::string> seen{def.id};
+                std::vector<const QuestDef*> wave = chain_after(def);
+                for (int depth = 0; depth < scouted_depth && !wave.empty(); ++depth) {
+                    std::vector<const QuestDef*> next_wave;
+                    for (const QuestDef* q : wave) {
+                        if (!seen.insert(q->id).second) continue;
+                        for (const QuestStep& step : q->steps) {
+                            if (fights(step) && specific(quest_step_prey(step)) && here(*q, step)) {
+                                later.insert(quest_step_prey(step));
+                            }
+                        }
+                        for (const QuestDef* after : chain_after(*q)) next_wave.push_back(after);
+                    }
+                    wave = std::move(next_wave);
+                }
+                if (later.empty()) continue;  // nothing fought after it: a look, not a census
+                const auto n = nearest(later, *go.where);
+                ++checked;
+                if (!stands_on(n)) {
+                    std::printf("  %s: a survey, the nearest of what's fought after it %.0f m away\n", label.c_str(),
+                                n.first);
+                }
+                CHECK(stands_on(n));
+            }
+        }
+    }
+    std::printf("scouted spots: %d checked\n", checked);
+    CHECK(checked >= 25);  // (31 when written: The Census's five, Tusken Recon's four, ...)
 }
 
 // In-memory links: battle servers on address 1 (the hub's), bots elsewhere.
@@ -1669,6 +1842,7 @@ void test_battle_pay_keeps_perks_and_licences() {
 int main() {
     test_hub_file();
     test_city_quartermasters();
+    test_scouted_spots_hold_their_foes();
     test_creature_body();
     test_queue_battle_and_back();
     test_late_player_takes_a_bots_place();
