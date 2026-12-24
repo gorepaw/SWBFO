@@ -360,8 +360,7 @@ func _paint_ship(ship: Dictionary, r: Rect2, color: Color) -> void:
 
 func _paint_pick() -> void:
 	var box := Rect2((size.x - 460 * u) * 0.5, size.y * 0.36, 460 * u, 78 * u)
-	draw_rect(box, ui(Color(0.04, 0.06, 0.1, 0.88)))
-	frame(box, "border_popup")
+	frame(box, "border_3_pieces")  # the loadout box's translucent grey, not "border_popup"'s black (bug report 253)
 	text("gamefont_small", "THE BATTLE FOR %s: PICK A SIDE" % str(_battle.get("town", "")).to_upper(),
 			Vector2(box.position.x + 12 * u, box.position.y + 7 * u), "Left", ACCENT)
 	text("gamefont_small", "%d" % ceili(float(_status.get("pick_in", 0.0))),

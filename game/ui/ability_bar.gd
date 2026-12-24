@@ -21,6 +21,8 @@ const PAINTED := 35.0  # a Galaxies icon's side (units): most of the slot, as in
 # The companion's frame, left of the bar: its size, and how far from the
 # screen's left it may start (Bf2Hud's shield/health/stamina panel ends about
 # 166 units in, at 16:9 and 4:3 alike: a clear gap past it).
+# The frame every HUD panel is drawn in (the loadout box, the quest tracker): see-through, no fill under it.
+const PANEL_STYLE := "border_3_pieces"
 const PET_W := 160.0
 const PET_LEFT := 190.0
 const PET_GAP := 10.0
@@ -212,8 +214,7 @@ func _paint() -> void:
 		var box := Rect2(pet_x, bottom - PET_H_SMALL * u, PET_W_SMALL * u, PET_H_SMALL * u) if scanning \
 				else Rect2(pet_x, top, PET_W * u, SLOT * u)
 		pet_rect = box
-		draw_rect(box, ui(Color(0.06, 0.08, 0.12, 0.8)))
-		frame(box, "border_popup")
+		frame(box, PANEL_STYLE)  # the loadout box's and the quest tracker's translucent grey, not "border_popup"'s black (bug report 253)
 		var cooldown := float(companion.get("cooldown", 0.0))
 		var inner := box.size.x - 14 * u
 		if str(companion.get("name", "")) != "":

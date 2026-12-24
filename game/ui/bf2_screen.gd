@@ -34,6 +34,7 @@ var click_cue := &"click"  # what a click on a region sounds like (UiSounds; &""
 var _buttons := {}        # button() ids painted this frame: the highlight ticks moving onto one
 var _dead_buttons: Array[Rect2] = []  # disabled buttons painted this frame: a click on one is refused
 var painted_frames: Array[Rect2] = []  # the frames (panels) painted this frame
+var painted_styles: Array[String] = []  # ... and the style each was drawn in (the same order)
 var _fits: Array[Vector2] = []  # what fit_width was asked this frame: [units across, full-height units beside]
 var _painting := false
 # Every screen: redrawn when the UI skin changes (Settings.apply_ui_skin).
@@ -68,6 +69,7 @@ func _paint_pass() -> void:
 	_buttons.clear()
 	_dead_buttons.clear()
 	painted_frames.clear()
+	painted_styles.clear()
 	_fits.clear()
 	if art != null:
 		_painting = true
@@ -233,6 +235,7 @@ func fit_text(font: String, value: String, max_width: float, scale := 1.0) -> St
 
 func frame(rect: Rect2, style := "border_3_pieces", tint := Color.WHITE, margin := 18.0) -> void:
 	painted_frames.append(rect)
+	painted_styles.append(style)
 	art.draw_frame(self, rect, style, tint, margin)
 
 

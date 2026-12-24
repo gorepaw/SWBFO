@@ -193,8 +193,7 @@ func _paint_prompts() -> void:
 	for i in shown:
 		var p: Dictionary = prompts[i]
 		var box := Rect2((size.x - ROLL_W * u) * 0.5, bottom - (i + 1) * (ROLL_H + 6) * u, ROLL_W * u, ROLL_H * u)
-		draw_rect(box, ui(Color(0.04, 0.06, 0.1, 0.85)))
-		frame(box, "border_popup")
+		frame(box, "border_3_pieces")  # the loadout box's translucent grey, not "border_popup"'s black (bug report 253)
 		var x := box.position.x + 10 * u
 		if p.has("trip"):
 			text("gamefont_small", fit_text("gamefont_small", "%s is going to the %s" % [p["trip_from"], p["trip"]],
