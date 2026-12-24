@@ -110,6 +110,11 @@ const DRAWN_BODY_RADIUS := 0.45
 const DRAWN_BODY_HEIGHT := 1.8
 const WORLD_GRAVITY := 9.8
 const MUZZLE_BLEND := 20.0
+# A vehicle gun's bolt, drawn from its barrel (bug report 265), meets the
+# server's path (from the vehicle's eye) where that first hits something as
+# it's drawn, or this far (m) at most (_converge): it lands where it did.
+const CONVERGE_REACH := 300.0
+const MUZZLE_CYCLE := 60  # core muzzle_cycle: a shot's fire point (its "muzzle") goes round this
 const BOT_FIRE_RANGE := 40.0
 const SPAWN_FIRE_LOCKOUT := 0.35
 const MENU_FIRE_LOCKOUT := 0.4  # s no shot is fired after a menu or conversation closes
@@ -4862,16 +4867,28 @@ func _update_bolts(delta: float) -> void:
 				_own_swing_sound(shot, own_soldier, shot_volume)
 			continue
 		var dirs: Array = shot["directions"]
+		# Riding, each from its gun's barrel on the model, by turns (bug report
+		# 265: the ARC-170's wing cannons, not its nose; the shot's turn, as the
+		# server counts it, a pellet each), drawn onto the server's path.
+		var barrels: Array = []
+		if riding:
+			for i in dirs.size():
+				barrels.append(_vehicles.muzzle_point(_client.get_entity_id(), int(shot["weapon"]),
+						(int(shot.get("muzzle", 0)) + i) % MUZZLE_CYCLE))
 		if not dirs.is_empty():
-			_effects.spawn_muzzle_flash(origin + offset, dirs[0], shot)
+			var flash: Variant = barrels[0] if not barrels.is_empty() else null
+			_effects.spawn_muzzle_flash(flash if flash != null else origin + offset, dirs[0], shot)
 			if _audio != null:
 				_audio.play_2d(str(shot.get("fire_sound", "")),
 						shot_volume * (OWN_VEHICLE_FIRE_VOLUME if riding else 1.0))
 		var beam := float(shot.get("beam_time", 0.0)) > 0.0
-		for direction: Vector3 in dirs:
+		for i in dirs.size():
+			var direction: Vector3 = dirs[i]
+			var barrel: Variant = barrels[i] if i < barrels.size() else null
 			if beam:
 				# (From its barrel where the gun has one: the vehicle's eye is in its body.)
-				var barrel: Variant = _vehicles.fire_point(origin, direction) if riding else null
+				if barrel == null and riding:
+					barrel = _vehicles.fire_point(origin, direction)
 				_draw_beam(origin, direction, shot, barrel if barrel != null else origin + offset, true)
 				continue
 			var node := _effects.make_projectile(shot)
@@ -4879,6 +4896,10 @@ func _update_bolts(delta: float) -> void:
 			var bolt := {"node": node, "position": origin, "velocity": velocity, "life": float(shot.get("bolt_life", 0.8)),
 					"gravity": float(shot.get("bolt_gravity", 1.0)),
 					"origin": origin, "offset": offset}
+			if barrel != null:
+				bolt["offset"] = (barrel as Vector3) - origin
+				bolt["blend"] = _converge(origin, velocity, float(shot.get("beam_reach", CONVERGE_REACH)),
+						_client.get_entity_id(), true)
 			_place_drawn_bolt(node, bolt, delta)
 			_own_bolts.append(bolt)
 	for i in range(_own_bolts.size() - 1, -1, -1):
@@ -4940,6 +4961,7 @@ func _update_bolts(delta: float) -> void:
 			var trail_name := str(bolt.get("trail_effect", ""))
 			var trail := _effects.attach_trail(node, trail_name) if trail_name != "" else null
 			_remote_bolts[id] = {"node": node, "trail": trail, "origin": start["origin"], "offset": start["offset"],
+					"blend": float(start.get("blend", 0.0)),
 					"prev_vel": bolt["velocity"], "bounce_cd": 0.0, "owner": int(bolt["owner"])}
 		var entry: Dictionary = _remote_bolts[id]
 		entry["bounce_cd"] = maxf(0.0, float(entry["bounce_cd"]) - delta)
@@ -4955,7 +4977,7 @@ func _update_bolts(delta: float) -> void:
 				entry["bounce_cd"] = 0.12
 		entry["prev_vel"] = bolt["velocity"]
 		_place_drawn_bolt(entry["node"], {"position": bolt["position"], "velocity": bolt["velocity"],
-				"origin": entry["origin"], "offset": entry["offset"]}, delta)
+				"origin": entry["origin"], "offset": entry["offset"], "blend": entry.get("blend", 0.0)}, delta)
 	if _npc_specials != null:
 		_npc_specials.update_spits(spits, _camera.global_position, _audio, delta)
 	if _thrown_sabers != null:
@@ -4992,12 +5014,24 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 		# A vehicle's gun's: drawn leaving its barrel (bug report 31: a
 		# capital ship's turret's came out of its middle). (A spectator's,
 		# unseen by a fighter, rides in none.)
+		# Bug report 265: the one its shot's turn names among its gun's fire
+		# points (the server's count, so every player sees the same), else
+		# the barrel nearest its path.
 		var barrel: Variant = null
 		if not bool(bolt.get("deflected", false)) and str(bolt.get("kind", "")) != "grenade" and not ghost:
-			barrel = _vehicles.fire_point(bolt["position"], bolt["velocity"])
+			var shot_turn := int(bolt.get("muzzle", 0))
+			barrel = _vehicles.muzzle_point(owner_id, int(bolt.get("weapon", 0)), shot_turn)
+			if barrel == null:
+				barrel = _vehicles.fire_point(bolt["position"], bolt["velocity"], 6.0, shot_turn, int(bolt.get("weapon", 0)))
 		if barrel != null:
 			_effects.spawn_muzzle_flash(barrel, bolt["velocity"], bolt)
-			return {"origin": bolt["position"], "offset": (barrel as Vector3) - (bolt["position"] as Vector3)}
+			var start := {"origin": bolt["position"], "offset": (barrel as Vector3) - (bolt["position"] as Vector3)}
+			# A laser, drawn onto its path where that hits (a missile, slower,
+			# within MUZZLE_BLEND; a beam's drawn whole from the barrel).
+			if str(bolt.get("kind", "")) == "bolt" and float(bolt.get("beam_time", 0.0)) <= 0.0:
+				start["blend"] = _converge(bolt["position"], bolt["velocity"],
+						float(bolt.get("beam_reach", CONVERGE_REACH)), owner_id, false)
+			return start
 		return {"origin": bolt["position"], "offset": Vector3.ZERO}
 	if not ghost and not (_remotes.has(owner_id) and bool(_remotes[owner_id].get("quiet", false))):
 		_battle_ui.note_fired(owner_id)  # (on enemies' radar; not a quiet shooter: Low Profile; no spectator)
@@ -5097,11 +5131,43 @@ static func _shot_volume(look: Dictionary) -> float:
 	return GHOST_VOLUME if bool(look.get("ghost", false)) else 1.0
 
 
+# A drawn bolt where it is (`position`, on the server's path from `origin`),
+# shifted by its muzzle's `offset` from there, less as it goes: gone by
+# MUZZLE_BLEND m, or, a vehicle gun's from its barrel (bug report 265), by
+# its `blend` m (_converge), pointed along its way onto the path meanwhile.
 func _place_drawn_bolt(node: Node3D, bolt: Dictionary, delta: float) -> void:
 	var position: Vector3 = bolt["position"]
 	var travelled := position.distance_to(bolt["origin"])
-	var shift: Vector3 = bolt["offset"] * maxf(0.0, 1.0 - travelled / MUZZLE_BLEND)
-	_effects.place_projectile(node, position + shift, bolt["velocity"], delta)
+	var blend := float(bolt.get("blend", 0.0))
+	var bent := blend > 0.0
+	if not bent:
+		blend = MUZZLE_BLEND
+	var left := maxf(0.0, 1.0 - travelled / blend)
+	var offset: Vector3 = bolt["offset"]
+	var velocity: Vector3 = bolt["velocity"]
+	if bent and left > 0.0:
+		velocity -= offset * (velocity.length() / blend)
+	_effects.place_projectile(node, position + offset * left, velocity, delta)
+
+
+# How far along a vehicle gun's bolt's path (from `origin`, going `velocity`:
+# the server's, from the vehicle's eye) its drawn bolt, leaving the barrel,
+# meets it (bug report 265): where the path first hits the world or, as
+# drawn, a vehicle (not the one `shooter` rides) or, ours (`own`), a foe's
+# body; else the gun's reach (`reach` m), CONVERGE_REACH at most. Where it
+# lands and what it hits are the server's, as before; only its way there
+# starts at the barrel.
+func _converge(origin: Vector3, velocity: Vector3, reach: float, shooter: int, own: bool) -> float:
+	var most := clampf(minf(reach, CONVERGE_REACH), 1.0, CONVERGE_REACH)
+	var speed := velocity.length()
+	if speed < 0.001:
+		return most
+	var end := origin + velocity * (most / speed)
+	var t: float = _client.raycast(origin, end)
+	var hit: float = _drawn_target_hit(origin, end) if own else _vehicles.segment_hit(origin, end, shooter, -1)
+	if hit >= 0.0 and (t < 0.0 or hit < t):
+		t = hit
+	return maxf(1.0, most * t) if t >= 0.0 else most
 
 
 func _add_building(path: String, galaxies_position: Vector3, yaw_degrees: float) -> bool:

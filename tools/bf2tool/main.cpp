@@ -858,6 +858,129 @@ int cmd_export_weapon(const std::vector<std::string>& args) {
 // class, its pilot's weapons (those its first section, BODY, lists; the
 // ones the game supports) as weapon sections like an item file's, and its
 // model as glTF with its textures, into <out dir>/<class>.ini, .gltf.
+// A vehicle's guns' fire points (bug report 265), as Battlefront II fires
+// them: each seat's weapons (the pilot's, then each later FlyerSection's or
+// WalkerSection's, as the [seat]s count them) by WeaponSection (what comes
+// before the first is the first's: the X-wing names its gun and first aimer
+// ahead of it), each with its aimers (AimerNodeName; NextAimer starts the
+// next) and their barrels (BarrelNodeName; NextBarrel starts the next). A
+// shot leaves the next aimer in turn, from its next barrel's FirePointName
+// (else the barrel's node), else the aimer's FirePointName, else the aimer's
+// node. An aimer that only carries another (with neither a FirePointName nor
+// barrels while another of its weapon's has one: the AT-ST chin gun's cube5
+// over its mouth pivot, the hover tanks' lgun_x over lgun_y, the spider
+// droid's turret_y_1) is left out. Flattened into the cycle the client draws
+// by: shot k from aimer k % aimers, at its barrel (k / aimers) % barrels.
+struct WeaponFirePoints {
+    std::string name;  // its WeaponName
+    std::vector<std::string> points;  // lowercase hardpoint names, in firing order
+};
+std::vector<std::vector<WeaponFirePoints>> vehicle_fire_points(const OdfClass& vehicle) {
+    struct Barrel {
+        std::string node, fire;
+    };
+    struct Aimer {
+        std::string node, fire;
+        std::vector<Barrel> barrels;
+    };
+    struct Group {
+        int section = 1;
+        std::string name;
+        std::vector<Aimer> aimers;
+    };
+    std::vector<std::vector<Group>> seats(1);
+    int sections = 0;
+    int current = 1;
+    const auto group = [&]() -> Group& {
+        for (Group& g : seats.back()) {
+            if (g.section == current) return g;
+        }
+        seats.back().push_back({current, {}, {}});
+        return seats.back().back();
+    };
+    const auto aimer = [&]() -> Aimer& {
+        Group& g = group();
+        if (g.aimers.empty()) g.aimers.emplace_back();
+        return g.aimers.back();
+    };
+    for (const auto& [hash, value] : vehicle.properties) {
+        const std::string word = lowercase(first_token(value));
+        if (hash == odf_hash("FlyerSection") || hash == odf_hash("WalkerSection")) {
+            if (++sections >= 2) seats.emplace_back();
+            current = 1;
+        } else if (hash == odf_hash("WeaponSection")) {
+            current = std::max(1, std::atoi(value.c_str()));
+        } else if (hash == odf_hash("WeaponName")) {
+            Group* g = &group();
+            if (!g->name.empty() && g->name != value) {
+                // (A second gun in one section: its own.)
+                for (const Group& other : seats.back()) current = std::max(current, other.section + 1);
+                g = &group();
+            }
+            g->name = value;
+        } else if (hash == odf_hash("AimerNodeName")) {
+            Group& g = group();
+            if (g.aimers.empty() || !g.aimers.back().node.empty()) g.aimers.emplace_back();
+            g.aimers.back().node = word;
+        } else if (hash == odf_hash("NextAimer")) {
+            group().aimers.emplace_back();
+        } else if (hash == odf_hash("BarrelNodeName")) {
+            Aimer& a = aimer();
+            if (a.barrels.empty() || !a.barrels.back().node.empty()) a.barrels.emplace_back();
+            a.barrels.back().node = word;
+        } else if (hash == odf_hash("NextBarrel")) {
+            aimer().barrels.emplace_back();
+        } else if (hash == odf_hash("FirePointName")) {
+            Aimer& a = aimer();
+            (a.barrels.empty() ? a.fire : a.barrels.back().fire) = word;
+        }
+    }
+    std::vector<std::vector<WeaponFirePoints>> out;
+    for (const std::vector<Group>& seat : seats) {
+        std::vector<WeaponFirePoints>& into = out.emplace_back();
+        for (const Group& g : seat) {
+            std::vector<std::pair<bool, std::vector<std::string>>> aimers;  // (given its own, its points)
+            for (const Aimer& a : g.aimers) {
+                std::vector<std::string> points;
+                for (const Barrel& b : a.barrels) {
+                    if (!b.fire.empty() || !b.node.empty()) points.push_back(!b.fire.empty() ? b.fire : b.node);
+                }
+                const bool given = !points.empty() || !a.fire.empty();
+                if (points.empty() && (!a.fire.empty() || !a.node.empty())) {
+                    points.push_back(!a.fire.empty() ? a.fire : a.node);
+                }
+                if (!points.empty()) aimers.push_back({given, std::move(points)});
+            }
+            if (std::any_of(aimers.begin(), aimers.end(), [](const auto& a) { return a.first; })) {
+                std::erase_if(aimers, [](const auto& a) { return !a.first; });
+            }
+            size_t longest = 0;
+            for (const auto& a : aimers) longest = std::max(longest, a.second.size());
+            WeaponFirePoints weapon{g.name, {}};
+            for (size_t k = 0; k < aimers.size() * longest; ++k) {
+                const std::vector<std::string>& points = aimers[k % aimers.size()].second;
+                weapon.points.push_back(points[(k / aimers.size()) % points.size()]);
+            }
+            into.push_back(std::move(weapon));
+        }
+    }
+    return out;
+}
+
+// A [weapon]'s FirePoints line (core load_vehicle_class), for the gun
+// `weapon` of seat `seat` (0: the pilot's), if its file names any.
+void write_fire_points(std::ostream& out, const std::vector<std::vector<WeaponFirePoints>>& seats, size_t seat,
+                       const std::string& weapon) {
+    if (seat >= seats.size()) return;
+    for (const WeaponFirePoints& w : seats[seat]) {
+        if (w.name != weapon || w.points.empty()) continue;
+        out << "FirePoints =";
+        for (const std::string& p : w.points) out << " " << p;
+        out << "\n";
+        return;
+    }
+}
+
 int cmd_export_vehicle(const std::vector<std::string>& args) {
     if (args.size() < 5 || args[3] != "-o") {
         std::cerr << usage;
@@ -1411,6 +1534,8 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         out << std::format("Bounds = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", lo[0], lo[1], lo[2], hi[0], hi[1],
                            hi[2]);
     }
+    // Where each gun's shots leave the model (bug report 265).
+    const std::vector<std::vector<WeaponFirePoints>> fire_points = vehicle_fire_points(vehicle);
     // The pilot's weapons: WeaponName entries before the second section.
     int sections = 0;
     int weapons = 0;
@@ -1433,6 +1558,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             continue;
         }
         write_weapon(out, "weapon", weapon, library.classes(), projectile);
+        write_fire_points(out, fire_points, 0, weapon.name);
         std::cerr << std::format("  weapon {} ({}, {})\n", weapon.name, projectile, ordnance.type);
         ++weapons;
     }
@@ -1586,6 +1712,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         }
         for (const auto& [weapon, projectile] : usable) {
             write_weapon(out, "weapon", weapon, library.classes(), projectile);
+            write_fire_points(out, fire_points, size_t(&seat - seats.data()) + 1, weapon.name);
             out << "Seat = " << seat_number << "\n";
             std::cerr << std::format("  seat {} ({}): weapon {} ({})\n", seat_number, seat.name, weapon.name, projectile);
         }

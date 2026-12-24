@@ -1113,13 +1113,102 @@ func _hardpoint_position(root: Node3D, hp_name: String) -> Variant:
 	return null
 
 
+# Where a vehicle gun's shot is drawn leaving (bug report 265: the server
+# fires from the vehicle's eye, so the ARC-170's lasers came out of its nose):
+# the `muzzle`th in turn (the shot's, which the server sends: everyone sees
+# the same barrel) of the hardpoints its class names for its gun (FirePoints,
+# bf2tool's from Battlefront II's aimers: wing to wing), on the vehicle the
+# shooter `owner` drives (seat 0) or gunners, its weapon `slot`. null: it
+# rides in none, or its gun names none its model has (fire_point then).
+func muzzle_point(owner: int, slot: int, muzzle: int) -> Variant:
+	if owner == 0:
+		return null
+	for entry: Dictionary in _nodes.values():
+		var v: Dictionary = entry.get("state", {})
+		if not bool(v.get("alive", true)):
+			continue  # a wreck's last state may still name its pilot
+		var seat := -1
+		if int(v.get("driver", 0)) == owner:
+			seat = 0
+		else:
+			var gunners: Array = v.get("gunners", [])
+			if gunners.has(owner):
+				seat = gunners.find(owner) + 1
+		if seat < 0:
+			continue
+		if not is_instance_valid(entry["node"]):
+			return null
+		return _gun_point(entry, seat, slot, muzzle)
+	return null
+
+
+# The `muzzle`th in turn of a vehicle's gun's fire points (`entry` its
+# _nodes', the gun its `seat`'s weapon `slot`), or null with none named.
+func _gun_point(entry: Dictionary, seat: int, slot: int, muzzle: int) -> Variant:
+	var points := _gun_points(entry, seat, slot)
+	var count := points.size()
+	if count <= 0:
+		return null
+	var point: Array = points[posmod(muzzle, count)]
+	return _fire_point_position(point)
+
+
+# A vehicle's gun's fire points on its model ([node] or [skeleton, bone], as
+# _find_fire_points), in firing order: its class's names for it (any case:
+# Battlefront's files and models disagree, the A-wing's hp_fireL), less any
+# its model hasn't. Kept with its entry.
+func _gun_points(entry: Dictionary, seat: int, slot: int) -> Array:
+	if not entry.has("gun_points"):
+		entry["gun_points"] = {}
+	var cache: Dictionary = entry["gun_points"]
+	var key := seat * 16 + slot
+	if cache.has(key):
+		return cache[key]
+	var names := PackedStringArray()
+	for gun: Dictionary in class_of(int(entry["class"])).get("guns", []):
+		if int(gun.get("seat", -1)) == seat and int(gun.get("slot", -1)) == slot:
+			names = gun.get("fire_points", PackedStringArray())
+			break
+	var points := []
+	if not names.is_empty():
+		var found := _hardpoints_by_name(entry)
+		for hp_name: String in names:
+			var hp: Variant = found.get(hp_name.to_lower())
+			if hp != null:
+				points.append(hp)
+	cache[key] = points
+	return points
+
+
+# A vehicle's model's nodes and bones by lowercase name: [node] or
+# [skeleton, bone]. Kept with its entry.
+func _hardpoints_by_name(entry: Dictionary) -> Dictionary:
+	if entry.has("hardpoints"):
+		return entry["hardpoints"]
+	var found := {}
+	var root: Node3D = entry["node"]
+	for child: Node in root.find_children("*", "Node3D", true, false):
+		var key := String(child.name).to_lower()
+		if not found.has(key):
+			found[key] = [child]
+	for skeleton: Skeleton3D in root.find_children("*", "Skeleton3D", true, false):
+		for bone in skeleton.get_bone_count():
+			var key := skeleton.get_bone_name(bone).to_lower()
+			if not found.has(key):
+				found[key] = [skeleton, bone]
+	entry["hardpoints"] = found
+	return found
+
+
 # Where a vehicle's gun fired a bolt first seen at `at`, going `velocity`,
 # from (bug report 31: the server fires from its eye, so it was drawn
 # leaving a capital ship turret's middle): a model's fire point
 # (_find_fire_points) within `reach` m of the bolt's path back, of the vehicle
 # with the nearest within 80 m, taking turns among its points that near
-# (a twin gun's barrels); or null.
-func fire_point(at: Vector3, velocity: Vector3, reach := 6.0) -> Variant:
+# (a twin gun's barrels); or null. For a shooter that rides in none (an
+# automated turret's): given its `muzzle` (>= 0), the vehicle's own gun's
+# (weapon `slot`) fire points by it (muzzle_point), if its class names any.
+func fire_point(at: Vector3, velocity: Vector3, reach := 6.0, muzzle := -1, slot := 0) -> Variant:
 	if velocity.length_squared() < 1e-6:
 		return null
 	var back := -velocity.normalized()
@@ -1156,6 +1245,10 @@ func fire_point(at: Vector3, velocity: Vector3, reach := 6.0) -> Variant:
 			near = points
 	if near.is_empty():
 		return null
+	if muzzle >= 0:
+		var named: Variant = _gun_point(best_entry, 0, slot, muzzle)
+		if named != null:
+			return named
 	var turn := int(best_entry.get("fire_turn", 0))
 	best_entry["fire_turn"] = turn + 1
 	return near[turn % near.size()]

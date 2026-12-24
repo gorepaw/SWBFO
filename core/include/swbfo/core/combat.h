@@ -58,6 +58,11 @@ struct Shot {
     bool release = false;
     // The ship the aim assist holds (MoveInput::assist; 0: none).
     uint32_t assist = 0;
+    // Which of its vehicle gun's fire points it's drawn leaving (bug report
+    // 265: VehicleClass::fire_points, by turns: WeaponState::shots when it
+    // fired); its pellets the ones after. The server's bolt still flies from
+    // `origin`.
+    uint8_t muzzle = 0;
     // A melee combo's hit (melee_combo.h): its share of the weapon's damage
     // (the attack's Damage over the combos' common 300) and its reach (m of
     // blade: the weapon's melee_range is for 1.5). 0: a plain swing.

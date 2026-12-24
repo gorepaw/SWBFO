@@ -38,6 +38,7 @@ void test_protocol() {
     snapshot.entities.back().state.force = 62.5;  // a Force user's pool (docs/JEDI.md, J4)
     // A bolt a lightsaber sent back (still drawn as its shooter's), and the event saying so.
     snapshot.bolts.push_back({41, 7, 1, Projectile::bolt, {1, 2, 3}, {0, 0, -80}, true});
+    snapshot.bolts.back().muzzle = 45;  // its gun's fire point (bug report 265), beside `deflected`
     snapshot.events.push_back({CombatEvent::deflected, 7, 9, 0});
     // A Battlefront II melee combo in flight: its state, clock, held buttons and a buffered press.
     snapshot.entities.back().state.combat.combo = 2;
@@ -47,6 +48,9 @@ void test_protocol() {
     snapshot.entities.back().state.combat.combo_pressed[2] = 0.125f;
     // A vehicle's weapon not in hand, with its own refire left.
     snapshot.entities.back().state.combat.weapons[1].cooldown = 1.25f;
+    // Its shots counted (which fire point the next leaves), beside its flags.
+    snapshot.entities.back().state.combat.weapons[1].shots = 59;
+    snapshot.entities.back().state.combat.weapons[1].overheated = true;
     snapshot.entities.push_back({8, {}});
     snapshot.entities.back().full_state = false;
     snapshot.entities.back().state.combat.combo = 1;
@@ -70,6 +74,9 @@ void test_protocol() {
     CHECK(s != nullptr && s->impacts.size() == 1 && s->impacts[0] == snapshot.impacts[0]);
     CHECK(s != nullptr && s->bolts.size() == 1 && s->bolts[0].deflected && s->bolts[0].owner == 7 &&
           s->bolts[0].velocity.z == -80);
+    CHECK(s != nullptr && s->bolts.size() == 1 && s->bolts[0].muzzle == 45);
+    CHECK(s != nullptr && s->entities[0].state.combat.weapons[1].shots == 59 &&
+          s->entities[0].state.combat.weapons[1].overheated);
     CHECK(s != nullptr && !s->events.empty() && s->events.back().kind == CombatEvent::deflected &&
           s->events.back().victim == 9);
     CHECK(s != nullptr && s->pickups.size() == 1 && s->pickups[0] == snapshot.pickups[0]);

@@ -1760,6 +1760,7 @@ private:
         double summoned_at = -1;  // when it was summoned, until it's flown off its pad (monitoring)
         double dead_for = -1;   // seconds since destroyed; -1 alive
         double auto_cooldown = 0;  // seconds until automated ship turret fires next
+        uint8_t auto_shots = 0;    // its shots, round muzzle_cycle: the fire point each is drawn leaving
         // Stage 11: its tow cable on a walker (0: none), who fired it, the
         // bearing from the walker it was last at, how far round it's wound
         // (radians, signed) and for how long.
@@ -1843,6 +1844,7 @@ private:
         uint32_t owner = 0;
         int team = -1;
         uint8_t weapon = 0;
+        uint8_t muzzle = 0;  // which of its vehicle gun's fire points it's drawn leaving (Shot::muzzle)
         WeaponDef def;  // snapshot of the weapon's projectile and explosion
         Vec3 position;
         Vec3 velocity;

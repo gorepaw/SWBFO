@@ -84,9 +84,18 @@ struct WeaponState {
     // A tactical gadget that's out until the next press: a detpack waiting
     // to be set off, a recon droid flying, a stealth field on.
     bool out = false;
+    // Shots it's fired, round muzzle_cycle (bug report 265): which of a
+    // vehicle gun's fire points the next leaves (Shot::muzzle). In the
+    // state, so the client's prediction counts as the server does.
+    uint8_t shots = 0;
 
     friend bool operator==(const WeaponState&, const WeaponState&) = default;
 };
+// WeaponState::shots go round this: whole turns of a gun's fire points up to
+// 6, and of 10, 12, 15, 20 and 30 (Battlefront II's guns have 1 to 6, the
+// troop transport's torpedoes 20; the Hailfire's 32 rockets skip a few each
+// time round). It fits six bits on the wire.
+inline constexpr int muzzle_cycle = 60;
 
 struct CombatState {
     uint8_t weapon = 0;   // held slot: primary or sidearm

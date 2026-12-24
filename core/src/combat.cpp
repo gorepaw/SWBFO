@@ -726,6 +726,10 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     }
     Shot shot{state.position + Vec3{0, eye_height_of(state), 0}, {}, c.weapon, input.aiming};
     shot.charge = charge;
+    // Which of a vehicle gun's fire points it leaves (bug report 265): the
+    // next in turn, a pellet each.
+    shot.muzzle = weapon.shots;
+    weapon.shots = uint8_t((weapon.shots + std::max(1, pellets)) % muzzle_cycle);
     shot.assist = input.assist;
     for (int i = 0; i < pellets; ++i) {
         const auto [u, v] = random_pair(input.sequence ^ (uint64_t(i) << 32));

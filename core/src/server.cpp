@@ -2805,7 +2805,7 @@ void GameServer::step() {
     for (const std::vector<Bolt>* list : {&bolts_, &mines_}) {
         for (const Bolt& bolt : *list) {
             base_snapshot.bolts.push_back({bolt.id, bolt.drawn_owner(), bolt.drawn_weapon(), bolt.def.projectile,
-                                           bolt.position, bolt.velocity, bolt.deflected});
+                                           bolt.position, bolt.velocity, bolt.deflected, bolt.muzzle});
         }
     }
     base_snapshot.events = std::move(events_);
@@ -3804,12 +3804,15 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     // go where they'll meet it (server_targeting.cpp).
     std::vector<Vec3> directions = shot.directions;
     assist_shot(shooter, shot, weapon, view_tick, directions);
+    uint8_t muzzle = shot.muzzle;  // (each pellet the next fire point: bug report 265)
     for (const Vec3& direction : directions) {
         Bolt bolt;
         bolt.id = next_bolt_++;
         bolt.owner = shooter.entity;
         bolt.team = shooter.team;
         bolt.weapon = uint8_t(shot.weapon);
+        bolt.muzzle = muzzle;
+        muzzle = uint8_t((muzzle + 1) % muzzle_cycle);
         bolt.position = shot.origin;
         bolt.def = weapon;
         bolt.velocity = direction * (weapon.bolt_speed * throw_factor);

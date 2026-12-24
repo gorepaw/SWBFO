@@ -112,6 +112,8 @@ void test_rifle() {
     // Five ticks a shot at 30 Hz: six shots in a second.
     CHECK(hold(state, loadout, MoveInput::fire, 30, sequence) == 6);
     CHECK(state.combat.weapons[0].rounds == 6);
+    // Each counted: which of a vehicle gun's fire points the next leaves (bug report 265).
+    CHECK(state.combat.weapons[0].shots == 6);
     // Emptying the clip, then pulling the trigger again, reloads.
     CHECK(hold(state, loadout, MoveInput::fire, 35, sequence) == 6 && state.combat.reload > 0);
     // The reload started 4 ticks ago and takes 1.5 s (45 ticks).
@@ -268,6 +270,8 @@ void test_shotgun() {
     input.buttons = MoveInput::fire;
     const auto shot = simulate_weapons(state, input, loadout, dt);
     CHECK(shot && shot->directions.size() == 8 && state.combat.weapons[0].rounds == 32);
+    // Its pellets each take the next fire point (bug report 265): the next shot's is the ninth.
+    CHECK(shot && shot->muzzle == 0 && state.combat.weapons[0].shots == 8);
     double widest = 0;
     for (const Vec3& d : shot->directions) {
         widest = std::max(widest, std::acos(std::min(1.0, d.dot(aim_direction(0, 0)))));

@@ -2789,19 +2789,30 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
         // Its guns, each seat's (0: the driver's), with the sound each fires
         // with (bug report 217: tests/vehicle_sounds_test.gd).
         godot::Array guns;
-        const auto add_guns = [&guns](const core::Loadout& loadout, int seat) {
-            for (const auto& w : loadout.weapons) {
+        // Each with its weapon slot and the model's hardpoints its shots
+        // leave by turns (bug report 265: vehicles.gd muzzle_point; none:
+        // the client finds its hp_fire points itself).
+        const auto add_guns = [&guns](const core::Loadout& loadout, int seat,
+                                      const std::array<std::vector<std::string>, core::hand_slots>& fire_points) {
+            for (size_t slot = 0; slot < loadout.weapons.size(); ++slot) {
+                const auto& w = loadout.weapons[slot];
                 if (!w) continue;
                 godot::Dictionary e;
                 e["seat"] = int64_t(seat);
+                e["slot"] = int64_t(slot);
                 e["name"] = godot::String::utf8(w->name.c_str());
                 e["fire_sound"] = godot::String::utf8(w->fire_sound.c_str());
+                godot::PackedStringArray points;
+                if (slot < fire_points.size()) {
+                    for (const std::string& p : fire_points[slot]) points.push_back(godot::String::utf8(p.c_str()));
+                }
+                e["fire_points"] = points;
                 guns.push_back(e);
             }
         };
-        add_guns(v.loadout, 0);
+        add_guns(v.loadout, 0, v.fire_points);
         for (size_t s = 0; s < v.seats.size(); ++s) {
-            add_guns(v.seats[s].loadout, int(s + 1));
+            add_guns(v.seats[s].loadout, int(s + 1), v.seats[s].fire_points);
         }
         entry["guns"] = guns;
         godot::Array spawn_points;
@@ -3526,6 +3537,7 @@ godot::Array SwbfoClient::get_bolts() const {
             entry["trap"] = (bolt.weapon & core::net::trap_shot_flag) != 0;
             entry["weapon"] = int64_t(slot);
             entry["deflected"] = bolt.deflected;  // sent back by a lightsaber: drawn from where it is
+            entry["muzzle"] = int64_t(bolt.muzzle);  // which of its vehicle gun's fire points (bug report 265)
             entry["ghost"] = ghost_of(*client(), bolt.owner);  // a spectator's: faint and quiet (bug report 56)
             entry["position"] = to_godot(bolt.position);
             entry["velocity"] = to_godot(bolt.velocity);
@@ -3580,6 +3592,7 @@ godot::Array SwbfoClient::take_shots() {
                 entry["directions"] = godot::Array();
                 entry["weapon"] = int64_t(shot.weapon);
                 entry["riding"] = riding;
+                entry["muzzle"] = int64_t(shot.muzzle);
                 entry["projectile"] = weapon->projectile == core::Projectile::missile ? "missile" : "grenade";
                 entry["drawn"] = false;
                 entry["ghost"] = ghost;
@@ -3600,6 +3613,7 @@ godot::Array SwbfoClient::take_shots() {
             entry["directions"] = directions;
             entry["weapon"] = int64_t(shot.weapon);
             entry["riding"] = riding;
+            entry["muzzle"] = int64_t(shot.muzzle);  // which of its vehicle gun's fire points (bug report 265)
             entry["bolt_speed"] = cone ? std::max(1.0, weapon->cone_length) / core::cone_streak_life : weapon->bolt_speed;
             entry["bolt_life"] = cone ? core::cone_streak_life : weapon->bolt_life;
             entry["bolt_gravity"] = cone ? 0.0 : weapon->bolt_gravity;

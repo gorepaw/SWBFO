@@ -251,6 +251,7 @@ Name = test_bike_cannon
 Projectile = bolt
 RoundsPerClip = 0
 HeatPerShot = 0.15
+FirePoints = hp_fire_l1 hp_fire_r1
 MaxDamage = 150
 PersonScale = 1
 VehicleScale = 0.1
@@ -285,6 +286,8 @@ VelocToV = -0.8333333
     CHECK(near(v.yaw_max, 15 * std::numbers::pi / 180) && near(v.bounds_min.z, -1.6) && near(v.bounds_min.y, -0.2));
     CHECK(v.model == dir / "test_bike" / "test_bike.gltf");
     CHECK(v.loadout.weapons[0] && v.loadout.weapons[0]->name == "test_bike_cannon");
+    // Bug report 265: where its gun's shots leave the model, by turns (drawn only).
+    CHECK(v.fire_points[0] == (std::vector<std::string>{"hp_fire_l1", "hp_fire_r1"}) && v.fire_points[1].empty());
     CHECK(v.loadout.weapons[0] && near(v.loadout.weapons[0]->vehicle_factor, 0.1));
     CHECK(v.loadout.weapons[0] && near(v.loadout.weapons[0]->building_factor, 0.5) &&
           near(v.loadout.weapons[0]->explosion_building_factor, 1));  // (none named: full)

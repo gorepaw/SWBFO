@@ -825,7 +825,9 @@ def run(steps, log_dir):
 # swgtool export-city 21: the terrain stays over a drawn ramp's buried foot
 # where the building's walked outside floor is at the ground over it (bug
 # report 238: a pit in Mos Eisley's street at the Lucky Despot's gangway).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 13, "bf2tool export-effects": 8,
+# bf2tool export-vehicle 14: each [weapon]'s hardpoints its shots leave by turns
+# (FirePoints: bug report 265, the game draws its bolts from them).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 21, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,

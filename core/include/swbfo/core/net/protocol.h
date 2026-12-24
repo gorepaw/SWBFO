@@ -471,6 +471,9 @@ struct BoltState {
     // Sent back by a lightsaber (docs/JEDI.md J3c): owner and weapon still
     // draw it as its shooter's, though it now harms for its deflector.
     bool deflected = false;
+    // Which of its vehicle gun's fire points it's drawn leaving (bug report
+    // 265: Shot::muzzle, under muzzle_cycle; on the wire beside `deflected`).
+    uint8_t muzzle = 0;
 };
 
 // An explosion this tick, for drawing.

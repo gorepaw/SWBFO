@@ -307,6 +307,8 @@ void GameServer::update_vehicles(double dt) {
                             bolt.life = w.bolt_life;
                             bolt.gravity = 0;
                             bolt.fresh = w.beam_time > 0;
+                            bolt.muzzle = v.auto_shots;  // (its barrels by turns: bug report 265)
+                            v.auto_shots = uint8_t((v.auto_shots + 1) % muzzle_cycle);
                             bolts_.push_back(bolt);
                             v.auto_cooldown = std::max(auto_turret_min_delay, w.shot_delay * auto_turret_delay_factor);
                         }

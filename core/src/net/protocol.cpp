@@ -265,7 +265,8 @@ void put_state(ByteWriter& out, const MoveState& state) {
         out.put(w.rounds);
         out.put(w.reserve);
         out.put(w.heat);
-        out.put(uint8_t(uint8_t(w.overheated) | (uint8_t(w.out) << 1)));
+        // (Its shots, round muzzle_cycle, in the six bits over: bug report 265.)
+        out.put(uint8_t(uint8_t(w.overheated) | (uint8_t(w.out) << 1) | uint8_t((w.shots % muzzle_cycle) << 2)));
         out.put(w.reload);
         out.put(w.cooldown);  // a vehicle's weapon not in hand: its own refire left
     }
@@ -398,6 +399,7 @@ MoveState get_state(ByteReader& in) {
         const uint8_t flags = in.get<uint8_t>();
         w.overheated = (flags & 1) != 0;
         w.out = (flags & 2) != 0;
+        w.shots = uint8_t((flags >> 2) % muzzle_cycle);
         w.reload = in.get<float>();
         w.cooldown = in.get<float>();
     }
@@ -1485,7 +1487,8 @@ struct Encoder {
             out.put(uint8_t(bolt.kind));
             put_vec3(out, bolt.position);
             put_vec3(out, bolt.velocity);
-            out.put(uint8_t(bolt.deflected));
+            // (Its fire point, round muzzle_cycle, in the seven bits over: bug report 265.)
+            out.put(uint8_t(uint8_t(bolt.deflected) | uint8_t((bolt.muzzle % muzzle_cycle) << 1)));
         }
         out.put(uint16_t(m.events.size()));
         for (const CombatEvent& event : m.events) {
@@ -3003,7 +3006,9 @@ Message decode(std::span<const uint8_t> packet) {
             bolt.kind = Projectile(kind);
             bolt.position = get_vec3(in);
             bolt.velocity = get_vec3(in);
-            bolt.deflected = in.get<uint8_t>() != 0;
+            const uint8_t bits = in.get<uint8_t>();
+            bolt.deflected = (bits & 1) != 0;
+            bolt.muzzle = uint8_t((bits >> 1) % muzzle_cycle);
             m.bolts.push_back(bolt);
         }
         const size_t events = in.get<uint16_t>();

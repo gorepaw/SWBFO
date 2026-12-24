@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <numbers>
 #include <optional>
@@ -36,6 +37,9 @@ struct VehicleSeat {
     double yaw_min = -std::numbers::pi, yaw_max = std::numbers::pi;
     double pitch_min = -0.5, pitch_max = 0.5;
     Loadout loadout;
+    // Where its guns' shots leave the model, by weapon slot (as the pilot's
+    // VehicleClass::fire_points).
+    std::array<std::vector<std::string>, hand_slots> fire_points;
     // Its turret on the model (lowercase node names; "" none): the node that
     // turns with the gunner's aim, and the one that tilts with it.
     std::string turret_node, pitch_node;
@@ -113,6 +117,13 @@ struct VehicleClass {
     Vec3 track_offset;  // TrackOffset: the chase camera further back (z) from TrackCenter
     // The pilot's weapons, as a loadout's primary and sidearm.
     Loadout loadout;
+    // Where each of the pilot's guns' shots leave the model, by weapon slot
+    // (bug report 265: a [weapon]'s FirePoints, bf2tool's from Battlefront
+    // II's aimers and barrels): lowercase hardpoint names, a shot from the
+    // next in turn (Shot::muzzle). Only drawn: the server fires from the
+    // eye, and the client draws the bolt from there onto its path. Empty:
+    // the client looks for the model's hp_fire points itself.
+    std::array<std::vector<std::string>, hand_slots> fire_points;
     // Gunners' seats ([seat]s, their [weapon]s marked Seat = 1, 2, ...).
     std::vector<VehicleSeat> seats;
     // Destroyed: its explosion (whoever's near takes it), and its look.

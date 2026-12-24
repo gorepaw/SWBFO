@@ -362,6 +362,12 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
         Loadout& loadout = seat == 0 ? v.loadout : v.seats[size_t(seat - 1)].loadout;
         WeaponDef& w = *(loadout.weapons[size_t(slots[size_t(seat)]++)] =
                              weapon_from_section(ini, i, where, v.name + "_weapon"));
+        // Where its shots leave the model, by turns (bug report 265).
+        if (const auto points = ini.sections()[i].get("FirePoints")) {
+            auto& by_slot = seat == 0 ? v.fire_points : v.seats[size_t(seat - 1)].fire_points;
+            std::istringstream words(*points);
+            for (std::string word; words >> word;) by_slot[size_t(slots[size_t(seat)] - 1)].push_back(word);
+        }
         // A gun its file gives no FireSound fires silently (Battlefront's
         // AT-ST guided rocket: its rocket's hum alone), not with the rifle's
         // sound a soldier's weapon starts from (bug report 217: the chainguns,
