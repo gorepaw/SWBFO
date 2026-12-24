@@ -4,9 +4,11 @@
 # haze and the second sun; and the weather's air: its fog, volumetric haze,
 # ground mist, overcast sky and wet ground, as strong as the weather is
 # (Weather: set_weather_haze, set_weather_strength). At the player's Lighting
-# Quality (Settings.lighting_quality: LOW, MEDIUM, HIGH).
+# Quality (Settings.lighting_quality: LOW, MEDIUM, HIGH, ULTRA), with
+# screen-space reflections where the player turned them on (Settings.reflections).
 #
 #   Lighting.set_quality(Lighting.HIGH)                 # Settings.apply(); re-tunes the world live
+#   Lighting.reflections = true                         # Settings.apply(), before set_quality
 #   Lighting.set_brightness(1.1)                        # Settings.apply_graphics(); the same
 #   Lighting.setup_swg(environment, sun, look, world, planet, sky_material)
 #   Lighting.setup_bf2(environment, sun)                # after Bf2Map.setup_environment
@@ -28,7 +30,7 @@ extends RefCounted
 
 const RoomLights = preload("res://rendering/room_lights.gd")
 
-enum { LOW, MEDIUM, HIGH }
+enum { LOW, MEDIUM, HIGH, ULTRA }
 enum Kind { SWG, BF2, MENU }
 
 # Galaxies' haze: exponential fog this dense (per meter) at a planet's
@@ -66,6 +68,13 @@ const SOAK := 0.02
 const DRY := 0.006
 
 static var quality := HIGH
+# Screen-space reflections: only lit, opaque, smooth surfaces show them, so
+# mostly wet ground and walls in the rain (Galaxies' storms, Kamino's
+# platforms) and anything polished; water is drawn see-through and doesn't.
+static var reflections := false
+# Bolt Lights (Settings.bolt_lights): the nearest bolts light what they pass
+# (Bf2Effects._light_bolts).
+static var bolt_lights := true
 static var brightness := 1.0           # the player's (Settings.brightness): the world's, after the tonemapper
 static var _kind := Kind.SWG
 static var _environment: Environment   # the current world's (re-tuned when the quality changes)
@@ -92,17 +101,29 @@ static var _wet_shown := -1.0
 
 # The quality, and the renderer settings it decides; the current world's
 # environment and sun follow.
+# Ultra, for a strong graphics card: softer shadows reaching twice as far,
+# occlusion and bounce light at full resolution and further out (bounce
+# light on Battlefront's maps too, lighter), and a finer volumetric haze.
 static func set_quality(value: int) -> void:
-	quality = clampi(value, LOW, HIGH)
+	quality = clampi(value, LOW, ULTRA)
+	var ultra := quality == ULTRA
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 			[RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-			RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][quality])
+			RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][quality])
+	# (The lamps' and rooms' shadows: Godot's own Soft Low below Ultra.)
+	RenderingServer.positional_soft_shadow_filter_set_quality(
+			RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if ultra else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 	# (quality, half size, adaptive target, blur passes, fade out from, to: m)
-	RenderingServer.environment_set_ssao_quality(
-			RenderingServer.ENV_SSAO_QUALITY_MEDIUM if quality == HIGH else RenderingServer.ENV_SSAO_QUALITY_LOW,
-			quality < HIGH, 0.5, 2, 60.0, 320.0)
-	RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_LOW, true, 0.5, 4, 50.0, 300.0)
-	RenderingServer.environment_set_volumetric_fog_volume_size(96 if quality == HIGH else 64, 64)
+	if ultra:
+		RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_HIGH, false, 0.5, 2, 100.0, 500.0)
+		RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_MEDIUM, false, 0.5, 4, 80.0, 400.0)
+	else:
+		RenderingServer.environment_set_ssao_quality(
+				RenderingServer.ENV_SSAO_QUALITY_MEDIUM if quality == HIGH else RenderingServer.ENV_SSAO_QUALITY_LOW,
+				quality < HIGH, 0.5, 2, 60.0, 320.0)
+		RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_LOW, true, 0.5, 4, 50.0, 300.0)
+	RenderingServer.environment_set_volumetric_fog_volume_size(128 if ultra else 96 if quality == HIGH else 64,
+			96 if ultra else 64)
 	_retune()
 
 
@@ -121,7 +142,7 @@ static func _brighten(env: Environment) -> void:
 
 
 static func quality_name(value: int) -> String:
-	return ["Low", "Medium", "High"][clampi(value, LOW, HIGH)]
+	return ["Low", "Medium", "High", "Ultra"][clampi(value, LOW, ULTRA)]
 
 
 # A Galaxies planet: its sky light, haze (exponential, colored by the sky
@@ -319,18 +340,25 @@ static func _retune() -> void:
 	env.ssao_horizon = 0.06
 	env.ssao_sharpness = 0.98
 	env.ssao_light_affect = 0.15 if swg else 0.0
-	# Sunlit stone and grass bouncing their color into the shade nearby.
-	env.ssil_enabled = quality == HIGH and swg
+	# Sunlit stone and grass bouncing their color into the shade nearby (on
+	# Ultra Battlefront's soldiers and vehicles too, lighter: its own props
+	# are baked and unshaded, so they give the color but don't take it).
+	env.ssil_enabled = quality >= HIGH and (swg or quality == ULTRA)
 	env.ssil_radius = 6.0
-	env.ssil_intensity = 0.7
+	env.ssil_intensity = 0.7 if swg else 0.45
 	env.ssil_sharpness = 0.98
 	env.ssil_normal_rejection = 1.0
 	env.volumetric_fog_anisotropy = 0.45  # forward scattering: shafts toward the sun
-	env.volumetric_fog_length = 96.0 if quality == HIGH else 64.0
+	env.volumetric_fog_length = 128.0 if quality == ULTRA else 96.0 if quality == HIGH else 64.0
 	env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_ambient_inject = 0.6
 	env.volumetric_fog_sky_affect = 0.6
 	env.volumetric_fog_emission_energy = 1.0
+	env.ssr_enabled = reflections
+	env.ssr_max_steps = 96 if quality == ULTRA else 64
+	env.ssr_fade_in = 0.15
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.25
 	_tonemap(env)
 	_brighten(env)
 	_apply_air()
@@ -484,7 +512,7 @@ static func _tune_sun(sun: DirectionalLight3D) -> void:
 			sun.directional_shadow_split_3 = 0.4
 			sun.directional_shadow_blend_splits = false
 			sun.light_angular_distance = 0.0
-		_:
+		HIGH:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			sun.directional_shadow_max_distance = 320.0
 			sun.directional_shadow_split_1 = 0.05
@@ -492,6 +520,16 @@ static func _tune_sun(sun: DirectionalLight3D) -> void:
 			sun.directional_shadow_split_3 = 0.38
 			sun.directional_shadow_blend_splits = true
 			sun.light_angular_distance = 0.5  # the sun's own size: softening with distance
+		_:
+			# Twice High's reach, its nearest cascade kept near (24 m; High's
+			# 16 m) for crisp shadows at the feet: best with Ultra's 8192 maps.
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			sun.directional_shadow_max_distance = 640.0
+			sun.directional_shadow_split_1 = 0.0375
+			sun.directional_shadow_split_2 = 0.11
+			sun.directional_shadow_split_3 = 0.32
+			sun.directional_shadow_blend_splits = true
+			sun.light_angular_distance = 0.5
 
 
 # A shadowless directional light kept out of the sky shader (whose first

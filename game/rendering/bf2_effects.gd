@@ -24,6 +24,28 @@ const SCORCH_EDGE_FADE := 0.15
 const FLASH_MIN_TIME := 0.055
 const BOLT_EMISSION := 2.2
 const GLOW_EMISSION := 1.4
+# A bolt (style_bolt): its beam and glow face the camera about its axis
+# (bolt_beam.gdshader); a round head at its front (bolt_head.gdshader), this
+# many of its widths across, takes over looked at down its axis; a trail
+# behind it (bolts, not grenades) grows from its gun to TAIL_LENGTH m, its
+# glow's width times TAIL_WIDTH, fading out behind. On Ultra its core and
+# head are ULTRA_BOLT_BOOST brighter, past white into the bloom.
+const HEAD_SIZE := 7.0
+const HEAD_EMISSION := 1.6
+const TAIL_LENGTH := 8.0
+const TAIL_WIDTH := 0.55
+const TAIL_ALPHA := 0.35
+const ULTRA_BOLT_BOOST := 1.5
+const BEAM_SHADER = preload("res://rendering/bolt_beam.gdshader")
+const HEAD_SHADER = preload("res://rendering/bolt_head.gdshader")
+const Lighting = preload("res://rendering/lighting.gd")
+# Bolt Lights (Lighting.bolt_lights, Settings.bolt_lights): the BOLT_LIGHTS
+# bolts nearest the camera each carry a light of their colour, so they light
+# the walls, ground and people they pass (lit materials: on Battlefront's
+# maps, whose ground and props are baked, the soldiers and vehicles).
+const BOLT_LIGHTS := 24
+const BOLT_LIGHT_RANGE := 5.0
+const BOLT_LIGHT_ENERGY := 1.6
 # A city battle's spectator's shots (bug report 56): their bolts, flashes,
 # sparks and blasts drawn at a fifth of their strength, their lights at a
 # tenth, and leaving no scorch.
@@ -43,7 +65,10 @@ var _effects := {}     # effect name -> parsed Dictionary (or null)
 var _textures := {}    # texture name -> Texture2D (or null)
 var _models := {}      # model name -> template Node3D (or null)
 var _bolt_mesh: ArrayMesh
-var _bolt_materials := {}  # key -> StandardMaterial3D
+var _head_mesh: QuadMesh
+var _bolt_materials := {}  # key -> ShaderMaterial (a bolt's beam, glow, trail or head)
+var _lit_bolts: Array[Node3D] = []      # every bolt drawn (make_projectile), for _light_bolts
+var _bolt_lamps: Array[OmniLight3D] = []  # Bolt Lights' lights, made as needed
 var _scorch_texture: Texture2D
 var _puff_texture: Texture2D
 var _bursts: Array = []    # [{node, age, duration}]
@@ -68,7 +93,9 @@ const PACE_FULL_FPS := 30  # (needing this many or more: every frame)
 func _init(parent: Node, effects_dir: String) -> void:
 	_parent = parent
 	_dir = effects_dir
-	_bolt_mesh = _build_crossed_beam_mesh()
+	_bolt_mesh = _build_beam_mesh()
+	_head_mesh = QuadMesh.new()
+	_head_mesh.custom_aabb = AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE)  # (turned to the camera in its shader)
 	_scorch_texture = _build_scorch_texture()
 	_puff_texture = _build_puff_texture()
 
@@ -142,6 +169,7 @@ func update(delta: float) -> void:
 			if mesh != null:
 				var width := float(beam[part]) * sqrt(left)
 				mesh.scale = Vector3(width, width, mesh.scale.z)
+	_light_bolts()
 	_pace_wait -= delta
 	if _pace_wait <= 0.0:
 		_pace_wait = PACE_EVERY
@@ -211,6 +239,11 @@ func clear() -> void:
 				if item.has(key) and is_instance_valid(item[key]):
 					(item[key] as Node).queue_free()
 		list.clear()
+	_lit_bolts.clear()
+	for lamp: OmniLight3D in _bolt_lamps:
+		if is_instance_valid(lamp):
+			lamp.queue_free()
+	_bolt_lamps.clear()
 
 
 func dispose() -> void:
@@ -223,8 +256,8 @@ func dispose() -> void:
 
 # --- bolts & projectile models ----------------------------------------------
 
-# Creates a projectile node: crossed textured laser beam (+ outer glow) for
-# bolts, or Battlefront's 3D ordnance model (thermal detonator, missile,
+# Creates a projectile node: a camera-facing textured laser beam (+ outer
+# glow, a head and a trail: style_bolt) for bolts, or Battlefront's 3D ordnance model (thermal detonator, missile,
 # mortar shell) for explosives.
 func make_projectile(look: Dictionary) -> Node3D:
 	var pivot := _make_projectile(look)
@@ -276,20 +309,18 @@ func _make_projectile(look: Dictionary) -> Node3D:
 			_parent.add_child(bare)
 			return bare
 	var pivot := Node3D.new()
-	var core := MeshInstance3D.new()
-	core.name = "Core"
-	core.mesh = _bolt_mesh
-	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pivot.add_child(core)
-	var glow := MeshInstance3D.new()
-	glow.name = "Glow"
-	glow.mesh = _bolt_mesh
-	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pivot.add_child(glow)
+	for part: String in ["Core", "Glow", "Tail", "Head"]:
+		var mesh := MeshInstance3D.new()
+		mesh.name = part
+		mesh.mesh = _head_mesh if part == "Head" else _bolt_mesh
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pivot.add_child(mesh)
 	pivot.set_meta("is_model", false)
 	pivot.set_meta("kind", kind)
 	style_bolt(pivot, look)
 	_parent.add_child(pivot)
+	if not bool(look.get("ghost", false)) and kind == "bolt":
+		_lit_bolts.append(pivot)
 	return pivot
 
 
@@ -303,6 +334,12 @@ func spawn_beam(from: Vector3, to: Vector3, look: Dictionary) -> void:
 	var styled := look.duplicate()
 	styled["kind"] = "bolt"
 	var pivot := make_projectile(styled)
+	pivot.set_meta("beam", true)  # (drawn whole: no head, trail or light)
+	_lit_bolts.erase(pivot)
+	for part: String in ["Tail", "Head"]:
+		var mesh := pivot.get_node_or_null(part) as Node3D
+		if mesh != null:
+			mesh.visible = false
 	pivot.position = (from + to) * 0.5
 	var forward := (to - from) / length
 	pivot.basis = Basis.looking_at(forward, Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT)
@@ -336,10 +373,26 @@ func style_bolt(pivot: Node3D, look: Dictionary) -> void:
 		width = 0.22
 		length = 0.22
 		glow_length = 0.35
-	core.material_override = _bolt_material(tex_name, Color.WHITE if tex_name != "" else color, BOLT_EMISSION)
+	var boost := ULTRA_BOLT_BOOST if Lighting.quality == Lighting.ULTRA else 1.0
+	core.material_override = _bolt_material(tex_name, Color.WHITE if tex_name != "" else color, BOLT_EMISSION * boost)
 	core.scale = Vector3(width * 2.2, width * 2.2, maxf(length * 1.5, width * 2.5))
 	glow.material_override = _bolt_material(tex_name, Color(color.r, color.g, color.b, 0.7), GLOW_EMISSION)
 	glow.scale = Vector3(width * 4.4, width * 4.4, maxf(glow_length, length * 2.0))
+	pivot.set_meta("bolt_color", color)
+	var head := pivot.get_node_or_null("Head") as MeshInstance3D
+	if head != null:
+		head.material_override = _head_material(color, HEAD_EMISSION * boost)
+		head.scale = Vector3.ONE * width * HEAD_SIZE
+		head.position = Vector3(0, 0, -core.scale.z * 0.5)  # (its front: a bolt flies toward -z)
+	var tail := pivot.get_node_or_null("Tail") as MeshInstance3D
+	if tail != null:
+		var trailing := str(look.get("kind", "bolt")) == "bolt"
+		tail.visible = false  # (until it has length: place_projectile)
+		tail.set_meta("trailing", trailing)
+		if trailing:
+			tail.material_override = _bolt_material(tex_name, Color(color.r, color.g, color.b, TAIL_ALPHA),
+					GLOW_EMISSION, true)
+			tail.scale = Vector3(glow.scale.x * TAIL_WIDTH, glow.scale.x * TAIL_WIDTH, 0.01)
 
 
 func place_projectile(pivot: Node3D, position: Vector3, velocity: Vector3, delta: float) -> void:
@@ -367,6 +420,75 @@ func place_projectile(pivot: Node3D, position: Vector3, velocity: Vector3, delta
 		var forward := velocity.normalized()
 		var up := Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT
 		pivot.basis = Basis.looking_at(forward, up)
+	_grow_tail(pivot, position)
+
+
+# A bolt's trail: from its back toward where it was first placed (its gun),
+# at most TAIL_LENGTH m (a bounced grenade's or a beam's: none).
+func _grow_tail(pivot: Node3D, position: Vector3) -> void:
+	var tail := pivot.get_node_or_null("Tail") as MeshInstance3D
+	if tail == null or not bool(tail.get_meta("trailing", false)) or bool(pivot.get_meta("beam", false)):
+		return
+	if not pivot.has_meta("start"):
+		pivot.set_meta("start", position)
+	var core := pivot.get_node_or_null("Core") as Node3D
+	var back := core.scale.z * 0.5 if core != null else 0.0
+	var length := minf(TAIL_LENGTH, position.distance_to(pivot.get_meta("start")) - back)
+	tail.visible = length > 0.05
+	if tail.visible:
+		tail.scale.z = length
+		tail.position = Vector3(0, 0, back + length * 0.5)
+
+
+# Bolt Lights: the BOLT_LIGHTS bolts nearest the camera each carry a light,
+# moved to them each frame (Lighting.bolt_lights; none while it's off).
+func _light_bolts() -> void:
+	for i in range(_bolt_lamps.size() - 1, -1, -1):
+		if not is_instance_valid(_bolt_lamps[i]):
+			_bolt_lamps.remove_at(i)  # (freed with its world)
+	for i in range(_lit_bolts.size() - 1, -1, -1):
+		var bolt := _lit_bolts[i]
+		if not is_instance_valid(bolt) or not bolt.is_inside_tree():
+			_lit_bolts.remove_at(i)
+	var camera: Camera3D = null
+	if Lighting.bolt_lights and not _lit_bolts.is_empty() and _parent != null and _parent.is_inside_tree():
+		camera = _parent.get_viewport().get_camera_3d()
+	var lit: Array[Node3D] = []
+	if camera != null:
+		var eye := camera.global_position
+		if _lit_bolts.size() <= BOLT_LIGHTS:
+			lit = _lit_bolts.duplicate()
+		else:
+			var order: Array = []
+			for bolt: Node3D in _lit_bolts:
+				order.append([bolt.global_position.distance_squared_to(eye), bolt])
+			order.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+			for k in BOLT_LIGHTS:
+				lit.append(order[k][1])
+	while _bolt_lamps.size() < lit.size():
+		var lamp := OmniLight3D.new()
+		lamp.name = "BoltLight"
+		lamp.omni_range = BOLT_LIGHT_RANGE
+		lamp.light_energy = BOLT_LIGHT_ENERGY
+		lamp.light_specular = 0.6
+		lamp.shadow_enabled = false
+		_parent.add_child(lamp)
+		_bolt_lamps.append(lamp)
+	for k in _bolt_lamps.size():
+		var lamp := _bolt_lamps[k]
+		lamp.visible = k < lit.size()
+		if lamp.visible:
+			lamp.global_position = lit[k].global_position
+			lamp.light_color = lit[k].get_meta("bolt_color", Color.WHITE)
+
+
+# How many Bolt Lights are lit now (tests).
+func bolt_lights_lit() -> int:
+	var count := 0
+	for lamp: OmniLight3D in _bolt_lamps:
+		if is_instance_valid(lamp) and lamp.visible:
+			count += 1
+	return count
 
 
 # --- trails -----------------------------------------------------------------
@@ -518,6 +640,9 @@ static func ghost(node: Node) -> void:
 	if node is GeometryInstance3D:
 		var shape := node as GeometryInstance3D
 		shape.transparency = maxf(shape.transparency, GHOST_TRANSPARENCY)
+		var mat := shape.material_override as ShaderMaterial
+		if mat != null and (mat.shader == BEAM_SHADER or mat.shader == HEAD_SHADER):
+			shape.set_instance_shader_parameter("fade", 1.0 - GHOST_TRANSPARENCY)  # (bolts' own shaders)
 	elif node is Light3D:
 		(node as Light3D).light_energy *= GHOST_LIGHT
 	for child: Node in node.get_children():
@@ -736,20 +861,34 @@ func _particle_material(tex_name: String, additive: bool) -> StandardMaterial3D:
 	return mat
 
 
-func _bolt_material(tex_name: String, tint: Color, energy: float) -> StandardMaterial3D:
-	var key := "%s|%s|%.2f" % [tex_name, tint.to_html(true), energy]
+# A bolt's beam, glow or (`tail`) trail: bolt_beam.gdshader in `tint` at
+# `energy`, on Battlefront's bolt texture where it has one.
+func _bolt_material(tex_name: String, tint: Color, energy: float, tail := false) -> ShaderMaterial:
+	var key := "%s|%s|%.2f|%s" % [tex_name, tint.to_html(true), energy, tail]
 	if _bolt_materials.has(key):
 		return _bolt_materials[key]
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = Color(tint.r * energy, tint.g * energy, tint.b * energy, tint.a)
+	var mat := ShaderMaterial.new()
+	mat.shader = BEAM_SHADER
+	mat.set_shader_parameter("tint", tint)
+	mat.set_shader_parameter("energy", energy)
+	mat.set_shader_parameter("tail", 1.0 if tail else 0.0)
+	mat.set_shader_parameter("end_fade", 0.6 if tail else 0.85)
 	var tex := _texture(tex_name)
 	if tex != null:
-		mat.albedo_texture = tex
+		mat.set_shader_parameter("bolt_texture", tex)
+		mat.set_shader_parameter("use_texture", true)
+	_bolt_materials[key] = mat
+	return mat
+
+
+func _head_material(tint: Color, energy: float) -> ShaderMaterial:
+	var key := "head|%s|%.2f" % [tint.to_html(true), energy]
+	if _bolt_materials.has(key):
+		return _bolt_materials[key]
+	var mat := ShaderMaterial.new()
+	mat.shader = HEAD_SHADER
+	mat.set_shader_parameter("tint", Color(tint.r, tint.g, tint.b, 1.0))
+	mat.set_shader_parameter("energy", energy)
 	_bolt_materials[key] = mat
 	return mat
 
@@ -815,19 +954,20 @@ func _model(name: String) -> Node3D:
 
 # Two perpendicular unit quads along Z (-0.5..+0.5): U runs along the bolt's
 # length (tail -> nose), matching Battlefront's com_sfx_laser_* textures.
-static func _build_crossed_beam_mesh() -> ArrayMesh:
+# A bolt's strip: a metre along z (u, 0 at its front: -z), a metre across x
+# (v); bolt_beam.gdshader turns it to the camera about z, so its bounds are
+# a cube.
+static func _build_beam_mesh() -> ArrayMesh:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var quads := [
-		[Vector3(-0.5, 0, -0.5), Vector3(-0.5, 0, 0.5), Vector3(0.5, 0, 0.5), Vector3(0.5, 0, -0.5)],
-		[Vector3(0, -0.5, -0.5), Vector3(0, -0.5, 0.5), Vector3(0, 0.5, 0.5), Vector3(0, 0.5, -0.5)],
-	]
+	var quad := [Vector3(-0.5, 0, -0.5), Vector3(-0.5, 0, 0.5), Vector3(0.5, 0, 0.5), Vector3(0.5, 0, -0.5)]
 	var uvs := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
-	for q: Array in quads:
-		for idx: int in [0, 1, 2, 0, 2, 3]:
-			tool.set_uv(uvs[idx])
-			tool.add_vertex(q[idx])
-	return tool.commit()
+	for idx: int in [0, 1, 2, 0, 2, 3]:
+		tool.set_uv(uvs[idx])
+		tool.add_vertex(quad[idx])
+	var mesh := tool.commit()
+	mesh.custom_aabb = AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE)
+	return mesh
 
 
 # Soft charred scorch mark texture (64x64 RGBA) for bolt hits and blasts.

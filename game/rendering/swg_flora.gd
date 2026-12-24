@@ -19,12 +19,15 @@
 class_name SwgFlora
 extends Node3D
 
+const ViewDistance = preload("res://rendering/view_distance.gd")
+
 const KIND_COLLIDABLE := 0
 const KIND_NON_COLLIDABLE := 1
 const KIND_RADIAL := 2
 const KIND_FAR_RADIAL := 3
 # Per kind: block size (meters), how far it's drawn (past Galaxies' 128 m for
-# trees: our view reaches further), and a fade at the end.
+# trees: our view reaches further; times the player's View Distance, _reach),
+# and a fade at the end.
 const BLOCK := [96.0, 48.0, 16.0, 252.0]
 const REACH := [260.0, 70.0, 32.0, 700.0]
 const NEAR := [0.0, 0.0, 0.0, 105.0]
@@ -99,6 +102,9 @@ var _clearings: Array[Vector3] = []
 # Only the trees and rocks that stop you (the trees file's), none of the rest:
 # Ground Cover off still shows what's in the way.
 var trees_only := false
+# The player's View Distance when this planet's flora was set up (it holds for
+# the planet: blocks built at one reach aren't kept or dropped at another).
+var _reach_scale := ViewDistance.scale
 
 
 # False if the planet has no flora exported (an older export).
@@ -220,7 +226,7 @@ func _plan(at: Vector2, height := -INF) -> void:
 		if trees_only and (kind != KIND_COLLIDABLE or _trees.is_empty()):
 			continue
 		var size: float = _block_size(kind)
-		var reach: float = REACH[kind]
+		var reach := _reach(kind)
 		var near: float = NEAR[kind]
 		var b0 := Vector2i(floori((at.x - reach) / size), floori((at.y - reach) / size))
 		var b1 := Vector2i(floori((at.x + reach) / size), floori((at.y + reach) / size))
@@ -247,6 +253,11 @@ func _plan(at: Vector2, height := -INF) -> void:
 	_wanted.clear()
 	for w: Array in wanted:
 		_wanted.append(w[1])
+
+
+# How far a kind is drawn here: its REACH times the View Distance.
+func _reach(kind: int) -> float:
+	return float(REACH[kind]) * _reach_scale
 
 
 # Whether a block (Galaxies x, z from `lo`, `size` across; `nearest` its
@@ -377,8 +388,8 @@ func _build_block(key: Vector3i) -> Node3D:
 			multi.set_instance_transform(i, transforms[i])
 		var instance := MultiMeshInstance3D.new()
 		instance.multimesh = multi
-		instance.visibility_range_end = REACH[kind]
-		instance.visibility_range_end_margin = REACH[kind] * VIEW_MARGIN
+		instance.visibility_range_end = _reach(kind)
+		instance.visibility_range_end_margin = _reach(kind) * VIEW_MARGIN
 		instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		if kind >= KIND_RADIAL:
 			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

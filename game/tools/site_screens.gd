@@ -164,13 +164,14 @@ func _initialize() -> void:
 	RenderingServer.frame_pre_draw.connect(_clean_frame)
 	_session = (load("res://scenes/game_session.tscn") as PackedScene).instantiate() as GameSession
 	root.add_child(_session)
-	DisplayServer.window_set_size(Vector2i(1920, 1080))
+	if not _window_placed():
+		DisplayServer.window_set_size(Vector2i(1920, 1080))
 
 
 func _process(delta: float) -> bool:
 	_frames += 1
 	_t += delta
-	if _frames == 30:
+	if _frames == 30 and not _window_placed():
 		DisplayServer.window_set_size(Vector2i(1920, 1080))
 		DisplayServer.window_set_position(Vector2i(0, 0))
 	if not _show_hud:
@@ -788,3 +789,12 @@ func _battle_shot(client: Object) -> void:
 
 func _clear(client: Object, a: Vector3, b: Vector3) -> bool:
 	return float(client.raycast(a, b)) < 0.0
+
+
+# The window opened off the main screen (--screen 1 --position 1920,306: a
+# second monitor, where agents' windows go): the shots are then at its size,
+# where it is. (Godot keeps its own flags out of OS.get_cmdline_args, so
+# where the window is tells.)
+static func _window_placed() -> bool:
+	return DisplayServer.get_screen_count() > 1 \
+			and DisplayServer.window_get_current_screen() != DisplayServer.get_primary_screen()

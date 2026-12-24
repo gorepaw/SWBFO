@@ -19,6 +19,7 @@ const REBOUND := ["block", "loadout_1", "loadout_2", "loadout_3", "loadout_4", "
 		"ability_1", "ability_2", "ability_3", "ability_4", "ability_5", "ability_6",
 		"roll_need", "roll_greed", "roll_pass"]
 const Lighting = preload("res://rendering/lighting.gd")
+const ViewDistance = preload("res://rendering/view_distance.gd")
 const FpsCounter = preload("res://ui/fps_counter.gd")
 const SwgSkin = preload("res://ui/swg_skin.gd")
 
@@ -59,17 +60,25 @@ const RESOLUTIONS := [
 # Quality presets: what each sets. A page whose settings match none shows Custom.
 # High is the game's look from before the Graphics page (no anti-aliasing,
 # 4x anisotropic, 4096 shadows), and the default; Low's FXAA hides its
-# lower render scale's jaggies cheaply.
+# lower render scale's jaggies cheaply. Ultra is for a strong graphics card:
+# Ultra lighting, reflections and half as far again drawn.
 const PRESETS := [
 	{"render_scale": 0.75, "upscaler": UPSCALE_FSR, "anti_aliasing": AA_FXAA, "msaa": 0, "shadow_quality": 0,
-			"lighting_quality": 0, "texture_filtering": 0, "ground_cover": false},
+			"lighting_quality": 0, "texture_filtering": 0, "ground_cover": false, "view_distance": 0.75,
+			"reflections": false, "bolt_lights": false},
 	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_OFF, "msaa": 0, "shadow_quality": 1,
-			"lighting_quality": 1, "texture_filtering": 1, "ground_cover": true},
+			"lighting_quality": 1, "texture_filtering": 1, "ground_cover": true, "view_distance": 1.0,
+			"reflections": false, "bolt_lights": false},
 	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_OFF, "msaa": 0, "shadow_quality": 2,
-			"lighting_quality": 2, "texture_filtering": 2, "ground_cover": true},
+			"lighting_quality": 2, "texture_filtering": 2, "ground_cover": true, "view_distance": 1.0,
+			"reflections": false, "bolt_lights": true},
 	{"render_scale": 1.0, "upscaler": UPSCALE_BILINEAR, "anti_aliasing": AA_SMAA, "msaa": 2, "shadow_quality": 3,
-			"lighting_quality": 2, "texture_filtering": 4, "ground_cover": true},
+			"lighting_quality": 3, "texture_filtering": 4, "ground_cover": true, "view_distance": 1.5,
+			"reflections": true, "bolt_lights": true},
 ]
+# What the presets didn't set before View Distance, Reflections, Bolt Lights
+# and Ultra lighting (_carry_preset).
+const PRESET_KEYS_ADDED := ["view_distance", "reflections", "bolt_lights"]
 # The window's mode, size and screen last set (apply_display): set again only
 # when one changes, so a keybind or a volume applied, or another scene's
 # Settings loaded, doesn't snap a window the player moved or resized.
@@ -229,7 +238,10 @@ var show_fps := false        # the frame-rate counter (FpsCounter)
 var ui_skin := SKIN_BF2      # SKIN_BF2 or SKIN_GALAXIES: the menus' and screens' look (the battle HUD stays Battlefront's)
 var ui_scheme := 0           # the Galaxies skin's colour scheme: an index of SwgSkin.SCHEMES
 var ground_cover := true     # Galaxies' bushes and grass (SwgFlora); off on a slow machine (trees that stop you stay)
-var lighting_quality := 2    # Lighting.LOW, MEDIUM, HIGH: shadows' reach, occlusion, volumetric haze
+var lighting_quality := 2    # Lighting.LOW, MEDIUM, HIGH, ULTRA: shadows' reach, occlusion, volumetric haze
+var view_distance := 1.0     # ViewDistance.MIN..MAX: how far props, plants, terrain detail and people's shadows reach
+var reflections := false     # screen-space reflections (Lighting.reflections): wet ground and walls in the rain
+var bolt_lights := true      # the nearest blaster bolts light what they pass (Lighting.bolt_lights)
 var master_volume := 0.8
 var sfx_volume := 1.0
 var music_volume := 0.65
@@ -281,7 +293,14 @@ func load_file() -> void:
 		ui_skin = clampi(int(file.get_value("interface", "skin", ui_skin)), SKIN_BF2, SKIN_GALAXIES)
 		ui_scheme = clampi(int(file.get_value("interface", "scheme", ui_scheme)), 0, SwgSkin.SCHEMES.size() - 1)
 		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
-		lighting_quality = clampi(int(file.get_value("display", "lighting_quality", lighting_quality)), 0, 2)
+		lighting_quality = clampi(int(file.get_value("display", "lighting_quality", lighting_quality)),
+				Lighting.LOW, Lighting.ULTRA)
+		view_distance = clampf(float(file.get_value("display", "view_distance", view_distance)),
+				ViewDistance.MIN, ViewDistance.MAX)
+		reflections = bool(file.get_value("display", "reflections", reflections))
+		bolt_lights = bool(file.get_value("display", "bolt_lights", bolt_lights))
+		if not file.has_section_key("display", "view_distance"):
+			_carry_preset()
 		master_volume = clampf(float(file.get_value("audio", "master", master_volume)), 0.0, 1.0)
 		sfx_volume = clampf(float(file.get_value("audio", "sfx", sfx_volume)), 0.0, 1.0)
 		music_volume = clampf(float(file.get_value("audio", "music", music_volume)), 0.0, 1.0)
@@ -330,6 +349,9 @@ func save_file() -> void:
 	file.set_value("interface", "scheme", ui_scheme)
 	file.set_value("display", "ground_cover", ground_cover)
 	file.set_value("display", "lighting_quality", lighting_quality)
+	file.set_value("display", "view_distance", view_distance)
+	file.set_value("display", "reflections", reflections)
+	file.set_value("display", "bolt_lights", bolt_lights)
 	file.set_value("audio", "master", master_volume)
 	file.set_value("audio", "sfx", sfx_volume)
 	file.set_value("audio", "music", music_volume)
@@ -359,6 +381,9 @@ func apply() -> void:
 			InputMap.action_add_event(name, pad)
 	apply_graphics()
 	apply_ui_skin()
+	ViewDistance.set_scale(view_distance)
+	Lighting.reflections = reflections
+	Lighting.bolt_lights = bolt_lights
 	Lighting.set_quality(lighting_quality)
 	for pair: Array in [["Master", master_volume], ["SFX", sfx_volume], ["Music", music_volume], ["Voice", voice_volume]]:
 		var idx := AudioServer.get_bus_index(pair[0])
@@ -585,16 +610,33 @@ func resolution_note() -> String:
 # The quality preset the settings match (0 Low .. 3 Ultra), or -1 (Custom).
 func preset_index() -> int:
 	for i in PRESETS.size():
-		var matches := true
-		for key: String in PRESETS[i]:
-			var want: Variant = PRESETS[i][key]
-			var same: bool = is_equal_approx(float(get(key)), want) if want is float else get(key) == want
-			if not same:
-				matches = false
-				break
-		if matches:
+		if _matches(PRESETS[i]):
 			return i
 	return -1
+
+
+func _matches(preset: Dictionary) -> bool:
+	for key: String in preset:
+		var want: Variant = preset[key]
+		var same: bool = is_equal_approx(float(get(key)), want) if want is float else get(key) == want
+		if not same:
+			return false
+	return true
+
+
+# A file from before View Distance, Reflections, Bolt Lights and Ultra
+# lighting: on a preset then (as it was: no new keys, Ultra on High
+# lighting), it's on that preset as it is now, so a player who'd picked
+# Ultra gets the new Ultra.
+func _carry_preset() -> void:
+	for i in PRESETS.size():
+		var was: Dictionary = (PRESETS[i] as Dictionary).duplicate()
+		for key: String in PRESET_KEYS_ADDED:
+			was.erase(key)
+		was["lighting_quality"] = mini(int(was["lighting_quality"]), Lighting.HIGH)
+		if _matches(was):
+			apply_preset(i)
+			return
 
 
 func apply_preset(index: int) -> void:

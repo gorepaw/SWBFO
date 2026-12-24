@@ -2,14 +2,18 @@
 # each setting really reaches the window and the renderer.
 # 1. The defaults are the High preset, the look from before the page; a settings file from before the page
 #    (Fullscreen and Vertical Sync on/off) keeps what it chose; every graphics
-#    setting saves and loads (to a test file, not the player's).
+#    setting saves and loads (to a test file, not the player's). A file from
+#    before View Distance and Reflections that was on Ultra is on the new
+#    Ultra; one on High stays High.
 # 2. The resolutions offered: every common shape from 640x360 to 8K and the
 #    screen's own, smallest first; their shapes named; a window too big for
 #    the screen shrinks, keeping its shape.
 # 3. Applied: render scale, upscaler (FSR only scales up, FSR 2 takes over
 #    anti-aliasing), FXAA/SMAA/TAA, MSAA, texture filtering, the shadow maps,
 #    the frame-rate limit, brightness on the world's environment, the FPS
-#    counter shown and taken away.
+#    counter shown and taken away. Ultra: Ultra lighting (shadows reaching
+#    640 m), reflections on the world, View Distance 150% (terrain detail
+#    bands stretched, the last kept where chunks unload).
 # 4. The window (not headless): a windowed resolution sizes the window; one
 #    bigger than the screen is rendered at that size and scaled down; in
 #    borderless fullscreen another resolution is rendered at that size and
@@ -25,6 +29,7 @@ const Settings = preload("res://ui/settings.gd")
 const SettingsScreen = preload("res://ui/settings_screen.gd")
 const OptionsView = preload("res://ui/options_view.gd")
 const Lighting = preload("res://rendering/lighting.gd")
+const ViewDistance = preload("res://rendering/view_distance.gd")
 
 const TEST_PATH := "user://graphics_settings_test.cfg"
 
@@ -94,6 +99,25 @@ func _defaults_and_file() -> void:
 	_check(migrated.window_mode == Settings.BORDERLESS, "an old file's Fullscreen is borderless fullscreen")
 	_check(migrated.vsync_mode == Settings.VSYNC_OFF, "an old file's Vertical Sync off stays off")
 	_check(migrated.lighting_quality == 1, "an old file's lighting quality is kept")
+	# A file from before View Distance on the old Ultra (High lighting): the new
+	# Ultra. One on High: High as it was.
+	for case: Array in [[3, 3], [2, 2]]:
+		var before := ConfigFile.new()
+		var preset: Dictionary = Settings.PRESETS[case[0]]
+		for key: String in preset:
+			if not Settings.PRESET_KEYS_ADDED.has(key):
+				before.set_value("display", key, mini(int(preset[key]), 2) if key == "lighting_quality" else preset[key])
+		before.save(TEST_PATH)
+		var carried := _fresh()
+		carried.load_file()
+		_check(carried.preset_index() == case[1], "an old file on preset %d is on preset %d (%d)"
+				% [case[0], case[1], carried.preset_index()])
+	var ultra := _fresh()
+	ultra.apply_preset(3)
+	_check(ultra.lighting_quality == Lighting.ULTRA and ultra.reflections and is_equal_approx(ultra.view_distance, 1.5)
+			and ultra.bolt_lights, "Ultra: Ultra lighting, reflections, 150% view distance, bolt lights")
+	ultra.apply_preset(1)
+	_check(not ultra.bolt_lights and not ultra.reflections, "Medium: no bolt lights or reflections")
 	# Every graphics setting round trip.
 	var out := _fresh()
 	out.window_mode = Settings.BORDERLESS
@@ -110,18 +134,24 @@ func _defaults_and_file() -> void:
 	out.texture_filtering = 4
 	out.show_fps = true
 	out.ground_cover = false
+	out.lighting_quality = Lighting.ULTRA
+	out.view_distance = 1.75
+	out.reflections = true
+	out.bolt_lights = false
 	out.save_file()
 	var back := ConfigFile.new()
 	back.load(TEST_PATH)
 	var loaded := _fresh()
 	# (Read without load_file's apply: that's checked in 3 and 4.)
 	for key: String in ["window_mode", "resolution", "monitor", "vsync_mode", "max_fps", "brightness", "render_scale",
-			"upscaler", "anti_aliasing", "msaa", "shadow_quality", "texture_filtering", "show_fps", "ground_cover"]:
+			"upscaler", "anti_aliasing", "msaa", "shadow_quality", "texture_filtering", "show_fps", "ground_cover",
+			"lighting_quality", "view_distance", "reflections", "bolt_lights"]:
 		_check(back.get_value("display", key) == out.get(key), "saved: " + key)
 	loaded.load_file()
 	for key: String in ["window_mode", "resolution", "monitor", "vsync_mode", "max_fps", "upscaler", "anti_aliasing",
-			"msaa", "shadow_quality", "texture_filtering", "show_fps", "ground_cover"]:
+			"msaa", "shadow_quality", "texture_filtering", "show_fps", "ground_cover", "lighting_quality", "reflections", "bolt_lights"]:
 		_check(loaded.get(key) == out.get(key), "loaded: %s (%s)" % [key, loaded.get(key)])
+	_check(is_equal_approx(loaded.view_distance, 1.75), "loaded: view distance")
 	_check(is_equal_approx(loaded.brightness, 1.25) and is_equal_approx(loaded.render_scale, 0.65), "loaded: the sliders")
 	# (load_file applied it: back to a plain window for what follows.)
 	_fresh().apply()
@@ -198,7 +228,25 @@ func _applied() -> void:
 	_check(Engine.max_fps == 0, "no frame limit")
 	await process_frame
 	_check(root.get_node_or_null("FpsCounter") == null, "the FPS counter taken away")
+	# Ultra.
+	_check(not env.ssr_enabled and Lighting.quality == Lighting.HIGH and is_equal_approx(ViewDistance.scale, 1.0),
+			"High: no reflections, High lighting, 100% view distance")
+	s.apply_preset(3)
+	s.apply()
+	_check(Lighting.quality == Lighting.ULTRA and is_equal_approx(sun.directional_shadow_max_distance, 640.0),
+			"Ultra lighting: the sun's shadows reach 640 m")
+	_check(env.ssr_enabled and env.ssil_enabled and env.ssao_enabled, "Ultra: reflections, bounce light, occlusion")
+	_check(is_equal_approx(ViewDistance.scale, 1.5) and is_equal_approx(ViewDistance.of(260.0), 390.0),
+			"Ultra: View Distance 150%")
+	var bands := SwgTerrainStreamer._lod_bands(2.0)
+	var plain := SwgTerrainStreamer._lod_bands(1.0)
+	_check(is_equal_approx(plain[0], 750.0) and is_equal_approx(bands[0], 1500.0)
+			and is_equal_approx(bands[-1], SwgTerrainStreamer.UNLOAD_DISTANCE), "terrain detail bands at 200%")
+	for i in range(1, bands.size()):
+		_check(bands[i] - bands[i - 1] >= 4.0 * SwgTerrainStreamer.HYSTERESIS, "terrain band %d past the one before" % i)
 	_fresh().apply()
+	_check(not env.ssr_enabled and Lighting.quality == Lighting.HIGH and is_equal_approx(ViewDistance.scale, 1.0),
+			"back to High")
 	sun.queue_free()
 
 
@@ -266,14 +314,19 @@ func _page() -> void:
 	for id: String in ["choice:window_mode:1", "slider:resolution", "choice:vsync_mode:1", "slider:max_fps",
 			"slider:brightness", "toggle:show_fps", "choice:preset:1", "slider:render_scale", "choice:upscaler:1",
 			"choice:anti_aliasing:1", "choice:msaa:1", "choice:shadow_quality:1", "choice:lighting:1",
-			"choice:texture_filtering:1", "toggle:ground_cover", "page:settings", "page:graphics", "page:keybinds"]:
+			"choice:texture_filtering:1", "toggle:ground_cover", "toggle:reflections", "toggle:bolt_lights", "slider:view_distance",
+			"page:settings", "page:graphics", "page:keybinds"]:
 		_check(ids.has(id), "the page has " + id)
 	screen._on_click("choice:anti_aliasing:1", Vector2.ZERO)
 	_check(s.anti_aliasing == Settings.AA_FXAA and root.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA,
 			"AA: Off -> FXAA, applied")
 	_check(s.preset_index() == -1, "Custom once a setting differs")
 	screen._on_click("choice:preset:-1", Vector2.ZERO)
-	_check(s.preset_index() == 3 and root.msaa_3d == Viewport.MSAA_4X, "Custom back a step: Ultra, applied")
+	_check(s.preset_index() == 3 and root.msaa_3d == Viewport.MSAA_4X and Lighting.quality == Lighting.ULTRA,
+			"Custom back a step: Ultra, applied")
+	screen._on_click("toggle:reflections", Vector2.ZERO)
+	_check(not s.reflections and s.preset_index() == -1, "Reflections off: Custom")
+	screen._on_click("toggle:reflections", Vector2.ZERO)
 	screen._on_click("choice:preset:1", Vector2.ZERO)
 	_check(s.preset_index() == 0 and is_equal_approx(root.scaling_3d_scale, 0.75), "Ultra on a step: Low, applied")
 	screen._on_click("choice:shadow_quality:-1", Vector2.ZERO)

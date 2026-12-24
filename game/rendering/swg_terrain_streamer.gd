@@ -4,13 +4,16 @@ class_name SwgTerrainStreamer
 extends Node3D
 
 const TerrainTool = preload("res://tools/render_terrain.gd")
+const ViewDistance = preload("res://rendering/view_distance.gd")
 
 const CHUNK_CELLS := 128
 const HYSTERESIS := 64.0
 const UNLOAD_DISTANCE := 14500.0
 const RECHECK_DISTANCE := 8.0  # m the focus moves before the chunks are looked through again (well inside HYSTERESIS)
 
-# Each LOD: [max_distance, step, skirt_depth]
+# Each LOD: [max_distance, step, skirt_depth]. The max distances but the
+# last stretch with the player's View Distance (_bands), so a strong machine
+# keeps the hills' detail further out; the last stays where chunks unload.
 const LOD_LEVELS := [
 	[750.0, 1, 4.0],
 	[1800.0, 2, 10.0],
@@ -20,6 +23,7 @@ const LOD_LEVELS := [
 ]
 
 var _terrain: Object
+var _bands := _lod_bands(ViewDistance.scale)  # each LOD's max distance here (held for the planet)
 var _material: Material
 var _samples := 0
 var _spacing := 4.0
@@ -200,20 +204,32 @@ func _chunk_center(cx: int, cz: int) -> Vector2:
 
 # How much `dist` can change before _target_lod(dist, lod) isn't `lod` (a
 # little less, for the sums' rounding).
-static func _slack(dist: float, lod: int) -> float:
+func _slack(dist: float, lod: int) -> float:
 	var lo := UNLOAD_DISTANCE
 	var hi := INF
 	if lod >= 0:
-		lo = float(LOD_LEVELS[lod - 1][0]) - HYSTERESIS if lod > 0 else -INF
-		hi = float(LOD_LEVELS[lod][0]) + HYSTERESIS
+		lo = _bands[lod - 1] - HYSTERESIS if lod > 0 else -INF
+		hi = _bands[lod] + HYSTERESIS
 	return maxf(0.0, minf(dist - lo, hi - dist) - 0.01)
+
+
+# LOD_LEVELS' max distances at a View Distance: each but the last times
+# `scale`, kept a band's width (4 HYSTERESIS) inside the next.
+static func _lod_bands(scale: float) -> PackedFloat64Array:
+	var bands := PackedFloat64Array()
+	var last := LOD_LEVELS.size() - 1
+	for lod in LOD_LEVELS.size():
+		bands.append(float(LOD_LEVELS[lod][0]))
+	for lod in range(last - 1, -1, -1):
+		bands[lod] = minf(bands[lod] * scale, bands[lod + 1] - 4.0 * HYSTERESIS)
+	return bands
 
 
 func _target_lod(dist: float, current_lod: int) -> int:
 	if dist > UNLOAD_DISTANCE + (HYSTERESIS if current_lod >= 0 else 0.0):
 		return -1
 	for lod in LOD_LEVELS.size():
-		var threshold := float(LOD_LEVELS[lod][0])
+		var threshold := _bands[lod]
 		if current_lod >= 0:
 			if current_lod == lod:
 				if dist <= threshold + HYSTERESIS:

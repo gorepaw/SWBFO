@@ -10,6 +10,7 @@ extends RefCounted
 const Bf2Screen = preload("res://ui/bf2_screen.gd")
 const Settings = preload("res://ui/settings.gd")
 const Lighting = preload("res://rendering/lighting.gd")
+const ViewDistance = preload("res://rendering/view_distance.gd")
 const ROW := 30.0   # units, a keybind row
 const BIND_W := 170.0  # units, a binding's button
 const TABS := [["settings", "General"], ["graphics", "Graphics"], ["keybinds", "Keybinds"]]
@@ -17,6 +18,7 @@ const TABS := [["settings", "General"], ["graphics", "Graphics"], ["keybinds", "
 const G_LABEL := 118.0
 const G_CONTROL := 150.0
 const G_ROW := 33.0
+const G_QUALITY_ROW := 31.0  # (the Quality column: 12 rows)
 
 
 static func paint_tabs(s: Control, box: Rect2, page: String) -> void:
@@ -77,9 +79,11 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 # The Graphics page: the display at the left (window mode, resolution,
 # screen, vsync, frame-rate limit, brightness, the frame-rate counter), the
 # rendering quality at the right (a preset, or each of render scale,
-# upscaler, anti-aliasing, MSAA, shadows, lighting, texture filtering and
-# ground cover). Every change applies at once (the resolution when its
-# slider's let go).
+# upscaler, anti-aliasing, MSAA, shadows, lighting, reflections, bolt
+# lights, texture filtering, view distance and ground cover; a little closer
+# together than the display's, to fit). Every change applies at once
+# (the resolution when its slider's let go; view distance and ground cover
+# show from the next world loaded).
 static func paint_graphics(s: Control, box: Rect2, settings: Settings) -> void:
 	var u: float = s.u
 	var x := box.position.x + 40 * u
@@ -115,6 +119,7 @@ static func paint_graphics(s: Control, box: Rect2, settings: Settings) -> void:
 
 	x = box.position.x + 405 * u
 	y = box.position.y + 100 * u
+	row = G_QUALITY_ROW * u
 	s.text("gamefont_medium", "Quality", Vector2(x, y), "Left", Bf2Screen.ACCENT)
 	y += 30 * u
 	var preset := settings.preset_index()
@@ -137,8 +142,16 @@ static func paint_graphics(s: Control, box: Rect2, settings: Settings) -> void:
 	y += row
 	_choice(s, Vector2(x, y), "Lighting", "lighting", Lighting.quality_name(settings.lighting_quality))
 	y += row
+	_toggle(s, Vector2(x, y), "Reflections", "reflections", settings.reflections, G_LABEL)
+	y += row
+	_toggle(s, Vector2(x, y), "Bolt Lights", "bolt_lights", settings.bolt_lights, G_LABEL)
+	y += row
 	_choice(s, Vector2(x, y), "Textures", "texture_filtering",
 			"Anisotropic " + Settings.FILTER_NAMES[settings.texture_filtering] if settings.texture_filtering > 0 else "Trilinear")
+	y += row
+	_slider(s, Vector2(x, y), "View Distance", "view_distance",
+			(settings.view_distance - ViewDistance.MIN) / (ViewDistance.MAX - ViewDistance.MIN),
+			"%d%%" % roundi(settings.view_distance * 100.0), G_LABEL, G_CONTROL)
 	y += row
 	_toggle(s, Vector2(x, y), "Ground Cover", "ground_cover", settings.ground_cover, G_LABEL)
 	var hint := "Fullscreen never changes your screen's own mode: another resolution is scaled to fit it."
@@ -295,6 +308,8 @@ static func click(s: Control, id: String, at: Vector2, settings: Settings) -> bo
 			"show_own_name": settings.show_own_name = not settings.show_own_name
 			"show_fps": settings.show_fps = not settings.show_fps
 			"ground_cover": settings.ground_cover = not settings.ground_cover  # (from the next world loaded)
+			"reflections": settings.reflections = not settings.reflections
+			"bolt_lights": settings.bolt_lights = not settings.bolt_lights
 		settings.apply()
 		return true
 	if id.begins_with("choice:"):
@@ -327,7 +342,7 @@ static func step_choice(settings: Settings, what: String, by: int) -> void:
 		"anti_aliasing": settings.anti_aliasing = wrapi(settings.anti_aliasing + by, 0, Settings.AA_NAMES.size())
 		"msaa": settings.msaa = wrapi(settings.msaa + by, 0, Settings.MSAA_NAMES.size())
 		"shadow_quality": settings.shadow_quality = wrapi(settings.shadow_quality + by, 0, Settings.QUALITY_NAMES.size())
-		"lighting": settings.lighting_quality = wrapi(settings.lighting_quality + by, Lighting.LOW, Lighting.HIGH + 1)
+		"lighting": settings.lighting_quality = wrapi(settings.lighting_quality + by, Lighting.LOW, Lighting.ULTRA + 1)
 		"texture_filtering":
 			settings.texture_filtering = wrapi(settings.texture_filtering + by, 0, Settings.FILTER_NAMES.size())
 		"ui_skin": settings.ui_skin = wrapi(settings.ui_skin + by, 0, Settings.SKIN_NAMES.size())
@@ -364,6 +379,11 @@ static func drag(s: Control, id: String, at: Vector2, settings: Settings) -> voi
 		"brightness":
 			settings.brightness = snappedf(0.5 + fraction, 0.05)
 			settings.apply()
+		"view_distance":  # (from the next world loaded)
+			var reach := snappedf(lerpf(ViewDistance.MIN, ViewDistance.MAX, fraction), 0.05)
+			if not is_equal_approx(reach, settings.view_distance):
+				settings.view_distance = reach
+				settings.apply()
 		"render_scale":
 			var top := Settings.RENDER_SCALE_MAX if settings.upscaler == Settings.UPSCALE_BILINEAR else 1.0
 			var scale := snappedf(lerpf(Settings.RENDER_SCALE_MIN, top, fraction), 0.05)

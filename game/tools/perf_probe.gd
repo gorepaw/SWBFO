@@ -299,10 +299,19 @@ func _common(tag: String) -> void:
 	root.scaling_3d_scale = 0.5
 	await _measure(tag + "half resolution")
 	root.scaling_3d_scale = 1.0
-	for q: int in [Lighting.MEDIUM, Lighting.LOW]:
-		Lighting.set_quality(q)
-		await _measure(tag + "lighting " + Lighting.quality_name(q))
-	Lighting.set_quality(Lighting.HIGH)
+	var quality_was := Lighting.quality
+	for q: int in [Lighting.ULTRA, Lighting.HIGH, Lighting.MEDIUM, Lighting.LOW]:
+		if q != quality_was:
+			Lighting.set_quality(q)
+			await _measure(tag + "lighting " + Lighting.quality_name(q))
+	Lighting.set_quality(quality_was)
+	var reflected := env.ssr_enabled
+	env.ssr_enabled = not reflected
+	await _measure(tag + "reflections " + ("off" if reflected else "on"))
+	env.ssr_enabled = reflected
+	Lighting.bolt_lights = not Lighting.bolt_lights
+	await _measure(tag + "bolt lights " + ("on" if Lighting.bolt_lights else "off"))
+	Lighting.bolt_lights = not Lighting.bolt_lights
 	# From here the session stands still (nothing puts back what's hidden).
 	_session.set_process(false)
 	_session.set_physics_process(false)

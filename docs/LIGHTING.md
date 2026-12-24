@@ -198,6 +198,70 @@ doesn't respond to the sun at all.
   and `SWBFO_WEATHER=<0..1>` in the environment. `SWBFO_TIME=15
   SWBFO_WEATHER=0` reproduces the old sun and a clear sky.
 
+## Phase 5: Ultra, for strong machines (implemented 2026-12-24)
+
+The art is from 2003-05: no normal or roughness maps, low-poly models. So
+Ultra adds light, air, reflections and reach, not detail. It costs GPU
+time, and the towns are bound by scripts on the CPU, so a strong graphics
+card mostly has the time free. The Graphics page's **Ultra** preset sets
+all of it, with SMAA, 4x MSAA, 8192 shadow maps and 16x filtering. A
+settings file saved on the old Ultra (from before these keys) moves to
+the new Ultra when it loads (`Settings._carry_preset`).
+
+1. **Ultra lighting** (`Lighting.ULTRA`, the fourth Lighting step):
+   | | High | Ultra |
+   |---|---|---|
+   | sun shadow reach | 320 m | 640 m (nearest cascade 24 m) |
+   | sun shadow filter | soft medium | soft high |
+   | lamps' and rooms' shadow filter | soft low | soft medium |
+   | SSAO | medium, half size, fades 60-320 m | high, full size, 100-500 m |
+   | SSIL | low, half size, Galaxies only | medium, full size, Battlefront too (0.45 strength: its props are baked, so only soldiers and vehicles take it) |
+   | volumetric haze | 96 x 64 froxels, 96 m | 128 x 96, 128 m |
+2. **Reflections** (`Settings.reflections`, `Lighting.reflections`: Godot's
+   screen-space reflections, on in Ultra). They show only on lit, opaque,
+   smooth surfaces. Here that means wet ground and walls in the rain
+   (Galaxies' storms, Kamino's platforms, anything Weather wets) and
+   anything polished. Water is drawn see-through and doesn't reflect. Off,
+   they cost nothing.
+3. **View Distance** (`Settings.view_distance`, 75-200%, `rendering/view_distance.gd`;
+   Low 75%, Ultra 150%): times every reach below, from the next world loaded.
+   | | at 100% |
+   |---|---|
+   | town buildings, props, shuttles (`SwgCity._draw_distance`) | 3000 m, 1200 m |
+   | creatures, smoke and fires (and where they stop animating) | 500 m, 350 m |
+   | trees, bushes, grass, far forest cards (`SwgFlora.REACH`) | 260, 70, 32, 700 m |
+   | terrain detail bands (`SwgTerrainStreamer._bands`; the last stays at 14.5 km) | 750, 1800, 4000, 8500 m |
+   | people's sun shadows (game_session `SHADOW_FAR`) | 120 m |
+   Rooms' insides keep 150 m: they're only seen from close by.
+
+4. **Blaster bolts** (`rendering/bf2_effects.gd` `style_bolt`, every quality
+   level). They used to be two crossed flat strips, which show as a thin "X"
+   seen from behind, and that's how a player sees their own shots. Now:
+   - **Beam and glow** (`bolt_beam.gdshader`): one strip each, turned about
+     the bolt's axis to face the camera, on Battlefront's bolt texture as
+     before (with none, a soft glow). It fades when seen end-on.
+   - **Head** (`bolt_head.gdshader`): a round glow with a white-hot middle at
+     the bolt's front. It's faint from the side (25%) and full seen down the
+     axis, so a shot flying away from the gun is a bright ball.
+   - **Trail**: a fainter strip behind the bolt that grows from the gun to
+     8 m and fades out behind it (bolts only: grenades and beams have none).
+   - **Ultra**: the core and head 1.5x brighter, into the bloom.
+   - A city battle spectator's (ghost) bolts fade through an instance
+     uniform (`fade`): a GeometryInstance3D's `transparency` doesn't reach
+     these shaders.
+5. **Bolt Lights** (`Settings.bolt_lights`, `Lighting.bolt_lights`; on in
+   High and Ultra, off in Low and Medium). The 24 bolts nearest the camera
+   each carry a light of their colour (5 m, no shadow), moved to them each
+   frame (`Bf2Effects._light_bolts`). They light lit materials only: on
+   Galaxies the terrain, building exteriors and people; on Battlefront's
+   maps, whose ground and props are baked, only the soldiers and vehicles.
+   Spectators' bolts and beams carry none.
+
+`game/tools/perf_probe.gd` measures each Lighting step, reflections and
+Bolt Lights on and off. View Distance needs two runs, because it's set when
+a world loads. `game/tests/bolt_look_test.gd` checks the bolt parts, the
+trail's growth, the light choice and the ghost fade.
+
 ## How it is verified
 
 The screenshot suite in `E:/shots_2026_12` (Theed, Keren, Naboo's

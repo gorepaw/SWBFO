@@ -15,6 +15,7 @@ const SwgParticles = preload("res://rendering/swg_particles.gd")
 const CantinaLights = preload("res://rendering/cantina_lights.gd")
 const Lighting = preload("res://rendering/lighting.gd")
 const PerfSwitches = preload("res://rendering/perf_switches.gd")
+const ViewDistance = preload("res://rendering/view_distance.gd")
 
 
 # The meta each object of a player structure carries (add_objects' `tag`).
@@ -263,7 +264,7 @@ static func _land_shuttles(parent: Node, dir: String, pads: Array[Node3D], shutt
 			model = _load_model(file)
 			if model == null:
 				return count
-			_set_draw_distance(model, 1200.0)
+			_set_draw_distance(model, ViewDistance.of(1200.0))
 			box = _bounds(model)
 		var shuttle := model.duplicate() as Node3D
 		shuttle.basis = pad.basis.orthonormalized()
@@ -466,16 +467,18 @@ static func _breathe(node: Node3D, seed: int) -> void:
 # apart, and all of them are placed at once): buildings from across a town,
 # props less far, what's in rooms only from close by. Set on a model once;
 # its copies keep it.
+# (Times the player's View Distance, but for what's in a room: seen from
+# close by only.)
 static func _draw_distance(object: Dictionary) -> float:
-	if object.get("building", false):
-		return 3000.0
-	if int(object.get("inside", -1)) >= 0:
+	if int(object.get("inside", -1)) >= 0 and not object.get("building", false):
 		return 150.0
+	if object.get("building", false):
+		return ViewDistance.of(3000.0)
 	if object.get("particles", false):
-		return 350.0
+		return ViewDistance.of(350.0)
 	if object.get("creature", false):
-		return 500.0
-	return 1200.0
+		return ViewDistance.of(500.0)
+	return ViewDistance.of(1200.0)
 
 
 # What gate_far stops past its range (placed effects and creatures: a

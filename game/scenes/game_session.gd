@@ -44,6 +44,7 @@ const DecorView = preload("res://rendering/decor_view.gd")  # decor in player st
 const DecorateMode = preload("res://ui/decorate_mode.gd")  # decorating one
 const SwgWater = preload("res://rendering/swg_water.gd")
 const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
+const ViewDistance = preload("res://rendering/view_distance.gd")  # the player's View Distance
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const NATIVES_TEAM := 2  # a battlefield's natives (core::natives_team)
 const Soldier = preload("res://rendering/soldier.gd")
@@ -6005,16 +6006,16 @@ func _end_anim_lod(person: Dictionary) -> void:
 
 
 # A person's sun shadow off past SHADOW_FAR m (PerfSwitches.people_shadow),
-# on again inside SHADOW_NEAR. A ghost's meshes (set_ghost_look's, its own
-# shadow kept in their meta) are left to it.
+# on again inside SHADOW_NEAR, both times the View Distance. A ghost's
+# meshes (set_ghost_look's, its own shadow kept in their meta) are left to it.
 func _shade_person(person: Dictionary, body: Node3D, distance: float) -> void:
 	var off := bool(person.get(SHADOW_OFF, false))
 	var want := off
 	if not PerfSwitches.people_shadow:
 		want = false
-	elif off and distance < SHADOW_NEAR:
+	elif off and distance < ViewDistance.of(SHADOW_NEAR):
 		want = false
-	elif not off and distance > SHADOW_FAR:
+	elif not off and distance > ViewDistance.of(SHADOW_FAR):
 		want = true
 	if want == off:
 		return
