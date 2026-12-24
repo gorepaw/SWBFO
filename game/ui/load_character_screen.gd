@@ -163,8 +163,6 @@ func _paint_list(list: Rect2) -> void:
 			var sel := i == _selected
 			if sel or _hover == "char:%d" % i:
 				draw_rect(row, ui(Color(0.2, 0.45, 0.85, 0.42 if sel else 0.2)))
-			if sel:
-				frame(row, "listbox_hilight", Color(1, 1, 1, 0.9), 6.0)
 			region(row, "char:%d" % i)
 			var gm := bool(rec.get("gm", false))
 			var name_room := row.size.x - (58.0 if gm else 24.0) * u
