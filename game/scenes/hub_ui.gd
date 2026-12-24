@@ -406,6 +406,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		service_requested.emit(action, id, amount, 0))
 	_trainer_screen.closed.connect(close_all_screens)
 	_trainer_screen.quests_requested.connect(_open_trainer_quests)
+	_trainer_screen.shop_requested.connect(_open_trainer_shop)
 	layer.add_child(_trainer_screen)
 
 	_bank_screen = BankScreen.new(art)
@@ -805,6 +806,8 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 					var gives := not person.is_empty() and (bool(person.get("giver", false)) \
 							or _giver_state(ClientLists.dict(client, &"get_quests"), _trained_by) != GIVER_DONE)
 					_trainer_screen.quests = "Quests" if gives else ""
+					_trainer_shop = _shop_with(client, service)
+					_trainer_screen.shop = "Starships" if not _trainer_shop.is_empty() else ""
 					_trainer_screen.open_trainer()
 					return true
 			"bank":
@@ -1076,6 +1079,27 @@ func _professions_of(ids: String) -> Array:
 # giver who isn't a trainer opens them. It talks to them again: the press
 # that opened the trainer screen was answered while it was open, and the
 # offers wait for a new answer (else "Asking..." for ever).
+# A trainer's own shop, where one stands with them (a flight instructor's
+# starships, a ship_dealer: docs/SHIPS.md Part 7), opened from their screen.
+var _trainer_shop := {}
+
+
+func _shop_with(client: Object, service: Dictionary) -> Dictionary:
+	var at: Vector3 = service["position"]
+	for v: Dictionary in _near_list(client, &"get_vendors"):
+		var p: Vector3 = v["position"]
+		if str(v["kind"]) == "ship_dealer" and Vector2(p.x - at.x, p.z - at.z).length() < 1.0:
+			return v
+	return {}
+
+
+func _open_trainer_shop() -> void:
+	if _trainer_client != null and _vendor_screen != null and not _trainer_shop.is_empty():
+		_hide_all_screens()
+		_sync_screen_data(_trainer_client)
+		_vendor_screen.open_vendor(str(_trainer_shop.get("name", "Starships")), "ship_dealer")
+
+
 func _open_trainer_quests() -> void:
 	if _trainer_client != null and _quest_screen != null:
 		if _trainer_entity >= 0:
@@ -1206,8 +1230,8 @@ func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too :
 	var far := func(at: Vector3) -> bool:
 		return reach > 0.0 and Vector2(at.x, at.z).distance_squared_to(near) > reach * reach
 	for v: Dictionary in ClientLists.of(client, &"get_vendors"):
-		if str(v["kind"]) == "travel_offworld" or far.call(v["position"]):
-			continue  # another planet's starport (Stage 13), or out of reach
+		if str(v["kind"]) == "travel_offworld" or str(v["kind"]) == "ship_dealer" or far.call(v["position"]):
+			continue  # another planet's starport (Stage 13), out of reach, or a trainer's shop (theirs on the map)
 		if _in_unregistered_city(v["position"], cities):
 			continue
 		if is_shop(str(v["kind"])):
@@ -1708,8 +1732,8 @@ func at_service(client: Object) -> Dictionary:
 	var best: Dictionary = {}
 	var best_d := INF
 	for v: Dictionary in _near_list(client, &"get_vendors"):
-		if is_shop(str(v["kind"])) or str(v["kind"]) == "travel_offworld":
-			continue  # (another planet's starport: not here)
+		if is_shop(str(v["kind"])) or str(v["kind"]) == "travel_offworld" or str(v["kind"]) == "ship_dealer":
+			continue  # (another planet's starport: not here; a trainer's shop: from their screen)
 		var at: Vector3 = v["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
 		if d <= float(v["radius"]) and _aim_cost(client, at) < best_d:  # the one aimed at (trainers stand side by side)

@@ -1,0 +1,135 @@
+"""Write game/vehicles/swg_ship_*.ini, Galaxies' starships as classes
+(docs/SHIPS.md Part 7), from their exports (swgtool export-ships: the
+sidecar <id>.json beside each glTF) and the table below.
+
+Each class is built on a Battlefront II class of the same role (Base): its
+handling, guns, sounds and seats. The file adds what's the Galaxies ship's
+own: its model and box, where its pilot sits and looks out, its exhausts
+and contrails, its tier (TierFactor), and drops the base's wreck pieces and
+smoke, which were made for the base's model.
+
+    python tools/assets/galaxies_ship_classes.py [--step N]
+
+Run from the repo root after the rebuild's "swg ships" step. Ships of later
+steps (docs/SHIPS.md Phases, S6) are written only with --step at least theirs.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+EXPORTS = os.path.join(ROOT, "game", "imported_assets", "swg_ships")
+OUT = os.path.join(ROOT, "game", "vehicles")
+
+# id: (step, base class, label, tier, role note)
+SHIPS = {
+    # Starters (0.75)
+    "swg_ship_z95": (1, "all_fly_xwing_sc", "Z-95 Headhunter", 0.75),
+    "swg_ship_tie_in": (1, "imp_fly_tiefighter_sc", "TIE/In", 0.75),
+    "swg_ship_hutt_light": (1, "cis_fly_droidfighter_sc", "Hutt Light Fighter", 0.75),
+    "swg_ship_blacksun_light": (1, "cis_fly_tridroidfighter", "Black Sun Light Fighter", 0.75),
+    # Neutral medium (0.85) and heavy (0.95)
+    "swg_ship_hutt_medium": (1, "rep_fly_arc170fighter_sc", "Hutt Medium Fighter", 0.85),
+    "swg_ship_blacksun_medium": (1, "all_fly_awing", "Black Sun Medium Fighter", 0.85),
+    "swg_ship_hutt_heavy": (1, "all_fly_ywing_sc", "Hutt Heavy Fighter", 0.95),
+    "swg_ship_blacksun_heavy": (1, "cis_fly_greviousfighter", "Black Sun Heavy Fighter", 0.95),
+    # Faction (1.0)
+    "swg_ship_bwing": (2, "all_fly_ywing_sc", "B-wing", 1.0),
+    "swg_ship_tieaggressor": (2, "imp_fly_tiefighter_sc", "TIE Aggressor", 1.0),
+    "swg_ship_tieoppressor": (2, "imp_fly_tiebomber_sc", "TIE Oppressor", 1.0),
+    "swg_ship_tieadvanced": (2, "imp_fly_tieinterceptor", "TIE Advanced", 1.0),
+    # Upgraded (1.1)
+    "swg_ship_advanced_xwing": (2, "all_fly_xwing_sc", "Advanced X-wing", 1.1),
+    "swg_ship_advanced_z95": (2, "all_fly_xwing_sc", "Advanced Z-95", 1.1),
+    "swg_ship_ywing_longprobe": (2, "all_fly_ywing_sc", "Y-wing Longprobe", 1.1),
+    "swg_ship_tiefighter_modified": (2, "imp_fly_tiefighter_sc", "TIE Fighter (Modified)", 1.1),
+    "swg_ship_tieadvanced_modified": (2, "imp_fly_tieinterceptor", "TIE Advanced (Modified)", 1.1),
+    "swg_ship_tieinterceptor_imperial_guard": (2, "imp_fly_tieinterceptor", "Imperial Guard TIE Interceptor", 1.1),
+    # Freighters (0.95)
+    "swg_ship_firespray": (3, "imp_fly_trooptrans", "Firespray", 0.95),
+    "swg_ship_hutt_turret_ship": (3, "cis_fly_droidgunship", "Hutt Turret Ship", 0.95),
+}
+
+
+def vec(v):
+    return " ".join("%.3f" % x for x in v)
+
+
+def hardpoints_named(data, prefix, slot=None):
+    """Hardpoint positions whose name starts with `prefix`: the body's, then
+    those of the first option of `slot` (its first-tier piece) if given."""
+    out = [p for n, p in data["hardpoints"].items() if n.startswith(prefix)]
+    if slot:
+        for opt in data["options"]:
+            if opt["slot"] != slot:
+                continue
+            for node in opt["nodes"]:
+                out += [p for n, p in data["nodes"][node]["hardpoints"].items() if n.startswith(prefix)]
+            break
+    return out
+
+
+def write_class(ship_id, base, label, tier, data):
+    lo, hi = data["bounds"]
+    eye = data.get("eye") or [0.0, (lo[1] + hi[1]) / 2 + 0.5, hi[2] * 0.4]
+    lines = [
+        "; %s: one of Galaxies' starships, a chassis (docs/SHIPS.md Part 7)." % label,
+        "; Written by tools/assets/galaxies_ship_classes.py from its export",
+        "; (swgtool export-ships); edit the script's table, not this file.",
+        ";",
+        "; Built on %s (Base): its handling, guns, sounds and seats, with" % base,
+        "; hull, top speed and gun damage x%s (TierFactor, its tier's). Its" % tier,
+        "; model, box, eye, seat, exhausts and contrails are its own; the base's",
+        "; wreck pieces and smoke (made for the base's model) are dropped.",
+        "",
+        "[vehicle]",
+        "Name = %s" % ship_id,
+        "Base = %s" % base,
+        "Label = %s" % label,
+        "TierFactor = %s" % tier,
+        "Model = ../imported_assets/swg_ships/%s/%s.gltf" % (ship_id, ship_id),
+        "Bounds = %s %s" % (vec(lo), vec(hi)),
+        "EyePointOffset = %s" % vec(eye),
+        # The pilot sits under the eye (ASSUMPTION: a seated pilot's eye 0.85 m over the seat).
+        "RiderSeat = %s" % vec([eye[0], eye[1] - 0.85, eye[2] - 0.1]),
+        "DestroyedModel =",
+        "Drop = chunk damage",
+    ]
+    exhausts = hardpoints_named(data, "exhaust", "engine") or [[0.0, (lo[1] + hi[1]) / 2, lo[2]]]
+    for p in exhausts[:4]:
+        lines.append("Thrust = com_sfx_exhaust_xwing %s 0.7 2" % vec(p))
+    contrails = hardpoints_named(data, "contrail", "weapon_0")
+    if not contrails:
+        contrails = [[lo[0], 0.0, (lo[2] + hi[2]) / 2], [hi[0], 0.0, (lo[2] + hi[2]) / 2]]
+    for p in contrails[:4]:
+        lines.append("Contrail = com_sfx_contrail %s 0 0.2 0.8" % vec(p))
+    path = os.path.join(OUT, ship_id + ".ini")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--step", type=int, default=1)
+    args = ap.parse_args()
+    written = 0
+    for ship_id, (step, base, label, tier) in SHIPS.items():
+        if step > args.step:
+            continue
+        sidecar = os.path.join(EXPORTS, ship_id, ship_id + ".json")
+        if not os.path.exists(sidecar):
+            print("no export for %s (%s): run the rebuild's swg ships step" % (ship_id, sidecar), file=sys.stderr)
+            return 1
+        with open(sidecar, encoding="utf-8") as f:
+            data = json.load(f)
+        print(write_class(ship_id, base, label, tier, data))
+        written += 1
+    print("%d classes" % written)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

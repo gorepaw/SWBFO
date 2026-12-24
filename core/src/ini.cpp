@@ -77,6 +77,12 @@ Ini Ini::parse(std::string_view text) {
     return ini;
 }
 
+Ini Ini::from_sections(std::vector<Section> sections) {
+    Ini ini;
+    ini.sections_ = std::move(sections);
+    return ini;
+}
+
 Ini Ini::load(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {

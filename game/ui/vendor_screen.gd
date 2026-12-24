@@ -48,7 +48,7 @@ var _def_by_id: Dictionary = {}
 
 # A gear vendor sells most things; a garage, vehicles.
 func _sells_gear() -> bool:
-	return vendor_kind == "gear_vendor" or vendor_kind == "garage"
+	return vendor_kind == "gear_vendor" or vendor_kind == "garage" or vendor_kind == "ship_dealer"
 
 
 # What this vendor sells for credits.
@@ -57,6 +57,9 @@ func _on_sale(def: Dictionary) -> bool:
 	if kind == "junk" or kind == "quest":
 		return false
 	if int(def.get("cost_credits", 0)) <= 0:
+		return false
+	# A flight instructor's starships (docs/SHIPS.md Part 7): chassis alone, and only there.
+	if (vendor_kind == "ship_dealer") != (kind == "ship_chassis"):
 		return false
 	# Not what a city blueprint teaches (a crafter's) nor a blueprint (gear_vendor_sells).
 	return not (vendor_kind == "gear_vendor" and not bool(def.get("vendor_sells", true)))
@@ -75,7 +78,7 @@ func open_vendor(vname: String, vkind: String) -> void:
 	title = vname
 	vendor_kind = vkind
 	_mode = "sell" if vkind == "junk_dealer" else "buy"
-	_category = "vehicle" if vkind == "garage" else "all"
+	_category = "vehicle" if vkind == "garage" else "ship_chassis" if vkind == "ship_dealer" else "all"
 	_scroll = 0
 	feedback = ""
 	visible = true
@@ -131,6 +134,8 @@ func _paint() -> void:
 	var subtitle := "Junk Dealer | Buys Salvage & Hides"
 	if vendor_kind == "garage":
 		subtitle = "Garage | Vehicles for Credits"
+	elif vendor_kind == "ship_dealer":
+		subtitle = "Starships | Chassis for Credits"
 	elif vendor_kind != "junk_dealer":
 		subtitle = "Mos Eisley Outfitter | Credits"
 	text("gamefont_medium", subtitle, Vector2(x, y), "Left", TEXT)
@@ -154,6 +159,8 @@ func _paint() -> void:
 	y += 36 * u
 	if _mode == "buy" and vendor_kind == "garage":
 		_category = "vehicle"
+	elif _mode == "buy" and vendor_kind == "ship_dealer":
+		_category = "ship_chassis"
 	elif _mode == "buy" and _sells_gear():
 		# As many to a row as fit; the rest on the next (a shop of many kinds).
 		var cx := x

@@ -26,6 +26,8 @@ public:
     static Ini parse(std::string_view text);
     // Throws std::runtime_error if the file can't be read.
     static Ini load(const std::filesystem::path& path);
+    // A document of these sections, as given.
+    static Ini from_sections(std::vector<Section> sections);
 
     const std::vector<Section>& sections() const { return sections_; }
     // First section with this name (case-insensitive), or nullptr.

@@ -33,6 +33,7 @@
 extends RefCounted
 
 const Bf2Map = preload("res://rendering/bf2_map.gd")
+const GalaxiesShips = preload("res://rendering/galaxies_ships.gd")
 
 const EASE := 12.0  # 1/s: how fast an empty vehicle's drawn place catches up
 const WALKING := 0.4  # m/s: a walker going slower is standing
@@ -76,6 +77,8 @@ var _root: Node3D
 var _effects: RefCounted     # the game's Bf2Effects (null: none)
 var _audio: RefCounted       # the game's Bf2Audio (null: none)
 var derived := {}            # a summoned ship's class index -> the class it's built on (SwbfoClient.get_ship_classes)
+var ship_looks := {}         # a summoned ship's class index -> what its parts show (SwbfoClient.get_ship_class_looks)
+var cockpit_of := 0          # the pilot (entity id) whose ship is seen from its cockpit (a Galaxies one's drawn, GalaxiesShips)
 var _templates := {}         # class index -> Node3D (a loaded model, kept out of the tree)
 var _nodes := {}             # vehicle id -> {node, class, alive}
 var _cables := {}            # Stage 11: snowspeeder id -> its tow cable's MeshInstance3D
@@ -263,6 +266,11 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 		node.visible = true
 		var driver := int(v["driver"])
 		var flyer := str(class_of(index).get("kind", "")) == "flyer"
+		if GalaxiesShips.is_galaxies(class_of(index)):
+			# Its parts' pieces, and its cockpit from inside (docs/SHIPS.md Part 7).
+			var model := str(class_of(index).get("model", ""))
+			GalaxiesShips.dress(entry, model, ship_looks.get(index, {}))
+			GalaxiesShips.set_cockpit(entry, model, cockpit_of != 0 and driver == cockpit_of, _load)
 		# Its heading as drawn, kept apart from the node's rotation, which
 		# a FollowGround vehicle's tilt mixes into.
 		var heading := float(entry.get("heading", node.rotation.y))

@@ -335,6 +335,24 @@ ShipMods unpack_ship_mods(const std::array<uint16_t, ship_mods_packed>& p) {
     return m;
 }
 
+ShipLooks ship_looks(const ShipMods& m) {
+    // A part's gain at Mk V (mark_scale 1.5), Standard: the second tier's
+    // threshold, less a little for the sent modifiers' rounding.
+    constexpr double mk5 = 1.5, eps = 2.0 / 4096;
+    ShipLooks l;
+    l.engine = m.speed >= 1 + 0.045 * mk5 - eps ? 2 : 1;
+    l.booster = m.boost >= 1 + 0.075 * mk5 - eps ? 2 : 1;
+    if (!m.cannons) {
+        l.cannon = 0;
+    } else {
+        l.cannon = m.fire_rate < 1 - eps ? 2 : m.fire_rate > 1 + eps ? 3 : 1;
+        const double base = l.cannon == 2 ? 1.15 : l.cannon == 3 ? 0.85 : 1.0;
+        l.high_cannon = m.damage / base >= mk5 - eps;
+    }
+    l.ordnance = m.ordnance;
+    return l;
+}
+
 VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& m) {
     VehicleClass c = base;
     c.max_health = base.max_health * m.hull;
@@ -390,6 +408,29 @@ double ship_footprint(const VehicleClass& cls) {
 
 double ship_half_width(const VehicleClass& cls) { return std::max(std::abs(cls.bounds_min.x), std::abs(cls.bounds_max.x)); }
 double ship_half_length(const VehicleClass& cls) { return std::max(std::abs(cls.bounds_min.z), std::abs(cls.bounds_max.z)); }
+
+bool oversized_ship(const VehicleClass& cls) {
+    // Battlefront's largest flyer, its Rebel gunship: 10.4 m across and
+    // 11.9 m along from its middle.
+    return galaxies_ship_class(cls.name) && (ship_half_width(cls) > 10.5 || ship_half_length(cls) > 12.0);
+}
+
+std::optional<Vec3> hangar_mouth_spot(const World& world, const ShipPad& pad, const VehicleClass& ship) {
+    if (pad.post >= 0 || pad.team < 0) return std::nullopt;  // (on the ground: no hangar to leave)
+    const double s = std::sin(pad.yaw), c = std::cos(pad.yaw);
+    const Vec3 forward{-s, 0, -c};  // (a vehicle's forward: -z turned by its yaw)
+    const double radius = std::max(ship_half_width(ship), 2.0);
+    const double tall = std::max(ship.bounds_max.y - ship.bounds_min.y, 2.0);
+    for (double along = 4; along <= summon_mouth_reach; along += 2) {
+        const Vec3 p{pad.position.x + forward.x * along, pad.position.y, pad.position.z + forward.z * along};
+        if (world.overlaps_walls(p, radius, tall, 0.45)) continue;
+        if (world.floor_between(p.x, p.z, pad.position.y - 30, pad.position.y + 1)) continue;
+        const double out = along + ship_half_length(ship) + 6;
+        return Vec3{pad.position.x + forward.x * out, pad.position.y + ship.landed_height + 2,
+                    pad.position.z + forward.z * out};
+    }
+    return std::nullopt;
+}
 
 bool ship_fits_pad(const VehicleClass& cls, const ShipPad& pad) {
     return ship_half_width(cls) <= pad.half_width + 1e-6 && ship_half_length(cls) <= pad.half_length + 1e-6;
@@ -490,7 +531,9 @@ HangarPlan plan_hangars(const Battlefield& field, const World& world) {
         Box large, small;
         for (size_t c = 0; c < field.vehicles.size(); ++c) {
             const VehicleClass& cls = field.vehicles[c];
-            if (cls.kind != VehicleKind::flyer) continue;
+            // (Galaxies' ships take the pads they fit and are put outside
+            // where they fit none: Battlefront's alone size the pads.)
+            if (cls.kind != VehicleKind::flyer || galaxies_ship_class(cls.name)) continue;
             large.hw = std::max(large.hw, ship_half_width(cls));
             large.hl = std::max(large.hl, ship_half_length(cls));
             const bool own = std::any_of(spawns.begin(), spawns.end(), [&](size_t i) {
@@ -632,7 +675,9 @@ HangarPlan plan_hangars(const Battlefield& field, const World& world) {
         double large_hw = 0, large_hl = 0, small_hw = 0, small_hl = 0;
         for (size_t c = 0; c < field.vehicles.size(); ++c) {
             const VehicleClass& cls = field.vehicles[c];
-            if (cls.kind != VehicleKind::flyer) continue;
+            // (Battlefront's ships size the pads; a bigger Galaxies one
+            // overhangs them: oversized_ship.)
+            if (cls.kind != VehicleKind::flyer || galaxies_ship_class(cls.name)) continue;
             large_hw = std::max(large_hw, ship_half_width(cls));
             large_hl = std::max(large_hl, ship_half_length(cls));
             if (flyer_role(field, int(c)) != ship_roles[3]) {
@@ -689,7 +734,36 @@ std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir) {
     return out;
 }
 
+bool galaxies_ship_class(std::string_view name) {
+    return name.size() > galaxies_ship_prefix.size() &&
+           std::equal(galaxies_ship_prefix.begin(), galaxies_ship_prefix.end(), name.begin(),
+                      [](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); });
+}
+
+std::vector<VehicleClass> load_galaxies_ships(const std::filesystem::path& game_vehicles_dir) {
+    std::vector<std::filesystem::path> files;
+    if (std::filesystem::is_directory(game_vehicles_dir)) {
+        for (const auto& entry : std::filesystem::directory_iterator(game_vehicles_dir)) {
+            const std::string file = entry.path().filename().string();
+            if (entry.is_regular_file() && entry.path().extension() == ".ini" && galaxies_ship_class(file)) {
+                files.push_back(entry.path());
+            }
+        }
+    }
+    std::sort(files.begin(), files.end());
+    std::vector<VehicleClass> out;
+    for (const auto& file : files) out.push_back(load_vehicle_class(file));
+    return out;
+}
+
+std::filesystem::path galaxies_ships_dir(const std::filesystem::path& exported_vehicles_dir) {
+    std::filesystem::path dir = exported_vehicles_dir;
+    if (!dir.has_filename()) dir = dir.parent_path();  // (a trailing slash)
+    return dir.parent_path().parent_path() / "vehicles";
+}
+
 bool starship_class(std::string_view name) {
+    if (galaxies_ship_class(name)) return true;
     return std::any_of(world_ship_classes.begin(), world_ship_classes.end(), [&](std::string_view s) {
         return s.size() == name.size() && std::equal(s.begin(), s.end(), name.begin(), [](char a, char b) {
                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
@@ -769,6 +843,7 @@ char pad_ground_fault(const World& world, const ShipPad& pad, double margin, dou
 void starport_pad_size(std::span<const VehicleClass> ships, bool large, double& half_width, double& half_length) {
     double large_w = 0, large_l = 0, small_w = 0, small_l = 0;
     for (const VehicleClass& cls : ships) {
+        if (galaxies_ship_class(cls.name)) continue;  // (Battlefront's ships size the pads: oversized_ship)
         large_w = std::max(large_w, ship_half_width(cls));
         large_l = std::max(large_l, ship_half_length(cls));
         if (!transport_class(cls)) {

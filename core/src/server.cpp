@@ -1694,7 +1694,11 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     // shields for Credits (gear_vendor_sells); garages sell vehicles.
                     if (barred_from(*client, v)) return false;  // (a city's ban, H8d)
                     if (!((v.kind == "gear_vendor" && gear_vendor_sells(*def)) ||
-                          (v.kind == "garage" && def->kind == ItemKind::vehicle))) return false;
+                          (v.kind == "garage" && def->kind == ItemKind::vehicle) ||
+                          // A flight instructor's starships (docs/SHIPS.md Part 7).
+                          (v.kind == "ship_dealer" && def->kind == ItemKind::ship_chassis && def->cost_credits > 0))) {
+                        return false;
+                    }
                     const Vec3 d = client->state.position - v.position;
                     return std::hypot(d.x, d.z) <= v.radius + 1.5;
                 });

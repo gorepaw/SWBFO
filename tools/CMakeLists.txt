@@ -19,6 +19,7 @@ add_library(swbfo_swg STATIC
   swg/portal_layout.cpp
   swg/sha256.cpp
   swg/skeleton.cpp
+  swg/ship_export.cpp
   swg/skinned_mesh.cpp
   swg/string_table.cpp
   swg/structure_export.cpp

@@ -41,6 +41,7 @@
 #include "swg/skinned_mesh.h"
 #include "swg/static_mesh.h"
 #include "swg/string_table.h"
+#include "swg/ship_export.h"
 #include "swg/tre_archive.h"
 #include "swg/tre_scan.h"
 #include "swg/ui_skin.h"
@@ -79,6 +80,7 @@ files byte-identical to the reference's are read.
                          [--max-hairs <n>] [--clips-from <ini>] [--emotes] [--bf2-sabre <_lvl_pc dir>]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--props <held_props.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
+  swgtool export-ships <dir> <out_dir> [--only <id>]...
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
@@ -2258,6 +2260,34 @@ int cmd_export_vehicles(const std::vector<std::string>& args) {
     return count > 0 ? 0 : 1;
 }
 
+// Jump to Lightspeed's player ships, as chassis (docs/SHIPS.md Part 7):
+// each one's body, pieces and cockpit as glTF with a JSON sidecar, into
+// <out_dir>/<id>/ (swg/ship_export.h).
+int cmd_export_ships(const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::cerr << "usage: swgtool export-ships <dir> <out_dir> [--only <id>]...\n";
+        return 2;
+    }
+    std::set<std::string> only;
+    for (size_t i = 2; i + 1 < args.size(); ++i) {
+        if (args[i] == "--only") only.insert(args[++i]);
+    }
+    TreLibrary lib(args[0]);
+    size_t count = 0, failed = 0;
+    for (const ShipExportEntry& ship : galaxies_player_ships()) {
+        if (!only.empty() && !only.contains(ship.id)) continue;
+        try {
+            export_ship(lib, ship, args[1], std::cout);
+            ++count;
+        } catch (const std::exception& e) {
+            std::cerr << "skipping ship " << ship.id << ": " << e.what() << "\n";
+            ++failed;
+        }
+    }
+    std::cout << count << " ships\n";
+    return failed == 0 && count > 0 ? 0 : 1;
+}
+
 // A rock's trunk from its drawn mesh, for the rocks whose appearance has no
 // collision extent (most of Galaxies' boulders: you walked and shot through
 // them). The mesh cut across at `at` m up: the circle of the cut's area
@@ -2997,6 +3027,9 @@ int main(int argc, char** argv) {
         }
         if (command == "export-vehicles") {
             return cmd_export_vehicles(args);
+        }
+        if (command == "export-ships") {
+            return cmd_export_ships(args);
         }
         if (command == "export-effects") {
             return cmd_export_effects(args);

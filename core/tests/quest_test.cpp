@@ -3868,6 +3868,7 @@ void test_questlines() {
         {"service:travel", {{"travel", "shuttle"}}},
         {"service:starport", {{"travel", "offworld"}}},
         {"service:trainer", {{"learn", ""}}},
+        {"service:ship_dealer", {{"talk", "Wing Leader Vargan"}}},  // (his Starships, from A Ship of Your Own)
         {"workbench:weapon", {{"craft", "pistols"}}},
         {"workbench:clothing", {{"craft", "light_armor"}, {"craft", "tailor"}}},
         {"workbench:food", {{"craft", "chef"}}},

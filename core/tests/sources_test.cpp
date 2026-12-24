@@ -90,6 +90,7 @@ void load(Audit& a) {
         }
         for (const ItemDef::Offer& o : def.offers) a.items[def.id].add("qm:" + o.town, "offer");
         if (gear_vendor_sells(def)) a.items[def.id].add("vendor", def.basic ? "basic" : "gear vendor");
+        if (def.kind == ItemKind::ship_chassis && def.cost_credits > 0) a.items[def.id].add("vendor", "flight instructor");
         // The hub's own rolls.
         if (def.kind == ItemKind::sabacc_card && def.grade && *def.grade != ItemGrade::flawed && def.offers.empty()) {
             a.items[def.id].add("drop:world", "any humanoid (Sabacc roll)");
@@ -198,6 +199,10 @@ void check_one_source(const Audit& a, bool report) {
     for (const ItemDef& def : a.catalog.all()) {
         if (!covered(a, def)) continue;
         ++covered_n;
+        // The owner's own exception (2026-12-23, docs/SHIPS.md Part 7): the
+        // Z-95 and TIE/In frames are a flight instructor's for Credits and a
+        // Shipwright's to craft.
+        if (def.id == "chassis_neutral_z95" || def.id == "chassis_neutral_tie_in") continue;
         const auto it = a.items.find(def.id);
         const std::vector<std::string> ch = it == a.items.end() ? std::vector<std::string>{} : counted(it->second);
         if (ch.size() > 1) {

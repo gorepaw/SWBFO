@@ -14,6 +14,7 @@ extends "res://ui/bf2_screen.gd"
 signal service_requested(action: int, id: String, amount: int)
 signal closed
 signal quests_requested  # its Quests button: the trainer's quests and offers
+signal shop_requested    # its shop's button (a flight instructor's Starships: docs/SHIPS.md Part 7)
 
 const LEARN_PERK := 8
 const FORGET := 9
@@ -28,6 +29,7 @@ var known_counts := {"combat": 0, "noncombat": 0}  # perks known, by pool (cap i
 var cap := 10
 var feedback := ""
 var quests := ""                 # its Quests button's label, when the trainer gives quests too ("": none)
+var shop := ""                   # its shop's button's label, when the trainer sells things too ("": none)
 
 var _scroll := 0
 var _rows: Array = []            # [{kind: "head" | "pair" | "milestone", ...}]
@@ -111,6 +113,10 @@ func _paint() -> void:
 	if quests != "":
 		button(Rect2(box.end.x - 214 * u, y - 2 * u, 96 * u, 28 * u), quests, "quests", false, false)
 		credits_x = box.end.x - 234 * u
+	if shop != "":
+		var shop_x := credits_x - 104 * u if quests != "" else box.end.x - 214 * u
+		button(Rect2(shop_x, y - 2 * u, 96 * u, 28 * u), shop, "shop", false, false)
+		credits_x = shop_x - 20 * u
 	text("gamefont_medium", "%d Credits" % credits, Vector2(credits_x, y), "Right", ACCENT)
 	button(Rect2(box.end.x - 110 * u, y - 2 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	y += 40 * u
@@ -229,6 +235,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		closed.emit()
 	elif id == "quests":
 		quests_requested.emit()
+	elif id == "shop":
+		shop_requested.emit()
 	elif id.begins_with("perk:"):
 		service_requested.emit(LEARN_PERK, id.substr(5), 0)
 	elif id.begins_with("forget:"):

@@ -1140,9 +1140,23 @@ void test_ship_catalog() {
     crafting.load_resources(game / "crafting" / "resources.ini");
     crafting.load_schematics(game / "crafting" / "schematics.ini");
     std::set<std::string> roles;
-    int chassis = 0, parts = 0;
+    int chassis = 0, neutral = 0, parts = 0;
     for (const ItemDef& def : catalog.all()) {
-        if (def.kind == ItemKind::ship_chassis) {
+        if (def.kind == ItemKind::ship_chassis && def.faction == "neutral") {
+            // Galaxies' own (docs/SHIPS.md Part 7): a Shipwright crafts every
+            // one; no quartermaster sells it, and the starters are Vargan's
+            // for Credits too.
+            ++neutral;
+            CHECK(galaxies_ship_class(def.vehicle));
+            CHECK(def.cost_faction_points == 0);
+            const SchematicDef* sch = crafting.find_schematic("sch_" + def.id);
+            CHECK(sch != nullptr && sch->profession == "shipwright" && !sch->marks);
+            const bool starter = def.id == "chassis_neutral_z95" || def.id == "chassis_neutral_tie_in";
+            CHECK((def.cost_credits > 0) == starter);
+            const bool heavy = def.id.ends_with("_heavy");
+            CHECK(sch == nullptr || sch->blueprint == heavy);
+            CHECK(!item_takes_grade(def));
+        } else if (def.kind == ItemKind::ship_chassis) {
             ++chassis;
             CHECK(roles.insert(def.faction + "/" + def.ship_role).second);
             CHECK(def.cost_faction_points > 0);
@@ -1153,6 +1167,7 @@ void test_ship_catalog() {
         }
     }
     CHECK(chassis == 16 && roles.size() == 16);
+    CHECK(neutral == 8);
     // One item a part (each slot's, and the four variants), every one at any Mk:
     // its schematic made at a Mk up to its crafter's level's, as a weapon's.
     CHECK(parts == 11);
@@ -1408,7 +1423,7 @@ void test_min_speed() {
         // A dearer chassis of a side (the quartermaster's ladder) is no slower at its slowest.
         std::map<std::string, std::vector<const ItemDef*>> by_faction;
         for (const ItemDef& def : catalog.all()) {
-            if (def.kind == ItemKind::ship_chassis) by_faction[def.faction].push_back(&def);
+            if (def.kind == ItemKind::ship_chassis && def.faction != "neutral") by_faction[def.faction].push_back(&def);
         }
         CHECK(by_faction.size() == 4);
         for (auto& [faction, list] : by_faction) {
@@ -1544,6 +1559,14 @@ void test_exported_hangars() {
                                               [&](const VehicleClass& v) { return v.name == def.vehicle; });
                 CHECK(cls != f.vehicles.end());
                 if (cls == f.vehicles.end()) continue;
+                if (oversized_ship(*cls)) {
+                    // Too big for any pad: summoned outside the hangar's mouth,
+                    // flying, from one of the side's pads (docs/SHIPS.md Part 7).
+                    CHECK(std::any_of(plan.pads.begin(), plan.pads.end(), [&](const ShipPad& p) {
+                        return p.team == team && hangar_mouth_spot(*world, p, *cls).has_value();
+                    }));
+                    continue;
+                }
                 CHECK(std::any_of(plan.pads.begin(), plan.pads.end(),
                                   [&](const ShipPad& p) { return p.team == team && ship_fits_pad(*cls, p); }));
             }
@@ -1854,6 +1877,62 @@ void test_fusion_cutter_mends_ships() {
     }
 }
 
+// Galaxies' own starships (docs/SHIPS.md Part 7): a class built on a
+// Battlefront II class (Base) at a tier (TierFactor), too big for a pad or
+// not, and the pieces its parts show.
+void test_galaxies_ships() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_galaxies_ships_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "test_base_fighter.ini")
+        << "[vehicle]\nName = test_base_fighter\nKind = flyer\nModel = base.gltf\nMaxHealth = 1000\nMaxSpeed = 80\n"
+           "MinSpeed = 20\nBoostSpeed = 120\nBounds = -4 -1 -5 4 1 5\nThrust = a\nThrust = b\n\n"
+           "[weapon]\nName = base_gun\nProjectile = bolt\nShotDelay = 0.2\nMaxDamage = 100\nVelocity = 600\n"
+           "Gravity = 0\nLifeSpan = 2\n\n[chunk]\nModel = base_chunk.gltf\n";
+    std::ofstream(dir / "swg_ship_test.ini")
+        << "[vehicle]\nName = swg_ship_test\nBase = test_base_fighter\nTierFactor = 0.75\nModel = own.gltf\n"
+           "Bounds = -12 -1 -6 12 1 6\nThrust = c\nDrop = chunk\n";
+    const VehicleClass base = load_vehicle_class(dir / "test_base_fighter.ini");
+    const VehicleClass ship = load_vehicle_class(dir / "swg_ship_test.ini");
+    CHECK(ship.name == "swg_ship_test" && ship.kind == VehicleKind::flyer);
+    CHECK(ship.model.filename() == "own.gltf");
+    CHECK(near(ship.max_health, base.max_health * 0.75) && near(ship.max_speed, base.max_speed * 0.75));
+    CHECK(near(ship.boost_speed, base.boost_speed * 0.75));
+    CHECK(ship.min_speed <= base.min_speed + 1e-9);  // its least speed stays (no faster than its top)
+    CHECK(ship.loadout.weapons[0] && base.loadout.weapons[0]);
+    if (ship.loadout.weapons[0] && base.loadout.weapons[0]) {
+        CHECK(near(ship.loadout.weapons[0]->damage, base.loadout.weapons[0]->damage * 0.75));
+    }
+    CHECK(near(ship.bounds_max.x, 12));  // its own size, not its base's
+    CHECK(near(ship.turn_rate, base.turn_rate));
+    // A Galaxies class by its name, a starship; too wide for the large pad.
+    CHECK(galaxies_ship_class("swg_ship_test") && !galaxies_ship_class("all_fly_xwing_sc"));
+    CHECK(starship_class("swg_ship_test"));
+    CHECK(oversized_ship(ship) && !oversized_ship(base));
+    VehicleClass bf2_big = ship;
+    bf2_big.name = "rep_fly_gunship_sc";
+    CHECK(!oversized_ship(bf2_big));  // Battlefront's own size the pads
+    std::filesystem::remove_all(dir);
+
+    // The pieces a part shows: stock, then Mk V's engine and a heavy cannon.
+    CHECK(ship_looks(stock_ship_mods()).cannon == (stock_ship_mods().cannons ? 1 : 0));
+    ShipMods m = stock_ship_mods();
+    m.cannons = true;
+    m.ordnance = false;
+    const ShipLooks plain{.engine = 1, .booster = 1, .cannon = 1, .high_cannon = false, .ordnance = false};
+    CHECK(ship_looks(m) == plain);
+    m.speed = 1 + 0.045 * 1.5;
+    m.fire_rate = 0.8;
+    m.damage = 1.15 * 1.5;
+    const ShipLooks l = ship_looks(m);
+    CHECK(l.engine == 2 && l.booster == 1 && l.cannon == 2 && l.high_cannon);
+    m.fire_rate = 1.3;
+    m.damage = 0.85;
+    CHECK(ship_looks(m).cannon == 3 && !ship_looks(m).high_cannon);
+    m.cannons = false;
+    CHECK(ship_looks(m).cannon == 0);
+}
+
 } // namespace
 } // namespace swbfo::core
 
@@ -1863,6 +1942,7 @@ int main() {
     swbfo::core::test_resolve_from_catalog();
     swbfo::core::test_ship_loadout_items();
     swbfo::core::test_ship_catalog();
+    swbfo::core::test_galaxies_ships();
     swbfo::core::test_min_speed();
     swbfo::core::test_ship_heat();
     swbfo::core::test_hangar_plan();

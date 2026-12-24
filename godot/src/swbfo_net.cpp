@@ -741,6 +741,26 @@ godot::Dictionary SwbfoClient::get_ship_classes() const {
     return out;
 }
 
+// What each summoned ship shows of its parts (core::ship_looks; a Galaxies
+// ship's engine, booster and gun pieces, docs/SHIPS.md Part 7): derived
+// class index -> {engine, booster, cannon, high_cannon, ordnance}.
+godot::Dictionary SwbfoClient::get_ship_class_looks() const {
+    godot::Dictionary out;
+    if (client()) {
+        for (const core::net::Snapshot::ShipClass& c : client()->ship_classes()) {
+            const core::ShipLooks l = core::ship_looks(core::unpack_ship_mods(c.mods));
+            godot::Dictionary d;
+            d["engine"] = int64_t(l.engine);
+            d["booster"] = int64_t(l.booster);
+            d["cannon"] = int64_t(l.cannon);
+            d["high_cannon"] = l.high_cannon;
+            d["ordnance"] = l.ordnance;
+            out[int64_t(c.index)] = d;
+        }
+    }
+    return out;
+}
+
 int64_t SwbfoClient::get_pad_here() {
     if (!client()) return -1;
     const core::HangarPlan* plan = client()->hangar_plan();
@@ -4081,6 +4101,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_hangar_pads"), &SwbfoClient::get_hangar_pads);
     ClassDB::bind_method(D_METHOD("get_pad_here"), &SwbfoClient::get_pad_here);
     ClassDB::bind_method(D_METHOD("get_ship_classes"), &SwbfoClient::get_ship_classes);
+    ClassDB::bind_method(D_METHOD("get_ship_class_looks"), &SwbfoClient::get_ship_class_looks);
     ClassDB::bind_method(D_METHOD("switch_loadout", "slot_index"), &SwbfoClient::switch_loadout);
     ClassDB::bind_method(D_METHOD("buy_item", "def_id", "use_faction_points"), &SwbfoClient::buy_item, DEFVAL(true));
     ClassDB::bind_method(D_METHOD("destroy_item", "item_id"), &SwbfoClient::destroy_item);

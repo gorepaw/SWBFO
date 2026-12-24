@@ -9,6 +9,7 @@
 
 #include "swbfo/core/ini.h"
 #include "swbfo/core/melee_combo.h"
+#include "swbfo/core/ships.h"
 
 namespace swbfo::core {
 
@@ -1654,6 +1655,10 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
                 const std::string stem(name);
                 const std::filesystem::path file = path.parent_path() / *vehicles / stem / (stem + ".ini");
                 if (std::filesystem::exists(file)) field.vehicles.push_back(load_vehicle_class(file));
+            }
+            // And Galaxies' starships (docs/SHIPS.md Part 7), after them.
+            for (VehicleClass& c : load_galaxies_ships(galaxies_ships_dir(path.parent_path() / *vehicles))) {
+                field.vehicles.push_back(std::move(c));
             }
         }
         field.modes.front() = GameMode::space_assault;

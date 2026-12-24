@@ -229,6 +229,7 @@ public:
     // into them, -1: none).
     godot::Array get_hangar_pads();
     godot::Dictionary get_ship_classes() const;
+    godot::Dictionary get_ship_class_looks() const;
     int64_t get_pad_here();
     void switch_loadout(int64_t slot_index);
     void buy_item(const godot::String& def_id, bool use_faction_points = true);

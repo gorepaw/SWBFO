@@ -187,6 +187,20 @@ double GameServer::shield_vehicle(Vehicle& v, double amount) {
     return amount - taken;
 }
 
+namespace {
+
+// A ship summoned outside a hangar (hangar_mouth_spot): flying, facing out,
+// at its least speed.
+void put_outside(MoveState& state, Vec3 spot, double yaw, const VehicleClass& ship) {
+    state.position = spot;
+    state.yaw = float(yaw);
+    state.grounded = false;
+    const double speed = std::max(ship.min_speed, 1.0);
+    state.velocity = Vec3{-std::sin(yaw) * speed, 0, -std::cos(yaw) * speed};
+}
+
+} // namespace
+
 void GameServer::summon_ship(Client& client, int64_t which) {
     if (!conquest_) {
         summon_world_ship(client, which);
@@ -265,7 +279,34 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     // there. (A side's small pads fit its own fighters, so a pilot flying
     // another side's chassis lands on the large one.)
     size_t chosen = *pad;
-    if (!ship_fits_pad(vehicle, at) || taken(at)) {
+    // Too big for any pad (a Galaxies freighter or heavy fighter, docs/SHIPS.md
+    // Part 7): just outside the hangar's mouth, flying; on the ground (Orbital
+    // Assault's post pads), the post's largest free pad, overhanging it.
+    std::optional<Vec3> outside;
+    if (oversized_ship(vehicle) && at.post >= 0) {
+        std::optional<size_t> largest;
+        for (size_t i = 0; i < hangar_->pads.size(); ++i) {
+            const ShipPad& p = hangar_->pads[i];
+            if (p.post != at.post || taken(p)) continue;
+            if (!largest || p.half_width * p.half_length >
+                                hangar_->pads[*largest].half_width * hangar_->pads[*largest].half_length) {
+                largest = i;
+            }
+        }
+        if (!largest) {
+            notify(client.entity, "That pad is taken");
+            ++tally.pads_refused;
+            return;
+        }
+        chosen = *largest;
+    } else if (oversized_ship(vehicle)) {
+        outside = hangar_mouth_spot(world_, at, vehicle);
+        if (!outside) {
+            notify(client.entity, std::format("The {} can't be summoned in this hangar", vehicle.label));
+            ++tally.pads_refused;
+            return;
+        }
+    } else if (!ship_fits_pad(vehicle, at) || taken(at)) {
         std::optional<size_t> best;
         double best_d = summon_pad_reach;
         for (size_t i = 0; i < hangar_->pads.size(); ++i) {
@@ -293,7 +334,7 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     v.cls = cls;
     v.team = client.team;
     v.owner = client.entity;
-    v.pad = int(chosen);
+    v.pad = int(chosen);  // (outside too: the pad it was called from)
     v.summoned_at = perk_clock();
     v.health = vehicle.max_health;
     v.shield = vehicle.max_shield;
@@ -303,6 +344,7 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     v.state.yaw = float(landing.yaw);
     v.state.vehicle = int8_t(cls);
     v.state.grounded = true;
+    if (outside) put_outside(v.state, *outside, at.yaw, vehicle);
     reset_loadout(v.state, vehicle.loadout, CharacterStats{});
     v.gunners.assign(vehicle.seats.size(), 0);
     v.gunner_combat.assign(vehicle.seats.size(), CombatState{});
@@ -377,6 +419,7 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
     }
     const ShipPad* at_pad = &world_hangar_.pads[*pad];
     if (city_pilot && at_pad->team < 0 && !city_pad_in_reach(city_battle_->state(), at_pad->position)) return;
+    std::optional<Vec3> world_outside;  // (an oversized ship's spot outside a hangar)
     int cls = -1;
     std::string name;
     ShipMods mods;
@@ -419,7 +462,35 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
             });
         };
         const VehicleClass& ship = classes[size_t(cls)];
-        if (!ship_fits_pad(ship, *at_pad) || taken(*at_pad)) {
+        // Too big for any pad (Part 7): in a capital ship's hangar, just
+        // outside its mouth; on a starport's, the large pad, overhanging it.
+        if (oversized_ship(ship)) {
+            if (at_pad->team >= 0 && at_pad->post < 0) {
+                world_outside = hangar_mouth_spot(world_, *at_pad, ship);
+                if (!world_outside) {
+                    notify(client.entity, std::format("The {} can't be summoned in this hangar", ship.label));
+                    return;
+                }
+            } else {
+                std::optional<size_t> largest;
+                for (size_t i = 0; i < world_hangar_.pads.size(); ++i) {
+                    const ShipPad& p = world_hangar_.pads[i];
+                    if (p.team >= 0 || p.post >= 0 || taken(p)) continue;
+                    const double d = std::hypot(p.position.x - at_pad->position.x, p.position.z - at_pad->position.z);
+                    if (d > summon_pad_reach) continue;
+                    if (!largest || p.half_length * p.half_width > world_hangar_.pads[*largest].half_length *
+                                                                      world_hangar_.pads[*largest].half_width) {
+                        largest = i;
+                    }
+                }
+                if (!largest) {
+                    notify(client.entity, "That pad is taken");
+                    return;
+                }
+                pad = largest;
+                at_pad = &world_hangar_.pads[*pad];
+            }
+        } else if (!ship_fits_pad(ship, *at_pad) || taken(*at_pad)) {
             // In a capital ship's hangar, as in space: the nearest pad of
             // that hangar beside it that's free and the ship fits (its small
             // pads are sized for that side's own fighters: a pilot flying
@@ -457,7 +528,7 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
     v.team = city_pilot ? client.battle_side : client.team;  // (a city battle's flies for its side)
     v.city_ship = city_pilot;
     v.owner = client.entity;
-    v.pad = int(*pad);
+    v.pad = int(*pad);  // (outside too: the pad it was called from)
     v.health = vehicle.max_health;
     v.shield = vehicle.max_shield;
     v.state.position = at.position;
@@ -465,6 +536,7 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
     v.state.yaw = float(at.yaw);
     v.state.vehicle = int8_t(cls);
     v.state.grounded = true;
+    if (world_outside) put_outside(v.state, *world_outside, at.yaw, vehicle);
     reset_loadout(v.state, vehicle.loadout, CharacterStats{});
     v.gunners.assign(vehicle.seats.size(), 0);
     v.gunner_combat.assign(vehicle.seats.size(), CombatState{});

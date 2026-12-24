@@ -189,7 +189,7 @@ A Galaxies chassis's stats are those of a Battlefront class of the same role (it
 | Faction | 1.0 | Battlefront's 16; B-wing, TIE Aggressor, TIE Oppressor, TIE Advanced |
 | Upgraded | 1.1 | Advanced X-wing, Advanced Z-95, Y-wing Longprobe; TIE Advanced (modified), TIE Fighter (modified), Imperial Guard TIE Interceptor; the Clone Wars veterans |
 
-The factor is the chassis item's `TierFactor` (default 1), applied when the class is derived (`derive_ship_class`), so it stacks with the parts like any other modifier. 1.1 stays inside the Mk x1-x2 band PvP is held to.
+The factor is the ship's class file's `TierFactor` (default 1), applied when the class loads, so the parts multiply on top of it as on any chassis. 1.1 stays inside the Mk x1-x2 band PvP is held to.
 
 ### The ships
 
@@ -227,7 +227,9 @@ Roles and base classes are **proposals**, picked by how each ship flew in Galaxi
 
 **Prices** (**proposal**): Vargan sells the Z-95 and the TIE/In for 7,500 credits each, between a swoop and a landspeeder. Crafted chassis sell on the bazaar at whatever the Shipwright asks. A chassis still isn't graded, crafted or not: the parts carry the quality.
 
-**Blueprints.** Light and medium chassis blueprints come with Shipwright levels (5 and 25). The heavy fighters' and the freighters' blueprints are rare drops from Hutt and Black Sun NPCs (Hutt ships from Hutts' people, Black Sun ships from Black Sun's), at the blue-and-above rarity of [blueprint sources](CRAFTING.md). The Z-95 and TIE/In have two sources, Vargan and the Shipwright (user's choice).
+**Vargan's shop.** Vargan's trainer screen has a **Starships** button (a `ship_dealer` vendor at his spot, `game/hubs/mos_eisley.ini`). It sells the chassis that have a Credits price, and nothing else sells them.
+
+**Blueprints.** Light and medium chassis schematics come with Shipwright levels (5 and 25). The heavy fighters' and the freighters' blueprints only drop (`game/items/blueprint_drops.ini`), and their schematics need Shipwright 50. The Hutt heavy fighter's blueprint drops from Jabba's thugs (0.02% a kill) and enforcers (0.04%) on Tatooine. The Black Sun heavy fighter's drops from the Black Sun in the Death Watch Bunker (0.2%, a dungeon's rate). The Z-95 and TIE/In have two sources, Vargan and the Shipwright (user's choice, exempt in `sources_test`).
 
 ### Looks
 
@@ -238,7 +240,18 @@ Roles and base classes are **proposals**, picked by how each ship flew in Galaxi
 
 ### Freighters
 
-The freighters fly as transports, with gunner seats on their turret hardpoints like Battlefront's gunships, so friends can man the guns. There's no walk-in interior. A freighter too big for its hangar's large pad is summoned on a spot just outside the hangar's mouth, facing out, with its pilot in the cockpit.
+The freighters fly as transports, with gunner seats on their turret hardpoints like Battlefront's gunships, so friends can man the guns. There's no walk-in interior.
+
+### Oversized ships
+
+Galaxies' ships are bigger than Battlefront's, and the hangar planner sizes its large pads for Battlefront's ships only. A Galaxies ship wider than 21 m or longer than 24 m (`oversized_ship`) is never parked on a pad. In a space hangar, summoning one from a pad puts it just outside the hangar's mouth, flying, facing out, with its pilot in the cockpit (`hangar_mouth_spot`). On a starport it lands on the largest free pad, overhanging it. In step 1 that means the Black Sun medium and heavy fighters and the Hutt heavy fighter.
+
+### How it's built
+
+- **Export.** `swgtool export-ships` (a step of `tools/assets/rebuild_imported_assets.py`) writes each ship to `game/imported_assets/swg_ships/<ship>/`: a glTF of the body and every piece its chassis table and client data file (`clientdata/ship/*.cdf`, its wings and fixed attachments) name, each a node; its cockpit as `<ship>_cockpit.gltf`; a JSON sidecar of bounds, eye point, hardpoints, nodes and options. Galaxies models are about 1.28x life size, so they're scaled by 0.78, which makes the Galaxies X-wing and Y-wing match Battlefront's.
+- **Classes.** `tools/assets/galaxies_ship_classes.py --step N` writes `game/vehicles/swg_ship_<ship>.ini` from the sidecars: `Base =` its base class, `TierFactor`, its own model, bounds, eye point, engine glows and contrails, and `Drop = chunk damage` (the base's wreck pieces fit the base's model). A class file with `Base =` takes the base's file, with its own keys over the base's and its own sections in place of the base's of the same kind (`load_vehicle_class`).
+- **Battles.** In the open world the server and the clients load the `swg_ship_*.ini` files with the rest of `game/vehicles`. A space battle adds them after its 16 chassis classes (`load_galaxies_ships`). So any chassis can be summoned anywhere a Battlefront one can.
+- **Looks.** The client shows a ship's pieces from its derived class's modifiers (`ship_looks`: engine and booster tier, cannon kind and tier, ordnance), so no extra data goes over the network. `game/rendering/galaxies_ships.gd` hides and shows the nodes and moves the guns' firing points to the shown pieces' muzzles.
 
 ---
 
@@ -286,4 +299,4 @@ So the first tuning is (S5) **ScoreLimit = 500** and **SystemPoints = 50**. Syst
 | **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker (the Mount key on a pad), a shield bar on the flight HUD; a summoned ship drawn as its base class. | done |
 | **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space fields and report. | done |
 | **S5** | Tuning from S4's numbers; turret parts for the gunner seats. | turret parts done (Turret Guns; protocol 105). First tuning: 500 points to win, 50 a system or frigate ([findings](#monitoring-the-bottleneck)). The next release is playtested by hand. |
-| **S6** | Galaxies' starships ([Part 7](#part-7-galaxies-starships)), in three releases: **1)** the composite-ship exporter, cockpits, tier scaling, the starters and the neutral fighters, the Wings change; **2)** the Empire's and Rebellion's extra and upgraded ships, the Clone Wars veterans; **3)** the freighters (gunner seats, oversized summons). | step 1 being built (2026-12-23) |
+| **S6** | Galaxies' starships ([Part 7](#part-7-galaxies-starships)), in three releases: **1)** the composite-ship exporter, cockpits, tier scaling, the starters and the neutral fighters, the Wings change; **2)** the Empire's and Rebellion's extra and upgraded ships, the Clone Wars veterans; **3)** the freighters (gunner seats, oversized summons). | step 1 built (2026-12-23): exporter, 8 classes, the neutral chassis, Vargan's shop, Shipwright schematics, heavy blueprints, the Wings change |

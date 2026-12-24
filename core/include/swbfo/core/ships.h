@@ -95,6 +95,23 @@ inline ShipMods quantize_ship_mods(const ShipMods& mods) { return unpack_ship_mo
 // times them.
 VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& mods);
 
+// What a Galaxies ship shows for its parts (docs/SHIPS.md Part 7, Looks),
+// read off its modifiers as every client gets them: Galaxies swapped a
+// ship's engine, booster and gun pieces by what was fitted. Tiers: 1 the
+// first piece (Mk 0 to IV), 2 the second (Mk V and better, or a better
+// grade lifting a lower Mk as far). Cannon: 0 none fitted, 1 a Laser
+// Cannon, 2 a Heavy Cannon (slower fire), 3 a Rapid Cannon (faster fire).
+struct ShipLooks {
+    int engine = 1;
+    int booster = 1;
+    int cannon = 1;
+    bool high_cannon = false;  // a cannon at Mk V and better
+    bool ordnance = true;
+
+    friend bool operator==(const ShipLooks&, const ShipLooks&) = default;
+};
+ShipLooks ship_looks(const ShipMods& mods);
+
 // A space hangar's plan (docs/SHIPS.md, Part 4), the same on the server and
 // every client: for each side, one loaner of each of its flyer classes (at
 // the first of its Battlefront spawns, perhaps drawn closer to the others),
@@ -139,6 +156,19 @@ std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team, std::s
 // (an enemy's boarded too), any starport's, or a ground pad (Orbital
 // Assault's) their side holds. Bots keep to their side's (pad_at).
 std::optional<size_t> summon_pad_at(const HangarPlan& plan, Vec3 feet, int team, std::span<const PostState> posts = {});
+// Whether a ship is too big for every pad its side's hangar can have: a
+// Galaxies ship longer or wider than Battlefront's largest (docs/SHIPS.md
+// Part 7). Pads are sized for Battlefront's ships alone, so hangars keep
+// their plans; these ships are put outside instead (hangar_mouth_spot).
+bool oversized_ship(const VehicleClass& cls);
+// Where a hangar ship too big for its pads is summoned (Part 7): from `pad`
+// (the one stood on, a hangar's), along the way it faces (out of the
+// hangar), to the first spot where the ship's box clears the hangar's walls
+// with no floor under it, then its own length and a margin on. Facing out,
+// at the pad's height plus its landed height, to fly off from there. None
+// if no spot within summon_mouth_reach m (a pad on the ground, or no way out).
+inline constexpr double summon_mouth_reach = 240.0;
+std::optional<Vec3> hangar_mouth_spot(const World& world, const ShipPad& pad, const VehicleClass& ship);
 // Whether a ship standing at `position` blocks a pad: its middle on the pad,
 // or near enough that half of it is over the pad.
 bool pad_blocked(const ShipPad& pad, const VehicleClass& ship, Vec3 position);
@@ -193,10 +223,23 @@ inline constexpr std::array<std::string_view, 16> world_ship_classes{
     "cis_fly_droidgunship"};
 // Those classes, from the exported vehicles (`dir`/<class>/<class>.ini);
 // one not exported is left out (and so is every one after it: the order
-// must be the same everywhere, and a gap would shift the rest).
+// must be the same everywhere, and a gap would shift the rest). (Galaxies'
+// starships are game/vehicles' own classes, loaded with the rest of them.)
 std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir);
+// Galaxies' starships (docs/SHIPS.md Part 7): the class files
+// game/vehicles/swg_ship_*.ini, each built on a Battlefront class (Base) with
+// its own model and tier. In file-name order, the same everywhere. In the
+// open world they're among game/vehicles' own classes (load_vehicle_classes);
+// in a space battle they follow its chassis classes. Bots never fly them.
+inline constexpr std::string_view galaxies_ship_prefix = "swg_ship_";
+bool galaxies_ship_class(std::string_view name);
+// Those classes, from `game_vehicles_dir` (game/vehicles). Throws if one
+// can't be read.
+std::vector<VehicleClass> load_galaxies_ships(const std::filesystem::path& game_vehicles_dir);
+// game/vehicles, from the exported vehicles' folder (game/imported_assets/vehicles).
+std::filesystem::path galaxies_ships_dir(const std::filesystem::path& exported_vehicles_dir);
 // Whether a class is a starship: one of world_ship_classes (every chassis's,
-// and every flyer of Battlefront II's space maps). Its ground maps' own
+// and every flyer of Battlefront II's space maps) or a Galaxies starship. Its ground maps' own
 // flyers (the snowspeeder, the LAAT) aren't.
 bool starship_class(std::string_view name);
 // A starship's least speed (bug report 46): half its Battlefront class's
@@ -247,7 +290,8 @@ std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::
 // (NavGrid::walks_to, each search in at most `most` surfaces). A pilot
 // summons a ship there.
 bool pad_walked_to(const NavGrid& grid, Vec3 from, const ShipPad& pad, size_t most = 0);
-// A starport pad's half sizes: a large one's fits every one of `ships`, a
+// A starport pad's half sizes: a large one's fits every one of `ships` (but
+// Galaxies' ships: oversized_ship), a
 // small one's all but the transports (pad_margin round them).
 void starport_pad_size(std::span<const VehicleClass> ships, bool large, double& half_width, double& half_length);
 // What keeps a pad off the ground where it stands (its box and `margin` m

@@ -697,6 +697,8 @@ func step_frame(delta: float) -> void:
 					"aim_yaw": float(remote.get("roll_yaw", 0.0))}
 		if _client.has_method("get_ship_classes"):
 			_vehicles.derived = _client.get_ship_classes()
+		if _client.has_method("get_ship_class_looks"):
+			_vehicles.ship_looks = _client.get_ship_class_looks()
 		_vehicles.update(ClientLists.of(_client, &"get_vehicles"), shown, delta)
 		_update_ship_tags(int(own["team"]))
 		var game: Dictionary = _client.get_match()
@@ -4426,6 +4428,8 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		# gunner's), its pilot looking where it flies, a driver or gunner
 		# where they look.
 		_view_from_eyes = _first_person and riding.get("node") is Node3D
+		# (A Galaxies ship's cockpit is drawn round its pilot's eye.)
+		_vehicles.cockpit_of = _client.get_entity_id() if _view_from_eyes and seat == 0 else 0
 		if _view_from_eyes:
 			var node: Node3D = riding["node"]
 			var seats: Array = cls.get("seats", [])
@@ -4474,6 +4478,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 	if soldier != null:
 		PlayerAppearance.set_first_person(_own, from_eyes)
 	_view_from_eyes = from_eyes
+	_vehicles.cockpit_of = 0  # (on foot: no ship's cockpit)
 	if from_eyes:
 		if _bot != "":
 			var own: Dictionary = _client.get_presented()

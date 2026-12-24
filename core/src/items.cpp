@@ -841,8 +841,9 @@ bool gear_vendor_sells(const ItemDef& def) {
     // (Sabacc cards and emblems come from the quartermasters that offer them. Decor is an
     // Architect's to make and sell, or a drop: docs/HOUSING.md, and
     // docs/BLUEPRINT_SOURCES.md, one source per thing.)
+    // (A chassis for Credits is a flight instructor's to sell: docs/SHIPS.md Part 7.)
     return def.cost_credits > 0 && def.town.empty() && !def.blueprint_taught && def.kind != ItemKind::sabacc_card &&
-           def.kind != ItemKind::sabacc_emblem &&
+           def.kind != ItemKind::sabacc_emblem && def.kind != ItemKind::ship_chassis &&
            def.kind != ItemKind::decor;
 }
 
@@ -1382,9 +1383,9 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                 throw std::runtime_error(where + " (" + def.id + "): a chassis's Role is fighter, interceptor, "
                                          "bomber or transport");
             }
-            if (def.faction == "neutral") {
-                throw std::runtime_error(where + " (" + def.id + "): a chassis needs the Faction it flies for");
-            }
+            // (Its Faction is whose quartermaster sells it: it flies for whichever
+            // side its pilot fights on. A neutral one, a Galaxies starter or a
+            // Shipwright's, comes from no quartermaster: docs/SHIPS.md Part 7.)
         }
         if (def.kind == ItemKind::ship_part) {
             ShipMods& m = def.ship;

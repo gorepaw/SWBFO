@@ -294,6 +294,9 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "items", [tool("swgtool"), "export-items", swg, OUT]))
     steps.append(Step("swg", "swg vehicles", [tool("swgtool"), "export-vehicles", swg,
                                               os.path.join(OUT, "swg_vehicles")]))
+    # Jump to Lightspeed's starships, as chassis (docs/SHIPS.md Part 7): body,
+    # pieces, cockpit and a sidecar each (game/vehicles/swg_ship_*.ini draw them).
+    steps.append(Step("swg", "swg ships", [tool("swgtool"), "export-ships", swg, os.path.join(OUT, "swg_ships")]))
     # An entertainer's stage effects (game/rendering/field_effects.gd: a
     # performer's audience lights and their own) and the colored lights'
     # disco ball (game/rendering/cantina_lights.gd: hung in the cantinas).
@@ -832,7 +835,7 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 21, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 5, "swgtool export-decor": 1, "swgtool export-people": 5,
-                   "swgtool export-effects": 2, "swgtool export-flora": 5}
+                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 1}
 # Repo files a command reads without naming them. export-items reads the whole
 # catalog: swg_catalog.ini and every file its Path lines pull in (see
 # implicit_inputs), so a worn item added to dungeons.ini exports again.
