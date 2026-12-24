@@ -1527,7 +1527,7 @@ void App::draw_ready() {
     }
     ImGui::Spacing();
     if (theme::link("Join the SWBFO Discord")) {
-        ShellExecuteW(nullptr, L"open", L"https://discord.gg/8amYCakcZR", nullptr, nullptr, SW_SHOWNORMAL);
+        ShellExecuteW(nullptr, L"open", L"https://discord.gg/phyKtzWT9", nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     // Far right: the website's news.

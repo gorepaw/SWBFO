@@ -217,7 +217,7 @@ The rule is battles first and the world after. Stages 1 to 13 are done: matches,
 
 ## Getting help
 
-- **Players:** ask in the [Discord](https://discord.gg/8amYCakcZR). The game also saves bug reports to `user://bug_reports/`, which you can attach.
+- **Players:** ask in the [Discord](https://discord.gg/phyKtzWT9). The game also saves bug reports to `user://bug_reports/`, which you can attach.
 - **Bugs and build problems:** open a [GitHub issue](https://github.com/gorepaw/SWBFO/issues). Say what you did, what you expected and what happened. For build problems, also include your OS, compiler and the commit you built.
 - **Security problems:** don't post them in a public issue. Contact the maintainer privately on Discord first.
 
@@ -231,7 +231,7 @@ The rule is battles first and the world after. Stages 1 to 13 are done: matches,
 - **File formats:** Battlefront II's `.lvl` and Galaxies' IFF/TRE formats, and the exporters in `tools/` that read them.
 - **Builds and tooling:** CI, the Linux server build, and cross-platform fixes.
 
-If you aren't sure where to start, open an issue or say hello on [Discord](https://discord.gg/8amYCakcZR). The project doesn't have a contributing guide yet, so for anything large, please ask first: many systems are already planned in [docs/](docs), and work in progress may already cover what you have in mind. Bug reports from players are just as welcome.
+If you aren't sure where to start, open an issue or say hello on [Discord](https://discord.gg/phyKtzWT9). The project doesn't have a contributing guide yet, so for anything large, please ask first: many systems are already planned in [docs/](docs), and work in progress may already cover what you have in mind. Bug reports from players are just as welcome.
 
 The asset rules are strict, and they decide what can be accepted:
 
