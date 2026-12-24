@@ -4370,47 +4370,58 @@ void test_bots_keep_apart() {
     CHECK(closest > 0.8);
 }
 
+#ifndef SWBFO_CITY_BATTLE_PART
+#define SWBFO_CITY_BATTLE_PART 1  // main()'s tests: 1 city_battle_test's, 2 and 3 the two slow ones
+#endif
+
 int main() {
-    test_client_bot_city_routes();
-    test_bots_keep_apart();
-    test_flag_rules();
-    test_battle_rules();
-    test_post_needs_soldiers_on_foot();
-    test_spawn_spots();
-    test_post_placement();
-    test_wire();
-    test_server();
-    test_loadout_switch_in_battle();
-    test_city_vehicles();
-    test_side_out();
-    test_placements();
-    test_spectators();
-    test_spectator_ghosts();
-    test_out_side_bots();
-    test_world_stock_ships();
-    test_city_ships();
-    test_city_ships_clear_towers();
-    test_town_city_ships();
-    test_city_ship_server();
-    test_enemy_hangar_summon();
-    test_city_hangar_loaners();
-    test_city_hangar_bots_take_off();
-    test_city_boarder_leaves_ship();
-    test_city_hangar_bots_unhang();
-    test_city_ship_droids();
-    test_city_ship_doors();
-    test_knocked_out_ship_goes();
-    test_city_fleet();
-    test_hub_schedule();
-    test_hub_next_battle();
-    test_hub_bots();
-    test_hub_city_ships();
+    // In three exes, so a parallel run (tools/test/run_core_tests.sh) isn't
+    // held up by this file: the hub's bots and the hub's city ships, its two
+    // slowest tests (some 40 s each), are city_battle_bots_test.cpp's and
+    // city_battle_ships_test.cpp's; everything else is city_battle_test's.
+    const auto in_part = [](int part) { return SWBFO_CITY_BATTLE_PART == part; };
+    if (in_part(1)) test_client_bot_city_routes();
+    if (in_part(1)) test_bots_keep_apart();
+    if (in_part(1)) test_flag_rules();
+    if (in_part(1)) test_battle_rules();
+    if (in_part(1)) test_post_needs_soldiers_on_foot();
+    if (in_part(1)) test_spawn_spots();
+    if (in_part(1)) test_post_placement();
+    if (in_part(1)) test_wire();
+    if (in_part(1)) test_server();
+    if (in_part(1)) test_loadout_switch_in_battle();
+    if (in_part(1)) test_city_vehicles();
+    if (in_part(1)) test_side_out();
+    if (in_part(1)) test_placements();
+    if (in_part(1)) test_spectators();
+    if (in_part(1)) test_spectator_ghosts();
+    if (in_part(1)) test_out_side_bots();
+    if (in_part(1)) test_world_stock_ships();
+    if (in_part(1)) test_city_ships();
+    if (in_part(1)) test_city_ships_clear_towers();
+    if (in_part(1)) test_town_city_ships();
+    if (in_part(1)) test_city_ship_server();
+    if (in_part(1)) test_enemy_hangar_summon();
+    if (in_part(1)) test_city_hangar_loaners();
+    if (in_part(1)) test_city_hangar_bots_take_off();
+    if (in_part(1)) test_city_boarder_leaves_ship();
+    if (in_part(1)) test_city_hangar_bots_unhang();
+    if (in_part(1)) test_city_ship_droids();
+    if (in_part(1)) test_city_ship_doors();
+    if (in_part(1)) test_knocked_out_ship_goes();
+    if (in_part(1)) test_city_fleet();
+    if (in_part(1)) test_hub_schedule();
+    if (in_part(1)) test_hub_next_battle();
+    if (in_part(2)) test_hub_bots();
+    if (in_part(3)) test_hub_city_ships();
     try {
-        test_hub_landing_pads();
-    test_hub_shuttleports();
+        if (in_part(1)) test_hub_landing_pads();
+    if (in_part(1)) test_hub_shuttleports();
     } catch (const std::exception& e) {
         std::printf("test_hub_landing_pads threw: %s\n", e.what());
         CHECK(false);
     }
-    return swbfo::test::finish("city_battle_test");
+    return swbfo::test::finish(SWBFO_CITY_BATTLE_PART == 2   ? "city_battle_bots_test"
+                               : SWBFO_CITY_BATTLE_PART == 3 ? "city_battle_ships_test"
+                                                             : "city_battle_test");
 }
