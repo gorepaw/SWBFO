@@ -27,6 +27,7 @@
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
+#include "swbfo/core/gamble_record.h"
 #include "swbfo/core/groups.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/loot.h"
@@ -1602,6 +1603,10 @@ private:
         double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
         net::RouletteSpin roulette_spin;  // their last Jubilee Wheel spin (InventorySync)
         double next_roulette_spin = 0;    // when they may spin again (roulette_spin_interval)
+        // Their lifetime records at the Lugjacks and the wheels (bug reports
+        // 196 and 236), the "slots_lifetime" and "roulette_lifetime" extras:
+        // the spins' lifetime fields show their plays, staked and paid.
+        GambleRecord slots_record, roulette_record;
         // Sabacc (server_sabacc.cpp): the table they sit at, their side deck
         // (item def ids, kept as the "sabacc_deck" extra), the stake they wait
         // for a player at, their match, what the table last told them, and

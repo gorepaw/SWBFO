@@ -159,6 +159,8 @@ void fill_database(SqliteCharacterStore& store, int64_t now) {
     career["best_streak"] = 11;
     store.set_extra(han, "career", encode_career(career));
     store.save_quests(han, std::vector<QuestProgress>{{"quest_a", 3, 0, true}, {"quest_b", 1, 0, false}});
+    // A slot machine record with its net's peak and trough (bug report 236): net -810.
+    store.set_extra(han, "slots_lifetime", "382 25780 24970 1500 -2000");
 
     const PersistentId rex = make("rex", 0, 100);
     store.save_professions(rex, std::vector<ProfessionProgress>{{"carbines", 50}});
@@ -167,6 +169,9 @@ void fill_database(SqliteCharacterStore& store, int64_t now) {
     flag.kind = PvpFlagKind::quartermaster;
     store.set_extra(rex, "pvp_flag", encode_pvp_flag(flag));
     store.set_extra(rex, "last_login", std::to_string(now - 20 * 24 * 3600));  // away for weeks
+    // Records from before the peak and trough were kept: they start from the net (and 0).
+    store.set_extra(rex, "slots_lifetime", "10 100 160");    // net +60
+    store.set_extra(rex, "roulette_lifetime", "4 40 0");     // net -40
 
     const PersistentId gm = make("Admin_Person", 99999, 999999);  // a Game Master: left out
     store.set_extra(gm, "gm", "1");
@@ -220,6 +225,26 @@ void test_export() {
                         "{\"name\":\"rex\",\"faction\":\"republic\",\"value\":100}]"));
         CHECK(has(json, "\"id\":\"quests\"") && has(json, "\"value\":1}"));
         CHECK(has(json, "\"detail\":\"Carbines\"") || has(json, "\"detail\":\"Carbine"));
+
+        // The gambling boards (bug report 236): plays, winnings, highest net, and lowest net
+        // (the deepest first, only those below zero).
+        CHECK(has(json, "\"id\":\"slots_pulls\",\"title\":\"Slot machine pulls\",\"unit\":\"pulls\",\"entries\":"
+                        "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":382},"
+                        "{\"name\":\"rex\",\"faction\":\"republic\",\"value\":10}]"));
+        CHECK(has(json, "\"id\":\"slots_won\",\"title\":\"Slot machine winnings\",\"unit\":\"Cr\",\"entries\":"
+                        "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":24970},"
+                        "{\"name\":\"rex\",\"faction\":\"republic\",\"value\":160}]"));
+        CHECK(has(json, "\"id\":\"slots_net_high\",\"title\":\"Slot machine highest net\",\"unit\":\"Cr\",\"entries\":"
+                        "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":1500},"
+                        "{\"name\":\"rex\",\"faction\":\"republic\",\"value\":60}]"));
+        CHECK(has(json, "\"id\":\"slots_net_low\",\"title\":\"Slot machine lowest net\",\"unit\":\"Cr\",\"entries\":"
+                        "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":-2000}]"));
+        CHECK(has(json, "\"id\":\"roulette_spins\",\"title\":\"Roulette spins\",\"unit\":\"spins\",\"entries\":"
+                        "[{\"name\":\"rex\",\"faction\":\"republic\",\"value\":4}]"));
+        CHECK(has(json, "\"id\":\"roulette_won\",\"title\":\"Roulette winnings\",\"unit\":\"Cr\",\"entries\":[]"));
+        CHECK(has(json, "\"id\":\"roulette_net_high\",\"title\":\"Roulette highest net\",\"unit\":\"Cr\",\"entries\":[]"));
+        CHECK(has(json, "\"id\":\"roulette_net_low\",\"title\":\"Roulette lowest net\",\"unit\":\"Cr\",\"entries\":"
+                        "[{\"name\":\"rex\",\"faction\":\"republic\",\"value\":-40}]"));
 
         // Profiles: one per listed character; not the Game Master.
         CHECK(has(json, "\"characters\":[{\"name\":\"Han_Solo\",\"species\":\"wookiee\",\"faction\":\"rebellion\""));

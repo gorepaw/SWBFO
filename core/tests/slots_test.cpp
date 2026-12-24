@@ -1,5 +1,6 @@
 // The Lugjack (slots.h): its pay table's odds, and spins on the server,
-// with the character's lifetime record kept across visits (bug report 196).
+// with the character's lifetime record kept across visits (bug report 196),
+// its running net's peak and trough with it (bug report 236).
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include <vector>
 
 #include "swbfo/core/client.h"
+#include "swbfo/core/gamble_record.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
@@ -106,6 +108,7 @@ void test_server_spins() {
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
     int64_t paid = 0;  // what the machine paid over the first visit's pulls
+    int64_t high = 0, low = 0;  // the running net's peak and trough over them (bug report 236)
     {
         SqliteCharacterStore store(db_path);
         net::LoopbackHub links;
@@ -161,6 +164,8 @@ void test_server_spins() {
             CHECK(spin.payout == 10 * slot_payout(reels));
             credits += spin.payout - 10;
             paid += spin.payout;
+            high = std::max(high, paid - 10 * int64_t(n));
+            low = std::min(low, paid - 10 * int64_t(n));
             CHECK(client.player_status().credits == credits);
             // The lifetime record counts each pull, its bet and what it paid.
             CHECK(spin.lifetime_pulls == int64_t(n) && spin.lifetime_staked == 10 * int64_t(n) &&
@@ -176,7 +181,7 @@ void test_server_spins() {
         }
         CHECK(store.find_by_name("Gambler").value_or(CharacterRecord{}).credits == credits);  // saved as it goes
         const PersistentId gambler = store.find_by_name("Gambler").value_or(CharacterRecord{}).id;
-        CHECK(gambler != 0 && store.get_extra(gambler, "slots_lifetime") == std::format("5 50 {}", paid));
+        CHECK(gambler != 0 && store.get_extra(gambler, "slots_lifetime") == std::format("5 50 {} {} {}", paid, high, low));
         CHECK(store.list_reputation(gambler)["town:testtown"] == 5);  // (saved as it goes)
 
         // Away from the machine: no play, and nothing on the record.
@@ -223,11 +228,40 @@ void test_server_spins() {
         CHECK(spin.serial == 1 && spin.bet == 25);
         CHECK(spin.lifetime_pulls == 6 && spin.lifetime_staked == 75 && spin.lifetime_paid == paid + spin.payout);
         const PersistentId gambler = store.find_by_name("Gambler").value_or(CharacterRecord{}).id;
-        CHECK(store.get_extra(gambler, "slots_lifetime") == std::format("6 75 {}", paid + spin.payout));
+        const int64_t net = paid + spin.payout - 75;
+        CHECK(store.get_extra(gambler, "slots_lifetime") ==
+              std::format("6 75 {} {} {}", paid + spin.payout, std::max(high, net), std::min(low, net)));
         client.disconnect();
         run(0.2);
     }
     std::filesystem::remove(db_path);
+}
+
+// The lifetime record's text (gamble_record.h, bug report 236): plays, staked,
+// paid, and the running net's peak and trough, which the website ranks.
+void test_record() {
+    CHECK(parse_gamble_record("") == GambleRecord{});
+    CHECK(parse_gamble_record("junk") == GambleRecord{});
+    CHECK(parse_gamble_record("-1 0 0") == GambleRecord{});
+    GambleRecord r;
+    r.add(100, 0);    // net -100
+    r.add(100, 500);  // +300
+    r.add(50, 0);     // +250
+    CHECK(r.plays == 3 && r.staked == 250 && r.paid == 500 && r.net() == 250);
+    CHECK(r.net_high == 300 && r.net_low == -100);
+    CHECK(gamble_record_text(r) == "3 250 500 300 -100");
+    CHECK(parse_gamble_record(gamble_record_text(r)) == r);
+    // A record from before the peak and trough were kept starts them from its net (and 0).
+    const GambleRecord old_loss = parse_gamble_record("382 25780 24970");
+    CHECK(old_loss.plays == 382 && old_loss.net() == -810 && old_loss.net_high == 0 && old_loss.net_low == -810);
+    const GambleRecord old_win = parse_gamble_record("10 100 160");
+    CHECK(old_win.net() == 60 && old_win.net_high == 60 && old_win.net_low == 0);
+    // And they move on from there.
+    GambleRecord next = old_loss;
+    next.add(100, 0);
+    CHECK(next.net() == -910 && next.net_low == -910 && next.net_high == 0);
+    next.add(10, 1000);
+    CHECK(next.net() == 80 && next.net_high == 80 && next.net_low == -910);
 }
 
 } // namespace
@@ -236,6 +270,7 @@ int main() {
     test_reels();
     test_pay_table();
     test_odds();
+    test_record();
     test_server_spins();
     return swbfo::test::finish("slots_test");
 }

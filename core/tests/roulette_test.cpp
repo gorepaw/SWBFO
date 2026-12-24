@@ -151,6 +151,7 @@ void test_server_spins() {
         // Spins: each takes the stake and pays what the pocket pays it.
         int64_t credits = start;
         int64_t paid = 0;
+        int64_t high = 0, low = 0;  // the running net's peak and trough (bug report 236)
         const char* spots[] = {"blue", "n17", "d3", "odd"};
         for (uint32_t n = 1; n <= 4; ++n) {
             client.service(net::ServiceRequest::roulette_spin, spots[n - 1], 10, 0);
@@ -160,6 +161,8 @@ void test_server_spins() {
             CHECK(spin.payout == roulette_return(spots[n - 1], spin.pocket, 10));
             credits += spin.payout - 10;
             paid += spin.payout;
+            high = std::max(high, paid - 10 * int64_t(n));
+            low = std::min(low, paid - 10 * int64_t(n));
             CHECK(client.player_status().credits == credits);
             // The lifetime record (bug report 196) counts each spin, its stake and what it paid.
             CHECK(spin.lifetime_spins == int64_t(n) && spin.lifetime_staked == 10 * int64_t(n) &&
@@ -175,7 +178,7 @@ void test_server_spins() {
         }
         CHECK(store.find_by_name("Croupier").value_or(CharacterRecord{}).credits == credits);
         CHECK(store.get_extra(store.find_by_name("Croupier").value_or(CharacterRecord{}).id, "roulette_lifetime") ==
-              "4 40 " + std::to_string(paid));
+              "4 40 " + std::to_string(paid) + " " + std::to_string(high) + " " + std::to_string(low));
         CHECK(store.list_reputation(store.find_by_name("Croupier").value_or(CharacterRecord{}).id)["town:testtown"] == 4);
 
         // Away from the wheel: no bet.

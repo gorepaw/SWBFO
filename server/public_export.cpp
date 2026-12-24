@@ -14,6 +14,7 @@
 
 #include "public_status.h"
 #include "swbfo/core/awards.h"
+#include "swbfo/core/gamble_record.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/pvp.h"
 
@@ -94,6 +95,8 @@ struct Person {
     };
     std::vector<Level> levels;
     std::vector<std::pair<std::string, std::string>> mayor_of;  // city, planet
+    // Their lifetime records at the slot machines and the roulette wheels.
+    core::GambleRecord slots, roulette;
 };
 
 std::string lowercase(std::string s) {
@@ -111,12 +114,14 @@ struct Board {
     // value, then the person; detail is optional.
     std::vector<std::pair<int64_t, const Person*>> rows;
     std::map<const Person*, std::string> detail;
+    // Lowest first, and only scores below zero (a gambling game's lowest net).
+    bool lowest = false;
 };
 
 void sort_board(Board& board) {
-    std::erase_if(board.rows, [](const auto& row) { return row.first <= 0; });
-    std::sort(board.rows.begin(), board.rows.end(), [](const auto& a, const auto& b) {
-        if (a.first != b.first) return a.first > b.first;
+    std::erase_if(board.rows, [&](const auto& row) { return board.lowest ? row.first >= 0 : row.first <= 0; });
+    std::sort(board.rows.begin(), board.rows.end(), [&](const auto& a, const auto& b) {
+        if (a.first != b.first) return board.lowest ? a.first < b.first : a.first > b.first;
         return lowercase(a.second->name) < lowercase(b.second->name);
     });
     if (board.rows.size() > leaderboard_size) board.rows.resize(leaderboard_size);
@@ -212,7 +217,8 @@ std::string export_public(const ExportOptions& options) {
         return it == by_id.end() ? nullptr : &people[it->second];
     };
     if (database.has_table("character_extras")) {
-        Statement q(db, "SELECT owner_id, key, value FROM character_extras WHERE key IN ('gm', 'account', 'pvp_flag', 'career', 'last_login')");
+        Statement q(db, "SELECT owner_id, key, value FROM character_extras WHERE key IN ('gm', 'account', 'pvp_flag', 'career', "
+                        "'last_login', 'slots_lifetime', 'roulette_lifetime')");
         while (q.step()) {
             Person* p = person(q.integer(0));
             if (p == nullptr) continue;
@@ -222,6 +228,8 @@ std::string export_public(const ExportOptions& options) {
             else if (key == "pvp_flag") p->flag = value;
             else if (key == "career") p->career = value;
             else if (key == "last_login") p->last_login = std::atoll(value.c_str());
+            else if (key == "slots_lifetime") p->slots = core::parse_gamble_record(value);
+            else if (key == "roulette_lifetime") p->roulette = core::parse_gamble_record(value);
         }
     }
     if (database.has_table("faction_reputation")) {
@@ -292,8 +300,8 @@ std::string export_public(const ExportOptions& options) {
 
     // Leaderboards: only what the store really records.
     std::vector<Board> boards;
-    const auto make = [&](const char* id, const char* title, const char* unit, auto value) {
-        Board board{id, title, unit, {}, {}};
+    const auto make = [&](const char* id, const char* title, const char* unit, auto value, bool lowest = false) {
+        Board board{id, title, unit, {}, {}, lowest};
         for (const Person* p : listed) board.rows.emplace_back(value(*p), p);
         sort_board(board);
         boards.push_back(std::move(board));
@@ -314,6 +322,17 @@ std::string export_public(const ExportOptions& options) {
     make("medals", "Medals earned", "medals", [](const Person& p) { return stat(p.stats, "medals"); });
     make("streak", "Best kill streak", "kills", [](const Person& p) { return stat(p.stats, "best_streak"); });
     make("quests", "Quests completed", "quests", [](const Person& p) { return p.quests; });
+    // The gambling games' lifetime records (bug report 236, gamble_record.h): plays, what they
+    // paid back, and the highest and lowest the running net has been (the lowest board ranks
+    // the deepest first). Records from before then start their high and low at the net then.
+    make("slots_pulls", "Slot machine pulls", "pulls", [](const Person& p) { return p.slots.plays; });
+    make("slots_won", "Slot machine winnings", "Cr", [](const Person& p) { return p.slots.paid; });
+    make("slots_net_high", "Slot machine highest net", "Cr", [](const Person& p) { return p.slots.net_high; });
+    make("slots_net_low", "Slot machine lowest net", "Cr", [](const Person& p) { return p.slots.net_low; }, true);
+    make("roulette_spins", "Roulette spins", "spins", [](const Person& p) { return p.roulette.plays; });
+    make("roulette_won", "Roulette winnings", "Cr", [](const Person& p) { return p.roulette.paid; });
+    make("roulette_net_high", "Roulette highest net", "Cr", [](const Person& p) { return p.roulette.net_high; });
+    make("roulette_net_low", "Roulette lowest net", "Cr", [](const Person& p) { return p.roulette.net_low; }, true);
     std::string boards_json = "[";
     for (size_t b = 0; b < boards.size(); ++b) {
         const Board& board = boards[b];
