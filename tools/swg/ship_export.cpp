@@ -16,6 +16,7 @@
 #include "swg/gltf_assets.h"
 #include "swg/iff.h"
 #include "swg/object_template.h"
+#include "swg/portal_layout.h"
 #include "swg/static_mesh.h"
 
 namespace swbfo::swg {
@@ -46,11 +47,14 @@ const std::vector<ShipExportEntry>& galaxies_player_ships() {
         {"swg_ship_tiefighter_modified", "player_tiefighter_modified"},
         {"swg_ship_tieadvanced_modified", "player_tieadvanced_modified"},
         {"swg_ship_tieinterceptor_imperial_guard", "player_tieinterceptor_imperial_guard"},
-        // Freighters. The YT-1300, Decimator, YKL-37R, SoroSuub yacht and
-        // Y-8 come later (docs/SHIPS.md Part 7, step 3): their templates
-        // name no appearance, only a building (a POB: rooms and portals)
-        // this exporter doesn't read yet, and listed they failed the step.
+        // Freighters (the YT-1300, Decimator, YKL-37R, SoroSuub yacht and
+        // Y-8 name only a building, a POB: their outside is drawn)
+        {"swg_ship_yt1300", "player_yt1300"},
+        {"swg_ship_decimator", "player_decimator"},
         {"swg_ship_firespray", "player_firespray"},
+        {"swg_ship_ykl37r", "player_ykl37r"},
+        {"swg_ship_sorosuub_space_yacht", "player_sorosuub_space_yacht"},
+        {"swg_ship_y8_mining_ship", "player_y8_mining_ship"},
         {"swg_ship_hutt_turret_ship", "player_hutt_turret_ship"},
     };
     return ships;
@@ -147,7 +151,7 @@ std::string template_file_param(TreLibrary& library, const std::string& path, co
 // The appearance a chassis table's piece name stands for ("z95_engine_s01"):
 // its attachment template's (object/tangible/ship/attachment/<kind>/
 // shared_<name>.iff), else an appearance file of that name.
-std::optional<std::string> piece_path(TreLibrary& library, ObjectTemplates& templates, const std::string& name) {
+std::string attachment_template(TreLibrary& library, const std::string& name) {
     static std::map<std::string, std::string> attachments;  // name -> template
     if (attachments.empty()) {
         const std::string prefix = "object/tangible/ship/attachment/";
@@ -158,8 +162,13 @@ std::optional<std::string> piece_path(TreLibrary& library, ObjectTemplates& temp
         }
         attachments.emplace("", "");
     }
-    if (const auto it = attachments.find(name); it != attachments.end() && !it->second.empty()) {
-        const std::string& appearance = templates.shared(it->second).appearance;
+    const auto it = attachments.find(name);
+    return it == attachments.end() ? std::string() : it->second;
+}
+
+std::optional<std::string> piece_path(TreLibrary& library, ObjectTemplates& templates, const std::string& name) {
+    if (const std::string tpl = attachment_template(library, name); !tpl.empty()) {
+        const std::string& appearance = templates.shared(tpl).appearance;
         if (!appearance.empty() && library.contains(appearance)) return appearance;
     }
     for (const std::string& p : {"appearance/" + name + ".apt", "appearance/lod/" + name + ".lod",
@@ -299,7 +308,21 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
     if (!library.contains(template_path)) throw std::runtime_error("no " + template_path);
     ObjectTemplates templates(library);
     const SharedObjectTemplate& tpl = templates.shared(template_path);
-    if (tpl.appearance.empty()) throw std::runtime_error(template_path + ": no appearance");
+    // Its body: its appearance, or a freighter's (no appearance, only a
+    // building: a POB) its outside, the layout's cell 0 (no interior: docs/SHIPS.md Part 7).
+    // Its cockpit then: the room named for it (its "cockpit" or "bridge").
+    std::string appearance = tpl.appearance, room_cockpit;
+    if (appearance.empty() && !tpl.portal_layout.empty() && library.contains(tpl.portal_layout)) {
+        const PortalLayout layout = parse_portal_layout(library.read(tpl.portal_layout));
+        if (!layout.cells.empty()) appearance = layout.cells[0].appearance;
+        for (const PortalLayout::Cell& cell : layout.cells) {
+            if (room_cockpit.empty() && (cell.appearance.find("_cockpit") != std::string::npos ||
+                                         cell.appearance.find("_bridge") != std::string::npos)) {
+                room_cockpit = cell.appearance;
+            }
+        }
+    }
+    if (appearance.empty()) throw std::runtime_error(template_path + ": no appearance");
 
     // Its chassis table: the player one's, else the plain one's.
     std::string table_path = "datatables/space/ship_chassis_" + entry.player + ".iff";
@@ -353,9 +376,9 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
     // the pilot's eye.)
     Mat4 scale;
     for (int i = 0; i < 3; ++i) scale.at(i, i) = ship_export_scale;
-    StaticMesh body = load_static_appearance(library, tpl.appearance);
+    StaticMesh body = load_static_appearance(library, appearance);
     transform_mesh(body, scale);
-    std::vector<Hardpoint> body_hps = appearance_hardpoints(library, tpl.appearance);
+    std::vector<Hardpoint> body_hps = appearance_hardpoints(library, appearance);
     for (Hardpoint& hp : body_hps) hp.transform = scale * hp.transform;
     Box box;
     box.add(body);
@@ -406,6 +429,95 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
             p.hardpoints.push_back(std::move(moved));
         }
         placed[node] = std::move(p);
+    };
+    // A freighter's turret (a piece on a "turretyaw" hardpoint: the YT-1300's
+    // two): the piece, its base, turns about that hardpoint; its client data
+    // hangs a body on the base's "turretpitch" hardpoint, which tips, and
+    // barrels on the body. Each a node at its hinge (its mesh about it), the
+    // body under the base and the barrels and hardpoints under what they hang
+    // on, so the client turns them for its gunner (galaxies_ships.gd).
+    struct Turret {
+        std::string slot, pitch;
+        Vec3 at;  // where it turns, glTF space
+    };
+    std::map<std::string, Turret> turrets;  // by its piece's node
+    const auto place_turret = [&](const std::string& node, const std::string& name, const std::string& path,
+                                  const Mat4& at, const std::string& slot) {
+        struct Part {
+            int index = -1;  // in gltf.nodes, once written
+            Vec3 pivot;      // in glTF space
+            std::vector<int> children;
+            std::string name;
+            StaticMesh mesh;
+        };
+        std::vector<Part> parts;
+        std::map<std::string, std::pair<Mat4, size_t>> local;  // hardpoint -> where, its part
+        Placed p{node, name, {}, ""};
+        std::set<std::string> taken;
+        std::vector<std::pair<std::string, std::pair<Vec3, size_t>>> hp_nodes;
+        const auto add_part = [&](const std::string& part_name, const std::string& file, const Mat4& where) {
+            Part part{.pivot = to_gltf(Vec3{where.at(0, 3), where.at(1, 3), where.at(2, 3)}), .name = part_name};
+            part.mesh = load_static_appearance(library, file);
+            transform_mesh(part.mesh, where);
+            box.add(part.mesh);
+            shut_box.add(part.mesh);
+            Mat4 back;  // its mesh about its hinge
+            back.at(0, 3) = -where.at(0, 3), back.at(1, 3) = -where.at(1, 3), back.at(2, 3) = -where.at(2, 3);
+            transform_mesh(part.mesh, back);
+            parts.push_back(std::move(part));
+            for (const Hardpoint& own : appearance_hardpoints(library, file)) {
+                Hardpoint moved{own.name, where * own.transform};
+                local[own.name] = {moved.transform, parts.size() - 1};
+                std::string unique = own.name;
+                for (int n = 2; taken.contains(unique); ++n) unique = own.name + "_" + std::to_string(n);
+                taken.insert(unique);
+                const Mat4 m = to_gltf(moved.transform);
+                hp_nodes.push_back({"hp_" + name + "_" + unique, {Vec3{m.at(0, 3), m.at(1, 3), m.at(2, 3)}, parts.size() - 1}});
+                moved.name = unique;
+                p.hardpoints.push_back(std::move(moved));
+            }
+        };
+        add_part(node, path, at);
+        std::string pitch;
+        if (const std::string t = attachment_template(library, name); !t.empty()) {
+            const std::string cdf = templates.shared(t).client_data;
+            for (const Attachment& a : client_data_attachments(library, templates, cdf)) {
+                if (a.wing) continue;
+                const auto it = local.find(a.hardpoint);
+                if (it == local.end() || !library.contains(a.appearance)) {
+                    missing.insert(a.appearance + " (on " + name + "'s " + a.hardpoint + ")");
+                    continue;
+                }
+                const size_t parent = it->second.second;
+                const std::string stem = std::filesystem::path(a.appearance).stem().string();
+                const bool tips = pitch.empty() && a.hardpoint.starts_with("turretpitch");
+                // ("part_": not "piece_", which the client shows and hides by its parts)
+                const std::string part_name = "part_" + node.substr(std::string_view("piece_").size()) + "_" + stem +
+                                              (tips ? "" : "_" + a.hardpoint);
+                add_part(part_name, a.appearance, it->second.first);
+                parts.back().index = -2 - int(parent);  // (its parent, until written)
+                if (tips) pitch = part_name;
+            }
+        }
+        // Written children first: hardpoints, then parts deepest first.
+        for (const auto& [hp, where] : hp_nodes) {
+            const Vec3 rel = where.first - parts[where.second].pivot;
+            parts[where.second].children.push_back(int(gltf.nodes.size()));
+            gltf.nodes.push_back({.name = hp, .translation = rel});
+        }
+        for (size_t k = parts.size(); k-- > 1;) {
+            const size_t parent = size_t(-2 - parts[k].index);
+            Gltf::Node n{.name = parts[k].name, .translation = parts[k].pivot - parts[parent].pivot,
+                         .mesh = assets.add_static_mesh(parts[k].mesh, entry.id + "_" + parts[k].name),
+                         .children = parts[k].children};
+            parts[parent].children.push_back(int(gltf.nodes.size()));
+            gltf.nodes.push_back(std::move(n));
+        }
+        nodes.push_back({.name = node, .translation = parts[0].pivot,
+                         .mesh = assets.add_static_mesh(parts[0].mesh, entry.id + "_" + name),
+                         .children = parts[0].children});
+        placed[node] = std::move(p);
+        turrets[node] = {slot, pitch, parts[0].pivot};  // (no body: it only turns, the Y-wing's ion turret)
     };
     std::vector<std::string> attachment_nodes;
     if (!tpl.client_data.empty() && !library.contains(tpl.client_data)) missing.insert(tpl.client_data);
@@ -481,7 +593,13 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
                     continue;
                 }
                 const std::string node = "piece_" + options[o].slot + "_" + name;
-                if (!placed.contains(node)) place(node, name, *path, at, rides);
+                if (!placed.contains(node)) {
+                    if (rides.empty() && hardpoint.starts_with("turretyaw")) {
+                        place_turret(node, name, *path, at, options[o].slot);
+                    } else {
+                        place(node, name, *path, at, rides);
+                    }
+                }
                 option_nodes[o].push_back(node);
             }
         }
@@ -517,6 +635,10 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
         }
     }
     bool cockpit_written = false;
+    if ((cockpit_frame.empty() || !library.contains(cockpit_frame)) && !room_cockpit.empty() &&
+        library.contains(room_cockpit)) {
+        cockpit_frame = room_cockpit;  // (a freighter's: drawn round its pilot as a cockpit is)
+    }
     if (!cockpit_frame.empty() && library.contains(cockpit_frame)) {
         Gltf cp;
         GltfAssets cp_assets(library, cp, dir, asset_log);
@@ -529,7 +651,10 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
         if (!cb.empty()) {
             // The eye: the frame's middle across and along, a little over
             // half its height up (ASSUMPTION: where a seated pilot looks out).
-            eye = Vec3{0, cb.lo.y + (cb.hi.y - cb.lo.y) * 0.55f, (cb.lo.z + cb.hi.z) / 2};
+            // (A freighter's cockpit room needn't be on its middle: the YT-1300's
+            // is out to one side.)
+            const float across = cockpit_frame == room_cockpit ? (cb.lo.x + cb.hi.x) / 2 : 0.0f;
+            eye = Vec3{across, cb.lo.y + (cb.hi.y - cb.lo.y) * 0.55f, (cb.lo.z + cb.hi.z) / 2};
         }
         cp.nodes.push_back({.name = entry.id + "_cockpit", .mesh = cp_assets.add_static_mesh(frame, entry.id + "_cockpit")});
         cp.scene_nodes = {0};
@@ -541,7 +666,7 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
     std::ofstream json(dir / (entry.id + ".json"));
     json << "{\n";
     json << std::format("  \"id\": \"{}\",\n  \"template\": \"{}\",\n  \"appearance\": \"{}\",\n", entry.id,
-                        template_path, tpl.appearance);
+                        template_path, appearance);
     json << std::format("  \"chassis_table\": \"{}\",\n", library.contains(table_path) ? table_path : "");
     json << std::format("  \"cockpit\": \"{}\",\n", cockpit_written ? entry.id + "_cockpit.gltf" : "");
     json << std::format("  \"eye\": {},\n", eye ? json_vec(*eye) : "null");
@@ -574,6 +699,15 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
         first_wing = false;
     }
     json << (wings.empty() ? "},\n" : "\n  },\n");
+    // Each turret (by its piece's node): its slot and the node that tips.
+    json << "  \"turrets\": {";
+    bool first_turret = true;
+    for (const auto& [node, t] : turrets) {
+        json << std::format("{}\n    \"{}\": {{\"slot\": \"{}\", \"pitch\": \"{}\", \"at\": {}}}", first_turret ? "" : ",", node,
+                            t.slot, t.pitch, json_vec(t.at));
+        first_turret = false;
+    }
+    json << (turrets.empty() ? "},\n" : "\n  },\n");
     json << "  \"nodes\": {";
     bool first = true;
     for (const auto& [node, p] : placed) {
@@ -599,7 +733,7 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
     json << "\n  ]\n}\n";
 
     log << std::format("{}: {} ({} hardpoints), {} attachments, {} of {} options, cockpit {}, box {} {}", entry.id,
-                       tpl.appearance, body_hps.size(), attachment_nodes.size(), exported, options.size(), cockpit_written ? cockpit_frame : "none",
+                       appearance, body_hps.size(), attachment_nodes.size(), exported, options.size(), cockpit_written ? cockpit_frame : "none",
                        json_vec(box.lo), json_vec(box.hi));
     log << "\n  client data " << (tpl.client_data.empty() ? "none" : tpl.client_data);
     for (const std::string& m : missing) log << "\n  missing " << m;

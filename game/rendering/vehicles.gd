@@ -269,7 +269,7 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 		if GalaxiesShips.is_galaxies(class_of(index)):
 			# Its parts' pieces, and its cockpit from inside (docs/SHIPS.md Part 7).
 			var model := str(class_of(index).get("model", ""))
-			GalaxiesShips.dress(entry, model, ship_looks.get(index, {}))
+			GalaxiesShips.dress(entry, model, ship_looks.get(index, {}), class_of(index).get("seats", []))
 			GalaxiesShips.set_cockpit(entry, model, cockpit_of != 0 and driver == cockpit_of, _load)
 			GalaxiesShips.fold_wings(entry, model, flyer and landed_pose(class_of(index), v), delta)
 		# Its heading as drawn, kept apart from the node's rotation, which

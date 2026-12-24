@@ -47,8 +47,13 @@ SHIPS = {
     "swg_ship_tiefighter_modified": (2, "imp_fly_tiefighter_sc", "TIE Fighter (Modified)", 1.1),
     "swg_ship_tieadvanced_modified": (2, "imp_fly_tieinterceptor", "TIE Advanced (Modified)", 1.1),
     "swg_ship_tieinterceptor_imperial_guard": (2, "imp_fly_tieinterceptor", "Imperial Guard TIE Interceptor", 1.1),
-    # Freighters (0.95)
+    # Freighters (0.95): transports, their turrets the gunner seats' (a base
+    # with two turret seats for a ship with two turrets)
+    "swg_ship_yt1300": (3, "all_fly_gunship_sc", "YT-1300", 0.95),
+    "swg_ship_decimator": (3, "rep_fly_gunship_sc", "Decimator", 0.95),
     "swg_ship_firespray": (3, "imp_fly_trooptrans", "Firespray", 0.95),
+    "swg_ship_ykl37r": (3, "all_fly_gunship_sc", "YKL-37R", 0.95),
+    "swg_ship_sorosuub_space_yacht": (3, "all_fly_gunship_sc", "SoroSuub Space Yacht", 0.95),
     "swg_ship_hutt_turret_ship": (3, "cis_fly_droidgunship", "Hutt Turret Ship", 0.95),
 }
 
@@ -69,6 +74,65 @@ def hardpoints_named(data, prefix, slot=None):
                 out += [p for n, p in data["nodes"][node]["hardpoints"].items() if n.startswith(prefix)]
             break
     return out
+
+
+BASES = os.path.join(ROOT, "game", "imported_assets", "vehicles")
+
+
+def ini_sections(path):
+    """[(name, [(key, value)])] of an ini file, in order."""
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith(";"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                out.append((line[1:-1].strip().lower(), []))
+            elif "=" in line and out:
+                k, v = line.split("=", 1)
+                out[-1][1].append((k.strip(), v.strip()))
+    return out
+
+
+def turret_seats(base, data):
+    """The base's [seat]s, its turret seats given the ship's turrets (each
+    slot's first: the parts' looks pick which shows, galaxies_ships.gd),
+    in slot order: turned full circle, tipped up from a turret on top and
+    down from one underneath, firing from 1 m out from it. [] when the
+    ship has no turrets or the base no turret seats (its own stay)."""
+    turrets = data.get("turrets") or {}
+    by_slot = {}
+    for node in sorted(turrets):
+        by_slot.setdefault(turrets[node]["slot"], (node, turrets[node]))
+    mounts = [by_slot[s] for s in sorted(by_slot)]
+    path = os.path.join(BASES, base, base + ".ini")
+    if not mounts or not os.path.exists(path):
+        return []
+    seats = [values for name, values in ini_sections(path) if name == "seat"]
+    if not any(k == "TurretNode" for values in seats for k, _ in values):
+        return []
+    lo, hi = data["bounds"]
+    middle = (lo[1] + hi[1]) / 2
+    lines = []
+    for values in seats:
+        lines += ["", "[seat]"]
+        keep = dict(values)
+        if "TurretNode" in keep and mounts:
+            node, t = mounts.pop(0)
+            at = t["at"]
+            top = at[1] >= middle
+            keep["TurretNode"] = node
+            keep["YawLimits"] = "-180.0 180.0"
+            keep["PitchLimits"] = "-10.0 80.0" if top else "-80.0 10.0"
+            keep["EyePointOffset"] = vec([at[0], at[1] + (1.0 if top else -1.0), at[2]])
+            if t.get("pitch"):
+                keep["PitchNode"] = t["pitch"]
+            else:
+                keep.pop("PitchNode", None)
+        for k, v in keep.items():
+            lines.append("%s = %s" % (k, v))
+    return lines
 
 
 def write_class(ship_id, base, label, tier, data):
@@ -110,6 +174,9 @@ def write_class(ship_id, base, label, tier, data):
         contrails = [[lo[0], 0.0, (lo[2] + hi[2]) / 2], [hi[0], 0.0, (lo[2] + hi[2]) / 2]]
     for p in contrails[:4]:
         lines.append("Contrail = com_sfx_contrail %s 0 0.2 0.8" % vec(p))
+    seats = turret_seats(base, data)
+    if seats:
+        lines += ["", "; Its gunners at its own turrets (the base's seats, its weapons kept)."] + seats
     path = os.path.join(OUT, ship_id + ".ini")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

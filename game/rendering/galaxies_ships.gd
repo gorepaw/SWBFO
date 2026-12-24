@@ -9,7 +9,9 @@
 # piece's muzzles. From its cockpit (first person, its pilot's) its
 # Galaxies cockpit is drawn round the eye and the hull is hidden, as
 # Galaxies did. Its wings (the X-wing's S-foils, the B-wing's wing) swing
-# shut as it lands and open as it flies, at Galaxies' speed.
+# shut as it lands and open as it flies, at Galaxies' speed. A freighter's
+# turrets are its gunner seats': each turns and tips for its gunner
+# (Vehicles._aim_turrets) and fires from its own barrels.
 extends RefCounted
 
 const PREFIX := "swg_ship_"
@@ -92,9 +94,10 @@ static func shown_nodes(data: Dictionary, looks: Dictionary) -> Array:
 
 
 # Shows the pieces `looks` asks for on a ship's drawn `node` (its `entry` in
-# Vehicles._nodes) and points its guns at the shown pieces' muzzles. Only
-# when they change.
-static func dress(entry: Dictionary, model: String, looks: Dictionary) -> void:
+# Vehicles._nodes) and points its guns at the shown pieces' muzzles, and
+# its gunner seats (its class's `seats`) at its shown turrets. Only when
+# they change.
+static func dress(entry: Dictionary, model: String, looks: Dictionary, seats: Array = []) -> void:
 	var key := str(looks)
 	if entry.get("swg_looks", null) == key:
 		return
@@ -105,6 +108,7 @@ static func dress(entry: Dictionary, model: String, looks: Dictionary) -> void:
 		return
 	var shown := shown_nodes(data, looks)
 	var muzzles := {0: [], 1: []}  # the pilot's guns (slot 0), its ordnance (slot 1)
+	var by_piece := {}  # a shown piece's muzzles
 	for child: Node in node.find_children("piece_*", "Node3D", true, false):
 		var on := shown.has(String(child.name))
 		(child as Node3D).visible = on
@@ -113,11 +117,13 @@ static func dress(entry: Dictionary, model: String, looks: Dictionary) -> void:
 		var piece := String(child.name)
 		var info: Dictionary = (data.get("nodes", {}) as Dictionary).get(piece, {})
 		var slot := 1 if _is_ordnance_piece(data, piece) else 0
+		by_piece[piece] = []
 		for hp: String in (info.get("hardpoints", {}) as Dictionary):
 			if hp.begins_with("muzzle"):
 				var found := node.find_child("hp_%s_%s" % [str(info.get("name", "")), hp], true, false)
 				if found != null:
 					(muzzles[slot] as Array).append([found])
+					(by_piece[piece] as Array).append([found])
 	# Guns built into the body (the TIE/In's: no gun pieces): its own muzzles.
 	if (muzzles[0] as Array).is_empty():
 		for hp: String in (data.get("hardpoints", {}) as Dictionary):
@@ -125,8 +131,51 @@ static func dress(entry: Dictionary, model: String, looks: Dictionary) -> void:
 				var found := node.find_child("hp_%s" % hp, true, false)
 				if found != null:
 					(muzzles[0] as Array).append([found])
-	# (Vehicles._gun_points keeps a ship's fire points by seat * 16 + slot.)
-	entry["gun_points"] = {0: muzzles[0], 1: muzzles[1]}
+	# (Vehicles._gun_points keeps a ship's fire points by seat * 16 + slot:
+	# the pilot's seat 0, a gunner's its class seat's index + 1.)
+	var points := {0: muzzles[0], 1: muzzles[1]}
+	var turrets := gunner_turrets(node, data, shown, seats)
+	if not turrets.is_empty():
+		entry["turrets"] = turrets
+		for t: Dictionary in turrets:
+			points[(int(t["seat"]) + 1) * 16] = by_piece.get(str(t["piece"]), [])
+	entry["gun_points"] = points
+
+
+# Its gunner seats' turrets, as Vehicles._aim_turrets turns them: each seat
+# with a turret (the base's TurretNode) takes the next of its shown turrets
+# by slot, its piece turning and its body tipping, from where they rest.
+static func gunner_turrets(node: Node3D, data: Dictionary, shown: Array, seats: Array) -> Array:
+	var turrets: Dictionary = data.get("turrets", {})
+	var by_slot := {}
+	for piece: String in turrets:
+		if shown.has(piece):
+			by_slot[str((turrets[piece] as Dictionary).get("slot", ""))] = piece
+	var slots := by_slot.keys()
+	slots.sort()
+	var out := []
+	for k in seats.size():
+		if slots.is_empty():
+			break
+		if str((seats[k] as Dictionary).get("turret_node", "")) == "":
+			continue
+		var piece := str(by_slot[slots.pop_front()])
+		var yaw := node.find_child(piece, true, false) as Node3D
+		if yaw == null:
+			continue
+		var pitch_name := str((turrets[piece] as Dictionary).get("pitch", ""))
+		var pitch := node.find_child(pitch_name, true, false) as Node3D if pitch_name != "" else null
+		out.append({"seat": k, "piece": piece, "turret": _rest_part(yaw),
+			"pitch": _rest_part(pitch) if pitch != null else {}, "yaw": 0.0, "tilt": 0.0})
+	return out
+
+
+# A turret part as Vehicles._pose_part turns it: the node and where it rests
+# (kept on it: once turned, its transform isn't).
+static func _rest_part(n: Node3D) -> Dictionary:
+	if not n.has_meta("swg_rest"):
+		n.set_meta("swg_rest", n.transform)
+	return {"node": n, "rest": n.get_meta("swg_rest")}
 
 
 static func _is_ordnance_piece(data: Dictionary, piece: String) -> bool:

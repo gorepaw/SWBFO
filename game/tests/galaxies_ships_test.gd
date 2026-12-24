@@ -6,7 +6,9 @@ extends SceneTree
 # TIE/In's, built into its body, from the body's), and from its cockpit
 # the Galaxies cockpit is drawn and the hull hidden. Its wings swing shut
 # landed: the B-wing's, hanging 12 m under it open, lies flat, and what's
-# hung on it swings with it. Needs the imported
+# hung on it swings with it. A freighter's turrets are its gunner seats':
+# each seat turns its own, which fires from its own barrels, and its
+# cockpit is its cockpit room. Needs the imported
 # assets (swgtool export-ships); skips without them. Run:
 #   godot --headless --path game --script res://tests/galaxies_ships_test.gd
 
@@ -163,6 +165,40 @@ func _process(_delta: float) -> bool:
 		GalaxiesShips.fold_wings(b_entry, bwing, false, seconds)
 		_check(_box(bwing_node).position.y < -10.0, "and open again as it flies")
 		bwing_node.queue_free()
+
+	# The YT-1300: its two gunner seats (the base's turret seats) get its two
+	# turrets, top and belly; each fires from its own barrels' muzzles, and
+	# turned about its hinge its muzzles go round with it.
+	var yt := _model("swg_ship_yt1300")
+	var yt_node := _load(yt)
+	if yt_node != null:
+		root.add_child(yt_node)
+		var yt_entry := {"node": yt_node}
+		var seats := [{"turret_node": ""}, {"turret_node": "ball_turret_2"}, {"turret_node": "ball_turret_1"}]
+		GalaxiesShips.dress(yt_entry, yt, {}, seats)
+		var turrets: Array = yt_entry.get("turrets", [])
+		_check(turrets.size() == 2 and int(turrets[0]["seat"]) == 1 and int(turrets[1]["seat"]) == 2,
+				"the YT-1300's two turrets are seats 2 and 3's (%s)" % str(turrets.map(func(t: Dictionary) -> int: return int(t["seat"]))))
+		var yt_points: Dictionary = yt_entry.get("gun_points", {})
+		_check((yt_points.get(32, []) as Array).size() >= 2 and (yt_points.get(48, []) as Array).size() >= 2,
+				"each gunner fires from its turret's muzzles")
+		if turrets.size() == 2:
+			var yaw: Node3D = (turrets[0]["turret"] as Dictionary)["node"]
+			var pitch_part: Dictionary = turrets[0]["pitch"]
+			_check(not pitch_part.is_empty() and yaw.is_ancestor_of(pitch_part["node"]), "its body tips under its turning base")
+			var muzzle: Node3D = (yt_points.get(32, []) as Array)[0][0] if not (yt_points.get(32, []) as Array).is_empty() else null
+			if muzzle != null:
+				var before := muzzle.global_position
+				var reach := before.distance_to(yaw.global_position)
+				yaw.rotate_object_local(Vector3.UP, PI / 2)
+				var after := muzzle.global_position
+				_check(after.distance_to(before) > 0.1 and absf(after.distance_to(yaw.global_position) - reach) < 0.01,
+						"turned, its muzzles go round its hinge")
+				_check(yaw.global_position.y > 1.0 and ((turrets[1]["turret"] as Dictionary)["node"] as Node3D).global_position.y < -1.0,
+						"one turret on top, one underneath")
+		var yt_cockpit := str(GalaxiesShips.sidecar(yt).get("cockpit", ""))
+		_check(yt_cockpit != "", "the YT-1300's cockpit is its cockpit room")
+		yt_node.queue_free()
 
 	root.queue_free()
 	if _failures == 0:

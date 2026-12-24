@@ -457,7 +457,9 @@ VehicleClass parse_vehicle_class(const Ini& ini, const std::filesystem::path& pa
         seat.loadout.name = v.name + "_" + seat.name;
         seat.loadout.weapons = {};
         seat.eye = read_vec3(section, "EyePointOffset", v.eye);
-        if (seat.eye.y <= 0) seat.eye = v.eye;
+        // (Unset, or at or under the floor: the pilot's. A Galaxies freighter's
+        // belly turret fires from under its hull: as written.)
+        if (seat.eye.y <= 0 && !galaxies_ship_class(v.name)) seat.eye = v.eye;
         const auto [syaw_lo, syaw_hi] = read_pair(section, "YawLimits", {-180, 180});
         const auto [spitch_lo, spitch_hi] = read_pair(section, "PitchLimits", {-30, 30});
         seat.yaw_min = syaw_lo * degrees, seat.yaw_max = syaw_hi * degrees;

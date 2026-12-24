@@ -839,7 +839,7 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 21, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 5, "swgtool export-decor": 1, "swgtool export-people": 5,
-                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 2}
+                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3}
 # Repo files a command reads without naming them. export-items reads the whole
 # catalog: swg_catalog.ini and every file its Path lines pull in (see
 # implicit_inputs), so a worn item added to dungeons.ini exports again.

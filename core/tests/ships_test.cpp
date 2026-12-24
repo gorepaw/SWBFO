@@ -1153,7 +1153,8 @@ void test_ship_catalog() {
             CHECK(sch != nullptr && sch->profession == "shipwright" && !sch->marks);
             const bool starter = def.id == "chassis_neutral_z95" || def.id == "chassis_neutral_tie_in";
             CHECK((def.cost_credits > 0) == starter);
-            const bool heavy = def.id.ends_with("_heavy");
+            // (The heavies and the freighters only from a dropped blueprint.)
+            const bool heavy = def.id.ends_with("_heavy") || def.ship_role == "transport";
             CHECK(sch == nullptr || sch->blueprint == heavy);
             CHECK(!item_takes_grade(def));
         } else if (def.kind == ItemKind::ship_chassis &&
@@ -1176,7 +1177,7 @@ void test_ship_catalog() {
         }
     }
     CHECK(chassis == 16 && roles.size() == 16);
-    CHECK(neutral == 8);
+    CHECK(neutral == 14);
     CHECK(extra == 18);
     // One item a part (each slot's, and the four variants), every one at any Mk:
     // its schematic made at a Mk up to its crafter's level's, as a weapon's.
@@ -1952,6 +1953,23 @@ void test_galaxies_ships() {
         CHECK(!vet.chunks.empty() && std::filesystem::weakly_canonical(vet.chunks[0].model) ==
                                          std::filesystem::weakly_canonical(exported / "base_chunk.gltf"));
         CHECK(near(vet.max_health, base.max_health * 1.1) && near(vet.max_speed, base.max_speed * 1.1));
+    }
+    // A freighter's gunners at its own turrets: its turret seats turn full
+    // circle, and its belly turret fires from under it, as written.
+    std::ofstream(dir / "swg_ship_freighter.ini")
+        << "[vehicle]\nName = swg_ship_freighter\nBase = test_base_fighter\nModel = own.gltf\n\n"
+           "[seat]\nName = TURRET1\nEyePointOffset = 0 3.5 0\nYawLimits = -180 180\nPitchLimits = -10 80\n"
+           "TurretNode = piece_weapon_0_turret\nPitchNode = part_weapon_0_turret_body\n\n"
+           "[seat]\nName = TURRET2\nEyePointOffset = 0 -3.0 0\nYawLimits = -180 180\nPitchLimits = -80 10\n"
+           "TurretNode = piece_weapon_1_turret\n";
+    const VehicleClass freighter = load_vehicle_class(dir / "swg_ship_freighter.ini");
+    CHECK(freighter.seats.size() == 2);
+    if (freighter.seats.size() == 2) {
+        CHECK(freighter.seats[0].turret_node == "piece_weapon_0_turret" &&
+              freighter.seats[0].pitch_node == "part_weapon_0_turret_body");
+        CHECK(near(freighter.seats[0].yaw_max - freighter.seats[0].yaw_min, 2 * std::numbers::pi));
+        CHECK(near(freighter.seats[1].eye.y, -3.0));  // (a Battlefront seat's under the floor is unset: the pilot's)
+        CHECK(!freighter.loadout.weapons.empty() && freighter.loadout.weapons[0]);  // the base's guns kept
     }
     const std::vector<VehicleClass> added = load_galaxies_ships(dir / "vehicles");
     CHECK(added.size() == 1 && added[0].name == "veteran_test");
