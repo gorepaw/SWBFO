@@ -270,11 +270,6 @@ func _paint_companions(body: Rect2) -> void:
 		var tpl := _companion_template(str(c.get("template", "")))
 		var rect := Rect2(body.position.x, y, body.size.x, 46 * u)
 		_row(rect, "", id == active or id == second)
-		var title := "%s  (%s, %s)" % [str(c.get("name", "")), str(tpl.get("name", c.get("template", ""))), str(c.get("origin", ""))]
-		# Its name in its grade's color, as items' (docs/COMPANIONS.md).
-		text("gamefont_small", title, Vector2(rect.position.x + 8 * u, y + 3 * u), "Left",
-				ItemGrade.color_of(int(c.get("grade", 1))))
-		text("gamefont_tiny", _traits(c, tpl), Vector2(rect.position.x + 8 * u, y + 25 * u), "Left", DIM, 0.9)
 		var bx := rect.end.x - 8 * u
 		var buttons := [["Release" if _confirm_release != id else "Sure?", "release:%d" % id],
 				["More", "detail:%d" % id],
@@ -288,13 +283,21 @@ func _paint_companions(body: Rect2) -> void:
 			bx -= w
 			button(Rect2(bx, y + 10 * u, w, 26 * u), str(b[0]), str(b[1]), str(b[0]) == "Slotted")
 			bx -= 4 * u
+		# Its name and stats stop short of the first button (the stat line ran under
+		# them, bug report 251); More has the whole of it.
+		var room := bx - rect.position.x - 12 * u
+		# Its name in its grade's color, as items' (docs/COMPANIONS.md).
+		text("gamefont_small", fit_text("gamefont_small", _companion_title(c, tpl), room),
+				Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
+		text("gamefont_tiny", fit_text("gamefont_tiny", _traits(c, tpl), room, 0.9),
+				Vector2(rect.position.x + 8 * u, y + 25 * u), "Left", DIM, 0.9)
 		y += 50 * u
 	scrollbar(Rect2(body.end.x + 5 * u, body.position.y + 28 * u, 8 * u, 7 * 50 * u - 4 * u), "_scroll", 7, list.size())
 
 
 # A companion's line: Mk and progress, grade, lean, sockets, health, a
 # hit, role, primary function and augments.
-func _traits(c: Dictionary, tpl: Dictionary) -> String:
+func _traits(c: Dictionary, tpl: Dictionary, detail := false) -> String:
 	var mark := int(c.get("mark", 0))
 	var modules: PackedStringArray = c.get("modules", PackedStringArray())
 	var names := PackedStringArray()
@@ -305,7 +308,7 @@ func _traits(c: Dictionary, tpl: Dictionary) -> String:
 			str(c.get("lean", "Balanced")) + _sockets_note(int(c.get("sockets", 0))), roundi(float(c.get("max_health", 0.0))),
 			roundi(float(c.get("hit_damage", 0.0))), str(tpl.get("role", "")),
 			"  ·  " + ", ".join(names) if not names.is_empty() else "",
-			"  ·  mount trained" if bool(c.get("mount", false)) else ""]
+			"  ·  mount trained" if bool(c.get("mount", false)) else ""] + (_mark_gate(c, tpl) if detail else "")
 
 
 # The specialist book's module or augment of an id ({} if none).
@@ -329,12 +332,12 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 	# Into a Creature Carrier (an Empty one used) or, a droid, its droid item:
 	# to trade, sell or bank (docs/COMPANIONS.md, 7). Asks twice.
 	button(Rect2(x + 192 * u, y, 92 * u, 26 * u), "Sure?" if _confirm_pack == id else "Pack", "pack:%d" % id)
-	text("gamefont_small", "%s  (%s, %s)" % [str(c.get("name", "")), str(tpl.get("name", c.get("template", ""))),
-			str(c.get("origin", ""))], Vector2(x + 296 * u, y + 4 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
+	text("gamefont_small", fit_text("gamefont_small", _companion_title(c, tpl), body.end.x - 196 * u - (x + 296 * u)),
+			Vector2(x + 296 * u, y + 4 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
 	button(Rect2(body.end.x - 188 * u, y, 92 * u, 26 * u), "Augments", "dtab:0", _detail_tab == 0)
 	button(Rect2(body.end.x - 92 * u, y, 92 * u, 26 * u), "Perks", "dtab:1", _detail_tab == 1)
 	y += 34 * u
-	text("gamefont_tiny", _traits(c, tpl), Vector2(x, y), "Left", DIM, 0.9)
+	text("gamefont_tiny", fit_text("gamefont_tiny", _traits(c, tpl, true), body.size.x, 0.9), Vector2(x, y), "Left", DIM, 0.9)
 	y += 26 * u
 	if _detail_tab == 1:
 		_paint_companion_perks(Rect2(x, y, body.size.x, body.end.y - y), c, tpl)
@@ -440,17 +443,38 @@ func _perk_at(mk: int, col: int) -> Dictionary:
 	return {}
 
 
-# Toward its next Mk (docs/COMPANIONS.md, 1): "(45/120)", or, held by its
-# owner's level, "(Mk VII at Creature Handler 70)"; nothing at Mk X.
+# A companion's name with what it is and where it came from, "Eopie  (hatched)"
+# or "Biter  (Eopie, hatched)": a name that is its species' says the species once.
+func _companion_title(c: Dictionary, tpl: Dictionary) -> String:
+	var given := str(c.get("name", ""))
+	var species := str(tpl.get("name", c.get("template", "")))
+	var parts := PackedStringArray()
+	if given.nocasecmp_to(species) != 0 and species != "":
+		parts.append(species)
+	if str(c.get("origin", "")) != "":
+		parts.append(str(c.get("origin")))
+	return given if parts.is_empty() else "%s  (%s)" % [given, ", ".join(parts)]
+
+
+# Toward its next Mk (docs/COMPANIONS.md, 1): "(45/120)"; nothing at Mk X, or
+# while its owner's level holds it (_mark_gate says so, in its detail).
 func _mark_progress(c: Dictionary, tpl: Dictionary) -> String:
+	if _mark_gate(c, tpl) != "" or int(c.get("mark", 0)) >= 10:
+		return ""
+	return " (%d/%d)" % [floori(float(c.get("mark_xp", 0.0))), int(c.get("mark_cost", 0))]
+
+
+# What holds its next Mk back, its owner's level: "  ·  Mk VII needs Creature
+# Handler 70" (nothing when the level's there, or at Mk X).
+func _mark_gate(c: Dictionary, tpl: Dictionary) -> String:
 	var mark := int(c.get("mark", 0))
 	if mark >= 10:
 		return ""
 	var droid := str(tpl.get("kind", "")) == "droid"
 	var need := (mark + 1) * 10
-	if _level("droid_operations" if droid else "creature_handler") < need:
-		return " (Mk %s at %s %d)" % [MARK_NUMERALS[mark + 1], "Droid Operations" if droid else "Creature Handler", need]
-	return " (%d/%d)" % [floori(float(c.get("mark_xp", 0.0))), int(c.get("mark_cost", 0))]
+	if _level("droid_operations" if droid else "creature_handler") >= need:
+		return ""
+	return "  ·  Mk %s needs %s %d" % [MARK_NUMERALS[mark + 1], "Droid Operations" if droid else "Creature Handler", need]
 
 
 # Fits augment item `iid` into the picked socket of the companion shown; over

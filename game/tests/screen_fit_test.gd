@@ -46,6 +46,12 @@ const PAGES := [
 	["sabacc_screen", "match, a flip card chosen", {"state": SABACC_MATCH, "_selected": 0}],
 	["sabacc_screen", "match, docked", {"state": SABACC_MATCH, "_selected": 0, "dock_left": true}],
 	["slot_machine_screen", "docked", {"dock_left": true}],
+	# The datapad's Companions tab (bug report 251): long names, a mount, modules, one held back by its owner's level;
+	# the row's text stays clear of its buttons. Then a long-named one's detail.
+	["datapad_screen", "companions, long names", {"_tab": 1, "spec": COMPANIONS_SPEC, "book": COMPANIONS_BOOK,
+			"levels": {"creature_handler": 10, "droid_operations": 40}}],
+	["datapad_screen", "companions, a detail", {"_tab": 1, "_detail": 1, "spec": COMPANIONS_SPEC, "book": COMPANIONS_BOOK,
+			"levels": {"creature_handler": 10, "droid_operations": 40}}],
 	# The quest log's Standing tab (bug report 235): at the top, and scrolled to its city reputation's end.
 	["quest_screen", "standing", {"_tab": "standing", "groups": STANDING_GROUPS, "reputation": STANDING_REPUTATION,
 			"planet_bake": "tatooine", "player_position": Vector3(-3500, 0, -4800)}],
@@ -74,6 +80,23 @@ const SABACC_MATCH := {"table": "Sabacc Table", "game": 3, "phase": 0, "turn": 0
 				{"kind": "double", "value": 0, "counted": 0, "label": "D", "choices": 1, "grade": 0, "emblems": []},
 				{"kind": "plus", "value": 4, "counted": 0, "label": "+4", "choices": 1, "grade": 0, "emblems": []}],
 		"turn_left": 30.0, "payout": 0, "stakes": [20, 40, 100, 200]}
+const COMPANIONS_SPEC := {"active_companion": 1, "second_companion": 0, "companion_slot": 2, "companions": [
+	{"id": 1, "name": "Bartholomew the Magnificent", "template": "eopie", "origin": "hatched", "grade": 3,
+			"grade_name": "Exceptional", "lean": "Fierce", "sockets": 3, "mark": 0, "mark_xp": 0.0, "mark_cost": 120,
+			"max_health": 790.0, "hit_damage": 68.0, "mount": false, "modules": []},
+	{"id": 2, "name": "Eopie", "template": "eopie", "origin": "hatched", "grade": 1, "grade_name": "Standard",
+			"lean": "Balanced", "sockets": 0, "mark": 3, "mark_xp": 45.0, "mark_cost": 120, "max_health": 1200.0,
+			"hit_damage": 90.0, "mount": true, "modules": []},
+	{"id": 3, "name": "Unit Seven Three Two Nine Hundred", "template": "droid_medical", "origin": "registered",
+			"grade": 2, "grade_name": "Fine", "lean": "Sturdy", "sockets": 2, "mark": 1, "mark_xp": 10.0,
+			"mark_cost": 100, "max_health": 500.0, "hit_damage": 12.0, "mount": false,
+			"modules": ["mod_a", "mod_b"]},
+]}
+const COMPANIONS_BOOK := {"companions": {
+	"eopie": {"name": "Eopie", "role": "tank", "kind": "creature", "mountable": true},
+	"droid_medical": {"name": "Medical Droid", "role": "support", "kind": "droid", "mountable": false},
+}, "modules": [{"id": "mod_a", "name": "Bacta Injector Module"}, {"id": "mod_b", "name": "Diagnostic Scanner Module"}]}
+
 const SETTINGS := "<settings>"  # (a Settings in its place)
 
 var _art: RefCounted
@@ -116,6 +139,23 @@ func _run() -> void:
 	quit(0)
 
 
+# No text drawn under a button (the companion rows' stat line ran under theirs), and the next-Mk hint stays out of the row.
+func _text_clear_of_buttons(trace: Array, where: String) -> void:
+	var shown := 0
+	for e: Dictionary in trace:
+		if e["kind"] != "text":
+			continue
+		shown += 1
+		if str(e["text"]).contains("(Mk "):
+			_failures.append("%s: \"%s\" is the hint the row dropped" % [where, e["text"]])
+		var r: Rect2 = e["rect"]
+		for b: Dictionary in trace:
+			if b["kind"] == "button" and r.grow(-0.5).intersects((b["rect"] as Rect2).grow(-0.5)):
+				_failures.append("%s: \"%s\" %s runs under the \"%s\" button %s" % [where, e["text"], r, b["text"], b["rect"]])
+	if shown == 0:
+		_failures.append("%s: no text traced" % where)
+
+
 func _check(screen: Control, label: String, props: Dictionary) -> void:
 	root.add_child(screen)
 	screen.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -129,10 +169,17 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 		screen.set(k, _settings if props[k] is String and props[k] == SETTINGS else props[k])
 	for s: Vector2 in SIZES:
 		screen.size = s
+		var trace_text := label.begins_with("datapad_screen (companions")
+		if trace_text:
+			Bf2Art.text_trace = []
 		screen.queue_redraw()
 		await process_frame
 		await process_frame
 		_checked += 1
+		if trace_text:
+			var trace: Array = Bf2Art.text_trace
+			Bf2Art.text_trace = null
+			_text_clear_of_buttons(trace, "%s at %dx%d" % [label, int(s.x), int(s.y)])
 		var where := "%s at %dx%d" % [label, int(s.x), int(s.y)]
 		var tall := s.y / Bf2Art.FONT_REFERENCE
 		var u: float = screen.u
