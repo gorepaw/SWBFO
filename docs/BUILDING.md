@@ -55,6 +55,8 @@ Set-Content game\.godot\extension_list.cfg "res://swbfo.gdextension"
 
 The smoke test checks that the engine and the extension are both double precision and that the extension calls into `core/`. Open the project in the editor with `<godot> --path game -e`.
 
+To run several test scripts at once, use `tools/test/run_gd_tests.sh [-j N] <test>...` (default 4 at a time) from Git Bash. It copies the extension first, so a build can relink `game/bin`'s dll while the tests run. Each test runs in its own scratch project (junctions to `game/`'s folders, its own `.godot` caches and `user://`). Each test's output goes to its own log, followed by a pass/fail summary. A test that opens a window stops the run.
+
 ## 4. Terrain3D (optional)
 
 [Terrain3D](https://github.com/TokisanGames/Terrain3D) (MIT) draws the terrain in the game. Dev tools fall back to a plain mesh without it. It's built from source against our double-precision API dump, outside this repo, and installed into the gitignored `game/addons/terrain_3d/`.
