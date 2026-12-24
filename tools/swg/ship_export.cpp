@@ -47,14 +47,14 @@ const std::vector<ShipExportEntry>& galaxies_player_ships() {
         {"swg_ship_tiefighter_modified", "player_tiefighter_modified"},
         {"swg_ship_tieadvanced_modified", "player_tieadvanced_modified"},
         {"swg_ship_tieinterceptor_imperial_guard", "player_tieinterceptor_imperial_guard"},
-        // Freighters (the YT-1300, Decimator, YKL-37R, SoroSuub yacht and
-        // Y-8 name only a building, a POB: their outside is drawn)
+        // Freighters (the YT-1300, Decimator, YKL-37R and SoroSuub yacht name
+        // only a building, a POB: their outside is drawn). Not the Y-8 mining
+        // ship (user, 2026-12-24): its rig makes it about 126 m tall.
         {"swg_ship_yt1300", "player_yt1300"},
         {"swg_ship_decimator", "player_decimator"},
         {"swg_ship_firespray", "player_firespray"},
         {"swg_ship_ykl37r", "player_ykl37r"},
         {"swg_ship_sorosuub_space_yacht", "player_sorosuub_space_yacht"},
-        {"swg_ship_y8_mining_ship", "player_y8_mining_ship"},
         {"swg_ship_hutt_turret_ship", "player_hutt_turret_ship"},
     };
     return ships;
