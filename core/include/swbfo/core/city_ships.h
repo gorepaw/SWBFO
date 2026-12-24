@@ -189,9 +189,10 @@ inline constexpr uint8_t city_fell_spawn = 253;
 // Systems and turrets (C9, proposals: Orbital Assault's 30% and 10%; its field
 // also carries the ships, their team their side, and their hangars' landing
 // regions, for bot boarders): a
-// side's ship's systems cost this share of its reinforcements together
-// (shared out by Battlefront's points), and losing the ship this share more.
-inline constexpr double city_system_share = 0.3;
+// side's ship's scored systems cost it this many reinforcements each (bug
+// report 222: 10, where they shared 30% of its reinforcements by Battlefront's
+// points, about 6 each of a ship's seven), and losing the ship this share more.
+inline constexpr double city_system_tickets = 10;
 inline constexpr double city_ship_loss_share = 0.1;
 
 // A battle's ships' parts as it runs (docs/CITY_BATTLES.md, Part 6, C9), the

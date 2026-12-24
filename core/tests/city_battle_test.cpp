@@ -1250,9 +1250,10 @@ void test_city_fleet() {
     const std::vector<CityShip> ships{empire, rebels};
     CityFleet fleet(ships, 150);
     CHECK(fleet.field().destructibles.size() == 5 && fleet.side_of(2) == 1 && fleet.side_of(4) == 0 && fleet.side_of(5) == -1);
-    // 45 of the Empire's 150 shared by points (10 10 20), the Rebellion's 45 its one system's.
-    CHECK(near(fleet.field().space_systems[0].tickets, 11.25) && near(fleet.field().space_systems[2].tickets, 22.5) &&
-          near(fleet.field().space_systems[3].tickets, 45));
+    // Each scored system costs its side 10 reinforcements (bug report 222), whatever its points (10 10 20 here).
+    CHECK(near(fleet.field().space_systems[0].tickets, city_system_tickets) &&
+          near(fleet.field().space_systems[2].tickets, 10) && near(fleet.field().space_systems[3].tickets, 10) &&
+          near(city_system_tickets, 10));
     // The shield takes hits first; emptied, its generator goes (the caller's doing).
     CHECK(fleet.shielded(2) && !fleet.shielded(1) && !fleet.damage(2, 50));
     auto hit = fleet.hit_shield(2, 60);
@@ -1263,15 +1264,15 @@ void test_city_fleet() {
     CHECK(hit.broken == 1 && hit.through > 16 && hit.through < 17);
     CHECK(fleet.damage(1, 1e12) && !fleet.alive(1) && !fleet.shielded(2));
     auto loss = fleet.destroyed(1);
-    CHECK(loss && loss->side == 1 && near(loss->tickets, 11.25) && !loss->ship && !fleet.lost(1));
+    CHECK(loss && loss->side == 1 && near(loss->tickets, 10) && !loss->ship && !fleet.lost(1));
     CHECK(!fleet.damage(0, 1e9) && fleet.alive(0));  // the hull: never
     CHECK(fleet.damage(2, 1000));
     loss = fleet.destroyed(2);
-    CHECK(loss && near(loss->tickets, 11.25) && !loss->ship);
+    CHECK(loss && near(loss->tickets, 10) && !loss->ship);
     // The last of its systems: the ship's lost too (15 more), its hangar with it.
     CHECK(fleet.damage(3, 2000));
     loss = fleet.destroyed(3);
-    CHECK(loss && loss->side == 1 && near(loss->tickets, 22.5 + 15) && loss->ship);
+    CHECK(loss && loss->side == 1 && near(loss->tickets, 10 + 15) && loss->ship);
     CHECK(fleet.lost(1) && !fleet.lost(0) && !fleet.lost(2));
     CHECK(!city_hangar_of(ships, &fleet, 1) && city_hangar_of(ships, &fleet, 0) == size_t(1) &&
           city_hangar_of(ships, nullptr, 1) == size_t(0));
@@ -2150,7 +2151,7 @@ void test_city_ship_server() {
               return std::find(s.targets.begin(), s.targets.end(), mark->first) != s.targets.end();
           }));
     if (mark) std::printf("  Ann's mark with the Rebellion's shield down: part %d\n", mark->first);
-    // The Rebellion's: every one destroyed (its shields first), 45 + 15 of its 150.
+    // The Rebellion's: every one destroyed (its shields first), 10 each + 15 of its 150.
     for (int round = 0; round < 20; ++round) {
         for (const SpaceSystem& sys : fleet->field().space_systems) {
             if (sys.owner_team == 0) server.city_part_hit(size_t(sys.destructible), 1e9, ann.entity_id());
@@ -2158,7 +2159,10 @@ void test_city_ship_server() {
     }
     run(1.5);
     CHECK(fleet->lost(0) && !fleet->lost(1) && !fleet->lost(2));
-    CHECK(server.city_battle() && near(server.city_battle()->state().tickets[0], 150 - 45 - 15, 0.01));
+    int rebel_systems = 0;
+    for (const SpaceSystem& sys : fleet->field().space_systems) rebel_systems += sys.owner_team == 0 && sys.tickets > 0;
+    CHECK(rebel_systems > 0 && server.city_battle() &&
+          near(server.city_battle()->state().tickets[0], 150 - 10 * rebel_systems - 15, 0.01));
     CHECK(server.city_battle()->state().tickets[1] == empire_tickets);
     // The client has it too: the parts gone from its world, the hangar's pads.
     CHECK(ann.city_fleet()->lost(0));

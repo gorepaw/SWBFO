@@ -693,17 +693,10 @@ CityFleet::CityFleet(std::span<const CityShip> ships, double tickets) {
         field_.capital_ships.push_back(std::move(placed));
         field_.landing_regions.insert(field_.landing_regions.end(), ship.landing.begin(), ship.landing.end());
     }
-    // What each side's systems cost: city_system_share of its tickets, by Battlefront's points.
-    for (int side = 0; side < city_battle_sides; ++side) {
-        double points = 0;
-        for (const SpaceSystem& sys : field_.space_systems) {
-            if (sys.owner_team == side && sys.points > 0) points += sys.points;
-        }
-        for (SpaceSystem& sys : field_.space_systems) {
-            if (sys.owner_team == side && sys.points > 0 && points > 0) {
-                sys.tickets = city_system_share * tickets * sys.points / points;
-            }
-        }
+    // What each scored system costs its side: city_system_tickets, however many
+    // there are (bug report 222; they once shared a share of the side's tickets).
+    for (SpaceSystem& sys : field_.space_systems) {
+        if (sys.owner_team >= 0 && sys.owner_team < city_battle_sides && sys.points > 0) sys.tickets = city_system_tickets;
     }
     ship_loss_tickets_ = city_ship_loss_share * tickets;
     health_.reserve(field_.destructibles.size());
