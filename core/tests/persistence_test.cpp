@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <numbers>
 #include <stdexcept>
 
@@ -11,6 +12,7 @@
 #include "swbfo/core/client.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/persistence.h"
+#include "swbfo/core/quest.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/world.h"
@@ -469,6 +471,87 @@ void test_brought_look() {
     }
 }
 
+// The creator's starting gear rides in the appearance it sends
+// ("starter": items.h take_starter_choice): a character the server makes
+// keeps it apart (the starter_kit extra, which ensure_starter_kit grants
+// from) and saves the look alone. A character made on this join takes the
+// NewCharacter = yes quests (Getting Started's and the Legacy's leads, both
+// in the journal); one coming back doesn't.
+void test_starting_gear() {
+    TempDatabase database;
+    const Heightfield ground(101, 1.0, -50, -50, flat_heights());
+    const World world(ground);
+    net::LoopbackHub hub;
+    double now = 0;
+    QuestBook book;
+    for (const char* id : {"lead_one", "lead_two"}) {
+        QuestDef lead;
+        lead.id = id;
+        lead.title = id;
+        lead.start = true;
+        lead.line = std::string(id) == "lead_one" ? "starter" : "legacy";
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Nobody Here";
+        talk.text = "Talk to nobody";
+        lead.steps.push_back(talk);
+        book.add(lead);
+    }
+    QuestDef other;
+    other.id = "not_a_lead";
+    other.title = "Not a lead";
+    other.giver = "Nobody Here";
+    QuestStep talk;
+    talk.kind = QuestStepKind::talk_to;
+    talk.npc = "Nobody Here";
+    other.steps.push_back(talk);
+    book.add(other);
+    ClientConfig config{.server = {1, 1}, .name = "kitted"};
+    config.species = "human";
+    config.gender = "male";
+    config.appearance = R"({"height":0.6,"starter":"launcher,heavy,vibroblade"})";
+    PersistentId id = 0;
+    const auto journal = [&](PersistentId who) {
+        SqliteCharacterStore store(database.path);
+        std::set<std::string> ids;
+        for (const QuestProgress& p : store.list_quests(who)) ids.insert(p.id);
+        return ids;
+    };
+    {
+        ServerProcess process(database.path, hub, world);
+        process.server->set_quests(&book, {}, {});
+        Player player(hub, 1, world, config);
+        run(now, 0.5, *process.server, {&player}, false);
+        CHECK(player.client.spawned());
+        id = player.client.character_id();
+        CHECK(player.client.self().appearance == R"({"height":0.6})");
+        player.client.disconnect();
+        run(now, 0.2, *process.server, {}, false);
+    }
+    {
+        SqliteCharacterStore store(database.path);
+        const auto saved = store.find(id);
+        CHECK(saved && saved->appearance == R"({"height":0.6})");
+        CHECK(store.get_extra(id, starter_kit_key) == "launcher,heavy,vibroblade");
+    }
+    CHECK(journal(id) == (std::set<std::string>{"lead_one", "lead_two"}));
+    {
+        // Back, the leads done with (dropped): not given again.
+        {
+            SqliteCharacterStore store(database.path);
+            store.save_quests(id, {});
+        }
+        ServerProcess process(database.path, hub, world);
+        process.server->set_quests(&book, {}, {});
+        Player player(hub, 2, world, config);
+        run(now, 0.5, *process.server, {&player}, false);
+        CHECK(player.client.character_id() == id);
+        player.client.disconnect();
+        run(now, 0.2, *process.server, {}, false);
+    }
+    CHECK(journal(id).empty());
+}
+
 } // namespace
 
 int main() {
@@ -477,5 +560,6 @@ int main() {
     test_sqlite_file();
     test_restart();
     test_brought_look();
+    test_starting_gear();
     return swbfo::test::finish("persistence_test");
 }

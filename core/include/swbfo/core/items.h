@@ -1063,6 +1063,53 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
 // or an Ithorian's own shirt and trousers instead (no boots: their feet show).
 std::vector<std::string_view> starter_clothes(Species species);
 
+// The starting gear a player picks in the character creator (2026-12-24):
+// a primary weapon type, an armor weight and a sidearm. It only decides
+// what a new character starts with (ensure_starter_kit); nothing is locked
+// in, and any character can use any weapon or armor later. Each option's
+// items are the basics (city_quartermasters.ini [basic]) where there is
+// one: what any crafter makes and gear vendors sell.
+struct StarterPiece {
+    std::string_view slot;  // the loadout slot it's worn or held in
+    std::string_view item;  // catalog id
+};
+struct StarterOption {
+    std::string_view id;     // what the creator sends ("carbine", "heavy", "pistol")
+    std::string_view label;  // what it shows
+    std::vector<StarterPiece> pieces;
+};
+// carbine (the default), rifle, scattergun, sniper, launcher, melee (two-handed).
+const std::vector<StarterOption>& starter_primaries();
+// unarmored (the default: clothes, and starter_unarmored_credits), light,
+// medium, heavy (each a whole basic set).
+const std::vector<StarterOption>& starter_armors();
+// pistol (the default), vibroblade.
+const std::vector<StarterOption>& starter_sidearms();
+// Starting unarmored, chosen: credits on top of the usual 500, a part of
+// what the armor would have cost (a light set is about 900, a heavy 2,000).
+inline constexpr int64_t starter_unarmored_credits = 750;
+// What every new character has besides (ensure_starter_kit): its credits and
+// Faction Points.
+inline constexpr int64_t starter_credits = 500;
+inline constexpr int64_t starter_faction_points = 100;
+
+struct StarterChoice {
+    std::string primary = "carbine";
+    std::string armor = "unarmored";
+    std::string sidearm = "pistol";
+    bool chosen = false;  // the player picked (else the old kit, with no unarmored credits)
+    friend bool operator==(const StarterChoice&, const StarterChoice&) = default;
+};
+// "launcher,heavy,vibroblade" (primary, armor, sidearm): a part that isn't
+// one of the options keeps its default; empty text is no choice.
+StarterChoice parse_starter_choice(std::string_view text);
+std::string format_starter_choice(const StarterChoice& choice);
+// The creator puts the choice in the appearance JSON it sends, as
+// "starter":"<parse_starter_choice's text>" (no protocol change). Takes it
+// out of `appearance` (what's left is the look alone) and returns its text,
+// or "" if there was none.
+std::string take_starter_choice(std::string& appearance);
+
 // Plain clothes (starter_clothes): what a soldier with no wardrobe of its own,
 // a guest, wears; only what this species' body shows. Empty if the catalog has
 // none of them.

@@ -240,8 +240,17 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     const auto grant = [&](std::string_view def_id) {
         return store.grant_item({0, char_id, std::string(def_id), ItemGrade::standard, "", "{}"});
     };
-    const auto primary = grant("wp_rifle_e11");
-    const auto sidearm = grant("wp_pistol_dh17");
+    // What the player picked in the creator (starter_kit_key; none: the
+    // carbine, the pistol and plain clothes, as before there was a choice).
+    const StarterChoice choice = parse_starter_choice(store.get_extra(char_id, starter_kit_key));
+    const auto option = [](const std::vector<StarterOption>& options, std::string_view id) -> const StarterOption& {
+        for (const StarterOption& o : options) {
+            if (o.id == id) return o;
+        }
+        return options.front();
+    };
+    const auto primary = grant(option(starter_primaries(), choice.primary).pieces.front().item);
+    const auto sidearm = grant(option(starter_sidearms(), choice.sidearm).pieces.front().item);
     const auto grenade = grant("wp_grenade_c22");
     const auto psg = grant("psg_mark1");
     // Standard rounds for the E-11 and the DH-17 (bug report 189), in the
@@ -263,14 +272,23 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     lo.gear_ids["deflector_shield"] = psg.id;
     lo.gear_ids["ammo_standard"] = ammo.id;
     // Clothes are worn like armor: unarmored. Their species' own, if any.
+    // Starting armored, they're carried (to wear unarmored, or as a look)
+    // and the armor's worn: a Wookiee or Ithorian shows their species' set
+    // of its weight (resolve_worn_models).
     static constexpr const char* clothes_slots[] = {"chest", "leggings", "boots"};
     const std::vector<std::string_view> clothes = starter_clothes(species);
     for (size_t i = 0; i < clothes.size() && i < std::size(clothes_slots); ++i) {
         lo.gear_ids[clothes_slots[i]] = grant(clothes[i]).id;
     }
+    const StarterOption& armor = option(starter_armors(), choice.armor);
+    for (const StarterPiece& piece : armor.pieces) {
+        lo.gear_ids[std::string(piece.slot)] = grant(piece.item).id;
+    }
     store.save_loadout(char_id, lo);
     if (ch->credits == 0 && ch->faction_points == 0 && ch->experience == 0) {
-        store.update_economy(char_id, 500, 100, 0, 0);
+        const bool unarmored = choice.chosen && armor.pieces.empty();
+        store.update_economy(char_id, starter_credits + (unarmored ? starter_unarmored_credits : 0),
+                             starter_faction_points, 0, 0);
     }
 }
 

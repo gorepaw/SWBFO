@@ -13,6 +13,7 @@ const SettingsScreen = preload("res://ui/settings_screen.gd")
 const LoadCharacterScreen = preload("res://ui/load_character_screen.gd")
 const CharacterCreatorScreen = preload("res://ui/character_creator_screen.gd")
 const CharacterStage = preload("res://rendering/character_stage.gd")
+const CharacterPreview = preload("res://ui/character_preview.gd")
 const TerrainTool = preload("res://tools/render_terrain.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
@@ -46,6 +47,14 @@ var _audio: Bf2Audio
 var _camera: Camera3D
 var _backdrop: Node3D
 var _stage: CharacterStage
+# The creator's studio (_build_studio): the stage on Character Select's
+# plinth, lit as it is, against the dark; the city, its sky and its sun
+# put away meanwhile.
+var _studio: Node3D
+var _world_env: WorldEnvironment
+var _menu_env: Environment
+var _studio_env: Environment
+var _sun: DirectionalLight3D
 var _menu_overlay: Control
 var _settings_screen: Control
 var _load_screen: Control
@@ -117,9 +126,10 @@ func _process(delta: float) -> void:
 	if _mode == "create" and _stage != null:
 		var eye_y := _stage.eye_y()
 		var target := Vector3(0.0, eye_y - 0.05, 0.0) if _creator_screen.is_face_camera() \
-				else Vector3(0.0, eye_y * 0.55, 0.0)
+				else Vector3(0.0, eye_y * 0.47, 0.0)
+		# (Back far enough for the plinth under the feet, above the bottom bar.)
 		var wanted := Vector3(0.0, eye_y, 0.85) if _creator_screen.is_face_camera() \
-				else Vector3(0.0, eye_y * 0.65, 2.75)
+				else Vector3(0.0, eye_y * 0.62, 3.6)
 		_camera.global_position = _camera.global_position.lerp(wanted, minf(1.0, 8.0 * delta))
 		_camera.look_at(target, Vector3.UP)
 	else:
@@ -194,11 +204,14 @@ func _setup_3d() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	_world_env = we
+	_menu_env = env
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42.0, -35.0, 0.0)
 	sun.light_energy = 1.4
 	add_child(sun)
+	_sun = sun
 	Lighting.setup_menu(env, sun)  # (its shadows and occlusion, as in the game)
 
 	_camera = Camera3D.new()
@@ -243,6 +256,96 @@ func _setup_3d() -> void:
 	_stage = CharacterStage.new()
 	_stage.visible = false
 	add_child(_stage)
+	_build_studio()
+
+
+# Character Select's look for the creator (character_preview.gd): its plinth
+# under the feet (its top at the stage's floor), its warm key, blue rim and
+# fill lights and the ring's glow, turned to this camera (in front, +z), and
+# a dark room behind with a soft blue light on its far wall; through AgX, as
+# the worlds are (docs/LIGHTING.md).
+func _build_studio() -> void:
+	_studio_env = Environment.new()
+	_studio_env.background_mode = Environment.BG_COLOR
+	_studio_env.background_color = Color(0.025, 0.032, 0.05)
+	_studio_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_studio_env.ambient_light_color = Color(0.36, 0.4, 0.5)
+	_studio_env.ambient_light_energy = 1.0
+	Lighting._tonemap(_studio_env)
+	_studio = Node3D.new()
+	_studio.name = "Studio"
+	_studio.visible = false
+	add_child(_studio)
+	var stand := CharacterPreview.plinth()
+	stand.position.y = -CharacterPreview.PLINTH_TOP
+	_studio.add_child(stand)
+	var key := DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-40, -25, 0)
+	key.light_energy = 1.6
+	key.light_color = Color(1.0, 0.95, 0.88)
+	key.shadow_enabled = true
+	key.directional_shadow_max_distance = 12.0
+	_studio.add_child(key)
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-18, 160, 0)
+	rim.light_energy = 1.2
+	rim.light_color = Color(0.45, 0.7, 1.0)
+	_studio.add_child(rim)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-8, 30, 0)
+	fill.light_energy = 0.35
+	fill.light_color = Color(0.8, 0.86, 1.0)
+	_studio.add_child(fill)
+	var glow := OmniLight3D.new()
+	glow.position = Vector3(0, 0.45, 0.35)
+	glow.omni_range = 1.4
+	glow.light_energy = 0.5
+	glow.light_color = CharacterPreview.RING
+	_studio.add_child(glow)
+	# The floor: dark steel fading into the dark, the key light's shadow on it.
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 1))
+	fade.set_color(1, Color(1, 1, 1, 0))
+	var pool := GradientTexture2D.new()
+	pool.fill = GradientTexture2D.FILL_RADIAL
+	pool.fill_from = Vector2(0.5, 0.5)
+	pool.fill_to = Vector2(1.0, 0.5)
+	pool.gradient = fade
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	floor_mat.albedo_texture = pool
+	floor_mat.albedo_color = Color(0.07, 0.08, 0.1)
+	floor_mat.metallic = 0.2
+	floor_mat.roughness = 0.75
+	var ground := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(9, 9)
+	ground.mesh = plane
+	ground.material_override = floor_mat
+	ground.position.y = -CharacterPreview.PLINTH_TOP - 0.002
+	_studio.add_child(ground)
+	# The far wall's light: Battlefront's blue, brightest behind the head.
+	var wash := Gradient.new()
+	wash.set_color(0, Color(0.13, 0.25, 0.45, 1.0))
+	wash.set_color(1, Color(0.16, 0.3, 0.52, 0.0))
+	var wash_tex := GradientTexture2D.new()
+	wash_tex.fill = GradientTexture2D.FILL_RADIAL
+	wash_tex.fill_from = Vector2(0.5, 0.5)
+	wash_tex.fill_to = Vector2(1.0, 0.5)
+	wash_tex.gradient = wash
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wall_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wall_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	wall_mat.albedo_texture = wash_tex
+	var wall := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(9, 6)
+	wall.mesh = quad
+	wall.material_override = wall_mat
+	wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wall.position = Vector3(0, 1.3, -3.5)
+	_studio.add_child(wall)
 
 
 func _setup_ui() -> void:
@@ -312,6 +415,9 @@ func _show_mode(mode: String) -> void:
 	_join_screen.visible = mode == "join"
 	_stage.visible = mode == "create"
 	_backdrop.visible = mode != "create"
+	_studio.visible = mode == "create"
+	_sun.visible = mode != "create"
+	_world_env.environment = _studio_env if mode == "create" else _menu_env
 	_focus_backdrop(mode)
 	if _feed != null:
 		_feed.active = mode == "main"
@@ -325,7 +431,7 @@ func _show_mode(mode: String) -> void:
 			_load_screen.set("server_key", _join_address)
 			_load_screen.open(_store)
 		"create":
-			_camera.global_position = Vector3(0.0, 1.1, 2.75)
+			_camera.global_position = Vector3(0.0, 1.0, 3.6)
 			_creator_screen.set("gm_allowed", _admin_account())
 			_creator_screen.open(_store, _stage)
 		"settings":

@@ -308,6 +308,7 @@ void QuestBook::load(const std::filesystem::path& path) {
             def.done_text = s.get("Done").value_or("");
             def.done_from = s.get("DoneFrom").value_or("");
             def.repeatable = s.number("Repeatable", 0) != 0;
+            def.start = same_ci(trim(s.get("NewCharacter").value_or("no")), "yes");
             def.cooldown_hours = std::max(0.0, s.number("Cooldown", 0));
             if (def.cooldown_hours > 0 && !def.repeatable) {
                 throw std::runtime_error(where + ": " + def.id + ": a Cooldown is for a Repeatable quest");

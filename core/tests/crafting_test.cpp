@@ -415,12 +415,14 @@ void test_families() {
     }
     CHECK(!made("wp_trap_laser"));
     // The crafted armor sets, the Empire's trooper sets and the Rebels' Battle
-    // and Assault sets (from their faction quartermasters' blueprints), not the
-    // rest of the faction issue or the Katarn.
+    // and Assault sets (from their faction quartermasters' blueprints), the
+    // Marine set (Jabba's, but its Rebel chests) and the Bounty Hunter (the
+    // basic heavy set), not the rest of the faction issue or the Katarn.
     CHECK(made("armor_padded_gloves") && made("armor_ubese_helmet") && made("armor_mandalorian_boots"));
     CHECK(made("armor_stormtrooper_chest") && made("armor_scout_trooper_belt") && made("armor_shocktrooper_helmet"));
     CHECK(made("armor_rebel_battle_chest") && made("armor_rebel_assault_boots"));
-    CHECK(!made("armor_katarn_chest") && !made("armor_marine_chest") && !made("armor_marine_chest_rebel"));
+    CHECK(made("armor_marine_chest") && made("armor_bounty_hunter_chest") && made("armor_composite_chest"));
+    CHECK(!made("armor_katarn_chest") && !made("armor_marine_chest_rebel"));
 
     // A family's schematic: its group, level and recipe; a piece costs its
     // slot's share of a chest's.

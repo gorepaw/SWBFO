@@ -2955,6 +2955,98 @@ std::vector<std::string_view> starter_clothes(Species species) {
     }
 }
 
+const std::vector<StarterOption>& starter_primaries() {
+    static const std::vector<StarterOption> options{
+        {"carbine", "Carbine", {{"primary", "wp_rifle_e11"}}},
+        {"rifle", "Rifle", {{"primary", "wp_rifle_laser_light"}}},
+        {"scattergun", "Scattergun", {{"primary", "wp_rifle_sg82"}}},
+        {"sniper", "Sniper Rifle", {{"primary", "wp_rifle_dlt20a"}}},
+        {"launcher", "Rocket Launcher", {{"primary", "wp_heavy_shoulder_launcher"}}},
+        {"melee", "Melee", {{"primary", "wp_melee_vibrolance"}}},
+    };
+    return options;
+}
+
+const std::vector<StarterOption>& starter_armors() {
+    static const std::vector<StarterOption> options{
+        {"unarmored", "Unarmored", {}},
+        {"light", "Light Armor",
+         {{"helmet", "armor_bone_helmet"}, {"chest", "armor_bone_chest"}, {"leggings", "armor_bone_leggings"},
+          {"boots", "armor_bone_boots"}, {"gloves", "armor_bone_gloves"}, {"biceps", "armor_bone_biceps"},
+          {"bracers", "armor_bone_bracers"}}},
+        {"medium", "Medium Armor",
+         {{"helmet", "armor_padded_helmet"}, {"chest", "armor_padded_chest"}, {"leggings", "armor_padded_leggings"},
+          {"boots", "armor_padded_boots"}, {"gloves", "armor_padded_gloves"}, {"biceps", "armor_padded_biceps"},
+          {"bracers", "armor_padded_bracers"}, {"belt", "armor_padded_belt"}}},
+        {"heavy", "Heavy Armor",
+         {{"helmet", "armor_bounty_hunter_helmet"}, {"chest", "armor_bounty_hunter_chest"},
+          {"leggings", "armor_bounty_hunter_leggings"}, {"boots", "armor_bounty_hunter_boots"},
+          {"gloves", "armor_bounty_hunter_gloves"}, {"biceps", "armor_bounty_hunter_biceps"},
+          {"bracers", "armor_bounty_hunter_bracers"}, {"belt", "armor_bounty_hunter_belt"}}},
+    };
+    return options;
+}
+
+const std::vector<StarterOption>& starter_sidearms() {
+    static const std::vector<StarterOption> options{
+        {"pistol", "Pistol", {{"sidearm", "wp_pistol_dh17"}}},
+        {"vibroblade", "Vibroblade", {{"sidearm", "wp_melee_vibroblade"}}},
+    };
+    return options;
+}
+
+namespace {
+bool has_option(const std::vector<StarterOption>& options, std::string_view id) {
+    return std::any_of(options.begin(), options.end(), [&](const StarterOption& o) { return o.id == id; });
+}
+} // namespace
+
+StarterChoice parse_starter_choice(std::string_view text) {
+    StarterChoice out;
+    std::vector<std::string> parts;
+    std::string part;
+    for (const char c : text) {
+        if (c == ',') {
+            parts.push_back(std::move(part));
+            part.clear();
+        } else if (c != ' ') {
+            part += char(std::tolower(uint8_t(c)));
+        }
+    }
+    parts.push_back(std::move(part));
+    if (parts.size() > 0 && has_option(starter_primaries(), parts[0])) out.primary = parts[0];
+    if (parts.size() > 1 && has_option(starter_armors(), parts[1])) out.armor = parts[1];
+    if (parts.size() > 2 && has_option(starter_sidearms(), parts[2])) out.sidearm = parts[2];
+    out.chosen = !text.empty();
+    return out;
+}
+
+std::string format_starter_choice(const StarterChoice& choice) {
+    return choice.primary + "," + choice.armor + "," + choice.sidearm;
+}
+
+std::string take_starter_choice(std::string& appearance) {
+    // The creator writes it as JSON.stringify does: "starter":"a,b,c", with
+    // a comma before or after it. Only those characters, so no escapes.
+    static constexpr std::string_view key = "\"starter\":\"";
+    const size_t at = appearance.find(key);
+    if (at == std::string::npos) return {};
+    const size_t from = at + key.size();
+    const size_t end = appearance.find('"', from);
+    if (end == std::string::npos) return {};
+    std::string text = appearance.substr(from, end - from);
+    if (text.find_first_not_of("abcdefghijklmnopqrstuvwxyz,") != std::string::npos) return {};
+    // Out with it, and one comma beside it.
+    size_t cut_from = at, cut_to = end + 1;
+    if (cut_to < appearance.size() && appearance[cut_to] == ',') {
+        ++cut_to;
+    } else if (cut_from > 0 && appearance[cut_from - 1] == ',') {
+        --cut_from;
+    }
+    appearance.erase(cut_from, cut_to - cut_from);
+    return text;
+}
+
 std::string plain_clothes(const ItemCatalog& catalog, Species species, Gender gender) {
     std::string out;
     for (const std::string_view id : starter_clothes(species)) {

@@ -267,6 +267,10 @@ struct QuestDef {
     std::vector<std::string> excludes;
     // Quests completing this one starts by itself (no giver needed).
     std::vector<std::string> next;
+    // Given to every new character when it's made (NewCharacter = yes: the
+    // breadcrumbs to Getting Started's and the Legacy's first givers,
+    // 2026-12-24), no giver needed (GameServer::offer_starting_quests).
+    bool start = false;
     // Profession levels that bring it over the comm by itself, no giver
     // needed (CallsAt = rifles 50, melee 100): once all are reached, the
     // server takes it for the character (GameServer::offer_called_quests).

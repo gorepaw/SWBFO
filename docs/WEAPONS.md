@@ -89,7 +89,7 @@ The E-11 rifle has no model of its own: Galaxies uses the carbine's model for it
 
 | Model | Galaxies names | Notes |
 |---|---|---|
-| `wp_hvy_launcher` ✅ | Rocket Launcher | Our Plex launcher |
+| `wp_hvy_launcher` ✅ | Rocket Launcher | Our plain Rocket Launcher (`wp_heavy_shoulder_launcher`), the basic one since 2026-12-24; the PLX-1 (`wp_heavy_rocket_launcher`, Battlefront's clone launcher) is the Republic's, an Honored blueprint |
 | `wp_hvy_beam_cannon` | Heavy Particle Beam Cannon | `beam`: pierces in a line |
 | `wp_hvy_stun_cannon` | Lightning Beam Cannon | `beam`: electro, chains to nearby targets |
 | `wp_hvy_acid_launcher` | Acid Stream Launcher | `flamer`-style stream, bio |

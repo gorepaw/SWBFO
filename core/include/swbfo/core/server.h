@@ -2120,6 +2120,9 @@ private:
     // professions reach their levels (QuestDef::calls: the Force's call):
     // taken for them, once each (server_quests.cpp).
     void offer_called_quests(Client& client);
+    // A character made on this join takes every NewCharacter = yes quest
+    // (QuestDef::start: Getting Started's and the Legacy's first leads).
+    void offer_starting_quests(Client& client);
     // A kill's (and its experience's): the weapon that dealt it, though
     // another's in hand by then (a Tactician's grenade or mine going off,
     // explode's credit_), else the weapon in hand's.

@@ -88,6 +88,11 @@ public:
     static godot::String grade_name(int64_t grade);
     // Why a new character can't be called `name` (core character_name_problem), or "".
     static godot::String name_problem(const godot::String& name);
+    // The creator's starting gear (core items.h starter_primaries,
+    // starter_armors, starter_sidearms): {primary, armor, sidearm: [{id,
+    // label, pieces: [{slot, item}]}], unarmored_credits}, and what every
+    // new character has besides: credits, faction_points, ammo, extras.
+    static godot::Dictionary starter_kit_options();
     static int64_t craft_material_amount(int64_t amount, int64_t mark, int64_t focus_pct);
     // An item's name at a mark ("E-11 Blaster Rifle Mk IV"), and what the
     // mark asks for: {level, profession (its name; "" for the character's

@@ -8,6 +8,9 @@ extends Node
 const Settings = preload("res://ui/settings.gd")
 const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
+# A new character's Getting Started lead (game/hubs/starter/mos_eisley.ini,
+# NewCharacter = yes): tracked first, over the Legacy's lead beside it.
+const FIRST_TRACKED := "gs_meet_ilsa"
 const UiSounds = preload("res://audio/ui_sounds.gd")
 const WarTerminalScreen = preload("res://ui/war_terminal_screen.gd")
 const QuartermasterScreen = preload("res://ui/quartermaster_screen.gd")
@@ -2140,6 +2143,9 @@ func _sync_quests(client: Object) -> Dictionary:
 		ids[id] = true
 		if not _known_quests.is_empty() and not _known_quests.has(id):
 			_tracked = id
+	# However the journal arrives (with the Legacy's lead, or after an empty first sync).
+	if ids.has(FIRST_TRACKED) and not _known_quests.has(FIRST_TRACKED):
+		_tracked = FIRST_TRACKED
 	if not ids.has(_tracked):
 		_tracked = _nearest_quest(active, client.get_presented()["position"])
 	_known_quests = ids if not ids.is_empty() else {"": true}

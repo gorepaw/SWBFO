@@ -10,8 +10,9 @@
 # calls remember), in user://character_looks.json by server and name, and
 # the preview shows that ("seen"). A character never seen since, but played
 # in a game hosted here, is dressed from this computer's database, which
-# keeps that game's gear ("store"); one never played, in a new character's
-# plain clothes, as the creator showed it ("starter").
+# keeps that game's gear ("store"); one never played, in the starting gear
+# picked in the creator (its appearance's "starter"), as the creator showed
+# it, or plain clothes ("starter").
 extends RefCounted
 
 static var path := "user://character_looks.json"  # (a test points it elsewhere)
@@ -19,6 +20,8 @@ const LOCAL := "local"  # the server key of a game hosted on this computer
 
 static var _last := ""          # the last look remembered (written only when it changes)
 static var _catalog_models := {}  # item id -> model, from the store's catalog (loaded once)
+static var _catalog_anims := {}   # item id -> how it's held (a weapon's anim_set)
+static var _starter_options := {}  # SwbfoCharacterStore.starter_kit_options() (read once)
 
 
 static func _server_key(server: String) -> String:
@@ -106,8 +109,16 @@ static func look_for(store: Object, record: Dictionary, server := "") -> Diction
 	if not stored.is_empty():
 		stored["source"] = "store"
 		return stored
-	return {"worn": starter_worn(store, str(record.get("species", "human")), str(record.get("gender", "male"))),
-			"weapon": "", "anim_set": "rifle", "source": "starter"}
+	var species := str(record.get("species", "human"))
+	var gender := str(record.get("gender", "male"))
+	var parsed: Variant = JSON.parse_string(str(record.get("appearance", "")))
+	var picked := str((parsed as Dictionary).get("starter", "")) if parsed is Dictionary else ""
+	if picked != "":
+		var look := starter_look(store, species, gender, parse_choice(picked))
+		if str(look.get("worn", "")) != "" or str(look.get("weapon", "")) != "":
+			look["source"] = "starter"
+			return look
+	return {"worn": starter_worn(store, species, gender), "weapon": "", "anim_set": "rifle", "source": "starter"}
 
 
 # Its active loadout as this computer's database has it (a game hosted
@@ -165,6 +176,83 @@ static func starter_worn(store: Object, species: String, gender: String) -> Stri
 	return ",".join(out)
 
 
+# The starting-gear choices (core starter_primaries, starter_armors,
+# starter_sidearms, through the store): {primary, armor, sidearm: [{id,
+# label, pieces: [{slot, item}]}], unarmored_credits, credits,
+# faction_points, ammo, extras}. {} without the extension.
+static func starter_options() -> Dictionary:
+	if _starter_options.is_empty() and ClassDB.class_exists("SwbfoCharacterStore"):
+		_starter_options = SwbfoCharacterStore.starter_kit_options()
+	return _starter_options
+
+
+# "primary,armor,sidearm" (the appearance's "starter", as core
+# parse_starter_choice reads it) as {primary, armor, sidearm}; a part left
+# out or unknown takes core's default.
+static func parse_choice(text: String) -> Dictionary:
+	var parts := text.to_lower().replace(" ", "").split(",")
+	var out := {"primary": "carbine", "armor": "unarmored", "sidearm": "pistol"}
+	var keys := ["primary", "armor", "sidearm"]
+	for i in mini(parts.size(), keys.size()):
+		if find_option(keys[i], parts[i]).size() > 0:
+			out[keys[i]] = parts[i]
+	return out
+
+
+static func format_choice(choice: Dictionary) -> String:
+	return "%s,%s,%s" % [choice.get("primary", "carbine"), choice.get("armor", "unarmored"),
+			choice.get("sidearm", "pistol")]
+
+
+# The option `id` of `kind` ("primary", "armor" or "sidearm"), or {}.
+static func find_option(kind: String, id: String) -> Dictionary:
+	for o: Dictionary in starter_options().get(kind, []):
+		if str(o.get("id", "")) == id:
+			return o
+	return {}
+
+
+# How a new character looks in the starting gear `choice` ({primary, armor,
+# sidearm}) as core's starter kit dresses them (ensure_starter_kit): plain
+# clothes under the armor, worn as the world shows them (resolve_worn_models,
+# through the store: a Wookiee's own set), holding the primary (or, `held`
+# "sidearm", the sidearm). `hide_helmet` leaves the helmet off (the creator,
+# while the face is being made). {worn, weapon, anim_set}.
+static func starter_look(store: Object, species: String, gender: String, choice: Dictionary,
+		held := "primary", hide_helmet := false) -> Dictionary:
+	if store == null or not store.has_method("worn_models"):
+		return {}
+	_ensure_catalog(store)
+	var creator: GDScript = load("res://ui/character_creator_screen.gd")
+	var own: Dictionary = creator.SPECIES_CLOTHES.get(species, {})
+	var clothes: Dictionary = own if not own.is_empty() else creator.PLAIN_CLOTHES
+	var gear := {}
+	for id: String in clothes:
+		gear[str(clothes[id])] = id
+	for piece: Dictionary in find_option("armor", str(choice.get("armor", ""))).get("pieces", []):
+		gear[str(piece["slot"])] = str(piece["item"])
+	if hide_helmet:
+		gear.erase("helmet")
+	var ids := {}
+	var items: Array = []
+	for slot: String in gear:
+		items.append({"id": items.size() + 1, "def_id": gear[slot]})
+		ids[slot] = items.size()
+	var worn := str(store.worn_models(species, gender, {"gear_ids": ids}, items))
+	var weapon := ""
+	var anim_set := "rifle"
+	var option := find_option("sidearm" if held == "sidearm" else "primary",
+			str(choice.get("sidearm" if held == "sidearm" else "primary", "")))
+	var pieces: Array = option.get("pieces", [])
+	if not pieces.is_empty():
+		var item := str((pieces[0] as Dictionary)["item"])
+		weapon = str(_catalog_models.get(item, ""))
+		if weapon != "" and not FileAccess.file_exists("res://imported_assets/" + weapon):
+			weapon = ""
+		anim_set = str(_catalog_anims.get(item, "rifle"))
+	return {"worn": worn, "weapon": weapon, "anim_set": anim_set if anim_set != "" else "rifle"}
+
+
 static func _ensure_catalog(store: Object) -> void:
 	if not _catalog_models.is_empty():
 		return
@@ -176,3 +264,5 @@ static func _ensure_catalog(store: Object) -> void:
 		var model := str(def.get("model", ""))
 		if model != "":
 			_catalog_models[str(def.get("id", ""))] = model
+		if str(def.get("anim_set", "")) != "":
+			_catalog_anims[str(def.get("id", ""))] = str(def["anim_set"])

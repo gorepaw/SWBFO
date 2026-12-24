@@ -901,6 +901,41 @@ godot::String SwbfoCharacterStore::name_problem(const godot::String& name) {
     return godot::String::utf8(core::character_name_problem(to_std(name)).c_str());
 }
 
+godot::Dictionary SwbfoCharacterStore::starter_kit_options() {
+    const auto list = [](const std::vector<core::StarterOption>& options) {
+        godot::Array out;
+        for (const core::StarterOption& o : options) {
+            godot::Dictionary d;
+            d["id"] = godot::String::utf8(std::string(o.id).c_str());
+            d["label"] = godot::String::utf8(std::string(o.label).c_str());
+            godot::Array pieces;
+            for (const core::StarterPiece& p : o.pieces) {
+                godot::Dictionary piece;
+                piece["slot"] = godot::String::utf8(std::string(p.slot).c_str());
+                piece["item"] = godot::String::utf8(std::string(p.item).c_str());
+                pieces.push_back(piece);
+            }
+            d["pieces"] = pieces;
+            out.push_back(d);
+        }
+        return out;
+    };
+    godot::Dictionary out;
+    out["primary"] = list(core::starter_primaries());
+    out["armor"] = list(core::starter_armors());
+    out["sidearm"] = list(core::starter_sidearms());
+    out["unarmored_credits"] = int64_t(core::starter_unarmored_credits);
+    // And what everyone has besides (ensure_starter_kit).
+    out["credits"] = int64_t(core::starter_credits);
+    out["faction_points"] = int64_t(core::starter_faction_points);
+    out["ammo"] = int64_t(core::starting_standard_ammo);
+    godot::PackedStringArray extras;
+    extras.push_back("wp_grenade_c22");
+    extras.push_back("psg_mark1");
+    out["extras"] = extras;
+    return out;
+}
+
 godot::String SwbfoCharacterStore::grade_name(int64_t grade) {
     const std::string_view n = core::item_grade_name(core::clamp_grade(int(grade)));
     return godot::String::utf8(n.data(), int(n.size()));
@@ -1414,6 +1449,8 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("companion_item", "def_id", "color_json"), &SwbfoCharacterStore::companion_item);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("grade_name", "grade"), &SwbfoCharacterStore::grade_name);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("name_problem", "name"), &SwbfoCharacterStore::name_problem);
+    ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("starter_kit_options"),
+                                &SwbfoCharacterStore::starter_kit_options);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("craft_material_amount", "amount", "mark", "focus_pct"),
                                 &SwbfoCharacterStore::craft_material_amount);
     ClassDB::bind_method(D_METHOD("item_display_name", "def_id", "mark"), &SwbfoCharacterStore::item_display_name,

@@ -2017,6 +2017,11 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     const auto brought_gender = gender_from_name(hello.gender);
     const bool brought_look = brought_species && brought_gender && hello.appearance.size() <= 4096 &&
                               hello.appearance.starts_with('{');
+    // The starting gear picked in the creator rides in the appearance
+    // ("starter": items.h take_starter_choice): kept apart, the look alone saved.
+    std::string brought_appearance = hello.appearance;
+    const std::string brought_starter = brought_look ? take_starter_choice(brought_appearance) : std::string{};
+    bool made_now = false;  // created on this join: its Start quests (offer_starting_quests)
     const auto refuse = [&](const std::string& reason) {
         say(std::format("refused {} from {}: {}", name, from.to_string(), reason));
         send(from, net::Refused{reason});
@@ -2180,7 +2185,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 if (brought_look && (saved->appearance.empty() || saved->appearance == "{}")) {
                     joined.species = *brought_species;
                     joined.gender = *brought_gender;
-                    joined.appearance = hello.appearance;
+                    joined.appearance = brought_appearance;
                 }
                 spawn = world_.clamp(saved->position);
                 where = "returning";
@@ -2196,14 +2201,20 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 if (brought_look) {
                     joined.species = *brought_species;
                     joined.gender = *brought_gender;
-                    joined.appearance = hello.appearance;
+                    joined.appearance = brought_appearance;
                     created.species = species_def(joined.species).id;
                     created.gender = joined.gender == Gender::female ? "female" : "male";
                     created.appearance = joined.appearance;
                 }
                 joined.character = store_->create_character(created).id;
+                made_now = true;
                 if (account != 0) {
                     store_->set_extra(joined.character, "account", std::to_string(account));
+                }
+                // Its starting gear (ensure_starter_kit, below, grants it).
+                if (!brought_starter.empty()) {
+                    store_->set_extra(joined.character, starter_kit_key,
+                                      format_starter_choice(parse_starter_choice(brought_starter)));
                 }
                 // A Game Master (docs/GM.md): asked for when it's made, by an admin only.
                 if (hello.gm && joined.admin) {
@@ -2347,6 +2358,8 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     if (!conquest_ && clients_.back().character != 0) restore_jobs(clients_.back());
     // Levels reached while away (a battle's, a match's): a quest they call.
     if (!conquest_ && clients_.back().character != 0) offer_called_quests(clients_.back());
+    // Just made: Getting Started's and the Legacy's first leads (NewCharacter = yes).
+    if (!conquest_ && made_now && clients_.back().character != 0) offer_starting_quests(clients_.back());
     // The one-time standard ammo grant, said once (the join that gave it).
     if (ammo_granted) notify(clients_.back().entity, standard_ammo_grant_notice());
     return &clients_.back();

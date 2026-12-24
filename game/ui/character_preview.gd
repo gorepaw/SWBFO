@@ -74,7 +74,7 @@ func _init() -> void:
 	glow.light_energy = 0.5
 	glow.light_color = RING
 	add_child(glow)
-	add_child(_plinth())
+	add_child(plinth())
 	_stand = Node3D.new()
 	add_child(_stand)
 	_camera = Camera3D.new()
@@ -175,8 +175,9 @@ func _frame_camera() -> void:
 	_camera.transform = Transform3D(Basis.looking_at(Vector3(0.0, center_y, 0.0) - from, Vector3.UP), from)
 
 
-# Dark steel, a ring of light round its top, the halo under the feet.
-func _plinth() -> Node3D:
+# Dark steel, a ring of light round its top, the halo under the feet; its
+# top PLINTH_TOP over its origin (the creator's stage stands on one too).
+static func plinth() -> Node3D:
 	var plinth := Node3D.new()
 	plinth.name = "Plinth"
 	var base := MeshInstance3D.new()

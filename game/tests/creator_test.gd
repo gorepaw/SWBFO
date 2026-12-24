@@ -1,9 +1,11 @@
 # Headless checks for the character creator: a Twi'lek's every colour is
-# offered (her lekku pattern's among them, named so), and the clothes toggle
-# dresses the stage in a new character's plain clothes and takes them off
-# (none for a species that can't wear them). Pass a path as the first user
-# argument (or SWBFO_SHOTS) to save screenshots of it (<path>_1.png dressed,
-# _2.png not).
+# offered (her lekku pattern's among them, named so); the stage starts in the
+# starting gear picked (a weapon in hand), and the outfit button goes to a
+# new character's plain clothes and to nothing (a Wookiee's own clothes);
+# the starting gear picked goes with the look, as its "starter". Pass a path
+# as the first user argument (or SWBFO_SHOTS) to save screenshots of it
+# (<path>_1.png in starting gear, _2.png in nothing, _3.png step 2 with a
+# launcher and heavy armor).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -69,8 +71,10 @@ func _initialize() -> void:
 	_screen._on_click("tab:2", Vector2.ZERO)
 	_screen.queue_redraw()
 
-	# Dressed by default; the toggle undresses.
-	assert(_screen._clothed and _worn_meshes() >= 2, "not dressed: %d worn meshes" % _worn_meshes())
+	# In the starting gear by default (medium armor), the helmet off on the
+	# Colors tab; a carbine in hand.
+	assert(_screen._outfit == "gear" and _worn_meshes() >= 6, "not in gear: %d worn meshes" % _worn_meshes())
+	assert(_stage.weapon_node != null, "no weapon in hand")
 	print("creator colours: OK (%s)" % ", ".join(labels))
 
 
@@ -84,10 +88,32 @@ func _process(_delta: float) -> bool:
 	_frames += 1
 	if _frames == 6:
 		_save(1)
-		_screen._on_click("clothes", Vector2.ZERO)
+		_screen._on_click("outfit", Vector2.ZERO)
+		assert(_screen._outfit == "clothes" and _worn_meshes() >= 2 and _stage.weapon_node == null,
+				"plain clothes: %d worn meshes" % _worn_meshes())
+		_screen._on_click("outfit", Vector2.ZERO)
 	elif _frames == 8:
-		assert(not _screen._clothed and _worn_meshes() == 0, "still dressed")
+		assert(_screen._outfit == "none" and _worn_meshes() == 0, "still dressed")
 		_save(2)
+		# Step 2: a launcher, heavy armor, a vibroblade; the stage back in gear,
+		# the vibroblade in hand (the last weapon picked).
+		_screen._on_click("phase:1", Vector2.ZERO)
+		_screen._on_click("gear:primary:launcher", Vector2.ZERO)
+		_screen._on_click("gear:armor:heavy", Vector2.ZERO)
+		assert(_screen._outfit == "gear" and _worn_meshes() >= 8, "heavy: %d worn meshes" % _worn_meshes())
+		var helmet := false
+		for m in _stage.worn_node.get_children():
+			helmet = helmet or str(m.name).contains("helmet") or str(m.name).contains("helm")
+		_screen._on_click("gear:sidearm:vibroblade", Vector2.ZERO)
+		var look: Dictionary = _screen._appearance()
+		assert(str(look.get("starter", "")) == "launcher,heavy,vibroblade", "starter: %s" % look.get("starter"))
+		assert(_screen._held == "sidearm", "held: %s" % _screen._held)
+		_screen._on_click("gear:primary:launcher", Vector2.ZERO)
+		_screen.queue_redraw()
+		print("creator gear: OK (helmet mesh seen: %s)" % helmet)
+	elif _frames == 10:
+		_save(3)
+		_screen._on_click("phase:0", Vector2.ZERO)
 		# A Wookiee starts in its own clothes (shirt and skirt), never the
 		# plain human tunic.
 		var species: Array = (ClassDB.instantiate("SwbfoCharacterStore") as Object).get_species_list()

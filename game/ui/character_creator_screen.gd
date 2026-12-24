@@ -1,14 +1,46 @@
-# Character Creator screen: species & gender picker, body & face blend-shape
-# sliders, palette swatches, hair styles, markings, species traits, randomizer,
-# name generator, and 3D turntable drag.
+# Character Creator screen, in two steps. 1, Appearance: species & gender
+# picker, body & face blend-shape sliders, palette swatches, hair styles,
+# markings, species traits, randomizer and name generator. 2, Starting Gear:
+# the primary weapon, armor and sidearm a new character starts with (core
+# starter_primaries, starter_armors, starter_sidearms), sent with the
+# appearance as its "starter" and nothing more: none of it is for good, and
+# the screen says so. The stage wears what's picked (CharacterLooks
+# starter_look, as the world dresses it), plain clothes or nothing, and turns
+# as it's dragged.
 extends "res://ui/bf2_screen.gd"
 
 signal character_created(record: Dictionary)
 signal closed
 
 const CharacterStage = preload("res://rendering/character_stage.gd")
+const CharacterLooks = preload("res://ui/character_looks.gd")
 
 const TABS := ["Body", "Face", "Colors", "Hair", "Traits"]
+const STEPS := ["1  Appearance", "2  Starting Gear"]
+# What the stage wears: the starting gear picked, the plain clothes under it,
+# or nothing.
+const OUTFITS := ["gear", "clothes", "none"]
+const OUTFIT_LABELS := {"gear": "Outfit: Starting Gear", "clothes": "Outfit: Clothes", "none": "Outfit: None"}
+# The starting gear a new character's offered first: a middling kit.
+const DEFAULT_CHOICE := {"primary": "carbine", "armor": "medium", "sidearm": "pistol"}
+# What each starting choice is like, under its name.
+const ROLES := {
+	"carbine": "An all-round blaster for middle range.",
+	"rifle": "Steady and accurate at longer range.",
+	"scattergun": "Devastating up close, weak further off.",
+	"sniper": "Picks foes off from far away, a shot at a time.",
+	"launcher": "Rockets that home on vehicles; slow to reload.",
+	"melee": "A two-handed lance, for fighting up close.",
+	"unarmored": "The quickest feet and the most stamina, and +%d credits to spend instead.",
+	"light": "Some protection, and quick on your feet.",
+	"medium": "Balanced protection and pace.",
+	"heavy": "The most protection, at a slower pace.",
+	"pistol": "A quick blaster to draw when your primary's busy.",
+	"vibroblade": "A one-handed blade for close quarters.",
+}
+const NOTICE := "This only picks the gear you start with. None of it is permanent: any character can use any " \
+		+ "weapon or armor, and you'll find, buy and craft more as you play."
+const RING := Color(0.35, 0.65, 1.0)  # (the plinth's, character_preview.gd)
 
 const NAME_PREFIXES := {
 	"human": ["Jarek", "Kael", "Mira", "Tarin", "Vex", "Sera", "Corin", "Dax"],
@@ -49,8 +81,13 @@ var _camera_face := false
 var gm_allowed := false
 var _gm := false
 var _turntable_dragging := false
-var _clothed := true                 # the plain clothes a new character starts in, on the stage
+var _phase := 0                      # STEPS: 0 appearance, 1 starting gear
+var _outfit := "gear"                # OUTFITS: what the stage wears
+var _choice: Dictionary = {}         # the starting gear picked: {primary, armor, sidearm} option ids
+var _held := "primary"               # the weapon in hand on the stage: the last one picked
+var _worn_key := ""                  # what the stage last put on (not again for the same)
 var _clothes: Dictionary = {}        # item id -> model path ("{g}" for the gender)
+var _defs: Dictionary = {}           # item id -> catalog entry (names of the starting gear)
 
 # What a new character starts in (core: starter_clothes): the slot each covers.
 const PLAIN_CLOTHES := {"cloth_shirt_tunic": "chest", "cloth_pants_cargo": "leggings", "cloth_boots_leather": "boots"}
@@ -75,6 +112,10 @@ func open(store: Object, stage: CharacterStage) -> void:
 	_error_msg = ""
 	_camera_face = false
 	_gm = false
+	_phase = 0
+	_outfit = "gear"
+	_choice = DEFAULT_CHOICE.duplicate()
+	_held = "primary"
 	_load_clothes()
 	_reload_species()
 	visible = true
@@ -88,6 +129,7 @@ func is_face_camera() -> bool:
 
 func _load_clothes() -> void:
 	_clothes.clear()
+	_defs.clear()
 	if _store == null:
 		return
 	var catalog: Array = _store.get_catalog()
@@ -96,6 +138,7 @@ func _load_clothes() -> void:
 		catalog = _store.get_catalog()
 	for def: Dictionary in catalog:
 		var id := str(def.get("id", ""))
+		_defs[id] = def
 		var starter := PLAIN_CLOTHES.has(id)
 		for sp: String in SPECIES_CLOTHES:
 			starter = starter or (SPECIES_CLOTHES[sp] as Dictionary).has(id)
@@ -118,9 +161,38 @@ func _wearable_clothes() -> Array:
 	return out
 
 
-func _apply_clothes() -> void:
-	if _stage != null:
-		_stage.set_worn_models(_wearable_clothes() if _clothed else [], "")
+# The helmet's off while the face is made (it hides the face and the hair).
+func _hide_helmet() -> bool:
+	return _camera_face or (_phase == 0 and _tab in [1, 2, 3])
+
+
+# The stage in the outfit chosen: the starting gear (as the world dresses a
+# new character in it, holding the weapon last picked), the plain clothes or
+# nothing. Nothing done when it's in that already.
+func _apply_outfit() -> void:
+	if _stage == null:
+		return
+	var worn: Array = []
+	var weapon := ""
+	var anim_set := "rifle"
+	if _outfit == "gear":
+		var look := CharacterLooks.starter_look(_store, str(_current_species().get("id", "human")), _gender,
+				_choice, _held, _hide_helmet())
+		if look.is_empty():
+			worn = _wearable_clothes()
+		else:
+			worn = Array(str(look["worn"]).split(",", false))
+			if not _camera_face:  # (no gun across the face)
+				weapon = str(look["weapon"])
+				anim_set = str(look["anim_set"])
+	elif _outfit == "clothes":
+		worn = _wearable_clothes()
+	var key := "|".join([",".join(PackedStringArray(worn)), weapon, anim_set])
+	if key == _worn_key:
+		return
+	_worn_key = key
+	_stage.set_worn_models(worn, weapon, anim_set)
+	_apply_to_stage()  # (the body's shape on what's put on)
 
 
 func _current_species() -> Dictionary:
@@ -135,6 +207,7 @@ func _reload_species() -> void:
 	_allow_bald = bool(meta.get("allow_bald", true))
 	_hairs = meta.get("hairs", [])
 	_hair_idx = -1 if _allow_bald or _hairs.is_empty() else 0
+	_worn_key = ""  # (a new body wears nothing yet)
 	_sliders.clear()
 	_sliders["height"] = 0.5
 	_colors.clear()
@@ -183,7 +256,7 @@ func _reload_species() -> void:
 	for d: Dictionary in _discrete_vars:
 		d["max_count"] = _choice_count(str(d["variable"]))
 	_discrete_vars = _discrete_vars.filter(func(d: Dictionary) -> bool: return int(d["max_count"]) > 1)
-	_apply_clothes()
+	_apply_outfit()
 	_apply_to_stage()
 
 
@@ -296,48 +369,42 @@ func _apply_to_stage() -> void:
 
 func _paint() -> void:
 	var sp := _current_species()
+	var main_label := "Create" if _phase == 1 else "Next: Starting Gear"
+	var main_w := maxf(148.0, art.text_width("gamefont_small", main_label, 1.0) + 28.0)
 	# The bottom bar's buttons from either end, with Game Master's, need 1032
 	# units across (a 4:3 window is 800): narrower, the screen shrinks to fit.
-	fit_width(1032 - 2.0 * FIT_MARGIN)
-	# Left panel: Species & Gender
+	fit_width(1032 + (main_w - 148.0) - 2.0 * FIT_MARGIN)
 	var left := Rect2(18 * u, 18 * u, 230 * u, 500 * u)
-	frame(left)
-	text("gamefont_medium", "Species", left.position + Vector2(18, 16) * u, "Left", ACCENT)
-	for i in _species_list.size():
-		var s: Dictionary = _species_list[i]
-		button(Rect2(left.position + Vector2(18, 50 + i * 36) * u, Vector2(194, 30) * u),
-				str(s["name"]), "sp:%d" % i, i == _species_idx)
-	var gy := left.position.y + 426 * u
-	text("gamefont_small", "Gender", Vector2(left.position.x + 18 * u, gy), "Left", ACCENT)
-	button(Rect2(left.position.x + 18 * u, gy + 24 * u, 92 * u, 30 * u), "Male", "gender:male", _gender == "male")
-	button(Rect2(left.position.x + 120 * u, gy + 24 * u, 92 * u, 30 * u), "Female", "gender:female", _gender == "female")
-
-	# Top, between the panels: the camera and clothes toggles.
-	var mid := (left.end.x + size.x - 368 * u) * 0.5
-	button(Rect2(mid - 145 * u, 18 * u, 140 * u, 30 * u),
-			"View: Face" if _camera_face else "View: Full", "cam_toggle", _camera_face)
-	var can_dress := not _wearable_clothes().is_empty()
-	button(Rect2(mid + 5 * u, 18 * u, 140 * u, 30 * u),
-			("Clothes: On" if _clothed else "Clothes: Off") if can_dress else "No Clothes",
-			"clothes", _clothed and can_dress, false, can_dress)
-
-	# Right panel: Customization tabs
 	var right := Rect2(size.x - 368 * u, 18 * u, 350 * u, 500 * u)
-	frame(right)
-	for i in TABS.size():
-		button(Rect2(right.position + Vector2(12 + i * 65, 16) * u, Vector2(61, 28) * u),
-				TABS[i], "tab:%d" % i, i == _tab)
 
-	var cx := right.position.x + 18 * u
-	var cy := right.position.y + 58 * u
-	match _tab:
-		0: _paint_sliders(cx, cy, right.size.x - 36 * u, ["body"])
-		1: _paint_sliders(cx, cy, right.size.x - 36 * u, ["face", "eyes_nose", "trunk", "ears_chin_mouth"])
-		2: _paint_colors(cx, cy, right.size.x - 36 * u)
-		3: _paint_hair(cx, cy, right.size.x - 36 * u)
-		4: _paint_traits(cx, cy, right.size.x - 36 * u, sp)
+	# Top, between the panels: the two steps, then the camera and the outfit.
+	var mid := (left.end.x + right.position.x) * 0.5
+	for i in STEPS.size():
+		button(Rect2(mid + (-175 + i * 180) * u, 18 * u, 170 * u, 32 * u), STEPS[i], "phase:%d" % i, i == _phase)
+	button(Rect2(mid - 175 * u, 56 * u, 170 * u, 26 * u),
+			"View: Face" if _camera_face else "View: Full Body", "cam_toggle", _camera_face)
+	button(Rect2(mid + 5 * u, 56 * u, 170 * u, 26 * u), OUTFIT_LABELS[_outfit], "outfit", _outfit == "gear")
+	text("gamefont_tiny", "Drag to turn", Vector2(mid, size.y - 98 * u), "Center", DIM)
 
-	# Bottom bar: Name, Randomize, Create, Back
+	if _phase == 1:
+		_paint_summary(left)
+		_paint_gear(right)
+	else:
+		_paint_species(left)
+		frame(right)
+		for i in TABS.size():
+			button(Rect2(right.position + Vector2(12 + i * 65, 16) * u, Vector2(61, 28) * u),
+					TABS[i], "tab:%d" % i, i == _tab)
+		var cx := right.position.x + 18 * u
+		var cy := right.position.y + 58 * u
+		match _tab:
+			0: _paint_sliders(cx, cy, right.size.x - 36 * u, ["body"])
+			1: _paint_sliders(cx, cy, right.size.x - 36 * u, ["face", "eyes_nose", "trunk", "ears_chin_mouth"])
+			2: _paint_colors(cx, cy, right.size.x - 36 * u)
+			3: _paint_hair(cx, cy, right.size.x - 36 * u)
+			4: _paint_traits(cx, cy, right.size.x - 36 * u, sp)
+
+	# Bottom bar: Name, Randomize, Next (or Create), Back
 	var bar := Rect2(18 * u, size.y - 72 * u, size.x - 36 * u, 56 * u)
 	frame(bar)
 	text("gamefont_small", "Name:", bar.position + Vector2(16, 19) * u, "Left", ACCENT)
@@ -358,10 +425,142 @@ func _paint() -> void:
 	elif _gm:
 		text("gamefont_tiny", "Can't die, buys from vendors for free, marked GM",
 				Vector2(bar.position.x + msg_x * u, bar.position.y + 21 * u), "Left", ACCENT)
-	button(Rect2(Vector2(bar.end.x - 280 * u, bar.position.y + 12 * u), Vector2(148, 32) * u),
-			"Create", "create")
+	button(Rect2(Vector2(bar.end.x - (132 + main_w) * u, bar.position.y + 12 * u), Vector2(main_w, 32) * u),
+			main_label, "create" if _phase == 1 else "phase:1")
 	button(Rect2(Vector2(bar.end.x - 122 * u, bar.position.y + 12 * u), Vector2(106, 32) * u),
 			art.localize("common.back"), "back")
+
+
+# Step 1's left panel: species and gender.
+func _paint_species(left: Rect2) -> void:
+	frame(left)
+	text("gamefont_medium", "Species", left.position + Vector2(18, 16) * u, "Left", ACCENT)
+	for i in _species_list.size():
+		var s: Dictionary = _species_list[i]
+		button(Rect2(left.position + Vector2(18, 50 + i * 36) * u, Vector2(194, 30) * u),
+				str(s["name"]), "sp:%d" % i, i == _species_idx)
+	var gy := left.position.y + 426 * u
+	text("gamefont_small", "Gender", Vector2(left.position.x + 18 * u, gy), "Left", ACCENT)
+	button(Rect2(left.position.x + 18 * u, gy + 24 * u, 92 * u, 30 * u), "Male", "gender:male", _gender == "male")
+	button(Rect2(left.position.x + 120 * u, gy + 24 * u, 92 * u, 30 * u), "Female", "gender:female", _gender == "female")
+
+
+# Step 2's left panel: everything a new character starts with, the choices
+# and what everyone gets (core ensure_starter_kit).
+func _paint_summary(r: Rect2) -> void:
+	frame(r)
+	var x := r.position.x + 18 * u
+	var w := r.size.x - 36 * u
+	var y := r.position.y + 16 * u
+	text("gamefont_medium", "You Start With", Vector2(x, y), "Left", ACCENT)
+	y += 34 * u
+	var opts := CharacterLooks.starter_options()
+	var armor := CharacterLooks.find_option("armor", str(_choice.get("armor", "")))
+	var bonus := int(opts.get("unarmored_credits", 0)) if (armor.get("pieces", []) as Array).is_empty() else 0
+	var rows: Array = [
+		["Primary Weapon", _option_item_name("primary")],
+		["Sidearm", _option_item_name("sidearm")],
+		["Armor", _armor_name(armor) if bonus == 0 else "None, just plain clothes"],
+	]
+	for id: String in opts.get("extras", PackedStringArray()):
+		var def: Dictionary = _defs.get(id, {})
+		rows.append(["Deflector Shield" if str(def.get("kind", "")) == "deflector_shield" else "Grenade",
+				str(def.get("name", id))])
+	rows.append(["Ammunition", "%s standard rounds" % _thousands(int(opts.get("ammo", 0)))])
+	rows.append(["Credits", _thousands(int(opts.get("credits", 0)) + bonus)
+			+ (" (+%s unarmored)" % _thousands(bonus) if bonus > 0 else "")])
+	rows.append(["Faction Points", _thousands(int(opts.get("faction_points", 0)))])
+	for row: Array in rows:
+		text("gamefont_tiny", str(row[0]), Vector2(x, y), "Left", DIM)
+		y += 14 * u
+		y = wrapped_text("gamefont_small", str(row[1]), Vector2(x, y), w, TEXT) + 7 * u
+	y += 6 * u
+	wrapped_text("gamefont_tiny", "Change any of it whenever you like. Weapons and armor are bought, crafted and "
+			+ "looted all over the galaxy, and anyone can use any of them.", Vector2(x, y), w, RING)
+
+
+# Step 2's right panel: the notice, then the three choices.
+func _paint_gear(r: Rect2) -> void:
+	frame(r)
+	var x := r.position.x + 18 * u
+	var w := r.size.x - 36 * u
+	var y := r.position.y + 16 * u
+	var lines := wrap_lines("gamefont_small", NOTICE, w - 20 * u)
+	var lh: float = art.line_height("gamefont_small", u) + 2.0 * u
+	var box := Rect2(x, y, w, lines.size() * lh + 14 * u)
+	draw_rect(box, ui(Color(0.08, 0.2, 0.36, 0.6)))
+	draw_rect(box, ui(RING), false, maxf(1.0, u))
+	var ly := y + 7 * u
+	for l in lines:
+		text("gamefont_small", l, Vector2(x + 10 * u, ly), "Left", TEXT)
+		ly += lh
+	y = box.end.y + 14 * u
+	y = _paint_choice(x, y, w, "primary", "Primary Weapon", 2)
+	y = _paint_choice(x, y, w, "armor", "Armor", 4)
+	_paint_choice(x, y, w, "sidearm", "Sidearm", 2)
+
+
+# One choice's buttons, `cols` across, and the one picked's name and what
+# it's like. Returns the y below.
+func _paint_choice(x: float, y: float, w: float, kind: String, title: String, cols: int) -> float:
+	text("gamefont_small", title, Vector2(x, y), "Left", ACCENT)
+	y += 20 * u
+	var opts: Array = CharacterLooks.starter_options().get(kind, [])
+	var gap := 5 * u
+	var bw := (w - gap * (cols - 1)) / cols
+	for i in opts.size():
+		var o: Dictionary = opts[i]
+		var label := str(o["label"]).trim_suffix(" Armor") if kind == "armor" else str(o["label"])
+		button(Rect2(x + (i % cols) * (bw + gap), y + (i / cols) * (26 * u + gap), bw, 26 * u), label,
+				"gear:%s:%s" % [kind, o["id"]], str(_choice.get(kind, "")) == str(o["id"]))
+	y += ceili(float(opts.size()) / cols) * (26 * u + gap) + 2 * u
+	var picked := str(_choice.get(kind, ""))
+	var name := _option_item_name(kind)
+	if kind == "armor":
+		var armor := CharacterLooks.find_option("armor", picked)
+		name = _armor_name(armor) if not (armor.get("pieces", []) as Array).is_empty() else "No Armor"
+	text("gamefont_small", fit_text("gamefont_small", name, w), Vector2(x, y), "Left", TEXT)
+	y += 18 * u
+	var role := str(ROLES.get(picked, ""))
+	if role.contains("%d"):
+		role = role % int(CharacterLooks.starter_options().get("unarmored_credits", 0))
+	# A Wookiee or an Ithorian shows their own species' set of its weight
+	# (docs/ARMOR.md, Species sets): said, as the stage shows it.
+	var sp_name := str(_current_species().get("name", ""))
+	if kind == "armor" and picked != "unarmored" and SPECIES_CLOTHES.has(str(_current_species().get("id", ""))):
+		role += " On a %s, it looks like their own %s armor." % [sp_name, picked]
+	return wrapped_text("gamefont_tiny", role, Vector2(x, y), w, DIM) + 12 * u
+
+
+# The item a weapon choice gives (its catalog name).
+func _option_item_name(kind: String) -> String:
+	var pieces: Array = CharacterLooks.find_option(kind, str(_choice.get(kind, ""))).get("pieces", [])
+	if pieces.is_empty():
+		return ""
+	var item := str((pieces[0] as Dictionary)["item"])
+	return str((_defs.get(item, {}) as Dictionary).get("name", item))
+
+
+# An armor choice's set, by its chest's name ("Padded Chestplate": "Padded
+# Armor").
+func _armor_name(option: Dictionary) -> String:
+	for piece: Dictionary in option.get("pieces", []):
+		if str(piece["slot"]) == "chest":
+			var n := str((_defs.get(str(piece["item"]), {}) as Dictionary).get("name", ""))
+			for tail: String in [" Chest Plate", " Chestplate", " Chest"]:
+				n = n.trim_suffix(tail)
+			if n != "":
+				return n + " Armor"
+	return str(option.get("label", ""))
+
+
+static func _thousands(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return ("-" if n < 0 else "") + s + out
 
 
 func _paint_sliders(x: float, y: float, w: float, groups: Array) -> void:
@@ -393,8 +592,12 @@ func _paint_sliders(x: float, y: float, w: float, groups: Array) -> void:
 		text("gamefont_small", cname.replace("_", " ").capitalize(), Vector2(x, sy), "Left", TEXT)
 		var track := Rect2(Vector2(x, sy + 20 * u), Vector2(w - 48 * u, 10 * u))
 		draw_rect(track, ui(Color(0.02, 0.03, 0.06, 0.9)))
-		draw_rect(Rect2(track.position, Vector2(track.size.x * val, track.size.y)), ui(Color(0.35, 0.65, 1.0)))
+		draw_rect(Rect2(track.position, Vector2(track.size.x * val, track.size.y)), ui(RING))
 		draw_rect(track, ui(Color(0.55, 0.6, 0.7)), false, maxf(1.0, u))
+		var knob := Rect2(track.position.x + track.size.x * val - 4 * u, track.position.y - 4 * u, 8 * u,
+				track.size.y + 8 * u)
+		draw_rect(knob, ui(Color(0.88, 0.92, 1.0)))
+		draw_rect(knob, ui(Color(0.08, 0.12, 0.2)), false, maxf(1.0, u))
 		text("gamefont_small", "%d%%" % roundi(val * 100.0), Vector2(track.end.x + 8 * u, sy + 16 * u), "Left", DIM)
 		region(Rect2(track.position - Vector2(6, 8) * u, track.size + Vector2(12, 16) * u), "cslider:" + cname)
 	if pages > 1:
@@ -430,8 +633,9 @@ func _paint_colors(x: float, y: float, w: float) -> void:
 		for idx in count:
 			var r := Rect2(Vector2(x + (idx % COLS) * cell, cy + (idx / COLS) * 20 * u), Vector2(cell - 3 * u, 16 * u))
 			draw_rect(r, Color8(pal[idx * 3], pal[idx * 3 + 1], pal[idx * 3 + 2]))
+			draw_rect(r, Color(0, 0, 0, 0.45), false, maxf(1.0, u * 0.5))
 			if idx == cur:
-				draw_rect(r, ui(ACCENT), false, maxf(2.0, u))
+				draw_rect(r.grow(1.5 * u), ui(ACCENT), false, maxf(2.0, u * 1.5))
 			region(r, "color:%s:%d" % [vname, idx])
 		cy += (ceili(float(count) / COLS) * 20 + 10) * u
 	if pages.size() > 1:
@@ -530,16 +734,27 @@ func _on_click(id: String, at: Vector2) -> void:
 		_apply_to_stage()
 	elif id.begins_with("tab:"):
 		_tab = int(id.substr(4))
+		_apply_outfit()  # (the helmet off for the face)
+	elif id.begins_with("phase:"):
+		_phase = clampi(int(id.substr(6)), 0, STEPS.size() - 1)
+		_apply_outfit()
+	elif id == "outfit":
+		_outfit = OUTFITS[(OUTFITS.find(_outfit) + 1) % OUTFITS.size()]
+		_apply_outfit()
+	elif id.begins_with("gear:"):
+		var parts := id.split(":")
+		_choice[parts[1]] = parts[2]
+		if parts[1] != "armor":
+			_held = parts[1]  # (in hand, to see)
+		_outfit = "gear"
+		_apply_outfit()
 	elif id == "cam_toggle":
 		_camera_face = not _camera_face
+		_apply_outfit()
 	elif id.begins_with("page:"):
 		_face_page = maxi(0, _face_page + int(id.substr(5)))
 	elif id.begins_with("cpage:"):
 		_color_page = maxi(0, _color_page + int(id.substr(6)))
-	elif id == "clothes":
-		_clothed = not _clothed
-		_apply_clothes()
-		_apply_to_stage()
 	elif id.begins_with("cslider:"):
 		_on_drag(id, at)
 	elif id.begins_with("color:"):
@@ -629,19 +844,8 @@ func _submit() -> void:
 	if _store == null:
 		return
 	var sp := _current_species()
-	var compact_sliders := {}
-	for k: String in _sliders:
-		var v := float(_sliders[k])
-		if absf(v - 0.5) > 0.005:
-			compact_sliders[k] = snappedf(v, 0.001)
-	var appearance := {
-		"height": snappedf(float(_sliders.get("height", 0.5)), 0.001),
-		"sliders": compact_sliders,
-		"colors": _colors,
-		"hair": str(_hairs[_hair_idx]["id"]) if _hair_idx >= 0 and _hair_idx < _hairs.size() else "",
-	}
 	var rec: Dictionary = _store.create_character(trimmed, str(sp["id"]), _gender,
-			JSON.stringify(appearance), "Mos Eisley", Vector3(-3480.0, 5.0, -4794.0), 0.0)
+			JSON.stringify(_appearance()), "Mos Eisley", Vector3(-3480.0, 5.0, -4794.0), 0.0)
 	if rec.is_empty():
 		_error_msg = _store.get_last_error()
 		return
@@ -650,6 +854,24 @@ func _submit() -> void:
 		rec["gm"] = true
 	visible = false
 	character_created.emit(rec)
+
+
+# The new character as the server's to make it: its look, and the starting
+# gear picked ("starter": the server takes it out, gives the gear and keeps
+# none of it in the look; core take_starter_choice).
+func _appearance() -> Dictionary:
+	var compact_sliders := {}
+	for k: String in _sliders:
+		var v := float(_sliders[k])
+		if absf(v - 0.5) > 0.005:
+			compact_sliders[k] = snappedf(v, 0.001)
+	return {
+		"height": snappedf(float(_sliders.get("height", 0.5)), 0.001),
+		"sliders": compact_sliders,
+		"colors": _colors,
+		"hair": str(_hairs[_hair_idx]["id"]) if _hair_idx >= 0 and _hair_idx < _hairs.size() else "",
+		"starter": CharacterLooks.format_choice(_choice),
+	}
 
 
 func _random_name() -> String:

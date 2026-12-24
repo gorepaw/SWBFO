@@ -49,6 +49,128 @@ double battlefront_score(const swbfo::core::WeaponDef& w, const swbfo::core::Wea
 using namespace swbfo::core;
 using swbfo::test::near;
 
+// The creator's starting gear (2026-12-24): every option's pieces are real
+// basics in their slots, the armor weights are their sets' classes, the
+// launcher isn't the clone PLX-1, Composite is no basic any more (Bounty
+// Hunter is the heavy set), and ensure_starter_kit grants what was picked.
+void test_starter_choices() {
+    std::filesystem::path root = std::filesystem::current_path();
+    while (!root.empty() && !std::filesystem::exists(root / "game" / "items" / "swg_catalog.ini") &&
+           root.parent_path() != root) {
+        root = root.parent_path();
+    }
+    ItemCatalog real;
+    real.load(root / "game" / "items" / "swg_catalog.ini");
+    CHECK(starter_primaries().size() == 6 && starter_armors().size() == 4 && starter_sidearms().size() == 2);
+    for (const auto* options : {&starter_primaries(), &starter_armors(), &starter_sidearms()}) {
+        for (const StarterOption& o : *options) {
+            for (const StarterPiece& piece : o.pieces) {
+                const ItemDef* def = real.find(piece.item);
+                CHECK(def != nullptr);
+                if (def == nullptr) continue;
+                CHECK(def->slot == piece.slot && def->faction == "neutral");
+                // A basic, but for the old starter's carbine and pistol (the E-11,
+                // the DH-17) and the scattergun and lance (the basics are a poison
+                // spray and a staff).
+                if (piece.item != "wp_rifle_e11" && piece.item != "wp_pistol_dh17" && piece.item != "wp_rifle_sg82" &&
+                    piece.item != "wp_melee_vibrolance") {
+                    CHECK(def->basic);
+                }
+                if (def->kind == ItemKind::armor) {
+                    CHECK(def->armor_class == o.id);
+                } else {
+                    CHECK(def->kind == ItemKind::weapon);
+                }
+            }
+        }
+    }
+    const auto option = [](const std::vector<StarterOption>& options, std::string_view id) {
+        return std::find_if(options.begin(), options.end(), [&](const StarterOption& o) { return o.id == id; });
+    };
+    CHECK(option(starter_armors(), "unarmored")->pieces.empty() && option(starter_armors(), "heavy")->pieces.size() == 8);
+    const ItemDef* launcher = real.find(option(starter_primaries(), "launcher")->pieces.front().item);
+    CHECK(launcher && launcher->bf2_base != "rep_weap_inf_rocket_launcher" &&
+          launcher->archetype == WeaponArchetype::heavy_launcher && launcher->basic);
+    const ItemDef* plx = real.find("wp_heavy_rocket_launcher");
+    CHECK(plx && !plx->basic && plx->faction == "republic");
+    const ItemDef* melee = real.find(option(starter_primaries(), "melee")->pieces.front().item);
+    CHECK(melee && melee->archetype == WeaponArchetype::melee_2h);
+    for (const char* slot : {"helmet", "chest", "leggings", "boots", "gloves", "biceps", "bracers"}) {
+        const ItemDef* comp = real.find(std::string("armor_composite_") + slot);
+        const ItemDef* bh = real.find(std::string("armor_bounty_hunter_") + slot);
+        CHECK(comp && !comp->basic && comp->armor_class == "heavy");
+        CHECK(bh && bh->basic && bh->armor_class == "heavy");
+    }
+
+    // The text: parsed part by part, unknown parts kept at their defaults.
+    StarterChoice none = parse_starter_choice("");
+    CHECK(!none.chosen && none.primary == "carbine" && none.armor == "unarmored" && none.sidearm == "pistol");
+    StarterChoice picked = parse_starter_choice("Launcher, heavy,vibroblade");
+    CHECK(picked.chosen && picked.primary == "launcher" && picked.armor == "heavy" && picked.sidearm == "vibroblade");
+    CHECK(format_starter_choice(picked) == "launcher,heavy,vibroblade");
+    StarterChoice odd = parse_starter_choice("lightsaber,medium");
+    CHECK(odd.chosen && odd.primary == "carbine" && odd.armor == "medium" && odd.sidearm == "pistol");
+    // Out of the appearance JSON, wherever the creator put it.
+    std::string look = R"({"height":0.5,"starter":"sniper,light,pistol","hair":"x"})";
+    CHECK(take_starter_choice(look) == "sniper,light,pistol" && look == R"({"height":0.5,"hair":"x"})");
+    look = R"({"height":0.5,"starter":"melee,medium,vibroblade"})";
+    CHECK(take_starter_choice(look) == "melee,medium,vibroblade" && look == R"({"height":0.5})");
+    look = R"({"starter":"rifle,unarmored,pistol"})";
+    CHECK(take_starter_choice(look) == "rifle,unarmored,pistol" && look == "{}");
+    look = R"({"height":0.5})";
+    CHECK(take_starter_choice(look).empty() && look == R"({"height":0.5})");
+    look = R"({"starter":"rifle\",x"})";  // (anything else in it: not ours, left alone)
+    CHECK(take_starter_choice(look).empty());
+
+    // The kit itself.
+    MemoryCharacterStore store;
+    const auto held = [&](PersistentId id, std::string_view slot) {
+        const auto los = store.list_loadouts(id);
+        if (los.empty()) return std::string();
+        uint64_t item = 0;
+        if (slot == "primary") item = los[0].primary_id;
+        else if (slot == "sidearm") item = los[0].sidearm_id;
+        else if (los[0].gear_ids.contains(std::string(slot))) item = los[0].gear_ids.at(std::string(slot));
+        for (const ItemInstance& i : store.list_items(id)) {
+            if (i.id == item) return i.def_id;
+        }
+        return std::string();
+    };
+    const auto tank = store.create_character({0, "Tank", {0, 0, 0}, 0, "human", "female"});
+    store.set_extra(tank.id, starter_kit_key, "launcher,heavy,vibroblade");
+    ensure_starter_kit(store, tank.id);
+    CHECK(held(tank.id, "primary") == "wp_heavy_shoulder_launcher" && held(tank.id, "sidearm") == "wp_melee_vibroblade");
+    CHECK(held(tank.id, "chest") == "armor_bounty_hunter_chest" && held(tank.id, "helmet") == "armor_bounty_hunter_helmet" &&
+          held(tank.id, "belt") == "armor_bounty_hunter_belt" && held(tank.id, "boots") == "armor_bounty_hunter_boots");
+    CHECK(held(tank.id, "deflector_shield") == "psg_mark1" && held(tank.id, "ammo_standard") == standard_ammo_item);
+    // Carried: the plain clothes and the spare jacket, beside the armor.
+    const auto tank_items = store.list_items(tank.id);
+    for (const char* id : {"cloth_shirt_tunic", "cloth_pants_cargo", "cloth_boots_leather", "cloth_jacket_rebel"}) {
+        CHECK(std::any_of(tank_items.begin(), tank_items.end(), [&](const ItemInstance& i) { return i.def_id == id; }));
+    }
+    CHECK(tank_items.size() == 9 + 8 && store.find(tank.id)->credits == 500);
+    // Unarmored, picked: plain clothes and the extra credits.
+    const auto runner = store.create_character({0, "Runner", {0, 0, 0}, 0, "human", "male"});
+    store.set_extra(runner.id, starter_kit_key, "sniper,unarmored,pistol");
+    ensure_starter_kit(store, runner.id);
+    CHECK(held(runner.id, "primary") == "wp_rifle_dlt20a" && held(runner.id, "chest") == "cloth_shirt_tunic" &&
+          held(runner.id, "sidearm") == "wp_pistol_dh17");
+    CHECK(store.find(runner.id)->credits == 500 + starter_unarmored_credits);
+    // A Wookiee in light armor: the bone pieces worn (its species' set shows), its own clothes carried.
+    const auto wookiee = store.create_character({0, "Kashyyk", {0, 0, 0}, 0, "wookiee", "male"});
+    store.set_extra(wookiee.id, starter_kit_key, "melee,light,pistol");
+    ensure_starter_kit(store, wookiee.id);
+    CHECK(held(wookiee.id, "primary") == "wp_melee_vibrolance" && held(wookiee.id, "chest") == "armor_bone_chest" &&
+          held(wookiee.id, "leggings") == "armor_bone_leggings");
+    const auto wk_items = store.list_items(wookiee.id);
+    CHECK(std::any_of(wk_items.begin(), wk_items.end(), [](const ItemInstance& i) { return i.def_id == "cloth_shirt_wke_s01"; }));
+    // No choice (an older client, a test): the old kit, no extra credits.
+    const auto plain = store.create_character({0, "Plain", {0, 0, 0}, 0, "human", "male"});
+    ensure_starter_kit(store, plain.id);
+    CHECK(held(plain.id, "primary") == "wp_rifle_e11" && held(plain.id, "chest") == "cloth_shirt_tunic" &&
+          store.find(plain.id)->credits == 500);
+}
+
 int main() {
     const std::filesystem::path ini_path = std::filesystem::temp_directory_path() / "swbfo_items_test_catalog.ini";
     {
@@ -1456,6 +1578,8 @@ int main() {
         CHECK(refused(cloth + "GarbLine = force\n[blueprint]\nDrop = yes\nTown = mos_eisley\nItems = t_cloth\n"));
         CHECK(!refused(cloth + "GarbLine = force\n[blueprint]\nId = bp_t\nDrop = yes\nItems = t_cloth\n"));
     }
+
+    test_starter_choices();
 
     return swbfo::test::finish("items_test");
 }

@@ -101,7 +101,7 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
 ## Character customization
 
 - **Every character is a Galaxies model.** Players and AI soldiers alike use Galaxies species bodies and armor, animated with Battlefront II's shooter animations.
-- Galaxies-style character creation: species, body shape sliders (blend shapes), hue/palette choices for skin, hair, and markings.
+- Galaxies-style character creation: species, body shape sliders (blend shapes), hue/palette choices for skin, hair, and markings. See Character creation, below.
 - All ten of Galaxies' playable species. Every species wears every armor slot for its statistics, so gearing is the same for all. Where a body can't show some armor, as in Galaxies (Wookiees, Trandoshans, Ithorians), that only affects what shows. Each species has small built-in traits.
 - **Species weapons** (bowcasters, Wookiee and Trandoshan weapons) are locked to their species and are a little stronger than common weapons in return. See [Weapons](WEAPONS.md).
 - Armor and clothing appearance as a separate layer from stats (wear what you like).
@@ -139,3 +139,28 @@ Groups loot as World of Warcraft's group loot does (`core/include/swbfo/core/gro
 - Jedi / Force users: planned in [Player Jedi](JEDI.md) (2026-12-15): a Force profession opened by any two professions at 100 and a quest, Battlefront II's heroes' animations.
 - Death and penalties: cloning, item decay on death, PvP loss rules.
 - Population target per planet and per server.
+
+## Character creation
+
+The creator (`game/ui/character_creator_screen.gd`) has two steps, named at its top.
+
+1. **Appearance:** species and gender, then the Body, Face, Colors, Hair and Traits tabs.
+2. **Starting Gear** (2026-12-24): a primary weapon (carbine, rifle, scattergun, sniper rifle, rocket launcher or two-handed melee), an armor weight (unarmored, light, medium or heavy) and a sidearm (pistol or vibroblade). Each choice shows its item's name and a line on what it's for. A boxed notice says none of it is permanent and it only picks the gear you start with. The left panel lists everything the character will have.
+
+| Choice | Gives |
+|---|---|
+| Carbine / Rifle / Scattergun / Sniper Rifle | E-11 Blaster Carbine / Light Laser Rifle / SG-82 Sonic Scattergun / DLT-20A Longblaster |
+| Rocket Launcher / Melee | Rocket Launcher (the basic) / Vibrolance |
+| Unarmored | Plain clothes and +750 credits |
+| Light / Medium / Heavy | The basic set of that weight: Bone, Padded or Bounty Hunter, worn over the plain clothes |
+| Pistol / Vibroblade | DH-17 Blaster Pistol / Vibroblade |
+
+The creator offers carbine, medium and pistol first.
+
+Every character also gets a C-22 Frag Detonator, a Personal Shield Generator, 2,000 standard rounds, 500 credits and 100 Faction Points, and plain clothes carried if armored. A Wookiee or Ithorian in armor shows their species' own set of that weight.
+
+The stage wears what's picked, holding the weapon last picked, as the world would dress it (`CharacterLooks.starter_look`, through core `resolve_worn_models`). The Outfit button cycles Starting Gear, Clothes and None. The helmet comes off on the Face, Colors and Hair tabs and in the face view. The stage stands on Character Select's plinth under its lights, against a dark blue room.
+
+**How it travels:** the choice rides in the appearance JSON as `"starter":"primary,armor,sidearm"`, so there's no protocol change. On the join that makes the character, the server takes it out of the look (`take_starter_choice`) and keeps it as the `starter_kit` character extra. `ensure_starter_kit` gives the kit from that extra (core `starter_primaries`, `starter_armors`, `starter_sidearms`). A character made before the choice, or by a client that doesn't send one, gets the carbine, the pistol and plain clothes. Load Character dresses a never-played character in the gear they picked.
+
+**Breadcrumbs:** a new character starts with two short quests that lead to the questlines' first givers, steps away from where they land. Playtesting showed people stood in front of the givers without knowing what to do. "Meet Ilsa Marn" (`gs_meet_ilsa`, then Getting Started) is tracked from the start. "The Legacy: Meet Trehla Keelo" (`legacy_0_meet_trehla`, then A Speeder for Me) waits in the log. A quest with `NewCharacter = yes` is given on the join that makes the character (`GameServer::offer_starting_quests`), never again. The hub tracks `gs_meet_ilsa` the first time it appears.

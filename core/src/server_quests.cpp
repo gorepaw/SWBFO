@@ -548,6 +548,18 @@ void GameServer::offer_called_quests(Client& client) {
     }
 }
 
+void GameServer::offer_starting_quests(Client& client) {
+    if (quest_book_ == nullptr || client.character == 0) return;
+    for (const QuestDef& def : quest_book_->quests()) {
+        if (!def.start || !quest_book_->open_to(def, client.quests, &client.reputation) ||
+            !quest_book_->can_accept(def, client.quests, &client.reputation)) {
+            continue;
+        }
+        say(std::format("{} starts with {}", client.name, def.id));
+        apply_quests(client, quest_book_->accept(client.quests, def));
+    }
+}
+
 void GameServer::settle_quest_steps(Client& client) {
     // (Each settled step can start another that's settled already: a few deep at most.)
     if (quest_book_ == nullptr || settle_depth_ >= 8) return;

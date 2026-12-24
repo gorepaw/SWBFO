@@ -362,8 +362,12 @@ private:
     std::map<PersistentId, std::map<std::string, int64_t>> reputation_;
 };
 
-// Grants the standard-issue starter kit and Loadout 0 if the character has no items yet.
+// Grants the standard-issue starter kit and Loadout 0 if the character has no items yet:
+// the starting gear picked in the creator (items.h StarterChoice), kept in
+// the character's extra starter_kit_key when the server made it, else the
+// default kit (a carbine, a pistol, plain clothes).
 void ensure_starter_kit(CharacterStore& store, PersistentId char_id);
+inline constexpr const char* starter_kit_key = "starter_kit";
 
 // A character's max_character_loadouts loadouts, each at its slot_index: a
 // slot never saved is an empty loadout ("Loadout N", empty hands), so every
