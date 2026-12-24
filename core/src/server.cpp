@@ -21,6 +21,13 @@ namespace swbfo::core {
 
 namespace {
 
+// A price with thousands separators (1,000,000 Cr): a faction ship's run to millions.
+std::string grouped_digits(int64_t n) {
+    std::string digits = std::to_string(n < 0 ? -n : n);
+    for (int i = int(digits.size()) - 3; i > 0; i -= 3) digits.insert(size_t(i), ",");
+    return n < 0 ? "-" + digits : digits;
+}
+
 // Professions: a point of armor experience for each 5 damage taken
 // (ASSUMPTION), each 4 in a match (dying a dozen times a battle out-earned
 // every kill: 2026-12-06; both halved again the same day, then doubled
@@ -1696,7 +1703,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     if (!((v.kind == "gear_vendor" && gear_vendor_sells(*def)) ||
                           (v.kind == "garage" && def->kind == ItemKind::vehicle) ||
                           // A flight instructor's starships (docs/SHIPS.md Part 7).
-                          (v.kind == "ship_dealer" && def->kind == ItemKind::ship_chassis && def->cost_credits > 0))) {
+                          (v.kind == "ship_dealer" && ship_dealer_sells(*def)))) {
                         return false;
                     }
                     const Vec3 d = client->state.position - v.position;
@@ -1720,9 +1727,25 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         if (!gm && reputation_tier(rep_val) < def->required_rank) {
                             notify(client->entity,
                                    std::format("Requires {} standing", reputation_tier_name(def->required_rank)));
-                        } else if (gm || client->faction_points >= haggled(*client, def->cost_faction_points)) {
-                            const int64_t fp_cost = gm ? 0 : haggled(*client, def->cost_faction_points);
+                        } else if (const int64_t fp_cost = gm ? 0 : haggled(*client, def->cost_faction_points),
+                                   cr_cost = gm ? 0 : haggled(*client, def->cost_credits);
+                                   client->faction_points < fp_cost || client->credits < cr_cost) {
+                            // A faction chassis costs Credits as well as Faction Points
+                            // (docs/SHIPS.md Part 1): both, or nothing is taken.
+                            const bool fp_short = client->faction_points < fp_cost;
+                            const bool cr_short = client->credits < cr_cost;
+                            const std::string fp_s = grouped_digits(fp_cost), cr_s = grouped_digits(cr_cost);
+                            notify(client->entity,
+                                   fp_short && cr_short
+                                       ? std::format("Not enough Faction Points or credits: {} needs {} FP and {} Cr",
+                                                     def->display_name, fp_s, cr_s)
+                                   : fp_short ? std::format("Not enough Faction Points: {} needs {} FP",
+                                                            def->display_name, fp_s)
+                                              : std::format("Not enough credits: {} needs {} Cr as well as {} FP",
+                                                            def->display_name, cr_s, fp_s));
+                        } else {
                             client->faction_points -= fp_cost;
+                            client->credits -= cr_cost;
                             if (!gm) vendor_trade_xp(*client, fp_cost);
                             store_->update_economy(client->character, client->credits, client->faction_points,
                                                    client->experience, int(client->loadout));
@@ -1733,7 +1756,11 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             client->items = store_->list_items(client->character);
                             ++client->inventory_rev;
                             client->last_sync_tick = 0;
-                            notify(client->entity, std::format("Purchased {} (-{} FP)", def->display_name, fp_cost));
+                            notify(client->entity,
+                                   cr_cost > 0
+                                       ? std::format("Purchased {} (-{} FP, -{} Cr)", def->display_name,
+                                                     grouped_digits(fp_cost), grouped_digits(cr_cost))
+                                       : std::format("Purchased {} (-{} FP)", def->display_name, fp_cost));
                             quest_event(*client, "buy",
                                         quartermaster_buy_detail(normalize_faction(matched_qm->faction), def->id));
                         }

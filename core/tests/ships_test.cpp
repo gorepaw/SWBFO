@@ -407,6 +407,102 @@ void test_ship_loadout_items() {
     std::filesystem::remove_all(dir);
 }
 
+// A faction chassis costs Faction Points and Credits together (docs/SHIPS.md
+// Part 1, the owner 2026-12-24): its quartermaster takes both or nothing, and
+// says which is short; a flight instructor's ship dealer doesn't sell it for
+// Credits alone.
+void test_faction_chassis_costs_both() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_ships_both_costs_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_test_fighter\nName = Test Fighter Chassis\nKind = ship_chassis\n"
+             "Vehicle = all_fly_xwing_sc\nFaction = rebellion\nRole = fighter\nRequiredRank = Friendly\n"
+             "CostFactionPoints = 3000\nCostCredits = 100000\nSellValue = 0\n\n"
+             "[item]\nId = chassis_test_gunship\nName = Test Gunship Chassis\nKind = ship_chassis\n"
+             "Vehicle = all_fly_gunship_sc\nFaction = rebellion\nRole = transport\nRequiredRank = Friendly\n"
+             "CostFactionPoints = 9000\nCostCredits = 1000\nSellValue = 0\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    const ItemDef* fighter = catalog.find("chassis_test_fighter");
+    CHECK(fighter != nullptr && fighter->cost_faction_points == 3000 && fighter->cost_credits == 100000 &&
+          fighter->sell_value == 0);
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(dir / "store.sqlite");
+        store.create("Pilot", {0, 0, 0}, 0.0f);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_quartermasters({{"Rebel Quartermaster", "rebellion", {0, 0, 0}, 6}});
+        server.set_vendors({{"Vargan", "ship_dealer", {0, 0, 0}, 6, ""}});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Pilot"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto owned = [&](const std::string& id) {
+            return std::count_if(client.items().begin(), client.items().end(),
+                                 [&](const ItemInstance& i) { return i.def_id == id; });
+        };
+        const auto notice_has = [&](std::string_view s) {
+            return client.player_status().notice.find(s) != std::string::npos;
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        // Friendly with the Rebellion, and the points for the fighter, but not its credits.
+        server.award_battle_rewards("Pilot", "rebellion", {.faction_points = 3000});
+        run(0.3);
+        const int64_t fp0 = client.player_status().faction_points;
+        const int64_t cr0 = client.player_status().credits;
+        CHECK(fp0 >= 3000 && fp0 < 9000 && cr0 < 100000);
+        client.buy_item("chassis_test_fighter", true);
+        run(0.4);
+        CHECK(owned("chassis_test_fighter") == 0);
+        CHECK(client.player_status().faction_points == fp0 && client.player_status().credits == cr0);
+        CHECK(notice_has("Not enough credits") && notice_has("100,000 Cr"));
+
+        // The credits now, and the gunship's credits, but not its points: refused, nothing taken.
+        server.award_credits(client.entity_id(), 100000);
+        run(0.3);
+        const int64_t cr1 = client.player_status().credits;
+        CHECK(cr1 == cr0 + 100000);
+        client.buy_item("chassis_test_gunship", true);
+        run(0.4);
+        CHECK(owned("chassis_test_gunship") == 0);
+        CHECK(client.player_status().faction_points == fp0 && client.player_status().credits == cr1);
+        CHECK(notice_has("Not enough Faction Points") && notice_has("9,000 FP"));
+
+        // Vargan's ship dealer sells only a chassis with a Credits price alone.
+        client.buy_item("chassis_test_fighter", false);
+        run(0.4);
+        CHECK(owned("chassis_test_fighter") == 0 && client.player_status().credits == cr1);
+
+        // Enough of both: bought, both taken.
+        client.buy_item("chassis_test_fighter", true);
+        run(0.4);
+        CHECK(owned("chassis_test_fighter") == 1);
+        CHECK(client.player_status().faction_points == fp0 - 3000);
+        CHECK(client.player_status().credits == cr1 - 100000);
+        CHECK(notice_has("-3,000 FP, -100,000 Cr"));
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove_all(dir);
+}
+
 // A starport's pads only where a soldier walks to them from it: the nearest
 // open, level spot in a yard walled all round (Theed's spaceport has one,
 // Galaxies -4916 4258; two pilots stood at its wall for good) is passed over
@@ -1142,6 +1238,18 @@ void test_ship_catalog() {
     std::set<std::string> roles;
     int chassis = 0, neutral = 0, parts = 0, extra = 0;
     for (const ItemDef& def : catalog.all()) {
+        if (def.kind == ItemKind::ship_chassis && def.faction != "neutral") {
+            // A faction chassis, the main PvP grind (the owner, 2026-12-24):
+            // Friendly at the least, for at least 3,000 FP and 100,000 Cr,
+            // Exalted ones for 5,000 FP and millions; never sold back; and its
+            // own id (a Clone Wars veteran's once shadowed its line ship's).
+            CHECK(def.required_rank >= RepTier::friendly);
+            CHECK(def.cost_faction_points >= 3000 && def.cost_credits >= 100000);
+            CHECK(def.required_rank < RepTier::exalted ||
+                  (def.cost_faction_points >= 5000 && def.cost_credits >= 2000000));
+            CHECK(def.sell_value == 0);
+            CHECK(catalog.find(def.id) == &def);
+        }
         if (def.kind == ItemKind::ship_chassis && def.faction == "neutral") {
             // Galaxies' own (docs/SHIPS.md Part 7): a Shipwright crafts every
             // one; no quartermaster sells it, and the starters are Vargan's
@@ -1160,9 +1268,10 @@ void test_ship_catalog() {
         } else if (def.kind == ItemKind::ship_chassis &&
                    (galaxies_ship_class(def.vehicle) || veteran_ship_class(def.vehicle))) {
             // Past the line (docs/SHIPS.md Part 7): Galaxies' Civil War ships
-            // and the Clone Wars veterans, from Friendly up, for Faction Points.
+            // and the Clone Wars veterans, from Friendly up, for Faction Points
+            // and Credits.
             ++extra;
-            CHECK(def.cost_faction_points >= 300);
+            CHECK(def.cost_faction_points >= 3000);
             CHECK(def.required_rank >= RepTier::friendly);
             CHECK(galaxies_ship_class(def.vehicle) == (def.faction == "rebellion" || def.faction == "empire"));
             CHECK(!item_takes_grade(def));
@@ -1170,6 +1279,10 @@ void test_ship_catalog() {
             ++chassis;
             CHECK(roles.insert(def.faction + "/" + def.ship_role).second);
             CHECK(def.cost_faction_points > 0);
+            // The line's: fighter Friendly, interceptor and bomber Honored, transport Revered.
+            CHECK(def.required_rank == (def.ship_role == "fighter"     ? RepTier::friendly
+                                        : def.ship_role == "transport" ? RepTier::revered
+                                                                       : RepTier::honored));
         } else if (def.kind == ItemKind::ship_part) {
             ++parts;
             const SchematicDef* sch = crafting.find_schematic("sch_" + def.id);
@@ -2002,6 +2115,7 @@ int main() {
     swbfo::core::test_loadouts_kept_and_sent();
     swbfo::core::test_resolve_from_catalog();
     swbfo::core::test_ship_loadout_items();
+    swbfo::core::test_faction_chassis_costs_both();
     swbfo::core::test_ship_catalog();
     swbfo::core::test_galaxies_ships();
     swbfo::core::test_min_speed();

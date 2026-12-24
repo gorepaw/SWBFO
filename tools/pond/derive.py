@@ -463,7 +463,9 @@ def derive(records, stats=None):
         c = craft.get(x["i"])
         if c and (not c["blueprint"] or c["taught"]):
             s.add("crafted")
-        if price > 0 and xk not in ("junk", "quest", "sabacc_card") and x["i"] not in taught:
+        # (A faction chassis costs Credits as well as Faction Points: a quartermaster's, not a vendor's.)
+        if price > 0 and xk not in ("junk", "quest", "sabacc_card") and x["i"] not in taught and \
+                fnum(first(x, "CostFactionPoints")) <= 0:
             gear_stock.append(x)
             if "gear_vendor" in has_vendor:
                 s.add("vendor")

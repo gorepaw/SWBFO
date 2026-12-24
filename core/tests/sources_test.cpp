@@ -90,7 +90,7 @@ void load(Audit& a) {
         }
         for (const ItemDef::Offer& o : def.offers) a.items[def.id].add("qm:" + o.town, "offer");
         if (gear_vendor_sells(def)) a.items[def.id].add("vendor", def.basic ? "basic" : "gear vendor");
-        if (def.kind == ItemKind::ship_chassis && def.cost_credits > 0) a.items[def.id].add("vendor", "flight instructor");
+        if (ship_dealer_sells(def)) a.items[def.id].add("vendor", "flight instructor");
         // The hub's own rolls.
         if (def.kind == ItemKind::sabacc_card && def.grade && *def.grade != ItemGrade::flawed && def.offers.empty()) {
             a.items[def.id].add("drop:world", "any humanoid (Sabacc roll)");

@@ -58,6 +58,9 @@ func _on_sale(def: Dictionary) -> bool:
 		return false
 	if int(def.get("cost_credits", 0)) <= 0:
 		return false
+	# (Faction Points too: a faction chassis, its quartermaster's: docs/SHIPS.md Part 1.)
+	if int(def.get("cost_fp", 0)) > 0:
+		return false
 	# A flight instructor's starships (docs/SHIPS.md Part 7): chassis alone, and only there.
 	if (vendor_kind == "ship_dealer") != (kind == "ship_chassis"):
 		return false

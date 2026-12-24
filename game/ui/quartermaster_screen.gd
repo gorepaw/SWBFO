@@ -265,6 +265,8 @@ func _build_wares() -> void:
 			w["_rank"] = str(def.get("required_rank", "Neutral"))
 			w["_fp"] = town == ""
 			w["_cost"] = int(def.get("cost_fp", 0)) if town == "" else int(def.get("cost_credits", 0))
+			# Credits as well as the points (a faction chassis: docs/SHIPS.md Part 1).
+			w["_cr"] = int(def.get("cost_credits", 0)) if town == "" else 0
 			w["_group"] = str(w["_name"]).trim_prefix("Blueprint: ")
 			if _tokens():
 				w["_rep"] = 0
@@ -548,7 +550,8 @@ func _paint() -> void:
 		var kind_label := _kind_label(w, teaches)
 		var cost := int(w["_cost"])
 		var fp: bool = w["_fp"]
-		var can := gm or (rank_ok and (faction_points if fp else credits) >= cost)
+		var cr_too := int(w.get("_cr", 0)) if fp else 0  # (Credits on top of the FP)
+		var can := gm or (rank_ok and (faction_points if fp else credits) >= cost and credits >= cr_too)
 		if _tokens():
 			var price: Array = _token_price(w, owned_counts)
 			text("gamefont_tiny", fit_text("gamefont_tiny", "%s  |  %s" % [kind_label, price[0]], 250 * u),
@@ -557,10 +560,15 @@ func _paint() -> void:
 			button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
 					"Take (GM)" if gm else ("Buy +%d Cr" % cost if cost > 0 else "Buy"), "buy_cr:" + did, false, false, can)
 			continue
-		text("gamefont_tiny", "%s  |  Req: %s" % [kind_label, w["_rank"]], Vector2(x + 360 * u, ry + 11 * u), "Left",
-				DIM if rank_ok else Color(1.0, 0.45, 0.35))
-		var btn_label := "Take (GM)" if gm else ("Buy %d %s" % [cost, "FP" if fp else "Cr"]) if rank_ok \
+		var info := "%s  |  Req: %s" % [kind_label, w["_rank"]]
+		if cr_too > 0:
+			info = fit_text("gamefont_tiny", info + "  |  +%s Cr" % _thousands(cr_too), box.end.x - 176 * u - (x + 360 * u))
+		text("gamefont_tiny", info, Vector2(x + 360 * u, ry + 11 * u), "Left",
+				DIM if rank_ok and (gm or credits >= cr_too) else Color(1.0, 0.45, 0.35))
+		var btn_label := "Take (GM)" if gm else ("Buy %s %s" % [_thousands(cost), "FP" if fp else "Cr"]) if rank_ok \
 				else ("Need %s" % w["_rank"])
+		if not gm and rank_ok and credits < cr_too:
+			btn_label = "Need Credits"  # (the points alone don't buy it; the row says how many)
 		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u), btn_label,
 				("buy_fp:" if fp else "buy_cr:") + did, false, false, can)
 	if _filtered.is_empty():
@@ -577,6 +585,16 @@ func _paint() -> void:
 		var eq := _find_equipped(_hover_def)
 		var lines := ItemTooltip.build_lines(_hover_def, hover_inst, store, eq.get("def", {}), eq.get("inst", {}))
 		ItemTooltip.draw(self, _mouse_pos, hover_name, lines)
+
+
+# A price with thousands separators (1,000,000): a faction ship's run to millions.
+static func _thousands(value: int) -> String:
+	var digits := str(absi(value))
+	var out := ""
+	while digits.length() > 3:
+		out = "," + digits.right(3) + out
+		digits = digits.left(digits.length() - 3)
+	return ("-" if value < 0 else "") + digits + out
 
 
 # A row's kind: "Blueprint", "Dye Formula", a weapon's type ("Sniper Rifle

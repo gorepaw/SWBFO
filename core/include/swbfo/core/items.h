@@ -910,6 +910,10 @@ bool is_smith_gear(const ItemDef& def);
 // what no crafter makes, like the Katarn), a Sabacc card or decor (an
 // Architect's, or a drop: docs/BLUEPRINT_SOURCES.md).
 bool gear_vendor_sells(const ItemDef& def);
+// Whether a flight instructor's ship dealer sells it (docs/SHIPS.md Part 7): a
+// chassis with a Credits price alone. A faction chassis also costs Faction
+// Points, and only its quartermaster sells it.
+bool ship_dealer_sells(const ItemDef& def);
 // A Sabacc card's finer copies (docs/SABACC.md). Each card in the catalog
 // is Flawed (white): those are sold and given. The catalog makes three
 // copies of each, "<id>_silvered" (Standard, green), "<id>_gilded" (Fine,

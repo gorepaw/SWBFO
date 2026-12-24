@@ -1285,11 +1285,17 @@ godot::Dictionary SwbfoCharacterStore::buy_item(int64_t char_id, const godot::St
         int64_t credits = ch->credits;
         int64_t fp = ch->faction_points;
         if (use_faction_points) {
+            // (A faction chassis costs Credits too: both, or nothing.)
             if (fp < def->cost_faction_points) {
                 last_error_ = "insufficient faction points";
                 return {};
             }
+            if (credits < def->cost_credits) {
+                last_error_ = "insufficient credits";
+                return {};
+            }
             fp -= def->cost_faction_points;
+            credits -= def->cost_credits;
         } else {
             if (credits < def->cost_credits) {
                 last_error_ = "insufficient credits";

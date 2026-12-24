@@ -847,6 +847,10 @@ bool gear_vendor_sells(const ItemDef& def) {
            def.kind != ItemKind::decor;
 }
 
+bool ship_dealer_sells(const ItemDef& def) {
+    return def.kind == ItemKind::ship_chassis && def.cost_credits > 0 && def.cost_faction_points <= 0;
+}
+
 const ItemDef::Offer* find_offer(const ItemDef& def, std::string_view town) {
     if (town.empty()) return nullptr;
     for (const ItemDef::Offer& o : def.offers) {
