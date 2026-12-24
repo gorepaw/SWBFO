@@ -74,6 +74,8 @@ const PRESETS := [
 # when one changes, so a keybind or a volume applied, or another scene's
 # Settings loaded, doesn't snap a window the player moved or resized.
 static var _display_applied := ""
+# The engine's command-line flags that place or size the window (see _cmdline_controls_window).
+const WINDOW_CMDLINE_FLAGS := ["--screen", "--position", "--resolution", "--windowed", "--fullscreen", "-f", "-w"]
 
 # Actions in the order the options screen lists them: name, label, default
 # (a physical key, or a mouse button as "mouse:<button>").
@@ -434,8 +436,8 @@ func apply_graphics() -> void:
 
 # The window's mode, screen and size, and the resolution rendered at (the
 # root viewport's content scale): when one changed since it was last set.
-func apply_display() -> void:
-	if DisplayServer.get_name() == "headless":
+func apply_display(cmdline: PackedStringArray = OS.get_cmdline_args()) -> void:
+	if DisplayServer.get_name() == "headless" or _cmdline_controls_window(cmdline):
 		return
 	var key := "%d %s %d" % [window_mode, resolution, monitor]
 	if key == _display_applied:
@@ -469,6 +471,20 @@ func apply_display() -> void:
 		root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 		root.content_scale_size = render
+
+
+# Whether the command line decides where and how big the window is (--screen,
+# --position, --resolution, --windowed, --fullscreen, -f, -w). Agents and tests
+# open windows on the second monitor that way, and the saved display settings
+# (applied after startup) would otherwise move them to the saved monitor, mode
+# and size. Players never pass these, so for them the settings rule. (Only the
+# engine's own arguments count: the ones after "--" are the game's.)
+static func _cmdline_controls_window(cmdline: PackedStringArray = OS.get_cmdline_args()) -> bool:
+	for arg in cmdline:
+		for flag in WINDOW_CMDLINE_FLAGS:
+			if arg == flag or arg.begins_with(flag + "="):
+				return true
+	return false
 
 
 # The render scale as applied: FSR 1 and 2 only scale up (at most 1).
