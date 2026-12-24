@@ -4,7 +4,8 @@
 // land: knockdown, stun and posture down as a stagger (thrown, for a
 // knockdown), dizzy as stumbles when sprinting or rolling, blinded as a
 // flashbang's white, intimidated as softer hits, poisons, diseases, bleeds
-// and burns as damage over time.
+// and burns as damage over time. And crowd control as AIs read it
+// (impairment, blind: bug report 260).
 #include <algorithm>
 #include <cmath>
 
@@ -85,6 +86,22 @@ void GameServer::update_npc_actions(double dt) {
     // (Serials of NPCs gone: a new one starts again at 1, which plays.)
     if (npc_action_serials_.size() > npcs_.size() + 64) {
         std::erase_if(npc_action_serials_, [&](const auto& kv) { return find_npc(kv.first) == nullptr; });
+    }
+    // Dizzy NPCs (a special on a companion or a creature) stumble at a
+    // sprint, as characters do (update_dizzy); before, nothing read it on
+    // one (bug report 260).
+    const double now = perk_clock();
+    for (const NpcEffect& e : npc_effects_) {
+        if (e.id != "npc:dizzy") continue;
+        Npc* n = find_npc(e.entity);
+        if (n == nullptr || n->life != Life::alive || n->hidden || !n->state.grounded ||
+            (n->input.buttons & MoveInput::sprint) == 0) {
+            continue;
+        }
+        double& rest = special_rest_[{e.entity, rest_stumble}];
+        if (now < rest) continue;
+        n->state.stagger = std::max(n->state.stagger, float(dizzy_stumble));
+        rest = now + dizzy_stumble_rest;
     }
 }
 
@@ -442,6 +459,7 @@ void GameServer::special_states(Npc& v, const NpcSpecial& s, double base, uint32
             effect(s.knockback > 0 ? "npc:knockdown" : "npc:stun", down, 1, 0, DamageType::bio);
         }
         if (s.dizzy > 0) effect("npc:dizzy", s.dizzy, 1, 0, DamageType::bio);
+        if (s.blind > 0) blind(v.entity, s.blind, attacker);  // (before, only a character's: bug report 260)
         if (s.intimidate > 0) effect("npc:intimidate", s.intimidate, 1, 0, DamageType::bio);
         if (s.snare_time > 0 && s.snare < 1) effect("npc:snare", s.snare_time, s.snare, 0, DamageType::bio);
     }
@@ -456,6 +474,58 @@ bool GameServer::has_special_state(uint32_t entity, std::string_view id) const {
     }
     return std::any_of(npc_effects_.begin(), npc_effects_.end(),
                        [&](const NpcEffect& e) { return e.entity == entity && e.id == id; });
+}
+
+GameServer::Impairment GameServer::impairment(uint32_t entity) const {
+    Impairment out;
+    if (const Client* c = find(entity)) {
+        if (c->life != Life::alive) return out;
+        out.stunned = std::max(0.0, double(c->state.stagger));
+        for (const TimedEffect& e : c->spec.effects) {
+            if ((e.flags & effect_flag::blinded) != 0 && e.remaining > out.blind) {
+                out.blind = e.remaining;
+                out.blind_for = std::max(e.duration, e.remaining);
+            }
+        }
+        return out;
+    }
+    const Npc* n = find_npc(entity);
+    if (n == nullptr || n->life != Life::alive || n->hidden) return out;
+    out.stunned = std::max(0.0, double(n->state.stagger));
+    for (const NpcEffect& e : npc_effects_) {
+        if (e.entity == entity && e.id == "npc:blind" && e.remaining > out.blind) {
+            out.blind = e.remaining;
+            out.blind_for = std::max(e.duration, e.remaining);
+        }
+    }
+    return out;
+}
+
+bool GameServer::blind(uint32_t entity, double seconds, uint32_t source, const std::string& id,
+                       const std::string& name) {
+    seconds = std::max(0.5, seconds);
+    if (Client* c = find(entity)) {
+        if (c->life != Life::alive) return false;
+        give_effect(*c, debuff(id, name, source, seconds, effect_flag::blinded));
+        return true;
+    }
+    Npc* n = find_npc(entity);
+    if (n == nullptr || n->hidden || n->life != Life::alive) return false;
+    for (NpcEffect& e : npc_effects_) {
+        if (e.entity == entity && e.id == "npc:blind") {  // refreshed, never stacked
+            e.remaining = std::max(e.remaining, seconds);
+            e.duration = std::max(e.duration, seconds);
+            e.source = source;
+            return true;
+        }
+    }
+    NpcEffect e;
+    e.entity = entity;
+    e.id = "npc:blind";
+    e.remaining = e.duration = seconds;
+    e.source = source;
+    npc_effects_.push_back(std::move(e));
+    return true;
 }
 
 double GameServer::intimidated_factor(uint32_t attacker) const {
@@ -486,7 +556,10 @@ void GameServer::update_dizzy(Client& client) {
 uint16_t GameServer::state_looks(uint32_t entity) const {
     uint16_t bits = 0;
     if (const Client* c = find(entity)) {
-        for (const TimedEffect& e : c->spec.effects) bits |= state_look_bits(e.id);
+        for (const TimedEffect& e : c->spec.effects) {
+            bits |= state_look_bits(e.id);
+            if ((e.flags & effect_flag::blinded) != 0) bits |= state_look::blinded;  // (a flashbang's too)
+        }
         return bits;
     }
     for (const NpcEffect& e : npc_effects_) {

@@ -1374,14 +1374,21 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         return true;
     }
     case AbilityEffect::blind: {
-        // A flashbang (a Smuggler's): enemy players near see white, no HUD. No slow.
+        // A flashbang (a Smuggler's): every enemy near with a clear line to
+        // its burst is blinded. A player sees white, no HUD; a bot, an NPC,
+        // a companion or a creature can't see to pick anyone out or aim
+        // (impairment; bug report 260: before, it touched players alone,
+        // and a bot only had its screen whited out, which it never looks
+        // at). Not through a wall, nor at someone well over or under it (a
+        // flyer overhead). No slow.
+        const double radius = std::max(0.5, a.radius);
+        const Vec3 burst = point + Vec3{0, 0.6, 0};
         std::vector<uint32_t> blinded;
-        for (const uint32_t e : enemies_near(point, std::max(0.5, a.radius))) {
-            if (Client* c = find(e)) {
-                give_effect(*c, {a.id, a.name, me, std::max(0.5, a.duration), std::max(0.5, a.duration), {}, 0, 0,
-                                 DamageType::bio, uint16_t(effect_flag::debuff | effect_flag::blinded)});
-                blinded.push_back(e);
-            }
+        for (const uint32_t e : enemies_near(point, radius)) {
+            const std::optional<Vec3> spot = position_of(e);
+            if (!spot || std::abs(spot->y - point.y) > radius + 2.0) continue;
+            if (world_.raycast(burst, *spot + Vec3{0, 1.0, 0})) continue;
+            if (blind(e, a.duration, me, a.id, a.name)) blinded.push_back(e);
         }
         explosions_.push_back({me, net::droid_explosion_weapon, point, {0, 1, 0}, float(std::max(1.0, a.radius))});
         pay_enemies(client, a, blinded);
@@ -3139,6 +3146,21 @@ void GameServer::update_companions(double dt) {
         };
         if (flat_distance(me, home) > companion_leash && c.recall_cooldown <= 0) {
             bring_back();
+            continue;
+        }
+        // Crowd control (bug report 260: before, a companion read none of
+        // it): blinded (a flashbang's, an NPC's Blind) it can't see to
+        // strike or heal and reels where it stands; staggered (stunned,
+        // knocked down) it can't strike. Its target is kept for after.
+        if (const Impairment held = impairment(c.entity); held.blind > 0 || held.stunned > 0) {
+            MoveInput reel;
+            reel.yaw = npc->state.yaw;
+            if (held.blind > 0) {
+                reel.yaw = float(npc->state.yaw + 1.5 * dt * std::sin(now_ * 2.5 + double(c.entity)));
+                reel.forward = 40;
+            }
+            npc->input = reel;
+            npc->pose = 0;
             continue;
         }
         c.route_age += dt;

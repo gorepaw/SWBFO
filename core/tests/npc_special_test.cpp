@@ -3,7 +3,10 @@
 // files name found in it, and the specials' states as the server lands them
 // (knockdown and stun with their rests, dizzy stumbles, damage over time,
 // intimidation, spits) and the population using them (a creature's tell and
-// blow, a bandit's armed shot).
+// blow, a bandit's armed shot). And crowd control as AIs read it (bug report
+// 260): a flashbang's blinding, a stun and dizziness on creatures, outlaws
+// and bots.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -11,11 +14,13 @@
 #include <regex>
 #include <sstream>
 
+#include "swbfo/core/bot.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 #include "test.h"
@@ -555,6 +560,202 @@ Spread = 6
     CHECK(spread);
 }
 
+// Steps until the Arena's player is hurt (true) or `seconds` pass (false).
+bool hurt_within(Arena& a, WorldPopulation& pop, double seconds) {
+    double last = a.server.health_of(a.me());
+    for (const double end = a.now + seconds; a.now < end;) {
+        a.step(1.0 / 60.0, &pop);
+        const double h = a.server.health_of(a.me());
+        if (h < last - 1e-6) return true;
+        last = h;
+    }
+    return false;
+}
+
+// Bug report 260: crowd control on a creature. Dizzy, it stumbles at a
+// sprint; blinded (a flashbang's) it stops biting and reels, and is back on
+// its target after; stunned, it can't bite either (before, it bit on through
+// all three). A boss shakes a blinding off in half the time.
+void test_crowd_control_on_creatures() {
+    const NpcSpecialBook book = NpcSpecialBook::parse(test_book, "test");
+    const auto rat_kind = [](const std::string& id, bool boss) {
+        CreatureArchetype c;
+        c.id = id;
+        c.name = boss ? "Boss Rat" : "Womp Rat";
+        c.template_path = "object/mobile/shared_" + id + ".iff";
+        c.behavior = CreatureBehavior::aggressive;
+        c.pack = false;
+        c.health = 5000;
+        c.damage = 1;  // (we live the whole while)
+        c.attack_cooldown = 0.5;
+        c.aggro_radius = 40;
+        c.leash_radius = 100;
+        c.boss = boss;
+        return c;
+    };
+    // One at a time: a creature 25 m off, after the player at once.
+    const auto with_rat = [&](bool boss, const auto& body) {
+        Arena a;
+        WorldSpawns spawns;
+        spawns.creatures.push_back(rat_kind(boss ? "boss_rat" : "womp_rat", boss));
+        spawns.lairs.push_back({spawns.creatures[0].id, {0, 0, -25}, 1.0, 1, std::nullopt, false});
+        std::map<std::string, uint16_t> looks{{spawns.creatures[0].template_path, uint16_t(1)}};
+        WorldPopulation pop(a.server, a.world, nullptr, spawns, nullptr, looks);
+        pop.spawn_all();
+        a.step(0.6, &pop);
+        CHECK(a.client.spawned() && pop.mob_entities().size() == 1);
+        if (!a.client.spawned() || pop.mob_entities().size() != 1) return;
+        // (Someone for its specials to come from: they need an NPC's.)
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        const uint32_t foe = a.server.add_combat_npc("Foe", {60, 0, 60}, 0, 1, spec);
+        body(a, pop, pop.mob_entities()[0], foe);
+    };
+
+    with_rat(false, [&](Arena& a, WorldPopulation& pop, uint32_t rat, uint32_t foe) {
+        // Dizzy while it runs at us: a stumble (staggered a moment).
+        a.step(0.4, &pop);
+        a.server.npc_special_hit(foe, rat, *book.find("dizzyattack"), 1, 0);
+        CHECK(a.server.has_special_state(rat, "npc:dizzy"));
+        bool stumbled = false;
+        for (int i = 0; i < 30 && !stumbled; ++i) {
+            a.step(1.0 / 60.0, &pop);
+            stumbled = a.server.impairment(rat).stunned > 0;
+        }
+        CHECK(stumbled);
+        // There, biting (its dizziness worn off).
+        a.step(6.0, &pop);
+        CHECK(hurt_within(a, pop, 2.0));
+        // Blinded: no bites for its 3 s, then back on us.
+        CHECK(a.server.blind(rat, 3.0, a.me()));
+        CHECK(a.server.impairment(rat).blind > 2.9 && a.server.has_special_state(rat, "npc:blind"));
+        CHECK(!hurt_within(a, pop, 2.8));
+        a.step(0.3, &pop);
+        CHECK(a.server.impairment(rat).blind <= 0);
+        CHECK(hurt_within(a, pop, 2.5));
+        // Stunned (1.5 s): no bites, then back at it.
+        a.server.npc_special_hit(foe, rat, *book.find("stunattack"), 1, 0);
+        CHECK(a.server.impairment(rat).stunned > 1.4);
+        CHECK(!hurt_within(a, pop, 1.4));
+        CHECK(hurt_within(a, pop, 2.5));
+    });
+
+    // A boss: back on us at half the blinding (1.5 s of 3).
+    with_rat(true, [&](Arena& a, WorldPopulation& pop, uint32_t rat, uint32_t) {
+        a.step(6.0, &pop);
+        CHECK(hurt_within(a, pop, 2.0));
+        a.server.blind(rat, 3.0, a.me());
+        CHECK(!hurt_within(a, pop, 1.3));
+        a.step(0.3, &pop);
+        CHECK(a.server.impairment(rat).blind > 1.0);  // (blinded still, as a player would be)
+        CHECK(hurt_within(a, pop, 1.1));             // (but biting: before the 3 s are out)
+    });
+}
+
+// Bug report 260: a blinded outlaw doesn't see anyone new, and doesn't shoot
+// at whom it was after; it's back on them once it can see.
+void test_flashbang_on_outlaws() {
+    Arena a;
+    WorldSpawns spawns;
+    BanditArchetype thug;
+    thug.id = "thug";
+    thug.name = "Valarian Thug";
+    thug.template_path = "object/mobile/shared_dressed_tatooine_valarian_thug.iff";
+    thug.health = 5000;
+    thug.aggro_radius = 45;
+    thug.leash_radius = 80;
+    spawns.bandits.push_back(thug);
+    spawns.camps.push_back({"Camp", {-18, 0, 0}, 4.0, {"thug"}});
+    std::map<std::string, uint16_t> looks{{thug.template_path, uint16_t(1)}};
+    WorldPopulation pop(a.server, a.world, nullptr, spawns, nullptr, looks);
+    PopulationActivity always;
+    always.wake_radius = 0;  // (awake from the start: blinded before anyone comes)
+    pop.set_activity(always);
+    pop.spawn_all();
+    CHECK(pop.mob_entities().size() == 1);
+    if (pop.mob_entities().size() != 1) return;
+    const uint32_t outlaw = pop.mob_entities()[0];
+
+    // Blinded before it saw us: it doesn't take us on till it can see.
+    CHECK(a.server.blind(outlaw, 3.0, 0));
+    a.step(0.6, &pop);
+    CHECK(a.client.spawned());
+    CHECK(!hurt_within(a, pop, 2.2));
+    a.step(0.4, &pop);
+    CHECK(hurt_within(a, pop, 3.0));
+
+    // Blinded mid-fight: no more shots (those in the air aside) till it sees again.
+    a.server.blind(outlaw, 3.0, 0);
+    a.step(0.4, &pop);
+    CHECK(!hurt_within(a, pop, 2.2));
+    a.step(0.4, &pop);
+    CHECK(hurt_within(a, pop, 3.0));
+}
+
+// Bug report 260: a blinded bot doesn't shoot at the player in front of it
+// (before, a flashbang only whited out a screen it never looks at), and is
+// back at them once it can see. Its blinding comes to it as a player's does
+// (SpecialistSync), so the server here has the real specialists.
+void test_flashbang_on_bots() {
+    const std::filesystem::path game = find_game_dir();
+    CHECK(!game.empty());
+    if (game.empty()) return;
+    SpecialistBook book;
+    book.load(game / "professions" / "specialists.ini");
+    Heightfield ground{101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    LoopbackHub hub;
+    LoopbackLink srv_link{hub, {1, 1}};
+    LoopbackLink a_link{hub, {2, 1}};
+    LoopbackLink b_link{hub, {3, 1}};
+    WeaponDef pea = test_rifle();
+    pea.damage = 3;  // (its target lives the whole while)
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.spawn_spacing = 12;
+    scfg.loadout.weapons[primary_slot] = pea;
+    scfg.specialists = &book;
+    GameServer server{srv_link, world, scfg};
+    GameClient a{a_link, world, ClientConfig{.server = {1, 1}, .name = "Bot", .loadout = scfg.loadout}};
+    GameClient b{b_link, world, ClientConfig{.server = {1, 1}, .name = "Target", .loadout = scfg.loadout}};
+    Bot bot(3, BotSkill::preset());
+    double now = 0;
+    const auto tick = [&] {
+        bot.update(a, world, now);
+        b.set_input({});
+        server.update(now);
+        a.update(now);
+        b.update(now);
+        now += 1.0 / 60.0;
+    };
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end;) tick();
+    };
+    // Whether B is hit within `seconds` (stepping till then, or till it is).
+    const auto hit_within = [&](double seconds) {
+        double last = server.health_of(b.entity_id());
+        for (const double end = now + seconds; now < end;) {
+            tick();
+            const double h = server.health_of(b.entity_id());
+            if (h < last - 1e-6) return true;
+            last = h;
+        }
+        return false;
+    };
+    run(1.0);
+    CHECK(a.spawned() && b.spawned());
+    CHECK(hit_within(4.0));
+    CHECK(server.blind(a.entity_id(), 3.0, b.entity_id(), "smg_flashbang", "Flashbang"));
+    run(0.4);
+    const auto& effects = a.specialist().effects;
+    CHECK(std::any_of(effects.begin(), effects.end(), [](const net::EffectStatus& e) {
+        return e.id == "smg_flashbang" && (e.flags & effect_flag::blinded) != 0;
+    }));
+    CHECK(!hit_within(2.2));
+    run(0.8);
+    CHECK(hit_within(3.0));
+}
+
 }  // namespace
 
 int main() {
@@ -564,5 +765,8 @@ int main() {
     test_population_uses_specials();
     test_boss_specials();
     test_boss_traps_and_buffs();
+    test_crowd_control_on_creatures();
+    test_flashbang_on_outlaws();
+    test_flashbang_on_bots();
     return swbfo::test::finish("npc_special_test");
 }

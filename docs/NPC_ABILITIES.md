@@ -38,7 +38,7 @@ A creature tries a special about every 7 s (×1 to 1.5, `special_interval`), pic
 | Knockdown | Thrown back (`Knockback` m/s), then staggered: no firing, sprinting, rolling or jumping. Spared another knockdown for 8 s. |
 | Stun, posture down | Staggered for `Stagger` s. Spared another for 4 s. |
 | Dizzy | While dizzy, sprinting or rolling stumbles: a 0.7 s stagger, at most every 2.5 s. |
-| Blind | A flashbang's white and no HUD (`effect_flag::blinded`). |
+| Blind | A flashbang's white and no HUD (`effect_flag::blinded`). On an NPC (a companion), and from a flashbang on any AI: it can't see to pick anyone out or aim (`GameServer::impairment`, bug report 260). |
 | Intimidate | Damage dealt ×0.75. |
 | Snare | Run speed × `Snare` for `SnareTime` s. |
 | Poison, disease, bleed, fire, acid | Damage over time: `DotDamage` × the plain hit, per second, for `DotTime` s. A disease also lowers max health (`MaxHealth`). |

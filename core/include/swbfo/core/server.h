@@ -791,6 +791,27 @@ public:
     // Whether a character or NPC has a special's state on it now (an
     // effect id: "npc:dizzy"); for tests and the population's choices.
     bool has_special_state(uint32_t entity, std::string_view effect_id) const;
+    // Crowd control as an AI reads it (bug report 260): what keeps a bot,
+    // an NPC, a companion or a creature from fighting now. `blind`: seconds
+    // left of a blinding (a flashbang's, an NPC's Blind; `blind_for` its
+    // whole length): it can't see to pick anyone out or aim. `stunned`:
+    // seconds left staggered (a stun, a knockdown, a choke, a combo's third
+    // hit): it can't attack. The population's creatures and outlaws and the
+    // server's companions ask here; a bot reads its own blinding off its
+    // effects (SpecialistSync), its stagger the server already holds it to.
+    struct Impairment {
+        double blind = 0;
+        double blind_for = 0;
+        double stunned = 0;
+    };
+    Impairment impairment(uint32_t entity) const;
+    // Blinds a character or an NPC for `seconds` (a flashbang's, by
+    // `source`): a player sees white and no HUD; a bot or an NPC can't see
+    // (impairment). A character's effect is `id` and `name` (its
+    // effect_resistance shortens it); an NPC's is npc:blind, refreshed and
+    // never stacked. False if there's no one alive there to blind.
+    bool blind(uint32_t entity, double seconds, uint32_t source, const std::string& id = "npc:blind",
+               const std::string& name = "Blinded");
     // The fielded companion whose Taunt an NPC is under (docs/COMPANIONS.md,
     // 3): it turns on that companion while it lasts (0: none). The
     // population's creatures and outlaws ask.
@@ -3250,6 +3271,7 @@ private:
         uint32_t source = 0;
         bool tranquilized = false;
         double taken = 1;       // the damage it takes times this (the most of any, not stacked)
+        double duration = 0;    // its whole length (a blinding's: impairment), 0: not kept
     };
     std::vector<Deployable> deployables_;
     std::vector<Hazard> hazards_;

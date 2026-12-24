@@ -65,7 +65,7 @@ enum class AbilityEffect : uint8_t {
     seeker,        // reveals the user's bounty marks (Bounty Hunter)
     hvt,           // marks the enemy side's best soldier (Bounty Hunter)
     sample_dna,    // a creature, living or dead: a DNA sample (Bio-Engineer)
-    blind,         // enemy players within `radius` see white, no HUD, for `duration` (Smuggler)
+    blind,         // enemies within `radius` blinded for `duration`: players see white, no HUD; AIs can't see (Smuggler)
     vehicle_boost,   // the user's modifiers while driving, for `duration` (a Pilot's Afterburner)
     vehicle_flare,   // explosives do nothing to the user's vehicle for `duration` (a Pilot's Flares)
     companion_self_destruct,  // the user's droids explode: `amount` within `radius` (Droid Operations)
@@ -382,7 +382,7 @@ inline constexpr uint16_t vehicle_guard = 1 << 4; // the vehicle driven takes le
 inline constexpr uint16_t overcharged = 1 << 5;   // a companion's hits are stronger
 inline constexpr uint16_t marked = 1 << 6;        // shown to the other side
 inline constexpr uint16_t holo_flair = 1 << 7;    // a holographic aura, for show
-inline constexpr uint16_t blinded = 1 << 8;       // a flashbang's: the screen white, no HUD
+inline constexpr uint16_t blinded = 1 << 8;       // a flashbang's: the screen white, no HUD; a bot can't see
 inline constexpr uint16_t vehicle_flare = 1 << 9; // explosives do nothing to the vehicle driven
 }  // namespace effect_flag
 

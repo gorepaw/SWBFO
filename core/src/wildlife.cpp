@@ -36,6 +36,12 @@ double horiz_dist(Vec3 a, Vec3 b) {
     return std::hypot(a.x - b.x, a.z - b.z);
 }
 
+// The seconds of a blinding (GameServer::impairment) that still hold an NPC
+// (bug report 260): a boss shakes one off in half the time.
+double blind_holds(const GameServer::Impairment& held, bool boss) {
+    return boss ? held.blind - 0.5 * held.blind_for : held.blind;
+}
+
 // "a, b,c" -> {"a", "b", "c"} (blanks left out).
 std::vector<std::string> split_list(std::string_view text) {
     std::vector<std::string> out;
@@ -1182,6 +1188,26 @@ void WorldPopulation::update_creatures(double now) {
         // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.
         if (const uint32_t taunter = server_.taunted_by(mob.entity); taunter != 0 && !mob.returning) mob.target = taunter;
 
+        // Crowd control (bug report 260: before, a creature read none of it,
+        // and bit on through a stun or a flashbang). Dazed by a flashbang it
+        // stops attacking and reels about; staggered (stunned, knocked down,
+        // choked, a combo's third hit) it can't bite or begin a special, and
+        // a wind-up under way is lost. Its target is kept: it's back on them
+        // after.
+        if (const GameServer::Impairment held = server_.impairment(mob.entity);
+            blind_holds(held, arch.boss) > 0 || held.stunned > 0) {
+            if (mob.pending != -1) {
+                mob.pending = -1;
+                mob.attack_pose_until = now;
+            }
+            if (blind_holds(held, arch.boss) > 0) {
+                input.yaw = float(info->state.yaw + 1.5 * dt * std::sin(now * 2.5 + double(mob.entity)));
+                input.forward = 50;
+            }
+            server_.steer_npc(mob.entity, input);
+            continue;
+        }
+
         // Fleeing (passive creatures)
         if (arch.behavior == CreatureBehavior::passive && now < mob.flee_until) {
             Vec3 away{1, 0, 0};
@@ -1408,7 +1434,11 @@ void WorldPopulation::update_bandits(double now) {
             }
         }
 
-        if (mob.target == 0) {
+        // Crowd control (bug report 260). Its stagger already stops its
+        // shots (simulate_character); blinded, it can't see anyone.
+        const GameServer::Impairment held = server_.impairment(mob.entity);
+        const bool blinded = blind_holds(held, arch.boss) > 0;
+        if (mob.target == 0 && !blinded) {
             double best = arch.aggro_radius;
             for (const PlayerPos& p : players) {
                 const double d = horiz_dist(pos, p.pos);
@@ -1451,6 +1481,17 @@ void WorldPopulation::update_bandits(double now) {
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
+            if (blinded) {
+                // Blinded (a flashbang's): it can't see to aim, so no shots
+                // or specials, and its lock on them is gone (its reaction
+                // time again after); it stumbles where it stands.
+                mob.brain.reset();
+                mob.lost_target_at = 0;
+                input.yaw = float(info->state.yaw + 1.5 * dt * std::sin(now * 2.5 + double(mob.entity)));
+                input.forward = 40;
+                server_.steer_npc(mob.entity, input);
+                continue;
+            }
             const bool los = !world_.raycast(pos + Vec3{0, 1.6, 0}, target_st->position + Vec3{0, 1.2, 0});
             if (los) {
                 mob.lost_target_at = 0;
@@ -1473,7 +1514,7 @@ void WorldPopulation::update_bandits(double now) {
                 skill.fire_range = std::max(skill.fire_range,
                                             std::min(120.0, (target_st->position - pos).length() + 5.0));
             }
-            if (los) bandit_special(mob, (target_st->position - pos).length(), now);
+            if (los && held.stunned <= 0) bandit_special(mob, (target_st->position - pos).length(), now);
             mob.brain.route_budget = mob_route_budget;
             input = mob.brain.step_combat(info->state, info->health / std::max(1.0, info->max_health), mob.loadout,
                                           stats, mob.target, target_st->position, target_st->velocity, world_, nav_,

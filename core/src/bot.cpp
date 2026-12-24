@@ -16,6 +16,7 @@
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/ships.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
 
@@ -61,6 +62,16 @@ double random_unit(uint64_t& rng) {
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
     z ^= z >> 31;
     return double(z >> 11) / double(1ull << 53);
+}
+
+// Whether it's blinded (a flashbang's, an NPC's Blind: bug report 260): an
+// effect of its own, as the server sends them (SpecialistSync), with
+// effect_flag::blinded. A player sees white; a bot can't see to shoot.
+bool blinded(const GameClient& client) {
+    const auto& effects = client.specialist().effects;
+    return std::any_of(effects.begin(), effects.end(), [](const net::EffectStatus& e) {
+        return (e.flags & effect_flag::blinded) != 0 && e.remaining > 0;
+    });
 }
 
 double horizontal_distance(Vec3 a, Vec3 b) {
@@ -1907,6 +1918,10 @@ void Bot::update(GameClient& client, const World& world, double now) {
     const bool armor_tactical = tactical != nullptr && tactical->projectile == Projectile::missile &&
                                 tactical->lock_on_range > 0 && me.combat.weapons[secondary_slot].rounds > 0 &&
                                 now >= next_grenade_;
+    // Blinded (a flashbang's, bug report 260): it sees no one to shoot and
+    // nothing to mend or break through, and stumbles where it stands (at
+    // the end). Before, a flashbang only whited out a screen it never reads.
+    const bool blind = blinded(client);
     const GameClient::Remote* armor = nullptr;
     double armor_distance = skill_.fire_range;
     const GameClient::Remote* target = nullptr;
@@ -1917,7 +1932,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         const bool enemy = in_match  ? !client.config().battlefield->allied(self.team, other.team)
                            : in_city ? other.pvp_side >= 0 && other.pvp_side != city_side
                                      : other.actor_kind != 4;  // (out in the world, not a companion: its own walks beside it)
-        if (!enemy || !other.alive()) {
+        if (!enemy || !other.alive() || blind) {
             continue;
         }
         const double distance = (other.state.position - me.position).length();
@@ -1961,7 +1976,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
     }
     // Its way blocked by something that can be destroyed: with no one to
     // shoot, it shoots that.
-    if (!in_match || target != nullptr || !destination) {
+    if (!in_match || target != nullptr || !destination || blind) {
         breach_ = -1;
     } else if (now >= next_breach_) {
         next_breach_ = now + 1;
@@ -1991,7 +2006,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
     }
     // A city battle's boarder (C9): with no one to shoot, the system it's
     // after once in sight and range.
-    if (in_city && target == nullptr && board_system_ >= 0 && client.city_fleet() != nullptr &&
+    if (in_city && target == nullptr && !blind && board_system_ >= 0 && client.city_fleet() != nullptr &&
         client.city_fleet()->alive(size_t(board_system_))) {
         const Destructible& d = client.city_fleet()->field().destructibles[size_t(board_system_)];
         if ((d.center - eye).length() < skill_.fire_range && clear_to_part(world, eye, d.center, d, board_system_)) {
@@ -2004,7 +2019,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
     // damaged or destroyed, and once in reach it holds the cutter on it.
     std::optional<MendAim> mend;
     const bool mender = in_match && tactical != nullptr && tactical->projectile == Projectile::repair &&
-                        target == nullptr && !chasing_flag_ && aboard_ship < 0 && !pilot_ && powerup_ < 0 &&
+                        target == nullptr && !blind && !chasing_flag_ && aboard_ship < 0 && !pilot_ && powerup_ < 0 &&
                         pickup_ == 0 && !cover_ && now >= retreat_until_ &&
                         !client.config().battlefield->is_space();
     const double mend_reach_now = tactical != nullptr ? std::max(1.0, tactical->cone_length) - 0.5 : 0;
@@ -2443,6 +2458,13 @@ void Bot::update(GameClient& client, const World& world, double now) {
             }
         }
     }
+    if (blind) {
+        // Blinded: no shots, throws or hover-pack lift, no sprint; a stumble
+        // where it's headed, at a third of its pace, till it sees again.
+        controls.fire = controls.secondary = controls.sprint = false;
+        controls.forward *= 0.3;
+        controls.right *= 0.3;
+    }
     controls.weapon = uint8_t(armor_gun ? gun : hand);  // a real weapon over fists
     controls.use = use || now < use_until_;
     client.set_input(controls);
@@ -2760,8 +2782,9 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         return other.state.vehicle >= 0 && size_t(other.state.vehicle) < classes.size() &&
                classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer;
     };
+    const bool blind = blinded(client);  // (a flashbang's: bug report 260)
     for (const GameClient::Remote& other : remotes) {
-        if (!hostile(other) || !other.alive()) continue;
+        if (!hostile(other) || !other.alive() || blind) continue;
         const double distance = (other.state.position - at).length();
         if (cls.kind != VehicleKind::flyer && cls.kind != VehicleKind::turret && distance > ground_to_air_range &&
             flying(other)) {

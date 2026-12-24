@@ -302,7 +302,7 @@ Tiers from 1 (contraband runs and slicing take the licence; slices themselves ne
 
 | Level | A | B |
 |---|---|---|
-| 1 | **Smoke Screen** (button): your side hidden inside it for 12 s | **Flashbang** (button): enemy players within 6 m blinded 3 s, no slow |
+| 1 | **Smoke Screen** (button): your side hidden inside it for 12 s | **Flashbang** (button): enemies within 6 m in its line blinded 3 s (players see white; bots, NPCs and creatures can't see to fight; bosses half as long), no slow |
 | 25 | **EMP Disruptor** (button): 180 electro within 6 m | **Getaway** (button): 30% faster 4 s, marks on you dropped |
 | 45 | **Post Slicer**: take command posts as fast as two | **Smooth Talker**: contraband pays half again |
 | 65 | **Master Slicer**: your slices half again as strong, both ways (saved on the item, `slice_id:1.50`) | **Hidden Compartments**: two packages at once, no pirates at the drop |

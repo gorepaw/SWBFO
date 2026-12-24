@@ -3060,8 +3060,19 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     bang.action = R::use_ability;
     bang.id = "smg_flashbang";
     bang.position = server.state_of(mark.entity_id()) ? server.state_of(mark.entity_id())->position : Vec3{};
+    // (Bug report 260: an outlaw beside the mark is blinded too, its sight
+    // gone; before, a flashbang touched players alone.)
+    GameServer::NpcCombatSpec thug_spec;
+    thug_spec.actor_kind = 3;
+    const uint32_t thug = server.add_combat_npc("Thug", bang.position + Vec3{2, 0, 0}, 0, 0, thug_spec);
     hunter.specialist_request(bang);
     run(0.3);
+    CHECK(server.impairment(thug).blind > 2.0 && server.impairment(thug).blind_for >= 2.9);
+    const auto& flair = hunter.field().flair;
+    CHECK(std::any_of(flair.begin(), flair.end(), [&](const auto& f) {
+        return f.first == thug && (f.second & state_look::blinded) != 0;
+    }));
+    server.remove_npc(thug);
     const auto blinded = [&](uint32_t e) {
         const SpecialistState* st = server.specialist_state(e);
         return st && std::any_of(st->effects.begin(), st->effects.end(), [](const TimedEffect& x) {
