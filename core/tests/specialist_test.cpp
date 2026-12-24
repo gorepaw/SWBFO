@@ -2462,8 +2462,8 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
           r.status() == GameClient::Status::connected && f.status() == GameClient::Status::connected);
     const uint32_t el = l.entity_id(), er = r.entity_id(), ef = f.entity_id();
     CHECK(server.may_hurt(m.entity_id(), ef) && !server.may_hurt(m.entity_id(), el));
-    // A foe out in the world to do the hurting: a heal teaches only for what
-    // an enemy took (docs/XP_BALANCE.md, Doctor).
+    // A foe out in the world to do the hurting (a heal teaches for whatever
+    // it restores, bug report 246; docs/XP_BALANCE.md, Doctor).
     GameServer::NpcCombatSpec brute_spec;
     brute_spec.actor_kind = 2;
     brute_spec.passive = true;
@@ -2717,8 +2717,8 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
         const std::vector<ProfessionProgress>* pr = server.professions_of(em);
         return pr ? profession_xp(*pr, "doctor") : int64_t(-1);
     };
-    // A foe out in the world to do the hurting: a heal teaches only for what
-    // an enemy took (docs/XP_BALANCE.md, Doctor).
+    // A foe out in the world to do the hurting (a heal teaches for whatever
+    // it restores, bug report 246; docs/XP_BALANCE.md, Doctor).
     GameServer::NpcCombatSpec brute_spec;
     brute_spec.actor_kind = 2;
     brute_spec.passive = true;
@@ -2762,19 +2762,38 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     CHECK(doctor_xp() - before == on_ally);
     run(7.0);
     // Hurt by no enemy (a fall's hurt has no attacker; so has a death
-    // region's): healed, but it teaches nothing (docs/XP_BALANCE.md, Doctor:
-    // a friend jumping off a cliff to be healed was a loop).
+    // region's): healed, and it teaches as any heal does (bug report 246,
+    // 2026-12-23; it taught nothing from bug report 216, a friend jumping off
+    // a cliff to be healed being a loop the owner doesn't mind).
     server.npc_melee(0, ep, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_fall = server.health_of(ep);
     before = doctor_xp();
     dart(ep);
     run(0.5);
-    const AbilityDef* dart_def = book.ability("doc_heal_dart");
-    std::printf("open-world dart on a fall's hurt: healed %.0f, +%lld Doctor XP\n", server.health_of(ep) - hurt_fall,
-                (long long)(doctor_xp() - before));
-    CHECK(server.health_of(ep) > hurt_fall + 50);
-    CHECK(dart_def != nullptr && doctor_xp() == before);
+    const double healed_fall = server.health_of(ep) - hurt_fall;
+    const int64_t on_fall = doctor_xp() - before;
+    const int64_t fall_due =
+        level_gap_xp(int64_t(std::llround(4.0 * healed_fall / full_pal * double(level_unit_xp(1)))), 50, 1);
+    std::printf("open-world dart on a fall's hurt: healed %.0f, +%lld Doctor XP (due %lld)\n", healed_fall,
+                (long long)on_fall, (long long)fall_due);
+    CHECK(healed_fall > 50 && on_fall > 0 && std::llabs(on_fall - fall_due) <= 2);
+    run(7.0);
+    // Their own doing (a grenade of their own: the attacker is themselves):
+    // it teaches too, at the half a heal on yourself pays.
+    server.npc_melee(em, em, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt_own = server.health_of(em);
+    before = doctor_xp();
+    dart(em);
+    run(0.5);
+    const double healed_own = server.health_of(em) - hurt_own;
+    const int64_t on_own = doctor_xp() - before;
+    const int64_t own_due = level_gap_xp(
+        int64_t(std::llround(4.0 * use_self_heal_share * healed_own / full_pal * double(level_unit_xp(1)))), 50, 1);
+    std::printf("open-world dart on their own hurt: healed %.0f, +%lld Doctor XP (due %lld)\n", healed_own,
+                (long long)on_own, (long long)own_due);
+    CHECK(healed_own > 50 && on_own > 0 && std::llabs(on_own - own_due) <= 2);
 }
 
 // Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a

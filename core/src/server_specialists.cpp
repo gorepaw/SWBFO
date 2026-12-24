@@ -619,9 +619,10 @@ int64_t GameServer::pay_use(Client& client, const std::string& profession, doubl
     return xp;
 }
 
-// Healing (4.5): 4 u for each full health bar given back of what enemies took
-// (heal's `from_enemies`: nothing for your own harm, an ally's or a fall's), half
-// on yourself (the owner's call, 2026-12-21: a quarter; eased to half 2026-12-23).
+// Healing (4.5): 4 u for each full health bar given back, whatever took it (a
+// fall, a hazard, your own grenade, friendly fire or an enemy: the owner's call,
+// bug report 246, 2026-12-23), half on yourself (the owner's call, 2026-12-21: a
+// quarter; eased to half 2026-12-23).
 double GameServer::heal_units(const Client& healer, const Client& healed, double counted) const {
     if (counted <= 0 || healed.stats.max_health <= 0) return 0;
     return use_heal_bar_units * (&healed == &healer ? use_self_heal_share : 1.0) * counted / healed.stats.max_health;
@@ -1356,9 +1357,9 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         // Lingering Bacta (45): 12 health a second for 10 s after.
         const bool lingering = doctor && granted(client, "doctor", "lingering_bacta");
-        // Paid for what it gives back of what enemies took, at each one's
+        // Paid for what it gives back, whatever took it, at each one's
         // level (pay_heal: 4.5; half on yourself, the owner's call,
-        // 2026-12-23; nothing for your own hurt, an ally's or a fall's).
+        // 2026-12-23; falls and your own hurt pay too, bug report 246).
         for (const auto& [who, amount] : healed_who) {
             double counted = 0;
             const double h = heal(*who, amount, &counted);
@@ -1403,7 +1404,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         for (Client* t : near) {
             double counted = 0;
             const double h = heal(*t, a.amount, &counted);
-            pay_heal(client, profession, *t, counted);  // (what enemies took teaches: 4.5)
+            pay_heal(client, profession, *t, counted);  // (what it gives back teaches: 4.5)
             if (conquest_ && t != &client) client.match_damage += h;  // (healing takes part: took_part)
         }
         return true;
@@ -3799,7 +3800,7 @@ void GameServer::update_specialists(double dt) {
                 if (c.life == Life::alive && friendly(c) && flat_distance(c.state.position, d.position) <= d.radius) {
                     if (d.amount > 0) {
                         double counted = 0;
-                        heal(c, d.amount * dt, &counted);  // (what enemies took: what teaches)
+                        heal(c, d.amount * dt, &counted);  // (what it gives back: what teaches)
                         const int at = std::max(1, combat_level_of(c));
                         d.owed += heal_units(*owner, c, counted) * double(level_unit_xp(at)) * level_gap_share(aura_level, at);
                     }

@@ -725,14 +725,14 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 - **Heals pay (ability XP + healed / 5) x 8.** Self-heals pay half (the owner's call: a quarter 2026-12-21, half 2026-12-23). Defibrillator pays 3x.
 - **Group fights:** about 60,000 to 150,000 an hour, so 4 to 11 hours.
-- **Self-blast farming** (your own grenades, then heal): about 69,000 an hour.
+- **Self-blast farming** (your own grenades, then heal): about 69,000 an hour. It paid nothing from bug report 216 to 2026-12-23; the owner brought it back (bug report 246), at half rate on yourself.
 - **Battles pay 31%** (finding 4).
 - **Pharmaceuticals pay crafting experience** to Doctor, which with bought materials is the fastest way.
 
 **Proposal:**
 
 - **Healing keeps today's rate, about 4 u per full health bar of an ally in combat** (4.5), and pays the same in battles.
-- **Nothing for healing damage dealt by yourself or an ally** (self-blast, friendly fire).
+- **Healing pays for any health it gives back, whatever took it** (the owner's call, bug report 246, 2026-12-23): falls, hazards, your own grenades, friendly fire and enemies alike. It paid for enemy damage only from bug report 216, a friend jumping off a cliff to be healed (or self-blast) being a loop; the owner isn't worried about that loop. Never more than the health missing, half on yourself, nothing at full health (refused). `Client::enemy_hurt` still tracks what enemies took, for the Defibrillator.
 - **Defibrillator x3 only for an ally killed by an enemy.**
 - **Cleanse and Purge only with something to remove:** 1 u for each ally freed of something, a quarter for yourself.
 - **Pharmaceuticals pay Doctor half the crafting rate,** so crafting isn't a quick way to max Doctor.
@@ -1086,7 +1086,6 @@ The longest typical path of any profession, as the owner asked.
      - a battle's outcome only for those who took part (`took_part`): 3 minutes alive, and a kill, capture, assist, enemy vehicle destroyed or 300 damage;
      - a player bounty's base pay and full experience once a day per mark, and only once the mark has been opted in 30 minutes (`pvp_mark_repeat`, `bounty_opt_in_seconds`);
      - a citizen pays its mayor in full the first time that character lives in that city, then the floor;
-     - a heal teaches only for health an enemy took (an NPC; another player where they may fight; a battle's other side): healing your own hurt, an ally's or a fall's teaches the floor (`Client::enemy_hurt`, heal's `from_enemies`). Falls hurt since bug report 216, and a friend jumping off a cliff to be healed was a loop; so were your own grenades;
      - crafting orders and supply runs take only items you made (their `"crafter"`, `order_counts`); ammunition carries no crafter, as a stack takes any of its item, so any counts. Breaking down your own craft, or what a vendor or quartermaster sold (a new `"bought"` stamp), pays the floor. A craft of several of anything but ammunition (a schematic's `OutputCount`, Repair Bay's and Field Kits' kits) now gives each as its own item with its crafter; until now it gave one. Items crafted before the stamp (the augments work, 2026-12-22) carry none, so they don't count toward orders.
    - **Not yet:**
      - registering droids needs nothing: a released droid is gone, so each registration is a new droid already;

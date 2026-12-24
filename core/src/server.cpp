@@ -787,7 +787,7 @@ void GameServer::set_npc_scale(uint32_t entity, double scale) {
     if (Npc* npc = find_npc(entity)) npc->scale = uint8_t(std::clamp<long>(std::lround(scale * 100), 10, 255));
 }
 
-double GameServer::heal(Client& client, double amount, double* from_enemies) {
+double GameServer::heal(Client& client, double amount, double* given) {
     if (client.life != Life::alive || amount <= 0) return 0;
     const double before = client.health;
     client.health = std::min(client.stats.max_health,
@@ -798,7 +798,8 @@ double GameServer::heal(Client& client, double amount, double* from_enemies) {
     const double owed = std::min(client.enemy_hurt, std::max(0.0, client.stats.max_health - before));
     const double counted = std::min(owed, healed);
     client.enemy_hurt = owed - counted;
-    if (from_enemies != nullptr) *from_enemies += counted;
+    // Everything given back teaches, whatever took it (bug report 246).
+    if (given != nullptr) *given += healed;
     return healed;
 }
 

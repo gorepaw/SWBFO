@@ -434,7 +434,7 @@ inline constexpr double use_repeat_seconds = 30.0;
 inline constexpr int use_most_enemies = 4;
 inline constexpr int use_most_allies = 6;
 // ...in u at the level of whoever it reached: a heal for each full health bar
-// given back of what enemies took (this share of it on yourself; a revive a
+// given back, whatever took it (this share of it on yourself; a revive a
 // full bar's), an order or buff for each ally in a fight, an attack, slow or debuff for each enemy in a
 // fight, a scan for each enemy the last one didn't find, an escape or defence
 // when needed with an enemy near; the Force's share (but its heals in full).
@@ -1412,8 +1412,9 @@ private:
         double summon_ready_at = 0;
         double last_hurt_at = -1e9;  // perk_clock() of the last damage taken (in_combat)
         // Health enemies took (not their own hurt, an ally's or a fall's) that
-        // no heal has given back yet: what a heal teaches from (heal's
-        // `from_enemies`; docs/XP_BALANCE.md, Doctor).
+        // no heal has given back yet: what a revive teaches from. (A heal
+        // teaches for whatever it restores since bug report 246, 2026-12-23;
+        // docs/XP_BALANCE.md, Doctor.)
         double enemy_hurt = 0;
         std::vector<Loadout> custom_loadouts;
         std::vector<std::string> worn_per_loadout;
@@ -2516,9 +2517,10 @@ private:
     void update_npc_actions(double dt);
     uint16_t state_looks(uint32_t entity) const;
     // Heals by `amount` times the character's healing_received, up to full; returns how much.
-    // `from_enemies`, if given, gets what of it gave back health enemies took
-    // (Client::enemy_hurt), the part a heal teaches for.
-    double heal(Client& client, double amount, double* from_enemies = nullptr);
+    // `given`, if given, gets all of what it gave back, whatever took the health
+    // (what a heal teaches for since bug report 246, 2026-12-23). Client::enemy_hurt
+    // still follows what enemies took, which a revive teaches from.
+    double heal(Client& client, double amount, double* given = nullptr);
     // Armor's lessons (docs/XP_BALANCE.md 4.3): `xp` from a hit by `attacker`,
     // cut to what that enemy has left to teach `victim` this life (its kill
     // experience), and recorded; then the whole points owed, paid.
