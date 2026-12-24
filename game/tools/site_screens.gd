@@ -367,7 +367,7 @@ func _ship_shot(client: Object, cb: Dictionary) -> void:
 	for attempt in 24:
 		var ship: Dictionary = ships[_rng.randi() % ships.size()]
 		var at: Vector3 = ship["at"]
-		var spot: Vector3 = spots[_rng.randi() % spots.size()]
+		var spot: Vector3 = spots[_rng.randi() % spots.size()]  # nonzero: the centre's always appended
 		var away := spot - at
 		away.y = 0
 		if away.length() < 1.0:

@@ -605,6 +605,8 @@ func _randomize_look() -> void:
 		_sliders[k] = randf()
 	for cv: Dictionary in _color_vars:
 		var count := int(cv["count"])
+		if count <= 0:
+			continue  # (and never `% 0`: an integer divide-by-zero kills the release build)
 		_colors[str(cv["variable"])] = randi() % mini(count, SWATCH_LIMIT)
 	if not _hairs.is_empty():
 		var min_idx := -1 if _allow_bald else 0
@@ -653,7 +655,7 @@ func _submit() -> void:
 func _random_name() -> String:
 	var sp_id := str(_current_species().get("id", "human"))
 	var pool: Array = NAME_PREFIXES.get(sp_id, NAME_PREFIXES["human"])
-	return str(pool[randi() % pool.size()]) + str(NAME_SUFFIXES[randi() % NAME_SUFFIXES.size()])
+	return str(pool[randi() % pool.size()]) + str(NAME_SUFFIXES[randi() % NAME_SUFFIXES.size()])  # nonzero: NAME_PREFIXES' lists
 
 
 func _gui_input(event: InputEvent) -> void:

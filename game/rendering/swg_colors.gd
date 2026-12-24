@@ -134,6 +134,8 @@ static func _face(layers: Array, original: BaseMaterial3D, seed: int, colors: Di
 	var blends := PackedInt32Array()
 	for layer: Dictionary in layers.slice(0, FACE_LAYERS):
 		var choices: Array = layer["textures"]
+		if choices.is_empty():
+			continue  # (and never `% 0`: an integer divide-by-zero kills the release build)
 		var index := 0
 		var style := String(layer.get("style", ""))
 		if not style.is_empty():

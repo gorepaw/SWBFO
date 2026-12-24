@@ -69,6 +69,14 @@ static func setup(audio: RefCounted) -> void:
 	_pending.clear()
 
 
+# `audio` is going (Bf2Audio.dispose): if it's ours, drop it and what was
+# queued for it, so the frame's end plays nothing into its freed players.
+static func forget(audio: RefCounted) -> void:
+	if _audio == audio:
+		_audio = null
+		_pending.clear()
+
+
 static func play(cue: StringName) -> void:
 	if _audio == null or not CUES.has(cue) or _pending.has(cue):
 		return

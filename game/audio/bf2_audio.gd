@@ -11,6 +11,7 @@
 extends RefCounted
 
 const WorkerTasks = preload("res://rendering/worker_tasks.gd")
+const UiSounds = preload("res://audio/ui_sounds.gd")
 const SFX_POOL_3D := 32
 const SFX_POOL_2D := 12
 const DEDUP_WINDOW := 0.035
@@ -186,6 +187,8 @@ func play_2d(sound_name: String, volume_scale := 1.0) -> void:
 	if stream == null:
 		return
 	var player := _next_2d_player()
+	if player == null:
+		return
 	player.stream = stream
 	player.volume_db = _gain_to_db(spec, volume_scale)
 	player.pitch_scale = _random_pitch(spec)
@@ -212,6 +215,8 @@ func play_3d(sound_name: String, pos: Vector3, camera_pos: Vector3, volume_scale
 	if stream == null:
 		return
 	var player := _acquire_3d_player(pos, camera_pos)
+	if player == null:
+		return
 	player.stream = stream
 	player.global_position = pos
 	player.unit_size = maxf(2.0, float(spec.get("min_distance", 10.0)) * 0.6)
@@ -236,6 +241,8 @@ func play_file_3d(path: String, pos: Vector3, camera_pos: Vector3, volume_db := 
 			return
 		_wav_cache[path] = stream
 	var player := _acquire_3d_player(pos, camera_pos)
+	if player == null:
+		return
 	player.stream = stream
 	player.global_position = pos
 	player.unit_size = 4.0
@@ -251,6 +258,8 @@ func play_file_2d(path: String, volume_db := 0.0) -> void:
 	if stream == null:
 		return
 	var player := _next_2d_player()
+	if player == null:
+		return
 	player.stream = stream
 	player.volume_db = volume_db
 	player.pitch_scale = 1.0
@@ -368,6 +377,10 @@ func clear() -> void:
 
 
 func dispose() -> void:
+	# A click queued this frame (UiSounds plays at the frame's end) mustn't
+	# reach players freed here: Exit to Title disposes the game's audio in
+	# the click's own frame.
+	UiSounds.forget(self)
 	clear()
 	for p in _players_3d:
 		if is_instance_valid(p):
@@ -638,6 +651,8 @@ func _play_layer_2d(layer: Dictionary, volume_scale: float) -> void:
 	if stream == null:
 		return
 	var p := _next_2d_player()
+	if p == null:
+		return
 	p.stream = stream
 	p.volume_db = _gain_to_db(layer, volume_scale)
 	p.pitch_scale = _random_pitch(layer)
@@ -655,6 +670,8 @@ func _play_layer_3d(layer: Dictionary, pos: Vector3, camera_pos: Vector3, volume
 	if stream == null:
 		return
 	var p := _acquire_3d_player(pos, camera_pos)
+	if p == null:
+		return
 	p.stream = stream
 	p.global_position = pos
 	p.unit_size = maxf(2.0, float(layer.get("min_distance", 10.0)) * 0.6)
@@ -705,7 +722,13 @@ func _allow_play(key: String, spec: Dictionary) -> bool:
 	return true
 
 
+# null once disposed (no players left). The pool must never be indexed or
+# wrapped empty: `% 0` on ints is an integer divide-by-zero that kills the
+# release build outright (its GDScript VM skips the zero check the editor's
+# makes: Exit to Title crashed to the desktop on it, 2026.12.23.3).
 func _next_2d_player() -> AudioStreamPlayer:
+	if _players_2d.is_empty():
+		return null
 	for p in _players_2d:
 		if not p.playing:
 			return p
@@ -714,7 +737,10 @@ func _next_2d_player() -> AudioStreamPlayer:
 	return p
 
 
+# null once disposed (no players left).
 func _acquire_3d_player(pos: Vector3, camera_pos: Vector3) -> AudioStreamPlayer3D:
+	if _players_3d.is_empty():
+		return null
 	for i in _players_3d.size():
 		if not _players_3d[i].playing:
 			_players_3d_age[i] = _elapsed

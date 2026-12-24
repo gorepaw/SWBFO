@@ -2,8 +2,11 @@
 # the import has (a Battlefront sound in sounds.json, a Galaxies file under
 # imported_assets/audio/swg), a frame's cues play once each with a screen
 # opening silencing the close under it, notices pick their cue by kind, the
-# Galaxies UI skin's menu cues are Galaxies' (docs/GALAXIES_UI_SKIN.md), and
-# the screens that play them still load.
+# Galaxies UI skin's menu cues are Galaxies' (docs/GALAXIES_UI_SKIN.md), the
+# screens that play them still load, and a click whose own frame disposes
+# the game's audio (the pause menu's Exit to Title Screen) plays nothing into
+# its freed players: the release build died on that, an integer `% 0` in
+# Bf2Audio's emptied 2D pool (the editor only logs it).
 #
 #   godot --headless --path game --script res://tests/ui_sounds_test.gd
 extends SceneTree
@@ -28,6 +31,7 @@ class FakeAudio:
 var _failures := 0
 var _frame := 0
 var _fake := FakeAudio.new()
+var _real: RefCounted = null  # a real Bf2Audio, disposed mid-frame at the end
 
 
 func _check(ok: bool, what: String) -> void:
@@ -38,6 +42,7 @@ func _check(ok: bool, what: String) -> void:
 
 func _initialize() -> void:
 	var audio := Bf2Audio.new(root, "res://imported_assets/audio")
+	_real = audio
 	for cue: StringName in UiSounds.GALAXIES_CUES:
 		_check(UiSounds.CUES.has(cue), "the Galaxies skin's %s stands in for a cue" % cue)
 		var spec: Array = UiSounds.GALAXIES_CUES[cue]
@@ -90,6 +95,26 @@ func _process(_delta: float) -> bool:
 		UiSounds.galaxies = false
 		_check(_fake.played.has("ui_select_popup.wav") and _fake.played.has("ui_select_info.wav")
 				and not _fake.played.has("shell_menu_accept"), "the Galaxies skin's click (%s)" % [_fake.played])
+		# Exit to Title Screen: the click is queued, then the session leaves in
+		# the same frame and disposes its audio; the title screen sets up its own.
+		_fake.played.clear()
+		UiSounds.setup(_real)
+		UiSounds.play(&"click")
+		_real.dispose()
+		_check(UiSounds._audio == null and UiSounds._pending.is_empty(),
+				"disposing the game's audio drops it from UiSounds, and its queued click")
+	elif _frame == 8:
+		_check(_real._next_2d_player() == null and _real._acquire_3d_player(Vector3.ZERO, Vector3.ZERO) == null,
+				"a disposed Bf2Audio hands out no players")
+		# Played into anyway, it stays quiet (no `% 0`, no freed player).
+		_real.play_2d("shell_menu_accept")
+		_real.play_file_2d(UiSounds.SWG_DIR + "ui_select_popup.wav")
+		_real.play_3d("shell_menu_accept", Vector3.ZERO, Vector3.ZERO)
+		_real.play_file_3d(UiSounds.SWG_DIR + "ui_select_popup.wav", Vector3.ZERO, Vector3.ZERO)
+		UiSounds.setup(_fake)
+		UiSounds.play(&"close")
+	elif _frame == 10:
+		_check(_fake.played == ["shell_menu_exit"], "the next screen's audio gets only its own cues (%s)" % [_fake.played])
 		print("ui_sounds_test: ", "PASS" if _failures == 0 else "%d FAILED" % _failures)
 		quit(1 if _failures > 0 else 0)
 	return false
