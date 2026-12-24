@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "swbfo/core/city_battle.h"
 #include "swbfo/core/loadout.h"
 
 namespace swbfo::core {
@@ -57,17 +58,11 @@ int planet_buff_side(int flagged_side, const std::map<std::string, int64_t>& rep
 std::string planet_effect_id(std::string_view planet);
 bool is_planet_effect(std::string_view id);
 
-// City battles' reputation (bug report 127): a set amount with the side
-// fought for, beside its Faction Points by place; the winners a little more.
-// A battle that ends with no winner gives the least. Half of it comes off the
-// side's enemy, as all faction standing does.
-inline constexpr int64_t city_battle_reputation = 300;
-inline constexpr int64_t city_battle_win_reputation = 500;
-inline constexpr int64_t city_battle_abandoned_reputation = 100;
+// City battles' reputation (bug reports 127, 225): with the side fought for,
+// the same as its Faction Points by place: 500, 300, 200, 100 for 1st to 4th,
+// and 100 with no winner. Half of it comes off the side's enemy, as all
+// faction standing does.
 // `placement`: CityBattle::placement (1 won ... 4; 0: no winner).
-inline constexpr int64_t city_reputation_reward(int placement) {
-    return placement == 1 ? city_battle_win_reputation
-                          : placement > 1 ? city_battle_reputation : city_battle_abandoned_reputation;
-}
+inline int64_t city_reputation_reward(int placement) { return city_placement_reward(placement); }
 
 } // namespace swbfo::core

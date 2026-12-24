@@ -878,7 +878,7 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                 }
                 const bool fought = c.fought_seconds >= reward_seconds && side >= 0;
                 if (fought) {
-                    // By where their side finished (bug report 43): 400, 300, 200, 100.
+                    // By where their side finished (bug reports 43, 225): 500, 300, 200, 100.
                     const int place = city_battle_->placement(side);
                     const int64_t points = city_placement_reward(place);
                     // And a set amount of reputation with it (bug report 127).

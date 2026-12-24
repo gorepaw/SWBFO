@@ -802,7 +802,7 @@ void test_out_side_bots() {
 
 // Bug report 43: where the sides finished, in the order they went out (the
 // winner 1st, the last out 2nd, the first out 4th), and its Faction Points:
-// 400, 300, 200, 100; a battle with no winner, 100 for having fought.
+// 500, 300, 200, 100 (bug report 225); a battle with no winner, 100 for having fought.
 void test_placements() {
     CityBattleSetup setup = small_setup();
     setup.bleed = 0;
@@ -816,7 +816,7 @@ void test_placements() {
     b.killed(2);
     CHECK(b.state().phase == CityPhase::ended && b.state().winner == 0);
     CHECK(b.placement(0) == 1 && b.placement(2) == 2 && b.placement(1) == 3 && b.placement(3) == 4);
-    CHECK(city_placement_reward(1) == 400 && city_placement_reward(2) == 300 && city_placement_reward(3) == 200 &&
+    CHECK(city_placement_reward(1) == 500 && city_placement_reward(2) == 300 && city_placement_reward(3) == 200 &&
           city_placement_reward(4) == 100 && city_placement_reward(0) == 100);
     CityBattle quiet{setup};
     quiet.step(1.0, {});
@@ -990,7 +990,7 @@ void test_spectator_ghosts() {
     server.end_city_battle();
 }
 
-// Bug report 43 on a server: the sides' players earn 400, 300, 200 and 100
+// Bug report 43 on a server: the sides' players earn 500, 300, 200 and 100
 // Faction Points by where their side finished. A side out: its living
 // players in the area are moved out of it and told why; none of them can
 // rejoin (no pick, another side's pick refused); back in the area they're
@@ -1136,16 +1136,16 @@ void test_spectators() {
         const auto it = c.reputation().find(side);
         return it == c.reputation().end() ? int64_t(0) : it->second;
     };
-    // Reputation, a set amount beside the Faction Points (bug report 127):
-    // 500 with the winners, 300 with any other side fought for, and half
-    // that off the side's enemy (the Empire's, the Rebellion's...).
-    CHECK(rep(ann, "rebellion") == city_battle_win_reputation && rep(ann, "empire") == -city_battle_win_reputation / 2);
-    CHECK(rep(bob, "empire") == city_battle_reputation && rep(bob, "rebellion") == -city_battle_reputation / 2);
-    CHECK(rep(cy, "republic") == city_battle_reputation);
-    CHECK(rep(dee, "separatists") == city_battle_reputation && rep(eve, "separatists") == city_battle_reputation);
+    // Reputation, the same as the Faction Points by place (bug reports 127,
+    // 225): 500, 300, 200, 100, and half that off the side's enemy (the
+    // Empire's, the Rebellion's...).
+    CHECK(rep(ann, "rebellion") == 500 && rep(ann, "empire") == -500 / 2);
+    CHECK(rep(bob, "empire") == 300 && rep(bob, "rebellion") == -300 / 2);
+    CHECK(rep(cy, "republic") == 200);
+    CHECK(rep(dee, "separatists") == 100 && rep(eve, "separatists") == 100);
     CHECK(told(bob, "finished 2nd") && told(ann, "1st place"));
-    CHECK(told(ann, "400 Faction Points and 500 reputation with the Rebellion") &&
-          told(cy, "200 Faction Points and 300 reputation with the Republic"));
+    CHECK(told(ann, "500 Faction Points and 500 reputation with the Rebellion") &&
+          told(cy, "200 Faction Points and 200 reputation with the Republic"));
     server.end_city_battle();
 }
 

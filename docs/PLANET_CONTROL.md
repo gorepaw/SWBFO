@@ -16,14 +16,14 @@ Everyone who fought (2 minutes in the area, as for Faction Points) earns, with t
 
 | Place | Faction Points (bug report 43) | Reputation **proposal** |
 |---|---|---|
-| 1st (the winner) | 400 | 500 |
-| 2nd, 3rd, 4th | 300, 200, 100 | 300 |
+| 1st (the winner) | 500 | 500 |
+| 2nd, 3rd, 4th | 300, 200, 100 | 300, 200, 100 |
 | No winner (abandoned) | 100 | 100 |
 
-- Reputation is a set amount for taking part, a little more for the win. Faction Points still go by place, and a Faction Points gain (an Entertainer's inspiration) still changes only the points.
+- Reputation matches the Faction Points by place (bug report 225; it was 500 for the win and 300 for the rest). A Faction Points gain (an Entertainer's inspiration) still changes only the points.
 - Half of it comes off the side's enemy (the Rebellion's is the Empire, the Republic's the Separatists), as all faction standing does (`earn_faction_standing`).
-- Before, a battle gave reputation equal to its Faction Points (400 to 100) and the message named only the points. Now the end-of-battle message names both, and the new tier when it changes: "You earned 400 Faction Points and 500 reputation with the Rebellion (now Friendly) for 1st place."
-- At 300 to 500 a battle, Friendly (3,000) takes 6 to 10 battles, Honored (9,000) 18 to 30, Exalted (42,000) 84 to 140. Faction missions give 40 a tier.
+- Before, a battle gave reputation equal to its Faction Points (400 to 100) and the message named only the points. Now the end-of-battle message names both, and the new tier when it changes: "You earned 500 Faction Points and 500 reputation with the Rebellion (now Friendly) for 1st place."
+- At 100 to 500 a battle, Friendly (3,000) takes 6 to 30 battles, Honored (9,000) 18 to 90, Exalted (42,000) 84 to 420. Faction missions give 40 a tier.
 - Code: `city_reputation_reward` (planet_control.h), used in `city_battle_events` (server_city_battle.cpp).
 
 ## 2. Planet control
@@ -76,4 +76,4 @@ Code: `planet_buffs` (core/src/planet_control.cpp). `planet_control_test` checks
 - The ten buffs and their sizes (the table above).
 - Who counts as a side's player for its buffs: flagged, or Friendly or better with no higher side. Unflagged players with standing get them too; flag-only would tie them to PvP.
 - Bots get no planet buffs (no snowball through them).
-- Reputation 500 for a win, 300 otherwise, 100 for an abandoned battle.
+- Reputation 500, 300, 200, 100 for 1st to 4th, 100 for an abandoned battle (bug report 225).

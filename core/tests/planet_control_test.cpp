@@ -77,10 +77,10 @@ void test_buff_side() {
 }
 
 void test_reputation_amounts() {
-    CHECK(city_reputation_reward(1) == city_battle_win_reputation);
-    CHECK(city_reputation_reward(2) == city_battle_reputation && city_reputation_reward(4) == city_battle_reputation);
-    CHECK(city_reputation_reward(0) == city_battle_abandoned_reputation);
-    static_assert(city_battle_abandoned_reputation < city_battle_reputation && city_battle_reputation < city_battle_win_reputation);
+    // Bug report 225: 500, 300, 200, 100 by place, the Faction Points' own numbers; 100 with no winner.
+    CHECK(city_reputation_reward(1) == 500 && city_reputation_reward(2) == 300 && city_reputation_reward(3) == 200 &&
+          city_reputation_reward(4) == 100 && city_reputation_reward(0) == 100);
+    for (int place = 0; place <= 4; ++place) CHECK(city_reputation_reward(place) == city_placement_reward(place));
 }
 
 // What an effect does, and every planet's holder, on the wire.

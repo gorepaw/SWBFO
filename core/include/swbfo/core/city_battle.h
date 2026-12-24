@@ -178,9 +178,11 @@ private:
 };
 
 // Faction Points a city battle's player who fought earns by where their side
-// finished (bug report 43): 400 for 1st, 300 for 2nd, 200 for 3rd, 100 for
-// 4th; and 100 in a battle that ended with no winner (placement 0).
-inline constexpr std::array<int64_t, 5> city_placement_points{100, 400, 300, 200, 100};
+// finished (bug report 43; 1st raised from 400 by bug report 225): 500 for 1st,
+// 300 for 2nd, 200 for 3rd, 100 for 4th; and 100 in a battle that ended with no
+// winner (placement 0). Reputation with the side is the same number
+// (city_reputation_reward, planet_control.h).
+inline constexpr std::array<int64_t, 5> city_placement_points{100, 500, 300, 200, 100};
 inline int64_t city_placement_reward(int placement) {
     return city_placement_points[size_t(std::clamp(placement, 0, int(city_placement_points.size()) - 1))];
 }
