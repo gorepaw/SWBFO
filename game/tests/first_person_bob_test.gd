@@ -4,7 +4,7 @@
 # gun is in its hands, so whatever moves the hands and not the camera moves
 # the gun across the view. Each case poses a body walking, running,
 # sprinting, strafing or backing up with a weapon raised, the way
-# game_session does it: pose, then the camera put at Soldier.eye() (the eyes
+# game_session does it: pose, then the camera put at Soldier.view_point (the eyes
 # as the skeleton last drew them), then the skeleton's update. It records the
 # weapon's tip (its muzzle; a blade 40 cm out from the hand) in the camera's
 # frame from the final pose (on skeleton_updated) over two seconds of moving,
@@ -228,7 +228,7 @@ func _process(_delta: float) -> bool:
 		_make_tip()
 	# The camera as game_session puts it: at the eyes as last drawn, a little
 	# forward, looking along the aim (yaw 0, level: -Z).
-	_camera = Transform3D(Basis(), _soldier.eye() - Basis().z * 0.12)
+	_camera = Transform3D(Basis(), _soldier.view_point(Basis()))
 	if _soldier._tree != null:
 		_soldier._tree.advance(DT)
 	if _root_bone >= 0:

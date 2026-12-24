@@ -298,6 +298,7 @@ const VIEW_OFFSET := Vector3(-0.015, -0.015, 0.0)  # m the arms sit lower and to
 # clips hold the rifle 6 cm closer under the eyes than a Galaxies body's
 # copies of them do, where it and the forearm filled the lower view.
 const VIEW_OFFSET_BATTLEFRONT := Vector3(0.0, -0.06, -0.04)
+const FIRST_PERSON_FORWARD := 0.12  # m the first-person camera sits ahead of the head's joint (view_point)
 const DIP_SPEED := 5.0           # per second, the gun dipping for a first-person reload or throw
 const DIP_TURN := Vector2(deg_to_rad(16), deg_to_rad(10))  # its muzzle down, and rolled
 const DIP_DROP := 0.05           # m it drops
@@ -609,6 +610,11 @@ class Aimer extends SkeletonModifier3D:
 	var step := 0.0       # m the chest is carried over (+) or under the hips
 	var arms := Transform3D()  # first person: the arms' kick, bob and sway, about the chest
 	var eye_local := Vector3.ZERO  # the head as last drawn (skeleton space)
+	var eye_rise := 0.0  # m (skeleton space) the eyes sit over the head's joint (Soldier.view_point)
+	# m (skeleton space) the head leans out over the chest looking straight
+	# down (ASSUMPTION, by bug report 268's tall Wookiee: without it his
+	# Hunting plate's shoulder still showed in the view's corner from 1 cm).
+	var look_down_lean := 0.04
 	# The left hand on the weapon's fore-grip: this point in the right hand's
 	# hold point's space (the weapon's: +Z along the barrel), or none (a
 	# pistol's, a launcher's set holds it its own way).
@@ -654,6 +660,7 @@ class Aimer extends SkeletonModifier3D:
 				_spine.append(bone)
 		_root = skeleton.find_bone("root")
 		_head = skeleton.find_bone("Head")
+		eye_rise = _eye_rise(skeleton, _head)
 		for bone_name: String in ["rClav", "lClav"]:
 			var bone := skeleton.find_bone(bone_name)
 			if bone >= 0:
@@ -692,6 +699,39 @@ class Aimer extends SkeletonModifier3D:
 				var middle := skeleton.find_bone("%s%s02" % [side, finger[0]])
 				if knuckle >= 0 and middle >= 0:
 					(_fingers[side] as Array).append([knuckle, middle, finger[1]])
+
+	# m (skeleton space, up in the look's frame) the first-person camera sits
+	# over the head's joint, looking `look_pitch` (radians, up positive).
+	func view_rise(look_pitch: float) -> float:
+		return eye_rise + look_down_lean * maxf(0.0, -sin(look_pitch))
+
+	# How far (skeleton space, at rest) the eyes sit over the head's joint, at
+	# the foot of the skull: Galaxies' eye joints (lEye, rEye; a Bothan's reye,
+	# a Mon Calamari's ltopEye), else an Ithorian's face_focus, else a little
+	# under the brows (a Rodian's); 0 if none (a Battlefront body).
+	static func _eye_rise(skeleton: Skeleton3D, head: int) -> float:
+		if head < 0:
+			return 0.0
+		var base := skeleton.get_bone_global_rest(head).origin.y
+		var eyes: Array[float] = []
+		var focus: Array[float] = []
+		var brows: Array[float] = []
+		for bone in skeleton.get_bone_count():
+			var bone_name := skeleton.get_bone_name(bone).to_lower()
+			var y := skeleton.get_bone_global_rest(bone).origin.y - base
+			if bone_name.ends_with("eye"):
+				eyes.append(y)
+			elif bone_name == "face_focus":
+				focus.append(y)
+			elif bone_name.contains("brow"):
+				brows.append(y - 0.02)  # (eyes sit about 2 cm under a human's brow joints)
+		for found: Array[float] in [eyes, focus, brows]:
+			if not found.is_empty():
+				var sum := 0.0
+				for y in found:
+					sum += y
+				return clampf(sum / found.size(), 0.0, 0.2)
+		return 0.0
 
 	func _process_modification_with_delta(delta: float) -> void:
 		var skeleton := get_skeleton()
@@ -732,7 +772,11 @@ class Aimer extends SkeletonModifier3D:
 			# turned with the bend, about the eyes.
 			var eyes := skeleton.get_bone_global_pose(_head).origin
 			var about := Transform3D(Basis(Vector3.RIGHT, -bend), eyes)
-			var move := about * Transform3D(Basis(Vector3.RIGHT, bend - pitch)) * arms * about.affine_inverse()
+			# Carried up with the camera, which is at the eyes, view_rise over
+			# the joint (Soldier.view_point): the gun sits in the view as it
+			# did with the camera at the joint's height.
+			var turn := Basis(Vector3.RIGHT, bend - pitch)
+			var move := about * Transform3D(turn, turn * Vector3.UP * view_rise(pitch)) * arms * about.affine_inverse()
 			for bone in _clavicles:
 				_set_global(skeleton, bone, move * skeleton.get_bone_global_pose(bone))
 		# A two-handed swing turns the chest (both arms and the weapon with it),
@@ -2135,6 +2179,23 @@ func eye() -> Vector3:
 	if _astromech:  # (its dome's joint is at the dome's foot: its eye is up in it)
 		return _skeleton.global_transform * (_skeleton.get_bone_global_pose(_head).origin + R2_EYE_RISE)
 	return _skeleton.global_transform * _skeleton.get_bone_global_pose(_head).origin
+
+
+# Where a first-person camera looking along `look` (world space) sits: at the
+# eyes, which turn with the look about the head's joint (eye(), at the foot
+# of the skull), as a neck turns them: the eyes' height over the joint
+# (Aimer.view_rise; the head leans out a little more looking down) and
+# FIRST_PERSON_FORWARD ahead of it. Bug report 268: the camera was at the
+# joint plus the 12 cm ahead, with nothing up, so looking down put it 12 cm
+# under the joint, in the throat, and a tall Wookiee's Kashyyykian Hunting
+# chest plate filled a third of the view from 4 cm away. The arms are carried
+# up by as much (Aimer), so the gun sits in the view as it did.
+func view_point(look: Basis) -> Vector3:
+	var rise := 0.0
+	if _aimer != null and _skeleton != null:
+		var pitch := asin(clampf(-look.z.y, -1.0, 1.0))
+		rise = _aimer.view_rise(pitch) * _skeleton.global_basis.get_scale().y
+	return eye() + look * Vector3(0.0, rise, -FIRST_PERSON_FORWARD)
 
 
 # Where bolts leave the barrel (world space); the chest if the weapon has no

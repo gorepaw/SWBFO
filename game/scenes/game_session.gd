@@ -82,7 +82,6 @@ const CAMERA_DISTANCE := 4.5
 const CAMERA_HEIGHT := 2.0
 const CAMERA_SHOULDER := 0.7
 const CAMERA_MIN_DISTANCE := 0.6
-const FIRST_PERSON_FORWARD := 0.12
 const EYE_HEIGHT := 1.6           # where the server fires shots from (core combat.h eye_height), every body
 const CROUCHED_EYE_HEIGHT := 1.1  # (combat.h crouched_eye_height)
 const CROUCH_CAMERA_DROP := 0.5
@@ -4497,7 +4496,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		_camera_yaw = _yaw
 		_crouch_view = 0.0
 		var look := _camera_basis()
-		_camera.global_position = soldier.eye() - look.z * FIRST_PERSON_FORWARD
+		_camera.global_position = soldier.view_point(look)  # (at the eyes: bug report 268)
 		_camera.global_basis = look
 		if scoped:
 			soldier.model.visible = false
