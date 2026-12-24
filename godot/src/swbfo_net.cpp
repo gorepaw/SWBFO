@@ -3,6 +3,7 @@
 
 #include <exception>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <cmath>
@@ -4324,9 +4325,36 @@ void SwbfoServer::run_in_background() {
     });
 }
 
+namespace {
+
+// A hosted server pass that threw (SwbfoServer::update_now): said once,
+// then a count every 5 s while they go on failing.
+void report_failed_pass(const char* what, double now, std::atomic<int64_t>& failed, std::atomic<double>& next_report) {
+    const int64_t count = ++failed;
+    if (now < next_report.load()) {
+        return;
+    }
+    next_report = now + 5;
+    godot::UtilityFunctions::push_error("SwbfoServer: a server pass failed (", what, "); ", count,
+                                        " failed so far. The game goes on; save and restart if it misbehaves.");
+}
+
+}  // namespace
+
 void SwbfoServer::update_now() {
-    if (server_) {
-        const double now = seconds_since(start_time_);
+    if (!server_) {
+        return;
+    }
+    // Whatever a pass throws is caught here. Out of the worker's thread,
+    // std::terminate would end the whole game: 0xc0000409 at abort() in
+    // this dll with nothing in the log (the release build's crash 2 s after
+    // a first spawn, 2026-12-23, the machine short of memory). The
+    // dedicated server's loop catches it too (and stops). A hosted game
+    // logs it and tries the next pass, at most one line in 5 s.
+    static std::atomic<int64_t> failed{0};
+    static std::atomic<double> next_report{0};
+    const double now = seconds_since(start_time_);
+    try {
         server_->update(now);
         if (bots_) {
             bots_->update(now);
@@ -4338,6 +4366,11 @@ void SwbfoServer::update_now() {
             galaxy_->update(now);
         }
         ready_ = true;  // (the first pass: every hub's people and population up)
+        return;
+    } catch (const std::exception& error) {
+        report_failed_pass(error.what(), now, failed, next_report);
+    } catch (...) {
+        report_failed_pass("an unknown exception", now, failed, next_report);
     }
 }
 
