@@ -19,6 +19,17 @@ function(swbfo_target_warnings target)
   endif()
 endfunction()
 
+# Precompiled headers: swbfo_core compiles the standard library headers nearly
+# every file includes once (core/CMakeLists.txt), and the tests and servers
+# built with the same flags reuse that PCH. Project headers stay out of it, so
+# editing one never rebuilds the PCH.
+option(SWBFO_PCH "Precompile the standard library headers for core, its tests and the servers" ON)
+function(swbfo_reuse_pch target)
+  if(SWBFO_PCH)
+    target_precompile_headers(${target} REUSE_FROM swbfo_core)
+  endif()
+endfunction()
+
 enable_testing()
 
 add_subdirectory(third_party)

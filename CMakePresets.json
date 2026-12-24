@@ -7,11 +7,37 @@
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/msvc"
+    },
+    {
+      "name": "ninja",
+      "displayName": "Ninja, Release, no Godot extension (opt-in, faster)",
+      "description": "Run through tools/build/msvc_env.cmd. Core, tests, servers and tools only: swbfo_godot writes game/bin's dll, which only build/msvc builds, under the build lock.",
+      "generator": "Ninja",
+      "binaryDir": "E:/swbfo_build/ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SWBFO_BUILD_GODOT": "OFF",
+        "CMAKE_CXX_SCAN_FOR_MODULES": "OFF"
+      }
+    },
+    {
+      "name": "ninja-sccache",
+      "inherits": "ninja",
+      "displayName": "Ninja + sccache, Release, no Godot extension (opt-in)",
+      "description": "As ninja, with compiles cached by sccache. No PCH: sccache can't cache MSVC compiles that use one.",
+      "binaryDir": "E:/swbfo_build/ninja-sccache",
+      "cacheVariables": {
+        "SWBFO_PCH": "OFF",
+        "CMAKE_C_COMPILER_LAUNCHER": "sccache",
+        "CMAKE_CXX_COMPILER_LAUNCHER": "sccache"
+      }
     }
   ],
   "buildPresets": [
     { "name": "msvc-release", "configurePreset": "msvc", "configuration": "Release" },
-    { "name": "msvc-debug", "configurePreset": "msvc", "configuration": "Debug" }
+    { "name": "msvc-debug", "configurePreset": "msvc", "configuration": "Debug" },
+    { "name": "ninja", "configurePreset": "ninja", "jobs": 8 },
+    { "name": "ninja-sccache", "configurePreset": "ninja-sccache", "jobs": 8 }
   ],
   "testPresets": [
     {

@@ -100,7 +100,18 @@ target_sources(swbfo_core PRIVATE ${SWBFO_BOT_ROSTER_CPP})
 target_link_libraries(swbfo_core PRIVATE swbfo::zlib)
 # Join tokens (auth.h) are Ed25519-signed.
 target_link_libraries(swbfo_core PRIVATE swbfo::monocypher)
-target_compile_definitions(swbfo_core PRIVATE SWBFO_VERSION="${PROJECT_VERSION}")
+# On build_info.cpp alone (and kept out of the PCH): a definition on the whole
+# target would differ from the targets that reuse its PCH.
+set_source_files_properties(src/build_info.cpp PROPERTIES
+  COMPILE_DEFINITIONS SWBFO_VERSION="${PROJECT_VERSION}"
+  SKIP_PRECOMPILE_HEADERS ON)
+if(SWBFO_PCH)
+  target_precompile_headers(swbfo_core PRIVATE
+    <algorithm> <array> <chrono> <cmath> <cstdint> <cstdio> <filesystem> <format>
+    <fstream> <functional> <limits> <map> <memory> <mutex> <numbers> <optional>
+    <set> <span> <sstream> <stdexcept> <string> <string_view> <tuple>
+    <unordered_map> <utility> <vector>)
+endif()
 if(WIN32)
   target_link_libraries(swbfo_core PUBLIC ws2_32)
 endif()
@@ -110,17 +121,20 @@ swbfo_target_warnings(swbfo_core)
 add_library(swbfo_sqlite_store STATIC src/sqlite_store.cpp)
 target_link_libraries(swbfo_sqlite_store PUBLIC swbfo_core PRIVATE swbfo::sqlite3)
 swbfo_target_warnings(swbfo_sqlite_store)
+swbfo_reuse_pch(swbfo_sqlite_store)
 
 foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test chat_test slots_test roulette_test sabacc_test bug_report_test awards_test structures_test decor_test resource_spawn_test installation_test ships_test architect_test factory_test city_test vendor_test npc_special_test gm_test group_test city_battle_test melee_combo_test name_rules_test roster_test planet_control_test sources_test hub_edit_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE swbfo_core swbfo_sqlite_store)
   swbfo_target_warnings(${test})
+  swbfo_reuse_pch(${test})
   add_test(NAME ${test} COMMAND ${test})
 endforeach()
 # Friends and ignores (docs/SOCIAL.md).
 add_executable(social_test tests/social_test.cpp)
 target_link_libraries(social_test PRIVATE swbfo_core swbfo_sqlite_store)
 swbfo_target_warnings(social_test)
+swbfo_reuse_pch(social_test)
 add_test(NAME social_test COMMAND social_test)
 # Signs join tokens itself, as the accounts API does.
 target_link_libraries(auth_test PRIVATE swbfo::monocypher)
