@@ -968,8 +968,9 @@ int main(int argc, char** argv) {
                         const bool in = inside && (walks(st, nearest->position) || walks(st, plan.hub));
                         if (!in) ++stranded, ++unreachable;
                         const double left = in ? 0 : short_by(st, plan.hub);
-                        std::cout << std::format("    staging {}                          {:8.0f} {:8.0f}  {:.0f} m out{}\n", s + 1,
-                                                 -st.x, st.z, out,
+                        const double gap = std::hypot(nearest->position.x - st.x, nearest->position.z - st.z);
+                        std::cout << std::format("    staging {}                          {:8.0f} {:8.0f}  {:.0f} m out, {:.0f} m from {}{}\n",
+                                                 s + 1, -st.x, st.z, out, gap, nearest->shown_name(),
                                                  in        ? std::string()
                                                  : !inside ? std::string(", PAST THE AREA")
                                                  : left < 0 ? std::string(", NO WAY IN")
@@ -977,6 +978,22 @@ int main(int argc, char** argv) {
                     }
                     std::cout << std::format("    staging reached: {} of {}\n", core::city_battle_sides - stranded,
                                              core::city_battle_sides);
+                    // Its file's staging points each city_staging_post_clear
+                    // from every post (admin report 277: Bestine's north
+                    // point stood 38 m from Bestine North). A battle plans
+                    // one nearer again (core::plan_city_posts): the
+                    // planner's, printed above, is the line to put in.
+                    for (size_t s = 0; fixed && s < size_t(core::city_battle_sides); ++s) {
+                        const core::Vec3 line = town.battle_staging[s];
+                        const double gap = core::city_staging_post_gap(plan.posts, line);
+                        if (gap >= core::city_staging_post_clear) continue;
+                        ++unreachable;
+                        const core::Vec3 st = plan.staging[s];
+                        std::cout << std::format("    staging {}: its line {:.1f} {:.1f} is {:.0f} m from a post, under {:.0f}: "
+                                                 "BattleStaging = {:.1f} {:.1f} ({:.0f} m)\n",
+                                                 s + 1, -line.x, line.z, gap, core::city_staging_post_clear, -st.x, st.z,
+                                                 core::city_staging_post_gap(plan.posts, st));
+                    }
                     // Where fighters come back: round each post (its spawn
                     // ring) and each staging point (4 m), the spot each of 16
                     // fighters gets (core::city_spawn_spot, as the server

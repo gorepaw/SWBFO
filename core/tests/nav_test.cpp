@@ -891,7 +891,7 @@ void test_keren_keeps_dry_if_present() {
         double from_x, from_z;  // Galaxies x z
         const char* post;
     };
-    for (const Way way : {Way{1775, 3043, "Keren South-East Outskirts"}, Way{1775, 3043, "Keren South-West Outskirts"},
+    for (const Way way : {Way{1799, 3168, "Keren South-East Outskirts"}, Way{1799, 3168, "Keren South-West Outskirts"},
                           Way{1366, 2691, "Keren South-West Outskirts"}}) {
         const auto from = std::find_if(plan.staging.begin(), plan.staging.end(), [&](const Vec3& v) {
             return std::abs(v.x + way.from_x) < 1 && std::abs(v.z - way.from_z) < 1;

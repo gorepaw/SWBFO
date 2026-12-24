@@ -281,6 +281,12 @@ std::string compass_name(double dx, double dz) {
     return names[int(std::floor((deg + 22.5) / 45.0)) % 8];
 }
 
+double city_staging_post_gap(std::span<const CommandPost> posts, Vec3 at) {
+    double best = 1e300;
+    for (const CommandPost& post : posts) best = std::min(best, std::hypot(post.position.x - at.x, post.position.z - at.z));
+    return best;
+}
+
 namespace {
 
 // Each side's staging point (plan_city_posts), round `plan`'s posts.
@@ -296,7 +302,9 @@ void plan_staging(const World& world, CityPostPlan& plan, Vec3 center, double ra
     // inner posts stand at 40% of its radius: Mos Eisley's points were 500 m
     // and more from any, a long walk back). None there walking in (a hill's
     // far side, a dell: Bela Vistal's), pulled in a step at a time; none
-    // walking in at all, the first open ground.
+    // walking in at all, the first open ground; no open ground
+    // city_staging_post_clear from every post (a town hemmed in by cliffs or
+    // water), the open ground farthest from them.
     const double area = city_area_radius(radius) - 15;
     const double beyond = std::min(radius * 1.35, radius + city_staging_past_town);
     for (int s = 0; s < city_battle_sides; ++s) {
@@ -312,7 +320,8 @@ void plan_staging(const World& world, CityPostPlan& plan, Vec3 center, double ra
         double first = beyond;
         while (!plan.posts.empty() && first > 20 && nearest_post(first) > city_staging_post_reach) first -= 10;
         if (first <= 20) first = beyond;  // (no post near its way in at all: as it was)
-        std::optional<Vec3> chosen, open;
+        std::optional<Vec3> chosen, open, crowded;
+        double crowded_gap = -1;  // (crowded's nearest post, m)
         for (const double share : {1.35, 1.15, 0.95, 0.75, 0.55, 0.35}) {
             if (share < 1.35 && radius * share >= first) continue;  // (no farther than the first)
             const double out = std::min(share == 1.35 ? first : radius * share, area - 10);
@@ -327,10 +336,11 @@ void plan_staging(const World& world, CityPostPlan& plan, Vec3 center, double ra
                     if (std::hypot(p.x - center.x, p.z - center.z) > area) continue;
                     double ground = 0;
                     if (!open_ground_for_post(world, p, ground)) continue;
-                    const bool on_a_post = std::any_of(plan.posts.begin(), plan.posts.end(), [&](const CommandPost& post) {
-                        return std::hypot(post.position.x - p.x, post.position.z - p.z) < city_staging_post_clear;
-                    });
-                    if (on_a_post) continue;
+                    const double gap = city_staging_post_gap(plan.posts, p);
+                    if (gap < city_staging_post_clear) {  // (in a post's fight)
+                        if (gap > crowded_gap) crowded_gap = gap, crowded = Vec3{p.x, ground, p.z};
+                        continue;
+                    }
                     const Vec3 at{p.x, ground, p.z};
                     if (!open) open = at;
                     if (!hub || !reachable) {
@@ -361,6 +371,7 @@ void plan_staging(const World& world, CityPostPlan& plan, Vec3 center, double ra
             if (chosen || !hub || !reachable) break;
         }
         if (!chosen) chosen = open;
+        if (!chosen) chosen = crowded;
         if (!chosen) {
             const double out = std::min(beyond, area - 10);
             Vec3 at{center.x + std::cos(a) * out, 0, center.z + std::sin(a) * out};
@@ -442,17 +453,31 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
     CityPostPlan plan;
     radius = std::max(radius, 60.0);
     // The town file's staging points, a side each, handed round by the turn
-    // (the side whose way the turn points first), on the ground there.
+    // (the side whose way the turn points first), on the ground there. One
+    // within city_staging_post_clear of a post (admin report 277: Bestine's
+    // north point, 38 m from Bestine North) is the planner's instead, for
+    // its side (the town files are held to it: city_battle_test).
     const bool staged = staging.size() >= size_t(city_battle_sides);
-    const auto hand_staging = [&] {
+    const auto hand_staging = [&](const std::optional<Vec3>& hub) {
         const double quarter = std::numbers::pi / 2;
         const auto k = size_t(std::floor(std::fmod(std::fmod(turn, 4 * quarter) + 4 * quarter, 4 * quarter) / quarter));
+        bool too_near = false;
         for (int s = 0; s < city_battle_sides; ++s) {
             Vec3 at = staging[(size_t(s) + k) % staging.size()];
             const double terrain = world.terrain().height_at(at.x, at.z);
             const World::Ground g = world.ground_at(at.x, at.z, terrain + 3.0, 0.45);
             at.y = g.height < -1e8 ? terrain : g.height;
             plan.staging[size_t(s)] = at;
+            too_near = too_near || city_staging_post_gap(plan.posts, at) < city_staging_post_clear;
+        }
+        if (!too_near) return;
+        CityPostPlan planned = plan;
+        plan_staging(world, planned, center, radius, turn, hub, reachable);
+        for (int s = 0; s < city_battle_sides; ++s) {
+            const double gap = city_staging_post_gap(plan.posts, plan.staging[size_t(s)]);
+            if (gap < city_staging_post_clear && city_staging_post_gap(plan.posts, planned.staging[size_t(s)]) > gap) {
+                plan.staging[size_t(s)] = planned.staging[size_t(s)];
+            }
         }
     };
     if (!placed.empty()) {
@@ -473,7 +498,7 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
         });
         plan.hub = nearest->position;
         if (staged) {
-            hand_staging();
+            hand_staging(plan.hub);
         } else {
             plan_staging(world, plan, center, radius, turn, plan.hub, reachable);
         }
@@ -593,7 +618,7 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
         }
     }
     if (staged) {
-        hand_staging();
+        hand_staging(hub);
     } else {
         plan_staging(world, plan, center, radius, turn, hub, reachable);
     }

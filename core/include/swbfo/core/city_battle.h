@@ -229,8 +229,20 @@ inline constexpr double city_staging_past_town = 80;
 inline constexpr double city_staging_post_reach = 150;
 // Meters a staging point keeps from every post, at least: one on a post
 // brought a side holding none back on it (the Trade Outpost's, a mountain at
-// its back, fell back to the first open ground: its square's post).
-inline constexpr double city_staging_post_clear = 30;
+// its back, fell back to the first open ground: its square's post), and at
+// 30 m Bestine's north point stood 38 m from Bestine North, a side's fighters
+// coming back in the post's fight (admin report 277: "the staging point is
+// like right next to a command post, too close"). 75 m: a Battlefront II
+// conquest spawn's nearest other post is 97 m off at the median (54 m at the
+// tenth percentile), its posts 95 m apart, a town's 129 m; with
+// city_staging_post_reach a point stands 75 to 150 m from its nearest post.
+// The planner keeps it; a town file's BattleStaging line breaking it is
+// planned again (plan_city_posts), and the town files are held to it
+// (city_battle_test, swbfo_hub_audit --battle-posts).
+inline constexpr double city_staging_post_clear = 75;
+// Meters from `at` to the nearest of `posts` along the ground (x z), 1e300
+// with none.
+double city_staging_post_gap(std::span<const CommandPost> posts, Vec3 at);
 // Meters past a city battle's area a bot's flyer may go (Part 5, proposal).
 inline constexpr double city_flight_margin = 800;
 // Its reach (bug reports 29 and 33): a fighter stays in the battle, at any

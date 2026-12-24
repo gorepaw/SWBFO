@@ -338,7 +338,7 @@ void test_post_placement() {
     }
     // A town file's staging points (BattleStaging): a side each, on the
     // ground, handed round by the turn (a quarter turn on, the next one).
-    const std::vector<Vec3> staging_spots{{-60, 9, 0}, {0, 9, -60}, {60, 9, 0}, {0, 9, 60}};
+    const std::vector<Vec3> staging_spots{{-100, 9, 0}, {0, 9, -100}, {190, 9, 0}, {0, 9, 100}};
     const CityPostPlan staged = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3, {}, placed, staging_spots);
     const CityPostPlan turned = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3 + std::numbers::pi / 2, {}, placed, staging_spots);
     for (int s = 0; s < city_battle_sides; ++s) {
@@ -356,6 +356,16 @@ void test_post_placement() {
     for (int s = 0; s < city_battle_sides; ++s) CHECK(same(handed.staging[size_t(s)], turned.staging[size_t(s)]));
     turn_city_staging(handed, 3);
     for (int s = 0; s < city_battle_sides; ++s) CHECK(same(handed.staging[size_t(s)], staged.staging[size_t(s)]));
+    // One of them in a post's fight (admin report 277: Bestine's north point,
+    // 38 m from Bestine North): that side's is the planner's instead, clear
+    // of every post; the others stay the file's.
+    std::vector<Vec3> near_spots = staging_spots;
+    near_spots[2] = {80, 9, 40};  // (30 m from Placed 1)
+    const CityPostPlan kept = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3, {}, placed, near_spots);
+    for (int s = 0; s < city_battle_sides; ++s) {
+        CHECK(city_staging_post_gap(kept.posts, kept.staging[size_t(s)]) >= city_staging_post_clear);
+        CHECK(same(kept.staging[size_t(s)], near_spots[size_t(s)]) == (s != 2));
+    }
     // Every staging point clear of the posts (none on one), the planner's too.
     for (const CityPostPlan* p : {&plan, &walled, &big}) {
         for (const Vec3& s : p->staging) CHECK(nearest_post(*p, s) >= city_staging_post_clear);
@@ -387,6 +397,33 @@ void test_post_placement() {
 
 // A city battle's vehicles (Part 4): a post's spawn gives its holder one
 // once it's taken; only its side gets in; all gone with the battle.
+// Every town's staging points (its file's BattleStaging lines) at least
+// city_staging_post_clear from each of its posts (admin report 277: Bestine's
+// north point stood 38 m from Bestine North, a side coming back in the
+// post's fight). Read off the files alone: no terrain needed.
+void test_town_staging_clear() {
+    const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
+    int towns = 0, near = 0;
+    for (const PlanetConfig& planet : galaxy.planets) {
+        const HubConfig hub = load_hub(planet.hub);
+        for (const HubTown& town : hub.towns) {
+            if (town.battle_staging.empty()) continue;
+            ++towns;
+            CHECK(town.battle_staging.size() == size_t(city_battle_sides) && !town.battle_posts.empty());
+            for (size_t s = 0; s < town.battle_staging.size(); ++s) {
+                const double gap = city_staging_post_gap(town.battle_posts, town.battle_staging[s]);
+                if (gap >= city_staging_post_clear) continue;
+                ++near;
+                std::printf("  %s (%s): staging %zu is %.0f m from a post, under %.0f\n", town.name.c_str(),
+                            planet.name.c_str(), s + 1, gap, city_staging_post_clear);
+            }
+        }
+    }
+    std::printf("test_town_staging_clear: %d towns, %d staging points too near a post\n", towns, near);
+    CHECK(near == 0);
+    CHECK(towns >= 44);
+}
+
 void test_city_vehicles() {
     Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
     World world{ground};
@@ -4387,6 +4424,7 @@ int main() {
     if (in_part(1)) test_post_needs_soldiers_on_foot();
     if (in_part(1)) test_spawn_spots();
     if (in_part(1)) test_post_placement();
+    if (in_part(1)) test_town_staging_clear();
     if (in_part(1)) test_wire();
     if (in_part(1)) test_server();
     if (in_part(1)) test_loadout_switch_in_battle();
