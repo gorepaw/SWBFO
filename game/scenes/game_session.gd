@@ -79,8 +79,8 @@ const CAMERA_HEIGHT := 2.0
 const CAMERA_SHOULDER := 0.7
 const CAMERA_MIN_DISTANCE := 0.6
 const FIRST_PERSON_FORWARD := 0.12
-const EYE_HEIGHT := 1.6
-const CROUCHED_EYE_HEIGHT := 1.1
+const EYE_HEIGHT := 1.6           # where the server fires shots from (core combat.h eye_height), every body
+const CROUCHED_EYE_HEIGHT := 1.1  # (combat.h crouched_eye_height)
 const CROUCH_CAMERA_DROP := 0.5
 const CROUCH_CAMERA_RATE := 6.0
 const ZOOM_RATE := 12.0
@@ -2428,7 +2428,7 @@ func _controls() -> Dictionary:
 			var target := _nearest_enemy()
 			if target.is_empty() or not _client.is_spawned():
 				return {"yaw": _yaw}
-			var eye: Vector3 = _client.get_presented()["position"] + Vector3.UP * float(_own.get("eye_height", EYE_HEIGHT))
+			var eye: Vector3 = _client.get_presented()["position"] + Vector3.UP * shot_eye_height(false)
 			var to: Vector3 = target["position"] + Vector3.UP * 1.0 - eye
 			_yaw = atan2(-to.x, -to.z)
 			var distance := Vector2(to.x, to.z).length()
@@ -2588,9 +2588,7 @@ func _aim() -> Vector2:
 	if not _client.is_spawned():
 		return Vector2(_yaw, 0)
 	var own: Dictionary = _client.get_presented()
-	var eye_h := float(_own.get("crouched_eye_height", CROUCHED_EYE_HEIGHT)) if own.get("crouched", false) \
-			else float(_own.get("eye_height", EYE_HEIGHT))
-	var eye: Vector3 = own["position"] + Vector3.UP * eye_h
+	var eye: Vector3 = own["position"] + Vector3.UP * shot_eye_height(bool(own.get("crouched", false)))
 	var driving := int(own.get("vehicle", -1))
 	var seat := int(own.get("seat", 0))
 	if driving >= 0 and seat > 0:
@@ -2637,6 +2635,20 @@ func _aim() -> Vector2:
 	if gunning or dropping:
 		pitch = _arc_pitch(pitch, to, own)
 	return Vector2(atan2(-to.x, -to.z), pitch)
+
+
+# How far over our feet the server fires our shots from (core combat.h
+# eye_height_of): 1.6 m standing, 1.1 m crouched, whatever our species and
+# height. The yaw and pitch we send point the server's bolt from there, so
+# they're worked out from there. Bug report 234: worked out from our body's
+# own eyes (PlayerAppearance's eye_height, a tall Wookiee's 2.22 m, an
+# Ithorian's 1.88 m), they aimed a line through the reticle's point from
+# those eyes, and the server's bolt flew a line parallel to it from 1.6 m,
+# landing that much under the reticle (0.62 m for the Wookiee) at every
+# range, first and third person, while our own drawn bolt, from the same
+# eyes, went where the reticle was.
+static func shot_eye_height(crouched: bool) -> float:
+	return CROUCHED_EYE_HEIGHT if crouched else EYE_HEIGHT
 
 
 # Riding: what's under the reticle. A vehicle's guns fire from metres off the
@@ -4947,8 +4959,10 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 				_audio.play_2d(fsnd, volume)
 			else:
 				_audio.play_3d(fsnd, soldier.muzzle(), _camera.global_position, volume)
-	var eye_h := float(_own.get("eye_height", EYE_HEIGHT)) if owner_id == _client.get_entity_id() else EYE_HEIGHT
-	var origin := soldier.model.global_position + Vector3.UP * eye_h
+	# (From where the server fired it, our own too: shot_eye_height. The
+	# muzzle's offset fades into its path.)
+	var crouched: bool = owner_id == _client.get_entity_id() and bool(_client.get_presented().get("crouched", false))
+	var origin := soldier.model.global_position + Vector3.UP * shot_eye_height(crouched)
 	var muzzle := soldier.muzzle()
 	if bolt["kind"] != "grenade":
 		_effects.spawn_muzzle_flash(muzzle, bolt["velocity"], bolt)
