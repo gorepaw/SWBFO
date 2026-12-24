@@ -671,6 +671,11 @@ func step_frame(delta: float) -> void:
 		_last_own_position = own_position
 		_ensure_character_appearance(_own, own, true)
 		PlayerAppearance.set_worn_models(_own, str(own.get("worn", "")))
+		# What it wears and holds, for Character Select's preview next time
+		# (character_looks.gd): the open world's, not a match's kit.
+		if _client.get_match().is_empty() and _battlefield.is_empty():
+			preload("res://ui/character_looks.gd").remember(str(_config.get("server", "")), str(_config.get("name", "")),
+					str(own.get("worn", "")), str(own.get("weapon_model", "")), str(own.get("anim_set", "rifle")))
 		var alive_now: bool = bool(own["alive"]) and str(own.get("life", "alive")) == "alive"
 		if alive_now and not _was_alive:
 			_lock_spawn_fire()

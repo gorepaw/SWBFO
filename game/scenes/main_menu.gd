@@ -1,6 +1,8 @@
-# Main menu scene: Galaxies backdrop, Battlefront II-styled main menu
-# (New Character, Load Character, Settings, Quit), and transitions to the
-# 3D Character Creator, Load Character, and Settings screens.
+# Main menu scene: Galaxies backdrop, Battlefront II-styled title screen
+# (New Character, Character Select, Join Server, Settings, Discord, Quit;
+# the galaxy's status and swbfo.com's news beside them: TitleFeed), and
+# transitions to the 3D Character Creator, Character Select (Load
+# Character, with its 3D preview) and Settings screens.
 extends Node3D
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -17,9 +19,11 @@ const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const MusicPlayer = preload("res://audio/music_player.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
 const GameSession = preload("res://scenes/game_session.gd")
-const DISCORD_URL := "https://discord.gg/8amYCakcZR"
+const DISCORD_URL := "https://discord.gg/phyKtzWT9"
 const LoadingScreen = preload("res://ui/loading_screen.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
+const TitleFeed = preload("res://ui/title_feed.gd")
+const ShellArt = preload("res://ui/shell_art.gd")
 # The backdrop: Mos Eisley itself (its buildings, round its middle), with
 # starfighters crossing its sky now and then.
 const BACKDROP_CENTER := Vector3(3550.0, -5.0, 4780.0)  # Galaxies (3550, -4780), Mos Eisley's middle, at the origin
@@ -62,6 +66,7 @@ var _connect_address := ""
 # `-- --token-file <path>`: the join token the launcher got for that server
 # (docs/BACKEND.md); sent when joining it.
 var _join_token := ""
+var _feed: TitleFeed  # the title's news and the galaxy's status (swbfo.com)
 
 
 func _ready() -> void:
@@ -199,6 +204,8 @@ func _setup_3d() -> void:
 	_camera = Camera3D.new()
 	_camera.fov = 55.0
 	_camera.far = 4000.0
+	# The city far off softened, as a film's title is shot (_show_mode sets how much).
+	_camera.attributes = CameraAttributesPractical.new()
 	add_child(_camera)
 
 	_backdrop = Node3D.new()
@@ -244,7 +251,12 @@ func _setup_ui() -> void:
 
 	_menu_overlay = MainMenuOverlay.new(_art)
 	_menu_overlay.action_chosen.connect(_on_menu_action)
+	_menu_overlay.set("version_text", TitleFeed.build_text())
 	layer.add_child(_menu_overlay)
+	_feed = TitleFeed.new()
+	_feed.changed.connect(_on_feed)
+	add_child(_feed)
+	_on_feed()
 
 	_load_screen = LoadCharacterScreen.new(_art)
 	_load_screen.visible = false
@@ -300,12 +312,17 @@ func _show_mode(mode: String) -> void:
 	_join_screen.visible = mode == "join"
 	_stage.visible = mode == "create"
 	_backdrop.visible = mode != "create"
+	_focus_backdrop(mode)
+	if _feed != null:
+		_feed.active = mode == "main"
 	match mode:
 		"main":
 			_join_address = _connect_address
 			_menu_overlay.set("status_text", _status_msg)
+			_menu_overlay.set("server_text", ("Server " + _join_address) if _join_address != "" else "")
 			_menu_overlay.queue_redraw()
 		"load":
+			_load_screen.set("server_key", _join_address)
 			_load_screen.open(_store)
 		"create":
 			_camera.global_position = Vector3(0.0, 1.1, 2.75)
@@ -315,6 +332,31 @@ func _show_mode(mode: String) -> void:
 			_settings_screen.open(_settings)
 		"join":
 			_join_screen.call("open", _settings.server_address)
+
+
+# The backdrop's depth of field: on the title the far city softened a
+# little; behind Character Select, more, so the panels and the character in
+# front read (none on Low lighting, or in the creator, whose stage is near).
+func _focus_backdrop(mode: String) -> void:
+	var dof: CameraAttributesPractical = null
+	if _camera != null:
+		dof = _camera.attributes as CameraAttributesPractical
+	if dof == null:
+		return
+	var on := mode != "create" and Lighting.quality >= Lighting.MEDIUM
+	dof.dof_blur_far_enabled = on
+	dof.dof_blur_far_distance = 90.0 if mode == "load" else 320.0
+	dof.dof_blur_far_transition = 140.0 if mode == "load" else 500.0
+	dof.dof_blur_amount = 0.14 if mode == "load" else 0.08
+
+
+# What swbfo.com has said (the news, the galaxy's status), onto the title.
+func _on_feed() -> void:
+	if _feed == null or _menu_overlay == null:
+		return
+	_menu_overlay.set("news", _feed.posts)
+	_menu_overlay.set("galaxy", _feed.galaxy)
+	_menu_overlay.queue_redraw()
 
 
 func _on_menu_action(action: String) -> void:
@@ -400,6 +442,8 @@ func _on_join_address(typed: String) -> void:
 	_settings.save_file()
 	_show_mode("load")
 	_join_address = resolved  # after _show_mode: "main" would reset it
+	_load_screen.set("server_key", resolved)  # (its looks there first)
+	_load_screen.call("refresh")
 
 
 # "host[:port]" (port 7777 if left out; host a name or an IPv4 address) as
@@ -469,35 +513,187 @@ class JoinServerScreen extends Bf2Screen:
 				closed.emit()
 
 
+# The title screen over the city: SWBFO's name in Battlefront's large font
+# with the star flare running along it and the four sides' seals under it
+# (shell.lvl's: ShellArt), the menu in a Battlefront frame at the left, and
+# at the right the galaxy's status and swbfo.com's newest posts (a click
+# opens one on the site); the build at the foot, and a refusal or error
+# over it in red. The city's edges darkened under the panels so they read.
 class MainMenuOverlay extends Bf2Screen:
 	signal action_chosen(action: String)
-	var status_text := ""
+	var status_text := ""        # why the server sent us back, or a database error
+	var version_text := ""       # TitleFeed.build_text()
+	var server_text := ""        # "Server <address>" when joining one; "" playing here
+	var news: Array = []         # TitleFeed.posts
+	var galaxy: Dictionary = {}  # TitleFeed.galaxy
+	var _time := 0.0
+
+	const MIN_WIDTH := 768.0     # units: a 4:3 window's 800 holds the menu and the news side by side
+	const SIDE := 24.0
+	const MENU_Y := 172.0
+	const MENU_W := 280.0
+	const PANEL_BOTTOM := 508.0
+	const NEWS_W := 300.0
+	const LOGO_SCALE := 2.6
+	const FLARE_EVERY := 7.0     # s between the star flare's runs along the name
+	const FLARE_RUN := 1.3       # s it takes
+	const SEALS := ["seal_all", "seal_imp", "seal_rep", "seal_cis"]
+	const ITEMS := [["New Character", "new"], ["Character Select", "load"], ["Join Server", "join"],
+			["Settings", "settings"], ["Discord", "discord"]]
+	const BLUE := Color(0.35, 0.65, 1.0)
+	const TAGLINE := ["A Star Wars Galaxies Private Server", "with the Gameplay of Battlefront II"]
+
+	func _ready() -> void:
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		_time += delta
+		if is_visible_in_tree():
+			queue_redraw()  # (the flare and the status light)
 
 	func _paint() -> void:
-		var box := centered(360, 440)
+		fit_width(MIN_WIDTH)
+		_paint_shade()
+		_paint_logo(Vector2((SIDE + 8) * u, 26 * u))
+		_paint_menu(Rect2(SIDE * u, MENU_Y * u, MENU_W * u, (PANEL_BOTTOM - MENU_Y) * u))
+		var right := size.x - (SIDE + NEWS_W) * u
+		_paint_galaxy(Rect2(right, 26 * u, NEWS_W * u, 84 * u))
+		_paint_news(Rect2(right, 122 * u, NEWS_W * u, (PANEL_BOTTOM - 122) * u))
+		_paint_footer()
+
+	# The city darker toward the edges, under the panels, the top and the foot.
+	func _paint_shade() -> void:
+		var dark := ui(Color(0.01, 0.02, 0.05, 0.7))
+		var clear := Color(dark.r, dark.g, dark.b, 0.0)
+		var reach := 460.0 * u
+		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(reach, 0), Vector2(reach, size.y), Vector2(0, size.y)]),
+				PackedColorArray([dark, clear, clear, dark]))
+		var from := size.x - reach * 0.85
+		draw_polygon(PackedVector2Array([Vector2(from, 0), Vector2(size.x, 0), Vector2(size.x, size.y), Vector2(from, size.y)]),
+				PackedColorArray([clear, dark, dark, clear]))
+		var foot := size.y - 80 * u
+		var deep := Color(dark.r, dark.g, dark.b, 0.85)
+		draw_polygon(PackedVector2Array([Vector2(0, foot), Vector2(size.x, foot), Vector2(size.x, size.y), Vector2(0, size.y)]),
+				PackedColorArray([clear, clear, deep, deep]))
+
+	func _paint_logo(at: Vector2) -> void:
+		var scale := LOGO_SCALE
+		var lh: float = art.line_height("gamefont_large", u * scale)
+		var w: float = art.text_width("gamefont_large", "SWBFO", u * scale)
+		text("gamefont_large", "SWBFO", at, "Left", ACCENT, scale)
+		# The star flare runs along the name now and then.
+		var run := fmod(_time, FLARE_EVERY) / FLARE_RUN
+		var flare := ShellArt.texture("star_flare")
+		if flare != null and run < 1.0:
+			var d := lh * 1.3
+			draw_texture_rect(flare, Rect2(Vector2(at.x + w * run, at.y + lh * 0.45) - Vector2(d, d) * 0.5, Vector2(d, d)),
+					false, Color(1.0, 0.96, 0.85, sin(run * PI)))
+		var rule_y := at.y + lh + 4 * u
+		draw_rect(Rect2(at.x, rule_y, w * 1.45, maxf(1.0, u)), Color(BLUE.r, BLUE.g, BLUE.b, 0.3))
+		draw_rect(Rect2(at.x, rule_y, w, maxf(2.0, 2.0 * u)), Color(BLUE.r, BLUE.g, BLUE.b, 0.9))
+		# The launcher's line, in two (one would run under the Galaxy panel in a 4:3 window).
+		var small: float = art.line_height("gamefont_small", u)
+		for i in TAGLINE.size():
+			text("gamefont_small", TAGLINE[i], Vector2(at.x, rule_y + 8 * u + i * small), "Left", DIM)
+		# The four sides (the Rebellion, the Empire, the Republic, the Separatists).
+		var seal_y := rule_y + 16 * u + TAGLINE.size() * small
+		for i in SEALS.size():
+			var seal := ShellArt.texture(SEALS[i])
+			if seal != null:
+				draw_texture_rect(seal, Rect2(at.x + i * 28 * u, seal_y, 20 * u, 20 * u), false, Color(0.78, 0.85, 1.0, 0.75))
+
+	func _paint_menu(box: Rect2) -> void:
 		frame(box)
-		text("gamefont_large", "SWBFO", Vector2(box.get_center().x, box.position.y + 14 * u),
-				"Center", ACCENT, 1.8)
-		text("gamefont_small", "SWG x BF2", Vector2(box.get_center().x, box.position.y + 60 * u),
-				"Center", DIM)
-		var w := 240.0 * u
-		var x := box.get_center().x - w * 0.5
-		var y := box.position.y + 96 * u
-		button(Rect2(x, y, w, 38 * u), "New Character", "new")
-		button(Rect2(x, y + 50 * u, w, 38 * u), "Load Character", "load")
-		button(Rect2(x, y + 100 * u, w, 38 * u), "Join Server", "join")
-		button(Rect2(x, y + 150 * u, w, 38 * u), "Settings", "settings")
-		button(Rect2(x, y + 200 * u, w, 38 * u), "Discord", "discord")
-		button(Rect2(x, y + 250 * u, w, 38 * u), art.localize("common.quit"), "quit", false, true)
-		if status_text != "":
-			# Wrapped inside the frame (a server's refusal runs long), its last
-			# line where a one-line status sits.
-			var lines := wrap_lines("gamefont_small", status_text, box.size.x - 40 * u)
-			var lh: float = art.line_height("gamefont_small", u) + 2 * u
-			var line_y := box.end.y - 28 * u - (lines.size() - 1) * lh
+		# Its header: Battlefront's red header pill (a label, not a button).
+		art.draw_button(self, Rect2(box.position.x + 26 * u, box.position.y + 16 * u, box.size.x - 52 * u, 30 * u),
+				"Main Menu", false, true)
+		var w := box.size.x - 52 * u
+		var x := box.position.x + 26 * u
+		var y := box.position.y + 62 * u
+		for item: Array in ITEMS:
+			button(Rect2(x, y, w, 34 * u), str(item[0]), str(item[1]))
+			y += 42 * u
+		button(Rect2(x, y, w, 34 * u), art.localize("common.quit"), "quit", false, true)
+
+	func _paint_galaxy(box: Rect2) -> void:
+		frame(box)
+		text("gamefont_small", "Galaxy", box.position + Vector2(18, 14) * u, "Left", ACCENT)
+		var state := "Checking..."
+		var light := DIM
+		if galaxy.get("error", false):
+			state = "Can't reach swbfo.com"
+		elif galaxy.has("online"):
+			state = "Online" if galaxy["online"] else "Offline"
+			light = Color(0.35, 0.9, 0.45) if galaxy["online"] else Color(1.0, 0.35, 0.3)
+		var line_y := box.position.y + 36 * u
+		var pulse: float = 0.65 + 0.35 * sin(_time * 3.0) if galaxy.get("online", false) else 1.0
+		draw_circle(Vector2(box.position.x + 24 * u, line_y + 9 * u), 4.5 * u, Color(light.r, light.g, light.b, pulse))
+		text("gamefont_medium", state, Vector2(box.position.x + 36 * u, line_y), "Left", TEXT)
+		if galaxy.get("online", false):
+			var players := int(galaxy.get("players", 0))
+			text("gamefont_small", "%d playing" % players, Vector2(box.end.x - 18 * u, line_y + 2 * u), "Right", TEXT)
+		var where := server_text if server_text != "" else "Playing on this computer"
+		text("gamefont_tiny", fit_text("gamefont_tiny", where, box.size.x - 36 * u), box.position + Vector2(18, 62) * u, "Left", DIM)
+
+	func _paint_news(box: Rect2) -> void:
+		frame(box)
+		text("gamefont_small", "HoloNet News", box.position + Vector2(18, 14) * u, "Left", ACCENT)
+		var site := Rect2(box.end.x - 96 * u, box.position.y + 12 * u, 80 * u, 20 * u)
+		text("gamefont_tiny", "swbfo.com", Vector2(site.end.x, site.position.y + 3 * u), "Right",
+				TEXT if _hover == "news:site" else DIM)
+		region(site, "news:site")
+		var y := box.position.y + 42 * u
+		var bottom := box.end.y - 14 * u
+		if news.is_empty():
+			text("gamefont_tiny", "No news from swbfo.com yet.", Vector2(box.get_center().x, y + 8 * u),
+					"Center", DIM)
+			return
+		var width := box.size.x - 40 * u
+		var tiny_h: float = art.line_height("gamefont_tiny", u) + 2 * u
+		var small_h: float = art.line_height("gamefont_small", u) + 2 * u
+		for i in news.size():
+			var post: Dictionary = news[i]
+			var lines := wrap_lines("gamefont_small", str(post.get("title", "")), width)
+			if lines.size() > 2:
+				lines = PackedStringArray([lines[0], fit_text("gamefont_small", " ".join(lines.slice(1)), width)])
+			var h := tiny_h + small_h * lines.size() + 8 * u
+			if y + h > bottom:
+				break
+			var entry := Rect2(box.position.x + 12 * u, y - 4 * u, box.size.x - 24 * u, h)
+			var id := "news:%d" % i
+			if _hover == id:
+				draw_rect(entry, ui(Color(0.2, 0.45, 0.85, 0.22)))
+			region(entry, id)
+			var date := TitleFeed.date_text(str(post.get("date", "")))
+			if str(post.get("tag", "")) == "patch":
+				date += "  -  Patch notes"
+			text("gamefont_tiny", date, Vector2(box.position.x + 20 * u, y), "Left", Color(BLUE.r, BLUE.g, BLUE.b, 0.95))
+			var ly := y + tiny_h
 			for line in lines:
-				text("gamefont_small", line, Vector2(box.get_center().x, line_y), "Center", Color(1.0, 0.35, 0.3))
+				text("gamefont_small", line, Vector2(box.position.x + 20 * u, ly), "Left", TEXT if _hover != id else ACCENT)
+				ly += small_h
+			y += h + 4 * u
+
+	func _paint_footer() -> void:
+		var foot := size.y - 24 * u
+		text("gamefont_tiny", version_text, Vector2(SIDE * u, foot), "Left", DIM)
+		if status_text != "":
+			# A server's refusal runs long: wrapped, its last line just over the build.
+			var width := size.x - 2 * SIDE * u
+			var lines := wrap_lines("gamefont_small", status_text, width)
+			var lh: float = art.line_height("gamefont_small", u) + 2 * u
+			var line_y := foot - 6 * u - lines.size() * lh
+			draw_rect(Rect2(SIDE * u - 6 * u, line_y - 4 * u, width + 12 * u, lines.size() * lh + 6 * u), Color(0.08, 0.0, 0.0, 0.6))
+			for line in lines:
+				text("gamefont_small", line, Vector2(size.x * 0.5, line_y), "Center", Color(1.0, 0.35, 0.3))
 				line_y += lh
 
 	func _on_click(id: String, _at: Vector2) -> void:
-		action_chosen.emit(id)
+		if id == "news:site":
+			OS.shell_open(TitleFeed.SITE + "/news.html")
+		elif id.begins_with("news:"):
+			var i := int(id.substr(5))
+			if i >= 0 and i < news.size():
+				OS.shell_open(str((news[i] as Dictionary).get("url", TitleFeed.SITE + "/news.html")))
+		else:
+			action_chosen.emit(id)

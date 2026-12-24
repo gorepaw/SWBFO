@@ -37,6 +37,9 @@ const PAGES := [
 	["pause_menu", "bug report", {"_page": "bug"}],
 	["pause_menu", "player report", {"_page": "report"}],
 	["character_creator_screen", "game master", {"gm_allowed": true}],
+	# Character Select: its list and preview panel, a long name selected; and the delete prompt open.
+	["load_character_screen", "characters", {"_characters": LOAD_CHARACTERS, "_selected": 1}],
+	["load_character_screen", "deleting", {"_characters": LOAD_CHARACTERS, "_selected": 1, "_confirm_delete": true}],
 	["settings_screen", "graphics", {"_page": "graphics", "settings": SETTINGS}],
 	["settings_screen", "keybinds", {"_page": "keybinds", "settings": SETTINGS}],
 	["vendor_screen", "sell", {"_mode": "sell"}],
@@ -110,6 +113,35 @@ const COMPANIONS_EXPECT := {
 	"datapad_screen (companions, a held detail)": {"bars": 1, "slots": 0, "locked": 1, "present": ["Toward Mk IV", "Mk IV unlocks at Creature Handler 40"]},
 }
 
+# Character Select's list: more than it shows (its scroll bar), a long name, a Game Master.
+const LOAD_CHARACTERS := [
+	{"id": 1, "name": "Kael Vos", "species": "human", "gender": "male", "location": "Mos Eisley", "appearance": "{}"},
+	{"id": 2, "name": "Bartholomew Ordo-Kryze the Second", "species": "twilek", "gender": "female",
+			"location": "Theed Palace District", "appearance": "{}", "gm": true},
+	{"id": 3, "name": "Lowbacca", "species": "wookiee", "gender": "male", "location": "Kachirho", "appearance": "{}"},
+	{"id": 4, "name": "Navik", "species": "rodian", "gender": "male", "location": "Mos Eisley", "appearance": "{}"},
+	{"id": 5, "name": "Momaw", "species": "ithorian", "gender": "male", "location": "Bestine", "appearance": "{}"},
+	{"id": 6, "name": "Nien", "species": "sullustan", "gender": "female", "location": "Coronet", "appearance": "{}"},
+	{"id": 7, "name": "Bossk", "species": "trandoshan", "gender": "male", "location": "Mos Espa", "appearance": "{}"},
+	{"id": 8, "name": "Mira", "species": "zabrak", "gender": "female", "location": "Anchorhead", "appearance": "{}"},
+	{"id": 9, "name": "Raddus", "species": "moncal", "gender": "male", "location": "Moenia", "appearance": "{}"},
+]
+# The title with all it shows: the news (a long title), the galaxy online, a server, and a long refusal.
+const TITLE_PAGE := {
+	"news": [
+		{"date": "2026-12-23", "title": "Patch notes: 2026.12.23.3", "tag": "patch", "url": "https://swbfo.com/news.html#v2026.12.23.3"},
+		{"date": "2026-12-22", "title": "City reputation, Sabacc emblems and a second Trade Outpost landing pad for every planet",
+				"tag": "news", "url": "https://swbfo.com/news.html"},
+		{"date": "2026-12-21", "title": "Patch notes: 2026.12.21.1", "tag": "patch", "url": "https://swbfo.com/news.html"},
+		{"date": "2026-12-20", "title": "One-flag CTF scores at home", "tag": "news", "url": "https://swbfo.com/news.html"},
+		{"date": "2026-12-19", "title": "Patch notes: 2026.12.19.2", "tag": "patch", "url": "https://swbfo.com/news.html"},
+	],
+	"galaxy": {"online": true, "players": 128},
+	"server_text": "Server 203.0.113.250:7777",
+	"version_text": "Build 2026.12.23.3",
+	"status_text": "The server refused this character: that name is already taken by another account on this galaxy. Pick another name, or sign in to the account that made it.",
+}
+
 const SETTINGS := "<settings>"  # (a Settings in its place)
 
 var _art: RefCounted
@@ -141,6 +173,7 @@ func _run() -> void:
 		await _check(screen, c[0] + (" (%s)" % c[1] if c[1] != "" else ""), c[2])
 	await _check(menu.JoinServerScreen.new(_art), "main menu: join server", {})
 	await _check(menu.MainMenuOverlay.new(_art), "main menu", {})
+	await _check(menu.MainMenuOverlay.new(_art), "main menu (news, status, refusal)", TITLE_PAGE)
 	if not _failures.is_empty():
 		for f in _failures:
 			push_error("screen_fit_test: " + f)

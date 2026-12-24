@@ -2,19 +2,27 @@
 # ship_picker.gd's ships): its own small world in a SubViewport, slowly
 # turning what it shows, as Battlefront II's unit select did. The screen that
 # owns it draws `texture()` where it wants the model, and calls `show_*` when
-# the carousel moves; a model already loaded isn't loaded again.
+# the carousel moves; a model already loaded isn't loaded again. A
+# character's body is made as the game makes it (PlayerAppearance:
+# species and its height, the saved height and body sliders, colours, hair),
+# dressed and posed by its Soldier, as Character Select's preview is
+# (character_preview.gd).
 extends SubViewport
 
-const CharacterStage = preload("res://rendering/character_stage.gd")
+const PlayerAppearance = preload("res://rendering/player_appearance.gd")
 const TURN_SPEED := 0.6  # radians a second
+const FOV := 40.0
 
 var turning := true      # off while the player drags it round
+var character: Dictionary = {}  # the character shown (PlayerAppearance.load_character's, dressed); {} for none
 var _camera: Camera3D
-var _stage: CharacterStage
+var _body_root: Node3D
+var _yaw := 0.0          # the character's turn (0: facing the camera)
+var _eye := 1.6          # the character's eye height (its framing)
+var _stowed := false     # no weapon (a look without one): empty-handed, at ease
 var _ship_root: Node3D
 var _ship: Node3D
-var _key := ""
-var _worn_key := ""
+var _key := ""           # the character's look, or the ship's model and size, showing
 var _ships := {}         # model path -> Node3D (null: it failed), loaded once
 
 
@@ -41,10 +49,14 @@ func _init() -> void:
 	add_child(rim)
 	_camera = Camera3D.new()
 	add_child(_camera)
-	_stage = CharacterStage.new()
-	add_child(_stage)
+	_body_root = Node3D.new()
+	add_child(_body_root)
 	_ship_root = Node3D.new()
 	add_child(_ship_root)
+	# (The screen sizes it to where it's drawn: the character framed again.)
+	size_changed.connect(func() -> void:
+		if _body_root.visible and not character.is_empty():
+			_frame_character(_eye))
 
 
 func set_active(on: bool) -> void:
@@ -52,14 +64,26 @@ func set_active(on: bool) -> void:
 
 
 func _process(delta: float) -> void:
-	if not turning or render_target_update_mode == SubViewport.UPDATE_DISABLED:
+	if render_target_update_mode == SubViewport.UPDATE_DISABLED:
 		return
-	rotate_by(TURN_SPEED * delta)
+	if turning:
+		rotate_by(TURN_SPEED * delta)
+	_pose(delta)
+
+
+# The character standing at ease, turned by _yaw (a soldier's yaw 0 faces
+# -Z; the camera looks from +Z).
+func _pose(delta: float) -> void:
+	var soldier: Variant = character.get("soldier")
+	if soldier == null or not _body_root.visible:
+		return
+	soldier.pose({"position": Vector3.ZERO, "velocity": Vector3.ZERO, "yaw": _yaw + PI, "pitch": 0.0,
+			"alive": true, "reloading": false, "stowed": _stowed}, delta)
 
 
 func rotate_by(radians: float) -> void:
-	if _stage.visible:
-		_stage.rotate_by(radians)
+	if _body_root.visible:
+		_yaw += radians
 	_ship_root.rotation.y += radians
 
 
@@ -69,53 +93,61 @@ func rotate_by(radians: float) -> void:
 # (a Battlefront test loadout).
 func show_character(look: Dictionary) -> void:
 	_ship_root.visible = false
-	_stage.visible = not look.is_empty()
-	if _key.begins_with("res://"):
-		_key = ""  # (a ship was showing)
+	_body_root.visible = not look.is_empty()
 	if look.is_empty():
 		return
-	var worn_csv := str(look.get("worn", ""))
-	var ov_rel := worn_csv.trim_prefix("override:") if worn_csv.begins_with("override:") else ""
 	var species := str(look.get("species", "human"))
 	var gender := str(look.get("gender", "male"))
-	var appearance := str(look.get("appearance", "{}"))
-	var key := "%s|%s|%s|%s" % [species, gender, appearance, ov_rel]
-	if key != _key:
-		_key = key
-		_worn_key = ""
-		if ov_rel != "":
-			_stage.load_override(ov_rel)
-		else:
-			_stage.load_species(species, gender)
-			var app: Dictionary = {}
-			var parsed: Variant = JSON.parse_string(appearance)
-			if parsed is Dictionary:
-				app = parsed
-			_stage.apply_appearance(app, 0.88, 1.12, 1.78)
-			var hair_id := str(app.get("hair", ""))
-			if hair_id != "":
-				_stage.set_hair("hairs/" + hair_id + ".gltf", app.get("colors", {}))
-	var worn: Array = [] if ov_rel != "" else Array(worn_csv.split(",", false))
+	var appearance := str(look.get("appearance", ""))
+	var worn := str(look.get("worn", ""))
 	var weapon := str(look.get("weapon", ""))
 	var anim_set := str(look.get("anim_set", "rifle"))
-	var wkey := "|".join(worn) + "::" + weapon + "::" + anim_set
-	if wkey != _worn_key:
-		_worn_key = wkey
-		_stage.set_worn_models(worn, weapon, anim_set)
-	_camera.fov = 40.0
-	_camera.position = Vector3(0.0, 1.05, 3.0)
-	_camera.look_at(Vector3(0.0, 0.9, 0.0), Vector3.UP)
+	var key := "body|" + "|".join([species, gender, appearance, worn, weapon, anim_set])
+	if key == _key:
+		return
+	_key = key
+	var old: Variant = character.get("model")
+	if is_instance_valid(old) and old is Node:
+		(old as Node).queue_free()
+	character = PlayerAppearance.load_character(species, gender, appearance, "",
+			PlayerAppearance.override_path_from_worn(worn))
+	if character.is_empty():
+		return
+	_body_root.add_child(character["model"])
+	if not worn.begins_with("override:"):
+		PlayerAppearance.set_worn_models(character, worn)
+	var soldier: Variant = character.get("soldier")
+	if soldier != null:
+		soldier.set_anim_set(anim_set if anim_set != "" else "rifle")
+		soldier.set_weapon(weapon if weapon != "" else "none")
+	_stowed = weapon == ""
+	_eye = float(character.get("eye_height", 1.6))
+	_frame_character(_eye)
+	_pose(0.0)
+
+
+# The whole body in view, whatever its height (a Wookiee's 2.3 m, a
+# Sullustan's 1.5) and the viewport's shape.
+func _frame_character(eye_height: float) -> void:
+	var tall := eye_height / 0.9 + 0.12
+	var center_y := tall * 0.5
+	var half_v := tan(deg_to_rad(FOV * 0.5))
+	var half_h := half_v * float(size.x) / maxf(1.0, float(size.y))
+	var distance := maxf(tall * 0.5 / half_v, 0.7 / half_h) * 1.1
+	var from := Vector3(0.0, center_y + distance * 0.06, distance)
+	_camera.fov = FOV
+	# (Its parent is the viewport: local is global, and it may not be in the tree yet.)
+	_camera.transform = Transform3D(Basis.looking_at(Vector3(0.0, center_y, 0.0) - from, Vector3.UP), from)
 
 
 # A ship: its glTF (res:// path), framed to fit whatever its size.
 func show_ship(model: String) -> void:
-	_stage.visible = false
+	_body_root.visible = false
 	_ship_root.visible = true
-	var key := "%s|%s" % [model, size]
+	var key := "ship|%s|%s" % [model, size]
 	if key == _key:
 		return
 	_key = key
-	_worn_key = ""
 	if _ship != null and is_instance_valid(_ship):
 		_ship_root.remove_child(_ship)
 	_ship = _ship_model(model)

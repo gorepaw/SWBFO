@@ -71,6 +71,7 @@ constexpr const char* usage = R"(usage:
                      [--system <obj>=<team>:<kind>:<points>:<label>]... [--drawn-walls <model>]...
   bf2tool export-hud <_lvl_pc dir> -o <out dir>
   bf2tool export-loadscreens <_lvl_pc dir> -o <out dir>
+  bf2tool export-shell <_lvl_pc dir> -o <out dir>
   bf2tool export-effects <_lvl_pc dir> -o <out dir> [--map <map>]...
   bf2tool export-audio <_lvl_pc dir> -o <out dir>
   bf2tool export-character <_lvl_pc dir> <side> <model_or_class> -o <out dir> [--name <out_name>]
@@ -4004,6 +4005,39 @@ int cmd_export_loadscreens(const std::vector<std::string>& args) {
     return 0;
 }
 
+// Writes Battlefront II's front end's textures: every texture of
+// _lvl_pc/shell.lvl as PNG (textures/): the interface's blueprint backdrops
+// (iface_bg_1, iface_bg_2), star_flare, the planet halo, the four sides'
+// seals, the shell's tab and the rest (the game's title and Character
+// Select: game/ui/shell_art.gd).
+int cmd_export_shell(const std::vector<std::string>& args) {
+    if (args.empty()) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::filesystem::path out_dir = option(args, "-o");
+    if (out_dir.empty()) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::filesystem::path texture_dir = out_dir / "textures";
+    std::filesystem::create_directories(texture_dir);
+    const std::vector<uint8_t> bytes = read_file(std::filesystem::path(args[0]) / "shell.lvl");
+    const UcfbNode root = parse_ucfb(bytes);
+    size_t written = 0;
+    visit_ucfb(root, [&](const UcfbNode& node, int) {
+        if (node.tag != "tex_") {
+            return;
+        }
+        if (const auto image = read_texture(node)) {
+            swg::write_png(texture_dir / (lowercase(node.name()) + ".png"), *image);
+            ++written;
+        }
+    });
+    std::cout << written << " textures\n";
+    return 0;
+}
+
 // Writes Battlefront II's projectile & weapon effects (<name>.json), their
 // particle and laser textures (textures/), and shared ordnance & muzzle flash
 // models (models/) from ingame.lvl and side/*.lvl.
@@ -5124,6 +5158,9 @@ int main(int argc, char** argv) {
         }
         if (command == "export-loadscreens") {
             return cmd_export_loadscreens(args);
+        }
+        if (command == "export-shell") {
+            return cmd_export_shell(args);
         }
         if (command == "export-effects") {
             return cmd_export_effects(args);
