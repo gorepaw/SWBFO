@@ -788,12 +788,12 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 - **Kills while a creature is out pay 60% of their weapon experience** (it's about 3 levels behind at 100).
 - **Companion hits stop paying.** The kill share replaces them.
-- **Taming:** the first tame of each creature kind pays 10 u at its level; repeats pay the 10% floor.
+- **Taming:** the first tame of each creature kind pays 10 u at its level; repeats pay the 10% floor. (Gone with taming, admin request 241, 2026-12-23: creatures come only from eggs.)
 - **Mount training:** full the first time per kind, then the floor.
 - **Hatching:** 2 u at the egg's level.
 - **Frenzy and Mend pay for effective use (4.5).**
 
-**Mission terminal:** "capture alive" jobs at scout terminals: tame a named creature. The creature's level is Creature Handler level clamped to the band. It pays 1.25x its kill experience.
+**Mission terminal (removed with taming, admin request 241, 2026-12-23: Creature Handler has no terminal job now):** "capture alive" jobs at scout terminals: tame a named creature. The creature's level is Creature Handler level clamped to the band. It pays 1.25x its kill experience.
 
 - **Built 2026-12-23:** `JobKind::capture`, two a window (`capture_job_offers`) beside the hunts, offered only to a Creature Handler who knows a perk teaching a tame (Beast Tamer: `can_capture`), and refused on taking to anyone else. Its level is `mission_level` of the Creature Handler level. Taken, the creature spawns within 100 m of the waypoint (`WorldPopulation::spawn_capture`): a quarry's elite (x3 health, x1.5 bite, x3 experience, grown to the level) of the toughest wild kind up to that level that taming would allow (its tier within `tameable_tier`, its Creature Handler level reached: `capture_kind`). Tamed by its taker, the job's done (`capture_job_tamed`): `capture_job_xp` (1.25) x an elite's 3 kills at its level in Creature Handler experience, gapped as the fighting jobs are, credits as a bounty mark's (`job_reward`), the town's reputation, and the tame's own experience on top. It bonds at an elite's odds (`capture_job_target`: COMPANIONS.md, 2). Killed, the job fails ("it was killed, and had to be taken alive"); tamed by someone else, it fails for its taker. It never respawns: abandon and take another, as with a hunt. No stacking two at one waypoint (`job_same_place`). Ledger source `mission_capture`. `specialist_test` (`test_capture_alive`) pins the offers, the band clamp, the pay, the elite odds and the kill.
   - Assumptions: credits as a hunt's (a tier every 25 Creature Handler levels, `job_reward`'s mark formula); no once-a-day rule (hunts have none). On a planet with no wild kind the taker could tame, it's the toughest companion kind they could tame, standing where it spawns (as a hunt's fallback quarry).
@@ -1080,7 +1080,7 @@ The longest typical path of any profession, as the owner asked.
 2. **The loops (Part 6), each with its own test.** These can go out before the rest: they're bugs on any curve. The first is one sample per creature.
    - **Built 2026-12-22:**
      - the fix-now four (one sample per creature, dyeing, re-slicing, Merchant sales);
-     - taming and mount training: the first of each creature kind in full, then the floor; a refit: in full for a module the droid hasn't had (`first_time`, the "xp_firsts" extra);
+     - mount training (taming too, until admin request 241 removed it): the first of each creature kind in full, then the floor; a refit: in full for a module the droid hasn't had (`first_time`, the "xp_firsts" extra);
      - a profession terminal's offers fixed for 10 minutes; one dispatch or supply run per destination terminal and one recon per site; dispatches to another town;
      - the ground tiring for hand extraction (Surveying and flora);
      - a battle's outcome only for those who took part (`took_part`): 3 minutes alive, and a kill, capture, assist, enemy vehicle destroyed or 300 damage;
@@ -1121,7 +1121,7 @@ The longest typical path of any profession, as the owner asked.
      - Sources:
        - fighting: `kill`, `armor` (hits taken), `vehicle` (Heavy Weapons on enemy vehicles), `battle` (a queued battle's reward, at the hub);
        - quests and terminals: `quest`, and `mission_<kind>` (`mission_bounty`, `mission_player_mark`, `mission_contraband`, `mission_track`, `mission_gig`, `mission_craft_order`, `mission_survey`, `mission_harvest`, `mission_salvage_site`, `mission_supply_run` and the three `mission_faction_` kinds);
-       - effective use and companions: `ability`, `sample`, `tame`, `companion` (mount training, hatching, registering);
+       - effective use and companions: `ability`, `sample`, `companion` (mount training, hatching, registering; `tame` until taming went, 2026-12-23);
        - crafting and gathering: `craft` (refits and hatching eggs too), `salvage` (breakdown), `gather`;
        - the rest: `performance`, `trade`, `civic`, `riding`, `slice`.
      - A companion's share keeps its source (a kill's, a quest's). `other` marks a path no source names yet: it should stay near 0.

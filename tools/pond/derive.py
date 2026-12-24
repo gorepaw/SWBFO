@@ -24,7 +24,7 @@ The rules restated here are the server's; keep them in step:
   rare drops     roll_instrument_drop / roll_jewelry_drop / roll_force_garb_drop in core/src/loot.cpp
   factions       normalize_faction in core/src/items.cpp
   companions     not restated: swbfo_wiki_export's "companions" block asks the core (companion_stats at Mk 0, V and X,
-                 companion_mark_cost, tamed_grade_odds, egg_grade_odds ...). What an augment or a perk changes is
+                 companion_mark_cost, egg_grade_odds ...). What an augment or a perk changes is
                  read off its own fields (effects_of), in words.
   armor numbers  not restated: swbfo_wiki_export asks the core (ItemCatalog::resolve_gear, stats_for,
                  mitigated_damage in core/src/loadout.cpp). The rule it applies: a piece gives its slot's

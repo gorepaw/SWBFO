@@ -301,11 +301,6 @@ public:
     // is), that never comes back once dead. Its entity, or 0 if there are no
     // creatures to make it of.
     uint32_t spawn_quarry(const std::string& name, Vec3 center, int level);
-    // A capture-alive job's creature (docs/XP_BALANCE.md, Creature Handler):
-    // a quarry, but only of the wild kinds whose look (Galaxies template)
-    // `tameable` passes. 0 if there are none.
-    uint32_t spawn_capture(const std::string& name, Vec3 center, int level,
-                           const std::function<bool(std::string_view look)>& tameable);
     // A quest's ambush (Legacy phase 1e): `count` of a creature or bandit
     // type (its id), 15 to 22 m from `center`, already after `target` (a
     // player). Like a mark's, their dead stay dead (retire_mark takes the

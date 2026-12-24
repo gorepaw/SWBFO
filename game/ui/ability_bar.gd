@@ -2,7 +2,7 @@
 # the bottom, the active loadout's abilities (their keys, their cooldowns);
 # at the top right, by the radar, the buffs and debuffs on you; to the left
 # of the bar your fielded
-# companion (clear of the status bars); in the middle a channel's progress (taming, sampling). Draws
+# companion (clear of the status bars); in the middle a channel's progress (sampling). Draws
 # only: SpecialistUI sets what it shows and handles the keys.
 extends "res://ui/bf2_screen.gd"
 

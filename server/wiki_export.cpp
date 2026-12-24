@@ -100,18 +100,6 @@ void write_companions(std::ostringstream& o, const swbfo::core::SpecialistBook& 
     for (int below = 0; below <= 14; ++below) {
         o << (below ? "," : "") << "[" << below << "," << num(companion_kill_units(50, 50 - below)) << "]";
     }
-    // Tamed: a creature's grade and socket odds when it bonds.
-    o << "],\"tamed\":[";
-    const struct {
-        const char* label;
-        bool elite, beast_master;
-    } tames[] = {{"Wild", false, false}, {"Wild, Beast Master", false, true}, {"Elite", true, false},
-                 {"Elite, Beast Master", true, true}};
-    for (size_t i = 0; i < std::size(tames); ++i) {
-        o << (i ? "," : "") << "{\"label\":" << json_string(tames[i].label)
-          << ",\"grade\":" << odds_array(tamed_grade_odds(tames[i].elite, tames[i].beast_master))
-          << ",\"sockets\":" << odds_array(tamed_socket_odds(tames[i].elite, tames[i].beast_master)) << "}";
-    }
     // Hatched: by the samples' quality (a new engineer's usual, a middling one's, a master's best).
     o << "],\"eggs\":[";
     const struct {

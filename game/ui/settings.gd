@@ -135,7 +135,7 @@ const ACTIONS := [
 	["companion_command", "Companion: Attack / Guard / Follow", KEY_T],
 	["companion_summon", "Companion: Field / Store", KEY_Y],
 	["beacon_spawn", "Spawn at Squad Beacon", KEY_N],
-	["cancel_action", "Cancel Action (Performance, Taming...)", KEY_J],
+	["cancel_action", "Cancel Action (Performance, Sampling...)", KEY_J],
 	# Groups: the oldest loot roll waiting on you, else a group invite.
 	["roll_need", "Loot Roll: Need / Accept Invite", KEY_F6],
 	["roll_greed", "Loot Roll: Greed", KEY_F7],

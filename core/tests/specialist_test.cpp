@@ -1,8 +1,8 @@
 // Stage 12: the Wave 7B and 7C professions. The shipped data (abilities,
-// companions, modules, slices), the rules (effects, taming, eggs, droids,
-// the bazaar, slicing), the wire, and a server playing them: abilities from
-// what's learned, a bio grenade, a performance, taming and
-// fielding a companion, DNA and eggs, the bazaar between two players.
+// companions, modules, slices), the rules (effects, eggs, droids, the
+// bazaar, slicing), the wire, and a server playing them: abilities from
+// what's learned, a bio grenade, a performance, fielding a companion, DNA
+// and eggs, the bazaar between two players. (No taming: admin request 241.)
 
 #include <algorithm>
 #include <cmath>
@@ -184,12 +184,8 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     effects.push_back(toxin);
     CHECK(!remove_effects(effects, effect_flag::debuff) && effects.empty());
 
-    // Taming: tiers by level, helped by a tranquilizer and wounds.
-    CHECK(tameable_tier(1) == 1 && tameable_tier(25) == 2 && tameable_tier(100) == 5);
-    const CompanionTemplate& rat = *book.companion("womp_rat");
-    const CompanionTemplate& ronto = *book.companion("ronto");
-    CHECK(tame_chance(ronto, 30, true, 0.1) == 0);
-    CHECK(tame_chance(rat, 1, false, 1) > 0.3 && tame_chance(rat, 1, true, 0.2) > tame_chance(rat, 1, false, 1));
+    // (No taming since admin request 241: no Tame ability, no tranquilizer.)
+    CHECK(book.ability("ch_tame") == nullptr && !ability_effect_from_name("tame") && !ability_effect_from_name("tranquilize"));
 
     // Eggs: grade and sockets from samples; a second creature's DNA makes it hardier.
     const DnaSample a{1, "womp_rat", 0.8};
@@ -504,8 +500,11 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     store.grant_item({0, vet.id, "instrument_fanfar"});
     // Bio-Engineer's licence: the sampling button.
     store.set_extra(vet.id, "perks:bio_engineer", "bio_perk_sampling");
-    // Creature Handler's: the taming button.
+    // Creature Handler's: the licence, saved under Beast Tamer's old id (it's
+    // Imprinting now, learned and paid for), with Steady Hand's (Hardy
+    // Stock's), and a womp rat in the datapad (hatched: there's no taming).
     store.set_extra(vet.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_steady");
+    store.set_extra(vet.id, "datapad", format_companion({1, "womp_rat", "Womp Rat", "hatched", 1, 1, 1, 0, {}, false}) + "\n");
     store.save_professions(vet.id, progress);
     store.create("Buyer", {3, 0, 3}, 0);
 
@@ -565,8 +564,12 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     const auto in_kit = [&](std::string_view id) {
         return std::any_of(kit.begin(), kit.end(), [&](const net::AbilityStatus& a) { return a.id == id; });
     };
-    CHECK(in_kit("ent_perform") && in_kit("bio_sample") && in_kit("bh_toxin_dart") && in_kit("ch_tame"));
-    CHECK(!in_kit("ch_tranq_dart"));  // (folded into Steady Hand)
+    CHECK(in_kit("ent_perform") && in_kit("bio_sample") && in_kit("bh_toxin_dart") && !in_kit("ch_tame"));
+    // The taming perks' old ids came back as their replacements.
+    const std::vector<ProfessionProgress>* learned = server.professions_of(me);
+    const ProfessionProgress* handler = learned ? find_progress(*learned, "creature_handler") : nullptr;
+    CHECK(handler && std::find(handler->perks.begin(), handler->perks.end(), "ch_perk_imprint") != handler->perks.end() &&
+          std::find(handler->perks.begin(), handler->perks.end(), "ch_perk_hardy") != handler->perks.end());
     CHECK(!in_kit("doc_heal_dart") && !in_kit("doc_cleanse"));  // never learned
 
     // A toxin dart: it poisons the creature, not us.
@@ -646,18 +649,12 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     run(0.5);
     CHECK(spec && !spec->performing);
 
-    // DNA from the wounded rat, then taming it: Steady Hand drugs it as the bonding begins.
+    // DNA from the wounded rat (the datapad's womp rat was seeded: there's no taming).
     use("bio_sample", rat, {});
     run(3.5);
     CHECK(spec && spec->samples.size() == 1 && spec->samples[0].template_id == "womp_rat");
-    for (int attempt = 0; attempt < 5 && spec && spec->companions.empty(); ++attempt) {
-        use("ch_tame", rat, {});
-        run(3.4);  // (Steady Hand's 3 s bonding)
-        if (spec && spec->companions.empty()) run(7.5);  // its cooldown
-    }
     CHECK(spec && spec->companions.size() == 1 && spec->companions[0].template_id == "womp_rat");
-    const auto tamed = server.npc_info(rat);
-    CHECK(tamed && tamed->hidden);
+    run(1.5);  // Sample DNA's cooldown (the tame used to fill it)
     // A creature that wanders out of reach mid-sample ends it then and there, not when the bar fills.
     server.respawn_npc(target, {4, 0, 0}, 0);
     use("bio_sample", target, {});
@@ -2879,7 +2876,7 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     // The mark keeps a womp rat, to field once hunted.
     const CharacterRecord mark_rec = store.create("Mark", {3, 0, 0}, 0);
     store.save_professions(mark_rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
-    store.set_extra(mark_rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(mark_rec.id, "perks:creature_handler", "ch_perk_breeder");
     store.set_extra(mark_rec.id, "datapad", format_companion({1, "womp_rat", "Biter", "tamed", 1, 1, 1, 0, {}, false}) + "\n");
     const CharacterRecord poster_rec = store.create("Poster", {0, 0, 3}, 0);
     store.update_economy(poster_rec.id, 5000, 0, 0, 0);
@@ -3531,10 +3528,9 @@ void test_gigs(const ProfessionBook& professions, const ItemCatalog& catalog) {
 // A Merchant at a gear vendor: a Haggler pays 10% less, and buying there and
 // selling junk to a junk dealer earn Merchant experience (gear isn't bought
 // back); anyone sells on the bazaar.
-// Bio-Engineering and Creature Handling on one creature (docs/XP_BALANCE.md):
-// a creature gives one DNA sample (respawned, it's another creature), and a
-// kind tamed before teaches the floor, tried or tamed (tame, release, tame
-// again was a loop).
+// Bio-Engineering on one creature (docs/XP_BALANCE.md): a creature gives one
+// DNA sample (respawned, it's another creature). (Taming, and its floor for a
+// kind tamed before, went with admin request 241.)
 void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
@@ -3544,7 +3540,6 @@ void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& pr
     store.save_professions(vet.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}, {"bio_engineer", master, 0}});
     for (const char* id : {"creature_handler", "bio_engineer"}) store.set_extra(vet.id, std::string("trained:") + id, "100");
     store.set_extra(vet.id, "perks:bio_engineer", "bio_perk_sampling");
-    store.set_extra(vet.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_steady");
     ensure_starter_kit(store, vet.id);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
@@ -3605,233 +3600,17 @@ void test_once_per_creature(const SpecialistBook& book, const ProfessionBook& pr
     use("bio_sample");
     run(3.5);
     CHECK(spec->samples.size() == 2 && xp_of("bio_engineer") > bio_after_one);
-
-    // Tamed: the first womp rat 10 u at its level, the level gap's tenth for a
-    // master (docs/XP_BALANCE.md 4.2); another (respawned), the floor, not cut
-    // again; a failed try, nothing.
-    const AbilityDef* tame = book.ability("ch_tame");
-    const CompanionTemplate* womp = book.companion("womp_rat");
-    CHECK(tame != nullptr && womp != nullptr);
-    if (tame == nullptr || womp == nullptr) return;
-    const auto tame_once = [&](int64_t full, int64_t tried) {
-        bool tamed = false;
-        for (int attempt = 0; attempt < 12 && !tamed; ++attempt) {
-            const size_t had = spec->companions.size();
-            const int64_t before = xp_of("creature_handler");
-            use("ch_tame");
-            run(3.4);  // (Steady Hand's 3 s bonding)
-            tamed = spec->companions.size() > had;
-            CHECK(xp_of("creature_handler") - before == (tamed ? full : tried));
-            if (!tamed) run(7.5);  // its cooldown
-        }
-        return tamed;
-    };
-    const int64_t tame_xp = 10 * level_unit_xp(womp->level);
-    CHECK(tame_once(level_gap_xp(tame_xp, 90, womp->level), 0));
-    server.respawn_npc(rat, {4, 0, 0}, 0);
-    run(7.5);
-    CHECK(tame_once(xp_floor(tame_xp), 0));
-    CHECK(spec->companions.size() == 2);
-}
-
-// Capture-alive jobs at scout terminals (docs/XP_BALANCE.md, Creature
-// Handler; docs/COMPANIONS.md, Phase 7): offered only to a Creature Handler
-// who can tame, at their Creature Handler level clamped to the planet's band;
-// the creature taken, a named elite of a kind they can tame; tamed, the job
-// done, paying 1.25x its kill experience (an elite's 3 kills) and its
-// credits, and bonding at an elite's odds (never Flawed); killed, it fails.
-void test_capture_alive(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
-    // A scout terminal's capture offers for a character with these professions and perks, in this band.
-    const auto offered = [&](std::vector<ProfessionProgress> progress, std::vector<std::pair<std::string, std::string>> perks,
-                             int low, int high) {
-        Heightfield ground{401, 2.0, -400, -400, std::vector<float>(401 * 401, 0.0f)};
-        World world{ground};
-        MemoryCharacterStore store;
-        const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
-        store.save_professions(rec.id, progress);
-        for (const auto& [id, list] : perks) store.set_extra(rec.id, "perks:" + id, list);
-        net::LoopbackHub links;
-        net::Endpoint server_ep{1, 1};
-        net::LoopbackLink srv_link{links, server_ep};
-        net::LoopbackLink link{links, {2, 1}};
-        ServerConfig config;
-        config.catalog = &catalog;
-        config.professions = &professions;
-        config.specialists = &book;
-        config.spawn = {0, 0, 0};
-        GameServer server(srv_link, world, config, &store);
-        server.set_mission_band(low, high);
-        server.set_quests(&no_quests, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
-        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Handler"});
-        double now = 0;
-        for (const double end = now + 1.5; now < end; now += 1.0 / 30.0) {
-            server.update(now);
-            client.update(now);
-        }
-        client.use_mission_terminal(0);
-        for (const double end = now + 0.5; now < end; now += 1.0 / 30.0) {
-            server.update(now);
-            client.update(now);
-        }
-        std::vector<Job> out;
-        for (const Job& j : server.job_offers_of(client.entity_id())) {
-            if (j.kind == JobKind::capture) out.push_back(j);
-        }
-        return out;
-    };
-    const int64_t at30 = professions.xp_for_level(30);
-    // Not a tamer: a Ranger, or a Creature Handler who breeds and doesn't tame.
-    CHECK(offered({{"ranger", at30, 0}}, {{"ranger", "rg_perk_tracking"}}, 1, 100).empty());
-    CHECK(offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_breeder"}}, 1, 100).empty());
-    // A tamer: two, at their level within the band, clamped up or down to it.
-    const std::vector<Job> mid = offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_tamer"}}, 1, 100);
-    CHECK(mid.size() == size_t(capture_job_offers));
-    if (mid.empty()) return;
-    CHECK(mid[0].quest.level == 30 && mid[0].profession == "creature_handler" && mid[0].target_entity == 0);
-    CHECK(mid[0].quest.title.starts_with("Capture Alive: ") && mid[0].quest.summary.find("level 30 elite") != std::string::npos);
-    CHECK(mid[0].quest.reward.experience == std::llround(capture_job_xp * 3.0 * double(level_unit_xp(30))));
-    CHECK(mid[0].quest.reward.credits == job_reward(JobKind::capture, 2, std::hypot(mid[0].waypoint.x, mid[0].waypoint.z)));
-    const std::vector<Job> raised = offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_tamer"}}, 40, 60);
-    CHECK(!raised.empty() && raised[0].quest.level == 40);
-    const std::vector<Job> lowered = offered({{"creature_handler", at30, 0}}, {{"creature_handler", "ch_perk_tamer"}}, 1, 20);
-    CHECK(!lowered.empty() && lowered[0].quest.level == 20);
-
-    // A live server: a master tamer takes capture jobs.
-    Heightfield ground{401, 2.0, -400, -400, std::vector<float>(401 * 401, 0.0f)};
-    World world{ground};
-    MemoryCharacterStore store;
-    const CharacterRecord vet = store.create("Tamer", {0, 0, 0}, 0);
-    store.save_professions(vet.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(90), 0}});
-    store.set_extra(vet.id, "trained:creature_handler", "90");
-    store.set_extra(vet.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_steady");
-    ensure_starter_kit(store, vet.id);
-    net::LoopbackHub links;
-    net::Endpoint server_ep{1, 1};
-    net::LoopbackLink srv_link{links, server_ep};
-    net::LoopbackLink link{links, {2, 1}};
-    ServerConfig config;
-    config.catalog = &catalog;
-    config.professions = &professions;
-    config.specialists = &book;
-    config.pvp_enabled = false;
-    config.spawn = {0, 0, 0};
-    config.job_offer_window = 0;  // (new offers each time it's asked)
-    GameServer server(srv_link, world, config, &store);
-    server.set_looks({"object/mobile/shared_womp_rat.iff"});
-    server.set_quests(&no_quests, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
-    uint32_t beast = 0;
-    int beast_level = 0;
-    bool rat_ok = false, unknown_ok = true;
-    server.on_spawn_capture = [&](const std::string& name, Vec3, int level,
-                                  const std::function<bool(std::string_view)>& tameable) {
-        beast_level = level;
-        rat_ok = tameable("object/mobile/shared_womp_rat.iff");
-        unknown_ok = tameable("object/mobile/shared_no_such_beast.iff");
-        GameServer::NpcCombatSpec spec;
-        spec.actor_kind = 2;
-        spec.max_health = 400;
-        beast = server.add_combat_npc(name + " the Womp Rat", {4, 0, 0}, 0, 1, spec);
-        return beast;
-    };
-    server.on_retire_mark = [&](const std::vector<uint32_t>& gone) {
-        for (const uint32_t e : gone) server.remove_npc(e);
-    };
-    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tamer"});
-    double now = 0;
-    const auto run = [&](double seconds) {
-        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
-            server.update(now);
-            client.update(now);
-        }
-    };
-    run(1.6);
-    CHECK(client.status() == GameClient::Status::connected);
-    const uint32_t me = client.entity_id();
-    const SpecialistState* spec = server.specialist_state(me);
-    CHECK(spec != nullptr);
-    if (spec == nullptr) return;
-    const auto xp_of = [&] {
-        const auto* p = server.professions_of(me);
-        return p ? profession_xp(*p, "creature_handler") : 0;
-    };
-    // Takes a capture job: its creature spawned, of a kind they can tame.
-    const auto take = [&]() -> std::optional<Job> {
-        client.use_mission_terminal(0);
-        run(0.5);
-        for (const Job& j : server.job_offers_of(me)) {
-            if (j.kind != JobKind::capture) continue;
-            client.accept_quest(job_quest_id(j.id));
-            run(0.5);
-            return j;
-        }
-        return std::nullopt;
-    };
-    // Tames it (Steady Hand's 3 s bond), trying again after a failed try's cooldown.
-    const auto tame = [&] {
-        bool tamed = false;
-        for (int attempt = 0; attempt < 12 && !tamed; ++attempt) {
-            const size_t had = spec->companions.size();
-            net::SpecialistRequest r;
-            r.action = net::SpecialistRequest::use_ability;
-            r.id = "ch_tame";
-            r.target = beast;
-            client.specialist_request(r);
-            run(3.4);
-            tamed = spec->companions.size() > had;
-            if (!tamed) run(7.5);
-        }
-        return tamed;
-    };
-
-    // Tamed: the job done, its credits and 1.25x the kill's experience (on top
-    // of the first womp rat's tame, 10 u at its level), an elite's grade.
-    std::optional<Job> job = take();
-    CHECK(job.has_value() && beast != 0 && beast_level == 90 && rat_ok && !unknown_ok);
-    if (!job) return;
-    CHECK(server.jobs_of(me).size() == 1 && server.jobs_of(me)[0].target_entity == beast);
-    CHECK(server.jobs_of(me)[0].target_name.find("the Womp Rat") != std::string::npos);
-    CHECK(job->quest.reward.experience == std::llround(1.25 * 3.0 * double(level_unit_xp(90))));
-    const int64_t credits = client.player_status().credits;
-    const int64_t xp = xp_of();
-    CHECK(tame());
-    run(0.5);
-    CHECK(server.jobs_of(me).empty());
-    CHECK(client.player_status().credits == credits + job->quest.reward.credits);
-    CHECK(xp_of() - xp == 10 * level_unit_xp(90) + job->quest.reward.experience);
-    CHECK(!spec->companions.empty() && spec->companions.back().grade != ItemGrade::flawed);
-    // More of them: an elite's odds are never Flawed (a wild one's are 25%).
-    for (int i = 0; i < 5; ++i) {
-        job = take();
-        CHECK(job.has_value() && server.jobs_of(me).size() == 1);
-        if (!job) return;
-        CHECK(tame());
-        run(0.5);
-        CHECK(server.jobs_of(me).empty());
-    }
-    CHECK(std::none_of(spec->companions.begin(), spec->companions.end(),
-                       [](const CompanionRecord& r) { return r.grade == ItemGrade::flawed; }));
-
-    // Killed: the job fails, unpaid.
-    job = take();
-    CHECK(job.has_value() && server.jobs_of(me).size() == 1);
-    if (!job) return;
-    const int64_t before_kill = client.player_status().credits;
-    server.npc_melee(me, beast, 1e6, DamageType::laser);
-    run(1.0);
-    const auto killed = server.npc_info(beast);
-    CHECK((!killed || killed->life != Life::alive) && server.jobs_of(me).empty());
-    CHECK(client.player_status().credits == before_kill);
 }
 
 // Training a mount: the first of each kind pays in full, another of a kind
-// trained before the floor (tame, train, release was a loop: docs/XP_BALANCE.md).
+// trained before the floor (hatch, train, release would be a loop: docs/XP_BALANCE.md).
 void test_mount_training(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
     MemoryCharacterStore store;
     const CharacterRecord rec = store.create("Wrangler", {0, 0, 0}, 0);
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
     std::string datapad;
     datapad += format_companion({1, "bantha", "Big", "tamed", 1, 1, 1, 0, {}, false}) + "\n";
     datapad += format_companion({2, "bantha", "Bigger", "tamed", 1, 1, 1, 0, {}, false}) + "\n";
@@ -3887,16 +3666,6 @@ void test_companion_sources(const SpecialistBook& book) {
         for (const double v : odds) t += v;
         return near(t, 1, 1e-9);
     };
-    // Tamed, as a drop; Beast Master a step up.
-    const CompanionGradeOdds wild = tamed_grade_odds(false, false);
-    CHECK(sums_to_one(wild) && near(wild[0], 0.25) && near(wild[3], 0.02));
-    CHECK(near(tamed_grade_odds(false, true)[3], 0.04) && near(tamed_grade_odds(true, false)[0], 0) &&
-          near(tamed_grade_odds(true, true)[3], 0.2) && sums_to_one(tamed_grade_odds(true, true)));
-    // Sockets: a wild tame at loot odds (5 / 2.5 / 0.5%), a Beast Master's a plain craft's (10 / 5 / 1%).
-    const auto wild_sockets = tamed_socket_odds(false, false);
-    CHECK(near(wild_sockets[1], 0.05, 1e-9) && near(wild_sockets[2], 0.025, 1e-9) && near(wild_sockets[3], 0.005, 1e-9));
-    const auto bm_sockets = tamed_socket_odds(false, true);
-    CHECK(near(bm_sockets[1], 0.10, 1e-9) && near(bm_sockets[3], 0.01, 1e-9) && sums_to_one(bm_sockets));
     // Eggs: the sample's quality the main thing. The doc's table, pinned.
     const CompanionGradeOdds low = egg_grade_odds(0.3, 10);
     const CompanionGradeOdds mid = egg_grade_odds(0.6, 50);
@@ -3915,7 +3684,8 @@ void test_companion_sources(const SpecialistBook& book) {
     CHECK(near(egg_sample_quality(DnaSample{1, "a", 0.8}, nullptr), 0.8));
     const DnaSample sb{2, "b", 0.3};
     CHECK(near(egg_sample_quality(DnaSample{1, "a", 0.8}, &sb), 0.6));
-    // Rolls: the best on the lowest.
+    // Rolls: the best on the lowest (the old wild tame's odds, 25 / 55 / 18 / 2).
+    const CompanionGradeOdds wild{0.25, 0.55, 0.18, 0.02};
     CHECK(roll_companion_grade(wild, 0.0) == ItemGrade::exceptional && roll_companion_grade(wild, 0.05) == ItemGrade::fine &&
           roll_companion_grade(wild, 0.5) == ItemGrade::standard && roll_companion_grade(wild, 0.9) == ItemGrade::flawed);
     CHECK(roll_companion_lean(0) == CompanionLean::balanced && roll_companion_lean(1) == CompanionLean::swift);
@@ -3934,7 +3704,7 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     MemoryCharacterStore store;
     const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(50), 0}});
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
     CompanionRecord proud{2, "womp_rat", "Proud", "tamed", 1, 1, 1, 0, {}, false};
     proud.mark = 6;
     CompanionRecord young{3, "womp_rat", "Young", "tamed", 1, 1, 1, 0, {}, false};
@@ -4120,7 +3890,7 @@ void test_companion_perks(const SpecialistBook& book, const ProfessionBook& prof
     MemoryCharacterStore store;
     const CharacterRecord rec = store.create("Keeper", {0, 0, 0}, 0);
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
     CompanionRecord rex{2, "womp_rat", "Rex", "tamed", 1, 1, 1, 0, {}, false};
     rex.mark = 10;
     CompanionRecord pup{3, "womp_rat", "Pup", "tamed", 1, 1, 1, 0, {}, false};
@@ -4331,7 +4101,7 @@ void test_creature_carrier(const SpecialistBook& book, const ProfessionBook& pro
     const CharacterRecord rec = store.create("Keeper", {0, 0, 0}, 0);
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0},
                                                                    {"droid_operations", master, 0}});
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
     store.set_extra(rec.id, "perks:droid_operations",
                     "do_perk_self_repair,do_perk_self_destruct,do_perk_frame,do_perk_reboot,do_perk_commander");
     CompanionRecord probe{8, "droid_probe", "Seeker", "assembled", 1, 1, 1, 0, {"dmod_blaster"}, false};
@@ -4343,7 +4113,7 @@ void test_creature_carrier(const SpecialistBook& book, const ProfessionBook& pro
     const CharacterRecord buyer_rec = store.create("Buyer", {3, 0, 3}, 0);
     store.save_professions(buyer_rec.id,
                            std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(10), 0}});
-    store.set_extra(buyer_rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(buyer_rec.id, "perks:creature_handler", "ch_perk_breeder");
     std::string full;
     for (uint64_t id = 1; id <= max_companions - 1; ++id) {
         full += format_companion({id, "womp_rat", std::format("Rat {}", id), "tamed", 1, 1, 1, 0, {}, false}) + "\n";
@@ -4464,88 +4234,6 @@ void test_creature_carrier(const SpecialistBook& book, const ProfessionBook& pro
     CHECK(buyer->player_status().notice == "Packing a creature takes an Empty Creature Carrier (gear vendors sell them)");
 }
 
-// docs/COMPANIONS.md, 2: an elite (a lair's boss, a Ranger's quarry) is
-// tameable, only by a handler of its level and only worn under half its
-// health, and rolls an elite's odds (never Flawed), keeping its own name.
-void test_elite_tame(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
-    CHECK(near(tamed_grade_odds(true, false)[0], 0) && near(tamed_grade_odds(true, false)[3], 0.10));
-    CHECK(near(tamed_socket_odds(true, false)[1], 0.10, 1e-9));
-    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
-    World world{ground};
-    MemoryCharacterStore store;
-    const CharacterRecord rec = store.create("Tamer", {0, 0, 0}, 0);
-    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(40), 0}});
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_steady");
-    net::LoopbackHub links;
-    net::Endpoint server_ep{1, 1};
-    net::LoopbackLink srv_link{links, server_ep};
-    net::LoopbackLink link{links, {2, 1}};
-    ServerConfig config;
-    config.catalog = &catalog;
-    config.professions = &professions;
-    config.specialists = &book;
-    config.pvp_enabled = false;
-    config.spawn = {0, 0, 0};
-    GameServer server(srv_link, world, config, &store);
-    server.set_looks({"object/mobile/shared_womp_rat.iff"});
-    GameServer::NpcCombatSpec boss_spec;
-    boss_spec.actor_kind = 2;
-    boss_spec.max_health = 1000;
-    boss_spec.level = 30;
-    const uint32_t boss = server.add_combat_npc("Old Scar the Womp Rat", {2, 0, 0}, 0, 1, boss_spec);
-    boss_spec.level = 50;
-    const uint32_t big = server.add_combat_npc("Grand Gnaw the Womp Rat", {-2, 0, 0}, 0, 1, boss_spec);
-    // (The hub's population says who's an elite: WorldPopulation::boss_level.)
-    server.npc_is_elite = [&](uint32_t e) { return e == boss || e == big; };
-    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tamer"});
-    double now = 0;
-    const auto run = [&](double seconds) {
-        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
-            server.update(now);
-            client.update(now);
-        }
-    };
-    run(1.0);
-    CHECK(client.status() == GameClient::Status::connected);
-    const SpecialistState* spec = server.specialist_state(client.entity_id());
-    CHECK(spec != nullptr);
-    if (spec == nullptr) return;
-    const auto tame = [&](uint32_t at) {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::use_ability;
-        r.id = "ch_tame";
-        r.target = at;
-        client.specialist_request(r);
-        run(0.4);
-    };
-    // Above the handler's level: refused.
-    tame(big);
-    CHECK(spec->channel.empty() && client.player_status().notice == "Grand Gnaw the Womp Rat is beyond you (Creature Handler 50)");
-    run(7.5);
-    // Unhurt: refused.
-    tame(boss);
-    CHECK(spec->channel.empty() &&
-          client.player_status().notice == "Wear Old Scar the Womp Rat down first: an elite bonds only under half its health");
-    // Worn down: it bonds, with its name, an elite.
-    server.npc_melee(0, boss, 700, DamageType::melee);
-    const auto hurt = server.npc_info(boss);
-    CHECK(hurt && hurt->health < 500 && hurt->life == Life::alive);
-    std::string tamed_notice;
-    for (int attempt = 0; attempt < 10 && spec->companions.empty(); ++attempt) {
-        run(7.5);  // (its cooldown)
-        tame(boss);
-        run(3.4);  // (Steady Hand's 3 s bonding)
-        tamed_notice = client.player_status().notice;
-    }
-    CHECK(spec->companions.size() == 1);
-    if (spec->companions.size() != 1) return;
-    const CompanionRecord& got = spec->companions[0];
-    CHECK(got.name == "Old Scar the Womp Rat" && got.template_id == "womp_rat" && got.grade != ItemGrade::flawed);
-    CHECK(tamed_notice.starts_with("Tamed Old Scar the Womp Rat! It's in your datapad (elite, "));
-    const auto gone = server.npc_info(boss);
-    CHECK(gone && gone->hidden);
-}
-
 // docs/COMPANIONS.md, 7 (docs/DUNGEONS.md: boss drops' "familiars
 // companions"): a heroic's last boss rarely drops its familiar, Mk 0,
 // Exceptional or Legendary with empty sockets, unpacked into the datapad.
@@ -4559,7 +4247,7 @@ void test_familiars(const std::filesystem::path& root, const SpecialistBook& boo
     const LootTableSet& tables = sets[0];  // (the Tusken King's)
     int familiars = 0;
     for (const ItemDef& def : catalog.all()) {
-        if (def.companion.empty()) continue;
+        if (def.companion.empty() || def.use_label == "Hatch") continue;  // (a catalog egg: test_handler_perks)
         ++familiars;
         const CompanionTemplate* tpl = book.companion(def.companion);
         CHECK(tpl != nullptr && def.kind == ItemKind::supply && is_companion_item(def) && def.use_label == "Unpack");
@@ -4608,7 +4296,7 @@ void test_familiars(const std::filesystem::path& root, const SpecialistBook& boo
     MemoryCharacterStore store;
     const CharacterRecord rec = store.create("Raider", {0, 0, 0}, 0);
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(30), 0}});
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
     ensure_starter_kit(store, rec.id);
     store.grant_item({0, rec.id, "familiar_tk_bantha_legendary"});
     store.grant_item({0, rec.id, "familiar_ig88_droideka"});
@@ -4668,6 +4356,118 @@ void test_familiars(const std::filesystem::path& root, const SpecialistBook& boo
     client.specialist_request(summon);
     run(0.5);
     CHECK(spec->active_companion == got.id);
+}
+
+// Admin request 241 (no taming; the Creature Handler perks in its place are
+// pending the owner's OK): Imprinting's creatures earn their Mks half again as
+// fast and Hardy Stock's take 10% less, beside a handler with neither; and
+// Beastmaster Yarsa's starter egg hatches as an egg (a Standard Kreetle, no
+// sockets, Breeder's 10%).
+void test_handler_perks(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    const ItemDef* starter = catalog.find("ch_starter_egg");
+    CHECK(starter != nullptr && starter->companion == "kreetle" && starter->use_label == "Hatch" && is_companion_item(*starter));
+    if (starter == nullptr) return;
+    const CompanionRecord egg = familiar_companion(*starter);
+    CHECK(egg.origin == "hatched" && egg.grade == ItemGrade::standard && egg.sockets == 0 && egg.mark == 0);
+
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const int64_t master = professions.xp_for_level(100);
+    const CharacterRecord hardy_rec = store.create("Hardy", {0, 0, 0}, 0);
+    const CharacterRecord plain_rec = store.create("Plain", {6, 0, 0}, 0);
+    for (const CharacterRecord* r : {&hardy_rec, &plain_rec}) {
+        store.save_professions(r->id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}});
+        CompanionRecord young{1, "womp_rat", "Young", "hatched", 1, 1, 1, 0, {}, false};
+        young.mark = 2;
+        store.set_extra(r->id, "datapad", format_companion(young) + "\n");
+    }
+    store.set_extra(hardy_rec.id, "perks:creature_handler", "ch_perk_imprint,ch_perk_hardy");
+    store.set_extra(plain_rec.id, "perks:creature_handler", "ch_perk_breeder");
+    ensure_starter_kit(store, plain_rec.id);
+    store.grant_item({0, plain_rec.id, "ch_starter_egg"});
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink hardy_link{links, {2, 1}};
+    net::LoopbackLink plain_link{links, {3, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_looks({"object/mobile/shared_womp_rat.iff"});
+    GameClient hardy(hardy_link, world, ClientConfig{.server = server_ep, .name = "Hardy"});
+    GameClient plain(plain_link, world, ClientConfig{.server = server_ep, .name = "Plain"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hardy.update(now);
+            plain.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(hardy.status() == GameClient::Status::connected && plain.status() == GameClient::Status::connected);
+    const SpecialistState* hs = server.specialist_state(hardy.entity_id());
+    const SpecialistState* ps = server.specialist_state(plain.entity_id());
+    CHECK(hs && ps && hs->companions.size() == 1 && ps->companions.size() == 1);
+    if (hs == nullptr || ps == nullptr || hs->companions.size() != 1 || ps->companions.size() != 1) return;
+    const auto summon = [&](GameClient& who) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::companion_summon;
+        r.amount = 1;
+        who.specialist_request(r);
+    };
+    summon(hardy);
+    summon(plain);
+    run(0.5);
+    CHECK(hs->companion_entity != 0 && ps->companion_entity != 0);
+    if (hs->companion_entity == 0 || ps->companion_entity == 0) return;
+
+    // Imprinting: Mk II needs 90 units to Mk III. A dungeon boss's 25, four
+    // times, is 150 for Hardy's rat (Mk III and 60 toward Mk IV) and 100 for
+    // Plain's (Mk III and 10).
+    for (int i = 0; i < 4; ++i) {
+        server.award_companion_kill(hardy.entity_id(), 100, companion_dungeon_boss_units);
+        server.award_companion_kill(plain.entity_id(), 100, companion_dungeon_boss_units);
+    }
+    run(0.3);
+    CHECK(hs->companions[0].mark == 3 && near(hs->companions[0].mark_xp, 60, 1e-6));
+    CHECK(ps->companions[0].mark == 3 && near(ps->companions[0].mark_xp, 10, 1e-6));
+
+    // Hardy Stock: the same blow on two like rats, a tenth less on Hardy's.
+    GameServer::NpcCombatSpec brute_spec;
+    brute_spec.actor_kind = 2;
+    brute_spec.max_health = 500;
+    const uint32_t brute = server.add_combat_npc("Brute", {60, 0, 60}, 0, 1, brute_spec);
+    const auto health = [&](uint32_t entity) {
+        const auto info = server.npc_info(entity);
+        return info ? info->health : 0.0;
+    };
+    const double hardy_before = health(hs->companion_entity), plain_before = health(ps->companion_entity);
+    server.npc_melee(brute, hs->companion_entity, 20, DamageType::melee);
+    server.npc_melee(brute, ps->companion_entity, 20, DamageType::melee);
+    const double hardy_lost = hardy_before - health(hs->companion_entity);
+    const double plain_lost = plain_before - health(ps->companion_entity);
+    CHECK(plain_lost > 0 && near(hardy_lost, plain_lost * hardy_stock_taken, 1e-6));
+
+    // Yarsa's egg, hatched by a Breeder: a Mk 0 Standard Kreetle with no
+    // sockets, 10% stronger.
+    uint64_t egg_item = 0;
+    for (const ItemInstance& i : plain.items()) {
+        if (i.def_id == "ch_starter_egg") egg_item = i.id;
+    }
+    CHECK(egg_item != 0);
+    plain.use_item(egg_item);
+    run(0.4);
+    CHECK(ps->companions.size() == 2);
+    if (ps->companions.size() != 2) return;
+    const CompanionRecord& hatched = ps->companions[1];
+    CHECK(hatched.template_id == "kreetle" && hatched.origin == "hatched" && hatched.grade == ItemGrade::standard &&
+          hatched.sockets == 0 && hatched.mark == 0 && near(hatched.health, 1.1, 1e-9) && near(hatched.damage, 1.1, 1e-9));
 }
 
 void test_trade_xp(const ItemCatalog& catalog) {
@@ -5028,7 +4828,7 @@ void test_droid_operations(const SpecialistBook& book, const ProfessionBook& pro
                                                                    {"creature_handler", master, 0}});
     store.set_extra(rec.id, "perks:droid_operations",
                     "do_perk_self_repair,do_perk_self_destruct,do_perk_frame,do_perk_reboot,do_perk_commander");
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
     std::string datapad;
     // Saved before Mks (docs/COMPANIONS.md, 10): Droid Operations and Creature
     // Handler 100 make them Mk X on login.
@@ -5129,7 +4929,7 @@ void test_creature_handler(const SpecialistBook& book, const ProfessionBook& pro
     MemoryCharacterStore store;
     const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
-    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer,ch_perk_mend,ch_perk_pack_leader,ch_perk_recovery,ch_perk_pack");
+    store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder,ch_perk_mend,ch_perk_pack_leader,ch_perk_recovery,ch_perk_pack");
     std::string datapad;
     for (uint64_t id = 1; id <= 3; ++id) {
         // (Saved before Mks: Creature Handler 100 makes it Mk X on login.)
@@ -5222,7 +5022,7 @@ void test_companion_ai(const SpecialistBook& book, const ProfessionBook& profess
         MemoryCharacterStore store;
         const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
         store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}});
-        store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+        store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
         store.set_extra(rec.id, "datapad", datapad);
         net::LoopbackHub links;
         net::Endpoint server_ep{1, 1};
@@ -5270,7 +5070,7 @@ void test_companion_ai(const SpecialistBook& book, const ProfessionBook& profess
         MemoryCharacterStore store;
         const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
         store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}});
-        store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+        store.set_extra(rec.id, "perks:creature_handler", "ch_perk_breeder");
         store.set_extra(rec.id, "datapad", datapad);
         const CharacterRecord rival = store.create("Rival", {0, 0, -15}, 0);
         store.create("Bystander", {6, 0, -4}, 0);
@@ -6023,10 +5823,9 @@ int main() {
     test_companion_marks(book, professions, catalog);
     test_companion_perks(book, professions, catalog);
     test_creature_carrier(book, professions, catalog);
-    test_elite_tame(book, professions, catalog);
     test_familiars(root, book, professions, catalog);
+    test_handler_perks(book, professions, catalog);
     test_once_per_creature(book, professions, catalog);
-    test_capture_alive(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);
     test_gigs(professions, catalog);
     test_pilot(root, book, professions, catalog);

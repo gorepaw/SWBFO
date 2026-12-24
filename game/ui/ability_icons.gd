@@ -53,7 +53,6 @@ const GALAXIES := {
 	"ent_holo_emitter": ["ui_new_icons_temp", 449, 209, 496, 256],     # spotlight
 	# Bio-Engineer, Creature Handler, Droid Operations
 	"bio_sample": ["ui_new_icons_temp", 209, 209, 256, 256],           # sampledna
-	"ch_tame": ["ui_new_icons_temp3", 209, 161, 256, 208],             # tame
 	"ch_frenzy": ["ui_new_icons_temp2", 17, 257, 64, 304],             # enragePets
 	"do_remote_repair": ["ui_new_icons_temp2", 65, 209, 112, 256],     # customizeDroid
 	"do_self_destruct": ["ui_new_icons_temp2", 401, 113, 448, 160],    # detonateDroid
@@ -168,7 +167,6 @@ static func _draw(image: Image, ability: String) -> bool:
 		"pl_afterburner": _afterburner(image)
 		"pl_flare": _flares(image)
 		"bio_sample": _helix(image)
-		"ch_tame": _paw(image, false)
 		"ch_frenzy": _claws(image)
 		"ch_mend": _paw(image, true)
 		"do_remote_repair": _remote_repair(image)

@@ -426,7 +426,7 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
             }
         }
     }
-    // Stage 12: companions (tamed creatures, assembled droids) are drawn as
+    // Stage 12: companions (hatched creatures, assembled droids) are drawn as
     // the hub's people too: game/professions/specialists.ini, next to game/hubs/.
     const std::filesystem::path specialists = hubs_dir.parent_path() / "professions" / "specialists.ini";
     if (std::filesystem::exists(specialists)) {

@@ -176,7 +176,7 @@ private:
 // An hour's experience for one character in one profession from one source
 // (docs/XP_BALANCE.md, Part 9 step 9): how fast the live game levels each
 // profession, and from what. `source`: kill, armor, vehicle, battle, quest,
-// mission_<its kind>, ability, sample, tame, companion, performance, trade, civic,
+// mission_<its kind>, ability, sample, companion, performance, trade, civic,
 // craft, salvage, gather, riding, slice; "other" for anything not yet named.
 struct XpLedgerEntry {
     PersistentId character = 0;

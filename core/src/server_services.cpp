@@ -179,8 +179,8 @@ int clamp_level(const std::string& text) {
     return text.empty() ? 0 : std::clamp(std::atoi(text.c_str()), 0, profession_max_level);
 }
 
-// Perks since replaced (aim speed: 2026-11-27; speeders: 2026-12-05; wrist rocket: 2026-12-07)
-// are their replacements, learned and paid for.
+// Perks since replaced (aim speed: 2026-11-27; speeders: 2026-12-05; wrist rocket: 2026-12-07;
+// taming: 2026-12-23) are their replacements, learned and paid for.
 std::string current_perk_id(std::string id) {
     if (id == "rifles_quick_scope") return std::string("rifles_high_velocity");
     if (id == "carbines_sprint_ready") return std::string("carbines_burst_control");
@@ -188,6 +188,10 @@ std::string current_perk_id(std::string id) {
     if (id == "de_perk_speeders") return std::string("de_perk_field_kits");
     // (Wrist rockets became quartermaster weapons, 2026-12-07: its 25B is Marked for Death.)
     if (id == "bh_perk_wrist_rocket") return std::string("bh_perk_marked_for_death");
+    // (Taming went, admin request 241: Beast Tamer is Imprinting, Steady Hand
+    // Hardy Stock; Beast Master keeps its id, hatching now.)
+    if (id == "ch_perk_tamer") return std::string("ch_perk_imprint");
+    if (id == "ch_perk_steady") return std::string("ch_perk_hardy");
     return id;
 }
 

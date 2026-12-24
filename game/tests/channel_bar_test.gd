@@ -1,5 +1,5 @@
 # Bug report 205 ("that harvesting ui elements can be lower"): the channel bar
-# (Harvesting (J to stop), salvaging, taming, the loadout switch: AbilityBar's
+# (Harvesting (J to stop), salvaging, sampling, the loadout switch: AbilityBar's
 # channel) sat at 62% of the screen's height, just under the middle, over the
 # character. It stands low now, over the slots and their "You" label, and
 # follows whatever the bottom HUD takes. At 1920x1080, 1600x900, 1366x768,

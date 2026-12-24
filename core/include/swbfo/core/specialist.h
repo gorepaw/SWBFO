@@ -29,7 +29,8 @@ namespace swbfo::core {
 //   - abilities: a profession's active kit, taught by its perks
 //     (healing darts, bolas, cloaks, spawn beacons, performances...);
 //   - timed effects: buffs and debuffs on characters (and the gear they make);
-//   - companions: tamed or hatched creatures and assembled droids, kept in a
+//   - companions: creatures hatched from Bio-Engineered eggs and assembled
+//     droids (no taming since admin request 241, 2026-12-23), kept in a
 //     character's datapad, one fielded at a time, some rideable as mounts;
 //   - jobs: bounty marks, contraband runs, hunts, gigs, orders and faction
 //     missions from profession terminals, as quests;
@@ -63,8 +64,6 @@ enum class AbilityEffect : uint8_t {
     track,         // marks creatures within `radius` (Ranger)
     seeker,        // reveals the user's bounty marks (Bounty Hunter)
     hvt,           // marks the enemy side's best soldier (Bounty Hunter)
-    tranquilize,   // a creature: slowed and easier to tame for `duration`
-    tame,          // a creature: a bonding channel, then it's yours (Creature Handler)
     sample_dna,    // a creature, living or dead: a DNA sample (Bio-Engineer)
     blind,         // enemy players within `radius` see white, no HUD, for `duration` (Smuggler)
     vehicle_boost,   // the user's modifiers while driving, for `duration` (a Pilot's Afterburner)
@@ -119,7 +118,7 @@ struct AbilityDef {
     double duration = 0;   // seconds
     double amount = 0;
     double delay = 0;      // seconds (a strike's)
-    double channel = 0;    // seconds the user must stand still (taming, sampling)
+    double channel = 0;    // seconds the user must stand still (sampling)
     DamageType damage_type = DamageType::explosive;
     std::vector<StatModifier> modifiers;  // a buff's or a snare's
     bool match_only = false;
@@ -170,7 +169,7 @@ std::string_view deploy_kind_name(DeployKind kind);
 std::string_view companion_kind_name(CompanionKind kind);
 std::string_view companion_role_name(CompanionRole role);
 
-// A creature that can be tamed or hatched, or a droid chassis that can be
+// A creature that can be hatched, or a droid chassis that can be
 // assembled (its schematic's, `Droid = <id>`): what it is when fielded,
 // before its traits and modules.
 struct CompanionTemplate {
@@ -180,7 +179,7 @@ struct CompanionTemplate {
     CompanionRole role = CompanionRole::combat;
     std::string look;  // a Galaxies object template, as wildlife and hubs name them
     int tier = 1;
-    int level = 1;      // the Creature Handler level to tame it / Droid Operations level to field it
+    int level = 1;      // the Creature Handler / Droid Operations level to field it
     int build_level = 1;  // a droid: the Droid Engineer level to assemble it
     double health = 200;
     double damage = 15;  // a hit's
@@ -377,7 +376,7 @@ std::vector<std::string> unlocked_abilities(const SpecialistBook& book, const Pr
 namespace effect_flag {
 inline constexpr uint16_t debuff = 1 << 0;        // cleansed by a cleanse
 inline constexpr uint16_t cloaked = 1 << 1;       // hidden from enemies
-inline constexpr uint16_t tranquilized = 1 << 2;  // a creature: easier to tame
+// (1 << 2 was `tranquilized`, a creature easier to tame: gone with taming.)
 inline constexpr uint16_t inspired = 1 << 3;      // an entertainer's audience
 inline constexpr uint16_t vehicle_guard = 1 << 4; // the vehicle driven takes less damage
 inline constexpr uint16_t overcharged = 1 << 5;   // a companion's hits are stronger
@@ -451,7 +450,7 @@ struct CompanionRecord {
     uint64_t id = 0;
     std::string template_id;
     std::string name;
-    std::string origin = "tamed";  // tamed, hatched or assembled
+    std::string origin = "tamed";  // hatched, assembled or familiar ("tamed": saved before taming went)
     // Baked-in bonuses (multipliers, 1: none): a spliced egg's (Hybrid
     // Vigor's, splicing's), and what a companion saved before grades had over
     // its quality's (docs/COMPANIONS.md, 10).
@@ -593,16 +592,10 @@ double companion_template_budget(const CompanionTemplate& tpl);
 void migrate_droid_modules(CompanionRecord& record);
 
 // Where a companion's grade and sockets come from (docs/COMPANIONS.md, 2 and
-// 4), rolled when it's tamed, engineered or assembled. (An assembled droid's
+// 4), rolled when it's engineered or assembled. (An assembled droid's
 // are gear's: CraftingBook::preview_craft, its focus and perks.)
 // Grade odds: Flawed, Standard, Fine, Exceptional, summing to 1.
 using CompanionGradeOdds = std::array<double, 4>;
-// Tamed, as a drop: wild 25 / 55 / 18 / 2, with Beast Master 10 / 55 / 31 / 4;
-// an elite 0 / 40 / 50 / 10, with Beast Master 0 / 35 / 45 / 20.
-CompanionGradeOdds tamed_grade_odds(bool elite, bool beast_master);
-// A wild tame's sockets at dropped gear's odds (loot_socket_share); an
-// elite's, or a Beast Master's, at a plain craft's (10 / 5 / 1%).
-std::array<double, 4> tamed_socket_odds(bool elite, bool beast_master);
 // An egg's sample quality s: the first sample's, or 0.6 / 0.4 of two.
 struct DnaSample;
 double egg_sample_quality(const DnaSample& a, const DnaSample* b);
@@ -627,12 +620,6 @@ struct CompanionRolls {
 };
 // ", 2 sockets", ", 1 socket" or "" (none), for notices.
 std::string companion_sockets_note(int sockets);
-
-// The highest creature tier a Creature Handler of `level` can tame.
-int tameable_tier(int level);
-// The chance a bonding succeeds: the handler's level against the creature's,
-// helped by a tranquilizer and by its wounds (`health_share` left, 0..1).
-double tame_chance(const CompanionTemplate& creature, int handler_level, bool tranquilized, double health_share);
 
 // A DNA sample a Bio-Engineer took from a creature.
 struct DnaSample {
@@ -663,7 +650,7 @@ std::string format_samples(std::span<const DnaSample> samples);
 std::vector<DnaSample> parse_samples(std::string_view text);
 
 // Companions as items (docs/COMPANIONS.md, 7). A Creature Carrier holds a
-// tamed, hatched or familiar creature packed from a datapad, its whole record
+// creature packed from a datapad (hatched, or a familiar), its whole record
 // (Mk and progress, grade, lean, sockets, augments, perk picks, switches,
 // name) in its color_json's "companion", as an egg or a droid item holds
 // one; packing uses an Empty Creature Carrier (gear vendors sell it), and
@@ -697,6 +684,13 @@ inline constexpr double companion_death_cooldown = 60;
 inline constexpr double companion_match_death_cooldown = 30;
 // Fielded companions this far from their owner are recalled to them (m).
 inline constexpr double companion_leash = 60;
+// Creature Handler perks in place of taming's (admin request 241, pending the
+// owner's OK): Imprinting's Mk experience, Hardy Stock's damage taken, and
+// Beast Master's chances, hatching, of a grade more and of a socket more.
+inline constexpr double imprinting_mk_mult = 1.5;
+inline constexpr double hardy_stock_taken = 0.9;
+inline constexpr double beast_master_grade_chance = 0.25;
+inline constexpr double beast_master_socket_chance = 0.2;
 
 // ---------------------------------------------------------------------------
 // Terminal jobs (mission terminals: bounty, scout, entertainer, artisan,
@@ -720,7 +714,6 @@ enum class JobKind : uint8_t {
     harvest,     // harvest `needed` units of a resource (`item`) from here on, and bring them to the terminal (Foraging)
     salvage_site, // a wreck at the waypoint, its guards down, salvaged there (Salvaging)
     supply_run,  // carry `needed` of a crafted item (`item`) to another town's terminal on the planet (the crafters)
-    capture,     // tame a named elite creature near the waypoint, alive (Creature Handler); killed, it fails
 };
 
 struct Job {
@@ -790,13 +783,6 @@ inline constexpr double fortified_camp_cover = 0.15;
 inline constexpr std::string_view structure_cover_effect = "structure_cover";
 // A supply run's destination is this far at least (another town's terminal).
 inline constexpr double supply_run_distance = 300;
-// A capture-alive job (a scout terminal's, for Creature Handlers who can
-// tame: docs/XP_BALANCE.md, Creature Handler): its creature, an elite of the
-// handler's level clamped to the planet's band, tamed pays this times its
-// kill experience (an elite's 3 kills at its level, quarry_elite_xp) in
-// Creature Handler experience, and bonds at an elite's grade and socket odds.
-inline constexpr double capture_job_xp = 1.25;
-inline constexpr int capture_job_offers = 2;  // a window's, as hunts'
 // How far from its terminal a survey mission's extraction must be.
 inline constexpr double survey_mission_distance = 300;
 // Faction missions: the other terminal a dispatch goes to is this far at
@@ -1235,7 +1221,7 @@ struct SpecialistState {
     Vec3 ride_from;                 // ...and where the window began
     std::vector<SliceJob> slice_jobs;  // a Smuggler's: slices others asked of them
     bool bounty_flag = false;  // opted in to being hunted
-    // A channel under way (taming, sampling): its ability, target, time left, where it began.
+    // A channel under way (sampling): its ability, target, time left, where it began.
     std::string channel;
     uint32_t channel_target = 0;
     double channel_remaining = 0;

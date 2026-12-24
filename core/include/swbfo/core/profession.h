@@ -27,7 +27,7 @@ std::string_view profession_category_name(ProfessionCategory category);
 
 inline constexpr int profession_max_level = 100;
 // The owner's floor (docs/XP_BALANCE.md, 4.2): something done again that
-// paid in full the first time (a creature kind tamed before, a module a droid
+// paid in full the first time (a creature kind trained to ride before, a module a droid
 // has had), or content far below one's level, pays a tenth, never nothing.
 inline constexpr int64_t xp_floor(int64_t xp) { return xp <= 0 ? 0 : xp < 10 ? 1 : xp / 10; }
 // Perks fall in two pools (docs/PERKS.md): combat (weapons,
@@ -210,7 +210,7 @@ int learned_count(const ProfessionDef& def, const ProfessionProgress& progress);
 // How many a character has learned in one pool.
 int perks_learned(const ProfessionBook& book, std::span<const ProfessionProgress> progress, PerkPool pool);
 // Whether a character may do what a profession is about (gather, craft,
-// heal, tame, perform): a level-1 perk (FirstPerk = 1), learned. Weapons, armor and a profession whose perks start at 5
+// heal, hatch, perform): a level-1 perk (FirstPerk = 1), learned. Weapons, armor and a profession whose perks start at 5
 // (Doctor: medicine is crafted from level 1) need no licence.
 bool licensed(const ProfessionBook& book, std::span<const ProfessionProgress> progress, std::string_view id);
 // Whether a perk the character knows in a profession Grants this flag.

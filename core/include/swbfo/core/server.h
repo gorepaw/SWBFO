@@ -1043,12 +1043,6 @@ public:
     // marks are, and retired the same way; an elite of `level`, the hunt's
     // (the Ranger's level: bug report 170).
     std::function<uint32_t(const std::string& name, Vec3 at, int level)> on_spawn_quarry;
-    // A capture-alive job's creature (its entity; 0: none to make): as a
-    // quarry, an elite of `level`, of the toughest wild kind up to it whose
-    // look (its Galaxies template) `tameable` says its taker can tame.
-    std::function<uint32_t(const std::string& name, Vec3 at, int level,
-                           const std::function<bool(std::string_view look)>& tameable)>
-        on_spawn_capture;
     // Bounties players have put up, outstanding (saved with the world).
     const std::vector<PostedBounty>& posted_bounties() const { return posted_; }
     // The field as a player sees it (what their snapshots carry).
@@ -1145,10 +1139,6 @@ public:
     // What a creature or bandit counts as for quests (the hub's population
     // knows): for using a quest's item on one. Empty type: not one.
     std::function<KillTags(uint32_t npc_entity)> kill_tags_of;
-    // Whether a creature is an elite (the hub's population: a lair's boss,
-    // Boss = yes, or a Ranger's quarry): tamed, it rolls an elite's grade and
-    // socket odds (docs/COMPANIONS.md, 2). Unset: none is.
-    std::function<bool(uint32_t npc_entity)> npc_is_elite;
     // An NPC's kill experience (the hub's population), the most its hits can
     // teach a player's armor in a life (docs/XP_BALANCE.md 4.3). Unset or 0:
     // a level-appropriate kill's (level_unit_xp of its level).
@@ -2355,10 +2345,6 @@ private:
     // What `client` is seen doing now, if anything.
     std::optional<net::FieldAction> field_action(const Client& client) const;
     void finish_channel(Client& client);
-    // Whether a creature being tamed is an elite (docs/COMPANIONS.md, 2):
-    // its grade and sockets roll an elite's odds, and it bonds only to a
-    // handler of its own level, worn under elite_tame_health.
-    bool tame_target_is_elite(uint32_t entity) const;
     // A channel stopped short (the Cancel Action key, knocked away, death):
     // the remains it was salvaging or harvesting left to take again.
     void drop_channel(Client& client);
@@ -2985,15 +2971,6 @@ private:
     // What a taken or restored job puts in the world: a mark and their gang,
     // a quarry, a squad, a wreck's guards (those not down yet).
     void spawn_job_targets(Client& client, Job& job);
-    // Capture-alive jobs (docs/XP_BALANCE.md, Creature Handler): whether a
-    // character can take one (a Creature Handler who knows how to tame),
-    // the creature kind they could tame by its look (nullptr: none), whether
-    // an NPC is a capture job's creature (an elite to tame: its odds), and
-    // the job done when its taker tames it.
-    bool can_capture(const Client& client) const;
-    const CompanionTemplate* capture_kind(const Client& client, std::string_view look) const;
-    bool capture_job_target(uint32_t entity) const;
-    void capture_job_tamed(Client& client, uint32_t entity);
     // This server's planet as a job keeps it, and whether a job is played
     // here (its planet's server, not an instance).
     std::string job_planet() const;
@@ -3006,7 +2983,7 @@ private:
     int64_t player_sale_xp(uint64_t seller, uint64_t buyer, const ItemInstance& item, int64_t price);
     // Whether a character does something for the first time, for the
     // experience that pays in full only then (docs/XP_BALANCE.md, Part 6): a
-    // creature kind tamed ("tame:<kind>") or trained to ride ("mount:<kind>"),
+    // creature kind trained to ride ("mount:<kind>"),
     // a module in a droid ("refit:<droid item>:<module>"). Saved as the
     // character's "xp_firsts" extra; `mark` false only asks. No store: always.
     bool first_time(uint64_t character, const std::string& key, bool mark = true);

@@ -1403,10 +1403,6 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.kill_tags_of = [this](uint32_t npc_entity) {
         return population_ ? population_->kill_tags(npc_entity) : KillTags{};
     };
-    // (A lair's boss or a Ranger's quarry: taming one rolls an elite's odds.)
-    server_.npc_is_elite = [this](uint32_t npc_entity) {
-        return population_ && population_->boss_level(npc_entity) > 0;
-    };
     server_.npc_kill_xp = [this](uint32_t npc_entity) -> int64_t {
         return population_ ? population_->xp_for(npc_entity) : 0;
     };
@@ -1735,11 +1731,6 @@ void Hub::add_people() {
         server_.on_spawn_quarry = [this](const std::string& name, Vec3 at, int level) {
             return population_->spawn_quarry(name, at, level);
         };
-        // A capture-alive job's creature: a quarry its taker can tame.
-        server_.on_spawn_capture = [this](const std::string& name, Vec3 at, int level,
-                                          const std::function<bool(std::string_view)>& tameable) {
-            return population_->spawn_capture(name, at, level, tameable);
-        };
         // A quest's ambush.
         server_.on_spawn_ambush = [this](const std::string& type, int count, Vec3 at, uint32_t target, bool on_spot) {
             return population_->spawn_ambush(type, count, at, target, on_spot);
@@ -1947,7 +1938,6 @@ Hub::~Hub() {
     server_.on_spawn_squad = nullptr;
     server_.on_retire_mark = nullptr;
     server_.on_spawn_quarry = nullptr;
-    server_.on_spawn_capture = nullptr;
     server_.on_spawn_ambush = nullptr;
     server_.on_roll_loot = nullptr;
     for (auto& battle : battles_) {

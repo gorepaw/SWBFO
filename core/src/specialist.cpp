@@ -123,12 +123,12 @@ uint64_t to_uint(const std::string& text) {
     }
 }
 
-constexpr std::array<std::string_view, 34> effect_names{
+constexpr std::array<std::string_view, 32> effect_names{
     "buff",          "heal",        "heal_area", "damage_area",      "hazard",
     "cleanse",       "revive",      "cloak",     "mark",             "snare",
     "jump",          "deploy",      "strike",    "supply",           "vehicle_repair",
     "vehicle_guard", "companion_repair", "companion_overcharge", "perform", "track",
-    "seeker",        "hvt",         "tranquilize", "tame",           "sample_dna",
+    "seeker",        "hvt",         "sample_dna",
     "blind",         "vehicle_boost", "vehicle_flare", "companion_self_destruct",
     "force_push",    "force_pull",    "choke",     "lightning",     "saber_throw",
 };
@@ -928,15 +928,6 @@ void migrate_droid_modules(CompanionRecord& record) {
     record.sockets = std::clamp(std::max(record.sockets, int(record.augments.size())), 0, companion_max_sockets);
 }
 
-CompanionGradeOdds tamed_grade_odds(bool elite, bool beast_master) {
-    if (elite) return beast_master ? CompanionGradeOdds{0, 0.35, 0.45, 0.2} : CompanionGradeOdds{0, 0.4, 0.5, 0.1};
-    return beast_master ? CompanionGradeOdds{0.1, 0.55, 0.31, 0.04} : CompanionGradeOdds{0.25, 0.55, 0.18, 0.02};
-}
-
-std::array<double, 4> tamed_socket_odds(bool elite, bool beast_master) {
-    return socket_odds(0, 0.0, elite || beast_master ? 1.0 : loot_socket_share);
-}
-
 double egg_sample_quality(const DnaSample& a, const DnaSample* b) {
     return std::clamp(b ? a.quality * 0.6 + b->quality * 0.4 : a.quality, 0.0, 1.0);
 }
@@ -989,21 +980,6 @@ CompanionLean spliced_lean(const CompanionTemplate& first, const CompanionTempla
     }
     if (second.speed > first.speed) return CompanionLean::swift;
     return roll_companion_lean(unit_roll);
-}
-
-int tameable_tier(int level) {
-    return std::clamp(1 + std::max(0, level) / 25, 1, 5);
-}
-
-double tame_chance(const CompanionTemplate& creature, int handler_level, bool tranquilized, double health_share) {
-    const int reach = tameable_tier(handler_level);
-    if (creature.kind != CompanionKind::creature || creature.tier > reach || handler_level < creature.level) {
-        return 0;
-    }
-    double chance = 0.35 + 0.1 * (reach - creature.tier);
-    if (tranquilized) chance += 0.25;
-    chance += (1 - std::clamp(health_share, 0.0, 1.0)) * 0.3;
-    return std::clamp(chance, 0.05, 0.95);
 }
 
 double dna_quality(int bio_level, double luck) {
@@ -1151,9 +1127,13 @@ int familiar_sockets(ItemGrade grade) {
 CompanionRecord familiar_companion(const ItemDef& def, double lean_roll) {
     CompanionRecord r;
     r.template_id = def.companion;
-    r.origin = "familiar";
-    r.grade = def.grade.value_or(ItemGrade::exceptional);
-    r.sockets = familiar_sockets(r.grade);
+    // A catalog egg (UseLabel = Hatch: the starter egg Beastmaster Yarsa
+    // gives, admin request 241) hatches as an egg does, at its Grade
+    // (Standard if none) with no sockets; a familiar unpacks.
+    const bool hatched = def.use_label == "Hatch";
+    r.origin = hatched ? "hatched" : "familiar";
+    r.grade = def.grade.value_or(hatched ? ItemGrade::standard : ItemGrade::exceptional);
+    r.sockets = hatched ? 0 : familiar_sockets(r.grade);
     r.lean = roll_companion_lean(lean_roll);
     if (!def.companion_module.empty()) r.modules.push_back(def.companion_module);
     return r;
@@ -1266,7 +1246,8 @@ std::vector<Job> parse_jobs(std::string_view text) {
         if (key == "job") {
             const int64_t kind = to_int(value, -1);
             s = nullptr;
-            if (kind < 0 || kind > int64_t(JobKind::capture)) {
+            // (A capture-alive job, 13, went with taming: admin request 241.)
+            if (kind < 0 || kind > int64_t(JobKind::supply_run)) {
                 j = nullptr;  // (one this server doesn't know: its lines are skipped)
                 continue;
             }
@@ -1346,7 +1327,6 @@ int64_t job_reward(JobKind kind, int tier, double distance) {
     case JobKind::harvest: return int64_t(100 + 70 * std::max(1, tier));
     case JobKind::salvage_site: return int64_t(180 * std::max(1, tier) + d * 0.4);
     case JobKind::supply_run: return int64_t(50 * std::max(1, tier) + d * 0.1);  // an item's
-    case JobKind::capture: return int64_t(150 * std::max(1, tier) + d * 0.5);  // (a fighting job's: a mark's)
     }
     return 0;
 }

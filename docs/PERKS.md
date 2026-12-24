@@ -16,7 +16,7 @@ The old milestones were a fixed chain of small multipliers that every character 
 - **Ten combat perks and ten non-combat perks per character** (2026-11-27; it was ten in all), across all three loadouts. Combat: weapons, armor, Bounty Hunter, Smuggler, Squad Leader, Doctor, Ranger, Pilot, Creature Handler, Droid Operations. Non-combat: gathering, crafting, Entertainer, Merchant, Bio-Engineer, Droid Engineer (`Pool =` in professions.ini). Licence perks count too. A fighter no longer gives up gathering or crafting to fight well, but within a pool nothing is free.
 - **Advanced trees.** An advanced profession's perks are abilities (`Ability =`), switches the server looks for (`Grants =`), or stat changes. Its tiers are 5 / 25 / 45 / 65 / 85, or **1** / 25 / 45 / 65 / 85 (`FirstPerk = 1`) when you can't do it at all without its first perk: then either level-1 perk is its licence, and it's free (Squad Leader: two kinds of rally; Doctor: a healing dart or field dressing, which also licenses medicine; Entertainer: Musician or Dancer). Tiers from 5 (`FirstPerk = 5`, the default) are for a profession you can practise without a perk; none does now.
 - **Two buttons at most.** No profession adds more than two abilities to a character's bar: two of its tiers are a pair of buttons (one of each pair learned), the rest passives. The Force is the one exception (the user's choice, 2026-12-15): three, at 5, 45 and 85 (docs/JEDI.md). Using a profession's abilities earns its experience. A perk's switches travel with a loadout into a match (`Loadout::grants`), so they work there too. Squad Leader's Shields Up and Press On ride on its orders; Doctor's Splash, Lingering Bacta, Defibrillator and Field Triage are what its heal does besides; Spotter and Squad Spawn Point replace Mark Target and the beacon.
-- **The level-1 perk is the licence.** A non-combat or specialist profession's level-1 perk (`FirstPerk = 1`) is what lets you do its activity at all: survey and harvest, craft its schematics, heal, tame, perform. Without it you can't, and you earn none of its experience. To level a profession you hold its level-1 perk while you do it; give it up later and you keep the level, and learning it again is free.
+- **The level-1 perk is the licence.** A non-combat or specialist profession's level-1 perk (`FirstPerk = 1`) is what lets you do its activity at all: survey and harvest, craft its schematics, heal, hatch, perform. Without it you can't, and you earn none of its experience. To level a profession you hold its level-1 perk while you do it; give it up later and you keep the level, and learning it again is free.
 - **No slots.** Active Specialization Slots are gone. What a character has learned works everywhere: a weapon perk whenever you fight with that profession's weapons, an armor perk whenever your armor is that class, a specialist's abilities in every loadout. The cap does the limiting the slots did. Levelling stays uncapped: every profession can reach 100.
 - **Trainers.**
   - Learning a perk the first time costs credits (`perk_cost` at the perk's level: 500, 500, 2,500, 7,500, 20,000).
@@ -370,15 +370,19 @@ A licence at 1 (you can't do the profession without samples); one button at most
 
 ### Creature Handler
 
-A licence at 1 (no creature without it); two buttons at most. The tier you can tame and mounts (50) stay levels; commands are free keys. The Tranquilizer Dart button is gone (Steady Hand).
+A licence at 1 (no creature without it); one button at most (25). A creature's tier sets the level you field it at, and mounts (50) stay a level; commands are free keys.
+
+**No taming (the owner, admin request 241, 2026-12-23: "no taming. get rid of taming. just eggs").** Creatures come only from Bio-Engineered eggs (and dungeon familiars). The Tame button, the Tranquilizer Dart's effect, taming's odds and experience, elite tames and capture-alive jobs are gone. The three taming perks were replaced; **Imprinting, Hardy Stock and the new Beast Master are pending the owner's OK.** A character who knew Beast Tamer or Steady Hand has Imprinting or Hardy Stock in its place, learned and paid for (`current_perk_id`); Beast Master keeps its id. Any of them can be given up for free at a trainer.
 
 | Level | A | B |
 |---|---|---|
-| 1 | **Beast Tamer** *(button)*: Tame | **Breeder**: no taming; hatched creatures +10% health and damage |
+| 1 | **Imprinting** *(pending)*: hatch eggs; your creatures earn their Mks half again as fast (`imprinting_mk_mult`, 1.5) | **Breeder**: hatch eggs; hatched creatures +10% health and damage |
 | 25 | **Frenzy** *(button)*: your creatures hit half again as hard for 10 s | **Mend Companion** *(button)*: a third of their health back |
 | 45 | **Pack Leader**: your creatures +15% health | **Fierce Bond**: your creatures +15% damage |
-| 65 | **Steady Hand**: Tame drugs it as it begins, bonding in 3 s | **Quick Recovery**: half the wait after a companion falls (`companion_death_wait`) |
-| 85 | **Beast Master**: taming +15% likelier; a tame's grade odds a step up (10 / 55 / 31 / 4) and a plain craft's socket odds, not a drop's ([COMPANIONS.md](COMPANIONS.md)) | **The Pack**: two companions out at once in the open world (`SpecialistSync::second_companion`; a third sends the first back) |
+| 65 | **Hardy Stock** *(pending)*: your creatures take 10% less damage (`hardy_stock_taken`, in `companion_hit`) | **Quick Recovery**: half the wait after a companion falls (`companion_death_wait`) |
+| 85 | **Beast Master** *(pending)*: what you hatch may come out a grade better, 1 in 4 (Exceptional at most), and with a socket more, 1 in 5 (3 at most) | **The Pack**: two companions out at once in the open world (`SpecialistSync::second_companion`; a third sends the first back) |
+
+Breeder and Beast Master apply to an egg hatched for the first time (a Bio-Engineer's, or Yarsa's starter egg), never to a creature unpacked from a carrier.
 
 ### Droid Engineer
 

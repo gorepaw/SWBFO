@@ -8,7 +8,7 @@
 #                  ground, guard there; twice quickly, follow / recall
 #   companion_summon   field the Companion Slot's (or first) companion, or store it
 #   beacon_spawn   in a match, waiting to spawn: at your side's squad beacon
-#   cancel_action  stops a performance or a channel (taming, sampling)
+#   cancel_action  stops a performance or a channel (sampling)
 #
 #   var ui := SpecialistUI.new(); add_child(ui); ui.setup(layer, world, art, settings)
 #   ui.update(client, camera, catalog, delta)          # every frame
@@ -766,7 +766,7 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 				# or none trained for, with the datapad's left behind.)
 				_say("No companion that can go into battle: a small creature or a droid (%s: datapad)" % _key_name("datapad")
 						if not client.get_match().is_empty()
-						else "No companions: tame one, hatch an egg or register a droid (%s: datapad)" % _key_name("datapad"))
+						else "No companions: hatch an egg or register a droid (%s: datapad)" % _key_name("datapad"))
 				return true
 			client.specialist(SUMMON, "", 0, Vector3.ZERO, id, 0, "")
 		return true

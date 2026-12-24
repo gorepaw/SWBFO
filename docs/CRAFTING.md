@@ -18,7 +18,7 @@ and dyes.
 | Clothing | Tailor | Armor & Clothing | Galaxies' clothing (below) |
 | Speeders, ship parts | Shipwright | Structure & Machinery | bikes and swoops (1), landspeeders (25), the BARC (50); ship parts at any Mk up to the crafter's (1), their variants (50) |
 | Mounts, bio modules | Bio-Engineer | Food & Chemical | every mount |
-| Creature eggs | Bio-Engineer | Food & Chemical (its Gene Lab tab) | the DNA samples carried; hatched from the datapad's Lab |
+| Creature eggs | Bio-Engineer | Food & Chemical (its Gene Lab tab) | the DNA samples carried; hatched at the Gene Lab (admin report 250), from the datapad's Lab or with the egg's Use button |
 | Droids and droid modules | Droid Engineer | Weapon & Droid | a schematic for every chassis and module (Droids, below); registered from the datapad's Lab |
 | Food, medicine, camp kits, droid parts | Chef, Doctor, Architect, Droid Engineer | their own | hand-written schematics |
 

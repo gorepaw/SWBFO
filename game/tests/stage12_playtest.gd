@@ -7,7 +7,8 @@
 #           opens the datapad. Screenshots go to SWBFO_SHOTS (<path>NN.png).
 #
 #   SWBFO_PHASE=create <godot> --path game --script res://tests/stage12_playtest.gd
-#   (seed the database: professions, trained:<id>, datapad, mount_bantha)
+#   (seed the database: professions, trained:<id>, datapad, mount_bantha, and
+#   perks:creature_handler = ch_perk_imprint,ch_perk_frenzy at level 25 or more)
 #   SWBFO_PHASE=play SWBFO_SHOTS=<dir>/s12_ <godot> --path game --script res://tests/stage12_playtest.gd
 extends SceneTree
 
@@ -89,7 +90,7 @@ func _process(_delta: float) -> bool:
 			elif waited_ms > SYNC_WAIT_MS:
 				_fail("no seeded datapad arrived: %s" % [spec.keys()])
 		1:
-			if "ch_tame" in _ids(spec.get("abilities", [])):
+			if "ch_frenzy" in _ids(spec.get("abilities", [])):
 				print("play: learned; abilities %s" % [_ids(spec.get("abilities", []))])
 				_summon(client, spec, "bantha")
 				_next()
@@ -170,23 +171,23 @@ func _process(_delta: float) -> bool:
 				own_settings.set("bindings", (ui.get("_settings") as RefCounted).get("bindings"))
 				ui.set("_settings", own_settings)
 				var before: Array = ui.call("bar_ids")
-				if before[0] != "bh_seeker_probe" or before.has("ch_tame"):
-					_fail("expected Tame out of reach on the default bar: %s" % [before])
+				if before[0] != "bh_seeker_probe" or before.has("ch_frenzy"):
+					_fail("expected Frenzy out of reach on the default bar: %s" % [before])
 			if waited == 20:
 				ui.call("_fill_datapad", client)
 				ui.get("_datapad").call("open_datapad")
-				# What a click on the datapad's key-3 button for Tame sends.
-				ui.get("_datapad").call("_on_click", "bar:ch_tame:0", Vector2.ZERO)
+				# What a click on the datapad's key-3 button for Frenzy sends.
+				ui.get("_datapad").call("_on_click", "bar:ch_frenzy:0", Vector2.ZERO)
 				var after: Array = ui.call("bar_ids")
 				print("play: bar now %s" % [after])
-				# Tame takes the first key and bumps the Seeker Probe.
-				if after[0] != "ch_tame" or after.has("bh_seeker_probe"):
-					_fail("Tame didn't take the first key: %s" % [after])
+				# Frenzy takes the first key and bumps the Seeker Probe.
+				if after[0] != "ch_frenzy" or after.has("bh_seeker_probe"):
+					_fail("Frenzy didn't take the first key: %s" % [after])
 			if waited == 60:
 				_screenshot("datapad")
 				ui.call("close_screens")
 			if waited == 90:
-				_screenshot("bar with Tame first")
+				_screenshot("bar with Frenzy first")
 				print("Stage 12 playtest: OK")
 				_quit(0, true)
 	return false

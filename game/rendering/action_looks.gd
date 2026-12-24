@@ -6,7 +6,7 @@
 # imported_assets/effects/swg_actions/<stem>.cef.json), on the one doing it,
 # on whom it's aimed at or where, and a particle effect of its own besides
 # (Particle: a .prt, exported as <stem>.json: an NPC special's tell). An
-# action under way (taming, surveying) keeps its particles going until it
+# action under way (sampling, surveying) keeps its particles going until it
 # stops; the rest play once. play_at plays one on no one (a mount blown up:
 # vehicles.gd); play_on on someone, following them (npc_specials.gd's states).
 # Wherever an effect is named, a .prt may be too: its particles alone.

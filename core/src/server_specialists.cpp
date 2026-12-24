@@ -1,7 +1,7 @@
 // Stage 12 on the server (docs/ROADMAP.md, docs/PROFESSIONS.md): the Wave 7B
 // and 7C professions played out. Abilities and the timed effects they leave,
-// deployables, hazards and call-ins, marks, fielded companions (tamed and
-// hatched creatures, assembled droids), mounts, jobs from profession
+// deployables, hazards and call-ins, marks, fielded companions (hatched
+// creatures, assembled droids), mounts, jobs from profession
 // terminals (as quests), the bazaar and slicing. See specialist.h.
 #include <algorithm>
 #include <chrono>
@@ -28,9 +28,6 @@ constexpr int64_t mount_training_xp = 2400;
 constexpr int64_t refit_base_xp = 440;
 constexpr int64_t refit_module_xp = 220;
 constexpr int64_t slice_cost = 250;
-// An elite bonds only worn down: under this share of its health
-// (docs/COMPANIONS.md, 2), so a boss isn't tamed in its first seconds.
-constexpr double elite_tame_health = 0.5;
 
 // A slice's Smuggler experience: 960 + 16 a slice level the
 // first time an item is sliced; re-slicing one that already carries a slice
@@ -256,7 +253,7 @@ void GameServer::show_action(Client& client, std::string action, uint32_t target
 
 std::optional<net::FieldAction> GameServer::field_action(const Client& client) const {
     if (client.action.empty() || client.life != Life::alive) return std::nullopt;
-    // Under way: its channel (taming, sampling, a wreck's salvage) or surveying.
+    // Under way: its channel (sampling, a wreck's salvage) or surveying.
     bool ongoing = false;
     if (!client.spec.channel.empty()) {
         ongoing = client.action == client.spec.channel ||
@@ -513,6 +510,12 @@ int GameServer::handling_level(const Client& client, std::string_view template_i
 }
 
 void GameServer::companion_progress(Client& client, CompanionRecord& record, double units) {
+    // A Creature Handler's Imprinting (admin request 241, pending the owner's
+    // OK): their creatures earn their Mks half again as fast.
+    const CompanionTemplate* tpl = config_.specialists ? config_.specialists->companion(record.template_id) : nullptr;
+    if (tpl != nullptr && tpl->kind == CompanionKind::creature && granted(client, "creature_handler", "imprinting")) {
+        units *= imprinting_mk_mult;
+    }
     const int gained = add_companion_progress(record, units, handling_level(client, record.template_id));
     client.spec.dirty = true;
     ++client.spec.revision;
@@ -569,7 +572,8 @@ void GameServer::award_companion_battle(const std::string& name, uint64_t record
     try {
         const auto saved = store_->find_by_name(name);
         if (!saved) return;
-        const std::vector<ProfessionProgress> progress = store_->list_professions(saved->id);
+        const std::vector<ProfessionProgress> progress = stored_professions(saved->id);
+        const bool imprinting = has_grant(*config_.professions, progress, "creature_handler", "imprinting");
         std::string datapad;
         bool changed = false;
         const std::string text = store_->get_extra(saved->id, "datapad");
@@ -585,7 +589,8 @@ void GameServer::award_companion_battle(const std::string& name, uint64_t record
                 const int level = licensed(*config_.professions, progress, profession)
                                       ? profession_standing(*config_.professions, progress, profession).level
                                       : 0;
-                add_companion_progress(*r, units, level);
+                const bool creature = tpl != nullptr && tpl->kind == CompanionKind::creature;
+                add_companion_progress(*r, creature && imprinting ? units * imprinting_mk_mult : units, level);
                 changed = true;
             }
             if (r) datapad += format_companion(*r) + "\n";
@@ -1792,17 +1797,6 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         pay_found(client, a, {best->entity});
         return true;
     }
-    case AbilityEffect::tranquilize: {
-        Npc* n = find_npc(target);
-        if (n == nullptr || n->actor_kind != 2 || n->life != Life::alive || n->hidden || !in_reach(n->state.position) ||
-            !is_enemy(client, target)) {
-            notify(client.entity, "No wild creature in reach");
-            return false;
-        }
-        snare_npc(target, std::max(1.0, a.duration), modifier_multiply(a.modifiers, Stat::run_speed), 0, true);
-        pay_enemies(client, a, {target});
-        return true;
-    }
     case AbilityEffect::force_push:
     case AbilityEffect::force_pull: {
         // Battlefront II's push and pull (docs/JEDI.md, J5): its cone, from
@@ -1879,62 +1873,32 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         client.spec.held_touched = false;
         return true;
     }
-    case AbilityEffect::tame:
     case AbilityEffect::sample_dna: {
         Npc* n = find_npc(target);
-        const bool sampling = a.effect == AbilityEffect::sample_dna;
-        const bool usable = n != nullptr && n->actor_kind == 2 && !n->hidden &&
-                            (sampling || n->life == Life::alive) && in_reach(n->state.position);
+        const bool usable = n != nullptr && n->actor_kind == 2 && !n->hidden && in_reach(n->state.position);
         const CompanionTemplate* tpl = usable && n->look >= 1 && size_t(n->look) <= looks_.size()
                                            ? config_.specialists->companion_for_look(looks_[size_t(n->look) - 1])
                                            : nullptr;
         bool companion = false;
         for (const ActiveCompanion& c : companions_) companion = companion || (n && c.entity == n->entity);
         if (!usable || tpl == nullptr || companion) {
-            notify(client.entity, sampling ? "No creature to sample in reach" : "No wild creature you could tame in reach");
+            notify(client.entity, "No creature to sample in reach");
             return false;
         }
         // One sample per creature: once it respawns it's a new one (docs/XP_BALANCE.md).
-        if (sampling && client.spec.has_sampled(n->entity, n->spawn_count)) {
+        if (client.spec.has_sampled(n->entity, n->spawn_count)) {
             notify(client.entity, std::format("You've already taken a sample from this {}", tpl->name));
             return false;
         }
-        if (!sampling) {
-            const int level = specialist_level(client, "creature_handler");
-            if (tpl->tier > tameable_tier(level) || level < tpl->level) {
-                notify(client.entity, std::format("A {} is beyond you (Creature Handler {})", tpl->name, tpl->level));
-                return false;
-            }
-            // (A capture-alive job's creature is made for its handler: no gate.)
-            if (tame_target_is_elite(n->entity) && !capture_job_target(n->entity)) {
-                if (level < n->level) {
-                    notify(client.entity, std::format("{} is beyond you (Creature Handler {})", n->name, n->level));
-                    return false;
-                }
-                if (n->max_health > 0 && n->health > n->max_health * elite_tame_health) {
-                    notify(client.entity, std::format("Wear {} down first: an elite bonds only under half its health", n->name));
-                    return false;
-                }
-            }
-            if (client.spec.companions.size() >= max_companions) {
-                notify(client.entity, "Your datapad is full");
-                return false;
-            }
-        } else if (client.spec.samples.size() >= max_samples) {
+        if (client.spec.samples.size() >= max_samples) {
             notify(client.entity, "Your sample case is full");
             return false;
         }
         client.spec.channel = a.id;
         client.spec.channel_target = target;
         client.spec.channel_remaining = std::max(0.5, a.channel);
-        // A Creature Handler's Steady Hand: drugged as the bonding begins (the old
-        // tranquilizer dart's), and over in 3 s.
-        if (!sampling && granted(client, "creature_handler", "steady_hand")) {
-            snare_npc(target, 20, 0.5, 0, true);
-            client.spec.channel_remaining = std::min(client.spec.channel_remaining, 3.0);
-        }
         client.spec.channel_from = from;
-        notify(client.entity, sampling ? "Sampling... hold still" : "Bonding... hold still");
+        notify(client.entity, "Sampling... hold still");
         return true;
     }
     }
@@ -2266,71 +2230,7 @@ void GameServer::finish_channel(Client& client) {
         pay_sample(client, *n, *tpl);  // ((60 + 20 a tier) x 8 until 2026-12-22)
         return;
     }
-    if (n->life != Life::alive) {
-        notify(client.entity, "It's beyond taming now");
-        return;
-    }
-    const int level = specialist_level(client, "creature_handler");
-    const bool tranq = std::any_of(npc_effects_.begin(), npc_effects_.end(),
-                                   [&](const NpcEffect& e) { return e.entity == target && e.tranquilized; });
-    const bool beast_master = granted(client, "creature_handler", "beast_master");
-    double chance = tame_chance(*tpl, level, tranq, n->max_health > 0 ? n->health / n->max_health : 1);
-    if (beast_master && chance > 0) chance = std::min(0.95, chance + 0.15);
-    if (random_unit() >= chance) {
-        n->last_attacker = client.entity;  // it takes offense
-        n->last_damaged_tick = tick_;
-        notify(client.entity, std::format("The {} shies away ({}% chance)", tpl->name, int(std::round(chance * 100))));
-        return;  // (a try that fails teaches nothing: docs/XP_BALANCE.md 4.5)
-    }
-    // (A lair's boss, a Ranger's quarry, a capture-alive job's creature.)
-    const bool elite = tame_target_is_elite(target);
-    CompanionRecord r;
-    r.id = client.spec.next_companion_id++;
-    r.template_id = tpl->id;
-    // (An elite keeps its own name: "Old Scar the Kreetle".)
-    const std::string elite_name = elite ? clean_name(n->name) : std::string();
-    r.name = elite_name.empty() || elite_name.starts_with("a ") || elite_name.starts_with("an ") ? tpl->name : elite_name;
-    r.origin = "tamed";
-    // Its grade and sockets, as a drop's (docs/COMPANIONS.md, 2 and 4: an
-    // elite's better), and its lean.
-    r.grade = roll_companion_grade(tamed_grade_odds(elite, beast_master), random_unit());
-    r.sockets = roll_sockets(tamed_socket_odds(elite, beast_master), random_unit());
-    r.lean = roll_companion_lean(random_unit());
-    r.colors = n->colors;
-    client.spec.companions.push_back(r);
-    client.spec.dirty = true;
-    // It leaves the wild (its lair raises another in time).
-    n->life = Life::dead;
-    n->health = 0;
-    n->input = MoveInput{};
-    n->state.velocity = {};
-    n->hidden = true;
-    clear_corpse_loot(n->entity);
-    notify(client.entity, std::format("Tamed {}! It's in your datapad ({}{}{}).", elite ? n->name : "a " + tpl->name,
-                                      elite ? "elite, " : "", item_grade_name(r.grade), companion_sockets_note(r.sockets)));
-    // The first of each kind pays 10 u at its level; another, the floor (tame,
-    // release, tame again was a loop: docs/XP_BALANCE.md, Creature Handler).
-    const int tamed_level = std::max(1, n->level > 0 ? n->level : tpl->level);
-    const int64_t tame_xp = 10 * level_unit_xp(tamed_level);
-    const bool first = first_time(client.character, "tame:" + tpl->id);
-    const XpSource xp_from(*this, "tame");
-    earn_specialist_xp(client, a->profession, first ? tame_xp : xp_floor(tame_xp), first ? tamed_level : 0);
-    capture_job_tamed(client, target);
-    // A Ranger's quarry bonded is taken, as killed: the hunt's done.
-    for (Job& j : client.jobs) {
-        if (j.kind == JobKind::track && j.target_entity == target) {
-            const uint64_t id = j.id;
-            pay_job(client, j);
-            end_job(client, id);
-            break;
-        }
-    }
-}
-
-bool GameServer::tame_target_is_elite(uint32_t entity) const {
-    // A capture-alive job's creature (capture_job_target), or a lair's boss
-    // or a Ranger's quarry (the hub's population knows).
-    return capture_job_target(entity) || (npc_is_elite && npc_is_elite(entity));
+    // (Taming went, admin request 241: creatures come from eggs only.)
 }
 
 // ---------------------------------------------------------------------------
@@ -3120,6 +3020,13 @@ double GameServer::companion_hit(uint32_t npc_entity, uint32_t attacker, double 
         if (tpl && tpl->kind == CompanionKind::droid && type == DamageType::electro) {
             return raw * (1 + (c.hardened ? 0.25 : 0.5) * c.stats.ion_taken) * stand;
         }
+        // A Creature Handler's Hardy Stock (admin request 241, pending the
+        // owner's OK): their creatures take 10% less.
+        const Client* keeper = find(c.owner);
+        if (keeper != nullptr && tpl && tpl->kind == CompanionKind::creature &&
+            granted(*keeper, "creature_handler", "hardy_stock")) {
+            return raw * stand * hardy_stock_taken;
+        }
         return raw * stand;
     }
     return raw;
@@ -3651,7 +3558,7 @@ void GameServer::update_effects(Client& client, double dt) {
     }
 }
 
-// Snares, toxins, tranquilizers and hits' effects on NPCs.
+// Snares, toxins and hits' effects on NPCs.
 void GameServer::update_npc_effects(double dt) {
     for (NpcEffect& e : npc_effects_) {
         e.remaining -= dt;
@@ -3708,7 +3615,7 @@ void GameServer::update_specialists(double dt) {
         } else {
             if (!spec.channel.empty()) {
                 spec.channel_remaining -= dt;
-                // A creature channel (sampling, taming) fails the moment its creature
+                // A creature channel (sampling) fails the moment its creature
                 // wanders out of reach (the same reach finish_channel allows), not at the end.
                 bool lost = false;
                 if (!salvage_channel(spec.channel)) {
@@ -4226,38 +4133,6 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.reward.experience = units_xp(2.0 * 3.0, ranger);  // (2x the quarry's 3 kills' worth)
             offer(std::move(j), ranger);
         }
-        // Capture alive (docs/XP_BALANCE.md, Creature Handler), only for those
-        // who can tame: a named elite beast of a kind they could tame, at
-        // their Creature Handler level clamped to the planet's band, out in
-        // the wilds as a hunt's is. Tamed, it pays capture_job_xp times its
-        // kill experience (an elite's 3 kills) and bonds at an elite's odds;
-        // killed, the job fails. Its pay's tier is a tier every 25 levels.
-        if (can_capture(client)) {
-            const int handler = mission_at("creature_handler");
-            const int handler_tier = std::clamp(1 + std::max(1, specialist_level(client, "creature_handler")) / 25, 1, 5);
-            for (int i = 0; i < capture_job_offers; ++i) {
-                const auto spot = bounty_spot(at);
-                if (!spot) continue;
-                Job j;
-                j.kind = JobKind::capture;
-                j.profession = "creature_handler";
-                j.target_name = quarry_name(random_unit());
-                j.waypoint = *spot;
-                j.radius = 100;
-                j.tier = handler_tier;
-                j.quest.title = std::format("Capture Alive: {}", j.target_name);
-                j.quest.summary = std::format("Capture alive: a level {} elite beast of a kind you can tame, somewhere "
-                                              "within 100 m of the waypoint. Tame it (wounded or tranquilized, it takes "
-                                              "to you more easily); killed, the job fails. It bonds at an elite's odds "
-                                              "of a better grade and sockets.",
-                                              handler);
-                j.quest.steps = {step(QuestStepKind::kill, "Find and tame " + j.target_name + " (alive)", *spot, j.radius)};
-                j.quest.steps[0].target = j.target_name;
-                j.quest.reward.credits = job_reward(j.kind, handler_tier, flat_distance(*spot, at));
-                j.quest.reward.experience = units_xp(capture_job_xp * 3.0, handler);  // (1.25x its 3 kills' worth)
-                offer(std::move(j), handler);
-            }
-        }
     } else if (t.kind == "entertainer") {
         // Gigs at the town's busy places: by its quest people and service
         // points, within gig_reach of the terminal (else the nearest ones:
@@ -4714,20 +4589,15 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
             return;
         }
     }
-    if (taken.kind == JobKind::capture && !can_capture(client)) {
-        notify(client.entity, "That's work for a Creature Handler who can tame");
-        return;
-    }
     // No stacking the same work (docs/XP_BALANCE.md, 4.4).
     if (taken.kind == JobKind::faction_dispatch || taken.kind == JobKind::supply_run ||
-        taken.kind == JobKind::faction_recon || taken.kind == JobKind::capture) {
+        taken.kind == JobKind::faction_recon) {
         const bool stacked = std::any_of(client.jobs.begin(), client.jobs.end(), [&](const Job& j) {
             return j.kind == taken.kind && j.planet == taken.planet &&
                    flat_distance(j.waypoint, taken.waypoint) < job_same_place;
         });
         if (stacked) {
             notify(client.entity, taken.kind == JobKind::faction_recon ? std::string("You already have a recon of that site")
-                                  : taken.kind == JobKind::capture ? std::string("You already have a capture there")
                                   : taken.kind == JobKind::supply_run
                                       ? std::format("You already have a supply run to {}", taken.target_name)
                                       : std::format("You already carry a dispatch to {}", taken.target_name));
@@ -4773,42 +4643,6 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
         }
         job.target_entity = quarry;
         spawned = {quarry};
-    } else if (job.kind == JobKind::capture) {
-        // The creature, somewhere within 100 m of the waypoint: an elite of a
-        // wild kind its taker can tame (the planet's, else any they could).
-        const double angle = random_unit() * 2 * std::numbers::pi;
-        const double dist = random_unit() * 80.0;
-        Vec3 at = world_.clamp(job.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
-        at.y = world_.terrain().height_at(at.x, at.z);
-        const auto tameable = [&](std::string_view look) { return capture_kind(client, look) != nullptr; };
-        uint32_t beast = on_spawn_capture ? on_spawn_capture(job.target_name, at, job.quest.level, tameable) : 0;
-        if (beast == 0 && config_.specialists != nullptr) {
-            const CompanionTemplate* pick = nullptr;
-            for (const CompanionTemplate& c : config_.specialists->companions()) {
-                if (c.kind != CompanionKind::creature || capture_kind(client, c.look) != &c) continue;
-                const bool fits = c.level <= job.quest.level;
-                const bool picked_fits = pick != nullptr && pick->level <= job.quest.level;
-                if (pick == nullptr || (fits && (!picked_fits || c.level > pick->level)) ||
-                    (!fits && !picked_fits && c.level < pick->level)) {
-                    pick = &c;
-                }
-            }
-            const auto look = pick ? std::find(looks_.begin(), looks_.end(), pick->look) : looks_.end();
-            if (look != looks_.end()) {
-                NpcCombatSpec spec;
-                spec.actor_kind = 2;
-                spec.max_health = 150 * (2.0 + 0.5 * job.tier);
-                beast = add_combat_npc(std::format("{} the {}", job.target_name, pick->name), at, 0,
-                                       uint16_t(look - looks_.begin() + 1), spec);
-            }
-        }
-        if (const Npc* n = find_npc(beast)) {
-            job.target_name = n->name;
-            job.quest.steps[0].target = n->name;
-            job.quest.steps[0].text = "Find and tame " + n->name + " (alive)";
-        }
-        job.target_entity = beast;
-        if (beast != 0) spawned = {beast};
     } else if (job.kind == JobKind::salvage_site && job.step == 0) {
         // The wreck's guards, about it (a bounty gang's wits).
         const Vec3 camp = job.waypoint + Vec3{5, 0, 3};
@@ -4859,55 +4693,6 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
     // What it spawned fights at the mission's level, the taker's combat level when offered.
     for (const uint32_t e : spawned) set_npc_level(e, job.quest.level);
     bounty_marks_.push_back({client.entity, job.id, std::move(spawned)});
-}
-
-bool GameServer::can_capture(const Client& client) const {
-    const ProfessionBook* professions = config_.professions;
-    const SpecialistBook* book = config_.specialists;
-    if (professions == nullptr || book == nullptr) return false;
-    const ProfessionDef* def = professions->find("creature_handler");
-    if (def == nullptr) return false;
-    // A Creature Handler perk known that teaches a tame (Beast Tamer's).
-    for (const ProfessionProgress& p : client.professions) {
-        if (p.id != def->id) continue;
-        for (const ProfessionPerkDef& perk : def->perks) {
-            if (std::find(p.perks.begin(), p.perks.end(), perk.id) == p.perks.end()) continue;
-            for (const std::string& id : perk.abilities) {
-                const AbilityDef* a = book->ability(id);
-                if (a != nullptr && a->effect == AbilityEffect::tame) return true;
-            }
-        }
-    }
-    return false;
-}
-
-const CompanionTemplate* GameServer::capture_kind(const Client& client, std::string_view look) const {
-    if (config_.specialists == nullptr || look.empty()) return nullptr;
-    const CompanionTemplate* tpl = config_.specialists->companion_for_look(look);
-    const int level = specialist_level(client, "creature_handler");
-    // (What taming asks: its tier within reach, and its level reached.)
-    return tpl != nullptr && tpl->tier <= tameable_tier(level) && level >= tpl->level ? tpl : nullptr;
-}
-
-bool GameServer::capture_job_target(uint32_t entity) const {
-    if (entity == 0) return false;
-    for (const Client& c : clients_) {
-        for (const Job& j : c.jobs) {
-            if (j.kind == JobKind::capture && j.target_entity == entity) return true;
-        }
-    }
-    return false;
-}
-
-void GameServer::capture_job_tamed(Client& client, uint32_t entity) {
-    for (Job& j : client.jobs) {
-        if (j.kind == JobKind::capture && j.target_entity == entity && entity != 0) {
-            const uint64_t id = j.id;
-            pay_job(client, j);
-            end_job(client, id);
-            return;
-        }
-    }
 }
 
 std::string GameServer::job_planet() const {
@@ -4970,7 +4755,6 @@ void GameServer::restore_jobs(Client& client) {
                 break;
             case JobKind::npc_mark:
             case JobKind::track:
-            case JobKind::capture:
                 spawn_job_targets(client, j);
                 break;
             case JobKind::contraband:
@@ -5130,7 +4914,6 @@ static const char* job_ledger_source(JobKind kind) {
     case JobKind::harvest: return "mission_harvest";
     case JobKind::salvage_site: return "mission_salvage_site";
     case JobKind::supply_run: return "mission_supply_run";
-    case JobKind::capture: return "mission_capture";
     }
     return "mission";
 }
@@ -5232,7 +5015,7 @@ void GameServer::pay_job(Client& client, Job& j) {
     // jobs sized by what they send you to defeat; gigs, orders, supply runs,
     // surveys and harvests by their own (none yet).
     const bool fights = j.kind == JobKind::npc_mark || j.kind == JobKind::pvp_mark || j.kind == JobKind::contraband ||
-                        j.kind == JobKind::track || j.kind == JobKind::salvage_site || j.kind == JobKind::capture;
+                        j.kind == JobKind::track || j.kind == JobKind::salvage_site;
     const int gap_level = fights && !floored ? j.quest.level : 0;
     std::string paid = std::format("+{} Cr", reward);
     if (j.profession.empty()) {
@@ -5385,14 +5168,6 @@ void GameServer::update_jobs(Client& client) {
             // Done by the kill (specialist_kill); asleep out of sight it's still there.
             const Npc* n = find_npc(j.target_entity);
             if (n == nullptr || n->life != Life::alive) why = "someone else got to it";
-            break;
-        }
-        case JobKind::capture: {
-            // Done by the tame (capture_job_tamed); killed, it can't be taken alive.
-            const Npc* n = find_npc(j.target_entity);
-            if (n == nullptr || n->life != Life::alive) {
-                why = n != nullptr && n->hidden ? "someone else tamed it" : "it was killed, and had to be taken alive";
-            }
             break;
         }
         case JobKind::npc_mark:
@@ -6079,6 +5854,8 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         const bool egg = def->id == creature_egg_item;
         const bool carrier = def->id == creature_carrier_item;
         const bool familiar = !def->companion.empty();
+        // (A starter egg, Yarsa's, is a catalog egg: it hatches as one.)
+        const bool hatched = egg || (familiar && r->origin == "hatched");
         // (Been in a datapad before: no experience, no Breeder, again.)
         const bool packed = carrier || item_json_field(item->color_json, "packed") == "1";
         const ProfessionStanding st = standing(droid ? "droid_operations" : "creature_handler");
@@ -6098,9 +5875,18 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         if (r->mark < 0) r->mark = companion_mark_for_level(st.level);  // (made before Mks)
         if (familiar) r->lean = roll_companion_lean(random_unit());
         // A Creature Handler's Breeder: what they hatch, 10% stronger.
-        if (egg && !packed && granted(client, "creature_handler", "breeder")) {
+        if (hatched && !packed && granted(client, "creature_handler", "breeder")) {
             r->health *= 1.1;
             r->damage *= 1.1;
+        }
+        // Beast Master (admin request 241, pending the owner's OK): what they
+        // hatch may come out a grade better (Exceptional at most) and with a
+        // socket more (3 at most).
+        if (hatched && !packed && granted(client, "creature_handler", "beast_master")) {
+            if (r->grade < ItemGrade::exceptional && random_unit() < beast_master_grade_chance) {
+                r->grade = ItemGrade(uint8_t(r->grade) + 1);
+            }
+            if (r->sockets < companion_max_sockets && random_unit() < beast_master_socket_chance) ++r->sockets;
         }
         if (r->name.empty()) r->name = tpl->name;
         spec.companions.push_back(*r);

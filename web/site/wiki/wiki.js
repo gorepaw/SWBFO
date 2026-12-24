@@ -58,7 +58,7 @@ const BLURB = {
   bandit_type: "Gangs, guards and bosses, where they camp and what they drop.",
   loot_table: "What creatures and enemies leave behind.",
   profession: "What each profession does, its perks and abilities.",
-  companion: "Tamed and hatched creatures and assembled droids: their health and damage at each Mk.",
+  companion: "Hatched creatures and assembled droids: their health and damage at each Mk.",
   companion_augment: "Sidegrades a companion fits into its sockets.",
   companion_perk: "The thirty perks a companion learns, three to choose from at each Mk.",
   schematic: "What crafters make, and from what.",
@@ -1428,7 +1428,7 @@ function oddsTable(label, rows, C) {
 }
 function viewCompanions() {
   const C = D.companions;
-  const head = pageHead("Guides", "Companions", "How tamed and hatched creatures and assembled droids progress: Mk, grade, lean, sockets and augments, and a perk at every Mk.");
+  const head = pageHead("Guides", "Companions", "How hatched creatures and assembled droids progress: Mk, grade, lean, sockets and augments, and a perk at every Mk.");
   if (!C) return head + card("Not in this copy", `<p class="muted">This page's numbers come from the game when a release is built, and this copy of the wiki was built without them.</p>`);
   const { list, creatures, droids } = companionKinds();
   const marks = C.marks || [], top = marks[marks.length - 1] || {};
@@ -1447,10 +1447,10 @@ function viewCompanions() {
   return head +
     card("What a companion has", `<table class="wtable"><thead><tr><th>Layer</th><th>What it is</th><th>Set</th><th>Changes later</th></tr></thead><tbody>
       <tr><td>Mk</td><td>${esc(marks[0] ? marks[0].name : "Mk 0")} to ${esc(top.name || "")}. Health, damage and healing from ×1 to ${mult(top.scale || 2)}, and a companion perk chosen at each Mk from I to X.</td><td>Starts at Mk 0</td><td>Earned by fighting with it out</td></tr>
-      <tr><td>Grade</td><td>Flawed to Exceptional: ${(C.grades || []).map((g) => `${esc(g.name)} ${mult(g.mult)}`).join(", ")}.</td><td>When tamed, hatched or built</td><td>Never</td></tr>
+      <tr><td>Grade</td><td>Flawed to Exceptional: ${(C.grades || []).map((g) => `${esc(g.name)} ${mult(g.mult)}`).join(", ")}.</td><td>When hatched or built</td><td>Never</td></tr>
       <tr><td>Lean</td><td>A small trade between stats: ${(C.leans || []).map((l) => esc(l.name)).join(", ")}.</td><td>At birth</td><td>Never</td></tr>
-      <tr><td>Sockets</td><td>0 to ${C.max_sockets} sockets for companion augments.</td><td>When tamed, hatched or built</td><td>Augments swap in and out</td></tr></tbody></table>
-      <p>A companion is a tamed or hatched creature (Creature Handler) or an assembled droid (Droid Operations). You find its kinds in the <a href="#/k/companion">companion list</a>.</p>`) +
+      <tr><td>Sockets</td><td>0 to ${C.max_sockets} sockets for companion augments.</td><td>When hatched or built</td><td>Augments swap in and out</td></tr></tbody></table>
+      <p>A companion is a creature hatched from a Bio-Engineered egg (Creature Handler) or an assembled droid (Droid Operations). You find its kinds in the <a href="#/k/companion">companion list</a>.</p>`) +
     card("Mk: the companion's level", `<ul class="xprules">
       <li>Every new companion starts at Mk 0, however you got it. The only way up is fighting with it out: no crafted upgrades and no consumables.</li>
       <li>A kill by the companion or its owner (or their group, in share range) while it is out counts 1 unit. A boss counts ${num(C.boss_units)} and a dungeon's boss ${num(C.dungeon_boss_units)}. A queued battle with it in the loadout's Companion Slot counts 1 a minute while it is alive, at most ${num(C.battle_units_max)}, paid at the end.</li>
@@ -1470,7 +1470,7 @@ function viewCompanions() {
         { label: "Share of a unit", num: true, get: (g) => g[1], fmt: (g) => `${num(g[1] * 100)}%` },
       ], C.kill_gap || [], { limit: 20 })) +
     card("Grade, lean and sockets", `<ul class="xprules">
-      <li>Grade scales a companion's health, damage and healing: ${(C.grades || []).map((g) => `${esc(g.name)} ${mult(g.mult)}`).join(", ")}. Legendary is never tamed, hatched or built.</li>
+      <li>Grade scales a companion's health, damage and healing: ${(C.grades || []).map((g) => `${esc(g.name)} ${mult(g.mult)}`).join(", ")}. Legendary is never hatched or built.</li>
       <li>Each filled socket adds ${num(C.socket_bonus * 100, 1)}% to what grade scales. At best, ${num(C.max_sockets)} filled sockets and Exceptional grade make ${mult(bestGrade * (1 + C.socket_bonus * C.max_sockets))} on top of its Mk.</li>
       <li>A lean is a sidegrade that sums to nothing. A spliced egg leans toward its second creature.</li></ul>` +
       sortTable([
@@ -1480,10 +1480,8 @@ function viewCompanions() {
         { label: "Speed", num: true, get: (l) => l.speed, fmt: (l) => mult(l.speed) },
       ], C.leans || [], { sort: 0, limit: 10 })) +
     card("Where grade and sockets come from", `<p>Grade and sockets are rolled once, when the companion is made, and are separate rolls.</p>
-      <h4>Tamed</h4>${oddsTable("Creature", C.tamed || [], C)}
-      <p class="fine">The elite rows are for an elite creature (a lair's boss, a Ranger's quarry, a capture-alive job's creature). Every other creature rolls the wild rows. Beast Master moves both a step up.</p>
       <h4>Hatched</h4>${oddsTable("Eggs from", C.eggs || [], C)}
-      <p class="fine">An egg's grade, sockets and lean are rolled when it is engineered, so a traded egg is what it will hatch into. The quality of the DNA samples is the main thing: two samples count 0.6 and 0.4, and Gene Splicer takes the better.</p>
+      <p class="fine">An egg's grade, sockets and lean are rolled when it is engineered, so a traded egg is what it will hatch into (a Creature Handler's Beast Master may hatch it a grade or a socket better). The quality of the DNA samples is the main thing: two samples count 0.6 and 0.4, and Gene Splicer takes the better.</p>
       <h4>Assembled</h4><p>A droid's grade and sockets follow the same rules as crafted weapons and armor: the materials, the engineer's level and the schematic's focus decide them. A fuller focus costs more materials and buys better odds.</p>`) +
     card("Companion perks", `<p>At each Mk from I to X a companion learns one of three perks, as a profession's perk tier offers two. Changing a pick is free, in the datapad, out of combat, and a companion can only pick from Mks it has reached. The columns are themes, not trees: any mix is allowed.</p>
       <ul class="xprules">
@@ -1503,7 +1501,7 @@ function viewCompanions() {
       { label: "Droid Engineer level", num: true, get: (m) => fnum(m, "Level"), fmt: (m) => esc(val(m, "Level") || "") },
       { label: "What it does", get: (m) => val(m, "Description"), fmt: (m) => esc(val(m, "Description") || "") },
     ], moduleRecs, { sort: 1, limit: 20 }), moduleRecs.length || "") +
-    card("Kinds, by tier", `<p>Tier sets how high a Creature Handler level a kind needs to tame it, and higher tiers are tougher and hit harder. The figures are Mk 0 at Standard grade.</p>` + sortTable([
+    card("Kinds, by tier", `<p>Tier sets how high a Creature Handler level a kind needs to field it, and higher tiers are tougher and hit harder. The figures are Mk 0 at Standard grade.</p>` + sortTable([
       { label: "Tier", num: true, get: (t) => t.tier, fmt: (t) => t.tier },
       { label: "Creatures", num: true, get: (t) => t.n, fmt: (t) => t.n },
       { label: "Handler level from", num: true, get: (t) => t.level, fmt: (t) => t.level },
@@ -1525,7 +1523,7 @@ function pgCompanion(r) {
   const kinds = [["Mk 0", num(fnum(r, "Health")), support ? r.x.Pulse : r.x.Dps], ["Mk V", r.x.HealthV, support ? r.x.PulseV : r.x.DpsV], ["Mk X", r.x.HealthX, support ? r.x.PulseX : r.x.DpsX]];
   let h = card("At a glance", `<p class="badges">${badge(droid ? "Droid" : "Creature")}${r.x.Job ? badge(r.x.Job) : ""}${r.x.Tactical === "yes" ? badge("Can go into matches") : ""}${val(r, "Mountable") === "true" ? badge("Mount") : ""}</p>` + kv([
     ["Tier", esc(val(r, "Tier"))],
-    [droid ? "Fielded at" : "Tamed at", r.x.Handler ? `${linkValue(r, "Handler", r.x.Handler, true)} level ${esc(val(r, "Level") || "1")}` : null],
+    ["Fielded at", r.x.Handler ? `${linkValue(r, "Handler", r.x.Handler, true)} level ${esc(val(r, "Level") || "1")}` : null],
     ["Built at", droid && val(r, "BuildLevel") ? `${linkValue(r, "Handler", "Droid Engineer", true)} level ${esc(val(r, "BuildLevel"))}` : null],
     ["Attacks every", val(r, "AttackCooldown") ? `${esc(val(r, "AttackCooldown"))} s` : null], ["Reach", val(r, "AttackRange") ? `${esc(val(r, "AttackRange"))} m` : null],
     ["Speed", val(r, "Speed") ? esc(val(r, "Speed")) : null], ["Mitigation", fnum(r, "Mitigation") ? pct(fnum(r, "Mitigation"), 0) : null],

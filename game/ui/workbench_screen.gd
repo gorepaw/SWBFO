@@ -8,8 +8,9 @@
 # its bays, its enhancement slots. With Refit, the same schematic changes the
 # modules of a droid of its chassis carried.
 # The Gene Lab tab, at a Food & Chemical station (the server holds to it), is
-# a Bio-Engineer's eggs from DNA samples. Hatching an egg and registering a
-# droid stay the datapad's, anywhere.
+# a Bio-Engineer's eggs from DNA samples, and the eggs carried, hatched there
+# (admin report 250) as from the datapad's Lab, anywhere. Registering a droid
+# stays the datapad's.
 extends "res://ui/bf2_screen.gd"
 
 signal craft_requested(schematic_id: String, resource_ids: PackedStringArray, enhancement_ids: PackedInt64Array, exp_quality_pct: int, batch_count: int, mark: int)
@@ -18,7 +19,7 @@ signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStri
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
 signal inventory_requested  # the vault page's "Inventory & Loadouts" tab
-# An egg engineered, or a droid refitted (net::SpecialistRequest).
+# An egg engineered or hatched, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal closed
 
@@ -33,6 +34,7 @@ const TABS := [
 const TAB_STATIONS := {"dye": ["clothing", "general"], "lab": ["food", "general"]}
 # net::SpecialistRequest::Action
 const ENGINEER_EGG := 7
+const HATCH_EGG := 8  # the datapad Lab's request: the same rules either way
 const REFIT := 31
 const MAX_SAMPLES := 100   # server_specialists.cpp max_samples: the Lab's sample case
 const NUMERALS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
@@ -1334,24 +1336,36 @@ func _paint_lab(body: Rect2) -> void:
 			ox += art.text_width("gamefont_tiny", part, u) + 10 * u
 		text("gamefont_tiny", socket_odds_text(odds.get("socket_odds", PackedFloat64Array())),
 				Vector2(x, by - 42 * u), "Left", TEXT)
-	# The eggs carried, to hatch from the datapad.
+	# The eggs carried, each hatched here (admin report 250): the datapad
+	# Lab's request, so its rules (Creature Handler, a free datapad slot,
+	# Breeder) are the server's either way.
 	x += half + 18 * u
 	y = body.position.y
 	text("gamefont_small", "Eggs you carry", Vector2(x, y), "Left", TEXT)
 	y += 26 * u
-	var any := false
-	for item: Dictionary in inventory:
-		if str(item.get("def_id", "")) != "bio_creature_egg":
-			continue
-		any = true
-		_pick_row(Rect2(x, y, half, 28 * u), "")
+	var eggs := _lab_eggs()
+	for item: Dictionary in eggs:
+		var rect := Rect2(x, y, half, 28 * u)
+		_pick_row(rect, "")
 		text("gamefont_tiny", _item_name(item), Vector2(x + 8 * u, y + 7 * u), "Left", TEXT)
+		button(Rect2(rect.end.x - 86 * u, y + 2 * u, 80 * u, 24 * u), "Hatch", "lab_hatch:%d" % int(item["id"]))
 		y += 30 * u
 		if y > body.end.y - 60 * u:
 			break
-	if not any:
+	if eggs.is_empty():
 		text("gamefont_tiny", "None yet.", Vector2(x + 8 * u, y + 6 * u), "Left", DIM)
-	text("gamefont_tiny", "A Creature Handler hatches them from the datapad's Lab.", Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.9)
+	text("gamefont_tiny", "A Creature Handler hatches them here, or from the datapad's Lab.", Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.9)
+
+
+# The eggs carried, for the Gene Lab's list: Bio-Engineered ones and the
+# catalog's own (UseLabel = Hatch, Yarsa's), as the datapad's Lab lists them.
+func _lab_eggs() -> Array:
+	var out: Array = []
+	for item: Dictionary in inventory:
+		var def_id := str(item.get("def_id", ""))
+		if def_id == "bio_creature_egg" or str((_cat_by_id.get(def_id, {}) as Dictionary).get("use_label", "")) == "Hatch":
+			out.append(item)
+	return out
 
 
 # A DNA sample's quality, by its id (-1: none picked).
@@ -1602,4 +1616,6 @@ func _on_click(id: String, _at: Vector2) -> void:
 		specialist_requested.emit(ENGINEER_EGG, "", _sample_a, maxi(0, _sample_b), "")
 		_sample_a = -1
 		_sample_b = -1
+	elif id.begins_with("lab_hatch:"):
+		specialist_requested.emit(HATCH_EGG, "", 0, int(id.substr(10)), "")
 	queue_redraw()

@@ -21,7 +21,7 @@ inline core::CompanionRecord sim_companion(const core::CompanionTemplate& tpl, i
     r.id = 1;
     r.template_id = tpl.id;
     r.name = tpl.name;
-    r.origin = tpl.kind == core::CompanionKind::droid ? "assembled" : "tamed";
+    r.origin = tpl.kind == core::CompanionKind::droid ? "assembled" : "hatched";
     r.mark = std::clamp(mark, 0, core::companion_max_mark);
     r.grade = core::ItemGrade::standard;
     r.lean = core::CompanionLean::balanced;

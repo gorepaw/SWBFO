@@ -102,10 +102,10 @@ func _initialize() -> void:
 	root.add_child(layer)
 	var spec := {
 		"revision": 3,
-		"abilities": [{"id": "doc_heal_dart", "cooldown": 2.5}, {"id": "ch_tame", "cooldown": 0.0}],
+		"abilities": [{"id": "doc_heal_dart", "cooldown": 2.5}, {"id": "ch_frenzy", "cooldown": 0.0}],
 		"effects": [{"id": "inspiration", "name": "Inspired: Second Wind", "remaining": 1800.0, "duration": 3600.0, "flags": 8}],
 		"inspiration_choice": "insp_second_wind",
-		"companions": [{"id": 1, "template": "womp_rat", "name": "Biter", "origin": "tamed", "mark": 3, "grade": 2,
+		"companions": [{"id": 1, "template": "womp_rat", "name": "Biter", "origin": "hatched", "mark": 3, "grade": 2,
 				"grade_name": "Fine", "lean": "Sturdy", "max_health": 290.0, "hit_damage": 21.0, "health": 1.1, "damage": 1.0, "speed": 1.0, "modules": PackedStringArray(), "mount": false},
 				{"id": 2, "template": "droid_battle", "name": "B1", "origin": "assembled", "mark": 0, "grade": 1,
 				"grade_name": "Standard", "lean": "Balanced", "max_health": 570.0, "hit_damage": 33.0, "health": 1.1, "damage": 1.1, "speed": 1.0, "modules": PackedStringArray(["dmod_blaster"]), "mount": false}],
@@ -138,11 +138,11 @@ func _initialize() -> void:
 			"aim": {"label": "Too far", "tone": "far"}},
 			{"key": "3", "id": "doc_cleanse", "name": "Bio Cleanse", "cooldown": 0.0, "total": 15.0,
 			"aim": {"label": "You", "tone": "self"}},
-			{"key": "4", "name": "Tame", "cooldown": 0.0, "total": 10.0}]
+			{"key": "4", "name": "Frenzy", "cooldown": 0.0, "total": 45.0}]
 	bar.ally_mark = {"at": Vector2(400, 300), "name": "Vessa Tarn", "health": 0.4, "down": false}
 	bar.effects = [{"name": "Inspired", "remaining": 12.0, "debuff": false}]
 	bar.companion = {"name": "Biter", "health": 120.0, "max_health": 300.0, "mode": "Following"}
-	bar.channel = {"name": "Tame... hold still", "progress": 0.4}
+	bar.channel = {"name": "Sampling... hold still", "progress": 0.4}
 	bar.performing = true
 	layer.add_child(bar)
 	var items := [{"id": 11, "def_id": "wp_rifle_e11", "grade": 1, "custom_name": "", "color_json": "{\"slice\":\"slice_overclock\"}"},
@@ -252,16 +252,16 @@ func _initialize() -> void:
 # The ability bar's layout rules: keys fill themselves in the kit's order until
 # the player chooses, and their choices hold across edits and loadouts.
 func _check_bar_layout() -> void:
-	var kit := ["bh_a", "bh_b", "bh_c", "bh_d", "bh_e", "ent_perform", "dr_a", "dr_b", "dr_c", "dr_d", "ch_tame", "ch_mend"]
+	var kit := ["bh_a", "bh_b", "bh_c", "bh_d", "bh_e", "ent_perform", "dr_a", "dr_b", "dr_c", "dr_d", "ch_frenzy", "ch_mend"]
 	var first_ten := kit.slice(0, 10)
 	var ui: GDScript = SpecialistUI
 	# By default: the first ten.
 	assert(ui.resolve_bar([], kit, []) == first_ten)
 	# A short kit leaves the rest empty.
 	assert(ui.resolve_bar([], ["bh_a", "bh_b"], []) == ["bh_a", "bh_b", "", "", "", "", "", "", "", ""])
-	# Tame onto the first key: the bar keeps everything else where it was.
-	var edited: Dictionary = ui.edit_bar([], [], kit, "ch_tame", 0)
-	assert(ui.resolve_bar(edited["layout"], kit, edited["off"]) == ["ch_tame"] + first_ten.slice(1))
+	# Frenzy onto the first key: the bar keeps everything else where it was.
+	var edited: Dictionary = ui.edit_bar([], [], kit, "ch_frenzy", 0)
+	assert(ui.resolve_bar(edited["layout"], kit, edited["off"]) == ["ch_frenzy"] + first_ten.slice(1))
 	# bh_a, bumped off the bar by it, takes no empty key while the bar is full of others.
 	var bumped: Array = ui.resolve_bar(edited["layout"], kit, edited["off"])
 	assert(not bumped.has("bh_a"))
@@ -274,8 +274,8 @@ func _check_bar_layout() -> void:
 	var moved_bar: Array = ui.resolve_bar(moved["layout"], kit, moved["off"])
 	assert(moved_bar[9] == "bh_a" and moved_bar.count("bh_a") == 1, str(moved_bar))
 	# A layout from another kit: keys whose ability isn't here fill themselves.
-	var other: Array = ui.resolve_bar(["zz_gone", "ch_tame"], ["bh_a", "ch_tame"], [])
-	assert(other == ["bh_a", "ch_tame", "", "", "", "", "", "", "", ""], str(other))
+	var other: Array = ui.resolve_bar(["zz_gone", "ch_frenzy"], ["bh_a", "ch_frenzy"], [])
+	assert(other == ["bh_a", "ch_frenzy", "", "", "", "", "", "", "", ""], str(other))
 	# Resetting clears the choices.
 	var reset: Dictionary = ui.edit_bar(edited["layout"], edited["off"], kit, "", -1)
 	assert(reset["layout"].is_empty() and reset["off"].is_empty())

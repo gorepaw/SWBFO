@@ -2,7 +2,7 @@
 # and 7C professions keep that isn't a button on the HUD:
 #
 #   Kit         the active loadout's abilities and being open to bounty hunters
-#   Companions  tamed, hatched and registered creatures and droids: field or
+#   Companions  hatched and registered creatures and droids: field or
 #               store one, put it in the loadout's Companion Slot, train a
 #               mount, rename, release
 #   Lab         the DNA samples you hold (destroy one); hatch eggs and register droids you
@@ -252,7 +252,7 @@ func _paint_companions(body: Rect2) -> void:
 			Vector2(body.position.x, y), "Left", TEXT)
 	y += 28 * u
 	if list.is_empty():
-		text("gamefont_small", "Tame a creature (Creature Handler), hatch an egg, or register a droid.",
+		text("gamefont_small", "Hatch an egg (Creature Handler) or register a droid.",
 				Vector2(body.get_center().x, y + 40 * u), "Center", DIM)
 		return
 	if _renaming >= 0:
@@ -354,7 +354,7 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 				Vector2(rect.position.x + 8 * u, ly + 7 * u), "Left", ACCENT if s == _aug_socket else (TEXT if aid != "" else DIM))
 		ly += 30 * u
 	if sockets == 0:
-		text("gamefont_tiny", "No augment sockets: a companion rolls 0 to 3 when it's tamed, hatched or built.",
+		text("gamefont_tiny", "No augment sockets: a companion rolls 0 to 3 when it's hatched or built.",
 				Vector2(x + 8 * u, ly + 6 * u), "Left", DIM, 0.9)
 	# The augments carried that fit it (a creature's or a droid's).
 	var rx := x + half + 18 * u
@@ -522,7 +522,9 @@ func _paint_lab(body: Rect2) -> void:
 		var rect := Rect2(x, y, half, 30 * u)
 		_row(rect, "")
 		text("gamefont_tiny", _item_name(item), Vector2(rect.position.x + 8 * u, y + 8 * u), "Left", TEXT)
-		var label := "Hatch" if def_id == "bio_creature_egg" else ("Register" if def_id == "companion_droid" else "Unpack")
+		# (A catalog egg, Yarsa's starter one, says Hatch as its def does.)
+		var hatches := def_id == "bio_creature_egg" or str(_def(def_id).get("use_label", "")) == "Hatch"
+		var label := "Hatch" if hatches else ("Register" if def_id == "companion_droid" else "Unpack")
 		button(Rect2(rect.end.x - 96 * u, y + 2 * u, 90 * u, 26 * u), label,
 				("register:%d" if def_id == "companion_droid" else "hatch:%d") % int(item["id"]))
 		y += 34 * u

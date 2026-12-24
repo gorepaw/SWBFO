@@ -1,13 +1,21 @@
 # Companion progression: Mk, grade, sockets, companion perks
 
-**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks), Phase 6 (the species budget); of Phase 7, the wiki and Data Pond pages, capture-alive jobs, the Creature Carrier, elites tameable and dungeon familiars.** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
+**Status: decided by the owner (2026-12-22); being built in the order of Part 3. Taming removed (admin request 241, 2026-12-23: below), with capture-alive jobs and elite tames. Built: Phase 1 (records and stats), Phase 2 (Mk progression), Phase 3 (sources), Phase 4 (augments), Phase 5 (companion perks), Phase 6 (the species budget); of Phase 7, the wiki and Data Pond pages, capture-alive jobs, the Creature Carrier, elites tameable and dungeon familiars.** The owner's request: "our pets, both droids and biological tames/hatched, are very one dimensional. they just have a quality. they need Mks, Grades, some sort of augment slot equivalent, and some sort of leveling/progression."
 
-Every companion (tamed, hatched, assembled) gets three layers in place of its quality:
+**No taming (the owner, admin request 241, 2026-12-23: "no taming. get rid of taming. just eggs").** Creatures come only from hatching Bio-Engineered eggs, plus dungeon familiars. Gone: the Tame button (`ch_tame`, `AbilityEffect::tame`), the unused Tranquilizer Dart effect (`AbilityEffect::tranquilize`), `tame_chance` and `tameable_tier`, taming's experience, the tamed and elite grade and socket odds (`tamed_grade_odds`, `tamed_socket_odds`, `elite_tame_health`, `npc_is_elite`), and capture-alive jobs (`JobKind::capture`, `spawn_capture`; a saved one is dropped on load). Below, what was written about taming is history. What's left:
+
+- **Every kind is still reachable.** A kind could be tamed only if a wild creature wore its look (`companion_for_look`), and the same creature can be sampled (Sample DNA works on any creature, living or dead, at any tier), so every creature template has an egg. No kind is lost. What's lost is the named elite tame ("Old Scar the Kreetle", a better grade): eggs roll their grade from the sample's quality.
+- **The level gate** is fielding: a kind's `Level` (its tier's Creature Handler 1, 25, 50, 75 or 100) and its Mk's (`companion_mark_level`). Hatching has no gate beyond the licence.
+- **Where eggs come from:** a Bio-Engineer samples a creature and engineers the egg at a Food & Chemical station; eggs are items, so they trade and go on the bazaar. A new handler gets one: Getting Started's Creature Handler quest gives Beastmaster Yarsa's Kreetle Egg (`ch_starter_egg`: a catalog egg, Companion = kreetle, UseLabel = Hatch; it hatches as an egg does, Standard, no sockets).
+- **Creature Handler's perks** in taming's place, pending the owner's OK ([PERKS.md](PERKS.md), Creature Handler): Imprinting (1A: Mks half again as fast), Hardy Stock (65A: 10% less damage taken), Beast Master (85A: what you hatch may come out a grade or a socket better). Beast Tamer and Steady Hand learned become Imprinting and Hardy Stock (`current_perk_id`).
+- **Tamed companions already in datapads stay** ("tamed" stays a readable origin). The live check (2026-12-23) found none: the one datapad on the server holds four hatched creatures and a droid.
+
+Every companion (hatched, assembled, or a familiar) gets three layers in place of its quality:
 
 | Layer | What it is | Set when | Changes later |
 |---|---|---|---|
 | **Mk** | 0 to X: the companion's level. x1 to x2 health and damage, and a companion perk chosen at each Mk | starts at Mk 0 | earned by fighting with it out |
-| **Grade** | Flawed to Exceptional, x0.92 to x1.16 | tamed, hatched or built | no |
+| **Grade** | Flawed to Exceptional, x0.92 to x1.16 | hatched or built | no |
 | **Sockets** | 0 to 3, for companion augments (sidegrades) | the same | augments swap in and out |
 
 Grade and sockets copy gear's rules ([AUGMENTS.md](AUGMENTS.md), [CRAFTING.md](CRAFTING.md)). The Mk is gear's power tier (`mark_scale`), but a companion earns it as eleven big levels rather than being crafted at it. Each Mk from I to X offers three companion perks, of which the companion knows one, as a profession's perk tier offers two ([PERKS.md](PERKS.md)).
@@ -58,7 +66,7 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
 ### 1. Mk: the companion's progression
 
 - **What it scales:** max health, hit damage and a support droid's healing, by `mark_scale` (1 + 0.1 x Mk: x1 at Mk 0, x2 at Mk X), as on weapons. It replaces the handler-level multipliers in `companion_stats`. Each Mk from I to X also opens that Mk's companion perk choice (3, below).
-- **Every new companion starts at Mk 0,** however it was got: tamed, hatched or assembled. There's no other way up: no crafted upgrades, no consumables.
+- **Every new companion starts at Mk 0,** however it was got: hatched, assembled or unpacked. There's no other way up: no crafted upgrades, no consumables.
 - **Experience, from fighting only.** Counted in kill units (a kill of an enemy at the owner's combat level or above is 1), scaled by the level-gap rule against the owner's combat level ([XP_BALANCE.md](XP_BALANCE.md), 4.2), never below 10%:
 
   | Source | Units |
@@ -88,7 +96,7 @@ A tier-5 creature has six times a tier-1's health and four times its damage. The
 
   `specialist_test` pins these (`egg_grade_odds`). An egg costs only its samples, as now. The grade, sockets and lean are rolled when the egg is engineered, so an egg traded or sold is what it will hatch into, and the Gene Lab shows the odds for the samples picked.
 - **Assembled:** gear's rule exactly (AUGMENTS.md, 3): Exceptional rolled first at (0.4% + 1.2% x q) x Masterwork x √m, with q = 0.7 x materials + 0.3 x level; the rest on the bell. Droid schematics get Experimentation Focus, which costs materials as gear's does and buys Exceptional x√m and socket odds.
-- **Tamed:** rolled when it bonds, like a drop:
+- **Tamed (gone with taming, admin request 241):** rolled when it bonded, like a drop:
 
   | Creature | Flawed / Standard / Fine / Exceptional |
   |---|---|
@@ -140,14 +148,12 @@ Built (Phase 5): `[companion_perk]` in specialists.ini (`CompanionPerk`: Mk, col
 
 ### 4. Sockets and companion augments
 
-- **Every companion rolls 0 to 3 sockets** when it's tamed, hatched or built, apart from its grade, by gear's formula (`socket_odds`: at least 1 = 16% x m^0.5, at least 2 = 6% x m^0.85, at least 3 = 1% x m^1.3):
+- **Every companion rolls 0 to 3 sockets** when it's hatched or built, apart from its grade, by gear's formula (`socket_odds`: at least 1 = 16% x m^0.5, at least 2 = 6% x m^0.85, at least 3 = 1% x m^1.3):
 
   | Source | m | 1 / 2 / 3 sockets |
   |---|---|---|
   | Hatched | 1 + 9 x s² (the sample's quality, as for grade) | s 0.3: 12 / 8 / 2%; s 0.6: 12 / 14 / 6.5%; s 0.95: 9 / 21.5 / 17.5% |
   | Assembled | 1 + 9 x focus, as gear | 10 / 5 / 1% at no focus, 8 / 22.5 / 20% at full |
-  | Tamed, wild | loot odds (`loot_socket_share`) | 5 / 2.5 / 0.5% |
-  | Tamed, elite, or wild with Beast Master | 1 | 10 / 5 / 1% |
 
   So a great sample is the way to a 3-socket creature, as full focus is to a 3-socket droid.
 - **Fitting:** gear's rules. Anyone, out of combat, from the datapad, with the companion stored or fielded. Fitting over a filled socket destroys the augment there. Duplicates fit.
@@ -185,7 +191,7 @@ With Mk carrying power, species doesn't as well: gear's rule is that weapons and
 
 - **The budget:** a role's (combat, recon or support) health x damage a second at Mk 0 is the same for every kind. Each template keeps its own ratio of health to damage, its speed, reach, attack rate and size, so a bantha is tough and slow and a nexu quick and fierce, with neither stronger overall.
 - **Big creatures** (not tactical-sized, so open world only) get +10% on the budget. They can't go into matches and they make bigger targets.
-- **Tier still gates when you can tame a kind** (Creature Handler level), its mount, and its Signature (high tiers have more and stronger Galaxies specials).
+- **Tier still gates when you can field a kind** (Creature Handler level), its mount, and its Signature (high tiers have more and stronger Galaxies specials).
 - **The result:** a Mk X womp rat is as strong as a Mk X rancor, built differently. The kind you like can go all the way.
 
 The budget's size is set in Phase 6 with the balance simulator. The aim: a Mk X Standard companion with an even spread of perks, against a Mk X player, matches what today's level-100 handler's companion does against a level-100 player (time to kill, both ways). Grade, sockets and perk picks make the spread around that.
@@ -236,7 +242,7 @@ Same perk ids, so whoever has one keeps it (as AUGMENTS.md did).
 
 | Perk | Today | Now |
 |---|---|---|
-| Beast Master (Creature Handler 85) | taming +15% likelier, tamed +10% quality | taming +15% likelier; tamed grade odds a step up and full socket odds (tables above) |
+| Beast Master (Creature Handler 85) | taming +15% likelier, tamed +10% quality | taming +15% likelier; tamed grade odds a step up and full socket odds. Since admin request 241 (pending the owner's OK): what you hatch may come out a grade better (1 in 4) and with a socket more (1 in 5) |
 | Breeder (Creature Handler 1) | hatched +10% health and damage | unchanged |
 | Pack Leader, Fierce Bond, Frenzy, Mend Companion, Quick Recovery, The Pack | | unchanged |
 | Hybrid Vigor (Bio-Engineer 25) | spliced egg +10% health and damage | unchanged |
@@ -261,7 +267,7 @@ Built (Phase 7: the Creature Carrier and dungeon familiars):
 - **A creature** goes into a Creature Carrier (`creature_carrier`) and uses one Empty Creature Carrier (`creature_carrier_empty`), sold by every gear vendor for 500 credits. A plain vendor item was chosen over a crafted one: the carrier is a container, not a source of power, so it needs no crafter, and "vendors basics-only" holds.
 - **A droid** goes back into its droid item (`companion_droid`), with no carrier.
 - **What travels:** the whole record, in the item's color_json `companion` field as eggs and droids keep theirs: name, Mk and progress, grade, lean, sockets, augments, perk picks, behavior switches, colors, and the mount flag. A creature already trained as a mount stays trained, so one creature never gives two mount items.
-- **Unpacking:** the item's Use button (Unpack; eggs say Hatch, droids Register), or the datapad's Lab tab (Eggs, droids and carriers you carry). It goes through `hatch_egg`, which now takes any companion item (`is_companion_item`, `carried_companion`). The carrier is used up. Refused if the datapad is at `max_companions` (20) or the handling profession isn't trained.
+- **Unpacking:** the item's Use button (Unpack; eggs say Hatch, droids Register), or the datapad's Lab tab (Eggs, droids and carriers you carry); eggs also from a Food & Chemical station's Gene Lab, beside the samples they're made from (admin report 250). It goes through `hatch_egg`, which now takes any companion item (`is_companion_item`, `carried_companion`). The carrier is used up. Refused if the datapad is at `max_companions` (20) or the handling profession isn't trained.
 - **No loops:** a packed item is marked (`"packed": "1"`). Unpacking it pays no Creature Handler or Droid Operations experience and adds no Breeder bonus.
 - **A buyer below its Mk** can own it but not field it (Decision D): the datapad says "Mk VI: fielding it needs Creature Handler 60".
 - **Dungeon familiars** (Phase 7; [DUNGEONS.md](DUNGEONS.md): boss drops' "familiars companions"): a heroic's last boss rarely drops its familiar, an item that unpacks as a carrier does. Each is a catalog item with `Companion = <template>` (and a droid's `CompanionModule`, its primary function) and a fixed `Grade`. It unpacks at Mk 0, origin "familiar", with empty sockets by grade (`familiar_sockets`: Legendary 3, Exceptional 2) and its lean rolled then. It pays the handler's experience as a hatched egg or a registered droid does, once. Existing templates only:
@@ -317,7 +323,7 @@ Each phase ships on its own, with its patch notes in news.json first.
 
    **Built: the wiki and Data Pond pages.** `swbfo_wiki_export` has a `companions` block, every figure from specialist.h's own functions: the Mk curve (`companion_mark_level`, `companion_mark_cost`, `mark_scale`), grades, leans, kill units by level gap (`companion_kill_units`), the odds of grade and sockets for tames and eggs (`tamed_grade_odds`, `tamed_socket_odds`, `egg_grade_odds`, `egg_socket_odds`), each template's health, damage or healing, attack rate and speed at Mk 0, V and X (`companion_stats`, Standard grade, Balanced, no augments or perks), and the perks' behaviors and augments' scores. `derive.py` turns it into computed fields on the companion records (Job, Handler, Tactical, DPS and health at Mk V and X, healing a pulse for a medic) and in words, from their own fields, what each augment and perk changes (`effects_of`; Theme, Mk and Acts on its own for perks). The wiki has a Companions guide (`#/companions`: the layers, the Mk table, grade, lean and socket odds by source, the perk table by Mk and column, the augments, droid primary functions, kinds by tier, trading), a page for each template (stats by Mk, the wild creature it comes from), augment and perk, and lists with facets and presets for all three; the Data Pond lists the same kinds under Professions (Companions & pets, Companion augments, Companion perks). `python -I tools/pond/derive_test.py` tests the derived fields. The guide mentions the Creature Carrier in one line, and its odds table already has the elite rows.
 
-   Built (Phase 7: capture-alive jobs, 2026-12-23): scout terminals offer Creature Handlers who can tame two "Capture Alive" jobs a window: a named elite of a wild kind they could tame, at their Creature Handler level clamped to the planet's band, within 100 m of the waypoint. Tamed, it completes the job (1.25x its kill experience in Creature Handler experience, a bounty mark's credits) and bonds at the elite row's odds (0 / 40 / 50 / 10, Beast Master 0 / 35 / 45 / 20) and an elite's sockets; killed, the job fails. The taming code's only change is `capture_job_target` choosing the elite odds and `capture_job_tamed` paying the job; the rest is in the jobs code ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, has the details). No protocol change: jobs reach the terminal and the quest log as quests already.
+   Removed with taming the same day (admin request 241). Built (Phase 7: capture-alive jobs, 2026-12-23): scout terminals offered Creature Handlers who can tame two "Capture Alive" jobs a window: a named elite of a wild kind they could tame, at their Creature Handler level clamped to the planet's band, within 100 m of the waypoint. Tamed, it completes the job (1.25x its kill experience in Creature Handler experience, a bounty mark's credits) and bonds at the elite row's odds (0 / 40 / 50 / 10, Beast Master 0 / 35 / 45 / 20) and an elite's sockets; killed, the job fails. The taming code's only change is `capture_job_target` choosing the elite odds and `capture_job_tamed` paying the job; the rest is in the jobs code ([XP_BALANCE.md](XP_BALANCE.md), Creature Handler, has the details). No protocol change: jobs reach the terminal and the quest log as quests already.
 
 Tests at each step: `specialist_test` (stats, the conversion, rolls, augment budgets, the Mk curve and cap, the wire, a live server raising a companion a Mk, picking and changing perks), `stage4_test` (tooltips), and a scripted live run fielding a raised companion.
 
@@ -330,7 +336,7 @@ Tests at each step: `specialist_test` (stats, the conversion, rolls, augment bud
 - **C.** Droid core and utility modules collapse into augment sockets; the primary function stays.
 - **D.** A companion above its owner's Mk is refused, and none earns progress toward a Mk its owner couldn't field (Mk V gains nothing toward Mk VI before the handling profession is 60).
 - **E.** Mk comes from fighting only (no treats or data cards).
-- **F.** Tamed creatures can be traded (Creature Carrier).
+- **F.** Tamed creatures can be traded (Creature Carrier). (Since 2026-12-23 every creature is hatched; the carrier works the same.)
 - **Existing companions:** Mk from the owner's handling profession level (Creature Handler or Droid Operations) / 10.
 
 ### 2026-12-23: Mk keeps gear's x2; the wild is a level bonus's job
