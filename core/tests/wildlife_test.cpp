@@ -1617,6 +1617,112 @@ void test_lone_creatures_and_aggro_on_approach() {
     CHECK(server.health_of(client.entity_id()) < hp);
 }
 
+// Bug 244 follow-up: a lair grown big for a quest (Mos Eisley's kreetles,
+// eight for Bug Hunt) doesn't come all at once. One shot at one of eight
+// wakes the nearest pack_pull_most (3) of the rest; the other four stay
+// home, and hitting the one already fighting calls no more.
+void test_pack_pull_capped() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    CreatureArchetype kreetle;
+    kreetle.id = "kreetle";
+    kreetle.name = "Kreetle";
+    kreetle.template_path = "object/mobile/shared_kreetle.iff";
+    kreetle.behavior = CreatureBehavior::territorial;
+    kreetle.health = 5000;
+    kreetle.damage = 0.5;
+    kreetle.radius = 1.0;
+    kreetle.height = 1.2;
+    kreetle.walk_speed = 0.6;
+    kreetle.aggro_radius = 14;
+    kreetle.leash_radius = 120;
+    spawns.creatures.push_back(kreetle);
+    spawns.lairs.push_back({"kreetle", {0, 0, -40}, 20.0, 8, std::nullopt, false});
+    std::map<std::string, uint16_t> looks{{kreetle.template_path, uint8_t(1)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    CHECK(pop.creature_count() == 8);
+
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hunter";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    auto step_sim = [&](double secs, auto&& fn) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            fn();
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    step_sim(0.6, [] {});
+    CHECK(client.spawned());
+    const std::vector<uint32_t> ids = pop.mob_entities();
+    const Vec3 me = server.state_of(client.entity_id())->position;
+    // One bolt at a time (each let land before the next), till one hits the
+    // first: no stray bolt wakes another of them.
+    const auto shoot = [&](uint32_t id) {
+        for (int tries = 0; tries < 6 && server.npc_info(id)->last_damaged_tick == 0; ++tries) {
+            bool fired = false;
+            step_sim(0.6, [&] {
+                const auto it = server.npc_info(id);
+                const auto pst = server.state_of(client.entity_id());
+                GameClient::Controls ctrl;
+                if (!fired && it && pst) {
+                    const Vec3 d = (it->state.position + Vec3{0, 0.6, 0}) - (pst->position + Vec3{0, 1.6, 0});
+                    ctrl.yaw = float(std::atan2(-d.x, -d.z));
+                    ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+                    ctrl.fire = true;
+                    fired = true;
+                }
+                client.set_input(ctrl);
+            });
+        }
+        client.set_input({});
+    };
+    shoot(ids[0]);
+    CHECK(server.npc_info(ids[0])->health < server.npc_info(ids[0])->max_health);
+    step_sim(8.0, [] {});
+    const auto came = [&] {
+        int n = 0;
+        for (const uint32_t id : ids) n += hdist(server.npc_info(id)->state.position, me) < 10.0 ? 1 : 0;
+        return n;
+    };
+    int home = 0;
+    for (const uint32_t id : ids) home += hdist(server.npc_info(id)->state.position, me) > 20.0 ? 1 : 0;
+    CHECK(came() == 1 + pack_pull_most);
+    CHECK(home == 8 - 1 - pack_pull_most);
+    // Shot again, fighting already (and those by it): no more come.
+    step_sim(1.0, [&] {
+        const auto it = server.npc_info(ids[0]);
+        const auto pst = server.state_of(client.entity_id());
+        GameClient::Controls ctrl;
+        if (it && pst) {
+            const Vec3 d = (it->state.position + Vec3{0, 0.6, 0}) - (pst->position + Vec3{0, 1.6, 0});
+            ctrl.yaw = float(std::atan2(-d.x, -d.z));
+            ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+            ctrl.fire = true;
+        }
+        client.set_input(ctrl);
+    });
+    client.set_input({});
+    step_sim(6.0, [] {});
+    CHECK(came() == 1 + pack_pull_most);
+    std::printf("pack pull capped: %d of 8 came, %d stayed home\n", came(), home);
+}
+
 int main() {
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
@@ -1634,6 +1740,7 @@ int main() {
     test_encounter_parsing();
     test_bandit_gives_up_a_far_target();
     test_pack_pulls_from_range();
+    test_pack_pull_capped();
     test_lone_creatures_and_aggro_on_approach();
     return swbfo::test::finish("wildlife_test");
 }

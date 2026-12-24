@@ -1123,21 +1123,29 @@ void WorldPopulation::alert_pack(size_t first, uint32_t target) {
             mates.push_back({i, info->state.position});
         }
     }
-    // Outward from the one that called: each that comes calls those near it.
+    // Outward from the one that called: each its call reaches passes it on
+    // to those near it. Of all it reaches, the nearest pack_pull_most come.
+    std::vector<std::pair<size_t, Vec3>> reached;
     std::vector<Vec3> callers{from};
     while (!callers.empty() && !mates.empty()) {
         const Vec3 at = callers.back();
         callers.pop_back();
         for (size_t k = 0; k < mates.size();) {
             if (horiz_dist(mates[k].second, at) <= pack_assist_radius) {
-                creatures_[mates[k].first].target = target;
                 callers.push_back(mates[k].second);
+                reached.push_back(mates[k]);
                 mates[k] = mates.back();
                 mates.pop_back();
             } else {
                 ++k;
             }
         }
+    }
+    std::sort(reached.begin(), reached.end(), [&](const auto& a, const auto& b) {
+        return horiz_dist(a.second, from) < horiz_dist(b.second, from);
+    });
+    for (size_t k = 0; k < reached.size() && k < size_t(pack_pull_most); ++k) {
+        creatures_[reached[k].first].target = target;
     }
 }
 
@@ -1235,9 +1243,11 @@ void WorldPopulation::update_creatures(double now) {
                 mob.flee_until = now + 8.0;
                 mob.target = info->last_attacker;
             } else {
+                // Its pack comes too, however far off the shot came from: when
+                // it turns on someone, not at every hit (pack_pull_most).
+                const bool turning = mob.target == 0;
                 mob.target = info->last_attacker;
-                // Its pack comes too, however far off the shot came from.
-                if (arch.pack) alert_pack(idx, info->last_attacker);
+                if (arch.pack && turning) alert_pack(idx, info->last_attacker);
             }
         }
         // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.

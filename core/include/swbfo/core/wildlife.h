@@ -190,6 +190,13 @@ inline int tier_level(int tier) { return 1 + 3 * (tier - 1); }
 // its lair's, and out of doors its kind's from a lair beside it (within twice
 // this of the one that called).
 inline constexpr double pack_assist_radius = 30.0;
+// The most pack mates one pull wakes besides the one hit or that noticed
+// someone (the nearest of those its call reaches), so a lair grown big for a
+// quest (Mos Eisley's kreetles, eight for Bug Hunt) or two lairs side by side
+// never come all at once: the balance simulator's level-2 pistol cleared 84%
+// of pulls of five and 38% of eight (2026-12-23). Only a creature turning on
+// someone calls: hitting one already fighting calls no more.
+inline constexpr int pack_pull_most = 3;
 
 // Open-world creature tuning (2026-12-07 playtest: early creatures' bites too
 // soft). A creature's bite is its type's Damage times creature_bite_factor(level):
@@ -442,7 +449,8 @@ private:
     Loadout build_bandit_loadout(const BanditArchetype& arch) const;
     void update_creatures(double now);
     // creatures_[first], of a pack, has turned on `target`: its pack mates
-    // near it (pack_assist_radius), and theirs near them, go for `target` too.
+    // near it (pack_assist_radius), and theirs near them, go for `target` too,
+    // the nearest pack_pull_most of them.
     void alert_pack(size_t first, uint32_t target);
     // The level a creature fights at: its kind's, or a quarry's own (CreatureMob::level).
     int creature_level(const CreatureMob& mob) const;
