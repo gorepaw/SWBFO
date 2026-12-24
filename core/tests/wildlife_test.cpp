@@ -1333,7 +1333,90 @@ void test_bandit_gives_up_a_far_target() {
     std::printf("bandit gives up a far target: %.1f m from home\n", std::hypot(at.x - home.x, at.z - home.z));
 }
 
+// A body stays while there's loot on it (bug report 231: bodies were hidden 45 s
+// after a kill, with the loot beam still up and its items not yet looted). The
+// respawn timer is still the limit: it comes on time and takes the body and any
+// loot left on it with it. Without loot, the body goes at 45 s as before.
+void test_body_stays_while_loot_remains() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    BanditArchetype barch;
+    barch.id = "thug";
+    barch.name = "Valarian Thug";
+    barch.template_path = "object/mobile/shared_dressed_tatooine_valarian_thug.iff";
+    barch.health = 40;
+    barch.skill = BotSkill::preset("easy");
+    barch.aggro_radius = 45;
+    barch.leash_radius = 80;
+    barch.respawn_time = 60;
+    spawns.bandits.push_back(barch);
+    spawns.camps.push_back({"Camp", {-22, 0, 0}, 6.0, {"thug"}});
+    std::map<std::string, uint16_t> looks{{barch.template_path, uint8_t(1)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    ClientConfig acfg{.server = {1, 1}, .name = "Alice", .loadout = scfg.loadout};
+    GameClient a(a_link, world, acfg);
+    // (What the hub does on a kill: its loot, where it fell.)
+    server.on_npc_killed = [&](uint32_t npc, uint32_t killer) {
+        const auto info = server.npc_info(npc);
+        if (info) server.set_corpse_loot(npc, killer, info->name, info->state.position, {{0, "junk", ItemGrade::standard, 0, 0}});
+    };
+    double now = 0;
+    const auto run = [&](double secs, bool shoot) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            GameClient::Controls ctrl;
+            const auto info = pop.mob_entities().empty() ? std::nullopt : server.npc_info(pop.mob_entities().front());
+            const auto me = server.state_of(a.entity_id());
+            if (shoot && info && info->life == Life::alive && me) {
+                const Vec3 d = (info->state.position + Vec3{0, 1.0, 0}) - (me->position + Vec3{0, 1.6, 0});
+                ctrl.yaw = float(std::atan2(-d.x, -d.z));
+                ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+                ctrl.fire = true;
+            }
+            a.set_input(ctrl);
+            a.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    run(0.6, false);
+    CHECK(a.spawned() && pop.mob_entities().size() == 1);
+    const uint32_t thug = pop.mob_entities().front();
+    run(6.0, true);
+    CHECK(server.npc_info(thug)->life != Life::alive);
+    CHECK(server.npc_has_loot(thug) && server.corpse_loot_count() == 1);
+    // Past the 45 s a body was drawn for (its camp's respawn is 60 s, 3x with one player near: 180 s): the
+    // body is still there, dead, with its loot.
+    run(48.0, false);
+    CHECK(server.npc_info(thug)->life != Life::alive && !server.npc_info(thug)->hidden);
+    CHECK(server.npc_has_loot(thug));
+    // The respawn comes on time and takes the body, loot and all, with it: no
+    // loot left standing (its beam, its window), none under the entity's id.
+    run(140.0, false);
+    CHECK(server.npc_info(thug)->life == Life::alive && !server.npc_info(thug)->hidden);
+    CHECK(!server.npc_has_loot(thug) && server.corpse_loot_count() == 0);
+
+    // The loot gone first (looted empty, or its time up): the body goes at
+    // its 45 s, not before its respawn.
+    run(1.0, false);
+    run(10.0, true);
+    CHECK(server.npc_info(thug)->life != Life::alive && server.npc_has_loot(thug));
+    server.clear_corpse_loot(thug);
+    run(46.0, false);
+    CHECK(server.npc_info(thug)->hidden && server.npc_info(thug)->life != Life::alive);
+}
+
 int main() {
+    test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
     test_grazing_beside_a_wall();
     test_creature_behaviors_leash_and_respawn();

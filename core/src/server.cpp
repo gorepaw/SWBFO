@@ -843,7 +843,7 @@ void GameServer::raise_quest_event(const std::string& name, const std::vector<ui
 }
 
 void GameServer::respawn_npc(uint32_t entity, Vec3 position, double yaw) {
-    detach_corpse_loot(entity);
+    release_corpse_loot(entity);
     Npc* npc = find_npc(entity);
     if (!npc) return;
     constexpr double lift = 1.0;
@@ -929,8 +929,31 @@ net::Remains GameServer::remains_of(uint32_t npc_entity) const {
     return n->actor_kind == 2 ? net::Remains::organic : net::Remains::none;
 }
 
+bool GameServer::npc_has_loot(uint32_t npc_entity) const {
+    return std::any_of(corpse_loots_.begin(), corpse_loots_.end(), [npc_entity](const CorpseLoot& c) {
+        return c.npc_entity == npc_entity && !c.items.empty();
+    });
+}
+
 void GameServer::clear_corpse_loot(uint32_t npc_entity) {
     std::erase_if(corpse_loots_, [npc_entity](const CorpseLoot& c) { return c.npc_entity == npc_entity; });
+}
+
+void GameServer::release_corpse_loot(uint32_t npc_entity) {
+    // (A group's roll still open on it settles as ever, its winner given the
+    // item; an all-pass leaves it loose where it fell, not on whatever body
+    // this entity's next death makes.)
+    bool rolled = false;
+    for (LootRoll& r : loot_rolls_) {
+        if (r.corpse != npc_entity) continue;
+        r.corpse = next_loot_id_;
+        rolled = true;
+    }
+    if (rolled) {
+        ++next_loot_id_;
+        if (next_loot_id_ == 0) next_loot_id_ = 0xF0000000u;
+    }
+    clear_corpse_loot(npc_entity);
 }
 
 void GameServer::detach_corpse_loot(uint32_t npc_entity) {

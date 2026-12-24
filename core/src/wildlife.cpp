@@ -1108,10 +1108,14 @@ void WorldPopulation::update_creatures(double now) {
                 mob.returning = false;
                 mob.flee_until = 0;
             }
-            if (!mob.corpse_hidden && now - mob.dead_since >= corpse_visible_seconds) {
+            // (A body stays while there's loot on it, bug report 231: what its
+            // killer sees a beam for isn't left standing over nothing.)
+            if (!mob.corpse_hidden && now - mob.dead_since >= corpse_visible_seconds &&
+                !server_.npc_has_loot(mob.entity)) {
                 server_.set_npc_hidden(mob.entity, true);
                 mob.corpse_hidden = true;
             }
+            // (A respawn stays on time and takes the body, and what's left on it, with it.)
             if (awake && !lair_states_[mob.lair].temporary && lair_states_[mob.lair].destroyed_at < 0 &&
                 now - mob.dead_since >= arch.respawn_time * respawn_scale(lair_states_[mob.lair].center,
                                                                                   lair_states_[mob.lair].radius)) {
@@ -1377,7 +1381,9 @@ void WorldPopulation::update_bandits(double now) {
                     alert_camp(mob.camp, mob.entity, info->state.position, info->last_attacker);
                 }
             }
-            if (!mob.corpse_hidden && now - mob.dead_since >= corpse_visible_seconds) {
+            // (A body stays while there's loot on it: bug report 231.)
+            if (!mob.corpse_hidden && now - mob.dead_since >= corpse_visible_seconds &&
+                !server_.npc_has_loot(mob.entity)) {
                 server_.set_npc_hidden(mob.entity, true);
                 mob.corpse_hidden = true;
             }

@@ -839,12 +839,20 @@ public:
     void set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, const std::string& name, Vec3 position,
                          std::vector<net::LootItemEntry> items);
     void clear_corpse_loot(uint32_t npc_entity);
-    // A corpse's loot outlasts its body: when the body goes (hidden, or the
-    // creature back alive), what's left stays where it fell, under an id of
-    // its own, until corpse_loot_seconds after the kill.
+    // A corpse's loot outlasts its body: when the body goes (hidden; a respawn
+    // takes the loot too, release_corpse_loot), what's left stays where it
+    // fell, under an id of its own, until corpse_loot_seconds after the kill.
     void detach_corpse_loot(uint32_t npc_entity);
+    // A respawn (bug report 231) takes its body away on time, and what's left
+    // on it with it: no loot left standing, its beam and window gone, a group's
+    // open roll pointed at an id no body will have.
+    void release_corpse_loot(uint32_t npc_entity);
     static constexpr double corpse_loot_seconds = 300.0;
     size_t corpse_loot_count() const { return corpse_loots_.size(); }
+    // Whether a body still has loot on it (bug report 231): its body stays
+    // drawn while it does, the loot's lifetime (corpse_loot_seconds) the one
+    // clock for both.
+    bool npc_has_loot(uint32_t npc_entity) const;
     // Groups (groups.h; server_groups.cpp). Who shares a kill: its killer
     // and their group's members on this server within group_share_range of
     // it (the killer first), by entity; the killer alone if ungrouped.
