@@ -1207,6 +1207,21 @@ int main() {
             CHECK(w.shots_per_salvo > 1 && w.rounds_per_clip == 0 && w.heat_per_shot > 0);
             CHECK(w.archetype == "scatter_pistol" && w.ammo_class == AmmoClass::standard);
         }
+        // Bug report 227: a client, sent a weapon without what it fires,
+        // gives every catalog weapon back the ammo the server's has.
+        for (const ItemDef& d : real.all()) {
+            if (d.kind != ItemKind::weapon) continue;
+            Loadout wired;
+            wired.weapons[primary_slot] = real.resolve_weapon(d);
+            const AmmoClass want = wired.weapons[primary_slot]->ammo_class;
+            wired.weapons[primary_slot]->ammo_class = AmmoClass::none;
+            restore_ammo_classes(wired);
+            if (wired.weapons[primary_slot]->ammo_class != want) {
+                std::printf("FAIL  %s: ammo class %d sent back as %d\n", d.id.c_str(), int(want),
+                            int(wired.weapons[primary_slot]->ammo_class));
+                CHECK(false);
+            }
+        }
         for (const char* id : {"wp_melee_vibroblade", "wp_melee_sword", "wp_melee_vibroknuckler"}) {
             const ItemDef* m = real.find(id);
             CHECK(m && m->archetype == WeaponArchetype::melee && m->slot == "sidearm");

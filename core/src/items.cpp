@@ -687,6 +687,27 @@ std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name)
     return std::nullopt;
 }
 
+AmmoClass default_ammo_class(WeaponArchetype archetype, Projectile projectile) {
+    if (archetype == WeaponArchetype::heavy_launcher) {
+        return AmmoClass::heavy;
+    }
+    if (projectile == Projectile::melee || projectile == Projectile::heal || projectile == Projectile::jump ||
+        archetype == WeaponArchetype::grenade || archetype == WeaponArchetype::placed ||
+        archetype == WeaponArchetype::utility || archetype == WeaponArchetype::gadget) {
+        return AmmoClass::none;
+    }
+    return AmmoClass::standard;
+}
+
+void restore_ammo_classes(Loadout& loadout) {
+    for (std::optional<WeaponDef>& w : loadout.weapons) {
+        if (!w || w->ammo_class != AmmoClass::none) continue;
+        if (const auto archetype = weapon_archetype_from_name(w->archetype)) {
+            w->ammo_class = default_ammo_class(*archetype, w->projectile);
+        }
+    }
+}
+
 std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "weapon") return ItemKind::weapon;
     if (name == "armor") return ItemKind::armor;
@@ -2541,17 +2562,8 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         // burns and how high it lifts stay Battlefront's).
         w.jet_fuel_recharge *= g_mult * mark_scale(mark);
     }
-    if (def.ammo_class != AmmoClass::none) {
-        w.ammo_class = def.ammo_class;
-    } else if (def.archetype == WeaponArchetype::heavy_launcher) {
-        w.ammo_class = AmmoClass::heavy;
-    } else if (w.projectile == Projectile::melee || w.projectile == Projectile::heal || w.projectile == Projectile::jump ||
-               def.archetype == WeaponArchetype::grenade || def.archetype == WeaponArchetype::placed ||
-               def.archetype == WeaponArchetype::utility || def.archetype == WeaponArchetype::gadget) {
-        w.ammo_class = AmmoClass::none;
-    } else {
-        w.ammo_class = AmmoClass::standard;
-    }
+    // (A client works it out again the same way: restore_ammo_classes.)
+    w.ammo_class = def.ammo_class != AmmoClass::none ? def.ammo_class : default_ammo_class(def.archetype, w.projectile);
     if (def.damage_type) {
         w.damage_type = *def.damage_type;
     }

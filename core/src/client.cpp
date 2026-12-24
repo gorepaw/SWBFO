@@ -908,6 +908,9 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 char_loadouts_ = sync->loadouts;
                 ship_loadouts_ = sync->ship_loadouts;
                 custom_loadouts_ = sync->resolved_loadouts;
+                // What their guns fire isn't sent: worked out again, so a gun
+                // with no rounds left is predicted refusing (bug report 227).
+                for (Loadout& lo : custom_loadouts_) restore_ammo_classes(lo);
                 bank_credits_ = sync->bank_credits;
                 bank_items_ = sync->bank_items;
                 reputation_ = sync->reputation;

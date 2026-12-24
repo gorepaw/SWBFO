@@ -1501,16 +1501,43 @@ void test_standard_ammo() {
             CHECK(client.char_loadouts().size() >= 2);
         }
 
+        // Bug report 227: the client knows what its guns fire (the wire
+        // doesn't say), and its E-11 on heat, with rounds, is seen firing.
+        const auto fired_for = [&](double seconds) {
+            client.take_shots();
+            client.set_input({.fire = true});
+            size_t shots = 0;
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+                shots += client.take_shots().size();
+            }
+            client.set_input({});
+            run(0.3);
+            client.take_shots();
+            return shots;
+        };
+        {
+            const std::optional<WeaponDef>& gun = client.custom_loadouts().empty()
+                                                      ? std::optional<WeaponDef>{}
+                                                      : client.custom_loadouts()[0].weapons[primary_slot];
+            CHECK(gun && gun->rounds_per_clip == 0 && gun->heat_per_shot > 0 && gun->ammo_class == AmmoClass::standard);
+        }
+        CHECK(fired_for(0.5) > 0);
+
         // None left: none to fire, and dying doesn't bring any back here.
         client.destroy_item(stack);
         run(0.3);
         CHECK(!client.custom_loadouts().empty() && client.custom_loadouts()[0].unified_standard_ammo == 0);
         CHECK(rounds_left(server.state_of(me)) == 0);
+        // (Bug report 227: nor is one drawn firing, its trigger held.)
+        CHECK(fired_for(1.0) == 0);
         server.npc_melee(0, me, 1e7, DamageType::explosive);
         run(0.2);
         CHECK(!server.alive(me));
         run(1.0);
         CHECK(server.alive(me) && rounds_left(server.state_of(me)) == 0);
+        CHECK(fired_for(1.0) == 0);
         CHECK(std::none_of(client.items().begin(), client.items().end(),
                            [](const ItemInstance& i) { return i.def_id == standard_ammo_item; }));
         client.disconnect();

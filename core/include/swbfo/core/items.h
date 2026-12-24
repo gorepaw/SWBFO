@@ -210,6 +210,18 @@ inline constexpr double heat_converted_threshold = 0.25;
 // owner may move it.
 inline constexpr double max_heat_shots_gain = 1.5;
 std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name);
+// What an item's weapon fires when the item names no AmmoClass
+// (resolve_weapon): heavy rounds a heavy launcher; nothing a blade, a heal,
+// a jump, a grenade, a placed one, a utility or a gadget; standard rounds
+// any other gun.
+AmmoClass default_ammo_class(WeaponArchetype archetype, Projectile projectile);
+// Bug report 227: a loadout's weapons reach its client without what they
+// fire (net::put_weapon_def doesn't carry it), so a gun on heat with no
+// standard rounds left was predicted firing on, its bolts drawn and heard,
+// while the server refused it. The client gives each item weapon (one with
+// an archetype) it back by default_ammo_class (no weapon item names its
+// own: items_test checks the catalog).
+void restore_ammo_classes(Loadout& loadout);
 // Battlefront II's gadgets, by their `Gadget` names: detpack, timebomb,
 // turret (the auto-turret dispenser), drone (the recon droid), dispenser
 // (the powerup dispenser), repair (the fusion cutter), cloak (the stealth

@@ -208,6 +208,7 @@ var _prev_health := -1.0
 var _prev_reserve := -1
 var _prev_grenades := -1
 var _empty_click_cd := 0.0
+const EMPTY_CLICK_MIN := 0.15  # s: an empty trigger clicks at the gun's refire, never faster than this
 # Bug report 189: out of standard rounds, the trigger says why (and what to
 # do) at most this often, s.
 const NO_AMMO_NOTICE_EVERY := 4.0
@@ -4583,7 +4584,8 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 				and _out_of_ammo(weapon, rounds, reserve) and not reloading \
 				and _empty_click_cd <= 0.0:
 			_audio.play_2d(str(weapon.get("fire_empty_sound", "com_weap_inf_ammo_empty")))
-			_empty_click_cd = 0.28
+			# (At the gun's refire, as Battlefront clicks a held trigger; bug report 227.)
+			_empty_click_cd = maxf(float(weapon.get("shot_delay", 0.28)), EMPTY_CLICK_MIN)
 			# Out of standard rounds (bug report 189): what to do about it, now
 			# and then while the trigger's pulled.
 			if str(weapon.get("ammo_class", "")) == "standard" and int(own.get("vehicle", -1)) < 0 \
