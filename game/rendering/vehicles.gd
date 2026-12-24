@@ -193,6 +193,19 @@ func node_of(id: int) -> Node3D:
 	return entry["node"] if not entry.is_empty() and is_instance_valid(entry["node"]) else null
 
 
+# Every vehicle drawn, those going down too (ShipLights: those inside a
+# capital ship are lit by its own light).
+func drawn() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	for entry: Dictionary in _nodes.values():
+		if is_instance_valid(entry["node"]):
+			out.append(entry["node"])
+	for d: Dictionary in _dying:
+		if is_instance_valid(d["node"]):
+			out.append(d["node"])
+	return out
+
+
 func _template(index: int) -> Node3D:
 	index = int(derived.get(index, index))
 	if _templates.has(index):

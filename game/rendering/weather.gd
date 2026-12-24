@@ -231,6 +231,7 @@ func setup(parent: Node3D, planet: String, environment: Environment, sun: Direct
 		_flash_light.shadow_enabled = false
 		_flash_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 		_flash_light.light_volumetric_fog_energy = 2.5
+		_flash_light.light_cull_mask = Lighting.RoomLights.OUTDOOR_LIGHTS  # (not into rooms or capital ships)
 		_flash_light.visible = false
 		_root.add_child(_flash_light)
 	_add_particles()

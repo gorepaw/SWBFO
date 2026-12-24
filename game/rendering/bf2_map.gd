@@ -9,6 +9,7 @@ const TERRAIN_SHADER = preload("res://rendering/bf2_terrain.gdshader")
 const SUNLIT_TERRAIN_SHADER = preload("res://rendering/bf2_terrain_sunlit.gdshader")
 const WATER_SHADER = preload("res://rendering/bf2_water.gdshader")
 const FOG_CLOUD_SHADER = preload("res://rendering/bf2_fog_cloud.gdshader")
+const RoomLights = preload("res://rendering/room_lights.gd")
 const MAX_LAYERS := 8
 const LAYER_SIZE := 512
 # Battlefront draws its sky's models (a few meters across, or hundreds:
@@ -735,9 +736,11 @@ static func setup_environment(parent: Node, prefix: String, meta: Dictionary, en
 	# The second global light, on soldiers and the like (the map's own models
 	# carry their baked light): Coruscant's temple has no ambient, and out of
 	# the sun its soldiers are lit by this one alone. No shadows, as in
-	# Battlefront.
+	# Battlefront. Not inside an Orbital Assault ship (bug report 224: its
+	# own light is there, ShipLights).
 	if env.has("back"):
 		var back := DirectionalLight3D.new()
+		back.light_cull_mask = RoomLights.OUTDOOR_LIGHTS
 		var along := _vector(env["back"]["direction"])
 		back.basis = Basis.looking_at(along, Vector3.UP if absf(along.y) < 0.99 else Vector3.FORWARD)
 		back.light_color = _color(env["back"]["color"])

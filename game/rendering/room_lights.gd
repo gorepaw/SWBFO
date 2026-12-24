@@ -30,9 +30,16 @@ const WORLD_LAYER := 1
 const FIRST_SLOT := 12  # the slots are layers 13..20 (bits 12..19)
 const SLOTS := 8
 const ALL_SLOTS := ((1 << SLOTS) - 1) << FIRST_SLOT
+# ShipLights' layers, the same way for what's inside a capital ship: layers
+# 9..12 (bits 8..11).
+const FIRST_SHIP_SLOT := 8
+const SHIP_SLOTS := 4
+const ALL_SHIP_SLOTS := ((1 << SHIP_SLOTS) - 1) << FIRST_SHIP_SLOT
 # What the outside's lights light (the sun, the moon, street lamps): all but
-# the rooms' people.
-const OUTDOOR_LIGHTS := 0xFFFFF & ~ALL_SLOTS
+# the rooms' people and what's inside the capital ships.
+const OUTDOOR_LIGHTS := 0xFFFFF & ~ALL_SLOTS & ~ALL_SHIP_SLOTS
+# The layers set_layers moves a model between.
+const MOVABLE := WORLD_LAYER | ALL_SLOTS | ALL_SHIP_SLOTS
 const PARALLEL_FAR := 60.0   # m a parallel light's spot stands back from its room's middle
 const POINT_FAINT := 0.02    # a point light reaches as far as it adds this much (sRGB)
 const BODY_MIDDLE := 0.9     # m over someone's feet that's tested for the room they're in
@@ -107,7 +114,8 @@ func clear() -> void:
 
 
 # Moves what's drawn of `node` and under it from the world's layer or a
-# slot's to `layer` (what's on other layers, the team tags, stays).
+# slot's (a room's or a ship's: MOVABLE) to `layer` (what's on other layers,
+# the team tags, stays).
 #
 # Each is hidden from the renderer while its layers change. Forward+ doesn't
 # unpair a mesh from the lights touching it when its layers change, and
@@ -121,8 +129,8 @@ func clear() -> void:
 static func set_layers(node: Node, layer: int) -> void:
 	if node is VisualInstance3D:
 		var visual := node as VisualInstance3D
-		if visual.layers & (WORLD_LAYER | ALL_SLOTS):
-			var want := (visual.layers & ~(WORLD_LAYER | ALL_SLOTS)) | layer
+		if visual.layers & MOVABLE:
+			var want := (visual.layers & ~MOVABLE) | layer
 			if want != visual.layers:
 				var shown := visual.is_visible_in_tree()
 				if shown:

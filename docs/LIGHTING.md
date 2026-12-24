@@ -159,6 +159,20 @@ doesn't respond to the sun at all.
   had it. One room per layer, so one room's lights never reach into the
   next room. The 8 occupied rooms nearest the camera are lit this way;
   people in any others are lit as if outdoors.
+- **Inside capital ships** (`ship_lights.gd`, bug report 224): a city
+  battle's or Orbital Assault's ships are Battlefront's baked lighting
+  inside (unlit), so vehicles, people and the unbaked props (doors,
+  terminals) in a hangar were lit by the planet's sun, shut out by the
+  hull, and its ambient: TIE fighters stood near black in a lit hangar at
+  night. Whatever is inside a ship (in its box, with its decks within
+  100 m above and below, so not a fighter passing the hull) is moved onto
+  one of 4 ship layers (render layers 9-12), which the sun, moon, street
+  lamps, lightning and a Battlefront map's back light skip. The ship's
+  space map's light is made on that layer: its ambient as a reflection
+  probe's over the ship's box and its back light as a shadowless
+  directional light turned with the ship (not its sun, which is outside
+  the hull), scaled so a typically lit surface is as bright as the ships'
+  baked insides (0.38, their vertex lighting's mean).
 
 ## Phase 4: day and night (implemented, looks only)
 

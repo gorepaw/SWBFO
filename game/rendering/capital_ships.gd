@@ -34,6 +34,7 @@ extends RefCounted
 # ships move: nothing of the server's.
 
 const Bf2Map = preload("res://rendering/bf2_map.gd")
+const ShipLights = preload("res://rendering/ship_lights.gd")
 const WorkerTasks = preload("res://rendering/worker_tasks.gd")
 
 const HAZE_MAX := 0.6     # ASSUMPTION: far ships still read as ships, not sky
@@ -129,10 +130,12 @@ func build(parent: Node3D, battlefield: Dictionary, path_of: Callable) -> int:
 		var cut := {"box_min": ship["box_min"], "box_max": ship["box_max"], "xform": xform,
 				"destructibles": ship.get("destructibles", PackedInt32Array()),
 				"doors": ship.get("doors", PackedInt32Array())}
-		Bf2Map.add_objects(holder, str(path_of.call(str(ship["source"]))), cut)
+		var prefix := str(path_of.call(str(ship["source"])))
+		Bf2Map.add_objects(holder, prefix, cut)
 		var box_min: Vector3 = ship["box_min"]
 		_ships.append({"box": AABB(box_min, (ship["box_max"] as Vector3) - box_min), "inverse": xform.affine_inverse(),
 				"materials": _hazed_materials(holder), "k": -1.0, "holder": holder, "sunk": false})
+		_light(_ships[-1], prefix)
 	return _ships.size()
 
 
@@ -202,6 +205,7 @@ func _draw_pending() -> void:
 		var ship: Dictionary = _ships[int(next["ship"])]
 		ship["materials"] = _hazed_materials(holder)
 		ship["k"] = -1.0
+		_light(ship, str(next["prefix"]))
 		if bool(ship["sunk"]) and not _sinking.any(func(e: Dictionary) -> bool: return int(e["ship"]) == int(next["ship"])):
 			_hide(ship)  # (gone before it was drawn: nothing stood on it)
 		elif _arriving:
@@ -250,6 +254,31 @@ func _notification(what: int) -> void:
 			for entry: Dictionary in (stale[1] as Dictionary).values():
 				Bf2Map.free_models(entry)
 		_stale.clear()
+
+
+# A drawn ship's own light for what's inside it (bug report 224:
+# ShipLights), and the props of its that take Godot's light.
+static func _light(ship: Dictionary, prefix: String) -> void:
+	var holder: Node3D = ship["holder"]
+	var rig := ShipLights.make_rig(ship["box"], ShipLights.environment_of(prefix))
+	holder.add_child(rig)
+	ship["rig"] = rig
+	ship["props"] = ShipLights.props_of(holder)
+
+
+# Each drawn ship that's there (not sunk, not hidden) for ShipLights: {rig,
+# box, inverse (game space to its box's, as it stands now), props}.
+func interiors() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for ship: Dictionary in _ships:
+		if bool(ship["sunk"]) or not ship.has("rig") or not is_instance_valid(ship["rig"]):
+			continue
+		var holder: Node3D = ship["holder"]
+		if not is_instance_valid(holder) or not holder.is_visible_in_tree():
+			continue
+		out.append({"rig": ship["rig"], "box": ship["box"], "inverse": holder.global_transform.affine_inverse(),
+				"props": ship.get("props", [])})
+	return out
 
 
 # Whether `point` (game space) is aboard a ship: inside its box, moved (not

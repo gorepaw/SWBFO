@@ -23,6 +23,7 @@ const CREATURE_SPECIAL_CLIPS := {4: "special_1", 5: "special_2", 6: "ranged"}
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")  # who's in a room lit by its lights
+const ShipLights = preload("res://rendering/ship_lights.gd")  # what's inside a capital ship lit by its light
 const ChatPanel = preload("res://ui/chat_panel.gd")
 const GroupHud = preload("res://ui/group_hud.gd")
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
@@ -313,6 +314,7 @@ var _indoors := false  # the camera in one of their rooms (no weather in its air
 const ROOM_REFRESH := 0.1  # s between looks at who's in which room (RoomLights)
 var _room_lights := RoomLights.new()
 var _room_wait := 0.0
+var _ship_lights := ShipLights.new()  # (looked at with the rooms)
 var _people := {}
 var _people_colors := {}
 var _people_loading := {}  # look -> [task id, {model, colors}]: its model loading (_person_loaded)
@@ -731,6 +733,7 @@ func step_frame(delta: float) -> void:
 		if _room_wait <= 0.0:
 			_room_wait = ROOM_REFRESH
 			_room_lights.update(_near_rooms, _room_models(), _camera.global_position)
+			_update_ship_lights()
 
 	_battle_ui.hub_markers = _hub_ui.radar_markers(_client) if _hub_ui != null else []
 	_battle_ui.hub_ui_ref = _hub_ui
@@ -5153,6 +5156,17 @@ func _room_models() -> Array[Node3D]:
 		if is_instance_valid(model) and model is Node3D:
 			out.append(model as Node3D)
 	return out
+
+
+# What's inside a capital ship (us, everyone near, vehicles and the ships'
+# props) lit by its own light, not the planet's (ShipLights: bug report 224).
+func _update_ship_lights() -> void:
+	var interiors: Array[Dictionary] = _fleet.interiors()
+	interiors.append_array(_city_fleet.interiors())
+	var models := _room_models()
+	if not interiors.is_empty():
+		models.append_array(_vehicles.drawn())
+	_ship_lights.update(interiors, models, _camera.global_position, _client.raycast)
 
 
 # A planet's sky and haze where it isn't Tatooine's: hubs/<bake name>_look.ini
