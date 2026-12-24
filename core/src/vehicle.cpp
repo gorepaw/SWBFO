@@ -93,8 +93,117 @@ double VehicleClass::radius() const {
     return std::max(0.3, std::min(bounds_max.x - bounds_min.x, bounds_max.z - bounds_min.z) / 2);
 }
 
+namespace {
+
+bool same_key(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(uint8_t(x)) == std::tolower(uint8_t(y));
+           });
+}
+
+// A class file built on another (docs/SHIPS.md Part 7: a Galaxies chassis on
+// its base class): `Base = <class>` in its [vehicle] names the base's file,
+// beside it (<class>.ini) or exported (../imported_assets/vehicles/<class>/
+// <class>.ini). The base's [vehicle] with this one's keys over it (a key set
+// here drops every value the base gave it, so a repeated key, a Thrust or a
+// Contrail, is this file's alone); every other kind of section ([weapon],
+// [seat], [damage], [chunk], [wheel]) the base's unless this file has any
+// of that kind, or names that kind in its `Drop` (a list: "chunk damage",
+// the base's wreck pieces and smoke, made for the base's model). The base's
+// own file names (Model, DestroyedModel, a chunk's Model) are made whole, so
+// they still find its files. A base may have a base of its own.
+Ini merged_class_ini(const Ini& ini, const std::filesystem::path& path, int depth) {
+    const Ini::Section* main = ini.section("vehicle");
+    const auto base_name = main ? main->get("Base") : std::nullopt;
+    if (!base_name || base_name->empty()) return ini;
+    if (depth > 4) throw std::runtime_error(path.string() + ": Base nested too deeply");
+    std::filesystem::path base_path = path.parent_path() / (*base_name + ".ini");
+    if (!std::filesystem::exists(base_path)) {
+        base_path = path.parent_path() / ".." / "imported_assets" / "vehicles" / *base_name / (*base_name + ".ini");
+    }
+    if (!std::filesystem::exists(base_path)) {
+        throw std::runtime_error(path.string() + ": no base class " + *base_name);
+    }
+    const Ini base = merged_class_ini(Ini::load(base_path), base_path, depth + 1);
+    const std::filesystem::path base_dir = base_path.parent_path();
+    std::vector<std::string> dropped;
+    {
+        std::istringstream words(main->get("Drop").value_or(""));
+        for (std::string word; words >> word;) dropped.push_back(word);
+    }
+    const auto whole = [&](std::pair<std::string, std::string>& kv) {
+        if ((same_key(kv.first, "Model") || same_key(kv.first, "DestroyedModel")) && !kv.second.empty() &&
+            std::filesystem::path(kv.second).is_relative()) {
+            kv.second = (base_dir / kv.second).lexically_normal().generic_string();
+        }
+    };
+    std::vector<Ini::Section> out;
+    for (const Ini::Section& section : base.sections()) {
+        if (same_key(section.name, "vehicle")) {
+            Ini::Section merged = section;
+            std::erase_if(merged.values, [&](const auto& kv) {
+                return same_key(kv.first, "Base") || same_key(kv.first, "Drop") ||
+                       std::any_of(main->values.begin(), main->values.end(),
+                                   [&](const auto& mine) { return same_key(mine.first, kv.first); });
+            });
+            for (auto& kv : merged.values) whole(kv);
+            for (const auto& kv : main->values) {
+                if (!same_key(kv.first, "Base") && !same_key(kv.first, "Drop")) merged.values.push_back(kv);
+            }
+            out.push_back(std::move(merged));
+            continue;
+        }
+        const bool replaced = std::any_of(ini.sections().begin(), ini.sections().end(),
+                                          [&](const Ini::Section& mine) { return same_key(mine.name, section.name); });
+        if (replaced || std::any_of(dropped.begin(), dropped.end(),
+                                    [&](const std::string& d) { return same_key(d, section.name); })) {
+            continue;
+        }
+        Ini::Section kept = section;
+        for (auto& kv : kept.values) whole(kv);
+        out.push_back(std::move(kept));
+    }
+    for (const Ini::Section& section : ini.sections()) {
+        if (!same_key(section.name, "vehicle") && !section.name.empty()) out.push_back(section);
+    }
+    return Ini::from_sections(std::move(out));
+}
+
+VehicleClass parse_vehicle_class(const Ini& ini, const std::filesystem::path& path);
+
+} // namespace
+
+// A class's tier (docs/SHIPS.md Part 7): `TierFactor` scales its hull, its
+// top and boosted speeds and its guns' damage (a Galaxies starter's 0.75, an
+// upgraded ship's 1.1); its least speed, handling, boost energy and seats
+// stay.
 VehicleClass load_vehicle_class(const std::filesystem::path& path) {
-    const Ini ini = Ini::load(path);
+    const Ini ini = merged_class_ini(Ini::load(path), path, 0);
+    VehicleClass v = parse_vehicle_class(ini, path);
+    const Ini::Section& s = *ini.section("vehicle");
+    const double tier = s.number("TierFactor", 1.0);
+    if (tier > 0 && tier != 1.0) {
+        v.max_health *= tier;
+        v.max_speed *= tier;
+        v.forward_speed *= tier;
+        v.boost_speed *= tier;
+        v.min_speed = std::min(v.min_speed, v.max_speed);
+        const auto scale = [&](Loadout& loadout) {
+            for (auto& gun : loadout.weapons) {
+                if (!gun) continue;
+                gun->damage *= tier;
+                gun->explosion_damage *= tier;
+            }
+        };
+        scale(v.loadout);
+        for (VehicleSeat& seat : v.seats) scale(seat.loadout);
+    }
+    return v;
+}
+
+namespace {
+
+VehicleClass parse_vehicle_class(const Ini& ini, const std::filesystem::path& path) {
     const std::string where = path.string();
     const Ini::Section* main = ini.section("vehicle");
     if (main == nullptr) {
@@ -388,6 +497,8 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
     }
     return v;
 }
+
+} // namespace
 
 // A flyer. Landed (grounded) it sits at LandedHeight; the jump button (its
 // take-off) lifts it straight up to TakeoffHeight in TakeoffTime, and it

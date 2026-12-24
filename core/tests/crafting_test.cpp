@@ -577,11 +577,15 @@ void test_blueprints() {
             continue;
         }
         if (out == nullptr || !smith || !is_smith_gear(*out)) {
-            // (A Tailor's style sets, docs/BLUEPRINT_SOURCES.md: one blueprint each.)
-            if (s.blueprint && (s.profession != "tailor" || taught_by[s.id] != 1)) {
+            // (A Tailor's style sets, docs/BLUEPRINT_SOURCES.md, and a Shipwright's
+            // heavy Galaxies chassis, docs/SHIPS.md Part 7: one blueprint each.)
+            const bool may_be_blueprint =
+                s.profession == "tailor" ||
+                (s.profession == "shipwright" && out != nullptr && out->kind == ItemKind::ship_chassis);
+            if (s.blueprint && (!may_be_blueprint || taught_by[s.id] != 1)) {
                 std::printf("%s (%s) is a blueprint, taught by %d\n", s.id.c_str(), s.profession.c_str(), taught_by[s.id]);
             }
-            CHECK(!s.blueprint || (s.profession == "tailor" && taught_by[s.id] == 1));
+            CHECK(!s.blueprint || (may_be_blueprint && taught_by[s.id] == 1));
             continue;
         }
         CHECK(s.blueprint == !out->basic);
