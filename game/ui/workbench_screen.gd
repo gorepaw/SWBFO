@@ -18,6 +18,9 @@ signal dye_requested(item_id: int, dye: String)
 signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int, mark: int)
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
+# The Salvage tab's "Salvage All Junk" (admin request 269): one request, the
+# server checking each item (net::GatherRequest::salvage_junk).
+signal junk_salvaged(item_ids: PackedInt64Array)
 signal inventory_requested  # the vault page's "Inventory & Loadouts" tab
 # An egg engineered or hatched, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
@@ -137,6 +140,12 @@ var _salvage_scroll := 0
 # open), a green or better one (ItemGrade.salvage_asks); where it was drawn.
 var _salvage_ask_id := 0
 var salvage_popup_rect := Rect2()
+# "Salvage All Junk"'s question open (admin request 269), and the ids it
+# named when last drawn (what goes on its Salvage).
+var _junk_ask := false
+var _junk_ask_ids := PackedInt64Array()
+var junk_button_rect := Rect2()  # where "Salvage All Junk" was last drawn (empty: not shown)
+const JUNK_NAMES_SHOWN := 3  # the question's names before "+N more"
 var _mouse := Vector2.ZERO  # the cursor, for a schematic's tooltip
 var _res_by_id: Dictionary = {}
 var _cat_by_id: Dictionary = {}
@@ -165,6 +174,7 @@ func _init(shared_art: RefCounted = null) -> void:
 # The Material Vault alone, as the inventory's second page.
 func open_vault() -> void:
 	_salvage_ask_id = 0
+	_junk_ask = false
 	vault_only = true
 	station_kind = "none"
 	station_title = "Material Vault"
@@ -189,6 +199,7 @@ func _tabs() -> Array:
 
 func open_screen(kind := "general", title := "") -> void:
 	_salvage_ask_id = 0
+	_junk_ask = false
 	vault_only = false
 	if not _tabs().any(func(t: Array) -> bool: return t[0] == _tab):
 		_tab = "workbench"
@@ -567,6 +578,13 @@ func _paint() -> void:
 		button(Rect2(tx, y, w, 28 * u), tab[1], "tab:" + str(tab[0]), _tab == tab[0])
 		tx += w + 6 * u
 	button(Rect2(box.end.x - 108 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
+	# Salvage All Junk (admin request 269), beside Close on the Salvage tab.
+	junk_button_rect = Rect2()
+	if not vault_only and _tab == "salvage":
+		var label := junk_button_label()
+		var jw: float = art.text_width("gamefont_small", label, u) + 28 * u
+		junk_button_rect = Rect2(box.end.x - 114 * u - jw, y, jw, 28 * u)
+		button(junk_button_rect, label, "salvage_junk", _junk_ask, false, not junk_items().is_empty())
 	y += 34 * u
 
 	# The search shows on the Workbench tab only. It mustn't be hidden and shown
@@ -1054,8 +1072,9 @@ func _paint_vault(rect: Rect2) -> void:
 		text("gamefont_tiny", line, Vector2(stats_x, row.position.y + 9 * u), "Left", TEXT)
 
 
-func _paint_salvage(rect: Rect2) -> void:
-	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.65)))
+# What the Salvage tab lists: [{inst, def}] carried, unequipped, with
+# something in it to salvage.
+func _salvage_list() -> Array:
 	var eq := _equipped_ids()
 	var list: Array = []
 	for inst: Dictionary in inventory:
@@ -1067,11 +1086,46 @@ func _paint_salvage(rect: Rect2) -> void:
 		# rescue beacon, quest items, paper, drinks, medicine, deeds or decor.
 		if bool(def.get("salvageable", false)):
 			list.append({"inst": inst, "def": def})
+	return list
+
+
+# What "Salvage All Junk" takes (admin request 269; core salvage_junk): of
+# the Salvage tab's list, junk (a junk dealer's) that's white, no grade or
+# Flawed (green and better ask before they're salvaged, 2026-12-21). The
+# server checks each again, and leaves what a quest still wants.
+func junk_items() -> Array:
+	var out: Array = []
+	for entry: Dictionary in _salvage_list():
+		var def: Dictionary = entry["def"]
+		if str(def.get("kind", "")) == "junk" and ItemGrade.shown(def, entry["inst"]) < 1:
+			out.append(entry)
+	return out
+
+
+func junk_button_label() -> String:
+	return "Salvage All Junk (%d)" % junk_items().size()
+
+
+# The question before it: how many, and the first few by name.
+func junk_confirm_text(entries: Array) -> String:
+	var names := PackedStringArray()
+	for i in mini(entries.size(), JUNK_NAMES_SHOWN):
+		var entry: Dictionary = entries[i]
+		names.append(ItemTooltip.item_name(entry["def"], entry["inst"]))
+	var more := entries.size() - names.size()
+	return "%d item%s: %s%s. Each is broken down into its materials and gone for good." % [entries.size(),
+			"" if entries.size() == 1 else "s", ", ".join(names), " +%d more" % more if more > 0 else ""]
+
+
+func _paint_salvage(rect: Rect2) -> void:
+	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.65)))
+	var list := _salvage_list()
 	var rows := 9
 	var row_h := (rect.size.y - 12 * u) / rows
 	_salvage_scroll = clampi(_salvage_scroll, 0, maxi(0, list.size() - rows))
 	if list.is_empty():
 		_salvage_ask_id = 0
+		_junk_ask = false
 		text("gamefont_small", "Nothing unequipped with anything in it to salvage.", rect.get_center(), "Center", DIM)
 		return
 	scrollbar(Rect2(rect.end.x - 9 * u, rect.position.y + 6 * u, 7 * u, rows * row_h - 4 * u), "_salvage_scroll", rows, list.size())
@@ -1103,14 +1157,26 @@ func _paint_salvage(rect: Rect2) -> void:
 			salvage_popup_rect = confirm_popup(rect, "Salvage %s?" % ItemTooltip.item_name(asked["def"], asked["inst"]),
 					"This %s item is broken down into some of its materials, and it's gone for good."
 					% (grade if grade != "" else "graded"), "Salvage", "salvage_ask")
+	# Salvage All Junk's question: what's junk now, named.
+	if _junk_ask:
+		var junk := junk_items()
+		_junk_ask_ids = PackedInt64Array()
+		for entry: Dictionary in junk:
+			_junk_ask_ids.append(int((entry["inst"] as Dictionary).get("id", 0)))
+		if junk.is_empty():
+			_junk_ask = false
+		else:
+			salvage_popup_rect = confirm_popup(rect, "Salvage all junk?", junk_confirm_text(junk), "Salvage",
+					"junk_ask")
 
 
 # Closes the Salvage tab's question if it's open (Escape: it goes before the
 # screen does). True if it was.
 func close_popup() -> bool:
-	if _salvage_ask_id == 0:
+	if _salvage_ask_id == 0 and not _junk_ask:
 		return false
 	_salvage_ask_id = 0
+	_junk_ask = false
 	queue_redraw()
 	return true
 
@@ -1397,7 +1463,7 @@ func _gui_input(event: InputEvent) -> void:
 			queue_redraw()  # (its tooltip follows the cursor)
 	# Salvage's question open: only its buttons (a left click; anywhere off
 	# it cancels), no scrolling under it.
-	if _salvage_ask_id != 0 and event is InputEventMouseButton \
+	if (_salvage_ask_id != 0 or _junk_ask) and event is InputEventMouseButton \
 			and (event as InputEventMouseButton).button_index != MOUSE_BUTTON_LEFT:
 		accept_event()
 		return
@@ -1428,9 +1494,11 @@ func _gui_input(event: InputEvent) -> void:
 func _on_click(id: String, _at: Vector2) -> void:
 	if id == "close":
 		_salvage_ask_id = 0
+		_junk_ask = false
 		closed.emit()
 	elif id.begins_with("tab:"):
 		_salvage_ask_id = 0
+		_junk_ask = false
 		if id == "tab:inventory":
 			inventory_requested.emit()
 			return
@@ -1602,6 +1670,17 @@ func _on_click(id: String, _at: Vector2) -> void:
 			item_salvaged.emit(ask_id)
 	elif id == "salvage_ask:cancel":
 		_salvage_ask_id = 0
+	elif id == "salvage_junk":
+		_salvage_ask_id = 0
+		_junk_ask = not junk_items().is_empty()
+	elif id == "junk_ask:yes":
+		var ids := _junk_ask_ids
+		_junk_ask = false
+		_junk_ask_ids = PackedInt64Array()
+		if not ids.is_empty():
+			junk_salvaged.emit(ids)
+	elif id == "junk_ask:cancel":
+		_junk_ask = false
 	elif id.begins_with("sample:"):
 		var sid := int(id.substr(7))
 		if _sample_a == sid:

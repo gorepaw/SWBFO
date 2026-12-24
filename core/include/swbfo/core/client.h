@@ -381,6 +381,9 @@ public:
     const net::SocialSync& social() const { return social_; }
     void harvest_corpse(uint32_t corpse_entity);
     void salvage_item(uint64_t item_id);
+    // The Salvage tab's "Salvage All Junk" (admin request 269): one request,
+    // the server checking each (net::GatherRequest::salvage_junk).
+    void salvage_junk(std::vector<uint64_t> item_ids);
     // `mark`: the Mk to make (-1: the highest the crafter may).
     void craft_item(const std::string& schematic_id, std::vector<std::string> resource_ids,
                     std::vector<uint64_t> enhancement_item_ids, int exp_quality_pct, int batch_count, int mark = -1);

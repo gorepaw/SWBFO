@@ -1915,6 +1915,9 @@ struct Encoder {
         out.put(m.category);
         out.put(m.target_id);
         out.put_string(m.resource_id);
+        const size_t ids = std::min(m.item_ids.size(), max_salvage_batch);
+        out.put(uint16_t(ids));
+        for (size_t i = 0; i < ids; ++i) out.put(m.item_ids[i]);
     }
     void operator()(const ServiceRequest& m) {
         out.put(uint8_t(Type::service_request));
@@ -3527,12 +3530,16 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::gather_request: {
         GatherRequest m;
         const uint8_t action = in.get<uint8_t>();
-        if (action > uint8_t(GatherRequest::salvage_item)) throw PacketError("bad gather action");
+        if (action > uint8_t(GatherRequest::salvage_junk)) throw PacketError("bad gather action");
         m.action = GatherRequest::Action(action);
         m.category = in.get<uint8_t>();
         if (m.category >= resource_category_count) throw PacketError("bad resource category");
         m.target_id = in.get<uint64_t>();
         m.resource_id = in.get_string();
+        const uint16_t ids = in.get<uint16_t>();
+        if (ids > max_salvage_batch) throw PacketError("too many items to salvage");
+        m.item_ids.reserve(ids);
+        for (uint16_t i = 0; i < ids; ++i) m.item_ids.push_back(in.get<uint64_t>());
         message = std::move(m);
         break;
     }

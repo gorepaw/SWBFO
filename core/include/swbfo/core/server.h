@@ -2439,6 +2439,22 @@ private:
     bool order_counts(const Client& client, const Job& job, const ItemInstance& inst) const;
     // A Salvager's Treasure in the Trash: one salvage in 10 turns up a module.
     void salvage_treasure(Client& client);
+    // An item carried broken down (net::GatherRequest::salvage_item), the
+    // station and licence checked first. `haul` null: one item, told as it
+    // goes. Else one of a "Salvage All Junk" (admin request 269): only junk
+    // (salvage_junk) a quest doesn't want, refused quietly, its materials and
+    // modules added to `haul` for one summary. Experience and everything
+    // else as one at a time. Whether it was salvaged.
+    struct SalvageHaul {
+        std::vector<MaterialStack> materials;
+        std::vector<std::string> modules;  // display names (a Tinkerer's)
+        int salvaged = 0;
+        bool floored = false;  // any at the floor (your own craft, or bought)
+    };
+    bool salvage_owned_item(Client& client, uint64_t item_id, SalvageHaul* haul);
+    // Whether an unfinished quest still wants this item (a collect or deliver
+    // step at or after the one it's on): "Salvage All Junk" leaves it.
+    bool quest_wants_item(const Client& client, std::string_view def_id) const;
     void give_effect(Client& client, TimedEffect effect);
     // Inspiration (docs/PROFESSIONS.md): `gain` seconds of it from a
     // performer of this standing, built toward the listener's choice;

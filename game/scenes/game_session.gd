@@ -5625,6 +5625,7 @@ func _setup_scene() -> void:
 		_client.save_recipe_preset(pname, sid, rids, edefs, qpct, mark))
 	_hub_ui.preset_deleted.connect(func(pname: String) -> void: _client.delete_recipe_preset(pname))
 	_hub_ui.item_salvaged.connect(func(iid: int) -> void: _client.salvage_item(iid))
+	_hub_ui.junk_salvaged.connect(func(ids: PackedInt64Array) -> void: _client.salvage_junk(ids))
 	_hub_ui.augment_fit_requested.connect(func(iid: int, aid: int, socket: int) -> void:
 		_client.fit_augment(iid, aid, socket))
 	_hub_ui.specialist_requested.connect(func(action: int, id: String, amount: int, iid: int, text: String) -> void:

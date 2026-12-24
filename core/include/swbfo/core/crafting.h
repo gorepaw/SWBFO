@@ -183,6 +183,11 @@ struct SalvagePart {
 };
 std::vector<SalvagePart> salvage_parts(const ItemDef& def);
 inline bool salvageable(const ItemDef& def) { return !salvage_parts(def).empty(); }
+// What the Salvage tab's "Salvage All Junk" takes (admin request 269): junk
+// (Kind = junk, a junk dealer's) that's white (no grade, or Flawed: green
+// and better ask first, 2026-12-21) with something in it to salvage. Being
+// equipped, in a loadout or wanted by a quest is the carrier's to check.
+bool salvage_junk(const ItemDef& def, ItemGrade instance_grade);
 
 class CraftingBook {
 public:

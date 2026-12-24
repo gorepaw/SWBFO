@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <vector>
@@ -14,7 +15,9 @@
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
+#include "swbfo/core/persistence.h"
 #include "swbfo/core/profession.h"
+#include "swbfo/core/quest.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/world.h"
@@ -1498,6 +1501,166 @@ void test_salvage_yields() {
     }
 }
 
+// The Salvage tab's "Salvage All Junk" (admin request 269): one request
+// salvages only white junk with something in it; gear (green or not), an
+// equipped item, junk in any loadout, quest items, junk a quest still wants,
+// paper, someone else's id and a second copy of an id are refused even when
+// sent, and counted; the materials and experience equal salvaging the same
+// junk one at a time; an empty list does nothing.
+void test_salvage_all_junk() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load(root / "game" / "professions" / "professions.ini");
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+
+    // Which junk it takes (core salvage_junk): white junk with something in it.
+    {
+        const ItemDef* hide = catalog.find("junk_womp_rat_hide");
+        const ItemDef* leaflet = catalog.find("junk_dissident_leaflet");
+        const ItemDef* rifle = catalog.find("wp_rifle_e11");
+        CHECK(hide != nullptr && leaflet != nullptr && rifle != nullptr);
+        if (hide == nullptr || leaflet == nullptr || rifle == nullptr) return;
+        CHECK(salvage_junk(*hide, ItemGrade::standard));  // (junk takes no grade of its own)
+        CHECK(!salvage_junk(*leaflet, ItemGrade::flawed));
+        CHECK(!salvage_junk(*rifle, ItemGrade::flawed));
+        ItemDef fine_junk = *hide;
+        fine_junk.grade = ItemGrade::fine;
+        CHECK(!salvage_junk(fine_junk, ItemGrade::flawed));
+        fine_junk.grade = ItemGrade::flawed;
+        CHECK(salvage_junk(fine_junk, ItemGrade::flawed));
+    }
+
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_salvage_junk";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream(dir / "q.ini") << "[quest]\nId = hides\nTitle = Hides\n"
+                                        "[step]\nKind = collect\nItem = junk_worrt_hide\nCount = 10\nText = Collect hides\n"
+                                        "[step]\nKind = deliver\nItem = junk_worrt_hide\nCount = 10\nNpc = Bolo Dreel\n"
+                                        "Text = Bring them\n";
+    }
+    QuestBook quests;
+    quests.load(dir / "q.ini");
+
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    // The same junk for both: one salvages it all at once, one one at a time.
+    const char* junk[] = {"junk_womp_rat_hide", "junk_kreetle_shell", "junk_broken_blaster",
+                          "junk_bantha_fur",    "junk_ronto_bone",    "junk_womp_rat_hide"};
+    const auto make = [&](const char* name, std::vector<uint64_t>& ids) {
+        const CharacterRecord rec = store.create(name, {0, 0, 0}, 0);
+        store.set_extra(rec.id, "perks:salvaging", "salvage_scrapper");
+        for (const char* id : junk) ids.push_back(store.grant_item({0, rec.id, id}).id);
+        return rec;
+    };
+    std::vector<uint64_t> batch_junk, single_junk;
+    const CharacterRecord junker = make("Junker", batch_junk);
+    const CharacterRecord single = make("Single", single_junk);
+    // The junker's others, every one refused.
+    const uint64_t rifle = store.grant_item({0, junker.id, "wp_rifle_e11"}).id;           // green gear
+    const uint64_t worn = store.grant_item({0, junker.id, "wp_pistol_dh17"}).id;          // equipped
+    const uint64_t kept = store.grant_item({0, junker.id, "junk_squill_skull"}).id;       // junk in a loadout
+    const uint64_t ledger = store.grant_item({0, junker.id, "quest_valarian_ledger"}).id; // a quest item
+    const uint64_t wanted = store.grant_item({0, junker.id, "junk_worrt_hide"}).id;       // a quest wants it
+    const uint64_t paper = store.grant_item({0, junker.id, "junk_dissident_leaflet"}).id; // nothing in it
+    const uint64_t theirs = store.grant_item({0, single.id, "junk_mott_hide"}).id;        // not the junker's
+    CharacterLoadout lo0;
+    lo0.slot_index = 0;
+    lo0.sidearm_id = worn;
+    store.save_loadout(junker.id, lo0);
+    CharacterLoadout lo1;
+    lo1.slot_index = 1;
+    lo1.name = "Loadout 2";
+    lo1.appearance_ids["back"] = kept;
+    store.save_loadout(junker.id, lo1);
+    store.save_quests(junker.id, std::vector<QuestProgress>{{"hides", 0}});
+
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink junker_link{links, {2, 1}};
+    net::LoopbackLink single_link{links, {3, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Structure & Machinery Crafting Station", {2, 0, 2}, 4.0, "structure"}});
+    server.set_quests(&quests, {}, {});
+    GameClient a(junker_link, world, ClientConfig{.server = server_ep, .name = "Junker"});
+    GameClient b(single_link, world, ClientConfig{.server = server_ep, .name = "Single"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            a.update(now);
+            b.update(now);
+        }
+    };
+    const auto holds = [](const GameClient& c, uint64_t id) {
+        return std::any_of(c.items().begin(), c.items().end(), [&](const ItemInstance& i) { return i.id == id; });
+    };
+    const auto xp = [&](const GameClient& c) {
+        const auto* p = server.professions_of(c.entity_id());
+        return p ? profession_xp(*p, "salvaging") : int64_t(-1);
+    };
+    const auto vault = [&](const GameClient& c) {
+        std::map<std::string, int64_t> out;
+        if (const auto* m = server.materials_of(c.entity_id())) {
+            for (const MaterialStack& st : *m) out[st.resource_id] += st.amount;
+        }
+        return out;
+    };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected && b.status() == GameClient::Status::connected);
+    CHECK(holds(a, kept) && holds(a, worn) && holds(a, wanted));
+    const size_t a_items = a.items().size();
+
+    // An empty list: nothing (sent raw, as the client never sends one).
+    const std::string notice_before = a.player_status().notice;
+    junker_link.send(server_ep, net::encode(net::GatherRequest{net::GatherRequest::salvage_junk}));
+    run(0.5);
+    CHECK(a.items().size() == a_items && xp(a) == 0 && vault(a).empty());
+    CHECK(a.player_status().notice == notice_before);
+
+    // One request: the six junk, and every refused one sent too.
+    std::vector<uint64_t> sent = batch_junk;
+    for (const uint64_t id : {rifle, worn, kept, ledger, wanted, paper, theirs, batch_junk[0]}) sent.push_back(id);
+    a.salvage_junk(sent);
+    // One at a time, the same six.
+    for (const uint64_t id : single_junk) {
+        b.salvage_item(id);
+        run(0.3);
+    }
+    run(0.5);
+    for (const uint64_t id : batch_junk) CHECK(!holds(a, id));
+    for (const uint64_t id : {rifle, worn, kept, ledger, wanted, paper}) CHECK(holds(a, id));
+    CHECK(holds(b, theirs));
+    CHECK(a.items().size() == a_items - batch_junk.size());
+    for (const uint64_t id : single_junk) CHECK(!holds(b, id));
+    CHECK(xp(a) > 0 && xp(a) == xp(b));
+    CHECK(!vault(a).empty() && vault(a) == vault(b));
+    const std::string& told = a.player_status().notice;
+    if (!told.starts_with("Salvaged 6 items -> ") || told.find("(8 skipped") == std::string::npos) {
+        std::printf("  Salvage All Junk said: %s\n", told.c_str());
+    }
+    CHECK(told.starts_with("Salvaged 6 items -> ") && told.find("Cured") != std::string::npos);
+    CHECK(told.find("(8 skipped") != std::string::npos);
+
+    // Nothing left that's junk: refused, said so, nothing gone.
+    a.salvage_junk({rifle, wanted});
+    run(0.5);
+    CHECK(holds(a, rifle) && holds(a, wanted) && a.items().size() == a_items - batch_junk.size());
+    CHECK(a.player_status().notice.starts_with("Nothing salvaged (2 skipped"));
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // (a crash keeps what's printed)
     test_extraction_rules();
@@ -1510,5 +1673,6 @@ int main() {
     test_grandfathered_login();
     test_modules();
     test_marks_modules_and_dyes();
+    test_salvage_all_junk();
     return swbfo::test::finish("crafting_test");
 }

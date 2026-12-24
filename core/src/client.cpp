@@ -561,6 +561,14 @@ void GameClient::salvage_item(uint64_t item_id) {
     }
 }
 
+void GameClient::salvage_junk(std::vector<uint64_t> item_ids) {
+    if (status_ != Status::connected || item_ids.empty()) return;
+    if (item_ids.size() > net::max_salvage_batch) item_ids.resize(net::max_salvage_batch);
+    net::GatherRequest request{net::GatherRequest::salvage_junk};
+    request.item_ids = std::move(item_ids);
+    link_.send(config_.server, net::encode(request));
+}
+
 void GameClient::craft_item(const std::string& schematic_id, std::vector<std::string> resource_ids,
                             std::vector<uint64_t> enhancement_item_ids, int exp_quality_pct, int batch_count,
                             int mark) {

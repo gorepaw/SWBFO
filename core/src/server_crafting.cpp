@@ -421,8 +421,10 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         return;
     }
 
-    if (req.action == net::GatherRequest::salvage_item) {
+    if (req.action == net::GatherRequest::salvage_item || req.action == net::GatherRequest::salvage_junk) {
         if (config_.catalog == nullptr || store_ == nullptr || client.character == 0) return;
+        const bool batch = req.action == net::GatherRequest::salvage_junk;
+        if (batch && req.item_ids.empty()) return;
         if (!require_licence(client, "salvaging")) return;
         // Breaking gear down is done at a crafting station of any kind, from
         // its Salvage tab or the inventory's Salvage button (bug report 191);
@@ -431,24 +433,71 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
             notify(client.entity, "Stand at a crafting station to salvage.");
             return;
         }
-        const uint64_t item_id = req.target_id;
-        if (item_in_any_loadout(client, item_id)) {
-            notify(client.entity, "Unequip that item before salvaging it.");
+        if (!batch) {
+            salvage_owned_item(client, req.target_id, nullptr);
             return;
+        }
+        // "Salvage All Junk" (admin request 269): each as one salvage would
+        // be, junk only; what's refused is left and counted.
+        SalvageHaul haul;
+        int refused = 0;
+        for (const uint64_t id : req.item_ids) {
+            if (!salvage_owned_item(client, id, &haul)) ++refused;
+        }
+        std::string summary;
+        for (const MaterialStack& st : haul.materials) {
+            const ResourceDef* r = book.find_resource(st.resource_id);
+            if (!summary.empty()) summary += ", ";
+            summary += std::format("{}x {}", st.amount, r ? r->name : st.resource_id);
+        }
+        for (const std::string& m : haul.modules) summary += ", and " + m;
+        const std::string kept = refused > 0 ? std::format(" ({} skipped: not junk, equipped or wanted by a quest)", refused) : "";
+        if (haul.salvaged == 0) {
+            notify(client.entity, "Nothing salvaged" + kept + ".");
+            return;
+        }
+        notify(client.entity, std::format("Salvaged {} item{} -> {}{}{}", haul.salvaged, haul.salvaged == 1 ? "" : "s", summary,
+                                          kept, haul.floored ? " (your own craft or a vendor's: little experience)" : ""));
+        show_action(client, "salvage", 0, client.state.position);
+    }
+}
+
+bool GameServer::quest_wants_item(const Client& client, std::string_view def_id) const {
+    if (quest_book_ == nullptr) return false;
+    for (const QuestProgress& p : client.quests) {
+        const QuestDef* def = p.done ? nullptr : quest_book_->find(p.id);
+        if (def == nullptr) continue;
+        for (size_t i = size_t(std::max(0, p.step)); i < def->steps.size(); ++i) {
+            const QuestStep& step = def->steps[i];
+            if ((step.kind == QuestStepKind::collect || step.kind == QuestStepKind::deliver) && step.target == def_id) return true;
+        }
+    }
+    return false;
+}
+
+bool GameServer::salvage_owned_item(Client& client, uint64_t item_id, SalvageHaul* haul) {
+    const CraftingBook& book = *config_.crafting;
+    {
+        if (item_in_any_loadout(client, item_id)) {
+            if (haul == nullptr) notify(client.entity, "Unequip that item before salvaging it.");
+            return false;
         }
         const auto it = std::find_if(client.items.begin(), client.items.end(),
                                      [&](const ItemInstance& inst) { return inst.id == item_id; });
-        if (it == client.items.end()) return;
+        if (it == client.items.end()) return false;
         const ItemDef* def = config_.catalog->find(it->def_id);
-        if (def == nullptr || def->kind == ItemKind::quest || def->id == rescue_beacon_item) return;
+        if (def == nullptr || def->kind == ItemKind::quest || def->id == rescue_beacon_item) return false;
+        // All Junk's: white junk only (never green or better, which ask
+        // first), and none a quest still wants (a collect step's hides).
+        if (haul != nullptr && (!salvage_junk(*def, it->grade) || quest_wants_item(client, def->id))) return false;
 
         const int lv = profession_level(config_.professions, client.professions, "salvaging");
         const double bonus =
             config_.professions ? perk_bonus(*config_.professions, client.professions, "salvaging", "yield") : 0.0;
         auto yield = book.salvage_yield(*def, lv, bonus);
         if (yield.materials.empty()) {
-            notify(client.entity, std::format("There's nothing in {} to salvage.", def->display_name));
-            return;
+            if (haul == nullptr) notify(client.entity, std::format("There's nothing in {} to salvage.", def->display_name));
+            return false;
         }
         const auto salvager = [&](std::string_view grant) {
             return config_.professions != nullptr && has_grant(*config_.professions, client.professions, "salvaging", grant);
@@ -486,7 +535,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         // 80, until 2026-12-22), as a Reclaimer's yield counts them.
         const double grade_x = it->grade >= ItemGrade::exceptional ? 2.0 : it->grade == ItemGrade::fine ? 1.5 : 1.0;
         const auto breakdown_xp = int64_t(std::llround(40.0 * double(1 + clamp_mark(it->mark)) * grade_x));
-        if (!store_->remove_item(item_id)) return;
+        if (!store_->remove_item(item_id)) return false;
         client.items.erase(it);
         for (const std::string& m : recovered) {
             if (config_.catalog->find(m) != nullptr) client.items.push_back(store_->grant_item({0, client.character, m}));
@@ -504,21 +553,31 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         client.crafting_sync_tick = 0;
         const XpSource xp_from(*this, "salvage");
         earn_profession_xp(client, "salvaging", floored ? xp_floor(breakdown_xp) : breakdown_xp);
-        std::string summary;
-        for (const MaterialStack& st : yield.materials) {
-            const ResourceDef* r = book.find_resource(st.resource_id);
-            if (!summary.empty()) summary += ", ";
-            summary += std::format("{}x {}", st.amount, r ? r->name : st.resource_id);
+        if (haul != nullptr) {
+            ++haul->salvaged;
+            haul->floored = haul->floored || floored;
+            for (const MaterialStack& st : yield.materials) add_material(haul->materials, st.resource_id, st.amount);
+            for (const std::string& m : recovered) {
+                if (const ItemDef* md = config_.catalog->find(m)) haul->modules.push_back(md->display_name);
+            }
+        } else {
+            std::string summary;
+            for (const MaterialStack& st : yield.materials) {
+                const ResourceDef* r = book.find_resource(st.resource_id);
+                if (!summary.empty()) summary += ", ";
+                summary += std::format("{}x {}", st.amount, r ? r->name : st.resource_id);
+            }
+            for (const std::string& m : recovered) {
+                if (const ItemDef* md = config_.catalog->find(m)) summary += ", and " + md->display_name;
+            }
+            notify(client.entity, std::format("Salvaged {} -> {}{}", def->display_name, summary,
+                                              floored ? " (your own craft or a vendor's: little experience)" : ""));
+            show_action(client, "salvage", 0, client.state.position);
         }
-        for (const std::string& m : recovered) {
-            if (const ItemDef* md = config_.catalog->find(m)) summary += ", and " + md->display_name;
-        }
-        notify(client.entity, std::format("Salvaged {} -> {}{}", def->display_name, summary,
-                                          floored ? " (your own craft or a vendor's: little experience)" : ""));
-        show_action(client, "salvage", 0, client.state.position);
         salvage_treasure(client);
         quest_event(client, "harvest", "salvage,item,salvaging");
     }
+    return true;
 }
 
 void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std::string& name, bool salvage) {

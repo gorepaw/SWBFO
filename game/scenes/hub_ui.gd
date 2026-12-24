@@ -115,6 +115,7 @@ signal dye_requested(item_id: int, dye: String)
 signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int, mark: int)
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
+signal junk_salvaged(item_ids: PackedInt64Array)  # the Salvage tab's "Salvage All Junk"
 signal augment_fit_requested(item_id: int, augment_id: int, socket: int)  # docs/AUGMENTS.md
 # A station's Gene Lab egg, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
@@ -384,6 +385,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		preset_saved.emit(pname, sid, rids, edefs, qpct, mark))
 	_workbench_screen.preset_deleted.connect(func(pname: String) -> void: preset_deleted.emit(pname))
 	_workbench_screen.item_salvaged.connect(func(iid: int) -> void: item_salvaged.emit(iid))
+	_workbench_screen.junk_salvaged.connect(func(ids: PackedInt64Array) -> void: junk_salvaged.emit(ids))
 	_workbench_screen.specialist_requested.connect(func(action: int, id: String, amount: int, iid: int, text: String) -> void:
 			specialist_requested.emit(action, id, amount, iid, text))
 	_workbench_screen.closed.connect(close_all_screens)

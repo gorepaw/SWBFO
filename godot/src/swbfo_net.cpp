@@ -2500,6 +2500,15 @@ void SwbfoClient::salvage_item(int64_t item_id) {
     }
 }
 
+void SwbfoClient::salvage_junk(const godot::PackedInt64Array& item_ids) {
+    if (client() == nullptr) return;
+    std::vector<uint64_t> ids;
+    for (int64_t i = 0; i < item_ids.size(); ++i) {
+        if (item_ids[i] > 0) ids.push_back(uint64_t(item_ids[i]));
+    }
+    client()->salvage_junk(std::move(ids));
+}
+
 void SwbfoClient::craft_item(const godot::String& schematic_id, const godot::PackedStringArray& resource_ids,
                            const godot::PackedInt64Array& enhancement_ids, int64_t exp_quality_pct,
                            int64_t batch_count, int64_t mark) {
@@ -4174,6 +4183,7 @@ void SwbfoClient::_bind_methods() {
                          DEFVAL(godot::String()));
     ClassDB::bind_method(D_METHOD("harvest_corpse", "corpse_entity"), &SwbfoClient::harvest_corpse);
     ClassDB::bind_method(D_METHOD("salvage_item", "item_id"), &SwbfoClient::salvage_item);
+    ClassDB::bind_method(D_METHOD("salvage_junk", "item_ids"), &SwbfoClient::salvage_junk);
     ClassDB::bind_method(D_METHOD("craft_item", "schematic_id", "resource_ids", "enhancement_ids", "exp_quality_pct", "batch_count", "mark"),
                          &SwbfoClient::craft_item, DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("dye_item", "item_id", "dye"), &SwbfoClient::dye_item);

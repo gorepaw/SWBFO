@@ -428,6 +428,7 @@ public:
     void gather_extract(const godot::String& category_name, const godot::String& resource_id = {});
     void harvest_corpse(int64_t corpse_entity);
     void salvage_item(int64_t item_id);
+    void salvage_junk(const godot::PackedInt64Array& item_ids);  // the Salvage tab's "Salvage All Junk"
     void craft_item(const godot::String& schematic_id, const godot::PackedStringArray& resource_ids,
                     const godot::PackedInt64Array& enhancement_ids, int64_t exp_quality_pct, int64_t batch_count,
                     int64_t mark = -1);

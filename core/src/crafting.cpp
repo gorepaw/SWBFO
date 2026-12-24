@@ -685,6 +685,13 @@ std::vector<SalvagePart> salvage_parts(const ItemDef& def) {
     }
 }
 
+bool salvage_junk(const ItemDef& def, ItemGrade instance_grade) {
+    if (def.kind != ItemKind::junk) return false;
+    const std::optional<ItemGrade> g = shown_grade(def, instance_grade);
+    if (g && *g > ItemGrade::flawed) return false;
+    return salvageable(def);
+}
+
 CraftingBook::SalvageResult CraftingBook::salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus) const {
     SalvageResult res;
     const std::vector<SalvagePart> parts = salvage_parts(def);
