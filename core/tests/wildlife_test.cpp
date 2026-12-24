@@ -1335,8 +1335,8 @@ void test_bandit_gives_up_a_far_target() {
 
 // A body stays while there's loot on it (bug report 231: bodies were hidden 45 s
 // after a kill, with the loot beam still up and its items not yet looted). The
-// respawn timer is still the limit: it comes on time and takes the body and any
-// loot left on it with it. Without loot, the body goes at 45 s as before.
+// respawn timer is still the limit: it comes on time and takes the body, the
+// loot left on it staying where it fell for its own 300 s. Without loot, the body goes at 45 s as before.
 void test_body_stays_while_loot_remains() {
     const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
     const World world(ground);
@@ -1399,11 +1399,14 @@ void test_body_stays_while_loot_remains() {
     run(48.0, false);
     CHECK(server.npc_info(thug)->life != Life::alive && !server.npc_info(thug)->hidden);
     CHECK(server.npc_has_loot(thug));
-    // The respawn comes on time and takes the body, loot and all, with it: no
-    // loot left standing (its beam, its window), none under the entity's id.
+    // The respawn comes on time and takes the body, not what's on it: the
+    // loot stays where it fell, a pile of its own (its own id, none the
+    // respawned outlaw's), still lootable, till its 300 s are up.
     run(140.0, false);
     CHECK(server.npc_info(thug)->life == Life::alive && !server.npc_info(thug)->hidden);
-    CHECK(!server.npc_has_loot(thug) && server.corpse_loot_count() == 0);
+    CHECK(!server.npc_has_loot(thug) && server.corpse_loot_count() == 1);
+    run(120.0, false);
+    CHECK(server.corpse_loot_count() == 0);
 
     // The loot gone first (looted empty, or its time up): the body goes at
     // its 45 s, not before its respawn.
