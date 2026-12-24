@@ -276,6 +276,15 @@ godot::Array SwbfoClient::get_vehicle_classes() const {
                                         : std::span<const core::VehicleClass>(world_vehicles_));
 }
 
+godot::PackedStringArray SwbfoClient::get_vehicle_labels() const {
+    godot::PackedStringArray out;
+    for (const core::VehicleClass& v :
+         client() ? client()->vehicle_classes() : std::span<const core::VehicleClass>(world_vehicles_)) {
+        out.push_back(godot::String::utf8(v.label.c_str()));
+    }
+    return out;
+}
+
 void SwbfoClient::set_bot(bool enabled) {
     if (!enabled) {
         bot_.reset();
@@ -533,7 +542,15 @@ godot::Array SwbfoClient::get_vendors() const {
     return out;
 }
 
-const core::Loadout& SwbfoClient::weapons_of(uint32_t entity) const {
+const std::vector<core::GameClient::Remote>* SwbfoClient::owners_once(
+    std::optional<std::vector<core::GameClient::Remote>>& made) const {
+    if (!shot_owners_once_ || !client()) return nullptr;
+    if (!made) made = client()->remotes();
+    return &*made;
+}
+
+const core::Loadout& SwbfoClient::weapons_of(uint32_t entity,
+                                             const std::vector<core::GameClient::Remote>* remotes) const {
     const auto classes = client() ? client()->vehicle_classes() : std::span<const core::VehicleClass>{};
     // Riding: the seat's guns (the driver's are the vehicle's own).
     const auto ridden = [&](const core::MoveState& state) -> const core::Loadout* {
@@ -547,7 +564,12 @@ const core::Loadout& SwbfoClient::weapons_of(uint32_t entity) const {
         return riding ? *riding : loadout();
     }
     if (client()) {
-        for (const auto& remote : client()->remotes()) {
+        std::vector<core::GameClient::Remote> made;
+        if (remotes == nullptr) {
+            made = client()->remotes();
+            remotes = &made;
+        }
+        for (const auto& remote : *remotes) {
             if (remote.id == entity) {
                 if (const core::Loadout* riding = ridden(remote.state)) {
                     return *riding;
@@ -3543,7 +3565,7 @@ godot::Dictionary SwbfoClient::build_presented() const {
 godot::Array SwbfoClient::get_bolts() const {
     godot::Array out;
     if (client()) {
-        const auto remotes = client()->remotes();
+        std::optional<std::vector<core::GameClient::Remote>> remotes;
         const std::vector<core::net::BoltState>& sent = client()->sent_bolts();
         const std::vector<core::net::BoltState> moved = client()->bolts(now());
         for (size_t index = 0; index < moved.size(); ++index) {
@@ -3572,18 +3594,9 @@ godot::Array SwbfoClient::get_bolts() const {
             entry["ghost"] = ghost_of(*client(), bolt.owner);  // a spectator's: faint and quiet (bug report 56)
             entry["position"] = to_godot(bolt.position);
             entry["velocity"] = to_godot(bolt.velocity);
-            int team = -1, loadout_index = 0;
-            for (const auto& remote : remotes) {
-                if (remote.id == bolt.owner) {
-                    team = remote.team;
-                    loadout_index = remote.loadout;
-                }
-            }
-            const core::Loadout* owner_def = &loadout_of(team, loadout_index);
-            if (bolt.owner == uint32_t(client()->entity_id())) {
-                owner_def = &loadout();  // own missiles and grenades
-            }
-            owner_def = &weapons_of(bolt.owner);  // a vehicle's guns, while it drives
+            // Its owner's guns now (own missiles and grenades: our own; a
+            // vehicle's, while it drives).
+            const core::Loadout* owner_def = &weapons_of(bolt.owner, owners_once(remotes));
             entry["kind"] = bolt.kind == core::Projectile::bolt      ? "bolt"
                             : bolt.kind == core::Projectile::missile ? "missile"
                             : bolt.kind == core::Projectile::saber   ? "saber"  // (thrown: J5c)
@@ -3743,7 +3756,7 @@ godot::Array SwbfoClient::get_perks() const {
 godot::Array SwbfoClient::take_explosions() {
     godot::Array out;
     if (client()) {
-        const auto remotes = client()->remotes();
+        std::optional<std::vector<core::GameClient::Remote>> remotes;
         for (const core::net::Explosion& e : client()->take_explosions()) {
             godot::Dictionary entry;
             entry["position"] = to_godot(e.position);
@@ -3765,18 +3778,7 @@ godot::Array SwbfoClient::take_explosions() {
                 out.push_back(entry);
                 continue;
             }
-            const core::Loadout* owner_def = &loadout();
-            if (e.owner != uint32_t(client()->entity_id())) {
-                int team = -1, loadout_index = 0;
-                for (const auto& remote : remotes) {
-                    if (remote.id == e.owner) {
-                        team = remote.team;
-                        loadout_index = remote.loadout;
-                    }
-                }
-                owner_def = &loadout_of(team, loadout_index);
-            }
-            owner_def = &weapons_of(e.owner);
+            const core::Loadout* owner_def = &weapons_of(e.owner, owners_once(remotes));
             const core::WeaponDef* weapon = core::weapon_in_slot(*owner_def, e.weapon);
             entry["effect"] = weapon ? godot::String::utf8(weapon->explosion_effect.c_str()) : godot::String();
             entry["sound"] = weapon && !weapon->explosion_sound.empty()
@@ -3793,7 +3795,7 @@ godot::Array SwbfoClient::take_explosions() {
 godot::Array SwbfoClient::take_impacts() {
     godot::Array out;
     if (client()) {
-        const auto remotes = client()->remotes();
+        std::optional<std::vector<core::GameClient::Remote>> remotes;
         for (const core::net::Impact& imp : client()->take_impacts()) {
             if (imp.weapon >= core::spit_weapon_base && imp.weapon < core::spit_weapon_base + core::max_spits) {
                 // A spit landing (its [spit]'s Hit, by index).
@@ -3805,18 +3807,7 @@ godot::Array SwbfoClient::take_impacts() {
                 out.push_back(entry);
                 continue;
             }
-            const core::Loadout* owner_def = &loadout();
-            if (imp.owner != uint32_t(client()->entity_id())) {
-                int team = -1, loadout_index = 0;
-                for (const auto& remote : remotes) {
-                    if (remote.id == imp.owner) {
-                        team = remote.team;
-                        loadout_index = remote.loadout;
-                    }
-                }
-                owner_def = &loadout_of(team, loadout_index);
-            }
-            owner_def = &weapons_of(imp.owner);
+            const core::Loadout* owner_def = &weapons_of(imp.owner, owners_once(remotes));
             const core::WeaponDef* weapon =
                 core::weapon_in_slot(*owner_def, uint8_t(imp.weapon & ~core::net::trap_shot_flag));
             godot::Dictionary entry;
@@ -4010,6 +4001,10 @@ void SwbfoClient::set_remote_cache(bool on) {
     remote_cache_.clear();
 }
 
+void SwbfoClient::set_shot_owners(bool on) {
+    shot_owners_once_ = on;
+}
+
 godot::Dictionary SwbfoClient::get_stats() const {
     godot::Dictionary out;
     if (client()) {
@@ -4114,6 +4109,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_battlefield", "path"), &SwbfoClient::set_battlefield);
     ClassDB::bind_method(D_METHOD("set_world_vehicles", "dir"), &SwbfoClient::set_world_vehicles);
     ClassDB::bind_method(D_METHOD("get_vehicle_classes"), &SwbfoClient::get_vehicle_classes);
+    ClassDB::bind_method(D_METHOD("get_vehicle_labels"), &SwbfoClient::get_vehicle_labels);
     ClassDB::bind_method(D_METHOD("set_bot", "enabled"), &SwbfoClient::set_bot);
     ClassDB::bind_method(D_METHOD("set_battlefield_dir", "path"), &SwbfoClient::set_battlefield_dir);
     ClassDB::bind_method(D_METHOD("set_join_token", "token"), &SwbfoClient::set_join_token);
@@ -4280,6 +4276,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_perks"), &SwbfoClient::get_perks);
     ClassDB::bind_method(D_METHOD("get_remotes"), &SwbfoClient::get_remotes);
     ClassDB::bind_method(D_METHOD("set_remote_cache", "on"), &SwbfoClient::set_remote_cache);
+    ClassDB::bind_method(D_METHOD("set_shot_owners", "on"), &SwbfoClient::set_shot_owners);
     ClassDB::bind_method(D_METHOD("get_looks"), &SwbfoClient::get_looks);
     ClassDB::bind_method(D_METHOD("get_stats"), &SwbfoClient::get_stats);
     ClassDB::bind_method(D_METHOD("get_ground_height", "x", "z", "below"), &SwbfoClient::get_ground_height,

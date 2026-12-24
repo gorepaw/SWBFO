@@ -40,6 +40,18 @@ static var people_skip := _on(&"people_skip")
 # Holograms (TeamTags: places', people's, a match's soldiers') in view past
 # 120 m worked out every 4th frame, staggered, not every frame.
 static var far_icons := _on(&"far_icons")
+# A city battle's bolts, hits and blasts each told their gun from one copy
+# of the client's people a call, not a copy each (SwbfoClient.set_shot_owners,
+# set from game_session each frame).
+static var shot_owners := _on(&"shot_owners")
+# The reticle naming a world vehicle by its class's label from a list of the
+# labels (SwbfoClient.get_vehicle_labels), not from every class built in full
+# each frame (battle_ui's _world_vehicle_candidates).
+static var vehicle_labels := _on(&"vehicle_labels")
+# Vehicles past 150 m having their effects (damage smoke, wakes, engine
+# glow) and engine sound worked out every 4th frame, staggered, not every
+# frame (vehicles.gd's update).
+static var far_vehicles := _on(&"far_vehicles")
 
 
 static func _on(switch: StringName) -> bool:
@@ -49,7 +61,8 @@ static func _on(switch: StringName) -> bool:
 # Every switch by name (perf_probe's A/B).
 static func names() -> Array[StringName]:
 	return [&"people_anim", &"people_shadow", &"screen_sync", &"far_gate",
-			&"room_shadow", &"item_lookup", &"aim_list", &"remote_cache", &"people_skip", &"far_icons"]
+			&"room_shadow", &"item_lookup", &"aim_list", &"remote_cache", &"people_skip", &"far_icons",
+			&"shot_owners", &"vehicle_labels", &"far_vehicles"]
 
 
 static func is_on(switch: StringName) -> bool:
@@ -64,6 +77,9 @@ static func is_on(switch: StringName) -> bool:
 		&"remote_cache": return remote_cache
 		&"people_skip": return people_skip
 		&"far_icons": return far_icons
+		&"shot_owners": return shot_owners
+		&"vehicle_labels": return vehicle_labels
+		&"far_vehicles": return far_vehicles
 	return false
 
 
@@ -79,3 +95,6 @@ static func set_on(switch: StringName, on: bool) -> void:
 		&"remote_cache": remote_cache = on
 		&"people_skip": people_skip = on
 		&"far_icons": far_icons = on
+		&"shot_owners": shot_owners = on
+		&"vehicle_labels": vehicle_labels = on
+		&"far_vehicles": far_vehicles = on

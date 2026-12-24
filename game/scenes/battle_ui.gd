@@ -12,6 +12,7 @@ const Bf2Art = preload("res://ui/bf2_art.gd")
 const CaptureDisplay = preload("res://ui/capture_display.gd")  # Battlefront's capture display (bug report 42)
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const Bf2Map = preload("res://rendering/bf2_map.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 const PostHologram = preload("res://rendering/post_hologram.gd")  # a post's insignia and cone
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const ScopeOverlay = preload("res://ui/scope_overlay.gd")
@@ -1657,7 +1658,14 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 func _world_vehicle_candidates(client: Object, vehicles: Array, own_side: int, from: Vector3, forward: Vector3,
 		out: Array) -> void:
 	var own_id := int(client.get_entity_id())
-	var classes: Array = client.get_vehicle_classes() if client.has_method("get_vehicle_classes") else []
+	# Their classes' labels only (PerfSwitches.vehicle_labels: every class's
+	# every field was built for them, each frame).
+	var labels := PackedStringArray()
+	if PerfSwitches.vehicle_labels and client.has_method("get_vehicle_labels"):
+		labels = client.get_vehicle_labels()
+	elif client.has_method("get_vehicle_classes"):
+		for cls: Dictionary in client.get_vehicle_classes():
+			labels.append(str(cls.get("label", "Vehicle")))
 	var people := {}
 	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
 		people[int(remote["id"])] = remote
@@ -1671,8 +1679,8 @@ func _world_vehicle_candidates(client: Object, vehicles: Array, own_side: int, f
 			continue
 		var cls_idx := int(v.get("vehicle", -1))
 		var label := "Vehicle"
-		if cls_idx >= 0 and cls_idx < classes.size():
-			label = str((classes[cls_idx] as Dictionary).get("label", label))
+		if cls_idx >= 0 and cls_idx < labels.size():
+			label = labels[cls_idx]
 		var who: Dictionary = people.get(driver, {})
 		if str(who.get("name", "")) != "":
 			label += "  (%s)" % str(who["name"])

@@ -34,6 +34,7 @@ extends RefCounted
 
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const GalaxiesShips = preload("res://rendering/galaxies_ships.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 
 const EASE := 12.0  # 1/s: how fast an empty vehicle's drawn place catches up
 const WALKING := 0.4  # m/s: a walker going slower is standing
@@ -66,6 +67,12 @@ const CONTRAIL_FAR := 300.0
 const CONTRAIL_KEYS: Array[String] = ["contrail0", "contrail1", "contrail2", "contrail3", "contrail4", "contrail5",
 		"contrail6", "contrail7", "contrail8", "contrail9", "contrail10", "contrail11"]
 const BOOST_SOUND_GAP := 0.4  # s: one of its boost sounds plays at most this often
+# A vehicle further than FAR_FROM m from the camera has its effects and
+# engine worked out every FAR_STRIDE-th frame, staggered, with the time
+# gone by since (PerfSwitches.far_vehicles); nearer, every frame.
+const FAR_FROM := 150.0
+const FAR_STRIDE := 4
+const LAID := &"laid"  # an entry's: its effects and engine worked out once
 # A flyer's takeoff clip, by its name: Battlefront II's "takeoff" (its
 # AnimationName bank's), as bf2tool export-vehicle names it, or by its hash
 # (as exports before it knew the name have it).
@@ -86,6 +93,7 @@ var looks: RefCounted        # the game's ActionLooks (null: none), for Galaxies
 var space := false           # a space battle: chunks drift, and nothing scorches
 var exploded := 0            # vehicles seen blown up so far
 var _dying: Array = []       # fallen, falling: {node, class, age, until, landed, velocity}
+var _frame := 0             # update()s so far (FAR_STRIDE's stagger)
 var _wrecks: Array = []      # turrets' wrecks left standing: Node3D
 var _wreck_templates := {}   # file -> Node3D (null: it failed)
 var _clock := 0.0
@@ -237,6 +245,7 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 	_view_known = camera != null
 	_view = camera.global_position if camera != null else Vector3.ZERO
 	_update_dying(delta)
+	_frame += 1
 	var seen := {}
 	for v: Dictionary in vehicles:
 		var id := int(v["id"])
@@ -312,9 +321,17 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 			_gait(entry, bool(v["alive"]), delta)  # Stage 12: a creature mount
 		_aim_turrets(entry, v, shown)
 		spin_wheels(entry, delta)
+		var step := float(entry.get("owed", 0.0)) + delta
+		if PerfSwitches.far_vehicles and _view_known and entry.has(LAID) \
+				and posmod(_frame + id, FAR_STRIDE) != 0 \
+				and node.global_position.distance_squared_to(_view) > FAR_FROM * FAR_FROM:
+			entry["owed"] = step  # (far off: its turn comes)
+			continue
+		entry["owed"] = 0.0
 		_update_effects(entry, v)
 		_update_sparks(entry, v)
-		_update_engine(entry, v, delta)
+		_update_engine(entry, v, step)
+		entry[LAID] = true
 	_update_cables(vehicles)
 	for id: int in _nodes.keys():
 		if not seen.has(id):

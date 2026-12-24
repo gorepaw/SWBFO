@@ -104,6 +104,10 @@ public:
     // builds every entry anew.
     godot::Array get_remotes() const;
     void set_remote_cache(bool on);
+    // get_bolts, take_impacts and take_explosions look each shot's owner up
+    // in one copy of the remotes a call (admin report 258: a city battle's
+    // every bolt, hit and blast copied every remote); off, one a shot.
+    void set_shot_owners(bool on);
     // Projectiles in flight: others' bolts, and everyone's missiles and grenades:
     // [{owner, weapon, kind ("bolt", "missile" or "grenade"), position, velocity,
     // color, length, width}] (the looks come from the firing character's weapon).
@@ -381,6 +385,10 @@ public:
     // The vehicle classes in play (the battlefield's in a match, else the
     // world's), as get_battlefield()["vehicles"] gives them.
     godot::Array get_vehicle_classes() const;
+    // Their labels, by class (get_vehicle_classes' "label"s without the
+    // rest: the reticle names a world vehicle by it each frame, admin report
+    // 258, and every class's every field was built for it).
+    godot::PackedStringArray get_vehicle_labels() const;
     godot::Array get_workbenches() const;
     godot::Dictionary get_bank() const;
     void service(int64_t action, const godot::String& id, int64_t amount, int64_t item_id);
@@ -490,8 +498,15 @@ private:
     // An entity's loadout, by team and loadout index.
     const core::Loadout& loadout_of(int team, int loadout) const;
     // What an entity fires with now: its vehicle's guns while it drives,
-    // else its loadout's.
-    const core::Loadout& weapons_of(uint32_t entity) const;
+    // else its loadout's. remotes: client()->remotes() if already made (a
+    // getter's, made once for all its bolts); null makes them anew.
+    const core::Loadout& weapons_of(uint32_t entity,
+                                    const std::vector<core::GameClient::Remote>* remotes = nullptr) const;
+    // The remotes for a getter's weapons_of calls: made at most once a call
+    // (set_shot_owners; off, null: each weapons_of call makes them anew).
+    const std::vector<core::GameClient::Remote>* owners_once(
+        std::optional<std::vector<core::GameClient::Remote>>& made) const;
+    bool shot_owners_once_ = true;
 
     std::chrono::steady_clock::time_point start_time_ = std::chrono::steady_clock::now();
     core::net::ImpairedLink::Settings impairment_;

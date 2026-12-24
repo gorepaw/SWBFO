@@ -634,6 +634,9 @@ func step_frame(delta: float) -> void:
 	if PerfSwitches.remote_cache != _remote_cache_on and _client.has_method("set_remote_cache"):
 		_remote_cache_on = PerfSwitches.remote_cache
 		_client.set_remote_cache(_remote_cache_on)
+	if PerfSwitches.shot_owners != _shot_owners_on and _client.has_method("set_shot_owners"):
+		_shot_owners_on = PerfSwitches.shot_owners
+		_client.set_shot_owners(_shot_owners_on)
 	if _bot != "conquest":
 		_client.set_aim_assist(_settings.aim_assist)
 		_client.set_input(_controls())
@@ -2761,6 +2764,7 @@ func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vec
 # 258: aim_list). Drawn last frame is what's on screen as we aim.
 var _drawn_remotes: Array = []
 var _remote_cache_on := true  # (the client's own default: PerfSwitches.remote_cache)
+var _shot_owners_on := true  # (the client's own default: PerfSwitches.shot_owners)
 
 
 func _aim_people() -> Array:
