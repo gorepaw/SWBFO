@@ -12,11 +12,16 @@
 # 4. with the resource scanner open (no slots, the companion small at the
 #    bottom, the scanner's panels low in the middle) it ends above the
 #    panels, and clear of the "Press E" bar over them, and of the companion.
+# 5. Admin request 259: an ability's channel (Track's scouting, a Seeker
+#    Probe's, Sample DNA's) holds you still as a harvest does, so its label
+#    is its ChannelName (else its Name) and the key that stops it, read from
+#    the shipped specialists.ini; drawn, it sits where the harvest's did.
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const AbilityBar = preload("res://ui/ability_bar.gd")
 const HubHud = preload("res://ui/hub_hud.gd")
+const SpecialistUI = preload("res://scenes/specialist_ui.gd")
 const SIZES := [Vector2(1920, 1080), Vector2(1600, 900), Vector2(1366, 768), Vector2(1280, 720), Vector2(1024, 768)]
 # The weapon panel at the bottom left (the screenshot of the report, at 16:9
 # and 4:3 alike): units from the screen's left, and from its top.
@@ -127,8 +132,60 @@ func _initialize() -> void:
 		bar.scanning = false
 		bar.cover_top = 0.0
 		checked += 1
+	# 5. The labels (SpecialistUI.channel_label), from the shipped abilities.
+	var abilities := _shipped_abilities()
+	var expect := {"rg_track": "Scouting (J to stop)", "bh_seeker_probe": "Launching seeker (J to stop)",
+			"bh_hvt_world": "Spotting (J to stop)", "bio_sample": "Sampling (J to stop)",
+			"harvest_body": "Harvesting (J to stop)", "salvage_body": "Salvaging (J to stop)",
+			"salvage_site": "Salvaging the wreck (J to stop)"}
+	for id: String in expect:
+		var got: String = SpecialistUI.channel_label(id, abilities, "J")
+		if got != expect[id]:
+			return _fail("label for %s: %s, not %s" % [id, got, expect[id]])
+	# (No ChannelName: its Name; no key bound: the name alone.)
+	if SpecialistUI.channel_label("x", {"x": {"name": "Odd Job"}}, "J") != "Odd Job (J to stop)":
+		return _fail("no ChannelName: not its Name")
+	if SpecialistUI.channel_label("rg_track", abilities, "") != "Scouting":
+		return _fail("no key bound: not the name alone")
+	# Drawn, Track's sits where the harvest's did, the same size.
+	var s: Vector2 = SIZES[0]
+	bar.size = s
+	hud.size = s
+	bar.channel = {"name": "Harvesting (J to stop)", "progress": 0.26, "left": 2.9}
+	await _redraw(bar, hud)
+	var harvest_rect: Rect2 = bar.channel_rect
+	bar.channel = {"name": SpecialistUI.channel_label("rg_track", abilities, "J"), "progress": 0.5, "left": 1.5}
+	await _redraw(bar, hud)
+	if not bar.channel_rect.has_area() or not bar.channel_rect.is_equal_approx(harvest_rect):
+		return _fail("Scouting's bar isn't where the harvest's is: %s, %s" % [bar.channel_rect, harvest_rect])
 	print("channel_bar_test: all passed (%d sizes)" % checked)
 	quit(0)
+
+
+# The abilities as the client has them (Id, Name, ChannelName): read from
+# game/professions/specialists.ini, as the extension's book is.
+func _shipped_abilities() -> Dictionary:
+	var out := {}
+	var text := FileAccess.get_file_as_string("res://professions/specialists.ini")
+	var current := {}
+	for raw: String in text.split("\n"):
+		var line := raw.strip_edges()
+		if line.begins_with("["):
+			current = {}
+			continue
+		var eq := line.find("=")
+		if eq < 0 or line.begins_with(";"):
+			continue
+		var key := line.substr(0, eq).strip_edges()
+		var value := line.substr(eq + 1).strip_edges()
+		if key == "Id":
+			current["id"] = value
+			out[value] = current
+		elif key == "Name":
+			current["name"] = value
+		elif key == "ChannelName":
+			current["channel_name"] = value
+	return out
 
 
 func _redraw(bar: Control, hud: Control) -> void:

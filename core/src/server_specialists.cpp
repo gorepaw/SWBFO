@@ -1093,7 +1093,8 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
             left = charges > 1 ? left + cooldown : cooldown;
             ++client.spec.revision;
             client.spec.sync_tick = 0;
-            quest_event(client, "ability", ability->profession + "," + ability->id);
+            // (A channel begun counts when its bar fills: finish_channel.)
+            if (client.spec.channel != ability->id) quest_event(client, "ability", ability->profession + "," + ability->id);
         }
         return;
     }
@@ -1201,6 +1202,20 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
     const int team = field_team(client);
     const uint32_t me = client.entity;
     const std::string& profession = a.profession;
+    // A task done standing still (admin request 259: Track, a Seeker Probe):
+    // it begins a channel, held still under a progress bar as a harvest is
+    // (held_channel), and its effect comes when the bar fills (finish_channel
+    // uses it again with no Channel). Sample DNA begins its own, below, once
+    // its creature's checked.
+    const auto begin_task_channel = [&]() {
+        client.spec.channel = a.id;
+        client.spec.channel_target = 0;
+        client.spec.channel_remaining = std::max(0.5, a.channel);
+        client.spec.channel_from = from;
+        ++client.spec.revision;
+        client.spec.sync_tick = 0;
+        return true;
+    };
 
     // Allies within `radius` of `center` (the user too).
     const auto allies_near = [&](Vec3 center, double radius) {
@@ -1751,6 +1766,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         notify(client.entity, "You begin to perform");
         return true;
     case AbilityEffect::track: {
+        if (a.channel > 0) return begin_task_channel();  // (scouting: the trails when it's done)
         int found = 0;
         std::vector<uint32_t> trails;
         for (const Npc& n : npcs_) {
@@ -1774,6 +1790,17 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         return true;
     }
     case AbilityEffect::seeker: {
+        if (a.channel > 0) {
+            // (Nothing to seek: refused now, not when the bar fills.)
+            const bool any = std::any_of(client.jobs.begin(), client.jobs.end(), [&](const Job& j) {
+                return j.target_entity != 0 && position_of(j.target_entity).has_value();
+            });
+            if (!any) {
+                notify(client.entity, "No marks to seek");
+                return false;
+            }
+            return begin_task_channel();
+        }
         int found = 0;
         std::vector<uint32_t> sought;
         for (Job& j : client.jobs) {
@@ -2223,6 +2250,24 @@ void GameServer::finish_channel(Client& client) {
     client.spec.channel.clear();
     ++client.spec.revision;
     client.spec.sync_tick = 0;
+    // A task's channel (Track, a Seeker Probe: admin request 259): its
+    // effect and its experience now the bar's full, as at once before;
+    // its quest step with them. (Still in the kit, and alive.)
+    if (a != nullptr && a->target != AbilityTarget::creature) {
+        if (client.life != Life::alive ||
+            std::find(client.spec.abilities.begin(), client.spec.abilities.end(), a->id) == client.spec.abilities.end()) {
+            return;
+        }
+        AbilityDef used = *a;
+        used.channel = 0;
+        const double potency = ability_potency(used, client.stats);
+        used.amount *= potency;
+        used.amount_far *= potency;
+        if (use_ability(client, used, target, client.state.position)) {
+            quest_event(client, "ability", a->profession + "," + a->id);
+        }
+        return;
+    }
     Npc* n = find_npc(target);
     if (a == nullptr || n == nullptr || n->hidden || n->look < 1 || size_t(n->look) > looks_.size()) {
         notify(client.entity, "It got away");
@@ -2244,6 +2289,7 @@ void GameServer::finish_channel(Client& client) {
         client.spec.dirty = true;
         notify(client.entity, std::format("DNA sample: {} (quality {})", tpl->name, int(std::round(s.quality * 100))));
         pay_sample(client, *n, *tpl);  // ((60 + 20 a tier) x 8 until 2026-12-22)
+        quest_event(client, "ability", a->profession + "," + a->id);  // (its quest step now: admin request 259)
         return;
     }
     // (Taming went, admin request 241: creatures come from eggs only.)
@@ -3655,8 +3701,10 @@ void GameServer::update_specialists(double dt) {
                 if (!salvage_channel(spec.channel)) {
                     const AbilityDef* a = config_.specialists ? config_.specialists->ability(spec.channel) : nullptr;
                     const Npc* n = find_npc(uint32_t(spec.channel_target));
-                    lost = a == nullptr || n == nullptr || n->hidden ||
-                           flat_distance(n->state.position, client.state.position) > a->range * 1.5 + 2;
+                    // (A task's channel, Track's, has no creature to lose: admin request 259.)
+                    lost = a == nullptr || (a->target == AbilityTarget::creature &&
+                                            (n == nullptr || n->hidden ||
+                                             flat_distance(n->state.position, client.state.position) > a->range * 1.5 + 2));
                 }
                 // (A salvage holds them still: only a blow that throws them off it, or a vehicle.)
                 if (flat_distance(client.state.position, spec.channel_from) > 1.0 || client.state.vehicle >= 0) {

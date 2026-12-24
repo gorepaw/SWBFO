@@ -2309,6 +2309,7 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         d["radius"] = a.radius;
         d["duration"] = a.duration;
         d["channel"] = a.channel;
+        d["channel_name"] = godot::String::utf8(a.channel_name.c_str());  // its progress bar's ("Scouting")
         d["force"] = a.force;  // the Force it spends (docs/JEDI.md, J5)
         d["force_rate"] = a.force_rate;
         d["hold"] = a.hold;

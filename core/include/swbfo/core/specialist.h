@@ -119,6 +119,12 @@ struct AbilityDef {
     double amount = 0;
     double delay = 0;      // seconds (a strike's)
     double channel = 0;    // seconds the user must stand still (sampling)
+    // A Channel's name on its progress bar ("Scouting"; empty: its Name).
+    // An ability with a Channel that isn't aimed at a creature (Track, a
+    // Seeker Probe) is a task done standing still: the channel first, held
+    // still as a harvest is, and its effect when the bar fills (admin
+    // request 259).
+    std::string channel_name;
     DamageType damage_type = DamageType::explosive;
     std::vector<StatModifier> modifiers;  // a buff's or a snare's
     bool match_only = false;
@@ -843,6 +849,10 @@ inline bool corpse_channel(std::string_view channel) { return channel == droid_c
 // held still the while, no moving, firing or using (held_still) until it's
 // done or the Cancel Action key.
 inline bool salvage_channel(std::string_view channel) { return channel == wreck_channel || corpse_channel(channel); }
+// Every channel holds its user still the same way (admin request 259): an
+// ability's (Track, a Seeker Probe, Sample DNA) as a salvage's. Moved off
+// it all the same (a blow, a vehicle), it's broken off.
+inline bool held_channel(std::string_view channel) { return !channel.empty(); }
 // Whether an NPC drawn by this look (a Galaxies template path, or a
 // Battlefront override) is a droid or a machine: its remains are
 // Salvaging's. A humanoid's aren't anyone's (its gear is its salvage, once

@@ -29,8 +29,8 @@ const DISMISS := 2
 const COMMAND := 3
 const CANCEL_ACTION := 26
 const MODE_NAMES := ["Following", "Attacking", "Guarding"]
-# The channels that hold you still (salvage_channel in specialist.h): their
-# progress bar's label (wreck_channel, droid_channel, creature_channel).
+# Salvaging's and harvesting's channels (salvage_channel in specialist.h):
+# their progress bar's label (wreck_channel, droid_channel, creature_channel).
 const HELD_CHANNELS := {"salvage_site": "Salvaging the wreck", "salvage_body": "Salvaging", "harvest_body": "Harvesting"}
 const ABILITY_KEYS := 10
 const DOUBLE_TAP := 0.35
@@ -406,12 +406,9 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 			_channel_seen = channel
 			_channel_total = maxf(0.1, float(_spec.get("channel_remaining", 1.0)))
 		_channel_left = left
-		# Salvaging and harvesting out in the world hold you still themselves
-		# (salvage_channel in specialist.h); a creature channel only lasts
-		# while you keep still.
-		var label := str((abilities.get(channel, {}) as Dictionary).get("name", channel)) + ": hold still"
-		if channel in HELD_CHANNELS:
-			label = "%s (%s to stop)" % [HELD_CHANNELS[channel], _key_name("cancel_action")]
+		# Every channel holds you still (held_channel in specialist.h): its
+		# name and the key that stops it (channel_label).
+		var label := channel_label(channel, abilities, _key_name("cancel_action"))
 		_bar.channel = {"name": label, "progress": 1.0 - left / _channel_total, "left": left}
 	else:
 		_channel_seen = ""
@@ -466,6 +463,20 @@ func _key_name(action: String) -> String:
 	if bound is int:
 		return OS.get_keycode_string(int(bound))
 	return str(bound) if bound != null else ""
+
+
+# A channel's progress bar label (admin request 259): every channel holds
+# you still, so each says the key that stops it. Salvaging and harvesting
+# are named here (HELD_CHANNELS); an ability's by its ChannelName
+# ("Scouting"), else its Name.
+static func channel_label(channel: String, abilities: Dictionary, stop_key: String) -> String:
+	var title := str(HELD_CHANNELS.get(channel, ""))
+	if title == "":
+		var ability: Dictionary = abilities.get(channel, {})
+		title = str(ability.get("channel_name", ""))
+		if title == "":
+			title = str(ability.get("name", channel))
+	return "%s (%s to stop)" % [title, stop_key] if stop_key != "" else title
 
 
 func _at_artisan_terminal(client: Object) -> bool:

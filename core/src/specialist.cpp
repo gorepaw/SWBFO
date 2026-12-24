@@ -295,6 +295,7 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             a.amount = s.number("Amount", 0);
             a.delay = std::max(0.0, s.number("Delay", 0));
             a.channel = std::max(0.0, s.number("Channel", 0));
+            a.channel_name = s.get("ChannelName").value_or("");
             a.damage_type = read_damage_type(s, "DamageType", a.damage_type, here);
             for (const auto& [key, value] : s.values) {
                 if (same(key, "Modifier")) a.modifiers.push_back(parse_stat_modifier(value, here));

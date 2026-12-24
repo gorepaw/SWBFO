@@ -2464,8 +2464,8 @@ void GameServer::step() {
             if (client.switching_to >= 0 && input.sequence >= client.switch_from_input) {
                 input = held_still(input);  // changing loadouts: no moving, firing or using
             }
-            if (client.life == Life::alive && salvage_channel(client.spec.channel)) {
-                input = held_still(input);  // salvaging out in the world: held there till it's done
+            if (client.life == Life::alive && held_channel(client.spec.channel)) {
+                input = held_still(input);  // a channel (a salvage, a harvest, a task's): held there till it's done
             }
             // Doors shut to them are walls to them (docs/HOUSING.md, Locked doors).
             refresh_locks(client);

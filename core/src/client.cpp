@@ -1442,8 +1442,8 @@ void GameClient::tick(double now) {
     if (switch_asked_) {
         input = held_still(input);
     }
-    // Salvaging out in the world: held there, as the server holds us (salvage_channel).
-    if (self_.life == Life::alive && salvage_channel(specialist_.channel)) {
+    // A channel (salvaging, harvesting, a task's: held_channel): held there, as the server holds us.
+    if (self_.life == Life::alive && held_channel(specialist_.channel)) {
         input = held_still(input);
     }
     previous_ = current_;

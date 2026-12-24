@@ -586,6 +586,15 @@ void GameServer::finish_corpse_harvest(Client& client, uint32_t corpse, bool sal
 }
 
 void GameServer::drop_channel(Client& client) {
+    // An ability's channel broken off (moved off it, a vehicle, dead, Cancel
+    // Action: admin request 259): nothing done, so its cooldown back.
+    if (!salvage_channel(client.spec.channel) && config_.specialists != nullptr) {
+        if (const AbilityDef* a = config_.specialists->ability(client.spec.channel)) {
+            if (const auto it = client.spec.cooldowns.find(a->id); it != client.spec.cooldowns.end()) {
+                it->second = std::max(0.0, it->second - ability_cooldown_for(*a, client.stats));
+            }
+        }
+    }
     if (corpse_channel(client.spec.channel)) {
         for (CorpseLoot& c : corpse_loots_) {
             if (c.npc_entity == client.spec.channel_target) c.harvested = false;

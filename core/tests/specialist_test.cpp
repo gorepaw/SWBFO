@@ -3782,6 +3782,200 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     CHECK(std::none_of(left.begin(), left.end(), [&](const ItemInstance& i) { return i.id == kit.id; }));
 }
 
+// Admin request 259 ("give ranger scouting ability ... immobilization and a
+// progress bar like harvesting and salvaging"): a Ranger's Track, a Bounty
+// Hunter's Seeker Probe and HVT Spotting (the world's) and a Bio-Engineer's
+// Sample DNA are channels, as a harvest is: held still under a progress bar
+// named for it, its pose shown while it lasts, broken off by being moved off
+// it or Cancel Action (its cooldown back), and its effect and experience
+// only when the bar fills. Their numbers are as they were.
+void test_task_channels(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    // The data: each a channel, its bar's name; Track's numbers unchanged.
+    for (const auto& [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"rg_track", "Scouting"}, {"bh_seeker_probe", "Launching seeker"}, {"bh_hvt_world", "Spotting"},
+             {"bio_sample", "Sampling"}}) {
+        const AbilityDef* a = book.ability(id);
+        CHECK(a != nullptr && a->channel > 0 && a->channel <= 3 && a->channel_name == name);
+    }
+    const AbilityDef* track = book.ability("rg_track");
+    CHECK(track && track->cooldown == 30 && track->radius == 250 && track->duration == 30 && track->channel == 3);
+    CHECK(held_channel("rg_track") && held_channel(creature_channel) && !held_channel(""));
+
+    Heightfield ground{401, 2.0, -400, -400, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const int64_t master = professions.xp_for_level(100);
+    const CharacterRecord rec = store.create("Scout", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{
+                                       {"ranger", master, 0}, {"bounty_hunter", master, 0}, {"bio_engineer", master, 0}});
+    for (const char* id : {"ranger", "bounty_hunter", "bio_engineer"}) store.set_extra(rec.id, std::string("trained:") + id, "100");
+    store.set_extra(rec.id, "perks:ranger", "rg_perk_tracking");
+    store.set_extra(rec.id, "perks:bounty_hunter", "bh_perk_seeker");
+    store.set_extra(rec.id, "perks:bio_engineer", "bio_perk_sampling");
+    ensure_starter_kit(store, rec.id);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_quests(&no_quests, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
+    server.set_looks({"object/mobile/shared_womp_rat.iff"});
+    // A bounty's mark, far off (alone: no guards).
+    std::vector<uint32_t> gang;
+    server.on_spawn_mark = [&](const std::string& name, Vec3, int, int) {
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        spec.max_health = 1000;
+        gang = {server.add_combat_npc(name, {150, 0, 150}, 0, 0, spec)};
+        return gang;
+    };
+    server.on_retire_mark = [&](const std::vector<uint32_t>& g) {
+        for (const uint32_t e : g) server.remove_npc(e);
+    };
+    // A womp rat, to track and to sample.
+    GameServer::NpcCombatSpec beast;
+    beast.actor_kind = 2;
+    beast.max_health = 135;
+    const uint32_t rat = server.add_combat_npc("Womp Rat", {3, 0, 0}, 0, 1, beast);
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Scout"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    const uint32_t me = client.entity_id();
+    const SpecialistState* spec = server.specialist_state(me);
+    CHECK(spec != nullptr);
+    if (spec == nullptr) return;
+    const auto use = [&](const char* id, uint32_t target) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::use_ability;
+        r.id = id;
+        r.target = target;
+        client.specialist_request(r);
+    };
+    const auto xp_of = [&](const char* id) {
+        const auto* p = server.professions_of(me);
+        return p ? profession_xp(*p, id) : 0;
+    };
+    const auto marked = [&](uint32_t e, uint8_t kind) {
+        for (const net::FieldMark& m : server.field_state_for(me).marks) {
+            if (m.entity == e && m.kind == kind) return true;
+        }
+        return false;
+    };
+    const auto posing = [&](const std::string& action) {  // its pose, under way
+        for (const net::FieldAction& f : server.field_state_for(me).actions) {
+            if (f.entity == me && f.action == action) return f.ongoing;
+        }
+        return false;
+    };
+    const auto cooldown = [&](const char* id) {
+        const auto it = spec->cooldowns.find(id);
+        return it == spec->cooldowns.end() ? 0.0 : it->second;
+    };
+    const auto flat_distance = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+    const auto here = [&] { return server.state_of(me)->position; };
+    const auto notice = [&] { return client.player_status().notice; };
+
+    // Track: a channel, held still under the bar, scouting's pose the while;
+    // no trails and no experience yet.
+    const int64_t ranger_xp = xp_of("ranger");
+    const Vec3 start = here();
+    use("rg_track", 0);
+    run(0.5);
+    CHECK(spec->channel == "rg_track" && client.specialist().channel == "rg_track");
+    CHECK(posing("rg_track"));
+    GameClient::Controls go;
+    go.forward = 1;
+    go.sprint = true;
+    client.set_input(go);
+    run(1.0);
+    CHECK(flat_distance(here(), start) < 0.5 && spec->channel == "rg_track");
+    CHECK(!marked(rat, net::FieldMark::tracked) && xp_of("ranger") == ranger_xp);
+    client.set_input({});
+    run(0.2);
+    // Moved off it (a blow's shove): broken off, nothing found, its cooldown back.
+    MoveState shoved = *server.state_of(me);
+    shoved.position.z += 3;
+    server.set_state(me, shoved);
+    run(0.3);
+    CHECK(spec->channel.empty() && notice() == "Interrupted");
+    run(3.0);
+    CHECK(!marked(rat, net::FieldMark::tracked) && xp_of("ranger") == ranger_xp);
+    CHECK(cooldown("rg_track") < 1e-6);
+    // Again, kept still to the end: the trails, the experience, the cooldown.
+    use("rg_track", 0);
+    run(2.5);
+    CHECK(spec->channel == "rg_track" && !marked(rat, net::FieldMark::tracked) && xp_of("ranger") == ranger_xp);
+    run(1.0);
+    CHECK(spec->channel.empty() && client.specialist().channel.empty());
+    CHECK(marked(rat, net::FieldMark::tracked) && notice() == "You pick up 1 trail(s)");
+    CHECK(xp_of("ranger") > ranger_xp);
+    CHECK(cooldown("rg_track") > 20);
+    // Free to move again.
+    const Vec3 done_at = here();
+    client.set_input(go);
+    run(1.0);
+    client.set_input({});
+    CHECK(flat_distance(here(), done_at) > 2);
+    shoved = *server.state_of(me);
+    shoved.position = {1, 0, 2};  // (back beside the rat)
+    server.set_state(me, shoved);
+    run(0.5);
+
+    // Sample DNA: held still the same way now, and Cancel Action ends it with
+    // no sample and its cooldown back; kept still, the sample.
+    use("bio_sample", rat);
+    run(0.5);
+    CHECK(spec->channel == "bio_sample" && posing("bio_sample"));
+    const Vec3 sampling_at = here();
+    client.set_input(go);
+    run(1.0);
+    client.set_input({});
+    CHECK(flat_distance(here(), sampling_at) < 0.5 && spec->channel == "bio_sample");
+    net::SpecialistRequest cancel;
+    cancel.action = net::SpecialistRequest::cancel_action;
+    client.specialist_request(cancel);
+    run(0.3);
+    CHECK(spec->channel.empty() && spec->samples.empty() && cooldown("bio_sample") < 1e-6);
+    use("bio_sample", rat);
+    run(3.5);
+    CHECK(spec->channel.empty() && spec->samples.size() == 1);
+
+    // Seeker Probe: nothing to seek, refused at once (no channel); with a
+    // mark, a channel, and the mark shown (and its experience) when it's done.
+    use("bh_seeker_probe", 0);
+    run(0.3);
+    CHECK(spec->channel.empty() && notice() == "No marks to seek");
+    client.use_mission_terminal(0);
+    run(0.5);
+    const std::vector<Job> offers = server.job_offers_of(me);
+    const auto bounty = std::find_if(offers.begin(), offers.end(), [](const Job& j) { return j.kind == JobKind::npc_mark; });
+    CHECK(bounty != offers.end());
+    if (bounty == offers.end()) return;
+    client.accept_quest(job_quest_id(bounty->id));
+    run(0.5);
+    CHECK(gang.size() == 1 && server.jobs_of(me).size() == 1 && server.jobs_of(me)[0].target_entity == gang[0]);
+    const int64_t hunter_xp = xp_of("bounty_hunter");
+    use("bh_seeker_probe", 0);
+    run(1.0);
+    CHECK(spec->channel == "bh_seeker_probe" && posing("bh_seeker_probe") && xp_of("bounty_hunter") == hunter_xp);
+    run(1.5);
+    CHECK(spec->channel.empty() && !gang.empty() && marked(gang[0], net::FieldMark::bounty));
+    CHECK(xp_of("bounty_hunter") > hunter_xp && cooldown("bh_seeker_probe") > 20);
+}
+
 // An Entertainer's terminal gigs play only for safe audiences (bug report
 // 182: a gig for Feinu, a quest escort held by a camp of swoopers out on the
 // palace road). Quest people count only inside a town's bounds, never one a
@@ -6159,6 +6353,7 @@ int main() {
     test_marked_for_death(book, professions, catalog);
     test_smuggler(book, professions, catalog);
     test_ranger(book, professions, catalog);
+    test_task_channels(book, professions, catalog);
     test_merchant(book, professions, catalog);
     test_trade_xp(catalog);
     test_mount_training(book, professions, catalog);
