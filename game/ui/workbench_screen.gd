@@ -548,8 +548,6 @@ func _enhancement_items() -> Array:
 
 func _paint() -> void:
 	_rebuild_lookups()
-	if _search_edit != null:
-		_search_edit.visible = false  # (shown again by the Workbench tab's own painting)
 	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	# Low enough that the title above it stays on screen (its top was at -12),
 	# with tighter margins inside so the body keeps its 470 units.
@@ -569,6 +567,11 @@ func _paint() -> void:
 	button(Rect2(box.end.x - 108 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
 	y += 34 * u
 
+	# The search shows on the Workbench tab only. It mustn't be hidden and shown
+	# again on every repaint (the snapshot refresh redraws constantly): a hidden
+	# control drops its focus, so clicking into it never held (bug report 243).
+	if _search_edit != null and _tab != "workbench":
+		_search_edit.visible = false
 	var body := Rect2(x, y, box.size.x - 32 * u, box.end.y - y - 12 * u)
 	match _tab:
 		"workbench":
