@@ -126,6 +126,9 @@ var _drag_active := false
 var _mouse_pos := Vector2.ZERO
 var _hover_inst: Dictionary = {}
 var _slot_rects: Array = []    # [{rect, slot, is_app, item_id}] (item_id: what's in it, 0 for nothing)
+## The socket diamonds last painted, on item list rows and gear slots (bug report 271):
+## [{kind "row"|"slot", id, area (its row or slot), rects, flags, text_end (x its text ends at)}]
+var socket_marks: Array = []
 var _filtered: Array = []
 var _def_by_id: Dictionary = {}
 var _hidden_slots: PackedStringArray = []  # worn, but not shown on this species
@@ -790,6 +793,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _paint() -> void:
+	socket_marks.clear()
 	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.6)))
 	var box := centered(920, 540, Vector2(0, 8))
 	text("gamefont_large", "GEAR & LOADOUTS", Vector2(size.x * 0.5, box.position.y - 38 * u), "Center", ACCENT)
@@ -916,15 +920,22 @@ func _paint_paperdoll(box: Rect2) -> void:
 		var eq_inst := _inst_by_id(eq_id)
 		var eq_name := "(Empty)"
 		var eq_color := DIM
+		var eq_flags: Array = []  # (its sockets, as diamonds: gear only, a look has none)
 		if not eq_inst.is_empty():
 			var edef: Dictionary = _def_by_id.get(str(eq_inst.get("def_id", "")), {})
 			# (Clothing cut for this species shows where the rest doesn't.)
 			hidden = hidden and not (edef.get("species", PackedStringArray()) as PackedStringArray).has(species)
 			eq_name = ItemTooltip.item_name(edef, eq_inst)
 			eq_color = ItemTooltip.name_color(edef, eq_inst)  # its quality's, as in the list
+			if not is_app:
+				eq_flags = ItemTooltip.socket_flags(store, eq_inst)
 		var slot_name := s_lbl + (" (not shown)" if hidden else "")
 		# Within the slot (and clear of its [x]): a long name with a Mk is cut short.
 		var name_w := col_w - (32.0 if eq_id > 0 else 12.0) * u
+		var pip_px := 7.0 * u
+		var pips_w := ItemTooltip.socket_pips_width(eq_flags.size(), pip_px, u)
+		if pips_w > 0.0:
+			name_w -= pips_w + 4.0 * u  # (the diamonds sit between the name and its [x])
 		if is_app:
 			# Its two rows centred in the slot (slots shrink when there are many).
 			var pad := maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
@@ -937,6 +948,11 @@ func _paint_paperdoll(box: Rect2) -> void:
 			var line := fit_text("gamefont_tiny", eq_name if filled else slot_name, name_w)
 			var line_y: float = sy + (slot_h - art.line_height("gamefont_tiny", u)) * 0.5
 			text("gamefont_tiny", line, Vector2(sx + 6 * u, line_y), "Left", eq_color if filled else DIM)
+		if pips_w > 0.0:
+			var pip_at := Vector2(r.end.x - 24.0 * u - pips_w, sy + (slot_h - pip_px) * 0.5)
+			socket_marks.append({"kind": "slot", "id": eq_id, "area": r, "flags": eq_flags,
+					"rects": ItemTooltip.draw_socket_pips(self, pip_at, eq_flags, pip_px),
+					"text_end": sx + 6 * u + art.text_width("gamefont_tiny", fit_text("gamefont_tiny", eq_name, name_w), u)})
 		if eq_id > 0:
 			var clear_y := sy + maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)  # beside the slot's name
 			if not is_app:
@@ -1289,6 +1305,17 @@ func _paint_inventory(box: Rect2) -> void:
 			sub_txt = "%s%s %s" % [ItemTooltip.slot_label(str(def.get("slot", ""))),
 					" | " + grade_label if grade_label != "" else "", used_in]
 		text("gamefont_tiny", sub_txt, Vector2(x + 8 * u, ry + 20 * u), "Left", DIM)
+		# Its augment sockets, a diamond each at the row's right end on the name's line
+		# (solid: an augment fitted; outline: empty): bug report 271.
+		var row_flags := ItemTooltip.socket_flags(store, inst)
+		if not row_flags.is_empty():
+			var row_px := 9.0 * u
+			var row_pips_w := ItemTooltip.socket_pips_width(row_flags.size(), row_px, u)
+			var row_at := Vector2(r.end.x - 10.0 * u - row_pips_w,
+					ry + 5.0 * u + (art.line_height("gamefont_small", u) - row_px) * 0.5)
+			socket_marks.append({"kind": "row", "id": iid, "area": r, "flags": row_flags,
+					"rects": ItemTooltip.draw_socket_pips(self, row_at, row_flags, row_px),
+					"text_end": x + 8 * u + art.text_width("gamefont_small", ItemTooltip.item_name(def, inst), u)})
 
 	var foot_y := box.end.y - 36 * u
 	# The footer's buttons run left to right from x, each after the last: Destroy

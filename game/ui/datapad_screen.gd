@@ -23,6 +23,7 @@
 extends "res://ui/bf2_screen.gd"
 
 const ItemGrade = preload("res://ui/item_grade.gd")
+const ItemTooltip = preload("res://ui/item_tooltip.gd")
 const MARK_NUMERALS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 # The Mk XP bar, as the professions screen's XP bars (docs/COMPANIONS.md, 8); greyed while its owner's level holds the Mk back.
 const BAR_BACK := Color(0.08, 0.1, 0.14, 0.9)
@@ -530,18 +531,13 @@ func _slots_width(n: int, px: float) -> float:
 # enhancement fitted) solid, empty an outline (bug report 252).
 func _paint_slots(c: Dictionary, at: Vector2, px: float) -> void:
 	var fitted: PackedStringArray = c.get("augments", PackedStringArray())
+	var flags: Array = []
 	for s in clampi(int(c.get("sockets", 0)), 0, 3):
-		var r := Rect2(at.x + s * (px + 3.0 * u), at.y, px, px)
-		var mid := r.get_center()
-		var diamond := PackedVector2Array([mid + Vector2(0, -px * 0.5), mid + Vector2(px * 0.5, 0), mid + Vector2(0, px * 0.5),
-				mid + Vector2(-px * 0.5, 0)])
-		var filled := s < fitted.size() and str(fitted[s]) != ""
-		if filled:
-			draw_colored_polygon(diamond, ui(ACCENT))
-		else:
-			diamond.append(diamond[0])
-			draw_polyline(diamond, ui(DIM), maxf(1.0, u * 0.8))
-		painted_marks.append({"kind": "slot", "rect": r, "filled": filled})
+		flags.append(s < fitted.size() and str(fitted[s]) != "")
+	# (The same diamonds gear's sockets show: ItemTooltip.draw_socket_pips.)
+	var rects := ItemTooltip.draw_socket_pips(self, at, flags, px)
+	for s in rects.size():
+		painted_marks.append({"kind": "slot", "rect": rects[s], "filled": flags[s]})
 
 
 # Fits augment item `iid` into the picked socket of the companion shown; over

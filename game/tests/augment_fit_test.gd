@@ -124,9 +124,9 @@ func _check_text() -> String:
 	var drop := {"def_id": "wp_rifle_e11", "grade": 1, "mark": 0, "color_json": ItemTooltip.sockets_json(2)}
 	var seen := false
 	for line: Dictionary in ItemTooltip.build_lines(CATALOG[2], drop, StubStore.new()):
-		seen = seen or str(line.get("text", "")) == "Augments: empty, empty"
+		seen = seen or str(line.get("text", "")) == "Augment Sockets: 0/2"
 	if not seen:
-		return "a dropped rifle with 2 sockets (%s): its tooltip doesn't say \"Augments: empty, empty\"" % drop["color_json"]
+		return "a dropped rifle with 2 sockets (%s): its tooltip doesn't say \"Augment Sockets: 0/2\"" % drop["color_json"]
 	var note := ItemTooltip.socket_note(StubStore.new(), LISTING)
 	if note != "2 sockets, 1 filled":
 		return "socket_note for a listing with 2 sockets, 1 filled: \"%s\"" % note

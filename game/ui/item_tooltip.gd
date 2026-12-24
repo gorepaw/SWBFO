@@ -49,6 +49,75 @@ static func socket_text(names: PackedStringArray, sockets: int, label := "Augmen
 	return label + ": " + ", ".join(parts)
 
 
+## Gear's sockets as the tooltip lists them (bug report 271): a heading that
+## always gives the count, "Augment Sockets: 1/2" (filled/total), then each
+## fitted augment on its own line ("- Heat Sink"). A Sabacc card's say "Emblem
+## Slots". `names` fill the sockets in order; none for 0 sockets (the tooltip
+## leaves out what an item doesn't have).
+static func socket_lines(names: PackedStringArray, sockets: int, heading := "Augment Sockets") -> Array:
+	var out: Array = []
+	if sockets <= 0:
+		return out
+	var fitted := PackedStringArray()
+	for i in sockets:
+		if i < names.size() and names[i] != "":
+			fitted.append(names[i])
+	out.append("%s: %d/%d" % [heading, fitted.size(), sockets])
+	for n in fitted:
+		out.append("- " + n)
+	return out
+
+
+## An item's sockets as symbols want them: one bool a socket, true where an
+## augment is fitted ([] for none, or with no store to ask). The same reading
+## as socket_note's: the instance's sockets from the store, its "mods" filling
+## them in order.
+static func socket_flags(store: Object, inst: Dictionary) -> Array:
+	var cj := str(inst.get("color_json", "{}"))
+	# (Nearly every row has neither: no store call, no parse.)
+	if store == null or not store.has_method("item_sockets") or not (cj.contains("sockets") or cj.contains("mods")):
+		return []
+	var n := clampi(int(store.item_sockets(str(inst.get("def_id", "")), cj)), 0, 3)
+	var flags: Array = []
+	if n <= 0:
+		return flags
+	var filled := 0
+	var d: Variant = JSON.parse_string(cj)
+	if d is Dictionary:
+		var mods := str((d as Dictionary).get("mods", ""))
+		filled = mini(n, 0 if mods == "" else mods.split(",").size())
+	for i in n:
+		flags.append(i < filled)
+	return flags
+
+
+## The width `flags`' symbols take at `px` pixels each (draw_socket_pips).
+static func socket_pips_width(count: int, px: float, u: float) -> float:
+	var k := clampi(count, 0, 3)
+	return 0.0 if k == 0 else k * (px + 3.0 * u) - 3.0 * u
+
+
+## A diamond per socket from `at` (its top left): solid where `flags` say an
+## augment is fitted, an outline where it's empty; as the datapad's
+## Enhancement Slots and a Sabacc card's emblem slots. `screen` is the
+## Bf2Screen being painted. Returns each one's rect.
+static func draw_socket_pips(screen: Control, at: Vector2, flags: Array, px: float) -> Array[Rect2]:
+	var rects: Array[Rect2] = []
+	var u: float = screen.u
+	for s in clampi(flags.size(), 0, 3):
+		var r := Rect2(at.x + s * (px + 3.0 * u), at.y, px, px)
+		var mid := r.get_center()
+		var diamond := PackedVector2Array([mid + Vector2(0, -px * 0.5), mid + Vector2(px * 0.5, 0),
+				mid + Vector2(0, px * 0.5), mid + Vector2(-px * 0.5, 0)])
+		if bool(flags[s]):
+			screen.draw_colored_polygon(diamond, screen.ui(Bf2Screen.ACCENT))
+		else:
+			diamond.append(diamond[0])
+			screen.draw_polyline(diamond, screen.ui(Bf2Screen.DIM), maxf(1.0, u * 0.8))
+		rects.append(r)
+	return rects
+
+
 # A slot's name for the player: the "secondary" slot is the Tactical slot.
 static func slot_label(slot: String) -> String:
 	if slot == "secondary":
@@ -386,8 +455,8 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 	var sockets := int(stats.get("sockets", 0))
 	if sockets > 0:
 		# Gear's augment sockets, filled in order (docs/AUGMENTS.md); a card's emblems.
-		lines.append({"text": socket_text(modules, sockets, "Emblems" if kind == "sabacc_card" else "Augments"),
-				"color": Bf2Screen.ACCENT})
+		for sl: String in socket_lines(modules, sockets, "Emblem Slots" if kind == "sabacc_card" else "Augment Sockets"):
+			lines.append({"text": sl, "color": Bf2Screen.ACCENT})
 	elif not modules.is_empty():
 		lines.append({"text": "Modules: " + ", ".join(modules), "color": Bf2Screen.ACCENT})
 

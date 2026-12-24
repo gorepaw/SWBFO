@@ -46,7 +46,7 @@ A crafted weapon, armor piece or Deflector Shield rolls 0 to 3 sockets, separate
 
 - **Formula:** with m = 1 + 9 × focus, at least 1 socket = 16% × m^0.5, at least 2 = 6% × m^0.85, at least 3 = 1% × m^1.3. The odds follow the focus percentage, not the materials paid, so Focused Experimentation makes them cheaper (3 sockets 3.6x per material at full focus).
 - **Not by level or materials:** sockets are focus and luck only. Level already gates the Mk, and materials already move the grade.
-- **On the item:** `color_json` "sockets" (1-3). The tooltip shows each socket, filled or empty ("Augments: Heat Sink, Precision Barrel, empty").
+- **On the item:** `color_json` "sockets" (1-3). The tooltip always gives the count, filled over total ("Augment Sockets: 2/3"), then each fitted augment on its own line; none for an item with no sockets. Inventory rows and worn gear slots show a small diamond per socket (solid: fitted, outline: empty), as the datapad does for a companion's Enhancement Slots (bug report 271).
 - **The workbench** shows the socket odds under the grade odds, for the focus set.
 
 ### 2. Augments
