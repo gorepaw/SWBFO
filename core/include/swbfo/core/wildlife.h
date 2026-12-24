@@ -64,6 +64,11 @@ struct CreatureArchetype {
     int tier = 1;
     int level = 1;  // its combat level (Level; else tier_level(Tier))
     CreatureBehavior behavior = CreatureBehavior::passive;
+    // Pack (bug report 244): when one is hit, or goes for someone, its pack
+    // mates near it join in (WorldPopulation::alert_pack), as Galaxies' PACK
+    // and HERD creatures did: most kinds, SWGEmu's mobiles say. Pack = no: it
+    // fights alone (a durni, a nightspider). A passive kind flees alone either way.
+    bool pack = true;
     double health = 120;
     double walk_speed = 2.6;
     double run_speed = 6.0;
@@ -178,6 +183,13 @@ void scale_troops_to_planet(std::vector<BanditArchetype>& troops,
 // the quest's Level written in (the Legacy's foes, the Galaxies levels of
 // docs/LEGACY.md). A lair's or camp's mission suits its members' levels.
 inline int tier_level(int tier) { return 1 + 3 * (tier - 1); }
+
+// A pack's reach (bug report 244): one of a pack turning on someone calls
+// its mates within this of it, and they theirs, so a group standing together
+// comes as one (a shot from out past their AggroRadius too). Its mates are
+// its lair's, and out of doors its kind's from a lair beside it (within twice
+// this of the one that called).
+inline constexpr double pack_assist_radius = 30.0;
 
 // Open-world creature tuning (2026-12-07 playtest: early creatures' bites too
 // soft). A creature's bite is its type's Damage times creature_bite_factor(level):
@@ -429,6 +441,9 @@ private:
     const BanditArchetype* find_bandit_type(const std::string& id, size_t& out_index) const;
     Loadout build_bandit_loadout(const BanditArchetype& arch) const;
     void update_creatures(double now);
+    // creatures_[first], of a pack, has turned on `target`: its pack mates
+    // near it (pack_assist_radius), and theirs near them, go for `target` too.
+    void alert_pack(size_t first, uint32_t target);
     // The level a creature fights at: its kind's, or a quarry's own (CreatureMob::level).
     int creature_level(const CreatureMob& mob) const;
     // How far its bite reaches: its kind's AttackRange, more by what its body

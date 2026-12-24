@@ -290,6 +290,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             a.tier = std::max(1, int(s.number("Tier", 1)));
             a.level = std::clamp(int(s.number("Level", tier_level(a.tier))), 1, 100);
             a.behavior = parse_behavior(s.get("Behavior").value_or("passive"));
+            a.pack = !same_ci(s.get("Pack").value_or("yes"), "no");
             a.health = std::max(10.0, s.number("Health", 120));
             a.walk_speed = std::max(0.5, s.number("WalkSpeed", 2.6));
             a.run_speed = std::max(a.walk_speed, s.number("RunSpeed", 6.0));
@@ -1087,6 +1088,59 @@ void WorldPopulation::update_lairs(double now) {
     }
 }
 
+// Bug report 244: rockmites, a pack, were picked off one at a time; only a
+// herd's mates within 25 m ever joined in, and only when one was hit. Now a
+// pack's do (CreatureArchetype::pack), hit or going for someone, and theirs
+// near them, so the whole of a group standing together comes.
+void WorldPopulation::alert_pack(size_t first, uint32_t target) {
+    const CreatureMob& lead = creatures_[first];
+    const auto lead_info = server_.npc_info(lead.entity);
+    if (!lead_info || target == 0) return;
+    const Vec3 from = lead_info->state.position;
+    const LairState& own = lair_states_[lead.lair];
+    // Who may come: awake, alive, home (not going back), not already in a
+    // fight, of a pack that fights (a passive kind flees alone). Its own
+    // lair's, and its kind's from lairs beside it, out of doors (indoors, a
+    // room's lair stays its own).
+    std::vector<std::pair<size_t, Vec3>> mates;
+    for (size_t li = 0; li < lair_states_.size(); ++li) {
+        const LairState& lair = lair_states_[li];
+        if (!lair.awake) continue;
+        const bool same_lair = li == lead.lair;
+        if (!same_lair && (own.floor || lair.floor ||
+                           horiz_dist(lair.center, from) > lair.radius + 2.0 * pack_assist_radius)) {
+            continue;
+        }
+        for (const size_t i : lair.mobs) {
+            const CreatureMob& m = creatures_[i];
+            if (i == first || m.dormant || m.gone || m.dead_since >= 0 || m.returning || m.target != 0) continue;
+            if (!same_lair && m.archetype != lead.archetype) continue;
+            const CreatureArchetype& kind = spawns_.creatures[m.archetype];
+            if (!kind.pack || kind.behavior == CreatureBehavior::passive) continue;
+            const auto info = server_.npc_info(m.entity);
+            if (!info || info->life != Life::alive) continue;
+            if (!same_lair && horiz_dist(info->state.position, from) > 2.0 * pack_assist_radius) continue;
+            mates.push_back({i, info->state.position});
+        }
+    }
+    // Outward from the one that called: each that comes calls those near it.
+    std::vector<Vec3> callers{from};
+    while (!callers.empty() && !mates.empty()) {
+        const Vec3 at = callers.back();
+        callers.pop_back();
+        for (size_t k = 0; k < mates.size();) {
+            if (horiz_dist(mates[k].second, at) <= pack_assist_radius) {
+                creatures_[mates[k].first].target = target;
+                callers.push_back(mates[k].second);
+                mates[k] = mates.back();
+                mates.pop_back();
+            } else {
+                ++k;
+            }
+        }
+    }
+}
+
 void WorldPopulation::update_creatures(double now) {
     const double dt = std::clamp(now - last_update_, 0.0, 0.25);
 
@@ -1182,17 +1236,8 @@ void WorldPopulation::update_creatures(double now) {
                 mob.target = info->last_attacker;
             } else {
                 mob.target = info->last_attacker;
-                if (arch.behavior == CreatureBehavior::herd) {
-                    // Alert same-lair herd mates within 25 m
-                    for (CreatureMob& mate : creatures_) {
-                        if (mate.lair == mob.lair && mate.entity != mob.entity && !mate.returning && mate.target == 0) {
-                            if (const auto mi = server_.npc_info(mate.entity);
-                                mi && mi->life == Life::alive && horiz_dist(mi->state.position, pos) <= 25.0) {
-                                mate.target = info->last_attacker;
-                            }
-                        }
-                    }
-                }
+                // Its pack comes too, however far off the shot came from.
+                if (arch.pack) alert_pack(idx, info->last_attacker);
             }
         }
         // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.
@@ -1263,6 +1308,7 @@ void WorldPopulation::update_creatures(double now) {
                     mob.target = p.entity;
                 }
             }
+            if (mob.target != 0 && arch.pack) alert_pack(idx, mob.target);
         }
 
         // Combat chase & melee

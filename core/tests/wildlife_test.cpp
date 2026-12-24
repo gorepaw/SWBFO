@@ -57,6 +57,10 @@ void test_load_tatooine_spawns() {
     // Each with its lair's look (a Galaxies lair object of its own, or a generic one).
     for (const CreatureArchetype& c : spawns.creatures) {
         CHECK(c.lair_template.starts_with("object/tangible/lair/") && c.lair_template != default_lair_template);
+        // Packs (bug report 244): kreetles and womp rats run in them, a
+        // worrt and a cannibal dewback alone (Pack = no).
+        if (c.id == "kreetle" || c.id == "womp_rat") CHECK(c.pack);
+        if (c.id == "worrt" || c.id == "cannibal_dewback") CHECK(!c.pack);
     }
     // Mos Eisley's 21 lairs and 8 camps, the other towns' (Stage 13), and the
     // landmarks' (game/hubs/landmarks/tatooine.ini): the Krayt Graveyard's 4
@@ -1418,6 +1422,199 @@ void test_body_stays_while_loot_remains() {
     CHECK(server.npc_info(thug)->hidden && server.npc_info(thug)->life != Life::alive);
 }
 
+// Bug report 244: rockmites, red-chevroned, were picked off one at a time
+// from range; only a herd's mates ever joined in. A pack's mates come when
+// one is shot from out past their AggroRadius, and theirs near them, but not
+// its kind's lair 90 m off (past pack_assist_radius).
+void test_pack_pulls_from_range() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    CreatureArchetype mite;
+    mite.id = "rockmite";
+    mite.name = "Rockmite";
+    mite.template_path = "object/mobile/shared_rock_mite.iff";
+    mite.behavior = CreatureBehavior::territorial;  // (it notices from 12 m at most)
+    mite.health = 5000;                             // (it lives through the shots)
+    mite.damage = 0.5;
+    mite.radius = 1.0;
+    mite.height = 1.2;
+    mite.walk_speed = 0.6;  // (it barely wanders: the shots find it)
+    mite.aggro_radius = 14;
+    mite.leash_radius = 120;
+    CHECK(mite.pack);  // (packs by default)
+    spawns.creatures.push_back(mite);
+    // Four 40 m off (up to 10 m from their middle), and one of their kind 98 m off. No
+    // dens: a den hit calls its lair as it is, and isn't what's tested.
+    spawns.lairs.push_back({"rockmite", {0, 0, -40}, 20.0, 4, std::nullopt, false});
+    spawns.lairs.push_back({"rockmite", {90, 0, -40}, 2.0, 1, std::nullopt, false});
+    std::map<std::string, uint16_t> looks{{mite.template_path, uint8_t(1)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    CHECK(pop.creature_count() == 5);
+
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hunter";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    auto step_sim = [&](double secs, auto&& fn) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            fn();
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    step_sim(0.6, [] {});
+    CHECK(client.spawned());
+    const std::vector<uint32_t> ids = pop.mob_entities();
+    const Vec3 me = server.state_of(client.entity_id())->position;
+    for (const uint32_t id : ids) {
+        CHECK(hdist(server.npc_info(id)->state.position, me) > 20.0);  // (all out past 12 m)
+    }
+
+    // Shots at the first, from 40 m, till one hits it.
+    step_sim(1.0, [&] {
+        const auto lead = server.npc_info(ids[0]);
+        const auto pst = server.state_of(client.entity_id());
+        GameClient::Controls ctrl;
+        if (lead && pst && lead->last_damaged_tick == 0) {
+            const Vec3 d = (lead->state.position + Vec3{0, 0.6, 0}) - (pst->position + Vec3{0, 1.6, 0});
+            ctrl.yaw = float(std::atan2(-d.x, -d.z));
+            ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+            ctrl.fire = true;
+        }
+        client.set_input(ctrl);
+    });
+    client.set_input({});
+    CHECK(server.npc_info(ids[0])->health < server.npc_info(ids[0])->max_health);
+    step_sim(8.0, [] {});
+    // The four came, those not hit too (a bolt already on its way when the
+    // first was hit may find one of them, no more); the one 98 m off stayed home.
+    int unhit = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        const auto info = server.npc_info(ids[i]);
+        CHECK(hdist(info->state.position, me) < 10.0);
+        if (i > 0 && info->health == info->max_health) ++unhit;
+    }
+    CHECK(unhit >= 2);
+    CHECK(hdist(server.npc_info(ids[4])->state.position, me) > 60.0);
+    std::printf("pack pulls from range: mates %.1f, %.1f, %.1f m off, the far one %.1f\n",
+                hdist(server.npc_info(ids[1])->state.position, me), hdist(server.npc_info(ids[2])->state.position, me),
+                hdist(server.npc_info(ids[3])->state.position, me), hdist(server.npc_info(ids[4])->state.position, me));
+}
+
+// Bug report 244: a kind with Pack = no (a durni: SWGEmu's give it neither
+// PACK nor HERD) fights alone, shot or not; and an aggressive kind goes for
+// whoever comes within its AggroRadius.
+void test_lone_creatures_and_aggro_on_approach() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    CreatureArchetype durni;
+    durni.id = "durni";
+    durni.name = "Durni";
+    durni.template_path = "object/mobile/shared_durni.iff";
+    durni.behavior = CreatureBehavior::territorial;
+    durni.pack = false;
+    durni.health = 5000;
+    durni.damage = 0.5;
+    durni.radius = 1.0;
+    durni.height = 1.2;
+    durni.walk_speed = 0.6;
+    durni.aggro_radius = 14;
+    durni.leash_radius = 120;
+    spawns.creatures.push_back(durni);
+    CreatureArchetype rat;
+    rat.id = "womp_rat";
+    rat.name = "Womp Rat";
+    rat.template_path = "object/mobile/shared_womp_rat.iff";
+    rat.behavior = CreatureBehavior::aggressive;
+    rat.health = 5000;
+    rat.damage = 18;  // (as test_creature_behaviors_leash_and_respawn's: its bites show)
+    rat.aggro_radius = 16;
+    rat.leash_radius = 60;
+    spawns.creatures.push_back(rat);
+    spawns.lairs.push_back({"durni", {0, 0, -40}, 10.0, 3, std::nullopt, false});
+    spawns.lairs.push_back({"womp_rat", {0, 0, 120}, 1.0, 1, std::nullopt, false});
+    std::map<std::string, uint16_t> looks{{durni.template_path, uint8_t(1)}, {rat.template_path, uint8_t(2)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    CHECK(pop.creature_count() == 4);
+
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hunter";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    auto step_sim = [&](double secs, auto&& fn) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            fn();
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    step_sim(0.6, [] {});
+    CHECK(client.spawned());
+    const std::vector<uint32_t> ids = pop.mob_entities();
+    const Vec3 me = server.state_of(client.entity_id())->position;
+
+    // The first durni shot from 40 m: it comes, the other two stay home.
+    step_sim(1.0, [&] {
+        const auto lead = server.npc_info(ids[0]);
+        const auto pst = server.state_of(client.entity_id());
+        GameClient::Controls ctrl;
+        if (lead && pst && lead->last_damaged_tick == 0) {
+            const Vec3 d = (lead->state.position + Vec3{0, 0.6, 0}) - (pst->position + Vec3{0, 1.6, 0});
+            ctrl.yaw = float(std::atan2(-d.x, -d.z));
+            ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+            ctrl.fire = true;
+        }
+        client.set_input(ctrl);
+    });
+    client.set_input({});
+    CHECK(server.npc_info(ids[0])->health < server.npc_info(ids[0])->max_health);
+    step_sim(8.0, [] {});
+    CHECK(hdist(server.npc_info(ids[0])->state.position, me) < 10.0);
+    CHECK(hdist(server.npc_info(ids[1])->state.position, me) > 20.0);
+    CHECK(hdist(server.npc_info(ids[2])->state.position, me) > 20.0);
+
+    // The womp rat, 120 m off, leaves her be; 10 m from it, it's on her.
+    const uint32_t rat_id = ids[3];
+    step_sim(1.0, [] {});
+    CHECK(hdist(server.npc_info(rat_id)->state.position, me) > 100.0);
+    MoveState near = *server.state_of(client.entity_id());
+    near.position = server.npc_info(rat_id)->state.position + Vec3{0, 0, -10};
+    near.velocity = {};
+    server.set_state(client.entity_id(), near);
+    const double hp = server.health_of(client.entity_id());
+    step_sim(4.0, [] {});
+    CHECK(hdist(server.npc_info(rat_id)->state.position, server.state_of(client.entity_id())->position) < 4.0);
+    CHECK(server.health_of(client.entity_id()) < hp);
+}
+
 int main() {
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
@@ -1434,5 +1631,7 @@ int main() {
     test_encounter_wards();
     test_encounter_parsing();
     test_bandit_gives_up_a_far_target();
+    test_pack_pulls_from_range();
+    test_lone_creatures_and_aggro_on_approach();
     return swbfo::test::finish("wildlife_test");
 }
