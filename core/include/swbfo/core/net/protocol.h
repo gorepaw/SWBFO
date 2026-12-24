@@ -454,6 +454,7 @@ struct EntityState {
     bool full_state = true;
 
     bool alive() const { return life == Life::alive; }
+    friend bool operator==(const EntityState&, const EntityState&) = default;
 };
 
 // A hash of an entity's rarely changing strings (name, appearance, weapon

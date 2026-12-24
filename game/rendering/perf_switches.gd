@@ -24,6 +24,22 @@ static var far_gate := _on(&"far_gate")
 # A building's rooms casting the sun's shadow only near it (from outside,
 # its shell's shadow is theirs): SwgCity.gate_far.
 static var room_shadow := _on(&"room_shadow")
+# Round 2 (2026-12-24):
+# The catalog's items by id built once a catalog, not on every call (hub_ui's
+# _catalog_lookup: it was built again each time, twice a screen sync).
+static var item_lookup := _on(&"item_lookup")
+# The reticle's line stopped on people as drawn this frame, not on a list
+# of them built again before the client steps (game_session's _aim_people).
+static var aim_list := _on(&"aim_list")
+# The client's people handed out as last built while nothing about them
+# changed (SwbfoClient.set_remote_cache, set from here each frame).
+static var remote_cache := _on(&"remote_cache")
+# A townsperson or creature standing as it stood last frame (the same
+# state from the client) not posed again (game_session's _update_person).
+static var people_skip := _on(&"people_skip")
+# Holograms (TeamTags: places', people's, a match's soldiers') in view past
+# 120 m worked out every 4th frame, staggered, not every frame.
+static var far_icons := _on(&"far_icons")
 
 
 static func _on(switch: StringName) -> bool:
@@ -33,7 +49,7 @@ static func _on(switch: StringName) -> bool:
 # Every switch by name (perf_probe's A/B).
 static func names() -> Array[StringName]:
 	return [&"people_anim", &"people_shadow", &"screen_sync", &"far_gate",
-			&"room_shadow"]
+			&"room_shadow", &"item_lookup", &"aim_list", &"remote_cache", &"people_skip", &"far_icons"]
 
 
 static func is_on(switch: StringName) -> bool:
@@ -43,6 +59,11 @@ static func is_on(switch: StringName) -> bool:
 		&"screen_sync": return screen_sync
 		&"far_gate": return far_gate
 		&"room_shadow": return room_shadow
+		&"item_lookup": return item_lookup
+		&"aim_list": return aim_list
+		&"remote_cache": return remote_cache
+		&"people_skip": return people_skip
+		&"far_icons": return far_icons
 	return false
 
 
@@ -53,3 +74,8 @@ static func set_on(switch: StringName, on: bool) -> void:
 		&"screen_sync": screen_sync = on
 		&"far_gate": far_gate = on
 		&"room_shadow": room_shadow = on
+		&"item_lookup": item_lookup = on
+		&"aim_list": aim_list = on
+		&"remote_cache": remote_cache = on
+		&"people_skip": people_skip = on
+		&"far_icons": far_icons = on

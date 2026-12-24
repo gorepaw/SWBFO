@@ -7,6 +7,7 @@
 #include <mutex>
 #include <thread>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <string>
@@ -97,7 +98,12 @@ public:
     // handed out read-only till the next; off, each call builds its own.
     void set_getter_cache(bool on);
     // Other characters: [{id, position, velocity, yaw, ..., health, alive, life, team, ...}].
+    // Each one's entry is read-only, and the same Dictionary as last time
+    // while nothing about them changed (admin report 258: a town's hundreds
+    // built anew every frame, most of them standing still); off, every call
+    // builds every entry anew.
     godot::Array get_remotes() const;
+    void set_remote_cache(bool on);
     // Projectiles in flight: others' bolts, and everyone's missiles and grenades:
     // [{owner, weapon, kind ("bolt", "missile" or "grenade"), position, velocity,
     // color, length, width}] (the looks come from the firing character's weapon).
@@ -511,6 +517,23 @@ private:
         godot::Dictionary value;
     };
     mutable OwnCache presented_cache_, status_cache_, field_cache_, match_cache_;
+    // get_remotes' entries as last built, by entity (set_remote_cache): kept
+    // while the remote's state and spectating are the same, for the same
+    // session, generation and loadouts (remotes_epoch_).
+    struct RemoteEntry {
+        core::net::EntityState state;
+        bool ghost = false;
+        uint64_t pass = 0;
+        godot::Dictionary value;
+    };
+    mutable std::unordered_map<uint32_t, RemoteEntry> remote_cache_;
+    mutable const void* remote_cache_session_ = nullptr;
+    mutable int remote_cache_generation_ = -1;
+    mutable uint64_t remote_cache_epoch_ = ~uint64_t(0);
+    mutable uint64_t remote_cache_pass_ = 0;
+    uint64_t remotes_epoch_ = 0;  // what an entry's weapon fields read changed: set_loadout(), set_battlefield()
+    bool remote_cache_on_ = true;
+    godot::Dictionary build_remote(const core::GameClient::Remote& remote, bool ghost) const;
     uint64_t step_ = 0;  // what they say may have changed since: update(), set_input(), set_loadout()...
     bool getter_cache_ = true;
     godot::Dictionary from_cache(OwnCache& cache, godot::Dictionary (SwbfoClient::*build)() const) const;

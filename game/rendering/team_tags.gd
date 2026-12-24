@@ -31,6 +31,7 @@ extends RefCounted
 
 const PlaceSymbols = preload("res://rendering/place_symbols.gd")
 const OverheadStack = preload("res://rendering/overhead_stack.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 
 const HEIGHT := 2.25           # m over a soldier's feet (with nothing drawn to measure)
 const SIZE_PER_METER := 0.018  # its width, per meter away, so it reads at range
@@ -201,6 +202,16 @@ var _upright := {}    # id -> true: tags held straight up over what they're on (
 var _order: Array = []
 var _next := 0
 var _time := 0.0
+# An icon in view past FAR_STEP_FROM is worked out (its color, flicker, size
+# and turn) every FAR_STRIDE-th frame, staggered by its id, its fade by the
+# time since: at that range it's MAX_SIZE wide, a dozen pixels, and only its
+# flicker and sway are a few frames late (admin report 258: far_icons; a
+# town's hundred all worked out every frame).
+const FAR_STEP_FROM := 120.0  # m
+const FAR_STRIDE := 4
+const LAID := &"laid"  # a tag's: worked out in full since anything it's shown with changed (show, set_vitals)
+var _frame := 0
+var _last_zoom := 1.0
 # m past which an icon isn't drawn (0: at any distance, a battlefield's): the
 # world's, from where one is a pixel or so across.
 var max_distance := 0.0
@@ -237,6 +248,9 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 		tag["blocked"] = false
 		_tags[id] = tag
 		_order.append(id)
+	if tag.get("friend") != friend or tag.get("alive") != alive or tag.get("tint") != tint \
+			or tag.get("scale") != scale or tag.get("outline") != outline or tag.get("max_width") != max_width:
+		tag.erase(LAID)  # (worked out again at once, far or not: far_icons)
 	tag["friend"] = friend
 	tag["alive"] = alive
 	tag["tint"] = tint
@@ -262,6 +276,8 @@ func show_upright(id: int, model: Node3D, side: String, friend: bool, alive: boo
 	var tag: Dictionary = _tags.get(id, {})
 	if tag.is_empty():
 		return
+	if tag.get("max_size") != max_size:
+		tag.erase(LAID)
 	tag["max_size"] = max_size
 	if not _upright.has(id):
 		_upright[id] = true
@@ -287,6 +303,8 @@ func set_vitals(id: int, health: float, shield: float) -> void:
 		if health < 0.0 and shield < 0.0:
 			return
 		_add_vitals(tag)
+	if tag.get("health") != health or tag.get("shield") != shield:
+		tag.erase(LAID)
 	tag["health"] = health
 	tag["shield"] = shield
 
@@ -393,11 +411,27 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 	# world, so they stay the size on screen they are zoomed out. The game
 	# puts its unzoomed field of view on the camera (UNZOOMED_FOV).
 	var zoom := zoom_of(camera)
+	_frame += 1
+	var far_step := FAR_STEP_FROM * FAR_STEP_FROM
+	var steady_zoom := zoom == _last_zoom  # (a scope raised or lowered: every one sized again at once)
+	_last_zoom = zoom
 	for id: int in _tags:
 		var tag: Dictionary = _tags[id]
 		var pivot: Node3D = tag["pivot"]
 		var parent := pivot.get_parent() as Node3D
-		pivot.visible = bool(tag["alive"]) and parent != null and parent.visible
+		var shown := bool(tag["alive"]) and parent != null and parent.visible
+		var step := delta
+		if PerfSwitches.far_icons and shown and pivot.visible and steady_zoom and tag.has(LAID):
+			var off := pivot.global_position - eye
+			var off_squared := off.length_squared()
+			if off_squared > far_step and off_squared <= far and off.dot(ahead) >= sqrt(off_squared) * cos_view:
+				var owed := float(tag.get("owed", 0.0)) + delta
+				if posmod(_frame + id, FAR_STRIDE) != 0:
+					tag["owed"] = owed
+					continue  # (as it was)
+				tag["owed"] = 0.0
+				step = owed
+		pivot.visible = shown
 		if not pivot.visible:
 			continue
 		var from_eye := pivot.global_position - eye
@@ -407,7 +441,7 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 			continue
 		if away_squared > 1.0 and from_eye.dot(ahead) < sqrt(away_squared) * cos_view:
 			continue  # out of view: as it was (it's looked at again the frame it comes in)
-		tag["seen"] = move_toward(float(tag["seen"]), 0.0 if tag["blocked"] else 1.0, FADE * delta)
+		tag["seen"] = move_toward(float(tag["seen"]), 0.0 if tag["blocked"] else 1.0, FADE * step)
 		var seen := float(tag["seen"])
 		var color: Color
 		var alpha: float
@@ -470,6 +504,7 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		if ring_up != null and ring_up.visible:
 			drawn = maxf(drawn, maxf(_width(tag), float(tag.get("tall", 1.0))) * SHIELD_RING * size / _width(tag))
 		pivot.set_meta(OverheadStack.HEIGHT_META, drawn)
+		tag[LAID] = true
 
 
 # Whether something really stands between the camera and an icon. Far off,

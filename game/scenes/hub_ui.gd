@@ -1923,11 +1923,30 @@ func _garb_worn(inv: Array, lo: Dictionary) -> PackedStringArray:
 
 
 func _item_def(def_id: String) -> Dictionary:
-	if _catalog_by_id.size() != _catalog.size():
-		_catalog_by_id.clear()
-		for d: Dictionary in _catalog:
-			_catalog_by_id[str(d.get("id", ""))] = d
-	return _catalog_by_id.get(def_id, {})
+	return _catalog_lookup().get(def_id, {})
+
+
+# The catalog's entries by id (_catalog_by_id), built again only for another
+# catalog (admin report 258: item_lookup). It was built again whenever its
+# size wasn't the catalog's, and a catalog with an id twice never matches:
+# the whole catalog, thousands of items, went into it on every call, twice
+# a sync (_garb_worn).
+var _catalog_by_id_of: Array = []
+var _catalog_by_id_size := -1
+
+
+func _catalog_lookup() -> Dictionary:
+	if PerfSwitches.item_lookup:
+		if is_same(_catalog, _catalog_by_id_of) and _catalog.size() == _catalog_by_id_size:
+			return _catalog_by_id
+	elif _catalog_by_id.size() == _catalog.size():
+		return _catalog_by_id
+	_catalog_by_id_of = _catalog
+	_catalog_by_id_size = _catalog.size()
+	_catalog_by_id.clear()
+	for d: Dictionary in _catalog:
+		_catalog_by_id[str(d.get("id", ""))] = d
+	return _catalog_by_id
 
 
 # The nearest of the people quests name, within talking reach.
@@ -3774,13 +3793,10 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 
 # The grade color of a corpse's best item (white if it holds nothing graded).
 func _corpse_loot_color(c: Dictionary) -> Color:
-	if _catalog_by_id.size() != _catalog.size():
-		_catalog_by_id.clear()
-		for d: Dictionary in _catalog:
-			_catalog_by_id[str(d.get("id", ""))] = d
+	var by_id := _catalog_lookup()
 	var best := -1
 	for item: Dictionary in c.get("items", []):
-		best = maxi(best, ItemGrade.shown(_catalog_by_id.get(str(item.get("def_id", "")), {}), item))
+		best = maxi(best, ItemGrade.shown(by_id.get(str(item.get("def_id", "")), {}), item))
 	return ItemGrade.color_of(best)
 
 

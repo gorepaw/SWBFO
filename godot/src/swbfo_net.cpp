@@ -242,6 +242,7 @@ const core::Loadout& SwbfoClient::loadout_of(int team, int index) const {
 
 godot::Error SwbfoClient::set_battlefield(const godot::String& path) {
     ++step_;
+    ++remotes_epoch_;
     return load_battlefield_file(battlefield_, path);
 }
 
@@ -3397,6 +3398,7 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
 
 godot::Error SwbfoClient::set_loadout(const godot::String& path) {
     ++step_;
+    ++remotes_epoch_;
     return load_loadout_file(loadout_, path);
 }
 
@@ -3942,33 +3944,70 @@ godot::PackedStringArray SwbfoClient::get_looks() const {
     return out;
 }
 
+godot::Dictionary SwbfoClient::build_remote(const core::GameClient::Remote& remote, bool ghost) const {
+    godot::Dictionary entry = to_dictionary(remote.state);
+    entry["id"] = int64_t(remote.id);
+    describe(entry, remote);
+    // What it's holding: its weapon's model and how it's held.
+    const core::WeaponDef* held =
+        core::weapon_in_slot(loadout_of(remote.team, remote.loadout), remote.state.combat.weapon);
+    entry["weapon_model"] = !remote.weapon_model.empty()
+                                ? godot::String::utf8(remote.weapon_model.c_str())
+                                : godot::String::utf8(held ? held->model.c_str() : "");
+    entry["anim_set"] = !remote.anim_set.empty()
+                            ? godot::String::utf8(remote.anim_set.c_str())
+                            : godot::String::utf8(held ? held->anim_set.c_str() : "rifle");
+    describe_combo(entry, !remote.combo.empty() || !remote.anim_set.empty() ? remote.combo
+                          : held ? held->combo : std::string(),
+                   remote.state.combat);
+    entry["ghost"] = ghost;  // a city battle's spectator (bug report 56)
+    // Its lightsaber's blade colour (its weapon look's, else its team loadout's).
+    entry["saber"] = godot::String::utf8(!remote.saber.empty() || !remote.anim_set.empty() ? remote.saber.c_str()
+                                         : held ? held->saber_color.c_str() : "");
+    return entry;
+}
+
 godot::Array SwbfoClient::get_remotes() const {
     godot::Array out;
-    if (client()) {
-        for (const core::GameClient::Remote& remote : client()->remotes()) {
-            godot::Dictionary entry = to_dictionary(remote.state);
-            entry["id"] = int64_t(remote.id);
-            describe(entry, remote);
-            // What it's holding: its weapon's model and how it's held.
-            const core::WeaponDef* held =
-                core::weapon_in_slot(loadout_of(remote.team, remote.loadout), remote.state.combat.weapon);
-            entry["weapon_model"] = !remote.weapon_model.empty()
-                                        ? godot::String::utf8(remote.weapon_model.c_str())
-                                        : godot::String::utf8(held ? held->model.c_str() : "");
-            entry["anim_set"] = !remote.anim_set.empty()
-                                    ? godot::String::utf8(remote.anim_set.c_str())
-                                    : godot::String::utf8(held ? held->anim_set.c_str() : "rifle");
-            describe_combo(entry, !remote.combo.empty() || !remote.anim_set.empty() ? remote.combo
-                                  : held ? held->combo : std::string(),
-                           remote.state.combat);
-            entry["ghost"] = ghost_of(*client(), remote.id);  // a city battle's spectator (bug report 56)
-            // Its lightsaber's blade colour (its weapon look's, else its team loadout's).
-            entry["saber"] = godot::String::utf8(!remote.saber.empty() || !remote.anim_set.empty() ? remote.saber.c_str()
-                                                 : held ? held->saber_color.c_str() : "");
-            out.push_back(entry);
-        }
+    if (!client()) {
+        return out;
     }
+    if (!remote_cache_on_) {
+        remote_cache_.clear();
+        for (const core::GameClient::Remote& remote : client()->remotes()) {
+            out.push_back(build_remote(remote, ghost_of(*client(), remote.id)));
+        }
+        return out;
+    }
+    // Another session, world or set of loadouts: every entry built again.
+    if (remote_cache_session_ != session_.get() || remote_cache_generation_ != session_->generation() ||
+        remote_cache_epoch_ != remotes_epoch_) {
+        remote_cache_.clear();
+        remote_cache_session_ = session_.get();
+        remote_cache_generation_ = session_->generation();
+        remote_cache_epoch_ = remotes_epoch_;
+    }
+    const uint64_t pass = ++remote_cache_pass_;
+    for (const core::GameClient::Remote& remote : client()->remotes()) {
+        const bool ghost = ghost_of(*client(), remote.id);
+        RemoteEntry& entry = remote_cache_[remote.id];
+        if (entry.pass == 0 || entry.ghost != ghost || !(entry.state == remote)) {
+            entry.value = build_remote(remote, ghost);
+            entry.value.make_read_only();  // (shared with the last call's callers: duplicate() to change one)
+            entry.state = remote;
+            entry.ghost = ghost;
+        }
+        entry.pass = pass;
+        out.push_back(entry.value);
+    }
+    // (Those gone since: forgotten.)
+    std::erase_if(remote_cache_, [pass](const auto& kept) { return kept.second.pass != pass; });
     return out;
+}
+
+void SwbfoClient::set_remote_cache(bool on) {
+    remote_cache_on_ = on;
+    remote_cache_.clear();
 }
 
 godot::Dictionary SwbfoClient::get_stats() const {
@@ -4240,6 +4279,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_getter_cache", "on"), &SwbfoClient::set_getter_cache);
     ClassDB::bind_method(D_METHOD("get_perks"), &SwbfoClient::get_perks);
     ClassDB::bind_method(D_METHOD("get_remotes"), &SwbfoClient::get_remotes);
+    ClassDB::bind_method(D_METHOD("set_remote_cache", "on"), &SwbfoClient::set_remote_cache);
     ClassDB::bind_method(D_METHOD("get_looks"), &SwbfoClient::get_looks);
     ClassDB::bind_method(D_METHOD("get_stats"), &SwbfoClient::get_stats);
     ClassDB::bind_method(D_METHOD("get_ground_height", "x", "z", "below"), &SwbfoClient::get_ground_height,

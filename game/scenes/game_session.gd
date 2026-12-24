@@ -631,6 +631,9 @@ func step_frame(delta: float) -> void:
 				_loading_screen.visible = false
 	if _server != null:
 		_server.update()
+	if PerfSwitches.remote_cache != _remote_cache_on and _client.has_method("set_remote_cache"):
+		_remote_cache_on = PerfSwitches.remote_cache
+		_client.set_remote_cache(_remote_cache_on)
 	if _bot != "conquest":
 		_client.set_aim_assist(_settings.aim_assist)
 		_client.set_input(_controls())
@@ -640,6 +643,7 @@ func step_frame(delta: float) -> void:
 	if _client.get_generation() != _generation:
 		_generation = _client.get_generation()
 		_last_own_position = Vector3.INF  # another world: not a jump in this one
+		_drawn_remotes = []  # (the last world's people)
 		if _loading_screen != null and _bot == "" and not DisplayServer.get_name().to_lower().contains("headless"):
 			var bf: Dictionary = _client.get_battlefield()
 			if not bf.is_empty():
@@ -2735,7 +2739,7 @@ func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vec
 	var t: float = _client.raycast(from + dir * start, from + dir * best)
 	if t >= 0.0:
 		best = start + reach * t
-	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+	for remote: Dictionary in _aim_people():
 		if not remote["alive"] or (int(remote.get("look", 0)) > 0 and not with_npcs) \
 				or int(remote.get("actor_kind", 0)) == 1:
 			continue
@@ -2748,6 +2752,19 @@ func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vec
 	if hit >= 0.0:
 		best = start + (best - start) * hit
 	return from + dir * best
+
+
+# Who the reticle's line can stop on: everyone as drawn this frame (the
+# list _update_remotes posed them from). The controls are worked out before
+# the client steps, and asking the client for its people then built the whole
+# list again, a town's hundreds, only for the step to drop it (admin report
+# 258: aim_list). Drawn last frame is what's on screen as we aim.
+var _drawn_remotes: Array = []
+var _remote_cache_on := true  # (the client's own default: PerfSwitches.remote_cache)
+
+
+func _aim_people() -> Array:
+	return _drawn_remotes if PerfSwitches.aim_list else ClientLists.of(_client, &"get_remotes")
 
 
 # Our own drawn bolt's step a..b: where along it (0..1) it meets what the
@@ -2996,7 +3013,8 @@ func _update_remotes(own_team: int) -> void:
 	var drivers := _vehicle_drivers()
 	var in_match: bool = not _client.get_match().is_empty()
 	_gather_group()
-	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+	_drawn_remotes = ClientLists.of(_client, &"get_remotes")
+	for remote: Dictionary in _drawn_remotes:
 		var id: int = remote["id"]
 		seen[id] = true
 		if int(remote.get("look", 0)) > 0:
@@ -3548,6 +3566,15 @@ func _update_person(id: int, state: Dictionary) -> void:
 	if actor_kind == 3 and _hub_ui != null:
 		var alive_now := bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive"
 		_hub_ui.show_combat_hologram(id, person["model"], "neutral", false, alive_now, float(person.get("holo_height", 2.25)))
+	# Standing as it stood last frame (the client hands the very state it
+	# built then while nothing about it changed: SwbfoClient's remote cache),
+	# settled (STILL_STATE: alive, its clip on, not turned to us) and nobody
+	# being talked to: nothing to do (admin report 258: people_skip). Most
+	# of a town's people stand still.
+	if PerfSwitches.people_skip and is_same(person.get(STILL_STATE), state) and _face_target.is_empty() \
+			and _audience.is_empty():
+		return
+	person.erase(STILL_STATE)
 	var tag: Label3D = person.get("tag")
 	if tag != null:
 		var alive := bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive"
@@ -3672,6 +3699,7 @@ func _update_person(id: int, state: Dictionary) -> void:
 			if clip in ["idle", "sit"]:
 				player.seek(anim.length * fposmod(float(id) * 0.618034, 1.0), true)
 		player.speed_scale = spd
+		_settled(person, state)
 		return
 	var clip := "sit" if int(state.get("pose", 0)) == 1 else ("walk" if speed > 0.3 else "idle")
 	# A gig's person watches, applauding now and then (GigAudience).
@@ -3693,6 +3721,18 @@ func _update_person(id: int, state: Dictionary) -> void:
 		if clip in ["idle", "sit"]:
 			player.seek(anim.length * fposmod(float(id) * 0.618034, 1.0), true)
 	player.speed_scale = clampf(speed / 1.4, 0.6, 1.6) if clip == "walk" else 1.0
+	_settled(person, state)
+
+
+# _update_person's end for a person posed in full: `state` held as the one
+# it settled at (STILL_STATE), unless it's still turning back from facing
+# us or cheering a gig (that goes on frame by frame).
+const STILL_STATE := &"still_state"
+
+
+func _settled(person: Dictionary, state: Dictionary) -> void:
+	if float(person.get("face_blend", 0.0)) <= 0.0 and not person.has("cheer_t"):
+		person[STILL_STATE] = state
 
 
 # The dead lie down till they're gone or back (bug reports 108, 160 and 161:
