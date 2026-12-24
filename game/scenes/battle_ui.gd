@@ -108,9 +108,11 @@ var _part_tags: TeamTags    # whose holograms it's among: the match's, or in the
 var _shot_target := ""      # what you last hit (its candidate key), shown for SHOT_TARGET_TIME
 var _shot_time := 0.0
 # The open world's tactical refill (status tactical_next: whole seconds to
-# the next charge): counted down here between the server's seconds.
+# the next charge): counted down here between the server's seconds
+# (tactical_countdown).
 const TACTICAL_RECHARGE_SECONDS := 20.0  # core tactical_recharge_seconds
 var _tactical_left := 0.0
+var _tactical_next := 0  # the tactical_next it's following (0: none)
 
 var _prev_post_owners: Array[int] = []
 var _prev_phase := ""
@@ -983,6 +985,28 @@ func side_code(team: int) -> String:
 	return _side_code(team)
 
 
+# One frame of the tactical refill's countdown: the seconds shown last frame
+# (left) run down by delta, kept to what the server's whole seconds allow.
+# tactical_next is the wait rounded up as the server had it half a round
+# trip and up to a snapshot ago, so the real wait is never above it and is
+# about a second under it at most. A new wait (first seen, or the next
+# charge's begun: its seconds went up from those followed) starts it again:
+# from the middle of its second when first seen, from its top when it's
+# just begun. Otherwise it only ever goes down: above the server's seconds
+# it's brought down to them, and run ahead of them it holds at the second
+# under theirs until theirs catch up. (Bug report 220: it was put back to
+# the middle of the server's second whenever it strayed 0.75 s from it, so
+# running ahead of the snapshots' late seconds it jumped back up a second,
+# now and then, every second.)
+static func tactical_countdown(left: float, followed: int, next: int, delta: float) -> float:
+	if next <= 0:
+		return 0.0
+	if next > followed:
+		return float(next) - (0.5 if followed <= 0 else 0.0)
+	var ran := minf(maxf(0.0, left - delta), float(next))
+	return maxf(ran, minf(left, float(next) - 1.0))
+
+
 func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: float,
 		camera: Camera3D, yaw: float) -> void:
 	for id: int in _fired.keys():
@@ -1033,16 +1057,17 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		if jet_fuel >= 0.0 and driving.is_empty():
 			# A jetpack in the tactical slot: its tank in the ring.
 			_tactical_left = 0.0
+			_tactical_next = 0
 			_bf2_hud.tactical_recharge = clampf(jet_fuel, 0.0, 1.0)
 			_bf2_hud.tactical_seconds = 0
 		elif next > 0 and client.get_match().is_empty() and driving.is_empty():
-			_tactical_left = maxf(0.0, _tactical_left - delta)
-			if absf(_tactical_left - float(next) + 0.5) > 0.75:
-				_tactical_left = float(next) - 0.5
+			_tactical_left = tactical_countdown(_tactical_left, _tactical_next, next, delta)
+			_tactical_next = next
 			_bf2_hud.tactical_recharge = clampf(1.0 - _tactical_left / TACTICAL_RECHARGE_SECONDS, 0.0, 1.0)
 			_bf2_hud.tactical_seconds = ceili(_tactical_left)
 		else:
 			_tactical_left = 0.0
+			_tactical_next = 0
 			_bf2_hud.tactical_recharge = -1.0
 		var candidates := _aim_candidates(client, team, camera)
 		var target := _aimed_at(client, camera, candidates)
