@@ -201,8 +201,22 @@ void export_building(TreLibrary& library, const std::string& pob_path, const std
         } else if (!cell.floor.empty()) {
             floor = parse_floor(library.read(cell.floor));
         }
-        add_cell(cell.name, patched ? patch->outside : load_static_appearance(library, cell.appearance),
-                 floor ? &*floor : nullptr, int(c));
+        if (patched) {
+            add_cell(cell.name, patch->outside, floor ? &*floor : nullptr, int(c));
+        } else if (patch && patch->meshes.contains(c)) {
+            add_cell(cell.name, patch->meshes.at(c), floor ? &*floor : nullptr, int(c));
+        } else {
+            add_cell(cell.name, load_static_appearance(library, cell.appearance), floor ? &*floor : nullptr, int(c));
+        }
+        // What of the room reaches out past the building's outside: drawn
+        // only from inside (rendering/swg_building.gd's BEYOND).
+        if (patch && patch->beyond.contains(c)) {
+            const std::string beyond_name = cell.name + "_beyond";
+            const int cell_node = gltf.nodes[0].children.back();  // (add_cell's)
+            const int mesh = assets.add_static_mesh(patch->beyond.at(c), beyond_name);
+            gltf.nodes.push_back({.name = beyond_name, .mesh = mesh});
+            gltf.nodes[size_t(cell_node)].children.push_back(int(gltf.nodes.size() - 1));
+        }
         log << std::format("    {}: {} ({} lights, {} portals)\n", cell.name, cell.appearance, cell.lights.size(),
                            cell.portals.size());
     }

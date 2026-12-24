@@ -11,6 +11,7 @@ const FILE := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_c
 const STARPORT := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_starport_s01_u01.gltf"
 const CANTINA := "res://imported_assets/terrain/tatooine_mos_eisley_city/thm_tato_cantina.gltf"
 const DESPOT := "res://imported_assets/terrain/tatooine_mos_eisley_city/thm_tato_lucky_despot.gltf"
+const THEATER := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_guild_theater_s01.gltf"
 
 var _failures := 0
 
@@ -161,6 +162,49 @@ func _despot_front_door() -> void:
 		_check(hits > 0, "from the foyer, the passage's wall stands between the camera and %s" % to)
 
 
+# The guild theater's backstage reaches 3.2 m past its back wall (x -27.83)
+# for its last 15 m. From the street, that part of its floor stood beside the
+# wall, a slab 1.5 m up with its trim (bug report 228): swgtool puts it in the
+# room's _beyond node, drawn only while the camera's in one of the rooms.
+func _theater_backstage() -> void:
+	var building := SwgBuilding.load_lit(THEATER)
+	_check(building != null, "the theater loads")
+	if building == null:
+		return
+	root.add_child(building)
+	var beyond: Array = building.get_meta(SwgBuilding.BEYOND, [])
+	_check(beyond.size() == 2, "its side backstage and backstage have parts past its wall (%d)" % beyond.size())
+	var past := building.find_child("backstage_beyond", true, false) as MeshInstance3D
+	var kept := building.find_child("backstage_mesh", true, false) as MeshInstance3D
+	_check(past != null and kept != null, "the backstage's mesh and its part past the wall")
+	if past == null or kept == null:
+		return
+	_check(not past.visible, "loaded: the part past the wall hidden")
+	var to_building := SwgBuilding._in_building(building, kept)
+	var out_past := 0
+	var faces := kept.mesh.get_faces()
+	for i in range(0, faces.size() - 2, 3):
+		if (to_building * ((faces[i] + faces[i + 1] + faces[i + 2]) / 3.0)).x < -27.84:
+			out_past += 1
+	_check(out_past == 0, "none of the backstage's own mesh past the wall (%d)" % out_past)
+	var list: Array[Node3D] = [building]
+	var street := Vector3(-32.2, 0.4 + 1.7, 64.5)  # the report's spot, by the wall
+	SwgBuilding.update_exteriors(list, building.global_transform * street)
+	_check(SwgBuilding.room_at(building, building.global_transform * street) < 0 and not past.visible,
+			"in the street beside it: not drawn")
+	const BACKSTAGE := 7  # (cell 8: rooms are the cells after the outside)
+	var backstage := Vector3(0, 2.1 + 1.7, 73)  # behind the stage
+	var room := SwgBuilding.room_at(building, building.global_transform * backstage)
+	SwgBuilding.update_exteriors(list, building.global_transform * backstage)
+	_check(room == BACKSTAGE and past.visible, "in the backstage (room %d): drawn" % room)
+	var strip := Vector3(-30, 2.1 + 1.7, 70)  # the room's own, past the wall
+	room = SwgBuilding.room_at(building, building.global_transform * strip)
+	SwgBuilding.update_exteriors(list, building.global_transform * strip)
+	_check(room == BACKSTAGE and past.visible, "past the wall, over its floor: still in the backstage (room %d)" % room)
+	SwgBuilding.update_exteriors(list, building.global_transform * street)
+	_check(not past.visible, "back in the street: hidden again")
+
+
 func _process(_delta: float) -> bool:
 	var building := SwgBuilding.load_lit(FILE)
 	root.add_child(building)
@@ -244,5 +288,6 @@ func _process(_delta: float) -> bool:
 	_starport_front_door()
 	_cantina_arch()
 	_despot_front_door()
+	_theater_backstage()
 	quit(1 if _failures > 0 else 0)
 	return true

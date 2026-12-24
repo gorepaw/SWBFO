@@ -1,6 +1,7 @@
 # Helpers for drawing buildings exported by `swgtool export-building`: a
 # glTF with a node per cell (<cell>_mesh, plus collision-only <cell>_floor and
-# <cell>_walls) and a JSON sidecar with each cell's lights.
+# <cell>_walls, and <cell>_beyond where the room reaches out past the
+# building's outside: BEYOND) and a JSON sidecar with each cell's lights.
 extends RefCounted
 
 const CELL_SHADER = preload("res://rendering/swg_cell.gdshader")
@@ -25,12 +26,20 @@ static func load_lit(path: String) -> Node3D:
 	var room_lights: Array = []  # and their cells' lights (RoomLights lights who's in them)
 	var open_rooms: Array[bool] = []  # and whether each sees its outside (Galaxies' can_see_parent)
 	var exits: Array = []  # and the planes of their doorways out to the street (Array[Plane])
+	var beyond: Array[NodePath] = []  # parts of rooms out past the outside (BEYOND)
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
 		if mesh != null and i > 0:  # cell 0 is the outside, lit by the sun
 			apply_cell_lighting(mesh, cell)
-			rooms.append(_in_building(building, mesh) * mesh.get_aabb())
+			var bounds := _in_building(building, mesh) * mesh.get_aabb()
+			var past := building.find_child(cell["name"] + "_beyond", true, false) as MeshInstance3D
+			if past != null:
+				apply_cell_lighting(past, cell)
+				bounds = bounds.merge(_in_building(building, past) * past.get_aabb())  # (the room's whole)
+				past.visible = false  # (until the camera's in one of its rooms: update_exteriors)
+				beyond.append(building.get_path_to(past))
+			rooms.append(bounds)
 			floors.append(_floor_of(building, cell["name"]))
 			room_lights.append(cell["lights"])
 			open_rooms.append(bool(cell.get("can_see_parent", false)))
@@ -49,6 +58,8 @@ static func load_lit(path: String) -> Node3D:
 		building.set_meta(OPEN_ROOMS, open_rooms)
 		building.set_meta(ROOM_EXITS, exits)
 		building.set_meta(INNER_DOORWAYS, _inner_doorways(layout))
+		if not beyond.is_empty():
+			building.set_meta(BEYOND, beyond)
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
@@ -64,6 +75,12 @@ const ROOM_LIGHTS := "swg_room_lights"  # its interior cells' lights (the sideca
 const OPEN_ROOMS := "swg_open_rooms"  # whether each of ROOMS sees its outside whole (can_see_parent)
 const ROOM_EXITS := "swg_room_exits"  # each of ROOMS' doorways out (portals to cell 0), planes facing out
 const INNER_DOORWAYS := "swg_inner_doorways"  # its doorways between rooms ([{box, planes, normal}]: _inner_doorways)
+# The parts of its rooms out past its outside's walls (their <cell>_beyond
+# nodes, NodePaths from it: swgtool's building patch). Galaxies draws a room
+# from outside only through its portals, so they're drawn only while the
+# camera's in one of its rooms: the guild theaters' backstage floor hung in
+# the street past their back wall (bug report 228).
+const BEYOND := "swg_beyond"
 const DOORWAY_DEPTH := 2.0  # m either side of an inner doorway's portal that its passage reaches
 const DOORWAY_INSET := 0.02  # m in from its portal's edges (a jamb on the edge stays whole)
 const DOORWAY_ACROSS := 0.75  # a face across a doorway: |cos| of its normal to the portal's, at least
@@ -359,6 +376,8 @@ static func with_rooms(parent: Node) -> Array[Node3D]:
 # lies in the room itself: hidden, the cloning centre's foyer showed its
 # corridor where its front wall and roof were, cut off at a hard edge (bug
 # report 91).
+# What of its rooms reaches out past its outside (BEYOND) is drawn only while
+# the camera's in one of them.
 # Returns whether the camera's in a room (Lighting: no weather in its air).
 static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> bool:
 	var in_any := false
@@ -379,6 +398,10 @@ static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> bool:
 				(exterior as MeshInstance3D).mesh = shell
 		if exterior != null and exterior.visible == hidden:
 			exterior.visible = not hidden
+		for path: NodePath in building.get_meta(BEYOND, []):
+			var past := building.get_node_or_null(path) as Node3D
+			if past != null and past.visible != inside:
+				past.visible = inside
 		in_any = in_any or inside
 	return in_any
 
@@ -621,6 +644,8 @@ static func _in_building(building: Node3D, node: Node3D) -> Transform3D:
 # core's, which has floors and the walls along their edges, not ceilings.
 static func add_camera_collision(building: Node) -> void:
 	for mesh in building.find_children("*_mesh", "MeshInstance3D", true, false):
+		(mesh as MeshInstance3D).create_trimesh_collision()
+	for mesh in building.find_children("*_beyond", "MeshInstance3D", true, false):  # (BEYOND: walled in all the same)
 		(mesh as MeshInstance3D).create_trimesh_collision()
 
 

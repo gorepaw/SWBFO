@@ -20,8 +20,9 @@ namespace swbfo::swg {
 // two gates painted on its back wall, under its rear towers, open, and a
 // tunnel from each runs through the tower to the courtyard, the ships' pad,
 // which Galaxies let you reach only through the terminal halls; the
-// Geonosian Bio-Lab's end cave, whose sill we couldn't walk over; and the
-// Lucky Despot's gangway, walled along its sides (bug report 138).
+// Geonosian Bio-Lab's end cave, whose sill we couldn't walk over; the
+// Lucky Despot's gangway, walled along its sides (bug report 138); and the
+// guild theaters' backstage, out past their back wall (bug report 228).
 struct BuildingPatch {
     // A cell added after Galaxies' own: drawn, walked, lit by its lights.
     struct Cell {
@@ -48,6 +49,14 @@ struct BuildingPatch {
     FloorMesh outside_floor;  // cell 0's floor, crossable where it meets the new cells
     // Floors of Galaxies' own cells changed, by cell index (not the outside's).
     std::map<size_t, FloorMesh> floors;
+    // Parts of Galaxies' own rooms drawn only while the camera is in one of
+    // the building's rooms, by cell index (not the outside's): where a room
+    // reaches out past the building's outside. Galaxies draws a room from
+    // outside only through its portals, so nothing of it showed past its
+    // walls; ours draws rooms whole. `meshes` holds the rest of each such
+    // cell's mesh, drawn always; `beyond` the parts cut from it, its
+    // <cell>_beyond glTF node (rendering/swg_building.gd).
+    std::map<size_t, StaticMesh> meshes, beyond;
     std::vector<Cell> cells;
     std::vector<Door> doors;
 };

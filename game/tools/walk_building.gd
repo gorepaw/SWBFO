@@ -222,6 +222,9 @@ func _setup_cells() -> void:
 		var mesh := _building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
 		if mesh != null and i > 0:
 			SwgBuilding.apply_cell_lighting(mesh, cell)
+		var past := _building.find_child(cell["name"] + "_beyond", true, false) as MeshInstance3D
+		if past != null:
+			SwgBuilding.apply_cell_lighting(past, cell)  # (SwgBuilding.BEYOND: walked from inside, always drawn)
 		var floor_mesh := _building.find_child(cell["name"] + "_floor", true, false) as MeshInstance3D
 		if floor_mesh != null:
 			_add_collision(floor_mesh, SOLID | CELL_FLOOR, i)

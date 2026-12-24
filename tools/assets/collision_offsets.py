@@ -94,8 +94,8 @@ class Model:
             return arr.reshape(-1, comps) if comps > 1 else arr
 
         meshes = range(len(g.get("meshes", [])))
-        if building:  # a building's rooms and outside as drawn: its *_mesh nodes
-            meshes = [n["mesh"] for n in g["nodes"] if "mesh" in n and n.get("name", "").endswith("_mesh")]
+        if building:  # a building's rooms and outside as drawn: its *_mesh nodes (and *_beyond: rooms past its outside)
+            meshes = [n["mesh"] for n in g["nodes"] if "mesh" in n and n.get("name", "").endswith(("_mesh", "_beyond"))]
         tris, normals = [], []
         materials = g.get("materials", [])
         for m in meshes:

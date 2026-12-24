@@ -597,6 +597,59 @@ std::optional<BuildingPatch> patch_lucky_despot(TreLibrary& library, const Porta
     return patch;
 }
 
+// The guild theaters (Tatooine's, Corellia's and Naboo's: one layout, each
+// its own outside): their backstage reaches 3.2 m out past the building's
+// back wall (glTF x -27.83) along its last 15 m, and the side backstage
+// into and over the round tower beside it. Galaxies drew none of that from
+// outside, but ours drew it in the street (bug report 228, Mos Eisley's
+// theater): the backstage's floor, a slab 1.5 m up with its trim, hung
+// beside the wall, its ceiling over it. What of those rooms lies past that
+// wall is drawn only from inside the building now; the rooms, their floors
+// and their collision stay as Galaxies made them.
+std::optional<BuildingPatch> patch_theater(TreLibrary& library, const PortalLayout& layout, std::ostream& log) {
+    constexpr float back_wall_x = -27.83f;  // glTF space, from z -22 to 77.3
+    if (layout.cells.size() < 2) {
+        log << "  theater patch: no rooms; left as Galaxies made it\n";
+        return std::nullopt;
+    }
+    // Its outside's back wall, where it's expected: its back corner.
+    bool wall = false;
+    for (const StaticMesh::Part& part : load_static_appearance(library, layout.cells[0].appearance).parts) {
+        for (const Vec3& v : part.positions) {
+            const Vec3 at = mirrored(v);
+            wall = wall || (std::abs(at.x - back_wall_x) < 0.02f && std::abs(at.z - 77.3f) < 0.1f && at.y > 8);
+        }
+    }
+    if (!wall) {
+        log << "  theater patch: its back wall isn't at x -27.83; left as Galaxies made it\n";
+        return std::nullopt;
+    }
+    // Past the wall, round the backstage rooms (no other room comes past x -27.1).
+    const ConvexVolume past = mirrored(ConvexVolume::prism(
+        {{-45.0f, 40.0f}, {back_wall_x, 40.0f}, {back_wall_x, 85.0f}, {-45.0f, 85.0f}}, -5.0f, 30.0f));
+    BuildingPatch patch;
+    std::string cut;
+    for (size_t c = 1; c < layout.cells.size(); ++c) {
+        StaticMesh mesh = load_static_appearance(library, layout.cells[c].appearance);
+        StaticMesh beyond;
+        cut_volume(mesh, past, &beyond);
+        if (beyond.parts.empty()) {
+            continue;
+        }
+        cut += (cut.empty() ? "" : ", ") + layout.cells[c].name;
+        patch.meshes.emplace(c, std::move(mesh));
+        patch.beyond.emplace(c, std::move(beyond));
+    }
+    if (cut != "side_backstage, backstage") {
+        log << std::format("  theater patch: rooms past its back wall were {}, not the backstage's; left as Galaxies "
+                           "made it\n",
+                           cut.empty() ? "none" : cut);
+        return std::nullopt;
+    }
+    log << std::format("  theater patch: {} drawn past its back wall only from inside\n", cut);
+    return patch;
+}
+
 } // namespace
 
 std::optional<BuildingPatch> patch_building(TreLibrary& library, const std::string& pob_path,
@@ -609,6 +662,11 @@ std::optional<BuildingPatch> patch_building(TreLibrary& library, const std::stri
     }
     if (std::filesystem::path(pob_path).filename() == "thm_tato_lucky_despot.pob") {
         return patch_lucky_despot(library, layout, log);
+    }
+    if (const std::string file = std::filesystem::path(pob_path).filename().string();
+        file == "mun_tato_guild_theater_s01.pob" || file == "mun_corl_guild_theater_s01.pob" ||
+        file == "mun_nboo_guild_theater_s01.pob") {
+        return patch_theater(library, layout, log);
     }
     return std::nullopt;
 }
