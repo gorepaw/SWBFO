@@ -570,6 +570,13 @@ func is_gambling_open() -> bool:
 			or (_sabacc_screen != null and _sabacc_screen.visible)
 
 
+# A key for the open Sabacc table (ui/sabacc_screen.gd handle_key): true if it's the
+# table's, so the session consumes it (Enter then isn't the chat's, nor Space or 1-4
+# a jump or a hotbar's).
+func gambling_key(event: InputEvent) -> bool:
+	return _sabacc_screen != null and _sabacc_screen.visible and _sabacc_screen.handle_key(event)
+
+
 func set_gambling_docked(docked: bool) -> void:
 	for screen: Control in [_slot_screen, _roulette_screen, _sabacc_screen]:
 		if screen != null and screen.get("dock_left") != docked:

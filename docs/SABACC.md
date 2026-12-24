@@ -61,6 +61,12 @@ Every card on the board takes one of the nine slots.
   starter deck.
 - Getting up, walking away, dying or disconnecting forfeits a match under
   way.
+- **Keys** (on your turn, shown under the buttons and cards): **Space** is
+  End Turn, **Enter** is Stand, **1-4** play the 1st-4th card of your hand,
+  left to right. A flip, Tiebreaker or Variable card is only chosen, as a
+  click would, and its choices show: 1-4 then pick one (1 = the first
+  button) and play it; **Backspace** puts the card back. The table keeps
+  Space and 1-4 to itself; Enter is the chat's again when it isn't your turn.
 
 ## Cards are items
 

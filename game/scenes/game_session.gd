@@ -1004,6 +1004,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if _battle_ui != null and _battle_ui.is_ship_picker_open():
 		return  # the summon picker: its keys and clicks (ship_picker.gd)
+	# A Sabacc table's keys (Space ends the turn, Enter stands, 1-4 play a card) are the
+	# table's alone, ahead of the chat's Enter below: Enter talks when it isn't your turn.
+	if _hub_ui != null and _hub_ui.is_gambling_open() and event is InputEventKey and _hub_ui.gambling_key(event):
+		get_viewport().set_input_as_handled()
+		return
 	# At a gambling table Enter talks (Space plays): the chat's docked beside it.
 	if _hub_ui != null and _hub_ui.is_gambling_open() and _chat != null and not _chat.is_open() \
 			and event is InputEventKey and event.pressed and not event.echo \

@@ -40,6 +40,10 @@ const STAND := 22
 const FORFEIT := 23
 const LEAVE := 24
 
+# The keys (handle_key): the number row and the keypad's, left to right in your hand.
+const HAND_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4]
+const PAD_KEYS := [KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4]
+
 const DECK_SIZE := 10
 const PHASE_TURN := 0
 const PHASE_SET_OVER := 1
@@ -401,21 +405,30 @@ func _paint_match(box: Rect2) -> void:
 		_draw_card_state(r, c, _hover == "hand:%d" % i or i == _selected)
 		if my_turn and not bool(state.get("played", false)):
 			region(r, "hand:%d" % i)
+			if i < HAND_KEYS.size() and not _choosing():  # (its key: 1-4, left to right)
+				text("gamefont_super_tiny", "[%d]" % (i + 1), Vector2(r.get_center().x, hy + 24 * u + hcard.y + 2 * u),
+						"Center", DIM)
 	var ay := hy + 24 * u + hcard.y + 14 * u
 	if _selected >= 0 and _selected < hand.size() and my_turn:
 		var c: Dictionary = hand[_selected]
 		var choices := int(c.get("choices", 1))
 		var labels := _choice_labels(c)
 		var bx := hx
-		if choices > 1:  # (how to play it: + or -, or the Variable's four)
+		if choices > 1:  # (how to play it: + or -, or the Variable's four; a key each plays it that way)
 			for k in choices:
 				button(Rect2(bx, ay, 52 * u, 26 * u), labels[k], "choice:%d" % k, k == _choice)
+				text("gamefont_super_tiny", "[%d]" % (k + 1), Vector2(bx + 26 * u, ay + 27 * u), "Center", DIM)
 				bx += 58 * u
 			bx += 6 * u
 		button(Rect2(bx, ay, 110 * u, 26 * u), "Play Card", "play", false, false)
+		if choices > 1:
+			text("gamefont_super_tiny", "[Backspace] back", Vector2(bx + 55 * u, ay + 27 * u), "Center", DIM)
 	ay += 38 * u
 	button(Rect2(hx, ay, 150 * u, 34 * u), "End Turn", "end_turn", false, false, my_turn)
 	button(Rect2(hx + 160 * u, ay, 150 * u, 34 * u), "Stand", "stand", false, true, my_turn)
+	if my_turn:  # (the keys: Space ends the turn, Enter stands)
+		text("gamefont_super_tiny", "[Space]", Vector2(hx + 75 * u, ay + 36 * u), "Center", DIM)
+		text("gamefont_super_tiny", "[Enter]", Vector2(hx + 235 * u, ay + 36 * u), "Center", DIM)
 	# How the set or match ended.
 	var banner := _banner()
 	if banner != "":
@@ -718,6 +731,97 @@ func _draw_back(r: Rect2) -> void:
 
 
 # --- input ---------------------------------------------------------------
+
+# In a match and it's your turn to play (the End Turn and Stand buttons are live).
+func _my_turn() -> bool:
+	return int(state.get("game", 0)) != 0 and int(state.get("phase", 0)) == PHASE_TURN \
+			and int(state.get("turn", 0)) == int(state.get("you", 0))
+
+
+# A hand card with a sign to pick (a flip card's + or -, the Variable's four)
+# is chosen: its choice buttons are showing.
+func _choosing() -> bool:
+	var hand: Array = state.get("hand", [])
+	return _my_turn() and _selected >= 0 and _selected < hand.size() and int((hand[_selected] as Dictionary).get("choices", 1)) > 1
+
+
+# The keyboard, while the table is up (the hub hands every key here first, ahead
+# of the chat's Enter; a focused screen gets them as _gui_input). Each does what
+# clicking its button or card does:
+#   Space      End Turn            Enter / keypad Enter   Stand
+#   1-4        play the 1st-4th card of your hand, left to right as drawn. A card with
+#              a sign to pick (flip, Tiebreaker, Variable) is only chosen, like a click on
+#              it, and its choice buttons show: then 1-4 pick the choice (1 = the first
+#              button, "+3") and play the card that way. Backspace puts it back.
+# Returns true if the key is Sabacc's, so the caller consumes it. Space and 1-4 are
+# always Sabacc's while the table is up (nothing else uses them there; they do
+# something only on your turn, with a card in that slot, before you've played
+# one). Enter is Sabacc's on your turn, to Stand: otherwise it's left to the chat.
+func handle_key(event: InputEvent) -> bool:
+	if not visible or not (event is InputEventKey):
+		return false
+	var key := event as InputEventKey
+	if key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+		return false
+	var code: int = key.physical_keycode if key.physical_keycode != KEY_NONE else key.keycode
+	var slot := HAND_KEYS.find(code)
+	if slot < 0:
+		slot = PAD_KEYS.find(code)
+	var act := key.pressed and not key.echo
+	if code == KEY_SPACE:
+		if act and _my_turn():
+			_key_click("end_turn")
+		return true
+	if code == KEY_ENTER or code == KEY_KP_ENTER:
+		if not _my_turn():
+			return false  # (the chat's)
+		if act:
+			_key_click("stand")
+		return true
+	if slot >= 0:
+		if act and _my_turn() and not bool(state.get("played", false)):
+			_play_slot(slot)
+		return true
+	if code == KEY_BACKSPACE and _choosing():
+		if act:
+			_selected = -1
+			_choice = 0
+			queue_redraw()
+		return true
+	return false
+
+
+# A click on `id`'s button, from the keyboard.
+func _key_click(id: String) -> void:
+	UiSounds.play(click_cue)
+	_on_click(id, Vector2.ZERO)
+	clicked.emit(id)
+	queue_redraw()
+
+
+# Key `slot` (0-3): that hand card, or, with a card's sign choice open, that choice.
+func _play_slot(slot: int) -> void:
+	var hand: Array = state.get("hand", [])
+	if _choosing():
+		var choices := int((hand[_selected] as Dictionary).get("choices", 1))
+		if slot < choices:
+			_key_click("choice:%d" % slot)
+			_key_click("play")
+		return
+	if slot >= hand.size():
+		return  # (no card there)
+	_selected = -1  # (not a second click on a chosen card, which would put it back)
+	_key_click("hand:%d" % slot)
+	if int((hand[slot] as Dictionary).get("choices", 1)) <= 1:
+		_key_click("play")
+
+
+func _gui_input(event: InputEvent) -> void:
+	if handle_key(event):
+		accept_event()
+		return
+	super._gui_input(event)
+
 
 func _on_click(id: String, _at: Vector2) -> void:
 	var deck := _deck()

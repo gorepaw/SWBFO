@@ -42,9 +42,22 @@ const PAGES := [
 	["vendor_screen", "sell", {"_mode": "sell"}],
 	["roulette_screen", "docked", {"dock_left": true}],
 	["sabacc_screen", "docked", {"dock_left": true}],
+	["sabacc_screen", "match", {"state": SABACC_MATCH}],
+	["sabacc_screen", "match, a flip card chosen", {"state": SABACC_MATCH, "_selected": 0}],
+	["sabacc_screen", "match, docked", {"state": SABACC_MATCH, "_selected": 0, "dock_left": true}],
 	["slot_machine_screen", "docked", {"dock_left": true}],
 ]
 
+# A Sabacc match on your turn, a flip card first in hand (its key hints and choices).
+const SABACC_MATCH := {"table": "Sabacc Table", "game": 3, "phase": 0, "turn": 0, "you": 0, "set_number": 1,
+		"sets_to_win": 3, "stake": 100, "opponent": "The House", "played": false, "practice": true,
+		"boards": [[{"kind": "table", "value": 5, "counted": 5, "label": "5"}], [{"kind": "table", "value": 7, "counted": 7, "label": "7"}]],
+		"totals": [5, 7], "standing": [false, false], "tiebreaker": [false, false], "sets": [0, 0], "their_hand": 4,
+		"hand": [{"kind": "flip", "value": 3, "counted": 0, "label": "±3", "choices": 2, "grade": 0, "emblems": []},
+				{"kind": "minus", "value": 2, "counted": 0, "label": "-2", "choices": 1, "grade": 0, "emblems": []},
+				{"kind": "double", "value": 0, "counted": 0, "label": "D", "choices": 1, "grade": 0, "emblems": []},
+				{"kind": "plus", "value": 4, "counted": 0, "label": "+4", "choices": 1, "grade": 0, "emblems": []}],
+		"turn_left": 30.0, "payout": 0, "stakes": [20, 40, 100, 200]}
 const SETTINGS := "<settings>"  # (a Settings in its place)
 
 var _art: RefCounted

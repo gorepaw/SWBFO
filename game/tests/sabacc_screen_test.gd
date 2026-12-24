@@ -43,6 +43,112 @@ func _card(kind: String, value: int, counted: int, from_hand := false, grade := 
 			"choices": choices, "emblems": emblems}
 
 
+func _key(code: int, pressed := true, echo := false, ctrl := false) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = code as Key
+	e.keycode = code as Key
+	e.pressed = pressed
+	e.echo = echo
+	e.ctrl_pressed = ctrl
+	return e
+
+
+# The keyboard (bug report 237): Space ends the turn, Enter stands, 1-4 play your
+# hand's cards left to right; a flip card is chosen first, then 1-2 pick its sign.
+func _check_keys() -> void:
+	var base: Dictionary = _screen.state.duplicate(true)
+	var n := _asked.size()
+	_screen._selected = -1
+	assert(not _screen.handle_key(_key(KEY_A)), "an unrelated key isn't the table's")
+	# Space: End Turn. Enter and keypad Enter: Stand.
+	assert(_screen.handle_key(_key(KEY_SPACE)) and _asked[-1] == [21, "", 0, 0], "%s" % [_asked[-1]])
+	assert(_screen.handle_key(_key(KEY_ENTER)) and _asked[-1] == [22, "", 0, 0], "%s" % [_asked[-1]])
+	assert(_screen.handle_key(_key(KEY_KP_ENTER)) and _asked[-1] == [22, "", 0, 0])
+	assert(_asked.size() == n + 3)
+	# 1-4: the hand is a flip card, -2, a Double, +2. A plain card plays at once
+	# (PLAY: the hand slot, its choice 0), as a click on it and on Play Card does.
+	assert(_screen.handle_key(_key(KEY_2)) and _asked[-1] == [20, "", 1, 0], "%s" % [_asked[-1]])
+	assert(_screen.handle_key(_key(KEY_3)) and _asked[-1] == [20, "", 2, 0], "%s" % [_asked[-1]])
+	assert(_screen.handle_key(_key(KEY_4)) and _asked[-1] == [20, "", 3, 0], "%s" % [_asked[-1]])
+	assert(_screen.handle_key(_key(KEY_KP_2)) and _asked[-1] == [20, "", 1, 0], "keypad 2")
+	assert(_screen._selected == -1)
+	n = _asked.size()
+	# (A plain card clicked on first is still played by its key, not put back.)
+	_screen._on_click("hand:1", Vector2.ZERO)
+	assert(_screen.handle_key(_key(KEY_2)) and _asked[-1] == [20, "", 1, 0] and _asked.size() == n + 1)
+	n = _asked.size()
+	# A flip card is only chosen, as a click on it: its choices open and nothing is sent.
+	assert(_screen.handle_key(_key(KEY_1)) and _asked.size() == n and _screen._selected == 0 and _screen._choosing())
+	# Now 1 and 2 are the + and - buttons, each playing the card that way.
+	assert(_screen.handle_key(_key(KEY_2)) and _asked[-1] == [20, "", 0, 1], "%s" % [_asked[-1]])  # as -3
+	assert(_screen._selected == -1 and not _screen._choosing())
+	assert(_screen.handle_key(_key(KEY_1)) and _screen.handle_key(_key(KEY_1)) and _asked[-1] == [20, "", 0, 0])  # as +3
+	# Past the choices (3 and 4 on a two-way flip) nothing; Backspace puts the card back.
+	n = _asked.size()
+	assert(_screen.handle_key(_key(KEY_1)) and _screen.handle_key(_key(KEY_3)) and _asked.size() == n and _screen._selected == 0)
+	assert(_screen.handle_key(_key(KEY_BACKSPACE)) and _screen._selected == -1 and _asked.size() == n)
+	assert(not _screen.handle_key(_key(KEY_BACKSPACE)), "Backspace is only the table's with a choice open")
+	# A held key (echo) and a key let go do nothing, and are still the table's.
+	assert(_screen.handle_key(_key(KEY_SPACE, true, true)) and _screen.handle_key(_key(KEY_SPACE, false))
+			and _screen.handle_key(_key(KEY_ENTER, false)) and _screen.handle_key(_key(KEY_2, true, true)))
+	assert(_asked.size() == n)
+	# With Ctrl (or Alt) held they're someone else's.
+	assert(not _screen.handle_key(_key(KEY_SPACE, true, false, true)) and _asked.size() == n)
+	# A card played this turn already: the cards' keys do nothing (Space and Enter still work).
+	var played := base.duplicate(true)
+	played["played"] = true
+	_screen.state = played
+	assert(_screen.handle_key(_key(KEY_2)) and _asked.size() == n)
+	assert(_screen.handle_key(_key(KEY_SPACE)) and _asked[-1] == [21, "", 0, 0])
+	n = _asked.size()
+	# An empty slot (a hand of two cards): the 3rd and 4th keys do nothing.
+	var two := base.duplicate(true)
+	(two["hand"] as Array).resize(2)
+	_screen.state = two
+	assert(_screen.handle_key(_key(KEY_4)) and _screen.handle_key(_key(KEY_3)) and _asked.size() == n)
+	# Not your turn (theirs, or a set over): the table keeps Space and 1-4 and sends
+	# nothing; Enter isn't claimed, so it's the chat's.
+	for other: Array in [[{"turn": 1}], [{"phase": 1}], [{"phase": 2}]]:
+		var waiting := base.duplicate(true)
+		for k: String in (other[0] as Dictionary):
+			waiting[k] = other[0][k]
+		_screen.state = waiting
+		assert(_screen.handle_key(_key(KEY_SPACE)) and _screen.handle_key(_key(KEY_1)) and _screen.handle_key(_key(KEY_2)))
+		assert(not _screen.handle_key(_key(KEY_ENTER)) and not _screen.handle_key(_key(KEY_KP_ENTER)))
+		assert(_asked.size() == n, "%s: %s" % [other, _asked.slice(n)])
+	# At the table (no match) and hidden: likewise nothing sent; hidden, not claimed at all.
+	_screen.state = {"table": "Sabacc Table", "deck": PackedStringArray(), "seekers": [], "seeking": 0, "note": "",
+			"game": 0, "stakes": [20, 40, 100, 200]}
+	assert(_screen.handle_key(_key(KEY_SPACE)) and _screen.handle_key(_key(KEY_1)) and not _screen.handle_key(_key(KEY_ENTER)))
+	assert(_asked.size() == n)
+	_screen.state = base
+	_screen.visible = false
+	assert(not _screen.handle_key(_key(KEY_SPACE)) and not _screen.handle_key(_key(KEY_ENTER)) and not _screen.handle_key(_key(KEY_1)))
+	assert(_asked.size() == n)
+	_screen.visible = true
+	# As the focused screen's input: Space and Enter are consumed on your turn; off it,
+	# Space is, Enter isn't (it falls through to the chat).
+	root.push_input(_key(KEY_A))  # (clears the viewport's "handled")
+	assert(not root.is_input_handled())
+	_screen._gui_input(_key(KEY_SPACE))
+	assert(root.is_input_handled() and _asked[-1] == [21, "", 0, 0])
+	root.push_input(_key(KEY_A))
+	_screen._gui_input(_key(KEY_ENTER))
+	assert(root.is_input_handled() and _asked[-1] == [22, "", 0, 0])
+	var theirs := base.duplicate(true)
+	theirs["turn"] = 1
+	_screen.state = theirs
+	n = _asked.size()
+	root.push_input(_key(KEY_A))
+	_screen._gui_input(_key(KEY_ENTER))
+	assert(not root.is_input_handled() and _asked.size() == n, "Enter off your turn is left alone")
+	root.push_input(_key(KEY_A))
+	_screen._gui_input(_key(KEY_3))
+	assert(root.is_input_handled() and _asked.size() == n)
+	_screen.state = base
+	_screen._selected = -1
+
+
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	_shot = args[0] if args.size() > 0 else ""
@@ -147,6 +253,8 @@ func _process(_delta: float) -> bool:
 				"hand": [_card("flip", 3, 0, true, 2), _card("minus", 2, 0, true), _card("double", 0, 0, true, 3),
 						_card("plus", 2, 0, true, 0, ["emblem_imperial_crest", "emblem_mos_eisley"])],
 				"their_hand": 2, "turn_left": 0.0, "payout": 0, "stakes": [20, 40, 100, 200]}
+	if _frames == 4:
+		_check_keys()
 	if _frames == 5:
 		_screen._on_click("hand:0", Vector2.ZERO)
 		_screen._on_click("choice:1", Vector2.ZERO)
