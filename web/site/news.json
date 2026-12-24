@@ -1,6 +1,13 @@
 [
   {
    "date": "2026-12-24",
+   "title": "Patch notes: 2026.12.24.2",
+   "tag": "patch",
+   "version": "2026.12.24.2",
+   "body_html": "<p>A small fix for this morning's update. The launcher re-runs the Galaxies ships setup step once on its next start.</p><h3>Fixes</h3><ul><li><strong>Setup no longer reports \"swg ships\" as failed.</strong> On first start after 2026.12.24.1 the launcher said 1 extraction step had failed. The ships had all been exported; the step also listed five freighters that have no model yet and counted them as failures. They're off the list until freighters arrive.</li><li><strong>The TIE/In fires from its own cannons.</strong> Its shots came from the middle of the ship; they now leave its two body cannons, as the other Galaxies ships fire from their gun pieces.</li></ul>"
+  },
+  {
+   "date": "2026-12-24",
    "title": "Patch notes: 2026.12.24.1",
    "tag": "patch",
    "version": "2026.12.24.1",
