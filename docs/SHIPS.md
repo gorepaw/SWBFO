@@ -16,8 +16,8 @@ The user's choices (2026-12-07):
 4. **Arrival: on foot, as before.** Players still spawn in their hangar on foot. Where Battlefront parked its ships there are now **summon pads**, ship-sized marked spots where a player summons one of their own ships, and where bots summon theirs.
 5. **One loaner of each base ship stays in each hangar** (4 a side: fighter, interceptor, bomber, transport) for whoever has no ship for that side. Where a hangar had only those 4 spots, the loaners are pushed closer together (without clipping) to make room for pads.
 6. **Chassis keep their Battlefront class's stats.** An A-wing stays fast and fragile, a Y-wing a tough bomber. Parts add on top.
-7. **Galaxies' starships come later, as more chassis.** Galaxies' mounts include no ships. Jump to Lightspeed's player ships are in the Total Experience files, built from separate parts. They come in a later phase ([S6](#phases)) as extra chassis, with stats borrowed from a Battlefront class of the same role.
-8. **The Getting Started line gives a basic fighter.** An early quest gives the starter fighter of the player's chosen faction, with basic weapon parts.
+7. **Galaxies' starships come as more chassis** ([Part 7](#part-7-galaxies-starships), S6; user decisions 2026-12-23). Galaxies' mounts include no ships. Jump to Lightspeed's player ships are in the Total Experience files, built from separate parts. They add a cheap starter tier, a neutral tier the Shipwright crafts, and faction ships above Battlefront's, with stats from a Battlefront class of the same role scaled by tier.
+8. **The Getting Started line gives a basic fighter.** An early quest gives a starter fighter with basic weapon parts: from S6 step 1, any of the four Galaxies starters, whatever the player's side.
 9. **Watch what removing the hangar bottleneck does** ([Monitoring](#monitoring-the-bottleneck)). Battlefront throttled flyers with a few hangar spawns on timers. Now every pilot can fly at once.
 
 Already decided elsewhere, and kept:
@@ -167,9 +167,78 @@ Perks are renamed and widened, never removed (**proposal**):
 
 ## Part 6: Getting Started
 
-A new quest early in the line, **Wings**, given by the starport's flight instructor (Vargan, who teaches Pilot): choose a starter fighter, one of the four factions' fighters (TIE Fighter, X-wing, ARC-170, Droid Starfighter), and get a basic Laser Cannon and Ordnance Launcher with it. Steps: put them in a ship loadout and save it, then queue for a space battle. The existing Pilot quest keeps its space step.
+A new quest early in the line, **Wings**, given by the starport's flight instructor (Vargan, who teaches Pilot): choose a starter fighter and get a basic Laser Cannon and Ordnance Launcher with it. Until S6 step 1 the choice is one of the four factions' fighters (TIE Fighter, X-wing, ARC-170, Droid Starfighter). From S6 step 1 it is one of the four Galaxies starters (Z-95, TIE/In, Hutt light fighter, Black Sun light fighter), whatever the player's side ([Part 7](#part-7-galaxies-starships)); Battlefront's fighters then come only from the quartermasters. Steps: put them in a ship loadout and save it, then queue for a space battle. The existing Pilot quest keeps its space step.
 
 The quest isn't required. A player who skips it flies loaners until they buy a chassis.
+
+---
+
+## Part 7: Galaxies' starships
+
+User decisions 2026-12-23. Jump to Lightspeed's player ships become chassis: a cheap starter tier, a neutral tier the Shipwright crafts, and faction ships beside and above Battlefront's. Every flyable Galaxies ship comes in except Battlefront's nine duplicates (X-wing, Y-wing, A-wing, TIE Fighter, TIE Bomber, TIE Interceptor, ARC-170, Jedi Starfighter, Grievous's ship: Battlefront's own stay) and the 150 m Corellian Corvette, which is a capital ship. Galaxies' same-model variants with nothing of their own (the Light Duty TIE, the mercenary A-wing, the basic and prototype Z-95, TIE and Hutt light, the decorated YT-1300) are left out too.
+
+### The tier ladder
+
+A Galaxies chassis's stats are those of a Battlefront class of the same role (its **base class**), with hull, top speed and gun damage multiplied by its tier's factor. Handling, boost, energy and the gunner seats stay the base class's.
+
+| Tier | Factor | Ships |
+|---|---|---|
+| Starter | 0.75 | Z-95, TIE/In, Hutt light fighter, Black Sun light fighter |
+| Neutral medium | 0.85 | Hutt medium fighter, Black Sun medium fighter |
+| Neutral heavy, freighters | 0.95 | Hutt heavy fighter, Black Sun heavy fighter; YT-1300, Decimator, Firespray, YKL-37R, SoroSuub yacht, Y-8 mining ship, Hutt turret ship |
+| Faction | 1.0 | Battlefront's 16; B-wing, TIE Aggressor, TIE Oppressor, TIE Advanced |
+| Upgraded | 1.1 | Advanced X-wing, Advanced Z-95, Y-wing Longprobe; TIE Advanced (modified), TIE Fighter (modified), Imperial Guard TIE Interceptor; the Clone Wars veterans |
+
+The factor is the chassis item's `TierFactor` (default 1), applied when the class is derived (`derive_ship_class`), so it stacks with the parts like any other modifier. 1.1 stays inside the Mk x1-x2 band PvP is held to.
+
+### The ships
+
+Roles and base classes are **proposals**, picked by how each ship flew in Galaxies.
+
+| Ship | Galaxies template | Role | Base class | Where it comes from |
+|---|---|---|---|---|
+| Z-95 Headhunter | `player_z95` | fighter | X-wing | Vargan, credits; Shipwright (level 5) |
+| TIE/In | `player_tie_in` | fighter | TIE Fighter | Vargan, credits; Shipwright (level 5) |
+| Hutt light fighter | `player_hutt_light` | fighter | Droid Starfighter | Shipwright (level 5) |
+| Black Sun light fighter | `player_blacksun_light` | interceptor | Tri-fighter | Shipwright (level 5) |
+| Hutt medium fighter | `player_hutt_medium` | fighter | ARC-170 | Shipwright (level 25) |
+| Black Sun medium fighter | `player_blacksun_medium` | interceptor | A-wing | Shipwright (level 25) |
+| Hutt heavy fighter | `player_hutt_heavy` | bomber | Y-wing | Shipwright, dropped blueprint |
+| Black Sun heavy fighter | `player_blacksun_heavy` | bomber | TIE Bomber | Shipwright, dropped blueprint |
+| B-wing | `player_bwing` | bomber | Y-wing | Rebellion QM, Friendly, 450 FP |
+| TIE Aggressor | `player_tieaggressor` | fighter | TIE Fighter | Empire QM, Friendly, 300 FP |
+| TIE Oppressor | `player_tieoppressor` | bomber | TIE Bomber | Empire QM, Friendly, 450 FP |
+| TIE Advanced | `player_tieadvanced` | interceptor | TIE Interceptor | Empire QM, Honored, 450 FP |
+| Advanced X-wing | `player_advanced_xwing` | fighter | X-wing | Rebellion QM, Revered, 500 FP |
+| Advanced Z-95 | `player_advanced_z95` | fighter | X-wing | Rebellion QM, Revered, 500 FP |
+| Y-wing Longprobe | `player_ywing_longprobe` | bomber | Y-wing | Rebellion QM, Exalted, 900 FP |
+| TIE Fighter (modified) | `player_tiefighter_modified` | fighter | TIE Fighter | Empire QM, Revered, 500 FP |
+| TIE Advanced (modified) | `player_tieadvanced_modified` | interceptor | TIE Interceptor | Empire QM, Exalted, 900 FP |
+| Imperial Guard TIE Interceptor | `player_tieinterceptor_imperial_guard` | interceptor | TIE Interceptor | Empire QM, Exalted, 800 FP |
+| YT-1300 | `player_yt1300` | transport | Rebel gunship | Shipwright, dropped blueprint |
+| Decimator | `player_decimator` | transport | Imperial shuttle | Shipwright, dropped blueprint |
+| Firespray | `player_firespray` | transport | Imperial shuttle | Shipwright, dropped blueprint |
+| YKL-37R | `player_ykl37r` | transport | Rebel gunship | Shipwright, dropped blueprint |
+| SoroSuub space yacht | `player_sorosuub_space_yacht` | transport | Rebel gunship | Shipwright, dropped blueprint |
+| Y-8 mining ship | `player_y8_mining_ship` | transport | Imperial shuttle | Shipwright, dropped blueprint |
+| Hutt turret ship | `player_hutt_turret_ship` | transport | Droid Gunship | Shipwright, dropped blueprint |
+
+**Clone Wars veterans.** Galaxies has no Clone Wars ships of its own, so each Clone Wars quartermaster gets an upgraded version of each of its four Battlefront chassis (Veteran ARC-170, Jedi Starfighter, V-wing and Gunship; Veteran Droid Starfighter, Tri-fighter, Grievous's fighter and Droid Gunship): the same model, factor 1.1, at Revered or Exalted for twice the faction points of the plain chassis.
+
+**Prices** (**proposal**): Vargan sells the Z-95 and the TIE/In for 7,500 credits each, between a swoop and a landspeeder. Crafted chassis sell on the bazaar at whatever the Shipwright asks. A chassis still isn't graded, crafted or not: the parts carry the quality.
+
+**Blueprints.** Light and medium chassis blueprints come with Shipwright levels (5 and 25). The heavy fighters' and the freighters' blueprints are rare drops from Hutt and Black Sun NPCs (Hutt ships from Hutts' people, Black Sun ships from Black Sun's), at the blue-and-above rarity of [blueprint sources](CRAFTING.md). The Z-95 and TIE/In have two sources, Vargan and the Shipwright (user's choice).
+
+### Looks
+
+- **Composite models.** A Galaxies ship is a body with pieces on its hardpoints. Each ship's chassis table (`datatables/space/ship_chassis_<ship>.iff`) names, for every component, the piece and hardpoint it shows (`z95_engine_s01:engine1`). The exporter (`swgtool export-ships`) writes the body and every piece the table names as separate meshes, with their hardpoints.
+- **Parts change the look.** The Engine, Booster and Weapon parts pick the matching pieces: Mk 0 to IV shows the table's first-tier piece (the `_s01` engine), Mk V and above the second (`_s02`), as Galaxies did with its component levels.
+- **Cockpits.** Each ship has its own cockpit model (`cockpit/<ship>.iff`). First person draws it around the camera. Third person is unchanged.
+- **Bots** keep flying stock Battlefront ships only.
+
+### Freighters
+
+The freighters fly as transports, with gunner seats on their turret hardpoints like Battlefront's gunships, so friends can man the guns. There's no walk-in interior. A freighter too big for its hangar's large pad is summoned on a spot just outside the hangar's mouth, facing out, with its pilot in the cockpit.
 
 ---
 
@@ -217,4 +286,4 @@ So the first tuning is (S5) **ScoreLimit = 500** and **SystemPoints = 50**. Syst
 | **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker (the Mount key on a pad), a shield bar on the flight HUD; a summoned ship drawn as its base class. | done |
 | **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space fields and report. | done |
 | **S5** | Tuning from S4's numbers; turret parts for the gunner seats. | turret parts done (Turret Guns; protocol 105). First tuning: 500 points to win, 50 a system or frigate ([findings](#monitoring-the-bottleneck)). The next release is playtested by hand. |
-| **S6** | Galaxies' starships: a composite-ship exporter (body, wings, engines, boosters, weapons on their hardpoints) and the chassis Battlefront lacks: B-wing, Z-95, TIE Advanced, TIE Aggressor and Oppressor, Decimator, Firespray, YT-1300, the Hutt and Black Sun fighters, with stats borrowed from a Battlefront class of the same role. | later |
+| **S6** | Galaxies' starships ([Part 7](#part-7-galaxies-starships)), in three releases: **1)** the composite-ship exporter, cockpits, tier scaling, the starters and the neutral fighters, the Wings change; **2)** the Empire's and Rebellion's extra and upgraded ships, the Clone Wars veterans; **3)** the freighters (gunner seats, oversized summons). | step 1 being built (2026-12-23) |
