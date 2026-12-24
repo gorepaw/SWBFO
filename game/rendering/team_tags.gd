@@ -10,6 +10,7 @@
 #   tags.show(id, model, "empire", friend, alive)       # each frame, per soldier
 #   tags.update(camera, delta, raycast)                 # raycast(from, to) -> fraction or < 0
 #   tags.forget(id)                                     # gone
+#   (one not shown again for STALE_UPDATES updates and STALE_TIME s is forgotten too)
 #   tags.show_upright(id, ship, "cis", friend, alive, height, scale, max_size)  # a starfighter's
 #   tags.set_vitals(id, health, shield)                  # 0..1 each (< 0: not shown), after show
 #
@@ -212,6 +213,15 @@ const FAR_STRIDE := 4
 const LAID := &"laid"  # a tag's: worked out in full since anything it's shown with changed (show, set_vitals)
 var _frame := 0
 var _last_zoom := 1.0
+# A tag its owner stopped showing (show) without forgetting it: forgotten
+# once it's missed STALE_UPDATES updates and STALE_TIME s, both (a place's
+# are shown four times a second, everyone's else each frame; a long frame
+# isn't a missed one). Before, one stood where it was last shown, as last
+# shown, for as long as what it was on lasted (admin report 276's backstop).
+const STALE_UPDATES := 3
+const STALE_TIME := 1.0  # s
+const SHOWN_FRAME := &"shown_frame"
+const SHOWN_TIME := &"shown_time"
 # m past which an icon isn't drawn (0: at any distance, a battlefield's): the
 # world's, from where one is a pixel or so across.
 var max_distance := 0.0
@@ -248,6 +258,8 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 		tag["blocked"] = false
 		_tags[id] = tag
 		_order.append(id)
+	tag[SHOWN_FRAME] = _frame
+	tag[SHOWN_TIME] = _time
 	if tag.get("friend") != friend or tag.get("alive") != alive or tag.get("tint") != tint \
 			or tag.get("scale") != scale or tag.get("outline") != outline or tag.get("max_width") != max_width:
 		tag.erase(LAID)  # (worked out again at once, far or not: far_icons)
@@ -369,12 +381,18 @@ func forget(id: int) -> void:
 
 func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 	_time += delta
-	# Tags on what's gone with a world (another planet's, a battle's): forgotten.
+	_frame += 1
+	# Tags on what's gone with a world (another planet's, a battle's), and
+	# those their owners no longer show: forgotten.
 	for id: int in _tags.keys():
-		if not is_instance_valid(_tags[id]["pivot"]):
+		var tag: Dictionary = _tags[id]
+		if not is_instance_valid(tag["pivot"]):
 			_tags.erase(id)
 			_order.erase(id)
 			_upright.erase(id)
+		elif _frame - int(tag.get(SHOWN_FRAME, _frame)) > STALE_UPDATES \
+				and _time - float(tag.get(SHOWN_TIME, _time)) >= STALE_TIME:
+			forget(id)
 	if _order.is_empty():
 		_next = 0
 	var eye := camera.global_position
@@ -411,7 +429,6 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 	# world, so they stay the size on screen they are zoomed out. The game
 	# puts its unzoomed field of view on the camera (UNZOOMED_FOV).
 	var zoom := zoom_of(camera)
-	_frame += 1
 	var far_step := FAR_STEP_FROM * FAR_STEP_FROM
 	var steady_zoom := zoom == _last_zoom  # (a scope raised or lowered: every one sized again at once)
 	_last_zoom = zoom

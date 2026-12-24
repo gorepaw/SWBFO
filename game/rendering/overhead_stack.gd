@@ -47,6 +47,11 @@ const SLOT_NAME := 300      # a player's (or an unmarked soldier's) name
 # air over the hair); between items, GAP_SCREEN alone.
 const GAP_SCREEN := 0.005
 const GAP_MIN := 0.05  # m
+# A body's top this near the camera's plane, or behind it, is laid out
+# sized as if BEHIND_SIZED_AT m in front (or as far as it's behind): it
+# isn't seen, but its stack still goes with it (_layout).
+const BEHIND := 0.05            # m
+const BEHIND_SIZED_AT := 1.0    # m
 
 # A hologram (TeamTags' pivot, centred on its mesh) says how tall it's drawn
 # this frame in this meta (m); fixed-size sprites and labels are measured.
@@ -190,8 +195,14 @@ static func _layout(body: Node3D, entries: Array, camera: Camera3D) -> void:
 	if measured != null:
 		base = measured
 	var depth := _depth(camera, base)
-	if depth <= 0.05:
-		return  # (behind the camera: not seen, left as it was)
+	if depth <= BEHIND:
+		# Behind the camera, so not seen: stood over its body all the same,
+		# sized as if that far in front. Left where it was, a soldier's
+		# insignia (hidden while they lay dead) came back on when they
+		# respawned behind the camera and hung where they'd died, over no
+		# one, with their new full health, till the camera turned to them
+		# (admin report 276).
+		depth = maxf(absf(depth), BEHIND_SIZED_AT)
 	var dir := Vector3.UP if upright else camera.global_basis.y.normalized()
 	var between := GAP_SCREEN * view_span(camera, depth)
 	var cursor := maxf(GAP_MIN, between) if measured != null else 0.0
