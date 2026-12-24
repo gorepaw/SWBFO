@@ -595,6 +595,17 @@ Deployable structure_of(const ItemDef& def, const ItemInstance& inst) {
     return d;
 }
 
+TimedEffect structure_rest_status(const Deployable& d) {
+    TimedEffect e;
+    e.id = std::string(structure_rest_effect);
+    e.name = d.kind == DeployKind::camp ? "Field Camp" : "Rest Spot";
+    e.source = d.owner;
+    e.remaining = e.duration = std::max(0.0, d.remaining);
+    e.heal_per_second = std::max(0.0, d.amount);
+    e.flags = effect_flag::shown_only;
+    return e;
+}
+
 TimedEffect meal_effect(const ItemDef& def, const ItemInstance& inst) {
     const auto factor = [&](std::string_view key) {
         const std::string v = item_json_field(inst.color_json, key);

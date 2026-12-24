@@ -3554,7 +3554,10 @@ void GameServer::update_effects(Client& client, double dt) {
     for (const TimedEffect& e : spec.effects) {
         if (e.damage_per_second > 0) damage(client, e.damage_per_second * dt, e.damage_type, e.source);
         // A heal over time (a medpack's; a vehicle guard's heal_per_second is its share of damage).
-        if (e.heal_per_second > 0 && (e.flags & effect_flag::vehicle_guard) == 0) heal(client, e.heal_per_second * dt);
+        // (A shown_only effect's is given elsewhere: a camp's, by the camp.)
+        if (e.heal_per_second > 0 && (e.flags & (effect_flag::vehicle_guard | effect_flag::shown_only)) == 0) {
+            heal(client, e.heal_per_second * dt);
+        }
     }
     // A boss's burn that spreads (docs/DUNGEONS.md, E3: Green Fire): about
     // once a second, to a player near who hasn't it, for the time it has left.
@@ -3781,6 +3784,10 @@ void GameServer::update_specialists(double dt) {
     }
 
     // Deployables.
+    // Who's in a rest spot's or field camp's reach this tick, by entity: the
+    // strongest heal's effect (admin requests 247 and 248: the HUD's strip
+    // shows it from the moment they step in, structure_rest_status).
+    std::unordered_map<uint32_t, TimedEffect> resting;
     for (Deployable& d : deployables_) {
         d.remaining -= dt;
         d.pulse -= dt;
@@ -3823,6 +3830,12 @@ void GameServer::update_specialists(double dt) {
                     }
                     // A camp: loadout swaps there are quick.
                     if (d.kind == DeployKind::camp && c.switching_to >= 0) c.switch_remaining = std::min(c.switch_remaining, 0.5);
+                    // A rest spot or camp: shown on them while they're in it.
+                    if ((d.kind == DeployKind::camp || d.kind == DeployKind::rest) && d.amount > 0 && d.remaining > 0) {
+                        TimedEffect shown = structure_rest_status(d);
+                        const auto [at, fresh] = resting.try_emplace(c.entity, shown);
+                        if (!fresh && shown.heal_per_second > at->second.heal_per_second) at->second = std::move(shown);
+                    }
                 }
             }
             if (d.owed >= 1 && tick_ % 30 == 0) {
@@ -3943,6 +3956,29 @@ void GameServer::update_specialists(double dt) {
         case DeployKind::none:
             break;
         }
+    }
+    // The rest spot's effect: on those in one (given only when it's new or
+    // another camp's, so no resync each tick: its time counts down on the
+    // client), off those who've left one or whose camp is gone.
+    for (Client& c : clients_) {
+        const auto want = resting.find(c.entity);
+        const auto had = std::find_if(c.spec.effects.begin(), c.spec.effects.end(),
+                                      [](const TimedEffect& e) { return e.id == structure_rest_effect; });
+        if (want == resting.end()) {
+            if (had != c.spec.effects.end()) {
+                c.spec.effects.erase(had);
+                ++c.spec.revision;
+                c.spec.sync_tick = 0;
+            }
+            continue;
+        }
+        const TimedEffect& shown = want->second;
+        if (had != c.spec.effects.end() && had->name == shown.name && had->heal_per_second == shown.heal_per_second &&
+            std::abs(had->remaining - shown.remaining) < 1.0) {
+            continue;
+        }
+        if (had != c.spec.effects.end()) c.spec.effects.erase(had);  // (another camp's: its own time, not the longer)
+        give_effect(c, shown);
     }
     std::erase_if(deployables_, [](const Deployable& d) { return d.remaining <= 0; });
 

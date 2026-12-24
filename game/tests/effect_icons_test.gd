@@ -27,6 +27,12 @@ const CONTROL := [
 	{"planet": "Corellia", "side": -1, "buff": "Corellian Munitions", "detail": "+10% ammunition carried"},
 	{"planet": "Yavin 4", "side": 0, "buff": "Jungle Scouts", "detail": "Creatures and outlaws notice you 10% nearer"},
 ]
+# A rest spot's and a field camp's reach, as the server sends them (admin
+# requests 247 and 248).
+const REST_SPOT := {"id": "structure_rest", "name": "Rest Spot", "flags": 1 << 10, "remaining": 268.0,
+		"heal_per_second": 3.0}
+const FIELD_CAMP := {"id": "structure_rest", "name": "Field Camp", "flags": 1 << 10, "remaining": 450.0,
+		"heal_per_second": 6.0}
 
 
 func _initialize() -> void:
@@ -70,6 +76,15 @@ func _initialize() -> void:
 	assert(EffectIcons.status_icon({"name": "Flashed", "flags": 256}) == "blinded")
 	assert(EffectIcons.status_icon({"name": "Toxin", "damage_per_second": 3.0, "damage_type": "bio"}) == "poisoned")
 	assert(EffectIcons.lead_icon({"debuff": true}, []) == "generic_down")
+	# Admin requests 247 and 248: a rest spot's reach, shown while you stand in
+	# it (core structure_rest_status: shown_only, flag 1 << 10, no condition's
+	# icon): green, led by its heal, its words short enough for the strip.
+	parts = EffectIcons.describe(REST_SPOT)
+	assert(parts.size() == 1 and parts[0]["text"] == "heals 3/s" and parts[0]["icon"] == "heal" and parts[0]["good"],
+			"rest spot: %s" % [parts])
+	assert(not EffectIcons.is_debuff(REST_SPOT, parts))
+	assert(EffectIcons.status_icon(REST_SPOT) == "" and EffectIcons.lead_icon(REST_SPOT, parts) == "heal")
+	assert(EffectIcons.describe(FIELD_CAMP)[0]["text"] == "heals 6/s")
 	if FileAccess.file_exists(EffectIcons.ATLAS):
 		for key: String in EffectIcons.RECTS:
 			var tex := EffectIcons.texture(key)
@@ -95,7 +110,8 @@ func _initialize() -> void:
 	chilled["remaining"] = 1.6
 	burning["remaining"] = 2.4
 	_bar.effects = [dune, chilled, burning, {"name": "Well Fed", "id": "meal", "remaining": 900.0,
-			"modifiers": [{"stat": "max_health", "add": 50.0, "multiply": 1.0}, {"stat": "energy_restore", "add": 0.0, "multiply": 1.1}]}]
+			"modifiers": [{"stat": "max_health", "add": 50.0, "multiply": 1.0}, {"stat": "energy_restore", "add": 0.0, "multiply": 1.1}]},
+			REST_SPOT.duplicate()]
 	_bar.slots = [{"key": "1", "id": "doc_heal_dart", "name": "Heal Dart", "cooldown": 0.0, "total": 1.0}]
 	_map = WorldMapScreen.new(art)
 	_map.set_anchors_preset(Control.PRESET_FULL_RECT)

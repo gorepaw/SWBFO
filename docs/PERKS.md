@@ -261,6 +261,8 @@ Its field kits are structures too (the catalog's `Structure`, `StructureRadius`,
 | Portable Barricade Kit | 25 | A field barricade (`DeployKind::barricade`): your side within 6 m takes 15% less damage (`structure_cover_effect`), 3 min |
 | Tactical Field Camp | 50 | A field camp: 6 health a second within 12 m, 15% less damage taken and quick loadout swaps, 7.5 min |
 
+A rest spot or field camp works from the moment it's placed: there's no wait. Its reach is measured flat, so standing on its crate counts. Anyone of your side inside it sees a "Rest Spot" or "Field Camp" entry in the buff strip, with its heal a second and the camp's time left (admin requests 247 and 248). The entry comes off when they step out (`structure_rest_status`, `effect_flag::shown_only`: the camp gives the heal, not the entry).
+
 | Level | A | B |
 |---|---|---|
 | 1 | **Structural Experimentation**: better grades (`grade` 0.15) | **Thrifty Builder**: 20% fewer materials (`materials`) |

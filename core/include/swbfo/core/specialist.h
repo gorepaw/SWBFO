@@ -384,6 +384,9 @@ inline constexpr uint16_t marked = 1 << 6;        // shown to the other side
 inline constexpr uint16_t holo_flair = 1 << 7;    // a holographic aura, for show
 inline constexpr uint16_t blinded = 1 << 8;       // a flashbang's: the screen white, no HUD; a bot can't see
 inline constexpr uint16_t vehicle_flare = 1 << 9; // explosives do nothing to the vehicle driven
+// Shown on the HUD only: what it says is done elsewhere (a camp's heal,
+// given by the camp itself), so its heal_per_second isn't given again.
+inline constexpr uint16_t shown_only = 1 << 10;
 }  // namespace effect_flag
 
 // A buff or debuff on a character. The same id refreshes rather than stacks.
@@ -1068,6 +1071,14 @@ struct Deployable {
 };
 // An Architect's structure kit used: what it places (fortified_camp_cover above).
 Deployable structure_of(const ItemDef& def, const ItemInstance& inst);
+// A rest spot's or field camp's reach, on whoever's in it (admin requests
+// 247 and 248: its heal was there from the first moment, but nothing said
+// so): an effect for the HUD's strip, its name ("Rest Spot", "Field Camp"),
+// the camp's time left and its heal a second, shown_only (the camp heals).
+// The server keeps it on while they're in its reach and takes it off as they
+// leave; the strongest camp's, where two reach.
+inline constexpr std::string_view structure_rest_effect = "structure_rest";
+TimedEffect structure_rest_status(const Deployable& d);
 
 struct Hazard {
     uint32_t id = 0;

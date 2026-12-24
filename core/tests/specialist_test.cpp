@@ -2263,6 +2263,104 @@ void test_architect(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(ordered);
 }
 
+// Admin requests 247 and 248 ("there should be an indicator ... how much
+// longer before it does"; "i dont think im getting a buff at all from the
+// campsite"): a rest spot heals from the moment it's placed, with no wait,
+// but at full health nothing showed it. Now whoever stands in its reach has a
+// "Rest Spot" effect in the buff strip: its heal a second, the camp's time
+// left (counted down on the client), shown_only (the camp heals, not the
+// effect). Stepping out takes it off; back in, it's there again with the
+// camp's time, not a fresh one.
+void test_camp_shown(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Camper", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"architect", professions.xp_for_level(1), 0}});
+    const ItemInstance seats = store.grant_item({0, rec.id, "arch_camp_furniture"});
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Camper"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto shown = [&]() -> std::optional<net::EffectStatus> {
+        for (const net::EffectStatus& e : client.specialist().effects) {
+            if (e.id == structure_rest_effect) return e;
+        }
+        return std::nullopt;
+    };
+    const auto rest = [&]() -> std::optional<net::FieldDeployable> {
+        for (const net::FieldDeployable& f : client.field().deployables) {
+            if (f.kind == uint8_t(DeployKind::rest)) return f;
+        }
+        return std::nullopt;
+    };
+    const auto stand = [&](Vec3 at) {
+        if (const MoveState* s = server.state_of(client.entity_id())) {
+            MoveState moved = *s;
+            moved.position = at;
+            server.set_state(client.entity_id(), moved);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+    CHECK(!shown().has_value());
+
+    // Placed where they stand: shown at once (no wait), its heal and time.
+    client.use_item(seats.id);
+    run(0.5);
+    const auto spot = rest();
+    const auto first = shown();
+    CHECK(spot.has_value() && first.has_value());
+    if (!spot || !first) return;
+    CHECK(first->name == "Rest Spot");
+    CHECK((first->flags & effect_flag::shown_only) != 0 && (first->flags & effect_flag::debuff) == 0);
+    CHECK(near(first->heal_per_second, 3.0, 1e-3));  // (a Standard kit's: docs/PERKS.md)
+    CHECK(near(first->remaining, spot->remaining, 1.0));
+    CHECK(first->remaining > 4.0 * 60.0);
+
+    // On the crate, a metre up: still in it (its reach is flat).
+    stand({0.5, 1.0, 0.3});
+    run(0.2);
+    CHECK(shown().has_value());
+
+    // Not resent each tick: its time counts down on the client.
+    const uint32_t revision = client.specialist().revision;
+    run(2.0);
+    CHECK(client.specialist().revision == revision);
+
+    // Out of its 6 m: gone.
+    stand({20, 0, 0});
+    run(0.5);
+    CHECK(!shown().has_value());
+    CHECK(rest().has_value());  // (the spot still stands)
+
+    // Back in: there again, with the camp's time left, not a fresh one.
+    stand({1, 0, 1});
+    run(0.5);
+    const auto again = shown();
+    const auto later = rest();
+    CHECK(again.has_value() && later.has_value());
+    if (again && later) {
+        CHECK(near(again->remaining, later->remaining, 1.0));
+        CHECK(again->remaining < first->remaining - 2.0);
+    }
+}
+
 // An Imperial terminal's missions (docs/PROFESSIONS.md, Faction terminals):
 // a dispatch to the other Imperial terminal, a recon held for 10 s, a Rebel
 // squad destroyed; standing with the Empire up, the Rebellion's down. A
@@ -5927,6 +6025,7 @@ int main() {
     test_trade_garb(root, professions, catalog);
     test_chef(root, book, professions, catalog);
     test_architect(root, book, professions, catalog);
+    test_camp_shown(book, professions, catalog);
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
     test_doctor_self_heal_xp(book, professions, catalog);
