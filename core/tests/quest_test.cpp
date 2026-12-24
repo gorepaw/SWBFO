@@ -3502,6 +3502,28 @@ void test_questlines() {
     CHECK(book.why_none("Guide2", journal).find("Getting Started") != std::string::npos);
     CHECK(book.why_none("Other2", journal).find("journal is full") != std::string::npos);
     CHECK(book.giver_line("Guide", journal) == "starter" && book.giver_line("Other", journal).empty());
+    {
+        // Bug report 257: faction work (a playable faction's standing) is
+        // marked "faction" only when it's all a giver has; their Getting
+        // Started, Legacy or town work comes first.
+        QuestDef starter, town, legacy, war, jabba;
+        starter.line = "starter";
+        legacy.line = "legacy";
+        war.standing.push_back(*parse_quest_standing("empire friendly"));
+        jabba.standing.push_back(*parse_quest_standing("jabba honored"));
+        CHECK(faction_work(war) && !faction_work(jabba) && !faction_work(starter));
+        QuestDef any_war;
+        any_war.any_standing.push_back(*parse_quest_standing("rebel 3000"));
+        CHECK(faction_work(any_war));
+        CHECK(giver_marker_line({&war, &starter}) == "starter");
+        CHECK(giver_marker_line({&starter, &war}) == "starter");
+        CHECK(giver_marker_line({&war, &town}).empty());
+        CHECK(giver_marker_line({&town, &war, &legacy}) == "legacy");
+        CHECK(giver_marker_line({&war}) == faction_giver_line);
+        CHECK(giver_marker_line({&war, &any_war}) == faction_giver_line);
+        CHECK(giver_marker_line({&jabba}).empty());
+        CHECK(giver_marker_line({}).empty());
+    }
     // Detail: another profession's perk doesn't count, a plain "learn" step's any does.
     CHECK(book.on_event(journal, "learn", "rifles").completed.empty());
     CHECK(book.on_event(journal, "learn", "Pistols").completed.size() == size_t(max_active_starter));

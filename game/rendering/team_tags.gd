@@ -21,15 +21,32 @@
 # and joined, as the War Terminals' Republic-and-Empire insignia). They're
 # drawn on render layer LAYER (pictures of the world from overhead leave
 # them out).
+#
+# Where each stands is OverheadStack's (bug report 232): the lowest thing in
+# the stack over its body's head, its bottom just over the head, with the
+# body's chevron, GM mark and name over it. `height` is only where it stands
+# over something with nothing drawn to measure (a place's spot, a vehicle's
+# class top).
 extends RefCounted
 
 const PlaceSymbols = preload("res://rendering/place_symbols.gd")
+const OverheadStack = preload("res://rendering/overhead_stack.gd")
 
-const HEIGHT := 2.25           # m over a soldier's feet
+const HEIGHT := 2.25           # m over a soldier's feet (with nothing drawn to measure)
 const SIZE_PER_METER := 0.018  # its width, per meter away, so it reads at range
 const MIN_SIZE := 0.3          # m
 const MAX_SIZE := 1.4
-const STACK_GAP := 1.15        # icons at one spot, one over the next: this many of their widths apart
+# m: the widest a hologram or chevron over someone or something in the open
+# world is drawn (bug report 232, the owner's call: crowded neighbours'
+# shrink at range rather than meet). Each keeps its size on screen only out
+# to where it's this wide, then shrinks with distance, so those over people
+# standing 1.5 m apart never touch. Callers ask for it (show's max_width,
+# cap_marker_width); the owner kept out the tracked quest's target's
+# chevrons, specialists' marks (spotted, tracked, a bounty), the side's
+# insignia over a match's soldiers and over a city battle's (or PvP-flagged
+# players'), vehicles' and starfighters', and the cloning facility's
+# landmark.
+const CROWD_WIDTH := 1.0
 const RAYS_PER_FRAME := 8
 const RAY_SCAN := 96           # icons a frame looked through at most for ones in view to send those rays to
 const VIEW_MARGIN := 0.2       # radians past the view's corner an icon is still kept up (its own width, and a turn's)
@@ -161,6 +178,21 @@ static func fit_marker(sprite: Sprite3D, camera: Camera3D, pixel_size: float, co
 		alpha = scoped_alpha(point, view, zoom)
 	sprite.modulate = Color(color, color.a * alpha)
 
+# A marker sprite (fit_marker's, its pixel size set) no wider than
+# `max_width` m in the world (0: no cap): a fixed-size sprite is drawn its
+# pixels x pixel_size x its depth wide, so past the depth where it would be
+# wider its pixel size comes down and it shrinks on screen with distance, as
+# the holograms do past CROWD_WIDTH (bug report 232). Through a scope as
+# unzoomed. Its depth is taken where it was last drawn.
+static func cap_marker_width(sprite: Sprite3D, camera: Camera3D, max_width := CROWD_WIDTH) -> void:
+	if max_width <= 0.0 or sprite.texture == null or camera == null or not is_instance_valid(camera) \
+			or not camera.is_inside_tree() or not sprite.is_inside_tree():
+		return
+	var pixels := sprite.region_rect.size.x if sprite.region_enabled else float(sprite.texture.get_width())
+	var depth := -(camera.global_transform.affine_inverse() * sprite.global_position).z
+	if pixels > 0.0 and depth > 0.01:
+		sprite.pixel_size = minf(sprite.pixel_size, max_width / (pixels * depth) / zoom_of(camera))
+
 var _dir := ""
 var _images := {}     # side -> its model's file
 var _templates := {}  # side -> Node3D (or null: no model)
@@ -184,15 +216,17 @@ func available() -> bool:
 
 
 # A soldier's hologram, created the first time (side: "alliance", "empire",
-# "republic" or "cis"; none for anything else), `height` over its feet (a
-# native's own: an Ewok's is lower).
+# "republic" or "cis"; none for anything else), the lowest thing over its
+# head (OverheadStack); `height` over its feet if nothing's drawn there.
 # `stack`: how many others stand at the same spot under it (a trainer's
-# star under their quest marker): it stands that many of its own heights
-# higher, as big as it's drawn at any distance, so they never overlap.
+# star under their quest marker): it stands over them in the spot's stack.
 # `outline` (alpha 0: none): a ring of that color round a flat symbol that
 # has one (PlaceSymbols.outline), as too-easy work's grey quest mark wears.
+# `max_width` (m; 0: none): drawn no wider than this in the world, so past
+# where its distance would grow it wider it shrinks on screen (CROWD_WIDTH:
+# the open world's people and places).
 func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, height := HEIGHT,
-		tint := Color(0, 0, 0, 0), scale := 1.0, stack := 0, outline := Color(0, 0, 0, 0)) -> void:
+		tint := Color(0, 0, 0, 0), scale := 1.0, stack := 0, outline := Color(0, 0, 0, 0), max_width := 0.0) -> void:
 	var tag: Dictionary = _tags.get(id, {})
 	if tag.is_empty() or tag["side"] != side or not is_instance_valid(tag["pivot"]):
 		forget(id)
@@ -209,20 +243,19 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 	tag["scale"] = scale
 	tag["stack"] = stack
 	tag["outline"] = outline
+	tag["max_width"] = max_width
 	if outline.a > 0.0 and not tag.has("ring"):
 		tag["ring"] = _ring(tag)
 	if not is_equal_approx(float(tag.get("height", -1.0)), height):
 		tag["height"] = height  # (a cloning facility's comes down into its room)
 		tag["blocked"] = false
-		var follow: RemoteTransform3D = tag.get("follow")
-		if follow != null and is_instance_valid(follow):
-			follow.position = Vector3.UP * height
+	OverheadStack.hold(model, tag["pivot"], OverheadStack.SLOT_INSIGNIA + stack, height, _upright.has(id))
 
 
-# A starfighter's (space battles): `height` straight up over it however it
-# turns and rolls, and drawn up to `max_size` m across rather than a
-# soldier's MAX_SIZE, as ships fight hundreds of meters apart. `tint` as
-# show's (a city battle side's color; alpha 0: friend's or enemy's).
+# A starfighter's (space battles): its bottom `height` straight up over it
+# however it turns and rolls, and drawn up to `max_size` m across rather
+# than a soldier's MAX_SIZE, as ships fight hundreds of meters apart. `tint`
+# as show's (a city battle side's color; alpha 0: friend's or enemy's).
 func show_upright(id: int, model: Node3D, side: String, friend: bool, alive: bool, height: float,
 		scale := 1.0, max_size := MAX_SIZE, tint := Color(0, 0, 0, 0)) -> void:
 	show(id, model, side, friend, alive, height, tint, scale)
@@ -232,9 +265,7 @@ func show_upright(id: int, model: Node3D, side: String, friend: bool, alive: boo
 	tag["max_size"] = max_size
 	if not _upright.has(id):
 		_upright[id] = true
-		var follow: RemoteTransform3D = tag.get("follow")
-		if follow != null and is_instance_valid(follow):
-			follow.update_position = false  # (in the ship's own frame: it would roll with it)
+		OverheadStack.hold(model, tag["pivot"], OverheadStack.SLOT_INSIGNIA, height, true)
 
 
 # A tag never greyed for what's in front of it (show first): a capital
@@ -326,11 +357,6 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 			_tags.erase(id)
 			_order.erase(id)
 			_upright.erase(id)
-	for id: int in _upright:
-		var held: Node3D = _tags[id]["pivot"]
-		var on := held.get_parent() as Node3D
-		if on != null:
-			held.global_position = on.global_position + Vector3.UP * float(_tags[id].get("height", HEIGHT))
 	if _order.is_empty():
 		_next = 0
 	var eye := camera.global_position
@@ -414,7 +440,11 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var to_camera := Vector2(eye.x - at.x, eye.z - at.z)
 		var facing := atan2(to_camera.x, to_camera.y) + SWAY * sin(_time * SWAY_RATE * TAU + id)
 		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, float(tag.get("max_size", MAX_SIZE))) \
-				* float(tag.get("scale", 1.0)) / zoom
+				* float(tag.get("scale", 1.0))
+		var widest := float(tag.get("max_width", 0.0))
+		if widest > 0.0:
+			size = minf(size, widest)
+		size /= zoom
 		pivot.global_basis = Basis(Vector3.UP, facing).scaled(Vector3.ONE * size / _width(tag))
 		if tag.has("vital_materials"):
 			var health := float(tag.get("health", -1.0))
@@ -433,12 +463,13 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 				var energy := shield_ring.material_override as ShaderMaterial
 				energy.set_shader_parameter("fill", clampf(shield, 0.0, 1.0))
 				energy.set_shader_parameter("color", Color(SHIELD_COLOR.lerp(BLOCKED_FRIEND, 1.0 - seen), alpha))
-		# Its lower edge at `height`, not its middle: grown with distance, it
-		# hung down over the soldier's helmet.
-		var follow: RemoteTransform3D = tag.get("follow")
-		if not _upright.has(id) and follow != null and is_instance_valid(follow):
-			follow.position = Vector3.UP * (float(tag.get("height", HEIGHT)) + size * 0.5 \
-					+ int(tag.get("stack", 0)) * size * STACK_GAP)
+		# How tall it's drawn (its shield's ring round it, if up), for
+		# OverheadStack to stand it on its body's head, its bottom there.
+		var drawn := float(tag.get("tall", 1.0)) * size / _width(tag)
+		var ring_up: MeshInstance3D = tag.get("shield_ring")
+		if ring_up != null and ring_up.visible:
+			drawn = maxf(drawn, maxf(_width(tag), float(tag.get("tall", 1.0))) * SHIELD_RING * size / _width(tag))
+		pivot.set_meta(OverheadStack.HEIGHT_META, drawn)
 
 
 # Whether something really stands between the camera and an icon. Far off,
@@ -471,13 +502,9 @@ func _make(model: Node3D, side: String, height := HEIGHT) -> Dictionary:
 	var image := template.duplicate() as Node3D
 	image.visible = true
 	pivot.add_child(image)
-	var follow := RemoteTransform3D.new()
-	follow.position = Vector3.UP * height
-	follow.update_rotation = false
-	follow.update_scale = false
-	model.add_child(follow)
 	model.add_child(pivot)
-	follow.remote_path = follow.get_path_to(pivot)
+	# (Where it stands till OverheadStack's first layout.)
+	pivot.position = (model.global_position if model.is_inside_tree() else model.position) + Vector3.UP * height
 	var materials: Array = []
 	var own_colors := {}  # material -> its half's color (a spliced insignia's), in place of the tint
 	for mesh: MeshInstance3D in image.find_children("*", "MeshInstance3D", true, false):
@@ -494,8 +521,7 @@ func _make(model: Node3D, side: String, height := HEIGHT) -> Dictionary:
 			materials.append(glow)
 			if half != "":
 				own_colors[glow] = SPLICE_COLORS[half]
-	pivot.tree_exiting.connect(follow.queue_free)  # forgotten: its follower goes too
-	return {"pivot": pivot, "follow": follow, "materials": materials, "own_colors": own_colors, "side": side,
+	return {"pivot": pivot, "materials": materials, "own_colors": own_colors, "side": side,
 			"width": template.get_meta("width", 1.0), "tall": template.get_meta("tall", 1.0)}
 
 
@@ -540,6 +566,9 @@ func _template(side: String) -> Node3D:
 		var left := _load_model(halves[0]) if halves.size() == 2 else null
 		var right := _load_model(halves[1]) if halves.size() == 2 else null
 		if left == null or right == null:
+			for half: Node3D in [left, right]:
+				if half != null:
+					half.free()
 			return null
 		scene = Node3D.new()
 		# (Each half in its own side's color: SPLICE_COLORS, by these names.)
@@ -573,12 +602,24 @@ func _template(side: String) -> Node3D:
 			glow.render_priority = 1
 			mesh.set_surface_override_material(surface, glow)
 	if first:
+		scene.free()
 		return null
 	scene.position = -bounds.get_center()
 	scene.set_meta("width", maxf(bounds.size.x, bounds.size.y))
 	scene.set_meta("tall", bounds.size.y)
 	_templates[side] = scene
 	return scene
+
+
+# The insignia templates (out of the tree, copied for each tag) go with
+# this: nodes left at exit crash the release build's shutdown
+# (rendering/model_templates.gd).
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for template: Variant in _templates.values():
+			if template != null and is_instance_valid(template):
+				(template as Node).free()
+		_templates.clear()
 
 
 # A model (a .gltf under the map dir) as its file has it; null if it won't load.

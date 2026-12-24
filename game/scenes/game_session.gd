@@ -12,6 +12,7 @@ const ActionLooks = preload("res://rendering/action_looks.gd")
 const GigAudience = preload("res://rendering/gig_audience.gd")  # a gig's person applauds (bug reports 114, 115)
 const ForceLightning = preload("res://rendering/force_lightning.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")  # (its LAYER: F10 hides what's on it)
+const OverheadStack = preload("res://rendering/overhead_stack.gd")  # what's over a head, one stack each (bug report 232)
 const ThrownSabers = preload("res://rendering/thrown_sabers.gd")
 const NpcSpecials = preload("res://rendering/npc_specials.gd")
 # A combat NPC that gave up (GameServer::surrendered_pose).
@@ -2989,7 +2990,7 @@ func _update_remotes(own_team: int) -> void:
 			# color (the Empire's blue to its own, red to the rest).
 			shown_holo = _hub_ui.show_combat_hologram(id, _remotes[id]["model"], CityBattleHud.insignia(pvp_side),
 					pvp_side == own_pvp_side, bool(remote["alive"]), holo_height,
-					CityBattleHud.side_color(pvp_side, own_pvp_side))
+					CityBattleHud.side_color(pvp_side, own_pvp_side), false)  # (as big as a match's at range)
 			# Its color drains with their health, its ring with their shield.
 			var max_health := float(remote.get("max_health", 0.0))
 			var max_shield := float(remote.get("max_shield", 0.0))
@@ -3257,11 +3258,12 @@ func _name_font() -> Font:
 
 
 # Shows `character`'s name tag reading `text` in `color` at `alpha` (hidden
-# at 0), its foot `height` over its feet and `lift` label pixels above that;
-# hides it if not `shown`. Only what changed is set: a Label3D builds its
-# text's mesh again on any change.
+# at 0), at the top of what's over their head (OverheadStack: bug report
+# 232), its foot `height` over its feet only while nothing's drawn there to
+# measure (-1: over their eyes); hides it if not `shown`. Only what changed
+# is set: a Label3D builds its text's mesh again on any change.
 func _set_name_tag(character: Dictionary, shown: bool, text := "", color := Color.WHITE, alpha := 1.0,
-		height := -1.0, lift := 0.0) -> void:
+		height := -1.0) -> void:
 	var tag := _name_tag(character)
 	alpha = snappedf(clampf(alpha, 0.0, 1.0), 0.05)  # (in steps: a fade isn't a new mesh every frame)
 	shown = shown and alpha > 0.0
@@ -3277,27 +3279,21 @@ func _set_name_tag(character: Dictionary, shown: bool, text := "", color := Colo
 	if tag.modulate != tint:
 		tag.modulate = tint
 		shadow.modulate = Color(0, 0, 0, NAME_SHADOW_ALPHA * alpha)
-	var at := Vector3.UP * (height if height >= 0.0 else float(character.get("eye_height", 1.6)) + 0.65)
-	if not tag.position.is_equal_approx(at):
-		tag.position = at
-	var raised := Vector2(0.0, lift)
-	if tag.offset != raised:
-		tag.offset = raised
-		shadow.offset = raised + NAME_SHADOW
+	OverheadStack.hold(character["model"], tag, OverheadStack.SLOT_NAME,
+			height if height >= 0.0 else float(character.get("eye_height", 1.6)) + 0.65)
 
 
 # Real players' names over their heads (bug report 202): every other
 # player's, not a bot's (a hub's or a match's), a native's, the world's
-# people's or a creature's. Over their hologram, and over a GM's mark;
+# people's or a creature's. Over their hologram, and over a GM's mark (all
+# in their OverheadStack);
 # faded out past NAME_FULL_RANGE to NAME_RANGE (farther through a scope, by
 # its zoom), and with their hologram as walls hide it (TeamTags' rays). None
 # over the dead, a cloaked player (camouflaged, seen by us all the same) or
 # a city battle's spectator.
 const NAME_FULL_RANGE := 45.0  # m
 const NAME_RANGE := 65.0       # m
-const NAME_GAP := 4.0          # label pixels between a hologram's top and the name's foot
-const NAME_OVER_GM := 22.0     # label pixels more over a GM's mark (its 30-pixel "GM", centered)
-const GM_OVER := 0.45          # m a GM's mark stands over a soldier's hologram height
+const GM_OVER := 0.45          # m a GM's mark stands over a soldier's hologram height (nothing drawn to measure)
 const NAME_FRIEND := Color(0.45, 0.95, 0.45)   # grouped with you, or on your PvP side
 const NAME_NEUTRAL := Color(0.95, 0.93, 0.85)  # anyone else in the open world
 var _tag_group := {}  # entity ids grouped with us, this frame (_gather_group)
@@ -3352,21 +3348,15 @@ func _tag_remote(id: int, character: Dictionary, remote: Dictionary, friend: boo
 	var distance := 0.0
 	if _camera != null and is_instance_valid(_camera) and model.is_inside_tree():
 		distance = _camera.global_position.distance_to(model.global_position + Vector3.UP * holo_height)
-	# Over their hologram (sized by its distance, as TeamTags sizes it), its
-	# foot at holo_height; riding, their vehicle wears it, so over their head.
+	# Over their hologram and a GM's mark (their OverheadStack stacks them);
+	# riding, their vehicle wears the hologram, so just over their head.
 	var holo := shown_holo and not riding
-	var height := holo_height + clampf(distance * TeamTags.SIZE_PER_METER, TeamTags.MIN_SIZE, TeamTags.MAX_SIZE) / zoom \
-			if holo else float(character.get("eye_height", 1.6)) + 0.65
-	var lift := NAME_GAP
-	if bool(remote.get("gm", false)):
-		height = maxf(height, holo_height + GM_OVER)
-		lift += NAME_OVER_GM
 	var seen := 1.0
 	if holo:
 		seen = minf(_battle_ui.team_tag_seen(id) if _battle_ui != null else 1.0,
 				_hub_ui.hologram_seen(id) if _hub_ui != null else 1.0)
 	var reach := clampf((NAME_RANGE - distance / zoom) / (NAME_RANGE - NAME_FULL_RANGE), 0.0, 1.0)
-	_set_name_tag(character, true, rname, color, seen * reach, height, lift)
+	_set_name_tag(character, true, rname, color, seen * reach, holo_height if holo else -1.0)
 
 
 # Our own name over our own head, as others see theirs, when the settings
@@ -3384,12 +3374,13 @@ func _update_own_tag(own: Dictionary) -> void:
 			_set_name_tag(_own, false)
 		return
 	var in_match: bool = _client != null and not _client.get_match().is_empty()
-	_set_name_tag(_own, true, str(own["name"]), BattleUI.FRIEND_COLOR if in_match else NAME_FRIEND, 1.0, -1.0, NAME_GAP)
+	_set_name_tag(_own, true, str(own["name"]), BattleUI.FRIEND_COLOR if in_match else NAME_FRIEND, 1.0)
 
 
 # A Game Master's mark (docs/GM.md): a gold "GM" over its head, above its
-# name or its side's hologram, for everyone to see; made the first time one
-# shows, hidden while the player isn't one.
+# side's hologram and under its name (OverheadStack), for everyone to see;
+# made the first time one shows, hidden while the player isn't one. `height`
+# over its feet while nothing's drawn there to measure.
 const GM_COLOR := Color(1.0, 0.82, 0.25)
 
 
@@ -3410,10 +3401,11 @@ func _gm_tag(character: Dictionary, gm: bool, height: float) -> void:
 		made.layers = TeamTags.LAYER
 		made.text = "GM"
 		made.modulate = GM_COLOR
+		made.position = Vector3.UP * height  # (till the stack's first layout)
 		(character["model"] as Node3D).add_child(made)
 		character["gm_tag"] = made
 		mark = made
-	(mark as Label3D).position = Vector3.UP * height
+	OverheadStack.hold(character["model"], mark, OverheadStack.SLOT_GM, height)
 	(mark as Label3D).pixel_size = TAG_PIXEL_SIZE / TeamTags.zoom_of(_camera)  # (as a name tag: zoomed, as big on screen)
 	(mark as Label3D).visible = true
 
@@ -4258,7 +4250,8 @@ func _entity_positions() -> Dictionary:
 
 
 # Over the heads of those with a chat bubble up: entity -> where it points
-# (over its drawn model's top, else a person's height).
+# (over what's over its head, OverheadStack's, else over its drawn model's
+# top, else a person's height).
 func _bubble_anchors() -> Dictionary:
 	var out := {}
 	if _chat_bubbles == null or _client == null:
@@ -4269,6 +4262,11 @@ func _bubble_anchors() -> Dictionary:
 	var feet := _entity_positions()
 	for entity: int in speakers:
 		if not feet.has(entity):
+			continue
+		var model: Variant = (_remotes.get(entity, {}) as Dictionary).get("model")
+		var over: Variant = OverheadStack.stack_top(model) if is_instance_valid(model) and model is Node3D else null
+		if over != null:
+			out[entity] = over
 			continue
 		var top := float((_remotes.get(entity, {}) as Dictionary).get("top", 0.0))
 		out[entity] = (feet[entity] as Vector3) + Vector3.UP * ((top if top > 0.3 else 1.85) + 0.35)
@@ -5405,6 +5403,9 @@ func _setup_scene() -> void:
 	_hub_ui.set_audio(_audio)
 	_hub_ui.model_top = func(id: int) -> float:
 		return float((_remotes.get(id, {}) as Dictionary).get("top", 0.0))
+	# An entity's drawn body, for what stands over its head (OverheadStack: bug report 232).
+	OverheadStack.resolver = func(id: int) -> Variant:
+		return (_remotes.get(id, {}) as Dictionary).get("model")
 	_specialist_ui = SpecialistUIScript.new()
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)

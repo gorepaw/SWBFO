@@ -310,6 +310,17 @@ struct QuestDef {
     std::vector<std::string> pieces_from;
 };
 
+// Faction work (bug report 257): a quest that needs a playable faction's
+// standing (Standing or RequiresAny: "empire friendly"), a themepark's or a
+// war's. A giver in a faction's uniform wears its emblem only for this.
+bool faction_work(const QuestDef& def);
+// The line a giver's marker is drawn for, of the quests it has for you
+// (QuestSync's ready_lines and waiting_lines): the first one's that has a
+// line, a Legacy one's first, of those that aren't faction work; "faction"
+// (faction_giver_line) if all of them are; "" if none.
+inline constexpr std::string_view faction_giver_line = "faction";
+std::string giver_marker_line(const std::vector<const QuestDef*>& offered);
+
 // Whether a character of combat level `level` is near enough a quest's
 // Level to take it (quest_level_reach; `level` 0: not known, any quest).
 // A quest the comm calls them to (CallsAt: its profession levels are its
@@ -538,7 +549,8 @@ public:
     bool has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal,
                        const QuestStandings* standings = nullptr) const;
     // The questline of the work `giver` has left for this journal (as
-    // has_work_left: the first such quest's line); "" if none or no line.
+    // has_work_left, giver_marker_line of those quests: "faction" if all of
+    // it is faction work); "" if none or no line.
     std::string giver_line(std::string_view giver, const std::vector<QuestProgress>& journal,
                            const QuestStandings* standings = nullptr) const;
     // The names creatures and bandits go by that a kill target stands for (a

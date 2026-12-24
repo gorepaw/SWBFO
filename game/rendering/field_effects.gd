@@ -33,6 +33,8 @@ const DecorView = preload("res://rendering/decor_view.gd")
 # (hidden by F10, left out of the map's overhead pictures).
 const OVERLAY_LAYER := 2  # (team_tags.gd's LAYER)
 const TeamTags = preload("res://rendering/team_tags.gd")  # (fit_marker: a mark's size through a scope)
+const OverheadStack = preload("res://rendering/overhead_stack.gd")  # marks and tags over heads (bug report 232)
+const MARK_BOB := 0.12  # a mark's bob: this share of its height up off what's under it
 const MARK_PIXEL_SIZE := 0.0012   # a mark's chevron, unzoomed (as the hub's over creatures)
 const LABEL_PIXEL_SIZE := 0.0009  # a label's (and a mark's "v" without Battlefront's art)
 const KIT_PIECES := {
@@ -323,10 +325,20 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			node = _mark_node()
 			_marks[e] = node
 		var color: Color = MARK_COLORS[clampi(int(m.get("kind", 0)), 0, 2)]
-		node.global_position = (positions[e] as Vector3) + Vector3(0, 2.6 + 0.12 * sin(_time * 5.0), 0)
+		# On their head, over their hologram (their OverheadStack: bug report
+		# 232), bobbing up off it; 2.6 m up while nothing's drawn to measure.
+		var body := OverheadStack.body_of(e)
+		if body != null and body.is_inside_tree():
+			OverheadStack.hold(body, node, OverheadStack.SLOT_CHEVRON, 2.6)
+			node.set_meta(OverheadStack.LIFT_META, MARK_BOB * (0.5 + 0.5 * sin(_time * 5.0)))
+		else:
+			OverheadStack.release(node)
+			node.global_position = (positions[e] as Vector3) + Vector3(0, 2.6 + 0.12 * sin(_time * 5.0), 0)
 		# The same size on screen through a scope as without, its point over
 		# them, faded by the crosshair while scoped (bug report 184).
 		if node is Sprite3D:
+			# (Never shrunk at range as the hub's chevrons are: a mark is for
+			# finding who it's on. The owner's call, bug report 232.)
 			TeamTags.fit_marker(node as Sprite3D, camera, MARK_PIXEL_SIZE, color, node.global_position, true)
 		else:
 			node.set("modulate", color)
@@ -433,7 +445,14 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		if label == null:
 			label = _label(str(w[0]), w[1], 30)
 			_tags[key] = label
-		label.global_position = (positions[e] as Vector3) + Vector3(0, float(w[3]), 0)
+		# In their OverheadStack (bug report 232); its height only while
+		# nothing's drawn there to measure.
+		var body := OverheadStack.body_of(e)
+		if body != null and body.is_inside_tree():
+			OverheadStack.hold(body, label, OverheadStack.SLOT_FLAIR, float(w[3]))
+		else:
+			OverheadStack.release(label)
+			label.global_position = (positions[e] as Vector3) + Vector3(0, float(w[3]), 0)
 	for key: String in _tags.keys():
 		if not seen.has(key):
 			(_tags[key] as Node).queue_free()

@@ -2,10 +2,12 @@ extends SceneTree
 
 # A space battle's starfighters wear their side's insignia (docs/SHIPS.md):
 # TeamTags.show_upright holds it straight up over the ship however the ship
-# rolls, and draws it larger than a soldier's at range. Run:
+# rolls (its bottom at its height: OverheadStack, bug report 232), and draws
+# it larger than a soldier's at range. Run:
 #   godot --headless --path game --script res://tests/ship_tag_test.gd
 
 const TeamTags = preload("res://rendering/team_tags.gd")
+const OverheadStack = preload("res://rendering/overhead_stack.gd")
 
 var _failures := 0
 
@@ -14,6 +16,11 @@ func _check(ok: bool, what: String) -> void:
 	if not ok:
 		_failures += 1
 		printerr("FAIL: ", what)
+
+
+# Half the height the stack stands `pivot` at over `bottom` (OverheadStack.item_height there).
+static func _half(camera: Camera3D, pivot: Node3D, bottom: Vector3) -> float:
+	return OverheadStack.item_height(pivot, -(camera.global_transform.affine_inverse() * bottom).z) * 0.5
 
 
 func _process(_delta: float) -> bool:
@@ -57,11 +64,13 @@ func _run() -> void:
 	ship.rotation = Vector3(0.3, 1.0, PI / 2)
 	tags.show_upright(7, ship, "cis", false, true, 3.0, 1.5, 16.0)
 	tags.update(camera, 0.016, func(_from: Vector3, _to: Vector3) -> float: return -1.0)
+	OverheadStack.layout_all()
 	var pivot := ship.get_node_or_null("team_tag") as Node3D
 	_check(pivot != null, "the ship wears its tag")
 	if pivot != null:
-		_check(pivot.global_position.distance_to(ship.position + Vector3.UP * 3.0) < 0.01,
-				"it stands straight up over the rolled ship (at %s)" % pivot.global_position)
+		var half := _half(camera, pivot, ship.position + Vector3.UP * 3.0)
+		_check(half > 0.0 and pivot.global_position.distance_to(ship.position + Vector3.UP * (3.0 + half)) < 0.01,
+				"its bottom stands 3 m straight up over the rolled ship (at %s)" % pivot.global_position)
 		_check(pivot.visible, "an enemy's in the open is seen")
 		# Sized by distance past a soldier's cap (600 m x 0.018, times 1.5,
 		# against MAX_SIZE): against a soldier's tag at the same spot, as
@@ -83,8 +92,10 @@ func _run() -> void:
 	ship.position = Vector3(-40, 80, 20)
 	ship.rotation = Vector3(-0.8, 2.0, -1.2)
 	tags.update(camera, 0.016, func(_from: Vector3, _to: Vector3) -> float: return -1.0)
+	OverheadStack.layout_all()
 	if pivot != null:
-		_check(pivot.global_position.distance_to(ship.position + Vector3.UP * 3.0) < 0.01, "it follows the ship")
+		var half := _half(camera, pivot, ship.position + Vector3.UP * 3.0)
+		_check(pivot.global_position.distance_to(ship.position + Vector3.UP * (3.0 + half)) < 0.01, "it follows the ship")
 
 	# Forgotten (the pilot got out): gone.
 	tags.forget(7)

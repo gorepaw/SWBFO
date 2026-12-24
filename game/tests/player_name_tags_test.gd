@@ -1,8 +1,9 @@
 # Bug report 202: other real players' names over their heads, in Battlefront
 # II's HUD font, and your own if you ask for it. Checks (GameSession's tags,
 # kept out of the tree as scoped_marker_size_test keeps it):
-#  - a real player gets a name tag in the HUD font (gamefont_small), over
-#    their hologram, and over a GM's mark (which still shows);
+#  - a real player gets a name tag in the HUD font (gamefont_small), in
+#    their overhead stack (OverheadStack: over their hologram, and over a
+#    GM's mark, which still shows; overhead_stack_test checks the stacking);
 #  - a bot (a hub's or a match's) and a bandit don't, with their hologram up;
 #    without one, as before, their name in their side's color;
 #  - its color: white for anyone, green grouped or on your PvP side, red
@@ -20,6 +21,7 @@ const Settings = preload("res://ui/settings.gd")
 const OptionsView = preload("res://ui/options_view.gd")
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
+const OverheadStack = preload("res://rendering/overhead_stack.gd")
 
 const HOLO := 2.25
 
@@ -75,10 +77,12 @@ func _run() -> void:
 	_check(shadow != null and shadow.visible and shadow.text == "Rewhymo" and shadow.offset == tag.offset + GameSession.NAME_SHADOW
 			and shadow.modulate.r == 0.0, "with the HUD's drop shadow under it")
 	_check(tag.modulate.is_equal_approx(GameSession.NAME_NEUTRAL), "anyone in the open world: white (%s)" % tag.modulate)
-	_check(tag.position.y > HOLO + TeamTags.MIN_SIZE - 0.01, "over their hologram (its foot %.2f m up)" % tag.position.y)
+	OverheadStack.layout_all()
+	_check(OverheadStack.holds(tag) and tag.global_position.y > HOLO - 0.01,
+			"in their overhead stack, at their hologram's height with nothing drawn to measure (its foot %.2f m up)"
+			% tag.global_position.y)
 	_check(is_equal_approx(tag.pixel_size, GameSession.TAG_PIXEL_SIZE), "at the tags' pixel size")
-	var plain_height := tag.position.y
-	var plain_lift := tag.offset.y
+	var plain_height := tag.global_position.y
 
 	# A GM: the name over their mark, and the mark still shows.
 	remote["gm"] = true
@@ -86,8 +90,9 @@ func _run() -> void:
 	session._gm_tag(player, true, HOLO + GameSession.GM_OVER)
 	var gm: Label3D = player.get("gm_tag")
 	_check(gm != null and gm.visible and gm.text == "GM", "a GM's mark still shows")
-	_check(tag.position.y >= gm.position.y and tag.offset.y > plain_lift, "the name over the GM's mark (%.2f m + %.0f px vs its %.2f m)" %
-			[tag.position.y, tag.offset.y, gm.position.y])
+	OverheadStack.layout_all()
+	_check(tag.global_position.y > gm.global_position.y, "the name over the GM's mark (its foot %.2f m vs the mark's middle %.2f m)" %
+			[tag.global_position.y, gm.global_position.y])
 	remote["gm"] = false
 	session._gm_tag(player, false, HOLO + GameSession.GM_OVER)
 	_check(not gm.visible, "not a GM: no mark")
@@ -132,11 +137,13 @@ func _run() -> void:
 			[GameSession.NAME_FULL_RANGE, GameSession.NAME_RANGE, tag.modulate.a])
 	body.position = Vector3(0, 0, -12)
 	session._tag_remote(5, player, remote, false, -1, false, HOLO, true, false)
-	_check(tag.visible and is_equal_approx(tag.modulate.a, 1.0) and is_equal_approx(tag.position.y, plain_height),
+	OverheadStack.layout_all()
+	_check(tag.visible and is_equal_approx(tag.modulate.a, 1.0) and is_equal_approx(tag.global_position.y, plain_height),
 			"near again: in full, where it was")
 	# Riding: their vehicle wears the hologram, so over their head.
 	session._tag_remote(5, player, remote, false, -1, false, HOLO, true, true)
-	_check(tag.visible and is_equal_approx(tag.position.y, 1.6 + 0.65), "riding: over their head")
+	OverheadStack.layout_all()
+	_check(tag.visible and is_equal_approx(tag.global_position.y, 1.6 + 0.65), "riding: over their head")
 
 	# Bots and the rest: as they were (only where no hologram marks them).
 	for other: Array in [[_remote(6, "TK-421", true), "a bot"], [_remote(7, "Valarian thug", false, 3), "a bandit"],

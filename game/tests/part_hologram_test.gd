@@ -9,6 +9,7 @@ extends SceneTree
 const TeamTags = preload("res://rendering/team_tags.gd")
 const BattleUI = preload("res://scenes/battle_ui.gd")
 const GameSession = preload("res://scenes/game_session.gd")
+const OverheadStack = preload("res://rendering/overhead_stack.gd")
 
 var _failures := 0
 var _done := false
@@ -82,9 +83,13 @@ func _run() -> void:
 				"filled to the quarter of its health left (%s)" % tag.get("health"))
 		_expect(float(tag["shield"]) < 0.0, "no shield ring on a barricade")
 		tags.update(camera, 0.016, func(_from: Vector3, _to: Vector3) -> float: return -1.0)
+		OverheadStack.layout_all()
 		var pivot := (ui.get("_part_anchor") as Node3D).get_node_or_null("team_tag") as Node3D
-		_expect(pivot != null and pivot.global_position.distance_to(Vector3(4, 1 + 1.5 + BattleUI.PART_TAG_OVER, -2)) < 0.01,
-				"it stands over the barricade's top")
+		var bottom := Vector3(4, 1 + 1.5 + BattleUI.PART_TAG_OVER, -2)
+		var half := OverheadStack.item_height(pivot, -(camera.global_transform.affine_inverse() * bottom).z) * 0.5 \
+				if pivot != null else 0.0
+		_expect(pivot != null and pivot.global_position.distance_to(bottom + Vector3.UP * half) < 0.01,
+				"its bottom stands over the barricade's top (OverheadStack)")
 	# A ship's system behind its shield: the ring shows what's left of it.
 	var bridge := {"key": "s40", "part": true, "team": 1, "friend": false, "health": 900.0, "max_health": 1000.0,
 			"center": Vector3(200, 500, -300), "half": Vector3(20, 10, 30), "shield": 0.6}

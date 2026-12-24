@@ -101,15 +101,29 @@ func _run() -> void:
 	ui._world_root = world
 	ui._marker_camera = camera
 	camera.fov = SCOPED
-	ui._place_marker("m1", full, 0.0009, HubUI.RED_CHEVRON, at, true)
+	# (Uncapped, as the tracked quest's target's: the rest shrink at range,
+	# checked below.)
+	ui._place_marker("m1", full, 0.0009, HubUI.RED_CHEVRON, at, true, null, 0.0)
 	var placed: Sprite3D = ui._marker_nodes.get("m1")
 	_check(placed != null and absf(placed.pixel_size - 0.0009 / TeamTags.zoom_of(camera)) < 1e-7,
 			"the hub's chevron, scoped: an eighth of its pixel size (%s)" % (placed.pixel_size if placed != null else -1.0))
 	_check(placed != null and placed.offset == Vector2(0, 32), "the hub's chevron over a body: its point over them")
 	_check(placed != null and placed.position == at, "where it was put")
 	camera.fov = UNZOOMED
-	ui._place_marker("m1", full, 0.0009, HubUI.RED_CHEVRON, at, true)
+	ui._place_marker("m1", full, 0.0009, HubUI.RED_CHEVRON, at, true, null, 0.0)
 	_check(placed != null and is_equal_approx(placed.pixel_size, 0.0009), "unzoomed: its pixel size as it was")
+	# Every other chevron is no wider than TeamTags.CROWD_WIDTH (bug report
+	# 232): 120 m off it's drawn smaller, and a scope still keeps it so.
+	ui._place_marker("m2", full, 0.0009, HubUI.RED_CHEVRON, at, true)
+	var capped: Sprite3D = ui._marker_nodes.get("m2")
+	var capped_size := TeamTags.CROWD_WIDTH / (64.0 * 120.0)
+	_check(capped != null and absf(capped.pixel_size - capped_size) < 1e-7,
+			"a bandit's chevron 120 m off: %.1f m wide at most (pixel size %s)" % [TeamTags.CROWD_WIDTH, capped.pixel_size if capped != null else -1.0])
+	camera.fov = SCOPED
+	ui._place_marker("m2", full, 0.0009, HubUI.RED_CHEVRON, at, true)
+	_check(capped != null and absf(capped.pixel_size - capped_size / TeamTags.zoom_of(camera)) < 1e-8,
+			"scoped, as big on screen as unzoomed (%s)" % (capped.pixel_size if capped != null else -1.0))
+	camera.fov = UNZOOMED
 	ui.free()
 
 	# A soldier's name tag and a GM's mark (GameSession): an eighth of their

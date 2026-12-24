@@ -1592,21 +1592,17 @@ void GameServer::send_quest_sync(Client& client) {
             });
             if (giver != "Mission Terminal" && worth) {
                 sync.ready_givers.push_back(giver);
-                // The marker's color: the line of the work worth doing (a Legacy offer first).
-                std::string line;
+                // The marker's color: the line of the work worth doing (a Legacy offer first);
+                // "faction" if it's all faction work, its emblem then (bug report 257).
+                std::vector<const QuestDef*> worth_doing;
                 for (const QuestDef* def : offered) {
-                    if (def->level + quest_trivial_gap <= level) continue;
-                    if (line.empty() || def->line == "legacy") line = def->line;
+                    if (def->level + quest_trivial_gap > level) worth_doing.push_back(def);
                 }
-                sync.ready_lines.push_back(line);
+                sync.ready_lines.push_back(giver_marker_line(worth_doing));
             } else if (giver != "Mission Terminal" && !offered.empty()) {
                 // Work open to you, all of it too easy: its marker's outlined in its line's color.
                 sync.waiting_givers.push_back(giver);
-                std::string line;
-                for (const QuestDef* def : offered) {
-                    if (line.empty() || def->line == "legacy") line = def->line;
-                }
-                sync.waiting_lines.push_back(line);
+                sync.waiting_lines.push_back(giver_marker_line(offered));
                 sync.easy_givers.push_back(giver);
             } else if (giver != "Mission Terminal" && quest_book_->has_work_left(giver, client.quests)) {
                 sync.waiting_givers.push_back(giver);

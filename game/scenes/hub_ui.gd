@@ -35,6 +35,7 @@ const InstallationPanel = preload("res://ui/installation_panel.gd")
 const ContainerScreen = preload("res://ui/container_screen.gd")
 const VendorStallScreen = preload("res://ui/vendor_stall_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
+const OverheadStack = preload("res://rendering/overhead_stack.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
@@ -52,6 +53,7 @@ const GIVER_WAITING := 1
 const GIVER_READY := 2
 const GIVER_TURNIN := 3
 const GIVER_EASY := 4  # work open to you, all of it too easy: grey, outlined in its line's color
+const FACTION_LINE := "faction"  # a giver's line when all their work is faction work (core faction_giver_line)
 const MARKER_RANGE := 160.0  # m a creature's or bandit's chevron shows from
 # A creature's or bandit's chevron stands with its point this far over the
 # top of its model (bug report 184: centered there, at range it covered them).
@@ -73,6 +75,7 @@ const HOLO_OVER_PROP := 0.9
 const CHEVRON_OVER_PROP := 0.55
 const BARE_TERMINAL_HOLO_HEIGHT := 1.9  # a battle terminal with nothing drawn: about a terminal's height
 const HOLO_STACK_REACH := 1.5  # m: icons this close share a spot, one stacked over the next
+const PERSON_REACH := 3.0  # m: a shop's, trainer's or quartermaster's keeper this near it wears its hologram on their head
 const PLACE_HOLO_SCALE := 2.5  # a place's hologram, as big as a soldier's this many times (ASSUMPTION, by eye)
 const TRAINER_HOLO_SCALE := 1.6  # a trainer's (their star, and its perk chevron): smaller, so a hall of them doesn't crowd
 const CLONING_HOLO_SCALE := 3.6  # a cloning facility's, larger: it has no terminal of its own to see
@@ -2314,6 +2317,15 @@ func _update_objective_markers(client: Object) -> void:
 		var names: PackedStringArray = q.get("targets", PackedStringArray())
 		if not names.is_empty():
 			wanted.append({"names": names, "at": q.get("waypoint", Vector3.ZERO), "radius": float(q.get("area_radius", 0.0))})
+	# Every chevron shrinks at range past TeamTags.CROWD_WIDTH wide (bug report
+	# 232: crowded neighbours' don't meet) but the tracked quest's target's:
+	# the one you're heading for stays as big on screen as ever, to be found.
+	var tracked := tracked_quest(client)
+	var tracked_npc := str(tracked.get("step_npc", ""))
+	var tracked_wanted: Array = []
+	if not (tracked.get("targets", PackedStringArray()) as PackedStringArray).is_empty():
+		tracked_wanted.append({"names": tracked["targets"], "at": tracked.get("waypoint", Vector3.ZERO),
+				"radius": float(tracked.get("area_radius", 0.0))})
 	var own: Vector3 = client.get_presented()["position"]
 	# Those with a field mark (tracked, spotted, a bounty) wear its chevron
 	# instead (FieldEffects), not one of these as well.
@@ -2329,9 +2341,13 @@ func _update_objective_markers(client: Object) -> void:
 		if people.has(str(npc["name"])) and not in_war_zone(npc["position"]):
 			var key := "n%d" % int(npc["entity"])
 			seen[key] = true
+			# (Over their head, on their hologram if they wear one: OverheadStack.
+			# `over` only while nothing's drawn there.)
 			var over := (npc["position"] as Vector3) + Vector3.UP * (HOLO_HEIGHT + 0.85)
-			_place_marker(key, full, 0.0012, GIVER_COLOR, over)
-			_objective_spots.append(over)
+			var chevrons := _place_marker(key, full, 0.0012, GIVER_COLOR, over, false,
+					OverheadStack.body_of(int(npc["entity"])),
+					0.0 if str(npc["name"]) == tracked_npc else TeamTags.CROWD_WIDTH)
+			_objective_spots.append(OverheadStack.center_of(chevrons, over))
 	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 		var kind := int(r.get("actor_kind", 0))
 		if kind < 2 or not bool(r["alive"]) or (r["position"] as Vector3).distance_to(own) > MARKER_RANGE:
@@ -2346,17 +2362,22 @@ func _update_objective_markers(client: Object) -> void:
 		var key := "m%d" % int(r["id"])
 		seen[key] = true
 		var fights := kind == 3 or not bool(r.get("passive", false))
+		# (On its head, over its hologram if it wears one: OverheadStack; the
+		# height above only while nothing's drawn there to measure.)
+		var body := OverheadStack.body_of(int(r["id"]))
 		if companions.has(int(r["id"])):
 			# A player's companion: an ally's green chevron, red if its owner may
 			# fight us (PvP: a bounty hunt's hunter or mark).
 			_place_marker(key, _single_chevron, 0.0012,
-					RED_CHEVRON if hostile_companions.has(int(r["id"])) else ALLY_CHEVRON, at + Vector3.UP * height, true)
+					RED_CHEVRON if hostile_companions.has(int(r["id"])) else ALLY_CHEVRON, at + Vector3.UP * height, true,
+					body)
 		elif _is_quest_prey(str(r["name"]), at, wanted):
 			# The objective's chevrons, red still if it will fight you.
-			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height, true)
+			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height, true,
+					body, 0.0 if _is_quest_prey(str(r["name"]), at, tracked_wanted) else TeamTags.CROWD_WIDTH)
 		else:
 			_place_marker(key, _single_chevron, 0.0012, RED_CHEVRON if fights else WHITE_CHEVRON, at + Vector3.UP * height,
-					true)
+					true, body)
 	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals"):
 		var at: Vector3 = t["position"]
 		if at.distance_to(own) <= MARKER_RANGE and not in_war_zone(at):
@@ -2408,7 +2429,8 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 			_quest_object_nodes[key] = node
 		node.position = floor_at
 		seen["qo" + key] = true
-		_place_marker("qo" + key, chevron, 0.0009, GIVER_COLOR, floor_at + Vector3.UP * 1.6)
+		_place_marker("qo" + key, chevron, 0.0009, GIVER_COLOR, floor_at + Vector3.UP * 1.6, false, null,
+				0.0 if str(o.get("quest_id", "")) == _tracked else TeamTags.CROWD_WIDTH)  # (the tracked quest's: its size)
 		_objective_spots.append(floor_at + Vector3.UP * 1.6)
 	for key: String in _quest_object_nodes.keys():
 		if not wanted.has(key):
@@ -2558,9 +2580,17 @@ func _is_quest_prey(entity_name: String, at: Vector3, wanted: Array) -> bool:
 # any distance and any zoom (TeamTags.fit_marker: bug report 184).
 # `over_body`: it marks a body under it, and stands with its point at `at`,
 # not its middle, so it never covers them.
+# `body` (a person's or creature's drawn model): it goes in that body's
+# OverheadStack (bug report 232), its bottom on whatever's under it over
+# their head (their hologram), not at `at`, which is only where it stands
+# while nothing's drawn there to measure.
+# `max_width` (m; 0: none): drawn no wider than this in the world, so past
+# where it would be it shrinks on screen with distance (TeamTags.
+# cap_marker_width; every chevron but the tracked quest's target's).
 func _place_marker(key: String, texture: Texture2D, pixel_size: float, color: Color, at: Vector3,
-		over_body := false) -> void:
+		over_body := false, body: Node3D = null, max_width := TeamTags.CROWD_WIDTH) -> Sprite3D:
 	var sprite: Sprite3D = _marker_nodes.get(key)
+	var made := false
 	if sprite == null or not is_instance_valid(sprite):
 		sprite = Sprite3D.new()
 		sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -2568,9 +2598,19 @@ func _place_marker(key: String, texture: Texture2D, pixel_size: float, color: Co
 		sprite.layers = TeamTags.LAYER
 		_world_root.add_child(sprite)
 		_marker_nodes[key] = sprite
+		made = true
 	sprite.texture = texture
-	sprite.position = at
-	TeamTags.fit_marker(sprite, _marker_camera, pixel_size, color, at, over_body)
+	if body != null and body.is_inside_tree():
+		OverheadStack.hold(body, sprite, OverheadStack.SLOT_CHEVRON, at.y - body.global_position.y)
+		if made:
+			sprite.position = at  # (till the stack's first layout)
+	else:
+		OverheadStack.release(sprite)
+		sprite.position = at
+	TeamTags.fit_marker(sprite, _marker_camera, pixel_size, color,
+			sprite.global_position if sprite.is_inside_tree() else at, over_body)
+	TeamTags.cap_marker_width(sprite, _marker_camera, max_width)
+	return sprite
 
 
 # The world's holograms (Battlefront's insignia, as over soldiers in a match):
@@ -2619,11 +2659,16 @@ static func side_of_template(template: String) -> String:
 # match); false if there are no holograms.
 # `tint` (alpha 0: none): its color in place of friend's and enemy's (a city
 # battle side's, CityBattleHud.side_color).
+# `crowd`: no wider than TeamTags.CROWD_WIDTH, so a bandit pack's shrink at
+# range rather than meet (bug report 232); false for a city battle's or a
+# PvP flag's, which grow as a match's do, friend told from foe at range
+# (the owner's call).
 func show_combat_hologram(id: int, model: Node3D, side: String, friend: bool, alive: bool,
-		height := TeamTags.HEIGHT, tint := Color(0, 0, 0, 0)) -> bool:
+		height := TeamTags.HEIGHT, tint := Color(0, 0, 0, 0), crowd := true) -> bool:
 	if _world_holograms() == null:
 		return false
-	_holograms.show(id, model, side, friend, alive, height, tint)
+	_holograms.show(id, model, side, friend, alive, height, tint, 1.0, 0, Color(0, 0, 0, 0),
+			TeamTags.CROWD_WIDTH if crowd else 0.0)
 	return true
 
 
@@ -2694,8 +2739,13 @@ func _place_holograms(client: Object) -> void:
 	var looks: PackedStringArray = client.get_looks()
 	var by_name := {}
 	var by_entity := {}
+	var people := {}  # name -> the ids of the world's people by that name (a place's keeper: _keeper)
 	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 		var look := int(r.get("look", 0))
+		if look > 0:
+			if not people.has(str(r["name"])):
+				people[str(r["name"])] = []
+			(people[str(r["name"])] as Array).append(int(r["id"]))
 		if look > 0 and look <= looks.size():
 			by_name[str(r["name"])] = looks[look - 1]
 			by_entity[int(r["id"])] = looks[look - 1]
@@ -2742,11 +2792,13 @@ func _place_holograms(client: Object) -> void:
 				if indoors and Vector2(eye.x - v["position"].x, eye.z - v["position"].z).length() < CLONING_INDOOR_REACH:
 					height = HOLO_HEIGHT
 					scale = PLACE_HOLO_SCALE
-			_place_hologram(key, v["position"], symbol, TERMINAL_COLOR, seen, height, scale)
+			_place_hologram(key, v["position"], symbol, TERMINAL_COLOR, seen, height, scale, Color(0, 0, 0, 0),
+					null if kind == "cloning" else _keeper(people, v), 0.0 if kind == "cloning" else TeamTags.CROWD_WIDTH)
 			continue
 		var side := side_of_template(str(by_name.get(str(v["name"]), "")))
 		var plain := "coins" if kind == "junk_dealer" else "chest"
-		_place_hologram("vendor:%d" % vi, v["position"], side if side != "neutral" else plain, SHOP_COLOR, seen)
+		_place_hologram("vendor:%d" % vi, v["position"], side if side != "neutral" else plain, SHOP_COLOR, seen,
+				HOLO_HEIGHT, PLACE_HOLO_SCALE, Color(0, 0, 0, 0), _keeper(people, v))
 	var qms: Array = ClientLists.of(client, &"get_quartermasters")
 	for qi in qms.size():
 		var q: Dictionary = qms[qi]
@@ -2759,7 +2811,8 @@ func _place_holograms(client: Object) -> void:
 			"empire": sym = "empire"
 			"republic": sym = "republic"
 			"separatists": sym = "cis"
-		_place_hologram("qm:%d" % qi, q["position"], sym, SHOP_COLOR, seen)
+		_place_hologram("qm:%d" % qi, q["position"], sym, SHOP_COLOR, seen, HOLO_HEIGHT, PLACE_HOLO_SCALE,
+				Color(0, 0, 0, 0), _keeper(people, q))
 	for ri in _bare_recruiters.size():
 		var r: Dictionary = _bare_recruiters[ri]
 		if (r["position"] as Vector3).distance_squared_to(eye) > far:
@@ -2782,12 +2835,12 @@ func _place_holograms(client: Object) -> void:
 			if state == GIVER_DONE:
 				continue
 			var template := str(by_entity.get(int(npc["entity"]), by_name.get(str(npc["name"]), "")))
-			var side := side_of_template(template)
 			# (A turn-in's, and too-easy work's, the mark itself: an outline goes round only that.)
-			var icon := "quest" if state == GIVER_TURNIN or state == GIVER_EASY else (side if side != "neutral" else "quest")
+			var icon := giver_icon(quests, str(npc["name"]), state, template)
 			var color := _giver_color(quests, str(npc["name"]), state, GIVER_COLOR)
 			_place_hologram("giver:" + str(npc["name"]), npc["position"], icon, color, seen,
-					HOLO_HEIGHT, PLACE_HOLO_SCALE, _giver_outline(quests, str(npc["name"]), state))
+					HOLO_HEIGHT, PLACE_HOLO_SCALE, _giver_outline(quests, str(npc["name"]), state),
+					OverheadStack.body_of(int(npc["entity"])))
 	for key: String in _holo_anchors.keys():
 		if not seen.has(key):
 			_holograms.forget(key.hash())
@@ -2837,6 +2890,19 @@ func _perk_waiting(client: Object, detail: String, mine: Dictionary) -> bool:
 			break
 	answers[detail] = waiting
 	return waiting
+
+
+# A quest giver's hologram (bug report 257): their faction's emblem if
+# they wear its uniform (`template`) and all they have for you is faction
+# work (the server's "faction" line: a war's or a themepark's); else the
+# quest mark, its color their work's line's (_giver_color: Getting
+# Started's blue). A turn-in's and too-easy work's, the mark always.
+static func giver_icon(quests: Dictionary, giver: String, state: int, template: String) -> String:
+	if state == GIVER_TURNIN or state == GIVER_EASY:
+		return "quest"
+	var side := side_of_template(template)
+	var line := str((quests.get("giver_lines", {}) as Dictionary).get(giver, ""))
+	return side if side != "neutral" and line == FACTION_LINE else "quest"
 
 
 # Whether a quest giver has a turn-in ready (GIVER_TURNIN), work for you now
@@ -2922,6 +2988,19 @@ func _waypoint_marker(client: Object, at: Vector3, own: Vector3) -> Vector3:
 	return at + Vector3.UP * _height_over_prop("waypoint:" + key, at, CHEVRON_OVER_PROP, 2.2)
 
 
+# The person keeping a place (a shop's vendor, a trainer, a quartermaster):
+# one of the world's people by its name (`people`: name -> ids) drawn within
+# PERSON_REACH of it, whose head its hologram stands on; null if none is.
+func _keeper(people: Dictionary, place: Dictionary) -> Node3D:
+	var at: Vector3 = place["position"]
+	for id: int in people.get(str(place.get("name", "")), []):
+		var body := OverheadStack.body_of(id)
+		if body != null and body.is_inside_tree() \
+				and Vector2(body.global_position.x - at.x, body.global_position.z - at.z).length() <= PERSON_REACH:
+			return body
+	return null
+
+
 # A hologram's height over `at` to stand over whatever roof is over it (none:
 # HOLO_HEIGHT).
 func _height_over_roof(client: Object, at: Vector3) -> float:
@@ -2933,8 +3012,15 @@ func _height_over_roof(client: Object, at: Vector3) -> float:
 	return maxf(HOLO_HEIGHT, from.lerp(to, t).y - at.y + 2.4)
 
 
+# `body`: the person keeping it (_keeper, a giver's own), whose head the
+# spot's holograms stand on (OverheadStack: bug report 232); null for a
+# terminal's or a station's, or one not drawn yet: over the spot, `height` up.
+# `max_width` (TeamTags.show's): TeamTags.CROWD_WIDTH wide at most,
+# shrinking at range (bug report 232); 0, no cap (the cloning facility's: a
+# landmark over its roof, seen across the town).
 func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen: Dictionary,
-		height := HOLO_HEIGHT, scale := PLACE_HOLO_SCALE, outline := Color(0, 0, 0, 0)) -> void:
+		height := HOLO_HEIGHT, scale := PLACE_HOLO_SCALE, outline := Color(0, 0, 0, 0), body: Node3D = null,
+		max_width := TeamTags.CROWD_WIDTH) -> void:
 	if not war_zone.is_empty():
 		var c: Vector3 = war_zone["center"]
 		if Vector2(at.x - c.x, at.z - c.z).length() <= float(war_zone["radius"]):
@@ -2951,7 +3037,7 @@ func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen:
 				if spot.is_empty() and (other["at"] as Vector2).distance_to(flat) <= HOLO_STACK_REACH:
 					spot = other
 	if spot.is_empty():
-		spot = {"at": flat, "looks": []}
+		spot = {"at": flat, "looks": [], "anchors": [], "body": null}
 		if not _holo_stack.has(cell):
 			_holo_stack[cell] = []
 		(_holo_stack[cell] as Array).append(spot)
@@ -2968,7 +3054,15 @@ func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen:
 		_world_root.add_child(anchor)
 		_holo_anchors[key] = anchor
 	anchor.position = at
-	_holograms.show(key.hash(), anchor, side, true, true, height, color, scale, stack, outline)
+	# One stack per spot: on its keeper's head once one's drawn, else over
+	# the spot's first place, at its height.
+	if spot["body"] == null and body != null:
+		spot["body"] = body
+		for earlier: Node3D in spot["anchors"]:
+			OverheadStack.set_body(earlier, body)
+	(spot["anchors"] as Array).append(anchor)
+	OverheadStack.set_body(anchor, spot["body"] if spot["body"] != null else spot["anchors"][0])
+	_holograms.show(key.hash(), anchor, side, true, true, height, color, scale, stack, outline, max_width)
 
 
 # A practice target's damage per second over the last few seconds (0 when

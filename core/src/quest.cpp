@@ -1046,13 +1046,36 @@ bool QuestBook::has_work_left(std::string_view giver, const std::vector<QuestPro
 
 std::string QuestBook::giver_line(std::string_view giver, const std::vector<QuestProgress>& journal,
                                   const QuestStandings* /*standings*/) const {
+    std::vector<const QuestDef*> left;
     for (const QuestDef& def : quests_) {
         if (!local(def) || !same_ci(def.giver, giver)) continue;
         const QuestProgress* p = find_progress(journal, def.id);
         if (p == nullptr && ruled_out(def, journal)) continue;
-        if (p == nullptr || !p->done || def.repeatable) return def.line;
+        if (p == nullptr || !p->done || def.repeatable) {
+            if (!faction_work(def)) return def.line;  // (the first that isn't faction work, as before)
+            left.push_back(&def);
+        }
     }
-    return {};
+    return giver_marker_line(left);
+}
+
+bool faction_work(const QuestDef& def) {
+    const auto playable = [](const QuestStanding& s) {
+        return std::find(playable_factions.begin(), playable_factions.end(), s.key) != playable_factions.end();
+    };
+    return std::any_of(def.standing.begin(), def.standing.end(), playable) ||
+           std::any_of(def.any_standing.begin(), def.any_standing.end(), playable);
+}
+
+std::string giver_marker_line(const std::vector<const QuestDef*>& offered) {
+    std::string line;
+    bool plain = false;
+    for (const QuestDef* def : offered) {
+        if (faction_work(*def)) continue;
+        if (line.empty() || def->line == "legacy") line = def->line;
+        plain = true;
+    }
+    return plain || offered.empty() ? line : std::string(faction_giver_line);
 }
 
 std::vector<std::string> QuestBook::target_names(std::string_view target) const {
