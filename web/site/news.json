@@ -1,6 +1,13 @@
 [
   {
    "date": "2026-12-24",
+   "title": "Patch notes: 2026.12.24.3",
+   "tag": "patch",
+   "version": "2026.12.24.3",
+   "body_html": "<p>A new title screen and Character Select, and more Galaxies starships. The launcher updates itself first, then runs two one-time setup steps on its next start: Battlefront II's menu art and the Galaxies ships (re-exported for the new ones).</p><h3>New</h3><ul><li><strong>New title screen.</strong> In Battlefront II's style: the menu in a BF2 frame (New Character, Character Select, Join Server, Settings, Discord, Quit), the galaxy's status and player count, and the latest swbfo.com news, each post opening on the site when clicked.</li><li><strong>Character Select shows your character.</strong> Your character stands in 3D on a lit plinth with its real species, height, colours, hair, armor and weapon; drag to turn it. A character you haven't played since this update shows in starting clothes until you next log in with it.</li><li><strong>More Galaxies starships.</strong> Ten Galaxies Civil War chassis at the faction quartermasters: the B-wing, TIE Aggressor, TIE Oppressor and TIE Advanced at Friendly and Honored; the Advanced X-wing, Advanced Z-95, Y-wing Longprobe, modified TIE Fighter, modified TIE Advanced and Imperial Guard TIE Interceptor at Revered and Exalted. Eight Clone Wars veteran chassis (10% over their base ships) at Revered and Exalted.</li></ul><h3>Changes</h3><ul><li><strong>Galaxies ships fold their wings to land.</strong> The X-wing's S-foils close as it lands and the B-wing's wing lies flat; the Advanced X-wing now flies with its S-foils open.</li><li><strong>Spawn screen heights.</strong> The spawn screen's character view shows each species at its real height and honours your height slider; everyone stood 1.78 m tall.</li><li><strong>Discord.</strong> The Discord links in the game, the launcher and on swbfo.com open the current invite.</li></ul>"
+  },
+  {
+   "date": "2026-12-24",
    "title": "Patch notes: 2026.12.24.2",
    "tag": "patch",
    "version": "2026.12.24.2",
