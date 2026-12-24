@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <numbers>
 #include <sstream>
@@ -33,6 +34,31 @@ std::pair<double, double> read_pair(const Ini::Section& s, const char* key, std:
     double a = fallback.first, b = fallback.second;
     in >> a >> b;
     return {std::min(a, b), std::max(a, b)};
+}
+
+// A turret's name as a player reads it (bug report 221: a capital ship's
+// ceiling gun showed as "Chaingun_roof"). The export names a class it hasn't a
+// name for from the tail of its class (`tur_bldg_chaingun_roof` -> "Chaingun_roof",
+// `imp_bldg_boxturret` -> "Boxturret"); one with a readable Label (a space in
+// it: "Minigun Turret", "Geonosian Turret") keeps it. Else the first of these
+// the class name has in it, so the faction's variants share one name.
+std::string readable_turret_label(const std::string& name, const std::string& label) {
+    if (label.find(' ') != std::string::npos) return label;
+    static const std::array<std::pair<const char*, const char*>, 7> known{{
+        {"chaingun", "Chaingun Turret"},
+        {"beam", "Beam Turret"},
+        {"recoilless", "Recoilless Cannon"},
+        {"moncal_roundturret", "Mon Calamari Turret"},
+        {"boxturret", "Box Turret"},
+        {"frigateturret", "Frigate Turret"},
+        {"shipturret", "Ship Turret"},
+    }};
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    for (const auto& [key, text] : known) {
+        if (lower.find(key) != std::string::npos) return text;
+    }
+    return label;
 }
 
 double wrap_angle(double a) {
@@ -205,6 +231,7 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
             if (in >> t.effect >> t.at.x >> t.at.y >> t.at.z >> t.min_scale >> t.max_scale) {
                 v.thrusts.push_back(t);
             }
+    if (v.kind == VehicleKind::turret) v.label = readable_turret_label(v.name, v.label);
         }
         if (key.size() == 8 &&
             std::equal(key.begin(), key.end(), "contrail", [](char a, char b) { return std::tolower(uint8_t(a)) == b; })) {

@@ -21,6 +21,7 @@
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
 #include "test.h"
@@ -1012,6 +1013,39 @@ void test_player_bumps_bot() {
 // A turret: it stays where it stands, however it's pushed, and turns to its
 // gunner's look at its MaxTurnSpeed.
 void test_turret() {
+// Bug report 221: a capital ship's ceiling gun showed "Chaingun_roof", the raw
+// tail of its class the export labels what it hasn't a name for with. A turret
+// without a readable Label gets one from its class; one with a readable one
+// keeps it.
+void test_turret_labels() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_turret_label_test";
+    const auto label_of = [&](const std::string& name, const std::string& label, const std::string& kind = "turret") {
+        std::filesystem::create_directories(dir / name);
+        std::ofstream(dir / name / (name + ".ini")) << "[vehicle]\nName = " << name << "\nKind = " << kind
+                                                    << "\nLabel = " << label << "\nMaxHealth = 50.0\n";
+        return load_vehicle_class(dir / name / (name + ".ini")).label;
+    };
+    CHECK(label_of("tur_bldg_chaingun_roof", "Chaingun_roof") == "Chaingun Turret");
+    CHECK(label_of("tur_bldg_spa_imp_chaingun", "Spa_imp_chaingun") == "Chaingun Turret");
+    CHECK(label_of("tur_bldg_spa_rep_beam", "Spa_rep_beam") == "Beam Turret");
+    CHECK(label_of("tur_bldg_spa_cis_recoilless", "Spa_cis_recoilless") == "Recoilless Cannon");
+    CHECK(label_of("rep_bldg_moncal_roundturret", "Moncal_roundturret") == "Mon Calamari Turret");
+    CHECK(label_of("imp_bldg_boxturret", "Boxturret") == "Box Turret");
+    CHECK(label_of("all_bldg_frigateturret", "Frigateturret") == "Frigate Turret");
+    CHECK(label_of("spa1_prop_imp_shipturret", "Imp_shipturret") == "Ship Turret");
+    CHECK(label_of("tur_bldg_beam", "Minigun Turret") == "Minigun Turret");  // (already readable: kept)
+    CHECK(label_of("tur_bldg_geoturret", "Geonosian Turret") == "Geonosian Turret");
+    CHECK(label_of("imp_walk_chaingun_test", "Chaingun_test", "walker") == "Chaingun_test");  // (turrets only)
+    // The capital ships' own turrets, when the game's export is here: no raw name left.
+    const std::filesystem::path assets = "game/imported_assets/vehicles";
+    if (std::filesystem::exists(assets / "tur_bldg_chaingun_roof")) {
+        for (const VehicleClass& t : load_world_turrets(assets)) {
+            CHECK(t.label.find('_') == std::string::npos && t.label.find(' ') != std::string::npos);
+            if (t.name == "tur_bldg_chaingun_roof") CHECK(t.label == "Chaingun Turret");
+        }
+    }
+}
+
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_turret_test";
     std::filesystem::create_directories(dir / "test_turret");
     std::ofstream(dir / "test_turret" / "test_turret.ini") << R"([vehicle]
@@ -2262,6 +2296,7 @@ int main() {
     test_turret();
     test_beam_weapon();
     test_vehicle_weapons_own_refire();
+    test_turret_labels();
     test_flyer();
     test_flyer_city_hull();
     test_flyer_real_city_hulls();

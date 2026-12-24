@@ -2483,9 +2483,47 @@ static func _unit_name(loadout: String) -> String:
 	return (loadout.substr(at + 5) if at >= 0 else loadout).replace("_", " ").capitalize()
 
 
+# A vehicle gun's name by how its class ends, first match wins (bug report 221:
+# the troop transport's guns read "Fly Trooptrans Ptorpedo"). A class has the
+# form <faction>_weap_<kind>_<vehicle>_<gun>, as imp_weap_fly_trooptrans_ptorpedo.
+const VEHICLE_GUN_NAMES := [
+	["ptorpedo", "Proton Torpedoes"], ["torpedo", "Torpedoes"], ["guided_rocket", "Guided Rockets"],
+	["recoilless", "Recoilless Cannon"], ["recoilless_rifle", "Recoilless Cannon"],
+	["recoilless_kas", "Recoilless Cannon"], ["missile", "Missiles"], ["bomb", "Bombs"],
+	["reargun", "Rear Gun"], ["rear_gun", "Rear Gun"], ["cannon_chin", "Chin Cannon"],
+	["cannon_head", "Head Cannon"], ["turret_cannon", "Turret Cannon"], ["cannon1", "Auxiliary Cannons"],
+	["cannon", "Laser Cannons"], ["launcher", "Missile Launcher"], ["lasermortar_laser", "Laser Mortar"],
+	["mortar", "Mortar"], ["chaingun", "Chaingun"], ["beam", "Beam Cannon"],
+	["laser_auto", "Laser Cannon"], ["laser", "Laser Cannon"], ["turret", "Turret Gun"],
+	["ball", "Ball Turret"], ["wing", "Wing Guns"],
+]
+const VEHICLE_GUN_KINDS := ["fly_", "hover_", "walk_", "tread_", "bldg_", "moncal_"]
+
+
+# "" when `weapon_class` isn't a vehicle's gun or none of those names fit.
+static func vehicle_gun_name(weapon_class: String) -> String:
+	var at := weapon_class.find("_weap_")
+	if at < 0:
+		return ""
+	var tail := weapon_class.substr(at + 6)
+	var maker := weapon_class.substr(0, at)
+	var vehicle := maker == "tur" or maker == "spa1"
+	for kind: String in VEHICLE_GUN_KINDS:
+		vehicle = vehicle or tail.begins_with(kind)
+	if not vehicle:
+		return ""
+	for entry: Array in VEHICLE_GUN_NAMES:
+		if tail.ends_with(str(entry[0])):
+			return str(entry[1])
+	return ""
+
+
 func _display_name(weapon_class: String) -> String:
 	if _display_names.has(weapon_class):
 		return str(_display_names[weapon_class])
+	var gun := vehicle_gun_name(weapon_class)
+	if gun != "":
+		return gun
 	var wname := weapon_class
 	for prefix in ["_weap_inf_", "_weap_"]:
 		var at := wname.find(prefix)
