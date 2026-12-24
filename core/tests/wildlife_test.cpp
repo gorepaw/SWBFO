@@ -61,6 +61,8 @@ void test_load_tatooine_spawns() {
         // worrt and a cannibal dewback alone (Pack = no).
         if (c.id == "kreetle" || c.id == "womp_rat") CHECK(c.pack);
         if (c.id == "worrt" || c.id == "cannibal_dewback") CHECK(!c.pack);
+        // Eopies at level 3 (admin report 254), and still running away.
+        if (c.id == "eopie") CHECK(c.level == 3 && c.behavior == CreatureBehavior::passive && c.health == 203);
     }
     // Mos Eisley's 21 lairs and 8 camps, the other towns' (Stage 13), and the
     // landmarks' (game/hubs/landmarks/tatooine.ini): the Krayt Graveyard's 4
