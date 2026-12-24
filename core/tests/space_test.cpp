@@ -1102,6 +1102,93 @@ void test_aim_assist() {
     CHECK(off_held == 0);
 }
 
+// Bug report 223: a capital ship's ceiling gun (Battlefront II's
+// tur_bldg_chaingun_roof, hung from the ceiling: its body 1.1 to 2.4 m over
+// its origin) "is incompetent and unable to hit me". Its PitchLimits (-10 60)
+// were read as an upright gun's, 10 down and 60 up, so it never aimed lower
+// than 10 degrees and fired level over the heads of the soldiers under it.
+// Hung, they run the other way: 10 up, 60 down, and it hits a soldier on the
+// deck below it.
+void test_ceiling_turret_hits_below() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_ceiling_turret_test";
+    std::filesystem::create_directories(dir);
+    const auto write_gun = [&](const std::string& name, const std::string& bounds) {
+        std::ofstream(dir / (name + ".ini")) << "[vehicle]\nName = " << name
+                                             << "\nKind = turret\nMaxHealth = 50.0\nMaxTurnSpeed = 5.0\n"
+                                                "PitchLimits = -10 60\nYawLimits = -180 180\nBounds = "
+                                             << bounds
+                                             << "\n\n[weapon]\nName = test_gun\nProjectile = bolt\nShotDelay = 0.2\n"
+                                                "MaxDamage = 50.0\nVelocity = 300\nGravity = 0\nLifeSpan = 2\n";
+        return load_vehicle_class(dir / (name + ".ini"));
+    };
+    constexpr double deg = 3.14159265358979 / 180;
+    const VehicleClass roof = write_gun("test_chaingun_roof", "-0.251 1.120 -0.606 0.251 2.366 1.182");
+    CHECK(std::abs(roof.pitch_min + 60 * deg) < 1e-9 && std::abs(roof.pitch_max - 10 * deg) < 1e-9);
+    // An upright gun's read as they were.
+    const VehicleClass upright = write_gun("test_chaingun_floor", "-0.251 0.000 -0.606 0.251 2.366 1.182");
+    CHECK(std::abs(upright.pitch_min + 10 * deg) < 1e-9 && std::abs(upright.pitch_max - 60 * deg) < 1e-9);
+
+    Battlefield field;
+    field.name = "Ceiling Gun";
+    field.score_limit = 180;  // (a space battle: aboard everywhere, its guns automated)
+    field.warmup = 0;
+    field.results = 5;
+    field.min_players = 1;
+    field.min_x = field.min_z = -1000;
+    field.max_x = field.max_z = 1000;
+    field.min_fly_y = -500;
+    field.max_fly_y = 500;
+    field.teams[0] = {"Rebellion", {marine_loadout()}};
+    field.teams[1] = {"Empire", {marine_loadout()}};
+    field.vehicles = {roof};
+    DeathRegion hangar;
+    hangar.shape = DeathRegion::Shape::box;
+    hangar.center = {0, 0, 0};
+    hangar.size = {80, 30, 80};
+    field.landing_regions.push_back(hangar);
+    CommandPost cp0{.name = "AllHangar", .position = {5, 0, 0}, .owner = 0, .capturable = false};
+    cp0.spawn_points = {{5, 0, 0}};
+    cp0.spawn_heights = true;
+    CommandPost cp1{.name = "ImpHangar", .position = {0, 0, -500}, .owner = 1, .capturable = false};
+    cp1.spawn_points = {{0, 0, -500}};
+    cp1.spawn_heights = true;
+    field.posts = {cp0, cp1};
+    // The Empire's gun hangs from a ceiling 5.5 m over the deck (its origin
+    // 2.4 m under its mount, as the map places it); the Rebel stands 5 m off
+    // its middle, some 30 degrees under its barrel.
+    VehicleSpawn gun;
+    gun.name = "imp_roof_gun";
+    gun.position = {0, 3.2, 0};
+    gun.post = 1;
+    gun.vehicle = {-1, 0};
+    gun.turret_team = 1;
+    field.vehicle_spawns.push_back(gun);
+
+    SpaceRig rig(field);
+    auto& rebel = rig.join("Boarder");
+    rig.step(0.2);
+    rebel.request_spawn(0, 0);
+    rig.step(0.5, 0.2);
+    CHECK(rebel.spawned() && rebel.alive());
+    const double full = rebel.health();
+    CHECK(full > 0);
+    rig.step(4.0, 0.7);
+    CHECK(!rebel.alive() || rebel.health() < full);
+}
+
+// An automated turret scatters less at a near mark than a far one (60% of
+// its scatter up close). Bug report 223: its scatter went by the distance its
+// search for flyers left behind, the full reach whenever its mark was a
+// soldier, so a boarder 5 m off drew the scatter of one 380 m off.
+void test_auto_turret_spread() {
+    const double close = auto_turret_spread(5, 380), mid = auto_turret_spread(190, 380),
+                 edge = auto_turret_spread(380, 380);
+    CHECK(close > 0 && close < mid && mid < edge);
+    CHECK(std::abs(close / edge - (0.6 + 0.4 * 5 / 380)) < 1e-9);
+    CHECK(auto_turret_spread(0, 380) == auto_turret_spread(-1, 380));  // (none closer than nothing)
+    CHECK(auto_turret_spread(1000, 380) == edge);                      // (none past its reach)
+}
+
 } // namespace
 } // namespace swbfo::core
 
@@ -1115,6 +1202,8 @@ int main() {
     swbfo::core::test_incoming_missile();
     swbfo::core::test_bot_torpedo_lock();
     swbfo::core::test_vehicle_collision_bit();
+    swbfo::core::test_ceiling_turret_hits_below();
+    swbfo::core::test_auto_turret_spread();
     swbfo::core::test_exported_space_assets();
     return swbfo::test::finish("space_test");
 }

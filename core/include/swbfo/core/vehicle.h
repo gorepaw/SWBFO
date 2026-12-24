@@ -101,7 +101,9 @@ struct VehicleClass {
     double walls_step() const { return wall_step >= 0 ? wall_step : step_up; }
     // Where its guns fire from (EyePointOffset over its middle) and how far
     // they turn from straight ahead (YawLimits, PitchLimits: degrees as the
-    // file has them, radians here).
+    // file has them, radians here; a turret hung from a ceiling's pitch
+    // limits run the other way in its file, and are turned round to these,
+    // up positive: bug report 223).
     Vec3 eye{0, 1, 0};
     double yaw_min = -0.26, yaw_max = 0.26;
     double pitch_min = -0.1, pitch_max = 0.1;
@@ -258,6 +260,11 @@ void settle_empty_flyer(MoveState& state, const World& world, const VehicleClass
 std::pair<double, double> vehicle_aim(const MoveState& state, const MoveInput& input, const VehicleClass& vehicle);
 // Where its guns fire from, in the world.
 Vec3 vehicle_muzzle(const MoveState& state, const VehicleClass& vehicle);
+// An automated turret's scatter (a capital ship's or a hangar's unmanned
+// gun, server_vehicles.cpp): the most its shot goes off its aim, in yaw and in
+// pitch each, radians, at a mark `distance` m off with a reach of
+// `max_range`: a few degrees, 60% of it up close.
+double auto_turret_spread(double distance, double max_range);
 // A gunner's: `state` is the gunner's (riding: the vehicle's place and
 // heading), `seat` 1 for the first gunner's seat. Out of range: the pilot's.
 const VehicleSeat* vehicle_seat(const VehicleClass& vehicle, int seat);

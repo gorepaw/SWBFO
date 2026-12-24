@@ -23,8 +23,15 @@ constexpr double auto_turret_scatter = 0.06;     // radians off aim (some 3.5 de
 constexpr double auto_turret_damage = 0.45;      // of the gun's own damage
 constexpr double auto_turret_delay_factor = 2.5; // its refire delay, times the gun's
 constexpr double auto_turret_min_delay = 0.6;    // s between shots, at least
+constexpr double auto_turret_arc_slack = 0.05;   // radians past its pitch limits a mark still counts as in its arc
+constexpr double auto_turret_on_aim = 0.18;      // radians off its mark, in yaw and in pitch, it fires within
 
 } // namespace
+
+double auto_turret_spread(double distance, double max_range) {
+    const double out = max_range > 0 ? std::clamp(distance / max_range, 0.0, 1.0) : 1.0;  // of its reach
+    return auto_turret_scatter * (0.6 + 0.4 * out);
+}
 
 std::span<const VehicleClass> GameServer::vehicle_classes() const {
     // Its own and its ships' derived classes (docs/SHIPS.md; the open
@@ -222,7 +229,17 @@ void GameServer::update_vehicles(double dt) {
                     // getting close to a capital ship): a shorter reach than
                     // a manned gun's, a scatter, a slower rate and lighter bolts.
                     const double max_range = std::min(w_range > 0 ? w_range : 500.0, auto_turret_range);
+                    // Only a mark it can turn its barrel to (bug report 223):
+                    // one past its pitch limits (under a ceiling gun, over a
+                    // hull gun) it can't hit, and held on it, it fired past it
+                    // and let others be.
+                    const auto in_arc = [&](Vec3 d) {
+                        const double pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+                        return pitch >= cls.pitch_min - auto_turret_arc_slack &&
+                               pitch <= cls.pitch_max + auto_turret_arc_slack;
+                    };
                     double best_d2 = max_range * max_range;
+                    double target_d2 = best_d2;  // its mark's distance, squared
                     std::optional<Vec3> target_pos;
                     for (const Vehicle& other : vehicles_) {
                         if (other.dead_for >= 0 || other.team < 0 || allied(v.team, other.team) ||
@@ -233,8 +250,8 @@ void GameServer::update_vehicles(double dt) {
                         const double d2 = delta.dot(delta);
                         if (d2 >= best_d2) continue;
                         const Vec3 aim_pt = other.state.position + Vec3{0, 0.5, 0};
-                        if (!world_.raycast_hit(eye, aim_pt)) {
-                            best_d2 = d2;
+                        if (in_arc(aim_pt - eye) && !world_.raycast_hit(eye, aim_pt)) {
+                            best_d2 = target_d2 = d2;
                             target_pos = aim_pt;
                         }
                     }
@@ -248,8 +265,8 @@ void GameServer::update_vehicles(double dt) {
                             const double d2 = delta.dot(delta);
                             if (d2 >= inf_d2) continue;
                             const Vec3 aim_pt = c.state.position + Vec3{0, 1.1, 0};
-                            if (!world_.raycast_hit(eye, aim_pt)) {
-                                inf_d2 = d2;
+                            if (in_arc(aim_pt - eye) && !world_.raycast_hit(eye, aim_pt)) {
+                                inf_d2 = target_d2 = d2;
                                 target_pos = aim_pt;
                             }
                         }
@@ -262,15 +279,20 @@ void GameServer::update_vehicles(double dt) {
                         double dy = wanted_yaw - double(v.state.yaw);
                         while (dy > std::numbers::pi) dy -= 2 * std::numbers::pi;
                         while (dy < -std::numbers::pi) dy += 2 * std::numbers::pi;
+                        const double dp = wanted_pitch - double(v.state.pitch);
                         const double step = cls.turn_rate * dt;
                         v.state.yaw = float(double(v.state.yaw) + std::clamp(dy, -step, step));
-                        v.state.pitch = float(double(v.state.pitch) +
-                                              std::clamp(wanted_pitch - double(v.state.pitch), -step, step));
+                        v.state.pitch = float(double(v.state.pitch) + std::clamp(dp, -step, step));
                         v.state.roll_yaw = v.state.yaw;
-                        if (std::abs(dy) < 0.18 && v.auto_cooldown <= 0) {
+                        // On its mark in pitch as in yaw: it fired while still
+                        // turning its barrel down to it.
+                        if (std::abs(dy) < auto_turret_on_aim && std::abs(dp) < auto_turret_on_aim &&
+                            v.auto_cooldown <= 0) {
                             const Vec3 muzzle = vehicle_muzzle(v.state, cls);
-                            // Its scatter: a few degrees off, more the farther its mark.
-                            const double scatter = auto_turret_scatter * (0.6 + 0.4 * std::sqrt(best_d2) / max_range);
+                            // Its scatter: a few degrees off, more the farther its
+                            // mark. Its mark's distance: a soldier's (whose search
+                            // left best_d2 at the full reach) always had the most.
+                            const double scatter = auto_turret_spread(std::sqrt(target_d2), max_range);
                             const Vec3 dir = aim_direction(float(double(v.state.yaw) + (random_unit() * 2 - 1) * scatter),
                                                            float(double(v.state.pitch) + (random_unit() * 2 - 1) * scatter));
                             Bolt bolt;

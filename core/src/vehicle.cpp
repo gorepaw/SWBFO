@@ -196,6 +196,20 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
     const auto [pitch_lo, pitch_hi] = read_pair(s, "PitchLimits", {-5, 5});
     v.yaw_min = yaw_lo * degrees, v.yaw_max = yaw_hi * degrees;
     v.pitch_min = pitch_lo * degrees, v.pitch_max = pitch_hi * degrees;
+    // A turret hung from a ceiling (Battlefront II's tur_bldg_chaingun_roof,
+    // the capital ships' ceiling guns): its body all high over its origin,
+    // starting more than half its own height up, its mount at the top and
+    // the gun hanging under it.
+    const bool hung = v.kind == VehicleKind::turret && v.bounds_min.y > 0 &&
+                      v.bounds_min.y > (v.bounds_max.y - v.bounds_min.y) / 2;
+    if (hung) {
+        // A hung gun's PitchLimits run the other way: the most it turns up
+        // to its ceiling, then the most it turns down to the floor (the roof
+        // chaingun's -10 60: 10 up, 60 down). Read as an upright gun's, 10
+        // down and 60 up, it never aimed lower than 10 degrees, and fired
+        // level over the heads of the boarders under it (bug report 223).
+        v.pitch_min = -pitch_hi * degrees, v.pitch_max = -pitch_lo * degrees;
+    }
     v.track_center = read_vec3(s, "TrackCenter", v.track_center);
     v.track_offset = read_vec3(s, "TrackOffset", v.track_offset);
     v.explosion_damage = s.number("ExplosionDamage", 0);
