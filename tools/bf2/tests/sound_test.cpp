@@ -98,7 +98,7 @@ void test_adpcm_and_wav() {
     const std::vector<int16_t> pcm_s = decode_ima_adpcm(stereo, 2, 1, 4, 64);
     assert(pcm_s.size() == 128);
 
-    const auto wav_path = std::filesystem::path("swbfo_sound_test.wav");
+    const auto wav_path = std::filesystem::temp_directory_path() / "swbfo_sound_test.wav";
     write_wav(wav_path, pcm_s, 44100, 2);
     std::ifstream in(wav_path, std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
@@ -197,7 +197,7 @@ void test_library_bank_stream_and_inherit() {
         append(ucfb_body, make_chunk_str("snd_", snd));
     }
 
-    const auto lvl_path = std::filesystem::path("swbfo_sound_test.lvl");
+    const auto lvl_path = std::filesystem::temp_directory_path() / "swbfo_sound_test.lvl";
     {
         std::ofstream out(lvl_path, std::ios::binary);
         const auto full = make_chunk_str("ucfb", ucfb_body);
@@ -268,7 +268,7 @@ void test_alias_takes_no_data() {
     std::vector<uint8_t> inner;
     append(inner, make_chunk(0x0fb40705u, info));
     append(inner, make_chunk(0xd872e2a5u, data_pay));
-    const auto lvl_path = std::filesystem::path("swbfo_sound_alias_test.lvl");
+    const auto lvl_path = std::filesystem::temp_directory_path() / "swbfo_sound_alias_test.lvl";
     {
         std::ofstream out(lvl_path, std::ios::binary);
         const auto full = make_chunk_str("ucfb", make_chunk(0x5e262256u, make_chunk(0x9a644d15u, inner)));

@@ -6,7 +6,10 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
+#include <stdexcept>
+#include <vector>
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/conquest.h"
@@ -17,6 +20,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
+#include "swbfo/core/net/udp.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/sqlite_store.h"
@@ -175,17 +179,40 @@ void test_starships_between_planets() {
     std::filesystem::remove_all(dir);
 }
 
+// The first of `count` UDP ports in a row that are free now: a range for
+// test_port_range that another test process (a parallel run) isn't using.
+uint16_t free_port_run(int count) {
+    using swbfo::core::net::UdpLink;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        uint16_t first = 0;
+        {
+            UdpLink probe;  // the system's pick
+            first = probe.port();
+        }
+        if (first == 0 || int(first) + count > 65535) continue;
+        try {
+            std::vector<std::unique_ptr<UdpLink>> held;
+            for (int i = 0; i < count; ++i) held.push_back(std::make_unique<UdpLink>(uint16_t(first + i)));
+            return first;
+        } catch (const std::runtime_error&) {
+            // one of them taken: try elsewhere
+        }
+    }
+    return 47811;
+}
+
 // --ports: planets and battles take the first free port of the range, a
 // released one is taken again, and a full range says so.
 void test_port_range() {
-    swbfo::core::UdpHubNetwork network(47811, 47813);
+    const uint16_t first_port = free_port_run(3);
+    swbfo::core::UdpHubNetwork network(first_port, uint16_t(first_port + 2));
     uint16_t a = 0, b = 0, c = 0;
     auto first = network.open_server(a);
     auto second = network.open_server(b);
     auto third = network.open_server(c);
-    CHECK(a == 47811);
-    CHECK(b == 47812);
-    CHECK(c == 47813);
+    CHECK(a == first_port);
+    CHECK(b == first_port + 1);
+    CHECK(c == first_port + 2);
     uint16_t d = 0;
     bool full = false;
     try {
@@ -197,7 +224,7 @@ void test_port_range() {
     second.reset();
     uint16_t again = 0;
     auto reopened = network.open_server(again);
-    CHECK(again == 47812);
+    CHECK(again == first_port + 1);
     // Without a range: any port.
     swbfo::core::UdpHubNetwork any;
     uint16_t free_port = 0;

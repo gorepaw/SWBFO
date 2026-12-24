@@ -834,7 +834,7 @@ void test_placements() {
 // it); their own mine lies down as nothing; they can't disarm one. Out of
 // the area, they're no ghost.
 void test_spectator_ghosts() {
-    const std::filesystem::path ini = "swbfo_ghost_test_catalog.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_ghost_test_catalog.ini";
     {
         std::ofstream out(ini);
         out << "[item]\nId = mine\nKind = weapon\nArchetype = placed\n";

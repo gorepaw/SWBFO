@@ -142,7 +142,7 @@ void test_gltf_morph_write() {
     gltf.nodes.push_back({.name = "root", .mesh = 0});
     gltf.scene_nodes = {0};
 
-    const auto path = std::filesystem::path("swbfo_blend_shape_test.gltf");
+    const auto path = std::filesystem::temp_directory_path() / "swbfo_blend_shape_test.gltf";
     gltf.write(path);
     std::ifstream in(path);
     std::string content((std::istreambuf_iterator<char>(in)), {});

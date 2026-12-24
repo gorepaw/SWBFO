@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "test_support.h"  // a temp folder per process, for parallel runs
+
 namespace swbfo::test {
 
 inline int failures = 0;

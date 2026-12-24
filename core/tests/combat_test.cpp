@@ -1116,7 +1116,7 @@ void test_hit_effects() {
 // its time is gone, harmlessly. Shot to nothing, or disarmed by B (the use
 // button, from just outside its trigger), a mine is gone without a blast.
 void test_placed_mines_and_traps() {
-    const std::filesystem::path ini = "swbfo_placed_test_catalog.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_placed_test_catalog.ini";
     {
         std::ofstream out(ini);
         out << "[item]\nId = mine\nKind = weapon\nArchetype = placed\n"
@@ -1214,7 +1214,7 @@ void test_placed_mines_and_traps() {
 // them without Battlefront's files: a beam is near-instant and runs on heat;
 // a flamer's cone dies out short of 12 m, and burns what it reaches.
 void test_beam_and_flamer() {
-    const std::filesystem::path ini = "swbfo_beam_test_catalog.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_beam_test_catalog.ini";
     {
         std::ofstream out(ini);
         out << "[item]\nId = beam\nKind = weapon\nArchetype = beam\n"
@@ -1968,7 +1968,7 @@ void test_unified_ammo() {
 // the secondary slot. Nothing is fired; its user is healed, at once or over
 // its HealTime, as many times a life as it's Carried. Its grade moves its heal.
 void test_medpacks() {
-    const std::filesystem::path ini = "swbfo_medpack_test_catalog.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_medpack_test_catalog.ini";
     {
         std::ofstream out(ini);
         out << "[item]\nId = stim\nKind = weapon\nArchetype = medpack\nSlot = secondary\nHealAmount = 100\n"
@@ -2124,7 +2124,7 @@ void test_jetpacks() {
 
 // A jump pack: a tap of the Tactical slot lifts its user, Carried times a life.
 void test_jump_pack() {
-    const std::filesystem::path ini = "swbfo_jump_pack_test_catalog.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_jump_pack_test_catalog.ini";
     {
         std::ofstream out(ini);
         out << "[item]\nId = pack\nKind = weapon\nArchetype = jump_pack\nSlot = secondary\nJump = 12\nCarried = 2\n";

@@ -50,7 +50,7 @@ using namespace swbfo::core;
 using swbfo::test::near;
 
 int main() {
-    const std::filesystem::path ini_path = "swbfo_items_test_catalog.ini";
+    const std::filesystem::path ini_path = std::filesystem::temp_directory_path() / "swbfo_items_test_catalog.ini";
     {
         std::ofstream out(ini_path);
         out << "[item]\n"
@@ -232,7 +232,7 @@ int main() {
     {
         constexpr std::array<std::string_view, 8> kit_slots{"helmet", "chest",    "biceps", "bracers",
                                                             "gloves", "belt", "leggings", "boots"};
-        const std::filesystem::path kit_path = "swbfo_items_test_kits.ini";
+        const std::filesystem::path kit_path = std::filesystem::temp_directory_path() / "swbfo_items_test_kits.ini";
         {
             std::ofstream out(kit_path);
             for (const char* cls : {"light", "medium", "heavy"}) {
@@ -431,7 +431,7 @@ int main() {
     static_assert(max_character_loadouts == 5);
 
     // Worn models: appearance overrides armor visually; a Wookiee's chest armor doesn't show
-    const std::filesystem::path worn_ini = "swbfo_worn_test_catalog.ini";
+    const std::filesystem::path worn_ini = std::filesystem::temp_directory_path() / "swbfo_worn_test_catalog.ini";
     {
         std::ofstream out(worn_ini);
         out << "[item]\nId = armor_stormtrooper_chest\nKind = armor\nSlot = chest\nModel = armor/stormtrooper/chest_{g}.gltf\n"
@@ -492,7 +492,7 @@ int main() {
     // gear's or the override's, isn't shown, and a jetpack's Back prop (the
     // Mandalorian jetpack's model) is, last; any other tactical leaves it.
     {
-        const std::filesystem::path ini = "swbfo_worn_jetpack_catalog.ini";
+        const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_worn_jetpack_catalog.ini";
         {
             std::ofstream out(ini);
             out << "[item]\nId = pack\nKind = clothing\nSlot = back\nModel = clothing/pack_{g}.gltf\n"
@@ -554,7 +554,7 @@ int main() {
     CHECK(reputation_tier(42000) == RepTier::exalted);
 
     // Unified ammo: caps (9,999 standard / 99 heavy) and horizontal sidegrades
-    const std::filesystem::path ammo_ini = "swbfo_ammo_test_catalog.ini";
+    const std::filesystem::path ammo_ini = std::filesystem::temp_directory_path() / "swbfo_ammo_test_catalog.ini";
     {
         std::ofstream out(ammo_ini);
         out << "[item]\nId = r1\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\n"

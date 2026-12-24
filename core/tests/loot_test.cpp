@@ -116,7 +116,7 @@ void test_tatooine_loot_tables() {
 
 // A table's gear drops at Mk tiers between GearMarkMin and GearMarkMax.
 void test_loot_marks() {
-    const std::filesystem::path ini = "swbfo_loot_marks_test.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_loot_marks_test.ini";
     {
         std::ofstream out(ini);
         out << "[loot_table]\nId = marked\nJunkMin = 0\nGearChance = 1\nGearMarkMin = 3\nGearMarkMax = 5\n"
@@ -182,7 +182,7 @@ void test_loot_marks() {
 // Rare finds are each their own roll; gear among them is graded and marked as
 // the gear pool's; settle_loot puts each item in order by what it is.
 void test_loot_rares() {
-    const std::filesystem::path ini = "swbfo_loot_rares_test.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_loot_rares_test.ini";
     {
         std::ofstream out(ini);
         out << "[loot_table]\nId = rares\nJunkMin = 0\nGearGrades = 0 0 1 0\nJewelryChance = 0.25\n"
@@ -235,7 +235,7 @@ void test_loot_rares() {
 // world's tables say 2 and one junk roll, and take half the credits they did;
 // the instances' and the open-world dungeons' say nothing.
 void test_loot_most_items() {
-    const std::filesystem::path ini = "swbfo_loot_most_test.ini";
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_loot_most_test.ini";
     {
         std::ofstream out(ini);
         out << "[loot_table]\nId = capped\nJunkMin = 3\nMostItems = 2\nJunk = junk_worrt_hide 1\n"
