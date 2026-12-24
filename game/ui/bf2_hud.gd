@@ -366,19 +366,25 @@ func _draw_perks(screen: Vector2) -> void:
 
 # --- the tree ---------------------------------------------------------------
 
+# The kinds of element drawn (a set: looked up for every element every frame).
+const DRAWN_KINDS := {"Group": true, "Bitmap": true, BAR_BITMAP: true, "Text": true, "Model3D": true,
+		SEGMENT_BAR: true, MESSAGE_LIST: true, "Map": true}
+
+
 func _element(node: Dictionary, parent: Transform2D, tint: Color, parent_z: float, top: bool, screen: Vector2) -> void:
 	var kind: String = node["keyword"]
 	if kind == "Target":
 		# (Shown by locked_target: its enable events are the spawn's and death's.)
 		_target(node, parent_z, screen)
 		return
-	if not kind in ["Group", "Bitmap", BAR_BITMAP, "Text", "Model3D", SEGMENT_BAR, MESSAGE_LIST, "Map"]:
+	if not DRAWN_KINDS.has(kind):
 		return
 	if not _enabled(node):
 		return
 	var xf := parent * _local(node, top, screen)
 	var color := tint * _color(node)
-	var z := float(_value(node, "ZOrder", 0, parent_z))
+	var z_value: Variant = _spec(node)[SPEC_Z]
+	var z := float(z_value) if z_value != null else parent_z
 	match kind:
 		"Group":
 			for child: Dictionary in node.get("children", []):
@@ -398,11 +404,12 @@ func _element(node: Dictionary, parent: Transform2D, tint: Color, parent_z: floa
 
 
 func _enabled(node: Dictionary) -> bool:
-	var enable := _prop(node, "EventEnable")
-	if not enable.is_empty() and not _truthy(str(enable["text"])):
+	var spec := _spec(node)
+	var enable: Variant = spec[SPEC_ENABLE]
+	if enable != null and not _truthy(enable):
 		return false
-	var disable := _prop(node, "EventDisable")
-	return disable.is_empty() or not _truthy(str(disable["text"]))
+	var disable: Variant = spec[SPEC_DISABLE]
+	return disable == null or not _truthy(disable)
 
 
 func _truthy(event: String) -> bool:
@@ -417,61 +424,129 @@ func _truthy(event: String) -> bool:
 
 
 func _local(node: Dictionary, top: bool, screen: Vector2) -> Transform2D:
+	var spec := _spec(node)
 	var position := Vector2.ZERO
-	var at := _prop(node, "Position")
-	var event := _prop(node, "EventPosition")
-	if not at.is_empty():
-		var v: Array = at["values"]
-		if v.size() >= 4 and str(v[3]) == "Pixels":
-			position = Vector2(v[0], v[1]) * screen.y / PIXEL_REFERENCE
-		elif top:
-			position = Vector2(float(v[0]) * screen.x, float(v[1]) * screen.y)
-		else:
-			position = Vector2(float(v[0]) * ASPECT * screen.y, float(v[1]) * screen.y)
-	if nudges.has(str(node.get("text", ""))):
-		var nudge: Vector2 = nudges[str(node["text"])]
+	match int(spec[SPEC_POSITION_MODE]):
+		POSITION_PIXELS:
+			position = spec[SPEC_POSITION] * screen.y / PIXEL_REFERENCE
+		POSITION_FRACTION:
+			var at: Vector2 = spec[SPEC_POSITION]
+			position = Vector2(at.x * screen.x, at.y * screen.y) if top else Vector2(at.x * ASPECT * screen.y, at.y * screen.y)
+	var name: String = spec[SPEC_NAME]
+	if nudges.has(name):
+		var nudge: Vector2 = nudges[name]
 		position += Vector2(nudge.x * ASPECT * screen.y, nudge.y * screen.y)
-	if not event.is_empty() and bindings.get(str(event["text"])) is Vector2:
-		var p: Vector2 = bindings[str(event["text"])]
+	var event: Variant = spec[SPEC_EVENT_POSITION]
+	if event != null and bindings.get(event) is Vector2:
+		var p: Vector2 = bindings[event]
 		position = Vector2(p.x * screen.x, p.y * screen.y)
-	var scale := Vector2.ONE
-	var s := _prop(node, "Scale")
-	if not s.is_empty():
-		scale = Vector2(s["values"][0], s["values"][1])
-	var event_scale := _prop(node, "EventScale")
-	if not event_scale.is_empty() and bindings.get(str(event_scale["text"])) is float:
-		scale *= float(bindings[str(event_scale["text"])])
-	var rotation := 0.0
-	var r := _prop(node, "Rotation")
-	if not r.is_empty() and r["values"].size() >= 3:
-		rotation = deg_to_rad(float(r["values"][2]))
-	var event_rotation := _prop(node, "EventRotation")
-	if not event_rotation.is_empty() and bindings.get(str(event_rotation["text"])) is float:
-		rotation += float(bindings[str(event_rotation["text"])])  # (radians, ours)
+	var scale: Vector2 = spec[SPEC_SCALE]
+	var event_scale: Variant = spec[SPEC_EVENT_SCALE]
+	if event_scale != null and bindings.get(event_scale) is float:
+		scale *= float(bindings[event_scale])
+	var rotation: float = spec[SPEC_ROTATION]
+	var event_rotation: Variant = spec[SPEC_EVENT_ROTATION]
+	if event_rotation != null and bindings.get(event_rotation) is float:
+		rotation += float(bindings[event_rotation])  # (radians, ours)
 	return Transform2D(rotation, scale, 0.0, position)
 
 
 func _color(node: Dictionary) -> Color:
-	var color := Color.WHITE
-	var c := _prop(node, "Color")
-	if not c.is_empty():
-		color = Color8(int(c["values"][0]), int(c["values"][1]), int(c["values"][2]))
-	var event := _prop(node, "EventColor")
-	if not event.is_empty() and bindings.get(str(event["text"])) is Color:
-		color = bindings[str(event["text"])]
-	var alpha := _prop(node, "Alpha")
-	if not alpha.is_empty():
-		color.a = float(alpha["values"][0])
-	var event_alpha := _prop(node, "EventAlpha")
-	if not event_alpha.is_empty() and bindings.has(str(event_alpha["text"])):
-		color.a *= float(bindings[str(event_alpha["text"])])
+	var spec := _spec(node)
+	var color: Color = spec[SPEC_COLOR]
+	var event: Variant = spec[SPEC_EVENT_COLOR]
+	if event != null and bindings.get(event) is Color:
+		color = bindings[event]
+	var alpha: Variant = spec[SPEC_ALPHA]
+	if alpha != null:
+		color.a = alpha
+	var event_alpha: Variant = spec[SPEC_EVENT_ALPHA]
+	if event_alpha != null and bindings.has(event_alpha):
+		color.a *= float(bindings[event_alpha])
 	# ColorPulseRate: a warning's pulse (the overheat's, "Incoming Missile!").
 	# ASSUMPTION: pulses a second, its alpha between whole and PULSE_LOW.
-	var pulse := _prop(node, "ColorPulseRate")
-	if not pulse.is_empty() and float(pulse["values"][0]) > 0.0:
+	var pulse: float = spec[SPEC_PULSE]
+	if pulse > 0.0:
 		var t := Time.get_ticks_msec() / 1000.0
-		color.a *= lerpf(PULSE_LOW, 1.0, 0.5 + 0.5 * cos(TAU * float(pulse["values"][0]) * t))
+		color.a *= lerpf(PULSE_LOW, 1.0, 0.5 + 0.5 * cos(TAU * pulse * t))
 	return color
+
+
+# An element's static properties, read from its children once (the layout
+# is walked every frame, and each of these was a lookup and a conversion a
+# frame): [SPEC_*]. Kept on the element as its props table is; events (the
+# bindings), nudges and the screen's size are still read when used.
+const SPEC := "(spec)"
+const SPEC_ENABLE := 0          # EventEnable's event, or null
+const SPEC_DISABLE := 1         # EventDisable's, or null
+const SPEC_POSITION_MODE := 2   # POSITION_*
+const SPEC_POSITION := 3        # Vector2: Position's x and y
+const SPEC_NAME := 4            # the element's name (what nudges are by)
+const SPEC_EVENT_POSITION := 5
+const SPEC_SCALE := 6           # Vector2
+const SPEC_EVENT_SCALE := 7
+const SPEC_ROTATION := 8        # radians
+const SPEC_EVENT_ROTATION := 9
+const SPEC_COLOR := 10          # Color's, else white
+const SPEC_EVENT_COLOR := 11
+const SPEC_ALPHA := 12          # Alpha's, or null
+const SPEC_EVENT_ALPHA := 13
+const SPEC_PULSE := 14          # ColorPulseRate's (0: none)
+const SPEC_Z := 15              # ZOrder's, or null (the parent's)
+const POSITION_NONE := 0
+const POSITION_PIXELS := 1      # "Pixels" (of a PIXEL_REFERENCE-high screen)
+const POSITION_FRACTION := 2    # of the screen (top level), else of its height
+
+
+func _spec(node: Dictionary) -> Array:
+	var held: Variant = node.get(SPEC)
+	if held != null:
+		return held
+	var spec := []
+	spec.resize(SPEC_Z + 1)
+	spec[SPEC_ENABLE] = _event_name(node, "EventEnable")
+	spec[SPEC_DISABLE] = _event_name(node, "EventDisable")
+	spec[SPEC_POSITION_MODE] = POSITION_NONE
+	spec[SPEC_POSITION] = Vector2.ZERO
+	var at := _prop(node, "Position")
+	if not at.is_empty():
+		var v: Array = at["values"]
+		spec[SPEC_POSITION] = Vector2(float(v[0]), float(v[1]))
+		spec[SPEC_POSITION_MODE] = POSITION_PIXELS if v.size() >= 4 and str(v[3]) == "Pixels" else POSITION_FRACTION
+	spec[SPEC_NAME] = str(node.get("text", ""))
+	spec[SPEC_EVENT_POSITION] = _event_name(node, "EventPosition")
+	spec[SPEC_SCALE] = Vector2.ONE
+	var s := _prop(node, "Scale")
+	if not s.is_empty():
+		spec[SPEC_SCALE] = Vector2(s["values"][0], s["values"][1])
+	spec[SPEC_EVENT_SCALE] = _event_name(node, "EventScale")
+	spec[SPEC_ROTATION] = 0.0
+	var r := _prop(node, "Rotation")
+	if not r.is_empty() and r["values"].size() >= 3:
+		spec[SPEC_ROTATION] = deg_to_rad(float(r["values"][2]))
+	spec[SPEC_EVENT_ROTATION] = _event_name(node, "EventRotation")
+	spec[SPEC_COLOR] = Color.WHITE
+	var c := _prop(node, "Color")
+	if not c.is_empty():
+		spec[SPEC_COLOR] = Color8(int(c["values"][0]), int(c["values"][1]), int(c["values"][2]))
+	spec[SPEC_EVENT_COLOR] = _event_name(node, "EventColor")
+	var alpha := _prop(node, "Alpha")
+	spec[SPEC_ALPHA] = float(alpha["values"][0]) if not alpha.is_empty() else null
+	spec[SPEC_EVENT_ALPHA] = _event_name(node, "EventAlpha")
+	var pulse := _prop(node, "ColorPulseRate")
+	spec[SPEC_PULSE] = maxf(0.0, float(pulse["values"][0])) if not pulse.is_empty() else 0.0
+	var z := _prop(node, "ZOrder")
+	var z_value: Variant = z["values"][0] if not z.is_empty() and z.get("values", []).size() > 0 else null
+	spec[SPEC_Z] = z_value if z_value is float or z_value is int else null
+	if not node.is_read_only() and not node.is_empty():  # (else worked out each time)
+		node[SPEC] = spec
+	return spec
+
+
+# A property's event name (its text), or null if the element hasn't it.
+func _event_name(node: Dictionary, keyword: String) -> Variant:
+	var p := _prop(node, keyword)
+	return null if p.is_empty() else str(p["text"])
 
 
 # --- elements ---------------------------------------------------------------
