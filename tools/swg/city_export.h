@@ -45,6 +45,12 @@ inline constexpr double outside_floor_depth = 0.6;
 // cave's rock skirt): a hole on a slope shows the hill's inside from below
 // its upper edge (bug report 156), so the terrain stays over it.
 inline constexpr double outside_floor_slope = 30;
+// Degrees past which a drawn outside floor is a ramp (room_terrain_holes):
+// where it runs on down under the ground beneath where the building's walked
+// outside floor meets the ground, its buried foot, the terrain stays over it.
+// Taken away, it was a pit in the street with the ramp's end at the bottom
+// (bug report 238: the Lucky Despot's gangway in Mos Eisley).
+inline constexpr double outside_ramp_slope = 5;
 // Bug report 180: meters a building's outside floor may stand over the
 // terrain, with nothing drawn under it, and still be stood on
 // (outside_floor_grounded). Higher, it's floating in the air.
@@ -158,7 +164,9 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 // The buildings' outsides' floors (walked, drawn: a step, a porch) too, where
 // the terrain stands just over them (under outside_floor_depth) over a
 // cell's center of a drawn one: taken away where it's walked on too, else
-// hidden. (Walked alone, nothing: nothing drawn would cover the hole.)
+// hidden. (Walked alone, nothing: nothing drawn would cover the hole.) Not
+// over a drawn ramp's buried foot, where a walked outside floor stands at the
+// ground over it (outside_ramp_slope).
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,
                                       const std::vector<std::array<Vec3, 3>>& drawn,
                                       const std::function<double(double, double)>& terrain_height,

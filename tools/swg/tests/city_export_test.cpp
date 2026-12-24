@@ -550,6 +550,23 @@ void test_room_terrain_holes() {
     const auto alone = room_terrain_holes({}, {}, flat(0.0), 0, step, step);
     CHECK(!alone.empty() && alone.at(10.375, 0.375));
     CHECK(room_terrain_holes({}, {}, flat(-1.0), 0, outside_walked, outside_drawn).empty());
+    // A drawn ramp (x 30..32, 1 m up at z 0, 0.5 m under the street at z 5:
+    // 17 degrees) whose walked floor is the street, at the ground over its
+    // foot (z 3..6): the street stays over the foot (bug report 238: the
+    // Lucky Despot's gangway, a pit in the street with its end at the
+    // bottom). Walked down it, its foot's opened as before; and a flat porch
+    // under the street's walked floor is still hidden.
+    const std::vector<std::array<Vec3, 3>> gangway{{Vec3{30, 1, 0}, Vec3{32, 1, 0}, Vec3{30, -0.5f, 5}},
+                                                   {Vec3{32, 1, 0}, Vec3{32, -0.5f, 5}, Vec3{30, -0.5f, 5}}};
+    const std::vector<std::array<Vec3, 3>> sheet{{Vec3{13, 0, -1}, Vec3{33, 0, -1}, Vec3{13, 0, 6}},
+                                                 {Vec3{33, 0, -1}, Vec3{33, 0, 6}, Vec3{13, 0, 6}}};
+    const auto foot = room_terrain_holes({}, {}, flat(0.0), 0, sheet, gangway);
+    CHECK(cell(foot, 31.125, 4.375) == 0);
+    std::vector<std::array<Vec3, 3>> with_porch = gangway;
+    with_porch.push_back(porch_floor);
+    CHECK(cell(room_terrain_holes({}, {}, flat(0.0), 0, sheet, with_porch), 14.375, 0.375) == 2);
+    const auto walked_down = room_terrain_holes({}, {}, flat(0.0), 0, gangway, gangway);
+    CHECK(walked_down.at(31.125, 4.375));
 
     // The floors' rooms: a cellar reaching 4 m up (under the street at 5 m)
     // keeps the street over it, walked or drawn; so does one whose ceiling

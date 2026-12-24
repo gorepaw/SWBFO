@@ -3508,11 +3508,53 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
     // rooms' holes' steps. Its walked floor alone cuts nothing: Galaxies'
     // outside floors reach past what's drawn (round the cloning centre's
     // front, under the street), and a hole there shows the sky through it.
+    // A drawn ramp (sloped past outside_ramp_slope) keeps the terrain over
+    // its buried foot: where a walked outside floor stands at the ground over
+    // it (bug report 238: the Lucky Despot's gangway runs on 3 m past where
+    // its walked floor meets the street, down to 1 m under it; the hole over
+    // that showed a pit with the gangway's end in it).
+    const double ramp_y = std::cos(outside_ramp_slope * std::numbers::pi / 180);
+    const auto ramp = [&](const std::array<Vec3, 3>& t) {
+        const double e1x = t[1].x - t[0].x, e1y = t[1].y - t[0].y, e1z = t[1].z - t[0].z;
+        const double e2x = t[2].x - t[0].x, e2y = t[2].y - t[0].y, e2z = t[2].z - t[0].z;
+        const double nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+        const double length = std::sqrt(nx * nx + ny * ny + nz * nz);
+        return length > 1e-12 && std::abs(ny) / length < ramp_y;
+    };
+    // Whether one of `walked` stands at the ground (ground_y) over a point
+    // whose drawn floor is at drawn_y.
+    const auto walked_at_ground = [&](const std::vector<const std::array<Vec3, 3>*>& walked, double px, double pz,
+                                      double ground_y, double drawn_y) {
+        for (const auto* w : walked) {
+            const auto& u = *w;
+            const double a = side(u[0].x, u[0].z, u[1].x, u[1].z, px, pz);
+            const double b = side(u[1].x, u[1].z, u[2].x, u[2].z, px, pz);
+            const double c = side(u[2].x, u[2].z, u[0].x, u[0].z, px, pz);
+            if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) {
+                continue;
+            }
+            const double y = plane_height(u, px, pz);
+            if (y >= ground_y - 0.02 && y <= ground_y + outside_floor_depth && y > drawn_y + 0.02) {
+                return true;
+            }
+        }
+        return false;
+    };
     std::vector<bool> outside_drawn_at(holes.cells.size(), false);
     const auto mark_outside = [&](const std::vector<std::array<Vec3, 3>>& floors, bool walked_on) {
         for (const auto& t : floors) {
             const double x_lo = std::min({t[0].x, t[1].x, t[2].x}), x_hi = std::max({t[0].x, t[1].x, t[2].x});
             const double z_lo = std::min({t[0].z, t[1].z, t[2].z}), z_hi = std::max({t[0].z, t[1].z, t[2].z});
+            // A drawn ramp's walked floors over it (all of them: outside_walked).
+            std::vector<const std::array<Vec3, 3>*> walked_over;
+            if (!walked_on && ramp(t)) {
+                for (const auto& w : outside_walked) {
+                    if (std::max({w[0].x, w[1].x, w[2].x}) >= x_lo && std::min({w[0].x, w[1].x, w[2].x}) <= x_hi &&
+                        std::max({w[0].z, w[1].z, w[2].z}) >= z_lo && std::min({w[0].z, w[1].z, w[2].z}) <= z_hi) {
+                        walked_over.push_back(&w);
+                    }
+                }
+            }
             for (int row = int((z_lo - holes.z0) / holes.cell); row <= int((z_hi - holes.z0) / holes.cell); ++row) {
                 for (int column = int((x_lo - holes.x0) / holes.cell); column <= int((x_hi - holes.x0) / holes.cell);
                      ++column) {
@@ -3524,9 +3566,13 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                     if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) {
                         continue;
                     }
-                    const double over = terrain_height(px, pz) - plane_height(t, px, pz);
+                    const double ground_y = terrain_height(px, pz), drawn_y = plane_height(t, px, pz);
+                    const double over = ground_y - drawn_y;
                     if (over <= 0.02 || over >= outside_floor_depth) {
                         continue;
+                    }
+                    if (!walked_over.empty() && walked_at_ground(walked_over, px, pz, ground_y, drawn_y)) {
+                        continue;  // a ramp's buried foot: the terrain stays
                     }
                     const size_t at = size_t(row) * size_t(holes.width) + size_t(column);
                     if (!walked_on) {

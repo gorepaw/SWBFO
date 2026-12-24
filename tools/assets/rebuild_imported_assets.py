@@ -822,10 +822,13 @@ def run(steps, log_dir):
 # swgtool export-city 20: the guild theaters' backstage, out past their back
 # wall, in its own glTF node, drawn only from inside (bug report 228: its
 # floor hung in the street beside Mos Eisley's theater).
+# swgtool export-city 21: the terrain stays over a drawn ramp's buried foot
+# where the building's walked outside floor is at the ground over it (bug
+# report 238: a pit in Mos Eisley's street at the Lucky Despot's gangway).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 13, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 7, "swgtool": 1,
-                   "swgtool export-city": 20, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 21, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 5, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5}
 # Repo files a command reads without naming them. export-items reads the whole
