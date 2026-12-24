@@ -208,8 +208,15 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
     }
     for (const auto& planet : planets_) {
         Planet* p = planet.get();
+        // Each starport's ground, for the rescue beacon's Bind Here (admin report 275).
+        p->server->set_starports(load_starport_areas(p->config.bake, p->server->vendors(), [this, p](const std::string& line) {
+            say(p->config.name + ": " + line);
+        }));
         p->server->on_offworld_travel = [this, p](uint32_t entity, const std::string& destination) {
             travel(*p, entity, destination);
+        };
+        p->server->on_beacon_travel = [this, p](uint32_t entity, const std::string& planet, const std::string& starport) {
+            return beacon_travel(*p->server, entity, planet, starport);
         };
         p->server->on_wrong_planet = [this, p](uint32_t entity, const std::string& location) {
             return redirect(*p, entity, location);
@@ -241,6 +248,7 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
 Galaxy::~Galaxy() {
     for (const auto& planet : planets_) {
         planet->server->on_offworld_travel = nullptr;
+        planet->server->on_beacon_travel = nullptr;
         planet->server->on_wrong_planet = nullptr;
         planet->server->galaxy_servers = nullptr;
         planet->server->galaxy_instances = nullptr;
@@ -364,6 +372,11 @@ Galaxy::Instance* Galaxy::start(const InstanceConfig& config) {
             say(std::format("{} ({}): {}", name, port, line));
         };
         instance->server->on_leave_instance = [this, raw](uint32_t entity) { leave(*raw, entity); };
+        // A rescue beacon used aboard: out to its starport, as through its exit.
+        instance->server->on_beacon_travel = [this, raw](uint32_t entity, const std::string& planet,
+                                                         const std::string& starport) {
+            return beacon_travel(*raw->server, entity, planet, starport);
+        };
         instance->server->galaxy_control = [this] { return control(); };  // (its players keep their planet buffs)
         // Somebody not sent in (straight to its port): out to its exit.
         instance->server->on_wrong_planet = [this, raw](uint32_t entity, const std::string&) {
@@ -496,6 +509,23 @@ void Galaxy::travel(Planet& from, uint32_t entity, const std::string& destinatio
         }
     }
     say(std::format("no starport named {} to fly to", destination));
+}
+
+bool Galaxy::beacon_travel(GameServer& from, uint32_t entity, const std::string& planet, const std::string& starport) {
+    Planet* to = find(planet);
+    const std::string name = from.name_of(entity);
+    if (to == nullptr || to->server == &from || name.empty()) {
+        return false;
+    }
+    const std::optional<Vec3> arrival = to->server->starport_arrival(starport, entity > 0 ? entity - 1 : 0);
+    if (!arrival) {
+        say(std::format("{}'s rescue beacon: no {} on {}", name, starport, to->config.name));
+        return false;
+    }
+    to->server->expect_arrival(name, *arrival);
+    from.transfer(entity, net::Transfer{0, to->port, 0, "", to->config.stem()});
+    say(std::format("{}'s rescue beacon takes them to {} ({})", name, starport, to->config.name));
+    return true;
 }
 
 bool Galaxy::redirect(Planet& from, uint32_t entity, const std::string& location) {

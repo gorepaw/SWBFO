@@ -934,6 +934,9 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 reputation_ = sync->reputation;
                 slot_spin_ = sync->slot_spin;
                 roulette_spin_ = sync->roulette_spin;
+                beacon_planet_ = sync->beacon_planet;
+                beacon_starport_ = sync->beacon_starport;
+                beacon_here_ = sync->beacon_here;
                 if (spawned_) {
                     const Species sp = Species(std::min<size_t>(self_.species, species_count - 1));
                     character_stats_ = stats_for(loadout(), sp, config_.base_stats);

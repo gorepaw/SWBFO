@@ -127,6 +127,7 @@ const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
 const SERVICE_DONATE_FP := 27  # ServiceRequest::donate_faction_points (amount: FP, in hundreds)
 const SERVICE_PVP_FLAG := 28    # ServiceRequest::pvp_flag (at a faction's quartermaster: its side)
 const SERVICE_PVP_UNFLAG := 29  # ServiceRequest::pvp_unflag
+const SERVICE_BEACON_BIND := 32  # ServiceRequest::beacon_bind (admin report 275: the starport you stand in)
 const SPECIALIST_BOOK := "professions/specialists.ini"  # (as SpecialistUI's BOOK_PATH)
 
 var _hub_hud: HubHud
@@ -204,7 +205,8 @@ const POPUP_NOTICES := {
 	"Leave your vehicle before calling for rescue": ["RESCUE BEACON",
 			"Your rescue beacon can't be used while you're riding a vehicle or mount. Dismount, then use it again."],
 	"Your rescue beacon is recharging": ["RESCUE BEACON", ""],
-	"No clone bay answers your beacon": ["RESCUE BEACON", ""],
+	"No ship answers your beacon": ["RESCUE BEACON", ""],
+	"Stand in a starport to bind your rescue beacon": ["RESCUE BEACON", ""],
 	# A city battle's side out, and its players' spectating (bug report 43).
 	"Out of the battle for ": ["KNOCKED OUT", "", 9.0],
 	"Spectating the battle for ": ["SPECTATING", "", 8.0],
@@ -315,6 +317,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_inv_screen.decor_used.connect(func(iid: int, def_id: String) -> void:
 		close_all_screens()
 		decor_used.emit(iid, def_id))
+	_inv_screen.beacon_bind_requested.connect(func() -> void: service_requested.emit(SERVICE_BEACON_BIND, "", 0, 0))
 	_inv_screen.closed.connect(close_all_screens)
 	_inv_screen.vault_requested.connect(func() -> void:
 		if _inv_client != null:
@@ -3235,6 +3238,8 @@ func _sync_screen_data(client: Object, each_frame := false) -> void:
 		_inv_screen.at_bench = _inv_screen.visible and not at_workbench(client).is_empty()
 		if client.has_method("get_ship_loadouts"):
 			_inv_screen.ship_loadouts = client.get_ship_loadouts()
+		if client.has_method("get_beacon"):
+			_inv_screen.beacon = client.get_beacon()  # (admin report 275)
 		_inv_screen.refresh_data()
 	if _qm_screen != null:
 		_qm_screen.credits = int(status.get("credits", 0))

@@ -318,6 +318,8 @@ void GameServer::load_services_data(Client& client) {
             if (here) client.bound = at;
         }
     }
+    // The rescue beacon's starport (admin report 275): Mos Eisley's unless bound elsewhere.
+    client.beacon = decode_beacon_bind(store_->get_extra(client.character, beacon_bind_extra));
 }
 
 void GameServer::save_training(Client& client, const std::string& profession) {
@@ -427,7 +429,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
     if (war_zone(client.state.position) && req.action != net::ServiceRequest::lift &&
         req.action != net::ServiceRequest::leave_match && req.action != net::ServiceRequest::save_ship_loadout &&
         req.action != net::ServiceRequest::summon_ship && req.action != net::ServiceRequest::sabacc_leave &&
-        req.action != net::ServiceRequest::sabacc_cancel) {
+        req.action != net::ServiceRequest::sabacc_cancel && req.action != net::ServiceRequest::beacon_bind) {
         notify(client.entity, "The town's services are closed during the battle.");
         return;
     }
@@ -570,6 +572,9 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         quest_event(client, "bind");
         return;
     }
+    case net::ServiceRequest::beacon_bind:
+        bind_rescue_beacon(client);
+        return;
     case net::ServiceRequest::travel: {
         // A shuttle (or starport transport) to another of the planet's travel
         // points; from a starport, to another planet's (Stage 13).
@@ -795,9 +800,18 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
     }
 }
 
-// The rescue beacon (persistence.h): to the clone bay (the cloning terminal
-// they're bound to, else the nearest town's facility), stepping off as from a
-// shuttle; again only after rescue_beacon_cooldown, kept with the character.
+std::optional<Vec3> GameServer::starport_arrival(const std::string& name, uint32_t slot) const {
+    for (const net::Vendor& v : vendors_) {
+        if (v.kind == "starport" && v.name == name) return travel_set_down(v, config_.base_stats.move, slot);
+    }
+    return std::nullopt;
+}
+
+// The rescue beacon (persistence.h): to its bound starport (admin report 275:
+// Mos Eisley's until its owner binds it elsewhere), set down as a shuttle's
+// passengers are; on another planet, the galaxy flies them there. Again only
+// after rescue_beacon_cooldown, kept with the character. Death is the clone
+// bay's business still (clone_bay).
 void GameServer::use_rescue_beacon(Client& client) {
     if (conquest_ || client.life != Life::alive || store_ == nullptr || client.character == 0) return;
     if (client.state.vehicle >= 0) {
@@ -812,22 +826,75 @@ void GameServer::use_rescue_beacon(Client& client) {
         notify(client.entity, std::format("Your rescue beacon is recharging: {}:{:02} left.", left / 60, left % 60));
         return;
     }
-    std::string facility;
-    const std::optional<Vec3> bay = clone_bay_spot(client, client.state.position, facility);
-    if (!bay) {
-        notify(client.entity, "No clone bay answers your beacon here.");
+    const BeaconBind& to = client.beacon;
+    const auto recharge = [&] {
+        store_->set_extra(client.character, "rescue_beacon_ready", std::to_string(now + rescue_beacon_cooldown));
+    };
+    // (A world with no planets, a lone hub's: its own starports.)
+    const bool here = !config_.instance && (config_.planet.empty() ||
+                                            normalize_planet(to.planet) == normalize_planet(config_.planet));
+    if (here) {
+        const std::optional<Vec3> spot = starport_arrival(to.starport, client.entity > 0 ? client.entity - 1 : 0);
+        if (!spot) {
+            notify(client.entity, std::format("No ship answers your beacon here: {} can't be reached.", to.starport));
+            return;
+        }
+        client.state.position = *spot;
+        client.state.velocity = {};
+        client.history.clear();
+        ++client.spawn_count;  // clients jump there rather than glide
+        client.extract_started = -1.0;
+        client.switching_to = -1;
+        recharge();
+        notify(client.entity, std::format("Your rescue beacon brought you to {}.", to.starport));
+        say(std::format("{} used a rescue beacon to {}", client.name, to.starport));
         return;
     }
-    client.state.position = *bay;
-    client.state.velocity = {};
-    client.history.clear();
-    ++client.spawn_count;  // clients jump there rather than glide
+    if (!on_beacon_travel || !on_beacon_travel(client.entity, to.planet, to.starport)) {
+        notify(client.entity, std::format("No ship answers your beacon here: {} can't be reached.", to.starport));
+        return;
+    }
     client.extract_started = -1.0;
     client.switching_to = -1;
-    store_->set_extra(client.character, "rescue_beacon_ready", std::to_string(now + rescue_beacon_cooldown));
-    notify(client.entity, client.bound ? std::string("Your rescue beacon brought you to your cloning terminal.")
-                                       : std::format("Your rescue beacon brought you to {}.", facility));
-    say(std::format("{} used a rescue beacon", client.name));
+    recharge();
+    notify(client.entity, std::format("Your rescue beacon is taking you to {}, {}.", to.starport, to.planet));
+    say(std::format("{} used a rescue beacon to {} ({})", client.name, to.starport, to.planet));
+}
+
+// Bind Here (admin report 275): only in a starport (its building's ground,
+// StarportArea), which the server works out, never the client.
+void GameServer::bind_rescue_beacon(Client& client) {
+    if (store_ == nullptr || client.character == 0) return;
+    const StarportArea* port = config_.instance ? nullptr : starport_area_at(starports_, client.state.position);
+    if (port == nullptr) {
+        notify(client.entity, "Stand in a starport to bind your rescue beacon there.");
+        return;
+    }
+    const BeaconBind bind{config_.planet.empty() ? std::string(beacon_default_planet) : config_.planet, port->name};
+    if (normalize_planet(client.beacon.planet) == normalize_planet(bind.planet) && client.beacon.starport == bind.starport) {
+        notify(client.entity, std::format("Your rescue beacon is already bound to {}.", bind.starport));
+        return;
+    }
+    client.beacon = bind;
+    store_->set_extra(client.character, beacon_bind_extra, encode_beacon_bind(bind));
+    ++client.inventory_rev;  // (the bind goes in InventorySync)
+    client.last_sync_tick = 0;
+    notify(client.entity, std::format("Bound to {}: your rescue beacon takes you here now.", bind.starport));
+    say(std::format("{} bound their rescue beacon to {}", client.name, bind.starport));
+}
+
+void GameServer::update_starport_presence() {
+    if (conquest_) return;
+    for (Client& client : clients_) {
+        if (client.character == 0) continue;
+        const StarportArea* port =
+            starports_.empty() || config_.instance ? nullptr : starport_area_at(starports_, client.state.position);
+        const std::string here = port != nullptr ? port->name : std::string();
+        if (here == client.beacon_here) continue;
+        client.beacon_here = here;
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+    }
 }
 
 std::optional<Vec3> GameServer::clone_bay_spot(const Client& client, Vec3 near, std::string& facility) const {

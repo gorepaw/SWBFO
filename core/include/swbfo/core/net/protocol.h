@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 159;
+inline constexpr uint16_t protocol_version = 160;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -748,6 +748,12 @@ struct InventorySync {
     SlotSpin slot_spin;  // the last Lugjack spin
     RouletteSpin roulette_spin;  // the last Jubilee Wheel spin
     std::vector<ShipLoadout> ship_loadouts;  // docs/SHIPS.md
+    // The rescue beacon (admin report 275): the starport it takes them to
+    // (its planet, its name: Mos Eisley's until they bind it elsewhere), and
+    // the starport they stand in now ("" none), where Bind Here works.
+    std::string beacon_planet;
+    std::string beacon_starport;
+    std::string beacon_here;
 
     friend bool operator==(const InventorySync&, const InventorySync&) = default;
 };
@@ -797,6 +803,9 @@ struct ServiceRequest {
         // Copy saved loadout `item_id`'s every slot into loadout `amount`
         // (both 0..4), which keeps its name (bug report 187).
         copy_loadout = 31,
+        // Bind the rescue beacon to the starport you stand in (admin report
+        // 275; StarportArea): it takes you there instead of Mos Eisley's.
+        beacon_bind = 32,
     };
     uint8_t action = 0;
     std::string id;

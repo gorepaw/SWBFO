@@ -1746,6 +1746,9 @@ struct Encoder {
                 out.put(id);
             }
         }
+        out.put_string(m.beacon_planet);
+        out.put_string(m.beacon_starport);
+        out.put_string(m.beacon_here);
     }
 
     void operator()(const InventoryAck& m) {
@@ -3342,6 +3345,9 @@ Message decode(std::span<const uint8_t> packet) {
             }
             m.ship_loadouts.push_back(std::move(lo));
         }
+        m.beacon_planet = in.get_string();
+        m.beacon_starport = in.get_string();
+        m.beacon_here = in.get_string();
         message = std::move(m);
         break;
     }

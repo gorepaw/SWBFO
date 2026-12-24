@@ -1377,6 +1377,9 @@ void GameServer::send_inventory_sync(Client& client) {
     sync.reputation = client.reputation;
     sync.slot_spin = client.slot_spin;
     sync.roulette_spin = client.roulette_spin;
+    sync.beacon_planet = client.beacon.planet;
+    sync.beacon_starport = client.beacon.starport;
+    sync.beacon_here = client.beacon_here;
     send(client.endpoint, sync);
     client.last_sync_tick = tick_;
 }
@@ -2762,6 +2765,7 @@ void GameServer::step() {
     update_extractions(now_);
     if (tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) update_city_crossings();
     update_zones(1 / config_.tick_rate);  // T9
+    if (tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) update_starport_presence();  // admin report 275
     if (!gates_.empty() && tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) tick_gates();  // docs/DUNGEONS.md, E4
     update_specialists(1 / config_.tick_rate);
     update_sabacc();

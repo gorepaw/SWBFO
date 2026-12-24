@@ -45,6 +45,7 @@
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
 #include "swbfo/core/spatial.h"
+#include "swbfo/core/starports.h"
 #include "swbfo/core/cities.h"
 #include "swbfo/core/structures.h"
 #include "swbfo/core/hub_edit.h"
@@ -943,6 +944,17 @@ public:
     // A player paid for a ticket to another planet's starport (a
     // "travel_offworld" service by that name): the galaxy sends them there.
     std::function<void(uint32_t entity, const std::string& destination)> on_offworld_travel;
+    // A rescue beacon used, bound to a starport on another planet (admin
+    // report 275): the galaxy sends them to `starport` on `planet`; false if
+    // it can't (no such planet or starport), and they stay.
+    std::function<bool(uint32_t entity, const std::string& planet, const std::string& starport)> on_beacon_travel;
+    // The starports' ground (StarportArea: load_starport_areas, from the
+    // galaxy), where the rescue beacon's Bind Here works.
+    void set_starports(std::vector<StarportArea> areas) { starports_ = std::move(areas); }
+    const std::vector<StarportArea>& starports() const { return starports_; }
+    // Where someone arriving at starport `name` (a "starport" service's) is
+    // set down (travel_set_down at its first terminal); nullopt: no such starport here.
+    std::optional<Vec3> starport_arrival(const std::string& name, uint32_t slot) const;
     // A character saved on another planet (its location) joined: true if
     // the galaxy is sending them there (they keep that location meanwhile).
     std::function<bool(uint32_t entity, const std::string& location)> on_wrong_planet;
@@ -1621,6 +1633,10 @@ private:
         std::string city_here_name;
         bool city_looked = false;
         std::string zone_here;  // T9: the MapZone they're in ("" none), told when it changes
+        // The rescue beacon's starport (the "beacon_starport" extra), and the
+        // starport they stand in ("" none), sent in InventorySync (admin report 275).
+        BeaconBind beacon;
+        std::string beacon_here;
         double zone_damage_clock = 0;  // seconds in a zone's Damage since its last hurt
         // PvP (docs/CITY_BATTLES.md, Part 1): their flag (the "pvp_flag"
         // extra), loaded as they join the world. In a city battle: the side
@@ -1977,9 +1993,12 @@ private:
     // nearest town's facility to `near` (its name in `facility`); nullopt
     // with neither.
     std::optional<Vec3> clone_bay(const Client& client, Vec3 near, std::string& facility) const;
-    // A rescue beacon used: off to the clone bay, once every
-    // rescue_beacon_cooldown (it isn't used up).
+    // A rescue beacon used: off to its bound starport (Mos Eisley's unless
+    // bound elsewhere: admin report 275), on this planet or another, once
+    // every rescue_beacon_cooldown (it isn't used up).
     void use_rescue_beacon(Client& client);
+    // Bind Here: the rescue beacon bound to the starport they stand in.
+    void bind_rescue_beacon(Client& client);
     // Where the clone bay (clone_bay) puts `client`: their slot beside it,
     // on the floor or ground there; nullopt with none (its name in `facility`).
     std::optional<Vec3> clone_bay_spot(const Client& client, Vec3 near, std::string& facility) const;
@@ -3209,6 +3228,8 @@ private:
     // H8g: each second, tells a player crossing a city's limits.
     void update_city_crossings();
     void update_zones(double dt);  // T9: each second, a zone's rules for who's in it
+    // Each second, the starport each player stands in (Bind Here), synced when it changes.
+    void update_starport_presence();
     std::vector<std::pair<std::string, Vec3>> civic_venues_;  // cities' cantinas and theaters (gigs)
     const QuestBook* quest_book_ = nullptr;
     std::string space_standing_group_;
@@ -3295,6 +3316,7 @@ private:
     std::optional<Vec3> cloning_facility_;
     std::vector<std::pair<std::string, Vec3>> cloning_facilities_;
     std::vector<MapZone> zones_;  // T9
+    std::vector<StarportArea> starports_;  // admin report 275
     // docs/DUNGEONS.md, E4: the [gate]s, and each one's state: who it's open
     // to until when, its alarm's guards and the one carrying its key.
     std::vector<MapGate> gates_;

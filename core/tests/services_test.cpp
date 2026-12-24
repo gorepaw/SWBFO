@@ -381,8 +381,9 @@ void test_travel() {
 }
 
 // The rescue beacon: every character has one (an old one is given one on
-// joining); used, it takes them to the nearest town's cloning facility and
-// stays in the pack, and again only after 10 minutes; it isn't sold.
+// joining); used, it takes them to Mos Eisley's starport (admin report 275:
+// not the nearest cloning facility any more) and stays in the pack, and
+// again only after 10 minutes; it isn't sold.
 void test_rescue_beacon() {
     const auto root = repo_root();
     const auto db_path = std::filesystem::temp_directory_path() / "swbfo_beacon_test.sqlite";
@@ -404,9 +405,11 @@ void test_rescue_beacon() {
         config.pvp_enabled = false;
         config.spawn = {0, 0, 0};
         GameServer server(srv_link, world, config, &store);
-        const Vec3 near_bay{-120, 0, 80}, far_bay{150, 0, -150};
+        const Vec3 near_bay{-20, 0, 10}, far_bay{150, 0, -150}, starport{-120, 0, 80};
         server.set_cloning_facilities({{"Near Cloning Facility", near_bay}, {"Far Cloning Facility", far_bay}});
-        server.set_vendors({{"Junk Dealer", "junk_dealer", {0, 0, 0}, 6, ""}});
+        server.set_vendors({{"Junk Dealer", "junk_dealer", {0, 0, 0}, 6, ""},
+                            {"Mos Eisley Starport", "starport", starport, 2, ""},
+                            {"Bestine Starport", "starport", {100, 0, 100}, 2, ""}});
         GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Stranded"});
         double now = 0;
         const auto run = [&](double seconds) {
@@ -433,10 +436,11 @@ void test_rescue_beacon() {
         run(0.3);
         CHECK(client.player_status().credits == credits);
 
-        // To the nearest facility (from the origin, the near one), kept.
+        // To Mos Eisley's starport (not the clone bay by them), kept.
         client.use_item(beacon);
         run(0.5);
-        CHECK(distance_to(near_bay) < 8);
+        CHECK(distance_to(starport) < 8);
+        CHECK(client.player_status().notice.find("Mos Eisley Starport") != std::string::npos);
         CHECK(std::any_of(client.items().begin(), client.items().end(),
                           [&](const ItemInstance& i) { return i.id == beacon; }));
 
@@ -451,6 +455,146 @@ void test_rescue_beacon() {
         CHECK(client.player_status().notice.find("recharging") != std::string::npos);
         client.disconnect();
         run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
+// Bind Here (admin report 275): only in a starport's ground (StarportArea),
+// the server's word; kept with the character (Mos Eisley's until then); the
+// beacon then goes to the bound starport on this planet, and to another
+// planet's through the galaxy (on_beacon_travel), recharging only once it goes.
+void test_beacon_bind() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_beacon_bind_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    // Theed's, 30 m by 20 m round (60, 60), turned so its own x runs along game z.
+    StarportArea theed;
+    theed.name = "Theed Spaceport";
+    theed.center = {60, 0, 60};
+    theed.axis_x = {0, 0, 1};
+    theed.axis_z = {-1, 0, 0};
+    theed.min_x = -15, theed.max_x = 15, theed.min_z = -10, theed.max_z = 10;
+    theed.min_y = -6, theed.max_y = 20;
+    CHECK(theed.contains({60, 0, 74}) && theed.contains({50, 0, 60}) && !theed.contains({60, 0, 78}) &&
+          !theed.contains({46, 0, 60}) && !theed.contains({60, 30, 60}));
+    CHECK(starport_template("object/building/tatooine/shared_starport_tatooine.iff") &&
+          starport_template("object/building/military/shared_outpost_starport.iff") &&
+          starport_template("object/building/naboo/shared_hangar_naboo_theed.iff") &&
+          !starport_template("object/building/naboo/shared_cantina_naboo.iff"));
+    CHECK(decode_beacon_bind("").starport == "Mos Eisley Starport" && decode_beacon_bind("").planet == "Tatooine");
+    CHECK(decode_beacon_bind("Naboo\tTheed Spaceport").planet == "Naboo" &&
+          decode_beacon_bind(encode_beacon_bind({"Yavin 4", "Labor Outpost Starport"})).starport == "Labor Outpost Starport");
+    uint64_t character = 0;
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.planet = "Naboo";
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_vendors({{"Theed Spaceport", "starport", {60, 0, 60}, 2, ""}});
+        server.set_starports({theed});
+        std::vector<std::pair<std::string, std::string>> flown;  // (planet, starport) the galaxy was asked for
+        server.on_beacon_travel = [&](uint32_t, const std::string& planet, const std::string& port) {
+            flown.emplace_back(planet, port);
+            return true;
+        };
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Binder"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto move_to = [&](Vec3 p) {
+            MoveState moved = *server.state_of(client.entity_id());
+            moved.position = p;
+            server.set_state(client.entity_id(), moved);
+            run(1.2);  // (where they stand is looked at each second)
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        character = client.character_id();
+        uint64_t beacon = 0;
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == rescue_beacon_item) beacon = i.id;
+        }
+        CHECK(beacon != 0);
+        // Mos Eisley's by default, a new character's and an old one's alike (no extra kept).
+        CHECK(client.beacon_planet() == "Tatooine" && client.beacon_starport() == "Mos Eisley Starport");
+        CHECK(client.beacon_here().empty() && store.get_extra(character, beacon_bind_extra).empty());
+
+        // From Naboo, Mos Eisley's starport is the galaxy's to fly them to; the beacon recharges.
+        client.use_item(beacon);
+        run(0.4);
+        CHECK(flown.size() == 1 && flown[0] == std::make_pair(std::string("Tatooine"), std::string("Mos Eisley Starport")));
+        CHECK(std::atoll(store.get_extra(character, "rescue_beacon_ready").c_str()) > 0);
+        // With no galaxy to fly them, nowhere, and no recharge spent.
+        store.set_extra(character, "rescue_beacon_ready", "0");
+        server.on_beacon_travel = nullptr;
+        client.use_item(beacon);
+        run(0.4);
+        CHECK(client.player_status().notice.find("No ship answers your beacon") != std::string::npos);
+        CHECK(store.get_extra(character, "rescue_beacon_ready") == "0");
+
+        // Outside the starport (by its doors, 4 m past its end): refused, nothing kept.
+        move_to({60, 0, 79});
+        CHECK(client.beacon_here().empty());
+        client.bind_beacon();
+        run(0.3);
+        CHECK(client.player_status().notice.find("Stand in a starport") != std::string::npos);
+        CHECK(store.get_extra(character, beacon_bind_extra).empty() && client.beacon_starport() == "Mos Eisley Starport");
+
+        // In it: told it's here, then bound, kept and said.
+        move_to({60, 0, 72});
+        CHECK(client.beacon_here() == "Theed Spaceport");
+        client.bind_beacon();
+        run(0.3);
+        CHECK(client.beacon_planet() == "Naboo" && client.beacon_starport() == "Theed Spaceport");
+        CHECK(store.get_extra(character, beacon_bind_extra) == "Naboo\tTheed Spaceport");
+        CHECK(client.player_status().notice.find("Bound to Theed Spaceport") != std::string::npos);
+
+        // Far off on the same planet, the beacon brings them to its terminal (no galaxy needed).
+        move_to({-150, 0, -150});
+        CHECK(client.beacon_here().empty());
+        client.use_item(beacon);
+        run(0.5);
+        const Vec3 at = server.state_of(client.entity_id())->position;
+        CHECK(std::hypot(at.x - 60, at.z - 60) < 6);
+        CHECK(client.player_status().notice.find("brought you to Theed Spaceport") != std::string::npos);
+        client.disconnect();
+        run(0.2);
+    }
+    {
+        // Kept across sessions.
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.planet = "Naboo";
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Binder"});
+        for (double now = 0; now < 0.6; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+        CHECK(client.character_id() == character);
+        CHECK(client.beacon_planet() == "Naboo" && client.beacon_starport() == "Theed Spaceport");
     }
     std::filesystem::remove(db_path);
 }
@@ -1833,6 +1977,7 @@ int main() {
     test_services();
     test_travel();
     test_rescue_beacon();
+    test_beacon_bind();
     test_beacon_not_destroyable();
     test_standard_ammo();
     test_fall_rescue();

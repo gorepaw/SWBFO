@@ -394,7 +394,7 @@ The mayor places them; the **treasury** pays their maintenance ("Civic structure
 |---|---|
 | City hall | The city terminal (management, treasury, taxes, citizenship report, militia, voting), a Harvester Network terminal, and a structure terminal |
 | Bank | A bank terminal (`bank_screen.gd`) |
-| Cloning facility | A clone bay: bind here; the rescue beacon brings you here |
+| Cloning facility | A clone bay: bind here, and you're cloned here when you die |
 | Shuttleport | A `[service] Type = travel` point joined to the planet's shuttle network, with the city's travel fee on top |
 | Cantina, theater | Entertainer venues, as town cantinas and theaters are |
 | Hospital | A Doctor venue, as town hospitals are |

@@ -179,6 +179,223 @@ void test_starships_between_planets() {
     std::filesystem::remove_all(dir);
 }
 
+// The rescue beacon (admin report 275): Bind Here only in a starport's
+// building (the far planet's, from its snapshot; the home planet has none),
+// kept with the character; used, it goes to the bound starport, on the same
+// planet or across the galaxy; bound to a starport no planet has (Mos Eisley's
+// in a galaxy without Tatooine), it goes nowhere and doesn't recharge.
+void test_rescue_beacon_starports() {
+    const auto root = repo_root();
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_galaxy_beacon_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "far_city");
+    std::filesystem::create_directories(dir / "fields");
+    std::filesystem::create_directories(dir / "loadouts");
+    std::filesystem::create_directories(dir / "items");
+    std::ofstream(dir / "items" / "rifle.ini") << "[weapon]\nName = rifle\n";
+    std::ofstream(dir / "loadouts" / "trooper.ini") << "[loadout]\nPrimary = rifle\n";
+    std::ofstream(dir / "fields" / "dunes.ini") << "[battlefield]\nName = Dunes\n"
+                                                   "[team]\nName = Empire\nLoadout = ../loadouts/trooper.ini\n"
+                                                   "[team]\nName = Rebellion\nLoadout = ../loadouts/trooper.ini\n"
+                                                   "[post]\nPosition = 0 0\nOwner = Empire\n"
+                                                   "[post]\nPosition = 50 0\nOwner = Rebellion\n";
+    write_bake(dir / "home", 0);
+    write_bake(dir / "far", 10);
+    std::ofstream(dir / "home.ini") << "[hub]\nName = Home Port\nSpawn = 0 0\nSides = Empire, Rebellion\n"
+                                       "Battlefield = fields/dunes.ini\n"
+                                       "[recruiter]\nName = Terminal\nPosition = 100 100\n"
+                                       "[service]\nName = Home Starport\nType = starport\nPosition = 0 0\nRadius = 6\n";
+    std::ofstream(dir / "far.ini") << "[hub]\nName = Far Town\nSpawn = 50 50\nBattlefieldsFrom = home.ini\n"
+                                      "[recruiter]\nName = Terminal\nPosition = 100 100\n"
+                                      "[service]\nName = Far Starport\nType = starport\nPosition = 60 60\nRadius = 6\n";
+    std::ofstream(dir / "galaxy.ini") << "[planet]\nName = Home\nBake = home\nHub = home.ini\n"
+                                         "[planet]\nName = Far\nBake = far\nHub = far.ini\n"
+                                         "[fare]\nFrom = Home\nTo = Far\nCredits = 150\n";
+    // The far starport's building round its terminal (game -60, 60), turned a quarter: its
+    // floors 40 m by 40 m, from local x -10 to 30, so game z 40 to 80 and x -80 to -40.
+    std::ofstream(dir / "far.objects.json")
+        << "{\n  \"objects\": [\n"
+           "    {\"template\": \"object/building/naboo/shared_cantina_naboo.iff\", \"model\": \"far_city/cantina.gltf\", "
+           "\"building\": true, \"position\": [60, 10, -60], \"basis\": [1, 0, 0, 0, 1, 0, 0, 0, 1]},\n"
+           "    {\"template\": \"object/building/naboo/shared_starport_naboo.iff\", \"model\": \"far_city/port.gltf\", "
+           "\"building\": true, \"position\": [-60, 10, 70], \"basis\": [0, 0, 1, 0, 1, 0, -1, 0, 0]}\n"
+           "  ]\n}\n";
+    BuildingCollision port;
+    port.floors.push_back({{-10, 0, -20}, {30, 0, -20}, {30, 0, 20}, 0});
+    port.floors.push_back({{-10, 0, -20}, {30, 0, 20}, {-10, 0, 20}, 1});
+    save_building_collision(port, dir / "far_city" / "port.collision");
+
+    {
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    SqliteCharacterStore store(dir / "galaxy.sqlite");
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    const uint16_t home_port = 1;
+    net::LoopbackLink home_link(links, {1, home_port});
+    const auto home_world = load_world(dir / "home");
+    ServerConfig base;
+    base.catalog = &catalog;
+    base.pvp_enabled = false;
+    ServerConfig home_config = base;
+    home_config.planet = "Home";
+    home_config.spawn = {0, 0, 0};
+    GameServer home(home_link, *home_world, home_config, &store);
+    HubConfig home_hub_config = load_hub(dir / "home.ini");
+    home_hub_config.planet = "home";
+    Hub home_hub(home, home_port, *home_world, home_hub_config, network);
+    Galaxy galaxy(home, home_port, load_galaxy(dir / "galaxy.ini"), base, &store, network);
+    GameServer* far = galaxy.server("Far");
+    CHECK(far != nullptr);
+    if (far == nullptr) return;
+    // The far planet's starport has its building's ground (not the cantina's); the home one, no snapshot, none.
+    CHECK(home.starports().empty());
+    CHECK(far->starports().size() == 1 && far->starports()[0].name == "Far Starport");
+    if (far->starports().size() == 1) {
+        const StarportArea& area = far->starports()[0];
+        CHECK(area.contains({-60, 10, 60}) && area.contains({-79, 10, 41}) && area.contains({-41, 11, 79}));
+        CHECK(!area.contains({-60, 10, 85}) && !area.contains({-60, 10, 36}) && !area.contains({-85, 10, 60}) &&
+              !area.contains({-60, 60, 60}));
+    }
+
+    double now = 0;
+    const auto session_for = [&](const char* name) {
+        auto link = network.open_client();
+        auto session = std::make_unique<ClientSession>(
+            *link, *home_world, ClientConfig{.server = {1, home_port}, .name = name},
+            [](const std::string&) { return std::optional<Battlefield>{}; }, ClientSession::WorldFinder{},
+            [&](const std::string& planet) { return load_world(dir / planet); }, "home");
+        return std::make_pair(std::move(link), std::move(session));
+    };
+    const auto run = [&](ClientSession& session, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            session.update(now);
+            home.update(now);
+            home_hub.update(now);
+            galaxy.update(now);
+        }
+    };
+    const auto beacon_of = [](GameClient& c) {
+        for (const ItemInstance& i : c.items()) {
+            if (i.def_id == rescue_beacon_item) return i.id;
+        }
+        return uint64_t(0);
+    };
+    const auto far_at = [&]() -> Vec3 {
+        return far->client_count() == 1 ? far->state_of(far->entities()[0])->position : Vec3{1e9, 0, 1e9};
+    };
+    uint64_t character = 0;
+    {
+        auto [link, session] = session_for("Beacon");
+        run(*session, 0.6);
+        ClientSession& here = *session;
+        const auto client = [&here]() -> GameClient& { return here.client(); };  // (a new one each planet)
+        CHECK(client().status() == GameClient::Status::connected);
+        character = client().character_id();
+        // Mos Eisley's by default; no Tatooine in this galaxy, so it goes nowhere and needn't recharge.
+        CHECK(client().beacon_planet() == "Tatooine" && client().beacon_starport() == "Mos Eisley Starport" && client().beacon_here().empty());
+        client().use_item(beacon_of(client()));
+        run(*session, 0.5);
+        CHECK(client().player_status().notice.find("No ship answers your beacon") != std::string::npos);
+        CHECK(session->planet().empty() && home.client_count() == 1);
+        CHECK(store.get_extra(character, "rescue_beacon_ready").empty());
+        // No starport building here: Bind Here is refused.
+        client().bind_beacon();
+        run(*session, 0.3);
+        CHECK(client().player_status().notice.find("Stand in a starport") != std::string::npos);
+        CHECK(store.get_extra(character, beacon_bind_extra).empty());
+
+        // To the far planet's starport, in its building: Bind Here works there.
+        client().service(net::ServiceRequest::travel, "Far Starport", 0, 0);
+        run(*session, 2.5);
+        CHECK(session->planet() == "far" && far->client_count() == 1);
+        CHECK(client().beacon_here() == "Far Starport");
+        client().bind_beacon();
+        run(*session, 0.5);
+        CHECK(client().beacon_planet() == "Far" && client().beacon_starport() == "Far Starport");
+        CHECK(client().player_status().notice.find("Bound to Far Starport") != std::string::npos);
+        CHECK(store.get_extra(character, beacon_bind_extra) == "Far\tFar Starport");
+
+        // Out in the far planet's wilds (out of the starport), the beacon brings them back to it.
+        if (far->client_count() == 1) {
+            MoveState moved = *far->state_of(far->entities()[0]);
+            moved.position = {150, 10, -150};
+            far->set_state(far->entities()[0], moved);
+        }
+        run(*session, 1.5);
+        CHECK(client().beacon_here().empty());
+        const auto generation = session->generation();
+        client().use_item(beacon_of(client()));
+        run(*session, 0.6);
+        CHECK(std::hypot(far_at().x - -60, far_at().z - 60) < 6 && session->generation() == generation);
+        CHECK(std::atoll(store.get_extra(character, "rescue_beacon_ready").c_str()) > 0);
+        client().disconnect();
+        run(*session, 0.3);
+    }
+    // Home again (a ticket paid for), the beacon recharged: across the galaxy to the far starport.
+    store.update_economy(character, 5000, 0, 0, 0);
+    store.set_extra(character, "rescue_beacon_ready", "0");
+    {
+        auto [link, session] = session_for("Beacon");
+        run(*session, 1.5);
+        ClientSession& here = *session;
+        const auto client = [&here]() -> GameClient& { return here.client(); };  // (a new one each planet)
+        CHECK(session->planet() == "far" && client().beacon_starport() == "Far Starport");  // (kept)
+        client().service(net::ServiceRequest::travel, "Home Starport", 0, 0);
+        run(*session, 2.5);
+        CHECK(session->planet() != "far" && home.client_count() == 1 && far->client_count() == 0);
+        client().use_item(beacon_of(client()));
+        run(*session, 2.5);
+        CHECK(session->planet() == "far" && far->client_count() == 1 && home.client_count() == 0);
+        CHECK(std::hypot(far_at().x - -60, far_at().z - 60) < 6 && std::abs(far_at().y - 10) < 0.5);
+        CHECK(std::atoll(store.get_extra(character, "rescue_beacon_ready").c_str()) > 0);
+        client().disconnect();
+        run(*session, 0.3);
+    }
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// Every planet's starports have their building's ground for Bind Here (admin
+// report 275), from the real snapshots: each terminal stands in its own
+// starport's, and Mos Eisley's town 150 m from its starport isn't in it.
+void test_real_starports() {
+    const auto hubs = repo_root() / "game" / "hubs";
+    const GalaxyConfig galaxy = load_galaxy(hubs / "galaxy.ini");
+    size_t checked = 0;
+    for (const PlanetConfig& planet : galaxy.planets) {
+        if (!std::filesystem::exists(planet.bake.string() + ".objects.json")) {
+            std::printf("(%s: no snapshot made here: its starports unchecked)\n", planet.name.c_str());
+            continue;
+        }
+        const HubConfig hub = load_hub(planet.hub);
+        std::vector<std::string> said;
+        const std::vector<StarportArea> areas =
+            load_starport_areas(planet.bake, hub.vendors, [&](const std::string& line) { said.push_back(line); });
+        for (const std::string& line : said) std::printf("%s: %s\n", planet.name.c_str(), line.c_str());
+        for (const net::Vendor& v : hub.vendors) {
+            if (v.kind != "starport") continue;
+            const StarportArea* in = starport_area_at(areas, v.position);
+            CHECK(in != nullptr && in->name == v.name);
+            if (in == nullptr || in->name != v.name) {
+                std::printf("%s: %s's terminal at %.1f %.1f (%.1f m) isn't in its starport\n", planet.name.c_str(),
+                            v.name.c_str(), -v.position.x, v.position.z, v.position.y);
+            }
+            ++checked;
+        }
+        if (planet.name == "Tatooine") {
+            const auto mos_eisley = std::find_if(areas.begin(), areas.end(),
+                                                 [](const StarportArea& a) { return a.name == "Mos Eisley Starport"; });
+            CHECK(mos_eisley != areas.end());
+            if (mos_eisley != areas.end()) {
+                const Vec3 c = mos_eisley->center;
+                CHECK(!mos_eisley->contains({c.x + 150, c.y, c.z}) && !mos_eisley->contains({c.x, c.y, c.z - 150}));
+            }
+        }
+    }
+    std::printf("%zu starport terminals checked\n", checked);
+}
+
 // The first of `count` UDP ports in a row that are free now: a range for
 // test_port_range that another test process (a parallel run) isn't using.
 uint16_t free_port_run(int count) {
@@ -872,6 +1089,8 @@ int main() {
         test_trade_outpost_pads(repo_root() / "game" / "imported_assets" / "terrain" / "dathomir");
         test_port_range();
         test_starships_between_planets();
+        test_rescue_beacon_starports();
+        test_real_starports();
         test_instances();
         test_game_instances();
         test_corvette_crew();

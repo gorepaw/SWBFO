@@ -366,6 +366,13 @@ public:
     const net::SlotSpin& slot_spin() const { return slot_spin_; }
     // The last Jubilee Wheel spin (ServiceRequest::roulette_spin).
     const net::RouletteSpin& roulette_spin() const { return roulette_spin_; }
+    // The rescue beacon's starport (its planet and name) and the starport
+    // we stand in ("" none: Bind Here is greyed out), from InventorySync.
+    const std::string& beacon_planet() const { return beacon_planet_; }
+    const std::string& beacon_starport() const { return beacon_starport_; }
+    const std::string& beacon_here() const { return beacon_here_; }
+    // Bind the rescue beacon to the starport we stand in (the server checks).
+    void bind_beacon() { service(net::ServiceRequest::beacon_bind, {}, 0, 0); }
     // The Sabacc table you sit at and your match there (SabaccSync).
     const net::SabaccSync& sabacc() const { return sabacc_; }
     // Our group, an invite waiting and the loot rolls we're in (GroupSync),
@@ -537,6 +544,7 @@ private:
     std::vector<ItemInstance> bank_items_;
     net::SlotSpin slot_spin_;
     net::RouletteSpin roulette_spin_;
+    std::string beacon_planet_, beacon_starport_, beacon_here_;
     net::SabaccSync sabacc_;
     net::GroupSync group_;
     std::chrono::steady_clock::time_point group_at_ = std::chrono::steady_clock::now();

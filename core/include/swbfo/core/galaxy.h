@@ -156,6 +156,9 @@ private:
     void answer_trip(GameServer& from, uint32_t entity, uint32_t trip, bool accepted);
     void update_instance(Instance& instance, double now);
     void travel(Planet& from, uint32_t entity, const std::string& destination);
+    // A rescue beacon's trip (admin report 275): from a planet's server or an
+    // instance's to `starport` on `planet`; false if there's no such place.
+    bool beacon_travel(GameServer& from, uint32_t entity, const std::string& planet, const std::string& starport);
     bool redirect(Planet& from, uint32_t entity, const std::string& location);
     void say(const std::string& text) const;
 

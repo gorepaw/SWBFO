@@ -2042,6 +2042,15 @@ godot::Dictionary SwbfoClient::get_roulette_spin() const {
     return out;
 }
 
+godot::Dictionary SwbfoClient::get_beacon() const {
+    godot::Dictionary out;
+    const core::GameClient* c = client();
+    out["planet"] = godot::String::utf8(c ? c->beacon_planet().c_str() : "");
+    out["starport"] = godot::String::utf8(c ? c->beacon_starport().c_str() : "");
+    out["here"] = godot::String::utf8(c ? c->beacon_here().c_str() : "");
+    return out;
+}
+
 godot::Dictionary SwbfoClient::get_roulette_wheel() const {
     godot::Dictionary out;
     godot::Array stakes, wheel, blue;
@@ -4197,6 +4206,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_slot_spin"), &SwbfoClient::get_slot_spin);
     ClassDB::bind_method(D_METHOD("get_slot_machine"), &SwbfoClient::get_slot_machine);
     ClassDB::bind_method(D_METHOD("get_roulette_spin"), &SwbfoClient::get_roulette_spin);
+    ClassDB::bind_method(D_METHOD("get_beacon"), &SwbfoClient::get_beacon);
     ClassDB::bind_method(D_METHOD("get_roulette_wheel"), &SwbfoClient::get_roulette_wheel);
     ClassDB::bind_method(D_METHOD("get_sabacc"), &SwbfoClient::get_sabacc);
     ClassDB::bind_method(D_METHOD("get_group"), &SwbfoClient::get_group);

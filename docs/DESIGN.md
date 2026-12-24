@@ -87,7 +87,7 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
 - **Streamlined UX:** one Unified Multi-Scanner with 3D terrain contours, a dedicated Material Vault with plain-English stat sorting, and a single-screen workbench (auto-fill, 1-step base crafting + optional enhancement slots, visible experimentation odds, Recipe Presets, and artisan terminal orders/salvage instead of grind-trash).
 - Items are mostly player-crafted. Loot supplements crafting instead of replacing it.
 - Humanoid NPCs drop credits, more the higher their level (2026-12-07); creatures and droids drop none. All of them drop junk to sell to junk dealers (as in Galaxies), and now and then gear: one or two items a kill out in the world (2026-12-20). Junk dealers buy only junk, and no other vendor buys anything: gear goes on the bazaar.
-- Every character carries a Rescue Beacon (never used up, sold or listed): used, it takes them to their clone bay (their cloning terminal, else the nearest town's facility), once every 10 minutes.
+- Every character carries a Rescue Beacon (never used up, sold or listed): used, it takes them to their bound starport, from any planet, once every 10 minutes. It's Mos Eisley's starport until they press Bind Here (beside the beacon's Teleport button) standing in another starport, any planet's: inside the starport building's footprint, which the server works out from the world snapshot (core `starports.h`). The bind is kept per character (the `beacon_starport` extra). Death still goes to the clone bay.
 - Item decay and repair keep demand alive.
 - Vendors and player-run shops.
 

@@ -20,6 +20,7 @@ signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)  # a deed to place (docs/HOUSING.md)
 signal decor_used(item_id: int, def_id: String)  # decor to place in a structure (docs/HOUSING.md, Part 2)
 signal vault_requested  # its Material Vault page
+signal beacon_bind_requested  # the rescue beacon's Bind Here (admin report 275)
 signal closed
 
 const GEAR_SLOTS := [
@@ -96,6 +97,8 @@ const CATEGORIES := [
 # Always at the top of every list it's in, whatever the sort: the Rescue
 # Beacon everyone carries (the way home when you're stuck).
 const PINNED := ["rescue_beacon"]
+# Where the rescue beacon goes until it's bound elsewhere (core starports.h).
+const BEACON_DEFAULT := "Mos Eisley Starport"
 
 var species := "human"
 var gender := "male"
@@ -110,6 +113,12 @@ var ship_loadouts: Array = []  # [{slot_index, name, chassis_id, part_ids}]
 var store: Object = null
 var field_workshop := false  # wears a Field Workshop belt: the vault button opens a workbench
 var at_bench := false        # within reach of a crafting station (HubUI.at_workbench): Salvage is offered
+# The rescue beacon (admin report 275; SwbfoClient.get_beacon): {planet, starport}
+# it takes you to, and "here", the starport you stand in ("" none: Bind Here greyed out).
+var beacon: Dictionary = {}
+# Its footer buttons as last painted (Teleport, Bind Here), for their tooltips.
+var beacon_use_rect := Rect2()
+var beacon_bind_rect := Rect2()
 
 var _edit_slot := 0
 var _ship_slot := 0            # the ship loadout being edited (Ships mode)
@@ -824,6 +833,7 @@ func _paint() -> void:
 
 	tooltip_rect = Rect2()
 	tooltip_title = ""
+	var beacon_tip := _beacon_tip_at(_mouse_pos)
 	var slot_hover := _hovered_slot_item()
 	if _drag_active and not _dragging_inst.is_empty():
 		# (The ghost, and no tooltip.)
@@ -834,6 +844,11 @@ func _paint() -> void:
 				ItemTooltip.name_color(ddef, _dragging_inst))
 	elif _popup_open():
 		pass  # (nor under a chooser or question)
+	elif not beacon_tip.is_empty():
+		# The rescue beacon's Teleport or Bind Here (admin report 275), greyed out or not.
+		tooltip_title = str(beacon_tip["title"])
+		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, tooltip_title, [{"text": beacon_tip["text"], "color": TEXT}],
+				ACCENT, beacon_tip["rect"])
 	elif not slot_hover.is_empty():
 		# An equipped slot (bug report 203): the list's tooltip for what's in
 		# it, beside the slot. It is the equipped one, so nothing to compare.
@@ -1263,7 +1278,7 @@ func _paint_inventory(box: Rect2) -> void:
 		elif kind == "supply" and str(def.get("teaches", "")) != "":
 			sub_txt = "Blueprint | Use to learn its schematic"
 		elif kind == "supply" and str(def.get("id", "")) == "rescue_beacon":
-			sub_txt = "Teleport | To your clone bay (10 min recharge)"
+			sub_txt = "Teleport: %s | 10 min recharge" % beacon_destination(beacon)
 		elif kind == "supply" and float(def.get("heal_amount", 0.0)) > 0.0:
 			sub_txt = "Supply | +%d HP" % roundi(float(def.get("heal_amount", 0.0)))
 		elif kind == "supply":
@@ -1323,6 +1338,8 @@ func _paint_inventory(box: Rect2) -> void:
 	# can be broken down), then the item's own action. foot_right is where they end.
 	var foot_right := x
 	var foot_gap := 8.0 * u
+	beacon_use_rect = Rect2()
+	beacon_bind_rect = Rect2()
 	if _fit_aug_id != 0:
 		# Fitting an augment: what's asked, and a way out.
 		button(Rect2(x, foot_y, 88 * u, 26 * u), "Stop", "fit:stop")
@@ -1360,10 +1377,59 @@ func _paint_inventory(box: Rect2) -> void:
 			var use_w := (150 if sel_kind == "vehicle" else 112) * u
 			button(Rect2(bx, foot_y, use_w, 26 * u), ItemTooltip.use_label(sel_def), "use_supply")
 			foot_right = bx + use_w
+			if str(sel_def.get("id", "")) == "rescue_beacon":
+				# Bind Here beside it: only in a starport (the server's word, in "here").
+				beacon_use_rect = Rect2(bx, foot_y, use_w, 26 * u)
+				beacon_bind_rect = Rect2(foot_right + foot_gap, foot_y, 104 * u, 26 * u)
+				button(beacon_bind_rect, "Bind Here", "beacon_bind", false, false, beacon_bind_enabled(beacon))
+				foot_right = beacon_bind_rect.end.x
 	# (The count is left out when the buttons run under it.)
 	if _filtered.size() > _rows_visible and foot_right < box.end.x - 100 * u:
 		text("gamefont_tiny", "%d-%d of %d" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.end.x - 16 * u, foot_y + 6 * u), "Right", DIM)
+
+
+## The starport the rescue beacon takes you to (Mos Eisley's unless bound elsewhere).
+static func beacon_destination(state: Dictionary) -> String:
+	var name := str(state.get("starport", ""))
+	return name if name != "" else BEACON_DEFAULT
+
+
+## Whether Bind Here works: only standing in a starport (the server says which).
+static func beacon_bind_enabled(state: Dictionary) -> bool:
+	return str(state.get("here", "")) != ""
+
+
+## The Teleport button's tooltip (admin report 275).
+static func beacon_teleport_tip(state: Dictionary) -> String:
+	var planet := str(state.get("planet", ""))
+	return "Takes you to %s%s, from any planet. 10 minutes to recharge after each use. To change where it goes, use Bind Here in another starport." \
+			% [beacon_destination(state), " on " + planet if planet != "" else ""]
+
+
+## The Bind Here button's tooltip: what it does, and why it's greyed out.
+static func beacon_bind_tip(state: Dictionary) -> String:
+	var here := str(state.get("here", ""))
+	var dest := beacon_destination(state)
+	if here == "":
+		return "In a starport, makes it your rescue beacon's destination instead of %s. Greyed out: you're not in a starport. Any planet's starport works." % dest
+	if here == dest:
+		return "Your rescue beacon already takes you to %s." % here
+	return "Makes %s your rescue beacon's destination instead of %s." % [here, dest]
+
+
+## The beacon tooltip for a point over its Teleport or Bind Here button ({} none):
+## {title, text, rect}.
+func _beacon_tip_at(at: Vector2) -> Dictionary:
+	var sel_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {}) \
+			if _selected_item_id > 0 else {}
+	if str(sel_def.get("id", "")) != "rescue_beacon" or _fit_aug_id != 0:
+		return {}
+	if beacon_use_rect.has_point(at):
+		return {"title": "Teleport", "text": beacon_teleport_tip(beacon), "rect": beacon_use_rect}
+	if beacon_bind_rect.has_point(at):
+		return {"title": "Bind Here", "text": beacon_bind_tip(beacon), "rect": beacon_bind_rect}
+	return {}
 
 
 func _loadout_badges(item_id: int) -> String:
@@ -1620,6 +1686,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_copy_into_current(from_slot)
 	elif id == "copy:cancel":
 		close_popup()
+	elif id == "beacon_bind":
+		beacon_bind_requested.emit()
 	elif id == "use_supply" and _selected_item_id > 0:
 		var sel_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})
 		if str(sel_def.get("kind", "")) == "deed":

@@ -402,6 +402,9 @@ public:
     // wheel: [pockets clockwise from 0], blue: [bool x37], interval,
     // pays: {spot: credits back for a stake of 10, on a win and on the zero}}.
     godot::Dictionary get_roulette_spin() const;
+    // The rescue beacon (admin report 275): {planet, starport} it takes you
+    // to, and "here", the starport you stand in ("" none: Bind Here greyed out).
+    godot::Dictionary get_beacon() const;
     godot::Dictionary get_roulette_wheel() const;
     // Sabacc (core/include/swbfo/core/sabacc.h, SabaccSync): the table you
     // sit at, your side deck, who's waiting there, and your match: {table,

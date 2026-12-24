@@ -76,6 +76,7 @@ add_library(swbfo_core STATIC
   src/npc_special.cpp
   src/specialist.cpp
   src/species.cpp
+  src/starports.cpp
   src/structures.cpp
   src/cities.cpp
   src/telemetry.cpp
