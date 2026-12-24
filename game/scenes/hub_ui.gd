@@ -40,6 +40,8 @@ const TeamTags = preload("res://rendering/team_tags.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
 const LOOT_BEAM_HEIGHT := 40.0  # m: a corpse's loot beam
+const LOOT_BEAM_REACH := 0.5   # m: the ground a corpse's beam is set on is found from this far over its spot
+const LOOT_BEAM_FALL := 60.0   # m: past this far under its spot a floor isn't its ground
 const LOOT_BEAM_GROW_FROM := 35.0  # m: past this its beam widens with distance, so it stays a few pixels wide
 
 const TALK_REACH := 4.5     # meters from a quest NPC to talk to them (the server allows 6)
@@ -3715,6 +3717,16 @@ func _corpse_loot_color(c: Dictionary) -> Color:
 	return ItemGrade.color_of(best)
 
 
+# Where a corpse's beam starts: its corpse's spot, or the ground under it when
+# the spot's in the air (a body in flight, or one that died on a jump); never
+# under it, and only the surface under it within LOOT_BEAM_FALL (not a pit's
+# floor far below, or no floor: NaN).
+static func loot_beam_base(pos: Vector3, floor_y: float) -> Vector3:
+	if is_nan(floor_y) or floor_y > pos.y + LOOT_BEAM_REACH or pos.y - floor_y > LOOT_BEAM_FALL:
+		return pos
+	return Vector3(pos.x, minf(pos.y, floor_y), pos.z)
+
+
 # A beam of light, in its loot's color, standing out of a corpse: brightest at
 # the ground, fading out some 40 m up. Unfogged, so weather doesn't hide it.
 static func _make_loot_beam(color: Color) -> MeshInstance3D:
@@ -3775,13 +3787,19 @@ func _update_corpse_markers(client: Object) -> void:
 					var mat := (beam_node as MeshInstance3D).material_override as StandardMaterial3D
 					mat.albedo_color = Color(color.r, color.g, color.b, 0.75)
 		if not _corpse_nodes.has(cid):
-			var pos: Vector3 = c["position"]
 			var icon := _make_loot_beam(color)
-			icon.position = pos + Vector3.UP * (LOOT_BEAM_HEIGHT * 0.5)
 			_world_root.add_child(icon)
 			_corpse_nodes[cid] = {"icon": icon, "color": color}
-		# Wider the further off, so a far one is still a line, not a flicker.
 		var beam: Variant = (_corpse_nodes[cid] as Dictionary).get("icon")
+		# Its base follows its corpse's spot every update (bug report 230: a
+		# body thrown by a blast was sent in mid-air at first, its beam begun
+		# there and left standing up in the air once the body landed), set on
+		# the ground under it.
+		if beam is MeshInstance3D and is_instance_valid(beam):
+			var pos: Vector3 = c["position"]
+			var floor_y := float(client.get_ground_height(pos.x, pos.z, pos.y + LOOT_BEAM_REACH))
+			(beam as MeshInstance3D).position = loot_beam_base(pos, floor_y) + Vector3.UP * (LOOT_BEAM_HEIGHT * 0.5)
+		# Wider the further off, so a far one is still a line, not a flicker.
 		if camera != null and beam is MeshInstance3D and is_instance_valid(beam):
 			var b := beam as MeshInstance3D
 			var at: Vector3 = b.global_position
