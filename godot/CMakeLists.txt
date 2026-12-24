@@ -3,6 +3,7 @@ add_library(swbfo_godot SHARED
   src/register_types.cpp
   src/swbfo_info.cpp
   src/swbfo_net.cpp
+  src/swbfo_pose.cpp
   src/swbfo_store.cpp
   src/swbfo_terrain.cpp)
 target_link_libraries(swbfo_godot PRIVATE swbfo_core swbfo_sqlite_store godot::cpp)

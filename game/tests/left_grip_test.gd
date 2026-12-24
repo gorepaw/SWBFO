@@ -96,7 +96,7 @@ func _process(delta: float) -> bool:
 	if _hold_left != null:
 		palm = _hold_left.global_position
 	else:
-		palm = _wrist.global_transform * (aimer._palm_left as Vector3)
+		palm = _wrist.global_transform * (aimer.palm_left as Vector3)
 	# The palm in the gun's frame (+Z along the barrel from the right hand).
 	var local: Vector3 = _hold_right.global_transform.affine_inverse() * palm
 	var off_line := Vector2(local.x, local.y - grip.y).length()

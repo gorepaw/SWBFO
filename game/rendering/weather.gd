@@ -143,7 +143,7 @@ var _thunder_in := -1.0
 var _rumble := 0.0
 var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
-var _noise_state := [0.0, 0.0, 0.0]
+var _synth := SwbfoNoiseSynth.new()  # the noise (_fill_audio)
 var _gust := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -617,27 +617,9 @@ func _splash(camera_position: Vector3, delta: float) -> void:
 
 
 # Rain hisses (bright noise with droplet ticks); wind and sand rush (low,
-# gusting noise); thunder rumbles under it.
+# gusting noise); thunder rumbles under it. A sample at a time, so in C++
+# (SwbfoNoiseSynth, godot/src/swbfo_pose.cpp): about 1.7 ms a frame here.
 func _fill_audio() -> void:
 	if _playback == null:
 		return
-	var kind := str(_profile["kind"])
-	var frames := _playback.get_frames_available()
-	for i in frames:
-		var white := _rng.randf_range(-1.0, 1.0)
-		# One-pole low-passes: [0] the hiss's body, [1] the wind's rush, [2] thunder.
-		_noise_state[0] += (white - _noise_state[0]) * (0.55 if kind == "rain" else 0.25)
-		_noise_state[1] += (white - _noise_state[1]) * 0.02
-		_noise_state[2] += (white - _noise_state[2]) * 0.004
-		var sample := 0.0
-		if kind == "rain":
-			sample = _noise_state[0] * 0.6 + _noise_state[1] * 0.8
-			if _rng.randf() < 0.0015:
-				sample += _rng.randf_range(-0.5, 0.5)  # a drop on something near
-		else:
-			sample = _noise_state[1] * 2.2 * _gust + _noise_state[0] * 0.08
-		if _rumble > 0.0:
-			sample += _noise_state[2] * 14.0 * _rumble
-			_rumble = maxf(0.0, _rumble - 1.0 / (22050.0 * 3.5))
-		sample = clampf(sample, -1.0, 1.0)
-		_playback.push_frame(Vector2(sample, sample))
+	_rumble = _synth.fill(_playback, str(_profile["kind"]) == "rain", _gust, _rumble)

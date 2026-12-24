@@ -7,6 +7,7 @@
 
 #include "swbfo_info.h"
 #include "swbfo_net.h"
+#include "swbfo_pose.h"
 #include "swbfo_store.h"
 #include "swbfo_terrain.h"
 #include "swbfo/core/melee_combo.h"
@@ -22,6 +23,8 @@ void initialize_swbfo(godot::ModuleInitializationLevel level) {
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoServer);
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoCharacterStore);
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoTerrain);
+    GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoBoneAimer);
+    GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoNoiseSynth);
     // Melee weapons' combos, for predicting swings as the server runs them
     // (core/melee_combo.h).
     const godot::String combos =

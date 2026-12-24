@@ -552,7 +552,7 @@ class ViewPin extends SkeletonModifier3D:
 			return
 		var shift := _camera - eyes
 		if _camera != Vector3.ZERO and shift.length() < MAX_SHIFT:
-			for bone in aimer._clavicles:
+			for bone in aimer.clavicles:
 				var pose := skeleton.get_bone_global_pose(bone)
 				Aimer._set_global(skeleton, bone, Transform3D(pose.basis, pose.origin + shift))
 		_camera = eyes
@@ -593,117 +593,91 @@ class AstromechArm extends SkeletonModifier3D:
 				skeleton.set_bone_pose_rotation(entry.y, _clip.rotation_track_interpolate(entry.x, _at))
 
 
-class Aimer extends SkeletonModifier3D:
-	# Per second, each of the two stages of the hips' average following them
-	# (bug report 200): two stages at 6 follow a crouch about as quickly as
-	# the one stage at 3 did, but pass on a third as much of a run's bob
-	# (six times a second) and half as much of its sway (three), so the
-	# chest and the eyes on it ride steadier.
-	const AVERAGE := 6.0
-	const FIRST_PERSON_BEND := 0.3  # of the aim pitch the spine takes in first person
-	var pitch := 0.0      # radians, aim up positive
-	var leg_yaw := 0.0    # radians the legs turn from the aim, left positive
-	var first_person := false:  # the camera is in the head: shrink it, steady the chest
-		set(value):
-			first_person = value
-			_averaged = false
-	var step := 0.0       # m the chest is carried over (+) or under the hips
-	var arms := Transform3D()  # first person: the arms' kick, bob and sway, about the chest
-	var eye_local := Vector3.ZERO  # the head as last drawn (skeleton space)
-	var eye_rise := 0.0  # m (skeleton space) the eyes sit over the head's joint (Soldier.view_point)
-	# m (skeleton space) the head leans out over the chest looking straight
-	# down (ASSUMPTION, by bug report 268's tall Wookiee: without it his
-	# Hunting plate's shoulder still showed in the view's corner from 1 cm).
-	var look_down_lean := 0.04
-	# The left hand on the weapon's fore-grip: this point in the right hand's
-	# hold point's space (the weapon's: +Z along the barrel), or none (a
-	# pistol's, a launcher's set holds it its own way).
-	var grip: Variant = null
-	var melee_swing := 0.0
-	var melee_block := false
-	var two_handed := false  # a two-handed melee weapon: the chest swings it, both hands on it
-	var place := 0.0         # 0..1 bent low, setting a mine down
-	# How far the fingers close (0 flat, as the model was made; 1 around a
-	# grip): Battlefront's animations don't move Galaxies' finger bones.
-	var right_curl := 1.0
-	var left_curl := 0.0
-	var _spine: Array[int] = []
-	var _fingers := {"r": [], "l": []}  # side -> [[knuckle, middle, curl scale]]
-	var _left_arm := -1
-	var _left_forearm := -1
-	var _left_wrist := -1
-	var _right_arm := -1
-	var _right_forearm := -1
-	var _hold_left := -1
-	# Where the left palm grips, in the left wrist's frame, for a body with no
-	# hold_l (Battlefront's bodies, Galaxies' droids): the right hand's hold
-	# point mirrored. Without it the wrist joint went onto the fore-grip and
-	# the hand past it, the rifle lying across the forearm (bug report 67).
-	var _palm_left: Variant = null
+# The upper body after the animation: the aim, first person's steady chest
+# and arms, the left hand on the fore-grip, the fingers, melee swings and
+# blocks. The per-frame steps are SwbfoBoneAimer's (godot/src/swbfo_pose.cpp,
+# C++ since they were the interpreter's time); this finds the bones. Its
+# properties (all SwbfoBoneAimer's):
+#   pitch: radians, aim up positive. leg_yaw: radians the legs turn from the
+#   aim, left positive. first_person: the camera is in the head (shrink it,
+#   steady the chest; setting it restarts the hips' average). step: m the
+#   chest is carried over (+) or under the hips. arms: first person's kick,
+#   bob and sway, about the chest. eye_local: the head as last drawn
+#   (skeleton space). eye_rise: m the eyes sit over the head's joint
+#   (Soldier.view_point). look_down_lean: m the head leans out over the
+#   chest looking straight down (ASSUMPTION, by bug report 268's tall
+#   Wookiee). grip: the left hand on the weapon's fore-grip, this point in
+#   the right hand's hold point's space (+Z along the barrel), or null (a
+#   pistol's, a launcher's set holds it its own way). melee_swing,
+#   melee_block, two_handed (the chest swings it, both hands on it), place
+#   (0..1 bent low, setting a mine down), right_curl and left_curl (how far
+#   the fingers close: Battlefront's animations don't move Galaxies' finger
+#   bones). Per second, each of the two stages of the hips' average follows
+#   them at 6 (bug report 200); in first person the spine takes 0.3 of the
+#   aim's pitch.
+class Aimer extends SwbfoBoneAimer:
 	# How far out toward the mirrored hold point the palm is: a weapon's hold
 	# point sits out where the fingers close round its grip (a B1's at the
 	# tip of its claw), while a fore-grip rests across the middle of the hand
 	# (bug report 113: on the whole way, only the claw's tip touched the gun).
 	const PALM_SHARE := 0.5
-	var _hold_right := -1
-	var _root := -1
-	var _head := -1
-	var _clavicles: Array[int] = []
-	var _average := Transform3D()   # the hips, followed (the first stage)
-	var _carry := Transform3D()     # the first stage, followed: what the chest rides on
-	var _averaged := false
 
 	func setup(skeleton: Skeleton3D) -> void:
+		var spine := PackedInt32Array()
 		for bone_name: String in SPINE:
 			var bone := skeleton.find_bone(bone_name)
 			if bone >= 0:
-				_spine.append(bone)
-		_root = skeleton.find_bone("root")
-		_head = skeleton.find_bone("Head")
-		eye_rise = _eye_rise(skeleton, _head)
+				spine.append(bone)
+		self.spine = spine
+		root_bone = skeleton.find_bone("root")
+		head_bone = skeleton.find_bone("Head")
+		eye_rise = _eye_rise(skeleton, head_bone)
+		var arms_moved := PackedInt32Array()
 		for bone_name: String in ["rClav", "lClav"]:
 			var bone := skeleton.find_bone(bone_name)
 			if bone >= 0:
-				_clavicles.append(bone)
+				arms_moved.append(bone)
 		# A droid's body (Galaxies' battle droid, its protocol droid) has no
 		# clavicles: its upper arms carry the arms' motion in first person
 		# instead, or its gun would stay level as it looked up or down.
-		if _clavicles.is_empty():
+		if arms_moved.is_empty():
 			for bone_name: String in ["rArm", "lArm"]:
 				var bone := skeleton.find_bone(bone_name)
 				if bone >= 0 and SPINE.has(skeleton.get_bone_name(skeleton.get_bone_parent(bone))):
-					_clavicles.append(bone)
-		_left_arm = skeleton.find_bone("lArm")
-		_left_forearm = skeleton.find_bone("lForeArm")
-		_left_wrist = skeleton.find_bone("lWrist")
-		_right_arm = skeleton.find_bone("rArm")
-		_right_forearm = skeleton.find_bone("rForeArm")
-		_hold_left = skeleton.find_bone("hold_l")
-		_hold_right = skeleton.find_bone("hold_r")
+					arms_moved.append(bone)
+		clavicles = arms_moved
+		left_arm = skeleton.find_bone("lArm")
+		left_forearm = skeleton.find_bone("lForeArm")
+		left_wrist = skeleton.find_bone("lWrist")
+		right_arm = skeleton.find_bone("rArm")
+		right_forearm = skeleton.find_bone("rForeArm")
+		hold_left = skeleton.find_bone("hold_l")
+		hold_right = skeleton.find_bone("hold_r")
+		# Where the left palm grips, in the left wrist's frame, for a body with
+		# no hold_l (Battlefront's bodies, Galaxies' droids): the right hand's
+		# hold point mirrored. Without it the wrist joint went onto the
+		# fore-grip and the hand past it, the rifle lying across the forearm
+		# (bug report 67).
 		var right_wrist := skeleton.find_bone("rWrist")
-		if _hold_left < 0 and _left_wrist >= 0 and right_wrist >= 0 and _hold_right >= 0:
+		if hold_left < 0 and left_wrist >= 0 and right_wrist >= 0 and hold_right >= 0:
 			var mirror := Transform3D(Basis.from_scale(Vector3(-1, 1, 1)))
-			var palm := mirror * skeleton.get_bone_global_rest(_hold_right).origin
+			var palm := mirror * skeleton.get_bone_global_rest(hold_right).origin
 			# Only as far from the wrist as the right one is (a mirror off a
 			# body not quite symmetric at rest would put it elsewhere).
-			var reach := (skeleton.get_bone_global_rest(_hold_right).origin
+			var reach := (skeleton.get_bone_global_rest(hold_right).origin
 					- skeleton.get_bone_global_rest(right_wrist).origin).length()
-			var wrist_rest := skeleton.get_bone_global_rest(_left_wrist)
+			var wrist_rest := skeleton.get_bone_global_rest(left_wrist)
 			var local := wrist_rest.affine_inverse() * palm
 			if local.length() > 1e-4:
-				_palm_left = local.normalized() * reach * PALM_SHARE
+				palm_left = local.normalized() * reach * PALM_SHARE
 		# The thumb closes less than the fingers (ASSUMPTION: by eye).
+		clear_fingers()
 		for side: String in ["r", "l"]:
 			for finger: Array in [["Index", 1.0], ["Ring", 1.0], ["Thumb", 0.45]]:
 				var knuckle := skeleton.find_bone("%s%s01" % [side, finger[0]])
 				var middle := skeleton.find_bone("%s%s02" % [side, finger[0]])
 				if knuckle >= 0 and middle >= 0:
-					(_fingers[side] as Array).append([knuckle, middle, finger[1]])
-
-	# m (skeleton space, up in the look's frame) the first-person camera sits
-	# over the head's joint, looking `look_pitch` (radians, up positive).
-	func view_rise(look_pitch: float) -> float:
-		return eye_rise + look_down_lean * maxf(0.0, -sin(look_pitch))
+					add_finger(side == "r", knuckle, middle, finger[1])
 
 	# How far (skeleton space, at rest) the eyes sit over the head's joint, at
 	# the foot of the skull: Galaxies' eye joints (lEye, rEye; a Bothan's reye,
@@ -733,163 +707,7 @@ class Aimer extends SkeletonModifier3D:
 				return clampf(sum / found.size(), 0.0, 0.2)
 		return 0.0
 
-	func _process_modification_with_delta(delta: float) -> void:
-		var skeleton := get_skeleton()
-		if skeleton == null or _spine.is_empty():
-			return
-		var steady := first_person and _root >= 0
-		if steady:
-			var hips := skeleton.get_bone_global_pose(_root)
-			if not _averaged:
-				_average = hips
-				_carry = hips
-				_averaged = true
-			var f := minf(1.0, AVERAGE * delta)
-			_average = Transform3D(_average.basis.slerp(hips.basis, f).orthonormalized(),
-					_average.origin.lerp(hips.origin, f))
-			_carry = Transform3D(_carry.basis.slerp(_average.basis, f).orthonormalized(),
-					_carry.origin.lerp(_average.origin, f))
-		# Legs: turn the hips toward the movement; the spine turns back (in
-		# first person the chest is set from the average below instead).
-		if _root >= 0 and absf(leg_yaw) > 0.001:
-			_rotate_global(skeleton, _root, Basis(Vector3.UP, leg_yaw))
-			if not steady:
-				_rotate_global(skeleton, _spine[0], Basis(Vector3.UP, -leg_yaw))
-		if steady:
-			# The chest where it sits on the averaged hips.
-			var carried := Transform3D(_carry.basis, _carry.origin + Vector3.UP * step)
-			_set_global(skeleton, _spine[0], carried * _local(skeleton, _spine[0]))
-		# Aim: the model faces +Z, so raising the aim turns about -X. In first
-		# person the spine takes only some of it, so the eyes don't drop far
-		# looking down; the arms turn the rest about the eyes, as a shooter's
-		# view model does.
-		var bend := pitch * (FIRST_PERSON_BEND if steady else 1.0)
-		var share := Basis(Vector3.RIGHT, -bend / _spine.size())
-		for bone in _spine:
-			_rotate_global(skeleton, bone, share)
-		if steady and _head >= 0:
-			# The rest of the aim and the arms' motion, in the model's frame
-			# turned with the bend, about the eyes.
-			var eyes := skeleton.get_bone_global_pose(_head).origin
-			var about := Transform3D(Basis(Vector3.RIGHT, -bend), eyes)
-			# Carried up with the camera, which is at the eyes, view_rise over
-			# the joint (Soldier.view_point): the gun sits in the view as it
-			# did with the camera at the joint's height.
-			var turn := Basis(Vector3.RIGHT, bend - pitch)
-			var move := about * Transform3D(turn, turn * Vector3.UP * view_rise(pitch)) * arms * about.affine_inverse()
-			for bone in _clavicles:
-				_set_global(skeleton, bone, move * skeleton.get_bone_global_pose(bone))
-		# A two-handed swing turns the chest (both arms and the weapon with it),
-		# before the left hand goes back onto the haft; setting a mine down
-		# bends it forward.
-		if two_handed and melee_swing > 0.0 and not melee_block:
-			var chop := sin(melee_swing * PI)
-			_rotate_global(skeleton, _spine[_spine.size() - 1], Basis(Vector3.UP, 0.8 * chop) * Basis(Vector3.RIGHT, 0.5 * chop))
-		if place > 0.0:
-			var bow := sin(place * PI) * 0.55
-			for bone in _spine:
-				_rotate_global(skeleton, bone, Basis(Vector3.RIGHT, bow / _spine.size()))
-		_grip(skeleton)
-		_curl(skeleton, "r", _hold_right, right_curl)
-		_curl(skeleton, "l", _hold_left, left_curl if grip != null else 0.0)
-		if melee_block and _right_arm >= 0:
-			_rotate_global(skeleton, _right_arm, Basis(Vector3.UP, 0.7) * Basis(Vector3.RIGHT, -0.55))
-			if _right_forearm >= 0:
-				_rotate_global(skeleton, _right_forearm, Basis(Vector3.UP, 0.45))
-		elif melee_swing > 0.0 and _right_arm >= 0 and not two_handed:
-			var arc := sin(melee_swing * PI)
-			_rotate_global(skeleton, _right_arm, Basis(Vector3.RIGHT, -0.9 * arc) * Basis(Vector3.UP, 0.85 * arc))
-		# Shrinks the head and whatever is worn on it (helmet, hair).
-		if _head >= 0:
-			skeleton.set_bone_pose_scale(_head, Vector3.ONE * (0.001 if first_person else 1.0))
-			# Read now: once the modifiers are done the skeleton's poses go back
-			# to the animation's, without the bending and steadying.
-			eye_local = skeleton.get_bone_global_pose(_head).origin
-
-	# The left hand onto the weapon's fore-grip (`grip`): two-bone IK on the
-	# upper arm and forearm, bending in the plane the animation bends them in,
-	# the hand turned as the animation has it.
-	func _grip(skeleton: Skeleton3D) -> void:
-		if grip == null or _left_arm < 0 or _left_forearm < 0 or _left_wrist < 0 or _hold_right < 0:
-			return
-		var target: Vector3 = skeleton.get_bone_global_pose(_hold_right) * (grip as Vector3)
-		var wrist := skeleton.get_bone_global_pose(_left_wrist).origin
-		# The hand stays turned against the gun as the animation turns it
-		# (under the fore-grip, across it), not as the arm's turning leaves
-		# it: the palm is put where it grips with the hand turned so, and
-		# turned so again after. Turned with the arm, the palm landed off the
-		# grip: a B1's claw beside the barrel with only its tip on the gun, a
-		# species' hand a few cm under it (bug reports 113 and 140).
-		var hand := skeleton.get_bone_global_pose(_left_wrist).basis
-		if _hold_left >= 0:
-			# Where the palm grips, not the wrist.
-			target -= skeleton.get_bone_global_pose(_hold_left).origin - wrist
-		elif _palm_left != null:
-			target -= skeleton.get_bone_global_pose(_left_wrist) * (_palm_left as Vector3) - wrist
-		var a := skeleton.get_bone_global_pose(_left_arm).origin
-		var b := skeleton.get_bone_global_pose(_left_forearm).origin
-		var upper := (b - a).length()
-		var lower := (wrist - b).length()
-		if upper < 1e-4 or lower < 1e-4:
-			return
-		# Out of the arm's reach (a long rifle's fore-grip, in first person
-		# where the arms sit nearer the eyes): the hand slides back along the
-		# barrel to where it reaches, no further back than the right hand,
-		# rather than stopping short of the gun with the arm held out at it
-		# (bug report 113).
-		var longest := upper + lower - 0.01
-		var from_shoulder := target - a
-		if from_shoulder.length() > longest:
-			var along := skeleton.get_bone_global_pose(_hold_right).basis.z.normalized()
-			var ahead := from_shoulder.dot(along)
-			var room := ahead * ahead - (from_shoulder.length_squared() - longest * longest)
-			var back := ahead - sqrt(room) if room >= 0.0 else ahead
-			target -= along * clampf(back, 0.0, maxf(0.0, (grip as Vector3).z))
-		var reach := clampf((target - a).length(), absf(upper - lower) + 1e-3, upper + lower - 1e-3)
-		# The elbow: open or close it to the reach.
-		var normal := (a - b).cross(wrist - b)
-		if normal.length() < 1e-6:
-			normal = Vector3.RIGHT
-		normal = normal.normalized()
-		var now := (a - b).angle_to(wrist - b)
-		var wanted := acos(clampf((upper * upper + lower * lower - reach * reach) / (2.0 * upper * lower), -1.0, 1.0))
-		var turn := now - wanted
-		var tried := b + Basis(normal, turn) * (wrist - b)
-		var other := b + Basis(normal, -turn) * (wrist - b)
-		if absf((other - a).length() - reach) < absf((tried - a).length() - reach):
-			turn = -turn
-		_rotate_global(skeleton, _left_forearm, Basis(normal, turn))
-		# The shoulder: point the arm at it.
-		wrist = skeleton.get_bone_global_pose(_left_wrist).origin
-		var from := (wrist - a).normalized()
-		var to := (target - a).normalized()
-		if from.cross(to).length() > 1e-6:
-			_rotate_global(skeleton, _left_arm, Basis(Quaternion(from, to)))
-		_set_global(skeleton, _left_wrist, Transform3D(hand, skeleton.get_bone_global_pose(_left_wrist).origin))
-
-	# Closes a hand's fingers toward its hold point (where the weapon sits in
-	# the palm): each finger's two joints turn the same way, about the axis
-	# that brings the finger toward the hold point.
-	const KNUCKLE_CURL := 0.8  # radians at the knuckle, fully curled (ASSUMPTION: by eye)
-	const MIDDLE_CURL := 0.9   # and at the middle joint
-
-	func _curl(skeleton: Skeleton3D, side: String, hold: int, amount: float) -> void:
-		if amount <= 0.0 or hold < 0:
-			return
-		var palm := skeleton.get_bone_global_pose(hold).origin
-		for finger: Array in _fingers[side]:
-			var knuckle: int = finger[0]
-			var middle: int = finger[1]
-			var base := skeleton.get_bone_global_pose(knuckle).origin
-			var along := skeleton.get_bone_global_pose(middle).origin - base
-			var axis := along.cross(palm - base)
-			if axis.length() < 1e-6:
-				continue
-			axis = axis.normalized()
-			var bend: float = finger[2] * amount
-			_rotate_global(skeleton, knuckle, Basis(axis, KNUCKLE_CURL * bend))
-			_rotate_global(skeleton, middle, Basis(axis, MIDDLE_CURL * bend))
-
+	# (For the other modifiers: SwbfoBoneAimer's own, as the script had them.)
 	static func _local(skeleton: Skeleton3D, bone: int) -> Transform3D:
 		return Transform3D(Basis(skeleton.get_bone_pose_rotation(bone)).scaled(skeleton.get_bone_pose_scale(bone)),
 				skeleton.get_bone_pose_position(bone))
@@ -1178,13 +996,13 @@ func _pose_action(state: Dictionary, delta: float) -> void:
 		if key != _action_key or (ongoing and not active):
 			_action_key = key
 			_action_clip.animation = clip
-			_tree.set("parameters/action/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			_tree.set(&"parameters/action/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 			active = true
 		_action_ongoing = ongoing
 	elif _action_key != "":
 		_action_key = ""
 		if _action_ongoing and active:
-			_tree.set("parameters/action/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+			_tree.set(&"parameters/action/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
 		_action_ongoing = false
 	_acting = move_toward(_acting, 1.0 if active else 0.0, 5.0 * delta)
 	if _acting > 0.0:
@@ -1294,7 +1112,7 @@ func _restyle() -> void:
 			legs[role] = clip if role in BF2_MOVE_LEGS else &""
 	# Its upper body over the rifle's legs (the rifle's own: all of it);
 	# Galaxies' clips move the legs too.
-	_tree.set("parameters/set_upper/blend_amount", 0.0 if clips.is_empty() else 1.0)
+	_tree.set(&"parameters/set_upper/blend_amount", 0.0 if clips.is_empty() else 1.0)
 	for entry: Dictionary in _clip_nodes:
 		var role: StringName = entry["role"]
 		var wanted: StringName = clips.get(role, role)
@@ -1348,6 +1166,20 @@ func _upper_body_paths() -> Array[NodePath]:
 		if path.get_subname_count() > 0 and UPPER_BODY.has(str(path.get_subname(0))) and not out.has(path):
 			out.append(NodePath(str(path.get_concatenated_names()) + ":" + str(path.get_subname(0))))
 	return out
+
+
+# The movement blends' parameters, the whole body's and the legs' alone:
+# [move blend, move speed, crouch move blend, crouch speed]. Set every frame
+# for every soldier, so StringNames made once.
+const MOVE_PARAMS := [
+	[&"parameters/move/blend_position", &"parameters/move_speed/scale",
+		&"parameters/crouch_move/blend_position", &"parameters/crouch_speed/scale"],
+	[&"parameters/legs_move/blend_position", &"parameters/legs_move_speed/scale",
+		&"parameters/legs_crouch_move/blend_position", &"parameters/legs_crouch_speed/scale"],
+]
+const POSTURE_PARAMS: Array[StringName] = [&"parameters/posture/blend_amount",
+		&"parameters/legs_posture/blend_amount", &"parameters/shoot_posture/blend_amount",
+		&"parameters/reload_clip/blend_amount"]
 
 
 # state: position, velocity, yaw, pitch, alive, reloading (SwbfoClient).
@@ -1426,24 +1258,25 @@ func pose(state: Dictionary, delta: float) -> void:
 			else CROUCH_WALK_SPEED if _battlefront_body else SPECIES_CROUCH_WALK_SPEED) * maxf(0.25, model.scale.y)
 	var top_rate := GALAXIES_MAX_RATE if galaxies else 1.5
 	var crouch_top := GALAXIES_MAX_RATE if galaxies else CROUCH_MAX_RATE
-	for prefix: String in ["", "legs_"]:
-		_tree.set("parameters/%smove/blend_position" % prefix, blend)
-		_tree.set("parameters/%smove_speed/scale" % prefix, clampf(speed / run_pace, 0.6, top_rate) if speed > 0.5 else 1.0)
-		_tree.set("parameters/%scrouch_move/blend_position" % prefix, blend)
-		_tree.set("parameters/%scrouch_speed/scale" % prefix,
-				clampf(speed / crouch_pace, 0.6, crouch_top) if speed > 0.5 else 1.0)
+	var move_scale := clampf(speed / run_pace, 0.6, top_rate) if speed > 0.5 else 1.0
+	var crouch_scale := clampf(speed / crouch_pace, 0.6, crouch_top) if speed > 0.5 else 1.0
+	for params: Array in MOVE_PARAMS:
+		_tree.set(params[0], blend)
+		_tree.set(params[1], move_scale)
+		_tree.set(params[2], blend)
+		_tree.set(params[3], crouch_scale)
 	_crouch = move_toward(_crouch, 1.0 if bool(state.get("crouched", false)) else 0.0, CROUCH_BLEND * delta)
 	# A slide (a perk's): down at once, gliding on a crouch, legs still and
 	# turned the way it goes (no crouch walk).
 	if float(state.get("slide", 0.0)) > 0.0:
 		_crouch = 1.0
-		for prefix: String in ["", "legs_"]:
-			_tree.set("parameters/%scrouch_move/blend_position" % prefix, 0.0)
-			_tree.set("parameters/%scrouch_speed/scale" % prefix, 1.0)
+		for params: Array in MOVE_PARAMS:
+			_tree.set(params[2], 0.0)
+			_tree.set(params[3], 1.0)
 		if speed > 0.5:
 			_leg_yaw = clampf(_signed_angle(facing, flat), -MAX_LEG_TURN, MAX_LEG_TURN)
-	for blend_node: String in ["posture", "legs_posture", "shoot_posture", "reload_clip"]:
-		_tree.set("parameters/%s/blend_amount" % blend_node, _crouch)
+	for param: StringName in POSTURE_PARAMS:
+		_tree.set(param, _crouch)
 	# A B1's crouch, its hips down to its feet (not while it rolls, dances or
 	# plays an action's clip, which put its legs where they want them).
 	if _grounder != null and _crouch_floats and not rolling:
@@ -1457,7 +1290,7 @@ func pose(state: Dictionary, delta: float) -> void:
 				_perform_clip.animation = want
 		# (Not your own body seen from its eyes: the camera's in its head.)
 		_perform = move_toward(_perform, 1.0 if style != "" and not first_person else 0.0, PERFORM_BLEND * delta)
-		_tree.set("parameters/performing/blend_amount", _perform)
+		_tree.set(&"parameters/performing/blend_amount", _perform)
 		if _perform > 0.0:
 			_leg_yaw = 0.0
 		# The arms the dance's own: no aim, no hand on a grip, no fingers
@@ -1474,9 +1307,9 @@ func pose(state: Dictionary, delta: float) -> void:
 	if _can_swim:
 		_swim = move_toward(_swim, 1.0 if bool(state.get("swimming", false)) and not first_person else 0.0,
 				SWIM_BLEND * delta)
-		_tree.set("parameters/swimming/blend_amount", _swim)
-		_tree.set("parameters/swim_move/blend_position", clampf(speed / 1.5, 0.0, 1.0))
-		_tree.set("parameters/swim_speed/scale", clampf(speed / SWIM_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
+		_tree.set(&"parameters/swimming/blend_amount", _swim)
+		_tree.set(&"parameters/swim_move/blend_position", clampf(speed / 1.5, 0.0, 1.0))
+		_tree.set(&"parameters/swim_speed/scale", clampf(speed / SWIM_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
 		if _swim > 0.0:
 			_leg_yaw = 0.0
 			# Swimming the way it goes, whichever way it looks.
@@ -1511,8 +1344,8 @@ func pose(state: Dictionary, delta: float) -> void:
 		if first_person:
 			_throwing = maxf(_throwing, ROLL_TIME)
 		elif _player.has_animation(ROLL):
-			_tree.set("parameters/roll_rate/scale", _player.get_animation(ROLL).length / ROLL_TIME)
-			_tree.set("parameters/roll/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			_tree.set(&"parameters/roll_rate/scale", _player.get_animation(ROLL).length / ROLL_TIME)
+			_tree.set(&"parameters/roll/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	_rolling = rolling
 	if rolling:
 		_leg_yaw = 0.0
@@ -1527,7 +1360,7 @@ func pose(state: Dictionary, delta: float) -> void:
 	_since_shot += delta
 	_swing = maxf(0.0, _swing - delta)
 	if first_person:
-		_tree.set("parameters/shoot_seek/seek_request", 0.0)  # the raised pose, without the recoil clip
+		_tree.set(&"parameters/shoot_seek/seek_request", 0.0)  # the raised pose, without the recoil clip
 		_first_person_motion(state, speed, delta)
 	_placing = maxf(0.0, _placing - delta)
 	if _quick > 0.0:
@@ -1540,17 +1373,17 @@ func pose(state: Dictionary, delta: float) -> void:
 		target = 1.0 if first_person else 0.0  # Galaxies' clips: the ready stance's arms in first person only
 	var guard := _style != "" and _style != "stowed" and bool(state.get("blocking", false))
 	_block = move_toward(_block, 1.0 if guard else 0.0, BLOCK_BLEND * delta)
-	_tree.set("parameters/block/blend_amount", _block)
+	_tree.set(&"parameters/block/blend_amount", _block)
 	if _block > 0.0:
 		var block_node: AnimationNodeAnimation = (_tree.tree_root as AnimationNodeBlendTree).get_node(&"block_clip")
 		if _player.has_animation(block_node.animation):
-			_tree.set("parameters/block_seek/seek_request", _player.get_animation(block_node.animation).length * BLOCK_HOLD)
+			_tree.set(&"parameters/block_seek/seek_request", _player.get_animation(block_node.animation).length * BLOCK_HOLD)
 	_aim = move_toward(_aim, target, AIM_BLEND * delta)
-	_tree.set("parameters/aim/blend_amount", _aim)
+	_tree.set(&"parameters/aim/blend_amount", _aim)
 
 	var reloading := bool(state.get("reloading", false))
 	if reloading and not _reloading and not first_person:  # first person dips the gun instead
-		_tree.set("parameters/reload/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		_tree.set(&"parameters/reload/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	_reloading = reloading
 
 	if _aimer != null:
@@ -1957,11 +1790,11 @@ func fire() -> void:
 	if _tree != null and MELEE_KINDS.has(_style) and not _combo_on:
 		_galaxies_swing()
 	if _tree != null:
-		_tree.set("parameters/shoot_seek/seek_request", 0.0)
+		_tree.set(&"parameters/shoot_seek/seek_request", 0.0)
 		# Firing out of a roll (a perk's: Roll Shot, Teras Kasi Master): the
 		# roll gives way to the shot, crouched, for the rest of it.
 		if _rolling and bool(_tree.get("parameters/roll/active")):
-			_tree.set("parameters/roll/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+			_tree.set(&"parameters/roll/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
 
 
 # A melee combo's state, as state's combo_* say (SwbfoClient describe_combo):
@@ -1987,7 +1820,7 @@ func _pose_combo(state: Dictionary, delta: float) -> void:
 		var length := _player.get_animation(clip).length
 		var at := fposmod(_combo_t, length) if bool(state.get("combo_loop", false)) and length > 0.0 \
 				else minf(_combo_t, length)
-		_tree.set("parameters/combo_seek/seek_request", at)
+		_tree.set(&"parameters/combo_seek/seek_request", at)
 		var split := bool(state.get("combo_split", false))
 		if split != _combo_split:
 			_combo_split = split
@@ -1997,7 +1830,7 @@ func _pose_combo(state: Dictionary, delta: float) -> void:
 		_combo_key = ""
 		blend = float(state.get("combo_blend_out", 0.15))
 	_combo_w = move_toward(_combo_w, 1.0 if active else 0.0, delta / maxf(0.05, blend))
-	_tree.set("parameters/combo/blend_amount", _combo_w)
+	_tree.set(&"parameters/combo/blend_amount", _combo_w)
 	if _combo_w > 0.5 and not _combo_split:
 		_leg_yaw = 0.0  # the whole body the clip's, turned as it faces
 
@@ -2111,8 +1944,8 @@ func _galaxies_swing() -> void:
 	if clip == &"":
 		return
 	_swing_clip.animation = clip
-	_tree.set("parameters/swing_rate/scale", _player.get_animation(clip).length / float(kind["swing_time"]))
-	_tree.set("parameters/swing/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+	_tree.set(&"parameters/swing_rate/scale", _player.get_animation(clip).length / float(kind["swing_time"]))
+	_tree.set(&"parameters/swing/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
 # A throw from the tactical slot, as its kind (an item's archetype) is: a
@@ -2132,7 +1965,7 @@ func throw(kind: String = "", held_model: String = "") -> void:
 	if first_person:
 		_throwing = THROW_DIP  # the gun dips instead: the clip swings the arm behind the camera
 	elif _tree != null:
-		_tree.set("parameters/throw/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		_tree.set(&"parameters/throw/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
 func flinch() -> void:
@@ -2141,7 +1974,7 @@ func flinch() -> void:
 		_player.play(R2_HIT, 0.05)
 		_player.speed_scale = 1.0
 	elif _tree != null and not first_person:
-		_tree.set("parameters/flinch/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		_tree.set(&"parameters/flinch/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
 func _die(state: Dictionary = {}) -> void:
