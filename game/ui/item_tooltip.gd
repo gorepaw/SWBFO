@@ -257,6 +257,28 @@ static func ship_part_lines(stats: Dictionary) -> Array:
 	return lines
 
 
+# An ammo stack's most rounds, the number the server clamps to (the store's
+# ammo_cap = core::max_ammo_for: 9,999 standard, 99 heavy; bug report 229 had a
+# stale 999 here). 0 when the def carries none, and the text leaves it out.
+static func ammo_cap(def: Dictionary) -> int:
+	return int(def.get("ammo_cap", 0))
+
+
+static func ammo_stack_text(def: Dictionary, quantity: int) -> String:
+	var ac := str(def.get("ammo_class", "standard")).capitalize()
+	var cap := ammo_cap(def)
+	if cap > 0:
+		return "%s Ammo: %d / %d rounds" % [ac, quantity, cap]
+	return "%s Ammo: %d rounds" % [ac, quantity]
+
+
+static func ammo_pack_text(def: Dictionary) -> String:
+	var ac := str(def.get("ammo_class", "standard")).capitalize()
+	var cap := ammo_cap(def)
+	var text := "%s Ammo Pack: x%d" % [ac, int(def.get("ammo_batch", 100))]
+	return text + (" (Max %d)" % cap if cap > 0 else "")
+
+
 static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipped_def: Dictionary = {},
 		equipped_inst: Dictionary = {}) -> Array:
 	var lines: Array = []
@@ -309,11 +331,10 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		lines.append_array(ship_part_lines(store.ship_part_stats(def_id, grade, mark, str(inst.get("color_json", "")))))
 	if kind == "ammo":
 		var ac := str(def.get("ammo_class", "standard")).capitalize()
-		var cap := 99 if ac == "Heavy" else 999
 		if not inst.is_empty():
-			lines.append({"text": "%s Ammo: %d / %d rounds" % [ac, int(inst.get("quantity", 1)), cap], "color": Bf2Screen.ACCENT})
+			lines.append({"text": ammo_stack_text(def, int(inst.get("quantity", 1))), "color": Bf2Screen.ACCENT})
 		else:
-			lines.append({"text": "%s Ammo Pack: x%d (Max %d)" % [ac, int(def.get("ammo_batch", 100)), cap], "color": Bf2Screen.ACCENT})
+			lines.append({"text": ammo_pack_text(def), "color": Bf2Screen.ACCENT})
 		var dt_s := str(def.get("damage_type", ""))
 		if dt_s != "":
 			lines.append({"text": "Damage Type: %s" % dt_s.capitalize(), "color": Bf2Screen.TEXT})
