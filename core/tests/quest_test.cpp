@@ -3291,6 +3291,27 @@ void test_other_planets_quests() {
     CHECK(ledger != nullptr && ledger->planet == "tatooine");
     const QuestDef* arrival = book.find("theed_arrival");  // its own, as they were
     CHECK(arrival != nullptr && arrival->planet.empty() && book.local(*arrival));
+    // Its "learn a perk" step is gone (admin report 273): four steps, the
+    // last the report back. Progress is saved by step index, so one saved on
+    // the perk step (3) is on the report back now, one saved on the report
+    // back (4, past the end) goes back onto it (fit_saved, at login), and
+    // earlier steps stay as they were.
+    if (arrival != nullptr) {
+        CHECK(arrival->steps.size() == 4 && arrival->steps[3].kind == QuestStepKind::talk_to &&
+              arrival->steps[3].npc == "Steward Aren Velis");
+        CHECK(std::none_of(arrival->steps.begin(), arrival->steps.end(),
+                           [](const QuestStep& s) { return s.kind == QuestStepKind::event && s.target == "learn"; }));
+        CHECK(arrival->summary.find("trainer") == std::string::npos);
+        std::vector<QuestProgress> saved = {
+            {"theed_arrival", 2, 0, false}, {"theed_arrival", 3, 0, false}, {"theed_arrival", 4, 0, false}};
+        CHECK(book.fit_saved(saved));
+        CHECK(saved[0].step == 2 && saved[1].step == 3 && saved[2].step == 3 && saved[2].count == 0 &&
+              !saved[2].done);
+        CHECK(!book.fit_saved(saved));
+        std::vector<QuestProgress> moved = {saved[2]};
+        const QuestEffects reported = book.on_talk(moved, "Steward Aren Velis", [](const std::string&) { return 0; });
+        CHECK(reported.changed && moved.size() == 1 && moved[0].done);
+    }
     CHECK(std::none_of(book.quests().begin(), book.quests().end(),
                        [](const QuestDef& def) { return def.id == "gs_offworld"; }));
     const std::vector<std::string> givers = book.givers();

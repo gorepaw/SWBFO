@@ -83,7 +83,9 @@ func _init(shared_art: RefCounted = null) -> void:
 		if event is InputEventKey and event.pressed and not event.echo \
 				and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
 			_bug_edit.accept_event()
-			_show_page("main"))
+			_show_page("main")
+		elif event is InputEventKey and _bug_text_key(event as InputEventKey):
+			_bug_edit.accept_event())
 	add_child(_bug_edit)
 	_init_report_edits()
 	_jb_name = LineEdit.new()
@@ -113,6 +115,32 @@ static func _edit_box() -> StyleBoxFlat:
 	box.set_border_width_all(1)
 	box.set_content_margin_all(8)
 	return box
+
+
+# Enter (or the keypad's) in Report Bug's text sends it and closes the menu,
+# as Send would send it (nothing while there's no text, or while one is on
+# its way); Shift+Enter is a new line (admin report 273). True if the key was
+# Enter's: the box (and the game: no chat opening) doesn't get it.
+func _bug_text_key(key: InputEventKey) -> bool:
+	if not key.pressed or not (key.physical_keycode in [KEY_ENTER, KEY_KP_ENTER] \
+			or key.keycode in [KEY_ENTER, KEY_KP_ENTER]):
+		return false
+	if key.shift_pressed:
+		_bug_edit.insert_text_at_caret("\n")
+	elif not key.echo and _send_bug():
+		visible = false
+		resumed.emit()
+	return true
+
+
+# Report Bug's Send: asks the session to send what's typed. False if there's
+# nothing to send, or a report is still waiting for its answer.
+func _send_bug() -> bool:
+	var report := _bug_edit.text.strip_edges()
+	if report == "" or _bug_client != null:
+		return false
+	bug_report_requested.emit(report)
+	return true
 
 
 # Report Player's two boxes: the name (a line) and the details (a few lines).
@@ -174,8 +202,8 @@ func open_bug_report(shot: PackedByteArray) -> void:
 	_rebinding = ""
 	visible = true
 	bug_shot = shot
-	if _bug_client == null:
-		_bug_feedback = ""
+	if _bug_client == null and _bug_edit.text.strip_edges() == "":
+		_bug_feedback = ""  # (a send that failed after Enter closed the menu: its answer stays, with its text)
 	_show_page("bug")
 
 
@@ -480,13 +508,11 @@ func _on_click(id: String, at: Vector2) -> void:
 				_jb_feedback = ""
 				_show_page("jukebox")
 		"bug":
-			if _bug_client == null:
+			if _bug_client == null and _bug_edit.text.strip_edges() == "":
 				_bug_feedback = ""
 			_show_page("bug")
 		"bug_send":
-			var report := _bug_edit.text.strip_edges()
-			if report != "" and _bug_client == null:
-				bug_report_requested.emit(report)
+			_send_bug()
 		"report":
 			if _rep_client == null:
 				_rep_feedback = ""
