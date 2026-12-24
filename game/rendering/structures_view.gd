@@ -12,6 +12,10 @@ extends RefCounted
 
 const SwgCity = preload("res://rendering/swg_city.gd")
 const EXPORT_DIR := "res://imported_assets/structures/"
+# The meta a player-owned structure's objects carry (a town's own, its
+# shuttleport, is owned by no one): a city battle never hides their
+# terminals (city_battle_posts.gd).
+const OWNED := &"structure_owned"
 
 var _revision := -1
 var _drawn := {}  # structure id (String) -> what's drawn: "site" or "built"
@@ -49,7 +53,11 @@ func update(client: Object, world: Node3D, streamer: Object, flora: Object) -> b
 			printerr("structure ", s["type"], " isn't exported (tools/assets/rebuild_imported_assets.py)")
 			continue
 		var placed_at := Transform3D(Basis(Vector3.UP, float(s["yaw"])), at)
+		var first := world.get_child_count()
 		SwgCity.add_objects(world, prefix, true, Vector2.ZERO, -1.0, false, placed_at, id)
+		if str(s.get("owner", "")) != "":
+			for i in range(first, world.get_child_count()):
+				world.get_child(i).set_meta(OWNED, true)
 	var gone := {}
 	for id: String in _drawn.keys():
 		if not standing.has(id):

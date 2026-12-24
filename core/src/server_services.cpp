@@ -422,10 +422,12 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
     }
     // A city battle's area: its services are closed while it's on (its
     // terminals and people are gone). A lift, a ship loadout and leaving
-    // a match aren't a service of the town's.
+    // a match aren't a service of the town's, and getting up from a Sabacc
+    // table (or no longer waiting at one) never waits for the battle.
     if (war_zone(client.state.position) && req.action != net::ServiceRequest::lift &&
         req.action != net::ServiceRequest::leave_match && req.action != net::ServiceRequest::save_ship_loadout &&
-        req.action != net::ServiceRequest::summon_ship) {
+        req.action != net::ServiceRequest::summon_ship && req.action != net::ServiceRequest::sabacc_leave &&
+        req.action != net::ServiceRequest::sabacc_cancel) {
         notify(client.entity, "The town's services are closed during the battle.");
         return;
     }

@@ -6,7 +6,8 @@
 #    while it's up; an out side's key is taken but sends nothing; with no
 #    pick up, the keys go by.
 # 3. The posts: one each in the world, its ring in its owner's color; the
-#    town's terminals in the area hidden and shown again when it's over.
+#    town's terminals in the area hidden and shown again when it's over; a
+#    player-owned structure's kept; one drawn after it came hidden too.
 # 4. Battlefront's capture display (bug report 42, ui/capture_display.gd):
 #    standing in a neutral post your side charges, its color
 #    filling from the bottom; nothing at your own side's post; another
@@ -21,6 +22,7 @@ const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const CaptureDisplay = preload("res://ui/capture_display.gd")
 const CityBattlePosts = preload("res://rendering/city_battle_posts.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
+const StructuresView = preload("res://rendering/structures_view.gd")
 
 
 class FakeClient:
@@ -157,11 +159,26 @@ func _process(_delta: float) -> bool:
 		outside.add_to_group(SwgCity.TERMINALS_GROUP)
 		root.add_child(outside)
 		outside.position = Vector3(400, 0, 0)
+		var owned := Node3D.new()  # (a player's house's terminal: not the town's)
+		owned.add_to_group(SwgCity.TERMINALS_GROUP)
+		owned.set_meta(StructuresView.OWNED, true)
+		root.add_child(owned)
+		owned.position = Vector3(-20, 0, 10)
 		_posts = CityBattlePosts.new()
 		root.add_child(_posts)
 		_posts.update(_client.battle, 1, 0.1)
 		assert(_posts._posts.size() == 8)
-		assert(not inside.visible and outside.visible)
+		assert(not inside.visible and outside.visible and owned.visible)
+		# One drawn after the battle came (the town's shuttleport, joining
+		# mid-battle): hidden at the next look.
+		var late := Node3D.new()
+		late.add_to_group(SwgCity.TERMINALS_GROUP)
+		root.add_child(late)
+		late.position = Vector3(0, 0, -30)
+		_posts.update(_client.battle, 1, 0.1)
+		assert(late.visible)
+		_posts.update(_client.battle, 1, CityBattlePosts.REHIDE_SECONDS)
+		assert(not late.visible and owned.visible)
 		# No ring on the ground: the queued battles' hologram, in the owner's color.
 		assert(not _posts._posts[1].has("ring"))
 		var holo: Dictionary = _posts._posts[1]["hologram"]
@@ -175,7 +192,7 @@ func _process(_delta: float) -> bool:
 		assert(CityBattleHud.side_color(1, -1) == CityBattleHud.side_color(1, 2))
 		assert(CityBattleHud.side_color(3, 3) == CityBattleHud.side_color(3, 0))
 		_posts.update({}, -1, 0.1)
-		assert(_posts._posts.is_empty() and inside.visible)
+		assert(_posts._posts.is_empty() and inside.visible and late.visible and owned.visible)
 		_posts.update(_client.battle, 1, 0.1)
 
 	if _frames == 2:

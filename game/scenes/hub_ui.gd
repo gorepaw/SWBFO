@@ -1584,6 +1584,34 @@ func _unless_war(pick: Dictionary) -> Dictionary:
 var _war_closed := false
 
 
+# A city battle's town has put its terminals and people away (war_zone): a
+# screen of theirs still open in its area closes (the server says which was
+# closed: GameServer::close_town_services). The quest log, the inventory and
+# a player's own structure, stall or container stay open. True if one closed.
+func close_war_screens(own: Vector3) -> bool:
+	if war_zone.is_empty() or not in_war_zone(own):
+		return false
+	var screens: Array = [_terminal_screen, _qm_screen, _vendor_screen, _workbench_screen, _trainer_screen,
+			_bank_screen, _info_screen, _slot_screen, _roulette_screen, _travel_screen]
+	if _quest_screen != null and _quest_screen.mode != "log":
+		screens.append(_quest_screen)  # (a person's or a terminal's offers)
+	var closed := false
+	for screen: Variant in screens:
+		if screen != null and (screen as CanvasItem).visible:
+			(screen as CanvasItem).visible = false
+			closed = true
+	if _sabacc_screen != null and _sabacc_screen.visible:
+		_sabacc_screen.close_table()  # (up from the table: the server has called the match off)
+		_sabacc_screen.visible = false
+		closed = true
+	if closed:
+		_offer_serial = -1
+		UiSounds.play(&"close")
+		if not is_any_screen_open():
+			terminal_closed.emit()
+	return closed
+
+
 # Inside a city battle's area (war_zone), where the town's terminals and
 # people are put away while it's on.
 func in_war_zone(at: Vector3) -> bool:

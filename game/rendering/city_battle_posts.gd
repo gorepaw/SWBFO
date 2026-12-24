@@ -7,7 +7,10 @@
 # up, freed when it's gone.
 #
 # While one is on, the Galaxies terminals in its area (swg_city.gd's group)
-# are hidden, as the server hides the town's people.
+# are hidden, as the server hides the town's people: looked for again every
+# REHIDE_SECONDS (a structure drawn after it came, the town's own shuttleport
+# for one joining mid-battle). A player-owned structure's are never the
+# town's (structures_view.gd's OWNED), so they stay.
 extends Node3D
 
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
@@ -18,6 +21,8 @@ const PostHologram = preload("res://rendering/post_hologram.gd")
 const MODEL_DIRS := ["res://imported_assets/maps/cor1/models", "res://imported_assets/maps/dag1/models",
 		"res://imported_assets/maps/dea1/models"]
 const MODEL_FILE := "com_bldg_controlzone.gltf"
+const REHIDE_SECONDS := 2.0
+const StructuresView = preload("res://rendering/structures_view.gd")
 var hub_ui: Object  # hub_ui.gd (unused now: the posts draw their own holograms)
 
 var _template: Node3D
@@ -28,6 +33,7 @@ var _holo_tried := false
 var _town := ""
 var _hidden_terminals: Array = []
 var _time := 0.0
+var _rehide_at := 0.0
 
 
 func _init() -> void:
@@ -54,6 +60,10 @@ func update(battle: Dictionary, own_side: int, delta: float) -> void:
 		_town = str(battle.get("town", ""))
 		_build(posts)
 		_hide_terminals(battle["center"], float(battle["area_radius"]))
+		_rehide_at = _time + REHIDE_SECONDS
+	elif _time >= _rehide_at:
+		_hide_terminals(battle["center"], float(battle["area_radius"]))
+		_rehide_at = _time + REHIDE_SECONDS
 	for i in posts.size():
 		_show_post(i, posts[i], own_side)
 
@@ -109,7 +119,7 @@ func _hide_terminals(center: Vector3, radius: float) -> void:
 		return
 	for node: Node in get_tree().get_nodes_in_group(SwgCity.TERMINALS_GROUP):
 		var n := node as Node3D
-		if n == null or not n.visible:
+		if n == null or not n.visible or n.has_meta(StructuresView.OWNED):
 			continue
 		var at := n.global_position
 		if Vector2(at.x - center.x, at.z - center.z).length() <= radius:

@@ -334,6 +334,46 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
             notify(client.entity, std::format("A battle for {} begins in {:.0f} seconds!", s.town_name, s.warning));
         }
     }
+    close_town_services();
+}
+
+// The town's services close as its battle's announced (docs/CITY_BATTLES.md,
+// The area): its people leave (the hub hides them) and its terminals are put
+// away, and every request to them is refused from now to the end. Whoever
+// stands at one is told which (their screen closes on their client), and a
+// Sabacc match under way in the area is called off, its stakes handed back:
+// nothing is lost, and nothing's left half done.
+void GameServer::close_town_services() {
+    if (!city_battle_) return;
+    // (Past the place's own reach: a screen stays open as its user steps about.)
+    constexpr double margin = 4.0;
+    for (Client& client : clients_) {
+        if (!is_player(client) || client.transfer || client.life != Life::alive || !war_zone(client.state.position)) {
+            continue;
+        }
+        const Vec3 at = client.state.position;
+        std::string closed;
+        bool person = false;
+        double nearest = 1e300;
+        const auto consider = [&](const std::string& name, Vec3 where, double radius, bool is_person) {
+            const double d = std::hypot(at.x - where.x, at.z - where.z);
+            if (name.empty() || d > radius + margin || d >= nearest) return;
+            nearest = d;
+            closed = name;
+            person = is_person;
+        };
+        for (const net::Vendor& v : vendors_) consider(v.name, v.position, v.radius, false);
+        for (const net::MissionTerminal& t : mission_terminals_) consider(t.name, t.position, t.radius, false);
+        for (const net::Workbench& w : workbenches_) consider(w.name, w.position, w.radius, false);
+        for (const net::Recruiter& r : recruiters_) consider(r.name, r.position, r.radius, false);
+        for (const net::Quartermaster& q : quartermasters_) consider(q.name, q.position, q.radius, false);
+        // (A shop's keeper stands at it: the shop's name is the one said.)
+        for (const net::QuestNpc& n : quest_npcs_) consider(n.name, n.position, 3.0, true);
+        if (closed.empty()) continue;
+        notify(client.entity, person ? std::format("The city is under attack: {} is away until the battle ends.", closed)
+                                     : std::format("The city is under attack: {} is closed until the battle ends.", closed));
+    }
+    call_off_war_zone_sabacc();
 }
 
 void GameServer::end_city_battle() {

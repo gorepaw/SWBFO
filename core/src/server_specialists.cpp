@@ -5463,8 +5463,15 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
     using R = net::SpecialistRequest;
     if (conquest_ || store_ == nullptr || client.character == 0) return;
     // (A Merchant's Bazaar Network reaches it from anywhere.)
-    if (service_near(client, "bazaar") == nullptr && !granted(client, "merchant", "bazaar_network")) {
+    const net::Vendor* terminal = service_near(client, "bazaar");
+    const bool network = granted(client, "merchant", "bazaar_network");
+    if (terminal == nullptr && !network) {
         notify(client.entity, "You need to be at a bazaar terminal");
+        return;
+    }
+    // A city battle's town has put its terminals away (docs/CITY_BATTLES.md).
+    if (!network && war_zone(terminal->position)) {
+        notify(client.entity, "The town's services are closed during the battle.");
         return;
     }
     GameServer& home = bazaar_home();

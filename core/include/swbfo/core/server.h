@@ -2187,6 +2187,14 @@ private:
     void handle_sabacc_request(Client& client, const net::ServiceRequest& request);
     void update_sabacc();
     void send_sabacc_sync(Client& client);
+    // A city battle announced (docs/CITY_BATTLES.md, The area): whoever
+    // stands at one of the town's terminals or people in its area is told
+    // it's closed, and call_off_war_zone_sabacc.
+    void close_town_services();
+    // Every Sabacc match a player in a city battle's area sits in is called
+    // off, its stakes handed back, and they're stood up from the table
+    // (anyone waiting there too).
+    void call_off_war_zone_sabacc();
     // A card played from the hand in a staked match: each of its emblems
     // pays FP and standing (sabacc_emblem_payout, tapering after the day's
     // first sabacc_emblem_full_day), said in one line, and its flourishes

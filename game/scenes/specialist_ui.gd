@@ -242,6 +242,17 @@ func close_screens() -> void:
 		screen_closed.emit()
 
 
+# The Galactic Bazaar's screen closed if it's open (a city battle has put
+# its terminal away: hub_ui.close_war_screens). True if it was.
+func close_bazaar() -> bool:
+	if _bazaar == null or not _bazaar.visible:
+		return false
+	_bazaar.visible = false
+	if not has_ui():
+		screen_closed.emit()
+	return true
+
+
 func _on_request(action: int, id: String, target: int, position: Vector3, amount: int, item_id: int, text: String) -> void:
 	if _client != null:
 		_client.specialist(action, id, target, position, amount, item_id, text)

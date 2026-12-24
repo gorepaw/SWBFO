@@ -3168,6 +3168,11 @@ func _update_city_battle(delta: float) -> void:
 	if _hub_ui != null:
 		_hub_ui.war_zone = {} if battle.is_empty() or str(battle.get("phase", "")) == "ended" else \
 				{"center": battle["center"], "radius": float(battle["area_radius"])}
+		# (A screen of the town's still open in its area closes: it's put away.)
+		if not _hub_ui.war_zone.is_empty() and _hub_ui.in_war_zone(own):
+			_hub_ui.close_war_screens(own)
+			if _specialist_ui != null:
+				_specialist_ui.close_bazaar()
 	if _city_posts != null:
 		_city_posts.update(battle, int(_client.get_player_status().get("pvp_side", -1)) if not battle.is_empty() else -1, delta)
 	_update_city_fleet(battle)

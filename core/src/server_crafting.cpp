@@ -767,10 +767,17 @@ bool GameServer::at_crafting_station(const Client& client, std::string_view prof
     std::vector<net::Workbench> benches = workbenches_;
     std::vector<int> grades(benches.size(), int(ItemGrade::standard));
     for (net::Workbench& wb : placed_stations(client, &grades)) benches.push_back(std::move(wb));
+    bool closed = false;
     for (size_t i = 0; i < benches.size(); ++i) {
         const net::Workbench& wb = benches[i];
         const Vec3 d = client.state.position - wb.position;
         if (std::hypot(d.x, d.z) > wb.radius + 1.0) continue;
+        // The town's, in a city battle's area, is put away till it's over
+        // (docs/CITY_BATTLES.md); a structure's own station isn't the town's.
+        if (i < workbenches_.size() && war_zone(wb.position)) {
+            closed = true;
+            continue;
+        }
         near_one = true;
         if (!station_makes(wb.kind, profession)) continue;
         fits = true;
@@ -781,6 +788,7 @@ bool GameServer::at_crafting_station(const Client& client, std::string_view prof
     }
     if (!fits && !quiet) {
         notify(client.entity, near_one ? std::format("{} is done at a {}.", what, station_name(station_for(profession)))
+                              : closed ? std::string("The town's services are closed during the battle.")
                                        : std::string("Stand at a crafting station to craft."));
     }
     return fits;

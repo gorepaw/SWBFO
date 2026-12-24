@@ -588,6 +588,50 @@ void GameServer::update_sabacc() {
     }
 }
 
+void GameServer::call_off_war_zone_sabacc() {
+    if (!city_battle_) return;
+    const auto changed = [&](Client& c) {
+        ++c.sabacc_rev;
+        c.sabacc_sync_tick = 0;
+    };
+    const auto in_zone = [&](uint32_t e) {
+        const Client* c = e != 0 ? find(e) : nullptr;
+        return c != nullptr && war_zone(c->state.position);
+    };
+    std::erase_if(sabacc_games_, [&](const SabaccGame& g) {
+        if (!in_zone(g.seats[0]) && !in_zone(g.seats[1])) return false;
+        const bool settled = g.over_at >= 0;  // (paid out already, only still shown)
+        for (const uint32_t e : g.seats) {
+            Client* c = e != 0 ? find(e) : nullptr;
+            if (c == nullptr || c->sabacc_game != g.id) continue;
+            if (!settled) {
+                if (!g.practice && g.stake > 0) {
+                    c->credits += g.stake;
+                    save_economy(*c);
+                    c->sabacc_note = std::format("The city is under attack: the match is called off, your {} Cr back.", g.stake);
+                } else {
+                    c->sabacc_note = "The city is under attack: the hand is called off.";
+                }
+            }
+            c->sabacc_game = 0;
+            changed(*c);
+        }
+        if (!settled) say(std::format("Sabacc at {}: {} vs {}, called off for a city battle", g.table, g.names[0], g.names[1]));
+        return true;
+    });
+    // Up from the table, and no longer waiting at it.
+    for (Client& c : clients_) {
+        if (c.sabacc_table.empty() || !war_zone(c.state.position)) continue;
+        const std::string table = c.sabacc_table;
+        c.sabacc_seek = 0;
+        c.sabacc_table.clear();
+        changed(c);
+        for (Client& other : clients_) {
+            if (other.sabacc_table == table) changed(other);
+        }
+    }
+}
+
 void GameServer::send_sabacc_sync(Client& client) {
     net::SabaccSync sync;
     sync.revision = client.sabacc_rev;
