@@ -130,6 +130,7 @@ Every town has a reputation and a quartermaster: the 10 planet hubs and their 34
 - Kept with the factions' (`faction_reputation`), keyed `town:<id>`. A town's id is its hub or town file's stem (`anchorhead`, `lok_imperial_outpost`).
 - Same seven standings as the factions (Hated to Exalted, Friendly at 3000).
 - Nothing lowers it yet.
+- The quest log's Standing tab lists it under City Reputation, after the guild factions (bug report 235). It shows every town you have any standing with, plus the town you're standing in even at 0, grouped by planet and sorted by planet, then town. The tab scrolls. The client reads town names and planets from `game/hubs` (`ui/city_towns.gd`, the same files `load_hub` reads). The values come with the rest of the standing in the inventory sync, so no protocol change was needed.
 
 **How it's earned:**
 

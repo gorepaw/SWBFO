@@ -46,7 +46,23 @@ const PAGES := [
 	["sabacc_screen", "match, a flip card chosen", {"state": SABACC_MATCH, "_selected": 0}],
 	["sabacc_screen", "match, docked", {"state": SABACC_MATCH, "_selected": 0, "dock_left": true}],
 	["slot_machine_screen", "docked", {"dock_left": true}],
+	# The quest log's Standing tab (bug report 235): at the top, and scrolled to its city reputation's end.
+	["quest_screen", "standing", {"_tab": "standing", "groups": STANDING_GROUPS, "reputation": STANDING_REPUTATION,
+			"planet_bake": "tatooine", "player_position": Vector3(-3500, 0, -4800)}],
+	["quest_screen", "standing, cities", {"_tab": "standing", "groups": STANDING_GROUPS,
+			"reputation": STANDING_REPUTATION, "planet_bake": "tatooine", "player_position": Vector3(-3500, 0, -4800),
+			"_scroll": 9999}],
 ]
+const STANDING_GROUPS := [
+	{"id": "jabba", "name": "Jabba the Hutt", "description": "Tatooine's crimelord and his court at the palace. Errands for his people, his theme park among them, earn his favor; his quartermaster outfits those he trusts the way his bounty hunters are outfitted."},
+	{"id": "swoop", "name": "Swoop Racers", "description": "Mos Entha's racers, run by Draknus. Win on their courses and they'll sell you what they carry."},
+	{"id": "rsf", "name": "Royal Security Forces", "description": "Naboo's security forces, under Colonel Panaka and Lieutenant Colonel Typho. Their badges mark how far you've come with them."},
+	{"id": "corsec", "name": "CorSec", "description": "The Corellian Security Force, Coronet's police. Lt. Jasper's cases, from a missing shipment to a nest of rogue officers, earn its trust."},
+]
+const STANDING_REPUTATION := {"republic": 50, "separatists": 50, "group:jabba": 3100, "town:theed": 9500,
+		"town:anchorhead": -2999, "town:endor_southeast_panshee_village": 42999,
+		"town:endor_gondula_lakeside_village": 21000, "town:yavin4_labor_outpost": 300, "town:lok_nyms_stronghold": 60,
+		"town:dathomir_imperial_prison": 1200, "town:somewhere_new": 5}
 
 # A Sabacc match on your turn, a flip card first in hand (its key hints and choices).
 const SABACC_MATCH := {"table": "Sabacc Table", "game": 3, "phase": 0, "turn": 0, "you": 0, "set_number": 1,

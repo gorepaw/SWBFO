@@ -2068,6 +2068,7 @@ func _sync_quests(client: Object) -> Dictionary:
 		_quest_screen.collections = quests.get("collections", [])
 		_quest_screen.badges = quests.get("badges", PackedStringArray())
 		_quest_screen.reputation = client.get_reputation()
+		_quest_screen.planet_bake = str(client.get_bake())
 		_quest_screen.tracked = _tracked
 		_quest_screen.player_position = client.get_presented()["position"]
 		_quest_screen.combat_level = int(client.get_player_status().get("combat_level", 1))

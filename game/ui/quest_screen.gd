@@ -7,7 +7,8 @@
 #   choice's popup (reward_choice_screen.gd), as finishing the steps did.
 #   A quest on a battle step can skip it (Skip Battle, confirmed): it passes,
 #   or the quest gives way to its ground version. Its Standing tab: your
-#   standing and rank with each guild faction (Jabba, the RSF, ...). Its
+#   standing and rank with each guild faction (Jabba, the RSF, ...), and
+#   your city reputation (ui/city_towns.gd), scrolling. Its
 #   Statistics tab: your career, as Battlefront II's career screen shows it
 #   (battles, combat, your character's figures, and the nine Career Medals
 #   with their levels: docs/AWARDS.md).
@@ -24,6 +25,7 @@ extends "res://ui/bf2_screen.gd"
 
 const QuartermasterScreen = preload("res://ui/quartermaster_screen.gd")
 const QuestLines = preload("res://ui/quest_lines.gd")
+const CityTowns = preload("res://ui/city_towns.gd")
 
 signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
@@ -51,7 +53,8 @@ var catalog: Array = []      # item defs, for reward names
 var player_position := Vector3.ZERO
 var combat_level := 1        # yours: quests' levels are shown against it
 var groups: Array = []       # the guild factions (SwbfoCharacterStore.get_reputation_groups())
-var reputation: Dictionary = {}  # yours (SwbfoClient.get_reputation()): "group:<id>", "rank:<id>"
+var reputation: Dictionary = {}  # yours (SwbfoClient.get_reputation()): "group:<id>", "rank:<id>", "town:<id>"
+var planet_bake := ""            # the world you're on (SwbfoClient.get_bake()): the town you stand in, for Standing
 var career: Dictionary = {}      # yours (SwbfoClient.get_career()): {stats, medals}
 # Your character's figures, set by the hub UI: combat_level, experience,
 # credits, bank, faction_points, items, professions, profession_xp.
@@ -63,7 +66,9 @@ var _filter := "all"         # log: the questline shown (QuestLines.FILTERS)
 var _selected := 0
 var _confirm_abandon := ""
 var _confirm_skip := ""      # log: the quest whose Skip Battle was clicked once
-var _scroll := 0
+var _scroll := 0             # the list's first row; on the Standing tab, STANDING_STEPs scrolled
+var _standing_most := 0      # Standing: the most _scroll goes (as last painted)
+var _view := Rect2()         # Standing: its visible area (_put and _fill draw only inside it)
 var _names: Dictionary = {}
 static var _direction_re: RegEx  # strip_direction's, compiled once
 
@@ -157,14 +162,16 @@ func _wrap(font: String, value: String, width: float, scale := 1.0) -> PackedStr
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
-		var rows := _list().size()
+		var standing := mode == "log" and _tab == "standing"
+		var most := _standing_most if standing else maxi(0, _list().size() - 9)
+		var by := 2 if standing else 1
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_scroll = maxi(0, _scroll - 1)
+			_scroll = maxi(0, _scroll - by)
 			queue_redraw()
 			accept_event()
 			return
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_scroll = mini(maxi(0, rows - 9), _scroll + 1)
+			_scroll = mini(most, _scroll + by)
 			queue_redraw()
 			accept_event()
 			return
@@ -363,54 +370,130 @@ const WAR_FACTIONS := [["rebellion", "Rebel Alliance"], ["empire", "Galactic Emp
 		["republic", "Galactic Republic"], ["separatists", "Separatists (CIS)"]]
 
 
+const STANDING_STEP := 20.0  # units: the Standing tab scrolls by these (the wheel, two)
+const CITY_NOTE := "Town quests, missions, terminal jobs, Sabacc emblems and the casinos earn it; each town's quartermaster sells blueprints by it."
+
+
 # The war's sides first (battles and faction missions move them; their
 # quartermasters sell by them), two to a row; then each guild faction: its
 # name, your rank in it (if it gives ranks), your standing and how far to
-# the next, and what it is.
+# the next, and what it is; then city reputation (bug report 235): each town
+# you have any standing with and the one you stand in, by planet, two to a
+# row. It scrolls when it runs past the frame: laid out once unseen for its
+# height, then drawn scrolled.
 func _paint_standing(rect: Rect2) -> void:
 	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.6)))
-	var y := rect.position.y + 10 * u
+	var step := STANDING_STEP * u
+	var shown := maxi(1, floori((rect.size.y - 8 * u) / step))
+	var top := rect.position.y + 10 * u
+	_view = Rect2()  # (nothing drawn: measuring)
+	var steps := ceili((_layout_standing(rect, top) - rect.position.y) / step)
+	_standing_most = maxi(0, steps - shown)
+	_scroll = clampi(_scroll, 0, _standing_most)
+	_view = rect.grow_individual(0, -4 * u, 0, -4 * u)
+	_layout_standing(rect, top - _scroll * step)
+	scrollbar(Rect2(rect.end.x - 10 * u, rect.position.y + 4 * u, 7 * u, rect.size.y - 8 * u), "_scroll", shown, steps)
+
+
+# The Standing tab from `y` down, drawn where it's inside _view: where it ends.
+func _layout_standing(rect: Rect2, y: float) -> float:
 	var lh: float = art.line_height("gamefont_tiny", u) + 2 * u
-	var col_w := (rect.size.x - 36 * u) * 0.5
+	var left := rect.position.x + 12 * u
+	var width := rect.size.x - 28 * u  # (the scrollbar's room at the right)
+	var col_w := (width - 12 * u) * 0.5
 	for i in WAR_FACTIONS.size():
 		var f: Array = WAR_FACTIONS[i]
-		var info := standing_of(int(reputation.get(str(f[0]), 0)))
-		var cx := rect.position.x + 12 * u + (i % 2) * (col_w + 12 * u)
-		var cy := y + (i / 2) * 44 * u
-		text("gamefont_small", str(f[1]), Vector2(cx, cy), "Left", ACCENT)
-		var bar := Rect2(cx, cy + 23 * u, 150 * u, 8 * u)
-		draw_rect(bar, ui(Color(0.12, 0.16, 0.2, 0.85)))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ui(ACCENT))
-		text("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
-				Vector2(bar.end.x + 10 * u, cy + 20 * u), "Left", TEXT)
+		var cx := left + (i % 2) * (col_w + 12 * u)
+		_paint_standing_cell(str(f[1]), int(reputation.get(str(f[0]), 0)), Vector2(cx, y + (i / 2) * 44 * u))
 	y += 2 * 44 * u + 2 * u
-	text("gamefont_tiny", "Battles, faction missions and the war's quests move these; each side's quartermaster sells by it.",
-			Vector2(rect.position.x + 12 * u, y), "Left", DIM)
+	_put("gamefont_tiny", "Battles, faction missions and the war's quests move these; each side's quartermaster sells by it.",
+			Vector2(left, y), "Left", DIM)
 	y += lh + 6 * u
-	draw_rect(Rect2(rect.position.x + 12 * u, y, rect.size.x - 24 * u, maxf(1.0, u)), ui(Color(0.3, 0.36, 0.5, 0.6)))
+	_fill(Rect2(left, y, width, maxf(1.0, u)), ui(Color(0.3, 0.36, 0.5, 0.6)))
 	y += 10 * u
 	for g: Dictionary in groups:
 		var id := str(g.get("id", ""))
 		var info := standing_of(int(reputation.get("group:" + id, 0)))
 		var ranks: PackedStringArray = g.get("ranks", PackedStringArray())
 		var rank := int(reputation.get("rank:" + id, 0))
-		var left := rect.position.x + 12 * u
-		text("gamefont_small", str(g.get("name", id)), Vector2(left, y), "Left", ACCENT)
+		_put("gamefont_small", str(g.get("name", id)), Vector2(left, y), "Left", ACCENT)
 		if rank > 0 and rank <= ranks.size():
-			text("gamefont_tiny", ranks[rank - 1], Vector2(rect.end.x - 12 * u, y + 2 * u), "Right", DONE_COLOR)
+			_put("gamefont_tiny", ranks[rank - 1], Vector2(left + width, y + 2 * u), "Right", DONE_COLOR)
 		y += 20 * u
 		var bar := Rect2(left, y + 3 * u, 220 * u, 8 * u)
-		draw_rect(bar, ui(Color(0.12, 0.16, 0.2, 0.85)))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ui(ACCENT))
-		text("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
+		_fill(bar, ui(Color(0.12, 0.16, 0.2, 0.85)))
+		_fill(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ui(ACCENT))
+		_put("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
 				Vector2(bar.end.x + 10 * u, y), "Left", TEXT)
 		y += 16 * u
-		for line in _wrap("gamefont_tiny", str(g.get("description", "")), rect.size.x - 24 * u):
-			text("gamefont_tiny", line, Vector2(left, y), "Left", DIM)
+		for line in _wrap("gamefont_tiny", str(g.get("description", "")), width):
+			_put("gamefont_tiny", line, Vector2(left, y), "Left", DIM)
 			y += lh
 		y += 10 * u
-		if y > rect.end.y - 40 * u:
-			break
+	# City reputation: its towns by planet, the one you stand in even at none.
+	_fill(Rect2(left, y, width, maxf(1.0, u)), ui(Color(0.3, 0.36, 0.5, 0.6)))
+	y += 10 * u
+	_put("gamefont_small", "City Reputation", Vector2(left, y), "Left", ACCENT)
+	y += 22 * u
+	for line in _wrap("gamefont_tiny", CITY_NOTE, width):
+		_put("gamefont_tiny", line, Vector2(left, y), "Left", DIM)
+		y += lh
+	y += 6 * u
+	var here := CityTowns.town_here(planet_bake, player_position)
+	var cities := CityTowns.rows(reputation, here)
+	if cities.is_empty():
+		_put("gamefont_tiny", "None yet.", Vector2(left, y), "Left", DIM)
+		y += lh
+	var planet := ""
+	var col := 0
+	for i in cities.size():
+		var c: Dictionary = cities[i]
+		var p := str(c["planet"])
+		if i == 0 or p != planet:
+			if col == 1:
+				y += 44 * u  # (the last planet's odd town's row)
+			col = 0
+			planet = p
+			_put("gamefont_tiny", p if p != "" else "Elsewhere", Vector2(left, y), "Left", TEXT)
+			y += lh + 4 * u
+		var at := Vector2(left + col * (col_w + 12 * u), y)
+		var is_here := bool(c["here"])
+		if is_here:
+			_put("gamefont_tiny", "You are here", Vector2(at.x + col_w, at.y + 2 * u), "Right", DONE_COLOR)
+		_paint_standing_cell(fit_text("gamefont_small", str(c["name"]), col_w - (80.0 if is_here else 0.0) * u),
+				int(c["value"]), at)
+		col += 1
+		if col == 2:
+			col = 0
+			y += 44 * u
+	if col == 1:
+		y += 44 * u
+	return y + 10 * u
+
+
+# A war side's or a town's standing, at `at`: its name, the bar, and the tier
+# with how far to the next.
+func _paint_standing_cell(title: String, value: int, at: Vector2) -> void:
+	var info := standing_of(value)
+	_put("gamefont_small", title, at, "Left", ACCENT)
+	var bar := Rect2(at.x, at.y + 23 * u, 150 * u, 8 * u)
+	_fill(bar, ui(Color(0.12, 0.16, 0.2, 0.85)))
+	_fill(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ui(ACCENT))
+	_put("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
+			Vector2(bar.end.x + 10 * u, at.y + 20 * u), "Left", TEXT)
+
+
+# Standing's text and fills, drawn only where they're wholly inside its
+# visible area (_view): scrolled past, they're left out (and with no area,
+# all are: measuring).
+func _put(font: String, value: String, at: Vector2, align := "Left", color := TEXT) -> void:
+	if _view.size.y > 0.0 and at.y >= _view.position.y - 0.5 and at.y + art.line_height(font, u) <= _view.end.y + 0.5:
+		text(font, value, at, align, color)
+
+
+func _fill(r: Rect2, color: Color) -> void:
+	if _view.size.y > 0.0 and r.position.y >= _view.position.y - 0.5 and r.end.y <= _view.end.y + 0.5:
+		draw_rect(r, color)
 
 
 # Medal levels' colors (Green, Veteran, Elite, Legendary).
