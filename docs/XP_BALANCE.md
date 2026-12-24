@@ -272,7 +272,7 @@ Experience for effective use, in u of the target's level (the level-gap rule app
 |---|---|
 | A damaging, slowing or debuffing ability that lands on an enemy in a fight | 1 u per enemy, up to 4 a use; each enemy pays a given ability once per 30 s |
 | A kill by the ability itself (grenade, mine, strike, trap, saber throw) | The kill's experience, to the ability's profession |
-| Healing an ally in combat (hurt or fired within 10 s) | 4 u per full health bar healed (today's rate); self-heals a quarter (the owner's call, 2026-12-21) |
+| Healing an ally in combat (hurt or fired within 10 s) | 4 u per full health bar healed (today's rate); self-heals half (the owner's call: a quarter 2026-12-21, half 2026-12-23) |
 | An order or buff reaching an ally in combat | 0.5 u per ally, up to 6 |
 | A supply or powerup pickup taken by an ally | 0.75 u per pickup |
 | Detection (probes, Track, Motion Sensor) | 0.25 u per enemy found that the last use didn't find, up to 4 |
@@ -723,7 +723,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 **Today:**
 
-- **Heals pay (ability XP + healed / 5) x 8.** Self-heals pay a quarter (the owner's call, 2026-12-21). Defibrillator pays 3x.
+- **Heals pay (ability XP + healed / 5) x 8.** Self-heals pay half (the owner's call: a quarter 2026-12-21, half 2026-12-23). Defibrillator pays 3x.
 - **Group fights:** about 60,000 to 150,000 an hour, so 4 to 11 hours.
 - **Self-blast farming** (your own grenades, then heal): about 69,000 an hour.
 - **Battles pay 31%** (finding 4).

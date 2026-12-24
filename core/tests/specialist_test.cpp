@@ -2654,8 +2654,9 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     std::printf("match dart at the hub: +%lld Doctor XP (due %lld)\n", (long long)paid, (long long)due);
     CHECK(paid == due && profession_xp(store.list_professions(medic.id), "doctor") == due);
 
-    // 2026-12-21: the same dart on the Doctor themselves earns a quarter of
-    // what it earned on the ally (both hurt by 200, so both healed in full).
+    // 2026-12-23 (a quarter from 2026-12-21): the same dart on the Doctor
+    // themselves earns half of what it earned on the ally (both hurt by 200,
+    // so both healed in full).
     run(6.5);  // the dart's cooldown
     server.npc_melee(ee, em, 200, DamageType::ballistic);
     run(0.5);
@@ -2667,12 +2668,13 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     std::printf("match self dart: healed %.0f, +%lld Doctor XP (an ally's: %lld)\n", server.health_of(em) - hurt_self,
                 (long long)self_earned, (long long)earned);
     CHECK(server.health_of(em) > hurt_self + 50);
-    CHECK(self_earned > 0 && std::abs(self_earned * 4 - earned) <= 4);
+    CHECK(self_earned > 0 && std::abs(self_earned * 2 - earned) <= 2);
 }
 
-// 2026-12-21: in the open world too, a Doctor's heal on themselves earns a
-// quarter of the experience the same heal earns on an ally (the ability's XP
-// and the share for health restored), and a heal on an ally is unchanged.
+// 2026-12-23 (a quarter from 2026-12-21): in the open world too, a Doctor's
+// heal on themselves earns half the experience the same heal earns on an ally
+// (the ability's XP and the share for health restored), and a heal on an ally
+// is unchanged.
 void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
@@ -2737,7 +2739,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
         level_gap_xp(int64_t(std::llround(4.0 * healed_pal / full_pal * double(level_unit_xp(1)))), 50, 1);
     CHECK(healed_pal > 50 && on_ally > 0 && std::llabs(on_ally - heal_due) <= 2);
     run(7.0);  // the dart's cooldown
-    // On themselves, hurt by as much: a quarter of that.
+    // On themselves, hurt by as much: half of that.
     server.npc_melee(brute, em, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_self = server.health_of(em);
@@ -2749,7 +2751,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     std::printf("open-world dart: on an ally +%lld Doctor XP (healed %.0f), on themselves +%lld (healed %.0f)\n",
                 (long long)on_ally, healed_pal, (long long)on_self, healed_self);
     CHECK(healed_self > 50);
-    CHECK(on_self > 0 && std::llabs(on_self * 4 - on_ally) <= 32);
+    CHECK(on_self > 0 && std::llabs(on_self * 2 - on_ally) <= 16);
     run(7.0);
     // And the ally's again: unchanged.
     server.npc_melee(brute, ep, 200, DamageType::ballistic);

@@ -439,7 +439,7 @@ inline constexpr int use_most_allies = 6;
 // fight, a scan for each enemy the last one didn't find, an escape or defence
 // when needed with an enemy near; the Force's share (but its heals in full).
 inline constexpr double use_heal_bar_units = 4.0;
-inline constexpr double use_self_heal_share = 0.25;
+inline constexpr double use_self_heal_share = 0.5;  // (a quarter until bug report 245, 2026-12-23)
 inline constexpr double use_ally_units = 0.5;
 inline constexpr double use_enemy_units = 1.0;
 inline constexpr double use_found_units = 0.25;

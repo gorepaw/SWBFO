@@ -620,8 +620,8 @@ int64_t GameServer::pay_use(Client& client, const std::string& profession, doubl
 }
 
 // Healing (4.5): 4 u for each full health bar given back of what enemies took
-// (heal's `from_enemies`: nothing for your own harm, an ally's or a fall's), a
-// quarter on yourself (the owner's call, 2026-12-21).
+// (heal's `from_enemies`: nothing for your own harm, an ally's or a fall's), half
+// on yourself (the owner's call, 2026-12-21: a quarter; eased to half 2026-12-23).
 double GameServer::heal_units(const Client& healer, const Client& healed, double counted) const {
     if (counted <= 0 || healed.stats.max_health <= 0) return 0;
     return use_heal_bar_units * (&healed == &healer ? use_self_heal_share : 1.0) * counted / healed.stats.max_health;
@@ -1357,8 +1357,8 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         // Lingering Bacta (45): 12 health a second for 10 s after.
         const bool lingering = doctor && granted(client, "doctor", "lingering_bacta");
         // Paid for what it gives back of what enemies took, at each one's
-        // level (pay_heal: 4.5; a quarter on yourself, the owner's call,
-        // 2026-12-21; nothing for your own hurt, an ally's or a fall's).
+        // level (pay_heal: 4.5; half on yourself, the owner's call,
+        // 2026-12-23; nothing for your own hurt, an ally's or a fall's).
         for (const auto& [who, amount] : healed_who) {
             double counted = 0;
             const double h = heal(*who, amount, &counted);
