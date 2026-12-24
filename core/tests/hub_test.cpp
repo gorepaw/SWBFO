@@ -258,6 +258,11 @@ void test_queue_battle_and_back() {
     // A stranger without a ticket can't get into a battle.
     net::LoopbackLink stranger_link{links, {12, 1}};
     std::optional<GameClient> stranger;
+    // The first battle's result, as it ended. The second's two drafted bots
+    // fight on after the players leave, until the hub closes it 30 s later;
+    // now and then (which bots the hub drafts is random) they win it first,
+    // and its result, theirs alone, is the hub's last.
+    std::optional<MatchResult> first_result;
 
     double now = 0;
     for (; now < 400; now += 1.0 / 60) {
@@ -305,6 +310,9 @@ void test_queue_battle_and_back() {
         }
         hub_server.update(now);
         hub.update(now);
+        if (!first_result && !hub.telemetry().empty() && hub.last_result()) {
+            first_result = hub.last_result();
+        }
         if (!stranger && hub.battle_count() == 1) {
             stranger.emplace(stranger_link, world, ClientConfig{.server = {1, 100}, .name = "stranger"});
         }
@@ -337,8 +345,8 @@ void test_queue_battle_and_back() {
     CHECK(alice.client().recruiters().size() == 1 && alice.client().factions()[1] == "Rebellion");
     // Two players and two bots, on their chosen sides (alice the Empire, the
     // battlefield's second team); each greeted with the outcome.
-    CHECK(hub.last_result() && hub.last_result()->players.size() == 4);
-    for (const PlayerResult& player : hub.last_result()->players) {
+    CHECK(first_result && first_result->players.size() == 4);
+    for (const PlayerResult& player : first_result ? first_result->players : std::vector<PlayerResult>{}) {
         if (player.name == "alice" || player.name == "bob") {
             CHECK(player.team == (player.name == "alice" ? 1 : 0));
         }
@@ -347,12 +355,14 @@ void test_queue_battle_and_back() {
     CHECK(players[1].notice.find("at Test Field") != std::string::npos);
     CHECK(hub.battle_count() == 0 && stranger && stranger->status() == GameClient::Status::refused);
     // Stage 11: the battle's telemetry: where and how it was fought, who won,
-    // the two players (not bots) and the two bots.
-    CHECK(hub.telemetry().size() == 1);
-    if (!hub.telemetry().empty()) {
-        const MatchTelemetry& t = hub.telemetry().back();
+    // the two players (not bots) and the two bots. A second entry only if the
+    // bots finished the second battle by themselves (above): no players in it.
+    const std::vector<MatchTelemetry>& logged = hub.telemetry();
+    CHECK(logged.size() == 1 || (logged.size() == 2 && logged[1].player_count() == 0 && logged[1].bot_count() == 2));
+    if (!hub.telemetry().empty() && first_result) {
+        const MatchTelemetry& t = hub.telemetry().front();
         CHECK(t.battlefield == "test_field" && t.map == "Test Field" && t.mode == "conquest" && t.era == "gcw");
-        CHECK(!t.space && t.teams[0] == hub.last_result()->teams[0] && t.winner == hub.last_result()->winner);
+        CHECK(!t.space && t.teams[0] == first_result->teams[0] && t.winner == first_result->winner);
         CHECK(t.player_count() == 2 && t.bot_count() == 2 && t.duration > 0);
     }
 }
