@@ -1264,7 +1264,9 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
     }
     // A walker's clips (its AnimationName bank): its legs hang from its
     // skeleton, so it's written posed by them. Clip names are hashed; those
-    // found by hashing likely words are named, the rest by their hash.
+    // found by hashing likely words are named, the rest by their hash. A
+    // flyer's bank holds its "takeoff" alone (its wings, gear and hatches:
+    // the game's vehicles.gd plays it as it lifts off, back as it lands).
     std::vector<ModelClip> clips;
     if (const auto bank_name = vehicle.get("AnimationName")) {
         const UcfbNode* bank = library.animation_bank(*bank_name);
@@ -1273,7 +1275,8 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             std::map<uint32_t, std::string> names;
             for (const char* word : {"idle", "turnl", "turnr", "death01", "walkforward", "walkbackward", "walk",
                                      "walkback", "forward", "backward", "runforward", "runbackward", "stand",
-                                     "crouch", "fire", "strafeleft", "straferight", "stepleft", "stepright"}) {
+                                     "crouch", "fire", "strafeleft", "straferight", "stepleft", "stepright",
+                                     "takeoff"}) {
                 names[name_hash(word)] = word;
             }
             // The AT-ST's steps, whose names weren't found, by what they do

@@ -21,7 +21,8 @@
 # it's been on or off), and a walker's feet stomp as they land. A
 # starfighter's engine shifts as it speeds up and slows (BoostSound: the
 # highest going into a boost), and its wingtips trail contrails that grow as
-# it boosts (ContrailEffect).
+# it boosts (ContrailEffect). Its takeoff clip (its S-foils, landing gear,
+# hatches) plays as it lifts off and back as it lands (_takeoff_pose).
 # Destroyed (seen to go: not one already gone when first seen), it ends as
 # its class has it: its explosion where it goes off and the sound it dies
 # with; a walker (or a creature) falls (its death clip), a walker's last
@@ -64,6 +65,10 @@ const CONTRAIL_FAR := 300.0
 const CONTRAIL_KEYS: Array[String] = ["contrail0", "contrail1", "contrail2", "contrail3", "contrail4", "contrail5",
 		"contrail6", "contrail7", "contrail8", "contrail9", "contrail10", "contrail11"]
 const BOOST_SOUND_GAP := 0.4  # s: one of its boost sounds plays at most this often
+# A flyer's takeoff clip, by its name: Battlefront II's "takeoff" (its
+# AnimationName bank's), as bf2tool export-vehicle names it, or by its hash
+# (as exports before it knew the name have it).
+const TAKEOFF_CLIPS: Array[String] = ["takeoff", "2e85b141"]
 const _NONE: Array = []
 
 var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_battlefield)
@@ -279,6 +284,8 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 				entry["tilt"] = tilt
 		if str(class_of(index).get("kind", "")) == "walker":
 			_step(entry, bool(v["alive"]), delta)
+		elif flyer:
+			_takeoff_pose(entry, v, delta)
 		elif entry["walk"]["player"] != null and (entry["walk"]["player"] as AnimationPlayer).has_animation("walk"):
 			_gait(entry, bool(v["alive"]), delta)  # Stage 12: a creature mount
 		_aim_turrets(entry, v, shown)
@@ -793,6 +800,64 @@ func spin_wheels(entry: Dictionary, delta: float) -> void:
 		var bases: Array = w["bases"]
 		for k in materials.size():
 			(materials[k] as BaseMaterial3D).uv1_offset = (bases[k] as Vector3) + Vector3(offset.x, offset.y, 0.0)
+
+
+# A starfighter's takeoff clip, Battlefront II's (bug report 262): its
+# AnimationName bank's "takeoff", the only clip a flyer's bank holds, and
+# no key in its ODF but that bank's name (none for boosting or firing). Its
+# first frame is the landed pose and its last the flying one: the ARC-170's
+# and V-wing's wings folded, then open; the X-wing's, Y-wing's and others'
+# gear down and hatches open, then shut; the gunships' doors. Battlefront
+# plays it as the flyer takes off and back as it lands. Here: off the
+# ground it plays on (at the clip's own speed) to its last frame and stays
+# there, boosting or not; coming down to land (landed_pose) and on the
+# ground it plays back to its first. First seen, it's posed as it is,
+# nothing played. By the server's grounded flag and the vehicle's velocity,
+# so everyone sees it the same. Before, nothing played it: every flyer was
+# drawn in its first frame, flying with its wings shut and its gear down.
+func _takeoff_pose(entry: Dictionary, v: Dictionary, delta: float) -> void:
+	var player: AnimationPlayer = entry["walk"]["player"]
+	if player == null:
+		return
+	if not entry.has("takeoff_clip"):
+		var found := takeoff_clip(player)
+		entry["takeoff_clip"] = found
+		if found != "":
+			player.get_animation(found).loop_mode = Animation.LOOP_NONE  # (held at its last frame)
+	var clip := str(entry["takeoff_clip"])
+	if clip == "":
+		return
+	var length := player.get_animation(clip).length
+	var target := 0.0 if landed_pose(class_of(int(entry["class"])), v) else length
+	var was := float(entry.get("takeoff_at", -1.0))
+	var at := target if was < 0.0 else move_toward(was, target, maxf(0.0, delta))
+	if at == was and player.assigned_animation == clip:
+		return
+	entry["takeoff_at"] = at
+	if player.assigned_animation != clip:
+		player.assigned_animation = clip
+	player.seek(at, true)
+
+
+# The takeoff clip `player` holds (TAKEOFF_CLIPS), or "" for none.
+static func takeoff_clip(player: AnimationPlayer) -> String:
+	if player == null:
+		return ""
+	for clip: String in TAKEOFF_CLIPS:
+		if player.has_animation(clip):
+			return clip
+	return ""
+
+
+# Whether a flyer of class `c` in vehicle state `v` (SwbfoClient.get_vehicles')
+# takes its landed pose: on the ground, or coming down slower than it ever
+# flies (under its MinSpeed: setting down, or empty and settling). Taking
+# off (straight up), boosting, diving: its flying pose.
+static func landed_pose(c: Dictionary, v: Dictionary) -> bool:
+	if bool(v.get("grounded", false)):
+		return true
+	var velocity: Vector3 = v.get("velocity", Vector3.ZERO)
+	return velocity.y < -0.5 and velocity.length() < 0.9 * float(c.get("min_speed", 0.0))
 
 
 # Stage 12: a creature mount's gait (a Galaxies creature's idle, walk and
