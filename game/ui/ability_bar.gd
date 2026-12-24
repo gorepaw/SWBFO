@@ -238,8 +238,8 @@ func _paint() -> void:
 	if not channel.is_empty():
 		var done := clampf(float(channel.get("progress", 0.0)), 0.0, 1.0)
 		var bar := channel_bar
-		frame(bar.grow(4 * u), "border_popup")
-		draw_rect(bar, ui(Color(0.03, 0.05, 0.08, 0.92)))
+		frame(bar.grow(4 * u), PANEL_STYLE)  # (not "border_popup"'s black: bug report 255)
+		draw_rect(bar, ui(BAR_TRACK))
 		var fill := Rect2(bar.position, Vector2(bar.size.x * done, bar.size.y))
 		if fill.size.x > 0.0:
 			draw_rect(fill, READY.darkened(0.35))

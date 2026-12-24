@@ -143,7 +143,7 @@ func _paint_switching() -> void:
 	text("gamefont_tiny", "Switching to %s..." % str(switching.get("name", "Loadout")),
 			Vector2(box.get_center().x, box.position.y + 8 * u), "Center", ACCENT)
 	var bar_bg := Rect2(box.position + Vector2(16, 26) * u, Vector2(268, 10) * u)
-	draw_rect(bar_bg, ui(Color(0.1, 0.12, 0.16, 0.9)))
+	draw_rect(bar_bg, ui(BAR_TRACK))
 	var frac := clampf(float(switching.get("progress", 0.0)), 0.0, 1.0)
 	draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * frac, bar_bg.size.y)), ui(ACCENT))
 
@@ -699,13 +699,13 @@ func _paint_scanner() -> void:
 			Vector2(box.position.x + pad, box.position.y + 8 * u), "Left", ACCENT)
 	text("gamefont_tiny", reading, Vector2(box.end.x - pad, box.position.y + 8 * u), "Right", TEXT)
 	var bar_bg := Rect2(Vector2(box.position.x + pad, box.position.y + 28 * u), Vector2(box.size.x - pad * 2.0, 8 * u))
-	draw_rect(bar_bg, ui(Color(0.12, 0.16, 0.2, 0.85)))
+	draw_rect(bar_bg, ui(BAR_TRACK))
 	var bar_col := Color(0.25, 0.92, 0.55) if conc >= 0.6 else (ACCENT if conc >= 0.3 else Color(0.85, 0.45, 0.25))
 	draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * conc, bar_bg.size.y)), bar_col)
 	if extracting >= 0.0:
 		# Below the hint line and clear of the frame's bottom border.
 		var track := Rect2(Vector2(box.position.x + pad, box.position.y + 60 * u), Vector2(box.size.x - pad * 2.0, 4 * u))
-		draw_rect(track, ui(Color(0.12, 0.16, 0.2, 0.85)))
+		draw_rect(track, ui(BAR_TRACK))
 		draw_rect(Rect2(track.position, Vector2(track.size.x * extracting, track.size.y)), ui(ACCENT))
 	text("gamefont_tiny", fit_text("gamefont_tiny", hint, box.size.x - pad * 2.0),
 			Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)

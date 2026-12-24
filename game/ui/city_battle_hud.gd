@@ -346,7 +346,7 @@ func _paint_ship(ship: Dictionary, r: Rect2, color: Color) -> void:
 		var y := r.position.y + 1 * u + k * 8 * u
 		text("gamefont_tiny", str(rows[k][0]), Vector2(r.position.x, y - 2 * u), "Left", DIM, 0.6)
 		var bar := Rect2(r.position.x + label_w, y, r.size.x - label_w, bar_h)
-		draw_rect(bar.grow(1 * u), ui(Color(0, 0, 0, 0.7)))
+		draw_rect(bar.grow(1 * u), ui(BAR_TRACK))
 		if value > 0.0:
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(value, 0.0, 1.0), bar.size.y)), rows[k][2])
 		elif k == 0 and value == 0.0:

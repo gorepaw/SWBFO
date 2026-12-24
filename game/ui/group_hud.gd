@@ -227,7 +227,7 @@ func _paint_prompts() -> void:
 			text("gamefont_tiny", sockets_text, Vector2(box.end.x - 10 * u, box.position.y + 24 * u), "Right", ACCENT, 0.9)
 		var left := clampf(float(p.get("seconds_left", 0.0)) / ROLL_SECONDS, 0.0, 1.0)
 		var bar := Rect2(box.position.x + 6 * u, box.end.y - 7 * u, box.size.x - 12 * u, 3 * u)
-		draw_rect(bar, ui(Color(0, 0, 0, 0.6)))
+		draw_rect(bar, ui(BAR_TRACK))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * left, bar.size.y)), ui(ACCENT if left > 0.25 else Color(1.0, 0.4, 0.3)))
 	if prompts.size() > shown:
 		text("gamefont_tiny", "+%d more" % (prompts.size() - shown),

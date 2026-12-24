@@ -14,6 +14,9 @@ const UiSounds = preload("res://audio/ui_sounds.gd")
 const TEXT := Color(0.85, 0.9, 1.0)
 const DIM := Color(0.6, 0.66, 0.78)
 const ACCENT := Color(1.0, 0.8, 0.35)
+# The empty part of a HUD progress bar (a channel, a loadout switch, the scanner, a loot roll's timer):
+# translucent dark grey, the "Press E" bar's, never black (bug report 255).
+const BAR_TRACK := Color(0.1, 0.1, 0.1, 0.8)
 const FIT_MARGIN := 8.0   # units kept clear at either side of a box as wide as the window (fit_width)
 # A gambling table placed while dock_left: 14 units from the left edge, then
 # 24 units clear before the chat docked at the right, which is at least 180
