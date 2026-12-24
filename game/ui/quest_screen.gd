@@ -144,6 +144,24 @@ func _item_name(def_id: String) -> String:
 	return str(_names.get(def_id, def_id))
 
 
+# A reward's item names with repeats collapsed, in first-seen order: a quest
+# that gives two of a thing lists it twice, shown "Kaadu Roast x2" (the server
+# grants one for each).
+static func counted_names(names: Array) -> PackedStringArray:
+	var order := PackedStringArray()
+	var counts := {}
+	for name in names:
+		var key := str(name)
+		if not counts.has(key):
+			order.append(key)
+			counts[key] = 0
+		counts[key] = int(counts[key]) + 1
+	var out := PackedStringArray()
+	for key in order:
+		out.append(key if int(counts[key]) == 1 else "%s x%d" % [key, int(counts[key])])
+	return out
+
+
 # Words laid into lines no wider than `width` pixels.
 func _wrap(font: String, value: String, width: float, scale := 1.0) -> PackedStringArray:
 	var lines := PackedStringArray()
@@ -355,8 +373,7 @@ func _paint_collection(c: Dictionary, rect: Rect2) -> void:
 		reward.append("%d Credits" % int(c["credits"]))
 	if int(c.get("experience", 0)) > 0:
 		reward.append("%d XP" % int(c["experience"]))
-	for item in c.get("items", []):
-		reward.append(_item_name(str(item)))
+	reward.append_array(counted_names(Array(c.get("items", [])).map(func(item) -> String: return _item_name(str(item)))))
 	for line in c.get("standing", PackedStringArray()):
 		reward.append(str(line))  # standing, a badge
 	for line in _wrap("gamefont_tiny", ", ".join(reward) if not reward.is_empty() else "None", rect.size.x):
@@ -741,8 +758,7 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 		reward.append("%d XP" % int(quest["experience"]))
 	if int(quest.get("faction_points", 0)) > 0:
 		reward.append("%d Faction Points" % int(quest["faction_points"]))
-	for item in quest.get("items", []):
-		reward.append(_item_name(str(item)))
+	reward.append_array(counted_names(Array(quest.get("items", [])).map(func(item) -> String: return _item_name(str(item)))))
 	for line in quest.get("standing", PackedStringArray()):
 		reward.append(str(line))  # standing, ranks, a blessing
 	var choices: Array = Array(quest.get("choices", PackedStringArray()))

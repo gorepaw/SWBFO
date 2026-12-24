@@ -234,7 +234,7 @@ A licence at 1; no buttons. A meal heals and feeds, out of combat: Well Fed, a t
 
 | Meal | Level | Heals | Well Fed |
 |---|---|---|---|
-| Tatooine Field Rations | 1 | 60 | 5% more stamina, 10 min |
+| Field Rations | 1 | 60 | 5% more stamina, 10 min |
 | Spiced Desert Tea | 25 | 80 | stamina back 10% faster, 10 min |
 | Seared Bantha Steak | 50 | 200 | 5% more health, 15 min |
 | Artisan's Stew | 75 | 100 | 10% more profession experience, 20 min |

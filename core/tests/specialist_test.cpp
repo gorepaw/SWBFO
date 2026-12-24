@@ -2124,7 +2124,7 @@ void test_chef(const std::filesystem::path& root, const SpecialistBook& book, co
     client.use_item(ration.id);
     run(0.5);
     const auto after_ration = meal();
-    CHECK(after_ration && after_ration->name == "Well Fed: Tatooine Field Rations");
+    CHECK(after_ration && after_ration->name == "Well Fed: Field Rations");
     CHECK(std::count_if(client.specialist().effects.begin(), client.specialist().effects.end(),
                         [](const net::EffectStatus& e) { return e.id == meal_effect_id; }) == 1);
 

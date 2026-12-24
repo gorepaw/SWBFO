@@ -9,6 +9,7 @@
 extends "res://ui/bf2_screen.gd"
 
 const CarouselStage = preload("res://ui/carousel_stage.gd")
+const QuestScreen = preload("res://ui/quest_screen.gd")  # its counted_names
 
 signal chosen(quest_id: String, index: int)
 signal closed
@@ -62,8 +63,8 @@ func open_for(quest: Dictionary) -> void:
 		extra.append("%d XP" % int(quest["experience"]))
 	if int(quest.get("faction_points", 0)) > 0:
 		extra.append("%d Faction Points" % int(quest["faction_points"]))
-	for item in quest.get("items", []):
-		extra.append(str((_defs.get(str(item), {}) as Dictionary).get("name", item)))
+	extra.append_array(QuestScreen.counted_names(Array(quest.get("items", [])).map(
+			func(item) -> String: return str((_defs.get(str(item), {}) as Dictionary).get("name", item)))))
 	for line in quest.get("standing", PackedStringArray()):
 		extra.append(str(line))
 	besides = ", ".join(extra)
