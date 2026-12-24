@@ -241,6 +241,7 @@ const core::Loadout& SwbfoClient::loadout_of(int team, int index) const {
 }
 
 godot::Error SwbfoClient::set_battlefield(const godot::String& path) {
+    ++step_;
     return load_battlefield_file(battlefield_, path);
 }
 
@@ -398,7 +399,42 @@ godot::Array SwbfoClient::get_game_modes() const {
     return out;
 }
 
+// Admin report 258: the own-state getters, each built once a step.
+godot::Dictionary SwbfoClient::from_cache(OwnCache& cache, godot::Dictionary (SwbfoClient::*build)() const) const {
+    if (!getter_cache_ || !client()) {
+        return (this->*build)();
+    }
+    if (cache.step != step_ || cache.session != session_.get()) {
+        cache.value = (this->*build)();
+        cache.value.make_read_only();  // (shared by every caller this step: duplicate() to change one)
+        cache.step = step_;
+        cache.session = session_.get();
+    }
+    return cache.value;
+}
+
+godot::Dictionary SwbfoClient::get_presented() const {
+    return from_cache(presented_cache_, &SwbfoClient::build_presented);
+}
+
 godot::Dictionary SwbfoClient::get_player_status() const {
+    return from_cache(status_cache_, &SwbfoClient::build_player_status);
+}
+
+godot::Dictionary SwbfoClient::get_field() const {
+    return from_cache(field_cache_, &SwbfoClient::build_field);
+}
+
+godot::Dictionary SwbfoClient::get_match() const {
+    return from_cache(match_cache_, &SwbfoClient::build_match);
+}
+
+void SwbfoClient::set_getter_cache(bool on) {
+    getter_cache_ = on;
+    ++step_;
+}
+
+godot::Dictionary SwbfoClient::build_player_status() const {
     godot::Dictionary out;
     if (client()) {
         const core::net::PlayerStatus& status = client()->player_status();
@@ -2133,7 +2169,7 @@ godot::Dictionary SwbfoClient::get_specialist() const {
     return out;
 }
 
-godot::Dictionary SwbfoClient::get_field() const {
+godot::Dictionary SwbfoClient::build_field() const {
     godot::Dictionary out;
     if (!client()) return out;
     const core::net::FieldState& f = client()->field();
@@ -3135,7 +3171,7 @@ godot::Dictionary SwbfoClient::get_next_city_battle() const {
     return out;
 }
 
-godot::Dictionary SwbfoClient::get_match() const {
+godot::Dictionary SwbfoClient::build_match() const {
     godot::Dictionary out;
     if (!client() || !client()->match()) {
         return out;
@@ -3279,10 +3315,12 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
 }
 
 godot::Error SwbfoClient::set_loadout(const godot::String& path) {
+    ++step_;
     return load_loadout_file(loadout_, path);
 }
 
 void SwbfoClient::set_input(const godot::Dictionary& c) {
+    ++step_;
     if (!client()) {
         return;
     }
@@ -3323,6 +3361,7 @@ void SwbfoClient::update() {
         }
         session_->update(now());
     }
+    ++step_;
 }
 
 void SwbfoClient::leave() {
@@ -3397,7 +3436,7 @@ void describe_combo(godot::Dictionary& out, const std::string& combo, const core
 
 }  // namespace
 
-godot::Dictionary SwbfoClient::get_presented() const {
+godot::Dictionary SwbfoClient::build_presented() const {
     if (!client()) {
         return {};
     }
@@ -4110,6 +4149,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_character_id"), &SwbfoClient::get_character_id);
     ClassDB::bind_method(D_METHOD("get_refusal"), &SwbfoClient::get_refusal);
     ClassDB::bind_method(D_METHOD("get_presented"), &SwbfoClient::get_presented);
+    ClassDB::bind_method(D_METHOD("set_getter_cache", "on"), &SwbfoClient::set_getter_cache);
     ClassDB::bind_method(D_METHOD("get_perks"), &SwbfoClient::get_perks);
     ClassDB::bind_method(D_METHOD("get_remotes"), &SwbfoClient::get_remotes);
     ClassDB::bind_method(D_METHOD("get_looks"), &SwbfoClient::get_looks);

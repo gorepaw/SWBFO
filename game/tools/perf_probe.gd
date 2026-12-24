@@ -7,6 +7,8 @@
 #   godot --path game --script res://tools/perf_probe.gd -- battle <scratch_prefix> <battlefield.ini> [settle_s] [side] [mode]
 #
 # mode: the game mode queued for (conquest; e.g. orbital for Orbital Assault).
+# SWBFO_PROBE_SCRIPT=res://... runs a script extending game_session.gd in its
+# place (an instrumented copy).
 # SWBFO_PROBE_SHOTS="x,y,z>x,y,z;..." (camera position > the point it looks
 # at, game coordinates) first saves a screenshot from each, a camera of the
 # probe's own: <scratch_prefix>shot01.png, ...
@@ -14,12 +16,20 @@
 # e.g. world  E:/perf/me_ imported_assets/terrain/tatooine hubs/mos_eisley.ini 3500 -4800
 #      battle E:/perf/kam_ battlefields/kamino.ini
 #
-# Windowed at 1920x1080 with vsync off (the player's own settings otherwise);
-# the scratch prefix takes its database (and a battle's hub file).
+# Windowed at up to 1920x1080 (on the second screen if there is one: run
+# it with --screen 1 too, so it never opens on the first) with vsync off
+# (the player's own settings otherwise); the scratch prefix takes its
+# database (and a battle's hub file).
+#
+# Each of admin report 258's frame-time savers (rendering/perf_switches.gd,
+# and the client's own-state cache) is measured off, one at a time, after
+# "as played" (any in SWBFO_PERF_OFF start off, and stay off).
 extends SceneTree
 
 const GameSession = preload("res://scenes/game_session.gd")
 const Lighting = preload("res://rendering/lighting.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")
+const SwgCity = preload("res://rendering/swg_city.gd")
 
 var _mode := ""
 var _out := ""
@@ -77,6 +87,10 @@ func _initialize() -> void:
 		DirAccess.remove_absolute(str(cfg["db"]) + suffix)
 	GameSession.pending_config = cfg
 	_session = (load("res://scenes/game_session.tscn") as PackedScene).instantiate() as GameSession
+	# SWBFO_PROBE_SCRIPT: a script extending game_session.gd run in its place
+	# (an instrumented copy, timing what a frame does).
+	if OS.get_environment("SWBFO_PROBE_SCRIPT") != "":
+		_session.set_script(load(OS.get_environment("SWBFO_PROBE_SCRIPT")))
 	root.add_child(_session)
 
 
@@ -94,11 +108,21 @@ func _process(delta: float) -> bool:
 		_windowed = true
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
-		DisplayServer.window_set_size(Vector2i(1920, 1080))
-		DisplayServer.window_set_position(Vector2i(0, 0))
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
+		# On the second screen where there is one (the owner's rule: never
+		# over the primary; SWBFO_PROBE_SCREEN picks another), as much of
+		# it as 1920x1080 takes. Compare runs at the same window size.
+		var screen := DisplayServer.get_screen_count() - 1 if DisplayServer.get_screen_count() > 1 else 0
+		if OS.get_environment("SWBFO_PROBE_SCREEN") != "":
+			screen = clampi(int(OS.get_environment("SWBFO_PROBE_SCREEN")), 0, DisplayServer.get_screen_count() - 1)
+		var area := DisplayServer.screen_get_usable_rect(screen)
+		DisplayServer.window_set_size(Vector2i(mini(1920, area.size.x), mini(1080, area.size.y)))
+		DisplayServer.window_set_position(area.position)
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		Engine.max_fps = 0
 		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+		if _own_cache_off() and client.has_method("set_getter_cache"):
+			client.set_getter_cache(false)
 	if _busy:
 		return false
 	if _mode == "world":
@@ -156,6 +180,11 @@ func _measure(label: String, seconds := 2.5) -> float:
 	return ms
 
 
+# SWBFO_PERF_OFF names own_cache: the client's own-state cache off throughout.
+func _own_cache_off() -> bool:
+	return OS.get_environment("SWBFO_PERF_OFF").split(",", false).has("own_cache")
+
+
 # What's in the tree, by class.
 func _census() -> void:
 	var counts := {}
@@ -178,6 +207,14 @@ func _census() -> void:
 	for name: String in names.slice(0, 22):
 		parts.append("%s %d" % [name, counts[name]])
 	print("nodes ", Performance.get_monitor(Performance.OBJECT_NODE_COUNT), ": ", ", ".join(parts))
+	var gated := 0
+	var far_gated := get_nodes_in_group(SwgCity.FAR_GATED_GROUP)
+	for node: Node in far_gated:
+		if node.has_meta(SwgCity.GATED):
+			gated += 1
+	print("far-gated effects and creatures ", far_gated.size(), " (stopped now ", gated, "), buildings with rooms ",
+			get_nodes_in_group(SwgCity.ROOMED_GROUP).size(), ", switches off: ",
+			OS.get_environment("SWBFO_PERF_OFF"))
 	print("lights with shadows ", shadowed, ", animation players playing ", playing,
 			", video memory %.0f MB" % (Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
 			", window ", root.size, ", lighting quality ", Lighting.quality_name(Lighting.quality))
@@ -226,6 +263,18 @@ func _common(tag: String) -> void:
 	var env := _env()
 	var sun: DirectionalLight3D = Lighting._sun
 	await _measure(tag + "as played")
+	# Admin report 258's savers, each off alone.
+	for switch: StringName in PerfSwitches.names():
+		if not PerfSwitches.is_on(switch):
+			continue
+		PerfSwitches.set_on(switch, false)
+		await _measure(tag + "without " + str(switch))
+		PerfSwitches.set_on(switch, true)
+	var client: Object = _session.get_client()
+	if client != null and client.has_method("set_getter_cache") and not _own_cache_off():
+		client.set_getter_cache(false)
+		await _measure(tag + "without own_cache")
+		client.set_getter_cache(true)
 	_hud(false)
 	await _measure(tag + "no HUD")
 	_hud(true)

@@ -6,6 +6,7 @@ class_name HubUI
 extends Node
 
 const Settings = preload("res://ui/settings.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const UiSounds = preload("res://audio/ui_sounds.gd")
 const WarTerminalScreen = preload("res://ui/war_terminal_screen.gd")
@@ -3118,7 +3119,19 @@ func notice_time() -> float:
 	return _notice_time
 
 
-func _sync_screen_data(client: Object) -> void:
+# (Admin report 258: with none of them open, what's gathered here for the
+# screens, a dozen of the client's lists, isn't wanted each frame.)
+const SCREEN_SYNC_IDLE_MS := 250
+var _screen_sync_until := 0
+
+
+# `each_frame`: update_hub's call, put off while no screen is open.
+func _sync_screen_data(client: Object, each_frame := false) -> void:
+	if each_frame and PerfSwitches.screen_sync and not is_any_screen_open():
+		var now := Time.get_ticks_msec()
+		if now < _screen_sync_until:
+			return
+		_screen_sync_until = now + SCREEN_SYNC_IDLE_MS
 	var status: Dictionary = client.get_player_status()
 	if _slot_screen != null and _slot_screen.visible and client.has_method("get_slot_spin"):
 		_slot_screen.credits = int(status.get("credits", 0))
@@ -3488,7 +3501,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 			_comm_time = clampf(4.0 + str(_comm_active["text"]).length() / 14.0, 7.0, 18.0)
 			UiSounds.play(&"comm")
 
-	_sync_screen_data(client)
+	_sync_screen_data(client, true)
 
 	if _hub_hud == null or _terminal_screen == null:
 		if not ClientLists.of(client, &"get_recruiters").is_empty() and client.get_match().is_empty():

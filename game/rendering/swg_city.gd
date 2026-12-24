@@ -14,6 +14,7 @@ const SwgBuilding = preload("res://rendering/swg_building.gd")
 const SwgParticles = preload("res://rendering/swg_particles.gd")
 const CantinaLights = preload("res://rendering/cantina_lights.gd")
 const Lighting = preload("res://rendering/lighting.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")
 
 
 # The meta each object of a player structure carries (add_objects' `tag`).
@@ -73,6 +74,8 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 				SwgBuilding.add_camera_collision(models[model])
 			if models[model] != null:
 				_set_draw_distance(models[model], _draw_distance(object))
+				if object.get("building", false):
+					_mark_rooms(models[model])
 		if models[model] == null:
 			continue
 		var node := (models[model] as Node3D).duplicate() as Node3D
@@ -96,6 +99,13 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 			node.add_to_group(DOORS_GROUP)
 		parent.add_child(node)
 		placed[placed.size() - 1] = node
+		# (Admin report 258: stopped past where they're drawn, and rooms'
+		# shadows only near: gate_far.)
+		if object.get("particles", false) or object.get("creature", false):
+			node.set_meta(GATE_RANGE, _draw_distance(object))
+			node.add_to_group(FAR_GATED_GROUP)
+		if node.has_meta(ROOM_MESHES):
+			node.add_to_group(ROOMED_GROUP)
 		if str(object.get("template", "")).contains("/terminal/"):
 			node.add_to_group(TERMINALS_GROUP)
 		if object.get("building", false):
@@ -466,6 +476,83 @@ static func _draw_distance(object: Dictionary) -> float:
 	if object.get("creature", false):
 		return 500.0
 	return 1200.0
+
+
+# What gate_far stops past its range (placed effects and creatures: a
+# CPUParticles3D simulates, and an AnimationPlayer plays, whether it's drawn
+# or not, and a planet's every town is placed), and the buildings whose
+# rooms it shades only near.
+const FAR_GATED_GROUP := &"swg_far_gated"
+const GATE_RANGE := &"swg_gate_range"  # m: its draw distance
+const GATED := &"swg_gated"            # gate_far hid it (and only then shows it again)
+const GATE_SLACK := 1.15               # past its draw distance by this share before it stops
+const GATE_SECONDS := 0.25
+const ROOMED_GROUP := &"swg_roomed"
+# A building's room meshes (NodePaths from it, on the template so its copies
+# have them): their sun shadow is the building's shell's own from outside,
+# so only a building near enough to be gone into casts theirs.
+const ROOM_MESHES := &"swg_room_meshes"
+const ROOMS_UNSHADOWED := &"swg_rooms_unshadowed"
+const ROOM_SHADOW_MARGIN := 60.0       # m past its rooms' reach
+static var _gate_wait := 0.0
+
+
+static func _mark_rooms(building: Node3D) -> void:
+	var outside: Node = null
+	if building.has_meta(SwgBuilding.EXTERIOR):
+		outside = building.get_node_or_null(building.get_meta(SwgBuilding.EXTERIOR))
+	var paths: Array[NodePath] = []
+	for found: Node in building.find_children("*_mesh", "MeshInstance3D", true, false) \
+			+ building.find_children("*_beyond", "MeshInstance3D", true, false):
+		if found != outside:
+			paths.append(building.get_path_to(found))
+	if not paths.is_empty() and building.has_meta(SwgBuilding.ROOMS_REACH):
+		building.set_meta(ROOM_MESHES, paths)
+
+
+# Each GATE_SECONDS (the session's, each frame): what FAR_GATED_GROUP holds
+# hidden and stopped past its draw distance from `eye`, and going again once
+# it's back in range; and a building's rooms casting the sun's shadow only
+# while `eye` is within ROOM_SHADOW_MARGIN m of their reach.
+# PerfSwitches.far_gate and room_shadow off: everything as placed.
+static func gate_far(tree: SceneTree, eye: Vector3, delta: float) -> void:
+	_gate_wait -= delta
+	if _gate_wait > 0.0:
+		return
+	_gate_wait = GATE_SECONDS
+	for found: Node in tree.get_nodes_in_group(FAR_GATED_GROUP):
+		var node := found as Node3D
+		if node == null:
+			continue
+		var reach := float(node.get_meta(GATE_RANGE, 350.0)) * GATE_SLACK
+		var keep := not PerfSwitches.far_gate or node.global_position.distance_squared_to(eye) <= reach * reach
+		var gated := node.has_meta(GATED)
+		if keep and gated:
+			node.remove_meta(GATED)
+			node.visible = true
+			node.process_mode = Node.PROCESS_MODE_INHERIT
+		elif not keep and not gated:
+			node.set_meta(GATED, true)
+			node.visible = false
+			node.process_mode = Node.PROCESS_MODE_DISABLED
+	for found: Node in tree.get_nodes_in_group(ROOMED_GROUP):
+		var building := found as Node3D
+		if building == null:
+			continue
+		var reach := float(building.get_meta(SwgBuilding.ROOMS_REACH, 30.0)) + ROOM_SHADOW_MARGIN
+		var cast := not PerfSwitches.room_shadow \
+				or building.global_position.distance_squared_to(eye) <= reach * reach
+		if cast != building.has_meta(ROOMS_UNSHADOWED):
+			continue  # (as it should be)
+		for path: NodePath in building.get_meta(ROOM_MESHES, []):
+			var mesh := building.get_node_or_null(path) as GeometryInstance3D
+			if mesh != null:
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast \
+						else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if cast:
+			building.remove_meta(ROOMS_UNSHADOWED)
+		else:
+			building.set_meta(ROOMS_UNSHADOWED, true)
 
 
 static func _set_draw_distance(model: Node, distance: float) -> void:

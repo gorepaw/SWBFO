@@ -42,6 +42,7 @@ const PlacementMode = preload("res://ui/placement_mode.gd")  # a deed being plac
 const DecorView = preload("res://rendering/decor_view.gd")  # decor in player structures (docs/HOUSING.md, Part 2)
 const DecorateMode = preload("res://ui/decorate_mode.gd")  # decorating one
 const SwgWater = preload("res://rendering/swg_water.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const NATIVES_TEAM := 2  # a battlefield's natives (core::natives_team)
 const Soldier = preload("res://rendering/soldier.gd")
@@ -678,6 +679,7 @@ func step_frame(delta: float) -> void:
 			_cloaked[cloaked_id] = true
 		_pose(_own, own, _client.get_entity_id())
 		_update_remotes(int(own["team"]))
+		_animate_people(delta)
 		var shown := {_client.get_entity_id(): {"position": own["position"], "yaw": float(own["yaw"]),
 				"pitch": float(own.get("pitch", 0.0)), "roll": float(own.get("roll", 0.0)),
 				"aim_yaw": float(own.get("roll_yaw", 0.0))}}
@@ -825,6 +827,9 @@ func step_frame(delta: float) -> void:
 	if _sky_dome != null:
 		_sky_dome.global_position = _camera.global_position
 	_weather.update(_camera.global_position, delta, _indoors)
+	# A town's far effects and creatures stopped, its far rooms shadowless
+	# (admin report 258).
+	SwgCity.gate_far(get_tree(), _camera.global_position, delta)
 	# (The time of day, the wet ground; a room's air, or a Battlefront map's
 	# rain shadow's, clear.)
 	Lighting.update(delta, _indoors or _weather.sheltered())
@@ -5698,3 +5703,151 @@ func _os_path(path: String) -> String:
 
 func _game_path(path: String) -> String:
 	return ProjectSettings.localize_path(path).trim_prefix("res://")
+
+
+# How often the townspeople and creatures we're sent are animated (admin
+# report 258: each one's AnimationPlayer ran every frame for everyone within
+# 240 m, behind us or 200 m off as much as in front of us): every frame
+# within ANIM_NEAR m or on screen within ANIM_STRIDES' first distance; every
+# second, third or fourth frame further off on screen; every
+# ANIM_OFF_SCREEN-th frame off it (from ANIM_NEAR out). Each catches up on
+# the time it missed, so none falls behind. The dead and the dying, and
+# soldiers (an AnimationTree, and their skeletons' modifiers), are left to
+# play every frame.
+# People past SHADOW_FAR m cast no sun shadow (again inside SHADOW_NEAR).
+const ANIM_NEAR := 12.0
+const ANIM_STRIDES := [[30.0, 1], [60.0, 2], [110.0, 3]]  # [m, frames]; ANIM_FAR_STRIDE past the last
+const ANIM_FAR_STRIDE := 4
+const ANIM_OFF_SCREEN := 8
+const ANIM_RETHINK := 4  # frames between looks at where each is (staggered)
+const SHADOW_FAR := 120.0
+const SHADOW_NEAR := 110.0
+const ANIM_LOD := &"anim_lod"        # a person's: [its AnimationPlayer, frames between advances]
+const ANIM_OWED := &"anim_owed"      # s it hasn't been advanced by
+const SHADOW_OFF := &"shadow_off"    # its meshes' shadows turned off here
+var _anim_frame := 0
+
+
+func _animate_people(delta: float) -> void:
+	if _camera == null or not is_instance_valid(_camera):
+		return
+	_anim_frame += 1
+	var eye := _camera.global_position
+	var forward := -_camera.global_basis.z
+	var aspect := 16.0 / 9.0
+	var view := get_viewport().get_visible_rect().size
+	if view.y > 0.0:
+		aspect = view.x / view.y
+	# Half the view's diagonal angle (the camera's fov is its height's).
+	var half_view := atan(tan(deg_to_rad(_camera.fov) * 0.5) * sqrt(1.0 + aspect * aspect))
+	for id: int in _remotes:
+		var person: Dictionary = _remotes[id]
+		var held: Variant = person.get(ANIM_LOD)
+		if posmod(_anim_frame + id, ANIM_RETHINK) == 0:
+			held = _rethink_anim(person, eye, forward, half_view)
+		elif held != null and not _anim_lod_allowed(person):
+			_end_anim_lod(person)
+			held = null
+		if held == null:
+			continue  # (playing every frame on its own)
+		var player: Variant = held[0]
+		if not is_instance_valid(player):
+			person.erase(ANIM_LOD)  # (its body's gone: a new one plays on its own)
+			continue
+		var stride := int(held[1])
+		var owed := float(person.get(ANIM_OWED, 0.0)) + delta
+		if stride <= 1 or posmod(_anim_frame + id, stride) == 0:
+			(player as AnimationPlayer).advance(owed)
+			owed = 0.0
+		person[ANIM_OWED] = owed
+
+
+# Whether a person may be animated less often: a townsperson's or a
+# creature's player while it stands (not lying dead: _lay_dead's).
+func _anim_lod_allowed(person: Dictionary) -> bool:
+	if person.get("soldier") != null:
+		return false
+	var player: Variant = person.get("player")
+	return PerfSwitches.people_anim and is_instance_valid(player) and player is AnimationPlayer \
+			and not person.has("dead_s")
+
+
+# Where a person is from the camera: its shadow (_shade_person), and how
+# often it's animated (on manual, ANIM_LOD), or not at all here (null).
+func _rethink_anim(person: Dictionary, eye: Vector3, forward: Vector3, half_view: float) -> Variant:
+	var model: Variant = person.get("model")
+	if not (model is Node3D) or not is_instance_valid(model):
+		return null
+	var body := model as Node3D
+	var top := maxf(float(person.get("top", 1.8)), 1.0)
+	var to := body.global_position + Vector3.UP * (top * 0.5) - eye
+	var distance := to.length()
+	_shade_person(person, body, distance)
+	if not _anim_lod_allowed(person):
+		if person.has(ANIM_LOD):
+			_end_anim_lod(person)
+		return null
+	var stride := 1
+	if distance > ANIM_NEAR:
+		var seen := forward.dot(to / distance) >= cos(minf(PI, half_view + atan2(top, distance)))
+		if not seen:
+			stride = ANIM_OFF_SCREEN
+		else:
+			stride = ANIM_FAR_STRIDE
+			for step: Array in ANIM_STRIDES:
+				if distance < float(step[0]):
+					stride = int(step[1])
+					break
+	var player := person.get("player") as AnimationPlayer
+	var held: Variant = person.get(ANIM_LOD)
+	if held != null and not is_same((held as Array)[0], player):
+		person.erase(ANIM_LOD)  # (a new body: its old one's on its way out)
+		held = null
+	if held == null:
+		player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		held = [player, stride]
+		person[ANIM_LOD] = held
+		person[ANIM_OWED] = 0.0
+	else:
+		(held as Array)[1] = stride
+	return held
+
+
+# Back to playing every frame on its own (the switch off, or it died).
+func _end_anim_lod(person: Dictionary) -> void:
+	var held: Array = person[ANIM_LOD]
+	person.erase(ANIM_LOD)
+	var player: Variant = held[0]
+	var owed := float(person.get(ANIM_OWED, 0.0))
+	person.erase(ANIM_OWED)
+	if is_instance_valid(player) and player is AnimationPlayer:
+		if owed > 0.0:
+			(player as AnimationPlayer).advance(owed)
+		(player as AnimationPlayer).callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+
+
+# A person's sun shadow off past SHADOW_FAR m (PerfSwitches.people_shadow),
+# on again inside SHADOW_NEAR. A ghost's meshes (set_ghost_look's, its own
+# shadow kept in their meta) are left to it.
+func _shade_person(person: Dictionary, body: Node3D, distance: float) -> void:
+	var off := bool(person.get(SHADOW_OFF, false))
+	var want := off
+	if not PerfSwitches.people_shadow:
+		want = false
+	elif off and distance < SHADOW_NEAR:
+		want = false
+	elif not off and distance > SHADOW_FAR:
+		want = true
+	if want == off:
+		return
+	person[SHADOW_OFF] = want
+	for found: Node in body.find_children("*", "GeometryInstance3D", true, false):
+		var mesh := found as GeometryInstance3D
+		if mesh.has_meta("ghost_shadow"):
+			continue
+		if want and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+			mesh.set_meta(SHADOW_OFF, true)
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif not want and mesh.has_meta(SHADOW_OFF):
+			mesh.remove_meta(SHADOW_OFF)
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON

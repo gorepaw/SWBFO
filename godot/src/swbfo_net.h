@@ -92,6 +92,10 @@ public:
     // life ("waiting", "alive" or "dead"), team (-1 outside a match),
     // loadout (index into the team's loadouts), kills, deaths, captures}.
     godot::Dictionary get_presented() const;
+    // get_presented, get_player_status, get_field and get_match built once
+    // a step (admin report 258: asked for dozens of times a frame) and
+    // handed out read-only till the next; off, each call builds its own.
+    void set_getter_cache(bool on);
     // Other characters: [{id, position, velocity, yaw, ..., health, alive, life, team, ...}].
     godot::Array get_remotes() const;
     // Projectiles in flight: others' bolts, and everyone's missiles and grenades:
@@ -490,6 +494,20 @@ private:
         godot::Array list;
     };
     mutable PlacesList vendors_list_, quest_npcs_list_, terminals_list_;
+    // The own-state getters' answers this step (set_getter_cache).
+    struct OwnCache {
+        uint64_t step = ~uint64_t(0);
+        const void* session = nullptr;
+        godot::Dictionary value;
+    };
+    mutable OwnCache presented_cache_, status_cache_, field_cache_, match_cache_;
+    uint64_t step_ = 0;  // what they say may have changed since: update(), set_input(), set_loadout()...
+    bool getter_cache_ = true;
+    godot::Dictionary from_cache(OwnCache& cache, godot::Dictionary (SwbfoClient::*build)() const) const;
+    godot::Dictionary build_presented() const;
+    godot::Dictionary build_player_status() const;
+    godot::Dictionary build_field() const;
+    godot::Dictionary build_match() const;
     core::Heightfield ground_;
     std::vector<std::pair<core::BuildingCollision, core::Placement>> buildings_;
     core::Loadout loadout_;
