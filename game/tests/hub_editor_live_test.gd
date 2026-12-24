@@ -142,7 +142,7 @@ func _frame(_delta: float):
 			var at: Vector3 = npc["position"]
 			if Vector2(at.x - _moved_to.x, at.z - _moved_to.z).length() > 0.05:
 				return false  # (the move on its way)
-			var text := FileAccess.get_file_as_string(FILE)
+			var text := FileAccess.get_file_as_string(FILE).replace("\r\n", "\n")  # (either line ending, as checked out)
 			if text.find("Position = 93.00 -5372.00\n") < 0 or text.find("Position = 96 -5372\n") >= 0:
 				_fail("the file doesn't say where he went:\n" + text.substr(text.find("Name = " + WHO) - 6, 200))
 				return true
