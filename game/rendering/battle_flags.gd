@@ -168,6 +168,17 @@ func _bf2_flag(side: String, carried: bool) -> Node3D:
 	return node
 
 
+# The flags' models (out of the tree, copied for each flag) go with this:
+# nodes left at exit crash the release build's shutdown
+# (rendering/model_templates.gd).
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for scene: Variant in _cache.values():
+			if scene != null and is_instance_valid(scene):
+				(scene as Node).free()
+		_cache.clear()
+
+
 func _load(name: String) -> Node3D:
 	if _cache.has(name):
 		return _cache[name]

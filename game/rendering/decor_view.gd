@@ -7,6 +7,7 @@
 extends RefCounted
 
 const SwgCity = preload("res://rendering/swg_city.gd")
+const ModelTemplates = preload("res://rendering/model_templates.gd")
 const EXPORT_DIR := "res://imported_assets/decor/"
 const DRAW_DISTANCE := 150.0  # as furniture in a town's rooms
 const PIECE := &"decor_piece"  # a drawn piece's meta: its id
@@ -93,7 +94,7 @@ static func _load(def_id: String) -> Dictionary:
 		holder.free()
 		return {"model": null, "transform": Transform3D.IDENTITY}
 	SwgCity._set_draw_distance(holder, DRAW_DISTANCE)
-	return {"model": holder, "transform": Transform3D.IDENTITY}
+	return {"model": ModelTemplates.keep(holder), "transform": Transform3D.IDENTITY}
 
 
 static func _building_of(world: Node3D, structure: String) -> Node3D:

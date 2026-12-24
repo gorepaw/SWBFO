@@ -9,6 +9,7 @@ const TERRAIN_SHADER = preload("res://rendering/bf2_terrain.gdshader")
 const SUNLIT_TERRAIN_SHADER = preload("res://rendering/bf2_terrain_sunlit.gdshader")
 const WATER_SHADER = preload("res://rendering/bf2_water.gdshader")
 const FOG_CLOUD_SHADER = preload("res://rendering/bf2_fog_cloud.gdshader")
+const ModelTemplates = preload("res://rendering/model_templates.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")
 const MAX_LAYERS := 8
 const LAYER_SIZE := 512
@@ -401,7 +402,7 @@ static func spawn_chunks(parent: Node, blast: Dictionary) -> void:
 	for c: Dictionary in chunks:
 		var file := dir.path_join(str(c["model"]))
 		if not _chunk_models.has(file):
-			_chunk_models[file] = _load_model(file)
+			_chunk_models[file] = ModelTemplates.keep(_load_model(file))
 		if _chunk_models[file] == null:
 			continue
 		var node := (_chunk_models[file] as Node3D).duplicate() as Node3D
@@ -477,7 +478,7 @@ static func spawn_vehicle_chunks(parent: Node, chunks: Array, xform: Transform3D
 	for c: Dictionary in chunks:
 		var file := str(c.get("model", ""))
 		if not _chunk_models.has(file):
-			_chunk_models[file] = _load_model(file) if file != "" else null
+			_chunk_models[file] = ModelTemplates.keep(_load_model(file)) if file != "" else null
 		if _chunk_models[file] == null:
 			continue
 		var template: Node3D = _chunk_models[file]

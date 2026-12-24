@@ -7,6 +7,8 @@
 # (field_effects.gd uses the effect's bulbs and sparkles instead).
 extends Node3D
 
+const ModelTemplates = preload("res://rendering/model_templates.gd")
+
 const DIR := "res://imported_assets/effects/swg_entertainer/"
 const BALL := "cef_entertainer_coloredlights_discoball.gltf"
 const BEAM := "pt_spot_beam.png"
@@ -47,7 +49,7 @@ static func hang(building: Node3D, model: String) -> void:
 		var state := GLTFState.new()
 		if document.append_from_file(ProjectSettings.globalize_path(DIR + BALL), state) != OK:
 			return
-		_ball = document.generate_scene(state) as Node3D
+		_ball = ModelTemplates.keep(document.generate_scene(state)) as Node3D
 		for mesh: MeshInstance3D in _ball.find_children("*", "MeshInstance3D", true, false):
 			# Its mirror tiles lit by the cantina's own lights would be dull:
 			# as bright as Galaxies drew the effect.

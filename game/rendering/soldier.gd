@@ -32,6 +32,7 @@ const SaberBlades = preload("res://rendering/saber_blades.gd")
 const MultiScanner = preload("res://rendering/multi_scanner.gd")
 const MeleeSounds = preload("res://audio/melee_sounds.gd")
 const BareHands = preload("res://rendering/bare_hands.gd")
+const ModelTemplates = preload("res://rendering/model_templates.gd")
 const PROPS_PATH := "res://items/held_props.ini"
 const IDLE := &"human_rifle_stand_idle_emote_full"
 const RUN := &"human_rifle_stand_runforward"
@@ -2227,7 +2228,7 @@ func _show_weapon(path: String) -> void:
 				var document := GLTFDocument.new()
 				var state := GLTFState.new()
 				if document.append_from_file(ProjectSettings.globalize_path(full), state) == OK:
-					_weapon_models[full] = document.generate_scene(state)
+					_weapon_models[full] = ModelTemplates.keep(document.generate_scene(state))
 		template = _weapon_models[full]
 	# Where it goes: where the model's own was, or (a body exported
 	# empty-handed: most of Battlefront's) the right hand's hold point.
@@ -2483,7 +2484,7 @@ static func _model_template(full: String) -> Node3D:
 			var document := GLTFDocument.new()
 			var state := GLTFState.new()
 			if document.append_from_file(ProjectSettings.globalize_path(full), state) == OK:
-				_weapon_models[full] = document.generate_scene(state)
+				_weapon_models[full] = ModelTemplates.keep(document.generate_scene(state))
 	return _weapon_models[full]
 
 

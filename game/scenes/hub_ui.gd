@@ -3276,6 +3276,8 @@ func _target_droid(client: Object) -> Node3D:
 			+ "_city/people/" + TARGET_MODEL + ".gltf"
 	if path != _target_model_tried:
 		_target_model_tried = path
+		if _target_model != null:
+			_target_model.free()
 		_target_model = null
 		var document := GLTFDocument.new()
 		var state := GLTFState.new()
@@ -3299,6 +3301,17 @@ func _target_droid(client: Object) -> Node3D:
 			anim.loop_mode = Animation.LOOP_LINEAR
 		player.play(clip)
 	return model
+
+# What this keeps out of the tree to copy (the practice droid, the quest
+# objects' looks) goes with it: nodes left at exit crash the release build's
+# shutdown (rendering/model_templates.gd).
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		if _target_model != null and is_instance_valid(_target_model):
+			_target_model.free()
+		for scene: Variant in _look_scenes.values():
+			if scene != null and is_instance_valid(scene):
+				(scene as Node).free()
 
 
 func _update_targets(client: Object, delta: float) -> void:
