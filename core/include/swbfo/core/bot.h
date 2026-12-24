@@ -358,7 +358,10 @@ private:
     // before lifting off, then flown along that line, held to it, not
     // speeding up until its nose is on it, out past the ship's box. False
     // once it's out (or not in its hangar). `field`: the battlefield whose
-    // landing regions the hangar's are (a city battle's: its fleet's).
+    // landing regions the hangar's are (a city battle's: its fleet's). A
+    // city battle's (bug report 264): back in its hangar, airborne under its
+    // roof, it goes out again from there; getting nowhere along its line
+    // for a while, it's hung (hung_), and false.
     bool leave_hangar(GameClient& client, const World& world, const Battlefield& field, const CapitalShip& own,
                       Vec3 out, double now);
     // Space Assault, flying a flyer: a boarder into the enemy's hangar and
@@ -493,6 +496,7 @@ private:
     double grounded_since_ = -1;  // flying over a battle: sat on the ground since (it takes off)
     double hover_since_ = -1;     // flying over a battle: inside a capital ship, near hover_from_ since
     Vec3 hover_from_;             // ... (stuck there long: out, on foot)
+    bool hung_ = false;           // ... and so: down to the deck, landed and out (bug report 264)
     double break_off_until_ = 0;  // flying over a battle: away from its last strafing run until then
     double avoid_until_ = 0;      // flying over a battle: round what's in its way until then, on
     float avoid_yaw_ = 0, avoid_pitch_ = 0;  // this heading

@@ -2848,6 +2848,227 @@ void test_city_boarder_leaves_ship() {
     run(0.5);
 }
 
+// Bug report 264: a bot pilot hung up in its own capital ship's hangar
+// comes down to the deck and gets out on foot, and one flown back into its
+// hangar goes out again; for each side's hangar. (Over Mos Espa, Republic,
+// Imperial and Separatist pilots hung under their hangars' roofs for up to
+// 12 minutes, their gunners with them: 219's way out pressed the use button
+// up there, and a pilot is let out only landed or just off the floor.)
+void test_city_hangar_bots_unhang() {
+    if (!space_maps()) {
+        std::printf("test_city_hangar_bots_unhang: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    for (VehicleClass& t : load_world_turrets("game/imported_assets/vehicles")) config.world_vehicles.push_back(std::move(t));
+    const auto class_named = [&](const std::string& name) -> const VehicleClass* {
+        for (const VehicleClass& c : config.world_vehicles) {
+            if (c.name == name) return &c;
+        }
+        return nullptr;
+    };
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.bleed = 0;
+    setup.abandon_after = 1e9;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    const std::vector<CityShip> lifted = ships;
+    GameServer server{server_link, world, config, &store};
+    double now = 0;
+    const auto tick = [&](GameClient* c, Bot* bot) {
+        server.update(now);
+        if (c != nullptr && bot != nullptr) bot->update(*c, world, now);
+        if (c != nullptr) c->update(now);
+        now += 1.0 / 30.0;
+    };
+    const auto run = [&](GameClient* c, double seconds) {
+        for (const double end = now + seconds; now < end;) tick(c, nullptr);
+    };
+    run(nullptr, 1.0);
+    server.start_city_battle(setup, std::move(ships));
+    run(nullptr, 1.5);
+    const auto at_spot = [&](const CityVehicleSpawn& l) -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (!v.alive || v.owner != 0 || v.driver != 0 || size_t(v.vehicle) >= config.world_vehicles.size()) continue;
+            if (config.world_vehicles[v.vehicle].name != l.cls) continue;
+            if (std::hypot(v.position.x - l.position.x, v.position.z - l.position.z) < 1.0) return v;
+        }
+        return std::nullopt;
+    };
+    Battlefield patch;
+    patch.min_x = patch.min_z = -20;
+    patch.max_x = patch.max_z = 20;
+    const auto grid = std::make_shared<const NavGrid>(world, patch);
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> pilots;
+    uint32_t next_address = 10;
+    int tried = 0;
+    // A pilot of `ship`'s side in the loaner `l`, as a bot that walked up to it.
+    const auto board = [&](const CityShip& ship, const CityVehicleSpawn& l) -> GameClient* {
+        ++tried;
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{next_address++, 1}));
+        ClientConfig cc{.server = server_at, .name = std::format("Hung {}", char('a' + tried))};
+        cc.world_vehicles = config.world_vehicles;
+        cc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+            if (id == "space_yavin") return yavin;
+            if (id == "space_kashyyyk") return kashyyyk;
+            return std::nullopt;
+        };
+        pilots.push_back(std::make_unique<GameClient>(*links.back(), world, cc));
+        GameClient& pilot = *pilots.back();
+        run(&pilot, 1.0);
+        pilot.service(net::ServiceRequest::battle_side, "", ship.side, 0);
+        run(&pilot, 0.5);
+        pilot.request_spawn(0, city_hangar_spawn);
+        run(&pilot, 0.5);
+        const auto loaner = at_spot(l);
+        const VehicleClass* cls = class_named(l.cls);
+        CHECK(loaner.has_value() && cls != nullptr);
+        if (!loaner || cls == nullptr || !server.alive(pilot.entity_id())) return nullptr;
+        const Vec3 beside = vehicle_to_world(loaner->position, loaner->yaw, {cls->bounds_max.x + 0.8, 0, 0});
+        MoveState s = *server.state_of(pilot.entity_id());
+        s.position = {beside.x, l.position.y + 0.1, beside.z};
+        s.velocity = {};
+        server.set_state(pilot.entity_id(), s);
+        run(&pilot, 0.5);
+        GameClient::Controls in;
+        in.use = true;
+        pilot.set_input(in);
+        run(&pilot, 1.0 / 30.0);
+        pilot.set_input({});
+        run(&pilot, 0.5);
+        const auto state = server.state_of(pilot.entity_id());
+        CHECK(state && state->vehicle >= 0);
+        return state && state->vehicle >= 0 ? &pilot : nullptr;
+    };
+    for (const CityShip& ship : lifted) {
+        if (ship.loaners.size() < 2) continue;
+        const VehicleClass* cls = class_named(ship.loaners[0].cls);
+        if (cls == nullptr) continue;
+        // Its hangar's roof over the first loaner's spot, and the deck there.
+        const CityVehicleSpawn& l = ship.loaners[0];
+        const double deck = l.position.y;
+        const Vec3 from{l.position.x, deck + 1.0, l.position.z};
+        const auto roof = world.raycast_hit(from, from + Vec3{0, 80, 0}, blocks_vehicles);
+        CHECK(roof.has_value());
+        if (!roof) continue;
+        const double roof_y = from.y + 80 * roof->t;
+
+        // Hung: held up under the roof 12 s (as stuck there), then let go.
+        // Down to the deck, landed and out on foot, in its own hangar.
+        if (GameClient* pilot = board(ship, l)) {
+            Bot bot(2000 + uint64_t(tried));
+            bot.set_navigation(grid);
+            const uint32_t id = pilot->entity_id();
+            const Vec3 pin{l.position.x, roof_y - std::max(2.0, cls->height() + 1.0), l.position.z};
+            for (const double end = now + 12; now < end;) {
+                MoveState s = *server.state_of(id);
+                if (s.vehicle < 0) break;
+                s.position = pin;
+                s.velocity = {};
+                s.grounded = false;
+                s.pitch = 0;
+                server.set_state(id, s);
+                tick(pilot, &bot);
+            }
+            const double start = now;
+            while (now - start < 30 && server.alive(id) && server.state_of(id)->vehicle >= 0) tick(pilot, &bot);
+            const MoveState s = *server.state_of(id);
+            std::printf("  hung bots: side %d's %s %s after %.1f s (at %.0f %.0f %.0f, %.1f m over the deck)\n", ship.side,
+                        l.cls.c_str(), s.vehicle < 0 ? "landed and got out" : "still in it", now - start, s.position.x,
+                        s.position.y, s.position.z, s.position.y - deck);
+            CHECK(server.alive(id));
+            CHECK(s.vehicle < 0);
+            CHECK(std::abs(s.position.y - deck) < 3.0);
+            CHECK(ship.ship.contains(s.position));
+            pilot->disconnect();
+            run(nullptr, 0.5);
+        }
+
+        // Out, then flown back into its hangar (8 m over the deck, headed in):
+        // out again (or, hung, down and out on foot), not left flying round
+        // inside it.
+        const CityVehicleSpawn& l2 = ship.loaners[1];
+        const VehicleClass* cls2 = class_named(l2.cls);
+        if (cls2 == nullptr) continue;
+        if (GameClient* pilot = board(ship, l2)) {
+            Bot bot(3000 + uint64_t(tried));
+            bot.set_navigation(grid);
+            const uint32_t id = pilot->entity_id();
+            const auto flying = [&]() { return server.alive(id) && server.state_of(id)->vehicle >= 0; };
+            const auto settled = [&](double seconds) {
+                // Out of the ship's box (and kept out 2 s), or on foot.
+                double out_since = -1;
+                for (const double end = now + seconds; now < end;) {
+                    tick(pilot, &bot);
+                    if (!flying()) return true;
+                    if (ship.ship.contains(server.state_of(id)->position)) {
+                        out_since = -1;
+                    } else if (out_since < 0) {
+                        out_since = now;
+                    } else if (now - out_since > 2) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            CHECK(settled(40) && flying());
+            // Over the hangar's middle (its landing region's: open deck),
+            // headed along the hull, across the way out (headed straight in,
+            // a fighter met the back wall head on before it could turn).
+            const Vec3 out = city_hangar_out(ship.ship, setup.center);
+            const Vec3 mid = ship.ship.at;
+            const double mid_deck = world.ground_at(mid.x, mid.z, mid.y, 0.0).height;
+            MoveState s = *server.state_of(id);
+            s.position = {mid.x, mid_deck + 8.0, mid.z};
+            s.yaw = float(std::atan2(out.z, -out.x));  // (along the hull: square to the way out)
+            s.pitch = 0;
+            s.grounded = false;
+            // (Its speed kept to a third and more: a flyer that loses more
+            // than that at a stroke was stopped dead, and the server hurts it
+            // for the stop; a TIE bomber's boost's worth killed it.)
+            const double speed = std::max(0.35 * s.velocity.length(), cls2->min_speed);
+            s.velocity = Vec3{-std::sin(double(s.yaw)), 0, -std::cos(double(s.yaw))} * speed;
+            server.set_state(id, s);
+            const double start = now;
+            const bool done = settled(40);
+            const MoveState e = *server.state_of(id);
+            std::printf("  hung bots: side %d's %s flown back in: %s after %.1f s (at %.0f %.0f %.0f)\n", ship.side,
+                        l2.cls.c_str(),
+                        !server.alive(id) ? "died"
+                        : !done           ? "still inside"
+                        : e.vehicle >= 0  ? "out again"
+                                          : "landed and got out",
+                        now - start, e.position.x, e.position.y, e.position.z);
+            CHECK(done);
+            CHECK(server.alive(id));
+            pilot->disconnect();
+            run(nullptr, 0.5);
+        }
+    }
+    CHECK(tried == 8);
+    server.end_city_battle();
+    run(nullptr, 0.5);
+}
+
 // Bug report 87: the health and ammo droids aboard a city battle's capital
 // ships resupply whoever stands by them, any side's, as in a queued battle.
 void test_city_ship_droids() {
@@ -4175,6 +4396,7 @@ int main() {
     test_city_hangar_loaners();
     test_city_hangar_bots_take_off();
     test_city_boarder_leaves_ship();
+    test_city_hangar_bots_unhang();
     test_city_ship_droids();
     test_city_ship_doors();
     test_knocked_out_ship_goes();

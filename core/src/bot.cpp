@@ -197,6 +197,13 @@ Vec3 battle_middle(const Battlefield& field) {
 // goes back to spawn on the ground (proposal; a walk to a pad takes 10-20 s).
 constexpr double hangar_patience = 45;
 
+// A flyer up in a capital ship that's got no further than this from where it
+// was for this long is hung there (bug reports 219 and 264: under a hangar's
+// roof, against its walls): it comes down to the deck, lands and gets out.
+// A flyer never hangs still in one on purpose.
+constexpr double ship_hang_reach = 8;      // m
+constexpr double ship_hang_patience = 10;  // s
+
 // A city battle's (docs/CITY_BATTLES.md, Part 5): how near a free vehicle of
 // its side a bot in a fight goes for it, m (ASSUMPTION).
 constexpr double city_vehicle_reach_fighting = 15;
@@ -1730,6 +1737,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         leap_off_ = false;
         launch_dir_ = {};
         launch_done_ = false;
+        hung_ = false;
         cover_.reset();
         retreat_until_ = 0;
         pickup_ = 0;
@@ -1766,6 +1774,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
     // Theed's walls jumping.
     if (in_city && !planner_ && (!navigation_ || navigation_ == own_grid_)) own_city_grid(client, world);
     if (in_city && !city_pilot_chosen_) choose_city_pilot(client, false);  // (its first life)
+    if (client.predicted().vehicle < 0) hung_ = false;  // (on foot: its next flight a new one)
     if ((in_match || in_city) && client.predicted().vehicle >= 0) {
         ride(client, world, now);  // (a city battle's vehicles too: docs/CITY_BATTLES.md, Part 4)
         return;
@@ -2835,7 +2844,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         leave = undriven_since_ >= 0 && now - undriven_since_ > 20;
     } else if (cls.kind == VehicleKind::flyer && !in_city && orbital(field) && orbital_flight(client, world, now)) {
         return;  // (Orbital Assault: out of its hangar, boarding, or at the enemy's systems; controls set)
-    } else if (cls.kind == VehicleKind::flyer && in_city && city_fleet != nullptr && city_home != nullptr &&
+    } else if (cls.kind == VehicleKind::flyer && in_city && city_fleet != nullptr && city_home != nullptr && !hung_ &&
                leave_hangar(client, world, city_fleet->field(), *city_home,
                             city_hangar_out(*city_home, client.city_battle()->center), now)) {
         // (A city battle's: out of its own capital ship's hangar first, as
@@ -2870,24 +2879,47 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         const Vec3 flat_right{-flat_fwd.z, 0, flat_fwd.x};
         const double span = cls.radius();  // half its width: a gunship's wings caught what its middle missed
         // Up in a capital ship and getting nowhere there (against its walls
-        // or ceiling) for a while: out, on foot, for another ship or the
-        // fight aboard (bug report 219: TIEs hung under a hangar's ceiling
-        // for minutes). A flyer never hangs still in one on purpose.
-        constexpr double hover_patience = 10;  // s
+        // or ceiling) for a while: hung, out, on foot, for another ship or
+        // the fight aboard (bug report 219: TIEs hung under a hangar's
+        // ceiling for minutes).
         if (!in_ship || me.grounded) {
             hover_since_ = -1;
-        } else if (hover_since_ < 0 || (me.position - hover_from_).length() > 8) {
+        } else if (hover_since_ < 0 || (me.position - hover_from_).length() > ship_hang_reach) {
             hover_since_ = now;
             hover_from_ = me.position;
         }
+        if (hover_since_ >= 0 && now - hover_since_ > ship_hang_patience) hung_ = true;
+        if (!in_ship && !me.grounded) hung_ = false;  // (out of the ship after all: flying on)
         if (me.grounded) {
             if (grounded_since_ < 0) grounded_since_ = now;
             break_off_until_ = 0;
-            controls.jump = true;  // taking off: it lifts straight up, then away
-            controls.forward = 1;
-            leave = now - grounded_since_ > 8;  // it won't lift: out, to fight on foot
-        } else if (hover_since_ >= 0 && now - hover_since_ > hover_patience) {
-            leave = true;
+            if (hung_) {
+                leave = true;  // (down from where it hung: out, on foot)
+            } else {
+                controls.jump = true;  // taking off: it lifts straight up, then away
+                controls.forward = 1;
+                leave = now - grounded_since_ > 8;  // it won't lift: out, to fight on foot
+            }
+        } else if (hung_) {
+            // Down to the deck first, then out (bug report 264): a pilot gets
+            // out landed or just off the floor, never up in the air (the
+            // server's "Land to get out"), so the use button alone, up under
+            // a hangar's roof, did nothing, and Republic, Imperial and
+            // Separatist pilots hung under theirs over Mos Espa for up to 12
+            // minutes, their gunners with them. Throttled back and nose down,
+            // headed for the hangar's middle (open deck) until near it, then
+            // landing (as the crouch button: down, slowing, near enough over
+            // the floor, simulate_flyer); out once low enough to be let out.
+            const CapitalShip* ship = capital_ship(ships_field, ship_at(ships_field, me.position));
+            const double floor = world.ground_at(me.position.x, me.position.z, me.position.y + 0.5, 1.5).height;
+            const double up = me.position.y - floor;
+            Vec3 to = ship != nullptr ? ship->at - me.position : Vec3{};
+            to.y = 0;
+            controls.yaw = to.length() > 15 ? float(yaw_toward(to)) : me.yaw;
+            controls.forward = -1;
+            controls.crouch = up <= cls.takeoff_height + 12.0;
+            controls.pitch = controls.crouch ? 0.0 : -0.9;
+            leave = up <= cls.takeoff_height + 2.0;
         } else {
             grounded_since_ = -1;
             const GameClient::Remote* prey = nullptr;
@@ -3362,6 +3394,17 @@ bool Bot::leave_hangar(GameClient& client, const World& world, const Battlefield
     if (me.vehicle < 0 || size_t(me.vehicle) >= classes.size()) return false;
     const VehicleClass& cls = classes[size_t(me.vehicle)];
     if (me.grounded) launch_done_ = false;  // (on a pad: a new way out)
+    // A city battle's, back in its hangar, airborne under its roof (its
+    // line's 30 s up short of the mouth, or flown back in after someone):
+    // out again, by a way from where it is (bug report 264). Flown as over
+    // the town in there, it climbed for its clearance into the roof and
+    // hung there.
+    const bool city = !client.config().battlefield && client.city_battle().has_value();
+    if (city && launch_done_ && !me.grounded && own.contains(me.position) && field.in_landing_region(me.position) &&
+        world.raycast_hit(me.position, me.position + Vec3{0, 60, 0}, blocks_vehicles)) {
+        launch_done_ = false;
+        launch_dir_ = {};
+    }
     if (launch_done_) return false;
     const bool lifting = !me.grounded && me.velocity.y > 0 && std::hypot(me.velocity.x, me.velocity.z) < 0.01;
     if (me.grounded && launch_dir_.length() > 0.5 && (me.position - launch_from_).length() > 30) {
@@ -3391,6 +3434,7 @@ bool Bot::leave_hangar(GameClient& client, const World& world, const Battlefield
         // the hangar's side), then up.
         const double off = std::abs(wrap_angle(yaw_toward(launch_dir_) - double(me.yaw)));
         controls.jump = me.grounded && (off < 0.06 || now - launch_since_ > 6);
+        hover_since_ = -1;  // (on the pad and lifting: not hanging)
         client.set_input(controls);
         return true;
     }
@@ -3398,6 +3442,18 @@ bool Bot::leave_hangar(GameClient& client, const World& world, const Battlefield
     if (along > launch_end_ || now - launch_since_ > 30) {
         launch_done_ = true;
         return false;
+    }
+    // A city battle's, getting nowhere along it (into the roof, a wall, a
+    // ship parked in the way): hung, brought down and out by ride (bug
+    // report 264).
+    if (city) {
+        if (hover_since_ < 0 || (me.position - hover_from_).length() > ship_hang_reach) {
+            hover_since_ = now;
+            hover_from_ = me.position;
+        } else if (now - hover_since_ > ship_hang_patience) {
+            hung_ = true;
+            return false;
+        }
     }
     // Held to the line: toward a point on it ahead, not speeding up until
     // its nose is on that. (Not throttled back: low, slow and throttled back
