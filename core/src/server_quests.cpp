@@ -296,7 +296,8 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             client.credits += def->reward.credits;
             client.experience += def->reward.experience;
             const XpSource xp_from(*this, "quest");
-            route_xp(client, def->reward.experience, false, def->level);  // (the level gap, 4.2)
+            // (The level gap, 4.2; what they got is what the line below quotes: bug report 226.)
+            const int64_t xp_paid = route_xp(client, def->reward.experience, false, def->level);
             client.faction_points += int64_t(std::llround(double(def->reward.faction_points) * client.stats.faction_gain));
             save_economy(client);
             {
@@ -395,7 +396,7 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             }
             std::string reward;
             if (def->reward.credits > 0) reward += std::format(" +{} Cr", def->reward.credits);
-            if (def->reward.experience > 0) reward += std::format(" +{} XP", def->reward.experience);
+            if (xp_paid > 0) reward += std::format(" +{} XP", xp_paid);
             if (def->reward.faction_points > 0) reward += std::format(" +{} FP", def->reward.faction_points);
             for (const std::string& item : given) reward += ", " + item_name(item);
             for (const std::string& item : chosen) reward += ", " + item_name(item);

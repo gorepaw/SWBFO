@@ -1423,8 +1423,11 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         const int64_t xp_each = xp > 0 ? std::max<int64_t>(1, xp / shares) : 0;
         // (Its level for the level-gap rule: docs/XP_BALANCE.md 4.2.)
         const int foe_level = population_->mob_level(npc_entity);
+        // What each was paid, level gap and all: the notice quotes that, not
+        // the kill's (bug report 226).
+        std::map<uint32_t, int64_t> xp_paid;
         for (const uint32_t member : party) {
-            server_.award_xp(member, xp_each, {}, foe_level);
+            xp_paid[member] = server_.award_xp(member, xp_each, {}, foe_level);
         }
         // Toward their companions' Mks (docs/COMPANIONS.md, 1): each member's
         // out, in full; a boss's more, a dungeon's most.
@@ -1506,10 +1509,11 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
                                   : killer ? std::format("Defeated {}", info->name)
                                            : std::format("{} defeated {}", killer_name, info->name);
                 const int64_t credits = killer ? killer_credits : credits_each;
-                if (xp_each > 0 && credits > 0) {
-                    msg += std::format(" (+{} XP, +{} Cr)", xp_each, credits);
-                } else if (xp_each > 0) {
-                    msg += std::format(" (+{} XP)", xp_each);
+                const int64_t paid = xp_paid[member];
+                if (paid > 0 && credits > 0) {
+                    msg += std::format(" (+{} XP, +{} Cr)", paid, credits);
+                } else if (paid > 0) {
+                    msg += std::format(" (+{} XP)", paid);
                 } else if (credits > 0) {
                     msg += std::format(" (+{} Cr)", credits);
                 }

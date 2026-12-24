@@ -1755,6 +1755,7 @@ void test_server_professions() {
     specialists.load(root / "game" / "professions" / "specialists.ini");
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
+    int64_t reported_extra = 0;  // Carbines experience the kill-report check (bug report 226) adds
     {
         SqliteCharacterStore store(db_path);
         net::LoopbackHub links;
@@ -1939,6 +1940,20 @@ void test_server_professions() {
         server.apply_match_inspiration("Trainee", "");
         run(0.3);
 
+        // What a kill reports is what it paid (bug report 226): a level-1 foe
+        // for a Carbines 7 is 90% (the level gap), not the kill's 1000.
+        {
+            CHECK(mine && book.level_for(profession_xp(*mine, "carbines")) == 7);
+            const int64_t paid_full = server.award_xp(me, 100, "carbines", 6);  // within 5 levels: in full
+            const int64_t paid_low = server.award_xp(me, 1000, "carbines", 1);
+            run(0.2);
+            CHECK(paid_full == 100);
+            CHECK(paid_low == level_gap_xp(1000, 7, 1) && paid_low == 900);
+            CHECK(server.award_xp(me, 1000, "carbines", 0) == 1000);  // no level: in full
+            reported_extra = paid_full + paid_low + 1000;
+            CHECK(mine && profession_xp(*mine, "carbines") == 4670 + reported_extra);
+        }
+
         // A killing blow counts only the health it took, not its overkill (a
         // level-90 brute's, so its cap of 1,008 is no limit for a level-1's health).
         {
@@ -1962,7 +1977,7 @@ void test_server_professions() {
         const auto saved = store.find_by_name("Trainee");
         CHECK(saved.has_value());
         const auto progress = saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{};
-        CHECK(profession_xp(progress, "carbines") == 4670);
+        CHECK(profession_xp(progress, "carbines") == 4670 + reported_extra);
         CHECK(saved && store.get_extra(saved->id, "perks:carbines") == "carbines_burst_control");
         CHECK(saved && store.get_extra(saved->id, "paid_perks:carbines") == "carbines_burst_control");
         CHECK(profession_xp(progress, "pistols") == 872);
@@ -1976,14 +1991,14 @@ void test_server_professions() {
         GameServer server(srv_link, world, config, &store);
         server.award_profession_xp("Trainee", {{"carbines", 200}, {"bounty_hunter", 792}}, 240);
         const auto later = saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{};
-        CHECK(profession_xp(later, "carbines") == 4990);  // + 200 + 120: away too
+        CHECK(profession_xp(later, "carbines") == 4990 + reported_extra);  // + 200 + 120: away too
         CHECK(profession_xp(later, "bounty_hunter") == 0);  // no licence: none, as here (bug report 76)
         CHECK(profession_xp(later, "rifles") == 0);
         CHECK(profession_xp(later, "unarmored") >= 393);  // 262 + 120 (+ the killing blow's above)
         // A battle's while away, as given.
         CHECK(server.award_profession_xp("Trainee", {{"carbines", 25}}, 0, true) == 25);
         CHECK(profession_xp(saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{}, "carbines") ==
-              5015);
+              5015 + reported_extra);
     }
     std::filesystem::remove(db_path);
 }

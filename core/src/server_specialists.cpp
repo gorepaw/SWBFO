@@ -597,8 +597,8 @@ void GameServer::award_companion_battle(const std::string& name, uint64_t record
     }
 }
 
-void GameServer::earn_specialist_xp(Client& client, const std::string& profession, int64_t xp, int content_level) {
-    if (xp > 0) earn_profession_xp(client, profession, xp, false, content_level);
+int64_t GameServer::earn_specialist_xp(Client& client, const std::string& profession, int64_t xp, int content_level) {
+    return xp > 0 ? earn_profession_xp(client, profession, xp, false, content_level) : 0;
 }
 
 // Effective use (docs/XP_BALANCE.md 4.5): `units` level-appropriate kills (u)
@@ -5240,13 +5240,15 @@ void GameServer::pay_job(Client& client, Job& j) {
         // loadout's professions (a quest's way).
         earn_faction_standing(client, j.item, faction_mission_points * std::max(1, j.tier));
         client.experience += xp;
-        route_xp(client, xp, false, j.quest.level);  // (half each to weapon and armor, 4.4)
+        // (Half each to weapon and armor, 4.4; the line quotes what they got: bug report 226.)
+        const int64_t got = route_xp(client, xp, false, j.quest.level);
         save_economy(client);
-        paid += std::format(", +{} XP, {} standing", xp, j.item == "imperial" ? "Imperial" : "Rebel");
+        if (got > 0) paid += std::format(", +{} XP", got);
+        paid += std::format(", {} standing", j.item == "imperial" ? "Imperial" : "Rebel");
     } else {
-        earn_specialist_xp(client, j.profession, xp, gap_level);
+        const int64_t got = earn_specialist_xp(client, j.profession, xp, gap_level);
         const ProfessionDef* def = config_.professions ? config_.professions->find(j.profession) : nullptr;
-        paid += std::format(", +{} {} XP", xp, def ? def->name : j.profession);
+        if (got > 0) paid += std::format(", +{} {} XP", got, def ? def->name : j.profession);
     }
     for (const TownArea& town : towns_) {
         if (town.id == j.town) earn_town_reputation(client, town, job_town_reputation);

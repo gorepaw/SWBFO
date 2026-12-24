@@ -797,8 +797,11 @@ public:
     uint32_t taunted_by(uint32_t npc_entity) const;
     // `profession`: the one it's for (an assist's, KillAssist::profession);
     // empty, the weapon held now (credit_profession). `content_level`: the
-    // foe's (the level-gap rule, level_gap_xp; 0 none).
-    void award_xp(uint32_t entity, int64_t xp, const std::string& profession = {}, int content_level = 0);
+    // foe's (the level-gap rule, level_gap_xp; 0 none). Returns what the kill's
+    // profession was actually paid (the level gap, perks and Studious in;
+    // the weapon's, or a routed kill's total; 0 if none): the number a kill
+    // notice quotes (bug report 226), the one the floating text shows.
+    int64_t award_xp(uint32_t entity, int64_t xp, const std::string& profession = {}, int content_level = 0);
     // docs/COMPANIONS.md, 1: a kill toward the Mks of the companions `entity`
     // has out (an enemy of `enemy_level`; `weight` 1, or a boss's units).
     void award_companion_kill(uint32_t entity, int enemy_level, double weight = 1);
@@ -2527,7 +2530,8 @@ private:
     // telling them of a Mk reached.
     void companion_progress(Client& client, CompanionRecord& record, double units);
     // (`content_level`: what it was for's, the level gap's: docs/XP_BALANCE.md 4.2.)
-    void earn_specialist_xp(Client& client, const std::string& profession, int64_t xp, int content_level = 0);
+    // (Returns what it was paid, after the gap and perks; 0 if none.)
+    int64_t earn_specialist_xp(Client& client, const std::string& profession, int64_t xp, int content_level = 0);
     // Effective use (docs/XP_BALANCE.md 4.5, server_specialists.cpp): `units`
     // u at `level` (the Force's half); healing's units; whether an ability may
     // pay for a target again; an enemy in a fight; the nearest enemy; and the

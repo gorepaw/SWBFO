@@ -955,17 +955,18 @@ void GameServer::npc_melee(uint32_t attacker_entity, uint32_t victim_entity, dou
     }
 }
 
-void GameServer::award_xp(uint32_t entity, int64_t xp, const std::string& profession, int content_level) {
+int64_t GameServer::award_xp(uint32_t entity, int64_t xp, const std::string& profession, int content_level) {
     Client* client = find(entity);
-    if (!client || xp <= 0) return;
+    if (!client || xp <= 0) return 0;
     const XpSource xp_from(*this, "kill");
     client->experience += xp;
+    int64_t paid = 0;
     if (const std::string held = profession.empty() ? credit_profession(*client) : profession; !held.empty()) {
         // (A Tactician's kill 125%, for the wait between throws: 4.5.)
-        earn_profession_xp(*client, held, held == "tactician" ? xp * 5 / 4 : xp, false, content_level);
+        paid = earn_profession_xp(*client, held, held == "tactician" ? xp * 5 / 4 : xp, false, content_level);
         companion_share_xp(*client, held, xp, content_level);  // (bug report 129)
     } else {
-        route_xp(*client, xp, false, content_level);
+        paid = route_xp(*client, xp, false, content_level);
     }
     if (store_ != nullptr && client->character != 0) {
         try {
@@ -974,6 +975,7 @@ void GameServer::award_xp(uint32_t entity, int64_t xp, const std::string& profes
         } catch (const std::exception&) {
         }
     }
+    return paid;
 }
 
 void GameServer::steer_npc(uint32_t entity, const MoveInput& input) {
