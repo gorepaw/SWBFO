@@ -83,6 +83,12 @@ struct QuestStep {
     // An event step's narrowing (Detail): only the event with this detail
     // counts ("learn" + "pistols": a Pistols perk). Empty: any.
     std::string detail;
+    // An event step done at places (EachPlace = yes: "read two of the
+    // city's data terminals"): each place counts once, and its progress is
+    // a mask of the places done (as a use step's objects), so the waypoint
+    // goes to the nearest not done yet (bug report 239). The server says
+    // which place an event was at (GameServer::event_place_at).
+    bool each_place = false;
     std::string npc;
     int count = 1;
     std::optional<Vec3> where;  // game space (y unused)
@@ -623,8 +629,11 @@ public:
     // An event (`name`, with `detail`: what it was about, tags comma-separated,
     // as "pistols,weaponsmith,wp_pistol_d18"): a step naming it counts if its
     // Detail is empty or one of the tags.
+    // An EachPlace step counts it only where `place_of` says it happened
+    // (an index among the step's places; -1: at none of them), once a place.
     QuestEffects on_event(std::vector<QuestProgress>& journal, std::string_view name,
-                          std::string_view detail = {}) const;
+                          std::string_view detail = {},
+                          const std::function<int(const QuestStep&)>& place_of = {}) const;
     // Quests in an instance's steps (after a step with an Instance, before
     // its escape: an event "escape" step done) go back to that step, to be
     // sent in again: the player left the instance without escaping (time
@@ -736,6 +745,9 @@ public:
     // and whether it has used object `index`.
     static int objects_used(int count);
     static bool object_used(int count, int index);
+    // How much of `step` a progress count has done: the objects, people or
+    // places (a mask: a use, an emote, an EachPlace event step), else the count.
+    static int step_done(const QuestStep& step, int count);
 
 private:
     const QuestDef* mission(std::string_view id) const;

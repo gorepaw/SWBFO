@@ -584,6 +584,11 @@ public:
     void set_quartermasters(std::vector<net::Quartermaster> quartermasters);
     // Open-world vendors (junk dealers, gear/supplies vendors) in a hub.
     void set_vendors(std::vector<net::Vendor> vendors);
+    // All the places that do an event step with no Position or Npc, in a
+    // fixed order (an EachPlace step's mask indexes them: bug report 239),
+    // and the one a player at `at` is at (-1: none).
+    std::vector<Vec3> event_places(const QuestStep& step) const;
+    int event_place_at(const QuestStep& step, Vec3 at) const;
     // The placement editor (docs/HUB_EDITOR.md): the hub's answer to a
     // HubEditRequest (none set: editing is off here). Only an admin on a
     // server without accounts, joined from this machine, reaches it.
@@ -2170,7 +2175,8 @@ private:
     // Where an event step with no Position or Npc is done: the nearest place
     // that does it (a junk dealer for "sell", a trainer of its profession for
     // "learn", a bank for "bank", ...); none for one done anywhere ("equip").
-    std::optional<Vec3> event_place(const QuestStep& step, Vec3 from) const;
+    // Not one of the places in `done` (an EachPlace step's mask: bug report 239).
+    std::optional<Vec3> event_place(const QuestStep& step, Vec3 from, int done = 0) const;
     // Service points (server_services.cpp): trainers, the bank, clinics and cloning terminals.
     void handle_service_request(Client& client, const net::ServiceRequest& request);
     // Sabacc at the casinos' tables (server_sabacc.cpp): a player's moves

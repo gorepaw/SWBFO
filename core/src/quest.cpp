@@ -490,6 +490,12 @@ void QuestBook::load(const std::filesystem::path& path) {
                 step.win = same_ci(win, "yes") || same_ci(win, "true") || win == "1";
                 step.skip_to = s.get("SkipTo").value_or("");
             }
+            if (step.kind == QuestStepKind::event) {
+                // EachPlace = yes: each of its places counts once (bug report 239).
+                const std::string each = s.get("EachPlace").value_or("no");
+                step.each_place = same_ci(each, "yes") || same_ci(each, "true") || each == "1";
+                need(!step.each_place || step.count <= 31, "a Count of at most 31 with EachPlace");
+            }
             if (step.kind == QuestStepKind::talk_to || step.kind == QuestStepKind::deliver) {
                 step.gives = s.get("Gives").value_or("");  // handed over by them, the step done
             }
@@ -1451,6 +1457,12 @@ bool QuestBook::object_used(int count, int index) {
     return index >= 0 && index < 32 && (uint32_t(count) >> index & 1u) != 0;
 }
 
+int QuestBook::step_done(const QuestStep& step, int count) {
+    const bool mask = step.kind == QuestStepKind::use || step.kind == QuestStepKind::emote ||
+                      (step.kind == QuestStepKind::event && step.each_place);
+    return mask ? objects_used(count) : count;
+}
+
 bool QuestBook::matches(const QuestStep& step, const KillTags& tags, Vec3 at) {
     return step.kind == QuestStepKind::kill && target_matches(step.target, tags) && in_area(step, tags, at);
 }
@@ -1740,7 +1752,8 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
 }
 
 QuestEffects QuestBook::on_event(std::vector<QuestProgress>& journal, std::string_view name,
-                                 std::string_view detail) const {
+                                 std::string_view detail,
+                                 const std::function<int(const QuestStep&)>& place_of) const {
     QuestEffects effects;
     for (QuestProgress& p : journal) {
         const QuestDef* def = p.done ? nullptr : find(p.id);
@@ -1748,12 +1761,24 @@ QuestEffects QuestBook::on_event(std::vector<QuestProgress>& journal, std::strin
         const QuestStep& step = def->steps[size_t(p.step)];
         if (step.kind != QuestStepKind::event || !same_ci(step.target, name) || !here(step)) continue;
         if (!step.detail.empty() && !detail_matches(step.detail, detail)) continue;
-        ++p.count;
+        if (step.each_place) {
+            // Each place once (bug report 239): where it happened, the server says.
+            const int place = place_of ? place_of(step) : -1;
+            if (place < 0 || place >= 31) continue;
+            if (object_used(p.count, place)) {
+                effects.notes.push_back({def->id, std::format("{}: that one's done ({}/{})", step.text,
+                                                              objects_used(p.count), step.count)});
+                continue;
+            }
+            p.count |= int(1u << place);
+        } else {
+            ++p.count;
+        }
         effects.changed = true;
-        if (p.count >= step.count) {
+        if (const int done = step_done(step, p.count); done >= step.count) {
             advance(p, *def, effects);
         } else {
-            effects.notes.push_back({def->id, std::format("{}: {}/{}", step.text, p.count, step.count)});
+            effects.notes.push_back({def->id, std::format("{}: {}/{}", step.text, done, step.count)});
         }
     }
     tidy(journal, *this);

@@ -651,17 +651,40 @@ std::string GameServer::terminal_kind_of(const std::string& name) const {
     return "general";
 }
 
-std::optional<Vec3> GameServer::event_place(const QuestStep& step, Vec3 from) const {
-    const std::string& name = step.target;
-    const std::string& detail = step.detail;
+std::optional<Vec3> GameServer::event_place(const QuestStep& step, Vec3 from, int done) const {
     std::optional<Vec3> best;
     double nearest = 1e300;
-    const auto consider = [&](Vec3 at) {
-        if (const double d = flat_distance(at, from); d < nearest) {
+    const std::vector<Vec3> places = event_places(step);
+    for (size_t i = 0; i < places.size(); ++i) {
+        if (QuestBook::object_used(done, int(i))) continue;
+        if (const double d = flat_distance(places[i], from); d < nearest) {
             nearest = d;
-            best = at;
+            best = places[i];
         }
-    };
+    }
+    return best;
+}
+
+int GameServer::event_place_at(const QuestStep& step, Vec3 at) const {
+    // (A service's reach is a few metres; a little more for the lag.)
+    constexpr double reach = 8.0;
+    int best = -1;
+    double nearest = reach;
+    const std::vector<Vec3> places = event_places(step);
+    for (size_t i = 0; i < places.size(); ++i) {
+        if (const double d = flat_distance(places[i], at); d <= nearest) {
+            nearest = d;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
+std::vector<Vec3> GameServer::event_places(const QuestStep& step) const {
+    const std::string& name = step.target;
+    const std::string& detail = step.detail;
+    std::vector<Vec3> places;
+    const auto consider = [&](Vec3 at) { places.push_back(at); };
     // A vendor or service point of `kind` (and, if `tag` is given, with it
     // among its detail's: a trainer's professions).
     const auto vendors = [&](std::string_view kind, std::string_view tag = {}) {
@@ -709,12 +732,15 @@ std::optional<Vec3> GameServer::event_place(const QuestStep& step, Vec3 from) co
             if (detail.empty() || detail_matches(detail, terminal_kind_of(t.name))) consider(t.position);
         }
     }
-    return best;
+    return places;
 }
 
 void GameServer::quest_event(Client& client, const std::string& name, const std::string& detail) {
     if (quest_book_ == nullptr || client.quests.empty()) return;
-    apply_quests(client, quest_book_->on_event(client.quests, name, detail));
+    // (An EachPlace step's place: the one the player stands at, bug report 239.)
+    apply_quests(client, quest_book_->on_event(client.quests, name, detail, [&](const QuestStep& step) {
+        return event_place_at(step, client.state.position);
+    }));
 }
 
 bool GameServer::quest_battle(const std::string& name, bool space, bool won) {
@@ -1377,8 +1403,7 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     if (progress) {
         const int have = step.kind == QuestStepKind::collect || step.kind == QuestStepKind::deliver
                              ? held_count(client, step.target)
-                         : step.kind == QuestStepKind::use ? QuestBook::objects_used(progress->count)
-                                                           : progress->count;
+                             : QuestBook::step_done(step, progress->count);  // (a mask's: those done)
         info.count = uint16_t(std::clamp(have, 0, int(info.needed)));
     }
     if (quest_book_ != nullptr && !quest_book_->here(step)) {
@@ -1456,7 +1481,9 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
             info.waypoint = mission_terminals_[size_t(at)].position;
         }
     } else if (step.kind == QuestStepKind::event) {
-        if (const auto place = event_place(step, client.state.position)) {
+        // (An EachPlace step's: the nearest place not done yet, bug report 239.)
+        if (const auto place = event_place(step, client.state.position,
+                                           progress && step.each_place ? progress->count : 0)) {
             info.has_waypoint = true;
             info.waypoint = *place;
         }
@@ -1589,9 +1616,8 @@ void GameServer::send_quest_sync(Client& client) {
                 if (c.done || (p != nullptr && p->done)) {
                     have = need;
                 } else if (p != nullptr) {
-                    have = step.kind == QuestStepKind::use       ? QuestBook::objects_used(p->count)
-                           : step.kind == QuestStepKind::collect ? held_count(client, step.target)
-                                                                 : p->count;
+                    have = step.kind == QuestStepKind::collect ? held_count(client, step.target)
+                                                               : QuestBook::step_done(step, p->count);
                 }
                 std::string text = slot->title;
                 if (step.kind == QuestStepKind::quest && slot->title == slot->id) {

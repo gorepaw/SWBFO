@@ -1607,6 +1607,263 @@ void test_server_event_places() {
     run(0.1);
 }
 
+// An "any two of these places" event step (bug report 239: the Lucky
+// Despot's data terminal stayed the waypoint once read). Each place counts
+// once, its progress a mask of those done; an event at none of them doesn't
+// count; a plain event step still counts every time. EachPlace in a file,
+// and Getting Started's data terminals step has it.
+void test_each_place_events() {
+    QuestBook book;
+    QuestStep read;
+    read.kind = QuestStepKind::event;
+    read.target = "open";
+    read.detail = "data_terminal";
+    read.count = 2;
+    read.each_place = true;
+    read.text = "Read two data terminals";
+    {
+        QuestDef def;
+        def.id = "terminals";
+        def.title = "Terminals";
+        def.giver = "Vekk";
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Vekk";
+        def.steps = {read, talk};
+        book.add(def);
+        QuestDef plain = def;
+        plain.id = "plain";
+        plain.steps[0].each_place = false;
+        book.add(plain);
+    }
+    const auto at = [](int place) { return [place](const QuestStep&) { return place; }; };
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *book.find("terminals"));
+    CHECK(!book.on_event(journal, "open", "data_terminal").changed);  // (where isn't known)
+    CHECK(!book.on_event(journal, "open", "data_terminal", at(-1)).changed);  // at none of them
+    CHECK(journal[0].count == 0);
+    CHECK(book.on_event(journal, "open", "data_terminal", at(2)).changed);
+    CHECK(journal[0].step == 0 && journal[0].count == 4 && QuestBook::step_done(read, journal[0].count) == 1);
+    // The same terminal again: no second count (and it says so).
+    const QuestEffects again = book.on_event(journal, "open", "data_terminal", at(2));
+    CHECK(!again.changed && again.completed.empty() && journal[0].count == 4 && journal[0].step == 0);
+    CHECK(again.notes.size() == 1);
+    CHECK(!book.on_event(journal, "open", "newsnet", at(0)).changed);  // another screen
+    CHECK(book.on_event(journal, "open", "data_terminal", at(0)).changed);
+    CHECK(journal[0].step == 1 && journal[0].count == 0);  // the next step, from nothing
+    // A plain event step: every time counts, wherever.
+    std::vector<QuestProgress> other;
+    book.accept(other, *book.find("plain"));
+    book.on_event(other, "open", "data_terminal");
+    CHECK(other[0].step == 0 && other[0].count == 1 && QuestBook::step_done(book.find("plain")->steps[0], 1) == 1);
+    book.on_event(other, "open", "data_terminal", at(1));
+    CHECK(other[0].step == 1);
+
+    // From a file.
+    const auto path = std::filesystem::temp_directory_path() / "swbfo_each_place.ini";
+    std::ofstream(path) << "[quest]\nId = q\nTitle = Q\nGiver = Vekk\n"
+                           "[step]\nKind = event\nTarget = open\nDetail = data_terminal\nCount = 2\nEachPlace = yes\n"
+                           "[step]\nKind = event\nTarget = sell\nCount = 3\n";
+    QuestBook loaded;
+    loaded.load(path);
+    const QuestDef* q = loaded.find("q");
+    CHECK(q != nullptr && q->steps.size() == 2 && q->steps[0].each_place && !q->steps[1].each_place);
+    std::filesystem::remove(path);
+
+    // Getting Started's: two of Mos Eisley's data terminals, each once.
+    const HubConfig hub = load_hub(repo_root() / "game" / "hubs" / "mos_eisley.ini");
+    const QuestDef* games = hub.quests.find("gs_games_of_chance");
+    CHECK(games != nullptr && games->steps.size() == 4 && games->steps[2].target == "open" &&
+          games->steps[2].each_place && games->steps[2].count == 2);
+    const auto terminals = std::count_if(hub.vendors.begin(), hub.vendors.end(),
+                                         [](const net::Vendor& v) { return v.kind == "data_terminal"; });
+    CHECK(games == nullptr || terminals >= games->steps[2].count);
+}
+
+// The same as the client sees it (bug report 239): the waypoint is the
+// nearest data terminal not read yet; reading one again, or away from
+// them all, doesn't count; what's read is saved and kept over a relog.
+void test_server_each_place() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_each_place_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "terminals";
+        def.title = "Terminals";
+        def.giver = "Ilsa";
+        QuestStep read;
+        read.kind = QuestStepKind::event;
+        read.target = "open";
+        read.detail = "data_terminal";
+        read.count = 2;
+        read.each_place = true;
+        read.text = "Read two data terminals";
+        def.steps = {read};
+        book.add(def);
+    }
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+        server.set_vendors({{"Lucky Despot Terminal", "data_terminal", {10, 0, 0}, 3.5, ""},
+                            {"Cantina Data Terminal", "data_terminal", {40, 0, 0}, 3.5, ""},
+                            {"Theater Schedule Terminal", "data_terminal", {-60, 0, 0}, 3.5, ""},
+                            {"Bank", "bank", {0, 0, -30}, 4, ""}});
+        const uint32_t ilsa = server.add_npc("Ilsa", {3, 0, 0}, 0, 1);
+        server.set_quests(&book, {{ilsa, "Ilsa", {3, 0, 0}, true}}, {});
+        double now = 0;
+        const auto find = [](const GameClient& c) -> const net::QuestInfo* {
+            for (const net::QuestInfo& q : c.quests().active) {
+                if (q.id == "terminals") return &q;
+            }
+            return nullptr;
+        };
+        {
+            net::Endpoint client_ep{2, 1};
+            net::LoopbackLink cli_link{links, client_ep};
+            GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Reader"});
+            const auto run = [&](double seconds) {
+                for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                    server.update(now);
+                    client.update(now);
+                }
+            };
+            const auto stand = [&](double x) {
+                if (const MoveState* state = server.state_of(client.entity_id())) {
+                    MoveState moved = *state;
+                    moved.position = {x, 0, 0};
+                    server.set_state(client.entity_id(), moved);
+                }
+                run(0.2);
+            };
+            run(0.5);
+            client.talk_to(ilsa);
+            run(0.3);
+            client.accept_quest("terminals");
+            run(0.3);
+            const net::QuestInfo* q = find(client);
+            CHECK(q != nullptr && q->needed == 2 && q->count == 0 && q->has_waypoint && q->waypoint.x == 10);
+            // 15 m from the nearest terminal: it doesn't count.
+            stand(25);
+            client.report_screen_opened("data_terminal");
+            run(0.3);
+            q = find(client);
+            CHECK(q != nullptr && q->count == 0);
+            // At the Lucky Despot's: one, and the waypoint goes on to the
+            // nearest not read (the cantina's), not this one.
+            stand(10);
+            client.report_screen_opened("data_terminal");
+            run(0.3);
+            q = find(client);
+            CHECK(q != nullptr && q->count == 1 && q->has_waypoint && q->waypoint.x == 40);
+            // Read again: still one.
+            client.report_screen_opened("data_terminal");
+            run(0.3);
+            q = find(client);
+            CHECK(q != nullptr && q->count == 1 && q->has_waypoint && q->waypoint.x == 40);
+            client.disconnect();
+            run(0.5);
+        }
+        // Saved: the Lucky Despot's read (the mask's first bit).
+        const auto saved = store.find_by_name("Reader");
+        const auto journal = saved ? store.list_quests(saved->id) : std::vector<QuestProgress>{};
+        CHECK(journal.size() == 1 && journal[0].id == "terminals" && journal[0].count == 1 && !journal[0].done);
+        {
+            net::Endpoint client_ep{3, 1};
+            net::LoopbackLink cli_link{links, client_ep};
+            GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Reader"});
+            const auto run = [&](double seconds) {
+                for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                    server.update(now);
+                    client.update(now);
+                }
+            };
+            run(0.5);
+            CHECK(client.status() == GameClient::Status::connected);
+            // Back: still the cantina's (the Lucky Despot's is nearer, but read).
+            const net::QuestInfo* q = find(client);
+            CHECK(q != nullptr && q->count == 1 && q->has_waypoint && q->waypoint.x == 40);
+            // The theater's: two, done.
+            if (const MoveState* state = server.state_of(client.entity_id())) {
+                MoveState moved = *state;
+                moved.position = {-60, 0, 0};
+                server.set_state(client.entity_id(), moved);
+            }
+            run(0.2);
+            client.report_screen_opened("data_terminal");
+            run(0.3);
+            CHECK(find(client) == nullptr);
+            CHECK(!client.quests().completed.empty() && client.quests().completed.back() == "Terminals");
+            client.disconnect();
+            run(0.1);
+        }
+    }
+    std::filesystem::remove(db_path);
+}
+
+// Every shipped EachPlace step (bug report 239) is on an event the server
+// knows places for, with at least its Count of them on a hub of its planet:
+// one with fewer could never be finished.
+void test_each_place_steps_have_places() {
+    const auto root = repo_root();
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    std::vector<std::filesystem::path> hubs;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "game" / "hubs")) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".ini") continue;
+        std::ifstream in(entry.path());
+        std::string line;
+        bool hub = false;
+        while (!hub && std::getline(in, line)) hub = line.starts_with("[hub]");
+        if (hub) hubs.push_back(entry.path());
+    }
+    CHECK(hubs.size() >= 10);
+    std::map<std::string, size_t> steps;  // "<quest>#<step> ...": the most places, if enough
+    for (const auto& path : hubs) {
+        const HubConfig hub = load_hub(path);
+        net::LoopbackHub links;
+        net::LoopbackLink link{links, net::Endpoint{1, 1}};
+        ServerConfig config;
+        config.pvp_enabled = false;
+        GameServer server(link, world, config, nullptr);
+        server.set_vendors(hub.vendors);
+        server.set_quartermasters(hub.quartermasters);
+        server.set_recruiters(hub.recruiters, hub.sides);
+        server.set_quests(&hub.quests, {}, hub.mission_terminals);
+        for (const QuestDef& def : hub.quests.quests()) {
+            for (size_t i = 0; i < def.steps.size(); ++i) {
+                const QuestStep& step = def.steps[i];
+                if (step.kind != QuestStepKind::event || !step.each_place) continue;
+                // (The most places any hub it happens on has; an instance's
+                // hub sharing its planet may have none.)
+                size_t& most = steps[std::format("{}#{} ({} {}, Count {})", def.id, i + 1, step.target,
+                                                 step.detail, step.count)];
+                if (!hub.quests.here(step)) continue;
+                const size_t places = server.event_places(step).size();
+                if (places >= size_t(step.count)) most = std::max(most, places);
+            }
+        }
+    }
+    CHECK(!steps.empty());  // (Getting Started's data terminals, at least)
+    for (const auto& [key, most] : steps) {
+        if (most == 0) std::printf("  EachPlace step %s: no hub it happens on has that many places\n", key.c_str());
+        CHECK(most > 0);
+    }
+}
+
 // Legacy phase 1e: steps against the clock (one timer over several steps,
 // sent back when it runs out) and checkpoint races.
 void test_timers_and_races() {
@@ -4584,6 +4841,9 @@ int main() {
     test_server_battle();
     test_war_terminal_queue();
     test_server_event_places();
+    test_each_place_events();
+    test_server_each_place();
+    test_each_place_steps_have_places();
     test_timers_and_races();
     test_timeouts_spring_again();
     test_server_timers();
