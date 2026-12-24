@@ -1010,9 +1010,6 @@ void test_player_bumps_bot() {
     CHECK(enemy.self().state.vehicle == -1 && gunner_bot.self().state.seat == 1);
 }
 
-// A turret: it stays where it stands, however it's pushed, and turns to its
-// gunner's look at its MaxTurnSpeed.
-void test_turret() {
 // Bug report 221: a capital ship's ceiling gun showed "Chaingun_roof", the raw
 // tail of its class the export labels what it hasn't a name for with. A turret
 // without a readable Label gets one from its class; one with a readable one
@@ -1046,6 +1043,9 @@ void test_turret_labels() {
     }
 }
 
+// A turret: it stays where it stands, however it's pushed, and turns to its
+// gunner's look at its MaxTurnSpeed.
+void test_turret() {
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_turret_test";
     std::filesystem::create_directories(dir / "test_turret");
     std::ofstream(dir / "test_turret" / "test_turret.ini") << R"([vehicle]
