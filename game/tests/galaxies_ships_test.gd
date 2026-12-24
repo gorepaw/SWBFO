@@ -4,7 +4,9 @@ extends SceneTree
 # rendering/galaxies_ships.gd): a ship shows the pieces its parts ask for
 # and no others, its guns fire from the shown gun pieces' muzzles (the
 # TIE/In's, built into its body, from the body's), and from its cockpit
-# the Galaxies cockpit is drawn and the hull hidden. Needs the imported
+# the Galaxies cockpit is drawn and the hull hidden. Its wings swing shut
+# landed: the B-wing's, hanging 12 m under it open, lies flat, and what's
+# hung on it swings with it. Needs the imported
 # assets (swgtool export-ships); skips without them. Run:
 #   godot --headless --path game --script res://tests/galaxies_ships_test.gd
 
@@ -41,6 +43,18 @@ func _shown(node: Node3D) -> Array:
 		if (child as Node3D).visible:
 			out.append(String(child.name))
 	out.sort()
+	return out
+
+
+# Every mesh's box under `node` (in the tree), in its space.
+func _box(node: Node3D) -> AABB:
+	var out := AABB()
+	var first := true
+	for mesh: Node in node.find_children("*", "MeshInstance3D", true, false):
+		var m := mesh as MeshInstance3D
+		var box := node.global_transform.affine_inverse() * m.global_transform * m.get_aabb()
+		out = box if first else out.merge(box)
+		first = false
 	return out
 
 
@@ -118,6 +132,37 @@ func _process(_delta: float) -> bool:
 		var tie_points: Dictionary = tie_entry.get("gun_points", {})
 		_check((tie_points.get(0, []) as Array).size() >= 2, "the TIE/In fires from its body's muzzles (%d)" % (tie_points.get(0, []) as Array).size())
 		tie_node.queue_free()
+
+	# The B-wing: open (flying) its wing hangs under the cockpit; shut
+	# (landed) it lies flat, as the export's shut box has it, its boosters
+	# with it; halfway there after half its time.
+	var bwing := _model("swg_ship_bwing")
+	var bwing_node := _load(bwing)
+	if bwing_node != null:
+		root.add_child(bwing_node)
+		var b_entry := {"node": bwing_node}
+		GalaxiesShips.dress(b_entry, bwing, {})
+		GalaxiesShips.fold_wings(b_entry, bwing, false, 0.0)
+		var open := _box(bwing_node)
+		_check(open.position.y < -10.0, "the B-wing's open wing hangs under it (%.2f)" % open.position.y)
+		var shut_wanted: Array = GalaxiesShips.sidecar(bwing).get("shut_bounds", [[0, 0, 0], [0, 0, 0]])
+		var seconds := float(((GalaxiesShips.sidecar(bwing).get("wings", {}) as Dictionary).values()[0] as Dictionary)["seconds"])
+		GalaxiesShips.fold_wings(b_entry, bwing, true, seconds / 2)
+		var wing := bwing_node.find_child("wing_bwing_body", true, false) as Node3D
+		_check(wing != null and absf(rad_to_deg(wing.transform.basis.get_euler().z)) > 40.0
+				and absf(rad_to_deg(wing.transform.basis.get_euler().z)) < 50.0, "halfway shut after half its time")
+		GalaxiesShips.fold_wings(b_entry, bwing, true, seconds)
+		var shut := _box(bwing_node)
+		_check(absf(shut.position.y - float(shut_wanted[0][1])) < 0.05 and absf(shut.position.x - float(shut_wanted[0][0])) < 0.05,
+				"shut, it lies as the export's shut box (%s, wanted %s)" % [str(shut), str(shut_wanted)])
+		var booster := bwing_node.find_child("piece_booster_*", true, false)
+		_check(booster != null and wing != null and wing.is_ancestor_of(booster), "its boosters swing with the wing")
+		var points: Dictionary = b_entry.get("gun_points", {})
+		for p: Array in points.get(0, []):
+			_check(is_instance_valid(p[0]) and (p[0] as Node).is_inside_tree(), "its muzzles still there")
+		GalaxiesShips.fold_wings(b_entry, bwing, false, seconds)
+		_check(_box(bwing_node).position.y < -10.0, "and open again as it flies")
+		bwing_node.queue_free()
 
 	root.queue_free()
 	if _failures == 0:

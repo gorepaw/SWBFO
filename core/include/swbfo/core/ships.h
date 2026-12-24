@@ -233,8 +233,13 @@ std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir);
 // in a space battle they follow its chassis classes. Bots never fly them.
 inline constexpr std::string_view galaxies_ship_prefix = "swg_ship_";
 bool galaxies_ship_class(std::string_view name);
-// Those classes, from `game_vehicles_dir` (game/vehicles). Throws if one
-// can't be read.
+// The Clone Wars veterans (docs/SHIPS.md Part 7): game/vehicles/veteran_*.ini,
+// a Clone Wars chassis's class (Base), its own model, at x1.1 (TierFactor).
+// Loaded where Galaxies' are, after them.
+inline constexpr std::string_view veteran_ship_prefix = "veteran_";
+bool veteran_ship_class(std::string_view name);
+// Those classes and the veterans, from `game_vehicles_dir` (game/vehicles).
+// Throws if one can't be read.
 std::vector<VehicleClass> load_galaxies_ships(const std::filesystem::path& game_vehicles_dir);
 // game/vehicles, from the exported vehicles' folder (game/imported_assets/vehicles).
 std::filesystem::path galaxies_ships_dir(const std::filesystem::path& exported_vehicles_dir);

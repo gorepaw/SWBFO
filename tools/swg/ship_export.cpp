@@ -216,16 +216,23 @@ struct Placed {
     std::string node;
     std::string name;
     std::vector<Hardpoint> hardpoints;  // its own, in body space
+    std::string rides;                  // the wing it swings with ("" none)
 };
 
 // Its client data file's attachments: HOBJ (an appearance on a hardpoint,
 // always shown: the X-wing's astromech dome) and WING (a template's
-// appearance on a hardpoint, "" the body's origin, swung open by an angle
-// about the ship's long axis: the X-wing's S-foils, the B-wing's wing).
+// appearance, its DATA the template, the degrees it swings open about the
+// ship's long axis, the seconds it takes and a sound; its PSOR where it
+// rests shut, a position and three angles: the X-wing's S-foils, shut flat
+// and open 14 degrees each way, and the B-wing's wing, shut turned 90
+// degrees to lie flat, open hanging under the cockpit).
 struct Attachment {
     std::string appearance;
     std::string hardpoint;
     float open_degrees = 0;
+    float open_seconds = 0;
+    Vec3 rest_position;
+    Vec3 rest_degrees;
     bool wing = false;
 };
 
@@ -248,8 +255,13 @@ std::vector<Attachment> client_data_attachments(TreLibrary& library, ObjectTempl
                 IffReader r(data->data);
                 const std::string tpl = r.cstring();
                 Attachment a;
-                a.hardpoint = r.cstring();
                 a.open_degrees = r.f32();
+                a.open_seconds = r.f32();
+                if (const IffNode* psor = c.child("PSOR"); psor && psor->data.size() >= 24) {
+                    IffReader pr(psor->data);
+                    a.rest_position = {pr.f32(), pr.f32(), pr.f32()};
+                    a.rest_degrees = {pr.f32(), pr.f32(), pr.f32()};
+                }
                 a.wing = true;
                 if (library.contains(tpl)) a.appearance = templates.shared(tpl).appearance;
                 if (!a.appearance.empty()) out.push_back(std::move(a));
@@ -257,6 +269,18 @@ std::vector<Attachment> client_data_attachments(TreLibrary& library, ObjectTempl
         }
     }
     return out;
+}
+
+// `m` with its rotation's columns made unit length (a uniformly scaled
+// hardpoint's frame, rigid).
+Mat4 unscaled(Mat4 m) {
+    for (int c = 0; c < 3; ++c) {
+        const float n = std::sqrt(m.at(0, c) * m.at(0, c) + m.at(1, c) * m.at(1, c) + m.at(2, c) * m.at(2, c));
+        if (n > 1e-6f) {
+            for (int r = 0; r < 3; ++r) m.at(r, c) /= n;
+        }
+    }
+    return m;
 }
 
 Mat4 roll_about_z(float degrees) {
@@ -344,22 +368,41 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
     // Every hardpoint a mesh can hang on, in body space: the body's, then
     // those of what's hung on it (a wing's guns hang on the wing).
     std::map<std::string, Mat4> hang;
+    std::map<std::string, std::string> hang_rides;  // a hardpoint's wing, if it's on one
     for (const Hardpoint& hp : body_hps) hang.emplace(hp.name, hp.transform);
     std::map<std::string, Placed> placed;  // by node name
     std::set<std::string> missing;
+    // Its wings, shut: how each swings (in glTF space, about its axis through
+    // its pivot, right-handed), and the box with them all shut (landed, the
+    // B-wing's lies flat: open, it hangs 12 m under the cockpit).
+    struct Wing {
+        Vec3 pivot, axis;
+        float close_degrees = 0, seconds = 0;
+        Mat4 close;  // shutting it, in Galaxies' body space
+    };
+    std::map<std::string, Wing> wings;
+    Box shut_box = box;
     const auto place = [&](const std::string& node, const std::string& name, const std::string& path,
-                           const Mat4& at, bool in_box) {
+                           const Mat4& at, const std::string& rides) {
         StaticMesh mesh = load_static_appearance(library, path);
         transform_mesh(mesh, at);  // (`at` is in scaled body space: scaled already)
-        if (in_box) box.add(mesh);
+        box.add(mesh);
+        if (rides.empty()) {
+            shut_box.add(mesh);
+        } else {
+            StaticMesh shut = mesh;
+            transform_mesh(shut, wings.at(rides).close);
+            shut_box.add(shut);
+        }
         nodes.push_back({.name = node, .mesh = assets.add_static_mesh(mesh, entry.id + "_" + name)});
-        Placed p{node, name, {}};
+        Placed p{node, name, {}, rides};
         for (const Hardpoint& own : appearance_hardpoints(library, path)) {
             Hardpoint moved{own.name, at * own.transform};
             const Mat4 m = to_gltf(moved.transform);
             nodes.push_back({.name = "hp_" + name + "_" + own.name,
                              .translation = Vec3{m.at(0, 3), m.at(1, 3), m.at(2, 3)}});
             hang.emplace(own.name, moved.transform);
+            if (!rides.empty()) hang_rides.emplace(own.name, rides);
             p.hardpoints.push_back(std::move(moved));
         }
         placed[node] = std::move(p);
@@ -376,6 +419,15 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
             }
             at = it->second;
         }
+        if (a.wing) {
+            // Where it rests shut (only turns about the long axis seen:
+            // ASSUMPTION, any other angle is left out and logged).
+            Mat4 rest = roll_about_z(a.rest_degrees.z);
+            rest.at(0, 3) = a.rest_position.x, rest.at(1, 3) = a.rest_position.y, rest.at(2, 3) = a.rest_position.z;
+            at = at * rest;
+            if (a.rest_degrees.x != 0 || a.rest_degrees.y != 0) missing.insert(a.appearance + " (turned off its long axis)");
+        }
+        const Mat4 hinge = at;
         if (a.wing) at = at * roll_about_z(a.open_degrees);
         if (!library.contains(a.appearance)) {
             missing.insert(a.appearance);
@@ -384,7 +436,24 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
         std::string stem = std::filesystem::path(a.appearance).stem().string();
         const std::string node = (a.wing ? "wing_" : "attach_") + stem;
         if (placed.contains(node)) continue;
-        place(node, stem, a.appearance, at, true);
+        std::string rides;
+        if (a.wing) {
+            // Open, it's turned open_degrees about its hardpoint's z; shut,
+            // back. Mirrored into glTF's right-handed space, a turn about
+            // the mirrored axis goes the other way: shutting, +open there.
+            const Mat4 frame = unscaled(hinge);
+            const Mat4 g = to_gltf(frame);
+            Wing w{.pivot = {g.at(0, 3), g.at(1, 3), g.at(2, 3)},
+                   .axis = {g.at(0, 2), g.at(1, 2), g.at(2, 2)},
+                   .close_degrees = a.open_degrees,
+                   .seconds = a.open_seconds,
+                   .close = frame * roll_about_z(-a.open_degrees) * frame.inverse_rigid()};
+            wings[node] = w;
+            rides = node;
+        } else if (!a.hardpoint.empty() && hang_rides.contains(a.hardpoint)) {
+            rides = hang_rides.at(a.hardpoint);
+        }
+        place(node, stem, a.appearance, at, rides);
         attachment_nodes.push_back(node);
     }
     // The pieces, in passes: one hung on another's hardpoint waits for it.
@@ -397,10 +466,12 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
                 if (done.contains({o, k})) continue;
                 const auto& [name, hardpoint] = options[o].pieces[k];
                 Mat4 at = scale;
+                std::string rides;
                 if (!hardpoint.empty()) {
                     const auto it = hang.find(hardpoint);
                     if (it == hang.end()) continue;
                     at = it->second;
+                    if (const auto r = hang_rides.find(hardpoint); r != hang_rides.end()) rides = r->second;
                 }
                 const auto path = piece_path(library, templates, name);
                 done.insert({o, k});
@@ -410,7 +481,7 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
                     continue;
                 }
                 const std::string node = "piece_" + options[o].slot + "_" + name;
-                if (!placed.contains(node)) place(node, name, *path, at, true);
+                if (!placed.contains(node)) place(node, name, *path, at, rides);
                 option_nodes[o].push_back(node);
             }
         }
@@ -484,6 +555,25 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
                             json_vec({m.at(0, 3), m.at(1, 3), m.at(2, 3)}));
     }
     json << "\n  },\n  \"attachments\": " << json_string_list(attachment_nodes) << ",\n";
+    // Each wing and what swings with it (its pieces and their hardpoints' nodes).
+    json << std::format("  \"shut_bounds\": [{}, {}],\n", json_vec(shut_box.empty() ? Vec3{} : shut_box.lo),
+                        json_vec(shut_box.empty() ? Vec3{} : shut_box.hi));
+    json << "  \"wings\": {";
+    bool first_wing = true;
+    for (const auto& [node, w] : wings) {
+        std::vector<std::string> riders;
+        for (const auto& [other, p] : placed) {
+            if (p.rides != node) continue;
+            if (other != node) riders.push_back(other);
+            for (const Hardpoint& hp : p.hardpoints) riders.push_back("hp_" + p.name + "_" + hp.name);
+        }
+        json << std::format("{}\n    \"{}\": {{\"pivot\": {}, \"axis\": {}, \"close_degrees\": {}, \"seconds\": {}, "
+                            "\"riders\": {}}}",
+                            first_wing ? "" : ",", node, json_vec(w.pivot), json_vec(w.axis), w.close_degrees, w.seconds,
+                            json_string_list(riders));
+        first_wing = false;
+    }
+    json << (wings.empty() ? "},\n" : "\n  },\n");
     json << "  \"nodes\": {";
     bool first = true;
     for (const auto& [node, p] : placed) {

@@ -271,6 +271,7 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 			var model := str(class_of(index).get("model", ""))
 			GalaxiesShips.dress(entry, model, ship_looks.get(index, {}))
 			GalaxiesShips.set_cockpit(entry, model, cockpit_of != 0 and driver == cockpit_of, _load)
+			GalaxiesShips.fold_wings(entry, model, flyer and landed_pose(class_of(index), v), delta)
 		# Its heading as drawn, kept apart from the node's rotation, which
 		# a FollowGround vehicle's tilt mixes into.
 		var heading := float(entry.get("heading", node.rotation.y))

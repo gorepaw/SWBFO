@@ -1140,7 +1140,7 @@ void test_ship_catalog() {
     crafting.load_resources(game / "crafting" / "resources.ini");
     crafting.load_schematics(game / "crafting" / "schematics.ini");
     std::set<std::string> roles;
-    int chassis = 0, neutral = 0, parts = 0;
+    int chassis = 0, neutral = 0, parts = 0, extra = 0;
     for (const ItemDef& def : catalog.all()) {
         if (def.kind == ItemKind::ship_chassis && def.faction == "neutral") {
             // Galaxies' own (docs/SHIPS.md Part 7): a Shipwright crafts every
@@ -1156,6 +1156,15 @@ void test_ship_catalog() {
             const bool heavy = def.id.ends_with("_heavy");
             CHECK(sch == nullptr || sch->blueprint == heavy);
             CHECK(!item_takes_grade(def));
+        } else if (def.kind == ItemKind::ship_chassis &&
+                   (galaxies_ship_class(def.vehicle) || veteran_ship_class(def.vehicle))) {
+            // Past the line (docs/SHIPS.md Part 7): Galaxies' Civil War ships
+            // and the Clone Wars veterans, from Friendly up, for Faction Points.
+            ++extra;
+            CHECK(def.cost_faction_points >= 300);
+            CHECK(def.required_rank >= RepTier::friendly);
+            CHECK(galaxies_ship_class(def.vehicle) == (def.faction == "rebellion" || def.faction == "empire"));
+            CHECK(!item_takes_grade(def));
         } else if (def.kind == ItemKind::ship_chassis) {
             ++chassis;
             CHECK(roles.insert(def.faction + "/" + def.ship_role).second);
@@ -1168,6 +1177,7 @@ void test_ship_catalog() {
     }
     CHECK(chassis == 16 && roles.size() == 16);
     CHECK(neutral == 8);
+    CHECK(extra == 18);
     // One item a part (each slot's, and the four variants), every one at any Mk:
     // its schematic made at a Mk up to its crafter's level's, as a weapon's.
     CHECK(parts == 11);
@@ -1423,7 +1433,10 @@ void test_min_speed() {
         // A dearer chassis of a side (the quartermaster's ladder) is no slower at its slowest.
         std::map<std::string, std::vector<const ItemDef*>> by_faction;
         for (const ItemDef& def : catalog.all()) {
-            if (def.kind == ItemKind::ship_chassis && def.faction != "neutral") by_faction[def.faction].push_back(&def);
+            if (def.kind == ItemKind::ship_chassis && def.faction != "neutral" && !galaxies_ship_class(def.vehicle) &&
+                !veteran_ship_class(def.vehicle)) {
+                by_faction[def.faction].push_back(&def);
+            }
         }
         CHECK(by_faction.size() == 4);
         for (auto& [faction, list] : by_faction) {
@@ -1546,7 +1559,8 @@ void test_exported_hangars() {
                 CHECK(stock.has_value() && flyer_role(f, *stock) == role);
                 for (const ItemDef& def : catalog.all()) {
                     if (def.kind == ItemKind::ship_chassis && def.ship_role == role &&
-                        def.faction == normalize_faction(f.teams[size_t(team)].name)) {
+                        def.faction == normalize_faction(f.teams[size_t(team)].name) &&
+                        !galaxies_ship_class(def.vehicle) && !veteran_ship_class(def.vehicle)) {
                         CHECK(stock.has_value() && f.vehicles[size_t(*stock)].name == def.vehicle);
                     }
                 }
@@ -1912,6 +1926,35 @@ void test_galaxies_ships() {
     VehicleClass bf2_big = ship;
     bf2_big.name = "rep_fly_gunship_sc";
     CHECK(!oversized_ship(bf2_big));  // Battlefront's own size the pads
+    // Its wings shut landed (the B-wing's hangs 12 m down open): it sits on
+    // its lowest point shut, LandedBottom, not its open box's.
+    std::ofstream(dir / "swg_ship_hanging.ini")
+        << "[vehicle]\nName = swg_ship_hanging\nBase = test_base_fighter\nModel = own.gltf\n"
+           "Bounds = -1 -12 -2 1 1 3\nLandedBottom = -0.9\n";
+    const double hanging = load_vehicle_class(dir / "swg_ship_hanging.ini").landed_height;
+    CHECK(hanging >= 0.9 - 1e-9 && hanging < 2);
+    // A Clone Wars veteran: its base's model and wreck, at x1.1, a starship.
+    // Its base exported (imported_assets/vehicles/<base>/), read from a
+    // relative path too: the base's file names stay found.
+    const auto exported = dir / "imported_assets" / "vehicles" / "test_base_fighter";
+    std::filesystem::create_directories(exported);
+    std::filesystem::create_directories(dir / "vehicles");
+    std::filesystem::copy_file(dir / "test_base_fighter.ini", exported / "test_base_fighter.ini");
+    std::ofstream(dir / "vehicles" / "veteran_test.ini")
+        << "[vehicle]\nName = veteran_test\nBase = test_base_fighter\nLabel = Veteran Test\nTierFactor = 1.1\n";
+    CHECK(veteran_ship_class("veteran_test") && !veteran_ship_class("swg_ship_test") && starship_class("veteran_test"));
+    std::vector<std::filesystem::path> vet_paths{dir / "vehicles" / "veteran_test.ini"};
+    if (const auto rel = std::filesystem::relative(vet_paths[0]); !rel.empty() && rel.is_relative()) vet_paths.push_back(rel);
+    for (const auto& vp : vet_paths) {
+        const VehicleClass vet = load_vehicle_class(vp);
+        CHECK(vet.name == "veteran_test" && vet.label == "Veteran Test");
+        CHECK(std::filesystem::weakly_canonical(vet.model) == std::filesystem::weakly_canonical(exported / "base.gltf"));
+        CHECK(!vet.chunks.empty() && std::filesystem::weakly_canonical(vet.chunks[0].model) ==
+                                         std::filesystem::weakly_canonical(exported / "base_chunk.gltf"));
+        CHECK(near(vet.max_health, base.max_health * 1.1) && near(vet.max_speed, base.max_speed * 1.1));
+    }
+    const std::vector<VehicleClass> added = load_galaxies_ships(dir / "vehicles");
+    CHECK(added.size() == 1 && added[0].name == "veteran_test");
     std::filesystem::remove_all(dir);
 
     // The pieces a part shows: stock, then Mk V's engine and a heavy cannon.

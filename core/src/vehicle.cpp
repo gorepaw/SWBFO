@@ -131,10 +131,15 @@ Ini merged_class_ini(const Ini& ini, const std::filesystem::path& path, int dept
         std::istringstream words(main->get("Drop").value_or(""));
         for (std::string word; words >> word;) dropped.push_back(word);
     }
+    // (Relative to this file's folder, as its own names are read: a Clone
+    // Wars veteran keeps its base's model.)
+    const std::filesystem::path here = path.parent_path().lexically_normal();
     const auto whole = [&](std::pair<std::string, std::string>& kv) {
         if ((same_key(kv.first, "Model") || same_key(kv.first, "DestroyedModel")) && !kv.second.empty() &&
             std::filesystem::path(kv.second).is_relative()) {
-            kv.second = (base_dir / kv.second).lexically_normal().generic_string();
+            const std::filesystem::path file = (base_dir / kv.second).lexically_normal();
+            const std::filesystem::path near = here.empty() ? file : file.lexically_relative(here);
+            kv.second = (near.empty() ? file : near).generic_string();
         }
     };
     std::vector<Ini::Section> out;
@@ -283,7 +288,10 @@ VehicleClass parse_vehicle_class(const Ini& ini, const std::filesystem::path& pa
         // Landed, on its lowest point: most starfighters give no
         // LandedHeight (and some too little), and sat on their middle sank
         // half into a hangar's deck.
-        v.landed_height = std::max(v.landed_height, -v.bounds_min.y);
+        // (LandedBottom: its lowest point with its wings shut, where a
+        // Galaxies ship's open ones reach lower: the B-wing's wing, open,
+        // hangs 12 m under the cockpit and lies flat landed.)
+        v.landed_height = std::max(v.landed_height, -s.number("LandedBottom", v.bounds_min.y));
         v.takeoff_height = std::max(v.takeoff_height, v.landed_height + 1.0);  // (it lifts before it flies)
     }
     // A walker steps over a third of its height (ASSUMPTION); a hover

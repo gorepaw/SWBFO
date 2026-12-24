@@ -97,6 +97,11 @@ def write_class(ship_id, base, label, tier, data):
         "DestroyedModel =",
         "Drop = chunk damage",
     ]
+    # Landed, its wings shut (galaxies_ships.gd folds them): sat on its
+    # lowest point then, not its open wings' (the B-wing's hangs 12 m down).
+    shut = data.get("shut_bounds")
+    if shut and shut[0][1] > lo[1] + 0.05:
+        lines.append("LandedBottom = %.3f" % shut[0][1])
     exhausts = hardpoints_named(data, "exhaust", "engine") or [[0.0, (lo[1] + hi[1]) / 2, lo[2]]]
     for p in exhausts[:4]:
         lines.append("Thrust = com_sfx_exhaust_xwing %s 0.7 2" % vec(p))

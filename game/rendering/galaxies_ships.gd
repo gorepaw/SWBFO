@@ -8,7 +8,8 @@
 # tier, missile pods if it has ordnance. Its guns fire from the shown gun
 # piece's muzzles. From its cockpit (first person, its pilot's) its
 # Galaxies cockpit is drawn round the eye and the hull is hidden, as
-# Galaxies did.
+# Galaxies did. Its wings (the X-wing's S-foils, the B-wing's wing) swing
+# shut as it lands and open as it flies, at Galaxies' speed.
 extends RefCounted
 
 const PREFIX := "swg_ship_"
@@ -159,3 +160,57 @@ static func set_cockpit(entry: Dictionary, model: String, on: bool, load: Callab
 	for mesh: Node in node.find_children("*", "MeshInstance3D", true, false):
 		if not cockpit.is_ancestor_of(mesh):
 			(mesh as MeshInstance3D).set_layer_mask_value(1, not on)
+
+
+# Swings a ship's wings (its sidecar's "wings": each one's pivot, axis,
+# degrees to shut and seconds) toward shut (landed: Vehicles.landed_pose)
+# or open, carrying what's hung on each (its "riders": guns, boosters and
+# their hardpoints' nodes). First seen, it's posed as it is.
+static func fold_wings(entry: Dictionary, model: String, shut: bool, delta: float) -> void:
+	var node: Node3D = entry["node"]
+	if node == null:
+		return
+	if not entry.has("swg_wings"):
+		entry["swg_wings"] = _find_wings(node, sidecar(model))
+		entry["swg_fold"] = -1.0
+	var wings: Array = entry["swg_wings"]
+	if wings.is_empty():
+		return
+	var target := 1.0 if shut else 0.0
+	var was := float(entry["swg_fold"])
+	var at := target
+	if was >= 0.0:
+		at = move_toward(was, target, maxf(0.0, delta) / maxf(0.1, float((wings[0] as Dictionary)["seconds"])))
+	if at == was:
+		return
+	entry["swg_fold"] = at
+	for w: Dictionary in wings:
+		var turn := Basis(w["axis"] as Vector3, deg_to_rad(float(w["degrees"]) * at))
+		var pivot: Vector3 = w["pivot"]
+		(w["node"] as Node3D).transform = Transform3D(turn, pivot - turn * pivot)
+
+
+static func _find_wings(node: Node3D, data: Dictionary) -> Array:
+	var out := []
+	var wings: Dictionary = data.get("wings", {})
+	for name: String in wings:
+		var wing := node.find_child(name, true, false) as Node3D
+		var info: Dictionary = wings[name]
+		var axis := _vec(info.get("axis", []))
+		if wing == null or axis.is_zero_approx():
+			continue
+		# What swings with it, moved under it (it's unturned now: in place).
+		for rider: String in info.get("riders", []):
+			var r := node.find_child(rider, true, false)
+			if r != null and r.get_parent() != wing:
+				r.get_parent().remove_child(r)
+				wing.add_child(r)
+		out.append({"node": wing, "pivot": _vec(info.get("pivot", [])), "axis": axis.normalized(),
+			"degrees": float(info.get("close_degrees", 0.0)), "seconds": float(info.get("seconds", 3.0))})
+	return out
+
+
+static func _vec(a: Variant) -> Vector3:
+	if a is Array and (a as Array).size() >= 3:
+		return Vector3(float(a[0]), float(a[1]), float(a[2]))
+	return Vector3.ZERO

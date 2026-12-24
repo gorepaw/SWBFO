@@ -740,12 +740,19 @@ bool galaxies_ship_class(std::string_view name) {
                       [](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); });
 }
 
+bool veteran_ship_class(std::string_view name) {
+    return name.size() > veteran_ship_prefix.size() &&
+           std::equal(veteran_ship_prefix.begin(), veteran_ship_prefix.end(), name.begin(),
+                      [](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); });
+}
+
 std::vector<VehicleClass> load_galaxies_ships(const std::filesystem::path& game_vehicles_dir) {
     std::vector<std::filesystem::path> files;
     if (std::filesystem::is_directory(game_vehicles_dir)) {
         for (const auto& entry : std::filesystem::directory_iterator(game_vehicles_dir)) {
             const std::string file = entry.path().filename().string();
-            if (entry.is_regular_file() && entry.path().extension() == ".ini" && galaxies_ship_class(file)) {
+            if (entry.is_regular_file() && entry.path().extension() == ".ini" &&
+                (galaxies_ship_class(file) || veteran_ship_class(file))) {
                 files.push_back(entry.path());
             }
         }
@@ -763,7 +770,7 @@ std::filesystem::path galaxies_ships_dir(const std::filesystem::path& exported_v
 }
 
 bool starship_class(std::string_view name) {
-    if (galaxies_ship_class(name)) return true;
+    if (galaxies_ship_class(name) || veteran_ship_class(name)) return true;
     return std::any_of(world_ship_classes.begin(), world_ship_classes.end(), [&](std::string_view s) {
         return s.size() == name.size() && std::equal(s.begin(), s.end(), name.begin(), [](char a, char b) {
                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
