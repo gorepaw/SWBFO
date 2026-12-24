@@ -839,94 +839,418 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 21, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 5, "swgtool export-decor": 1, "swgtool export-people": 5,
-                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3}
-# Repo files a command reads without naming them. export-items reads the whole
-# catalog: swg_catalog.ini and every file its Path lines pull in (see
-# implicit_inputs), so a worn item added to dungeons.ini exports again.
-IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
-                                     os.path.join("game", "items", "held_props.ini")],
-                   "export-decor": [os.path.join("game", "items", "decor.ini"),
-                                    os.path.join("game", "items", "placeables.ini")]}
-
-
-def instance_inputs(bake_prefix):
-    """The hub and spawn files of galaxy.ini's instances whose Bake is
-    `bake_prefix` (a planet's: game/imported_assets/terrain/<slug>)."""
-    galaxy = os.path.join("game", "hubs", "galaxy.ini")
-    out, cur = [], None
-    if not os.path.isfile(galaxy):
-        return out
-    instances = []
-    for ln in open(galaxy, encoding="utf-8"):
-        st = ln.strip()
-        if st.startswith("["):
-            cur = {} if st == "[instance]" else None
-            if cur is not None:
-                instances.append(cur)
-        elif cur is not None and "=" in st and not st.startswith(";"):
-            k, v = st.split("=", 1)
-            cur.setdefault(k.strip(), v.strip())
-    want = os.path.normpath(bake_prefix)
-    for i in instances:
-        if "Bake" not in i or "Hub" not in i:
-            continue
-        if os.path.normpath(os.path.join("game", "hubs", i["Bake"])) != want:
-            continue
-        hub = os.path.join("game", "hubs", i["Hub"])
-        out.append(hub)
-        out += [os.path.normpath(os.path.join(os.path.dirname(hub), v)) for v in ini_values(hub, "Spawns")]
-    return out
-
-
-def implicit_inputs(command):
-    files = list(IMPLICIT_INPUTS.get(command, []))
-    if command == "export-items":
-        catalog = os.path.join("game", "items", "swg_catalog.ini")
-        files += [os.path.join("game", "items", p) for p in ini_values(catalog, "Path")]
-    return files
-
+                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
+                   # (At the tools' own versions, which they had before: a
+                   # bump to one command's re-runs only its steps.)
+                   "bf2tool export-combos": 3, "swgtool export-items": 1, "swgtool export-socials": 1,
+                   "swgtool extract-list": 1}
 # swgtool export-ui-skin 2: Galaxies' radar ring (ui_radar_2) for the UI skin's
 # open-world HUD.
 # swgtool export-ui-skin 3: Galaxies' planetary map pictures (ui_map_*) for
 # the UI skin's world map, zoomed out.
 
-def step_key(argv, copy):
-    """A recipe step's key: its command, its tool's export version, and the
-    contents of the repo files it reads (those its argv names, a hub's Town
-    and Quests files, IMPLICIT_INPUTS), so a changed hub, quest file or
-    catalog exports again."""
+# A step's key (step_key) changes exactly when what the step makes would: its
+# command, its tool's export version, the repo files it reads whole, and of the
+# files it reads only in part, just that part (the "facts": the [trail]s a bake
+# lays, the clips an Animation line names, the looks a quest object or a
+# town's people have). So an edit to a quest's text, a spawn's level or a
+# hub's dialogue re-exports nothing on players' machines (2026-12-24: one line
+# of Tatooine's Legacy quests had every planet's city, people and Naboo's bake
+# run again). Each reader below mirrors the C++ that reads the file; one that
+# reads less than the tool does would leave players with stale exports, so a
+# change to a reader goes with a change to its tool's code, and the other way
+# round. tools/assets/recipe_keys_test.py checks both directions.
+
+# Repo files a command reads whole without naming them. export-items reads the
+# whole catalog: swg_catalog.ini and every file its Path lines pull in (see
+# implicit_inputs), so a worn item added to dungeons.ini exports again; and
+# export-decor its catalog's [include]s (core ItemCatalog::load).
+IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
+                                     os.path.join("game", "items", "held_props.ini")]}
+_INI_SPACE = " \t\n\v\f\r"  # C isspace
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+_INI_READ = {}  # read_ini's, while assign_keys runs
+
+
+def read_ini(path):
+    """A file as core::Ini::parse reads it (core/src/ini.cpp): [[section,
+    [[key, value], ...]], ...], the values before any [section] under "";
+    None if it can't be read (where Ini::load throws)."""
+    if path in _INI_READ:
+        return _INI_READ[path]
+    _INI_READ[path] = sections = _read_ini(path)
+    return sections
+
+
+def _read_ini(path):
+    try:
+        with open(path, "rb") as f:
+            text = f.read().decode("latin-1")
+    except OSError:
+        return None
+    sections = [["", []]]
+    for line in text.split("\n"):
+        line = line.strip(_INI_SPACE)
+        if not line or line[0] in ";#":
+            continue
+        if line[0] == "[" and line[-1] == "]":
+            sections.append([line[1:-1].strip(_INI_SPACE), []])
+            continue
+        eq = line.find("=")
+        if eq < 0:
+            continue
+        value = line[eq + 1:].strip(_INI_SPACE)
+        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+            value = value[1:-1]
+        sections[-1][1].append([line[:eq].strip(_INI_SPACE), value])
+    return sections
+
+
+def ini_get(values, key):
+    """Ini::Section::get: the last value of `key`, any case; None if none."""
+    found, key = None, key.translate(_ASCII_LOWER)
+    for k, v in values:
+        if k.translate(_ASCII_LOWER) == key:
+            found = v
+    return found
+
+
+def ini_section(sections, name):
+    """Ini::section: the first section of `name`, any case (its values)."""
+    name = name.translate(_ASCII_LOWER)
+    for n, values in sections or []:
+        if n.translate(_ASCII_LOWER) == name:
+            return values
+    return None
+
+
+def normalize_planet(name):
+    """core::normalize_planet: letters and digits, lower case."""
+    return "".join(c for c in name if c.isascii() and c.isalnum()).translate(_ASCII_LOWER)
+
+
+def _hub_dir(hub):
+    return os.path.dirname(hub)
+
+
+def _path_parts(p):
+    return [s for s in re.split(r"[\\/]+", p) if s]
+
+
+def quest_looks(hub, key, planet):
+    """city_export.cpp's quest_looks, from the hub's quest files only (its
+    [hub]'s Quests = lines: files, or folders of .ini files): the `key`
+    (Template, an escort's Follower) of each [step] on `planet` (the step's
+    Planet, else its quest's; none: any), each of a ;-separated list, once, in
+    order. A file that can't be read is named instead (the export fails)."""
+    main = ini_section(read_ini(hub), "hub")
+    if main is None:
+        return []
+    files = []
+    for k, v in main:
+        if k != "Quests":
+            continue
+        p = os.path.join(_hub_dir(hub), v)
+        if os.path.isdir(p):
+            files += [os.path.join(p, f) for f in os.listdir(p)
+                      if os.path.splitext(f)[1] == ".ini" and os.path.isfile(os.path.join(p, f))]
+        elif os.path.exists(p):
+            files.append(p)
+    out = []
+    for f in sorted(files, key=_path_parts):
+        quests = read_ini(f)
+        if quests is None:
+            out.append("\0unreadable " + f.replace("\\", "/"))
+            continue
+        quest_planet = ""
+        for name, values in quests:
+            if name == "quest":
+                quest_planet = normalize_planet(ini_get(values, "Planet") or "")
+                continue
+            if name != "step":
+                continue
+            p = ini_get(values, "Planet")
+            step_planet = normalize_planet(p) if p is not None else quest_planet
+            if step_planet and step_planet != planet:
+                continue
+            for one in (ini_get(values, key) or "").split(";"):
+                one = one.strip(" \t")
+                if one and one not in out:
+                    out.append(one)
+    return out
+
+
+def bake_planet(bake):
+    """The planet a bake prefix is (city_export.cpp: its file name)."""
+    return normalize_planet(_path_parts(bake)[-1] if _path_parts(bake) else "")
+
+
+def people_looks(hub, bake):
+    """What city_export.cpp's export_people exports for a hub file on a bake,
+    in its order: [[template, outlaw], ...] (outlaws get Battlefront's rifle
+    clips in export-people) and the lairs' still looks. Its [npc]s' and
+    [crowd]s' and its Town files' Templates; its Spawns files' creature,
+    outlaw and ward types (and lairs), and those of the instances on the bake
+    (galaxy.ini) with their [npc]s; faction_troops.ini's outlaws;
+    specialists.ini's companions; its quests' escorts (Follower). Files that
+    can't be read are named instead (the export fails)."""
+    looks, still, unreadable = [], [], []
+
+    def add(tpl, outlaw):
+        if tpl.startswith("characters/"):
+            return
+        for look in looks:
+            if look[0] == tpl:
+                look[1] = look[1] or outlaw
+                return
+        looks.append([tpl, outlaw])
+
+    def load(p):
+        s = read_ini(p)
+        if s is None:
+            unreadable.append(p.replace("\\", "/"))
+        return s or []
+
+    hub_ini = load(hub)
+    files = [hub_ini]
+    main = ini_section(hub_ini, "hub")
+    if main is not None:
+        files += [load(os.path.join(_hub_dir(hub), v)) for k, v in main if k == "Town"]
+    for f in files:
+        for name, values in f:
+            if name in ("npc", "crowd"):
+                for k, v in values:
+                    if k == "Template":
+                        add(v, False)
+    spawn_files = []
+
+    def add_spawns(ini, d):
+        m = ini_section(ini, "hub")
+        if m is not None:
+            spawn_files.extend(os.path.join(d, v) for k, v in m if k == "Spawns")
+
+    add_spawns(hub_ini, _hub_dir(hub))
+    hubs_dir = _hub_dir(hub)
+    if (not os.path.exists(os.path.join(hubs_dir, "galaxy.ini")) and
+            os.path.exists(os.path.join(os.path.dirname(hubs_dir), "galaxy.ini"))):
+        hubs_dir = os.path.dirname(hubs_dir)
+    galaxy = os.path.join(hubs_dir, "galaxy.ini")
+    if os.path.exists(galaxy) and bake:
+        ours = os.path.normcase(os.path.abspath(bake))
+        for name, values in load(galaxy):
+            b, ih = ini_get(values, "Bake"), ini_get(values, "Hub")
+            if name != "instance" or b is None or ih is None:
+                continue
+            if os.path.normcase(os.path.abspath(os.path.join(hubs_dir, b))) != ours:
+                continue
+            path = os.path.join(hubs_dir, ih)
+            if not os.path.exists(path):
+                continue
+            instance = load(path)
+            add_spawns(instance, os.path.dirname(path))
+            for pname, pvalues in instance:
+                tpl = ini_get(pvalues, "Template")
+                if pname == "npc" and tpl is not None:
+                    add(tpl, False)
+    for sp in spawn_files:
+        for name, values in load(sp):
+            if name in ("creature_type", "bandit_type", "ward_type"):
+                tpl = ini_get(values, "Template")
+                if tpl is not None:
+                    add(tpl, name != "creature_type")
+            if name == "creature_type":
+                lair = ini_get(values, "Lair")
+                if lair is not None and lair not in still:
+                    still.append(lair)
+    troops = os.path.join(hubs_dir, "faction_troops.ini")
+    if os.path.exists(troops):
+        for name, values in load(troops):
+            tpl = ini_get(values, "Template")
+            if name == "bandit_type" and tpl is not None:
+                add(tpl, True)
+    specialists = os.path.join(os.path.dirname(hubs_dir), "professions", "specialists.ini")
+    if os.path.exists(specialists):
+        for name, values in load(specialists):
+            tpl = ini_get(values, "Look")
+            if name == "companion" and tpl is not None:
+                add(tpl, False)
+    for look in quest_looks(hub, "Follower", bake_planet(bake)):
+        add(look, False)
+    return looks, still, unreadable
+
+
+def city_people(hub, bake, people_hub):
+    """The people export-city writes for one of its hub files (export_people,
+    with Galaxies' own clips for all of them) that no export-people step
+    writes again after it: with `people_hub` (that bake's export-people step's
+    hub: emit_recipe runs it after the city step whenever the city step runs),
+    only the looks it doesn't export too."""
+    looks, still, unreadable = people_looks(hub, bake)
+    if people_hub:
+        p_looks, p_still, _ = people_looks(people_hub, bake)
+        again = {t for t, _ in p_looks}
+        looks = [look for look in looks if look[0] not in again]
+        still = [s for s in still if s not in p_still]
+    return [[t for t, _ in looks], still, unreadable]
+
+
+def trail_sections(path):
+    """The [trail]s swgtool's read_trails lays from a hub file (bake-terrain
+    and export-flora --trails), each [[key, value], ...]."""
+    s = read_ini(path)
+    return None if s is None else [values for name, values in s if name == "trail"]
+
+
+def clip_lines(path):
+    """The clips swg add_clips_from_ini (tools/swg/body_clips.cpp) takes from
+    an ini (--clips-from: action_looks.ini): each line's Animation or
+    SelfAnimation, once, in order."""
+    try:
+        with open(path, "rb") as f:
+            text = f.read().decode("latin-1")
+    except OSError:
+        return None
+    out = []
+    for line in text.split("\n"):
+        eq = line.find("=")
+        if eq < 0 or line[:eq].strip(" \t\r") not in ("Animation", "SelfAnimation"):
+            continue
+        clip = line[eq + 1:].strip(" \t\r")
+        if clip and clip not in out:
+            out.append(clip)
+    return out
+
+
+def implicit_inputs(command, argv=()):
+    files = list(IMPLICIT_INPUTS.get(command, []))
+    if command == "export-items":
+        catalog = os.path.join("game", "items", "swg_catalog.ini")
+        files += [os.path.join("game", "items", p) for p in ini_values(catalog, "Path")]
+    if command == "export-decor" and len(argv) > 3:
+        # Its catalog read as one with each [include]d file (core
+        # ItemCatalog::load).
+        for name, values in read_ini(argv[3]) or []:
+            path = ini_get(values, "Path")
+            if name == "include" and path is not None:
+                files.append(os.path.join(os.path.dirname(argv[3]), path))
+    return files
+
+
+def _options(argv, flag):
+    return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == flag]
+
+
+def step_key(argv, copy, people_hubs=None):
+    """A recipe step's key: its command, its tool's export version, the
+    contents of the repo files it reads whole (those its argv names, a city's
+    Town files, IMPLICIT_INPUTS) and the parts it reads of the others (the
+    readers above). `people_hubs`: each bake's export-people step's hub
+    (city_people)."""
     h = hashlib.sha256(json.dumps([argv, copy]).encode())
     exe = os.path.splitext(os.path.basename(argv[0]))[0]
+    command = argv[1] if len(argv) > 1 else ""
     version = EXPORT_VERSIONS.get(exe, 0)
     if len(argv) > 1:
         version = EXPORT_VERSIONS.get("%s %s" % (exe, argv[1]), version)
     h.update(("%s=%d" % (exe, version)).encode())
-    inputs = [t for t in argv[1:] if not t.startswith("{") and os.path.isfile(t)]
-    for t in list(inputs):
-        if os.path.normpath(t).startswith(os.path.join("game", "hubs") + os.sep):
+    in_part, facts = set(), []
+    if command in ("bake-terrain", "export-flora"):
+        for t in _options(argv, "--trails"):
+            in_part.add(t)
+            facts.append(["trails", t.replace("\\", "/"), trail_sections(t)])
+    elif command in ("export-character", "export-species"):
+        for t in _options(argv, "--clips-from"):
+            in_part.add(t)
+            facts.append(["clips", t.replace("\\", "/"), clip_lines(t)])
+    elif command == "export-people" and len(argv) > 3:
+        for t in _options(argv, "--hub"):
+            in_part.add(t)
+            facts.append(["people", t.replace("\\", "/")] + list(people_looks(t, argv[3])))
+    # (Not what a step writes: a loadout's .ini, the socials' .tsv.)
+    out_dir = os.path.normcase(os.path.normpath(OUT)) + os.sep
+    inputs = [t for t in argv[1:] if not t.startswith("{") and t not in in_part and os.path.isfile(t) and
+              not os.path.normcase(os.path.normpath(t)).startswith(out_dir)]
+    if command == "export-city" and len(argv) > 3:
+        planet = bake_planet(argv[3])
+        for t in _options(argv, "--hub"):
+            # Its towns' files, whole (their places, people and panels); its
+            # quest objects' looks on this planet (the "looks" export_city
+            # writes); the people it exports.
             inputs += [os.path.join("game", "hubs", v) for v in ini_values(t, "Town")]
-            # Its quest files too (a file or a folder of them): the city
-            # export exports their quest objects' looks.
-            # Its spawn files: export-people exports their creatures' and
-            # outlaws' looks.
-            inputs += [os.path.join("game", "hubs", v) for v in ini_values(t, "Spawns")]
-            # The instances on its planet's ground and their spawns:
-            # export-people exports their looks with the planet's.
-            if argv[1:2] == ["export-people"] and len(argv) > 3:
-                inputs += instance_inputs(argv[3])
-            for v in ini_values(t, "Quests"):
-                q = os.path.join("game", "hubs", v)
-                if os.path.isdir(q):
-                    inputs += [os.path.join(q, f) for f in sorted(os.listdir(q)) if f.endswith(".ini")]
-                else:
-                    inputs.append(q)
-    inputs += implicit_inputs(argv[1] if len(argv) > 1 else "")
+            inputs += [os.path.join(_hub_dir(t), v) for k, v in ini_section(read_ini(t), "hub") or [] if k == "Town"]
+            facts.append(["quest objects", t.replace("\\", "/"), quest_looks(t, "Template", planet)])
+            facts.append(["people", t.replace("\\", "/")] +
+                         city_people(t, argv[3], (people_hubs or {}).get(argv[3])))
+    inputs += implicit_inputs(command, argv)
     for f in sorted(set(inputs)):
         if os.path.isfile(f):
             h.update(f.replace("\\", "/").encode())
             with open(f, "rb") as fh:
                 h.update(hashlib.sha256(fh.read().replace(b"\r\n", b"\n")).digest())
+    if facts:
+        h.update(b"\0facts\0" + json.dumps(facts, sort_keys=True).encode("utf-8"))
     return h.hexdigest()[:16]
+
+
+def assign_keys(entries):
+    """Each recipe entry's "key" (step_key), with what a step reads of
+    earlier steps' output folded in: a bake given options past the plain ones
+    keys its planet's later steps; a city step its planet's people and flora."""
+    _INI_READ.clear()
+    # A planet's later steps read its bake: those of a bake given options past
+    # the plain ones (Endor's --lake-beds) are keyed on them too, so they
+    # export again on the new heights. Plain bakes' steps keep their keys.
+    bake_extra = {e["argv"][3]: e["argv"][13:] for e in entries if e["argv"][1:2] == ["bake-terrain"]}
+    people_hubs = {e["argv"][3]: _options(e["argv"], "--hub")[0] for e in entries
+                   if e["argv"][1:2] == ["export-people"] and len(e["argv"]) > 3 and _options(e["argv"], "--hub")}
+    for e in entries:
+        e["key"] = step_key(e["argv"], e.get("copy"), people_hubs)
+        argv = e["argv"]
+        extra = bake_extra.get(argv[3]) if len(argv) > 3 and argv[1] != "bake-terrain" else None
+        if extra:
+            e["key"] = hashlib.sha256((e["key"] + json.dumps(extra)).encode()).hexdigest()[:16]
+    # export-city writes its hubs' people too (export_city's per-hub
+    # export_people), without the Battlefront rifle clips a bandit's look
+    # gets from the people step after it (--bf2-lvl). So a city step run
+    # again on its own leaves the planet's bandits on Galaxies' clips: drawn
+    # as townspeople, never falling Battlefront's way (Tatooine's, Talus's and
+    # Dathomir's after their city steps were re-run on 2026-12-21, and every
+    # planet's on a launcher after export-city 18). A people step is keyed on
+    # its planet's city step's key as well, so it runs again whenever that does.
+    # And a flora step: nothing grows within 4 m of what the city step placed
+    # (export-flora reads its collision), so it runs again after it too.
+    city_keys = {e["argv"][3]: e["key"] for e in entries
+                 if e["argv"][1:2] == ["export-city"] and len(e["argv"]) > 3}
+    for e in entries:
+        if e["argv"][1:2] in (["export-people"], ["export-flora"]) and len(e["argv"]) > 3 and \
+                e["argv"][3] in city_keys:
+            e["key"] = hashlib.sha256((e["key"] + city_keys[e["argv"][3]]).encode()).hexdigest()[:16]
+    _INI_READ.clear()
+
+
+# The keys steps had under the scheme before 2026-12-24's (each hub's whole
+# quest folders, spawn files and so on), as 2026.12.24.4's recipe gave them,
+# with the key each had then under this one (tools/assets/recipe_key_aliases.json).
+# A step whose key now is that one gets its old key as "also_done_as": the
+# launcher counts it done under either, so the change of scheme re-runs
+# nothing. Only steps whose output then came from no more than the old key
+# covered are listed (none of the flora steps, which now also follow their
+# city's; nor decor, now keyed on its catalog's includes).
+KEY_ALIASES = os.path.join(HERE, "recipe_key_aliases.json")
+
+
+def add_key_aliases(entries):
+    try:
+        with open(KEY_ALIASES, encoding="utf-8") as f:
+            table = json.load(f)["steps"]
+    except OSError:
+        return
+    for e in entries:
+        old, then = table.get(e["label"], (None, None))
+        if old and then == e["key"] and old != e["key"]:
+            e["also_done_as"] = [old]
 
 
 def emit_recipe(path, bf2):
@@ -948,10 +1272,6 @@ def emit_recipe(path, bf2):
         return out
 
     steps = plan(bf2, "{swg}", "{scratch}")
-    # A planet's later steps read its bake: those of a bake given options past
-    # the plain ones (Endor's --lake-beds) are keyed on them too, so they
-    # export again on the new heights. Plain bakes' steps keep their keys.
-    bake_extra = {s.argv[3]: s.argv[13:] for s in steps if s.argv and s.argv[1:2] == ["bake-terrain"]}
     planned_vehicles = {s.argv[4] for s in steps if s.argv and s.label.startswith("vehicle ")}
     entries, required = [], []
     for s in steps:
@@ -983,24 +1303,9 @@ def emit_recipe(path, bf2):
                 _, mp, mode, tmp = g.after
                 e["copy"] = {"from": os.path.join(tmp, "%s_%s.ini" % (mp, mode)),
                              "to_dir": os.path.join(OUT, "maps", mp)}
-            e["key"] = step_key(e["argv"], e.get("copy"))
-            extra = bake_extra.get(g.argv[3]) if g.argv and len(g.argv) > 3 and g.argv[1] != "bake-terrain" else None
-            if extra:
-                e["key"] = hashlib.sha256((e["key"] + json.dumps(extra)).encode()).hexdigest()[:16]
             entries.append(e)
-    # export-city writes its hubs' people too (export_city's per-hub
-    # export_people), without the Battlefront rifle clips a bandit's look
-    # gets from the people step after it (--bf2-lvl). So a city step run
-    # again on its own leaves the planet's bandits on Galaxies' clips: drawn
-    # as townspeople, never falling Battlefront's way (Tatooine's, Talus's and
-    # Dathomir's after their city steps were re-run on 2026-12-21, and every
-    # planet's on a launcher after export-city 18). A people step is keyed on
-    # its planet's city step's key as well, so it runs again whenever that does.
-    city_keys = {e["argv"][3]: e["key"] for e in entries
-                 if e["argv"][1:2] == ["export-city"] and len(e["argv"]) > 3}
-    for e in entries:
-        if e["argv"][1:2] == ["export-people"] and len(e["argv"]) > 3 and e["argv"][3] in city_keys:
-            e["key"] = hashlib.sha256((e["key"] + city_keys[e["argv"][3]]).encode()).hexdigest()[:16]
+    assign_keys(entries)
+    add_key_aliases(entries)
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     except OSError:

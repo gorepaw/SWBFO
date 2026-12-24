@@ -16,6 +16,9 @@ struct RecipeStep {
     std::string phase;
     std::string label;
     std::string key;                // changes when the step's command or inputs do
+    // Keys the same step had under an earlier way of keying (the recipe's
+    // "also_done_as"): recorded under one of them, it's done (prune_done).
+    std::vector<std::string> also_done_as;
     std::vector<std::string> argv;  // with {tools} {bf2} {swg} {scratch} placeholders
     // Copy `copy_from` into the folder `copy_to_dir` after the command succeeds.
     std::string copy_from;
@@ -92,8 +95,9 @@ void mark_done(const std::filesystem::path& state_dir, const std::string& key);
 // install's output came from that step as it is. Without this a step changed
 // in one update and changed back in a later one matched its old key and was
 // skipped, keeping the in-between output (bug reports 77, 81, 82: six
-// planets' terrain bakes). Call it with each new recipe, whether or not
-// anything runs.
+// planets' terrain bakes). A step recorded only under one of its
+// also_done_as keys is recorded under its key as well. Call it with each
+// new recipe, whether or not anything runs.
 std::set<std::string> prune_done(const std::filesystem::path& state_dir, const Recipe& recipe);
 
 // Required paths missing under install_dir.

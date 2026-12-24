@@ -1,5 +1,6 @@
 #include "extract/recipe.h"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <fstream>
@@ -31,6 +32,7 @@ Recipe parse_recipe(const std::string& text) {
         step.label = s.at("label").get<std::string>();
         step.key = s.at("key").get<std::string>();
         step.argv = s.at("argv").get<std::vector<std::string>>();
+        step.also_done_as = s.value("also_done_as", std::vector<std::string>{});
         if (step.argv.empty()) {
             throw std::runtime_error("recipe: step " + step.label + " has no command");
         }
@@ -96,6 +98,7 @@ std::set<std::string> prune_done(const std::filesystem::path& state_dir, const R
     std::set<std::string> wanted;
     for (const RecipeStep& step : recipe.steps) {
         wanted.insert(step.key);
+        wanted.insert(step.also_done_as.begin(), step.also_done_as.end());
     }
     const std::vector<std::string> keys = recorded_keys(state_dir);
     std::set<std::string> kept;
@@ -105,7 +108,17 @@ std::set<std::string> prune_done(const std::filesystem::path& state_dir, const R
             order.push_back(k);
         }
     }
-    if (order.size() != keys.size()) {
+    // Done under a key the step had before (a change to how keys are worked
+    // out, not to what it makes): done under its own.
+    for (const RecipeStep& step : recipe.steps) {
+        if (!kept.contains(step.key) &&
+            std::any_of(step.also_done_as.begin(), step.also_done_as.end(),
+                        [&](const std::string& k) { return kept.contains(k); })) {
+            kept.insert(step.key);
+            order.push_back(step.key);
+        }
+    }
+    if (order != keys) {
         // Written aside and moved over the old list, so a crash leaves one or
         // the other whole.
         const std::filesystem::path file = state_dir / "extracted.txt";

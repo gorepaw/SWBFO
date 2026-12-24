@@ -1,0 +1,563 @@
+{
+ "note": "The keys 2026.12.24.4's recipe (commit aa6dd3ba) gave these steps under the key scheme before 2026-12-24's, and the key each had under the new one in that commit's tree (rebuild_imported_assets.py's add_key_aliases). Left out: the flora steps (now keyed on their city's too, which they didn't follow before), decor (now keyed on its catalog's includes), and city dungeon1 and people hot1 (whose old keys didn't change in 2026.12.24.4, so their output may predate the specialists.ini and faction_troops.ini looks they're now keyed on).",
+ "release": "2026.12.24.4",
+ "commit": "aa6dd3ba86da648a23ef85e6ff110bda39bab970",
+ "steps": {
+  "bake corellia": [
+   "dadd7a35dd08b5e4",
+   "d94c37c77cf98570"
+  ],
+  "bake dathomir": [
+   "1f49ff913fbb7c4a",
+   "035b0665d711b1b2"
+  ],
+  "bake endor": [
+   "66f0e8846221c4d9",
+   "f8d071278345f83c"
+  ],
+  "bake lok": [
+   "b087b154e413dceb",
+   "8b89dcf4809a5182"
+  ],
+  "bake naboo": [
+   "1b9e133610853865",
+   "222aced8d639523f"
+  ],
+  "bake tatooine": [
+   "03f286b404679a0b",
+   "ede1c998ff702e8c"
+  ],
+  "body swg_battle_droid": [
+   "35e126d5d5a612ed",
+   "78266c1c7c717722"
+  ],
+  "body swg_c3po": [
+   "5c4cf58c4e017465",
+   "44b527f4b9948e58"
+  ],
+  "body swg_jawa": [
+   "cbc0f06acb6bc89e",
+   "f83adf6c637ed9ff"
+  ],
+  "character all_inf_bothanspy": [
+   "789ee48fd51067e6",
+   "3790087fedc2a1de"
+  ],
+  "character all_inf_chewbacca": [
+   "e06dead8a6555475",
+   "7319719359effbd7"
+  ],
+  "character all_inf_deathstarleia": [
+   "acb284a634c34a2f",
+   "72f3fd898fb012bd"
+  ],
+  "character all_inf_engineer": [
+   "6424715255ff14b5",
+   "fda76f9408d20608"
+  ],
+  "character all_inf_hothlukeskywalker": [
+   "71dfd09cb2d5a4dd",
+   "4863d83e7c2e435d"
+  ],
+  "character all_inf_luke": [
+   "111e64d5848f52ce",
+   "bc303d35d27e5f46"
+  ],
+  "character all_inf_marksperson": [
+   "c695461016efb7ce",
+   "2b508ece45a610ee"
+  ],
+  "character all_inf_markspersonsnow": [
+   "1c3b9b17d9944a4e",
+   "23b246bdd36b142f"
+  ],
+  "character all_inf_pilot": [
+   "3a3370b8d08c4247",
+   "3818666d4e129a40"
+  ],
+  "character all_inf_snowtrooper": [
+   "b77bb1d9b1e341c6",
+   "48801f8ae249d04c"
+  ],
+  "character all_inf_soldier": [
+   "9b4683f4907d57c5",
+   "3761b12386d3c875"
+  ],
+  "character all_inf_stormtrooperhansolo": [
+   "25913a8dbcd25627",
+   "55a8801180c774bb"
+  ],
+  "character all_inf_stormtrooperlukeskywalker": [
+   "44676bbcedbbfe78",
+   "3e17cb1569e7ee04"
+  ],
+  "character all_inf_tantive4trooper": [
+   "a54e28a0221cf56e",
+   "96986bb9558d707b"
+  ],
+  "character all_inf_tatooinehansolo": [
+   "82fb59fec538c1bc",
+   "9b5249a54de5f48c"
+  ],
+  "character all_inf_vanguard": [
+   "a14de4c7dc4e1439",
+   "9ba5ce68ab471bbc"
+  ],
+  "character all_inf_wookie": [
+   "288be3c21a6d5381",
+   "ad27a26a4bdcc0fe"
+  ],
+  "character cis_inf_bdroid": [
+   "bd8f08bc3889ed61",
+   "ec07810aa77cf74f"
+  ],
+  "character cis_inf_countdooku": [
+   "32a529b6006c2ee2",
+   "1fa0f951f377ead9"
+  ],
+  "character cis_inf_darthmaul": [
+   "cc47387fd72e02c1",
+   "677ac471dd7e7654"
+  ],
+  "character cis_inf_droideka": [
+   "0cc0ac2563160bb2",
+   "05b60d99fc72b0b8"
+  ],
+  "character cis_inf_engineer": [
+   "816f6f89be3f1f8b",
+   "46db580b9eddc654"
+  ],
+  "character cis_inf_generalgrevious": [
+   "df5ae0a1d06e8947",
+   "72c13f9a0573a420"
+  ],
+  "character cis_inf_jangofett": [
+   "af76618bca6bb5dd",
+   "26e953664176be5a"
+  ],
+  "character cis_inf_magnaguard": [
+   "a1385dd8bcc1472c",
+   "9e043306c663c1c8"
+  ],
+  "character cis_inf_marine": [
+   "a9f8f0b0bdb10137",
+   "07dc4ecdc390fcd1"
+  ],
+  "character cis_inf_pilot": [
+   "e44e6dc0f0b06ecd",
+   "9374ee2f1ebe0ffe"
+  ],
+  "character cis_inf_rocketeer": [
+   "164d75b0b40b3ead",
+   "153a74ad783c2289"
+  ],
+  "character cis_inf_sbdroid": [
+   "3dddf6f5a4f04b7d",
+   "3c0a5cb6c2daefa1"
+  ],
+  "character cis_inf_sniper": [
+   "eef70ea66e9f1852",
+   "7c65325aff94117a"
+  ],
+  "character ewk_inf": [
+   "8a87cb805a0ab3a0",
+   "0c85d859e6f81d0e"
+  ],
+  "character ewk_inf2": [
+   "dd042cf3bc01ba01",
+   "c3b8881251022b3d"
+  ],
+  "character gam_inf_gamorreanguard": [
+   "713f20e90bade248",
+   "3a225e609e4c7f63"
+  ],
+  "character gar_inf_jediguard": [
+   "cc4e42f8dc119a82",
+   "da701dbc44fb54d6"
+  ],
+  "character gar_inf_nabooqueen": [
+   "1dd778fa5642d96a",
+   "8d95165a2a5f0426"
+  ],
+  "character gar_inf_soldier": [
+   "7f7b565ce911ac79",
+   "447f518fdf2d7537"
+  ],
+  "character gar_inf_vanguard": [
+   "066fb88fbe233cd9",
+   "fc1369e8459cd112"
+  ],
+  "character gen_inf_geonosian": [
+   "82629e1da13b30b9",
+   "923c04937631d0bb"
+  ],
+  "character hot_inf_wampa": [
+   "6d77035a8a863c9f",
+   "339fc0a655468404"
+  ],
+  "character imp_inf_atatcommander": [
+   "4db807a63bb670f6",
+   "db875d18c588c4ff"
+  ],
+  "character imp_inf_atatpilot": [
+   "a2fa0838462b2706",
+   "8e8461fe0b1a8f0e"
+  ],
+  "character imp_inf_bobafett": [
+   "2b97d72d8ba07c4c",
+   "f5f68641ddff7f60"
+  ],
+  "character imp_inf_darktrooper": [
+   "805b39f048ed253d",
+   "3fcfb2b942f02b4a"
+  ],
+  "character imp_inf_darthsidious": [
+   "12703c7da1ab36b5",
+   "b276dfb3ea3b5732"
+  ],
+  "character imp_inf_darthvader": [
+   "ff662686b2ac1a5c",
+   "289f64c153a3161d"
+  ],
+  "character imp_inf_gunner": [
+   "abe9870d3817cdaf",
+   "a020e8302d902366"
+  ],
+  "character imp_inf_officer": [
+   "bd8c9c39bbbebe25",
+   "4a5c84fe38c41f42"
+  ],
+  "character imp_inf_pilot": [
+   "690b3a49714b5da8",
+   "3e502513725ae371"
+  ],
+  "character imp_inf_scout": [
+   "32086468236a883b",
+   "e81b1d4e513bc25a"
+  ],
+  "character imp_inf_shocktrooper": [
+   "5a23bc29bbf4ff65",
+   "6d4e1173b203b1a1"
+  ],
+  "character imp_inf_snowtrooper": [
+   "82f9a97c0e56f433",
+   "8544999820e6e271"
+  ],
+  "character imp_inf_stormtrooper": [
+   "62fba6d20437fce0",
+   "a40ca1e51f805f79"
+  ],
+  "character jed_inf_jedi": [
+   "6dc6a61180592d55",
+   "bd0651880cc34eb3"
+  ],
+  "character jed_inf_sith": [
+   "c57fc6bb8a61d722",
+   "fcc8cc9a8348d140"
+  ],
+  "character nab_inf_gungan": [
+   "f210b6ee3bc67b79",
+   "df1a5a161447c387"
+  ],
+  "character rep_inf_aaylasecura": [
+   "ef479ab97f9dfb31",
+   "3bfd731588270bca"
+  ],
+  "character rep_inf_arctrooper": [
+   "b5f662bc13b359f6",
+   "fa1e4a29ac5190ff"
+  ],
+  "character rep_inf_clonecommander": [
+   "fce58ba7f6c9e43f",
+   "a65e8d71280b07d5"
+  ],
+  "character rep_inf_ep3anakin": [
+   "5eca63be6b931776",
+   "fb826cd5f4e0c43b"
+  ],
+  "character rep_inf_ep3armoredpilot": [
+   "3b9b06ddb9da385f",
+   "e86d28db2969243a"
+  ],
+  "character rep_inf_ep3heavytrooper": [
+   "fa0e811833e13411",
+   "4125d96ab080e6b0"
+  ],
+  "character rep_inf_ep3jettrooper": [
+   "574fcaeccd026f3b",
+   "c6bb5ee0a00a19ed"
+  ],
+  "character rep_inf_ep3obiwan": [
+   "c5c78584a701c75d",
+   "3a1ef9ae5a8b2174"
+  ],
+  "character rep_inf_ep3sniper": [
+   "a6c906ec41bd59a3",
+   "d27e44689f13f183"
+  ],
+  "character rep_inf_ep3spacepilot": [
+   "6b43337f257a6696",
+   "cc9bb496f055b4c4"
+  ],
+  "character rep_inf_ep3trooper": [
+   "a07ac9440f8f4271",
+   "53550f5b36c86e67"
+  ],
+  "character rep_inf_feluciatrooper": [
+   "c158f2cd6f727b8d",
+   "279e7668632ad617"
+  ],
+  "character rep_inf_jettrooper": [
+   "9dc60db7fa35765c",
+   "0c866b13671c7059"
+  ],
+  "character rep_inf_kiadimundi": [
+   "11966e63e5161543",
+   "377be9519c85f59c"
+  ],
+  "character rep_inf_macewindu": [
+   "81912a1c6775a205",
+   "f2af3b1c890a041a"
+  ],
+  "character rep_inf_pilot": [
+   "9f84054281f8b567",
+   "6d5674f7c5d85d04"
+  ],
+  "character rep_inf_trooper": [
+   "5542b775c2c1d9f2",
+   "033bf74bc95e78da"
+  ],
+  "character rep_inf_yoda": [
+   "10b2a90b61d2ab55",
+   "89bd3447835d0b92"
+  ],
+  "character tat_inf_jawa": [
+   "a026ddf675769601",
+   "1d08144b82f4dabe"
+  ],
+  "character tat_inf_tusken": [
+   "ebed3d146117dc86",
+   "501986fbac6cbd8b"
+  ],
+  "character wok_inf_wookiewarrior": [
+   "a85b7332dd78f3fb",
+   "4b41a1afa85d600a"
+  ],
+  "city corellia": [
+   "035da6c5b2c91da8",
+   "fd0d8f80cff25138"
+  ],
+  "city dantooine": [
+   "8f25256eca1c48e3",
+   "568f08560aa1457f"
+  ],
+  "city dathomir": [
+   "30feca76ecd70a09",
+   "8ade3b460edd921b"
+  ],
+  "city endor": [
+   "7c244445ecaf3868",
+   "4f3d37ff354c03a4"
+  ],
+  "city lok": [
+   "c6ec60255c204427",
+   "29d31af4d168827a"
+  ],
+  "city naboo": [
+   "972f0ffb5cab442c",
+   "ad90fb050e95a020"
+  ],
+  "city rori": [
+   "b2291344015aa0a7",
+   "3c6b2f6207219a5e"
+  ],
+  "city talus": [
+   "43788b59ca680bdd",
+   "65b3132a0b93b241"
+  ],
+  "city tatooine": [
+   "6ae561962defd00c",
+   "d04b63058d91cfe3"
+  ],
+  "city yavin4": [
+   "d80f796624655b7c",
+   "9c342e94cd938607"
+  ],
+  "field kits": [
+   "0a55ff82a8f71699",
+   "f57942a289db9a7e"
+  ],
+  "loadout all_inf_engineer": [
+   "f9f1ed42864c4ca0",
+   "10c34d66d7e8c494"
+  ],
+  "loadout all_inf_rifleman": [
+   "5266d7f9914d4cdc",
+   "8a51e289c0a2aa6c"
+  ],
+  "loadout all_inf_rocketeer": [
+   "554066d7c5e40448",
+   "b7beb410af810d35"
+  ],
+  "loadout all_inf_sniper": [
+   "43156dc863791c62",
+   "1efd43ae03645096"
+  ],
+  "loadout cis_inf_engineer": [
+   "28c74da287c9259d",
+   "fe34102e7ed4807e"
+  ],
+  "loadout cis_inf_officer": [
+   "40cdd311c3ac7a9e",
+   "a05ea2ab41128e3b"
+  ],
+  "loadout cis_inf_rifleman": [
+   "8242e0aa00699851",
+   "dfaa023e514ca4bc"
+  ],
+  "loadout cis_inf_rocketeer": [
+   "1cd922d4800a92a2",
+   "5af98a052c20a6eb"
+  ],
+  "loadout cis_inf_sniper": [
+   "27700c59a7eb3b6c",
+   "8bf3df937f9ef9bf"
+  ],
+  "loadout ewk_inf_trooper": [
+   "76bfa5bb16276aca",
+   "2776b0bd6d753512"
+  ],
+  "loadout geo_inf_geonosian": [
+   "2b6f5f8e4f0529a9",
+   "3e8deadbd1afb701"
+  ],
+  "loadout imp_inf_engineer": [
+   "ba71a3608a5922da",
+   "9f12e85a3456e767"
+  ],
+  "loadout imp_inf_officer": [
+   "acbe9b08b0b8aaef",
+   "6e2cc7b7c18c98e3"
+  ],
+  "loadout imp_inf_rifleman": [
+   "e5566250ca4f6a9e",
+   "1306cd7728b8adfd"
+  ],
+  "loadout imp_inf_rocketeer": [
+   "faf1ecac25bb1d1d",
+   "b81ebcfd43c53346"
+  ],
+  "loadout imp_inf_sniper": [
+   "6c5042bfa86a5437",
+   "81227640e4345c9f"
+  ],
+  "loadout rep_inf_ep2_engineer": [
+   "a6d6a1ab55ebf94a",
+   "de91fcadb9fa0241"
+  ],
+  "loadout rep_inf_ep2_jettrooper": [
+   "01d0c5faa6818696",
+   "09382ed78430807d"
+  ],
+  "loadout rep_inf_ep2_rifleman": [
+   "733e0d5e07375bc8",
+   "00e739d9ae24e748"
+  ],
+  "loadout rep_inf_ep2_rocketeer": [
+   "a3a10d6a715ab8ea",
+   "041439a0ca01453e"
+  ],
+  "loadout rep_inf_ep2_sniper": [
+   "c2fe159e0a84907f",
+   "e05f08007555b67c"
+  ],
+  "loadout rep_inf_ep3_engineer": [
+   "96a2e19e5823fb42",
+   "8cf5772f0f8e83c1"
+  ],
+  "loadout rep_inf_ep3_jettrooper": [
+   "05d9febaaa103b54",
+   "e7f43dcc02a736ef"
+  ],
+  "loadout rep_inf_ep3_officer": [
+   "e1e25277a739ad75",
+   "f7c87dafee5b5229"
+  ],
+  "loadout rep_inf_ep3_rifleman": [
+   "2e985220a8d34782",
+   "b76280f2085efd76"
+  ],
+  "loadout rep_inf_ep3_rocketeer": [
+   "1056f71f1d3fb751",
+   "1d7f38d42748601b"
+  ],
+  "loadout rep_inf_ep3_sniper": [
+   "3b347a9e47d89a65",
+   "4b4548dcd161b78b"
+  ],
+  "loadout wok_inf_mechanic": [
+   "58740aa0872548ca",
+   "abedc6d90ed87c18"
+  ],
+  "loadout wok_inf_warrior": [
+   "261cadf8ec2a25d4",
+   "a274c019bc343f5b"
+  ],
+  "mos eisley city": [
+   "7cfb48eab7ce2f7f",
+   "235abc86d3eda6ce"
+  ],
+  "people corellia": [
+   "e486a568a7ba8013",
+   "ad5a6f44481c66c3"
+  ],
+  "people dantooine": [
+   "8e758c698cbfd1cd",
+   "bb1aa1028e401be5"
+  ],
+  "people dathomir": [
+   "6e8fd13b2b3fe231",
+   "13df13c6ea3af91f"
+  ],
+  "people endor": [
+   "d596b01fcc80e470",
+   "62f8044beea28bfb"
+  ],
+  "people lok": [
+   "0db3cf85bc1048a5",
+   "2992d0f7d719c00e"
+  ],
+  "people naboo": [
+   "ff004c681970c630",
+   "f4c111f26eda2877"
+  ],
+  "people rori": [
+   "36cde507dc0ce22f",
+   "82dd99fa293a07bf"
+  ],
+  "people talus": [
+   "7420bc16cb375d80",
+   "20d38b8abe90b4e9"
+  ],
+  "people tatooine": [
+   "90d92141aa99cc09",
+   "2585d3e95b732995"
+  ],
+  "people yavin4": [
+   "7c9b71c1577d8d15",
+   "e6f445bd8de1c0c2"
+  ],
+  "socials": [
+   "f62f7450f9b7ccf0",
+   "b9a5068f9ae6dc7c"
+  ],
+  "species": [
+   "ebb011f5762a41e2",
+   "e654f709f7c9d6b9"
+  ],
+  "stormtrooper": [
+   "0192afcc2391c801",
+   "6237613eb731cba9"
+  ]
+ }
+}

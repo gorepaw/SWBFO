@@ -210,6 +210,69 @@ void test_changed_back_step_runs_again() {
     fs::remove_all(root);
 }
 
+// A step whose key changed only in how keys are worked out lists its old key
+// (also_done_as): done under that, it doesn't run again, and is recorded under
+// its new key; done under neither, it runs.
+void test_also_done_as() {
+    const fs::path root = fs::temp_directory_path() / "swbfo_extract_also_done_test";
+    fs::remove_all(root);
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    std::string cmd;
+    for (const char c : path_utf8(fs::path(system) / "cmd.exe")) {
+        cmd += c == '\\' ? std::string("\\\\") : std::string(1, c);
+    }
+    const Recipe old_keys = parse_recipe(R"({"format": 1, "steps": [
+      {"phase": "swg", "label": "city", "key": "kOld", "argv": [")" + cmd + R"(", "/c", "echo city>> runs.txt"]},
+      {"phase": "swg", "label": "flora", "key": "kF", "argv": [")" + cmd + R"(", "/c", "echo flora>> runs.txt"]}
+    ]})");
+    const Recipe new_keys = parse_recipe(R"({"format": 1, "steps": [
+      {"phase": "swg", "label": "city", "key": "kNew", "also_done_as": ["kOld"],
+       "argv": [")" + cmd + R"(", "/c", "echo city>> runs.txt"]},
+      {"phase": "swg", "label": "flora", "key": "kF2", "also_done_as": ["kGone"],
+       "argv": [")" + cmd + R"(", "/c", "echo flora>> runs.txt"]}
+    ]})");
+    const Recipe later = parse_recipe(R"({"format": 1, "steps": [
+      {"phase": "swg", "label": "city", "key": "kNew", "argv": [")" + cmd + R"(", "/c", "echo city>> runs.txt"]},
+      {"phase": "swg", "label": "flora", "key": "kF2", "argv": [")" + cmd + R"(", "/c", "echo flora>> runs.txt"]}
+    ]})");
+    CHECK(old_keys.steps[0].also_done_as.empty());
+    CHECK(new_keys.steps[0].also_done_as == std::vector<std::string>{"kOld"});
+    RunOptions opt;
+    opt.install_dir = root / "install";
+    opt.state_dir = root / "state";
+    fs::create_directories(opt.install_dir);
+    auto runs = [&] {
+        std::vector<std::string> out;
+        std::ifstream in(opt.install_dir / "runs.txt");
+        for (std::string line; std::getline(in, line);) {
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            out.push_back(line);
+        }
+        return out;
+    };
+    RunResult r = run_recipe(old_keys, opt);
+    CHECK(r.ok() && r.ran == 2);
+    // The launcher's check before it extracts (prune_done) already counts it
+    // done, and records the new key.
+    CHECK(prune_done(opt.state_dir, new_keys) == std::set<std::string>({"kOld", "kNew"}));
+    CHECK(done_steps(opt.state_dir) == std::set<std::string>({"kOld", "kNew"}));
+    r = run_recipe(new_keys, opt);
+    CHECK(r.ok() && r.ran == 1 && r.skipped == 1);
+    CHECK((runs() == std::vector<std::string>{"city", "flora", "flora"}));
+    CHECK(done_steps(opt.state_dir) == std::set<std::string>({"kOld", "kNew", "kF2"}));
+    // A later recipe without the old keys: they're forgotten, nothing runs.
+    r = run_recipe(later, opt);
+    CHECK(r.ok() && r.ran == 0 && r.skipped == 2);
+    CHECK(done_steps(opt.state_dir) == std::set<std::string>({"kNew", "kF2"}));
+    // Back to the old keys (an older release again): both run.
+    r = run_recipe(old_keys, opt);
+    CHECK(r.ok() && r.ran == 2);
+    fs::remove_all(root);
+}
+
 void test_placeholders() {
     Placeholders p;
     p.tools = "C:\\t";
@@ -270,6 +333,7 @@ int main() {
         test_placeholders();
         test_recipe_runs_and_resumes();
         test_changed_back_step_runs_again();
+        test_also_done_as();
         test_classify_folders();
     } catch (const std::exception& e) {
         std::printf("FAIL: exception: %s\n", e.what());
