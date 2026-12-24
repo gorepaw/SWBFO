@@ -93,6 +93,9 @@ var _render_frames := 0
 var _pan := Vector2.ZERO
 var _panning := false
 var _map_rect := Rect2()   # where the map is, this frame
+var _clock_text := ""      # this computer's time of day, to the minute, as the battle times show it (bug report 270)
+var _clock_minute := -1
+var _clock_wait := 0.0     # seconds to the next look at the clock (it only looks while the map is open)
 
 
 func open_map() -> void:
@@ -101,6 +104,8 @@ func open_map() -> void:
 	_pan = Vector2.ZERO
 	_panning = false
 	_request_picture()
+	_refresh_clock()
+	_clock_wait = 1.0
 	queue_redraw()
 
 
@@ -109,7 +114,27 @@ func close_map() -> void:
 	_free_render()
 
 
-func _process(_delta: float) -> void:
+# The clock in the screen's corner, to compare with the battle times: rebuilt
+# (and the screen repainted) only when the minute turns, looked at once a
+# second while the map is open.
+func _tick_clock() -> void:
+	if _clock_minute != floori(Time.get_unix_time_from_system() / 60.0):
+		_refresh_clock()
+		queue_redraw()
+
+
+func _refresh_clock() -> void:
+	var now := Time.get_unix_time_from_system()
+	_clock_minute = floori(now / 60.0)
+	_clock_text = clock_string(_clock_minute * 60)
+
+
+func _process(delta: float) -> void:
+	if visible:
+		_clock_wait -= delta
+		if _clock_wait <= 0.0:
+			_clock_wait = 1.0
+			_tick_clock()
 	if _rendering == null:
 		return
 	_render_frames += 1
@@ -219,6 +244,14 @@ func _to_map(at: Vector3, view: Dictionary, rect: Rect2) -> Vector2:
 
 func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
+	# This computer's time of day in the screen's top left corner, in the title's font: the battle times'
+	# clock, so a start time reads against it (bug report 270). Above the window's frame, which it clears.
+	if _clock_text == "":
+		_refresh_clock()
+	var clock_at := Vector2(10, 3) * u
+	text("gamefont_medium", _clock_text, clock_at)
+	text("gamefont_tiny", "local time", clock_at + Vector2(art.text_width("gamefont_medium", _clock_text, u) / u + 6, 6) * u,
+			"Left", DIM, 0.8)
 	var box := centered(820, 560)
 	frame(box)
 	text("gamefont_medium", title, box.position + Vector2(18, 12) * u)
@@ -470,9 +503,14 @@ static func next_battle_label(next: Dictionary) -> String:
 		return "Next battle: %s, starting" % str(next.get("town", ""))
 	# (To the nearest minute, as the slots are: seconds lost on the way don't make 21:00 20:59.)
 	var at := roundi((Time.get_unix_time_from_system() + float(next.get("starts_in", 0))) / 60.0) * 60
-	at += int(Time.get_time_zone_from_system().get("bias", 0)) * 60
-	var when := Time.get_datetime_dict_from_unix_time(at)
-	return "Next battle: %s, %d:%02d" % [str(next.get("town", "")), int(when["hour"]), int(when["minute"])]
+	return "Next battle: %s, %s" % [str(next.get("town", "")), clock_string(at)]
+
+
+# A time of day (`unix`, seconds since 1970 UTC) on this computer's clock, 24
+# hours, to the minute: the battle times and the screen's own clock, one format.
+static func clock_string(unix: int) -> String:
+	var when := Time.get_datetime_dict_from_unix_time(unix + int(Time.get_time_zone_from_system().get("bias", 0)) * 60)
+	return "%d:%02d" % [int(when["hour"]), int(when["minute"])]
 
 
 # A ring round `at`, drawn only where it's inside `clip` (its points outside skipped).

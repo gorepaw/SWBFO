@@ -248,6 +248,33 @@ func _companion_marks(screen: Control, trace: Array, label: String, where: Strin
 			_failures.append("%s: \"%s\" is painted" % [where, gone])
 
 
+# The world map's clock (bug report 270): painted in the screen's top left corner, inside the window, clear of the
+# map's frame and its buttons, in the battle times' format.
+func _map_clock(screen: Control, trace: Array, where: String, window: Rect2) -> void:
+	var clock: Dictionary = {}
+	for e: Dictionary in trace:
+		if e["kind"] == "text" and str(e["text"]) == screen._clock_text:
+			clock = e
+			break
+	if clock.is_empty():
+		_failures.append("%s: no clock \"%s\" painted" % [where, screen._clock_text])
+		return
+	var r: Rect2 = clock["rect"]
+	if not window.encloses(r):
+		_failures.append("%s: the clock %s leaves the window" % [where, r])
+	if r.position.x > screen.size.x * 0.1 or r.position.y > screen.size.y * 0.05:
+		_failures.append("%s: the clock %s isn't in the top left corner" % [where, r])
+	var covered: Array[Rect2] = screen.painted_frames.duplicate()
+	for b: Dictionary in trace:
+		if b["kind"] == "button":
+			covered.append(b["rect"])
+		elif b["kind"] == "text" and b != clock and str(b["text"]) != "local time":
+			covered.append(b["rect"])
+	for c: Rect2 in covered:
+		if r.grow(-0.5).intersects(c.grow(-0.5)):
+			_failures.append("%s: the clock %s overlaps %s" % [where, r, c])
+
+
 func _check(screen: Control, label: String, props: Dictionary) -> void:
 	root.add_child(screen)
 	screen.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -261,7 +288,8 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 		screen.set(k, _settings if props[k] is String and props[k] == SETTINGS else (_packed(props[k]) if k == "spec" else props[k]))
 	for s: Vector2 in SIZES:
 		screen.size = s
-		var trace_text := label.begins_with("datapad_screen (companions")
+		var companions := label.begins_with("datapad_screen (companions")
+		var trace_text := companions or label == "world_map_screen"
 		if trace_text:
 			Bf2Art.text_trace = []
 		screen.queue_redraw()
@@ -271,8 +299,11 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 		if trace_text:
 			var trace: Array = Bf2Art.text_trace
 			Bf2Art.text_trace = null
-			_text_clear_of_buttons(trace, "%s at %dx%d" % [label, int(s.x), int(s.y)])
-			_companion_marks(screen, trace, label, "%s at %dx%d" % [label, int(s.x), int(s.y)], Rect2(Vector2.ZERO, s).grow(0.5))
+			if companions:
+				_text_clear_of_buttons(trace, "%s at %dx%d" % [label, int(s.x), int(s.y)])
+				_companion_marks(screen, trace, label, "%s at %dx%d" % [label, int(s.x), int(s.y)], Rect2(Vector2.ZERO, s).grow(0.5))
+			else:
+				_map_clock(screen, trace, "%s at %dx%d" % [label, int(s.x), int(s.y)], Rect2(Vector2.ZERO, s).grow(0.5))
 		var where := "%s at %dx%d" % [label, int(s.x), int(s.y)]
 		var tall := s.y / Bf2Art.FONT_REFERENCE
 		var u: float = screen.u
