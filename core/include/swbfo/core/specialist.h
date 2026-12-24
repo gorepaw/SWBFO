@@ -697,7 +697,7 @@ inline constexpr double beast_master_socket_chance = 0.2;
 
 // ---------------------------------------------------------------------------
 // Terminal jobs (mission terminals: bounty, scout, entertainer, artisan,
-// imperial and rebel): missions made for the one who asked, taken into their
+// and the war's sides': imperial, rebel, republic, separatist): missions made for the one who asked, taken into their
 // quest journal like a general terminal's (QuestBook::missions) and counted
 // with them. The server keeps each one's state here and plays its rules;
 // `quest` is how the offer, the quest log and the tracker show it.
@@ -710,7 +710,7 @@ enum class JobKind : uint8_t {
     gig,         // perform at a venue for a while (Entertainer)
     craft_order, // bring crafted items back to the terminal (a crafting profession: Doctor so far)
     survey,      // extract a resource kind (`item`) at `needed` concentration or richer, `radius` m or more from the terminal
-    // A faction terminal's (`item`: "imperial" or "rebel", whose it is):
+    // A faction terminal's (`item`: its kind, "imperial", "rebel", "republic" or "separatist", whose it is):
     faction_destroy,   // a squad of the other side's troopers at the waypoint, every one down
     faction_recon,     // hold the waypoint (within `radius`) for `needed` seconds
     faction_dispatch,  // carry orders to the same side's terminal in another town
@@ -791,6 +791,31 @@ inline constexpr double survey_mission_distance = 300;
 // Faction missions: the other terminal a dispatch goes to is this far at
 // least; standing with the side, this much a tier.
 inline constexpr double faction_dispatch_distance = 300;
+// A faction mission terminal ([mission_terminal] Type): each of the war's four
+// sides has its own (admin request 267: the Republic's and the Separatists'
+// beside the Empire's and the Rebellion's), with the same missions and pay,
+// and what they call things.
+struct FactionTerminalSide {
+    std::string_view kind;       // its Type, and a faction job's `item` ("imperial")
+    std::string_view side;       // the standing it pays (normalize_faction's: "empire")
+    std::string_view name;       // "Empire": "the Empire won't deal with you", "standing with the Empire"
+    std::string_view adjective;  // "Imperial": its orders' titles ("Imperial Orders: Recon"), the standing they pay
+    std::string_view enemy;      // the kind of the side it fights ("rebel"): a destroy mission's squad's (faction_troops.ini)
+    std::string_view target;     // that squad, as its mission says it ("a Rebel cell")
+    std::string_view destroy;    // its title's ("Destroy a Rebel Cell")
+    std::string_view trooper;    // that squad's men's name where the hub has no troopers of theirs (a test's server)
+};
+inline constexpr std::array<FactionTerminalSide, 4> faction_terminal_sides{{
+    {"imperial", "empire", "Empire", "Imperial", "rebel", "a Rebel cell", "Destroy a Rebel Cell", "Rebel Trooper"},
+    {"rebel", "rebellion", "Rebellion", "Rebel", "imperial", "an Imperial patrol", "Destroy an Imperial Patrol",
+     "Stormtrooper"},
+    {"republic", "republic", "Republic", "Republic", "separatist", "a Separatist droid squad", "Destroy a Droid Squad",
+     "Battle Droid"},
+    {"separatist", "separatists", "Separatists", "Separatist", "republic", "a Republic clone squad",
+     "Destroy a Clone Squad", "Clone Trooper"},
+}};
+// A terminal kind's (or a faction job's `item`'s) side; nullptr if it isn't a faction terminal's.
+const FactionTerminalSide* faction_terminal_side(std::string_view kind);
 // (A profession terminal's offers stay the same for a while for whoever
 // asks: ServerConfig::job_offer_window.)
 // No stacking the same work (4.4): one dispatch or supply run to a terminal,

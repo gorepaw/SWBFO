@@ -82,6 +82,29 @@ int faction_quartermaster_for(const std::vector<net::Quartermaster>& quartermast
     return best >= 0 ? best : any;
 }
 
+int faction_terminal_for(const std::vector<net::MissionTerminal>& terminals,
+                         const std::map<std::string, int64_t>& reputation, Vec3 from) {
+    const uint8_t sides = best_war_sides(reputation);
+    int best = -1, any = -1;
+    double best_d = 1e300, any_d = 1e300;
+    for (size_t i = 0; i < terminals.size(); ++i) {
+        const FactionTerminalSide* side = faction_terminal_side(terminals[i].kind);
+        if (side == nullptr) continue;
+        const auto at = std::find(war_factions.begin(), war_factions.end(), side->side);
+        if (at == war_factions.end()) continue;
+        const double d = flat_distance(terminals[i].position, from);
+        if (d < any_d) {
+            any_d = d;
+            any = int(i);
+        }
+        if ((sides >> (at - war_factions.begin()) & 1) != 0 && d < best_d) {
+            best_d = d;
+            best = int(i);
+        }
+    }
+    return best >= 0 ? best : any;
+}
+
 std::string quartermaster_buy_detail(std::string_view faction_or_town, std::string_view item) {
     std::string detail = "quartermaster,";
     const std::string side = normalize_faction(faction_or_town);
@@ -623,7 +646,7 @@ std::string GameServer::terminal_kind_of(const std::string& name) const {
         if (t.name != name) continue;
         if (t.kind.empty()) return "general";
         // (Either side's work is a faction's: a step may ask for any.)
-        return t.kind == "imperial" || t.kind == "rebel" ? t.kind + ",faction" : t.kind;
+        return faction_terminal_side(t.kind) != nullptr ? t.kind + ",faction" : t.kind;
     }
     return "general";
 }
@@ -1425,6 +1448,12 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
         if (const int at = faction_quartermaster_for(quartermasters_, client.reputation, client.state.position); at >= 0) {
             info.has_waypoint = true;
             info.waypoint = quartermasters_[size_t(at)].position;
+        }
+    } else if (step.kind == QuestStepKind::event && step.target == "mission" && step.detail == "faction") {
+        // The faction terminal of the side they stand best with (admin request 267).
+        if (const int at = faction_terminal_for(mission_terminals_, client.reputation, client.state.position); at >= 0) {
+            info.has_waypoint = true;
+            info.waypoint = mission_terminals_[size_t(at)].position;
         }
     } else if (step.kind == QuestStepKind::event) {
         if (const auto place = event_place(step, client.state.position)) {

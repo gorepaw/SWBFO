@@ -109,7 +109,7 @@ struct BanditArchetype {
     std::string name;
     std::string template_path;
     std::string gang = "Bandits";
-    std::string faction;  // a faction trooper's ("imperial", "rebel": faction_troops.ini); empty: a bandit
+    std::string faction;  // a faction trooper's ("imperial", "rebel", "republic", "separatist": faction_troops.ini); empty: a bandit
     int tier = 1;
     int level = 1;  // its combat level (Level; else tier_level(Tier))
     double health = 220;

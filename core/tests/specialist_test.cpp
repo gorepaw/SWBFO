@@ -2509,6 +2509,131 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
           other.quests().offer_note.find("won't deal with you") != std::string::npos);
 }
 
+// Every one of the war's four sides' terminals (admin request 267: the
+// Republic's and the Separatists' beside the Empire's and the Rebellion's):
+// the same three missions, named for the side; a dispatch paying credits,
+// Faction Points and its standing (half that off the side it fights); a
+// destroy mission's squad of that other side's men; and anyone the side
+// hates turned away in its name.
+void test_faction_missions_four_sides(const SpecialistBook& book, const ProfessionBook& professions,
+                                      const ItemCatalog& catalog) {
+    for (const FactionTerminalSide& side : faction_terminal_sides) {
+        const FactionTerminalSide* foe = faction_terminal_side(side.enemy);
+        CHECK(foe != nullptr && foe->enemy == side.kind);  // (each the other's)
+        if (foe == nullptr) continue;
+        CHECK(normalize_faction(side.kind) == side.side && opposing_faction(side.side) == foe->side);
+        Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
+        World world{ground};
+        MemoryCharacterStore store;
+        store.create("Recruit", {0, 0, 0}, 0);
+        const CharacterRecord hated = store.create("Outcast", {0, 0, 0}, 0);
+        store.save_reputation(hated.id, {{std::string(side.side), -5000}});
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink link{links, {2, 1}};
+        net::LoopbackLink link2{links, {3, 1}};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &professions;
+        config.specialists = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        const std::string terminal = std::string(side.adjective) + " Mission Terminal";
+        server.set_quests(&no_quests, {}, {{terminal, {2, 0, 0}, 3, std::string(side.kind)},
+                                        {"Outpost " + terminal, {0, 0, 400}, 3, std::string(side.kind)}});
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Recruit"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto move_to = [&](Vec3 p) {
+            MoveState s = *server.state_of(client.entity_id());
+            s.position = {p.x, 0, p.z};
+            server.set_state(client.entity_id(), s);
+            run(0.5);
+        };
+        const auto take = [&](JobKind kind) -> std::optional<Job> {
+            for (const Job& c : server.job_offers_of(client.entity_id())) {
+                if (c.kind != kind) continue;
+                client.accept_quest(job_quest_id(c.id));
+                const Job taken = c;
+                run(0.5);
+                return taken;
+            }
+            return std::nullopt;
+        };
+        const auto standing = [&](std::string_view of) {
+            const auto it = client.reputation().find(std::string(of));
+            return it == client.reputation().end() ? int64_t(0) : it->second;
+        };
+        run(1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        client.use_mission_terminal(0);
+        run(0.5);
+        const auto& offers = server.job_offers_of(client.entity_id());
+        CHECK(offers.size() == 3);
+        const std::string orders = std::string(side.adjective) + " Orders: ";
+        for (const JobKind k : {JobKind::faction_destroy, JobKind::faction_recon, JobKind::faction_dispatch}) {
+            CHECK(std::any_of(offers.begin(), offers.end(), [&](const Job& c) {
+                return c.kind == k && c.item == side.kind && c.quest.title.starts_with(orders) &&
+                       c.quest.summary.find(std::string(side.name)) != std::string::npos;
+            }));
+        }
+        CHECK(std::all_of(client.quests().offers.begin(), client.quests().offers.end(), [&](const net::QuestInfo& q) {
+            return q.mission && q.giver == terminal && q.credits > 0;
+        }));
+        // A dispatch: credits, Faction Points, the side's standing up and its foe's down.
+        const int64_t credits = client.player_status().credits;
+        const int64_t points = client.player_status().faction_points;
+        const auto dispatch = take(JobKind::faction_dispatch);
+        CHECK(dispatch.has_value());
+        if (!dispatch) continue;
+        move_to(dispatch->waypoint);
+        run(1.0);
+        CHECK(server.jobs_of(client.entity_id()).empty());
+        CHECK(client.player_status().credits > credits && client.player_status().faction_points > points);
+        CHECK(standing(side.side) == faction_mission_points * dispatch->tier);
+        CHECK(standing(foe->side) == -faction_mission_points * dispatch->tier / 2);
+        CHECK(client.player_status().notice.find(std::string(side.adjective) + " standing") != std::string::npos);
+        // A destroy mission: the other side's men, every one down.
+        move_to({2, 0, 0});
+        client.use_mission_terminal(0);
+        run(0.5);
+        const auto destroy = take(JobKind::faction_destroy);
+        CHECK(destroy.has_value() && destroy->target_name == side.target);
+        if (!destroy) continue;
+        std::vector<uint32_t> squad;
+        for (const uint32_t e : server.npcs()) {
+            const auto info = server.npc_info(e);
+            if (info && info->name == side.trooper && info->life == Life::alive) squad.push_back(e);
+        }
+        CHECK(squad.size() == 3);  // (tier 1: two and their leader)
+        for (const uint32_t e : squad) server.npc_melee(client.entity_id(), e, 100000, DamageType::laser);
+        run(1.0);
+        CHECK(server.jobs_of(client.entity_id()).empty());
+        // Hated: nothing, in the side's name.
+        GameClient other(link2, world, ClientConfig{.server = server_ep, .name = "Outcast"});
+        for (int i = 0; i < 30; ++i) {
+            server.update(now);
+            other.update(now);
+            now += 1.0 / 30.0;
+        }
+        other.use_mission_terminal(0);
+        for (int i = 0; i < 15; ++i) {
+            server.update(now);
+            other.update(now);
+            now += 1.0 / 30.0;
+        }
+        CHECK(other.quests().offers.empty() &&
+              other.quests().offer_note == std::format("The {} won't deal with you.", side.name));
+    }
+}
+
 // A Doctor's heals: Field Triage reaching everyone near, Lingering Bacta
 // after, and the Defibrillator bringing back the just-fallen; never one
 // flagged for another side (a city battle's foe).
@@ -6015,6 +6140,7 @@ int main() {
     test_craft_orders(root, book, professions, catalog);
     test_surveying(root, book, professions, catalog);
     test_faction_missions(book, professions, catalog);
+    test_faction_missions_four_sides(book, professions, catalog);
     test_foraging(root, book, professions, catalog);
     test_salvaging(root, book, professions, catalog);
     test_wreck_in_city_battle(root, book, professions, catalog);

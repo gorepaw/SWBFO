@@ -446,13 +446,19 @@ void test_tatooine_quests() {
     CHECK(hub.quests.quests().size() >= 5);
     CHECK(hub.mission_terminals.size() >= 10);
     bool has_bounty = false, has_artisan = false, has_imperial = false, has_rebel = false;
+    int republic = 0, separatist = 0, general = 0;
     for (const net::MissionTerminal& t : hub.mission_terminals) {
         has_bounty |= (t.kind == "bounty");
         has_artisan |= (t.kind == "artisan");
         has_imperial |= (t.kind == "imperial");
         has_rebel |= (t.kind == "rebel");
+        republic += t.kind == "republic" ? 1 : 0;  // (admin request 267: every side's)
+        separatist += t.kind == "separatist" ? 1 : 0;
+        general += t.kind == "general" ? 1 : 0;
     }
     CHECK(has_bounty && has_artisan && has_imperial && has_rebel);
+    // Mos Eisley's, Bestine's and Mos Espa's: a dispatch has another town's to go to.
+    CHECK(republic >= 2 && separatist >= 2 && general >= 10);
     const QuestDef* stewpot = hub.quests.find("something_for_the_stewpot");
     CHECK(stewpot != nullptr && !stewpot->steps.empty() && stewpot->steps[0].track == "worrt");
     CHECK(hub.spawns.has_value());
@@ -3616,6 +3622,8 @@ void test_questlines() {
         {"terminal:bounty", {{"mission", "bounty"}}},
         {"terminal:imperial", {{"mission", "faction"}}},
         {"terminal:rebel", {{"mission", "faction"}}},
+        {"terminal:republic", {{"mission", "faction"}}},  // (Choosing Sides: any side's, admin request 267)
+        {"terminal:separatist", {{"mission", "faction"}}},
         {"recruiter:ground", {{"queue", "ground"}}},
         {"recruiter:space", {{"queue", "space"}}},
         {"quartermaster", {{"buy", "quartermaster"}, {"buy", "faction_quartermaster"}}},

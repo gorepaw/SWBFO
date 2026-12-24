@@ -1322,6 +1322,13 @@ std::vector<Job> parse_jobs(std::string_view text) {
     return out;
 }
 
+const FactionTerminalSide* faction_terminal_side(std::string_view kind) {
+    for (const FactionTerminalSide& side : faction_terminal_sides) {
+        if (side.kind == kind) return &side;
+    }
+    return nullptr;
+}
+
 int64_t job_reward(JobKind kind, int tier, double distance) {
     const double d = std::max(0.0, distance);
     switch (kind) {
@@ -1352,7 +1359,8 @@ bool mechanical_look(std::string_view look) {
     const std::string stem = lower(look);
     // People dressed as a trade ("dressed_droidengineer_trainer_...") are people.
     if (stem.starts_with("dressed_")) return false;
-    for (const std::string_view part : {"droid", "probot", "3po", "cll8", "dark_trooper", "ev_9d9", "atst", "atat"}) {
+    for (const std::string_view part :
+         {"droid", "probot", "3po", "cll8", "dark_trooper", "ev_9d9", "atst", "atat", "magnaguard"}) {
         if (stem.find(part) != std::string::npos) return true;
     }
     // The astromechs: r2, r3, r4, r5 (and their colors, r2_...).

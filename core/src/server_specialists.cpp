@@ -4069,7 +4069,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             const std::string name = def ? def->name : j.profession;
             q.summary += std::format(" It pays {} experience, and takes a trained {}.", name, name);
         } else if (!j.item.empty()) {
-            q.summary += std::format(" Orders: they pay in standing with the {}.", j.item == "imperial" ? "Empire" : "Rebellion");
+            const FactionTerminalSide* side = faction_terminal_side(j.item);
+            q.summary += std::format(" Orders: they pay in standing with the {}.", side ? side->name : std::string_view(j.item));
         }
         client.offers.push_back(q.id);
         client.job_offers.push_back(std::move(j));
@@ -4378,7 +4379,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         const auto dests_for = [&](bool military) {
             std::vector<const net::MissionTerminal*> dests;
             for (const net::MissionTerminal& o : mission_terminals_) {
-                const bool garrison = o.kind == "imperial" || o.kind == "rebel";
+                const bool garrison = faction_terminal_side(o.kind) != nullptr;
                 if (&o == &t || (o.kind != "artisan" && !(garrison && military))) continue;
                 if (flat_distance(o.position, t.position) < supply_run_distance || (here && town_at(o.position) == here)) {
                     continue;
@@ -4537,28 +4538,27 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                 int64_t(std::llround(3.0 * bodies * (60.0 + 0.15 * double(level_unit_xp(body_level)))));
             offer(std::move(j), body_level);
         }
-    } else if (t.kind == "imperial" || t.kind == "rebel") {
+    } else if (const FactionTerminalSide* fside = faction_terminal_side(t.kind)) {
         // Faction missions (docs/PROFESSIONS.md): for anyone the side isn't
-        // hostile to (Hated), as hard as they fight.
-        const std::string side = normalize_faction(t.kind);
-        const auto standing = client.reputation.find(side);
+        // hostile to (Hated), as hard as they fight. Each of the war's four
+        // sides has terminals, with the same missions and pay (admin request
+        // 267: the Republic's and the Separatists' too).
+        const auto standing = client.reputation.find(std::string(fside->side));
         if (reputation_tier(standing == client.reputation.end() ? 0 : standing->second) == RepTier::hated) {
-            client.offer_note = std::format("The {} won't deal with you.", t.kind == "imperial" ? "Empire" : "Rebellion");
+            client.offer_note = std::format("The {} won't deal with you.", fside->name);
             return;
         }
-        const bool imperial = t.kind == "imperial";
         const int tier = std::clamp(1 + level / 25, 1, 5);
         const int orders_level = mission_level(level);
         if (const auto spot = bounty_spot(at)) {
             Job j;
             j.kind = JobKind::faction_destroy;
             j.item = t.kind;
-            j.target_name = imperial ? "a Rebel cell" : "an Imperial patrol";
+            j.target_name = std::string(fside->target);
             j.waypoint = *spot;
             j.tier = tier;
             j.guards = 2 + tier / 2;
-            j.quest.title = std::format("{} Orders: {}", imperial ? "Imperial" : "Rebel",
-                                        imperial ? "Destroy a Rebel Cell" : "Destroy an Imperial Patrol");
+            j.quest.title = std::format("{} Orders: {}", fside->adjective, fside->destroy);
             j.quest.summary = std::format("Destroy {} at the waypoint: {} troopers, tier {}.", j.target_name,
                                           j.guards + 1, tier);
             j.quest.steps = {step(QuestStepKind::kill, "Destroy " + j.target_name, *spot, 30, j.guards + 1)};
@@ -4576,7 +4576,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.radius = 15;
             j.needed = 10;
             j.tier = tier;
-            j.quest.title = std::format("{} Orders: Recon", imperial ? "Imperial" : "Rebel");
+            j.quest.title = std::format("{} Orders: Recon", fside->adjective);
             j.quest.summary = "Reach the site at the waypoint and hold it for 10 seconds.";
             j.quest.steps = {step(QuestStepKind::event, "Hold the site (seconds)", *spot, j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
@@ -4603,7 +4603,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.tier = tier;
             const TownArea* there = town_at(o.position);
             const std::string where = o.name + (there ? " in " + there->name : std::string());
-            j.quest.title = std::format("{} Orders: Dispatch", imperial ? "Imperial" : "Rebel");
+            j.quest.title = std::format("{} Orders: Dispatch", fside->adjective);
             j.quest.summary = std::format("Carry a dispatch to {}.", where);
             j.quest.steps = {step(QuestStepKind::go_to, "Carry the dispatch to " + where, j.waypoint, j.radius)};
             j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(o.position, t.position));
@@ -4727,8 +4727,11 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
         job.target_entity = spawned.front();
         job.quest.steps[0].count = before + int(spawned.size());
     } else if (job.kind == JobKind::faction_destroy) {
-        // The other side's troopers, where it said.
-        const std::string enemy = job.item == "imperial" ? "rebel" : "imperial";
+        // The other side's troopers (of its war: Republic and Separatists,
+        // Empire and Rebellion), where it said.
+        const FactionTerminalSide* fside = faction_terminal_side(job.item);
+        if (fside == nullptr) fside = &faction_terminal_sides[1];  // (as a Rebel terminal's)
+        const std::string enemy(fside->enemy);
         const int guards = std::max(0, job.guards - before);
         if (on_spawn_squad) spawned = on_spawn_squad(enemy, job.waypoint, job.tier, guards);
         if (spawned.empty()) {
@@ -4737,7 +4740,7 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
             for (int g = 0; g <= guards; ++g) {
                 spec.max_health = 240 + 40 * job.tier;
                 const Vec3 at = job.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
-                spawned.push_back(add_combat_npc(enemy == "rebel" ? "Rebel Trooper" : "Stormtrooper", at, 0, 0, spec));
+                spawned.push_back(add_combat_npc(std::string(fside->trooper), at, 0, 0, spec));
             }
         }
         job.target_entity = spawned.front();
@@ -5094,7 +5097,8 @@ void GameServer::pay_job(Client& client, Job& j) {
         const int64_t got = route_xp(client, xp, false, j.quest.level);
         save_economy(client);
         if (got > 0) paid += std::format(", +{} XP", got);
-        paid += std::format(", {} standing", j.item == "imperial" ? "Imperial" : "Rebel");
+        const FactionTerminalSide* side = faction_terminal_side(j.item);
+        paid += std::format(", {} standing", side ? side->adjective : std::string_view(j.item));
     } else {
         const int64_t got = earn_specialist_xp(client, j.profession, xp, gap_level);
         const ProfessionDef* def = config_.professions ? config_.professions->find(j.profession) : nullptr;

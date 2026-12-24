@@ -1753,8 +1753,53 @@ void test_faction_quartermaster_step() {
     run(0.1);
 }
 
+// Admin request 267: Choosing Sides' "take a job from your side's Mission
+// Terminal" points at the faction terminal of the side the player stands
+// best with (the nearest of the tied sides' for a new character), never a
+// general or a trade's, and any of the four sides' terminals' missions count.
+void test_faction_terminal_step() {
+    const std::vector<net::MissionTerminal> terminals = {
+        {"Mission Terminal", {4, 0, 0}, 3, "general"},
+        {"Imperial Mission Terminal", {60, 0, 0}, 3, "imperial"},
+        {"Rebel Mission Terminal", {-30, 0, 0}, 3, "rebel"},
+        {"Republic Mission Terminal", {0, 0, 45}, 3, "republic"},
+        {"Separatist Mission Terminal", {0, 0, -50}, 3, "separatist"},
+        {"Scout Mission Terminal", {0, 0, 2}, 3, "scout"}};
+    CHECK(faction_terminal_for(terminals, {}, {0, 0, 0}) == 2);  // a tie: the nearest faction terminal
+    CHECK(faction_terminal_for(terminals, {{"empire", 500}}, {0, 0, 0}) == 1);
+    CHECK(faction_terminal_for(terminals, {{"republic", 900}, {"separatists", -450}}, {0, 0, 0}) == 3);
+    CHECK(faction_terminal_for(terminals, {{"separatists", 900}, {"republic", -450}}, {0, 0, 0}) == 4);
+    CHECK(faction_terminal_for(terminals, {{"rebellion", -100}}, {0, 0, 0}) == 3);  // the nearest of the tied
+    CHECK(faction_terminal_for({terminals[1]}, {{"separatists", 900}}, {0, 0, 0}) == 0);  // none of theirs here
+    CHECK(faction_terminal_for({terminals[0], terminals[5]}, {}, {0, 0, 0}) == -1);
+    for (const char* kind : {"imperial", "rebel", "republic", "separatist"}) CHECK(faction_terminal_side(kind) != nullptr);
+    CHECK(faction_terminal_side("general") == nullptr && faction_terminal_side("scout") == nullptr);
+    // Any side's terminal's job is a faction one (as terminal_kind_of names it).
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "sides";
+        def.title = "Sides";
+        def.giver = "Ilsa";
+        QuestStep job;
+        job.kind = QuestStepKind::event;
+        job.target = "mission";
+        job.detail = "faction";
+        job.text = "Take a job from your side's Mission Terminal";
+        def.steps = {job};
+        book.add(def);
+    }
+    for (const char* kind : {"imperial", "rebel", "republic", "separatist"}) {
+        std::vector<QuestProgress> journal;
+        book.accept(journal, *book.find("sides"));
+        CHECK(!book.on_event(journal, "mission", "general").changed);
+        CHECK(book.on_event(journal, "mission", std::string(kind) + ",faction").changed);
+    }
+}
+
 int main() {
     test_faction_quartermaster_step();
+    test_faction_terminal_step();
     test_lift();
     test_trivial_quests_grey();
     test_event_steps();

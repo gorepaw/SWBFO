@@ -476,6 +476,13 @@ int faction_quartermaster_for(const std::vector<net::Quartermaster>& quartermast
 // "quartermaster", the war faction or town key it sold for, and the item; a
 // war faction's sale (for Faction Points) carries faction_quartermaster_tag too.
 std::string quartermaster_buy_detail(std::string_view faction_or_town, std::string_view item);
+// The faction mission terminal a "take a faction job" step (Target = mission,
+// Detail = faction: Choosing Sides) sends them to (an index into
+// `terminals`): the nearest of their best side's (of the tied sides' on a
+// tie), else, none of those here, the nearest faction terminal's; -1 if
+// there's none (admin request 267).
+int faction_terminal_for(const std::vector<net::MissionTerminal>& terminals,
+                         const std::map<std::string, int64_t>& reputation, Vec3 from);
 
 // Authoritative game server. Clients send inputs; the server simulates every
 // character from those inputs alone and sends each client a snapshot of the
@@ -1067,7 +1074,7 @@ public:
     // first) and takes them away. Unset: lone outlaws without a gang's wits.
     std::function<std::vector<uint32_t>(const std::string& name, Vec3 at, int tier, int guards)> on_spawn_mark;
     // A faction terminal's destroy mission (docs/PROFESSIONS.md): a squad of
-    // `faction`'s troopers ("imperial", "rebel"), its leader first, retired
+    // `faction`'s troopers ("imperial", "rebel", "republic", "separatist"), its leader first, retired
     // as marks are. Unset: plain troopers without a camp's wits.
     std::function<std::vector<uint32_t>(const std::string& faction, Vec3 at, int tier, int count)> on_spawn_squad;
     std::function<void(const std::vector<uint32_t>& entities)> on_retire_mark;

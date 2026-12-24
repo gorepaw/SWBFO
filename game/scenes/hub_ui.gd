@@ -3850,6 +3850,10 @@ func _mission_terminal_color(kind: String) -> Color:
 			return Color(1.0, 0.35, 0.3)
 		"rebel":
 			return Color(0.35, 0.65, 1.0)
+		"republic":
+			return Color(1.0, 0.82, 0.3)
+		"separatist":
+			return Color(0.72, 0.5, 1.0)
 	return TERMINAL_COLOR
 
 

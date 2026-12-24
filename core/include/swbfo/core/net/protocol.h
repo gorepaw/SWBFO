@@ -130,7 +130,8 @@ struct MissionTerminal {
     std::string name;
     Vec3 position;                 // game space
     double radius = 3;
-    std::string kind = "general";  // "general", "artisan", "bounty", "entertainer", "scout", "imperial", "rebel"
+    std::string kind = "general";  // "general", "artisan", "bounty", "entertainer", "scout", "imperial", "rebel",
+                                   // "republic", "separatist"
 
     friend bool operator==(const MissionTerminal&, const MissionTerminal&) = default;
 };
