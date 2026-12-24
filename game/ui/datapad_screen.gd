@@ -24,6 +24,10 @@ extends "res://ui/bf2_screen.gd"
 
 const ItemGrade = preload("res://ui/item_grade.gd")
 const MARK_NUMERALS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+# The Mk XP bar, as the professions screen's XP bars (docs/COMPANIONS.md, 8); greyed while its owner's level holds the Mk back.
+const BAR_BACK := Color(0.08, 0.1, 0.14, 0.9)
+const BAR_FILL := Color(0.95, 0.72, 0.25, 0.9)
+const BAR_LOCKED := Color(0.4, 0.42, 0.47, 0.35)
 
 signal request(action: int, id: String, target: int, position: Vector3, amount: int, item_id: int, text: String)
 signal closed
@@ -75,6 +79,7 @@ var nearby: Array = []     # players within 10 m (names), to ask a slice of
 var feedback := ""
 var key_names := {}        # action -> key label
 var bar_ids: Array = []    # the ability on each of the bar's ten keys now ("" empty)
+var painted_marks: Array = []  # the Companions tab's Mk bars and Enhancement Slot icons last painted: {kind, rect, ...} (screen_fit_test)
 
 var _tab := 0
 var _scroll := 0
@@ -171,6 +176,7 @@ func _row(rect: Rect2, id: String, selected := false) -> void:
 
 
 func _paint() -> void:
+	painted_marks.clear()
 	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.55)))
 	var box := centered(900, 520, Vector2(0, 12))
 	text("gamefont_large", "Datapad", Vector2(size.x * 0.5, box.position.y - 44 * u), "Center", ACCENT)
@@ -286,29 +292,33 @@ func _paint_companions(body: Rect2) -> void:
 		# Its name and stats stop short of the first button (the stat line ran under
 		# them, bug report 251); More has the whole of it.
 		var room := bx - rect.position.x - 12 * u
-		# Its name in its grade's color, as items' (docs/COMPANIONS.md).
-		text("gamefont_small", fit_text("gamefont_small", _companion_title(c, tpl), room),
-				Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
-		text("gamefont_tiny", fit_text("gamefont_tiny", _traits(c, tpl), room, 0.9),
-				Vector2(rect.position.x + 8 * u, y + 25 * u), "Left", DIM, 0.9)
+		var left := rect.position.x + 8 * u
+		var slots_w := _slots_width(int(c.get("sockets", 0)), 9.0 * u)
+		# Its name in its grade's color, as items' (docs/COMPANIONS.md), its Enhancement Slots at the end of that line,
+		# its stats and, under them, its progress toward the next Mk (bug report 252).
+		text("gamefont_small", fit_text("gamefont_small", _companion_title(c, tpl), room - slots_w - (6.0 * u if slots_w > 0.0 else 0.0)),
+				Vector2(left, y + 3 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
+		_paint_slots(c, Vector2(left + room - slots_w, y + 5 * u), 9.0 * u)
+		text("gamefont_tiny", fit_text("gamefont_tiny", _traits(c, tpl), room, 0.9), Vector2(left, y + 19 * u), "Left", DIM, 0.9)
+		_paint_mark_bar(Rect2(left, y + 37 * u, room, 5 * u), c, tpl, false)
 		y += 50 * u
 	scrollbar(Rect2(body.end.x + 5 * u, body.position.y + 28 * u, 8 * u, 7 * 50 * u - 4 * u), "_scroll", 7, list.size())
 
 
-# A companion's line: Mk and progress, grade, lean, sockets, health, a
-# hit, role, primary function and augments.
-func _traits(c: Dictionary, tpl: Dictionary, detail := false) -> String:
+# A companion's line: Mk, grade, lean, health, a hit, role and primary
+# function (its progress is the Mk bar, its Enhancement Slots the icons).
+func _traits(c: Dictionary, tpl: Dictionary) -> String:
 	var mark := int(c.get("mark", 0))
 	var modules: PackedStringArray = c.get("modules", PackedStringArray())
 	var names := PackedStringArray()
 	for m in modules:
 		names.append(str(_book_entry("modules", m).get("name", m)))
-	return "Mk %s%s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
-			MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", _mark_progress(c, tpl), str(c.get("grade_name", "Standard")),
-			str(c.get("lean", "Balanced")) + _sockets_note(int(c.get("sockets", 0))), roundi(float(c.get("max_health", 0.0))),
+	return "Mk %s %s %s  ·  %d health  %d a hit  ·  %s%s%s" % [
+			MARK_NUMERALS[clampi(mark, 0, 10)] if mark > 0 else "0", str(c.get("grade_name", "Standard")),
+			str(c.get("lean", "Balanced")), roundi(float(c.get("max_health", 0.0))),
 			roundi(float(c.get("hit_damage", 0.0))), str(tpl.get("role", "")),
 			"  ·  " + ", ".join(names) if not names.is_empty() else "",
-			"  ·  mount trained" if bool(c.get("mount", false)) else ""] + (_mark_gate(c, tpl) if detail else "")
+			"  ·  mount trained" if bool(c.get("mount", false)) else ""]
 
 
 # The specialist book's module or augment of an id ({} if none).
@@ -332,20 +342,29 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 	# Into a Creature Carrier (an Empty one used) or, a droid, its droid item:
 	# to trade, sell or bank (docs/COMPANIONS.md, 7). Asks twice.
 	button(Rect2(x + 192 * u, y, 92 * u, 26 * u), "Sure?" if _confirm_pack == id else "Pack", "pack:%d" % id)
-	text("gamefont_small", fit_text("gamefont_small", _companion_title(c, tpl), body.end.x - 196 * u - (x + 296 * u)),
+	text("gamefont_small", fit_text("gamefont_small", _companion_title(c, tpl), body.end.x - 224 * u - (x + 296 * u)),
 			Vector2(x + 296 * u, y + 4 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
-	button(Rect2(body.end.x - 188 * u, y, 92 * u, 26 * u), "Augments", "dtab:0", _detail_tab == 0)
+	button(Rect2(body.end.x - 216 * u, y, 120 * u, 26 * u), "Enhancements", "dtab:0", _detail_tab == 0)
 	button(Rect2(body.end.x - 92 * u, y, 92 * u, 26 * u), "Perks", "dtab:1", _detail_tab == 1)
 	y += 34 * u
-	text("gamefont_tiny", fit_text("gamefont_tiny", _traits(c, tpl, true), body.size.x, 0.9), Vector2(x, y), "Left", DIM, 0.9)
-	y += 26 * u
+	# Its stats, its Enhancement Slots (icons, filled or empty) at the line's end, and its progress toward the next Mk.
+	var slots_w := _slots_width(int(c.get("sockets", 0)), 12.0 * u)
+	var slots_note := 0.0
+	if slots_w > 0.0:
+		var note_w: float = art.text_width("gamefont_tiny", "Enhancement Slots", u * 0.9)
+		slots_note = slots_w + note_w + 18.0 * u
+		text("gamefont_tiny", "Enhancement Slots", Vector2(body.end.x - slots_w - 8 * u, y), "Right", DIM, 0.9)
+		_paint_slots(c, Vector2(body.end.x - slots_w, y - 1 * u), 12.0 * u)
+	text("gamefont_tiny", fit_text("gamefont_tiny", _traits(c, tpl), body.size.x - slots_note, 0.9), Vector2(x, y), "Left", DIM, 0.9)
+	_paint_mark_bar(Rect2(x, y + 20 * u, body.size.x, 24 * u), c, tpl, true)
+	y += 52 * u
 	if _detail_tab == 1:
 		_paint_companion_perks(Rect2(x, y, body.size.x, body.end.y - y), c, tpl)
 		return
 	var half := (body.size.x - 18 * u) * 0.5
 	var sockets := clampi(int(c.get("sockets", 0)), 0, 3)
 	var fitted: PackedStringArray = c.get("augments", PackedStringArray())
-	text("gamefont_small", "Augment sockets", Vector2(x, y), "Left", TEXT)
+	text("gamefont_small", "Enhancement Slots", Vector2(x, y), "Left", TEXT)
 	var ly := y + 26 * u
 	if _aug_socket >= sockets:
 		_aug_socket = -1
@@ -353,15 +372,15 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 		var aid := str(fitted[s]) if s < fitted.size() else ""
 		var rect := Rect2(x, ly, half, 28 * u)
 		_row(rect, "socket:%d" % s, s == _aug_socket)
-		text("gamefont_tiny", "Socket %d: %s" % [s + 1, str(_book_entry("augments", aid).get("name", aid)) if aid != "" else "empty"],
+		text("gamefont_tiny", "Slot %d: %s" % [s + 1, str(_book_entry("augments", aid).get("name", aid)) if aid != "" else "empty"],
 				Vector2(rect.position.x + 8 * u, ly + 7 * u), "Left", ACCENT if s == _aug_socket else (TEXT if aid != "" else DIM))
 		ly += 30 * u
 	if sockets == 0:
-		text("gamefont_tiny", "No augment sockets: a companion rolls 0 to 3 when it's hatched or built.",
+		text("gamefont_tiny", "No Enhancement Slots: a companion rolls 0 to 3 when it's hatched or built.",
 				Vector2(x + 8 * u, ly + 6 * u), "Left", DIM, 0.9)
 	# The augments carried that fit it (a creature's or a droid's).
 	var rx := x + half + 18 * u
-	text("gamefont_small", "Augments you carry", Vector2(rx, y), "Left", TEXT)
+	text("gamefont_small", "Enhancements you carry", Vector2(rx, y), "Left", TEXT)
 	var ry := y + 26 * u
 	var kind := str(tpl.get("kind", "creature"))
 	var any := false
@@ -382,9 +401,9 @@ func _paint_companion_detail(body: Rect2, c: Dictionary) -> void:
 				"fitaug:%d" % iid, false, false, _aug_socket >= 0)
 		ry += 44 * u
 	if not any:
-		text("gamefont_tiny", "None that fit. %s augments are crafted at a workbench (Companion Augments)." % (
+		text("gamefont_tiny", "None that fit. %s enhancements are crafted at a workbench (Companion Enhancements)." % (
 				"Droid" if kind == "droid" else "Creature"), Vector2(rx + 8 * u, ry + 6 * u), "Left", DIM, 0.85)
-	text("gamefont_tiny", "Pick a socket, then an augment. Fitting over one destroys it. Not in a fight.",
+	text("gamefont_tiny", "Pick a slot, then an enhancement. Fitting over one destroys it. Not in a fight.",
 			Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.85)
 
 
@@ -456,17 +475,10 @@ func _companion_title(c: Dictionary, tpl: Dictionary) -> String:
 	return given if parts.is_empty() else "%s  (%s)" % [given, ", ".join(parts)]
 
 
-# Toward its next Mk (docs/COMPANIONS.md, 1): "(45/120)"; nothing at Mk X, or
-# while its owner's level holds it (_mark_gate says so, in its detail).
-func _mark_progress(c: Dictionary, tpl: Dictionary) -> String:
-	if _mark_gate(c, tpl) != "" or int(c.get("mark", 0)) >= 10:
-		return ""
-	return " (%d/%d)" % [floori(float(c.get("mark_xp", 0.0))), int(c.get("mark_cost", 0))]
-
-
-# What holds its next Mk back, its owner's level: "  ·  Mk VII needs Creature
-# Handler 70" (nothing when the level's there, or at Mk X).
-func _mark_gate(c: Dictionary, tpl: Dictionary) -> String:
+# What holds its next Mk back, its owner's level: "Mk VII unlocks at Creature
+# Handler 70" ("" when the level's there, or at Mk X). Held, it earns nothing
+# toward it (add_companion_progress), so its bar is greyed.
+func _mark_hold(c: Dictionary, tpl: Dictionary) -> String:
 	var mark := int(c.get("mark", 0))
 	if mark >= 10:
 		return ""
@@ -474,7 +486,62 @@ func _mark_gate(c: Dictionary, tpl: Dictionary) -> String:
 	var need := (mark + 1) * 10
 	if _level("droid_operations" if droid else "creature_handler") >= need:
 		return ""
-	return "  ·  Mk %s needs %s %d" % [MARK_NUMERALS[mark + 1], "Droid Operations" if droid else "Creature Handler", need]
+	return "Mk %s unlocks at %s %d" % [MARK_NUMERALS[mark + 1], "Droid Operations" if droid else "Creature Handler", need]
+
+
+# Its XP toward the next Mk (docs/COMPANIONS.md, 1; mark_xp of mark_cost, as the
+# professions screen's XP bars): in a list row a thin bar with "45/120" over its
+# end; in the detail, "Toward Mk I", the bar and "45 / 120". Greyed while its
+# owner's level holds the Mk back, and there (the detail only) it says so.
+func _paint_mark_bar(rect: Rect2, c: Dictionary, tpl: Dictionary, detail: bool) -> void:
+	var mark := int(c.get("mark", 0))
+	var cost := int(c.get("mark_cost", 0))
+	var maxed := mark >= 10
+	var hold := _mark_hold(c, tpl)
+	var fraction := 1.0 if maxed else (0.0 if hold != "" or cost <= 0 else clampf(float(c.get("mark_xp", 0.0)) / cost, 0.0, 1.0))
+	var amount := "" if hold != "" else ("Mk X" if maxed else ("%d / %d" if detail else "%d/%d") % [floori(float(c.get("mark_xp", 0.0))), cost])
+	var bar := rect
+	if detail:
+		text("gamefont_tiny", "Mk X: fully raised" if maxed else "Toward Mk %s" % MARK_NUMERALS[mark + 1],
+				Vector2(rect.position.x, rect.position.y), "Left", DIM, 0.9)
+		text("gamefont_tiny", hold if hold != "" else amount, Vector2(rect.end.x, rect.position.y), "Right",
+				ACCENT if hold != "" else TEXT, 0.9)
+		bar = Rect2(rect.position.x, rect.position.y + 17 * u, rect.size.x, 6 * u)
+	else:
+		var amount_w: float = art.text_width("gamefont_tiny", amount, u * 0.75)
+		if amount != "":
+			text("gamefont_tiny", amount, Vector2(rect.end.x, rect.position.y - 4 * u), "Right", DIM, 0.75)
+			bar.size.x = maxf(8.0 * u, rect.size.x - amount_w - 6 * u)
+	draw_rect(bar, ui(BAR_BACK))
+	if hold != "":
+		draw_rect(bar, ui(BAR_LOCKED))
+	else:
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * fraction, bar.size.y)), ui(BAR_FILL))
+	painted_marks.append({"kind": "bar", "rect": bar, "locked": hold != "", "fraction": fraction})
+
+
+# The width of `n` slot icons of `px` pixels (0 for none).
+func _slots_width(n: int, px: float) -> float:
+	var k := clampi(n, 0, 3)
+	return 0.0 if k == 0 else k * (px + 3.0 * u) - 3.0 * u
+
+
+# A companion's Enhancement Slots as small diamonds from `at`: filled (an
+# enhancement fitted) solid, empty an outline (bug report 252).
+func _paint_slots(c: Dictionary, at: Vector2, px: float) -> void:
+	var fitted: PackedStringArray = c.get("augments", PackedStringArray())
+	for s in clampi(int(c.get("sockets", 0)), 0, 3):
+		var r := Rect2(at.x + s * (px + 3.0 * u), at.y, px, px)
+		var mid := r.get_center()
+		var diamond := PackedVector2Array([mid + Vector2(0, -px * 0.5), mid + Vector2(px * 0.5, 0), mid + Vector2(0, px * 0.5),
+				mid + Vector2(-px * 0.5, 0)])
+		var filled := s < fitted.size() and str(fitted[s]) != ""
+		if filled:
+			draw_colored_polygon(diamond, ui(ACCENT))
+		else:
+			diamond.append(diamond[0])
+			draw_polyline(diamond, ui(DIM), maxf(1.0, u * 0.8))
+		painted_marks.append({"kind": "slot", "rect": r, "filled": filled})
 
 
 # Fits augment item `iid` into the picked socket of the companion shown; over
@@ -492,11 +559,6 @@ func _fit_augment(iid: int) -> void:
 			return
 		_send(FIT_COMPANION_AUGMENT, _detail, iid, "", "", _aug_socket)
 		_confirm_fit = -1
-
-
-# ", 2 sockets" (docs/COMPANIONS.md, 4); nothing with none.
-static func _sockets_note(n: int) -> String:
-	return "" if n <= 0 else ", %d socket%s" % [n, "" if n == 1 else "s"]
 
 
 func _paint_lab(body: Rect2) -> void:

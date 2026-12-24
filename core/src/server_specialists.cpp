@@ -2256,7 +2256,7 @@ void GameServer::fit_companion_augment_request(Client& client, uint64_t record_i
     if (tpl == nullptr) return;
     if (augment == nullptr) {
         const ItemDef* def = config_.catalog->find(item->def_id);
-        notify(client.entity, std::format("{} isn't a companion augment.", def ? def->display_name : item->def_id));
+        notify(client.entity, std::format("{} isn't a companion enhancement.", def ? def->display_name : item->def_id));
         return;
     }
     if (const std::string why = companion_augment_fit_problem(*augment, *tpl, *rec, socket); !why.empty()) {
@@ -2265,7 +2265,7 @@ void GameServer::fit_companion_augment_request(Client& client, uint64_t record_i
     }
     // Anyone, anywhere, as gear's (docs/AUGMENTS.md), out of a fight.
     if (in_combat(client)) {
-        notify(client.entity, "Not in a fight: fitting an augment takes a steady hand.");
+        notify(client.entity, "Not in a fight: fitting an enhancement takes a steady hand.");
         return;
     }
     const std::string destroyed = fit_companion_augment(*rec, augment->id, socket);
@@ -2286,7 +2286,7 @@ void GameServer::fit_companion_augment_request(Client& client, uint64_t record_i
     client.spec.sync_tick = 0;
     const CompanionAugment* old = destroyed.empty() ? nullptr : book->augment(destroyed);
     notify(client.entity, old == nullptr ? std::format("Fitted {} into {}.", augment->name, rec->name)
-                                         : std::format("Fitted {} into {}; the {} in that socket is destroyed.",
+                                         : std::format("Fitted {} into {}; the {} in that slot is destroyed.",
                                                        augment->name, rec->name, old->name));
 }
 
@@ -5824,7 +5824,7 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             std::string mutated;
             if (mutation && random_unit() < 1.0 / 7.0 && egg.sockets < companion_max_sockets) {
                 ++egg.sockets;
-                mutated = ", mutated: a socket more";
+                mutated = ", mutated: an enhancement slot more";
             }
             grant("bio_creature_egg", std::format("{} Egg", tpl->name), companion_payload(egg));
             notify(client.entity, std::format("Engineered a {} egg ({}{}{}{})", tpl->name, item_grade_name(egg.grade),
@@ -6704,7 +6704,7 @@ void GameServer::craft_droid(Client& client, const SchematicDef& schematic, cons
         if (it == client.items.end()) continue;
         const ItemDef* def = config_.catalog->find(it->def_id);
         if (def != nullptr && def->module_for == "companion") {
-            notify(client.entity, std::format("{} is an augment: fit it into a companion's socket from the datapad.",
+            notify(client.entity, std::format("{} is an enhancement: fit it into a companion's enhancement slot from the datapad.",
                                               def->display_name));
             return;
         }

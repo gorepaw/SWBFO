@@ -1265,7 +1265,7 @@ void GameServer::fit_augment(Client& client, uint64_t item_id, uint64_t augment_
         }
     } else if (adef->module_for == "companion") {
         // (docs/COMPANIONS.md, 4: a companion's, from the datapad.)
-        notify(client.entity, std::format("{} goes into a companion's socket: fit it from the datapad.", adef->display_name));
+        notify(client.entity, std::format("{} goes into a companion's enhancement slot: fit it from the datapad.", adef->display_name));
         return;
     } else if (adef->kind != ItemKind::enhancement || adef->module_for.empty() || adef->module_for == "droid") {
         notify(client.entity, std::format("{} isn't an augment.", adef->display_name));

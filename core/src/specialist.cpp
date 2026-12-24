@@ -856,7 +856,7 @@ std::string check_droid_modules(const SpecialistBook& book, const CompanionTempl
     // One bay: its primary function (docs/COMPANIONS.md, 4).
     for (const std::string& id : modules) {
         if (const CompanionAugment* a = book.augment(id)) {
-            return a->name + " is an augment now: fit it into a socket from the datapad";
+            return a->name + " is an enhancement now: fit it into an enhancement slot from the datapad";
         }
         const DroidModule* m = book.module(id);
         if (m == nullptr) return "unknown module " + id;
@@ -873,8 +873,8 @@ std::string companion_augment_fit_problem(const CompanionAugment& augment, const
                            record.name.empty() ? tpl.name : record.name);
     }
     const int sockets = std::clamp(record.sockets, 0, companion_max_sockets);
-    if (sockets == 0) return std::format("{} has no augment sockets", record.name.empty() ? tpl.name : record.name);
-    if (socket < 0 || socket >= sockets) return "no such socket";
+    if (sockets == 0) return std::format("{} has no enhancement slots", record.name.empty() ? tpl.name : record.name);
+    if (socket < 0 || socket >= sockets) return "no such slot";
     return {};
 }
 
@@ -966,7 +966,7 @@ ItemGrade roll_companion_grade(const CompanionGradeOdds& odds, double unit_roll)
 }
 
 std::string companion_sockets_note(int sockets) {
-    return sockets <= 0 ? std::string() : std::format(", {} socket{}", sockets, sockets == 1 ? "" : "s");
+    return sockets <= 0 ? std::string() : std::format(", {} enhancement slot{}", sockets, sockets == 1 ? "" : "s");
 }
 
 CompanionLean roll_companion_lean(double unit_roll) {

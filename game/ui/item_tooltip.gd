@@ -513,7 +513,7 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 # "On hit: Burning (12 laser dmg/s, -20% Run Speed) for 3s, 35% chance".
 ## A carried companion's lines (SwbfoCharacterStore.companion_item): its Mk,
 ## grade (in its color) and lean; the level fielding it needs; progress to
-## its next Mk; its augment sockets; its perk picks. docs/COMPANIONS.md, 8.
+## its next Mk; its enhancements (and empty slots); its perk picks. docs/COMPANIONS.md, 8.
 static func companion_lines(c: Dictionary) -> Array:
 	var out: Array = []
 	if c.is_empty():
@@ -532,7 +532,7 @@ static func companion_lines(c: Dictionary) -> Array:
 				"color": Bf2Screen.DIM})
 	var sockets := int(c.get("sockets", 0))
 	if sockets > 0:
-		out.append({"text": socket_text(c.get("augments", PackedStringArray()), sockets), "color": Bf2Screen.ACCENT})
+		out.append({"text": socket_text(c.get("augments", PackedStringArray()), sockets, "Enhancements"), "color": Bf2Screen.ACCENT})
 	var picks := int(c.get("perks", 0))
 	if picks > 0:
 		out.append({"text": "Companion perks: %d picked" % picks, "color": Bf2Screen.TEXT})

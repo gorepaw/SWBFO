@@ -399,13 +399,13 @@ func _current_mark(sch: Dictionary) -> int:
 
 ## The workbench's socket odds line: "Sockets: 1 10%, 2 5%, 3 1%" (the
 ## odds of exactly 1, 2 and 3; none is the rest).
-static func socket_odds_text(odds: PackedFloat64Array) -> String:
+static func socket_odds_text(odds: PackedFloat64Array, label := "Sockets") -> String:
 	var parts := PackedStringArray()
 	for n in range(1, 4):
 		var p := (float(odds[n]) if n < odds.size() else 0.0) * 100.0
 		var shown := str(roundi(p)) if p >= 10.0 or absf(p - roundf(p)) < 0.05 else "%.1f" % p
 		parts.append("%d %s%%" % [n, shown])
-	return "Sockets: " + ", ".join(parts)
+	return label + ": " + ", ".join(parts)
 
 
 # Whether a module tunes an item (core module_fits); one for nothing in
@@ -780,7 +780,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		var bays_label := "Optional Enhancement Slots (%d):" % enh_n
 		if droid:
 			var chassis: Dictionary = (book.get("companions", {}) as Dictionary).get(str(sch["droid"]), {})
-			bays_label = "%s droid: its primary function (augments go in from the datapad)" % \
+			bays_label = "%s droid: its primary function (enhancements go in from the datapad)" % \
 					str(chassis.get("role", "")).capitalize()
 		text("gamefont_tiny", bays_label, Vector2(cx, cy), "Left", ACCENT)
 		cy += 18 * u
@@ -851,7 +851,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		# Gear's augment sockets, rolled apart from the grade (docs/AUGMENTS.md):
 		# focus raises them, three the most.
 		if bool(prev.get("sockets", false)) or droid:
-			text("gamefont_tiny", socket_odds_text(prev.get("socket_odds", PackedFloat64Array())),
+			text("gamefont_tiny", socket_odds_text(prev.get("socket_odds", PackedFloat64Array()), "Enhancement Slots" if droid else "Sockets"),
 					Vector2(rx, ry), "Left", TEXT)
 			ry += 20 * u
 		ry += 4 * u
@@ -864,7 +864,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		ry += 22 * u
 	elif refitting:
 		# A refit keeps the droid's own grade and sockets.
-		text("gamefont_tiny", "Its grade and sockets stay its own.", Vector2(rx, ry), "Left", DIM)
+		text("gamefont_tiny", "Its grade and Enhancement Slots stay its own.", Vector2(rx, ry), "Left", DIM)
 		ry += 24 * u
 	elif not output_def.is_empty():
 		var fixed := int(output_def.get("grade", -1))
@@ -1323,7 +1323,7 @@ func _paint_lab(body: Rect2) -> void:
 	text("gamefont_tiny", "Click a sample for A, another for B (optional: splices in its toughness).",
 			Vector2(x, by - 20 * u), "Left", DIM, 0.85)
 	# The egg's odds from the samples picked (docs/COMPANIONS.md, 2 and 4): the
-	# better the samples, the better its grade and the more sockets.
+	# better the samples, the better its grade and the more Enhancement Slots.
 	if _sample_a >= 0:
 		var bio: PackedStringArray = perks.get("bio_engineer", PackedStringArray())
 		var odds := SwbfoCharacterStore.preview_egg(_sample_quality(_sample_a), _sample_quality(_sample_b),
@@ -1334,7 +1334,7 @@ func _paint_lab(body: Rect2) -> void:
 			var part := "%s %s%%" % [ItemGrade.NAMES[g], _odds_pct(float(odds[key]))]
 			text("gamefont_tiny", part, Vector2(ox, by - 62 * u), "Left", ItemGrade.COLORS[g])
 			ox += art.text_width("gamefont_tiny", part, u) + 10 * u
-		text("gamefont_tiny", socket_odds_text(odds.get("socket_odds", PackedFloat64Array())),
+		text("gamefont_tiny", socket_odds_text(odds.get("socket_odds", PackedFloat64Array()), "Enhancement Slots"),
 				Vector2(x, by - 42 * u), "Left", TEXT)
 	# The eggs carried, each hatched here (admin report 250): the datapad
 	# Lab's request, so its rules (Creature Handler, a free datapad slot,

@@ -194,14 +194,14 @@ func _initialize() -> void:
 			func(l: Dictionary) -> String: return str(l["text"]))
 	assert(tip_lines.has("Companion: Mk VI  ·  Fine  ·  Sturdy"), str(tip_lines))
 	assert(tip_lines.has("Fielding it needs Creature Handler 60") and tip_lines.has("Toward Mk VII: 12 / 210"), str(tip_lines))
-	assert(tip_lines.has("Augments: Adrenal Graft, empty") and tip_lines.has("Companion perks: 3 picked"), str(tip_lines))
+	assert(tip_lines.has("Enhancements: Adrenal Graft, empty") and tip_lines.has("Companion perks: 3 picked"), str(tip_lines))
 	assert(tip_lines.has("Trained as a mount already"), str(tip_lines))
 	# A dungeon familiar: Mk 0, its def's grade, its sockets empty.
 	var familiar: Array = ItemTooltip.build_lines(defs["familiar_tk_bantha_legendary"],
 			{"id": 31, "def_id": "familiar_tk_bantha_legendary", "grade": 1, "color_json": "{}"}, crafting).map(
 			func(l: Dictionary) -> String: return str(l["text"]))
 	assert(familiar.has("Companion: Mk 0  ·  Legendary  ·  its lean rolled when unpacked"), str(familiar))
-	assert(familiar.has("Augments: empty, empty, empty") and ItemTooltip.use_label(defs["familiar_tk_bantha_legendary"]) == "Unpack", str(familiar))
+	assert(familiar.has("Enhancements: empty, empty, empty") and ItemTooltip.use_label(defs["familiar_tk_bantha_legendary"]) == "Unpack", str(familiar))
 	print("creature carrier: OK")
 	for station: Array in [["food", "lab"], ["weapon", ""], ["clothing", ""], ["structure", ""], ["general", "lab"]]:
 		var bench := WorkbenchScreen.new(art)
@@ -515,7 +515,7 @@ func _process(_delta: float) -> bool:
 # crafted one at a time.
 func _droid_bench(bench: Object) -> void:
 	var groups: Array = bench._groups()
-	assert(groups.has("Droids") and groups.has("Droid Modules") and groups.has("Companion Augments"), "groups: %s" % [groups])
+	assert(groups.has("Droids") and groups.has("Droid Modules") and groups.has("Companion Enhancements"), "groups: %s" % [groups])
 	bench._on_click("sch:sch_droid_probe", Vector2.ZERO)
 	# One bay, its primary function (docs/COMPANIONS.md, 4).
 	assert(bench._is_droid(bench._current_schematic()) and bench._slot_enhancements.size() == 1)

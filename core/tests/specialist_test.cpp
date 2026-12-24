@@ -274,7 +274,7 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(check_droid_modules(book, b1, two_primaries, 100) == "one primary function per droid");
     const std::vector<std::string> augment_in_bay{"dmod_blaster", "dmod_armor_plating"};
     CHECK(check_droid_modules(book, b1, augment_in_bay, 100) ==
-          "Armor Plating is an augment now: fit it into a socket from the datapad");
+          "Armor Plating is an enhancement now: fit it into an enhancement slot from the datapad");
     const std::vector<std::string> above{"dmod_repeater"};
     CHECK(!check_droid_modules(book, b1, above, 30).empty());
     // An old droid's core and utility modules become filled sockets.
@@ -341,12 +341,12 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     // Fitting: a socket it has, of its kind; over a filled one, the old destroyed.
     const CompanionAugment& hide = *book.augment("caug_thickened_hide");
     CHECK(companion_augment_fit_problem(hide, rat_tpl, biter, 1).empty());
-    CHECK(companion_augment_fit_problem(hide, rat_tpl, biter, 2) == "no such socket");
+    CHECK(companion_augment_fit_problem(hide, rat_tpl, biter, 2) == "no such slot");
     CHECK(companion_augment_fit_problem(*book.augment("dmod_servo_motors"), rat_tpl, biter, 0) ==
           "Servo Motors fits droids, not Biter");
     CHECK(fit_companion_augment(biter, "caug_thickened_hide", 1) == "caug_venom_sac" && biter.augments[1] == "caug_thickened_hide");
     CompanionRecord bare_rat{8, "womp_rat", "Bare", "tamed", 1, 1, 1, 0, {}};
-    CHECK(companion_augment_fit_problem(hide, rat_tpl, bare_rat, 0) == "Bare has no augment sockets");
+    CHECK(companion_augment_fit_problem(hide, rat_tpl, bare_rat, 0) == "Bare has no enhancement slots");
     CHECK(fit_companion_augment(bare_rat, "caug_thickened_hide", 0).empty() && bare_rat.augments.empty());
 
     // The bazaar: shop slots and fees by Merchant level; price trends.
@@ -3705,8 +3705,8 @@ void test_companion_sources(const SpecialistBook& book) {
     const CompanionTemplate& bantha = *book.companion("bantha");
     CHECK(spliced_lean(rat, bantha, 0) == CompanionLean::sturdy);
     CHECK(spliced_lean(rat, rat, 0.99) == CompanionLean::swift);  // (nothing to lean toward: rolled)
-    CHECK(companion_sockets_note(0).empty() && companion_sockets_note(1) == ", 1 socket" &&
-          companion_sockets_note(2) == ", 2 sockets");
+    CHECK(companion_sockets_note(0).empty() && companion_sockets_note(1) == ", 1 enhancement slot" &&
+          companion_sockets_note(2) == ", 2 enhancement slots");
 }
 
 void test_companion_marks(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
@@ -3814,9 +3814,9 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     fit(3, plating.id, 0);
     CHECK(client.player_status().notice == "Armor Plating fits droids, not Young" && carried("dmod_armor_plating"));
     fit(1, graft.id, 0);
-    CHECK(client.player_status().notice == "Old has no augment sockets" && carried("caug_adrenal_graft"));
+    CHECK(client.player_status().notice == "Old has no enhancement slots" && carried("caug_adrenal_graft"));
     fit(3, graft.id, 2);
-    CHECK(client.player_status().notice == "no such socket" && carried("caug_adrenal_graft"));
+    CHECK(client.player_status().notice == "no such slot" && carried("caug_adrenal_graft"));
     fit(3, graft.id, 0);
     CHECK(client.player_status().notice == "Fitted Adrenal Graft into Young." && !carried("caug_adrenal_graft"));
     CHECK(state->companions[2].augments.size() == 2 && state->companions[2].augments[0] == "caug_adrenal_graft");
@@ -3826,7 +3826,7 @@ void test_companion_marks(const SpecialistBook& book, const ProfessionBook& prof
     CHECK(out_after && near(out_after->stats.max_health, out_before->stats.max_health * 0.95 * 1.025, 1e-6));
     // Over a filled socket: the old one destroyed.
     fit(3, sinew.id, 0);
-    CHECK(client.player_status().notice == "Fitted Fleet Sinew into Young; the Adrenal Graft in that socket is destroyed.");
+    CHECK(client.player_status().notice == "Fitted Fleet Sinew into Young; the Adrenal Graft in that slot is destroyed.");
     CHECK(state->companions[2].augments[0] == "caug_fleet_sinew" && !carried("caug_fleet_sinew"));
     CHECK(client.specialist().companions.size() == 3 && client.specialist().companions[2].augments[0] == "caug_fleet_sinew");
 }
@@ -4702,7 +4702,7 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
         CHECK(def && def->kind == ItemKind::enhancement && def->module_for == "companion");
         const SchematicDef* sch = crafting.find_schematic("sch_" + a.id);
         CHECK(sch && sch->output_item == a.id && sch->required_level == a.level && sch->profession == a.profession &&
-              sch->group == "Companion Augments" && sch->droid.empty());
+              sch->group == "Companion Enhancements" && sch->droid.empty());
     }
     for (const DroidModule& m : book.modules()) {
         const ItemDef* def = catalog.find(m.id);
@@ -4760,7 +4760,7 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     craft("sch_droid_probe", {items_of("dmod_blaster")[0], items_of("dmod_armor_plating")[0]});
     CHECK(!droid_item() && vault_total() == before && items_of("dmod_armor_plating").size() == 1);
     CHECK(client.player_status().notice ==
-          "Droid Augment: Armor Plating is an augment: fit it into a companion's socket from the datapad.");
+          "Droid Enhancement: Armor Plating is an enhancement: fit it into a companion's enhancement slot from the datapad.");
     craft("sch_droid_probe", {items_of("dmod_blaster")[0], items_of("dmod_repeater")[0]});
     CHECK(!droid_item() && vault_total() == before && items_of("dmod_repeater").size() == 1);
     CHECK(client.player_status().notice == "one primary function per droid");

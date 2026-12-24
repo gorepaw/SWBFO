@@ -52,6 +52,8 @@ const PAGES := [
 			"levels": {"creature_handler": 10, "droid_operations": 40}}],
 	["datapad_screen", "companions, a detail", {"_tab": 1, "_detail": 1, "spec": COMPANIONS_SPEC, "book": COMPANIONS_BOOK,
 			"levels": {"creature_handler": 10, "droid_operations": 40}}],
+	["datapad_screen", "companions, a held detail", {"_tab": 1, "_detail": 2, "spec": COMPANIONS_SPEC, "book": COMPANIONS_BOOK,
+			"levels": {"creature_handler": 10, "droid_operations": 40}}],
 	# The quest log's Standing tab (bug report 235): at the top, and scrolled to its city reputation's end.
 	["quest_screen", "standing", {"_tab": "standing", "groups": STANDING_GROUPS, "reputation": STANDING_REPUTATION,
 			"planet_bake": "tatooine", "player_position": Vector3(-3500, 0, -4800)}],
@@ -82,7 +84,8 @@ const SABACC_MATCH := {"table": "Sabacc Table", "game": 3, "phase": 0, "turn": 0
 		"turn_left": 30.0, "payout": 0, "stakes": [20, 40, 100, 200]}
 const COMPANIONS_SPEC := {"active_companion": 1, "second_companion": 0, "companion_slot": 2, "companions": [
 	{"id": 1, "name": "Bartholomew the Magnificent", "template": "eopie", "origin": "hatched", "grade": 3,
-			"grade_name": "Exceptional", "lean": "Fierce", "sockets": 3, "mark": 0, "mark_xp": 0.0, "mark_cost": 120,
+			"grade_name": "Exceptional", "lean": "Fierce", "sockets": 3, "mark": 0, "mark_xp": 45.0, "mark_cost": 120,
+			"augments": ["caug_adrenal_graft"],
 			"max_health": 790.0, "hit_damage": 68.0, "mount": false, "modules": []},
 	{"id": 2, "name": "Eopie", "template": "eopie", "origin": "hatched", "grade": 1, "grade_name": "Standard",
 			"lean": "Balanced", "sockets": 0, "mark": 3, "mark_xp": 45.0, "mark_cost": 120, "max_health": 1200.0,
@@ -90,12 +93,22 @@ const COMPANIONS_SPEC := {"active_companion": 1, "second_companion": 0, "compani
 	{"id": 3, "name": "Unit Seven Three Two Nine Hundred", "template": "droid_medical", "origin": "registered",
 			"grade": 2, "grade_name": "Fine", "lean": "Sturdy", "sockets": 2, "mark": 1, "mark_xp": 10.0,
 			"mark_cost": 100, "max_health": 500.0, "hit_damage": 12.0, "mount": false,
+			"augments": ["caug_servo_motors", "caug_armor_plating"],
 			"modules": ["mod_a", "mod_b"]},
 ]}
 const COMPANIONS_BOOK := {"companions": {
 	"eopie": {"name": "Eopie", "role": "tank", "kind": "creature", "mountable": true},
 	"droid_medical": {"name": "Medical Droid", "role": "support", "kind": "droid", "mountable": false},
-}, "modules": [{"id": "mod_a", "name": "Bacta Injector Module"}, {"id": "mod_b", "name": "Diagnostic Scanner Module"}]}
+}, "modules": [{"id": "mod_a", "name": "Bacta Injector Module"}, {"id": "mod_b", "name": "Diagnostic Scanner Module"}],
+		"augments": [{"id": "caug_adrenal_graft", "name": "Adrenal Graft", "fits": "creature"},
+				{"id": "caug_servo_motors", "name": "Servo Motors", "fits": "droid"},
+				{"id": "caug_armor_plating", "name": "Armor Plating", "fits": "droid"}]}
+# What each page must paint: Mk bars, Enhancement Slot icons, how many bars are greyed, and some text it has or hasn't.
+const COMPANIONS_EXPECT := {
+	"datapad_screen (companions, long names)": {"bars": 3, "slots": 5, "locked": 1, "absent": ["unlocks at", "Toward Mk"]},
+	"datapad_screen (companions, a detail)": {"bars": 1, "slots": 3, "locked": 0, "present": ["Toward Mk I", "45 / 120", "Enhancement Slots"]},
+	"datapad_screen (companions, a held detail)": {"bars": 1, "slots": 0, "locked": 1, "present": ["Toward Mk IV", "Mk IV unlocks at Creature Handler 40"]},
+}
 
 const SETTINGS := "<settings>"  # (a Settings in its place)
 
@@ -148,12 +161,58 @@ func _text_clear_of_buttons(trace: Array, where: String) -> void:
 		shown += 1
 		if str(e["text"]).contains("(Mk "):
 			_failures.append("%s: \"%s\" is the hint the row dropped" % [where, e["text"]])
+		# Companions' own words (bug report 252): enhancements and slots, never augments or sockets.
+		if str(e["text"]).to_lower().contains("augment") or str(e["text"]).to_lower().contains("socket"):
+			_failures.append("%s: \"%s\" says augment or socket" % [where, e["text"]])
 		var r: Rect2 = e["rect"]
 		for b: Dictionary in trace:
 			if b["kind"] == "button" and r.grow(-0.5).intersects((b["rect"] as Rect2).grow(-0.5)):
 				_failures.append("%s: \"%s\" %s runs under the \"%s\" button %s" % [where, e["text"], r, b["text"], b["rect"]])
 	if shown == 0:
 		_failures.append("%s: no text traced" % where)
+
+
+# A spec whose companions' "modules" and "augments" are packed string arrays, as the client's are (a const can't hold them).
+func _packed(spec: Dictionary) -> Dictionary:
+	var out: Dictionary = spec.duplicate(true)
+	for c: Dictionary in out.get("companions", []):
+		for key: String in ["modules", "augments"]:
+			if c.has(key):
+				c[key] = PackedStringArray(c[key])
+	return out
+
+
+# The Companions tab's Mk bars and Enhancement Slot icons (bug report 252): the number each page should show, greyed
+# ones, inside the window and clear of every button, and the text each page has or lacks.
+func _companion_marks(screen: Control, trace: Array, label: String, where: String, window: Rect2) -> void:
+	var want: Dictionary = COMPANIONS_EXPECT.get(label, {})
+	if want.is_empty():
+		return
+	var bars := 0
+	var slots := 0
+	var locked := 0
+	for m: Dictionary in screen.painted_marks:
+		var r: Rect2 = m["rect"]
+		match str(m["kind"]):
+			"bar":
+				bars += 1
+				locked += 1 if bool(m["locked"]) else 0
+			"slot":
+				slots += 1
+		if not window.encloses(r):
+			_failures.append("%s: a %s %s leaves the window" % [where, m["kind"], r])
+		for b: Dictionary in trace:
+			if b["kind"] == "button" and r.grow(-0.5).intersects((b["rect"] as Rect2).grow(-0.5)):
+				_failures.append("%s: a %s %s is under the \"%s\" button %s" % [where, m["kind"], r, b["text"], b["rect"]])
+	if bars != int(want["bars"]) or slots != int(want["slots"]) or locked != int(want["locked"]):
+		_failures.append("%s: %d Mk bars (%d greyed) and %d slot icons, not %d (%d greyed) and %d" % [where, bars, locked, slots,
+				int(want["bars"]), int(want["locked"]), int(want["slots"])])
+	for need: String in want.get("present", []):
+		if not trace.any(func(e: Dictionary) -> bool: return e["kind"] == "text" and str(e["text"]) == need):
+			_failures.append("%s: \"%s\" isn't painted" % [where, need])
+	for gone: String in want.get("absent", []):
+		if trace.any(func(e: Dictionary) -> bool: return e["kind"] == "text" and str(e["text"]).contains(gone)):
+			_failures.append("%s: \"%s\" is painted" % [where, gone])
 
 
 func _check(screen: Control, label: String, props: Dictionary) -> void:
@@ -166,7 +225,7 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 			_failures.append("%s: no %s" % [label, k])
 			screen.queue_free()
 			return
-		screen.set(k, _settings if props[k] is String and props[k] == SETTINGS else props[k])
+		screen.set(k, _settings if props[k] is String and props[k] == SETTINGS else (_packed(props[k]) if k == "spec" else props[k]))
 	for s: Vector2 in SIZES:
 		screen.size = s
 		var trace_text := label.begins_with("datapad_screen (companions")
@@ -180,6 +239,7 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 			var trace: Array = Bf2Art.text_trace
 			Bf2Art.text_trace = null
 			_text_clear_of_buttons(trace, "%s at %dx%d" % [label, int(s.x), int(s.y)])
+			_companion_marks(screen, trace, label, "%s at %dx%d" % [label, int(s.x), int(s.y)], Rect2(Vector2.ZERO, s).grow(0.5))
 		var where := "%s at %dx%d" % [label, int(s.x), int(s.y)]
 		var tall := s.y / Bf2Art.FONT_REFERENCE
 		var u: float = screen.u
