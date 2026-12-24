@@ -2582,6 +2582,164 @@ void test_city_hangar_loaners() {
     CHECK(!mine().has_value());
 }
 
+// Bug report 219: a bot pilot sat in a ship on its own capital ship's hangar
+// deck flies it out of the ship, from every one of each side's hangar
+// spots (its loaners'; its pads' take-off is the same, and a test client
+// can't summon a bot's stock). (Bots' TIEs in the Star Destroyer's hangar
+// over Mos Eisley climbed into its ceiling and hung there: flown as over the
+// town, the ground under them read off the ship's top deck, their clearance
+// above the hangar's roof.)
+void test_city_hangar_bots_take_off() {
+    if (!space_maps()) {
+        std::printf("test_city_hangar_bots_take_off: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    for (VehicleClass& t : load_world_turrets("game/imported_assets/vehicles")) config.world_vehicles.push_back(std::move(t));
+    const auto class_named = [&](const std::string& name) -> const VehicleClass* {
+        for (const VehicleClass& c : config.world_vehicles) {
+            if (c.name == name) return &c;
+        }
+        return nullptr;
+    };
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.bleed = 0;
+    setup.abandon_after = 1e9;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    const std::vector<CityShip> lifted = ships;
+    GameServer server{server_link, world, config, &store};
+    double now = 0;
+    const auto tick = [&](GameClient* c, Bot* bot) {
+        server.update(now);
+        if (c != nullptr && bot != nullptr) bot->update(*c, world, now);
+        if (c != nullptr) c->update(now);
+        now += 1.0 / 30.0;
+    };
+    const auto run = [&](GameClient* c, double seconds) {
+        for (const double end = now + seconds; now < end;) tick(c, nullptr);
+    };
+    run(nullptr, 1.0);
+    server.start_city_battle(setup, std::move(ships));
+    run(nullptr, 1.5);
+    const auto at_spot = [&](const CityVehicleSpawn& l) -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (!v.alive || v.owner != 0 || v.driver != 0 || size_t(v.vehicle) >= config.world_vehicles.size()) continue;
+            if (config.world_vehicles[v.vehicle].name != l.cls) continue;
+            if (std::hypot(v.position.x - l.position.x, v.position.z - l.position.z) < 1.0) return v;
+        }
+        return std::nullopt;
+    };
+    // (A pilot in its ship walks nowhere: a small grid spares it building the
+    // town's, kilometres across with the ships.)
+    Battlefield patch;
+    patch.min_x = patch.min_z = -20;
+    patch.max_x = patch.max_z = 20;
+    const auto grid = std::make_shared<const NavGrid>(world, patch);
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> pilots;
+    uint32_t next_address = 10;
+    int flown_out = 0, tried = 0;
+    for (const CityShip& ship : lifted) {
+        for (const CityVehicleSpawn& l : ship.loaners) {
+            ++tried;
+            links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{next_address++, 1}));
+            ClientConfig cc{.server = server_at, .name = std::format("Pilot {}", char('a' + tried))};
+            cc.world_vehicles = config.world_vehicles;
+            cc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+                if (id == "space_yavin") return yavin;
+                if (id == "space_kashyyyk") return kashyyyk;
+                return std::nullopt;
+            };
+            pilots.push_back(std::make_unique<GameClient>(*links.back(), world, cc));
+            GameClient& pilot = *pilots.back();
+            run(&pilot, 1.0);
+            CHECK(pilot.status() == GameClient::Status::connected);
+            pilot.service(net::ServiceRequest::battle_side, "", ship.side, 0);
+            run(&pilot, 0.5);
+            CHECK(pilot.player_status().pvp_side == ship.side);
+            pilot.request_spawn(0, city_hangar_spawn);
+            run(&pilot, 0.5);
+            CHECK(server.alive(pilot.entity_id()));
+            // In the ship standing on that spot, as a bot that walked up to it.
+            const auto loaner = at_spot(l);
+            const VehicleClass* cls = class_named(l.cls);
+            CHECK(loaner.has_value() && cls != nullptr);
+            if (!loaner || cls == nullptr) continue;
+            const Vec3 beside = vehicle_to_world(loaner->position, loaner->yaw, {cls->bounds_max.x + 0.8, 0, 0});
+            MoveState s = *server.state_of(pilot.entity_id());
+            s.position = {beside.x, l.position.y + 0.1, beside.z};
+            s.velocity = {};
+            server.set_state(pilot.entity_id(), s);
+            run(&pilot, 0.5);
+            GameClient::Controls in;
+            in.use = true;
+            pilot.set_input(in);
+            run(&pilot, 1.0 / 30.0);
+            pilot.set_input({});
+            run(&pilot, 0.5);
+            const auto flying = [&]() -> std::optional<net::VehicleState> {
+                for (const net::VehicleState& v : server.vehicles()) {
+                    if (v.alive && v.driver == pilot.entity_id()) return v;
+                }
+                return std::nullopt;
+            };
+            CHECK(flying().has_value() && flying()->id == loaner->id);
+            if (!flying()) continue;
+            // The bot flies: out of the ship's box (and kept out a couple of
+            // seconds), well within 40 s, still in its seat.
+            Bot bot(1000 + uint64_t(tried));
+            bot.set_navigation(grid);
+            const double start = now;
+            double out_since = -1;
+            bool out = false;
+            Vec3 last = loaner->position;
+            while (now - start < 40 && !out) {
+                tick(&pilot, &bot);
+                const auto v = flying();
+                if (!v) break;
+                last = v->position;
+                if (ship.ship.contains(v->position)) {
+                    out_since = -1;
+                } else if (out_since < 0) {
+                    out_since = now;
+                } else {
+                    out = now - out_since > 2;
+                }
+            }
+            std::printf("  hangar bots take off: side %d's %s %s after %.1f s (at %.0f %.0f %.0f, %.0f m up off its spot)\n",
+                        ship.side, l.cls.c_str(), out ? "flew out" : flying() ? "stuck inside" : "lost its ship",
+                        now - start, last.x, last.y, last.z, last.y - l.position.y);
+            CHECK(out);
+            flown_out += out;
+            pilot.disconnect();
+            run(nullptr, 0.5);
+        }
+    }
+    std::printf("  hangar bots take off: %d of %d flown out of their ships\n", flown_out, tried);
+    CHECK(tried == 16);
+    server.end_city_battle();
+    run(nullptr, 0.5);
+}
+
 // Bug report 87: the health and ammo droids aboard a city battle's capital
 // ships resupply whoever stands by them, any side's, as in a queued battle.
 void test_city_ship_droids() {
@@ -3907,6 +4065,7 @@ int main() {
     test_city_ship_server();
     test_enemy_hangar_summon();
     test_city_hangar_loaners();
+    test_city_hangar_bots_take_off();
     test_city_ship_droids();
     test_city_ship_doors();
     test_knocked_out_ship_goes();

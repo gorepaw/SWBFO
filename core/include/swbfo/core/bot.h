@@ -352,12 +352,15 @@ private:
     // enemy's to board it, or at its systems; sets the client's controls.
     // False: none of those, it fights the battle below (ride's ground flyer).
     bool orbital_flight(GameClient& client, const World& world, double now);
-    // Out of its own capital ship's hangar (Space Assault, Orbital Assault):
-    // a way out its hull clears (hangar_launch, from where it lifts to),
-    // turned to it on the pad before lifting off, then flown along that
-    // line, held to it, not speeding up until its nose is on it, out past
-    // the ship's box. False once it's out (or not in its hangar).
-    bool leave_hangar(GameClient& client, const World& world, const CapitalShip& own, Vec3 out, double now);
+    // Out of its own capital ship's hangar (Space Assault, Orbital Assault,
+    // a city battle's: bug report 219): a way out its hull clears
+    // (hangar_launch, from where it lifts to), turned to it on the pad
+    // before lifting off, then flown along that line, held to it, not
+    // speeding up until its nose is on it, out past the ship's box. False
+    // once it's out (or not in its hangar). `field`: the battlefield whose
+    // landing regions the hangar's are (a city battle's: its fleet's).
+    bool leave_hangar(GameClient& client, const World& world, const Battlefield& field, const CapitalShip& own,
+                      Vec3 out, double now);
     // Space Assault, flying a flyer: a boarder into the enemy's hangar and
     // out on its deck; a striker (and any bomber) at its systems outside its
     // shields no longer cover, its frigates from the start; sets the
@@ -488,6 +491,8 @@ private:
     int stuck_count_ = 0;         // driving: times stuck since it last got going
     double undriven_since_ = -1;  // gunning a vehicle no one drives since
     double grounded_since_ = -1;  // flying over a battle: sat on the ground since (it takes off)
+    double hover_since_ = -1;     // flying over a battle: inside a capital ship, near hover_from_ since
+    Vec3 hover_from_;             // ... (stuck there long: out, on foot)
     double break_off_until_ = 0;  // flying over a battle: away from its last strafing run until then
     double avoid_until_ = 0;      // flying over a battle: round what's in its way until then, on
     float avoid_yaw_ = 0, avoid_pitch_ = 0;  // this heading

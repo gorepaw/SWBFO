@@ -1726,7 +1726,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         target_ = 0;
         drop_route();
         vehicle_ = 0;
-        stuck_since_ = undriven_since_ = hangar_since_ = boarded_since_ = board_idle_since_ = -1;
+        stuck_since_ = undriven_since_ = hangar_since_ = boarded_since_ = board_idle_since_ = hover_since_ = -1;
         client.set_input(controls);
         return;
     }
@@ -2711,6 +2711,12 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         const CityBattleState& city = *client.city_battle();
         return std::hypot(p.x - city.center.x, p.z - city.center.z) <= city.area_radius + city_flight_margin;
     };
+    // A city battle's capital ships (their team their side) and its side's own.
+    const CityFleet* city_fleet = in_city ? client.city_fleet() : nullptr;
+    const CapitalShip* city_home = city_fleet != nullptr ? capital_ship(city_fleet->field(), self.pvp_side) : nullptr;
+    // The ships a flyer may be inside: a city battle's, Orbital Assault's.
+    const Battlefield& ships_field = city_fleet != nullptr ? city_fleet->field() : field;
+    if (me.grounded) hover_since_ = -1;  // (sat down: not hanging anywhere)
     const VehicleClass& cls = classes[size_t(me.vehicle)];
     const VehicleSeat* seat = vehicle_seat(cls, me.seat);
     const net::VehicleState* riding = nullptr;
@@ -2801,6 +2807,15 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         leave = undriven_since_ >= 0 && now - undriven_since_ > 20;
     } else if (cls.kind == VehicleKind::flyer && !in_city && orbital(field) && orbital_flight(client, world, now)) {
         return;  // (Orbital Assault: out of its hangar, boarding, or at the enemy's systems; controls set)
+    } else if (cls.kind == VehicleKind::flyer && in_city && city_fleet != nullptr && city_home != nullptr &&
+               leave_hangar(client, world, city_fleet->field(), *city_home,
+                            city_hangar_out(*city_home, client.city_battle()->center), now)) {
+        // (A city battle's: out of its own capital ship's hangar first, as
+        // Space and Orbital Assault's pilots. Bug report 219: taken off as
+        // over the town, it climbed for the ground's clearance, read off the
+        // ship's top deck over the hangar, into the hangar's ceiling, and
+        // hung there under it for good. Controls set.)
+        return;
     } else if (cls.kind == VehicleKind::flyer && in_city && mission_ == 1 && city_board_flight(client, world, now)) {
         return;  // (a city battle's boarder, C9: into another side's capital ship's hangar; controls set)
     } else if (cls.kind == VehicleKind::flyer && !field.is_space()) {
@@ -2816,16 +2831,35 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         constexpr double clearance = 5;    // m it keeps over the ground ahead, diving or not
         constexpr double pull_up = 40;     // m from what it dives on: up and away
         constexpr double dive_from = 250;  // m (flat) out from it: down on it
-        const auto ground = [&](double x, double z) { return world.ground_at(x, z, me.position.y + 150, 0).height; };
+        // The ground: from well over it (a mesa's top counts), but inside a
+        // capital ship from where it is, its deck (from over it, the ship's
+        // own top deck over a hangar passed for the ground, and it climbed
+        // for its clearance into the hangar's ceiling: bug report 219).
+        const bool in_ship = ship_at(ships_field, me.position) >= 0;
+        const double look_from = in_ship ? 1.0 : 150.0;
+        const auto ground = [&](double x, double z) { return world.ground_at(x, z, me.position.y + look_from, 0).height; };
         const Vec3 flat_fwd{-std::sin(double(me.yaw)), 0, -std::cos(double(me.yaw))};
         const Vec3 flat_right{-flat_fwd.z, 0, flat_fwd.x};
         const double span = cls.radius();  // half its width: a gunship's wings caught what its middle missed
+        // Up in a capital ship and getting nowhere there (against its walls
+        // or ceiling) for a while: out, on foot, for another ship or the
+        // fight aboard (bug report 219: TIEs hung under a hangar's ceiling
+        // for minutes). A flyer never hangs still in one on purpose.
+        constexpr double hover_patience = 10;  // s
+        if (!in_ship || me.grounded) {
+            hover_since_ = -1;
+        } else if (hover_since_ < 0 || (me.position - hover_from_).length() > 8) {
+            hover_since_ = now;
+            hover_from_ = me.position;
+        }
         if (me.grounded) {
             if (grounded_since_ < 0) grounded_since_ = now;
             break_off_until_ = 0;
             controls.jump = true;  // taking off: it lifts straight up, then away
             controls.forward = 1;
             leave = now - grounded_since_ > 8;  // it won't lift: out, to fight on foot
+        } else if (hover_since_ >= 0 && now - hover_since_ > hover_patience) {
+            leave = true;
         } else {
             grounded_since_ = -1;
             const GameClient::Remote* prey = nullptr;
@@ -3090,8 +3124,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         // some 80 a battle, the Imperials into their mouth's walls).
         if (const CapitalShip* own = capital_ship(field, self.team)) {
             const CapitalShip* other = capital_ship(field, 1 - self.team);
-            if (leave_hangar(client, world, *own, hangar_out(*own, other != nullptr ? other->at : field.center()),
-                             now)) {
+            if (leave_hangar(client, world, field, *own,
+                             hangar_out(*own, other != nullptr ? other->at : field.center()), now)) {
                 return;
             }
         }
@@ -3293,8 +3327,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     client.set_input(controls);
 }
 
-bool Bot::leave_hangar(GameClient& client, const World& world, const CapitalShip& own, Vec3 out, double now) {
-    const Battlefield& field = *client.config().battlefield;
+bool Bot::leave_hangar(GameClient& client, const World& world, const Battlefield& field, const CapitalShip& own,
+                       Vec3 out, double now) {
     const MoveState& me = client.predicted();
     const auto classes = client.vehicle_classes();
     if (me.vehicle < 0 || size_t(me.vehicle) >= classes.size()) return false;
@@ -3372,7 +3406,7 @@ bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
     // Out of its own hangar (leave_hangar). (Not simply toward the battle:
     // a Mon Calamari cruiser's mouth is narrower than its bay, and fighters
     // from its side pads flew into its lip.)
-    if (own != nullptr && leave_hangar(client, world, *own, hangar_out(*own, middle), now)) return true;
+    if (own != nullptr && leave_hangar(client, world, field, *own, hangar_out(*own, middle), now)) return true;
     launch_dir_ = {};
     if (enemy == nullptr) return false;
 
