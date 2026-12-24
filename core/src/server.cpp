@@ -1560,6 +1560,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         // A deed used, a structure moved or a Game Master's built: checked
         // as its ghost moves, then done.
         if (!client->bot) send(client->endpoint, place_request(*client, *place));
+    } else if (const auto* hub_edit_request = std::get_if<net::HubEditRequest>(&message)) {
+        // The placement editor (docs/HUB_EDITOR.md).
+        if (!client->bot) send(client->endpoint, hub_edit(*client, *hub_edit_request));
     } else if (const auto* profession_ack = std::get_if<net::ProfessionAck>(&message)) {
         if (profession_ack->revision == client->profession_rev) {
             client->acked_profession_rev = profession_ack->revision;

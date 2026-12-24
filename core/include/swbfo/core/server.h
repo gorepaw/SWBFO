@@ -47,6 +47,7 @@
 #include "swbfo/core/spatial.h"
 #include "swbfo/core/cities.h"
 #include "swbfo/core/structures.h"
+#include "swbfo/core/hub_edit.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -583,6 +584,24 @@ public:
     void set_quartermasters(std::vector<net::Quartermaster> quartermasters);
     // Open-world vendors (junk dealers, gear/supplies vendors) in a hub.
     void set_vendors(std::vector<net::Vendor> vendors);
+    // The placement editor (docs/HUB_EDITOR.md): the hub's answer to a
+    // HubEditRequest (none set: editing is off here). Only an admin on a
+    // server without accounts, joined from this machine, reaches it.
+    struct HubEditCaller {
+        std::string name;
+        Vec3 position;
+    };
+    using HubEditor = std::function<net::HubEditReply(const HubEditCaller&, const net::HubEditRequest&)>;
+    void set_hub_editor(HubEditor editor) { hub_editor_ = std::move(editor); }
+    // One of the town lists' places moved by the editor (a vendor's or
+    // service's, a mission terminal's, a workbench's, a quartermaster's or
+    // a recruiter's: its index in that list): kept, and every client told
+    // (HubPlaceMoved). False for no such place.
+    bool move_town_place(HubPlaceKind kind, uint32_t index, Vec3 position);
+    // A hub person moved by the editor: standing at `position` (on what's
+    // under it there), facing `yaw`, its pose kept; a quest person's place
+    // with it, and every client told. False for no such person.
+    bool place_npc(uint32_t entity, Vec3 position, double yaw);
     // A hub's quests: its quest book (outliving the server), the people who
     // give quests or take part in them, and its mission terminals, told to
     // clients as they join. Characters' journals are saved with them.
@@ -3165,6 +3184,9 @@ private:
     std::vector<net::QuestNpc> quest_npcs_;
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;
+    HubEditor hub_editor_;  // set_hub_editor's (docs/HUB_EDITOR.md)
+    // A HubEditRequest answered: refused unless it may edit (hub_editor_).
+    net::HubEditReply hub_edit(Client& client, const net::HubEditRequest& request);
     std::vector<CorpseLoot> corpse_loots_;
     std::vector<uint32_t> dressed_corpses_;  // harvested where they fell (a Forager's Field Dresser): none left on the body
     uint32_t next_loot_id_ = 0xF0000000u;  // detached loot's ids, clear of entities'

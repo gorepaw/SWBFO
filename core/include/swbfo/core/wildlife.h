@@ -14,6 +14,7 @@
 
 #include "swbfo/core/bot.h"
 #include "swbfo/core/encounter.h"
+#include "swbfo/core/hub_edit.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/quest.h"
@@ -154,6 +155,9 @@ struct WorldSpawns {
     std::vector<WardType> wards;
     // What the types' Specials name (game/hubs/npc_specials.ini, the hub's).
     NpcSpecialBook specials;
+    // Where each lair and camp is written (the placement editor's,
+    // docs/HUB_EDITOR.md): HubPlaceKind::lair and camp, by index.
+    std::vector<HubSource> sources;
 };
 
 WorldSpawns load_world_spawns(const std::filesystem::path& path);

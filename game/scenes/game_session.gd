@@ -39,6 +39,7 @@ const SwgCity = preload("res://rendering/swg_city.gd")
 const PeopleLooks = preload("res://rendering/people_looks.gd")  # civilians' fixed colours (the Roster Editor's)
 const StructuresView = preload("res://rendering/structures_view.gd")  # player structures (docs/HOUSING.md)
 const PlacementMode = preload("res://ui/placement_mode.gd")  # a deed being placed
+const HubEditor = preload("res://ui/hub_editor.gd")  # /edit: the hub's placed things moved (docs/HUB_EDITOR.md)
 const DecorView = preload("res://rendering/decor_view.gd")  # decor in player structures (docs/HOUSING.md, Part 2)
 const DecorateMode = preload("res://ui/decorate_mode.gd")  # decorating one
 const SwgWater = preload("res://rendering/swg_water.gd")
@@ -287,6 +288,7 @@ var _terrain_streamer: SwgTerrainStreamer
 var _flora: SwgFlora  # the planet's ground cover (null: none exported, or it's off)
 var _structures := StructuresView.new()
 var _placement := PlacementMode.new()
+var _hub_editor := HubEditor.new()
 var _decor := DecorView.new()
 var _decorate := DecorateMode.new()
 var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
@@ -861,6 +863,15 @@ func step_frame(delta: float) -> void:
 					_client.get_presented()["position"], _yaw, _camera)
 			if told != "" and _hub_ui != null:
 				_hub_ui.show_local_notice(told)
+	if _hub_editor.active():
+		if _client == null or not _client.is_spawned() or not _battlefield.is_empty():
+			_hub_editor.end()
+		else:
+			var edited: String = _hub_editor.update(delta, _client,
+					_terrain_streamer.get_terrain() if _terrain_streamer != null else null,
+					_client.get_presented()["position"], _camera)
+			if edited != "" and _hub_ui != null:
+				_hub_ui.show_local_notice(edited)
 
 	if _pending_shot != "":
 		_shot_delay -= 1
@@ -1043,6 +1054,8 @@ func _input(event: InputEvent) -> void:
 			var kc := (event as InputEventKey).physical_keycode
 			_hub_ui.terminal_pick(kc - KEY_1)  # a side of the era the terminal shows
 		return
+	if _hub_editor.active() and _hub_editor_input(event, escape):
+		return  # the placement editor: its keys and clicks
 	if _placement.active() and _placement_input(event, escape):
 		return  # a deed being placed: its keys and clicks
 	if _decorate.active() and _decorate_input(event, escape):
@@ -2398,6 +2411,33 @@ func _decorate_input(event: InputEvent, escape: bool) -> bool:
 
 
 # Placement's input: true when it took the event.
+# The placement editor's keys and clicks (docs/HUB_EDITOR.md): a click picks
+# up or puts down, Q and E turn a person, right click or Escape put back
+# what's held (or, with nothing held, leave the editor).
+func _hub_editor_input(event: InputEvent, escape: bool) -> bool:
+	var right_click := event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT
+	if escape or right_click:
+		if not _hub_editor.put_back():
+			_hub_editor.end()
+			_hub_ui.show_local_notice("Placement editor closed.")
+		get_viewport().set_input_as_handled()
+		return true
+	if event is InputEventKey and event.pressed and _hub_editor.holding():
+		var key := (event as InputEventKey).physical_keycode
+		if key == KEY_Q or key == KEY_E:
+			_hub_editor.turn(-1 if key == KEY_Q else 1, (event as InputEventKey).shift_pressed)
+			return true
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and _mouse_captured \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		_wait_fire_release = true  # (no shot with the click)
+		var said: String = _hub_editor.click(_client)
+		if said != "":
+			_hub_ui.show_local_notice(said)
+		return true
+	return false
+
+
 func _placement_input(event: InputEvent, escape: bool) -> bool:
 	var right_click := event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
 			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT
@@ -5449,6 +5489,17 @@ func _setup_scene() -> void:
 				return
 			if lower == "/move":
 				_move_nearest()
+				return
+			# The placement editor (docs/HUB_EDITOR.md): on and off.
+			if lower == "/edit":
+				if _hub_editor.active():
+					_hub_editor.end()
+					_hub_ui.show_local_notice("Placement editor closed.")
+				elif _world != null and _battlefield.is_empty():
+					_placement.cancel()
+					_decorate.cancel()
+					_hub_editor.begin(_world, _client)
+					_capture_mouse(true)
 				return
 			# Whom the reticle's on: an emote typed without a name is done to them.
 			_client.send_chat(line, _battle_ui.aimed_entity() if _battle_ui != null else 0))

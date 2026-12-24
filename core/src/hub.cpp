@@ -52,10 +52,14 @@ std::string file_text(const std::filesystem::path& path) {
 
 // A hub file and its towns' files (Town = <file> in [hub], relative to it)
 // after it, read as one (Stage 13).
-Ini load_hub_ini(const std::filesystem::path& path) {
+// `pieces`: each file the text is made of, in order, and how many sections
+// it holds (the hub file's, then each Town's).
+Ini load_hub_ini(const std::filesystem::path& path,
+                 std::vector<std::pair<std::filesystem::path, size_t>>* pieces = nullptr) {
     Ini ini = Ini::load(path);
     const Ini::Section* main = ini.section("hub");
     if (main == nullptr) {
+        if (pieces) pieces->emplace_back(path, ini.sections().size() - 1);
         return ini;
     }
     std::string own = file_text(path);
@@ -78,6 +82,7 @@ Ini load_hub_ini(const std::filesystem::path& path) {
         const size_t line_end = own.find('\n', header);
         own.insert(line_end == std::string::npos ? own.size() : line_end + 1, lines);
     }
+    if (pieces) pieces->emplace_back(path, ini_header_lines(own).size());
     std::string text;
     for (const auto& [key, value] : main->values) {
         if (same_name(key, "Town")) {
@@ -91,6 +96,7 @@ Ini load_hub_ini(const std::filesystem::path& path) {
                 if (line_end == std::string::npos) town += "\n" + id_line;
                 else town.insert(line_end + 1, id_line);
             }
+            if (pieces) pieces->emplace_back(town_path, ini_header_lines(town).size());
             text += "\n" + town;
         }
     }
@@ -256,7 +262,8 @@ std::vector<DraftedBot> draft_battle_bots(const std::vector<BotProfileEntry>& ro
 }
 
 HubConfig load_hub(const std::filesystem::path& path) {
-    const Ini ini = load_hub_ini(path);
+    std::vector<std::pair<std::filesystem::path, size_t>> pieces;
+    const Ini ini = load_hub_ini(path, &pieces);
     const std::string where = path.string();
     const Ini::Section* main = ini.section("hub");
     if (main == nullptr) {
@@ -405,6 +412,18 @@ HubConfig load_hub(const std::filesystem::path& path) {
         fields >> quarter;
         return HubTown::Shuttleport{Vec3{-x, 0, z}, ((quarter % 4) + 4) % 4};
     };
+    // Where each placed thing is written (docs/HUB_EDITOR.md): the merged
+    // text's section, as its file's own.
+    const auto source = [&](HubPlaceKind kind, size_t index, const Ini::Section& s) {
+        size_t at = size_t(&s - ini.sections().data());
+        for (const auto& [file, count] : pieces) {
+            if (at <= count) {
+                hub.sources.push_back({kind, uint32_t(index), file, at});
+                return;
+            }
+            at -= count;
+        }
+    };
     // A town's sections follow its [town] (the hub file's own come first).
     std::string town_id = path.stem().string();
     std::string town_name = hub.name;
@@ -441,6 +460,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
                     rest = semicolon == std::string_view::npos ? std::string_view() : rest.substr(semicolon + 1);
                 }
             }
+            source(HubPlaceKind::person, hub.people.size(), s);
             hub.people.push_back(std::move(person));
         } else if (s.name == "quartermaster") {
             net::Quartermaster qm;
@@ -463,6 +483,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
             qm.position = point(s.get("Position").value_or(""), "a [quartermaster]'s Position");
             qm.position.y = s.number("Height", 0.0);  // a floor's, indoors (absolute)
             qm.radius = s.number("Radius", qm.radius);
+            source(HubPlaceKind::quartermaster, hub.quartermasters.size(), s);
             hub.quartermasters.push_back(std::move(qm));
         } else if (s.name == "recruiter") {
             net::Recruiter r;
@@ -482,6 +503,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
             } else {
                 throw std::runtime_error(where + ": a [recruiter]'s Type is ground, space or both");
             }
+            source(HubPlaceKind::recruiter, hub.recruiters.size(), s);
             hub.recruiters.push_back(std::move(r));
         } else if (s.name == "mission_terminal") {
             net::MissionTerminal t;
@@ -490,6 +512,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
             t.position = point(s.get("Position").value_or(""), "a [mission_terminal]'s Position");
             t.position.y = s.number("Height", 0.0);
             t.radius = s.number("Radius", 3);
+            source(HubPlaceKind::mission_terminal, hub.mission_terminals.size(), s);
             hub.mission_terminals.push_back(std::move(t));
         } else if (s.name == "workbench") {
             net::Workbench wb;
@@ -498,6 +521,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
             wb.position = point(s.get("Position").value_or(""), "a [workbench]'s Position");
             wb.position.y = s.number("Height", 0.0);
             wb.radius = s.number("Radius", 4);
+            source(HubPlaceKind::workbench, hub.workbenches.size(), s);
             hub.workbenches.push_back(std::move(wb));
         } else if (s.name == "vendor") {
             net::Vendor v;
@@ -506,6 +530,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
             v.position = point(s.get("Position").value_or(""), "a [vendor]'s Position");
             v.position.y = s.number("Height", 0.0);
             v.radius = s.number("Radius", v.radius);
+            source(HubPlaceKind::vendor, hub.vendors.size(), s);
             hub.vendors.push_back(std::move(v));
         } else if (s.name == "service") {
             // A service point: Type = trainer (Profession = ids, comma-separated), bank, clinic, cloning,
@@ -517,6 +542,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
             v.position = point(s.get("Position").value_or(""), "a [service]'s Position");
             v.position.y = s.number("Height", 0.0);
             v.radius = s.number("Radius", v.radius);
+            source(HubPlaceKind::vendor, hub.vendors.size(), s);
             hub.vendors.push_back(std::move(v));
         } else if (s.name == "target") {
             HubRangeTarget rt;
@@ -886,6 +912,13 @@ HubConfig load_hub(const std::filesystem::path& path) {
     for (const auto& [key, value] : main->values) {
         if (!same_name(key, "Spawns")) continue;
         WorldSpawns more = load_world_spawns(path.parent_path() / value);
+        for (HubSource src : more.sources) {
+            if (hub.spawns) {
+                src.index += uint32_t(src.kind == HubPlaceKind::lair ? hub.spawns->lairs.size() : hub.spawns->camps.size());
+            }
+            hub.sources.push_back(std::move(src));
+        }
+        more.sources.clear();
         if (!hub.spawns) {
             hub.spawns = std::move(more);
             continue;
@@ -1093,6 +1126,16 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     // (What it says while it starts goes to its server's log: its own is set
     // once it's made.)
     log = server_.log;
+    // The placement editor (docs/HUB_EDITOR.md): only where the hub files
+    // are a git checkout's, so an edit is a diff (its server checks who).
+    if (!config_.sources.empty()) {
+        if (const auto root = checkout_root(config_.sources.front().file)) {
+            edit_root_ = *root;
+            server_.set_hub_editor([this](const GameServer::HubEditCaller& caller, const net::HubEditRequest& request) {
+                return edit_places(caller, request);
+            });
+        }
+    }
     server_.set_pvp_enabled(false);
     // An admin's /citybattle (docs/CITY_BATTLES.md).
     server_.on_city_battle_request = [this](const std::string& town) { return start_city_battle(town); };
@@ -1931,6 +1974,7 @@ void Hub::walk_people() {
 
 Hub::~Hub() {
     server_.set_companion_navigation(nullptr);
+    server_.set_hub_editor(nullptr);
     server_.on_queue = nullptr;
     server_.playing_in_battles = nullptr;
     server_.on_join = nullptr;

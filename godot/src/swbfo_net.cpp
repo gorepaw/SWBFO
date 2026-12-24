@@ -1251,6 +1251,46 @@ int64_t SwbfoClient::request_placement(const godot::Dictionary& request) {
     return client()->send_placement(std::move(r));
 }
 
+int64_t SwbfoClient::request_hub_edit(const godot::Dictionary& request) {
+    if (!client()) return 0;
+    core::net::HubEditRequest r;
+    r.action = godot::String(request.get("action", "list")) == "move" ? core::net::HubEditRequest::move
+                                                                       : core::net::HubEditRequest::list;
+    r.kind = uint8_t(std::clamp<int64_t>(int64_t(request.get("kind", 0)), 0, 255));
+    r.index = uint32_t(std::clamp<int64_t>(int64_t(request.get("index", 0)), 0, int64_t(UINT32_MAX)));
+    const godot::Vector3 at = request.get("at", godot::Vector3());
+    r.position = {at.x, at.y, at.z};
+    r.yaw = float(double(request.get("yaw", 0.0)));
+    return client()->send_hub_edit(std::move(r));
+}
+
+godot::Dictionary SwbfoClient::take_hub_edit_reply() {
+    godot::Dictionary d;
+    if (!client()) return d;
+    if (const auto reply = client()->take_hub_edit_reply()) {
+        d["serial"] = int64_t(reply->serial);
+        d["ok"] = reply->ok;
+        d["message"] = godot::String::utf8(reply->message.c_str());
+        godot::Array entries;
+        for (const core::net::HubEditEntry& e : reply->entries) {
+            godot::Dictionary entry;
+            const auto kind = core::HubPlaceKind(e.kind);
+            entry["kind"] = godot::String::utf8(std::string(core::hub_place_kind_name(kind)).c_str());
+            entry["kind_id"] = int64_t(e.kind);
+            entry["index"] = int64_t(e.index);
+            entry["name"] = godot::String::utf8(e.name.c_str());
+            entry["position"] = to_godot(e.position);
+            entry["yaw"] = double(e.yaw);
+            entry["has_yaw"] = e.has_yaw;
+            entry["file"] = godot::String::utf8(e.file.c_str());
+            entry["line"] = int64_t(e.line);
+            entries.append(entry);
+        }
+        d["entries"] = entries;
+    }
+    return d;
+}
+
 godot::Array SwbfoClient::get_structure_types() const {
     godot::Array out;
     if (!structures_) return out;
@@ -4047,6 +4087,8 @@ void SwbfoClient::_bind_methods() {
                          &SwbfoClient::place_structure);
     ClassDB::bind_method(D_METHOD("take_place_reply"), &SwbfoClient::take_place_reply);
     ClassDB::bind_method(D_METHOD("request_placement", "request"), &SwbfoClient::request_placement);
+    ClassDB::bind_method(D_METHOD("request_hub_edit", "request"), &SwbfoClient::request_hub_edit);
+    ClassDB::bind_method(D_METHOD("take_hub_edit_reply"), &SwbfoClient::take_hub_edit_reply);
     ClassDB::bind_method(D_METHOD("get_structure_types"), &SwbfoClient::get_structure_types);
     ClassDB::bind_method(D_METHOD("structure_request", "structure", "action", "text", "amount"),
                          &SwbfoClient::structure_request, DEFVAL(godot::String()), DEFVAL(0));

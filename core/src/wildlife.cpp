@@ -273,6 +273,10 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
     const Ini ini = Ini::load(path);
     const std::string where = path.string();
     WorldSpawns out;
+    // (Each lair's and camp's section, for the placement editor.)
+    const auto source = [&](HubPlaceKind kind, size_t index, const Ini::Section& s) {
+        out.sources.push_back({kind, uint32_t(index), path, size_t(&s - ini.sections().data())});
+    };
     for (const Ini::Section& s : ini.sections()) {
         if (s.name == "creature_type") {
             CreatureArchetype a;
@@ -322,6 +326,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
                 l.height = s.number("Height", 0);
             }
             l.den = !same_ci(s.get("Den").value_or("yes"), "no");
+            source(HubPlaceKind::lair, out.lairs.size(), s);
             out.lairs.push_back(std::move(l));
         } else if (s.name == "bandit_type") {
             BanditArchetype b;
@@ -374,6 +379,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             if (c.members.empty()) {
                 throw std::runtime_error(where + ": [camp] needs at least one Member");
             }
+            source(HubPlaceKind::camp, out.camps.size(), s);
             out.camps.push_back(std::move(c));
         } else if (s.name == "encounter") {
             out.encounters.push_back(parse_encounter(s, where));

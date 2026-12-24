@@ -352,6 +352,16 @@ uint16_t GameClient::send_placement(net::StructurePlaceRequest request) {
 
 std::optional<net::StructurePlaceReply> GameClient::take_place_reply() { return std::exchange(place_reply_, {}); }
 
+uint16_t GameClient::send_hub_edit(net::HubEditRequest request) {
+    if (status_ != Status::connected) return 0;
+    if (++hub_edit_serial_ == 0) ++hub_edit_serial_;
+    request.serial = hub_edit_serial_;
+    link_.send(config_.server, net::encode(request));
+    return hub_edit_serial_;
+}
+
+std::optional<net::HubEditReply> GameClient::take_hub_edit_reply() { return std::exchange(hub_edit_reply_, {}); }
+
 bool GameClient::structure_request(uint64_t structure, uint8_t action, const std::string& text, int64_t amount) {
     if (status_ != Status::connected) return false;
     link_.send(config_.server, net::encode(net::StructureRequest{structure, action, text, amount}));
@@ -973,6 +983,37 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
     if (const auto* reply = std::get_if<net::StructurePlaceReply>(&message)) {
         // Only the newest request's answer counts (a ghost asks as it moves).
         if (reply->serial == place_serial_) place_reply_ = *reply;
+        return;
+    }
+    if (const auto* reply = std::get_if<net::HubEditReply>(&message)) {
+        if (reply->serial == hub_edit_serial_) hub_edit_reply_ = *reply;
+        return;
+    }
+    if (const auto* moved = std::get_if<net::HubPlaceMoved>(&message)) {
+        // The placement editor's (docs/HUB_EDITOR.md): our copy of the
+        // Welcome's place, or a quest person's.
+        const auto set = [&](auto& list) {
+            if (moved->index < list.size()) list[moved->index].position = moved->position;
+        };
+        switch (HubPlaceKind(moved->kind)) {
+        case HubPlaceKind::person:
+            for (net::QuestNpc& q : quest_npcs_) {
+                if (q.entity == moved->entity) q.position = moved->position;
+            }
+            break;
+        case HubPlaceKind::vendor:
+            if (moved->index < town_vendors_.size()) {
+                set(town_vendors_);
+                set(vendors_);
+            }
+            break;
+        case HubPlaceKind::mission_terminal: set(mission_terminals_); break;
+        case HubPlaceKind::workbench: set(workbenches_); break;
+        case HubPlaceKind::quartermaster: set(quartermasters_); break;
+        case HubPlaceKind::recruiter: set(recruiters_); break;
+        default: break;
+        }
+        places_version_ = next_places_version();
         return;
     }
     if (auto* reply = std::get_if<net::StructureReply>(&message)) {

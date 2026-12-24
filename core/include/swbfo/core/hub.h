@@ -184,6 +184,11 @@ struct HubConfig {
     // ../structures/cities.ini from the hub file): CityRules' defaults if
     // there's no file.
     std::shared_ptr<const CityRules> cities;
+    // Where each of its placed things is written (docs/HUB_EDITOR.md): its
+    // people, vendors and services, mission terminals, workbenches,
+    // quartermasters and recruiters (the hub file's or a Town file's), its
+    // lairs and camps (a Spawns file's), by kind and index.
+    std::vector<HubSource> sources;
 };
 
 // Reads a hub file (see game/hubs/): its war terminals (Galaxies x z), the
@@ -509,6 +514,12 @@ private:
     };
     void add_people();
     void walk_people();
+    // The placement editor (docs/HUB_EDITOR.md, core/src/hub_editor.cpp):
+    // a HubEditRequest answered (its server checked who may), and the
+    // placed things near a point (nearest first).
+    net::HubEditReply edit_places(const GameServer::HubEditCaller& caller, const net::HubEditRequest& request);
+    std::vector<net::HubEditEntry> places_near(Vec3 at) const;
+    std::filesystem::path edit_root_;  // the checkout the hub files are in (empty: no editing)
     std::optional<Vec3> wander_point(size_t crowd);
     std::optional<Vec3> ground_point(size_t crowd);
     static bool offers(const HubBattlefield& bf, const QueueKey& key);

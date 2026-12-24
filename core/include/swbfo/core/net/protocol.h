@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 157;
+inline constexpr uint16_t protocol_version = 158;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1912,6 +1912,61 @@ struct SocialAck {
     uint32_t revision = 0;
 };
 
+// Client -> server: the placement editor (docs/HUB_EDITOR.md), an admin's on
+// a local server whose hub files are a checkout's: the hub's placed things
+// near them (list), or one moved (move: the `index`th of `kind`'s, a
+// HubPlaceKind, to `position`, game space, y what the crosshair hit, facing
+// `yaw` if it has one). Answered with HubEditReply.
+struct HubEditRequest {
+    enum Action : uint8_t { list = 0, move = 1 };
+    uint16_t serial = 0;
+    uint8_t action = list;
+    uint8_t kind = 0;
+    uint32_t index = 0;
+    Vec3 position;
+    float yaw = 0;
+
+    friend bool operator==(const HubEditRequest&, const HubEditRequest&) = default;
+};
+// One placed thing: where it is now, and where it's written (its file,
+// the hubs folder's, and its header's line).
+struct HubEditEntry {
+    uint8_t kind = 0;
+    uint32_t index = 0;
+    std::string name;
+    Vec3 position;
+    float yaw = 0;
+    bool has_yaw = false;
+    std::string file;
+    uint32_t line = 0;
+
+    friend bool operator==(const HubEditEntry&, const HubEditEntry&) = default;
+};
+inline constexpr size_t max_hub_edit_entries = 128;
+// Server -> client: a HubEditRequest's answer: ok or why not, what was done
+// ("Banker moved: mos_eisley.ini line 212"), and the placed things near
+// (nearest first).
+struct HubEditReply {
+    uint16_t serial = 0;
+    bool ok = false;
+    std::string message;
+    std::vector<HubEditEntry> entries;
+
+    friend bool operator==(const HubEditReply&, const HubEditReply&) = default;
+};
+// Server -> every client: one of the hub's lists' places moved by the editor
+// (a vendor's or service's, a mission terminal's, a workbench's, a
+// quartermaster's, a recruiter's: its index in the Welcome's list; a
+// person: its entity, a quest person's place too).
+struct HubPlaceMoved {
+    uint8_t kind = 0;
+    uint32_t index = 0;
+    uint32_t entity = 0;
+    Vec3 position;
+
+    friend bool operator==(const HubPlaceMoved&, const HubPlaceMoved&) = default;
+};
+
 using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Goodbye, SpawnRequest, QueueRequest,
                              Transfer, InventorySync, InventoryAck, SaveLoadoutRequest, SwitchLoadoutRequest,
                              ShopBuyRequest, DestroyItemRequest, LootTakeRequest, VendorSellRequest, UseItemRequest,
@@ -1923,7 +1978,8 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              StructureRequest, StructureReply, DecorRequest, DecorSync, DecorEdit, DecorReply,
                              ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest,
                              VendorRequest, VendorSync, GroupSync, GroupAck, GroupRequest, BugShotPart,
-                             BugShotAck, PlayerReportSend, SiteShotSend, SocialSync, SocialAck>;
+                             BugShotAck, PlayerReportSend, SiteShotSend, SocialSync, SocialAck,
+                             HubEditRequest, HubEditReply, HubPlaceMoved>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

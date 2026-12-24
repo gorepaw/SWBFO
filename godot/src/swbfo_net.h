@@ -293,6 +293,14 @@ public:
     // build), at, yaw (radians: a Game Master's kept, anyone else's to the
     // nearest quarter turn), check_only}. Returns its serial, as place_structure.
     int64_t request_placement(const godot::Dictionary& request);
+    // The placement editor (docs/HUB_EDITOR.md): {action: "list" or
+    // "move", kind, index, at (Vector3), yaw}. Returns its serial (0: not
+    // connected); take_hub_edit_reply gives the newest one's answer once:
+    // {serial, ok, message, entries: [{kind (its section's name: "npc",
+    // "vendor"...), kind_id, index, name, position, yaw, has_yaw, file,
+    // line}], nearest first}, or {}.
+    int64_t request_hub_edit(const godot::Dictionary& request);
+    godot::Dictionary take_hub_edit_reply();
     // Every structure type, as get_structure_type gives each.
     godot::Array get_structure_types() const;
     // A structure's terminal (net::StructureRequest): `action` 0 info, 1

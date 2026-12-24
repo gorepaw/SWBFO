@@ -77,6 +77,9 @@ enum class Type : uint8_t {
     site_shot,
     social_sync,
     social_ack,
+    hub_edit_request,
+    hub_edit_reply,
+    hub_place_moved,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -2427,6 +2430,41 @@ struct Encoder {
         out.put(uint8_t(resources));
         for (size_t i = 0; i < resources; ++i) put_resource(m.resources[i]);
     }
+    void operator()(const HubEditRequest& m) {
+        out.put(uint8_t(Type::hub_edit_request));
+        out.put(m.serial);
+        out.put(m.action);
+        out.put(m.kind);
+        out.put(m.index);
+        put_vec3(out, m.position);
+        out.put(m.yaw);
+    }
+    void operator()(const HubEditReply& m) {
+        out.put(uint8_t(Type::hub_edit_reply));
+        out.put(m.serial);
+        out.put(uint8_t(m.ok));
+        out.put_string(m.message);
+        const size_t n = std::min(m.entries.size(), max_hub_edit_entries);
+        out.put(uint8_t(n));
+        for (size_t i = 0; i < n; ++i) {
+            const HubEditEntry& e = m.entries[i];
+            out.put(e.kind);
+            out.put(e.index);
+            out.put_string(e.name);
+            put_vec3(out, e.position);
+            out.put(e.yaw);
+            out.put(uint8_t(e.has_yaw));
+            out.put_string(e.file);
+            out.put(e.line);
+        }
+    }
+    void operator()(const HubPlaceMoved& m) {
+        out.put(uint8_t(Type::hub_place_moved));
+        out.put(m.kind);
+        out.put(m.index);
+        out.put(m.entity);
+        put_vec3(out, m.position);
+    }
     void operator()(const StructurePlaceReply& m) {
         out.put(uint8_t(Type::structure_place_reply));
         out.put(m.serial);
@@ -4280,6 +4318,53 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::social_ack:
         message = SocialAck{in.get<uint32_t>()};
         break;
+    case Type::hub_edit_request: {
+        HubEditRequest m;
+        m.serial = in.get<uint16_t>();
+        m.action = in.get<uint8_t>();
+        if (m.action > HubEditRequest::move) throw PacketError("bad hub edit action");
+        m.kind = in.get<uint8_t>();
+        m.index = in.get<uint32_t>();
+        m.position = get_vec3(in);
+        m.yaw = in.get<float>();
+        if (!std::isfinite(m.position.x) || !std::isfinite(m.position.y) || !std::isfinite(m.position.z) ||
+            !std::isfinite(m.yaw)) {
+            throw PacketError("bad hub edit place");
+        }
+        message = m;
+        break;
+    }
+    case Type::hub_edit_reply: {
+        HubEditReply m;
+        m.serial = in.get<uint16_t>();
+        m.ok = in.get<uint8_t>() != 0;
+        m.message = in.get_string();
+        const size_t n = in.get<uint8_t>();
+        if (n > max_hub_edit_entries) throw PacketError("too many hub edit entries");
+        for (size_t i = 0; i < n; ++i) {
+            HubEditEntry e;
+            e.kind = in.get<uint8_t>();
+            e.index = in.get<uint32_t>();
+            e.name = in.get_string();
+            e.position = get_vec3(in);
+            e.yaw = in.get<float>();
+            e.has_yaw = in.get<uint8_t>() != 0;
+            e.file = in.get_string();
+            e.line = in.get<uint32_t>();
+            m.entries.push_back(std::move(e));
+        }
+        message = std::move(m);
+        break;
+    }
+    case Type::hub_place_moved: {
+        HubPlaceMoved m;
+        m.kind = in.get<uint8_t>();
+        m.index = in.get<uint32_t>();
+        m.entity = in.get<uint32_t>();
+        m.position = get_vec3(in);
+        message = m;
+        break;
+    }
     case Type::group_request: {
         GroupRequest m;
         const uint8_t action = in.get<uint8_t>();

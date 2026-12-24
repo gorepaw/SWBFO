@@ -14,6 +14,7 @@
 #include "swbfo/core/world.h"
 #include "swbfo/core/bot_seat.h"
 #include "swbfo/core/structures.h"
+#include "swbfo/core/hub_edit.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/movement.h"
@@ -311,6 +312,11 @@ public:
     // here and returned, as place_structure's.
     uint16_t send_placement(net::StructurePlaceRequest request);
     std::optional<net::StructurePlaceReply> take_place_reply();
+    // The placement editor (docs/HUB_EDITOR.md): a HubEditRequest (its
+    // serial set here and returned; 0: not connected), and the newest one's
+    // answer, once. A HubPlaceMoved moves the place in our lists.
+    uint16_t send_hub_edit(net::HubEditRequest request);
+    std::optional<net::HubEditReply> take_hub_edit_reply();
     // A structure's terminal (StructureRequest: an action of its, `text` a
     // name, `amount` credits); false if not connected. take_structure_reply
     // gives the newest StructureReply once.
@@ -548,6 +554,8 @@ private:
     std::vector<net::GateInfo> applied_gates_;  // the gates last put in the world (docs/DUNGEONS.md, E4)
     uint16_t place_serial_ = 0;
     std::optional<net::StructurePlaceReply> place_reply_;
+    uint16_t hub_edit_serial_ = 0;
+    std::optional<net::HubEditReply> hub_edit_reply_;
     std::optional<net::StructureReply> structure_reply_;
     std::map<uint64_t, net::DecorSync> decor_;
     std::map<uint64_t, double> decor_asked_;  // when we last asked for a structure's (update's clock)
