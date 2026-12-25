@@ -2281,6 +2281,227 @@ void test_bot_flies_round_rocks() {
     CHECK(hurt);
 }
 
+// Bug report 280: flat ground with a mesa's face 30 m high at z -60, over
+// one 2 m cell, and a fighter much as an X-wing (its 1.5 m skimming height).
+Heightfield mesa_ground() {
+    const int size = 201;
+    std::vector<float> heights(size_t(size * size));
+    for (int r = 0; r < size; ++r) {
+        const double z = -200 + r * 2.0;
+        for (int c = 0; c < size; ++c) heights[size_t(r * size + c)] = float(z <= -60 ? 30.0 : 0.0);
+    }
+    return Heightfield{size, 2.0, -200, -200, heights};
+}
+
+VehicleClass crash_fighter() {
+    VehicleClass v;
+    v.name = "test_fighter";
+    v.label = "Fighter";
+    v.kind = VehicleKind::flyer;
+    v.max_health = 1000;
+    v.min_speed = 35;
+    v.max_speed = v.forward_speed = 150;
+    v.acceleration = 30;
+    v.turn_rate = 1;
+    v.pitch_rate = 1;
+    v.takeoff_height = 1.5;
+    v.takeoff_time = 1;
+    v.landed_height = 0.5;
+    v.bounds_min = {-5, -1, -4};
+    v.bounds_max = {5, 2, 8};
+    return v;
+}
+
+// A flyer flown into the ground never goes in under it (bug report 280: a
+// fighter flown into Mos Eisley's ground came out under the terrain, and
+// its pilot was "brought to the cloning terminal", no crash, no death).
+// Head on (a mesa's face, or a dive at speed, or down through a roof), it's
+// stopped dead there: a crash, which the server reckons. Glancing, it skims
+// along over the ground as before. A speeder bike at full boost into the
+// same face doesn't go under it either.
+void test_flyer_into_the_ground() {
+    const Heightfield ground = mesa_ground();
+    World world(ground);
+    MapCollision roof;
+    add_box(roof, {-40, 9.7, 60}, {40, 10, 140});  // a roof 10 m up, x -40..40, z 60..140
+    world.add_map_collision(roof);
+    VehicleClass v = crash_fighter();
+    const auto terrain = [&](Vec3 p) { return ground.height_at(p.x, p.z); };
+    struct Flight {
+        bool under = false;      // ever under the ground (or the roof, over it)
+        bool stopped = false;    // stopped dead from over flyer_crash_speed
+        double stopped_at = 0;   // its height then
+    };
+    const auto fly = [&](Vec3 from, double speed, float pitch, int ticks) {
+        MoveState s;
+        s.position = from;
+        s.velocity = Vec3{0, std::sin(double(pitch)), -std::cos(double(pitch))} * speed;
+        s.pitch = pitch;
+        s.grounded = false;
+        s.vehicle = 0;
+        MoveInput in;
+        in.forward = 127;
+        in.pitch = pitch;
+        Flight out;
+        for (int i = 0; i < ticks && !out.stopped; ++i) {
+            const double was = s.velocity.length();
+            simulate_vehicle(s, in, world, v, dt);
+            const bool over_roof = std::abs(s.position.x) < 40 && s.position.z > 60 && s.position.z < 140;
+            out.under = out.under || s.position.y < terrain(s.position) - 0.01 || (over_roof && s.position.y < 10);
+            if (was > flyer_crash_speed && s.velocity.length() < was * 0.3) {
+                out.stopped = true;
+                out.stopped_at = s.position.y;
+            }
+        }
+        return out;
+    };
+    // Level, 5 m up at 95 m/s, into the mesa's face.
+    Flight f = fly({-60, 5, 0}, 95, 0, 60);
+    CHECK(!f.under && f.stopped && near(f.stopped_at, 5, 0.01));
+    // Diving at 150 m/s (a boost), its nose down a radian, at the open ground
+    // (from heights each a little over its step, 4.2 m, apart).
+    for (int k = 0; k < 8; ++k) {
+        f = fly({-100, 30 + k * 0.5, 190}, 150, -1.0f, 60);
+        CHECK(!f.under && f.stopped && f.stopped_at > 0.5);
+    }
+    // Down through the roof (32.7 m: a step from 11.7 m, over it, to 7.5 m, under it).
+    f = fly({0, 32.7, 150}, 150, -1.0f, 60);
+    CHECK(!f.under && f.stopped && f.stopped_at > 10);
+    // Glancing: nose down a little at 95 m/s, it comes down and skims on.
+    f = fly({-100, 30, 190}, 95, -0.3f, 60);  // (2 s: short of the mesa)
+    CHECK(!f.under && !f.stopped);
+    // A speeder bike at full boost into the mesa: never under it.
+    const VehicleClass b = bike();
+    MoveState s;
+    s.position = {-60, 0.85, 0};
+    s.velocity = {0, 0, -40};
+    s.grounded = true;
+    MoveInput in;
+    in.forward = 127;
+    in.buttons = MoveInput::sprint;
+    bool under = false;
+    for (int i = 0; i < 90; ++i) {
+        simulate_vehicle(s, in, world, b, dt);
+        under = under || s.position.y - b.altitude < terrain(s.position) - 0.01;
+    }
+    CHECK(!under && s.position.z > -61);
+}
+
+// A flyer crashed at speed in the open world (bug report 280): its end, as
+// any vehicle destroyed (its explosion), and its pilot's death as anyone's,
+// never "fell out of the world". A slower crash hurts it, and it flies on.
+// And one that got in under the world at speed some other way crashes
+// there too (on the ground over it), not "brought to your cloning terminal".
+void test_flyer_crash_kills() {
+    const Heightfield ground = mesa_ground();
+    const World world(ground);
+    const VehicleClass fighter = crash_fighter();
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_flyer_crash_test";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = mount_fighter\nName = Fighter\nKind = vehicle\nVehicle = test_fighter\nSlot = mount\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    MemoryCharacterStore store;
+    const PersistentId owner = store.create("Pilot", {0, 0, 100}, 0).id;
+    const ItemInstance item = store.grant_item({0, owner, "mount_fighter", ItemGrade::standard, "", "{}"});
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link{hub, {1, 1}};
+    net::LoopbackLink client_link{hub, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.world_vehicles = {fighter};
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 100};
+    GameServer server(server_link, world, config, &store);
+    std::vector<std::string> said;
+    server.log = [&](const std::string& line) { said.push_back(line); };
+    ClientConfig cc{.server = {1, 1}, .name = "Pilot"};
+    cc.world_vehicles = {fighter};
+    GameClient pilot(client_link, world, cc);
+    double now = 0;
+    const auto run = [&](double seconds, const GameClient::Controls& controls) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60) {
+            pilot.set_input(controls);
+            server.update(now);
+            pilot.update(now);
+        }
+    };
+    const auto said_any = [&](std::string_view what) {
+        return std::any_of(said.begin(), said.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    run(0.5, {});
+    CHECK(pilot.status() == GameClient::Status::connected);
+    const uint32_t me = pilot.entity_id();
+    // Called, got into, and flown (5 m up, toward the mesa, -z) at `speed`.
+    const auto board_and_fly = [&](double x, double y, double z, double speed) {
+        pilot.use_item(item.id);
+        run(0.5, {});
+        run(0.1, {.use = true});
+        run(0.3, {});
+        const MoveState* in = server.state_of(me);
+        CHECK(in != nullptr && in->vehicle == 0 && in->seat == 0);
+        if (in == nullptr) return;
+        MoveState s = *in;
+        s.position = {x, y, z};
+        s.velocity = {0, 0, -speed};
+        s.yaw = 0;
+        s.pitch = 0;
+        s.grounded = false;
+        server.set_state(me, s);
+    };
+    const GameClient::Controls level{.forward = 1, .yaw = 0};
+
+    // 50 m/s into the mesa's face: hurt (40%), not destroyed; its pilot alive.
+    board_and_fly(0, 5, 0, 50);
+    GameClient::Controls slow = level;
+    slow.forward = 0;  // (holding its speed)
+    run(1.5, slow);
+    CHECK(server.alive(me) && pilot.self().deaths == 0);
+    CHECK(server.vehicles().size() == 1 && server.vehicles()[0].alive);
+    if (!server.vehicles().empty()) {
+        const double hull = server.vehicles()[0].health;
+        CHECK(hull < fighter.max_health * 0.7 && hull > 0);
+    }
+    CHECK(!said_any("fell out of the world"));
+    // Put away (Call again, riding it): out of it.
+    pilot.use_item(item.id);
+    run(2, {});
+    CHECK(server.vehicles().empty() && server.alive(me));
+
+    // At 150 m/s: destroyed (its explosion: the client's vehicle not alive),
+    // its pilot dead (a death, as anyone's), not rescued.
+    board_and_fly(0, 5, 0, 150);
+    run(1.5, level);
+    CHECK(said_any("a Fighter was destroyed"));
+    CHECK(!server.alive(me) && pilot.self().deaths == 1);
+    CHECK(!said_any("fell out of the world"));
+    CHECK(std::all_of(pilot.vehicles().begin(), pilot.vehicles().end(), [](const net::VehicleState& v) { return !v.alive; }));
+    // Back at the clone bay (the respawn), and the wreck gone.
+    run(config.respawn_delay + 4, {});
+    CHECK(server.alive(me) && server.vehicles().empty());
+
+    // In under the ground (as by a seam simulate_flyer can't see), flying
+    // level at 140 m/s: a crash on the ground over it, not a rescue.
+    board_and_fly(0, 20, 150, 140);
+    run(0.2, level);  // (flying: its speed is its vehicle's)
+    if (const MoveState* s = server.state_of(me)) {
+        MoveState under = *s;
+        under.position.y = -20;
+        server.set_state(me, under);
+    }
+    run(1.5, level);
+    CHECK(said_any("crashed in under the world"));
+    CHECK(said_any("a Fighter was destroyed"));
+    CHECK(!server.alive(me) && pilot.self().deaths == 2);
+    CHECK(!said_any("fell out of the world"));
+    pilot.disconnect();
+    run(0.2, {});
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
     test_hover();
     test_hover_into_a_rise();
@@ -2290,6 +2511,8 @@ int main() {
     test_match_vehicles();
     test_vehicle_in_damage_region();
     test_fallen_out_with_a_vehicle();
+    test_flyer_into_the_ground();
+    test_flyer_crash_kills();
     test_gunner_seat();
     test_player_bumps_bot();
     test_bot_drives();

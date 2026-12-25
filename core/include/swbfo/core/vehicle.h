@@ -16,6 +16,10 @@ namespace swbfo::core {
 // m a flyer may climb over the ground in the open world (docs/CITY_BATTLES.md,
 // Part 3: proposal).
 inline constexpr double open_world_flight_ceiling = 1500;
+// m/s a flyer stopped dead (into the ground or a wall) must have been going
+// to be hurt: a tenth of its health for each 10 m/s over it (ASSUMPTION),
+// so from 110 m/s a crash is its end (server_vehicles.cpp).
+inline constexpr double flyer_crash_speed = 10;
 
 struct Battlefield;
 class World;

@@ -940,7 +940,29 @@ void GameServer::rescue_fallen(double dt) {
         }
         // A gunner rides where its vehicle is (kept grounded there): the vehicle's fall is theirs.
         const Vehicle* gunned = client.state.vehicle >= 0 && client.state.seat > 0 ? vehicle_gunned_by(client.entity) : nullptr;
-        client.fallen = fallen(gunned != nullptr ? gunned->state : client.state) ? client.fallen + dt : 0;
+        const bool out = fallen(gunned != nullptr ? gunned->state : client.state);
+        // A pilot flown in under the world at speed (a way into it
+        // simulate_flyer missed): a crash, not a fall (bug report 280: no
+        // explosion, no death, only "you fell out of the world"). Up onto the
+        // ground over it, stopped dead: update_vehicles, next, reckons it as
+        // any crash, at speed the ship's end and its crew's death. (Down a
+        // battle's cut there's no ground over it: off the map, as before.)
+        if (out && client.state.vehicle >= 0 && client.state.seat == 0 &&
+            size_t(client.state.vehicle) < classes.size() &&
+            classes[size_t(client.state.vehicle)].kind == VehicleKind::flyer &&
+            client.state.velocity.length() > flyer_crash_speed &&
+            !world_.terrain().cut_at(client.state.position.x, client.state.position.z)) {
+            const Vec3 at = client.state.position;
+            client.state.position.y = world_.terrain().height_at(at.x, at.z) +
+                                      classes[size_t(client.state.vehicle)].landed_height;
+            client.state.velocity = {};
+            client.history.clear();
+            ++client.spawn_count;  // (clients jump it there)
+            client.fallen = 0;
+            say(std::format("{} crashed in under the world at ({:.1f}, {:.1f}, {:.1f})", client.name, at.x, at.y, at.z));
+            continue;
+        }
+        client.fallen = out ? client.fallen + dt : 0;
         if (client.fallen >= fall_rescue_time) rescue_fallen(client);
     }
     // Empty vehicles fallen out (their riders brought back, or none aboard):

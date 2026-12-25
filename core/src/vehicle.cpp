@@ -697,8 +697,50 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
                 }
             }
         }
-        const double floor = world.ground_at(position.x, position.z, position.y, 0.5).height;
+        // The ground under it there, sought from as high as it came (a
+        // dive through a roof or the ground in one step found only what was
+        // under where it ended: a cellar's floor, or nothing), or the
+        // terrain's rise over where it ends (flown into a dune's or a mesa's
+        // face). Under it, it flew on beneath the terrain until the fall
+        // rescue took its pilot to a clone bay, unhurt (bug report 280).
+        World::Ground met =
+            world.ground_at(position.x, position.z, std::max(position.y, before.position.y), 0.5);
+        if (const auto rise = world.terrain_rise(before.position, position.x, position.z, position.y);
+            rise && rise->height > met.height) {
+            met = *rise;
+        }
+        const double floor = met.height;
         const double low = floor + vehicle.takeoff_height;
+        // Into it head on: stopped short, as by a wall head on (the server
+        // reckons the damage: a crash, at speed its death). Down onto it
+        // (head on by the ground's slope there), it reaches the ground this
+        // step or would the next (whether a fast dive's last step ends in its
+        // skimming height or under it is chance); into a rise (head on by how
+        // steeply it rose from under where it was: a face a cell wide, met
+        // beyond it on the level top), it ends 2 m or more under its top
+        // (a lip or a pad's edge it skims up, as ever; in a capital ship's
+        // hangar fighters taking off meet a few). Glancing, it skims along
+        // over it below.
+        const double touch = floor + vehicle.landed_height;
+        bool crashed =
+            position.y + std::min(0.0, velocity.y) * dt < touch && velocity.dot(met.normal) < -next * 0.55;
+        if (const double run = std::hypot(position.x - before.position.x, position.z - before.position.z);
+            !crashed && run > 1e-6 && position.y < floor - 2.0) {
+            const double rose =
+                floor - world.ground_at(before.position.x, before.position.z, before.position.y, 0.5).height;
+            if (rose > 0) {
+                const double grade = rose / run;
+                const Vec3 up_face{-(position.x - before.position.x) / run * grade, 1,
+                                   -(position.z - before.position.z) / run * grade};
+                crashed = velocity.dot(up_face * (1.0 / up_face.length())) < -next * 0.55;
+            }
+        }
+        if (crashed) {
+            state.position = before.position;  // (over the ground it came over)
+            state.velocity = {};
+            state.pitch = float(std::max(0.0, pitch));
+            return;
+        }
         // Low (skimming), slow and level with the throttle back: it lands.
         if (position.y < low + 0.5 && f < -0.1 && next <= vehicle.min_speed + 1 && std::abs(pitch) < 0.2) {
             position.y = floor + vehicle.landed_height;

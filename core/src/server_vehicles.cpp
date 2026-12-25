@@ -170,12 +170,13 @@ void GameServer::update_vehicles(double dt) {
                 v.away = 0;
                 driven = true;
                 // A flyer stopped dead (into the ground or a wall): hurt by
-                // how fast it hit (ASSUMPTION: a tenth of its health for
-                // each 10 m/s over 10).
-                if (cls.kind == VehicleKind::flyer && !v.state.grounded && was > 10 &&
+                // how fast it hit (flyer_crash_speed). At speed it's its end
+                // and its crew's deaths, as any vehicle destroyed: its
+                // explosion, and their deaths as anyone's (bug report 280).
+                if (cls.kind == VehicleKind::flyer && !v.state.grounded && was > flyer_crash_speed &&
                     v.state.velocity.length() < was * 0.3) {
                     std::vector<Blast> blasts;
-                    damage_vehicle(v, cls.max_health * 0.1 * (was - 10) / 10, 0, blasts);
+                    damage_vehicle(v, cls.max_health * 0.1 * (was - flyer_crash_speed) / 10, 0, blasts);
                     for (size_t b = 0; b < blasts.size(); ++b) {
                         const Blast blast = blasts[b];  // explode() may add more
                         explode(blast, blasts);
