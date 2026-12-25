@@ -17,6 +17,7 @@ const FREE_TURN := PI / 36.0  # 5 degrees a press without snapping
 const LIFT_STEP := 0.05
 const REACH := 8.0            # meters to the ghost at most
 const PICK_REACH := 8.0       # meters to a piece the crosshair picks
+const WALL_GAP := 0.4         # meters the ghost stands off a wall the crosshair meets
 
 enum Hold { NONE, NEW, MOVE }
 
@@ -240,6 +241,7 @@ func update(client: Object, camera: Camera3D, own: Vector3) -> String:
 		var at := origin + forward * 3.0
 		if forward.y < -0.05:
 			at = origin + forward * ((floor_y - origin.y) / forward.y)
+		at = _short_of_walls(client, origin, at, floor_y)
 		var flat := Vector2(at.x - own.x, at.z - own.z)
 		if flat.length() > REACH:
 			flat = flat.normalized() * REACH
@@ -288,6 +290,26 @@ func update(client: Object, camera: Camera3D, own: Vector3) -> String:
 			_marker.global_position = best_at + Vector3.UP * 0.8
 			_marker.text = "Click: move   X: pick up   Esc: done decorating"
 	return said
+
+
+# The crosshair's line from `origin` to `at` (where it meets the floor, or
+# 3 m out), stopped at the first wall it meets on the way, the ghost on the
+# floor just this side of it. In third person, at the usual slight look down,
+# the camera's line meets the floor 12 m out: through the room's walls, into
+# the next room or out of the house (structures_decor_test, run with the
+# default third-person view: the chest went down 8 m off, in another room).
+static func _short_of_walls(client: Object, origin: Vector3, at: Vector3, floor_y: float) -> Vector3:
+	var to := Vector3(at.x, maxf(at.y, floor_y + 0.1), at.z)  # (just over the floor: not the floor itself)
+	var t := float(client.raycast(origin, to))
+	if t < 0.0 or t >= 1.0:
+		return at
+	var hit := origin.lerp(to, t)
+	var back := Vector3(origin.x - hit.x, 0.0, origin.z - hit.z)
+	if back.length() > WALL_GAP:
+		hit += back.normalized() * WALL_GAP
+	else:
+		hit = Vector3(origin.x, hit.y, origin.z)
+	return Vector3(hit.x, floor_y, hit.z)
 
 
 func _piece_by_id(client: Object, id: int) -> Dictionary:
