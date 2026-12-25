@@ -1521,8 +1521,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             }
             def.decor_terminal = s.get("Terminal").value_or("");
             if (!def.decor_terminal.empty() && def.decor_terminal != "network" && def.decor_terminal != "vendor" &&
-                def.decor_terminal != "city_quests") {
-                throw std::runtime_error(where + " (" + def.id + "): Terminal is network, vendor or city_quests");
+                def.decor_terminal != "city_quests" && def.decor_terminal != "war") {
+                throw std::runtime_error(where + " (" + def.id + "): Terminal is network, vendor, city_quests or war");
             }
         }
         // A token quartermaster's ware (docs/DUNGEONS.md, E5): its tokens,

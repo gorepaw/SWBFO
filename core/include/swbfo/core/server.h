@@ -1006,6 +1006,11 @@ public:
     // The city whose limits hold a point (the nearest hall's, if two
     // meet), or nullptr.
     const City* city_at(Vec3 at) const;
+    // A player city's War Terminals (docs/HOUSING.md, Civic structures):
+    // each decor War Terminal (Terminal = war) in a building of a city that's
+    // a Township or more, as a town's War Terminal (every queue, ground and
+    // space), named for its city.
+    std::vector<net::Recruiter> city_war_terminals() const;
     // H8f: the specialization `id` where it works at `at` (the city there
     // has it, at its specialization rank); null where it doesn't.
     const CitySpecialization* specialization_at(Vec3 at, std::string_view id) const;

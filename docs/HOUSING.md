@@ -401,7 +401,7 @@ The mayor places them; the **treasury** pays their maintenance ("Civic structure
 | Garage | A vehicle terminal: call and swap speeders and mounts (repairs too, once vehicles wear) |
 | Gardens | Outdoor decor: look only, civic |
 | Mission terminals (proposal: Village) | General, artisan, scout and bounty terminals with missions around the city |
-| War terminals (proposal: Township) | Every battle queue, ground and space, as [Design](DESIGN.md) promises player cities |
+| War Terminal (built 2026-12-25; Township, proposal) | Every battle queue, ground and space, as [Design](DESIGN.md) promises player cities. Decor, as the City Quest Terminal is: `decor_city_war_terminal` (`Terminal = war`, Galaxies' HQ terminal, as most towns' War Terminals stand over), made by an Architect from level 50 (proposal). It's placed in a building inside the limits of a city that's a Township or more, one a city (proposals), and queues as a town's War Terminal does (`GameServer::city_war_terminals`, within 3 m and on its floor). A city that falls below Township keeps it, but it doesn't queue until the city is a Township again. |
 
 ### Treasury and taxes
 
@@ -813,7 +813,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - `city_page_test.gd`: the Village page's civic list and warning, and a cantina that isn't working.
   - **Left for later:**
     - A garage's vehicle terminal, calling and swapping speeders (waits for vehicles to wear).
-    - Mission and war terminals at a Village and Township: they need mission terminals that come and go on a live server (the client's list is by index).
+    - Mission terminals at a Village: they need mission terminals that come and go on a live server (the client's list is by index). (War Terminals came as decor, 2026-12-25: Civic structures.)
     - Where each building's service point stands, to check in play (`civic_spot`).
 - **H8c done: treasury and taxes.**
   - **Rules** (`cities.ini`, all proposals to tune with `swbfo_balance`):

@@ -249,6 +249,27 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
                                                  out, out == 1 ? "" : "s"));
             }
         }
+        // A city's War Terminal (Civic structures): in a building within a
+        // Township's limits or more's, city_war_terminals in the city.
+        if (def->decor_terminal == "war") {
+            const City* city = city_at(s.placement.position);
+            if (city == nullptr) return answer(false, "A War Terminal goes in a building inside a player city.");
+            if (city->rank < city_war_terminal_rank) {
+                return answer(false, std::format("{} must be a {} for a War Terminal.", city->name,
+                                                 city_rules_->rank_name(city_war_terminal_rank)));
+            }
+            int out = 0;
+            for (const PlacedStructure& other : structures_) {
+                const City* there = city_at(other.placement.position);
+                const auto d = decor_.find(other.id);
+                if (there == nullptr || there->id != city->id || d == decor_.end()) continue;
+                for (const StructureItem& i : d->second.items) {
+                    const ItemDef* placed_def = i.container == 0 ? config_.catalog->find(i.item.def_id) : nullptr;
+                    if (placed_def != nullptr && placed_def->decor_terminal == "war") ++out;
+                }
+            }
+            if (out >= city_war_terminals_a_city) return answer(false, std::format("{} has its War Terminal already.", city->name));
+        }
         int cell = -1;
         if (std::string why = where(cell); !why.empty()) return answer(false, why);
         StructureItem piece;

@@ -40,6 +40,13 @@ struct CitySpecialization {
     double value = 0;
 };
 
+// A city's War Terminal (docs/HOUSING.md, Civic structures): a decor
+// terminal (Terminal = war) that queues for every battle once its city is
+// a Township (proposal), one a city (proposal), used from this near (m).
+inline constexpr int city_war_terminal_rank = 3;
+inline constexpr int city_war_terminals_a_city = 1;
+inline constexpr double city_war_terminal_reach = 3.0;
+
 // game/structures/cities.ini. The defaults are its values, so a server
 // without the file still has cities.
 struct CityRules {

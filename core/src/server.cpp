@@ -1529,12 +1529,18 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             notify(client->entity, "The town's services are closed during the battle.");
             return;
         }
-        for (const net::Recruiter& r : recruiters_) {
-            const Vec3 d = client->state.position - r.position;
-            if (std::hypot(d.x, d.z) <= r.radius + 1) {
-                terminal = &r;
-                break;
+        // (A player city's War Terminals too, Township and up.)
+        const std::vector<net::Recruiter> city_terminals =
+            queue->team >= 0 ? city_war_terminals() : std::vector<net::Recruiter>{};
+        for (const std::vector<net::Recruiter>* list : {&std::as_const(recruiters_), &city_terminals}) {
+            for (const net::Recruiter& r : *list) {
+                const Vec3 d = client->state.position - r.position;
+                if (std::hypot(d.x, d.z) <= r.radius + 1 && std::abs(d.y) <= (list == &recruiters_ ? 1e9 : 3.0)) {
+                    terminal = &r;
+                    break;
+                }
             }
+            if (terminal != nullptr) break;
         }
         if (on_queue && !client->transfer && (queue->team < 0 || (client->life == Life::alive && terminal))) {
             const uint8_t kind = terminal ? uint8_t(terminal->kind) : uint8_t(net::Recruiter::ground);

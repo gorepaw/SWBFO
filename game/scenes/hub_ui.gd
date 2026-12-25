@@ -178,6 +178,7 @@ var map_planet := {}           # the radar's picture of the planet, for the map'
 var _scanner: MultiScanner3D
 var _settings: Settings
 var _world_root: Node3D
+const CITY_WAR_TERMINAL_REACH := 3.0  # m: core city_war_terminal_reach
 var _recruiter_nodes: Array = []
 var _bare_recruiters: Array = []  # every War Terminal (drawn or not): a hologram stands over each
 var _recruiters_added := false
@@ -1752,6 +1753,24 @@ func at_recruiter(client: Object) -> Dictionary:
 			if cost < best_cost:
 				best_cost = cost
 				best = recruiter
+	# A player city's War Terminal (decor, Terminal = war: docs/HOUSING.md,
+	# Civic structures), a town's in all but where it stands. (The server
+	# says so if its city isn't a Township yet.)
+	if client.has_method("get_decor"):
+		for s: Dictionary in ClientLists.of(client, &"get_decor"):
+			for piece: Dictionary in s["pieces"]:
+				var def := _item_def(str(piece["def_id"]))
+				if str(def.get("terminal", "")) != "war":
+					continue
+				var at: Vector3 = piece["position"]
+				if Vector2(position.x - at.x, position.z - at.z).length() > CITY_WAR_TERMINAL_REACH \
+						or absf(position.y - at.y) > 2.5:
+					continue
+				var cost := _aim_cost(client, at)
+				if cost < best_cost:
+					best_cost = cost
+					best = {"name": str(def.get("name", "War Terminal")), "position": at,
+							"radius": CITY_WAR_TERMINAL_REACH, "kind": "both", "city": true}
 	return best
 
 

@@ -567,6 +567,152 @@ void test_session() {
     (void)city_id;
 }
 
+// A player city's War Terminal (docs/HOUSING.md, Civic structures): decor
+// (Terminal = war) in a building of a Township or more, one a city; it
+// queues for every battle, ground and space, as a town's War Terminal.
+void test_war_terminal() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini") || !std::filesystem::exists("game/professions/professions.ini")) {
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    const ItemDef* terminal = catalog.find("decor_city_war_terminal");
+    CHECK(terminal != nullptr && terminal->kind == ItemKind::decor && terminal->decor_terminal == "war");
+    if (terminal == nullptr) return;
+    ProfessionBook professions;
+    professions.load("game/professions/professions.ini");
+    StructureType house;
+    house.id = "house_generic_small_1";
+    house.name = "Small House";
+    house.kind = StructureKind::house;
+    house.template_name = "t.iff";
+    house.exported = true;
+    house.building = true;
+    house.min_x = -5, house.max_x = 5, house.min_z = -5, house.max_z = 5;
+    house.clear_radius = 8;
+    house.lots = 2;
+    house.build_seconds = 10;
+    house.decor_limit = 10;
+    StructureType::Room foyer{1, "foyer", {}};
+    foyer.floor.push_back({Vec3{-4, 0, -4}, Vec3{4, 0, -4}, Vec3{4, 0, 4}});
+    foyer.floor.push_back({Vec3{-4, 0, -4}, Vec3{4, 0, 4}, Vec3{-4, 0, 4}});
+    house.rooms = {foyer};
+    auto book = std::make_shared<StructureBook>();
+    book->add(house);
+    const Heightfield ground = flat(5), a_ground = flat(5);
+    const World world(ground), a_world(a_ground);
+    const int64_t start = 1'800'000'000;
+    MemoryCharacterStore store;
+    const CharacterRecord ann = store.create("Ann", {-128, 5, 100}, 0);
+    // Two cities, each a house Ann owns at its middle: a Village, and far
+    // off a Township.
+    const auto city_at = [&](const char* name, Vec3 at, int rank) {
+        PlacedStructure placed;
+        placed.owner = ann.id;
+        placed.owner_name = "Ann";
+        placed.pool = 1e6;
+        placed.placement.position = at;
+        const uint64_t id = store.structures()->create_structure({"Tatooine", "house_generic_small_1", placed}).placed.id;
+        City c;
+        c.planet = "Tatooine";
+        c.name = name;
+        c.hall = id;
+        c.center = at;
+        c.mayor = ann.id;
+        c.mayor_name = "Ann";
+        c.rank = rank;
+        c.deadline = 0;
+        c.ranked_at = start;  // (no week's recount in the test)
+        c.faction = "empire";
+        store.structures()->create_city(c);
+        return id;
+    };
+    const uint64_t village = city_at("Dune Rest", {-128, 5, 100}, 2);
+    const uint64_t township = city_at("Kessel Rest", {-220, 5, 230}, 3);
+
+    int64_t clock = start;
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link(hub, {1, 1});
+    net::LoopbackLink a_link(hub, {2, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.planet = "Tatooine";
+    config.spawn = {-128, 5, 100};
+    config.pvp_enabled = false;
+    GameServer server(server_link, world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_structure_book(book);
+    std::vector<std::pair<int, uint8_t>> queued;  // (team, terminal kind)
+    server.on_queue = [&](uint32_t, int team, uint8_t, uint8_t kind, const std::string&) { queued.emplace_back(team, kind); };
+    CHECK(server.cities().size() == 2);
+    GameClient a(a_link, a_world, ClientConfig{.server = {1, 1}, .name = "Ann", .structures = book});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            a.update(now);
+            server.update(now);
+        }
+    };
+    const auto items_of = [&](const std::string& def) {
+        std::vector<uint64_t> out;
+        for (const ItemInstance& i : a.items()) {
+            if (i.def_id == def) out.push_back(i.id);
+        }
+        return out;
+    };
+    const auto move_to = [&](Vec3 at) {
+        MoveState st = *server.state_of(a.entity_id());
+        st.position = {at.x, 5, at.z};
+        server.set_state(a.entity_id(), st);
+        run(0.5);
+    };
+    const auto edit = [&](uint64_t house_id, uint64_t what, Vec3 at) {
+        (void)a.take_decor_reply();
+        const uint16_t serial = a.decor_edit({0, house_id, net::DecorEdit::place, what, at, 0, 0, 0});
+        std::optional<net::DecorReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = a.take_decor_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::DecorReply{});
+    };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected);
+    a.send_chat("/decor decor_city_war_terminal");
+    a.send_chat("/decor decor_city_war_terminal");
+    run(1.0);
+    CHECK(items_of("decor_city_war_terminal").size() == 2);
+    if (items_of("decor_city_war_terminal").size() != 2) return;
+
+    // A Village: refused.
+    move_to({-128, 5, 100});
+    net::DecorReply r = edit(village, items_of("decor_city_war_terminal")[0], {2, 0, 2});
+    CHECK(!r.ok && r.message == "Dune Rest must be a Township for a War Terminal.");
+    // A Township: one, and a second refused.
+    move_to({-220, 5, 230});
+    r = edit(township, items_of("decor_city_war_terminal")[0], {2, 0, 2});
+    CHECK(r.ok);
+    r = edit(township, items_of("decor_city_war_terminal")[0], {-2, 0, 2});
+    CHECK(!r.ok && r.message == "Kessel Rest has its War Terminal already.");
+    const std::vector<net::Recruiter> terminals = server.city_war_terminals();
+    CHECK(terminals.size() == 1);
+    if (terminals.size() != 1) return;
+    CHECK(terminals[0].name == "Kessel Rest War Terminal" && terminals[0].kind == net::Recruiter::both);
+    CHECK(std::hypot(terminals[0].position.x + 218, terminals[0].position.z - 232) < 0.01);
+    // Queueing there, as at a town's: every battle (both); not from across the room.
+    move_to({-223.5, 5, 232});
+    a.queue(0);
+    run(0.5);
+    CHECK(queued.empty());
+    move_to({-219, 5, 232});
+    a.queue(0);
+    run(0.5);
+    // (The first ask, unanswered, is sent again too: one or two arrive.)
+    CHECK(!queued.empty() && queued.back().first == 0 && queued.back().second == net::Recruiter::both);
+}
+
 } // namespace
 
 int main() {
@@ -574,5 +720,6 @@ int main() {
     test_text();
     test_wire();
     test_session();
+    test_war_terminal();
     return swbfo::test::finish("city_quest_test");
 }

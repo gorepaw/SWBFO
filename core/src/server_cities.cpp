@@ -147,6 +147,29 @@ std::vector<GameServer::PlayerCityBattleSite> GameServer::player_city_battle_sit
     return out;
 }
 
+std::vector<net::Recruiter> GameServer::city_war_terminals() const {
+    std::vector<net::Recruiter> out;
+    if (config_.catalog == nullptr || !city_rules_) return out;
+    for (const PlacedStructure& s : structures_) {
+        const auto d = decor_.find(s.id);
+        if (d == decor_.end()) continue;
+        const City* city = nullptr;
+        for (const StructureItem& i : d->second.items) {
+            const ItemDef* def = i.container == 0 ? config_.catalog->find(i.item.def_id) : nullptr;
+            if (def == nullptr || def->decor_terminal != "war") continue;
+            if (city == nullptr) city = city_at(s.placement.position);
+            if (city == nullptr || city->deadline != 0 || city->rank < city_war_terminal_rank) break;
+            net::Recruiter r;
+            r.name = city->name + " War Terminal";
+            r.position = place_point(s.placement, i.position);
+            r.radius = city_war_terminal_reach;
+            r.kind = net::Recruiter::both;
+            out.push_back(std::move(r));
+        }
+    }
+    return out;
+}
+
 void GameServer::set_city_rules(std::shared_ptr<const CityRules> rules) {
     city_rules_ = rules ? std::move(rules) : std::make_shared<CityRules>();
 }
