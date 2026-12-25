@@ -74,7 +74,7 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
                                         "weapon and armor professions.",
                                         armor_xp_per_damage, battle_armor_damage_per_unit)});
     out.push_back({"use", std::format("Abilities pay only when they do something, in u at the level of whoever they "
-                                      "reach (in a battle, or on a bot, at your own level in that profession): a "
+                                      "reach (in a battle, on a bot, or on yourself, at your own level in that profession): a "
                                       "heal {:g} u for each full health bar it gives back, whatever took it ({} of that "
                                       "on yourself), and a revive as much as a full bar; an order or "
                                       "buff {:g} u for each ally in a fight "

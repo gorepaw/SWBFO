@@ -5441,7 +5441,7 @@ void GameServer::advance_pickups() {
                 const bool ally = by != nullptr && (by == &client || (conquest_ ? allied(client.team, by->team)
                                                                                  : !pvp_allowed(by->entity, client.entity)));
                 if (ally && in_combat(client) && fresh_use(*by, "pickup", client.entity)) {
-                    pay_use(*by, pickup.profession, by == &client ? 0.75 * use_self_buff_share : 0.75, use_level(client.entity));
+                    pay_use(*by, pickup.profession, by == &client ? 0.75 * use_self_buff_share : 0.75, use_level(*by, client.entity));
                 }
                 return true;
             }

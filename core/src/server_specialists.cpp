@@ -631,6 +631,14 @@ int GameServer::use_level(uint32_t entity) const {
     return c != nullptr && (c->bot || c->bot_ticketed) ? own_use_level : fight_level(entity);
 }
 
+// On yourself, your own level in the profession, ungapped, as on a bot (admin
+// report 288, 2026-12-25: until then a self-heal paid u at your combat level,
+// cut by the gap to your Doctor level: a Doctor of 30 at combat level 14 got
+// 5 for a dart's worth, now about 96, half what an ally of 30 pays).
+int GameServer::use_level(const Client& user, uint32_t entity) const {
+    return entity != 0 && entity == user.entity ? own_use_level : use_level(entity);
+}
+
 std::pair<int, int> GameServer::use_pay_level(const Client& user, const std::string& profession, int level) const {
     if (!conquest_ && level != own_use_level) return {std::max(1, level), std::max(1, level)};
     // The user's own (a battle's kit carries it: specialist_levels), else what's learned.
@@ -656,7 +664,7 @@ void GameServer::pay_heal(Client& healer, const std::string& profession, const C
     const XpSource xp_from(*this, "ability");
     const double units = heal_units(healer, healed, counted);
     if (units <= 0) return;
-    const auto [at, content] = use_pay_level(healer, profession, use_level(healed.entity));
+    const auto [at, content] = use_pay_level(healer, profession, use_level(healer, healed.entity));
     earn_specialist_xp(healer, profession, int64_t(std::llround(units * double(level_unit_xp(at)))), content);
 }
 
@@ -763,7 +771,7 @@ void GameServer::pay_allies(Client& client, const AbilityDef& a, const std::vect
     const bool for_others = a.radius > 0 || a.target == AbilityTarget::ally;
     if (for_others && std::ranges::find(allies, &client) != allies.end() && in_combat(client) &&
         fresh_use(client, a.id, client.entity)) {
-        pay_use(client, a.profession, use_ally_units * use_self_buff_share, use_level(client.entity));
+        pay_use(client, a.profession, use_ally_units * use_self_buff_share, use_level(client, client.entity));
     }
 }
 
@@ -1517,7 +1525,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         for (Client* t : freed) {
             if (paid >= use_most_enemies || !fresh_use(client, a.id, t->entity)) continue;
             ++paid;
-            pay_use(client, profession, t == &client ? 0.25 : 1.0, use_level(t->entity));
+            pay_use(client, profession, t == &client ? 0.25 : 1.0, use_level(client, t->entity));
         }
         return true;
     }
@@ -3887,7 +3895,7 @@ void GameServer::update_specialists(double dt) {
                     if (d.amount > 0) {
                         double counted = 0;
                         heal(c, d.amount * dt, &counted);  // (what it gives back: what teaches)
-                        const auto [at, content] = use_pay_level(*owner, aura_profession, use_level(c.entity));
+                        const auto [at, content] = use_pay_level(*owner, aura_profession, use_level(*owner, c.entity));
                         d.owed += heal_units(*owner, c, counted) * double(level_unit_xp(at)) *
                                   (content > 0 ? level_gap_share(aura_level, content) : 1.0);
                     }

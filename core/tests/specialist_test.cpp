@@ -3043,8 +3043,10 @@ void test_match_heal_xp_report_285(const SpecialistBook& book, const ProfessionB
 
 // 2026-12-23 (a quarter from 2026-12-21): in the open world too, a Doctor's
 // heal on themselves earns half the experience the same heal earns on an ally
-// (the ability's XP and the share for health restored), and a heal on an ally
-// is unchanged.
+// of their level, and a heal on an ally is unchanged. Admin report 288
+// (2026-12-25): on themselves at their own Doctor level, ungapped, as on a
+// bot; before, u at their combat level cut by the gap to their Doctor level,
+// a tenth of that for a Doctor of 30 at combat level 14.
 void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
@@ -3120,8 +3122,17 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     const int64_t on_self = doctor_xp() - before;
     std::printf("open-world dart: on an ally +%lld Doctor XP (healed %.0f), on themselves +%lld (healed %.0f)\n",
                 (long long)on_ally, healed_pal, (long long)on_self, healed_self);
+    const double unit_self = double(level_unit_xp(50));
+    const int64_t self_due = std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_pal * unit_self);
+    const int64_t self_old = level_gap_xp(
+        int64_t(std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_pal * double(level_unit_xp(1)))), 50, 1);
+    // An ally of their own level would pay twice that: 4 u a bar at 50, ungapped.
+    const int64_t at_level_ally = std::llround(use_heal_bar_units * healed_self / full_pal * unit_self);
+    std::printf("report 288: open-world self-heal +%lld Doctor XP (due %lld, an ally of 50 %lld; before the fix %lld)\n",
+                (long long)on_self, (long long)self_due, (long long)at_level_ally, (long long)self_old);
     CHECK(healed_self > 50);
-    CHECK(on_self > 0 && std::llabs(on_self * 2 - on_ally) <= 16);
+    CHECK(std::llabs(on_self - self_due) <= 1 && std::llabs(on_self * 2 - at_level_ally) <= 2);
+    CHECK(on_self >= 20 * self_old);
     run(7.0);
     // And the ally's again: unchanged.
     server.npc_melee(brute, ep, 200, DamageType::ballistic);
@@ -3150,7 +3161,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     CHECK(healed_fall > 50 && on_fall > 0 && std::llabs(on_fall - fall_due) <= 2);
     run(7.0);
     // Their own doing (a grenade of their own: the attacker is themselves):
-    // it teaches too, at the half a heal on yourself pays.
+    // it teaches too, at the half a heal on yourself pays, at their own level.
     server.npc_melee(em, em, 200, DamageType::ballistic);
     run(0.5);
     const double hurt_own = server.health_of(em);
@@ -3159,8 +3170,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     run(0.5);
     const double healed_own = server.health_of(em) - hurt_own;
     const int64_t on_own = doctor_xp() - before;
-    const int64_t own_due = level_gap_xp(
-        int64_t(std::llround(4.0 * use_self_heal_share * healed_own / full_pal * double(level_unit_xp(1)))), 50, 1);
+    const int64_t own_due = std::llround(4.0 * use_self_heal_share * healed_own / full_pal * unit_self);
     std::printf("open-world dart on their own hurt: healed %.0f, +%lld Doctor XP (due %lld)\n", healed_own,
                 (long long)on_own, (long long)own_due);
     CHECK(healed_own > 50 && on_own > 0 && std::llabs(on_own - own_due) <= 2);
@@ -3175,7 +3185,8 @@ void test_squad_leader_self_order_xp(const SpecialistBook& book, const Professio
     World world{ground};
     MemoryCharacterStore store;
     const CharacterRecord leader = store.create("Leader", {0, 0, 0}, 0);
-    // Level 5: the gap to the level-1 content they're paid at is within 5, so no cut.
+    // Level 5: the gap to the level-1 ally they're paid at is within 5, so no
+    // cut; on themselves, u at their own 5 (admin report 288).
     store.save_professions(leader.id, std::vector<ProfessionProgress>{{"squad_leader", professions.xp_for_level(5), 0}});
     store.set_extra(leader.id, "perks:squad_leader", "sl_perk_rally");
     store.create("Pal", {6, 0, 0}, 0);
@@ -3217,10 +3228,9 @@ void test_squad_leader_self_order_xp(const SpecialistBook& book, const Professio
     brute_spec.passive = true;
     brute_spec.max_health = 1000;
     const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
-    const double unit = double(level_unit_xp(1));
-    const int64_t ally_due = int64_t(std::llround(use_ally_units * unit));
-    const int64_t self_due = int64_t(std::llround(use_ally_units * use_self_buff_share * unit));
-    CHECK(ally_due > 0 && self_due > 0 && self_due < ally_due);
+    const int64_t ally_due = int64_t(std::llround(use_ally_units * double(level_unit_xp(1))));
+    const int64_t self_due = int64_t(std::llround(use_ally_units * use_self_buff_share * double(level_unit_xp(5))));
+    CHECK(ally_due > 0 && self_due > 0);
     // Nobody in a fight: the order pays nothing, on anyone.
     int64_t before = squad_xp();
     CHECK(before >= 0);

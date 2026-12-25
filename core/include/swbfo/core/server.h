@@ -2725,6 +2725,11 @@ private:
     // the user's own level in the profession, ungapped, as a battle's kill.
     static constexpr int own_use_level = -1;
     int use_level(uint32_t entity) const;
+    // ...and for a use by `user`: own_use_level on themselves (their combat
+    // level is no content level for a Doctor's or Squad Leader's own
+    // profession: admin report 288, a Doctor of 30 at combat level 14 got the
+    // gap's tenth for healing themselves).
+    int use_level(const Client& user, uint32_t entity) const;
     // ...as {the level whose u it pays, the level gap's content level (0: none)}.
     std::pair<int, int> use_pay_level(const Client& user, const std::string& profession, int level) const;
     double heal_units(const Client& healer, const Client& healed, double counted) const;
