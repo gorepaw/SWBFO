@@ -351,7 +351,7 @@ void GameServer::sync_gadgets(Client& client) {
     if (cloaked && config_.professions != nullptr) {
         if (const ProfessionDef* p = config_.professions->for_archetype(gadget->archetype)) {
             const uint32_t e = enemy_within(client, client.state.position, 30.0);
-            if (e != 0 && fresh_use(client, "stealth_field", 0)) pay_use(client, p->id, 1.0, fight_level(e));
+            if (e != 0 && fresh_use(client, "stealth_field", 0)) pay_use(client, p->id, 1.0, use_level(e));
         }
     }
 }

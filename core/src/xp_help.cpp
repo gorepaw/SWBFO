@@ -63,8 +63,8 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
     const LevelGapShape gap = level_gap_shape();
     out.push_back({"gap", std::format("Content below a profession's level pays less: in full up to {} levels below it, "
                                       "then {} less for each level more, never under {} ({} or more levels below). "
-                                      "A profession counts as level {} at most for this. Battle rewards and anything "
-                                      "with no level always pay in full.",
+                                      "A profession counts as level {} at most for this. Battles and anything with no "
+                                      "level always pay in full.",
                                       gap.full_until, percent(gap.step), percent(gap.floor), gap.floor_from,
                                       content_top_level)});
     out.push_back({"armor", std::format("Armor learns only from hits you take wearing it: {:g} experience a point of "
@@ -74,8 +74,9 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
                                         "weapon and armor professions.",
                                         armor_xp_per_damage, battle_armor_damage_per_unit)});
     out.push_back({"use", std::format("Abilities pay only when they do something, in u at the level of whoever they "
-                                      "reach: a heal {:g} u for each full health bar it gives back, whatever took "
-                                      "it ({} of that on yourself), and a revive as much as a full bar; an order or "
+                                      "reach (in a battle, or on a bot, at your own level in that profession): a "
+                                      "heal {:g} u for each full health bar it gives back, whatever took it ({} of that "
+                                      "on yourself), and a revive as much as a full bar; an order or "
                                       "buff {:g} u for each ally in a fight "
                                       "(up to {} a use; {} of that on yourself, in a fight too); an attack, slow or debuff {:g} u for each "
                                       "enemy in a fight it lands on (up to {}); a scan {:g} u for each enemy it finds "

@@ -266,7 +266,7 @@ So:
 - **The fastest way is both.**
 - **What doesn't happen pays nothing:** an ability that lands on nobody, an order with no ally in combat, a smoke screen with no enemy near.
 
-Experience for effective use, in u of the target's level (the level-gap rule applies):
+Experience for effective use, in u of the target's level (the level-gap rule applies). In a queued battle, and on a bot anywhere, it's in u of the user's own level in the profession, with no gap, as a battle's kill is: a battle has no content level (4.2), and a bot has no professions, so its combat level is 1 whatever it fights like (admin report 285, 2026-12-25: a Doctor of 30 darting a battle's bot got 3, u at level 1 cut to the gap's tenth; now 312).
 
 | Use | Experience |
 |---|---|
@@ -732,7 +732,8 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 
 **Proposal:**
 
-- **Healing keeps today's rate, about 4 u per full health bar of an ally in combat** (4.5), and pays the same in battles.
+- **Healing keeps today's rate, about 4 u per full health bar of an ally in combat** (4.5), and pays the same in battles, there at the Doctor's own level (admin report 285, 2026-12-25).
+- **In a battle, healing pays a little more per point of health than killing does:** a bot of 415 health is a battle kill's 3 u to whoever kills it, and 4 u to whoever gives all of it back. A Doctor of 30 earns 312 for a dart's 90 on such a bot, 555 for a Field Dressing's 160 and 480 for a third of a bar, against 1,080 for a kill at 30 (before report 285: 4, 7 and 6). Out in the world a third of an ally's bar is 1.33 u, a third more than a kill of their level.
 - **Healing pays for any health it gives back, whatever took it** (the owner's call, bug report 246, 2026-12-23): falls, hazards, your own grenades, friendly fire and enemies alike. It paid for enemy damage only from bug report 216, a friend jumping off a cliff to be healed (or self-blast) being a loop; the owner isn't worried about that loop. Never more than the health missing, half on yourself, nothing at full health (refused). `Client::enemy_hurt` still tracks what enemies took, for the Defibrillator.
 - **Defibrillator x3 only for an ally killed by an enemy.**
 - **Cleanse and Purge only with something to remove:** 1 u for each ally freed of something, a quarter for yourself.

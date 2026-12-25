@@ -2641,6 +2641,15 @@ private:
     // pay for a target again; an enemy in a fight; the nearest enemy; and the
     // ways a use pays (detection, an escape, enemies reached, allies reached).
     int64_t pay_use(Client& client, const std::string& profession, double units, int level);
+    // A use's target level (4.2's content level) for pay_use and pay_heal:
+    // `entity`'s fight level, or own_use_level where it has none, in a queued
+    // battle (4.2) and for a bot (no professions, so its combat level is 1
+    // whatever it fights like: admin report 285). own_use_level pays u at
+    // the user's own level in the profession, ungapped, as a battle's kill.
+    static constexpr int own_use_level = -1;
+    int use_level(uint32_t entity) const;
+    // ...as {the level whose u it pays, the level gap's content level (0: none)}.
+    std::pair<int, int> use_pay_level(const Client& user, const std::string& profession, int level) const;
     double heal_units(const Client& healer, const Client& healed, double counted) const;
     void pay_heal(Client& healer, const std::string& profession, const Client& healed, double counted);
     bool fresh_use(Client& client, const std::string& ability, uint32_t whom);

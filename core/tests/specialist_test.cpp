@@ -2894,6 +2894,144 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     CHECK(self_earned > 0 && std::abs(self_earned * 2 - earned) <= 2);
 }
 
+// Admin report 285 (2026-12-25, "why so low xp from healing ally?"): a
+// Doctor of 30 darting a bot of their side in a queued battle earned +3. The
+// heal paid 4 u a full bar at the healed one's combat level, and a bot's is
+// 1 (it has no professions), then the level gap cut it to a tenth, though a
+// queued battle has no content level (docs/XP_BALANCE.md 4.2). Now a
+// battle's heal pays u at the healer's own Doctor level, ungapped, as a
+// battle's kill does: still only for health given back (never an overheal),
+// the same every time a partner hurts them again, half on yourself.
+void test_match_heal_xp_report_285(const SpecialistBook& book, const ProfessionBook& professions) {
+    Battlefield field;
+    field.name = "Test Field";
+    field.teams[0] = {"Rebellion", {Loadout{}}};
+    field.teams[1] = {"Empire", {Loadout{}}};
+    field.min_x = -100;
+    field.max_x = 100;
+    field.min_z = -60;
+    field.max_z = 60;
+    field.posts = {{.name = "West", .position = {-40, 0, 0}, .owner = 0},
+                   {.name = "Near", .position = {-15, 0, 0}, .owner = 1},
+                   {.name = "East", .position = {40, 0, 0}, .owner = 1}};
+    field.tickets = 50;
+    field.warmup = 0.5;
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink m_link{links, {2, 1}}, b_link{links, {3, 1}}, e_link{links, {4, 1}};
+    ServerConfig config;
+    config.battlefield = field;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.respawn_delay = 0.5;
+    GameServer server(srv_link, world, config);
+    server.bot_ticket = 77;
+    std::map<std::string, std::map<std::string, int64_t>> figures;
+    server.on_match_progress = [&](const PlayerResult& p) { figures[p.name] = p.profession_xp; };
+    GameClient m(m_link, world, ClientConfig{.server = server_ep, .name = "Medic", .battlefield = field, .team = 0});
+    GameClient e(e_link, world, ClientConfig{.server = server_ep, .name = "Enemy", .battlefield = field, .team = 1});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            m.update(now);
+            e.update(now);
+        }
+    };
+    run(0.3);
+    // A bot of the hub's (its ticket), joining the smaller side: the Medic's.
+    GameClient b(b_link, world, ClientConfig{.server = server_ep, .name = "CT-285", .battlefield = field, .ticket = 77});
+    const auto run_all = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            m.update(now);
+            e.update(now);
+            b.update(now);
+        }
+    };
+    run_all(0.6);
+    CHECK(m.status() == GameClient::Status::connected && b.status() == GameClient::Status::connected &&
+          e.status() == GameClient::Status::connected);
+    const uint32_t em = m.entity_id(), eb = b.entity_id(), ee = e.entity_id();
+    CHECK(m.self().team == 0 && b.self().team == 0 && e.self().team == 1);
+    // The owner's Doctor: level 30 learned (their hub's progress) and in the kit.
+    constexpr int doctor_level = 30;
+    server.set_player_progress(em, PlayerProgress{0, 0, 0, {{"doctor", professions.xp_for_level(doctor_level), 0}}});
+    Loadout kit;
+    kit.abilities = {"doc_heal_dart"};
+    kit.specialist_levels = {{"doctor", doctor_level}};
+    server.set_player_loadouts(em, {kit});
+    m.request_spawn(0, 0);
+    b.request_spawn(0, 0);
+    e.request_spawn(0, 1);
+    run_all(1.5);
+    CHECK(server.alive(em) && server.alive(eb) && server.alive(ee));
+    const auto doctor_xp = [&] {
+        const auto it = figures.find("Medic");
+        if (it == figures.end()) return int64_t(0);
+        const auto xp = it->second.find("doctor");
+        return xp == it->second.end() ? int64_t(0) : xp->second;
+    };
+    const auto dart = [&](uint32_t at) {
+        net::SpecialistRequest q;
+        q.action = net::SpecialistRequest::use_ability;
+        q.id = "doc_heal_dart";
+        q.target = at;
+        m.specialist_request(q);
+    };
+    const double full = server.health_of(eb);
+    const double unit = double(level_unit_xp(doctor_level));
+    // A dart on the bot, hurt by the enemy (no more than a dart's 90, so it's
+    // whole again after): 4 u a full bar of what it gave back, at the Doctor's 30.
+    const auto heal_bot = [&](double hurt_by) {
+        server.npc_melee(ee, eb, hurt_by, DamageType::ballistic);
+        run_all(0.5);
+        const double hurt = server.health_of(eb);
+        const int64_t before = doctor_xp();
+        dart(eb);
+        run_all(1.5);
+        return std::pair{server.health_of(eb) - hurt, doctor_xp() - before};
+    };
+    const auto [healed, earned] = heal_bot(90);
+    const int64_t due = std::llround(use_heal_bar_units * healed / full * unit);
+    const int64_t old = level_gap_xp(std::llround(use_heal_bar_units * healed / full * double(level_unit_xp(1))), doctor_level, 1);
+    std::printf("report 285: a battle dart on a bot healed %.0f of %.0f: +%lld Doctor XP (due %lld; before the fix %lld)\n",
+                healed, full, (long long)earned, (long long)due, (long long)old);
+    CHECK(healed > 80 && std::llabs(earned - due) <= 1 && near(server.health_of(eb), full, 0.5));
+    CHECK(earned >= 20 * old);
+    // A partner hurting them again and again: each heal pays the same, nothing more.
+    run_all(5.0);  // the dart's cooldown
+    const auto [healed_again, earned_again] = heal_bot(90);
+    CHECK(near(healed_again, healed, 1.0) && std::llabs(earned_again - earned) <= 1);
+    // Barely hurt: only what's given back pays, never the rest of the dart (no overheal).
+    run_all(5.0);
+    const auto [healed_little, earned_little] = heal_bot(20);
+    std::printf("report 285: the bot hurt by 20: healed %.0f, +%lld Doctor XP\n", healed_little, (long long)earned_little);
+    CHECK(healed_little <= 20.5 && std::llabs(earned_little - std::llround(use_heal_bar_units * healed_little / full * unit)) <= 1);
+    CHECK(earned_little * 3 < earned);
+    // At full health: refused, nothing.
+    run_all(5.0);
+    const int64_t at_full = doctor_xp();
+    dart(eb);
+    run_all(1.5);
+    CHECK(doctor_xp() == at_full);
+    // On themselves: half of the same heal on an ally (2026-12-23), at the same level.
+    const double full_self = server.health_of(em);  // (never hurt yet)
+    server.npc_melee(ee, em, 200, DamageType::ballistic);
+    run_all(0.5);
+    const double hurt_self = server.health_of(em);
+    const int64_t before_self = doctor_xp();
+    dart(em);
+    run_all(1.5);
+    const double healed_self = server.health_of(em) - hurt_self;
+    const int64_t self_earned = doctor_xp() - before_self;
+    CHECK(healed_self > 50 &&
+          std::llabs(self_earned - std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_self * unit)) <= 1);
+}
+
 // 2026-12-23 (a quarter from 2026-12-21): in the open world too, a Doctor's
 // heal on themselves earns half the experience the same heal earns on an ally
 // (the ability's XP and the share for health restored), and a heal on an ally
@@ -6374,5 +6512,6 @@ int main() {
     test_droid_operations(book, professions, catalog);
     test_match(book, professions);
     test_match_doctor_xp(book, professions);
+    test_match_heal_xp_report_285(book, professions);
     return swbfo::test::finish("specialist_test");
 }
