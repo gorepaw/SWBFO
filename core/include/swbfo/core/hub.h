@@ -593,6 +593,10 @@ private:
         // whether that's been told to the log.
         std::unique_ptr<NavWarmup> warmup;
         bool warmup_told = false;
+        // A player city's battle (docs/CITY_BATTLES.md Part 7): its id and
+        // name (0: a town's, `town`).
+        uint64_t city = 0;
+        std::string city_name;
     };
     // The bots' looks and loadouts, given each as it joins (server_.on_join).
     std::map<std::string, std::pair<PlayerProfile, BotLoadouts>> city_bot_profiles_;
@@ -624,6 +628,16 @@ private:
     // random), starting once its posts are worked out; what happened, for an admin.
     std::string start_city_battle(const std::string& town);
     void begin_city_battle();
+    // Player city battles (docs/CITY_BATTLES.md Part 7), every
+    // CityBattleInterval seconds half way between the towns' (:15 and :45):
+    // the slot, and the city last fought for.
+    int64_t player_city_slot_ = -1;
+    uint64_t last_player_city_ = 0;
+    // Starts one now for the player city named (any case, or the start of
+    // its name; empty: at random among those with command posts and a rival
+    // faction city of another side on the planet, not the last one again);
+    // what happened, for an admin.
+    std::string start_player_city_battle(const std::string& city);
     void hide_city_people();
     void restore_city_people();
     void update_city_bots();

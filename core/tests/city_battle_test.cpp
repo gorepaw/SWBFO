@@ -29,6 +29,7 @@
 
 #include "swbfo/core/bot.h"
 #include "swbfo/core/city_battle.h"
+#include "swbfo/core/city_quests.h"
 #include "swbfo/core/city_ships.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/fall_damage.h"
@@ -172,6 +173,62 @@ CityBattleSetup many_tickets() {
     CityBattleSetup s = small_setup();
     s.tickets = 10000;
     return s;
+}
+
+// Part 7: a player city's battle. Only the sides with faction cities on the
+// planet take part (the rest have no reinforcements and no place); the
+// city's posts start its defenders'; and with no attacking player ever in
+// the area, its defenders win it uncontested after uncontested_after s
+// (placement 0 for all: 100 points). An attacking player once there, it
+// runs on as any other (bots and villagers don't count).
+void test_player_city_rules() {
+    CityBattleSetup setup = small_setup();
+    setup.city = 42;
+    setup.defender = 1;
+    setup.taking_part = {true, true, false, false};
+    setup.tickets = 100;
+    setup.bleed = 0;
+    setup.abandon_after = 1000;
+    setup.uncontested_after = 50;
+    {
+        CityBattle b{setup};
+        CHECK(b.state().tickets[0] == 100 && b.state().tickets[1] == 100 && b.state().tickets[2] == 0 &&
+              b.state().tickets[3] == 0);
+        CHECK(!b.fighting(2) && !b.fighting(3) && b.fighting(0) && b.fighting(1));
+        for (const CityPostState& p : b.state().posts) CHECK(p.owner == 1 && p.holder == 1 && p.charge == 1);
+        CHECK(b.can_spawn(1, 0) && !b.can_spawn(0, 0));
+        b.step(1.0, {});
+        CHECK(b.state().phase == CityPhase::live);
+        // Villagers (no players) of its own side, and an attacking bot: still uncontested.
+        const std::vector<CityBattle::Unit> villagers{{1, {20, 0, 0}, true, false}, {0, {-60, 0, 0}, true, false}};
+        for (int i = 0; i < 49; ++i) b.step(1.0, villagers);
+        CHECK(b.state().phase == CityPhase::live);
+        const auto events = b.step(1.0, villagers);
+        CHECK(has(events, CityBattleEvent::ended, 1) && b.state().winner == 1 && b.uncontested());
+        CHECK(b.placement(1) == 0 && b.placement(0) == 0 && city_placement_reward(b.placement(1)) == 100);
+    }
+    {
+        // An attacking player came: no longer uncontested; it's fought out.
+        CityBattle b{setup};
+        b.step(1.0, {});
+        const std::vector<CityBattle::Unit> raid{{0, {-60, 0, 0}, true, true}};
+        b.step(1.0, raid);
+        for (int i = 0; i < 80; ++i) b.step(1.0, {});
+        CHECK(b.state().phase == CityPhase::live && !b.uncontested());
+        // The Rebellion out: the Empire wins, 1st (the two left out never placed).
+        b.lose(0, 100);
+        CHECK(b.state().phase == CityPhase::ended && b.state().winner == 1);
+        CHECK(b.placement(1) == 1 && b.placement(0) == 4 && b.placement(2) == 0 && b.placement(3) == 0);
+    }
+    {
+        // A defending player alone keeps it uncontested too.
+        CityBattle b{setup};
+        b.step(1.0, {});
+        const std::vector<CityBattle::Unit> keeper{{1, {20, 0, 0}, true, true}};
+        for (int i = 0; i < 50; ++i) b.step(1.0, keeper);
+        CHECK(b.state().phase == CityPhase::ended && b.uncontested());
+    }
+    CHECK(player_city_area_radius(100) == 150 && player_city_area_radius(400) == 500);
 }
 
 void test_post_needs_soldiers_on_foot() {
@@ -3674,6 +3731,182 @@ void test_hub_schedule() {
     }
 }
 
+// Part 7: player city battles at :15 and :45 (half way between the towns'),
+// for a faction city with command posts while a faction city of another
+// side stands on the planet. The defenders hold its posts; the sides with
+// no faction city there don't fight; no roster bots. With no attacking
+// player ever in it, its defenders win uncontested after 10 minutes, their
+// players earning 100 Faction Points, as much reputation with their side
+// and as much with the city.
+void test_hub_player_city() {
+    Heightfield ground{1025, 1.0, -512, -512, std::vector<float>(1025 * 1025, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    auto book = std::make_shared<StructureBook>();
+    const auto civic = [](const char* id, const char* function, double half) {
+        StructureType t;
+        t.id = id;
+        t.name = id;
+        t.kind = StructureKind::civic;
+        t.template_name = "t.iff";
+        t.exported = true;
+        t.min_x = -half, t.max_x = half, t.min_z = -half, t.max_z = half;
+        t.function = function;
+        t.city_rank = 0;
+        t.maintenance = 0;
+        return t;
+    };
+    book->add(civic("civic_cityhall_tatooine", "city_hall", 6));
+    StructureType post_type = civic("civic_command_post", "command_post", 0.85);
+    post_type.template_name.clear();
+    post_type.model = "com_bldg_controlzone";
+    book->add(post_type);
+    const auto put = [&](const char* type, Vec3 at, uint64_t owner) {
+        StructureRecord r;
+        r.planet = "tatooine";
+        r.type = type;
+        r.placed.type = book->index_of(type);
+        r.placed.placement.position = at;
+        r.placed.owner = owner;
+        r.placed.owner_name = "Mayor";
+        return store.structures()->create_structure(r).placed.id;
+    };
+    const auto found = [&](const char* name, const char* faction, uint64_t hall, Vec3 at, uint64_t mayor) {
+        City c;
+        c.planet = "tatooine";
+        c.name = name;
+        c.faction = faction;
+        c.hall = hall;
+        c.center = at;
+        c.mayor = mayor;
+        c.rank = 1;
+        return store.structures()->create_city(c).id;
+    };
+    // Dune Rest (the Empire's) with two posts; Echo (the Rebellion's) with
+    // none; Haven, a sanctuary, whose post never counts.
+    const uint64_t dune_hall = put("civic_cityhall_tatooine", {-250, 0, 0}, 7);
+    put("civic_command_post", {-250, 0, 40}, 7);
+    put("civic_command_post", {-210, 0, 0}, 7);
+    const uint64_t echo_hall = put("civic_cityhall_tatooine", {250, 0, 0}, 8);
+    const uint64_t haven_hall = put("civic_cityhall_tatooine", {0, 0, 400}, 9);
+    put("civic_command_post", {20, 0, 400}, 9);
+    const uint64_t dune = found("Dune Rest", "empire", dune_hall, {-250, 0, 0}, 7);
+    found("Echo", "rebellion", echo_hall, {250, 0, 0}, 8);
+    found("Haven", "sanctuary", haven_hall, {0, 0, 400}, 9);
+
+    int64_t wall = 1800 * 1000 + 100;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.spawn = {0, 0, 0};
+    server_config.planet = "tatooine";
+    server_config.wall_clock = [&] { return wall; };
+    GameServer server(hub_link, world, server_config, &store);
+    Battlefield field;
+    field.name = "Test Field";
+    field.teams[0] = {"Rebellion", {Loadout{}}};
+    field.teams[1] = {"Empire", {Loadout{}}};
+    field.posts = {post_at(0, 0)};
+    HubConfig config;
+    config.name = "Alpha";
+    config.recruiters = {{"Terminal", {0, 0, 20}, 4}};
+    config.sides = {"Rebellion", "Empire"};
+    config.battlefields = {{"test_field", field, {0, 1}}};
+    HubTown alpha;
+    alpha.id = "alpha";
+    alpha.name = "Alpha";
+    alpha.radius = 80;
+    alpha.center = {0, 0, 0};
+    config.towns = {alpha};
+    config.city_battle_interval = 1800;
+    Hub hub(server, 1, world, config, network);
+    server.set_structure_book(book);
+    CHECK(server.cities().size() == 3);
+    {
+        const auto sites = server.player_city_battle_sites();
+        CHECK(sites.size() == 2);
+        if (sites.size() == 2) {
+            CHECK(sites[0].city == dune && sites[0].side == 1 && sites[0].posts.size() == 2);
+            CHECK(sites[1].name == "Echo" && sites[1].side == 0 && sites[1].posts.empty());
+        }
+    }
+    double now = 0;
+    std::optional<GameClient> player;
+    net::LoopbackLink player_link{links, {10, 1}};
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hub.update(now);
+            if (player) player->update(now);
+        }
+    };
+    run(0.5);
+    player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
+    run(1.0);
+    CHECK(player->status() == GameClient::Status::connected);
+    CHECK(server.city_battle() == nullptr);
+    // :15: Dune Rest's battle, at once (its posts are its command posts).
+    wall += 900;
+    run(0.5);
+    const CityBattle* battle = server.city_battle();
+    CHECK(battle != nullptr);
+    if (battle == nullptr) return;
+    {
+        const CityBattleSetup& s = battle->setup();
+        CHECK(s.city == dune && s.town_name == "Dune Rest" && s.defender == 1);
+        CHECK(s.taking_part[0] && s.taking_part[1] && !s.taking_part[2] && !s.taking_part[3]);
+        CHECK(s.posts.size() == 2 && near(s.tickets, player_city_tickets) &&
+              near(s.uncontested_after, player_city_uncontested_after));
+        CHECK(near(s.area_radius, player_city_area_radius(server.city_rules().radius(1))));
+        if (s.posts.size() == 2) CHECK(s.posts[0].label == "Dune Rest North" && s.posts[1].label == "Dune Rest West");
+        CHECK(near(s.staging[1].x, -250) && near(s.staging[1].z, 0));
+        CHECK(std::hypot(s.staging[0].x + 250, s.staging[0].z) > s.area_radius - 20);
+        const CityBattleState& st = battle->state();
+        CHECK(st.tickets[0] == 100 && st.tickets[1] == 100 && st.tickets[2] == 0 && st.tickets[3] == 0);
+        CHECK(st.posts.size() == 2 && st.posts[0].owner == 1 && st.posts[1].owner == 1);
+    }
+    // :30: the town's slot passes with it still on; an admin can't start another.
+    wall += 900;
+    run(0.5);
+    CHECK(server.city_battle() == battle && battle->setup().city == dune);
+    CHECK(server.on_city_battle_request("city").starts_with("A battle is on"));
+    // Live: Pat comes in and fights for the Empire (the Republic, not in it, can't be picked).
+    run(61.0);
+    CHECK(battle->state().phase == CityPhase::live);
+    {
+        MoveState st = *server.state_of(player->entity_id());
+        st.position = {-250, 0, -60};
+        server.set_state(player->entity_id(), st);
+    }
+    run(1.0);
+    player->service(net::ServiceRequest::battle_side, "", 2, 0);
+    run(0.5);
+    CHECK(battle->state().fighters[2] == 0);
+    player->service(net::ServiceRequest::battle_side, "", 1, 0);
+    run(0.5);
+    CHECK(battle->state().fighters[1] == 1);
+    player->request_spawn(0, 0);  // (at the city's own post)
+    run(1.0);
+    // No roster bots came, for either side.
+    CHECK(battle->state().fighters[0] == 0);
+    // Ten minutes with no attacker: the Empire keeps it, uncontested.
+    run(600.0);
+    CHECK(battle->state().phase == CityPhase::ended && battle->state().winner == 1 && battle->uncontested());
+    run(0.5);
+    CHECK(player->player_status().notice.find("No one came for Dune Rest") != std::string::npos);
+    CHECK(player->reputation().contains(city_reputation_key(dune)) &&
+          player->reputation().at(city_reputation_key(dune)) == 100);
+    CHECK(player->reputation().contains("empire") && player->reputation().at("empire") >= 100);
+    // Over and taken down; an admin's, by name (the one city it can be).
+    for (int i = 0; i < 30 && server.city_battle() != nullptr; ++i) run(1.0);
+    CHECK(server.city_battle() == nullptr);
+    CHECK(server.on_city_battle_request("city nowhere").starts_with("No player city here called nowhere"));
+    CHECK(server.on_city_battle_request("city echo").starts_with("No player city here called echo"));
+    CHECK(server.on_city_battle_request("city dune").starts_with("A battle for Dune Rest"));
+    CHECK(server.city_battle() && server.city_battle()->setup().city == dune);
+}
+
 // Bug report 24: the next slot's town picked ahead and sent for the map;
 // the slot's battle is for it, and the one after for another, a half hour
 // on.
@@ -4445,6 +4678,7 @@ int main() {
     if (in_part(1)) test_flag_rules();
     if (in_part(1)) test_battle_rules();
     if (in_part(1)) test_post_needs_soldiers_on_foot();
+    if (in_part(1)) test_player_city_rules();
     if (in_part(1)) test_spawn_spots();
     if (in_part(1)) test_post_placement();
     if (in_part(1)) test_town_staging_clear();
@@ -4473,6 +4707,7 @@ int main() {
     if (in_part(1)) test_city_fleet();
     if (in_part(1)) test_hub_schedule();
     if (in_part(1)) test_hub_next_battle();
+    if (in_part(1)) test_hub_player_city();
     if (in_part(2)) test_hub_bots();
     if (in_part(3)) test_hub_city_ships();
     try {

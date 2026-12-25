@@ -1138,7 +1138,11 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     }
     server_.set_pvp_enabled(false);
     // An admin's /citybattle (docs/CITY_BATTLES.md).
-    server_.on_city_battle_request = [this](const std::string& town) { return start_city_battle(town); };
+    // "/citybattle city [name]": a player city's (Part 7).
+    server_.on_city_battle_request = [this](const std::string& town) {
+        if (town == "city" || town.starts_with("city ")) return start_player_city_battle(town.size() > 5 ? town.substr(5) : "");
+        return start_city_battle(town);
+    };
     if (config_.socials) {
         server_.set_socials(config_.socials);
     }

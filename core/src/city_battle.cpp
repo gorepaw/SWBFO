@@ -24,13 +24,19 @@ CityBattle::CityBattle(CityBattleSetup setup) : setup_(std::move(setup)) {
     state_.area_radius = float(setup_.area_radius);
     state_.time_left = float(setup_.warning);
     state_.tickets.fill(float(setup_.tickets));
+    // (A side not taking part has none: it never fights, Part 7.)
+    for (int s = 0; s < city_battle_sides; ++s) {
+        if (!setup_.taking_part[size_t(s)]) state_.tickets[size_t(s)] = 0;
+    }
     state_.staging = setup_.staging;
     state_.ships = setup_.ships;
+    const bool held = setup_.defender >= 0 && setup_.defender < city_battle_sides;
     for (const CommandPost& post : setup_.posts) {
         CityPostState p;
         p.name = post.shown_name();
         p.position = post.position;
         p.radius = float(post.radius);
+        if (held) p.owner = p.holder = int8_t(setup_.defender), p.charge = 1;  // (a player city's own posts)
         state_.posts.push_back(std::move(p));
     }
 }
@@ -150,6 +156,7 @@ void CityBattle::abandon(std::vector<CityBattleEvent>& events) { finish(-1, even
 
 int CityBattle::placement(int side) const {
     if (state_.phase != CityPhase::ended || state_.winner < 0 || side < 0 || side >= city_battle_sides) return 0;
+    if (uncontested_) return 0;
     if (side == state_.winner) return 1;
     const auto it = std::find(out_order_.begin(), out_order_.end(), side);
     if (it == out_order_.end()) return 0;
@@ -242,8 +249,19 @@ std::vector<CityBattleEvent> CityBattle::step(double dt, std::span<const Unit> u
         break;
     }
     state_.elapsed += float(dt);
+    // A player city's battle no attacking player ever came to (Part 7): its
+    // defenders' once uncontested_after passes.
+    for (const Unit& unit : units) attacked_ = attacked_ || (unit.player && unit.side != setup_.defender);
+    if (setup_.uncontested_after > 0 && !attacked_ && state_.elapsed >= setup_.uncontested_after &&
+        fighting(setup_.defender)) {
+        uncontested_ = true;
+        finish(setup_.defender, events);
+        return events;
+    }
     empty_for_ = units.empty() ? empty_for_ + dt : 0;
-    if (empty_for_ >= setup_.abandon_after) {
+    // (One no attacker ever came to goes uncontested, above, not abandoned.)
+    const bool awaiting = setup_.uncontested_after > 0 && !attacked_ && fighting(setup_.defender);
+    if (empty_for_ >= setup_.abandon_after && !awaiting) {
         abandon(events);
         return events;
     }

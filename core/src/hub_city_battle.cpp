@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <map>
 #include <numbers>
 
 #include "swbfo/core/hub.h"
@@ -85,6 +86,21 @@ void Hub::update_city_battle() {
             update_city_bots();
         }
     }
+    // A player city's (Part 7), half way between the towns' slots: a
+    // battle still going (a town's too) holds it, and nothing runs where no
+    // one is.
+    if (config_.city_battle_interval > 0) {
+        const int64_t interval = int64_t(config_.city_battle_interval);
+        const int64_t player_slot = (server_.wall_time() - interval / 2) / interval;
+        if (player_city_slot_ < 0) {
+            player_city_slot_ = player_slot;
+        } else if (player_slot != player_city_slot_) {
+            player_city_slot_ = player_slot;
+            if (!city_run_ && !city_planning_ && server_.city_battle() == nullptr && server_.player_count() > 0) {
+                (void)start_player_city_battle({});
+            }
+        }
+    }
     if (config_.city_battle_interval <= 0 || config_.towns.empty()) return;
     const int64_t slot = server_.wall_time() / int64_t(config_.city_battle_interval);
     if (city_slot_ < 0 || slot == city_slot_) {
@@ -108,7 +124,9 @@ void Hub::update_city_battle() {
 // slot's wall time.
 void Hub::plan_next_city_battle() {
     if (config_.city_battle_interval <= 0 || config_.towns.empty() || city_slot_ < 0) return;
-    const size_t busy = city_planning_ ? city_planning_->town : city_run_ ? city_run_->town : last_city_town_;
+    const size_t busy = city_planning_                    ? city_planning_->town
+                        : city_run_ && city_run_->city == 0 ? city_run_->town
+                                                            : last_city_town_;
     if (next_city_town_ >= config_.towns.size() || (next_city_town_ == busy && config_.towns.size() > 1)) {
         std::vector<size_t> choices;
         for (size_t i = 0; i < config_.towns.size(); ++i) {
@@ -277,6 +295,99 @@ void Hub::begin_city_battle() {
                     city_run_->hidden.size()));
 }
 
+std::string Hub::start_player_city_battle(const std::string& wanted) {
+    if (city_run_ || server_.city_battle() != nullptr) {
+        return std::format("A battle is on already, for {}.",
+                           server_.city_battle() ? server_.city_battle()->setup().town_name : "a town");
+    }
+    if (city_planning_) {
+        return std::format("A battle for {} is being set up.", config_.towns[city_planning_->town].name);
+    }
+    const std::vector<GameServer::PlayerCityBattleSite> sites = server_.player_city_battle_sites();
+    // One with a command post, and a faction city of another side on the planet to come for it.
+    const std::string want = lower(wanted);
+    std::vector<size_t> choices;
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const GameServer::PlayerCityBattleSite& site = sites[i];
+        if (site.posts.empty()) continue;
+        if (std::none_of(sites.begin(), sites.end(), [&](const auto& o) { return o.side != site.side; })) continue;
+        if (!want.empty() && lower(site.name) != want && !lower(site.name).starts_with(want)) continue;
+        choices.push_back(i);
+    }
+    if (choices.empty()) {
+        return want.empty() ? std::string("No player city here has a command post and a rival faction city of another side.")
+                            : std::format("No player city here called {} has a command post and a rival faction city "
+                                          "of another side.",
+                                          wanted);
+    }
+    if (choices.size() > 1) {
+        std::erase_if(choices, [&](size_t i) { return sites[i].city == last_player_city_; });
+    }
+    const GameServer::PlayerCityBattleSite& site =
+        sites[choices[std::uniform_int_distribution<size_t>(0, choices.size() - 1)(random_)]];
+    CityBattleSetup setup;
+    setup.town_name = site.name;
+    setup.city = site.city;
+    setup.defender = site.side;
+    setup.taking_part.fill(false);
+    for (const GameServer::PlayerCityBattleSite& o : sites) setup.taking_part[size_t(o.side)] = true;
+    setup.center = Vec3{site.center.x, world_.terrain().height_at(site.center.x, site.center.z), site.center.z};
+    setup.area_radius = player_city_area_radius(site.radius);
+    setup.tickets = player_city_tickets;
+    setup.uncontested_after = player_city_uncontested_after;
+    // Its posts, where its command posts stand, named from the city and the
+    // compass (a second one the same way: numbered).
+    std::map<std::string, int> named;
+    for (const auto& [at, yaw] : site.posts) {
+        (void)yaw;
+        CommandPost post;
+        post.name = std::format("cp{}", setup.posts.size() + 1);
+        post.label = std::format("{} {}", site.name, compass_name(at.x - site.center.x, at.z - site.center.z));
+        if (const int n = ++named[post.label]; n > 1) post.label += std::format(" {}", n);
+        post.position = at;
+        post.radius = 8;
+        post.spawn_radius = 5;
+        post.low = at.y - 4;
+        post.high = at.y + 6;
+        setup.posts.push_back(std::move(post));
+    }
+    // Staging: the defenders' at the city's middle (its hall); the rest at
+    // the compass points inside the area's edge.
+    for (int side = 0; side < city_battle_sides; ++side) {
+        Vec3 at = setup.center;
+        if (side != site.side) {
+            const double a = side * std::numbers::pi / 2, out = setup.area_radius - 15;
+            at.x += std::cos(a) * out;
+            at.z += std::sin(a) * out;
+            at.y = world_.terrain().height_at(at.x, at.z);
+        }
+        setup.staging[size_t(side)] = at;
+    }
+    const size_t posts = setup.posts.size();
+    server_.start_city_battle(std::move(setup));
+    const CityBattle* battle = server_.city_battle();
+    if (battle == nullptr) return "The battle couldn't start.";
+    const CityBattleSetup& s = battle->setup();
+    // Its fighters' ground (city_battle_ground), worked out in the minute's
+    // warning, as a town's: the routes from each staging point to each post.
+    Battlefield ground = city_battle_ground(s.center, s.area_radius, server_.city_ships());
+    ground.name = s.town_name + " battle";
+    auto grid = std::make_shared<NavGrid>(world_, ground);
+    city_run_ = CityRun{0, {}, -1e9, std::move(grid)};
+    city_run_->city = s.city;
+    city_run_->city_name = s.town_name;
+    std::vector<std::pair<Vec3, Vec3>> routes;
+    for (const Vec3& from : s.staging) {
+        for (const CommandPost& post : s.posts) routes.push_back({from, post.position});
+    }
+    city_run_->warmup =
+        std::make_unique<NavWarmup>(world_, ground, city_navigation_settings(), std::move(routes), city_warmup_threads);
+    last_player_city_ = s.city;
+    hide_city_people();
+    say(std::format("city battle: player city {} with {} posts", s.town_name, posts));
+    return std::format("A battle for {} begins soon.", s.town_name);
+}
+
 void Hub::hide_city_people() {
     const CityBattle* battle = server_.city_battle();
     if (!city_run_ || battle == nullptr) return;
@@ -296,7 +407,9 @@ void Hub::update_city_bots() {
     const bool live = battle->state().phase == CityPhase::live;
     if (live && server_.players_near_city_battle(city_bots_margin) > 0) city_run_->players_near_at = now_;
     const bool wanted = live && now_ - city_run_->players_near_at < city_bots_linger;
-    if (wanted && !city_run_->bots) {
+    // (No roster bots in a player city's battle, Part 7: its villagers and
+    // players only.)
+    if (wanted && !city_run_->bots && city_run_->city == 0) {
         start_city_bots();
     } else if (!wanted && city_run_->bots) {
         stop_city_bots();
@@ -416,7 +529,8 @@ void Hub::restore_city_people() {
         city_warmups_ending_.push_back(std::move(city_run_->warmup));
     }
     say(std::format("city battle: {} people back in {}", city_run_->hidden.size(),
-                    config_.towns[std::min(city_run_->town, config_.towns.size() - 1)].name));
+                    city_run_->city != 0 ? city_run_->city_name
+                                         : config_.towns[std::min(city_run_->town, config_.towns.size() - 1)].name));
     city_run_.reset();
 }
 

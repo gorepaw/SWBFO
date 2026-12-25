@@ -13,6 +13,7 @@
 #include <cmath>
 #include <format>
 
+#include "swbfo/core/city_quests.h"
 #include "swbfo/core/server.h"
 
 namespace swbfo::core {
@@ -906,7 +907,9 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
         }
         case CityBattleEvent::ended: {
             say(std::format("city battle: {} won by {}", s.town_name, pvp_side_name(e.side)));
-            if (e.side >= 0) hold_planet(e.side);  // bug report 127: the winner holds the planet
+            // Bug report 127: the winner holds the planet (a town's battle;
+            // a player city's is for rewards only, Part 7).
+            if (e.side >= 0 && s.city == 0) hold_planet(e.side);
             static constexpr std::array<const char*, 5> places{"", "1st", "2nd", "3rd", "4th"};
             for (Client& c : clients_) {
                 if (!is_player(c)) continue;
@@ -932,10 +935,20 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                                                  pvp_side_name(side), reputation_tier_name(now))
                                    : std::format("{} Faction Points and {} reputation with {}", points, rep,
                                                  pvp_side_name(side));
-                    // As much with the town fought over (the user, 2026-12-24).
-                    if (const auto town = std::find_if(towns_.begin(), towns_.end(),
-                                                       [&](const TownArea& t) { return t.id == s.town_id; });
-                        town != towns_.end()) {
+                    // As much with the town fought over (the user, 2026-12-24),
+                    // or the player city (Part 7).
+                    if (s.city != 0) {
+                        const std::string city_key = city_reputation_key(s.city);
+                        const RepTier city_was = reputation_tier(c.reputation[city_key]);
+                        earn_reputation(c, city_key, s.town_name, rep, true);
+                        const RepTier city_now = reputation_tier(c.reputation[city_key]);
+                        earned += city_now != city_was
+                                      ? std::format(", and {} with {} (now {})", rep, s.town_name,
+                                                    reputation_tier_name(city_now))
+                                      : std::format(", and {} with {}", rep, s.town_name);
+                    } else if (const auto town = std::find_if(towns_.begin(), towns_.end(),
+                                                              [&](const TownArea& t) { return t.id == s.town_id; });
+                               town != towns_.end()) {
                         const std::string town_key = town_reputation_key(town->id);
                         const RepTier town_was = reputation_tier(c.reputation[town_key]);
                         earn_town_reputation(c, *town, rep, true);
@@ -944,6 +957,11 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                                       ? std::format(", and {} with {} (now {})", rep, town->name,
                                                     reputation_tier_name(town_now))
                                       : std::format(", and {} with {}", rep, town->name);
+                    }
+                    if (city_battle_->uncontested()) {
+                        notify(c.entity, std::format("No one came for {}: {} kept it. You earned {}.", s.town_name,
+                                                     pvp_side_name(e.side), earned));
+                        continue;
                     }
                     notify(c.entity, place == 1
                                          ? std::format("{} won the battle for {}. You earned {} for 1st place.",
@@ -1010,7 +1028,7 @@ void GameServer::update_city_battle(double dt) {
         if (c.battle_side >= 0) {
             if (c.life == Life::alive) {
                 c.fought_seconds += dt;
-                units.push_back({c.battle_side, c.state.position, c.state.vehicle < 0});
+                units.push_back({c.battle_side, c.state.position, c.state.vehicle < 0, is_player(c)});
             }
             continue;
         }
@@ -1061,7 +1079,7 @@ void GameServer::update_city_battle(double dt) {
         join_city_battle(c, side);
         ++fighters[size_t(side)];
         if (is_player(c)) ++players[size_t(side)];
-        if (c.life == Life::alive) units.push_back({side, c.state.position, c.state.vehicle < 0});  // (a player: on the spawn screen now)
+        if (c.life == Life::alive) units.push_back({side, c.state.position, c.state.vehicle < 0, is_player(c)});  // (a player: on the spawn screen now)
     }
     city_battle_->set_fighters(fighters);
     if (city_fleet_ && live) city_fleet_->mend(dt);  // (shields growing back)

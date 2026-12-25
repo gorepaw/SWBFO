@@ -218,12 +218,14 @@ The user's choices (2026-12-24 and 2026-12-25):
 - **Sides:** the city's side defends. Each other side with a faction city on the planet attacks. A side with no city there isn't in the battle: the pick offers only the sides in it, and a player flagged for a side not in it is a spectator inside the area.
 - **The area:** the city's limits plus a quarter, at least 150 m. **proposal**
 - **Posts:** its command posts. **They start held by the defenders. proposal** The attackers have to take them.
-- **Staging points:** the defenders' at the city's middle (its hall, or the house it was declared at). Each attacker's at a compass point outside its limits, planned as a town's are (a route walking in, 75 to 150 m from a post).
+- **Staging points:** the defenders' at the city's middle (its hall, or the house it was declared at). Each attacker's at its compass point, 15 m inside the area's edge (side 0 at +x, then a quarter turn each). No route planning yet: a city on a cliff or by water may need it.
 - **Reinforcements: 100 a side. proposal** Bleed as a town battle's.
 - **Fighters:** players, as in town battles, and the defenders' villagers (below).
-- **Uncontested: proposal.** Live for 10 minutes with no attacking player in the area, and none ever there, it ends: the defenders win by default. It pays as a battle with no winner does (100), so standing in your own city isn't a Faction Point farm.
+- **Uncontested: proposal.** Live for 10 minutes with no attacking player in the area, and none ever there, it ends: the defenders win by default. It pays as a battle with no winner does (100), so standing in your own city isn't a Faction Point farm. Such a battle is never abandoned for an empty area (Part 2): it waits out its 10 minutes. Once an attacking player has come, it runs as any other.
 - **Won:** last side standing, as in town battles. Attackers still fight each other.
-- **Rewards:** as in town battles (Part 2, Rewards): 500, 300, 200, 100 by place, in Faction Points, in standing with the side and in standing with the city fought over (`city:<id>`), for every player who fought 2 minutes or more.
+- **Rewards:** as in town battles (Part 2, Rewards): 500, 300, 200, 100 by place, in Faction Points, in standing with the side and in standing with the city fought over (`city:<id>`), for every player who fought 2 minutes or more. The winner doesn't hold the planet (bug report 127's planet control is town battles' only).
+- **No vehicles** at the posts, and no capital ships.
+- **An admin** starts one with `/citybattle city [name]` (any case, or the start of its name).
 
 ### Villagers fight
 
@@ -235,8 +237,8 @@ The user's choices (2026-12-24 and 2026-12-25):
 
 | Phase | What | Status |
 |---|---|---|
-| P1 | The command post: its structure type, BF2 model, schematic, placement rules and limits | |
-| P2 | The battle on the server: the :15/:45 slots, the city, its sides, posts held by the defenders, staging, uncontested, rewards with the city's standing | |
+| P1 | The command post: its structure type, BF2 model, schematic, placement rules and limits | done (c54594c7) |
+| P2 | The battle on the server: the :15/:45 slots, the city, its sides, posts held by the defenders, staging, uncontested, rewards with the city's standing | done |
 | P3 | Villagers fight | |
 | P4 | The client: the pick's sides, the map's next battle, the HUD's sides in it | |
 

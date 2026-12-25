@@ -1153,6 +1153,20 @@ public:
     // setup's placements: solid in the world while it's on, each a hangar
     // its side spawns in (city_hangar_spawn) with summon pads.
     void start_city_battle(CityBattleSetup setup, std::vector<CityShip> ships = {});
+    // A player faction city as its battles see it (docs/CITY_BATTLES.md
+    // Part 7): its id, name, side (pvp.h), hall's position, limits (m) and
+    // its standing command posts (within its rank's limit), each a position
+    // and yaw. A sanctuary, a city with no side or one not yet standing is
+    // none.
+    struct PlayerCityBattleSite {
+        uint64_t city = 0;
+        std::string name;
+        int side = -1;
+        Vec3 center;
+        double radius = 0;
+        std::vector<std::pair<Vec3, double>> posts;
+    };
+    std::vector<PlayerCityBattleSite> player_city_battle_sites() const;
     const CityBattle* city_battle() const { return city_battle_ ? &*city_battle_ : nullptr; }
     std::span<const CityShip> city_ships() const { return city_ships_; }
     std::span<const float> city_doors() const { return city_doors_; }  // bug report 96: how open, 0..1

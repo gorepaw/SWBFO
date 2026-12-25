@@ -114,6 +114,28 @@ constexpr int command_post_politician_level = 40;
 
 } // namespace
 
+std::vector<GameServer::PlayerCityBattleSite> GameServer::player_city_battle_sites() const {
+    std::vector<PlayerCityBattleSite> out;
+    if (!city_rules_ || config_.structures == nullptr) return out;
+    for (const City& city : cities_) {
+        const int side = pvp_side_of(city.faction);
+        if (side < 0 || city.deadline != 0) continue;  // (a sanctuary, no side, or not standing yet)
+        PlayerCityBattleSite site;
+        site.city = city.id;
+        site.name = city.name;
+        site.side = side;
+        site.center = city.center;
+        site.radius = city_rules_->radius(city.rank);
+        for (const PlacedStructure* s : civic_buildings(city)) {
+            if (config_.structures->types()[size_t(s->type)].function != "command_post") continue;
+            if (s->state != StructureState::standing || !civic_problem(*s).empty()) continue;  // (building, or over its limit)
+            site.posts.emplace_back(s->placement.position, double(s->placement.yaw));
+        }
+        out.push_back(std::move(site));
+    }
+    return out;
+}
+
 void GameServer::set_city_rules(std::shared_ptr<const CityRules> rules) {
     city_rules_ = rules ? std::move(rules) : std::make_shared<CityRules>();
 }
