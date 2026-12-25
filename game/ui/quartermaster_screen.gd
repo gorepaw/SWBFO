@@ -558,13 +558,11 @@ func _paint() -> void:
 					Vector2(x + 360 * u, ry + 11 * u), "Left", DIM if bool(price[1]) else Color(1.0, 0.45, 0.35))
 			can = gm or (bool(price[1]) and credits >= cost)
 			button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
-					"Take (GM)" if gm else ("Buy +%d Cr" % cost if cost > 0 else "Buy"), "buy_cr:" + did, false, false, can)
+					"Take (GM)" if gm else ("Buy %d Cr" % cost if cost > 0 else "Buy"), "buy_cr:" + did, false, false, can)
 			continue
-		var info := "%s  |  Req: %s" % [kind_label, w["_rank"]]
-		if cr_too > 0:
-			info = fit_text("gamefont_tiny", info + "  |  +%s Cr" % _thousands(cr_too), box.end.x - 176 * u - (x + 360 * u))
-		text("gamefont_tiny", info, Vector2(x + 360 * u, ry + 11 * u), "Left",
-				DIM if rank_ok and (gm or credits >= cr_too) else Color(1.0, 0.45, 0.35))
+		_paint_row_info(Vector2(x + 360 * u, ry + 11 * u), box.end.x - 176 * u - (x + 360 * u),
+				_row_segments(kind_label, str(w["_rank"]), cost if fp else 0, cr_too, rank_ok,
+				gm or faction_points >= cost, gm or credits >= cr_too))
 		var btn_label := "Take (GM)" if gm else ("Buy %s %s" % [_thousands(cost), "FP" if fp else "Cr"]) if rank_ok \
 				else ("Need %s" % w["_rank"])
 		if not gm and rank_ok and credits < cr_too:
@@ -587,6 +585,50 @@ func _paint() -> void:
 		ItemTooltip.draw(self, _mouse_pos, hover_name, lines)
 
 
+# A row's info line as segments, each [text, unmet]: its kind, the standing it
+# needs and, for a faction chassis that costs both, each price as its own
+# segment ("Chassis  |  Req: Friendly  |  3,000 FP  |  100,000 Cr"; never joined
+# by a "+"). The points are here too because the button says "Need Credits" or
+# "Need <rank>" until it's affordable, and the points' price was nowhere else
+# on the row then. Only what the buyer falls short of is unmet (red): the kind
+# never is (admin report 290).
+static func _row_segments(kind_label: String, rank: String, fp_cost: int, cr_cost: int,
+		rank_ok := true, fp_ok := true, cr_ok := true) -> Array:
+	var out: Array = [[kind_label, false], ["Req: %s" % rank, not rank_ok]]
+	if fp_cost > 0 and cr_cost > 0:
+		out.append(["%s FP" % _thousands(fp_cost), not fp_ok])
+	if cr_cost > 0:
+		out.append(["%s Cr" % _thousands(cr_cost), not cr_ok])
+	return out
+
+
+static func _row_info(kind_label: String, rank: String, fp_cost: int, cr_cost: int) -> String:
+	var parts: PackedStringArray = []
+	for seg: Array in _row_segments(kind_label, rank, fp_cost, cr_cost):
+		parts.append(str(seg[0]))
+	return "  |  ".join(parts)
+
+
+# Paints a row's segments left to right, the unmet ones red, in `max_width`
+# pixels (the kind is cut short first when they don't fit).
+func _paint_row_info(at: Vector2, max_width: float, segs: Array) -> void:
+	const SEP := "  |  "
+	var font := "gamefont_tiny"
+	var rest := 0.0
+	for i in range(1, segs.size()):
+		rest += art.text_width(font, SEP + str(segs[i][0]), u)
+	var head := fit_text(font, str(segs[0][0]), maxf(0.0, max_width - rest))
+	var cx := at.x
+	for i in segs.size():
+		var piece := head if i == 0 else SEP + str(segs[i][0])
+		if i > 0:
+			text(font, SEP, Vector2(cx, at.y), "Left", DIM)
+			cx += art.text_width(font, SEP, u)
+			piece = str(segs[i][0])
+		text(font, piece, Vector2(cx, at.y), "Left", Color(1.0, 0.45, 0.35) if bool(segs[i][1]) else DIM)
+		cx += art.text_width(font, piece, u)
+
+
 # A price with thousands separators (1,000,000): a faction ship's run to millions.
 static func _thousands(value: int) -> String:
 	var digits := str(absi(value))
@@ -606,6 +648,8 @@ func _kind_label(w: Dictionary, teaches: PackedStringArray) -> String:
 		var label := ItemTooltip.weapon_type_label(str(w.get("archetype", "")))
 		if label != "":
 			return label
+	if str(w.get("kind", "")) == "sabacc_emblem":
+		return "Sabacc Emblem"  # (no gear slot: bug report 291)
 	return ItemTooltip.slot_label(str(w.get("slot", "")))
 
 
@@ -667,6 +711,8 @@ func _find_equipped(def: Dictionary) -> Dictionary:
 	var slot := str(def.get("slot", ""))
 	var kind := str(def.get("kind", ""))
 	var target_id := 0
+	if kind == "sabacc_emblem" or kind == "sabacc_card":
+		return {}  # (not worn: nothing to compare against)
 	if kind == "weapon":
 		if slot == "primary": target_id = int(active_loadout.get("primary_id", 0))
 		elif slot == "sidearm": target_id = int(active_loadout.get("sidearm_id", 0))
