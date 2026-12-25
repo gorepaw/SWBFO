@@ -41,14 +41,15 @@ var vault: Array = []     # get_materials(): our Material Vault, for depositing 
 
 # Item and schematic names for factories (hub_ui's catalog and crafting store).
 static var item_names := {}      # ItemDef id -> its name
-static var schematic_info := {}  # SchematicDef id -> {"name", "profession"}
+static var schematic_info := {}  # SchematicDef id -> {"name", "profession", "component": made by hand only}
 
 
 static func set_books(catalog: Array, schematics: Array) -> void:
 	for def: Dictionary in catalog:
 		item_names[str(def.get("id", ""))] = str(def.get("name", def.get("id", "")))
 	for sch: Dictionary in schematics:
-		schematic_info[str(sch["id"])] = {"name": str(sch.get("name", sch["id"])), "profession": str(sch.get("profession", ""))}
+		schematic_info[str(sch["id"])] = {"name": str(sch.get("name", sch["id"])), "profession": str(sch.get("profession", "")),
+				"component": str(sch.get("component", "")) != ""}
 
 
 static func item_name(id: String, mark: int = 0) -> String:
@@ -141,7 +142,9 @@ func paint(s: Object, rect: Rect2, d: Dictionary, page: String, may_collect: boo
 			s.text("gamefont_small", "Spawns it can harvest here" if not choices.is_empty() else "No spawn it can harvest on this planet now.",
 					Vector2(x, y), "Left", s.ACCENT if not choices.is_empty() else s.DIM)
 			y += 24 * u
-			for i in mini(choices.size(), CHOICE_ROWS):
+			# As many rows as the panel has room for (a planet keeps 12 minerals), at least CHOICE_ROWS.
+			var rows := maxi(CHOICE_ROWS, int((rect.end.y - y) / (26 * u)))
+			for i in mini(choices.size(), rows):
 				var c: Dictionary = choices[i]
 				var id := str(c["resource"])
 				var row := Rect2(x, y, w, 24 * u)

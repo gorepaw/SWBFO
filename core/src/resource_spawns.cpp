@@ -129,6 +129,7 @@ std::vector<ResourceClass> parse_resource_classes(const Ini& ini, const std::str
     std::vector<ResourceClass> out;
     for (const Ini::Section& s : ini.sections()) {
         if (s.name.empty() && s.values.empty()) continue;
+        if (same(s.name, "type")) continue;  // (parse_resource_types')
         if (!same(s.name, "class")) throw std::runtime_error(where + ": unknown section [" + s.name + "]");
         ResourceClass c;
         c.id = s.get("Id").value_or("");
@@ -138,10 +139,13 @@ std::vector<ResourceClass> parse_resource_classes(const Ini& ini, const std::str
         c.planet = s.get("Planet").value_or("");
         const std::string cat = s.get("Category").value_or("");
         const auto category = resource_category_from_name(cat);
-        if (!category || *category == ResourceCategory::organic || *category == ResourceCategory::salvage) {
-            throw std::runtime_error(where + " (" + c.id + "): Category " + cat + " doesn't spawn");
+        // (Organic: a creature's, given by bodies, never spawning.)
+        if (!category || *category == ResourceCategory::component) {
+            throw std::runtime_error(where + " (" + c.id + "): Category " + cat + " isn't a resource class's");
         }
         c.category = *category;
+        std::istringstream types(s.get("Types").value_or(""));
+        for (std::string t; types >> t;) c.types.push_back(std::move(t));
         const std::string gen = s.get("Generator").value_or("false");
         c.generator = gen == "true" || gen == "1" || gen == "yes";
         for (size_t i = 0; i < resource_stat_count; ++i) {
@@ -162,12 +166,27 @@ std::vector<ResourceClass> parse_resource_classes(const Ini& ini, const std::str
     return out;
 }
 
+std::vector<ResourceType> parse_resource_types(const Ini& ini, const std::string& where) {
+    std::vector<ResourceType> out;
+    for (const Ini::Section& s : ini.sections()) {
+        if (!same(s.name, "type")) continue;
+        ResourceType t;
+        t.id = s.get("Id").value_or("");
+        if (t.id.empty()) throw std::runtime_error(where + ": [type] missing Id");
+        t.name = s.get("Name").value_or(t.id);
+        t.parent = s.get("Parent").value_or("");
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
 ResourceDef resource_material(const ResourceClass& k) {
     ResourceDef d;
     d.id = k.id;
     d.name = k.name;
     d.category = k.category;
-    d.profession = k.category == ResourceCategory::flora ? "foraging" : "surveying";
+    d.profession = k.category == ResourceCategory::flora || k.category == ResourceCategory::organic ? "foraging"
+                                                                                                     : "surveying";
     d.stats = k.stats;
     d.seed = uint32_t(hash_text(k.id)) | 1u;
     d.class_id = k.id;
@@ -191,10 +210,41 @@ ActiveSpawns resource_spawns(std::span<const ResourceClass> classes, const Spawn
             if (k.category != category || (!k.planet.empty() && !same(k.planet, planet))) continue;
             (k.generator ? generators : hand).push_back(&k);
         }
-        // Each slot's pool. Energy: the first slot a Surveyor's (radioactive),
-        // the rest generators'.
+        // The types every planet keeps (rules.ensure): each its own pool of
+        // this category's classes of it (a class in the first that names it),
+        // the rest the others'.
+        std::vector<std::vector<const ResourceClass*>> ensured;
+        ensured.reserve(rules.ensure.size());
+        if (category != ResourceCategory::energy) {
+            std::vector<const ResourceClass*> rest;
+            std::vector<std::vector<const ResourceClass*>> by_type(rules.ensure.size());
+            for (const ResourceClass* k : hand) {
+                size_t t = 0;
+                for (; t < rules.ensure.size(); ++t) {
+                    const std::string& want = rules.ensure[t];
+                    if (k->id == want || std::find(k->types.begin(), k->types.end(), want) != k->types.end()) break;
+                }
+                (t < rules.ensure.size() ? by_type[t] : rest).push_back(k);
+            }
+            for (auto& v : by_type) {
+                if (!v.empty()) ensured.push_back(std::move(v));
+            }
+            if (!ensured.empty()) hand = std::move(rest);
+        }
+        // Each slot's pool: the ensured types' first, then the rest's, a slot
+        // for each class left; slots past those share the ensured pools (a
+        // planet's gases are all reactive or inert). Energy: the first slot a
+        // Surveyor's (radioactive), the rest generators'.
         std::vector<const std::vector<const ResourceClass*>*> pools(size_t(count), nullptr);
         for (int slot = 0; slot < count; ++slot) {
+            if (size_t(slot) < ensured.size()) {
+                pools[size_t(slot)] = &ensured[size_t(slot)];
+                continue;
+            }
+            if (!ensured.empty() && size_t(slot) >= ensured.size() + hand.size()) {
+                pools[size_t(slot)] = &ensured[(size_t(slot) - ensured.size() - hand.size()) % ensured.size()];
+                continue;
+            }
             const std::vector<const ResourceClass*>* pool = &hand;
             if (category == ResourceCategory::energy && slot > 0) pool = &generators;
             if (pool->empty()) pool = pool == &hand ? &generators : &hand;

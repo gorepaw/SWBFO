@@ -4,6 +4,8 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -14,9 +16,9 @@ namespace swbfo::core {
 namespace {
 
 constexpr std::array<std::string_view, resource_category_count> category_names{
-    "mineral", "chemical", "gas", "flora", "water", "organic", "salvage", "energy"};
+    "mineral", "chemical", "gas", "flora", "water", "organic", "component", "energy"};
 constexpr std::array<std::string_view, resource_category_count> category_labels{
-    "Mineral", "Chemical", "Gas", "Flora", "Water", "Organic", "Salvage", "Energy"};
+    "Mineral", "Chemical", "Gas", "Flora", "Water", "Organic", "Component", "Energy"};
 
 constexpr std::array<std::string_view, resource_stat_count> stat_names{
     "quality", "conductivity", "toughness", "malleability", "purity"};
@@ -35,6 +37,7 @@ std::optional<ResourceCategory> resource_category_from_name(std::string_view nam
     for (size_t i = 0; i < category_names.size(); ++i) {
         if (same(category_names[i], name)) return ResourceCategory(i);
     }
+    if (same(name, "salvage")) return ResourceCategory::component;  // (its name until 2026-12-25)
     return std::nullopt;
 }
 
@@ -83,26 +86,70 @@ void CraftingBook::load_schematics(const std::filesystem::path& path) {
     parse_schematics(ini, path.string());
 }
 
+std::string component_batch_id(std::string_view component, int quality) {
+    const int q = std::clamp((std::clamp(quality, 0, 1000) + component_quality_step / 2) / component_quality_step *
+                                 component_quality_step,
+                             0, 1000);
+    char num[8];
+    std::snprintf(num, sizeof num, "%03d", q);
+    return "cmp_" + std::string(component) + "_q" + num;
+}
+
+std::string_view component_of_batch(std::string_view id) {
+    if (!id.starts_with("cmp_")) return {};
+    const size_t q = id.rfind("_q");
+    if (q == std::string_view::npos || q <= 4 || q + 2 >= id.size()) return {};
+    const std::string_view num = id.substr(q + 2);
+    if (!std::all_of(num.begin(), num.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) return {};
+    return id.substr(4, q - 4);
+}
+
+int component_batch_quality(std::string_view id) {
+    if (component_of_batch(id).empty()) return 0;
+    return std::clamp(std::atoi(std::string(id.substr(id.rfind("_q") + 2)).c_str()), 0, 1000);
+}
+
 void CraftingBook::parse_resources(const Ini& ini, const std::string& where, const std::filesystem::path& dir) {
     resources_.clear();
     classes_.clear();
     materials_.clear();
+    types_.clear();
+    components_.clear();
+    material_types_.clear();
     spawn_rules_ = {};
     for (const Ini::Section& s : ini.sections()) {
         if (s.name.empty() && s.values.empty()) continue;
+        if (same(s.name, "component")) {
+            ComponentDef c;
+            c.id = s.get("Id").value_or("");
+            if (c.id.empty()) throw std::runtime_error(where + ": [component] missing Id");
+            if (find_component(c.id) != nullptr) throw std::runtime_error(where + ": duplicate component " + c.id);
+            c.name = s.get("Name").value_or(c.id);
+            components_.push_back(std::move(c));
+            continue;
+        }
         if (same(s.name, "spawns")) {
             for (size_t c = 0; c < resource_category_count; ++c) {
                 const std::string_view label = resource_category_label(ResourceCategory(c));
                 spawn_rules_.counts[c] = std::clamp(int(s.number(label, 0)), 0, 12);
             }
+            // (A creature's resources come from bodies, components from crafters.)
+            spawn_rules_.counts[size_t(ResourceCategory::organic)] = 0;
+            spawn_rules_.counts[size_t(ResourceCategory::component)] = 0;
+            {
+                std::stringstream parts(s.get("Ensure").value_or(""));
+                for (std::string t; std::getline(parts, t, ',');) {
+                    t.erase(0, t.find_first_not_of(" \t"));
+                    t.erase(t.find_last_not_of(" \t") + 1);
+                    if (!t.empty()) spawn_rules_.ensure.push_back(std::move(t));
+                }
+            }
             spawn_rules_.min_days = std::max(0.5, s.number("MinDays", spawn_rules_.min_days));
             spawn_rules_.max_days = std::max(spawn_rules_.min_days, s.number("MaxDays", spawn_rules_.max_days));
             if (const auto classes = s.get("Classes")) {
-                classes_ = parse_resource_classes(Ini::load(dir / *classes), (dir / *classes).string());
-                materials_.clear();
-                for (const ResourceClass& k : classes_) materials_.push_back(resource_material(k));
-                std::sort(materials_.begin(), materials_.end(),
-                          [](const ResourceDef& a, const ResourceDef& b) { return a.id < b.id; });
+                const Ini file = Ini::load(dir / *classes);
+                classes_ = parse_resource_classes(file, (dir / *classes).string());
+                types_ = parse_resource_types(file, (dir / *classes).string());
             }
             continue;
         }
@@ -122,8 +169,13 @@ void CraftingBook::parse_resources(const Ini& ini, const std::string& where, con
         def.category = *cat;
         def.profession = s.get("Profession").value_or(
             (def.category == ResourceCategory::organic || def.category == ResourceCategory::flora) ? "foraging"
-            : def.category == ResourceCategory::salvage                                          ? "salvaging"
+            : def.category == ResourceCategory::component                                        ? "salvaging"
                                                                                                  : "surveying");
+        // Its types (docs/MATERIALS.md): an old one's, what it fills now
+        // ("hide_leathery", "metal_fasteners"), their parents too.
+        std::istringstream types(s.get("Types").value_or(""));
+        std::vector<std::string>& named = material_types_[def.id];
+        for (std::string t; types >> t;) named.push_back(std::move(t));
         def.stats[size_t(ResourceStat::quality)] = std::clamp(int(s.number("Quality", 500)), 0, 1000);
         def.stats[size_t(ResourceStat::conductivity)] = std::clamp(int(s.number("Conductivity", 500)), 0, 1000);
         def.stats[size_t(ResourceStat::toughness)] = std::clamp(int(s.number("Toughness", 500)), 0, 1000);
@@ -137,6 +189,111 @@ void CraftingBook::parse_resources(const Ini& ini, const std::string& where, con
         def.legacy = legacy == "true" || legacy == "1" || legacy == "yes";
         resources_.push_back(std::move(def));
     }
+    // The classes' materials, and each component's batches (one a quality step).
+    for (const ResourceClass& k : classes_) {
+        materials_.push_back(resource_material(k));
+        material_types_[k.id] = k.types;
+    }
+    for (const ComponentDef& c : components_) {
+        for (int q = 0; q <= 1000; q += component_quality_step) {
+            ResourceDef d;
+            d.id = component_batch_id(c.id, q);
+            d.name = c.name;
+            d.category = ResourceCategory::component;
+            d.profession = "crafting";
+            d.stats.fill(q);
+            d.seed = uint32_t(std::hash<std::string>{}(d.id)) | 1u;
+            materials_.push_back(std::move(d));
+        }
+    }
+    std::sort(materials_.begin(), materials_.end(), [](const ResourceDef& a, const ResourceDef& b) { return a.id < b.id; });
+    index_types();
+}
+
+const ComponentDef* CraftingBook::find_component(std::string_view id) const {
+    for (const ComponentDef& c : components_) {
+        if (c.id == id) return &c;
+    }
+    return nullptr;
+}
+
+const ResourceDef* CraftingBook::creature_resource(std::string_view type, std::string_view planet) const {
+    const ResourceClass* any = nullptr;
+    for (const ResourceClass& k : classes_) {
+        if (k.category != ResourceCategory::organic) continue;
+        if (k.id != type && std::find(k.types.begin(), k.types.end(), type) == k.types.end()) continue;
+        if (same(k.planet, planet)) return find_resource(k.id);
+        if (any == nullptr) any = &k;
+    }
+    return any ? find_resource(any->id) : nullptr;
+}
+
+std::string CraftingBook::stands_for(std::string_view id) const {
+    for (const ResourceDef& r : resources_) {
+        if (r.id != id) continue;
+        const auto it = material_types_.find(r.id);
+        if (it != material_types_.end() && !it->second.empty()) return it->second.front();
+    }
+    return std::string(id);
+}
+
+std::vector<std::string> CraftingBook::resource_types(const ResourceDef& r) const {
+    std::vector<std::string> out{std::string(resource_category_name(r.category))};
+    const auto add = [&](std::string_view t) {
+        if (t.empty() || resource_category_from_name(t)) return;  // (a branch named as a category is the category)
+        if (std::find(out.begin(), out.end(), t) == out.end()) out.emplace_back(t);
+    };
+    const auto add_with_parents = [&](std::string_view t) {
+        for (int depth = 0; depth < 16 && !t.empty(); ++depth) {
+            add(t);
+            const auto it = std::find_if(types_.begin(), types_.end(), [&](const ResourceType& b) { return b.id == t; });
+            if (it == types_.end()) break;
+            t = it->parent;
+        }
+    };
+    add(r.id);
+    add(r.class_id);
+    if (const auto it = material_types_.find(r.material()); it != material_types_.end()) {
+        for (const std::string& t : it->second) add_with_parents(t);
+    }
+    add(component_of_batch(r.id));
+    return out;
+}
+
+bool CraftingBook::resource_has_type(const ResourceDef& r, std::string_view type) const {
+    if (const auto cat = resource_category_from_name(type)) return r.category == *cat;
+    const std::vector<std::string> types = resource_types(r);
+    return std::find(types.begin(), types.end(), type) != types.end();
+}
+
+void CraftingBook::index_types() {
+    type_categories_.clear();
+    const auto index = [&](const ResourceDef& r) {
+        for (const std::string& t : resource_types(r)) type_categories_.emplace(t, r.category);
+    };
+    for (const ResourceDef& r : resources_) index(r);
+    for (const ResourceDef& r : materials_) index(r);
+    for (const ComponentDef& c : components_) type_categories_.emplace(c.id, ResourceCategory::component);
+}
+
+bool CraftingBook::known_type(std::string_view type) const {
+    return resource_category_from_name(type).has_value() || type_categories_.contains(std::string(type));
+}
+
+std::optional<ResourceCategory> CraftingBook::type_category(std::string_view type) const {
+    if (const auto cat = resource_category_from_name(type)) return cat;
+    if (const auto it = type_categories_.find(std::string(type)); it != type_categories_.end()) return it->second;
+    return std::nullopt;
+}
+
+std::string CraftingBook::type_label(std::string_view type) const {
+    if (const auto cat = resource_category_from_name(type)) return std::string(resource_category_label(*cat));
+    if (const ComponentDef* c = find_component(type)) return c->name;
+    for (const ResourceType& b : types_) {
+        if (b.id == type) return b.name;
+    }
+    if (const ResourceDef* r = find_resource(type)) return r->name;
+    return std::string(type);
 }
 
 namespace {
@@ -246,14 +403,16 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         for (const auto& [k, v] : s.values) {
                 if (same(k, "Slot")) {
                     std::istringstream fields(v);
-                    std::string cat_str;
+                    std::string type;
                     int amount = 0;
-                    if (!(fields >> cat_str >> amount) || amount <= 0) {
+                    if (!(fields >> type >> amount) || amount <= 0) {
                         throw std::runtime_error(where + " (" + def.id + "): bad Slot '" + v + "'");
                     }
-                    const auto cat = resource_category_from_name(cat_str);
-                    if (!cat) throw std::runtime_error(where + " (" + def.id + "): unknown Slot category " + cat_str);
-                    def.slots.push_back({*cat, amount});
+                    // (A type nothing has would be a slot nothing fills.)
+                    const auto cat = type_category(type);
+                    if (!cat) throw std::runtime_error(where + " (" + def.id + "): unknown Slot type " + type);
+                    if (const auto named = resource_category_from_name(type)) type = resource_category_name(*named);
+                    def.slots.push_back({type, *cat, amount});
                 } else if (same(k, "Weight")) {
                     std::istringstream fields(v);
                     std::string stat_str;
@@ -283,8 +442,17 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
             if (find_schematic(def.id) != nullptr) throw std::runtime_error(where + ": duplicate schematic " + def.id);
             def.name = s.get("Name").value_or(def.id);
             def.output_item = s.get("Output").value_or("");
-            if (def.output_item.empty()) throw std::runtime_error(where + " (" + def.id + "): missing Output");
+            def.component = s.get("Component").value_or("");
+            if (!def.component.empty()) {
+                if (!def.output_item.empty()) throw std::runtime_error(where + " (" + def.id + "): Output or Component, not both");
+                if (find_component(def.component) == nullptr) {
+                    throw std::runtime_error(where + " (" + def.id + "): unknown Component " + def.component);
+                }
+            } else if (def.output_item.empty()) {
+                throw std::runtime_error(where + " (" + def.id + "): missing Output");
+            }
             read_recipe(s, def);
+            if (!def.component.empty()) def.enhancement_slots = 0;
             schematics_.push_back(std::move(def));
         } else {
             throw std::runtime_error(where + ": unknown section [" + s.name + "]");
@@ -295,7 +463,9 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
     // Each family's items, in catalog order; an item made already (by a
     // [schematic], or an earlier family) keeps that.
     std::set<std::string> made;
-    for (const SchematicDef& def : schematics_) made.insert(def.output_item);
+    for (const SchematicDef& def : schematics_) {
+        if (def.component.empty()) made.insert(def.output_item);
+    }
     for (const Ini::Section* f : families) {
         const std::string what = where + " ([family] " + f->get("Group").value_or("?") + ")";
         const auto kind = f->get("Kind");
@@ -357,6 +527,7 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         for (std::string& id : blueprint_teaches(item)) taught.insert(std::move(id));
     }
     for (SchematicDef& def : schematics_) {
+        if (!def.component.empty()) continue;  // (a component's: no item)
         const ItemDef* out = catalog->find(def.output_item);
         if (out == nullptr) throw std::runtime_error(where + " (" + def.id + "): no catalog item " + def.output_item);
         def.marks = item_takes_marks(*out);
@@ -389,7 +560,7 @@ const SchematicDef* CraftingBook::find_schematic(std::string_view id) const {
 std::vector<const ResourceDef*> CraftingBook::terrain_resources() const {
     std::vector<const ResourceDef*> out;
     for (const ResourceDef& r : resources_) {
-        if (r.category != ResourceCategory::organic && r.category != ResourceCategory::salvage) {
+        if (r.category != ResourceCategory::organic && r.category != ResourceCategory::component) {
             out.push_back(&r);
         }
     }
@@ -459,7 +630,7 @@ std::vector<std::string> CraftingBook::auto_fill(const SchematicDef& schematic, 
         double best_score = -1e18;
         for (const ResourceDef* rp : candidates) {
             const ResourceDef& r = *rp;
-            if (r.category != slot.category) continue;
+            if (!resource_has_type(r, slot.type)) continue;
             const int64_t stock = avail_of(r.id);
             if (stock < amount) continue;
             const double sc = score_of(r, stock);
@@ -602,11 +773,13 @@ using Parts = std::vector<SalvagePart>;
 // A junk item by the words of its name (or id): a creature's part, scrap, or paper.
 std::optional<Parts> junk_parts(const std::vector<std::string>& w) {
     using R = SalvageRole;
-    if (has_word(w, {"hide", "fur", "pelt", "scale", "membrane", "wing", "feather", "plume", "silk"})) {
+    if (has_word(w, {"fur", "pelt", "wool", "fleece", "mane"})) return Parts{{R::fur, 1}};
+    if (has_word(w, {"scale", "shell", "carapace", "chitin", "pincer", "stinger"})) return Parts{{R::shell, 1}};
+    if (has_word(w, {"hide", "membrane", "wing", "feather", "plume", "silk", "skin", "leather"})) {
         return Parts{{R::hide, 1}};
     }
-    if (has_word(w, {"bone", "tusk", "horn", "claw", "fang", "tooth", "talon", "skull", "shell", "carapace", "chitin",
-                     "pincer", "stinger", "spine", "quill", "pearl", "trophy", "totem", "charm", "talisman"})) {
+    if (has_word(w, {"bone", "tusk", "horn", "claw", "fang", "tooth", "talon", "skull", "spine", "quill", "pearl",
+                     "trophy", "totem", "charm", "talisman"})) {
         return Parts{{R::bone, 1}};
     }
     if (has_word(w, {"meat", "haunch", "ration"})) return Parts{{R::meat, 1}};
@@ -659,30 +832,60 @@ std::vector<SalvagePart> salvage_parts(const ItemDef& def) {
         case A::placed:
         case A::utility:
         case A::gadget: return {{R::alloy, 1}};
-        case A::jump_pack: return {{R::alloy, 1}, {R::power_cell, 1}};
+        case A::jump_pack: return {{R::alloy, 1}, {R::circuit, 1}};
         case A::pistol:
-        case A::scatter_pistol:
+        case A::scatter_pistol: return {{R::power_cell, 1}, {R::alloy, 1}};
+        case A::carbine_burst: return {{R::barrel, 1}, {R::alloy, 1}};
         case A::melee:
-        case A::carbine_burst: return {{R::alloy, 2}};
+        case A::melee_2h: return {{R::vibro, 1}, {R::alloy, 1}};
+        case A::beam:
+        case A::flamer: return {{R::power_cell, 1}, {R::alloy, 1}};
         case A::heavy_launcher:
-        case A::beam_cannon: return {{R::alloy, 4}, {R::power_cell, 1}};
-        default: return {{R::alloy, 3}};  // rifles, scatterguns, snipers, two-handers, beams, flamers
+        case A::beam_cannon: return {{R::circuit, 1}, {R::alloy, 2}};
+        default: return {{R::barrel, 1}, {R::stock, 1}, {R::alloy, 1}};  // rifles, scatterguns, snipers
         }
-    case ItemKind::armor:
-        if (def.armor_class == "light") return {{R::hide, 1}, {R::alloy, 1}};
-        if (def.armor_class == "heavy") return {{R::alloy, 3}};
-        return {{R::alloy, 2}};
-    case ItemKind::deflector_shield: return {{R::circuit, 1}, {R::power_cell, 1}};
+    case ItemKind::armor: {
+        // Its set's material (docs/MATERIALS.md, Recipes), and fasteners.
+        const auto set = [&](std::string_view s) { return def.id.starts_with("armor_" + std::string(s) + "_"); };
+        const R part = set("padded") || set("marauder_nomad") || set("marauder_raider") || set("marauder_warlord") ? R::padding
+                       : set("bone") || set("tantel")                                                             ? R::bone_segment
+                       : set("chitin")                                                                             ? R::shell_segment
+                       : set("mabari")                                                                             ? R::cloth
+                       : set("ris") || set("composite")                                                            ? R::composite
+                                                                                                                   : R::plate;
+        if (def.armor_class == "light") return {{part, 1}};
+        if (def.armor_class == "heavy") return {{part, 2}, {R::alloy, 1}};
+        return {{part, 1}, {R::alloy, 1}};
+    }
+    case ItemKind::deflector_shield: return {{R::circuit, 1}};
     case ItemKind::clothing:
-    case ItemKind::bodysuit: return {{R::hide, 1}};
+    case ItemKind::bodysuit: return {{R::cloth, 1}};
     case ItemKind::jewelry:
     case ItemKind::instrument: return {{R::alloy, 1}};
     case ItemKind::enhancement: return {{R::circuit, 1}};
     case ItemKind::vehicle: return {{R::alloy, 3}, {R::circuit, 1}, {R::power_cell, 1}};
     case ItemKind::ship_chassis: return {{R::alloy, 4}, {R::circuit, 2}, {R::power_cell, 1}};
-    case ItemKind::ship_part: return {{R::alloy, 2}, {R::circuit, 1}};
+    case ItemKind::ship_part: return {{R::alloy, 1}, {R::circuit, 1}};
     default: return {};  // quest items, ammo, Sabacc cards, deeds, decor
     }
+}
+
+std::string_view salvage_role_material(SalvageRole role) {
+    static constexpr std::array<std::string_view, 17> ids{
+        "hide_leathery", "bone_mammal",   "meat_wild",       "metal_fasteners", "electronics_module", "blaster_power_handler",
+        "hide_wooly",    "hide_scaley",   "blaster_barrel",  "weapon_stock",    "vibro_unit",         "armor_plate",
+        "composite_plate", "bone_segment", "shell_segment",  "hide_padding",    "synthetic_cloth"};
+    return size_t(role) < ids.size() ? ids[size_t(role)] : "metal_fasteners";
+}
+
+bool salvage_role_organic(SalvageRole role) {
+    return role == SalvageRole::hide || role == SalvageRole::bone || role == SalvageRole::meat || role == SalvageRole::fur ||
+           role == SalvageRole::shell;
+}
+
+int salvage_quality(std::optional<ItemGrade> grade) {
+    if (!grade || *grade <= ItemGrade::flawed) return 300;
+    return *grade == ItemGrade::standard ? 500 : *grade == ItemGrade::fine ? 650 : *grade == ItemGrade::exceptional ? 800 : 900;
 }
 
 bool salvage_junk(const ItemDef& def, ItemGrade instance_grade) {
@@ -692,17 +895,31 @@ bool salvage_junk(const ItemDef& def, ItemGrade instance_grade) {
     return salvageable(def);
 }
 
-CraftingBook::SalvageResult CraftingBook::salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus) const {
+CraftingBook::SalvageResult CraftingBook::salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus,
+                                                       std::optional<ItemGrade> grade, std::string_view planet) const {
     SalvageResult res;
     const std::vector<SalvagePart> parts = salvage_parts(def);
     if (parts.empty()) return res;
     const double mult = (1.0 + std::clamp(double(salvaging_level - 1) / 99.0, 0.0, 1.0) * 0.75) * (1.0 + std::max(0.0, yield_bonus));
-    // Each role's resource (resources.ini), else the first of its category.
+    // (Junk has no grade: 300. Anything else ungraded: Standard's.)
+    const int quality = salvage_quality(grade ? grade : def.kind == ItemKind::junk ? std::optional<ItemGrade>{} : ItemGrade::standard);
+    // Each role's component batch or creature resource (docs/MATERIALS.md);
+    // without them (a test's book), the old resource, else the first of its category.
     const auto resource_for = [&](SalvageRole role) -> const ResourceDef* {
-        static constexpr std::array<std::string_view, 6> ids{"org_tatooine_hide", "org_creature_bone", "org_desert_meat",
-                                                             "salv_refined_alloy", "salv_electronics", "salv_power_cell"};
-        const std::string_view want = ids[size_t(role)];
-        const ResourceCategory cat = role <= SalvageRole::meat ? ResourceCategory::organic : ResourceCategory::salvage;
+        const std::string_view material = salvage_role_material(role);
+        if (salvage_role_organic(role)) {
+            if (const ResourceDef* r = creature_resource(material, planet)) return r;
+        } else if (find_component(material) != nullptr) {
+            return find_resource(component_batch_id(material, quality));
+        }
+        const bool organic = salvage_role_organic(role) || role == SalvageRole::padding || role == SalvageRole::cloth;
+        const std::string_view want = role == SalvageRole::bone || role == SalvageRole::shell ? "org_creature_bone"
+                                      : role == SalvageRole::meat                          ? "org_desert_meat"
+                                      : organic                                            ? "org_tatooine_hide"
+                                      : role == SalvageRole::circuit                       ? "salv_electronics"
+                                      : role == SalvageRole::power_cell                    ? "salv_power_cell"
+                                                                                           : "salv_refined_alloy";
+        const ResourceCategory cat = organic ? ResourceCategory::organic : ResourceCategory::component;
         const ResourceDef* first = nullptr;
         for (const ResourceDef& r : resources_) {
             if (r.id == want) return &r;

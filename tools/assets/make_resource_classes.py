@@ -9,7 +9,14 @@ recycled, not permanent (the space ones), not an "unknown" placeholder.
 Categories: the Inorganic branch's chemicals, water, gas and minerals; Flora
 Resources; and energy, which is the Mineral branch's radioactives (a Surveyor
 extracts them by hand) and the wind, solar and geothermal renewables (only
-generators harvest those). Creature resources stay the corpses' (Foraging).
+generators harvest those). Creature resources are organic: they never spawn,
+creatures' bodies give them (docs/MATERIALS.md).
+
+Recipe slots name types (docs/MATERIALS.md): each class's `Types` are its
+branches of the tree, and each branch is a `[type]` (Id, Name, Parent) so a
+slot can say "Steel" or "Wooly Hide". Where a planet's leaves sit beside other
+branches under one node (Galaxies' mammal bones beside its avian bone), their
+shared stem is a branch of its own (bone_mammal, "Animal Bones").
 
 Galaxies' attributes become ours: overall quality -> Quality, conductivity ->
 Conductivity, unit toughness and shock resistance -> Toughness (their ranges
@@ -51,10 +58,30 @@ def read_tree(swgtool, swg):
     return rows
 
 
+def planet_key(enum):
+    return next(s for s in PLANETS if enum.endswith("_" + s))
+
+
+def siblings_branch(rows, i, depth):
+    """Whether row i's parent also has a child that's a branch (not a planet's leaf)."""
+    lo = i
+    while lo > 0 and rows[lo - 1]["depth"] >= depth:
+        lo -= 1
+    hi = i
+    while hi + 1 < len(rows) and rows[hi + 1]["depth"] >= depth:
+        hi += 1
+    for k in range(lo, hi + 1):
+        if rows[k]["depth"] == depth and k + 1 <= hi and rows[k + 1]["depth"] > depth:
+            return True
+    return False
+
+
 def category_of(path):
     enums = [p["ENUM"] for p in path]
-    if "space_resource" in enums or "creature_resources" in enums:
+    if "space_resource" in enums:
         return None
+    if "creature_resources" in enums:
+        return "organic"
     if "radioactive" in enums:
         return "energy"
     for e in ("chemical", "water", "gas", "mineral"):
@@ -77,6 +104,7 @@ def main():
     args = ap.parse_args()
     rows = read_tree(args.swgtool, args.swg)
     classes, path = [], []
+    nodes = {}  # branch enum -> (name, parent enum)
     for i, r in enumerate(rows):
         path = path[:r["depth"] - 1] + [r]
         leaf = i + 1 == len(rows) or rows[i + 1]["depth"] <= r["depth"]
@@ -98,20 +126,38 @@ def main():
                 stats.append((ours, max(1, lo), min(1000, max(lo, hi))))
             else:
                 stats.append((ours,) + MIDDLE)
+        branches = path[1:-1]  # (not the root, "resource")
+        types = [p["ENUM"] for p in branches]
+        for k, p in enumerate(branches):
+            nodes.setdefault(p["ENUM"], (p["name"], branches[k - 1]["ENUM"] if k > 0 else ""))
+        if planet:
+            stem = r["ENUM"][:-len(planet_key(r["ENUM"])) - 1]
+            parent = branches[-1]["ENUM"] if branches else ""
+            if stem != parent and siblings_branch(rows, i, r["depth"]):
+                # (Its planet's word off the front: "Tatooinian Animal Bones" -> "Animal Bones".)
+                nodes.setdefault(stem, (r["name"].split(" ", 1)[1] if " " in r["name"] else r["name"], parent))
+                types.append(stem)
         classes.append({"id": r["ENUM"], "name": r["name"], "category": cat, "planet": planet,
-                        "kind": " / ".join(p["name"] for p in path[2:-1]), "stats": stats,
+                        "kind": " / ".join(p["name"] for p in path[2:-1]), "stats": stats, "types": types,
                         "generator": cat == "energy" and "energy_renewable" in [p["ENUM"] for p in path]})
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("; Resource classes (docs/HOUSING.md, Part 3): written by tools/assets/make_resource_classes.py\n"
                 "; from Galaxies' datatables/resource/resource_tree.iff. Don't edit by hand: run it again.\n"
                 ";\n; Planet: the one planet it spawns on (empty: any). Kind: its branch of the tree.\n"
+                "; Types: its branches' ids, what recipe slots name (docs/MATERIALS.md); [type]: a branch.\n"
+                "; Organic classes (creatures') never spawn: bodies give them.\n"
                 "; Generator: only generators harvest it. Stats: min and max, 1..1000; a class's own stats are rolled once in them from its Id.\n")
+        for t, (name, parent) in nodes.items():
+            f.write("\n[type]\nId = %s\nName = %s\n" % (t, name))
+            if parent:
+                f.write("Parent = %s\n" % parent)
         for c in classes:
             f.write("\n[class]\nId = %s\nName = %s\nCategory = %s\n" % (c["id"], c["name"], c["category"]))
             if c["planet"]:
                 f.write("Planet = %s\n" % c["planet"])
             if c["kind"]:
                 f.write("Kind = %s\n" % c["kind"])
+            f.write("Types = %s\n" % " ".join(c["types"]))
             if c["generator"]:
                 f.write("Generator = true\n")
             for ours, lo, hi in c["stats"]:
@@ -119,7 +165,7 @@ def main():
     counts = {}
     for c in classes:
         counts[c["category"]] = counts.get(c["category"], 0) + 1
-    print("wrote %s: %d classes (%s)" % (args.out, len(classes),
+    print("wrote %s: %d classes, %d types (%s)" % (args.out, len(classes), len(nodes),
                                          ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
 
 

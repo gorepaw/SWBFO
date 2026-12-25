@@ -138,6 +138,8 @@ public:
     godot::Error load_crafting(const godot::String& resources_path, const godot::String& schematics_path);
     godot::Array get_resources() const;
     godot::Array get_schematics() const;
+    // What slots a resource fills (docs/MATERIALS.md): its types.
+    godot::PackedStringArray resource_types(const godot::Dictionary& resource) const;
     godot::Dictionary scan_terrain(const godot::String& category, double x, double z, double radius = 60.0,
                                    int64_t grid_n = 17) const;
     godot::PackedStringArray auto_fill_schematic(const godot::String& schematic_id, const godot::Array& materials,

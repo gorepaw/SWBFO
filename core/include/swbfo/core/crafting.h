@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -30,8 +31,14 @@ struct MaterialStack {
     friend bool operator==(const MaterialStack&, const MaterialStack&) = default;
 };
 
+// A recipe slot (docs/MATERIALS.md, Typed recipe slots): `Slot = <type>
+// <amount>`, the type a category ("mineral": any of it), a branch of the
+// resource tree ("steel", "hide_wooly"), a class ("aluminum_titanium") or a
+// component ("metal_fasteners"); what fills it has that type
+// (CraftingBook::resource_has_type).
 struct SchematicSlot {
-    ResourceCategory category = ResourceCategory::mineral;
+    std::string type = "mineral";
+    ResourceCategory category = ResourceCategory::mineral;  // what its type is of
     int amount = 0;
 };
 
@@ -64,6 +71,10 @@ struct SchematicDef {
     // its enhancement slots are the chassis's module bays, and take droid
     // modules (ModuleFor = droid).
     std::string droid;
+    // `Component = <id>` (docs/MATERIALS.md, Components): it makes that
+    // component, OutputCount of it a craft, into the Material Vault as a
+    // batch of its materials' quality (no item, grade, Mk or modules).
+    std::string component;
 };
 
 // Mk tiers from crafting (docs/CRAFTING.md): a weapon, armor, a Deflector
@@ -171,12 +182,26 @@ struct CraftPreview {
 enum class AutoFillMode : uint8_t { best_quality, best_stat, cheapest };
 
 // What an item breaks down into when salvaged (docs/PROFESSIONS.md,
-// Salvaging), before the salvager's level and perks: what it's made of,
-// about half what crafting it takes. A creature part gives 1 hide, bone or
-// meat; food 1-2 meat; gear alloy, circuits and power cells by what it is.
-// Empty: nothing in it to salvage (paper, drinks, medicine, blueprints,
-// deeds, decor, ammo, Sabacc cards, quest items, the rescue beacon).
-enum class SalvageRole : uint8_t { hide, bone, meat, alloy, circuit, power_cell };
+// Salvaging; docs/MATERIALS.md, Salvage is component recovery), before the
+// salvager's level and perks: the components it's made of, about half what
+// crafting it takes. A creature part gives 1 hide, fur, shell, bone or meat
+// (that creature resource); food 1-2 meat; a blaster its power handler,
+// barrel or stock and fasteners; armor its set's segment, plate or padding
+// and fasteners; a shield an Electronics Module. Empty: nothing in it to
+// salvage (paper, drinks, medicine, blueprints, deeds, decor, ammo, Sabacc
+// cards, quest items, the rescue beacon).
+// (alloy: Metal Fasteners; circuit: an Electronics Module; power_cell: a
+// Blaster Power Handler, their names from before components.)
+enum class SalvageRole : uint8_t {
+    hide, bone, meat, alloy, circuit, power_cell,
+    fur, shell, barrel, stock, vibro, plate, composite, bone_segment, shell_segment, padding, cloth
+};
+// What a role gives: a creature resource's type ("hide_leathery") or a component's id.
+std::string_view salvage_role_material(SalvageRole role);
+bool salvage_role_organic(SalvageRole role);
+// A salvaged component's quality, from its item's grade: Flawed (or junk,
+// none) 300, Standard 500, Fine 650, Exceptional 800, Legendary 900.
+int salvage_quality(std::optional<ItemGrade> grade);
 struct SalvagePart {
     SalvageRole role = SalvageRole::alloy;
     int amount = 1;
@@ -188,6 +213,21 @@ inline bool salvageable(const ItemDef& def) { return !salvage_parts(def).empty()
 // and better ask first, 2026-12-21) with something in it to salvage. Being
 // equipped, in a loadout or wanted by a quest is the carrier's to check.
 bool salvage_junk(const ItemDef& def, ItemGrade instance_grade);
+
+// A component (docs/MATERIALS.md, Components): a material crafters make from
+// resources (resources.ini [component]), kept in the vault in batches of a
+// quality, `cmp_<id>_q<NNN>` (NNN 000..1000 in steps of 50), each batch's five
+// stats all that number.
+struct ComponentDef {
+    std::string id;
+    std::string name;
+};
+inline constexpr int component_quality_step = 50;
+// A batch's id for `quality` (0..1000), rounded to its step.
+std::string component_batch_id(std::string_view component, int quality);
+// A batch id's component ("" for anything else) and quality.
+std::string_view component_of_batch(std::string_view id);
+int component_batch_quality(std::string_view id);
 
 class CraftingBook {
 public:
@@ -217,6 +257,30 @@ public:
     std::vector<const ResourceDef*> terrain_resources() const;
     const std::vector<SchematicDef>& schematics() const { return schematics_; }
     const SchematicDef* find_schematic(std::string_view id) const;
+
+    // Types (docs/MATERIALS.md): a resource's, what slots it fills: its
+    // category's name, its tree branches (a class's Types, a static one's
+    // Types and their parents), its own id and class, and a component batch's
+    // component. (A branch named as a category, "mineral", is the category: a
+    // radioactive is energy, not mineral.)
+    std::vector<std::string> resource_types(const ResourceDef& r) const;
+    bool resource_has_type(const ResourceDef& r, std::string_view type) const;
+    // A type something has: a category, a branch, a class or static
+    // resource, a component.
+    bool known_type(std::string_view type) const;
+    // What a slot shows: "Steel", "Wooly Hide", "Metal Fasteners", "Mineral".
+    std::string type_label(std::string_view type) const;
+    std::optional<ResourceCategory> type_category(std::string_view type) const;
+    const std::vector<ResourceType>& resource_type_branches() const { return types_; }
+    const std::vector<ComponentDef>& components() const { return components_; }
+    const ComponentDef* find_component(std::string_view id) const;
+    // What a creature's body gives of `type` on `planet` (a galaxy name):
+    // that planet's organic class of it ("hide_wooly" on Tatooine:
+    // hide_wooly_tatooine), else the first anywhere; null if none.
+    const ResourceDef* creature_resource(std::string_view type, std::string_view planet) const;
+    // The type an id stands for in a mission: an old static resource's first
+    // Types (org_tatooine_hide: hide_leathery), else the id.
+    std::string stands_for(std::string_view id) const;
 
     // Deterministic 0..1 topographic concentration field for a resource at (x, z) in game space.
     double concentration_at(const ResourceDef& def, double x, double z) const {
@@ -256,15 +320,26 @@ public:
         std::vector<MaterialStack> materials;  // empty: nothing in it to salvage
         int64_t xp = 0;
     };
-    // salvage_parts' resources, each at least 1, more with the salvager's
+    // salvage_parts' materials, each at least 1, more with the salvager's
     // level (up to x1.75 at 100) and yield_bonus: a Salvaging perk's more from
-    // each salvage (0.2: 20%).
-    SalvageResult salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus = 0.0) const;
+    // each salvage (0.2: 20%). Components as batches of salvage_quality(grade)
+    // (none: junk's, else Standard's), creature parts as `planet`'s class.
+    // (A book without components: the old salvage resources, a test's.)
+    SalvageResult salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus = 0.0,
+                                std::optional<ItemGrade> grade = std::nullopt, std::string_view planet = {}) const;
 
 private:
+    void index_types();
+
     std::vector<ResourceDef> resources_;
     std::vector<ResourceClass> classes_;
-    std::vector<ResourceDef> materials_;  // classes_' (resource_material), by id
+    std::vector<ResourceDef> materials_;  // classes_' (resource_material) and components' batches, by id
+    std::vector<ResourceType> types_;
+    std::vector<ComponentDef> components_;
+    // A material's own named types (a class's Types, a static one's), by its id.
+    std::unordered_map<std::string, std::vector<std::string>> material_types_;
+    // Every type something has, and the category of the first that has it.
+    std::unordered_map<std::string, ResourceCategory> type_categories_;
     SpawnRules spawn_rules_;
     std::vector<SchematicDef> schematics_;
 };

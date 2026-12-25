@@ -313,6 +313,11 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             a.specials = split_list(s.get("Specials").value_or(""));
             a.taken = parse_resists(s.get("Resists").value_or(""), where);
             a.spit = s.get("Spit").value_or("");
+            for (const char* part : {"Meat", "Hide", "Bone"}) {
+                const std::string type = s.get(part).value_or("");
+                const int amount = int(s.number(std::string(part) + "Amount", type.empty() ? 0 : 1));
+                if (!type.empty() && amount > 0) a.body.push_back({type, amount});
+            }
             out.creatures.push_back(std::move(a));
         } else if (s.name == "lair") {
             LairSpawn l;
@@ -1908,6 +1913,12 @@ void WorldPopulation::retire_mark(const std::vector<uint32_t>& entities) {
         by_entity_.erase(it);
         server_.remove_npc(entity);
     }
+}
+
+std::vector<BodyResource> WorldPopulation::body_of(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end() || it->second.first) return {};
+    return spawns_.creatures[creatures_[it->second.second].archetype].body;
 }
 
 int64_t WorldPopulation::xp_for(uint32_t entity) const {

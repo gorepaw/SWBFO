@@ -328,6 +328,7 @@ void test_session() {
     const CharacterRecord pell = store.create("Pell", {-128, 5, 100}, 0);
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 100000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 100000});  // (creature classes, component batches)
     store.save_materials(wex.id, stocked);
     const ItemInstance deed = store.grant_item({0, wex.id, "deed_factory_weapon"});
     // A weapon augment, three of them: a pistol has sockets now, no module

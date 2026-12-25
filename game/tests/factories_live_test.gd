@@ -100,9 +100,12 @@ func _frame(_delta: float):
 	var placement: Object = _session.get("_placement")
 	match _step:
 		0:
-			# A pistol's and a dish's schematics (any basics), for two presets.
+			# A pistol's and a dish's schematics (any basics), for two presets
+			# (not a component's: those are made by hand, docs/MATERIALS.md).
 			for id: String in InstallationPanel.schematic_info:
 				var info: Dictionary = InstallationPanel.schematic_info[id]
+				if bool(info.get("component", false)):
+					continue
 				if _pistol == "" and str(info["profession"]) == "weaponsmith":
 					_pistol = id
 				if _dish == "" and str(info["profession"]) == "chef":

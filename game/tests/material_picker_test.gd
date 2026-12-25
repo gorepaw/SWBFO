@@ -1,5 +1,5 @@
 # The workbench's material picker: a slot clicked opens a list of what the
-# vault holds of its kind (a class's material too, as extraction gives it),
+# vault holds of its type (a class's material too, as extraction gives it),
 # best match first; a row clicked fills the slot. Pass `-- <prefix>` (not
 # headless) for screenshots.
 extends SceneTree
@@ -28,6 +28,8 @@ func _initialize() -> void:
 	# Culsion as the server describes it (get_known_resources).
 	res.append({"id": "gas_inert_culsion", "name": "Culsion Inert Gas", "category": "gas", "category_label": "Gas",
 			"stats": {"quality": 640, "conductivity": 610, "toughness": 500, "malleability": 500, "purity": 300}})
+	res.append({"id": "gas_reactive_eleton", "name": "Eleton Reactive Gas", "category": "gas", "category_label": "Gas",
+			"stats": {"quality": 600, "conductivity": 580, "toughness": 500, "malleability": 500, "purity": 400}})
 	_screen = WorkbenchScreen.new(art)
 	root.add_child(_screen)
 	_screen.store = store
@@ -36,6 +38,7 @@ func _initialize() -> void:
 	_screen.schematics = store.get_schematics()
 	_screen.materials = [{"resource_id": "min_tatooine_durasteel", "amount": 21},
 			{"resource_id": "gas_inert_argon", "amount": 2}, {"resource_id": "gas_inert_culsion", "amount": 31},
+			{"resource_id": "gas_tibanna_pocket", "amount": 1}, {"resource_id": "gas_reactive_eleton", "amount": 31},
 			{"resource_id": "salv_electronics", "amount": 20}, {"resource_id": "gas_not_told_yet", "amount": 5}]
 	_screen.open_screen("weapon", "Weapon Crafting Station")
 	# The Workbench's search narrows the list to the names holding what's
@@ -51,35 +54,38 @@ func _initialize() -> void:
 	assert(_screen._search_edit.text == "" and _screen._filtered_schematics().size() == every)
 	_screen._select_schematic("sch_wp_rifle_dlt20a")
 	var sch := _screen._current_schematic()
-	assert(str((sch["slots"][1] as Dictionary)["category"]) == "gas", "the sniper rifle's second slot is gas")
-	# Auto-Fill takes the class's gas (Argon's 2 are too few).
-	assert(_screen._slot_resources[1] == "gas_inert_culsion", "auto-fill: %s" % [_screen._slot_resources])
+	# Slots name resource types (docs/MATERIALS.md): the third is reactive gas.
+	assert(str((sch["slots"][2] as Dictionary)["type"]) == "gas_reactive" and str((sch["slots"][2] as Dictionary)["category"]) == "gas",
+			"the sniper rifle's third slot is reactive gas")
+	# Auto-Fill takes the class's reactive gas (Tibanna's 1 is too few).
+	assert(_screen._slot_resources[2] == "gas_reactive_eleton", "auto-fill: %s" % [_screen._slot_resources])
 
-	# The slot clicked opens the picker on it; its choices are the vault's gases, best match first.
-	_screen._on_click("cslot:1", Vector2.ZERO)
-	assert(_screen._picking == 1, "the picker didn't open")
-	var choices := _screen._slot_choices(sch, 1)
-	# (Argon's stats suit a sniper rifle better, though there's too little of it.)
-	assert(choices.size() == 2 and choices[0]["id"] == "gas_inert_argon" and choices[1]["id"] == "gas_inert_culsion",
-			"choices: %s" % [choices.map(func(c: Dictionary) -> String: return c["id"])])
-	_screen._on_click("pick:gas_inert_argon", Vector2.ZERO)
-	assert(_screen._picking == -1 and _screen._slot_resources[1] == "gas_inert_argon", "pick: %s" % [_screen._slot_resources])
-	_screen._on_click("cslot:1", Vector2.ZERO)
-	_screen._on_click("pick:gas_inert_culsion", Vector2.ZERO)
-	assert(_screen._slot_resources[1] == "gas_inert_culsion")
+	# The slot clicked opens the picker on it; its choices are the vault's reactive gases,
+	# not the inert ones (Argon, Culsion).
+	_screen._on_click("cslot:2", Vector2.ZERO)
+	assert(_screen._picking == 2, "the picker didn't open")
+	var choices := _screen._slot_choices(sch, 2)
+	var ids: Array = choices.map(func(c: Dictionary) -> String: return c["id"])
+	ids.sort()
+	assert(ids == ["gas_reactive_eleton", "gas_tibanna_pocket"], "choices: %s" % [ids])
+	_screen._on_click("pick:gas_tibanna_pocket", Vector2.ZERO)
+	assert(_screen._picking == -1 and _screen._slot_resources[2] == "gas_tibanna_pocket", "pick: %s" % [_screen._slot_resources])
+	_screen._on_click("cslot:2", Vector2.ZERO)
+	_screen._on_click("pick:gas_reactive_eleton", Vector2.ZERO)
+	assert(_screen._slot_resources[2] == "gas_reactive_eleton")
 	# Again, and Cancel leaves it as it was; the slot clicked twice closes it too.
-	_screen._on_click("cslot:1", Vector2.ZERO)
+	_screen._on_click("cslot:2", Vector2.ZERO)
 	_screen._on_click("pick:cancel", Vector2.ZERO)
-	assert(_screen._picking == -1 and _screen._slot_resources[1] == "gas_inert_culsion")
+	assert(_screen._picking == -1 and _screen._slot_resources[2] == "gas_reactive_eleton")
 	_screen._on_click("cslot:0", Vector2.ZERO)
 	_screen._on_click("cslot:0", Vector2.ZERO)
 	assert(_screen._picking == -1)
 	# Another schematic closes it.
-	_screen._on_click("cslot:1", Vector2.ZERO)
+	_screen._on_click("cslot:2", Vector2.ZERO)
 	_screen._select_schematic("sch_wp_pistol_d18")
 	assert(_screen._picking == -1)
 	_screen._select_schematic("sch_wp_rifle_dlt20a")
-	_screen._on_click("cslot:1", Vector2.ZERO)
+	_screen._on_click("cslot:2", Vector2.ZERO)
 	_screen.queue_redraw()
 
 
@@ -94,7 +100,7 @@ func _process(_delta: float) -> bool:
 	if _frames == 4:
 		# (Drawn: its rows are clickable regions.)
 		var ids: Array = _screen._regions.map(func(r: Dictionary) -> String: return r["id"])
-		if not ids.has("pick:gas_inert_culsion") or not ids.has("pick:cancel"):
+		if not ids.has("pick:gas_reactive_eleton") or not ids.has("pick:cancel"):
 			printerr("material_picker: FAIL the picker's rows weren't drawn: %s" % [ids.filter(
 					func(i: String) -> bool: return i.begins_with("pick"))])
 			quit(1)

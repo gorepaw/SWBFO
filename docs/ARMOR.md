@@ -180,7 +180,9 @@ ASSUMPTION: these are a starting point, to be tuned in play (`armor_budget` in c
 
 A catalog armor item doesn't list its statistics: the loader gives it its slot's share of its class's budget. The item says only how its typed resistance is spread (`Resist = laser:0.6, ballistic:0.4`) and its one small perk, if any (a `Modifier`: a multiplier within 5%, or a little energy). The test `items_test` checks every piece (its Resist adds up, at most one perk) and that a whole Stormtrooper kit is the medium budget.
 
-A set's identity is its typed resistance and that perk: Stormtrooper against lasers (a utility belt's energy), Composite against explosives, Padded against ballistics and explosives, Ubese against electro and bio (a little more jump), Chitin against bio, Bounty Hunter a little of everything, Mandalorian a jump boost, Scout Trooper quieter footsteps (when there's a stealth system), and so on.
+A set's identity is its typed resistance and that perk: Stormtrooper against lasers (a utility belt's energy), Composite against explosives, Padded against slugs, blades and spores, Bone against claws and slugs, Chitin against blades and blasts, sealed against acid, Ubese against electro and bio (a little more jump), Bounty Hunter a little of everything, Mandalorian a jump boost, Scout Trooper quieter footsteps (when there's a stealth system), and so on. A set's resistance follows its material too, and its recipe says what it's made of ([MATERIALS.md](MATERIALS.md), Recipes).
+
+The three basics changed resistances with their classes (2026-12-25): Padded ballistic 0.4, melee 0.3, bio 0.3 (was ballistic and explosive 0.5 each); Bone melee 0.5, ballistic 0.3, bio 0.2 (was melee and bio 0.5); Chitin melee 0.4, explosive 0.3, bio 0.3 (was bio 0.7, electro 0.3).
 
 ## How we build them
 

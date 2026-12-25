@@ -1100,9 +1100,10 @@ void test_foraging(const std::filesystem::path& root, const SpecialistBook& book
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"foraging", professions.xp_for_level(100), 0}});
     store.set_extra(rec.id, "perks:foraging",
                     "forage_quick_hands,forage_big_game,forage_harvest_contracts,forage_lush_patches,forage_field_dresser");
-    // A vault already full of organics: none of it counts for a harvest mission.
+    // A vault already full of organics (every creature class): none of it
+    // counts for a harvest mission.
     std::vector<MaterialStack> vault;
-    for (const ResourceDef& r : crafting.resources()) {
+    for (const ResourceDef& r : crafting.materials()) {
         if (r.category == ResourceCategory::organic) vault.push_back({r.id, 100});
     }
     store.save_materials(rec.id, vault);
@@ -1128,11 +1129,13 @@ void test_foraging(const std::filesystem::path& root, const SpecialistBook& book
             client.update(now);
         }
     };
+    // (By id, or by type: a harvest mission asks for "hide", docs/MATERIALS.md.)
     const auto held = [&](const std::string& id) {
         int64_t n = 0;
         if (const auto* m = server.materials_of(client.entity_id())) {
             for (const MaterialStack& st : *m) {
-                if (id.empty() || st.resource_id == id) n += st.amount;
+                const ResourceDef* r = crafting.find_resource(st.resource_id);
+                if (id.empty() || st.resource_id == id || (r != nullptr && crafting.resource_has_type(*r, id))) n += st.amount;
             }
         }
         return n;
@@ -1598,6 +1601,7 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
                     "wsmith_ahead_of_the_curve");
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 5000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 5000});  // (creature classes, component batches)
     store.save_materials(rec.id, stocked);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
@@ -1652,8 +1656,8 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     craft("sch_ammo_tibanna_burning", 0, 0);
     CHECK(held("ammo_tibanna_burning") == 200);
     // Ahead of the Curve: Mk IX at 85, not Mk X. Full focus at half the
-    // extra (5.5x), Thrifty's 20% off: a D-18's 4 mineral and 2 gas at Mk IX
-    // are 58 and 32.
+    // extra (5.5x), Thrifty's 20% off: a D-18's 3 metal at Mk IX are 44, and
+    // its reactive gas, power handler and barrel 18 each.
     craft("sch_wp_pistol_d18", 0, 10);
     CHECK(held("wp_pistol_d18") == 0);
     const int64_t before = vault();
@@ -1661,7 +1665,7 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     CHECK(held("wp_pistol_d18") == 1);
     CHECK(std::any_of(client.items().begin(), client.items().end(),
                       [](const ItemInstance& i) { return i.def_id == "wp_pistol_d18" && i.mark == 9; }));
-    CHECK(before - vault() == 58 + 32);
+    CHECK(before - vault() == 44 + 3 * 18);
 
     // Orders: one asking a Mk (and no grade) or better, asked for again until one does.
     const auto ask = [&] {
@@ -1768,6 +1772,7 @@ void test_armorsmith(const std::filesystem::path& root, const SpecialistBook& bo
     store.set_extra(rec.id, "perks:armorsmith", "asmith_thrifty_plating,asmith_shield_specialist");
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 5000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 5000});  // (creature classes, component batches)
     store.save_materials(rec.id, stocked);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
@@ -1876,6 +1881,7 @@ void test_trade_garb(const std::filesystem::path& root, const ProfessionBook& pr
     store.set_extra(rec.id, "perks:tailor", "tailor_fine_stitching");  // (the licence)
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 20000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 20000});  // (creature classes, component batches)
     store.save_materials(rec.id, stocked);
     const ItemInstance belt = store.grant_item({0, rec.id, "cloth_belt_s04", ItemGrade::standard, "", "{}", 1, 0});
     const ItemInstance gloves = store.grant_item({0, rec.id, "cloth_gloves_s11", ItemGrade::standard, "", "{}", 1, 0});
@@ -1949,6 +1955,7 @@ void test_tailor(const std::filesystem::path& root, const SpecialistBook& book, 
                     "tailor_couturier");
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 20000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 20000});  // (creature classes, component batches)
     store.save_materials(rec.id, stocked);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
@@ -2067,6 +2074,7 @@ void test_chef(const std::filesystem::path& root, const SpecialistBook& book, co
                     "chef_fine_cooking,chef_hearty_portions,chef_slow_simmer,chef_focused_experimentation,chef_signature_dish");
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 5000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 5000});  // (creature classes, component batches)
     store.save_materials(rec.id, stocked);
     const ItemInstance ration = store.grant_item({0, rec.id, "supply_field_rations"});
     net::LoopbackHub links;
@@ -2182,6 +2190,7 @@ void test_architect(const std::filesystem::path& root, const SpecialistBook& boo
                     "arch_focused_experimentation,arch_fortified_camp");
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 5000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 5000});  // (creature classes, component batches)
     store.save_materials(rec.id, stocked);
     const ItemInstance bought_cover = store.grant_item({0, rec.id, "arch_portable_cover"});
     const ItemInstance bought_seats = store.grant_item({0, rec.id, "arch_camp_furniture"});
@@ -5279,6 +5288,7 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     store.set_extra(rec.id, "perks:droid_operations", "do_perk_repair");
     std::vector<MaterialStack> vault;
     for (const ResourceDef& r : crafting.resources()) vault.push_back({r.id, 200});
+    for (const ResourceDef& r : crafting.materials()) vault.push_back({r.id, 200});  // (classes: aluminum, gemstones; component batches)
     store.save_materials(rec.id, vault);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};

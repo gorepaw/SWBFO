@@ -289,6 +289,8 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
         const SchematicDef* sch = config_.crafting->find_schematic(preset->schematic_id);
         if (sch == nullptr) return "That preset's schematic is no longer made.";
         if (!sch->droid.empty()) return std::format("{} is assembled by hand, at a station.", sch->name);
+        // (Components are a crafter's own work: docs/MATERIALS.md.)
+        if (!sch->component.empty()) return std::format("{} is made by hand, at a station.", sch->name);
         if (!station_makes(t.station, sch->profession)) {
             return std::format("A {} doesn't make {}: that's done at a {}.", t.name, sch->name,
                                station_name(station_for(sch->profession)));

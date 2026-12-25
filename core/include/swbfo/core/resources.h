@@ -14,13 +14,17 @@
 
 namespace swbfo::core {
 
-// Resources (docs/CRAFTING.md; docs/HOUSING.md, Part 3: Deep resources):
-// plain-English categories and stats; the static ones of resources.ini (the
-// corpses' and wrecks', and the old terrain ones kept for stacks already in
-// vaults), and the spawns: each planet's own, from Galaxies' resource
-// classes, each with a life of days and a few rich places on the planet.
+// Resources (docs/CRAFTING.md; docs/HOUSING.md, Part 3: Deep resources;
+// docs/MATERIALS.md): plain-English categories and stats; the static ones of
+// resources.ini (the old terrain, corpse and wreck ones, kept for stacks
+// already in vaults), the spawns: each planet's own, from Galaxies' resource
+// classes, each with a life of days and a few rich places on the planet; the
+// creatures' (organic classes that never spawn: bodies give them); and
+// components, crafted from resources (docs/MATERIALS.md, Components).
 
-enum class ResourceCategory : uint8_t { mineral, chemical, gas, flora, water, organic, salvage, energy };
+// (component was salvage until 2026-12-25: its number is kept, and "salvage"
+// still reads as it.)
+enum class ResourceCategory : uint8_t { mineral, chemical, gas, flora, water, organic, component, energy };
 inline constexpr size_t resource_category_count = 8;
 
 enum class ResourceStat : uint8_t { quality, conductivity, toughness, malleability, purity };
@@ -97,15 +101,19 @@ std::pair<const ResourceDef*, double> best_resource_at(std::span<const ResourceD
 ScanResult scan_resources(std::span<const ResourceDef* const> candidates, ResourceCategory category, double x,
                           double z, double radius = 60.0, int grid_n = 17);
 
-// A Galaxies resource class that spawns (game/crafting/resource_classes.ini,
-// tools/assets/make_resource_classes.py).
+// A Galaxies resource class (game/crafting/resource_classes.ini,
+// tools/assets/make_resource_classes.py): one that spawns, or a creature's
+// (organic: never spawns, bodies give it).
 struct ResourceClass {
     std::string id;
     std::string name;
     std::string kind;    // its branch of the tree ("Inorganic / Mineral / Metal")
-    std::string planet;  // the one planet it spawns on; empty: any
+    std::string planet;  // the one planet it spawns on (a creature's: lives on); empty: any
     ResourceCategory category = ResourceCategory::mineral;
     bool generator = false;
+    // Its branches of the tree (`Types`: "inorganic mineral metal
+    // metal_ferrous steel"), what recipe slots name (docs/MATERIALS.md).
+    std::vector<std::string> types;
     // Its stats, always the same: rolled once from its Id within the file's
     // min and max (1..1000).
     std::array<int, resource_stat_count> stats{};
@@ -114,14 +122,33 @@ struct ResourceClass {
 // A class's material: what every spawn of it yields (its id the class's).
 ResourceDef resource_material(const ResourceClass& k);
 
+// What a creature's body gives (docs/MATERIALS.md, Creature resources): a
+// type of the tree ("meat_herbivore", "hide_wooly", "bone_mammal") and how
+// much of it, Galaxies' number (a weight among its others).
+struct BodyResource {
+    std::string type;
+    int amount = 0;
+
+    friend bool operator==(const BodyResource&, const BodyResource&) = default;
+};
+
+// A branch of the tree a recipe slot can name (resource_classes.ini [type]):
+// "steel", "Steel", under "metal_ferrous".
+struct ResourceType {
+    std::string id;
+    std::string name;
+    std::string parent;  // empty: a top branch
+};
+
 class Ini;
-// resource_classes.ini's [class]es.
+// resource_classes.ini's [class]es (its [type]s are parse_resource_types').
 std::vector<ResourceClass> parse_resource_classes(const Ini& ini, const std::string& where);
+std::vector<ResourceType> parse_resource_types(const Ini& ini, const std::string& where);
 
 // How many spawns each planet keeps of each category, and how long each lives
 // (resources.ini [spawns]).
 struct SpawnRules {
-    std::array<int, resource_category_count> counts{};  // per category (organic, salvage: 0)
+    std::array<int, resource_category_count> counts{};  // per category (organic, component: 0)
     double min_days = 6.0;
     double max_days = 14.0;
     int min_peaks = 3;
@@ -130,6 +157,10 @@ struct SpawnRules {
     double max_radius = 450.0;
     double extent = 7500.0;  // peaks within +-extent of the planet's middle
     int64_t epoch = 1796169600;  // 2026-12-02 00:00 UTC: the first spawns' lives begin around here
+    // Types every planet always has a spawn of (docs/MATERIALS.md: what the
+    // basic recipes name, "steel", "petrochem_inert"): in each category, its
+    // first slots, one a type, each drawing from that type's classes there.
+    std::vector<std::string> ensure;
 };
 
 struct ActiveSpawns {

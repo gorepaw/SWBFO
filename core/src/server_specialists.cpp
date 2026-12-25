@@ -4575,19 +4575,26 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.quest.reward.experience = units_xp(1.5 * double(3 + j.guards), wreck_level) + 10 * (78 + 65);
             offer(std::move(j), wreck_level);
         }
-        // A harvest mission (Foraging): so much of one organic, harvested from
-        // here on, brought back here.
-        std::vector<const ResourceDef*> organics;
-        for (const ResourceDef& r : config_.crafting->resources()) {
-            if (r.category == ResourceCategory::organic) organics.push_back(&r);
+        // A harvest mission (Foraging): so much meat, hide or bone (any
+        // creature's: docs/MATERIALS.md), harvested from here on, brought
+        // back here.
+        std::vector<std::string> organics;
+        for (const char* type : {"meat", "hide", "bone"}) {
+            if (config_.crafting->known_type(type)) organics.emplace_back(type);
+        }
+        if (organics.empty()) {  // (a book without creature classes: a test's)
+            for (const ResourceDef& r : config_.crafting->resources()) {
+                if (r.category == ResourceCategory::organic) organics.push_back(r.id);
+            }
         }
         if (!organics.empty()) {
-            const ResourceDef& r = *organics[size_t(random_unit() * double(organics.size())) % organics.size()];
+            const std::string& type = organics[size_t(random_unit() * double(organics.size())) % organics.size()];
+            const struct { std::string name; } r{config_.crafting->type_label(type)};
             const int tier = tier_in("foraging");
             Job j;
             j.kind = JobKind::harvest;
             j.profession = "foraging";
-            j.item = r.id;
+            j.item = type;
             j.needed = double(15 + 10 * tier);
             j.target_name = t.name;
             j.waypoint = t.position;
@@ -4986,17 +4993,30 @@ void GameServer::finish_wreck(Client& client, uint64_t job_id) {
         if (k.kind == JobKind::salvage_site && uint32_t(k.id) == uint32_t(job_id)) j = &k;
     }
     if (j == nullptr || config_.crafting == nullptr) return;
-    // Alloy and electronics, a lot of them: more the harder the wreck (a Wreck Diver's 30% more).
+    // Fasteners, electronics and plates, a lot of them (docs/MATERIALS.md):
+    // more and better the harder the wreck (a Wreck Diver's 30% more).
     double amount = double(gathered_amount(client, "salvaging", 14 + 8 * j->tier));
     if (granted(client, "salvaging", "wreck_diver")) amount *= 1.3;
     std::string summary;
-    bool first = true;
-    for (const ResourceDef& r : config_.crafting->resources()) {
-        if (r.category != ResourceCategory::salvage) continue;
-        const int64_t n = std::max<int64_t>(1, int64_t(std::llround(first ? amount : amount / 2)));
-        add_material(client.materials, r.id, n);
-        summary += std::format("{}{}x {}", summary.empty() ? "" : ", ", n, r.name);
-        first = false;
+    const CraftingBook& book = *config_.crafting;
+    const int quality = std::clamp(300 + 100 * j->tier, 300, 800);
+    const auto give = [&](const ResourceDef* r, double n) {
+        if (r == nullptr) return;
+        const int64_t got = std::max<int64_t>(1, int64_t(std::llround(n)));
+        add_material(client.materials, r->id, got);
+        summary += std::format("{}{}x {}", summary.empty() ? "" : ", ", got, r->name);
+    };
+    if (book.find_component("metal_fasteners") != nullptr) {
+        give(book.find_resource(component_batch_id("metal_fasteners", quality)), amount / 2);
+        give(book.find_resource(component_batch_id("electronics_module", quality)), amount / 4);
+        give(book.find_resource(component_batch_id("armor_plate", quality)), amount / 8);
+    } else {
+        bool first = true;  // (a book without components: the old salvage resources)
+        for (const ResourceDef& r : book.resources()) {
+            if (r.category != ResourceCategory::component) continue;
+            give(&r, first ? amount : amount / 2);
+            first = false;
+        }
     }
     save_materials(client);
     ++client.crafting_rev;
@@ -5146,7 +5166,7 @@ void GameServer::pay_job(Client& client, Job& j) {
         client.last_sync_tick = 0;
     }
     if (j.kind == JobKind::harvest) {
-        add_material(client.materials, j.item, -int64_t(j.needed));  // handed over
+        take_of_type(client, j.item, int64_t(j.needed));  // handed over
         save_materials(client);
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
@@ -5270,10 +5290,7 @@ void GameServer::update_jobs(Client& client) {
             if (j.step == 0) {
                 if (j.progress >= j.needed - 1e-9) set(j, 1, j.progress);
             } else {
-                int64_t held = 0;
-                for (const MaterialStack& m : client.materials) {
-                    if (m.resource_id == j.item) held += m.amount;
-                }
+                const int64_t held = held_of_type(client, j.item);
                 done = held >= int64_t(j.needed) && alive && there;
                 if (there && alive && held < int64_t(j.needed) && tick_ % 150 == client.entity % 150) {
                     notify(client.entity, std::format("{}: you need {} on you", j.quest.title, int(j.needed)));

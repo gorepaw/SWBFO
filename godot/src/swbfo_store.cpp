@@ -780,11 +780,17 @@ godot::Array SwbfoCharacterStore::get_schematics() const {
         d["enhancement_slots"] = int64_t(s.enhancement_slots);
         d["sockets"] = s.sockets;  // gear: rolls augment sockets, takes no modules (docs/AUGMENTS.md)
         d["droid"] = godot::String::utf8(s.droid.c_str());  // a droid's schematic: its chassis
+        // A component's (docs/MATERIALS.md): what it makes, into the vault, OutputCount a craft.
+        d["component"] = godot::String::utf8(s.component.c_str());
+        d["component_name"] = godot::String::utf8(s.component.empty() ? "" : crafting_.type_label(s.component).c_str());
+        d["output_count"] = int64_t(s.output_count);
         godot::Array slots, weights;
         for (const core::SchematicSlot& sl : s.slots) {
             godot::Dictionary sd;
+            // Its type (docs/MATERIALS.md) and what it shows: "steel", "Steel".
+            sd["type"] = godot::String::utf8(sl.type.c_str());
             sd["category"] = godot::String::utf8(std::string(core::resource_category_name(sl.category)).c_str());
-            sd["category_label"] = godot::String::utf8(std::string(core::resource_category_label(sl.category)).c_str());
+            sd["category_label"] = godot::String::utf8(crafting_.type_label(sl.type).c_str());
             sd["amount"] = int64_t(sl.amount);
             slots.push_back(sd);
         }
@@ -807,6 +813,18 @@ godot::Dictionary SwbfoCharacterStore::scan_terrain(const godot::String& categor
     const auto cat = core::resource_category_from_name(to_std(category));
     if (!cat) return {};
     return scan_to_dict(crafting_.scan_terrain(*cat, x, z, radius, int(grid_n)));
+}
+
+godot::PackedStringArray SwbfoCharacterStore::resource_types(const godot::Dictionary& resource) const {
+    // (A resource as get_known_resources has it: its id, class and category.)
+    core::ResourceDef r;
+    r.id = resource.has("id") ? to_std(resource["id"]) : "";
+    r.class_id = resource.has("class_id") ? to_std(resource["class_id"]) : "";
+    r.category = core::resource_category_from_name(resource.has("category") ? to_std(resource["category"]) : "")
+                     .value_or(core::ResourceCategory::mineral);
+    godot::PackedStringArray out;
+    for (const std::string& t : crafting_.resource_types(r)) out.push_back(godot::String::utf8(t.c_str()));
+    return out;
 }
 
 godot::PackedStringArray SwbfoCharacterStore::auto_fill_schematic(const godot::String& schematic_id,
@@ -1495,6 +1513,7 @@ void SwbfoCharacterStore::_bind_methods() {
                          &SwbfoCharacterStore::load_crafting);
     ClassDB::bind_method(D_METHOD("get_resources"), &SwbfoCharacterStore::get_resources);
     ClassDB::bind_method(D_METHOD("get_schematics"), &SwbfoCharacterStore::get_schematics);
+    ClassDB::bind_method(D_METHOD("resource_types", "resource"), &SwbfoCharacterStore::resource_types);
     ClassDB::bind_method(D_METHOD("scan_terrain", "category", "x", "z", "radius", "grid_n"),
                          &SwbfoCharacterStore::scan_terrain, DEFVAL(60.0), DEFVAL(17));
     ClassDB::bind_method(D_METHOD("auto_fill_schematic", "schematic_id", "materials", "mode", "mark", "focus_pct"),

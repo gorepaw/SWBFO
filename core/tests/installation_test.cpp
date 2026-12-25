@@ -373,7 +373,7 @@ void test_session() {
     net::StructureReply r = ask(harvester, A::info);
     net::StructureDetail d = one(r);
     CHECK(d.status == "No spawn chosen" && d.can_manage && d.can_collect && !r.at_network);
-    CHECK(d.choices.size() == 4 && d.choice_concentration.size() == 4);
+    CHECK(d.choices.size() == 12 && d.choice_concentration.size() == 12);  // (a planet's 12 minerals, docs/MATERIALS.md)
     if (d.choices.empty()) return;
     CHECK(std::is_sorted(d.choice_concentration.rbegin(), d.choice_concentration.rend()));
     CHECK(r.resources.size() >= d.choices.size());

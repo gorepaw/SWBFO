@@ -494,7 +494,7 @@ bool GameServer::salvage_owned_item(Client& client, uint64_t item_id, SalvageHau
         const int lv = profession_level(config_.professions, client.professions, "salvaging");
         const double bonus =
             config_.professions ? perk_bonus(*config_.professions, client.professions, "salvaging", "yield") : 0.0;
-        auto yield = book.salvage_yield(*def, lv, bonus);
+        auto yield = book.salvage_yield(*def, lv, bonus, shown_grade(*def, it->grade), config_.planet);
         if (yield.materials.empty()) {
             if (haul == nullptr) notify(client.entity, std::format("There's nothing in {} to salvage.", def->display_name));
             return false;
@@ -511,11 +511,16 @@ bool GameServer::salvage_owned_item(Client& client, uint64_t item_id, SalvageHau
         // Circuit Recovery: weapons, shields and droid parts give electronics too.
         if (salvager("circuit_recovery") &&
             (def->kind == ItemKind::weapon || def->kind == ItemKind::deflector_shield || def->id.find("droid") != std::string::npos)) {
-            const ResourceDef* circuits = nullptr;
+            // (Electronics Modules of the item's quality; the old circuit
+            // resource for a book without components.)
+            const ResourceDef* circuits =
+                book.find_component("electronics_module")
+                    ? book.find_resource(component_batch_id("electronics_module", salvage_quality(shown_grade(*def, it->grade))))
+                    : nullptr;
             for (const ResourceDef& r : book.resources()) {
                 const bool taken = std::any_of(yield.materials.begin(), yield.materials.end(),
                                                [&](const MaterialStack& m) { return m.resource_id == r.id; });
-                if (r.category == ResourceCategory::salvage && !taken) {
+                if (circuits == nullptr && r.category == ResourceCategory::component && !taken) {
                     circuits = &r;
                     break;
                 }
@@ -584,37 +589,86 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     const XpSource xp_from(*this, "gather");
     if (config_.crafting == nullptr) return;
     const CraftingBook& book = *config_.crafting;
-    const ResourceCategory cat = salvage ? ResourceCategory::salvage : ResourceCategory::organic;
     const std::string prof = salvage ? "salvaging" : "foraging";
     const int lv = profession_level(config_.professions, client.professions, prof);
-    std::vector<const ResourceDef*> choices;
-    for (const ResourceDef& r : book.resources()) {
-        if (r.category == cat) choices.push_back(&r);
-    }
-    if (choices.empty()) return;
     const auto forager = [&](std::string_view grant) {
         return !salvage && config_.professions != nullptr &&
                has_grant(*config_.professions, client.professions, "foraging", grant);
     };
+    const Npc* body = find_npc(npc_entity);
+    const bool big = body != nullptr && body->max_health >= big_game_health;
+    const int body_level = fight_level(npc_entity);
     int64_t qty = gathered_amount(client, prof, std::max<int64_t>(3, 4 + lv / 12));
     // A Forager's Big Game: twice from a big creature.
-    if (forager("big_game")) {
-        if (const Npc* n = find_npc(npc_entity); n != nullptr && n->max_health >= big_game_health) qty *= 2;
-    }
-    // Full Carcass: hide, meat and bone, half as much of each; else the one the body gives.
+    if (forager("big_game") && big) qty *= 2;
+    // What it gives (docs/MATERIALS.md). (The old static ones, for a book
+    // without classes or components: a test's.)
     std::vector<std::pair<const ResourceDef*, int64_t>> got;
-    if (forager("full_carcass")) {
-        for (const ResourceDef* r : choices) got.emplace_back(r, std::max<int64_t>(1, qty / 2));
+    const auto old_static = [&](ResourceCategory cat) {
+        std::vector<const ResourceDef*> choices;
+        for (const ResourceDef& r : book.resources()) {
+            if (r.category == cat) choices.push_back(&r);
+        }
+        return choices;
+    };
+    if (salvage) {
+        // A droid: Electronics Modules and Metal Fasteners, a big one a
+        // Blaster Power Handler too, their quality its level's.
+        const int quality = std::clamp(200 + 8 * body_level, 200, 900);
+        const auto batch = [&](std::string_view component) {
+            return book.find_component(component) ? book.find_resource(component_batch_id(component, quality)) : nullptr;
+        };
+        const ResourceDef* electronics = batch("electronics_module");
+        const ResourceDef* fasteners = batch("metal_fasteners");
+        if (electronics != nullptr && fasteners != nullptr) {
+            const int64_t modules = std::max<int64_t>(1, qty / 3);
+            got.emplace_back(electronics, modules);
+            got.emplace_back(fasteners, std::max<int64_t>(1, qty - modules));
+            if (const ResourceDef* handler = batch("blaster_power_handler"); handler != nullptr && big) {
+                got.emplace_back(handler, 1);
+            }
+        } else if (const auto choices = old_static(ResourceCategory::component); !choices.empty()) {
+            got.emplace_back(choices[size_t(npc_entity) % choices.size()], qty);
+        }
     } else {
-        got.emplace_back(choices[size_t(npc_entity) % choices.size()], qty);
+        // A creature: its meat, hide or bone (weighted by how much of each
+        // Galaxies gave), this planet's class of it; Full Carcass all of
+        // them, half as much of each.
+        std::vector<BodyResource> parts = npc_body ? npc_body(npc_entity) : std::vector<BodyResource>{};
+        if (parts.empty()) parts = {{"meat_wild", 40}, {"hide_leathery", 30}, {"bone_mammal", 25}};
+        std::vector<std::pair<const ResourceDef*, int>> found;
+        for (const BodyResource& p : parts) {
+            if (const ResourceDef* r = book.creature_resource(p.type, config_.planet)) found.emplace_back(r, p.amount);
+        }
+        if (found.empty()) {
+            const auto choices = old_static(ResourceCategory::organic);
+            for (const ResourceDef* r : choices) found.emplace_back(r, 1);
+        }
+        if (found.empty()) return;
+        if (forager("full_carcass")) {
+            for (const auto& [r, w] : found) got.emplace_back(r, std::max<int64_t>(1, qty / 2));
+        } else {
+            // (One body, one roll: the same every time it's asked.)
+            int total = 0;
+            for (const auto& [r, w] : found) total += std::max(1, w);
+            int roll = int((uint64_t(npc_entity) * 2654435761ull >> 8) % uint64_t(std::max(1, total)));
+            for (const auto& [r, w] : found) {
+                if ((roll -= std::max(1, w)) < 0) {
+                    got.emplace_back(r, qty);
+                    break;
+                }
+            }
+        }
     }
+    if (got.empty()) return;
     std::string summary;
     for (const auto& [r, n] : got) {
         add_material(client.materials, r->id, n);
         summary += std::format("{}{}x {}", summary.empty() ? "" : ", ", n, r->name);
-        // An artisan terminal's harvest mission: this resource, harvested since it was taken.
+        // An artisan terminal's harvest mission: its type, harvested since it was taken.
         for (Job& j : client.jobs) {
-            if (j.kind == JobKind::harvest && j.step == 0 && j.item == r->id && j.progress < j.needed && job_here(j)) {
+            if (j.kind == JobKind::harvest && j.step == 0 && book.resource_has_type(*r, book.stands_for(j.item)) &&
+                j.progress < j.needed && job_here(j)) {
                 j.progress = std::min(j.needed, j.progress + double(n));
                 ++client.quest_rev;  // (its count in the log)
                 client.quest_sync_tick = 0;
@@ -627,13 +681,47 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     // 60 + 15% of its kill experience, the level gap at its level, so a
     // higher creature's body teaches more (docs/XP_BALANCE.md, Foraging and
     // Salvaging; a flat 112 until 2026-12-22).
-    const int body_level = fight_level(npc_entity);
     int64_t kill = npc_kill_xp ? npc_kill_xp(npc_entity) : 0;
     if (kill <= 0) kill = level_unit_xp(std::max(1, body_level));
     earn_profession_xp(client, prof, 60 + kill * 15 / 100, false, body_level);
     notify(client.entity, std::format("{} {} from {}", salvage ? "Salvaged" : "Harvested", summary, name));
     if (salvage) salvage_treasure(client);
     quest_event(client, "harvest", salvage ? "salvage,corpse,salvaging" : "organic,corpse,foraging");
+}
+
+int64_t GameServer::held_of_type(const Client& client, const std::string& type) const {
+    if (config_.crafting == nullptr) return material_amount(client.materials, type);
+    const CraftingBook& book = *config_.crafting;
+    const std::string want = book.stands_for(type);
+    int64_t held = 0;
+    for (const MaterialStack& m : client.materials) {
+        const ResourceDef* r = book.find_resource(m.resource_id);
+        if (m.resource_id == type || (r != nullptr && book.resource_has_type(*r, want))) held += m.amount;
+    }
+    return held;
+}
+
+void GameServer::take_of_type(Client& client, const std::string& type, int64_t amount) {
+    if (config_.crafting == nullptr) {
+        add_material(client.materials, type, -amount);
+        return;
+    }
+    const CraftingBook& book = *config_.crafting;
+    const std::string want = book.stands_for(type);
+    std::vector<std::pair<int, std::string>> stacks;  // (quality, id)
+    for (const MaterialStack& m : client.materials) {
+        const ResourceDef* r = book.find_resource(m.resource_id);
+        if (m.amount > 0 && (m.resource_id == type || (r != nullptr && book.resource_has_type(*r, want)))) {
+            stacks.emplace_back(r ? r->stats[size_t(ResourceStat::quality)] : 0, m.resource_id);
+        }
+    }
+    std::sort(stacks.begin(), stacks.end());
+    for (const auto& [q, id] : stacks) {
+        if (amount <= 0) break;
+        const int64_t take = std::min(amount, material_amount(client.materials, id));
+        add_material(client.materials, id, -take);
+        amount -= take;
+    }
 }
 
 void GameServer::finish_corpse_harvest(Client& client, uint32_t corpse, bool salvage) {
@@ -999,6 +1087,11 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             craft_droid(client, *sch, *plan, req);
             return;
         }
+        // A component: into the vault, no item (docs/MATERIALS.md).
+        if (!sch->component.empty()) {
+            craft_component(client, *sch, *plan, req);
+            return;
+        }
         const ItemDef* out_def = plan->out_def;
         const std::string& output_id = plan->output_id;
         const int mark = plan->mark;
@@ -1225,7 +1318,7 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
     }
     for (size_t i = 0; i < sch->slots.size(); ++i) {
         const ResourceDef* r = book.find_resource(resources[i]);
-        if (r == nullptr || r->category != sch->slots[i].category) {
+        if (r == nullptr || !book.resource_has_type(*r, sch->slots[i].type)) {
             why = "Invalid material for schematic slot.";
             return std::nullopt;
         }
@@ -1316,6 +1409,36 @@ CraftPreview GameServer::craft_odds(const SchematicDef& schematic, const CraftPl
     // (Gear's Exceptional stays its own roll: Shield Specialist lifts the rest.)
     if (plan.raise != 0) preview.odds = raise_grade_odds(preview.odds, plan.raise, schematic.sockets);
     return preview;
+}
+
+void GameServer::craft_component(Client& client, const SchematicDef& schematic, const CraftPlan& plan,
+                                 const net::CraftRequest& req) {
+    const CraftingBook& book = *config_.crafting;
+    const int batch = std::clamp<int>(req.batch_count, 1, 10);
+    std::map<std::string, int64_t> needed;
+    for (const auto& [rid, amt] : plan.materials) needed[rid] = amt * batch;
+    for (const auto& [rid, amt] : needed) {
+        if (material_amount(client.materials, rid) < amt) {
+            notify(client.entity, "Not enough materials in Material Vault.");
+            return;
+        }
+    }
+    for (const auto& [rid, amt] : needed) add_material(client.materials, rid, -amt);
+    // Its quality: its materials', as the schematic weighs their stats.
+    const CraftPreview preview = book.preview_craft(schematic, req.resource_ids, 0, plan.level, 0);
+    const int quality = int(std::lround(preview.material_score * 1000.0));
+    const std::string batch_id = component_batch_id(schematic.component, quality);
+    const int64_t count = int64_t(std::max(1, schematic.output_count)) * batch;
+    add_material(client.materials, batch_id, count);
+    save_materials(client);
+    ++client.crafting_rev;
+    client.crafting_sync_tick = 0;
+    earn_profession_xp(client, schematic.profession, schematic.base_xp * batch, false, schematic.required_level);
+    quest_event(client, "craft", schematic.profession + "," + schematic.component + ",component");
+    show_action(client, "craft", 0, client.state.position);
+    const ComponentDef* c = book.find_component(schematic.component);
+    notify(client.entity, std::format("Crafted {}x {} (quality {})", count, c ? c->name : schematic.name,
+                                      component_batch_quality(batch_id)));
 }
 
 void GameServer::fit_augment(Client& client, uint64_t item_id, uint64_t augment_id, int socket) {

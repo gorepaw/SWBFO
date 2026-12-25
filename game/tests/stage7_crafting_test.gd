@@ -50,9 +50,15 @@ func _initialize() -> void:
 	assert(not scan.is_empty() and str(scan.get("resource_id", "")) != "", "scan_terrain failed: %s" % scan)
 	assert((scan.get("grid", PackedFloat32Array()) as PackedFloat32Array).size() == 17 * 17)
 
-	var vault := [{"resource_id": "min_tatooine_durasteel", "amount": 25}, {"resource_id": "gas_inert_argon", "amount": 25}]
+	# A D-18: 3 metal, 1 reactive gas, a power handler and a barrel (docs/MATERIALS.md);
+	# components are batches by quality, cmp_<id>_q<quality>.
+	var vault := [{"resource_id": "min_tatooine_durasteel", "amount": 25}, {"resource_id": "gas_inert_argon", "amount": 25},
+			{"resource_id": "gas_tibanna_pocket", "amount": 25}, {"resource_id": "cmp_blaster_power_handler_q500", "amount": 25},
+			{"resource_id": "cmp_blaster_barrel_q500", "amount": 25}]
 	var filled: PackedStringArray = store.auto_fill_schematic("sch_wp_pistol_d18", vault, "best_stat")
-	assert(filled.size() == 2 and filled[0] == "min_tatooine_durasteel" and filled[1] == "gas_inert_argon", "auto_fill: %s" % [filled])
+	assert(filled.size() == 4 and filled[0] == "min_tatooine_durasteel" and filled[1] == "gas_tibanna_pocket"
+			and filled[2] == "cmp_blaster_power_handler_q500" and filled[3] == "cmp_blaster_barrel_q500", "auto_fill: %s" % [filled])
+	assert("gas_reactive" in store.resource_types({"id": "gas_tibanna_pocket", "category": "gas"}), "tibanna is a reactive gas")
 	var prev: Dictionary = store.preview_craft("sch_wp_pistol_d18", filled, 1, 20, 70)
 	assert(float(prev.get("material_score", 0.0)) > 0.0, "preview: %s" % prev)
 	var odds_sum := 0.0
@@ -83,8 +89,8 @@ func _initialize() -> void:
 			bone = s
 	assert(str(bone.get("group", "")) == "Medium Armor" and bool(bone.get("marks", false)), "bone: %s" % bone)
 	assert(store.auto_fill_schematic("sch_wp_pistol_d18", vault, "best_stat", 10)[0] != "", "Mk X fits 25 durasteel")
-	assert(store.auto_fill_schematic("sch_wp_pistol_d18", [{"resource_id": "min_tatooine_durasteel", "amount": 5},
-			{"resource_id": "gas_inert_argon", "amount": 5}], "best_stat", 2)[0] == "", "Mk II takes 6 durasteel")
+	assert(store.auto_fill_schematic("sch_wp_pistol_d18", [{"resource_id": "min_tatooine_durasteel", "amount": 4},
+			{"resource_id": "gas_tibanna_pocket", "amount": 5}], "best_stat", 2)[0] == "", "Mk II takes 5 metal")
 	_screen._on_click("group:+1", Vector2.ZERO)
 	assert(_screen._group != "" and not _screen._filtered_schematics().is_empty(), "group picker")
 	_screen.inventory = [{"id": 7, "def_id": "cloth_shirt_s04", "grade": 1, "color_json": "{\"dye\":\"index_color_1=5\"}"}]

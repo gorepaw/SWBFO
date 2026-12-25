@@ -1680,7 +1680,7 @@ struct StructureDetail {
     friend bool operator==(const StructureDetail&, const StructureDetail&) = default;
 };
 inline constexpr size_t max_hopper_entries = 32;
-inline constexpr size_t max_structure_choices = 8;
+inline constexpr size_t max_structure_choices = 16;  // (a planet keeps 12 minerals: docs/MATERIALS.md)
 inline constexpr size_t max_factory_outputs = 16;
 inline constexpr size_t max_factory_modules = 4;
 inline constexpr size_t max_city_citizen_names = 100;

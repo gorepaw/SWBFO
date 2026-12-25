@@ -101,6 +101,9 @@ LABELS.update({"Job": "Job", "Handler": "Handler profession", "Tactical": "Can g
                "Pulse": "Healing a pulse", "PulseV": "Healing a pulse at Mk V", "PulseX": "Healing a pulse at Mk X",
                "Fits": "Fits", "Theme": "Theme", "Effects": "Effects", "Automatic": "Acts on its own", "Mk": "Mk",
                "MkName": "Mk"})
+# creatures' remains (docs/MATERIALS.md: a resource-tree type each, and how much of it)
+LABELS.update({"Meat": "Meat", "MeatAmount": "Meat harvested", "Hide": "Hide", "HideAmount": "Hide harvested",
+               "Bone": "Bone", "BoneAmount": "Bone harvested"})
 # armor stats (swbfo_wiki_export, worn alone, Standard grade, Mk 0)
 LABELS.update({"StopsAny": "Stops any damage", "HealthBonus": "Health bonus", "RunSpeedChange": "Run speed",
                "SprintChange": "Sprint speed", "StaminaChange": "Stamina regen"})

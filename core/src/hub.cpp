@@ -1449,6 +1449,9 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.npc_kill_xp = [this](uint32_t npc_entity) -> int64_t {
         return population_ ? population_->xp_for(npc_entity) : 0;
     };
+    server_.npc_body = [this](uint32_t npc_entity) {
+        return population_ ? population_->body_of(npc_entity) : std::vector<BodyResource>{};
+    };
     server_.on_npc_killed = [this](uint32_t npc_entity, uint32_t killer_entity) {
         if (!population_ || killer_entity == 0) return;
         if (server_.escortee(npc_entity)) return;  // a quest escort's person: nothing to loot or earn

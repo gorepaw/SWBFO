@@ -45,7 +45,7 @@ void test_crafting_book() {
     CHECK(book.resources().size() == 16);
     CHECK(book.schematics().size() > 300);  // the hand-written ones, and the families' (test_families)
     // Standard rounds are needed again (bug report 189): any licensed
-    // Weaponsmith makes 200 from 2 gas and 1 mineral, no blueprint.
+    // Weaponsmith makes 200 from 2 reactive gas and 1 metal, no blueprint.
     const SchematicDef* std_ammo_sch = book.find_schematic("sch_ammo_tibanna_standard");
     CHECK(std_ammo_sch != nullptr && std_ammo_sch->output_count == 200 && std_ammo_sch->output_item == "ammo_tibanna_standard" &&
           std_ammo_sch->profession == "weaponsmith" && std_ammo_sch->required_level == 1 && !std_ammo_sch->blueprint &&
@@ -64,35 +64,49 @@ void test_crafting_book() {
 
     const SchematicDef* pistol = book.find_schematic("sch_wp_pistol_d18");
     CHECK(pistol != nullptr);
+    // (Its slots by type, docs/MATERIALS.md: metal, reactive gas, a power
+    // handler and a barrel. The old Recharged Power Cell fills the handler's.)
+    CHECK(pistol != nullptr && pistol->slots.size() == 4 && pistol->slots[0].type == "metal" &&
+          pistol->slots[1].type == "gas_reactive" && pistol->slots[2].type == "blaster_power_handler" &&
+          pistol->slots[3].type == "blaster_barrel" && pistol->slots[3].category == ResourceCategory::component);
     std::vector<MaterialStack> vault;
     for (const ResourceDef& r : book.resources()) {
         add_material(vault, r.id, 50);
     }
+    add_material(vault, "cmp_blaster_barrel_q500", 50);
     const auto best_q = book.auto_fill(*pistol, vault, AutoFillMode::best_quality);
     const auto best_s = book.auto_fill(*pistol, vault, AutoFillMode::best_stat);
     const auto cheap = book.auto_fill(*pistol, vault, AutoFillMode::cheapest);
-    CHECK(best_q.size() == 2 && !best_q[0].empty() && !best_q[1].empty());
-    CHECK(best_s.size() == 2 && !best_s[0].empty() && !best_s[1].empty());
-    CHECK(cheap.size() == 2 && !cheap[0].empty() && !cheap[1].empty());
+    for (const auto* got : {&best_q, &best_s, &cheap}) {
+        CHECK(got->size() == 4 && std::none_of(got->begin(), got->end(), [](const std::string& s) { return s.empty(); }));
+        CHECK(got->size() == 4 && (*got)[1] == "gas_tibanna_pocket" && (*got)[2] == "salv_power_cell" &&
+              (*got)[3] == "cmp_blaster_barrel_q500");
+    }
     {
-        // What extraction gives is a class's material (gas_inert_culsion, not
-        // resources.ini's): auto-fill takes it, here into a sniper rifle's gas
-        // slot, where a static gas too little for it is passed over.
+        // What extraction gives is a class's material (gas_reactive_eleton,
+        // not resources.ini's): auto-fill takes it, here into a sniper rifle's
+        // reactive gas slot, where a static one too little for it is passed
+        // over, and an inert gas never fits.
         const SchematicDef* sniper = book.find_schematic("sch_wp_rifle_dlt20a");
-        CHECK(sniper != nullptr && sniper->slots.size() == 3);
-        CHECK(sniper->slots[1].category == ResourceCategory::gas);
+        CHECK(sniper != nullptr && sniper->slots.size() == 6);
+        CHECK(sniper->slots[2].type == "gas_reactive" && sniper->slots[2].category == ResourceCategory::gas);
         std::vector<MaterialStack> mine;
         add_material(mine, "min_tatooine_durasteel", 21);
-        add_material(mine, "gas_inert_argon", 2);
-        add_material(mine, "gas_inert_culsion", 31);
-        add_material(mine, "salv_electronics", 20);
+        add_material(mine, "crystalline_byrothsis", 9);
+        add_material(mine, "gas_tibanna_pocket", 1);
+        add_material(mine, "gas_inert_culsion", 90);
+        add_material(mine, "gas_reactive_eleton", 31);
+        add_material(mine, "cmp_blaster_power_handler_q650", 5);
+        add_material(mine, "cmp_blaster_barrel_q500", 5);
+        add_material(mine, "cmp_weapon_stock_q300", 5);
         for (const AutoFillMode m : {AutoFillMode::best_quality, AutoFillMode::best_stat, AutoFillMode::cheapest}) {
             const auto got = book.auto_fill(*sniper, mine, m);
-            CHECK(got.size() == 3 && got[0] == "min_tatooine_durasteel" && got[1] == "gas_inert_culsion" &&
-                  got[2] == "salv_electronics");
+            CHECK(got.size() == 6 && got[0] == "min_tatooine_durasteel" && got[1] == "crystalline_byrothsis" &&
+                  got[2] == "gas_reactive_eleton" && got[3] == "cmp_blaster_power_handler_q650" &&
+                  got[4] == "cmp_blaster_barrel_q500" && got[5] == "cmp_weapon_stock_q300");
         }
-        const ResourceDef* culsion = book.find_resource("gas_inert_culsion");
-        CHECK(culsion != nullptr && culsion->category == ResourceCategory::gas);
+        const ResourceDef* eleton = book.find_resource("gas_reactive_eleton");
+        CHECK(eleton != nullptr && eleton->category == ResourceCategory::gas);
     }
 
     const CraftPreview preview = book.preview_craft(*pistol, best_s, 1, 25, 65);
@@ -315,25 +329,35 @@ void test_server_client_crafting_loopback() {
             if (r && r->category == ResourceCategory::gas && st.amount >= 6) gas_id = r->id;
         }
         CHECK(!min_id.empty() && !gas_id.empty());
+        // A D-18 takes metal, reactive gas and two components (docs/MATERIALS.md),
+        // which a spawn may not be: the vault's given them.
+        CHECK(server.give_materials_here(client.character_id(),
+                                         {{"min_tatooine_durasteel", 30}, {"gas_tibanna_pocket", 10},
+                                          {component_batch_id("blaster_power_handler", 500), 10},
+                                          {component_batch_id("blaster_barrel", 500), 10}}));
+        run(0.3);
+        const std::vector<std::string> d18_fill{"min_tatooine_durasteel", "gas_tibanna_pocket",
+                                                component_batch_id("blaster_power_handler", 500),
+                                                component_batch_id("blaster_barrel", 500)};
 
         // Save and verify a RecipePreset.
-        client.save_recipe_preset("D-18 Batch", "sch_wp_pistol_d18", {min_id, gas_id}, {}, 70);
+        client.save_recipe_preset("D-18 Batch", "sch_wp_pistol_d18", d18_fill, {}, 70);
         run(0.3);
         CHECK(client.crafting().presets.size() == 1);
         CHECK(client.crafting().presets[0].name == "D-18 Batch");
 
         // A pistol isn't made at an Armor & Clothing station...
         const size_t inv_before = client.items().size();
-        client.craft_item("sch_wp_pistol_d18", {min_id, gas_id}, {}, 0, 3);
+        client.craft_item("sch_wp_pistol_d18", d18_fill, {}, 0, 3);
         run(0.4);
         CHECK(client.items().size() == inv_before);
         // ...but at a Weapon & Droid one: 3x D-18 Blaster Pistols (one to salvage).
         // Full focus would take 10x the materials, more than the vault holds.
         server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {3, 0, 3}, 4.0, "weapon"}});
-        client.craft_item("sch_wp_pistol_d18", {min_id, gas_id}, {}, 100, 3);
+        client.craft_item("sch_wp_pistol_d18", d18_fill, {}, 100, 3);
         run(0.4);
         CHECK(client.items().size() == inv_before);
-        client.craft_item("sch_wp_pistol_d18", {min_id, gas_id}, {}, 0, 3);
+        client.craft_item("sch_wp_pistol_d18", d18_fill, {}, 0, 3);
         run(0.4);
         CHECK(client.items().size() == inv_before + 3);
         CHECK(profession_xp(client.professions().professions, "weaponsmith") >= 225);  // 3 x BaseXP 75, at least
@@ -431,7 +455,9 @@ void test_families() {
     CHECK(chest && gloves && chest->group == "Medium Armor" && chest->profession == "armorsmith");
     // (Gear rolls augment sockets and takes no modules: docs/AUGMENTS.md.)
     CHECK(chest->required_level == 1 && chest->enhancement_slots == 0 && chest->sockets && chest->marks);
-    CHECK(chest->slots.size() == 3 && chest->slots[0].amount == 7 && gloves->slots[0].amount == 2);
+    // (Bone's own recipe, docs/MATERIALS.md: bone, hide, metal, polymer, bone segments, a panel, a kinetic layer.)
+    CHECK(chest->slots.size() == 7 && chest->slots[0].type == "bone" && chest->slots[0].amount == 6);
+    CHECK(chest->slots[4].type == "bone_segment" && gloves->slots[0].amount >= 1 && gloves->slots[0].amount < 6);
     const SchematicDef* shirt = book.find_schematic("sch_cloth_shirt_s04");
     CHECK(shirt && shirt->group == "Shirts" && shirt->profession == "tailor" && !shirt->marks && !shirt->sockets);
     CHECK(book.find_schematic("sch_cloth_shirt_tunic")->enhancement_slots == 1);  // (a Stim Additive's, for its grade)
@@ -456,7 +482,7 @@ void test_families() {
     std::vector<MaterialStack> some;
     for (const ResourceDef& r : book.resources()) add_material(some, r.id, 5);
     CHECK(!book.auto_fill(*d18, some, AutoFillMode::best_stat, 0)[0].empty());
-    CHECK(book.auto_fill(*d18, some, AutoFillMode::best_stat, 2)[0].empty());  // 6 mineral a pistol at Mk II
+    CHECK(book.auto_fill(*d18, some, AutoFillMode::best_stat, max_mark)[0].empty());  // 3 metal a pistol, x3.6 at Mk X
 
     // Dyes: a model's customization values.
     CHECK(dye_values_ok("") && dye_values_ok("index_color_1=12") && dye_values_ok("index_color_1=0&/shared_owner/x=255"));
@@ -923,7 +949,7 @@ void test_modules() {
 
     // Armor: a quarter of the piece's typed resistance moves to the module's
     // spread; the class budget stays whole.
-    const ItemDef& padded = *catalog.find("armor_padded_chest");  // ballistic and explosive, half each
+    const ItemDef& padded = *catalog.find("armor_katarn_chest");  // laser and explosive, half each
     const auto typed = [](const ItemDef& d, Stat stat) {
         double sum = 0;
         for (const StatModifier& m : d.modifiers) {
@@ -936,7 +962,7 @@ void test_modules() {
         for (size_t t = size_t(Stat::mitigation_ballistic); t <= size_t(Stat::mitigation_melee); ++t) sum += typed(d, Stat(t));
         return sum;
     };
-    ItemInstance plated{2, 1, "armor_padded_chest"};
+    ItemInstance plated{2, 1, "armor_katarn_chest"};
     plated.color_json = with_item_json_field("{}", "mods", "mod_armor_plating");
     const ItemDef padded_plated = catalog.tuned(padded, plated);
     CHECK(std::abs(typed_total(padded_plated) - typed_total(padded)) < 1e-9);
@@ -1003,6 +1029,8 @@ void test_marks_modules_and_dyes() {
         std::vector<MaterialStack> vault;
         for (const ResourceDef& r : crafting.resources()) vault.push_back({r.id, 200});
         vault.push_back({"gas_inert_culsion", 31});  // (a class's material: what extraction gives)
+        // (And each component's batch at quality 500: a pistol takes a barrel.)
+        for (const ComponentDef& c : crafting.components()) vault.push_back({component_batch_id(c.id, 500), 200});
         store.save_materials(smith.id, vault);
         const ItemInstance barrel = store.grant_item({0, smith.id, "mod_precision_barrel"});
         const ItemInstance plating = store.grant_item({0, smith.id, "mod_armor_plating"});
@@ -1458,40 +1486,62 @@ void test_salvage_yields() {
         CHECK(d != nullptr);
         return d != nullptr ? book.salvage_yield(*d, level) : CraftingBook::SalvageResult{};
     };
-    const auto just = [&](std::string_view id, std::string_view resource, int64_t amount, int level = 1) {
+    // One stack, of that type (a creature resource class or a component batch).
+    const auto just = [&](std::string_view id, std::string_view type, int64_t amount, int level = 1) {
         const auto y = yield(id, level);
         CHECK(y.materials.size() == 1);
         if (y.materials.size() != 1) return;
-        if (y.materials[0].resource_id != resource || y.materials[0].amount != amount) {
+        const ResourceDef* r = book.find_resource(y.materials[0].resource_id);
+        const bool ok = r != nullptr && book.resource_has_type(*r, type) && y.materials[0].amount == amount;
+        if (!ok) {
             std::printf("  %s -> %lldx %s (expected %lldx %s)\n", std::string(id).c_str(),
                         static_cast<long long>(y.materials[0].amount), y.materials[0].resource_id.c_str(),
-                        static_cast<long long>(amount), std::string(resource).c_str());
+                        static_cast<long long>(amount), std::string(type).c_str());
         }
-        CHECK(y.materials[0].resource_id == resource && y.materials[0].amount == amount);
+        CHECK(ok);
     };
-    // Creature parts: 1, of what they are, whatever the id says.
-    just("junk_bantha_fur", "org_tatooine_hide", 1);
-    just("junk_eopie_meat", "org_tatooine_hide", 1);  // "Tough Eopie Hide"
-    just("junk_ronto_bone", "org_creature_bone", 1);
-    just("junk_krayt_scale", "org_tatooine_hide", 1);
-    just("junk_thune_haunch", "org_desert_meat", 1);
-    just("junk_womp_rat_hide", "org_tatooine_hide", 1, 50);
-    just("junk_womp_rat_hide", "org_tatooine_hide", 2, 100);  // a master's x1.75
-    // Scrap: alloy and circuits; paper, nothing.
-    just("junk_broken_blaster", "salv_refined_alloy", 2);
-    just("junk_corsec_insignia", "salv_refined_alloy", 1);
-    just("junk_damaged_datapad", "salv_electronics", 1);
-    just("junk_meatlump_scrap", "salv_refined_alloy", 1);
+    // Creature parts: 1 of a creature resource, of what they are, whatever the id says.
+    just("junk_bantha_fur", "hide_wooly", 1);
+    just("junk_eopie_meat", "hide_leathery", 1);  // "Tough Eopie Hide"
+    just("junk_ronto_bone", "bone_mammal", 1);
+    just("junk_krayt_scale", "hide_scaley", 1);
+    just("junk_thune_haunch", "meat_wild", 1);
+    just("junk_womp_rat_hide", "hide_leathery", 1, 50);
+    just("junk_womp_rat_hide", "hide_leathery", 2, 100);  // a master's x1.75
+    // Scrap: fasteners and electronics modules (docs/MATERIALS.md); paper, nothing.
+    just("junk_broken_blaster", "metal_fasteners", 2);
+    just("junk_corsec_insignia", "metal_fasteners", 1);
+    just("junk_damaged_datapad", "electronics_module", 1);
+    just("junk_meatlump_scrap", "metal_fasteners", 1);
     CHECK(yield("junk_dissident_leaflet").materials.empty());
+    // Junk comes back at quality 300; graded gear at its grade's.
+    CHECK(yield("junk_broken_blaster").materials[0].resource_id == component_batch_id("metal_fasteners", 300));
     // Food: a little meat, never durasteel.
-    just("supply_field_rations", "org_desert_meat", 1);
-    just("supply_bantha_steak", "org_desert_meat", 2);
+    just("supply_field_rations", "meat_wild", 1);
+    just("supply_bantha_steak", "meat_wild", 2);
     CHECK(yield("supply_spiced_tea").materials.empty());
     CHECK(yield("doc_antidote").materials.empty());
     CHECK(yield("rescue_beacon").materials.empty() && yield("rescue_beacon").xp == 0);
     CHECK(!salvageable(*catalog.find("rescue_beacon")));
-    // Gear: alloy by size, under what crafting it takes.
-    just("wp_pistol_d18", "salv_refined_alloy", 2);
+    // Gear: the components it's built from (component recovery), at its grade.
+    {
+        const ItemDef* d18 = catalog.find("wp_pistol_d18");
+        const auto y = book.salvage_yield(*d18, 1, 0.0, ItemGrade::fine);
+        CHECK(y.materials.size() == 2);
+        CHECK(y.materials.size() == 2 && y.materials[0].resource_id == component_batch_id("blaster_power_handler", 650) &&
+              y.materials[1].resource_id == component_batch_id("metal_fasteners", 650));
+        const auto rifle = yield("wp_rifle_e11");
+        CHECK(rifle.materials.size() == 2 && rifle.materials[0].resource_id == component_batch_id("blaster_barrel", 500));  // (a carbine)
+        // Armor gives back its set's material: chitin shell segments, bone segments.
+        const auto chitin = yield("armor_chitin_chest");
+        CHECK(!chitin.materials.empty() && chitin.materials[0].resource_id == component_batch_id("shell_segment", 500));
+        const auto bone = yield("armor_bone_chest");
+        CHECK(!bone.materials.empty() && bone.materials[0].resource_id == component_batch_id("bone_segment", 500));
+        // A creature part comes from the planet it's salvaged on, when that planet has one.
+        const auto here = book.salvage_yield(*catalog.find("junk_womp_rat_hide"), 1, 0.0, std::nullopt, "tatooine");
+        const ResourceDef* hide = here.materials.empty() ? nullptr : book.find_resource(here.materials[0].resource_id);
+        CHECK(hide != nullptr && hide->id.ends_with("_tatooine"));
+    }
     // Every junk item: at most 2 of one thing at level 1, an organic one for
     // a creature's part; no blueprint has anything in it.
     for (const ItemDef& d : catalog.all()) {
@@ -1501,6 +1551,128 @@ void test_salvage_yields() {
         CHECK(y.materials.size() <= 1);
         for (const MaterialStack& m : y.materials) CHECK(m.amount >= 1 && m.amount <= 2);
     }
+}
+
+// Materials (docs/MATERIALS.md): recipe slots name Galaxies resource-tree
+// types; every type a recipe names can be had (a spawned type every planet
+// keeps, a creature's meat, hide or bone, or a crafted component); each armor
+// set has its own recipe; components are made at a workbench in batches whose
+// quality is their materials'.
+void test_materials() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    CraftingBook book;
+    book.load_resources(root / "game" / "crafting" / "resources.ini");
+    book.load_schematics(root / "game" / "crafting" / "schematics.ini");
+
+    // Types and their categories: radioactive is energy, not mineral; a
+    // category's name is a type too; hide is organic.
+    CHECK(book.type_category("radioactive") == ResourceCategory::energy);
+    CHECK(book.type_category("steel") == ResourceCategory::mineral);
+    CHECK(book.type_category("mineral") == ResourceCategory::mineral);
+    CHECK(book.type_category("hide") == ResourceCategory::organic);
+    CHECK(book.type_category("metal_fasteners") == ResourceCategory::component);
+    CHECK(!book.type_category("no_such_type").has_value() && !book.known_type("no_such_type"));
+    CHECK(!book.type_label("gas_reactive").empty() && book.type_label("metal_fasteners") == "Metal Fasteners");
+    // Batches: quality in steps of 50, read back from the id.
+    CHECK(component_batch_id("metal_fasteners", 512) == "cmp_metal_fasteners_q500");
+    CHECK(component_batch_id("metal_fasteners", 530) == "cmp_metal_fasteners_q550");
+    CHECK(component_of_batch("cmp_metal_fasteners_q550") == "metal_fasteners" &&
+          component_batch_quality("cmp_metal_fasteners_q550") == 550);
+    const ResourceDef* batch = book.find_resource("cmp_blaster_barrel_q650");
+    CHECK(batch != nullptr && batch->category == ResourceCategory::component && book.resource_has_type(*batch, "blaster_barrel"));
+    CHECK(batch != nullptr && !book.resource_has_type(*batch, "metal_fasteners"));
+    CHECK(book.components().size() == 18);
+    // A slot of an unknown type is refused at load.
+    bool threw = false;
+    try {
+        CraftingBook bad;
+        bad.load_resources(root / "game" / "crafting" / "resources.ini");
+        bad.parse_schematics(Ini::parse("[schematic]\nId = sch_bad\nName = Bad\nOutput = wp_pistol_d18\nSlot = unobtainium 2\n"),
+                             "test", &catalog);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+
+    // Every slot's type can be had. Creatures' kinds from the spawn files.
+    std::set<std::string> creature;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(root / "game" / "hubs")) {
+        if (!e.is_regular_file() || e.path().extension() != ".ini") continue;
+        std::ifstream in(e.path());
+        std::string line;
+        while (std::getline(in, line)) {
+            for (const char* key : {"Meat = ", "Hide = ", "Bone = "}) {
+                if (line.starts_with(key)) creature.insert(line.substr(std::string_view(key).size()));
+            }
+        }
+    }
+    CHECK(creature.count("hide_wooly") && creature.count("meat_carnivore") && creature.count("bone_avian"));
+    const SpawnRules& rules = book.spawn_rules();
+    const auto obtainable = [&](const std::string& type) {
+        const auto cat = book.type_category(type);
+        if (!cat) return false;
+        if (*cat == ResourceCategory::component) return book.find_component(type) != nullptr;
+        if (*cat == ResourceCategory::organic) {
+            for (const std::string& kind : creature) {
+                const ResourceDef* r = book.creature_resource(kind, "");
+                if (r != nullptr && book.resource_has_type(*r, type)) return true;
+            }
+            return false;
+        }
+        if (type == resource_category_name(*cat)) return rules.counts[size_t(*cat)] > 0;
+        // A type every planet keeps: an ensured type, or one under which an
+        // ensured type's every class falls.
+        for (const std::string& e : rules.ensure) {
+            bool all = false, any = false;
+            for (const ResourceClass& k : book.resource_classes()) {
+                if (k.id != e && std::find(k.types.begin(), k.types.end(), e) == k.types.end()) continue;
+                any = true;
+                all = k.id == type || std::find(k.types.begin(), k.types.end(), type) != k.types.end();
+                if (!all) break;
+            }
+            if (any && all) return true;
+        }
+        return false;
+    };
+    std::set<std::string> checked;
+    for (const SchematicDef& s : book.schematics()) {
+        for (const SchematicSlot& sl : s.slots) {
+            if (!checked.insert(sl.type).second) continue;
+            const bool ok = obtainable(sl.type);
+            if (!ok) std::printf("  slot type %s (in %s) can't be had\n", sl.type.c_str(), s.id.c_str());
+            CHECK(ok);
+        }
+    }
+    CHECK(checked.count("metal") && checked.count("electronics_module"));
+
+    // Armor: each set its own recipe, of its material.
+    const auto slot_types = [&](std::string_view output) {
+        std::set<std::string> out;
+        for (const SchematicDef& s : book.schematics()) {
+            if (s.output_item != output) continue;
+            for (const SchematicSlot& sl : s.slots) out.insert(sl.type);
+        }
+        return out;
+    };
+    const auto chitin = slot_types("armor_chitin_chest");
+    const auto bone = slot_types("armor_bone_chest");
+    const auto padded = slot_types("armor_padded_chest");
+    CHECK(chitin.count("hide_scaley") && chitin.count("shell_segment"));
+    CHECK(bone.count("bone") && bone.count("bone_segment"));
+    CHECK(padded.count("hide_padding"));
+    CHECK(chitin != bone && bone != padded);
+
+    // Components: made by hand, a batch at a time, no enhancement slots.
+    int made = 0;
+    for (const SchematicDef& s : book.schematics()) {
+        if (s.component.empty()) continue;
+        ++made;
+        CHECK(book.find_component(s.component) != nullptr && s.output_item.empty() && s.enhancement_slots == 0);
+        CHECK(s.group == "Components");
+    }
+    CHECK(made >= 18);
 }
 
 // The Salvage tab's "Salvage All Junk" (admin request 269): one request
@@ -1652,7 +1824,7 @@ void test_salvage_all_junk() {
     if (!told.starts_with("Salvaged 6 items -> ") || told.find("(8 skipped") == std::string::npos) {
         std::printf("  Salvage All Junk said: %s\n", told.c_str());
     }
-    CHECK(told.starts_with("Salvaged 6 items -> ") && told.find("Cured") != std::string::npos);
+    CHECK(told.starts_with("Salvaged 6 items -> ") && told.find("Hide") != std::string::npos);  // (a creature class: "Tatooinian Leathery Hide")
     CHECK(told.find("(8 skipped") != std::string::npos);
 
     // Nothing left that's junk: refused, said so, nothing gone.
@@ -1668,6 +1840,7 @@ int main() {
     test_extraction_rules();
     test_crafting_book();
     test_salvage_yields();
+    test_materials();
     test_sqlite_v6_materials_and_presets();
     test_server_client_crafting_loopback();
     test_families();

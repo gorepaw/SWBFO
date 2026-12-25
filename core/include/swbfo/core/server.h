@@ -1232,6 +1232,10 @@ public:
     // teach a player's armor in a life (docs/XP_BALANCE.md 4.3). Unset or 0:
     // a level-appropriate kill's (level_unit_xp of its level).
     std::function<int64_t(uint32_t npc_entity)> npc_kill_xp;
+    // What a creature's body gives when harvested (the hub's population:
+    // its type's Meat, Hide, Bone; docs/MATERIALS.md). Unset or empty: wild
+    // meat, leathery hide and animal bones.
+    std::function<std::vector<BodyResource>(uint32_t npc_entity)> npc_body;
     // Springs a quest's ambush (the hub's population: WorldPopulation::
     // spawn_ambush): `count` of creature or bandit type `type` round `at`
     // (`on_spot`: at it, a person turning on the player), after player
@@ -2214,6 +2218,11 @@ private:
     // What a body gives its harvester (a creature's to Foraging, a bandit's
     // to Salvaging), and the harvest missions it counts toward.
     void harvest_remains(Client& client, uint32_t npc_entity, const std::string& name, bool salvage);
+    // A harvest mission's: what the vault holds of a type (docs/MATERIALS.md;
+    // an old mission's resource id stands for its type), and taking that
+    // many, the lowest quality first.
+    int64_t held_of_type(const Client& client, const std::string& type) const;
+    void take_of_type(Client& client, const std::string& type, int64_t amount);
     void update_extractions(double now);
     // An event for the client's quests (QuestBook::on_event): `detail` says
     // what it was about (a profession's id, an item's kind), for steps with a Detail.
@@ -2367,6 +2376,11 @@ private:
     // assembled into one droid item carrying its record. One at a time.
     void craft_droid(Client& client, const SchematicDef& schematic, const CraftPlan& plan,
                      const net::CraftRequest& req);
+    // A component's schematic crafted (docs/MATERIALS.md, Components): its
+    // plan's materials, batch times, into OutputCount of the component a
+    // craft, in the vault as a batch of its materials' quality.
+    void craft_component(Client& client, const SchematicDef& schematic, const CraftPlan& plan,
+                         const net::CraftRequest& req);
     void send_crafting_sync(Client& client);
     // Uses a blueprint (an item that `Teaches`): learns its schematics, keeps
     // them (character_extras "blueprints") and spends the item. False if it

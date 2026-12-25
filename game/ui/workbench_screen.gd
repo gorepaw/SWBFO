@@ -880,6 +880,16 @@ func _paint_workbench(rect: Rect2) -> void:
 		text("gamefont_tiny", "Materials x%.1f" % float(prev["material_mult"]), Vector2(rx, ry), "Left",
 				WARN if focus > 0 else DIM)
 		ry += 22 * u
+	elif str(sch.get("component", "")) != "":
+		# A component (docs/MATERIALS.md): into the vault, its quality its materials'.
+		var cprev: Dictionary = store.preview_craft(str(sch.get("id", "")), PackedStringArray(_slot_resources),
+				0, lv, 0, PackedStringArray()) if store != null else {}
+		var quality := roundi(float(cprev.get("material_score", 0.0)) * 20.0) * 50
+		text("gamefont_tiny", "Makes %d %s, to your Material Vault" % [int(sch.get("output_count", 1)),
+				str(sch.get("component_name", ""))], Vector2(rx, ry), "Left", TEXT)
+		ry += 18 * u
+		text("gamefont_tiny", "Quality %d: its materials'" % quality, Vector2(rx, ry), "Left", DIM)
+		ry += 24 * u
 	elif refitting:
 		# A refit keeps the droid's own grade and sockets.
 		text("gamefont_tiny", "Its grade and Enhancement Slots stay its own.", Vector2(rx, ry), "Left", DIM)
@@ -923,17 +933,28 @@ func _slot_choices(sch: Dictionary, idx: int) -> Array:
 	var slots: Array = sch.get("slots", [])
 	if idx < 0 or idx >= slots.size():
 		return []
-	var cat := str((slots[idx] as Dictionary).get("category", ""))
+	var sl: Dictionary = slots[idx]
 	var out: Array = []
 	for m: Dictionary in materials:
 		var rid := str(m.get("resource_id", ""))
 		var r: Dictionary = _res_by_id.get(rid, {})
-		if int(m.get("amount", 0)) <= 0 or str(r.get("category", "")) != cat:
+		if int(m.get("amount", 0)) <= 0 or r.is_empty() or not _fills(sl, r):
 			continue
 		out.append({"id": rid, "r": r, "have": int(m.get("amount", 0)), "match": _match(sch, r)})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a["match"] > b["match"] if a["match"] != b["match"] else a["have"] > b["have"])
 	return out
+
+
+# Whether a resource fills a slot (docs/MATERIALS.md): the slot's type is one
+# of the resource's ("steel", "hide_wooly", "metal_fasteners", "mineral").
+func _fills(sl: Dictionary, r: Dictionary) -> bool:
+	var want := str(sl.get("type", sl.get("category", "")))
+	if store == null or not store.has_method("resource_types"):
+		return str(r.get("category", "")) == want
+	if not r.has("_types"):
+		r["_types"] = store.resource_types(r)
+	return want in (r["_types"] as PackedStringArray)
 
 
 static func _match(sch: Dictionary, r: Dictionary) -> float:

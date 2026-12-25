@@ -18,6 +18,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/resources.h"
 #include "swbfo/core/vec3.h"
 
 namespace swbfo::core {
@@ -97,6 +98,10 @@ struct CreatureArchetype {
     // spit_spray_toxicgreen: npc_specials.ini's [spit]s), with its
     // creaturerangedattack special; empty: none.
     std::string spit;
+    // Meat, Hide, Bone (and their Amounts): what its body gives when
+    // harvested (docs/MATERIALS.md, tools/swg/creature_resources.py). Empty:
+    // anything (a droid's: salvaged instead).
+    std::vector<BodyResource> body;
 };
 
 struct LairSpawn {
@@ -284,6 +289,9 @@ public:
     // A LairSpawn's den (spawn_all's: in the order of the spawns' lairs); 0 if none.
     uint32_t lair_den(size_t lair) const { return lair < lair_states_.size() ? lair_states_[lair].structure : 0; }
     int64_t xp_for(uint32_t entity) const;
+    // What a creature's body gives (its type's Meat, Hide, Bone); empty for
+    // anyone else.
+    std::vector<BodyResource> body_of(uint32_t entity) const;
     std::string loot_table_for(uint32_t entity) const;
     // A humanoid foe's (an outlaw's or trooper's) combat level; 0 for a
     // creature, a lair or anything else (roll_sabacc_drop's).

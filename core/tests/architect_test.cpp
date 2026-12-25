@@ -171,6 +171,7 @@ void test_session() {
     store.set_extra(pell.id, "perks:architect", "arch_thrifty_builder,arch_contract_builder,arch_production_line");
     std::vector<MaterialStack> stocked;
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 100000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 100000});  // (creature classes, component batches)
     store.save_materials(kira.id, stocked);
     store.save_materials(pell.id, stocked);
     int64_t clock = 1796169600;
