@@ -66,6 +66,9 @@ struct Model {
     std::vector<int> room_of, drawn_room_of;
     std::vector<std::array<Vec3, 3>> outside;        // its outside's walked floor
     std::vector<std::array<Vec3, 3>> drawn_outside;  // and its drawn one (steps, porches, roofs)
+    // A model's (no rooms) drawn floors, which hold its outside floors up
+    // where it's placed outdoors (model_drawn_floors, admin report 287).
+    std::vector<std::array<Vec3, 3>> drawn_floors;
     // A building's outside as drawn, from shell_least up (bug report 175):
     // what stops anyone over its outside floor's edge walls.
     BuildingShell shell;
@@ -2550,6 +2553,17 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     // A model stands outside: its floors are outside floors
                     // (a filler building's yard reached 20 m into a house).
                     model.outside_floors = model.collision.floors.size();
+                    // What holds them up over the terrain (admin report 287):
+                    // none, so its floors stay as placed, if nothing it draws
+                    // lies where any of them is (a floor Galaxies hid on
+                    // purpose: poi_tato_sarlacc_collision's 933 m2 rim, its
+                    // one drawn quad 32 m under it at the pit's bottom).
+                    if (!model.collision.floors.empty()) {
+                        model.drawn_floors = model_drawn_floors(load_static_appearance(library, source));
+                        if (!draws_any_floor(model.drawn_floors, model.collision.floors)) {
+                            model.drawn_floors.clear();
+                        }
+                    }
                     if (!extent || model.collision.solids.empty()) {
                         // Nothing to stop anyone (its extent none, or only a
                         // sphere bounding it): what it looks like, then, up
@@ -2693,9 +2707,26 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     std::vector<std::array<Vec3, 3>> outside_floors;  // placed, buried ones left out
     // Which of them are a building's (cell 0's), whose drawn outside floors
     // (drawn_outsides) say where it's held up: those standing in the air over
-    // the terrain go too (outside_floor_grounded, bug report 180).
-    std::vector<bool> outside_floor_of_building;
-    size_t floating_outside = 0;
+    // the terrain go too (outside_floor_grounded, bug report 180). And a
+    // model's placed outdoors, held up by its own drawn floors and the
+    // buildings' (models_drawn: a filler building's yard floated 2.4 m over
+    // Wayfar's sand, admin report 287). A model's in a building's rooms
+    // stays as it is, and so does one that draws nothing where its floors
+    // are (draws_any_floor): a floor Galaxies placed unseen on purpose (the
+    // Sarlacc pit's rim, poi_tato_sarlacc_collision, 21 m over the pit's floor).
+    enum Grounded : uint8_t { not_grounded, building_floor, model_floor };
+    std::vector<Grounded> outside_floor_grounds;
+    std::vector<std::array<Vec3, 3>> models_drawn;  // placed, game space
+    // Whose each model floor is (an index into model_floor_owners), and how
+    // much of each owner's floors went (m2 seen from above): logged.
+    struct FloorOwner {
+        std::string template_name;
+        Vec3 position;  // Galaxies
+        double area = 0, gone = 0;
+    };
+    std::vector<FloorOwner> model_floor_owners;
+    std::vector<size_t> outside_floor_owner;
+    size_t floating_outside = 0, floating_models = 0;  // (the latter of the former: models')
     // Buildings' outsides as drawn (bug report 175), placed: kept back as
     // outside floors are, then each piece standing in a room's air left out.
     // Those wholly buried (every corner deeper under the terrain than
@@ -2779,8 +2810,18 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     if (buried_wall(t)) {
                         ++buried_outside;
                     } else {
+                        if (!building && inside < 0 && !model.drawn_floors.empty() &&
+                            (model_floor_owners.empty() ||
+                             model_floor_owners.back().template_name != node.template_name ||
+                             model_floor_owners.back().position.x != node.position.x ||
+                             model_floor_owners.back().position.z != node.position.z)) {
+                            model_floor_owners.push_back({node.template_name, node.position});
+                        }
+                        outside_floor_owner.push_back(model_floor_owners.empty() ? 0 : model_floor_owners.size() - 1);
                         outside_floors.push_back(t);
-                        outside_floor_of_building.push_back(building);
+                        outside_floor_grounds.push_back(building                                    ? building_floor
+                                                        : inside < 0 && !model.drawn_floors.empty() ? model_floor
+                                                                                                    : not_grounded);
                     }
                     continue;
                 }
@@ -2828,6 +2869,11 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         }
         for (const auto& t : model.drawn_outside) {
             drawn_outsides[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+        }
+        if (inside < 0) {
+            for (const auto& t : model.drawn_floors) {
+                models_drawn.push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+            }
         }
         // Its lifts: each elevator cell's footprint, and its floors' heights
         // (vertices more than a metre apart in height are separate floors).
@@ -3012,6 +3058,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         // The buildings' drawn outside floors, filed as the rooms' are (what
         // holds a building's outside floor up off the terrain).
         std::vector<const std::array<Vec3, 3>*> all_drawn;
+        for (const auto& t : models_drawn) all_drawn.push_back(&t);
         for (const auto& area_drawn : drawn_outsides) {
             for (const auto& t : area_drawn) all_drawn.push_back(&t);
         }
@@ -3033,8 +3080,8 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             for (const size_t k : seen) near_drawn.push_back(*all_drawn[k]);
         };
         if (!city.use_nodes && !placed_ground &&
-            std::find(outside_floor_of_building.begin(), outside_floor_of_building.end(), true) !=
-                outside_floor_of_building.end()) {
+            std::any_of(outside_floor_grounds.begin(), outside_floor_grounds.end(),
+                        [](Grounded g) { return g != not_grounded; })) {
             placed_ground = core::load_bake(city.bake);
         }
         const auto terrain_height = [&](double x, double z) { return placed_ground->height_at(x, z); };
@@ -3042,17 +3089,30 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             const auto& t = outside_floors[f];
             gather(t);
             const std::vector<std::array<Vec3, 3>> left = outside_floor_left(t, near, &over_rooms);
-            if (city.use_nodes || !outside_floor_of_building[f]) {
+            if (city.use_nodes || outside_floor_grounds[f] == not_grounded) {
                 for (const auto& piece : left) {
                     collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
                 }
                 continue;
             }
             gather_drawn(t);
+            const size_t before = floating_outside;
+            const auto seen_area = [](const std::array<Vec3, 3>& q) {
+                return std::abs(double(q[1].x - q[0].x) * (q[2].z - q[0].z) - double(q[2].x - q[0].x) * (q[1].z - q[0].z)) / 2;
+            };
+            double area = 0, stays = 0;
             for (const auto& kept : left) {
+                area += seen_area(kept);
                 for (const auto& piece : outside_floor_grounded(kept, near_drawn, terrain_height, &floating_outside)) {
+                    stays += seen_area(piece);
                     collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
                 }
+            }
+            if (outside_floor_grounds[f] == model_floor) {
+                floating_models += floating_outside - before;
+                FloorOwner& owner = model_floor_owners[outside_floor_owner[f]];
+                owner.area += area;
+                owner.gone += area - stays;
             }
         }
         // Buildings' roofs: floors outside, capping no room either.
@@ -3094,14 +3154,25 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     }
     log << std::format("placed {} objects ({} inside buildings, {} doors, {} models, {} colliding as drawn) in {} "
                        "town(s) in {}; {} collision triangles (outside floor left out: {} buried, {} pieces over "
-                       "rooms, {} pieces in the air; buildings' outsides from {} m up: {} roof and {} wall "
-                       "triangles, {} buried, {} pieces in rooms left out); {} lifts; terrain holes over the rooms{}\n",
+                       "rooms, {} pieces in the air, {} of them models'; buildings' outsides from {} m up: {} roof "
+                       "and {} wall triangles, {} buried, {} pieces in rooms left out); {} lifts; terrain holes over "
+                       "the rooms{}\n",
                        placed_count, furniture, doors, models.size(), stood_in, areas.size(), out_dir.string(),
-                       collision.triangles.size(), buried_outside, over_rooms, floating_outside, shell_least,
+                       collision.triangles.size(), buried_outside, over_rooms, floating_outside, floating_models,
+                       shell_least,
                        shell_roofs.size(), shell_walls.size(), shell_buried, shell_in_rooms, lifts.size(),
                        holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {
         log << std::format("  not placed: {} ({})\n", why, count);
+    }
+    // Models' floors in the air (admin report 287), the most first.
+    std::sort(model_floor_owners.begin(), model_floor_owners.end(),
+              [](const FloorOwner& a, const FloorOwner& b) { return a.gone > b.gone; });
+    for (const FloorOwner& owner : model_floor_owners) {
+        if (owner.gone < 1) break;
+        log << std::format("  floor in the air: {} at ({:.1f}, {:.1f}, {:.1f}): {:.0f} of {:.0f} m2 left out\n",
+                           owner.template_name, owner.position.x, owner.position.y, owner.position.z, owner.gone,
+                           owner.area);
     }
     for (const auto& [kind, count] : collisions.skipped()) {
         log << std::format("  collision not read: {} ({})\n", kind, count);
@@ -3289,6 +3360,39 @@ std::vector<std::array<Vec3, 3>> outside_floor_grounded(const std::array<Vec3, 3
     for (const auto& d : drawn) near.push_back(&d);
     keep(whole, near);
     return kept;
+}
+
+std::vector<std::array<Vec3, 3>> model_drawn_floors(const StaticMesh& drawn) {
+    std::vector<std::array<Vec3, 3>> out;
+    for (const StaticMesh::Part& part : drawn.parts) {
+        for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const std::array<Vec3, 3> t{to_gltf(part.positions[part.indices[i]]),
+                                        to_gltf(part.positions[part.indices[i + 1]]),
+                                        to_gltf(part.positions[part.indices[i + 2]])};
+            const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+            const float l = length(n);
+            if (l < 1e-8f || std::abs(n.y) < 0.7f * l) continue;  // upright, or a sliver
+            out.push_back(t);
+        }
+    }
+    return out;
+}
+
+bool draws_any_floor(const std::vector<std::array<Vec3, 3>>& drawn, const std::vector<std::array<Vec3, 3>>& floors) {
+    constexpr double under = 1.0, over = 0.5;  // as outside_floor_grounded holds a floor up
+    for (const auto& d : drawn) {
+        const double dx0 = std::min({d[0].x, d[1].x, d[2].x}), dx1 = std::max({d[0].x, d[1].x, d[2].x});
+        const double dz0 = std::min({d[0].z, d[1].z, d[2].z}), dz1 = std::max({d[0].z, d[1].z, d[2].z});
+        const double dy0 = std::min({d[0].y, d[1].y, d[2].y}), dy1 = std::max({d[0].y, d[1].y, d[2].y});
+        for (const auto& f : floors) {
+            if (std::max({f[0].x, f[1].x, f[2].x}) >= dx0 && std::min({f[0].x, f[1].x, f[2].x}) <= dx1 &&
+                std::max({f[0].z, f[1].z, f[2].z}) >= dz0 && std::min({f[0].z, f[1].z, f[2].z}) <= dz1 &&
+                dy1 >= std::min({f[0].y, f[1].y, f[2].y}) - under && dy0 <= std::max({f[0].y, f[1].y, f[2].y}) + over) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 BuildingShell building_shell(const StaticMesh& drawn) {

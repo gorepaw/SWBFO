@@ -204,14 +204,34 @@ std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& w
 // they walked out over the dunes on air (the Desert Demons' toll camp west of
 // Wayfar). Kept where it stands at most outside_floor_float over the terrain
 // or under it (buried, where the terrain is what's stood on), and where one
-// of `drawn` (the buildings' drawn outside floors: a porch, a step, a
-// bridge's deck) lies under it, from 1 m down to 0.5 m up; the rest goes, as
-// pieces (their sides down to 1 m). All of it, as itself, if none goes.
+// of `drawn` (the buildings' drawn outside floors and the models' drawn
+// floors: a porch, a step, a bridge's deck) lies under it, from 1 m down to
+// 0.5 m up; the rest goes, as pieces (their sides down to 1 m). All of it,
+// as itself, if none goes.
 // `dropped`, if given, counts the pieces left out.
 std::vector<std::array<Vec3, 3>> outside_floor_grounded(const std::array<Vec3, 3>& whole,
                                                         const std::vector<std::array<Vec3, 3>>& drawn,
                                                         const std::function<double(double, double)>& terrain_height,
                                                         size_t* dropped = nullptr);
+
+// Admin report 287: what holds up a model's outside floor (a placed model
+// with no rooms: a filler building's yard, a bridge, a platform) in
+// outside_floor_grounded, glTF space: its drawn triangles within 45 degrees
+// of level, facing up or down (by their faces, not their vertices' smoothed
+// normals: a step's edge, a deck placed upside down, still count). A model's
+// floors were never grounded, only buildings' (bug report 180), so the
+// 64 x 32 filler block at Wayfar's south-west edge kept its level yard
+// floor out over sand 2.4 m lower, nothing drawn on it: an edge 0.95 m high
+// that nobody saw and nobody could step onto ("invisible wall in front of
+// me").
+std::vector<std::array<Vec3, 3>> model_drawn_floors(const StaticMesh& drawn);
+// Whether any of a model's drawn floors (model_drawn_floors) lies where one
+// of its collision floors is, as outside_floor_grounded would hold it up
+// (their boxes meet across, from 1 m under the floor to 0.5 m over it). A
+// model that draws none there keeps its floors as they are: put there
+// unseen on purpose (the Sarlacc pit's 933 m2 rim, whose one drawn quad lies
+// 32 m under it at the pit's bottom).
+bool draws_any_floor(const std::vector<std::array<Vec3, 3>>& drawn, const std::vector<std::array<Vec3, 3>>& floors);
 
 // Bug report 175: a building's outside as drawn, glTF space, from
 // shell_least over its floor up (what reaches under it cut there): `roofs`,

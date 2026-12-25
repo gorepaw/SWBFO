@@ -1006,6 +1006,51 @@ void test_building_shell() {
     CHECK(low.roofs.empty() && low.walls.empty());
 }
 
+// Admin report 287: a model's outside floor (a filler building's yard) is
+// held up over the terrain by its own drawn floors, as a building's is by
+// its drawn outside. model_drawn_floors: a box's top and bottom (either way
+// up, whatever its vertices' normals say), never its sides. Then a 20 x 20 m yard at y 0 over terrain level out to x 8 and
+// falling 1 m a meter, the model a deck 2 m square whose top is at 0 at
+// x 14..16, z 0..2: the yard stays over the level ground and on the deck,
+// and goes over the open slope (12, 2), where it was an edge nobody saw.
+void test_model_drawn_floors() {
+    const auto deck = box(14, 16, -0.3f, 0, 0, 2);
+    const auto drawn = model_drawn_floors(drawn_mesh(deck));
+    CHECK(drawn.size() == 4);  // top and bottom, two triangles each
+    for (const auto& t : drawn) {
+        CHECK(std::abs(t[0].y - t[1].y) < 1e-5f && std::abs(t[1].y - t[2].y) < 1e-5f);
+    }
+    StaticMesh normals;
+    StaticMesh::Part& part = normals.parts.emplace_back();
+    for (const auto& t : deck) {
+        const Vec3 out = cross(t[1] - t[0], t[2] - t[0]) * -1.0f;  // box() winds its faces in
+        for (const Vec3& v : {t[0], t[2], t[1]}) {
+            part.indices.push_back(uint32_t(part.positions.size()));
+            part.positions.push_back(to_gltf(v));
+            part.normals.push_back(to_gltf(out * (1 / length(out))));
+        }
+    }
+    CHECK(model_drawn_floors(normals).size() == 4);
+    // The Sarlacc pit's rim: a floor at 0 whose only drawn quad lies 30 m
+    // under it draws none of it; the deck at the yard's height does.
+    const std::vector<std::array<Vec3, 3>> rim{{Vec3{0, 0, 0}, Vec3{20, 0, 0}, Vec3{0, 0, 20}}};
+    CHECK(!draws_any_floor(model_drawn_floors(drawn_mesh(box(0, 10, -30.2f, -30, 0, 10))), rim));
+    CHECK(draws_any_floor(drawn, rim));
+    const std::array<Vec3, 3> yard{Vec3{0, 0, 0}, Vec3{20, 0, 0}, Vec3{0, 0, 20}};
+    const auto covers = [](const std::vector<std::array<Vec3, 3>>& pieces, double x, double z) {
+        for (const auto& t : pieces) {
+            const auto side = [&](Vec3 a, Vec3 b) { return (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x); };
+            const double a = side(t[0], t[1]), b = side(t[1], t[2]), c = side(t[2], t[0]);
+            if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0)) return true;
+        }
+        return false;
+    };
+    const auto slope = [](double x, double) { return x < 8 ? 0.0 : 8 - x; };
+    const auto left = outside_floor_grounded(yard, drawn, slope);
+    CHECK(covers(left, 2, 2) && covers(left, 15, 1));
+    CHECK(!covers(left, 12, 2) && !covers(left, 18, 1));
+}
+
 // A box whose top is `lean` m in from its bottom on every side (an adobe
 // building's sloped walls), wound as box() winds.
 std::vector<std::array<Vec3, 3>> frustum(float x0, float x1, float y0, float y1, float z0, float z1, float lean) {
@@ -1451,6 +1496,7 @@ int main() {
     test_outside_floor_left();
     test_outside_floor_grounded();
     test_building_shell();
+    test_model_drawn_floors();
     test_shell_wall_left();
     test_particle_effect();
     test_switching_shader();

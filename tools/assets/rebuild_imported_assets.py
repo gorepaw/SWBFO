@@ -836,6 +836,13 @@ def run(steps, log_dir):
 # at, and none gentler is put in for one (admin report 282: a player walked
 # up the Darklighter cave's 48-degree rock past its first tunnel's edge and
 # the back panel left there shut him in).
+# swgtool export-city 23: a model's outside floor placed outdoors goes where
+# it stands in the air, as a building's does (outside_floor_grounded), held
+# up by its own drawn floors (model_drawn_floors), unless it draws none
+# where they are (draws_any_floor: the Sarlacc pit's rim): a filler
+# building's yard floated 2.4 m over the sand at Wayfar's south-west edge,
+# its edge an unseen ledge 0.95 m high (admin report 287: "invisible wall in
+# front of me").
 # swgtool export-people 6: Galaxies' fliers (mynocks, bats, moths, kai-toks,
 # reptilian fliers: those whose animation table stands them in a hover)
 # hover in their idle, walk, run, attack and flinch, their fall to the
@@ -846,7 +853,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
-                   "swgtool export-city": 22, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 23, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
                    # (At the tools' own versions, which they had before: a

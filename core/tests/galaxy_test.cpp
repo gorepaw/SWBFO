@@ -1081,6 +1081,47 @@ void test_darklighter_tunnel_edge(const std::filesystem::path& bake) {
     CHECK(wedged == 0);
 }
 
+// Admin report 287: "invisible wall in front of me", on the open sand at
+// Wayfar's south-west edge (Galaxies -5234.1 74.0 -6625.7), walking east.
+// The 64 x 32 filler block there (no rooms: a model, not a building) has a
+// level yard floor at 75 m reaching 12 m past it, out over sand that falls
+// away to 72.6 m, with nothing drawn on it: its edge a ledge 0.95 m high
+// that nobody saw and nobody could step onto (MoveParams::step_up 0.5).
+// A model's outside floor now goes, as a building's does, where it stands
+// in the air over the terrain (city_export's outside_floor_grounded), so
+// walking across that edge from the sand, north-west to east, gets past it.
+void test_wayfar_yard_edge(const std::filesystem::path& bake) {
+    if (!std::filesystem::exists(bake.string() + ".r32") || !std::filesystem::exists(map_collision_path(bake))) {
+        std::printf("(%s: not made here: Wayfar's yard edge unchecked)\n", bake.filename().string().c_str());
+        return;
+    }
+    const auto world = load_world(bake);
+    const MoveParams params;
+    // The yard's south edge, Galaxies (-5286.35 -6602.35) to (-5222.44 -6630.89),
+    // and the way across it, to the yard (Galaxies x z).
+    const double ax = -5286.35, az = -6602.35, ex = 63.91, ez = -28.54;
+    const double el = std::hypot(ex, ez), nx = -ez / el, nz = ex / el;
+    int stopped = 0;
+    for (double t = 0.55; t <= 0.9; t += 0.05) {
+        const double gx = ax + ex * t - nx * 1.5, gz = az + ez * t - nz * 1.5;  // 1.5 m out, on the sand
+        for (const double heading : {-0.25, 0.0, 0.25, 0.5}) {  // turns right of north: north-west to east
+            MoveState s;
+            s.position = {-gx, 0, gz};
+            s.position.y = world->terrain().height_at(s.position.x, s.position.z);
+            MoveInput walk;
+            walk.forward = 127;
+            walk.yaw = float(std::numbers::pi * (1 - heading));  // pi faces +z (north), pi / 2 Galaxies +x (east)
+            for (int i = 0; i < 180; ++i) s = simulate_move(s, walk, *world, params, 1.0 / 60);
+            const double past = (-s.position.x - (ax + ex * t)) * nx + (s.position.z - (az + ez * t)) * nz;
+            if (past >= 0.5) continue;
+            ++stopped;
+            std::printf("Wayfar yard: walking %.2f turns from Galaxies %.2f %.2f stopped %.2f m past the edge, at %.2f %.2f %.2f\n",
+                        heading, gx, gz, past, -s.position.x, s.position.y, s.position.z);
+        }
+    }
+    CHECK(stopped == 0);
+}
+
 // Dathomir's Trade Outpost has room for two landing pads by its starport,
 // both walked to from it: the valley floor south of the outpost, levelled
 // and cleared of its trees (dathomir_trade_outpost.ini's [trail], Flora =
@@ -1126,6 +1167,7 @@ int main() {
         test_worlds_in_bounds();
         test_darklighter_cave_closed(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
         test_darklighter_tunnel_edge(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
+        test_wayfar_yard_edge(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
         test_trade_outpost_pads(repo_root() / "game" / "imported_assets" / "terrain" / "dathomir");
         test_port_range();
         test_starships_between_planets();
