@@ -1353,6 +1353,12 @@ func toggle_scanner() -> bool:
 	return on
 
 
+# Whether `at` (viewport pixels) is over the scanner's spawn list while the
+# cursor is free: the list takes the mouse there (it scrolls).
+func over_scanner_list(at: Vector2) -> bool:
+	return _hub_hud != null and _hub_hud.is_visible_in_tree() and _hub_hud._has_point(at - _hub_hud.global_position)
+
+
 func is_scanner_active() -> bool:
 	return _scanner != null and _scanner.active
 

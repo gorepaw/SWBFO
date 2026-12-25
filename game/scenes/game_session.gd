@@ -983,6 +983,12 @@ func _map_title() -> String:
 func _input(event: InputEvent) -> void:
 	if not _started or _exiting or _bot != "":
 		return
+	# The cursor free over the scanner's spawn list: its clicks, drags and
+	# wheel are the list's (it scrolls), not a click away from the chat nor
+	# one that takes the mouse back.
+	if event is InputEventMouseButton and not _mouse_captured and _hub_ui != null \
+			and _hub_ui.over_scanner_list((event as InputEventMouseButton).position):
+		return
 	# A click away from the chat while typing in it puts it away.
 	if _chat != null and _chat.is_open() and event is InputEventMouseButton and event.pressed:
 		_chat.close()

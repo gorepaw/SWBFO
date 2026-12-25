@@ -5,11 +5,15 @@
 # recipe types ("Copper / Non-Ferrous Metal / Metal"), all of Tatooine's
 # minerals are listed (12), copper and aluminum are among them ([spawns]
 # Ensure), and a copper spawn pinned is named with its type in the header.
+# The list shows 5 at once with a scrollbar (the user: "a tiny scrollbar on
+# the right side ... cap it at 5, and let pinning cycle through the whole
+# list"): the pinned one is scrolled into view, the wheel over the list
+# scrolls it, and the list takes the mouse only while the cursor is free.
 #
 #   godot --path game --script res://tests/scanner_types_live_test.gd -- [<shot prefix>]
 #
-# With a prefix, writes <prefix>mineral.png (a copper spawn pinned) and
-# <prefix>gas.png.
+# With a prefix, writes <prefix>mineral.png (a copper spawn pinned),
+# <prefix>scrolled.png (the list wheeled to its top) and <prefix>gas.png.
 extends SceneTree
 
 const GameSession = preload("res://scenes/game_session.gd")
@@ -92,12 +96,49 @@ func _process(_delta: float) -> bool:
 					break
 			_next("pinned")
 		"pinned":
-			var scan: Dictionary = (hub_ui.get("_hub_hud") as Object).get("scanner")
+			var hud: Object = hub_ui.get("_hub_hud")
+			var scan: Dictionary = hud.get("scanner")
 			if str(scan.get("resource_type", "")) != "Copper":
 				return _wait("the pinned spawn's header type: '%s'" % str(scan.get("resource_type", "")))
 			if _phase_frames < 30:
 				return false
+			# 5 rows at once, the pinned one among them.
+			var rows: Array = hud.call("_spawn_rows")
+			var first := int(hud.get("_spawn_scroll"))
+			var at := -1
+			for i in rows.size():
+				if bool(rows[i].get("pinned", false)):
+					at = i
+			if at < first or at >= first + 5:
+				return _fail("the pinned row %d isn't shown (rows %d-%d)" % [at, first, first + 4])
+			var list: Rect2 = hud.get("_spawn_list_rect")
+			if list.size.y > 140 * float(hud.get("u")):
+				return _fail("the list's taller than 5 rows: %s" % list)
 			_save("mineral")
+			# The mouse: only while the cursor is free.
+			# (Headless, the mouse can't be captured: that half needs a window.)
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hub_ui.over_scanner_list(list.get_center()):
+				return _fail("the list takes the mouse while aiming")
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			if not hub_ui.over_scanner_list(list.get_center()):
+				return _fail("the list doesn't take the free cursor")
+			# The wheel scrolls it to the top.
+			for i in 12:
+				var wheel := InputEventMouseButton.new()
+				wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+				wheel.pressed = true
+				wheel.position = list.get_center()
+				hud.call("_gui_input", wheel)
+			_next("scrolled")
+		"scrolled":
+			var hud: Object = hub_ui.get("_hub_hud")
+			if _phase_frames < 10:
+				return false
+			var rows: Array = hud.call("_spawn_rows")
+			if int(hud.get("_spawn_scroll")) != 0:
+				return _fail("the wheel didn't scroll to the top: %d of %d" % [int(hud.get("_spawn_scroll")), rows.size()])
+			_save("scrolled")
 			hub_ui.cycle_scanner(2)  # mineral -> gas
 			_next("gas")
 		"gas":

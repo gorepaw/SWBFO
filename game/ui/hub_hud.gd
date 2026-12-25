@@ -49,6 +49,12 @@ var scanner_top := 0.0
 # Where the scanner's panels were drawn (empty: none): the feed's notices beside
 # them wrap short of them (hub_ui hands the feed's HUD the main one's).
 var scanner_rect := Rect2()
+# The scanner's spawn list scrolls (the user, 2026-12-25): its first row
+# shown, where it was drawn (the mouse takes it there while the cursor is
+# free), and the pinned spawn it last scrolled to.
+var _spawn_scroll := 0
+var _spawn_list_rect := Rect2()
+var _spawn_pinned := ""
 var comm := {}        # a comm message being shown: {from, text, alpha, waiting (more after it)}; empty: none
 var feed: Array = []  # notices, oldest first: [{text, alpha}], stacked at the left under the comm window
 var floaters: Array = []  # gains floating up by the crosshair: [{text, color, t (0..1 of its life)}]
@@ -66,7 +72,25 @@ var draws_gains := false
 
 func _init(shared_art: RefCounted = null) -> void:
 	super._init(shared_art)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# (The mouse goes through it everywhere but the scanner's spawn list while
+	# the cursor is free: _has_point.)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+
+
+func _has_point(point: Vector2) -> bool:
+	return not feed_only and not scanner.is_empty() and _spawn_list_rect.has_point(point) \
+			and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
+
+
+# The wheel over the spawn list scrolls it; the rest (its scrollbar dragged) as any screen's.
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and \
+			(event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		_spawn_scroll += -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+		queue_redraw()
+		accept_event()
+		return
+	super._gui_input(event)
 
 
 func _paint() -> void:
@@ -93,6 +117,7 @@ func _paint() -> void:
 		_paint_scanner()
 	elif not feed_only:
 		scanner_rect = Rect2()
+		_spawn_list_rect = Rect2()
 	if tooltip != "":
 		_paint_tooltip()
 	if not queue.is_empty():
@@ -637,7 +662,7 @@ const SCANNER_H := 74.0     # the scanner's panel's height (units)
 const SCANNER_GAP := 6.0    # between its panels, and from the screen's bottom and what they keep clear of
 const SCANNER_MIN_W := 220.0
 const COLUMN_GAP := 20.0    # between a line's left and right parts (a spawn's name and its stats)
-const SPAWNS_SHOWN := 12  # (a planet keeps 12 minerals, docs/MATERIALS.md)
+const SPAWNS_SHOWN := 5  # rows at once; the rest scrolled to (a planet keeps 12 minerals, docs/MATERIALS.md)
 const TYPES_COLOR := Color(0.62, 0.8, 0.95)  # a spawn's recipe types, after its name
 
 var _digit_w := 0.0  # the widest digit's width, this frame (_steady_width)
@@ -703,9 +728,21 @@ func _paint_scanner() -> void:
 		stats_w = maxf(stats_w, _steady_width(str(row["stats"])))
 	var list_w := 0.0
 	var list_h := 0.0
+	var scrolls := rows.size() > SPAWNS_SHOWN
 	if not rows.is_empty():
-		list_w = maxf(name_w + COLUMN_GAP * u + stats_w, _steady_width(title)) + pad * 2.0
-		list_h = (rows.size() * 17 + 26) * u
+		list_w = maxf(name_w + COLUMN_GAP * u + stats_w, _steady_width(title)) + pad * 2.0 + (10 * u if scrolls else 0.0)
+		list_h = (mini(rows.size(), SPAWNS_SHOWN) * 17 + 26) * u
+	# A newly pinned spawn scrolled into view (the pin key goes down the whole list).
+	var pin := str(scanner.get("pinned_id", ""))
+	if pin != _spawn_pinned:
+		_spawn_pinned = pin
+		for i in rows.size():
+			if bool(rows[i].get("pinned", false)):
+				if i < _spawn_scroll:
+					_spawn_scroll = i
+				elif i >= _spawn_scroll + SPAWNS_SHOWN:
+					_spawn_scroll = i - SPAWNS_SHOWN + 1
+	_spawn_scroll = clampi(_spawn_scroll, 0, maxi(0, rows.size() - SPAWNS_SHOWN))
 	var w := clampf(maxf(scan_w, list_w), SCANNER_MIN_W * u, maxf(SCANNER_MIN_W * u, size.x - (STATUS_RIGHT + 14) * u))
 	var scan_h := SCANNER_H * u
 	var stack := _scanner_place(w, scan_h + (list_h + SCANNER_GAP * u if list_h > 0.0 else 0.0))
@@ -729,8 +766,10 @@ func _paint_scanner() -> void:
 		draw_rect(Rect2(track.position, Vector2(track.size.x * extracting, track.size.y)), ui(ACCENT))
 	text("gamefont_tiny", fit_text("gamefont_tiny", hint, box.size.x - pad * 2.0),
 			Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)
+	_spawn_list_rect = Rect2()
 	if list_h > 0.0:
-		_paint_spawns(Rect2(Vector2(box.position.x, box.end.y + SCANNER_GAP * u), Vector2(w, list_h)), rows, title, stats_w)
+		_spawn_list_rect = Rect2(Vector2(box.position.x, box.end.y + SCANNER_GAP * u), Vector2(w, list_h))
+		_paint_spawns(_spawn_list_rect, rows, title, stats_w)
 
 
 # How wide `value` is in the HUD's small font, each digit as wide as the
@@ -776,12 +815,12 @@ func _scanner_place(w: float, h: float) -> Rect2:
 	return Rect2(x, bottom - h, w, h)
 
 
-# The planet's resources of the scanner's mode, best first (at most
-# SPAWNS_SHOWN), as the list shows them: [{label, types, stats, color}].
+# The planet's resources of the scanner's mode, best first (all of them;
+# SPAWNS_SHOWN at once), as the list shows them: [{label, types, stats, color, pinned}].
 func _spawn_rows() -> Array:
 	var rows: Array = []
 	var spawns: Array = scanner.get("spawns", [])
-	for i in mini(spawns.size(), SPAWNS_SHOWN):
+	for i in spawns.size():
 		var r: Dictionary = spawns[i]
 		var st: Dictionary = r.get("stats", {})
 		var left := int(r.get("seconds_left", -1))
@@ -798,7 +837,7 @@ func _spawn_rows() -> Array:
 		if is_pinned:
 			label = "> " + label
 		# What recipes take it as (docs/MATERIALS.md): "Copper / Non-Ferrous Metal / Metal".
-		rows.append({"label": label, "types": str(r.get("type_line", "")),
+		rows.append({"label": label, "types": str(r.get("type_line", "")), "pinned": is_pinned,
 				"stats": "Q%d C%d T%d M%d P%d   %s" % [int(st.get("quality", 0)), int(st.get("conductivity", 0)),
 					int(st.get("toughness", 0)), int(st.get("malleability", 0)), int(st.get("purity", 0)), when],
 				"color": ACCENT if is_pinned else (DIM if generator else TEXT)})
@@ -817,10 +856,20 @@ static func _spawn_name_line(row: Dictionary) -> String:
 # the scanner's (it had a darker fill under its frame: bug report 149).
 func _paint_spawns(list: Rect2, rows: Array, title: String, stats_w: float) -> void:
 	frame(list)
-	text("gamefont_tiny", title, Vector2(list.position.x + 12 * u, list.position.y + 6 * u), "Left", ACCENT)
-	var name_room := list.size.x - 24 * u - COLUMN_GAP * u - stats_w
+	var scrolls := rows.size() > SPAWNS_SHOWN
+	text("gamefont_tiny", title + ("  %d" % rows.size() if scrolls else ""),
+			Vector2(list.position.x + 12 * u, list.position.y + 6 * u), "Left", ACCENT)
+	# More than SPAWNS_SHOWN: a thin scrollbar at the right (dragged, or the
+	# wheel over the list, while the cursor is free), the stats left of it.
+	var right := list.end.x - (22.0 if scrolls else 12.0) * u
+	if scrolls:
+		var track := Rect2(list.end.x - 12 * u, list.position.y + 22 * u, 5 * u, SPAWNS_SHOWN * 17 * u - 4 * u)
+		draw_rect(track, ui(BAR_TRACK))  # (its trough seen, the thumb in it)
+		scrollbar(track, "_spawn_scroll", SPAWNS_SHOWN, rows.size())
+	var name_room := right - list.position.x - 12 * u - COLUMN_GAP * u - stats_w
 	var y := list.position.y + 22 * u
-	for row: Dictionary in rows:
+	for i in range(_spawn_scroll, mini(rows.size(), _spawn_scroll + SPAWNS_SHOWN)):
+		var row: Dictionary = rows[i]
 		# The name, then what recipes take it as, dimmer (the name kept whole first).
 		var nm := fit_text("gamefont_tiny", str(row["label"]), name_room)
 		text("gamefont_tiny", nm, Vector2(list.position.x + 12 * u, y), "Left", row["color"])
@@ -828,5 +877,5 @@ func _paint_spawns(list: Rect2, rows: Array, title: String, stats_w: float) -> v
 		if str(row.get("types", "")) != "" and name_room - after > 24 * u:
 			text("gamefont_tiny", fit_text("gamefont_tiny", str(row["types"]), name_room - after),
 					Vector2(list.position.x + 12 * u + after, y), "Left", TYPES_COLOR)
-		text("gamefont_tiny", str(row["stats"]), Vector2(list.end.x - 12 * u, y), "Right", DIM)
+		text("gamefont_tiny", str(row["stats"]), Vector2(right, y), "Right", DIM)
 		y += 17.0 * u
