@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 #include "swbfo/core/vec3.h"
@@ -234,5 +235,20 @@ struct MoveParams {
 // and every client run this same function.
 MoveState simulate_move(const MoveState& state, const MoveInput& input, const World& world, const MoveParams& params,
                         double dt);
+
+// How far a body standing as `state` gets on foot in `seconds` (horizontally),
+// the best of `ways` headings, each run straight at full speed. A way that
+// drops it more than 3 m doesn't count (off a ledge, out of the world). A
+// body wedged where every move is refused gets nowhere (admin report 282: in
+// the Darklighter cave, 0.47 m in any of 8 ways).
+double walk_reach(const World& world, const MoveParams& params, const MoveState& state, double seconds, int ways = 16);
+
+// For one wedged in the world's collision (/unstuck): the nearest spot within
+// `most` meters of `from` that a body stands on and walks on from (walk_reach
+// at least `free` m in 1.5 s), not inside anything. Spots at its own height
+// come first (a cave's tunnels lie over one another): each meter up or down
+// counts as two along. None if there's none.
+std::optional<Vec3> unstuck_spot(const World& world, const MoveParams& params, Vec3 from, double most = 20,
+                                 double free = 4);
 
 } // namespace swbfo::core

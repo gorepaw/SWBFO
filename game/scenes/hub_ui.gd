@@ -260,6 +260,7 @@ const TALK_FACE_SECONDS := 4.0
 # Quests' objects to use (a use step's: a terminal, a datapad, a crate).
 var _quest_object_nodes := {}       # "quest id:index" -> Node3D standing there
 var _quest_object_floors := {}      # "quest id:index" -> where it stands (one without a height: on the floor)
+var _quest_object_yaws := {}        # "quest id:index" -> its turn (its back to the wall it stands against)
 var _race_gates := {}               # "x,z" -> a race checkpoint's ring of light (MeshInstance3D)
 var _race_gate_floors := {}         # "x,z" -> the ground under that checkpoint
 var _look_models := {}              # an object template (no "shared_") -> its model in the planet's city export
@@ -1524,6 +1525,7 @@ func clear_recruiters() -> void:
 			node.queue_free()
 	_quest_object_nodes.clear()
 	_quest_object_floors.clear()
+	_quest_object_yaws.clear()
 	for entry: Dictionary in _target_nodes.values():
 		var r: Variant = entry.get("root")
 		if r is Node and is_instance_valid(r):
@@ -2505,6 +2507,9 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 				if t < 0.0:
 					continue  # (not loaded there yet)
 				_quest_object_floors[key] = from.lerp(to, t)
+			var placed := against_wall(client, _quest_object_floors[key])
+			_quest_object_floors[key] = placed[0]
+			_quest_object_yaws[key] = placed[1]
 		var floor_at: Vector3 = _quest_object_floors[key]
 		wanted[key] = true
 		var node: Node3D = _quest_object_nodes.get(key)
@@ -2513,6 +2518,7 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 			_world_root.add_child(node)
 			_quest_object_nodes[key] = node
 		node.position = floor_at
+		node.rotation.y = float(_quest_object_yaws.get(key, 0.0))
 		seen["qo" + key] = true
 		_place_marker("qo" + key, chevron, 0.0009, GIVER_COLOR, floor_at + Vector3.UP * 1.6, false, null,
 				0.0 if str(o.get("quest_id", "")) == _tracked else TeamTags.CROWD_WIDTH)  # (the tracked quest's: its size)
@@ -2523,6 +2529,50 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 				(_quest_object_nodes[key] as Node).queue_free()
 			_quest_object_nodes.erase(key)
 			_quest_object_floors.erase(key)
+			_quest_object_yaws.erase(key)
+
+
+# A quest object standing at `floor_at` (admin report 283, the owner, of the
+# Darklighter cave's terminals: "make sure these are all more up against a
+# wall"): its back to the nearest wall within WALL_REACH, set back against
+# it (WALL_GAP off, at the least of its knee, waist and head height, across
+# its width), facing out. Galaxies' terminals are made that way: the model's
+# back is its origin and its screen faces +Z. In the open, as it was.
+# Returns [where it stands, its rotation.y].
+const WALL_REACH := 1.5
+const WALL_GAP := 0.05
+const WALL_HALF_WIDTH := 0.5
+static func against_wall(client: Object, floor_at: Vector3) -> Array:
+	var nearest := WALL_REACH
+	var toward := Vector3.ZERO
+	for k in 32:
+		var way := Vector3(cos(k * TAU / 32.0), 0.0, sin(k * TAU / 32.0))
+		var from := floor_at + Vector3.UP * 0.9
+		var t := float(client.raycast(from, from + way * WALL_REACH))
+		if t >= 0.0 and t * WALL_REACH < nearest:
+			nearest = t * WALL_REACH
+			toward = way
+	if toward == Vector3.ZERO:
+		return [floor_at, 0.0]
+	# How far back it can go: the least room behind it at three heights,
+	# its middle and both sides.
+	var side := Vector3(-toward.z, 0.0, toward.x) * WALL_HALF_WIDTH
+	var room := WALL_REACH
+	for h: float in [0.3, 0.9, 1.5]:
+		for across: Vector3 in [Vector3.ZERO, side, -side]:
+			var from := floor_at + Vector3.UP * h + across
+			var t := float(client.raycast(from, from + toward * WALL_REACH))
+			room = minf(room, t * WALL_REACH if t >= 0.0 else WALL_REACH)
+	var back := clampf(room - WALL_GAP, 0.0, WALL_REACH)
+	var at := floor_at + toward * back
+	# The floor there (a cave's rises to its walls).
+	var top := at + Vector3.UP * 1.0
+	var t := float(client.raycast(top, top + Vector3.DOWN * 2.0))
+	if t >= 0.0:
+		at = top + Vector3.DOWN * 2.0 * t
+	else:
+		at = floor_at  # (no floor under it there: where it was)
+	return [at, atan2(-toward.x, -toward.z)]
 
 
 # The tracked race's next two checkpoints: rings of light as wide as the

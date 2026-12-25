@@ -146,6 +146,7 @@ struct ChatCommand {
         deed,     // /deed: `text` a structure type, whose deed is given (admins)
         decor,    // /decor: `text` a decor item (its id or the start of one), given (admins)
         battle,   // /citybattle: `text` a town (or none: at random), a city battle started there now (admins; docs/CITY_BATTLES.md)
+        unstuck,  // /unstuck, /stuck: one wedged in the world moved to the nearest spot they walk on from (GameServer::unstuck_command)
         // The Galactic Senate (Game Masters; docs/HOUSING.md, H11): /appeals
         // lists those open, /appeals <id> reads one; /judge <id> just|<credits>.
         appeals,

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1042,6 +1043,42 @@ float first_hit(const std::vector<std::array<Vec3, 3>>& triangles, Vec3 o, Vec3 
     return best;
 }
 
+// Admin report 282: at the Darklighter cave's first tunnel a floor-edge
+// wall stood 0.3 to 0.5 m in front of the cave's drawn rock, which rose
+// away from the floor at 48 degrees. Its pieces went for that rock, put in
+// in their place, and their back panels faced out over it; but core::World
+// stands a body on anything up to 55 degrees, so a player walked up the
+// rock past the edge and the panels shut him in. A wall's piece goes only
+// for drawn faces steeper than that (drawn_fit_wall_slope), and none
+// gentler is put in for one.
+void test_fit_wall_gentle_rock() {
+    // Drawn rock 4 m along x, rising from z = 0 at the floor's height away
+    // from it (+z), `run` m back over 3 m up; the edge wall 0.1 m out, 3 m high.
+    const auto rock = [](float run) {
+        const Vec3 a{0, 0, 0}, b{4, 0, 0}, c{4, 3, run}, d{0, 3, run};
+        return std::vector<std::array<Vec3, 3>>{{a, c, d}, {a, b, c}};  // (wound as Galaxies: clockwise)
+    };
+    // 48 degrees (Darklighter's): walkable to core::World, so the wall stays.
+    std::vector<std::array<Vec3, 3>> gentle_walls, gentle_added, gentle_backs;
+    edge_wall(gentle_walls, {0, 0, -0.1f}, {4, 0, -0.1f}, 3);
+    const std::vector<std::array<Vec3, 3>> before = gentle_walls;
+    const DrawnFit gentle = fit_to_drawn(gentle_added, gentle_walls, drawn_mesh(rock(2.7f)), 1e30, &gentle_backs);
+    CHECK(gentle.wall_pieces == 0 && gentle.drawn == 0);
+    CHECK(gentle_added.empty() && gentle_backs.empty());
+    CHECK(gentle_walls.size() == before.size());
+    // 70 degrees: a wall to core::World, so the pieces go for it, as before.
+    std::vector<std::array<Vec3, 3>> steep_walls, steep_added, steep_backs;
+    edge_wall(steep_walls, {0, 0, -0.1f}, {4, 0, -0.1f}, 3);
+    const DrawnFit steep = fit_to_drawn(steep_added, steep_walls, drawn_mesh(rock(1.09f)), 1e30, &steep_backs);
+    CHECK(steep.wall_pieces > 0 && steep.drawn > 0 && !steep_backs.empty());
+    // Every face put in for them stops a body (steeper than 55 degrees).
+    const float wall_y = float(std::cos(drawn_fit_wall_slope * std::numbers::pi / 180));
+    for (const auto& t : steep_added) {
+        const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+        CHECK(std::abs(n.y) / length(n) < wall_y);
+    }
+}
+
 // Bug report 214: on Mos Eisley's adobe buildings (thm_tato_imprv_building_s03)
 // the shots went into the drawn walls, as the building's own collision mesh
 // lay up to 6 cm inside them, and in front of the walls' feet its yard's
@@ -1428,6 +1465,7 @@ int main() {
     test_trim_solids_to_drawn();
     test_trim_keeps_enclosed();
     test_fit_to_drawn();
+    test_fit_wall_gentle_rock();
     if (failures == 0) {
         std::printf("city_export_test: all passed\n");
     }

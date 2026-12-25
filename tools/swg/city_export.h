@@ -360,6 +360,12 @@ inline constexpr double drawn_fit_solid_band = 1.2;
 // the drawn wall may lean back to drawn_fit_lean from it.
 inline constexpr double drawn_fit_wall_band = 0.6;
 inline constexpr double drawn_fit_lean = 1.5;
+// Degrees: the gentlest drawn face a floor-edge wall's piece goes for, and is
+// put in for. core::World stands a body on anything gentler (its walkable
+// slope) and never stops one at it, so a piece gone for such a face left the
+// edge open, and its back panel shut in whoever walked up the face behind it
+// (admin report 282, the Darklighter cave's first tunnel).
+inline constexpr double drawn_fit_wall_slope = 55;
 // Meters the drawn faces fit_to_drawn puts in collision may stand off what's
 // drawn once simplified into fewer, bigger triangles (Mos Eisley's adobe is
 // drawn in hand-sized ones, and every triangle costs core::World's movement

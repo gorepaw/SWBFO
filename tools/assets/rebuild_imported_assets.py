@@ -831,14 +831,19 @@ def run(steps, log_dir):
 # swgtool export-city 21: the terrain stays over a drawn ramp's buried foot
 # where the building's walked outside floor is at the ground over it (bug
 # report 238: a pit in Mos Eisley's street at the Lucky Despot's gangway).
+# swgtool export-city 22, export-structures 6: a floor-edge wall's piece goes
+# only for drawn faces steeper than 55 degrees, which core::World stops a body
+# at, and none gentler is put in for one (admin report 282: a player walked
+# up the Darklighter cave's 48-degree rock past its first tunnel's edge and
+# the back panel left there shut him in).
 # bf2tool export-vehicle 14: each [weapon]'s hardpoints its shots leave by turns
 # (FirePoints: bug report 265, the game draws its bolts from them).
 # bf2tool export-shell 1: shell.lvl's textures, for the title and Character Select.
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
-                   "swgtool export-city": 21, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 5, "swgtool export-decor": 1, "swgtool export-people": 5,
+                   "swgtool export-city": 22, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 5,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)

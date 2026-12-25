@@ -1017,6 +1017,53 @@ void test_determinism() {
 
 } // namespace
 
+// Admin report 282, the Darklighter cave's wedge, built small: a cave's
+// floor under the ground (the terrain 10 m over it), its edge's panel for
+// bodies only facing out over a strip of drawn rock that rises from the
+// edge at 48 degrees (walkable to World), and nothing past the rock but the
+// earth. Walked up from the floor, past the panel from behind, a body stops
+// on the rock, which the panel walls off from the floor: walk_reach finds it
+// stuck, and unstuck_spot finds the nearest spot on the floor that walks on.
+void test_wedged_and_unstuck() {
+    const Heightfield over = make_ground([](double, double) { return 10.0; });
+    MapCollision cave;
+    add_box(cave, {-50, -1, 40}, {-40, 0, 50});  // the floor, x -50..-40, z 40..50
+    const uint8_t bodies = blocks_characters | blocks_vehicles;
+    const Vec3 p{-47, 0, 50}, q{-43, 0, 50}, r{-43, 3, 50}, t{-47, 3, 50};  // the panel, facing +z (out)
+    cave.triangles.push_back({p, q, r, bodies});
+    cave.triangles.push_back({p, r, t, bodies});
+    const Vec3 a{-46, 0, 50}, b{-44, 0, 50}, c{-44, 1, 50.9}, d{-46, 1, 50.9};  // the rock, facing up and in
+    cave.triangles.push_back({a, c, b});
+    cave.triangles.push_back({a, d, c});
+    World world(over);
+    world.add_map_collision(cave);
+    const MoveParams params;
+    MoveState start;
+    start.position = {-45, 0, 46};
+    CHECK(walk_reach(world, params, start, 1.5) > 4);  // on the floor: free
+    MoveInput north;  // facing +z
+    north.forward = 127;
+    north.yaw = float(std::numbers::pi);
+    const MoveState wedged = run(start, north, world, 90);
+    CHECK(wedged.position.z > 50 && wedged.grounded);  // up on the rock, past the edge
+    CHECK(walk_reach(world, params, wedged, 1.5) < 1.5);  // and no way back (along the rock only)
+    const std::optional<Vec3> out = unstuck_spot(world, params, wedged.position);
+    CHECK(out.has_value());
+    if (out) {
+        CHECK(out->z < 50 && near(out->y, 0) && std::hypot(out->x - wedged.position.x, out->z - wedged.position.z) < 3);
+        MoveState there;
+        there.position = *out;
+        CHECK(walk_reach(world, params, there, 1.5) >= 4);
+    }
+    // Nowhere that walks on (a 2 m ledge under the ground, the earth all
+    // round it): none, rather than a spot as shut in as the last.
+    MapCollision ledge;
+    add_box(ledge, {-46, -1, 46}, {-44, 0, 48});
+    World shut(over);
+    shut.add_map_collision(ledge);
+    CHECK(!unstuck_spot(shut, params, Vec3{-45, 0, 47}).has_value());
+}
+
 int main() {
     test_crouch_and_roll();
     test_heightfield();
@@ -1036,5 +1083,6 @@ int main() {
     test_seams();
     test_water();
     test_determinism();
+    test_wedged_and_unstuck();
     return swbfo::test::finish("movement_test");
 }

@@ -431,6 +431,14 @@ bool item_equipped_in_loadouts(const std::vector<CharacterLoadout>& loadouts, ui
 // Seconds after being hurt or landing a hit that a character is still in a
 // fight: food (a supply that heals) waits for them to pass; a medpack doesn't.
 inline constexpr double out_of_combat_delay = 10.0;
+// /unstuck and the automatic push-out (GameServer::update_unstuck): the
+// seconds to stand still after asking, how far (m) one who can walk in 2.5 s
+// isn't stuck; the seconds of trying to move without getting anywhere (0.3 m)
+// before the server looks, and how far one must fail to get in 1.5 s.
+inline constexpr double unstuck_delay = 5.0;
+inline constexpr double unstuck_reach = 6.0;
+inline constexpr double auto_unstuck_time = 4.0;
+inline constexpr double auto_unstuck_reach = 1.5;
 // Effective use (docs/XP_BALANCE.md 4.5): a given ability pays for a given
 // target once in this long; at most this many enemies, or allies, a use.
 inline constexpr double use_repeat_seconds = 30.0;
@@ -1399,6 +1407,15 @@ private:
         std::optional<net::SpawnRequest> wants_spawn;
         double outside = 0;  // seconds out of bounds
         double fallen = 0;   // seconds fallen out of the world (World::fallen_out): rescued at fall_rescue_time
+        // Wedged in the world (admin report 282; GameServer::update_unstuck):
+        // whether its last input asked to move, the seconds it has asked
+        // without getting anywhere from `stuck_at`, and an /unstuck's seconds
+        // left (-1: none asked) from where it was asked.
+        bool pushing = false;
+        double pushing_still = 0;
+        Vec3 stuck_at;
+        double unstuck_wait = -1;
+        Vec3 unstuck_from;
         // Falls (fall_damage.h; GameServer::fall_watch, land): the spawn it
         // was last seen in (another since: moved, so the fall it's in isn't
         // its own), where it last stood, and whether its landing is spared
@@ -2010,6 +2027,15 @@ private:
     // home), unhurt: no kill, no loot, nothing their spawner hears of.
     void rescue_fallen(double dt);
     void rescue_fallen(Client& client);
+    // One wedged in the world's collision (admin report 282): /unstuck
+    // (unstuck_command) moves them, after unstuck_delay s still and out of a
+    // fight, to the nearest spot they walk on from (unstuck_spot), if they
+    // can't walk unstuck_reach m; and anyone who keeps trying to move for
+    // auto_unstuck_time s and gets nowhere (walk_reach under auto_unstuck_reach
+    // m) is moved so at once. update_unstuck runs both every tick.
+    void unstuck_command(Client& client);
+    void update_unstuck(double dt);
+    bool unstick(Client& client, double reach, double seconds);  // (walk_reach under `reach` m in `seconds`)
     // Falls (fall_damage.h), around each step of a client's simulation:
     // fall_watch before it, its speed going down if it's in the air on foot
     // (none on the ground, riding, or dead); land after it, with that, for a

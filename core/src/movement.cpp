@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <vector>
 
 #include "swbfo/core/world.h"
 
@@ -262,6 +263,62 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
     }
     next.position = position;
     return next;
+}
+
+double walk_reach(const World& world, const MoveParams& params, const MoveState& state, double seconds, int ways) {
+    constexpr double tick = 1.0 / 30;
+    const int ticks = std::max(1, int(std::lround(seconds / tick)));
+    double best = 0;
+    for (int k = 0; k < ways; ++k) {
+        MoveState s = state;
+        s.velocity = {};
+        MoveInput input;
+        input.yaw = float(k * 2 * std::numbers::pi / ways);
+        input.forward = 127;
+        for (int t = 0; t < ticks; ++t) s = simulate_move(s, input, world, params, tick);
+        if (s.position.y < state.position.y - 3) continue;  // (off a ledge, or out of the world)
+        best = std::max(best, std::hypot(s.position.x - state.position.x, s.position.z - state.position.z));
+    }
+    return best;
+}
+
+std::optional<Vec3> unstuck_spot(const World& world, const MoveParams& params, Vec3 from, double most, double free) {
+    // Candidates on rings half a meter apart, nearest (by that measure) first.
+    struct Spot {
+        double cost;
+        Vec3 at;
+    };
+    std::vector<Spot> spots;
+    for (double r = 0.5; r <= most + 1e-9; r += 0.5) {
+        const int around = std::max(8, int(std::ceil(2 * std::numbers::pi * r / 0.75)));
+        for (int k = 0; k < around; ++k) {
+            const double a = k * 2 * std::numbers::pi / around;
+            const double x = from.x + std::cos(a) * r, z = from.z + std::sin(a) * r;
+            const World::Ground g = world.support_at(x, z, from.y + 3, params.step_up);
+            if (g.height <= World::void_height / 2 || g.height < from.y - 6) continue;
+            spots.push_back({r + 2 * std::abs(g.height - from.y), {x, g.height, z}});
+        }
+    }
+    std::stable_sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.cost < b.cost; });
+    // Each tried as a body standing there would be (a few ticks to settle),
+    // at most so many: walk_reach runs the movement 16 ways.
+    constexpr size_t most_tries = 80;
+    size_t tries = 0;
+    for (const Spot& spot : spots) {
+        if (world.overlaps_walls(spot.at, params.radius, params.height, params.step_up) ||
+            world.inside_solid(spot.at + Vec3{0, 1.0, 0}, 3.0)) {
+            continue;
+        }
+        if (++tries > most_tries) break;
+        MoveState s;
+        s.position = spot.at;
+        s.grounded = true;
+        const MoveInput still;
+        for (int t = 0; t < 6; ++t) s = simulate_move(s, still, world, params, 1.0 / 30);
+        if (!s.grounded || std::abs(s.position.y - spot.at.y) > 0.6) continue;
+        if (walk_reach(world, params, s, 1.5) >= free) return s.position;
+    }
+    return std::nullopt;
 }
 
 } // namespace swbfo::core

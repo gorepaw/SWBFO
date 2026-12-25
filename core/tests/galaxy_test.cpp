@@ -7,6 +7,8 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <numbers>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -18,6 +20,7 @@
 #include "swbfo/core/hub.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/movement.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/udp.h"
@@ -1042,6 +1045,42 @@ void test_darklighter_cave_closed(const std::filesystem::path& bake) {
     CHECK(cave.walks_to(guard, Vec3{324, 37, -6756}, 200000));
 }
 
+// Admin report 282: in the Darklighter cave's first tunnel (Galaxies
+// -320.9 21.6 -6798.4) a player walked north off the floor up the cave's
+// 48-degree drawn rock, past a floor-edge wall's back panel that faced out,
+// and stood wedged: the panel stopped him going back, the earth any other
+// way. Floor-edge walls now stay before rock that gentle (city_export's
+// drawn_fit_wall_slope), so walking north off that floor anywhere along the
+// tunnel's edge leaves a body free to walk on; and if one ever is wedged,
+// unstuck_spot finds the floor again (/unstuck).
+void test_darklighter_tunnel_edge(const std::filesystem::path& bake) {
+    if (!std::filesystem::exists(bake.string() + ".r32") || !std::filesystem::exists(map_collision_path(bake))) {
+        std::printf("(%s: not made here: the Darklighter tunnel's edge unchecked)\n", bake.filename().string().c_str());
+        return;
+    }
+    const auto world = load_world(bake);
+    const MoveParams params;
+    int wedged = 0;
+    for (double gx = -324; gx <= -317; gx += 0.25) {
+        MoveState s;
+        s.position = {-gx, 0, -6799.9};
+        s.position.y = world->support_at(s.position.x, s.position.z, 22.1, params.step_up).height;
+        if (s.position.y < 19 || s.position.y > 23) continue;  // (not on the tunnel's floor there)
+        MoveInput north;  // facing +z
+        north.forward = 127;
+        north.yaw = float(std::numbers::pi);
+        for (int t = 0; t < 180; ++t) s = simulate_move(s, north, *world, params, 1.0 / 60);
+        if (walk_reach(*world, params, s, 1.5) >= 2) continue;
+        ++wedged;
+        std::printf("Darklighter tunnel: wedged walking north from Galaxies x %.2f, at %.2f %.2f %.2f\n", gx,
+                    -s.position.x, s.position.y, s.position.z);
+        const std::optional<Vec3> out = unstuck_spot(*world, params, s.position);
+        CHECK(out && std::abs(out->y - s.position.y) < 3 &&
+              std::hypot(out->x - s.position.x, out->z - s.position.z) < 5);
+    }
+    CHECK(wedged == 0);
+}
+
 // Dathomir's Trade Outpost has room for two landing pads by its starport,
 // both walked to from it: the valley floor south of the outpost, levelled
 // and cleared of its trees (dathomir_trade_outpost.ini's [trail], Flora =
@@ -1086,6 +1125,7 @@ int main() {
     try {
         test_worlds_in_bounds();
         test_darklighter_cave_closed(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
+        test_darklighter_tunnel_edge(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
         test_trade_outpost_pads(repo_root() / "game" / "imported_assets" / "terrain" / "dathomir");
         test_port_range();
         test_starships_between_planets();

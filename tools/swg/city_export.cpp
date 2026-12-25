@@ -1477,6 +1477,23 @@ DrawnFit fit_to_drawn(std::vector<std::array<Vec3, 3>>& solids, std::vector<std:
         });
         return best;
     };
+    // Whether a drawn face is one core::World stops a body at: steeper than
+    // it stands one on (drawn_fit_wall_slope), up or down. A floor-edge wall
+    // goes only for those: one gentler is a floor to it, walked up and
+    // never a wall (admin report 282: the Darklighter cave's 48-degree rock
+    // took a piece's place at its first tunnel's edge, and its back panel,
+    // facing out, shut in whoever walked up the rock behind it).
+    const float wall_y = float(std::cos(drawn_fit_wall_slope * std::numbers::pi / 180));
+    const auto stops = [&](const FacedTriangle& f) { return std::abs(f.n.y) < wall_y; };
+    const auto wall_along = [&](Vec3 s, Vec3 dir, float back, float ahead, Vec3 way) -> std::optional<float> {
+        std::optional<float> best;
+        index.each_hit(s - dir * back, s + dir * ahead, [&](uint32_t i, float t) {
+            if (dot(drawn[i].n, way) < facing || !stops(drawn[i])) return;
+            const float u = -back + t * (back + ahead);
+            if (!best || std::abs(u) < std::abs(*best)) best = u;
+        });
+        return best;
+    };
     // The floors, to find a doorway over, and the collision as it was, to
     // find where none stood (claims below).
     std::vector<FacedTriangle> floor_faces, before;
@@ -1730,7 +1747,7 @@ DrawnFit fit_to_drawn(std::vector<std::array<Vec3, 3>>& solids, std::vector<std:
                         float farthest = -1e30f;
                         bool backed = true;
                         for (int k = 0; k < 5 && backed; ++k) {
-                            const std::optional<float> u = drawn_along(at[k], e.m * s, tolerance, reach, e.m * -s);
+                            const std::optional<float> u = wall_along(at[k], e.m * s, tolerance, reach, e.m * -s);
                             backed = u.has_value();
                             if (u) farthest = std::max(farthest, *u);
                         }
@@ -1791,6 +1808,8 @@ DrawnFit fit_to_drawn(std::vector<std::array<Vec3, 3>>& solids, std::vector<std:
                 bool taken = false;
                 gone_index.each_hit(s - f.n * farthest, s + f.n * farthest, [&](uint32_t i, float t) {
                     if (taken || dot(gone[i].n, f.n) < facing) return;
+                    // A wall's piece only for a face that stops a body (above).
+                    if (gone_reach[i].both_ways && !stops(f)) return;
                     // How far along f.n the piece is from the drawn face.
                     const float u = -farthest + t * 2 * farthest;
                     if (u < -gone_reach[i].back - 1e-4f || u > gone_reach[i].ahead + 1e-4f) return;

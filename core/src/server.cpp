@@ -2517,6 +2517,7 @@ void GameServer::step() {
             // Doors shut to them are walls to them (docs/HOUSING.md, Locked doors).
             refresh_locks(client);
             client.stats.move.locked_structures = client.locked_structures;
+            client.pushing = input.forward != 0 || input.right != 0;  // (update_unstuck)
             const std::optional<double> falling = fall_watch(client);  // (fall_damage.h)
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
                                                  loadout_of(client), client.stats, dt, vehicle_classes(), field);
@@ -2740,6 +2741,7 @@ void GameServer::step() {
     // Fallen out of the world (under the terrain with nothing below): brought
     // back, at no cost; empty vehicles taken away (server_services.cpp).
     rescue_fallen(1 / config_.tick_rate);
+    update_unstuck(1 / config_.tick_rate);  // (wedged in the world: admin report 282)
     update_vehicles(1 / config_.tick_rate);
     update_tow_cables(1 / config_.tick_rate);  // Stage 11
     advance_bolts();
@@ -5610,6 +5612,9 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
             tell(on_city_battle_request(command.text));
         }
         return;
+    case K::unstuck:
+        unstuck_command(client);
+        return;
     case K::invite:
     case K::join:
     case K::decline:
@@ -5660,6 +5665,8 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
         tell(std::format("Ignore (up to {}): /ignore <name> hides what they say, whisper and emote, and their "
                          "invites; /unignore <name>; /ignores lists them.",
                          ignores_max));
+        tell(std::format("/unstuck: wedged in a wall or a rock, stand still {:.0f} s (not in a fight) and you're moved "
+                         "clear.", unstuck_delay));
         tell("/help xp: how experience works. /help combat: how combat level works.");
         return;
     }
