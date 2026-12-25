@@ -249,9 +249,9 @@ std::vector<CityBattleEvent> CityBattle::step(double dt, std::span<const Unit> u
         break;
     }
     state_.elapsed += float(dt);
-    // A player city's battle no attacking player ever came to (Part 7): its
+    // A player city's battle no attacker ever came to (Part 7): its
     // defenders' once uncontested_after passes.
-    for (const Unit& unit : units) attacked_ = attacked_ || (unit.player && unit.side != setup_.defender);
+    for (const Unit& unit : units) attacked_ = attacked_ || unit.side != setup_.defender;
     if (setup_.uncontested_after > 0 && !attacked_ && state_.elapsed >= setup_.uncontested_after &&
         fighting(setup_.defender)) {
         uncontested_ = true;

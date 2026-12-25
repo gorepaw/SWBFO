@@ -198,9 +198,9 @@ The user's choices (2026-12-24 and 2026-12-25):
 2. **Only faction cities** hold them: never a sanctuary.
 3. **How many: by rank, up to 8.** A city needs only one to be fought over.
 4. **At :15 and :45**, between the town battles, on a planet with two or more faction cities of different sides. A planet with one city, or only one side's cities, or only sanctuaries, has none.
-5. **One city attacked.** Each slot picks one faction city with command posts. Its side defends, and every other side that has a faction city on the planet attacks.
+5. **One city attacked.** Each slot picks one faction city with command posts. Its side defends, and the other three sides attack (2026-12-25, later: with a bot each, below, all four are in every battle).
 6. **Rewards only.** Winning and placing pay Faction Points, standing with the side and standing with the city, as a town battle's do. Nobody loses anything.
-7. **Villagers and real players only.** The defenders' bots are the city's own villagers. No side gets roster bots. Attackers bring their own players, so a city often goes uncontested: it takes enough of them to beat its villagers.
+7. **Villagers and real players, and one bot an attacker.** The defenders' bots are the city's own villagers. Each attacking side also gets one random roster bot (the user, 2026-12-25, later: "one random bot from each attacking faction in by default. so at smallest it is a 3v1v1v1. but that way its less boring for a solo player happening upon one"). Beyond that, attackers bring their own players, so it takes enough of them to beat a city's villagers.
 
 ### Command posts
 
@@ -215,13 +215,13 @@ The user's choices (2026-12-24 and 2026-12-25):
 
 - **Schedule:** at :15 and :45 on the wall clock (UTC), with a 60 s warning, as town battles at :00 and :30. **One battle a planet at a time** (decision 10 still holds): a slot that comes while another battle of either kind is going is skipped. **proposal**
 - **The city:** at random among the planet's faction cities that have at least one command post standing and supported, and a faction city of another side on the planet. Not the last one again, where there's a choice.
-- **Sides:** the city's side defends. Each other side with a faction city on the planet attacks. A side with no city there isn't in the battle: the pick offers only the sides in it, and a player flagged for a side not in it is a spectator inside the area.
+- **Sides:** the city's side defends; the other three attack, each other and the city. (Until the bots came, only sides with a faction city on the planet took part; the battle still needs one rival faction city of another side to happen at all.)
 - **The area:** the city's limits plus a quarter, at least 150 m. **proposal**
 - **Posts:** its command posts. **They start held by the defenders. proposal** The attackers have to take them.
 - **Staging points:** the defenders' at the city's middle (its hall, or the house it was declared at). Each attacker's at its compass point, 15 m inside the area's edge (side 0 at +x, then a quarter turn each). No route planning yet: a city on a cliff or by water may need it.
 - **Reinforcements: 100 a side. proposal** Bleed as a town battle's.
-- **Fighters:** players, as in town battles, and the defenders' villagers (below).
-- **Uncontested: proposal.** Live for 10 minutes with no attacking player in the area, and none ever there, it ends: the defenders win by default. It pays as a battle with no winner does (100), so standing in your own city isn't a Faction Point farm. Such a battle is never abandoned for an empty area (Part 2): it waits out its 10 minutes. Once an attacking player has come, it runs as any other.
+- **Fighters:** players, as in town battles; the defenders' villagers (below); and one roster bot for each attacking side, which plays while a player is near, as town battles' bots do.
+- **Uncontested: proposal.** Live for 10 minutes with no attacker (player or bot) ever in the area, it ends: the defenders win by default. Bots only play while a player is near, so this means nobody came. It pays as a battle with no winner does (100). Such a battle is never abandoned for an empty area (Part 2): it waits out its 10 minutes. Once an attacker has come, it runs as any other.
 - **Won:** last side standing, as in town battles. Attackers still fight each other.
 - **Rewards:** as in town battles (Part 2, Rewards): 500, 300, 200, 100 by place, in Faction Points, in standing with the side and in standing with the city fought over (`city:<id>`), for every player who fought 2 minutes or more. The winner doesn't hold the planet (bug report 127's planet control is town battles' only).
 - **No vehicles** at the posts, and no capital ships.

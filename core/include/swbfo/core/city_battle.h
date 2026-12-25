@@ -68,8 +68,9 @@ struct CityBattleSetup {
     // A player city's battle (Part 7): the city's id (0: a town's), the side
     // whose city it is (its posts start held by it; -1: none, all neutral),
     // the sides taking part (the rest never fight in it: no reinforcements,
-    // no place), and seconds live with no attacking player ever in the area
-    // before its defenders win it uncontested (0: never).
+    // no place; a player city's has all four, the user's 2026-12-25), and
+    // seconds live with no attacker (player or bot) ever in the area before
+    // its defenders win it uncontested (0: never).
     uint64_t city = 0;
     int defender = -1;
     std::array<bool, city_battle_sides> taking_part{true, true, true, true};
@@ -143,8 +144,7 @@ public:
         // nothing at a post: it neither captures nor contests one (bug report
         // 195). It still keeps the battle from being abandoned.
         bool on_foot = true;
-        // A player (not a bot or a villager): an attacking one in the area
-        // keeps a player city's battle from going uncontested (Part 7).
+        // A player (not a bot or a villager).
         bool player = false;
     };
     // Advances by `dt`. `units`: the living fighters in the area.
@@ -175,8 +175,8 @@ public:
     // still fighting, or in a battle that ended with no winner.
     // (Won uncontested, Part 7: placement 0 for everyone, as with no winner.)
     int placement(int side) const;
-    // Whether its defenders won it with no attacking player ever in the
-    // area (CityBattleSetup::uncontested_after).
+    // Whether its defenders won it with no attacker ever in the area
+    // (CityBattleSetup::uncontested_after).
     bool uncontested() const { return uncontested_; }
 
     const CityBattleState& state() const { return state_; }
@@ -191,7 +191,7 @@ private:
     CityBattleState state_;
     double empty_for_ = 0;  // seconds live with no fighter in the area
     std::vector<int> out_order_;  // the sides out, in the order they went
-    bool attacked_ = false;     // an attacking player has been in the area (Part 7)
+    bool attacked_ = false;     // an attacker has been in the area (Part 7)
     bool uncontested_ = false;  // won uncontested
 };
 
@@ -241,8 +241,8 @@ using PostReachable = std::function<bool(Vec3 from, Vec3 to)>;
 inline double city_area_radius(double town_radius) { return std::max(200.0, 1.5 * town_radius); }
 // A player city's battle (docs/CITY_BATTLES.md Part 7, proposals): its area
 // 1.25 times the city's limits, at least 150 m; 100 reinforcements a side;
-// won by its defenders after 10 minutes live with no attacking player ever
-// in the area.
+// won by its defenders after 10 minutes live with no attacker ever in the
+// area (its bots only play while a player is near: nobody came).
 inline double player_city_area_radius(double limits) { return std::max(150.0, 1.25 * limits); }
 inline constexpr double player_city_tickets = 100;
 inline constexpr double player_city_uncontested_after = 600;

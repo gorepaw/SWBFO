@@ -37,6 +37,10 @@ constexpr int city_bots_per_side = 8;
 // A player city's villagers fighting for it (Part 7, P3): at most this many
 // at once (proposal: a Metropolis may house dozens).
 constexpr int city_villagers_fighting = 16;
+// And a roster bot of each attacking side (the user, 2026-12-25: "one random
+// bot from each attacking faction in by default. so at smallest it is a
+// 3v1v1v1", less boring for a solo player happening on one).
+constexpr int city_attackers_per_side = 1;
 constexpr double city_bots_margin = 300;
 constexpr double city_bots_linger = 120;
 // Threads working out a battle's ground ahead of its bots (NavWarmup): two
@@ -391,9 +395,7 @@ std::string Hub::start_player_city_battle(const std::string& wanted) {
     CityBattleSetup setup;
     setup.town_name = site.name;
     setup.city = site.city;
-    setup.defender = site.side;
-    setup.taking_part.fill(false);
-    for (const GameServer::PlayerCityBattleSite& o : sites) setup.taking_part[size_t(o.side)] = true;
+    setup.defender = site.side;  // (all four sides take part: each attacker has its bot)
     setup.center = Vec3{site.center.x, world_.terrain().height_at(site.center.x, site.center.z), site.center.z};
     setup.area_radius = player_city_area_radius(site.radius);
     setup.tickets = player_city_tickets;
@@ -528,15 +530,17 @@ void Hub::start_city_bots() {
             configs.push_back(std::move(config));
         }
     }
-    for (int side = 0; side < city_battle_sides && setup.city == 0; ++side) {
+    const int per_side = setup.city != 0 ? city_attackers_per_side : city_bots_per_side;
+    for (int side = 0; side < city_battle_sides; ++side) {
+        if (setup.city != 0 && side == setup.defender) continue;  // (its villagers, above)
         // None for a side that's out, nor more than the reinforcements it
         // has left past its fighters there (bug report 48: each one in the
         // field stands for one).
         const CityBattleState& now = battle->state();
         const int room = now.phase == CityPhase::live
                              ? int(std::ceil(double(now.tickets[size_t(side)]))) - int(now.fighters[size_t(side)])
-                             : city_bots_per_side;
-        const int wanted = std::clamp(room, 0, city_bots_per_side);
+                             : per_side;
+        const int wanted = std::clamp(room, 0, per_side);
         const std::vector<const BotProfileEntry*> pool =
             draft_order(roster_for_faction(bot_roster_, pvp_side_key(side)), random_);
         int drafted = 0;
@@ -594,7 +598,8 @@ void Hub::start_city_bots() {
         });
     }
     city_run_->bots = std::move(bots);
-    say(std::format("city battle: {} {} in {}", configs.size(), setup.city != 0 ? "villagers" : "bots", setup.town_name));
+    say(std::format("city battle: {} bots in {}{}", configs.size(), setup.town_name,
+                    setup.city != 0 ? " (its villagers and an attacker a side)" : ""));
 }
 
 void Hub::stop_city_bots() {
