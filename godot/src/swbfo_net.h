@@ -380,8 +380,9 @@ public:
     // once: {serial, structure, piece, ok, message, name, owner, mine,
     // selling, sales_tax, pool, upkeep, capacity, stock: [{id, def_id,
     // grade, mark, quantity, custom_name, color_json, price}]}, or {}.
+    // (`tier`, H12: a city quartermaster's standing asked, a RepTier; 0 none.)
     int64_t vendor_request(int64_t structure, int64_t piece, int64_t action, int64_t item, int64_t amount,
-                           const godot::String& text);
+                           const godot::String& text, int64_t tier = 0);
     godot::Dictionary take_vendor_sync();
     // A City Quest Terminal (net::CityQuestRequest, H12): `request` {structure,
     // piece, action (0 open, 1 post, 2 withdraw, 3 accept, 4 hand in), quest,

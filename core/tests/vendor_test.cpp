@@ -61,15 +61,19 @@ void check_store(StructureStore& store) {
     stock.item.def_id = "meal";
     stock.owner = 9;
     stock.price = 4500;
+    stock.tier = 5;  // (H12: a quartermaster's, Revered)
     stock = store.add_structure_item(stock);
     std::vector<StructureItem> items = store.list_structure_items(house.placed.id);
     CHECK(items.size() == 2);
     if (items.size() != 2) return;
     CHECK(items[0].owner == 9 && near(items[0].pool, 123.5) && items[0].price == 0);
-    CHECK(items[1].container == vendor.id && items[1].owner == 9 && items[1].price == 4500);
+    CHECK(items[1].container == vendor.id && items[1].owner == 9 && items[1].price == 4500 && items[1].tier == 5);
     vendor.pool = 50;
     store.save_structure_item(vendor);
     CHECK(near(store.list_structure_items(house.placed.id)[0].pool, 50));
+    stock.tier = 0;
+    store.save_structure_item(stock);
+    CHECK(store.list_structure_items(house.placed.id)[1].tier == 0);
     bool found = false;
     for (const StructureRecord& r : store.list_structures("Tatooine")) {
         if (r.placed.id != house.placed.id) continue;
@@ -102,6 +106,9 @@ void round_trip(const T& message) {
 void test_wire() {
     round_trip(net::VendorRequest{3, 42, 9, net::VendorRequest::stock, 1234, 4500, ""});
     round_trip(net::VendorRequest{4, 42, 9, net::VendorRequest::rename, 0, 0, "Lyra's Wares"});
+    net::VendorRequest tiered{5, 42, 9, net::VendorRequest::set_tier, 1234, 0, ""};
+    tiered.tier = uint8_t(RepTier::revered);  // (H12)
+    round_trip(tiered);
     net::VendorSync sync;
     sync.serial = 3;
     sync.structure = 42;
@@ -118,6 +125,11 @@ void test_wire() {
     sync.capacity = 25;
     sync.stock.push_back({{5, 0, "meal", ItemGrade::standard, "", "{}", 4, 0}, 4500});
     sync.stock.push_back({{6, 0, "wp_pistol_d18", ItemGrade::exceptional, "Old Faithful", "{\"a\":1}", 1, 3}, 90000});
+    round_trip(sync);
+    sync.quartermaster = true;  // (H12)
+    sync.city = "Dune Sea Haven";
+    sync.my_standing = uint8_t(RepTier::friendly);
+    sync.stock[1].tier = uint8_t(RepTier::honored);
     round_trip(sync);
     net::SpecialistSync spec;
     BazaarListing l;

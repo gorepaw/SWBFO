@@ -11,8 +11,12 @@
 #    made at the price typed (7).
 # 4. The bazaar: a vendor's stock among the listings with its place, and a
 #    Waypoint button (Off-world on another planet) that sets the waypoint.
+# 5. H12, a city quartermaster: a piece asking more standing than the buyer
+#    has can't be bought; its owner's standing button sends set_tier (8)
+#    with the next standing.
 # Pass a path prefix as the first user argument to save screenshots
-# (<prefix>_buyer.png, <prefix>_owner.png, <prefix>_bazaar.png).
+# (<prefix>_buyer.png, <prefix>_owner.png, <prefix>_bazaar.png, <prefix>_quartermaster.png,
+# <prefix>_quartermaster_owner.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -32,6 +36,7 @@ class FakeClient extends RefCounted:
 	var requests: Array = []
 	var replies: Array = []
 	var mine := false
+	var quartermaster := false  # (H12: its owner the city's mayor; the pistol asks Honored)
 
 	func is_spawned() -> bool:
 		return true
@@ -45,12 +50,14 @@ class FakeClient extends RefCounted:
 			{"id": 9, "def_id": "decor_vendor_terminal", "name": "Lyra's Wares", "position": Vector3(11, 5, 11)},
 			{"id": 11, "def_id": "decor_vendor_terminal", "name": "Far Vendor", "position": Vector3(40, 5, 40)}]}]
 
-	func vendor_request(structure: int, piece: int, action: int, item: int, amount: int, text: String) -> int:
-		requests.append([structure, piece, action, item, amount, text])
+	func vendor_request(structure: int, piece: int, action: int, item: int, amount: int, text: String, tier := 0) -> int:
+		requests.append([structure, piece, action, item, amount, text, tier])
 		replies.append({"serial": requests.size(), "structure": structure, "piece": piece, "ok": true, "message": "",
 				"name": "Lyra's Wares", "owner": "Lyra", "mine": mine, "selling": true, "sales_tax": 5,
-				"pool": 360 if mine else 0, "upkeep": 4.0, "capacity": 25, "look": "decor_vendor_terminal", "stock": [
-					{"id": 101, "def_id": "wp_pistol_d18", "grade": 3, "mark": 2, "quantity": 1, "custom_name": "", "price": 12000},
+				"pool": 360 if mine else 0, "upkeep": 4.0, "capacity": 25, "look": "decor_vendor_terminal",
+				"quartermaster": quartermaster, "city": "Dune Sea Haven" if quartermaster else "", "my_standing": 3, "stock": [
+					{"id": 101, "def_id": "wp_pistol_d18", "grade": 3, "mark": 2, "quantity": 1, "custom_name": "", "price": 12000,
+						"tier": 4 if quartermaster else 0},
 					{"id": 102, "def_id": "meal", "grade": 1, "mark": 0, "quantity": 5, "custom_name": "", "price": 90}]})
 		return requests.size()
 
@@ -174,6 +181,32 @@ func _process(_delta: float) -> bool:
 			assert(_waypoint.get("name", "") == "Lyra's Wares, Dune Sea Haven, Tatooine" and _waypoint["at"] == Vector3(11, 5, 11))
 		26:
 			_shoot("bazaar")
+			# 5. A city quartermaster (H12): the pistol asks Honored, she's
+			# Friendly, so it isn't hers to buy; the meal asks nothing.
+			_bazaar.queue_free()
+			_client.mine = false
+			_client.quartermaster = true
+			_stall.open_vendor(_client, 42, 9, "Lyra's Wares")
+			_stall.visible = true
+		30:
+			assert(bool(_stall.vendor.get("quartermaster", false)), "a quartermaster: %s" % [_stall.vendor])
+			_stall.queue_redraw()
+		32:
+			assert(not _stall._buttons.has("buy:101") and _stall._buttons.has("buy:102"), "buttons: %s" % [_stall._buttons.keys()])
+			_shoot("quartermaster")
+			# Its owner, the mayor: a piece's standing button asks the next one.
+			_client.mine = true
+			_stall._on_click("unstock:102", Vector2.ZERO)
+		36:
+			_stall.queue_redraw()
+		38:
+			assert(_stall._buttons.has("tier:101"), "buttons: %s" % [_stall._buttons.keys()])
+			_stall._on_click("tier:101", Vector2.ZERO)
+			var last: Array = _client.requests.back()
+			assert(last[2] == VendorStallScreen.SET_TIER and last[3] == 101 and last[6] == 5, "tier: %s" % [last])
+			_stall.queue_redraw()
+		40:
+			_shoot("quartermaster_owner")
 			print("vendor_stall: all passed")
 			quit(0)
 			return true

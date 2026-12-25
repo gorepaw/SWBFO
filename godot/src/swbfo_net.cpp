@@ -1812,7 +1812,7 @@ godot::Dictionary SwbfoClient::take_container_sync() {
 }
 
 int64_t SwbfoClient::vendor_request(int64_t structure, int64_t piece, int64_t action, int64_t item, int64_t amount,
-                                    const godot::String& text) {
+                                    const godot::String& text, int64_t tier) {
     if (!client()) return 0;
     core::net::VendorRequest r;
     r.structure = uint64_t(structure);
@@ -1821,6 +1821,7 @@ int64_t SwbfoClient::vendor_request(int64_t structure, int64_t piece, int64_t ac
     r.item = uint64_t(item);
     r.amount = amount;
     r.text = text.utf8().get_data();
+    r.tier = uint8_t(std::clamp<int64_t>(tier, 0, 6));
     return client()->vendor_request(std::move(r));
 }
 
@@ -1843,6 +1844,9 @@ godot::Dictionary SwbfoClient::take_vendor_sync() {
     d["upkeep"] = double(sync->upkeep);
     d["capacity"] = int64_t(sync->capacity);
     d["look"] = godot::String::utf8(sync->look.c_str());
+    d["quartermaster"] = sync->quartermaster;  // (H12: its owner the city's mayor)
+    d["city"] = godot::String::utf8(sync->city.c_str());
+    d["my_standing"] = int64_t(sync->my_standing);
     godot::Array stock;
     for (const core::net::VendorSync::Stock& s : sync->stock) {
         godot::Dictionary e;
@@ -1854,6 +1858,7 @@ godot::Dictionary SwbfoClient::take_vendor_sync() {
         e["custom_name"] = godot::String::utf8(s.item.custom_name.c_str());
         e["color_json"] = godot::String::utf8(s.item.color_json.c_str());
         e["price"] = int64_t(s.price);
+        e["tier"] = int64_t(s.tier);
         stock.append(e);
     }
     d["stock"] = stock;
@@ -4365,8 +4370,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("container_request", "structure", "piece", "action", "item"),
                          &SwbfoClient::container_request);
     ClassDB::bind_method(D_METHOD("take_container_sync"), &SwbfoClient::take_container_sync);
-    ClassDB::bind_method(D_METHOD("vendor_request", "structure", "piece", "action", "item", "amount", "text"),
-                         &SwbfoClient::vendor_request);
+    ClassDB::bind_method(D_METHOD("vendor_request", "structure", "piece", "action", "item", "amount", "text", "tier"),
+                         &SwbfoClient::vendor_request, DEFVAL(0));
     ClassDB::bind_method(D_METHOD("take_vendor_sync"), &SwbfoClient::take_vendor_sync);
     ClassDB::bind_method(D_METHOD("city_quest_request", "request"), &SwbfoClient::city_quest_request);
     ClassDB::bind_method(D_METHOD("take_city_quest_sync"), &SwbfoClient::take_city_quest_sync);

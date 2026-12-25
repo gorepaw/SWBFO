@@ -221,7 +221,16 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
             reply.mine = v->owner == client.character;
             reply.selling = v->pool > 0;
             const City* city = city_at(at);
-            reply.sales_tax = uint8_t(city != nullptr ? std::clamp(city->sales_tax, 0, 100) : 0);
+            // (None shown to one whose standing meets its mayor's sales perk, H12.)
+            reply.sales_tax = uint8_t(city != nullptr && !city_perk_met(client, *city, city->perk_sales)
+                                          ? std::clamp(city->sales_tax, 0, 100)
+                                          : 0);
+            if (city != nullptr && v->owner != 0 && city->mayor == v->owner) {
+                reply.quartermaster = true;
+                reply.city = city->name;
+                const auto rep = client.reputation.find(city_reputation_key(city->id));
+                reply.my_standing = uint8_t(reputation_tier(rep == client.reputation.end() ? 0 : rep->second));
+            }
             reply.pool = reply.mine ? int32_t(std::clamp(std::floor(v->pool), 0.0, 2e9)) : 0;
             reply.upkeep = float(vendor_upkeep);
             reply.capacity = uint16_t(vendor_capacity(int(v->item.grade)));
@@ -232,6 +241,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
                 s.item = i.item;
                 s.item.id = i.id;
                 s.price = i.price;
+                s.tier = reply.quartermaster ? i.tier : 0;
                 reply.stock.push_back(std::move(s));
             }
         }
@@ -264,6 +274,20 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
     }
     const uint64_t vendor_id = v->id;
     StructureStore* store = structure_store();
+    // H12: a city quartermaster (its owner the mayor of the city it stands
+    // in): its items' standings, and the asker's with the city.
+    const City* qm_city = [&]() -> const City* {
+        const City* c = city_at(at);
+        return c != nullptr && v->owner != 0 && c->mayor == v->owner ? c : nullptr;
+    }();
+    const auto tier_problem = [&](uint8_t tier) -> std::string {
+        if (tier == 0) return {};
+        if (qm_city == nullptr) return "Only a city's mayor, at a vendor of theirs in the city, sells by standing.";
+        if (tier < uint8_t(RepTier::friendly) || tier > uint8_t(RepTier::exalted)) {
+            return "A standing asked is Friendly, Honored, Revered or Exalted, or none.";
+        }
+        return {};
+    };
     const auto refresh_inventory = [&] {
         client.items = store_->list_items(client.character);
         ++client.inventory_rev;
@@ -292,6 +316,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
                                            [&](const StructureItem& i) { return i.container == vendor_id; });
         if (stocked >= capacity) return answer(false, std::format("It holds {} items, no more.", capacity));
         if (request.amount < 1) return answer(false, "Set a price first.");
+        if (std::string why = tier_problem(request.tier); !why.empty()) return answer(false, why);
         StructureItem stock;
         stock.structure = s.id;
         stock.container = vendor_id;
@@ -300,6 +325,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
         stock.item.owner_id = 0;
         stock.owner = client.character;
         stock.price = std::clamp<int64_t>(request.amount, 1, bazaar_max_price);
+        stock.tier = request.tier;
         try {
             if (store != nullptr) stock = store->add_structure_item(stock);
             else stock.id = next_structure_item_++;
@@ -313,7 +339,28 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
         }
         decor->items.push_back(stock);
         refresh_inventory();
-        return answer(true, std::format("{} stocked at {} credits.", display(stock.item), stock.price));
+        return answer(true, std::format("{} stocked at {} credits{}.", display(stock.item), stock.price,
+                                        stock.tier == 0 ? std::string()
+                                                        : std::format(", for those {} or better with {}",
+                                                                      reputation_tier_name(RepTier(stock.tier)),
+                                                                      qm_city->name)));
+    }
+    case V::set_tier: {
+        if (!mine) return answer(false, "Only its owner sets who buys.");
+        const auto it = std::find_if(decor->items.begin(), decor->items.end(), [&](const StructureItem& i) {
+            return i.id == request.item && i.container == vendor_id;
+        });
+        if (it == decor->items.end()) return answer(false, "That isn't stocked here.");
+        if (std::string why = tier_problem(request.tier); !why.empty()) return answer(false, why);
+        it->tier = request.tier;
+        try {
+            if (store != nullptr) store->save_structure_item(*it);
+        } catch (const std::exception& error) {
+            say(std::format("vendor tier error for {}: {}", client.name, error.what()));
+        }
+        return answer(true, it->tier == 0 ? std::format("Anyone may buy {}.", display(it->item))
+                                          : std::format("{} is for those {} or better with {}.", display(it->item),
+                                                        reputation_tier_name(RepTier(it->tier)), qm_city->name));
     }
     case V::unstock: {
         if (!mine) return answer(false, "Only its owner takes its stock back.");
@@ -343,6 +390,15 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
             return i.id == request.item && i.container == vendor_id;
         });
         if (it == decor->items.end()) return answer(false, "That's been sold.");
+        if (qm_city != nullptr && it->tier != 0) {
+            const auto rep = client.reputation.find(city_reputation_key(qm_city->id));
+            const RepTier mine_tier = reputation_tier(rep == client.reputation.end() ? 0 : rep->second);
+            if (uint8_t(mine_tier) < it->tier) {
+                return answer(false, std::format("It's for those {} or better with {}: you're {}.",
+                                                 reputation_tier_name(RepTier(it->tier)), qm_city->name,
+                                                 reputation_tier_name(mine_tier)));
+            }
+        }
         const StructureItem sold = *it;
         const int64_t tax = sales_tax_on(at, sold.price, &client);  // the city's (H8c; H12 its perk)
         const int64_t cost = sold.price + tax;

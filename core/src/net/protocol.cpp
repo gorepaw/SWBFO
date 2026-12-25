@@ -2704,6 +2704,7 @@ struct Encoder {
         out.put(m.item);
         out.put(m.amount);
         out.put_string(m.text);
+        out.put(m.tier);
     }
     void operator()(const VendorSync& m) {
         out.put(uint8_t(Type::vendor_sync));
@@ -2714,12 +2715,14 @@ struct Encoder {
         out.put_string(m.message);
         out.put_string(m.name);
         out.put_string(m.owner);
-        out.put(uint8_t(uint8_t(m.mine) | (uint8_t(m.selling) << 1)));
+        out.put(uint8_t(uint8_t(m.mine) | (uint8_t(m.selling) << 1) | (uint8_t(m.quartermaster) << 2)));
         out.put(m.sales_tax);
         out.put(m.pool);
         out.put(m.upkeep);
         out.put(m.capacity);
         out.put_string(m.look);
+        out.put_string(m.city);
+        out.put(m.my_standing);
         const size_t count = std::min(m.stock.size(), max_vendor_stock);
         out.put(uint16_t(count));
         for (size_t i = 0; i < count; ++i) {
@@ -2732,6 +2735,7 @@ struct Encoder {
             out.put_string(inst.custom_name);
             out.put_string(inst.color_json);
             out.put(m.stock[i].price);
+            out.put(m.stock[i].tier);
         }
     }
     void put_resource(const ResourceDef& r) {
@@ -4391,6 +4395,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.item = in.get<uint64_t>();
         m.amount = in.get<int64_t>();
         m.text = in.get_string();
+        m.tier = in.get<uint8_t>();
         message = std::move(m);
         break;
     }
@@ -4406,11 +4411,14 @@ Message decode(std::span<const uint8_t> packet) {
         const uint8_t flags = in.get<uint8_t>();
         m.mine = (flags & 1) != 0;
         m.selling = (flags & 2) != 0;
+        m.quartermaster = (flags & 4) != 0;
         m.sales_tax = in.get<uint8_t>();
         m.pool = in.get<int32_t>();
         m.upkeep = in.get<float>();
         m.capacity = in.get<uint16_t>();
         m.look = in.get_string();
+        m.city = in.get_string();
+        m.my_standing = in.get<uint8_t>();
         const size_t count = in.get<uint16_t>();
         if (count > max_vendor_stock) throw PacketError("too many stocked items");
         for (size_t i = 0; i < count; ++i) {
@@ -4423,6 +4431,7 @@ Message decode(std::span<const uint8_t> packet) {
             s.item.custom_name = in.get_string();
             s.item.color_json = in.get_string();
             s.price = in.get<int64_t>();
+            s.tier = in.get<uint8_t>();
             m.stock.push_back(std::move(s));
         }
         message = std::move(m);

@@ -2,7 +2,9 @@
 # Battlefront II's frame. Left: what it sells, at its owner's prices (the
 # city's sales tax on top); anyone buys with a click. Right, for its owner:
 # what they carry to stock at a price, what's taken back, its maintenance
-# pool paid into, and its name. The server keeps it (SwbfoClient.
+# pool paid into, and its name. A city quartermaster (H12: a vendor its
+# city's mayor owns) sells some pieces only to those whose standing with the
+# city meets the tier its owner sets on each. The server keeps it (SwbfoClient.
 # vendor_request): it asks again every 2 s while open, and closes if you
 # walk off.
 #
@@ -23,6 +25,11 @@ const PAY := 4
 const RENAME := 5
 const LOOK := 6  # (after H9: another vendor item's look, `text` its id)
 const STOCK_FACTORY := 7  # (after H9: what the owner's factories made, each at `amount`)
+const SET_TIER := 8  # (H12: a quartermaster's stocked `item` for those at `tier` or better)
+# H12: the standings a quartermaster's piece may ask, in turn (RepTier values;
+# 0 anyone), and every standing's name.
+const TIERS := [0, 3, 4, 5, 6]
+const STANDING_NAMES := ["Hated", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted"]
 const ROWS := 9
 const CARRIED_ROWS := 5
 const ASK_EVERY := 2.0
@@ -180,13 +187,21 @@ func _paint() -> void:
 	var y := box.position.y + 14 * u
 	# Who sells, and whether it does.
 	var owner := str(vendor.get("owner", ""))
-	text("gamefont_medium", "Sold by %s" % owner if owner != "" else "For sale", Vector2(lx, y), "Left", TEXT)
+	var quartermaster := bool(vendor.get("quartermaster", false))
+	var standing := clampi(int(vendor.get("my_standing", 2)), 0, STANDING_NAMES.size() - 1)
+	var seller := "Sold by %s" % owner if owner != "" else "For sale"
+	if quartermaster:
+		seller += ", %s's quartermaster" % str(vendor.get("city", ""))
+	text("gamefont_medium", fit_text("gamefont_medium", seller, box.size.x - 260 * u), Vector2(lx, y), "Left", TEXT)
 	text("gamefont_small", "%d Cr" % credits, Vector2(box.end.x - 116 * u, y + 3 * u), "Right", TEXT)
 	y += 26 * u
 	var status := "Open" if selling else "Closed: its maintenance has run out"
 	if tax > 0:
 		status += "   ·   the city's %d%% sales tax on top" % tax
-	text("gamefont_tiny", status, Vector2(lx, y), "Left", ACCENT if selling else Color(1.0, 0.55, 0.45), 0.9)
+	if quartermaster and not mine:
+		status += "   ·   you're %s" % STANDING_NAMES[standing]
+	text("gamefont_tiny", fit_text("gamefont_tiny", status, half - 60 * u), Vector2(lx, y), "Left",
+			ACCENT if selling else Color(1.0, 0.55, 0.45), 0.9)
 	text("gamefont_tiny", "%d / %d" % [stock.size(), int(vendor.get("capacity", 0))], Vector2(lx + half, y), "Right", DIM, 0.9)
 	y += 24 * u
 	# Its stock.
@@ -199,16 +214,26 @@ func _paint() -> void:
 		var sid := int(s["id"])
 		var rect := Rect2(lx, y + i * (row_h + 2 * u), half, row_h)
 		draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.5) if _hover.ends_with(":%d" % sid) else Color(0.1, 0.13, 0.18, 0.4)))
-		text("gamefont_tiny", _name_of(s), Vector2(rect.position.x + 8 * u, rect.position.y + 10 * u), "Left",
+		var tier := int(s.get("tier", 0)) if quartermaster else 0
+		var name_y := rect.position.y + (3 if tier > 0 else 10) * u
+		text("gamefont_tiny", _name_of(s), Vector2(rect.position.x + 8 * u, name_y), "Left",
 				ItemTooltip.name_color(_defs.get(str(s.get("def_id", "")), {}), s))
+		var allowed := tier == 0 or mine or standing >= tier
+		if tier > 0:
+			text("gamefont_tiny", "%s or better" % STANDING_NAMES[clampi(tier, 0, 6)],
+					Vector2(rect.position.x + 8 * u, rect.position.y + 18 * u), "Left", ACCENT if allowed else DIM, 0.85)
 		var price := int(s.get("price", 0))
 		var cost := price + (ceili(price * tax / 100.0) if tax > 0 else 0)
 		if mine:
-			text("gamefont_tiny", "%d Cr" % price, Vector2(rect.end.x - 112 * u, rect.position.y + 10 * u), "Right", TEXT)
+			var price_x := rect.end.x - (112 + (84 if quartermaster else 0)) * u
+			text("gamefont_tiny", "%d Cr" % price, Vector2(price_x, rect.position.y + 10 * u), "Right", TEXT)
+			if quartermaster:
+				button(Rect2(rect.end.x - 188 * u, rect.position.y + 4 * u, 80 * u, 26 * u),
+						"Anyone" if tier == 0 else STANDING_NAMES[clampi(tier, 0, 6)], "tier:%d" % sid)
 			button(Rect2(rect.end.x - 104 * u, rect.position.y + 4 * u, 98 * u, 26 * u), "Take back", "unstock:%d" % sid)
 		else:
 			button(Rect2(rect.end.x - 124 * u, rect.position.y + 4 * u, 118 * u, 26 * u), "%d Cr" % cost,
-					"buy:%d" % sid, false, false, selling and credits >= cost)
+					"buy:%d" % sid, false, false, selling and credits >= cost and allowed)
 	scrollbar(Rect2(lx + half + 5 * u, y, 8 * u, ROWS * (row_h + 2 * u) - 2 * u), "_scroll", ROWS, stock.size())
 	# Its owner's side.
 	for edit: LineEdit in [_price, _pay, _rename]:
@@ -286,6 +311,13 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_client.vendor_request(structure, piece, BUY, int(id.substr(4)), 0, "")
 	elif id.begins_with("unstock:"):
 		_client.vendor_request(structure, piece, UNSTOCK, int(id.substr(8)), 0, "")
+	elif id.begins_with("tier:"):
+		# The next standing for it, in turn.
+		var sid := int(id.substr(5))
+		for s: Dictionary in vendor.get("stock", []):
+			if int(s["id"]) == sid:
+				var next: int = TIERS[(TIERS.find(int(s.get("tier", 0))) + 1) % TIERS.size()]
+				_client.vendor_request(structure, piece, SET_TIER, sid, 0, "", next)
 	elif id.begins_with("pick:"):
 		_selected = int(id.substr(5))
 	elif id == "stock":

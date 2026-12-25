@@ -524,6 +524,46 @@ void test_session() {
     CHECK(s.quests.empty());
     CHECK(a.player_status().credits == before_expiry + 2000);  // (the Honored one's and the last one's)
     CHECK(told(a, "was taken down after 14 days"));
+
+    // H12, a city quartermaster: a vendor its mayor owns in her settlement
+    // sells a piece only to those at the standing set on it.
+    a.send_chat("/decor decor_vendor_terminal");
+    a.send_chat("/decor decor_all_bestine_quest_statue");
+    run(1.0);
+    net::DecorReply stall = edit(a, net::DecorEdit::place, item_of(a, "decor_vendor_terminal"), {1, 0, -1});
+    CHECK(stall.ok);
+    const auto vendor = [&](GameClient& who, uint8_t what, uint64_t item = 0, int64_t amount = 0, uint8_t tier = 0) {
+        (void)who.take_vendor_sync();
+        net::VendorRequest r{0, house_id, stall.piece, what, item, amount, ""};
+        r.tier = tier;
+        const uint16_t serial = who.vendor_request(r);
+        std::optional<net::VendorSync> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = who.take_vendor_sync();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::VendorSync{});
+    };
+    using V = net::VendorRequest;
+    net::VendorSync v = vendor(a, V::pay, 0, 500);
+    CHECK(v.ok && v.quartermaster && v.city == "Dune Rest");
+    v = vendor(a, V::stock, item_of(a, "decor_all_bestine_quest_statue"), 40, 2);
+    CHECK(!v.ok && v.message == "A standing asked is Friendly, Honored, Revered or Exalted, or none.");
+    v = vendor(a, V::stock, item_of(a, "decor_all_bestine_quest_statue"), 40, uint8_t(RepTier::friendly));
+    CHECK(v.ok && v.stock.size() == 1 && v.stock[0].tier == uint8_t(RepTier::friendly));
+    const uint64_t statue = v.stock.empty() ? 0 : v.stock[0].item.id;
+    v = vendor(b, V::open);
+    CHECK(v.ok && v.quartermaster && v.my_standing == uint8_t(RepTier::neutral) && v.stock.size() == 1 &&
+          v.stock[0].tier == uint8_t(RepTier::friendly));
+    v = vendor(b, V::buy, statue);
+    CHECK(!v.ok && v.message == "It's for those Friendly or better with Dune Rest: you're Neutral.");
+    v = vendor(b, V::set_tier, statue, 0, 0);
+    CHECK(!v.ok && v.message == "Only its owner sets who buys.");
+    v = vendor(a, V::set_tier, statue, 0, 0);
+    CHECK(v.ok && v.message == "Anyone may buy Decorative Statue." && !v.stock.empty() && v.stock[0].tier == 0);
+    v = vendor(b, V::buy, statue);
+    CHECK(v.ok && v.stock.empty());
     (void)city_id;
 }
 

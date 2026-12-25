@@ -417,6 +417,11 @@ struct StructureItem {
     uint64_t owner = 0;
     int64_t price = 0;
     double pool = 0;
+    // H12, a city quartermaster's (a vendor its city's mayor owns, standing
+    // in the city): the standing with the city a stocked item asks of its
+    // buyer (a RepTier; 0 none). Kept if its owner stops being mayor, asked
+    // only while they are.
+    uint8_t tier = 0;
 
     friend bool operator==(const StructureItem&, const StructureItem&) = default;
 };

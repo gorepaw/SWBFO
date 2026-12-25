@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 163;
+inline constexpr uint16_t protocol_version = 164;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1828,8 +1828,12 @@ struct VendorRequest {
     // After H9: look, `text` another vendor item's id (a Terminal = vendor
     // decor item), its look; stock_factory, what its owner's factories have
     // made (`item` one factory's id, 0 all of theirs), each at `amount`.
+    // H12, a city quartermaster (a vendor its city's mayor owns, in the
+    // city): stock's `tier` is the standing with the city its buyer needs (a
+    // RepTier, Friendly 3 to Exalted 6; 0 none); set_tier changes a stocked
+    // `item`'s to `tier`.
     enum Action : uint8_t {
-        open = 0, stock = 1, unstock = 2, buy = 3, pay = 4, rename = 5, look = 6, stock_factory = 7
+        open = 0, stock = 1, unstock = 2, buy = 3, pay = 4, rename = 5, look = 6, stock_factory = 7, set_tier = 8
     };
     uint16_t serial = 0;
     uint64_t structure = 0;
@@ -1838,6 +1842,7 @@ struct VendorRequest {
     uint64_t item = 0;
     int64_t amount = 0;
     std::string text;
+    uint8_t tier = 0;
 
     friend bool operator==(const VendorRequest&, const VendorRequest&) = default;
 };
@@ -1856,9 +1861,15 @@ struct VendorSync {
     float upkeep = 0;        // credits an hour
     uint16_t capacity = 0;
     std::string look;        // its item's id (after H9: its owner chooses among the vendor items)
+    // H12: a city quartermaster (its owner the mayor of the city it stands
+    // in), that city's name and the asker's standing with it (a RepTier).
+    bool quartermaster = false;
+    std::string city;
+    uint8_t my_standing = 2;
     struct Stock {
         ItemInstance item;   // its id the stock's
         int64_t price = 0;
+        uint8_t tier = 0;    // H12: the standing it asks (a quartermaster's; 0 none)
         friend bool operator==(const Stock&, const Stock&) = default;
     };
     std::vector<Stock> stock;
