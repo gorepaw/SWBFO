@@ -74,6 +74,7 @@ const BattleUI = preload("res://scenes/battle_ui.gd")
 const SpecialistUIScript = preload("res://scenes/specialist_ui.gd")  # Stage 12
 const LoadingScreen = preload("res://ui/loading_screen.gd")
 const Bf2Art = preload("res://ui/bf2_art.gd")
+const CameraBoom = preload("res://scenes/camera_boom.gd")  # third person in tight spaces (admin report 284)
 
 const HUD_DIR := "res://imported_assets/hud"
 const EFFECTS_DIR := "res://imported_assets/effects"
@@ -83,7 +84,6 @@ const MOUSE_SENSITIVITY := 0.003
 const CAMERA_DISTANCE := 4.5
 const CAMERA_HEIGHT := 2.0
 const CAMERA_SHOULDER := 0.7
-const CAMERA_MIN_DISTANCE := 0.6
 const EYE_HEIGHT := 1.6           # where the server fires shots from (core combat.h eye_height), every body
 const CROUCHED_EYE_HEIGHT := 1.1  # (combat.h crouched_eye_height)
 const CROUCH_CAMERA_DROP := 0.5
@@ -159,8 +159,8 @@ var _camera: Camera3D
 var _sky_dome: Node3D
 var _weather := Weather.new()
 var _camera_yaw := 0.0
-var _camera_distance := CAMERA_DISTANCE
-var _camera_sphere := SphereShape3D.new()
+var _camera_distance := CAMERA_DISTANCE  # (the boom let out this frame, in CAMERA_DISTANCE's terms)
+var _boom_fraction := 1.0                # the third-person boom's let-out share (CameraBoom.follow)
 var _first_person := false
 var _ride_vehicle := -1          # the vehicle we're on (-1: none), to see getting on and off
 var _view_from_eyes := false     # the camera at our eyes this frame (_update_camera): our own name tag hidden
@@ -936,25 +936,6 @@ func _begin_travel_hold(hold: float) -> void:
 func _world_streamed() -> bool:
 	return (_terrain_streamer == null or _terrain_streamer.is_settled()) \
 			and (_flora == null or _flora.pending_count() == 0)
-
-
-func _physics_process(_delta: float) -> void:
-	if not _started or _exiting or _client == null or not _client.is_spawned():
-		return
-	var pivot := _camera_pivot(_client.get_presented()["position"])
-	var wanted := pivot + _camera_basis() * Vector3(CAMERA_SHOULDER, 0.3, CAMERA_DISTANCE)
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = _camera_sphere
-	query.transform = Transform3D(Basis.IDENTITY, pivot)
-	query.motion = wanted - pivot
-	var fractions := get_world_3d().direct_space_state.cast_motion(query)
-	var reach := CAMERA_DISTANCE + 1.0
-	if fractions.size() == 2 and fractions[0] < 1.0:
-		reach = fractions[0] * pivot.distance_to(wanted) + 0.25
-	var along: float = _client.raycast(pivot, wanted)
-	if along >= 0:
-		reach = minf(reach, along * pivot.distance_to(wanted))
-	_camera_distance = CAMERA_DISTANCE if reach > CAMERA_DISTANCE else maxf(CAMERA_MIN_DISTANCE, reach - 0.25)
 
 
 # The map's title: the planet (its terrain bake's name) and the town (the
@@ -4528,7 +4509,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		var pivot := target + Vector3.UP * height
 		var at := pivot + look * Vector3(0, 0.3, distance)
 		if not bool(_battlefield.get("is_space", false)):
-			at.y = maxf(at.y, _view_floor(at.x, at.z, pivot.y) + 0.5)
+			at.y = _camera_lift(at, pivot, 0.5)
 		_camera.global_position = at
 		_camera.look_at(pivot + look * Vector3(0, 0, -10), Vector3.UP)
 		return
@@ -4563,12 +4544,45 @@ func _update_camera(target: Vector3, delta: float) -> void:
 	_camera_yaw = _yaw if _bot == "" else lerp_angle(_camera_yaw, _yaw, minf(1.0, 4.0 * delta))
 	var basis := _camera_basis()
 	var pivot := _camera_pivot(target)
-	var offset := Vector3(CAMERA_SHOULDER, 0.3, CAMERA_DISTANCE) * (_camera_distance / CAMERA_DISTANCE)
-	var position := pivot + basis * offset
-	if not bool(_battlefield.get("is_space", false)):
-		position.y = maxf(position.y, _view_floor(position.x, position.z, pivot.y) + 0.4)
+	var position := _boom_position(pivot, basis, delta)
 	_camera.global_position = position
 	_camera.look_at(pivot + basis * Vector3(CAMERA_SHOULDER, 0, -10), Vector3.UP)
+	# Pulled in to the head (a wall at our back): our body hidden, not the
+	# back of our head filling the view. (_pose shows it again each frame.)
+	if soldier != null and position.distance_to(pivot) < CameraBoom.HIDE_BODY_WITHIN:
+		soldier.model.visible = false
+
+
+# On foot in third person: on a boom from the pivot, as far out as it's free
+# (CameraBoom: walls, caves, ceilings, trees), in at once and out slowly.
+# Free, it's where it always was, and it looks at the same point either way,
+# so the reticle's line (shots aim at what's under it: _reticle_point, from
+# this camera) only moves when the camera's pulled in, the reticle with it.
+func _boom_position(pivot: Vector3, basis: Basis, delta: float) -> Vector3:
+	var boom := Vector3(CAMERA_SHOULDER, 0.3, CAMERA_DISTANCE)
+	var free := CameraBoom.reach(_client.raycast, pivot, pivot + basis * boom, basis)
+	_boom_fraction = CameraBoom.follow(_boom_fraction, CameraBoom.fraction(free, boom.length()), delta)
+	_camera_distance = CAMERA_DISTANCE * _boom_fraction
+	var position := pivot + basis * boom * _boom_fraction
+	if not bool(_battlefield.get("is_space", false)):
+		position.y = _camera_lift(position, pivot, 0.4)
+	return position
+
+
+# The camera's height at `at` over the view floor there (CameraBoom.lift):
+# not lifted to a floor over the pivot when the pivot's covered, under the
+# terrain (a cave, a cellar) or under a ceiling. Admin report 284: in the
+# Darklighter cave, a spot with no floor under the head (a seam, behind a
+# wall) gave the terrain's surface over the cave, and the camera stood on
+# it, 22 m from the feet.
+func _camera_lift(at: Vector3, pivot: Vector3, clearance: float) -> float:
+	var floor_y := _view_floor(at.x, at.z, pivot.y)
+	var covered := false
+	if floor_y > pivot.y:
+		var ground := _terrain_height(pivot.x, pivot.z)
+		covered = (not is_nan(ground) and pivot.y < ground - 0.5) \
+				or _client.raycast(pivot, Vector3(pivot.x, floor_y + clearance, pivot.z)) >= 0.0
+	return CameraBoom.lift(at.y, floor_y, pivot.y, clearance, covered)
 
 
 # The lowest the camera may be at (x, z): over the ground under `below`, and
@@ -5524,7 +5538,6 @@ func _setup_scene() -> void:
 	_camera = Camera3D.new()
 	_camera.fov = 65
 	_camera.near = 0.05
-	_camera_sphere.radius = 0.15
 	_camera.far = 16000
 	add_child(_camera)
 
