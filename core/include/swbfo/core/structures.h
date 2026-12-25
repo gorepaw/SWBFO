@@ -236,6 +236,10 @@ struct PlacedStructure {
     // Its deed's maker's marks (H6, structure_mark): the deed item's json,
     // given back on it when it's redeeded. Empty: a bought or admin's deed.
     std::string marks;
+    // docs/HOUSING.md, H11: the villager living in it (a roster bot's name;
+    // empty: none). Its owner gave its deed up for them: it isn't redeeded,
+    // moved, given away or lived in, and only the Galactic Senate evicts them.
+    std::string villager;
 };
 
 // An Architect's perks on the deeds they make (docs/HOUSING.md, Part 5),

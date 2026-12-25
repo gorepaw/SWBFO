@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 160;
+inline constexpr uint16_t protocol_version = 161;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1321,13 +1321,30 @@ struct StructureEntry {
 // H8g: a city as the planetary map shows it: its name, its hall (the
 // middle of its limits), the limits' radius, its rank (0 founding) and
 // whether it's registered (named on the map, its civic buildings marked).
+// H11: a settlement (rank 0 too, standing; its middle the house it was
+// declared at).
 struct CityMark {
     std::string name;
     Vec3 center;
     float radius = 0;
     uint8_t rank = 0;
     bool registered = false;
+    bool settlement = false;
     friend bool operator==(const CityMark&, const CityMark&) = default;
+};
+
+// docs/HOUSING.md, H11: a villager standing in the house they live in (a
+// roster bot by name: the client draws their body from the roster built
+// into it, as their side's battles do), where they stand, which way they
+// face, and what they wear (their first loadout's worn models, as an
+// entity's: the client has no catalog to make them from).
+struct VillagerEntry {
+    uint64_t structure = 0;
+    std::string name;
+    Vec3 position;
+    float yaw = 0;
+    std::string worn;
+    friend bool operator==(const VillagerEntry&, const VillagerEntry&) = default;
 };
 
 // docs/DUNGEONS.md, E4: a dungeon's gate as a client needs it: its doorway
@@ -1359,6 +1376,8 @@ struct StructureSync {
     // docs/DUNGEONS.md, E4: the planet's gates, in its [gate] order (a gate's
     // index, its id's offset from gate_id_base), at most max_gates_synced.
     std::vector<GateInfo> gates;
+    // H11: the planet's villagers (at most max_villagers_synced).
+    std::vector<VillagerEntry> villagers;
 
     friend bool operator==(const StructureSync&, const StructureSync&) = default;
 };
@@ -1369,6 +1388,7 @@ inline constexpr size_t max_structures_synced = 1000;
 inline constexpr size_t max_city_services = 255;
 inline constexpr size_t max_city_marks = 64;
 inline constexpr size_t max_gates_synced = 64;
+inline constexpr size_t max_villagers_synced = 255;
 inline constexpr size_t max_structure_name = 24;  // a sign's most characters
 
 // Client -> server: acknowledges StructureSync `revision`.
@@ -1457,11 +1477,17 @@ struct StructureRequest {
         // docs/HOUSING.md, Placement overhaul: a Game Master packs it up
         // (its deed, decor and storage back to its owner; a world one's gone).
         gm_pack_up = 41,
+        // docs/HOUSING.md, H11 (villager settlements):
+        settlement_declare = 42,  // a Politician, at a house of theirs: a settlement here, its villagers `text`'s faction
+        villager_house = 43,      // its owner, the mayor where it stands: given up to a villager of the city's faction
+        senate_appeal = 44,       // its owner: evict its villager? `text` the reason, `note` the argument
+        appeal_pay = 45,          // its owner: pay the Senate's ruling (`amount` its credits) and evict them
     };
     uint64_t structure = 0;
     uint8_t action = info;
     std::string text;
     int64_t amount = 0;
+    std::string note;  // H11: a Senate appeal's argument (at most 2,000 bytes)
 
     friend bool operator==(const StructureRequest&, const StructureRequest&) = default;
 };
@@ -1549,6 +1575,18 @@ struct StructureDetail {
     std::string city;
     // H8b, a civic building's: what it does for its city, or why it doesn't.
     std::string civic_note;
+    // H11: its villager ("" none) and their faction; whether the asker may
+    // declare a settlement here or give it to a villager; its owner's appeal
+    // to the Senate (what's become of it, "" none), the credits its ruling
+    // asks (-1 none to pay; 0 none), and seconds before their account may
+    // appeal again (0: now).
+    std::string villager;
+    std::string villager_faction;
+    bool may_settle = false;
+    bool may_house_villager = false;
+    std::string appeal;
+    int64_t appeal_cost = -1;
+    uint32_t appeal_wait = 0;
     struct CityHall {
         uint64_t id = 0;
         std::string name;
@@ -1628,6 +1666,12 @@ struct StructureDetail {
             friend bool operator==(const LedgerLine&, const LedgerLine&) = default;
         };
         std::vector<LedgerLine> ledger;
+        // H11: a settlement (rank 0, its "hall" the house it was declared
+        // at), its faction, and its villagers' names (at most
+        // max_city_citizen_names), who count toward its rank.
+        bool settlement = false;
+        std::string faction;
+        std::vector<std::string> villagers;
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;

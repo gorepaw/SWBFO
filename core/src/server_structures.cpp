@@ -534,6 +534,10 @@ PlacementProblem GameServer::move_structure(Client& client, uint64_t id, const P
         if (found->state != StructureState::standing) {
             return no(found->state == StructureState::building ? "not until it's finished" : "not while it's condemned");
         }
+        // H11: a villager's home stays where it was given; a settlement's
+        // house is where its limits are.
+        if (!found->villager.empty()) return no(found->villager + " lives in it: it stays where it is");
+        if (const City* c = city_of_hall(id)) return no(c->name + " was declared at it: it stays where it is");
         if (std::string why = zoning_problem(client, placement.position); !why.empty()) return no(why);
     } else if (t.kind == StructureKind::civic && t.function == "city_hall") {
         return no("a city hall stays where its city is (pack it up instead)");
@@ -654,7 +658,8 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
     // An owner's: its deed back to them, wherever they are, and its pool.
     if (gone.owner != 0 && store_ != nullptr) {
         try {
-            if (!gone.deed.empty()) {
+            // (H11: a villager's house's deed was given up for them.)
+            if (!gone.deed.empty() && gone.villager.empty()) {
                 ItemInstance deed;
                 deed.owner_id = gone.owner;
                 deed.def_id = gone.deed;
@@ -694,12 +699,19 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
                                    [&](const PlacedStructure& s) { return s.id == id; }));
     structures_changed();
     dissolve_city(id, why);  // (a city hall's: its city with it)
-    if (owner != nullptr) {
+    if (owner != nullptr && !gone.villager.empty()) {
+        notify(owner->entity, std::format("Your {} was packed up ({}): {} has gone, and its deed was given up for "
+                                          "them{}",
+                                          type_name, why, gone.villager,
+                                          had_decor ? " (everything in it is in your inventory)" : ""));
+    } else if (owner != nullptr) {
         notify(owner->entity, std::format("Your {} was packed up ({}): its deed{} in your inventory", type_name, why,
                                           had_decor ? " and everything in it are" : " is"));
     }
     say(std::format("structure {} packed up ({}){}", id, why,
-                    gone.owner != 0 ? ", its deed back to " + gone.owner_name : ""));
+                    gone.owner == 0          ? ""
+                    : gone.villager.empty() ? ", its deed back to " + gone.owner_name
+                                            : ", villager " + gone.villager + " gone (no deed back)"));
     return true;
 }
 
@@ -721,6 +733,8 @@ double GameServer::maintenance_rate(const PlacedStructure& s) const {
         }
         return rate;
     }
+    // H11: a villager's house: a fifth of its upkeep, no property tax.
+    if (!s.villager.empty()) return rate * city_rules_->villager_upkeep;
     if (const City* in = city_at(s.placement.position); in != nullptr && in->property_tax > 0) {
         rate *= 1.0 + in->property_tax / 100.0;
     }
@@ -869,7 +883,8 @@ void GameServer::structure_login(Client& client) {
             if (t == nullptr) continue;
             const std::string what = std::format("Your {} on {}", r.placed.name.empty() ? t->name : r.placed.name,
                                                  r.planet.empty() ? "this world" : r.planet);
-            const double rate = structure_maintenance(*t, r.placed);
+            const double rate =
+                structure_maintenance(*t, r.placed) * (r.placed.villager.empty() ? 1.0 : city_rules_->villager_upkeep);
             if (r.placed.state == StructureState::condemned) {
                 chat_->notice(client.name, what + " is condemned and locked: pay its repairs at its terminal.");
             } else if (r.placed.condition < 1) {
@@ -908,7 +923,8 @@ net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, cons
         const StructureType& t = config_.structures->types()[size_t(s.type)];
         d.can_move = d.gm || (d.is_owner && s.state == StructureState::standing &&
                               (t.kind == StructureKind::house || t.kind == StructureKind::guildhall ||
-                               t.kind == StructureKind::merchant_tent));
+                               t.kind == StructureKind::merchant_tent) &&
+                              s.villager.empty() && city_of_hall(s.id) == nullptr);  // (H11: a villager's; a settlement's)
     }
     const double rate = maintenance_rate(s);
     d.pool = float(s.pool);
@@ -926,6 +942,7 @@ net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, cons
     installation_detail(d, s, client);
     factory_detail(d, s, client);
     city_detail(d, s, client);
+    settlement_detail(d, s, client);  // H11
     return d;
 }
 
@@ -1113,6 +1130,18 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (std::string why = home->city_rename(client, s, request.text, message); !why.empty()) return refuse(why);
         return done(message);
     }
+    case A::settlement_declare:
+    case A::villager_house:
+    case A::senate_appeal:
+    case A::appeal_pay: {
+        // H11: at the house itself (as a residence is declared), but an appeal.
+        if (remote && request.action != A::senate_appeal && request.action != A::appeal_pay) {
+            return refuse(std::format("That's done at its terminal, on {}.", home->config_.planet));
+        }
+        std::string message;
+        if (std::string why = home->settlement_request(client, s, request, message); !why.empty()) return refuse(why);
+        return done(message);
+    }
     case A::city_stand:
     case A::city_vote:
     case A::city_militia_add:
@@ -1123,6 +1152,9 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::city_permit_add:
     case A::city_permit_remove:
     case A::city_specialize: {
+        if (const City* c = home->city_of_hall(s.id); c != nullptr && is_settlement(*c)) {
+            return refuse(std::format("{} is a settlement: a city hall makes it an Outpost, with elections.", c->name));
+        }
         std::string message;
         if (std::string why = home->city_politics_request(client, s, request, message); !why.empty()) return refuse(why);
         return done(message);
@@ -1130,6 +1162,9 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::city_deposit:
     case A::city_tax:
     case A::city_register: {
+        if (const City* c = home->city_of_hall(s.id); c != nullptr && is_settlement(*c)) {
+            return refuse(std::format("{} is a settlement: a city hall makes it an Outpost, with a treasury.", c->name));
+        }
         std::string message;
         if (std::string why = home->city_treasury_request(client, s, request, message); !why.empty()) return refuse(why);
         return done(message);
@@ -1159,6 +1194,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         return list_edit(s.vendors, request.action == A::vendor_add, "Vendor");
     case A::transfer: {
         if (!owner) return refuse("Only its owner may give it away.");
+        if (!s.villager.empty()) return refuse(s.villager + " lives here: its deed was given up for them.");
         // (A city's are its mayor's while they're mayor: H8b.)
         if (t.kind == StructureKind::civic) return refuse("A city's buildings stay with its mayor.");
         const auto character = known();
@@ -1185,6 +1221,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::residence: {
         if (!owner) return refuse("Only its owner may live here.");
         if (t.kind != StructureKind::house && t.kind != StructureKind::guildhall) return refuse("Nobody lives in that.");
+        if (!s.villager.empty()) return refuse(s.villager + " lives here.");
         const int64_t now = unix_now();
         const int64_t last = std::atoll(store_->get_extra(client.character, "residence_at").c_str());
         if (store_->get_extra(client.character, "residence") == std::to_string(s.id)) {
@@ -1233,6 +1270,10 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     }
     case A::redeed: {
         if (!owner) return refuse("Only its owner may take it back to its deed.");
+        if (!s.villager.empty()) {
+            return refuse(s.villager + " lives here, and its deed was given up for them: only the Galactic Senate "
+                          "evicts a villager (Appeal).");
+        }
         if (s.state == StructureState::condemned) return refuse("It's condemned: pay its repairs first.");
         if (!structure_items(s.id).empty()) return refuse("Pick up its decor and empty its storage first.");
         if (t.kind == StructureKind::factory &&
@@ -1305,6 +1346,7 @@ void GameServer::send_structure_sync(Client& client) {
         }
         sync.services = civic_services_;
         sync.cities = city_marks_;
+        sync.villagers = villager_entries();  // H11
     }
     for (size_t i = 0; i < gates_.size() && i < net::max_gates_synced; ++i) {
         const MapGate& g = gates_[i];

@@ -2229,7 +2229,7 @@ struct Encoder {
             put_vec3(out, c.center);
             out.put(c.radius);
             out.put(c.rank);
-            out.put(uint8_t(c.registered));
+            out.put(uint8_t((c.registered ? 1 : 0) | (c.settlement ? 2 : 0)));
         }
         const size_t gates = std::min(m.gates.size(), max_gates_synced);
         out.put(uint8_t(gates));
@@ -2244,6 +2244,16 @@ struct Encoder {
             put_vec3(out, g.panel);
             out.put_string(g.panel_look);
             out.put(uint8_t(uint8_t(g.shut) | (g.keypad ? 2 : 0)));
+        }
+        const size_t villagers = std::min(m.villagers.size(), max_villagers_synced);
+        out.put(uint8_t(villagers));
+        for (size_t i = 0; i < villagers; ++i) {
+            const VillagerEntry& v = m.villagers[i];
+            out.put(v.structure);
+            out.put_string(v.name);
+            put_vec3(out, v.position);
+            out.put(v.yaw);
+            out.put_long_string(v.worn);
         }
     }
     void operator()(const StructureAck& m) {
@@ -2269,6 +2279,7 @@ struct Encoder {
         out.put(m.action);
         out.put_string(m.text);
         out.put(m.amount);
+        out.put_long_string(m.note.substr(0, 2048));
     }
     void operator()(const StructureReply& m) {
         out.put(uint8_t(Type::structure_reply));
@@ -2364,6 +2375,12 @@ struct Encoder {
             out.put(d.output_capacity);
             out.put_string(d.city);
             out.put_string(d.civic_note);
+            out.put_string(d.villager);
+            out.put_string(d.villager_faction);
+            out.put(uint8_t((d.may_settle ? 1 : 0) | (d.may_house_villager ? 2 : 0)));
+            out.put_long_string(d.appeal.substr(0, 2048));
+            out.put(d.appeal_cost);
+            out.put(d.appeal_wait);
             out.put(uint8_t(d.is_city_hall));
             if (d.is_city_hall) {
                 const StructureDetail::CityHall& c = d.city_hall;
@@ -2432,6 +2449,11 @@ struct Encoder {
                     out.put_string(l.who);
                     out.put(l.amount);
                 }
+                out.put(uint8_t(c.settlement));
+                out.put_string(c.faction);
+                const size_t villagers = std::min(c.villagers.size(), max_city_citizen_names);
+                out.put(uint8_t(villagers));
+                for (size_t k = 0; k < villagers; ++k) out.put_string(c.villagers[k]);
             }
         }
         out.put(uint8_t(m.at_network));
@@ -3872,7 +3894,9 @@ Message decode(std::span<const uint8_t> packet) {
             c.center = get_vec3(in);
             c.radius = in.get<float>();
             c.rank = in.get<uint8_t>();
-            c.registered = in.get<uint8_t>() != 0;
+            const uint8_t flags = in.get<uint8_t>();
+            c.registered = (flags & 1) != 0;
+            c.settlement = (flags & 2) != 0;
             m.cities.push_back(std::move(c));
         }
         const size_t gates = in.get<uint8_t>();
@@ -3891,6 +3915,18 @@ Message decode(std::span<const uint8_t> packet) {
             g.shut = (flags & 1) != 0;
             g.keypad = (flags & 2) != 0;
             m.gates.push_back(std::move(g));
+        }
+        const size_t villagers = in.get<uint8_t>();
+        if (villagers > max_villagers_synced) throw PacketError("too many villagers");
+        for (size_t i = 0; i < villagers; ++i) {
+            VillagerEntry v;
+            v.structure = in.get<uint64_t>();
+            v.name = in.get_string();
+            v.position = get_vec3(in);
+            v.yaw = in.get<float>();
+            if (!std::isfinite(v.yaw)) throw PacketError("bad villager yaw");
+            v.worn = in.get_long_string();
+            m.villagers.push_back(std::move(v));
         }
         message = std::move(m);
         break;
@@ -3920,6 +3956,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.action = in.get<uint8_t>();
         m.text = in.get_string();
         m.amount = in.get<int64_t>();
+        m.note = in.get_long_string();
         message = std::move(m);
         break;
     }
@@ -4030,6 +4067,14 @@ Message decode(std::span<const uint8_t> packet) {
             d.output_capacity = in.get<uint16_t>();
             d.city = in.get_string();
             d.civic_note = in.get_string();
+            d.villager = in.get_string();
+            d.villager_faction = in.get_string();
+            const uint8_t settle = in.get<uint8_t>();
+            d.may_settle = (settle & 1) != 0;
+            d.may_house_villager = (settle & 2) != 0;
+            d.appeal = in.get_long_string();
+            d.appeal_cost = in.get<int64_t>();
+            d.appeal_wait = in.get<uint32_t>();
             d.is_city_hall = in.get<uint8_t>() != 0;
             if (d.is_city_hall) {
                 StructureDetail::CityHall& c = d.city_hall;
@@ -4109,6 +4154,11 @@ Message decode(std::span<const uint8_t> packet) {
                     l.amount = in.get<int64_t>();
                     c.ledger.push_back(std::move(l));
                 }
+                c.settlement = in.get<uint8_t>() != 0;
+                c.faction = in.get_string();
+                const size_t villagers = in.get<uint8_t>();
+                if (villagers > max_city_citizen_names) throw PacketError("too many villagers");
+                for (size_t k = 0; k < villagers; ++k) c.villagers.push_back(in.get_string());
             }
             m.structures.push_back(std::move(d));
         }

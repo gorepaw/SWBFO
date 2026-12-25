@@ -99,6 +99,21 @@ struct CityRules {
          1500, 0.08},
         {"farming_community", "Farming Community", "pol_farming_community",
          "Harvesters and generators extract 10% more.", 1500, 0.1}};
+    // Settlements (docs/HOUSING.md, H11): a Politician declares one at a
+    // house of theirs with this many of their houses within settlement_radius
+    // of it (rank 0, below an Outpost: no hall, no treasury); a city hall
+    // within its limits makes it an Outpost. Its mayor's houses given to
+    // villagers (roster bots of its faction) pay villager_upkeep of their
+    // maintenance and no tax. In the weekly wage a settlement's rank factor is
+    // settlement_wage (an Outpost's 0.25) and a villager counts as
+    // villager_citizen of a citizen. One Senate appeal (to evict a villager)
+    // an account every appeal_seconds.
+    double settlement_radius = 75;
+    int settlement_houses = 3;
+    double settlement_wage = 0.1;
+    double villager_upkeep = 0.2;
+    double villager_citizen = 0.2;
+    int64_t appeal_seconds = 7 * 86400;
 
     // Throws std::runtime_error on a malformed file.
     void load(const std::filesystem::path& file);
@@ -107,7 +122,7 @@ struct CityRules {
     int max_rank() const { return int(ranks.size()); }
     // Citizens a rank needs (1..max_rank), scaled; 0 for rank 0 or less.
     int citizens_for(int rank) const;
-    // Its limits' radius at a rank (rank 1's below 1, the top's above it).
+    // Its limits' radius at a rank (a settlement's at 0 or below, the top's above it).
     double radius(int rank) const;
     double max_radius() const { return radius(max_rank()); }
     std::string rank_name(int rank) const;
@@ -172,7 +187,13 @@ struct City {
     // city stands). Missed, its hall is packed up.
     int64_t deadline = 0;
     int64_t ranked_at = 0;     // unix seconds: its last rank update (founded_at at first)
-    std::string faction;       // (the open-world Civil War, later; unused)
+    // A settlement's (H11), chosen when it's declared: a faction city (a
+    // playable faction: rebellion, empire, republic, separatists), whose
+    // villagers are all its side's; or a sanctuary ("sanctuary"), whose come
+    // from any side and which never holds command posts. Kept when its hall
+    // makes it a city; for the open-world Civil War, later. "" for a city
+    // founded by its hall alone (no villagers).
+    std::string faction;
     // H8b: unix seconds its mayor was warned that it no longer supports some
     // of its civic buildings (0: it supports them all). A warning's time
     // past, those still unsupported are packed up.
@@ -209,6 +230,51 @@ struct City {
 
     friend bool operator==(const City&, const City&) = default;
 };
+
+// H11: a settlement is a city of rank 0 that stands (no deadline): declared
+// at a house of its mayor's (its `hall`), no hall, no treasury, until a city
+// hall within its limits makes it an Outpost.
+inline bool is_settlement(const City& city) { return city.rank == 0 && city.deadline == 0; }
+// H11: a sanctuary city's faction (City::faction).
+inline constexpr std::string_view sanctuary_city = "sanctuary";
+
+// H11: the mayor's experience for a settlement declared, and for each house
+// given to a villager (a citizen's moving in, times CityRules::villager_citizen).
+inline constexpr int64_t settlement_declared_xp = 5'000;
+
+// H11: an appeal to the Galactic Senate (the game's owner, at a Game
+// Master's /appeals) to evict a villager from a house its owner gave up.
+// The Senate rules a credit cost (paid at the house's terminal) or "just"
+// (evicted at once, free).
+struct SenateAppeal {
+    uint64_t id = 0;
+    int64_t filed_at = 0;   // unix seconds
+    uint64_t account = 0;   // the filer's (their character's id with no accounts)
+    uint64_t character = 0;
+    std::string name;       // the filer's
+    std::string planet;
+    uint64_t structure = 0;  // the villager's house
+    std::string villager;
+    std::string place;      // the settlement or city it stands in ("" none)
+    std::string reason;     // at most max_appeal_reason characters
+    std::string argument;   // at most max_appeal_argument
+    int64_t ruling = -1;    // -1 waiting; 0 just (free); above 0, credits to evict
+    int64_t ruled_at = 0;
+    std::string judge;      // the Game Master who ruled
+    bool closed = false;    // evicted (or the house gone)
+    friend bool operator==(const SenateAppeal&, const SenateAppeal&) = default;
+};
+inline constexpr size_t max_appeal_reason = 120;
+inline constexpr size_t max_appeal_argument = 2000;
+inline constexpr size_t max_senate_appeals = 200;  // kept: the newest, closed ones dropped first
+// As text for the store (CharacterStore::get_extra(0, "senate_appeals")),
+// and back (malformed records skipped). Control characters in what players
+// wrote are dropped first.
+std::string senate_appeals_text(const std::vector<SenateAppeal>& appeals);
+std::vector<SenateAppeal> parse_senate_appeals(std::string_view text);
+// What a player typed into an appeal: control characters dropped (a new
+// line kept in an argument as a space), trimmed, at most `most` bytes.
+std::string clean_appeal_text(std::string_view text, size_t most);
 
 // A mayor's Politician experience (docs/HOUSING.md, The Politician;
 // docs/XP_BALANCE.md, Politician): each citizen moving in (once a city), the

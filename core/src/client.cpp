@@ -362,9 +362,10 @@ uint16_t GameClient::send_hub_edit(net::HubEditRequest request) {
 
 std::optional<net::HubEditReply> GameClient::take_hub_edit_reply() { return std::exchange(hub_edit_reply_, {}); }
 
-bool GameClient::structure_request(uint64_t structure, uint8_t action, const std::string& text, int64_t amount) {
+bool GameClient::structure_request(uint64_t structure, uint8_t action, const std::string& text, int64_t amount,
+                                   const std::string& note) {
     if (status_ != Status::connected) return false;
-    link_.send(config_.server, net::encode(net::StructureRequest{structure, action, text, amount}));
+    link_.send(config_.server, net::encode(net::StructureRequest{structure, action, text, amount, note}));
     return true;
 }
 

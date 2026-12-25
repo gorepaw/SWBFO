@@ -41,6 +41,14 @@
 // H8g (test_politics too): the planet's cities ride with the structures
 // (name, middle, limits, rank, registered) for the map; a player crossing
 // a city's limits is told "Leaving ..." and "Entering ..., an Outpost".
+//
+// H11 (test_settlement): a Politician with three houses together declares a
+// settlement, a faction city or a sanctuary; houses given to villagers of its
+// side (any side, a sanctuary's) cost a fifth of their upkeep and can't be
+// redeeded, lived in or given away; villagers ride with the structures and
+// earn the mayor a weekly wage; a city hall in its limits makes it an Outpost
+// once its citizens and villagers support one; only the Galactic Senate (a
+// Game Master's /judge, on an appeal, one an account a week) evicts one.
 
 #include <algorithm>
 #include <cmath>
@@ -77,8 +85,20 @@ void test_rules() {
     // Galaxies' 10/20/35/55/85, at the alpha's 0.3.
     CHECK(rules.citizens_for(1) == 3 && rules.citizens_for(2) == 6 && rules.citizens_for(3) == 11 &&
           rules.citizens_for(4) == 17 && rules.citizens_for(5) == 26 && rules.citizens_for(0) == 0);
-    CHECK(rules.radius(1) == 150 && rules.radius(3) == 300 && rules.max_radius() == 450 && rules.radius(0) == 150);
-    CHECK(rules.rank_name(1) == "Outpost" && rules.rank_name(5) == "Metropolis" && rules.rank_name(0) == "Founding");
+    CHECK(rules.radius(1) == 150 && rules.radius(3) == 300 && rules.max_radius() == 450 && rules.radius(0) == 75);
+    CHECK(rules.rank_name(1) == "Outpost" && rules.rank_name(5) == "Metropolis" && rules.rank_name(0) == "Settlement");
+    // H11: settlements and villagers.
+    CHECK(rules.settlement_radius == 75 && rules.settlement_houses == 3 && rules.settlement_wage == 0.1 &&
+          rules.villager_upkeep == 0.2 && rules.villager_citizen == 0.2 && rules.appeal_seconds == 7 * 86400);
+    {
+        City s;
+        s.rank = 0;
+        CHECK(is_settlement(s));
+        s.deadline = 5;
+        CHECK(!is_settlement(s));  // (a hall's city, founding)
+        s.deadline = 0, s.rank = 1;
+        CHECK(!is_settlement(s));
+    }
     CHECK(rules.founding_hours == 24 && rules.campaigner_hours == 48 && rules.town_distance == 1000 &&
           rules.update_seconds == 7 * 86400);
     CHECK(supported_rank(rules, 2) == 0 && supported_rank(rules, 3) == 1 && supported_rank(rules, 10) == 2 &&
@@ -253,6 +273,69 @@ void test_store() {
     std::filesystem::remove(db);
 }
 
+// H11: a house's villager is saved with it, and cleared.
+void check_villager_store(StructureStore& store) {
+    StructureRecord r{"tatooine", "house_generic_small_1", PlacedStructure{}};
+    r.placed.owner = 3;
+    r.placed.owner_name = "Mara";
+    r.placed.villager = "Tarvo Senn";
+    r.placed.admins = {"Ann"};
+    const StructureRecord made = store.create_structure(r);
+    std::vector<StructureRecord> back = store.list_structures("tatooine");
+    CHECK(back.size() == 1 && back[0].placed.villager == "Tarvo Senn" && back[0].placed.admins == r.placed.admins);
+    r.placed.id = made.placed.id;
+    r.placed.villager.clear();
+    store.save_structure(r);
+    back = store.list_structures("tatooine");
+    CHECK(back.size() == 1 && back[0].placed.villager.empty() && back[0].placed.admins == r.placed.admins);
+}
+
+void test_villager_store() {
+    MemoryStructureStore memory;
+    check_villager_store(memory);
+    const std::filesystem::path db = std::filesystem::temp_directory_path() / "swbfo_city_villager_test.db";
+    std::filesystem::remove(db);
+    {
+        SqliteCharacterStore sqlite(db);
+        check_villager_store(*sqlite.structures());
+    }
+    std::filesystem::remove(db);
+}
+
+// H11: the Senate's appeals, as text and back; what's typed into one, cleaned.
+void test_appeals_text() {
+    SenateAppeal a;
+    a.id = 1;
+    a.filed_at = 1796169600;
+    a.account = 7;
+    a.character = 3;
+    a.name = "Mara";
+    a.planet = "tatooine";
+    a.structure = 12;
+    a.villager = "Tarvo Senn";
+    a.place = "Mara's Settlement";
+    a.reason = "I need the room";
+    a.argument = "My workshop goes here. They never pay rent!";
+    SenateAppeal b = a;
+    b.id = 2;
+    b.ruling = 5000;
+    b.ruled_at = 1796170000;
+    b.judge = "Senate";
+    b.closed = true;
+    const std::vector<SenateAppeal> both{a, b};
+    CHECK(parse_senate_appeals(senate_appeals_text(both)) == both);
+    CHECK(parse_senate_appeals("").empty());
+    CHECK(clean_appeal_text("  two\nlines\there\x01 ", 100) == "two lines here");
+    CHECK(clean_appeal_text("abcdef", 3) == "abc");
+    // (Never half a character: "\xc3\xa9" is one.)
+    CHECK(clean_appeal_text("ab\xc3\xa9", 3) == "ab");
+    // Separators typed in can't break the text apart.
+    SenateAppeal c = a;
+    c.reason = "one\x1ftwo\x1ethree";
+    const std::vector<SenateAppeal> sneaky = parse_senate_appeals(senate_appeals_text({c}));
+    CHECK(sneaky.size() == 1 && sneaky[0].reason.find('\x1f') == std::string::npos && sneaky[0].argument == c.argument);
+}
+
 void test_wire() {
     net::StructureReply r;
     r.serial = 4;
@@ -309,6 +392,30 @@ void test_wire() {
     q.text = "sales";
     q.amount = 10;
     CHECK(std::get<net::StructureRequest>(net::decode(net::encode(q))) == q);
+    // H11: settlements, villagers and the Senate's appeals.
+    q.action = net::StructureRequest::senate_appeal;
+    q.text = "I need the room";
+    q.note = std::string(1500, 'x');
+    q.amount = 0;
+    CHECK(std::get<net::StructureRequest>(net::decode(net::encode(q))) == q);
+    sync.cities[1].settlement = true;
+    sync.villagers = {{4, "Tarvo Senn", {1, 2, 3}, 1.5f, "armor/a.gltf,armor/b.gltf"}, {9, "Jessa Varn", {-4, 0, 9}, -0.5f, ""}};
+    CHECK(std::get<net::StructureSync>(net::decode(net::encode(sync))) == sync);
+    net::StructureDetail v;
+    v.id = 4;
+    v.villager = "Tarvo Senn";
+    v.villager_faction = "empire";
+    v.may_settle = true;
+    v.may_house_villager = true;
+    v.appeal = "The Galactic Senate ruled on appeal #1: evicting Tarvo Senn costs 5000 credits.";
+    v.appeal_cost = 5000;
+    v.appeal_wait = 86400;
+    v.is_city_hall = true;
+    v.city_hall.settlement = true;
+    v.city_hall.faction = "sanctuary";
+    v.city_hall.villagers = {"Tarvo Senn", "Jessa Varn"};
+    r.structures = {v};
+    CHECK(std::get<net::StructureReply>(net::decode(net::encode(r))) == r);
 }
 
 StructureType box_type(const char* id, StructureKind kind, double half, int lots, const char* function = "") {
@@ -1204,6 +1311,370 @@ void test_treasury() {
     CHECK(ask(m, A::city_register, hall, "", 0).ok && !server.cities()[0].registered);
 }
 
+// H11: villager settlements.
+void test_settlement() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini") || !std::filesystem::exists("game/professions/professions.ini")) {
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load("game/professions/professions.ini");
+    auto book = std::make_shared<StructureBook>();
+    book->add(box_type("house_generic_small_1", StructureKind::house, 4, 2));
+    book->add(box_type("civic_cityhall_tatooine", StructureKind::civic, 6, 0, "city_hall"));
+    auto rules = std::make_shared<CityRules>();
+    rules->citizen_scale = 0.15;  // (an Outpost: 2 citizens)
+
+    const int samples = 1025;
+    const Heightfield ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const Heightfield c_ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const World world(ground), c_world(c_ground);
+    const Vec3 center{-400, 5, 400}, vel_at{-1600, 5, 1600};
+    MemoryCharacterStore store;
+    const auto politician = [&](const char* name) {
+        const CharacterRecord who = store.create(name, center, 0);
+        store.save_professions(who.id, std::vector<ProfessionProgress>{{"politician", professions.xp_for_level(5), 0}});
+        store.set_extra(who.id, std::string("perks:politician"), "pol_civic_planner");
+        return who;
+    };
+    const CharacterRecord mara = politician("Mara");
+    const CharacterRecord vel = politician("Vel");
+    const CharacterRecord pell = store.create("Pell", center, 0);
+    const auto deeds = [&](const CharacterRecord& who, int n) {
+        std::vector<ItemInstance> out;
+        for (int i = 0; i < n; ++i) out.push_back(store.grant_item({0, who.id, "deed_house_generic_small_1"}));
+        store.update_economy(who.id, 20000, 0, 0, 0);
+        return out;
+    };
+    const std::vector<ItemInstance> mara_deeds = deeds(mara, 4), vel_deeds = deeds(vel, 4), pell_deeds = deeds(pell, 1);
+    const ItemInstance hall_deed = store.grant_item({0, mara.id, "deed_civic_cityhall_tatooine"});
+    const auto house_deeds_of = [&](uint64_t owner) {
+        int n = 0;
+        for (const ItemInstance& i : store.list_items(owner)) n += i.def_id == "deed_house_generic_small_1";
+        return n;
+    };
+
+    int64_t clock = 1796169600;
+    net::LoopbackHub hub;
+    net::LoopbackLink s_link(hub, {1, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.spawn = center;
+    config.planet = "tatooine";
+    config.pvp_enabled = false;
+    GameServer server(s_link, world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_city_rules(rules);
+    server.set_towns({{"testtown", "Testtown", {-2000, 0, 100}, 50}});
+    server.set_structure_book(book);
+    struct Player {
+        std::unique_ptr<net::LoopbackLink> link;
+        std::unique_ptr<GameClient> client;
+    };
+    std::vector<Player> players;
+    uint32_t port = 2;
+    for (const char* name : {"Mara", "Vel", "Pell", "Senate"}) {
+        Player p;
+        p.link = std::make_unique<net::LoopbackLink>(hub, net::Endpoint{port++, 1});
+        p.client = std::make_unique<GameClient>(
+            *p.link, c_world,
+            ClientConfig{.server = {1, 1}, .name = name, .gm = std::string_view(name) == "Senate", .structures = book});
+        players.push_back(std::move(p));
+    }
+    GameClient& m = *players[0].client;
+    GameClient& v = *players[1].client;
+    GameClient& p = *players[2].client;
+    GameClient& senate = *players[3].client;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            for (Player& pl : players) pl.client->update(now);
+            server.update(now);
+        }
+    };
+    run(2.0);
+    for (Player& pl : players) CHECK(pl.client->status() == GameClient::Status::connected);
+    CHECK(senate.player_status().gm && !m.player_status().gm);
+    const auto move_to = [&](GameClient& who, Vec3 at) {
+        MoveState st = *server.state_of(who.entity_id());
+        st.position = {at.x, 5, at.z};
+        server.set_state(who.entity_id(), st);
+        run(0.5);
+    };
+    const auto place = [&](GameClient& who, uint64_t item, Vec3 at, bool check_only) {
+        const uint16_t serial = who.place_structure(item, at, 0, check_only);
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = who.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    using A = net::StructureRequest;
+    const auto ask = [&](GameClient& who, uint8_t action, uint64_t id, const std::string& text = {}, int64_t amount = 0,
+                         const std::string& note = {}) {
+        (void)who.take_structure_reply();
+        who.structure_request(id, action, text, amount, note);
+        run(0.5);
+        return who.take_structure_reply();
+    };
+    const auto detail = [&](GameClient& who, uint64_t id) {
+        const std::optional<net::StructureReply> r = ask(who, A::info, id);
+        return r && !r->structures.empty() ? r->structures[0] : net::StructureDetail{};
+    };
+    const auto politician_xp = [&](GameClient& who) {
+        for (const ProfessionProgress& pr : who.professions().professions) {
+            if (pr.id == "politician") return pr.xp;
+        }
+        return int64_t(0);
+    };
+    // Puts up a house (built at once), giving its id.
+    const auto build = [&](GameClient& who, uint64_t owner, const ItemInstance& deed, Vec3 at) -> uint64_t {
+        move_to(who, {at.x + 12, 0, at.z + 12});
+        const net::StructurePlaceReply r = place(who, deed.id, at, false);
+        if (!r.placed) {
+            std::printf("  (not placed at %.0f, %.0f: %s)\n", at.x, at.z, r.reason.c_str());
+            return 0;
+        }
+        clock += 11;
+        run(1.0);
+        uint64_t id = 0;
+        for (const PlacedStructure& s : server.structures()) {
+            if (s.owner == owner && std::abs(s.placement.position.x - at.x) < 0.5 &&
+                std::abs(s.placement.position.z - at.z) < 0.5) {
+                id = s.id;
+            }
+        }
+        return id;
+    };
+    const auto find = [&](uint64_t id) -> const PlacedStructure* {
+        for (const PlacedStructure& s : server.structures()) {
+            if (s.id == id) return &s;
+        }
+        return nullptr;
+    };
+    // (Everyone stands aside, out of the way of what goes up.)
+    move_to(senate, {-1000, 0, 1000});
+    move_to(v, {-1500, 0, 1500});
+
+    // Only a Politician declares one.
+    const uint64_t pell_house = build(p, pell.id, pell_deeds[0], {-1000, 0, 700});
+    CHECK(pell_house != 0);
+    std::optional<net::StructureReply> reply = ask(p, A::settlement_declare, pell_house, "empire");
+    CHECK(reply && !reply->ok && reply->message.find("Politician") != std::string::npos);
+    move_to(p, {-1100, 0, 700});
+
+    // Mara's houses: one isn't enough, nor two.
+    const Vec3 spots[] = {{-400, 0, 400}, {-370, 0, 400}, {-400, 0, 430}, {-430, 0, 400}};
+    std::vector<uint64_t> houses;
+    houses.push_back(build(m, mara.id, mara_deeds[0], spots[0]));
+    houses.push_back(build(m, mara.id, mara_deeds[1], spots[1]));
+    CHECK(houses[0] != 0 && houses[1] != 0);
+    CHECK(!detail(m, houses[0]).may_settle);
+    reply = ask(m, A::settlement_declare, houses[0], "empire");
+    CHECK(reply && !reply->ok && reply->message.find("3 of your houses") != std::string::npos);
+    houses.push_back(build(m, mara.id, mara_deeds[2], spots[2]));
+    houses.push_back(build(m, mara.id, mara_deeds[3], spots[3]));
+    CHECK(houses[2] != 0 && houses[3] != 0);
+    if (houses[0] == 0 || houses[1] == 0 || houses[2] == 0 || houses[3] == 0) return;
+    move_to(m, {-385, 0, 385});
+    CHECK(detail(m, houses[0]).may_settle && !detail(m, houses[1]).may_house_villager);
+    // No faction but the four (and a sanctuary).
+    reply = ask(m, A::settlement_declare, houses[0], "hutts");
+    CHECK(reply && !reply->ok && reply->message.find("sanctuary") != std::string::npos);
+    CHECK(server.cities().empty());
+    const int64_t xp0 = politician_xp(m);
+    reply = ask(m, A::settlement_declare, houses[0], "Empire");
+    CHECK(reply && reply->ok && reply->message.find("the Empire") != std::string::npos);
+    CHECK(server.cities().size() == 1);
+    if (server.cities().size() != 1) return;
+    {
+        const City& c = server.cities()[0];
+        CHECK(c.name == "Mara's Settlement" && c.faction == "empire" && c.hall == houses[0] && is_settlement(c));
+        CHECK(c.mayor == mara.id && c.center.x == spots[0].x && c.center.z == spots[0].z);
+    }
+    run(1.0);
+    CHECK(politician_xp(m) - xp0 >= settlement_declared_xp);
+    // One at a time; and the anchor's no second settlement.
+    reply = ask(m, A::settlement_declare, houses[1], "empire");
+    CHECK(reply && !reply->ok);
+    // Its name, as a city's.
+    reply = ask(m, A::city_rename, houses[0], "Dune Rest");
+    CHECK(reply && reply->ok && server.cities()[0].name == "Dune Rest");
+    // On the map, a settlement.
+    run(2.0);
+    CHECK(m.structures().cities.size() == 1 && m.structures().cities[0].settlement &&
+          m.structures().cities[0].radius == 75 && m.structures().cities[0].rank == 0);
+    {
+        const net::StructureDetail d = detail(m, houses[0]);
+        CHECK(d.is_city_hall && d.city_hall.settlement && d.city_hall.faction == "empire" &&
+              d.city_hall.rank_name == "Settlement" && !d.can_move);
+        // (No politics at a settlement's house.)
+        reply = ask(m, A::city_tax, houses[0], "income", 100);
+        CHECK(reply && !reply->ok);
+    }
+
+    // Mara lives in its first house: hers, no villager's.
+    reply = ask(m, A::residence, houses[0]);
+    CHECK(reply && reply->ok);
+    reply = ask(m, A::villager_house, houses[0]);
+    CHECK(reply && !reply->ok && reply->message.find("home") != std::string::npos);
+    // Too few citizens for a hall yet (2: only Mara lives here).
+    move_to(m, {-385, 0, 360});
+    net::StructurePlaceReply placed = place(m, hall_deed.id, {-400, 0, 362}, true);
+    CHECK(!placed.ok);
+    move_to(m, {-385, 0, 385});
+
+    // Two houses to villagers: the Empire's, each their own; a fifth of the upkeep.
+    const float upkeep = detail(m, houses[1]).maintenance;
+    CHECK(upkeep > 0);
+    const int64_t xp1 = politician_xp(m);
+    reply = ask(m, A::villager_house, houses[1]);
+    CHECK(reply && reply->ok && reply->message.find("the Empire") != std::string::npos);
+    reply = ask(m, A::villager_house, houses[2]);
+    CHECK(reply && reply->ok);
+    run(1.0);
+    CHECK(politician_xp(m) > xp1);
+    const net::StructureDetail b = detail(m, houses[1]), c = detail(m, houses[2]);
+    CHECK(!b.villager.empty() && !c.villager.empty() && b.villager != c.villager);
+    CHECK(b.villager_faction == "empire" && c.villager_faction == "empire");
+    CHECK(std::abs(b.maintenance - upkeep * 0.2f) < 1e-3f && !b.can_move && !b.may_house_villager);
+    reply = ask(m, A::villager_house, houses[1]);
+    CHECK(reply && !reply->ok && reply->message.find("lives here") != std::string::npos);
+    // Its deed is given up: no redeed, home or new owner.
+    reply = ask(m, A::redeed, houses[1]);
+    CHECK(reply && !reply->ok && reply->message.find("Senate") != std::string::npos);
+    reply = ask(m, A::residence, houses[1]);
+    CHECK(reply && !reply->ok);
+    reply = ask(m, A::transfer, houses[1], "Vel");
+    CHECK(reply && !reply->ok);
+    CHECK(find(houses[1]) && find(houses[1])->owner == mara.id && !find(houses[1])->villager.empty());
+    // Villagers stand in their houses, for everyone.
+    run(2.0);
+    CHECK(p.structures().villagers.size() == 2);
+    if (p.structures().villagers.size() == 2) {
+        CHECK(p.structures().villagers[0].structure == houses[1] && p.structures().villagers[0].name == b.villager);
+        CHECK(!p.structures().villagers[0].worn.empty());  // (dressed as the roster has them)
+        const Vec3 at = p.structures().villagers[0].position;
+        CHECK(std::abs(at.x - spots[1].x) < 4 && std::abs(at.z - spots[1].z) < 4);
+    }
+    {
+        const net::StructureDetail d = detail(m, houses[0]);
+        CHECK(d.city_hall.villagers.size() == 2 && d.city_hall.citizens == 3);
+    }
+
+    // Vel's sanctuary, far off: villagers from any side.
+    std::vector<uint64_t> vel_houses;
+    const Vec3 vel_spots[] = {{-1600, 0, 1600}, {-1570, 0, 1600}, {-1600, 0, 1630}};
+    for (int i = 0; i < 3; ++i) vel_houses.push_back(build(v, vel.id, vel_deeds[size_t(i)], vel_spots[i]));
+    CHECK(vel_houses[0] != 0 && vel_houses[1] != 0 && vel_houses[2] != 0);
+    move_to(v, {-1585, 0, 1585});
+    reply = ask(v, A::settlement_declare, vel_houses[0], "sanctuary");
+    CHECK(reply && reply->ok && server.cities().size() == 2);
+    CHECK(server.cities().size() == 2 && server.cities()[1].faction == "sanctuary");
+    reply = ask(v, A::villager_house, vel_houses[1]);
+    CHECK(reply && reply->ok);
+    {
+        const net::StructureDetail d = detail(v, vel_houses[1]);
+        CHECK(!d.villager.empty() && std::find(playable_factions.begin(), playable_factions.end(),
+                                               std::string_view(d.villager_faction)) != playable_factions.end());
+        CHECK(d.villager != b.villager && d.villager != c.villager);
+    }
+    // (Not Mara's to give.)
+    reply = ask(m, A::villager_house, vel_houses[2]);
+    CHECK(reply && !reply->ok);
+
+    // A week: the mayor's wage, Mara's settlement still a settlement.
+    const int64_t xp2 = politician_xp(m);
+    clock += 7 * 86400 + 60;
+    run(2.0);
+    CHECK(politician_xp(m) > xp2);
+    CHECK(is_settlement(server.cities()[0]));
+
+    // A city hall too far off is refused; in its limits, it's an Outpost at once.
+    move_to(m, {-385, 0, 300});
+    placed = place(m, hall_deed.id, {-400, 0, 290}, true);
+    CHECK(!placed.ok);
+    move_to(m, {-385, 0, 360});
+    placed = place(m, hall_deed.id, {-400, 0, 362}, false);
+    CHECK(placed.ok && placed.placed);
+    CHECK(server.cities().size() == 2);
+    {
+        const City& city = server.cities()[0];
+        CHECK(city.rank == 1 && city.deadline == 0 && city.hall != houses[0] && !is_settlement(city));
+        CHECK(city.name == "Dune Rest" && city.faction == "empire");
+    }
+    move_to(m, {-385, 0, 385});
+
+    // An appeal: a reason and an argument.
+    reply = ask(m, A::senate_appeal, houses[1], "I need the room");
+    CHECK(reply && !reply->ok && reply->message.find("argument") != std::string::npos);
+    reply = ask(m, A::senate_appeal, houses[1], "I need the room", 0, "My workshop goes here.\nThey never pay rent!");
+    CHECK(reply && reply->ok && reply->message.find("#1") != std::string::npos);
+    {
+        const net::StructureDetail d = detail(m, houses[1]);
+        CHECK(d.appeal.find("#1") != std::string::npos && d.appeal_cost == -1 && d.appeal_wait == 7 * 86400);
+    }
+    // One an account a week.
+    reply = ask(m, A::senate_appeal, houses[2], "Too", 0, "Also mine.");
+    CHECK(reply && !reply->ok && reply->message.find("again in 7 days") != std::string::npos);
+    // The Senate hears it: /appeals for others is no command.
+    (void)m.take_chat();
+    m.send_chat("/appeals");
+    run(0.5);
+    bool refused = false;
+    for (const ChatLine& line : m.take_chat()) refused = refused || line.text.find("No command") != std::string::npos;
+    CHECK(refused);
+    (void)senate.take_chat();
+    senate.send_chat("/appeals 1");
+    run(0.5);
+    bool heard = false;
+    for (const ChatLine& line : senate.take_chat()) {
+        heard = heard || line.text.find("They never pay rent!") != std::string::npos;
+    }
+    CHECK(heard);
+    senate.send_chat("/judge 1 5000");
+    run(0.5);
+    (void)m.take_chat();
+    {
+        const net::StructureDetail d = detail(m, houses[1]);
+        CHECK(d.appeal_cost == 5000 && d.villager == b.villager);
+    }
+    // The ruling paid, exactly: evicted, and hers to redeed again.
+    reply = ask(m, A::appeal_pay, houses[1], {}, 4000);
+    CHECK(reply && !reply->ok && reply->message.find("5000") != std::string::npos);
+    const int64_t credits = m.player_status().credits;
+    reply = ask(m, A::appeal_pay, houses[1], {}, 5000);
+    CHECK(reply && reply->ok);
+    run(0.5);
+    CHECK(find(houses[1]) && find(houses[1])->villager.empty());
+    CHECK(m.player_status().credits == credits - 5000);
+    const int deeds_before = house_deeds_of(mara.id);
+    reply = ask(m, A::redeed, houses[1]);
+    CHECK(reply && reply->ok && house_deeds_of(mara.id) == deeds_before + 1);
+    // A week on, another; this one just: evicted, free.
+    clock += 7 * 86400 + 60;
+    run(1.0);
+    reply = ask(m, A::senate_appeal, houses[2], "Too", 0, "Also mine.");
+    CHECK(reply && reply->ok && reply->message.find("#2") != std::string::npos);
+    senate.send_chat("/judge 2 just");
+    run(0.5);
+    CHECK(find(houses[2]) && find(houses[2])->villager.empty());
+    CHECK(m.player_status().notice.find("found your appeal (#2) just") != std::string::npos);
+
+    // A Game Master's packing up a villager's house gives no deed back.
+    reply = ask(m, A::villager_house, houses[3]);
+    CHECK(reply && reply->ok);
+    const int deeds_then = house_deeds_of(mara.id);
+    reply = ask(senate, A::gm_pack_up, houses[3]);
+    CHECK(reply && reply->ok);
+    run(0.5);
+    CHECK(find(houses[3]) == nullptr && house_deeds_of(mara.id) == deeds_then);
+}
+
 void test_politics() {
     if (!std::filesystem::exists("game/items/swg_catalog.ini") || !std::filesystem::exists("game/professions/professions.ini")) {
         return;
@@ -1545,8 +2016,11 @@ int main() {
     test_rules();
     test_ledger();
     test_store();
+    test_villager_store();
+    test_appeals_text();
     test_wire();
     test_session();
+    test_settlement();
     test_civic();
     test_treasury();
     test_politics();

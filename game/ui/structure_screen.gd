@@ -12,7 +12,11 @@
 # and the visitors it bans from the city's services; its Zoning page (H8e)
 # whether only citizens and its permit list build within its limits; its
 # Specialty page (H8f) the specialization its mayor chose, of the perks
-# they know.
+# they know. A house's Villager page (H11), for its owner: a settlement
+# declared there (a faction city or a sanctuary), the house given to a
+# villager, and an appeal to the Galactic Senate to evict them (its ruling
+# paid here). A settlement's first house shows its City page, without a
+# hall's politics.
 #
 #   screen.open_structure(client, id, sign)   # at one of its doors
 #   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
@@ -59,6 +63,10 @@ const CITY_ZONING := 35
 const CITY_PERMIT_ADD := 36
 const CITY_PERMIT_REMOVE := 37
 const CITY_SPECIALIZE := 38
+const SETTLEMENT_DECLARE := 42  # H11: a settlement here, its villagers `text`'s faction ("sanctuary": any)
+const VILLAGER_HOUSE := 43      # given up to a villager
+const SENATE_APPEAL := 44       # `text` the reason, `note` the argument
+const APPEAL_PAY := 45          # the Senate's ruling, `amount` its credits
 const CITY_LIST_ROWS := 5  # each Militia (and Zoning) page list's rows (the latest)
 
 const REFRESH_SECONDS := 2.0
@@ -69,7 +77,12 @@ const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
 		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury",
 		"election": "Election", "militia": "Militia", "zoning": "Zoning", "specialty": "Specialty",
-		"vendors": "Vendors", "ledger": "Ledger"}
+		"vendors": "Vendors", "ledger": "Ledger", "settle": "Villager"}
+# A settlement's sides (H11): the server's names and the buttons'.
+const SETTLEMENT_SIDES := [["rebellion", "Rebellion"], ["empire", "Empire"], ["republic", "Republic"],
+		["separatists", "Separatists"], ["sanctuary", "Sanctuary"]]
+const SIDE_NAMES := {"rebellion": "the Rebellion", "empire": "the Empire", "republic": "the Republic",
+		"separatists": "the Separatists", "sanctuary": "a sanctuary"}
 const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning", "specialty"]
 # A ledger line's kind as the page names it.
 const LEDGER_KINDS := {"deposit": "Deposit", "income_tax": "Income tax", "property_tax": "Property tax",
@@ -102,6 +115,11 @@ var _editing := ""            # "rename", "transfer", "city_rename", "tax:<name>
 var _confirm_redeed := false  # the first press asks; the second does it
 var _confirm_pack_up := false  # a Game Master's Pack up: the same
 var _city_opened := false     # a city hall's City page shown first, once
+var _confirm_declare := ""     # H11: the side pressed once (the second press declares)
+var _confirm_villager := false  # Give to a villager: the first press asks
+var _appealing := false        # the Senate appeal's form open
+var _reason: LineEdit          # its reason
+var _argument: TextEdit        # its argument
 var _panel := InstallationPanel.new()
 
 
@@ -115,6 +133,22 @@ func _ready() -> void:
 			_stop_editing()  # (Escape: back to the terminal; again closes it)
 			_edit.accept_event())
 	add_child(_edit)
+	# A Senate appeal's form (H11): a line's reason, a page's argument.
+	_reason = LineEdit.new()
+	_reason.visible = false
+	_reason.max_length = 120
+	_reason.placeholder_text = "Your reason, in a line"
+	add_child(_reason)
+	_argument = TextEdit.new()
+	_argument.visible = false
+	_argument.placeholder_text = "Your argument to the Senate"
+	_argument.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_argument.text_changed.connect(func() -> void:
+		if _argument.text.length() > 2000:
+			_argument.text = _argument.text.left(2000)
+			_argument.set_caret_column(_argument.get_line(_argument.get_line_count() - 1).length())
+			_argument.set_caret_line(_argument.get_line_count() - 1))
+	add_child(_argument)
 
 
 func open_structure(client: Object, id: int, sign: String) -> void:
@@ -128,6 +162,9 @@ func open_structure(client: Object, id: int, sign: String) -> void:
 	_confirm_redeed = false
 	_confirm_pack_up = false
 	_city_opened = false
+	_confirm_declare = ""
+	_confirm_villager = false
+	_close_appeal()
 	_stop_editing()
 	visible = true
 	_ask(INFO)
@@ -136,11 +173,23 @@ func open_structure(client: Object, id: int, sign: String) -> void:
 
 func close_screen() -> void:
 	_stop_editing()
+	_close_appeal()
 	visible = false
 
 
 func is_typing() -> bool:
-	return _edit != null and _edit.visible and _edit.has_focus()
+	for field: Control in [_edit, _reason, _argument]:
+		if field != null and field.visible and field.has_focus():
+			return true
+	return false
+
+
+func _close_appeal() -> void:
+	_appealing = false
+	for field: Control in [_reason, _argument]:
+		if field != null:
+			field.visible = false
+			field.release_focus()
 
 
 func step(client: Object, delta: float) -> void:
@@ -176,10 +225,13 @@ func step(client: Object, delta: float) -> void:
 		_ask(INFO)
 
 
-func _ask(action: int, text_value := "", amount := 0) -> void:
+func _ask(action: int, text_value := "", amount := 0, note := "") -> void:
 	_since = 0.0
 	if _client != null and _client.has_method("structure_request"):
-		_client.structure_request(structure_id, action, text_value, amount)
+		if note != "":
+			_client.structure_request(structure_id, action, text_value, amount, note)
+		else:
+			_client.structure_request(structure_id, action, text_value, amount)
 
 
 func _stop_editing() -> void:
@@ -282,6 +334,8 @@ func _paint() -> void:
 		facts.append("%s's home" % str(detail["owner"]))
 	if str(detail.get("city", "")) != "" and not bool(detail.get("is_city_hall", false)):
 		facts.append("In %s" % str(detail["city"]))
+	if str(detail.get("villager", "")) != "":
+		facts.append("%s's home" % str(detail["villager"]))  # (H11: a villager's)
 	if owner:
 		facts.append("Your lots: %d of %d" % [lots_used, lots])
 	text("gamefont_small", "   ".join(facts), Vector2(left_x, y), "Left", DIM)
@@ -344,11 +398,13 @@ func _paint() -> void:
 					state == "standing")
 		y += 32 * u
 		if owner:
-			var home_ok := str(detail["kind"]) in ["house", "guildhall"] and not bool(detail["residence"])
+			# (A villager's house is theirs to live in, its deed given up: H11.)
+			var given := str(detail.get("villager", "")) != ""
+			var home_ok := str(detail["kind"]) in ["house", "guildhall"] and not bool(detail["residence"]) and not given
 			button(Rect2(left_x, y, aw, 26 * u), "Live here", "residence", false, false, home_ok)
-			button(Rect2(left_x + aw + 6 * u, y, aw, 26 * u), "Give away", "transfer", _editing == "transfer")
+			button(Rect2(left_x + aw + 6 * u, y, aw, 26 * u), "Give away", "transfer", _editing == "transfer", false, not given)
 			button(Rect2(left_x + 2 * (aw + 6 * u), y, aw, 26 * u), "Sure?" if _confirm_redeed else "Redeed",
-					"redeed", _confirm_redeed, false, state != "condemned")
+					"redeed", _confirm_redeed, false, state != "condemned" and not given)
 			y += 32 * u
 		# Moving it, decor and all; a Game Master's packing it up (docs/HOUSING.md,
 		# Placement overhaul).
@@ -369,6 +425,14 @@ func _paint() -> void:
 	# an installation's harvest, hopper and collectors.
 	var installation := bool(detail.get("installation", false))
 	var hall := bool(detail.get("is_city_hall", false))
+	# A settlement's first house (H11): its City page, but a house's lists.
+	var anchor := hall and bool((detail.get("city_hall", {}) as Dictionary).get("settlement", false))
+	hall = hall and not anchor
+	var settles := owner and str(detail.get("kind", "")) in ["house", "guildhall"]
+	if anchor and not manage:
+		var ax := box.position.x + box.size.x * 0.5 + 20 * u
+		_list = "civic"
+		_paint_city(Rect2(ax, box.position.y + 74 * u, box.end.x - 20 * u - ax, box.end.y - 124 * u - box.position.y))
 	if hall and not manage:
 		var vx := box.position.x + box.size.x * 0.5 + 20 * u
 		var vy := box.position.y + 74 * u
@@ -389,6 +453,12 @@ func _paint() -> void:
 		var right_w := box.end.x - 20 * u - right_x
 		var ly := box.position.y + 74 * u
 		var tabs: Array = INSTALLATION_TABS if installation else (CITY_TABS if hall 				else (BUILDING_LISTS if bool(detail.get("building", false)) else LISTS))
+		if anchor:
+			tabs = ["civic"] + tabs
+		if settles and not hall:
+			tabs = tabs + ["settle"]
+		if not _list in tabs and not (hall and _city_page(_list)) and not (hall and _list in LISTS):
+			_list = tabs[0]
 		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
 		for i in tabs.size():
 			var l: String = tabs[i]
@@ -402,8 +472,14 @@ func _paint() -> void:
 			text("gamefont_small", "Its doors", Vector2(left_x, dy - 24 * u), "Left", DIM)
 			for i in LISTS.size():
 				button(Rect2(left_x + i * (dw + 6 * u), dy, dw, 26 * u), _tab_label(LISTS[i]), "list:" + LISTS[i], _list == LISTS[i])
-		if hall and _city_page(_list):
-			_paint_city_page(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
+		if (hall and _city_page(_list)) or (anchor and _list == "civic") or _list == "settle":
+			var page := Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly)
+			if _list == "settle":
+				_paint_settle(page)
+			elif anchor:
+				_paint_city(page)
+			else:
+				_paint_city_page(page)
 			if feedback != "":
 				feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
 			return
@@ -453,6 +529,9 @@ func _paint_city(rect: Rect2) -> void:
 	var w := rect.size.x
 	text("gamefont_medium", fit_text("gamefont_medium", str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
 	y += 28 * u
+	if bool(c.get("settlement", false)):
+		_paint_settlement_city(c, Vector2(x, y), w)
+		return
 	var founding := int(c["rank"]) == 0
 	var rows := [["Rank", str(c["rank_name"])], ["Mayor", str(c["mayor"])]]
 	if founding:
@@ -510,6 +589,131 @@ func _paint_city(rect: Rect2) -> void:
 		if _editing == "city_rename":
 			_edit.position = Vector2(x + 136 * u, y)
 			_edit.size = Vector2(w - 136 * u, 26 * u)
+
+
+# A settlement's City page (H11): its side, citizens and villagers, its
+# limits, and how it becomes an Outpost.
+func _paint_settlement_city(c: Dictionary, at: Vector2, w: float) -> void:
+	var x := at.x
+	var y := at.y
+	var faction := str(c.get("faction", ""))
+	var side := "Sanctuary: villagers from every side" if faction == "sanctuary" \
+			else "Faction city of %s" % str(SIDE_NAMES.get(faction, faction))
+	var villagers: Array = Array(c.get("villagers", []))
+	var rows := [["Rank", str(c["rank_name"])], ["Mayor", str(c["mayor"])], ["Side", side],
+			["Citizens", "%d with villagers   (Outpost: %d)" % [int(c["citizens"]), int(c["next_citizens"])]],
+			["Limits", "%d m round its first house" % int(c["radius"])]]
+	for row: Array in rows:
+		text("gamefont_small", str(row[0]), Vector2(x, y), "Left", DIM)
+		text("gamefont_small", fit_text("gamefont_small", str(row[1]), w - 120 * u), Vector2(x + 120 * u, y), "Left", TEXT)
+		y += 22 * u
+	y += 8 * u
+	y = _paragraph("Its mayor gives houses within its limits to villagers (at each house's Villager page). A city hall "
+			+ "put up within its limits makes it an Outpost, once its citizens and villagers are enough for one.",
+			Vector2(x, y), w, DIM) + 8 * u
+	var names: Array = Array(c.get("citizen_names", []))
+	if not names.is_empty():
+		y = _paragraph("Citizens: " + ", ".join(names.slice(0, 12)), Vector2(x, y), w, TEXT) + 6 * u
+	if not villagers.is_empty():
+		var shown := ", ".join(villagers.slice(0, 12))
+		if villagers.size() > 12:
+			shown += ", and %d more" % (villagers.size() - 12)
+		y = _paragraph("Villagers: " + shown, Vector2(x, y), w, TEXT) + 6 * u
+	if bool(c.get("is_mayor", false)):
+		y += 6 * u
+		button(Rect2(x, y, 130 * u, 26 * u), "Name it", "city_rename", _editing == "city_rename")
+		if _editing == "city_rename":
+			_edit.position = Vector2(x + 136 * u, y)
+			_edit.size = Vector2(w - 136 * u, 26 * u)
+
+
+# A house's Villager page (H11), for its owner: its villager and the Senate,
+# or a settlement to declare, or the house to give to a villager.
+func _paint_settle(rect: Rect2) -> void:
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	var villager := str(detail.get("villager", ""))
+	if villager != "":
+		_close_form_unless(true)
+		text("gamefont_medium", fit_text("gamefont_medium", "%s lives here" % villager, w), Vector2(x, y), "Left", ACCENT)
+		y += 26 * u
+		var side := str(detail.get("villager_faction", ""))
+		if side != "":
+			text("gamefont_small", "Of %s" % str(SIDE_NAMES.get(side, side)), Vector2(x, y), "Left", DIM)
+			y += 24 * u
+		y = _paragraph("Its upkeep is a fifth of a house's, and its deed is given up: it isn't redeeded, moved, given "
+				+ "away or lived in. Only the Galactic Senate evicts a villager, on your appeal (one an account a week).",
+				Vector2(x, y), w, DIM) + 10 * u
+		var appeal := str(detail.get("appeal", ""))
+		var cost := int(detail.get("appeal_cost", -1))
+		if appeal != "":
+			y = _paragraph(appeal, Vector2(x, y), w, ACCENT) + 8 * u
+		if cost > 0:
+			button(Rect2(x, y, 170 * u, 26 * u), "Pay %s Cr" % _credits(cost), "appeal_pay", false, false, credits >= cost)
+			return
+		if appeal != "":
+			return
+		var wait := int(detail.get("appeal_wait", 0))
+		if wait > 0 and not _appealing:
+			_paragraph("Your account may appeal to the Senate again in %s." % InstallationPanel.duration(wait),
+					Vector2(x, y), w, DIM)
+			return
+		if not _appealing:
+			button(Rect2(x, y, 190 * u, 26 * u), "Appeal to the Senate", "appeal_open")
+			return
+		# The form: a reason, an argument, and File or Cancel.
+		text("gamefont_small", "Reason", Vector2(x, y), "Left", DIM)
+		y += 20 * u
+		_reason.visible = true
+		_reason.position = Vector2(x, y)
+		_reason.size = Vector2(w, 26 * u)
+		y += 32 * u
+		text("gamefont_small", "Argument   (%d of 2,000)" % _argument.text.length(), Vector2(x, y), "Left", DIM)
+		y += 20 * u
+		var arg_h := maxf(60.0 * u, rect.end.y - y - 40 * u)
+		_argument.visible = true
+		_argument.position = Vector2(x, y)
+		_argument.size = Vector2(w, arg_h)
+		y += arg_h + 8 * u
+		var ready := _reason.text.strip_edges() != "" and _argument.text.strip_edges() != ""
+		button(Rect2(x, y, 120 * u, 26 * u), "File appeal", "appeal_send", false, false, ready)
+		button(Rect2(x + 126 * u, y, 90 * u, 26 * u), "Cancel", "appeal_cancel")
+		return
+	_close_form_unless(false)
+	var any := false
+	if bool(detail.get("may_settle", false)):
+		any = true
+		text("gamefont_medium", "Declare a settlement", Vector2(x, y), "Left", ACCENT)
+		y += 26 * u
+		y = _paragraph("With three of your houses within 75 m, this one at its heart. A faction city's villagers are "
+				+ "all its side's; a sanctuary takes villagers from every side.", Vector2(x, y), w, DIM) + 8 * u
+		var bw := (w - 12 * u) / 3.0
+		for i in SETTLEMENT_SIDES.size():
+			var id := str(SETTLEMENT_SIDES[i][0])
+			var label := "Sure?" if _confirm_declare == id else str(SETTLEMENT_SIDES[i][1])
+			button(Rect2(x + (i % 3) * (bw + 6 * u), y + floori(i / 3.0) * 32 * u, bw, 26 * u), label, "declare:" + id,
+					_confirm_declare == id)
+		y += 74 * u
+	if bool(detail.get("may_house_villager", false)):
+		any = true
+		text("gamefont_medium", "Give it to a villager", Vector2(x, y), "Left", ACCENT)
+		y += 26 * u
+		y = _paragraph("One of your city's side moves in and stands inside: a fifth of a citizen, for a fifth of its "
+				+ "upkeep. Its deed is given up, and only the Galactic Senate evicts them.", Vector2(x, y), w, DIM) + 8 * u
+		button(Rect2(x, y, 170 * u, 26 * u), "Sure?" if _confirm_villager else "Give to a villager", "villager_house",
+				_confirm_villager)
+		y += 34 * u
+	if not any:
+		_paragraph("A Politician declares a settlement at one of three of their houses within 75 m of each other. "
+				+ "Its mayor gives houses within its limits (but their own home) to villagers here.",
+				Vector2(x, y), w, DIM)
+
+
+# Hides the appeal's form unless it belongs (its house still has a villager).
+func _close_form_unless(keep: bool) -> void:
+	if not keep and _appealing:
+		_close_appeal()
 
 
 # A tab's label: a list's with its count.
@@ -896,6 +1100,12 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_confirm_redeed = false
 	if id != "gm_pack_up":
 		_confirm_pack_up = false
+	if not id.begins_with("declare:"):
+		_confirm_declare = ""
+	if id != "villager_house":
+		_confirm_villager = false
+	if id.begins_with("list:") and id != "list:settle":
+		_close_appeal()
 	if id == "close":
 		closed.emit()
 	elif id == "move":
@@ -907,6 +1117,37 @@ func _on_click(id: String, _at: Vector2) -> void:
 		else:
 			_confirm_pack_up = true
 			feedback = "Its deed, decor and storage back to its owner (a world one's just gone): press again to pack it up."
+	elif id.begins_with("declare:"):
+		var side := id.substr(8)
+		if _confirm_declare == side:
+			_confirm_declare = ""
+			_ask(SETTLEMENT_DECLARE, side)
+		else:
+			_confirm_declare = side
+			feedback = "A settlement here, %s: press again to declare it." % str(SIDE_NAMES.get(side, side)) \
+					if side == "sanctuary" else "A faction city of %s here: press again to declare it." % str(SIDE_NAMES.get(side, side))
+	elif id == "villager_house":
+		if _confirm_villager:
+			_confirm_villager = false
+			_ask(VILLAGER_HOUSE)
+		else:
+			_confirm_villager = true
+			feedback = "Its deed is given up for good (only the Senate evicts a villager): press again to give it."
+	elif id == "appeal_open":
+		_appealing = true
+		_reason.text = ""
+		_argument.text = ""
+		_reason.grab_focus()
+	elif id == "appeal_cancel":
+		_close_appeal()
+	elif id == "appeal_send":
+		var reason := _reason.text.strip_edges()
+		var argument := _argument.text.strip_edges()
+		if reason != "" and argument != "":
+			_ask(SENATE_APPEAL, reason, 0, argument)
+			_close_appeal()
+	elif id == "appeal_pay":
+		_ask(APPEAL_PAY, "", int(detail.get("appeal_cost", 0)))
 	elif id.begins_with("inst:"):
 		var ask := _panel.click(id, detail)
 		if not ask.is_empty():

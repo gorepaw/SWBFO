@@ -38,6 +38,7 @@ const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, h
 const SwgCity = preload("res://rendering/swg_city.gd")
 const PeopleLooks = preload("res://rendering/people_looks.gd")  # civilians' fixed colours (the Roster Editor's)
 const StructuresView = preload("res://rendering/structures_view.gd")  # player structures (docs/HOUSING.md)
+const VillagersView = preload("res://rendering/villagers_view.gd")  # the villagers in them (H11)
 const PlacementMode = preload("res://ui/placement_mode.gd")  # a deed being placed
 const HubEditor = preload("res://ui/hub_editor.gd")  # /edit: the hub's placed things moved (docs/HUB_EDITOR.md)
 const DecorView = preload("res://rendering/decor_view.gd")  # decor in player structures (docs/HOUSING.md, Part 2)
@@ -292,6 +293,7 @@ var _world: Node3D
 var _terrain_streamer: SwgTerrainStreamer
 var _flora: SwgFlora  # the planet's ground cover (null: none exported, or it's off)
 var _structures := StructuresView.new()
+var _villagers := VillagersView.new()
 var _placement := PlacementMode.new()
 var _hub_editor := HubEditor.new()
 var _decor := DecorView.new()
@@ -866,6 +868,8 @@ func step_frame(delta: float) -> void:
 		_gather_doors_and_rooms()
 	if _client != null and _world != null:
 		_decor.update(_client, _world)
+		if _client.is_spawned() and _client.get_match().is_empty():
+			_villagers.update(_client, _spawn_character_model, _client.get_presented()["position"], delta)
 	if _decorate.active():
 		if _client == null or not _client.is_spawned() or not bool(_client.get_presented().get("alive", true)) 				or (_hub_ui != null and _hub_ui.is_any_screen_open()):
 			_decorate.cancel()
@@ -5393,6 +5397,7 @@ func _build_world(bake: String) -> bool:
 	_terrain_streamer = null
 	_flora = null
 	_structures.reset()
+	_villagers.reset()
 	_decor.reset()
 	_decorate.cancel()
 	_world = Node3D.new()

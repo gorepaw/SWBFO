@@ -5588,6 +5588,10 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
     case K::decor:
         decor_command(client, command.text);
         return;
+    case K::appeals:
+    case K::judge:
+        senate_command(client, command);  // (H11: Game Masters only)
+        return;
     case K::battle:
         // An admin starts a city battle now (docs/CITY_BATTLES.md): the hub chooses the town.
         if (!client.admin || conquest_) {

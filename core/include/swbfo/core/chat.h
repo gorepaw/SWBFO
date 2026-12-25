@@ -146,6 +146,10 @@ struct ChatCommand {
         deed,     // /deed: `text` a structure type, whose deed is given (admins)
         decor,    // /decor: `text` a decor item (its id or the start of one), given (admins)
         battle,   // /citybattle: `text` a town (or none: at random), a city battle started there now (admins; docs/CITY_BATTLES.md)
+        // The Galactic Senate (Game Masters; docs/HOUSING.md, H11): /appeals
+        // lists those open, /appeals <id> reads one; /judge <id> just|<credits>.
+        appeals,
+        judge,
         // Groups (groups.h): /invite <name> (or whom you aim at), /join,
         // /decline, /leave, /kick <name>, /leader <name>; /g <text> to it.
         invite,

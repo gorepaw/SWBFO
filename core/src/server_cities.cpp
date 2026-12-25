@@ -249,7 +249,7 @@ void GameServer::refresh_city_services() {
     for (const City& c : cities_) {
         if (marks.size() >= net::max_city_marks) break;
         marks.push_back({c.name, c.center, float(city_rules_->radius(c.rank)),
-                         uint8_t(c.deadline != 0 ? 0 : std::clamp(c.rank, 0, 255)), c.registered});
+                         uint8_t(c.deadline != 0 ? 0 : std::clamp(c.rank, 0, 255)), c.registered, is_settlement(c)});
     }
     if (services == civic_services_ && marks == city_marks_) return;
     city_marks_ = std::move(marks);
@@ -432,7 +432,8 @@ bool GameServer::accrue(PlacedStructure& s, int64_t now) {
     City* taxing = nullptr;  // a home's city, with a property tax
     if (t.kind == StructureKind::civic) {
         if (const City* c = civic_city(s)) paying = city_by_id(c->id);
-    } else if (const City* in = city_at(s.placement.position); in != nullptr && in->property_tax > 0) {
+    } else if (const City* in = city_at(s.placement.position);
+               in != nullptr && in->property_tax > 0 && s.villager.empty()) {  // (H11: a villager's pays none)
         taxing = city_by_id(in->id);
     }
     bool treasury_changed = false;
@@ -478,13 +479,21 @@ void GameServer::pay_civic_week(const City& city, int64_t now) {
         }
         return false;
     };
-    int active = 0;
+    const CityRules& rules = *city_rules_;
+    double active = 0;
     for (const auto& [id, name] : city_citizen_list(city)) {
         const int64_t seen = store_ != nullptr ? std::atoll(store_->get_extra(id, "seen").c_str()) : 0;
-        if (now - seen < city_active_seconds || online(id)) ++active;
+        if (now - seen < city_active_seconds || online(id)) active += 1;
     }
-    const double share = std::min(1.0, double(active) / double(std::max(1, city_rules_->citizens_for(city.rank))));
-    const auto xp = int64_t(std::llround(double(city_weekly_xp) * 0.25 * double(city.rank) * share));
+    // H11: each villager a fifth of a citizen (their houses' upkeep is a
+    // fifth); a settlement's threshold its houses to declare, its rank factor
+    // settlement_wage.
+    active += double(city_villagers(city).size()) * rules.villager_citizen;
+    const bool settlement = is_settlement(city);
+    const int threshold = settlement ? rules.settlement_houses : rules.citizens_for(city.rank);
+    const double share = std::min(1.0, active / double(std::max(1, threshold)));
+    const double factor = settlement ? rules.settlement_wage : 0.25 * double(city.rank);
+    const auto xp = int64_t(std::llround(double(city_weekly_xp) * factor * share));
     const XpSource xp_from(*this, "civic");
     if (xp > 0) earn_xp_anywhere(city.mayor, "politician", xp);
 }
@@ -720,14 +729,29 @@ std::string GameServer::city_founding_problem(const Client& client, const Placem
     if (config_.professions != nullptr && !licensed(*config_.professions, client.professions, "politician")) {
         return "Only a Politician founds a city (the Politician trainers teach it)";
     }
+    const Vec3 at = placement.position;
+    // H11: a settlement's mayor puts its hall up within its limits (it
+    // becomes an Outpost), once it has an Outpost's citizens, villagers counted.
+    const City* settlement = nullptr;
     for (GameServer* g : all_servers()) {
         for (const City& c : g->cities_) {
-            if (c.mayor == client.character) {
-                return std::format("you're the mayor of {} already", c.name);
+            if (c.mayor != client.character) continue;
+            if (g == this && is_settlement(c)) {
+                if (!in_city(rules, c, at)) {
+                    return std::format("{}'s hall goes within its limits ({:.0f} m round the house it was declared at)",
+                                       c.name, rules.radius(0));
+                }
+                const int citizens = int(city_citizens(c).size() + city_villagers(c).size());
+                if (citizens < rules.citizens_for(1)) {
+                    return std::format("{} needs {} citizens (its villagers count) before a hall makes it an {}; it has {}",
+                                       c.name, rules.citizens_for(1), rules.rank_name(1), citizens);
+                }
+                settlement = &c;
+                continue;
             }
+            return std::format("you're the mayor of {} already", c.name);
         }
     }
-    const Vec3 at = placement.position;
     for (const TownArea& town : towns_) {
         if (std::hypot(at.x - town.center.x, at.z - town.center.z) < town.radius + rules.town_distance) {
             return std::format("too close to {}: a city hall stands {:.0f} m past a town at least", town.name,
@@ -736,6 +760,7 @@ std::string GameServer::city_founding_problem(const Client& client, const Placem
     }
     // Cities' limits never meet, even at their fullest.
     for (const City& c : cities_) {
+        if (&c == settlement) continue;
         if (std::hypot(at.x - c.center.x, at.z - c.center.z) < 2 * rules.max_radius()) {
             return std::format("too close to {}: cities' limits mustn't meet", c.name);
         }
@@ -759,6 +784,23 @@ void GameServer::found_city(Client& client, const PlacedStructure& hall) {
     const bool campaigner = config_.professions != nullptr &&
                             perk_bonus(*config_.professions, client.professions, "politician", "campaigner") > 0;
     const double hours = campaigner ? rules.campaigner_hours : rules.founding_hours;
+    // H11: a settlement's hall: the settlement becomes a city (standing at
+    // once: it has its citizens), kept with its name, faction and villagers.
+    for (City& c : cities_) {
+        if (c.mayor != client.character || !is_settlement(c) || !in_city(rules, c, hall.placement.position)) continue;
+        c.hall = hall.id;
+        c.center = hall.placement.position;
+        c.rank = 1;
+        c.deadline = now + int64_t(std::llround(hours * 3600));
+        c.ranked_at = now;
+        save_city(c);
+        say(std::format("{} put up settlement {} ({})'s hall: structure {}", client.name, c.id, c.name, hall.id));
+        notify(client.entity, std::format("{}'s hall is going up: its limits are {:.0f} m round it now.", c.name,
+                                          rules.radius(1)));
+        update_cities(now, false);  // (its citizens are there: it stands)
+        refresh_city_services();
+        return;
+    }
     City city;
     city.planet = config_.planet;
     city.name = client.name + "'s City";
@@ -795,7 +837,22 @@ void GameServer::update_cities(int64_t now, bool pack) {
     std::vector<uint64_t> dissolve;
     std::vector<std::pair<uint64_t, std::string>> pack_list;  // civic buildings: id, why
     for (City& c : cities_) {
-        const int citizens = int(city_citizens(c).size());
+        // (H11: its villagers count toward its rank.)
+        const int citizens = int(city_citizens(c).size() + city_villagers(c).size());
+        if (is_settlement(c)) {
+            // A settlement doesn't rank (a hall makes it an Outpost); its
+            // mayor's week is paid all the same.
+            bool week = false;
+            while (now - c.ranked_at >= rules.update_seconds) {
+                c.ranked_at += rules.update_seconds;
+                week = true;
+            }
+            if (week) {
+                pay_civic_week(c, now);
+                save_city(c);
+            }
+            continue;
+        }
         if (c.deadline != 0) {
             if (citizens >= rules.citizens_for(1)) {
                 c.deadline = 0;
@@ -874,8 +931,10 @@ void GameServer::dissolve_city(uint64_t hall, const std::string& why) {
             say(std::format("city {} remove error: {}", gone.id, error.what()));
         }
     }
-    say(std::format("city {} ({}) is no more: its hall was packed up ({})", gone.id, gone.name, why));
-    tell_character(gone.mayor, std::format("{} is no more: its hall was packed up ({}).", gone.name, why));
+    // (H11: a settlement's "hall" is the house it was declared at.)
+    const char* hall_word = is_settlement(gone) ? "the house it was declared at" : "its hall";
+    say(std::format("city {} ({}) is no more: {} was packed up ({})", gone.id, gone.name, hall_word, why));
+    tell_character(gone.mayor, std::format("{} is no more: {} was packed up ({}).", gone.name, hall_word, why));
     for (const uint64_t id : civic) pack_up(id, std::format("its city, {}, is no more", gone.name));
     refresh_city_services();
 }
@@ -910,11 +969,20 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     h.mayor = city->mayor_name;
     h.is_mayor = city->mayor != 0 && city->mayor == client.character;
     const bool founding = city->deadline != 0;
+    const bool settlement = is_settlement(*city);
     h.rank = uint8_t(founding ? 0 : city->rank);
     h.rank_name = founding ? std::string("Founding") : rules.rank_name(city->rank);
     std::vector<std::string> citizens = city_citizens(*city);
-    h.citizens = uint16_t(std::min<size_t>(citizens.size(), 65535));
-    h.next_citizens = uint16_t(founding                        ? rules.citizens_for(1)
+    // H11: a settlement, its faction (or sanctuary) and its villagers, who
+    // count as citizens toward its rank.
+    h.settlement = settlement;
+    h.faction = city->faction;
+    for (const auto& [id, name] : city_villagers(*city)) {
+        if (h.villagers.size() < net::max_city_citizen_names) h.villagers.push_back(name);
+    }
+    std::sort(h.villagers.begin(), h.villagers.end());
+    h.citizens = uint16_t(std::min<size_t>(citizens.size() + city_villagers(*city).size(), 65535));
+    h.next_citizens = uint16_t(founding || settlement          ? rules.citizens_for(1)
                                : city->rank < rules.max_rank() ? rules.citizens_for(city->rank + 1)
                                                                : 0);
     h.radius = float(rules.radius(city->rank));
@@ -958,7 +1026,7 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     h.is_citizen = client.character != 0 &&
                    std::find(voters.begin(), voters.end(), client.character) != voters.end();
     h.standing = has(city->candidates, client.character);
-    h.may_stand = h.is_citizen && !h.standing && !founding && city->mayor != client.character &&
+    h.may_stand = h.is_citizen && !h.standing && !founding && !settlement && city->mayor != client.character &&
                   (config_.professions == nullptr || licensed(*config_.professions, client.professions, "politician")) &&
                   mayor_elsewhere(client.character, city->id).empty();
     h.is_militia = h.is_citizen && has(city->militia, client.character);
@@ -1097,7 +1165,7 @@ void GameServer::change_mayor(City& city, uint64_t character, const std::string&
 
 void GameServer::hold_city_election(City& c, int64_t now) {
     const CityRules& rules = *city_rules_;
-    if (c.deadline != 0) return;
+    if (c.deadline != 0 || is_settlement(c)) return;
     if (c.term_ends == 0) {
         // Standing: its first term begins.
         c.term_ends = now + rules.term_seconds;

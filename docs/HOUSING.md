@@ -454,7 +454,7 @@ Non-combat; a licence at 1 (found a city, run for mayor, manage one); **no butto
 
 ### Cities and the Civil War (later)
 
-[Design](DESIGN.md) says cities in faction zones can hold command posts and be contested. That belongs to the open-world Civil War (Roadmap, Stage 14 item 3). The `cities` table keeps a faction alignment field for it now; nothing uses it yet.
+[Design](DESIGN.md) says cities in faction zones can hold command posts and be contested. That belongs to the open-world Civil War (Roadmap, Stage 14 item 3). A city declared as a settlement (H11) has a side, a faction city's or a sanctuary's, in the `cities` table's faction field. Command posts and player city battles come later (H11's Next).
 
 ---
 
@@ -988,6 +988,31 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - The Jedi set (Dantooine's agro outpost, Revered) now only drops.
   - Decor no longer drops as often: finished pieces such as tanning hides and the Kashyyyk trophies drop at a quarter of their old odds, and gear vendors don't sell them.
   - `crafting_test` checks the plain set and the Style 1 beds and chairs stay known, and the cheap, elegant and Style 2 pieces are blueprints.
+- **H11 done: villager settlements (2026-12-24, the user's idea and calls).** A Politician can play solo, without the three players a city needs (the rules allow one character an account).
+  - **Declaring.** At the terminal of one of their houses (its Villager page), a Politician with three of their own standing houses within 75 m of it declares a **settlement** there. They choose what it is, for good:
+    - a **faction city** of the Rebellion, the Empire, the Republic or the Separatists: its villagers are all that side's;
+    - a **sanctuary**: its villagers come from any of the four sides, and it will never hold command posts.
+    - The rules are a city hall's: the Politician licence, no city of theirs already, 1 km past a town, and clear of other cities. The first declaration is worth 5,000 Politician experience.
+  - **What a settlement is.** A city of rank 0, *Settlement*, named "\<mayor\>'s Settlement" until its mayor renames it. Its limits are 75 m round the house it was declared at. It has no hall, treasury, taxes, election, militia, zoning or specialization. It's on the map and radar, and walking in says "Entering ..., a Settlement".
+  - **Villagers.** The mayor gives any other house of theirs within its limits to a **villager**: a named bot from the roster built into the game (`game/items/bot_roster.ini`), of the city's side (any side for a sanctuary), not housed anywhere else. Which one is fixed by the house.
+    - The villager stands in the middle of the house's largest room, unarmed and idle, in their roster look.
+    - They still fight in their side's battles: housing a bot doesn't take it out of the pool.
+    - The house's upkeep drops to **20%** and it pays no property tax.
+    - Its **deed is given up**. The house can't be redeeded, moved, given away or lived in. A Game Master's pack-up gives no deed back either.
+    - For the mayor's weekly wage and experience, a villager counts as **20% of a citizen**. Toward a city's rank, villagers count whole.
+    - Giving a house to a villager earns a fifth of a citizen's experience, the first time for each house.
+  - **Becoming an Outpost.** A city hall put up within its limits, by its mayor, makes the settlement an Outpost at once. It needs an Outpost's citizens first (villagers count), so a missed founding deadline can't take it away. The city keeps its side. A solo Politician's 10 lots hold five small houses: four villagers and their own home reach an Outpost and no further.
+  - **The Galactic Senate.** Only the Senate (the game's owner, as a Game Master) evicts a villager.
+    - The house's owner files an appeal at its terminal, with a reason (a line) and an argument (up to 2,000 characters). Each account may file one every 7 days, and a house has only one open appeal.
+    - A Game Master reads them with `/appeals` and `/appeals <id>`, and rules with `/judge <id> just` (evicted now, free) or `/judge <id> <credits>`.
+    - The owner hears the ruling at once, or at their next login. A cost is paid at the house's terminal; then the villager moves out and the house is the owner's again to live in or redeed.
+    - Appeals are kept galaxy-wide (`character_extras` of character 0, `senate_appeals`; the newest 200, closed ones dropped first).
+  - **Numbers** (`cities.ini`, all proposals but the user's 20%): `SettlementRadius` 75, `SettlementHouses` 3, `SettlementWage` 0.1 (of a mayor's full weekly wage; an Outpost's is 0.25), `VillagerUpkeep` 0.2, `VillagerCitizen` 0.2, `AppealDays` 7.
+  - **Code:** `server_settlements.cpp` (new); `City::faction`, `is_settlement`, `SenateAppeal` (`cities.h`); `PlacedStructure::villager`, saved as `structure_permissions` list `villager`.
+  - **Protocol 161:** `StructureRequest` actions 42 to 45 and `note`; `StructureSync::villagers` (`VillagerEntry`: house, name, place, facing, worn models); `CityMark::settlement`; `StructureDetail` villager, appeal and `may_*` fields; `CityHall` settlement, faction and villagers.
+  - **Client:** `SwbfoClient.get_villagers()` (each villager's body from the built-in roster, what they wear from the server); `rendering/villagers_view.gd` draws the nearest 24 within 90 m. The terminal has a Villager page (declare, give, appeal, pay) and a settlement's City page.
+  - **Tests:** `city_test` (`test_settlement`, `test_appeals_text`, `test_villager_store`, the wire and rules); `city_page_test.gd` (the Villager page, the appeal form, a settlement's City page: `<prefix>_villager.png`, `_appeal.png`, `_settlement.png`); `villagers_view_test.gd`.
+  - **Next (the user's ideas, not designed yet):** at Architect and Politician 40, command posts; at 60, landing pads; at 80, ships floating over a city, with interiors reached by teleport. A faction city's villagers then defend its command posts when the Civil War comes to it. **Player city battles** run at :15 and :45, between the regular city battles, once a planet has two or more faction cities of different sides. A planet with one city, or only sanctuaries, has none.
 
 | Phase | Builds | Done when |
 |---|---|---|
@@ -1002,6 +1027,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
 | **H8** Cities | Founding, citizens, ranks, civic structures and their functions, treasury and taxes, zoning, elections, militia bans, specializations, map; the Politician profession | A city founds, grows a rank, collects taxes, elects a mayor, and uses a specialization |
 | **H9** Vendors | Merchant vendors in structures, bazaar search | Items sell from a house's vendor found through the bazaar |
 | **H10** Balance | `swbfo_balance` runs on maintenance against income, harvesters against manual extraction, deed costs against output; play-test | Numbers signed off |
+| **H11** Villager settlements | A Politician's settlement from three houses (faction city or sanctuary), villagers from the bot roster in their houses, the Galactic Senate's evictions | A solo Politician declares a settlement, houses villagers, and makes it an Outpost |
 
 Order: H0 → H1 → H2 → H3. H4 can start beside H2 (it touches crafting, not the world). H5 needs H2 and H4; H6 needs H2 and H5; H7 needs H5; H8 needs H2 and H3; H9 needs H3.
 

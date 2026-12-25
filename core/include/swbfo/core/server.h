@@ -2978,6 +2978,31 @@ private:
                             std::string& message);
     void tell_character(uint64_t character, const std::string& text);
     void earn_xp_anywhere(uint64_t character, const std::string& profession, int64_t xp);
+    // docs/HOUSING.md, H11 (server_settlements.cpp): villager settlements.
+    // Why a client can't declare a settlement at a house, or give a house to
+    // a villager ("" they can); a terminal's settlement action (declare,
+    // house a villager, a Senate appeal, paying its ruling: why not, or "");
+    // a city's villagers (their houses and names, within its limits); a
+    // detail's villager and appeal parts; the planet's villagers as clients
+    // draw them; a villager evicted (their house its owner's again).
+    std::string settlement_problem(const Client& client, const PlacedStructure& house) const;
+    std::string villager_house_problem(const Client& client, const PlacedStructure& house) const;
+    std::string settlement_request(Client& client, PlacedStructure& house, const net::StructureRequest& request,
+                                   std::string& message);
+    std::vector<std::pair<uint64_t, std::string>> city_villagers(const City& city) const;
+    void settlement_detail(net::StructureDetail& detail, const PlacedStructure& structure, const Client& client) const;
+    std::vector<net::VillagerEntry> villager_entries() const;
+    // Each villager's worn models, by name (built once: a bot's loadouts are some 10 KB).
+    mutable std::unordered_map<std::string, std::string> villager_worn_;
+    void evict_villager(PlacedStructure& house, const std::string& why);
+    // The Galactic Senate's appeals (the store's extra 0 "senate_appeals":
+    // one list for the galaxy), saved as they change; a Game Master's
+    // /appeals, /appeal <id> and /judge <id> just|<credits>; seconds before
+    // a client's account may appeal again (0: now).
+    std::vector<SenateAppeal> senate_appeals() const;
+    void save_senate_appeals(const std::vector<SenateAppeal>& appeals);
+    void senate_command(Client& client, const ChatCommand& command);
+    int64_t appeal_wait(const Client& client, const std::vector<SenateAppeal>& appeals) const;
     std::shared_ptr<const CityRules> city_rules_ = std::make_shared<CityRules>();
     std::vector<City> cities_;
     uint64_t next_city_id_ = 1;  // with no store

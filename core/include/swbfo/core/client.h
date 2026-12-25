@@ -320,7 +320,9 @@ public:
     // A structure's terminal (StructureRequest: an action of its, `text` a
     // name, `amount` credits); false if not connected. take_structure_reply
     // gives the newest StructureReply once.
-    bool structure_request(uint64_t structure, uint8_t action, const std::string& text = {}, int64_t amount = 0);
+    // (`note`: a Senate appeal's argument, docs/HOUSING.md H11.)
+    bool structure_request(uint64_t structure, uint8_t action, const std::string& text = {}, int64_t amount = 0,
+                           const std::string& note = {});
     std::optional<net::StructureReply> take_structure_reply();
     // Decor (docs/HOUSING.md, Part 2): each structure near us's placed
     // pieces (DecorSync, asked for as we come within decor_range and as

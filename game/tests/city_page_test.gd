@@ -21,11 +21,18 @@
 #    visitor's.
 # 4. A civic building's terminal: why it isn't working (H8b).
 # 5. A house in the city says it's in it.
+# 6. H11: a house's Villager page: Declare (pressed twice) sends
+#    settlement_declare (42) with the side; Give to a villager (twice)
+#    villager_house (43); with a villager, Appeal to the Senate opens a form
+#    whose File appeal sends senate_appeal (44) with the reason and the
+#    argument as its note; a ruling's Pay sends appeal_pay (45) with its
+#    credits. A settlement's first house opens on its City page, without a
+#    hall's politics.
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_visitor_treasury.png,
 # <prefix>_treasury.png, <prefix>_election.png, <prefix>_militia.png,
 # <prefix>_zoning.png, <prefix>_specialty.png, <prefix>_ledger.png, <prefix>_doors.png,
-# <prefix>_civic.png).
+# <prefix>_civic.png, <prefix>_villager.png, <prefix>_appeal.png, <prefix>_settlement.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -36,8 +43,8 @@ class FakeClient extends RefCounted:
 	var asked: Array = []
 	var replies: Array = []
 
-	func structure_request(id: int, action: int, text: String, amount: int) -> void:
-		asked.append([id, action, text, amount])
+	func structure_request(id: int, action: int, text: String, amount: int, note := "") -> void:
+		asked.append([id, action, text, amount] if note == "" else [id, action, text, amount, note])
 
 	func take_structure_reply() -> Dictionary:
 		return replies.pop_front() if not replies.is_empty() else {}
@@ -304,6 +311,104 @@ func _process(_delta: float) -> bool:
 		2:
 			if not _has_region("residence"):
 				return false
+			# H11: a house of hers that may be a settlement's heart.
+			var settle := _detail(11, "house", true, {}, "")
+			settle["may_settle"] = true
+			_screen.open_structure(_client, 11, "House")
+			_client.replies.append(_reply(settle))
+			_screen.step(_client, 0.1)
+			_screen._on_click("list:settle", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 13
+		13:
+			if not _has_region("declare:empire") or not _has_region("declare:sanctuary"):
+				return false
+			_screen._on_click("declare:empire", Vector2.ZERO)
+			assert(_client.asked[-1][1] == 0, "declared at once: %s" % [_client.asked[-1]])
+			_screen._on_click("declare:empire", Vector2.ZERO)
+			assert(_client.asked[-1] == [11, 42, "empire", 0], "asked: %s" % [_client.asked[-1]])
+			# One she may give to a villager.
+			var give := _detail(12, "house", true, {}, "Dune Rest")
+			give["may_house_villager"] = true
+			_screen.open_structure(_client, 12, "House")
+			_client.replies.append(_reply(give))
+			_screen.step(_client, 0.1)
+			_screen._on_click("list:settle", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 14
+		14:
+			if not _has_region("villager_house"):
+				return false
+			_screen._on_click("villager_house", Vector2.ZERO)
+			_screen._on_click("villager_house", Vector2.ZERO)
+			assert(_client.asked[-1] == [12, 43, "", 0], "asked: %s" % [_client.asked[-1]])
+			# Given: its villager, and the Senate.
+			var lived := _detail(12, "house", true, {}, "Dune Rest")
+			lived["villager"] = "Tarvo Senn"
+			lived["villager_faction"] = "empire"
+			lived["appeal"] = ""
+			lived["appeal_cost"] = -1
+			lived["appeal_wait"] = 0
+			lived["maintenance"] = 8.0
+			_client.replies.append(_reply(lived))
+			_screen.step(_client, 0.1)
+			_screen.queue_redraw()
+			_step = 15
+		15:
+			if not _has_region("appeal_open"):
+				return false
+			_save("villager")
+			_screen._on_click("appeal_open", Vector2.ZERO)
+			_screen._reason.text = "I need the room"
+			_screen._argument.text = "My workshop goes here.\nThey never pay rent!"
+			_screen.queue_redraw()
+			_step = 16
+		16:
+			if not _has_region("appeal_send"):
+				return false
+			assert(_screen._reason.visible and _screen._argument.visible)
+			_save("appeal")
+			_screen._on_click("appeal_send", Vector2.ZERO)
+			assert(_client.asked[-1] == [12, 44, "I need the room", 0, "My workshop goes here.\nThey never pay rent!"],
+					"asked: %s" % [_client.asked[-1]])
+			assert(not _screen._reason.visible and not _screen._argument.visible)
+			# The Senate ruled a cost.
+			var ruled := _detail(12, "house", true, {}, "Dune Rest")
+			ruled["villager"] = "Tarvo Senn"
+			ruled["villager_faction"] = "empire"
+			ruled["appeal"] = "The Galactic Senate ruled on appeal #1: evicting Tarvo Senn costs 4000 credits."
+			ruled["appeal_cost"] = 4000
+			ruled["appeal_wait"] = 6 * 86400
+			_client.replies.append(_reply(ruled))
+			_screen.step(_client, 0.1)
+			_screen.queue_redraw()
+			_step = 17
+		17:
+			if not _has_region("appeal_pay"):
+				return false
+			assert(not _has_region("appeal_open"))
+			_screen._on_click("appeal_pay", Vector2.ZERO)
+			assert(_client.asked[-1] == [12, 45, "", 4000], "asked: %s" % [_client.asked[-1]])
+			# A settlement's first house: its City page, no hall's politics.
+			var town := {"id": 4, "name": "Dune Rest", "mayor": "Mara", "is_mayor": true, "rank": 0,
+					"rank_name": "Settlement", "citizens": 3, "next_citizens": 3, "radius": 75.0,
+					"deadline_in": 0, "update_in": 6 * 86400, "citizen_names": PackedStringArray(["Mara"]),
+					"civic": [], "warning_in": 0, "settlement": true, "faction": "empire",
+					"villagers": PackedStringArray(["Tarvo Senn", "Jessa Varn"])}
+			var heart := _detail(13, "house", true, town, "")
+			heart["type_name"] = "Small House"
+			_screen.open_structure(_client, 13, "House")
+			_client.replies.append(_reply(heart))
+			_screen.step(_client, 0.1)
+			_screen.queue_redraw()
+			_step = 18
+		18:
+			if not _has_region("city_rename"):
+				return false
+			assert(_screen._list == "civic", "opened on %s" % _screen._list)
+			assert(not _has_region("list:treasury") and not _has_region("list:election"), "a settlement's politics")
+			assert(_has_region("list:settle") and _has_region("list:entry"), "its house's pages")
+			_save("settlement")
 			print("city_page: all passed")
 			quit(0)
 			return true

@@ -37,6 +37,12 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         specialization_rank = int(city->number("SpecializationRank", specialization_rank));
         specialization_cooldown =
             int64_t(city->number("SpecializationDays", double(specialization_cooldown) / 86400) * 86400);
+        settlement_radius = city->number("SettlementRadius", settlement_radius);
+        settlement_houses = int(city->number("SettlementHouses", settlement_houses));
+        settlement_wage = city->number("SettlementWage", settlement_wage);
+        villager_upkeep = city->number("VillagerUpkeep", villager_upkeep);
+        villager_citizen = city->number("VillagerCitizen", villager_citizen);
+        appeal_seconds = int64_t(city->number("AppealDays", double(appeal_seconds) / 86400) * 86400);
     }
     std::vector<CityRank> read;
     for (const Ini::Section& section : ini.sections()) {
@@ -76,9 +82,11 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
     }
     if (!specs.empty()) specializations = std::move(specs);
     if (citizen_scale <= 0 || founding_hours <= 0 || campaigner_hours <= 0 || update_seconds <= 0 ||
-        civic_limit <= 0 || warning_seconds <= 0) {
+        civic_limit <= 0 || warning_seconds <= 0 || settlement_radius <= 0 || settlement_houses <= 0 ||
+        villager_upkeep < 0 || villager_citizen < 0 || appeal_seconds < 0) {
         throw std::runtime_error(where + ": [city] CitizenScale, FoundingHours, CampaignerHours, UpdateDays, "
-                                         "CivicLimit and WarningDays are > 0");
+                                         "CivicLimit, WarningDays, SettlementRadius and SettlementHouses are > 0; "
+                                         "VillagerUpkeep, VillagerCitizen and AppealDays >= 0");
     }
 }
 
@@ -90,11 +98,13 @@ int CityRules::citizens_for(int rank) const {
 }
 
 double CityRules::radius(int rank) const {
+    if (rank <= 0) return settlement_radius;  // (H11: a settlement's)
     if (ranks.empty()) return 0;
     return ranks[size_t(std::clamp(rank, 1, max_rank()) - 1)].radius;
 }
 
 std::string CityRules::rank_name(int rank) const {
+    if (rank == 0) return "Settlement";  // (H11)
     if (rank < 1 || rank > max_rank()) return "Founding";
     return ranks[size_t(rank - 1)].name;
 }
@@ -277,6 +287,104 @@ std::vector<CityLedgerLine> parse_city_ledger(std::string_view text) {
             l.amount = std::stod(std::string(fields[3]));
             out.push_back(std::move(l));
         } catch (const std::exception&) {
+        }
+    }
+    return out;
+}
+
+// --- H11: appeals to the Galactic Senate ---
+
+std::string clean_appeal_text(std::string_view text, size_t most) {
+    std::string out;
+    for (const char c : text) {
+        const auto u = static_cast<unsigned char>(c);
+        if (c == '\n' || c == '\t') {
+            out += ' ';
+        } else if (u >= 32 && u != 127) {
+            out += c;
+        }
+    }
+    const size_t first = out.find_first_not_of(' ');
+    if (first == std::string::npos) return {};
+    out = out.substr(first, out.find_last_not_of(' ') - first + 1);
+    if (out.size() > most) {
+        out.resize(most);
+        // (Not halfway through a character's UTF-8 bytes.)
+        while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80) out.pop_back();
+        if (!out.empty() && static_cast<unsigned char>(out.back()) >= 0xC0) out.pop_back();
+    }
+    return out;
+}
+
+namespace {
+
+constexpr char appeal_field = '\x1f';
+constexpr char appeal_record = '\x1e';
+
+} // namespace
+
+std::string senate_appeals_text(const std::vector<SenateAppeal>& appeals) {
+    std::string out;
+    const auto field = [&](std::string_view text) {
+        out += clean_appeal_text(text, max_appeal_argument);
+        out += appeal_field;
+    };
+    for (const SenateAppeal& a : appeals) {
+        out += std::format("{}{}{}{}{}{}{}{}", a.id, appeal_field, a.filed_at, appeal_field, a.account, appeal_field,
+                           a.character, appeal_field);
+        field(a.name);
+        field(a.planet);
+        out += std::format("{}{}", a.structure, appeal_field);
+        field(a.villager);
+        field(a.place);
+        field(a.reason);
+        field(a.argument);
+        out += std::format("{}{}{}{}", a.ruling, appeal_field, a.ruled_at, appeal_field);
+        field(a.judge);
+        out += a.closed ? '1' : '0';
+        out += appeal_record;
+    }
+    return out;
+}
+
+std::vector<SenateAppeal> parse_senate_appeals(std::string_view text) {
+    std::vector<SenateAppeal> out;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find(appeal_record, at);
+        if (end == std::string_view::npos) end = text.size();
+        const std::string_view record = text.substr(at, end - at);
+        at = end + 1;
+        std::vector<std::string> f;
+        size_t from = 0;
+        while (true) {
+            const size_t cut = record.find(appeal_field, from);
+            f.emplace_back(record.substr(from, cut == std::string_view::npos ? std::string_view::npos : cut - from));
+            if (cut == std::string_view::npos) break;
+            from = cut + 1;
+        }
+        if (f.size() != 15) continue;
+        try {
+            SenateAppeal a;
+            a.id = std::stoull(f[0]);
+            a.filed_at = std::stoll(f[1]);
+            a.account = std::stoull(f[2]);
+            a.character = std::stoull(f[3]);
+            a.name = f[4];
+            a.planet = f[5];
+            a.structure = std::stoull(f[6]);
+            a.villager = f[7];
+            a.place = f[8];
+            a.reason = f[9];
+            a.argument = f[10];
+            a.ruling = std::stoll(f[11]);
+            a.ruled_at = std::stoll(f[12]);
+            a.judge = f[13];
+            a.closed = f[14] == "1";
+            if (a.id == 0) continue;
+            out.push_back(std::move(a));
+        } catch (const std::exception&) {
+            // (Skipped.)
         }
     }
     return out;

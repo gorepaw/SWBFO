@@ -1861,6 +1861,7 @@ std::vector<StructureRecord> SqliteCharacterStore::list_where(const char* where,
             else if (list == "ban") r.placed.bans.push_back(std::move(name));
             else if (list == "hopper") r.placed.hoppers.push_back(std::move(name));
             else if (list == "vendor") r.placed.vendors.push_back(std::move(name));
+            else if (list == "villager") r.placed.villager = std::move(name);  // (H11: one, its villager)
         }
     }
     Statement inst{prepare(db_, "SELECT resource, running, power, harvested_at, hopper FROM structure_installations "
@@ -1936,6 +1937,8 @@ void SqliteCharacterStore::save_permissions(const StructureRecord& record) {
     put("ban", record.placed.bans);
     put("hopper", record.placed.hoppers);
     put("vendor", record.placed.vendors);
+    // H11: its villager, as a list of one (no schema change).
+    if (!record.placed.villager.empty()) put("villager", {record.placed.villager});
     // Its maker's marks: kept only when there are any.
     if (record.placed.marks.empty()) {
         Statement clear{prepare(db_, "DELETE FROM structure_marks WHERE structure = ?")};

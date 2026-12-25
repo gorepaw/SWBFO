@@ -284,8 +284,13 @@ public:
     // (percent), locked (its doors shut to us) and doors ([Vector3]: each
     // doorway's middle at its sill, where its terminal answers).
     godot::Array get_structures() const;
-    // H8g: the planet's cities for the map: [{name, position, radius, rank (0 founding), registered}].
+    // H8g: the planet's cities for the map: [{name, position, radius, rank
+    // (0 a settlement), registered, settlement}].
     godot::Array get_cities() const;
+    // H11: the villagers standing in their houses: [{structure, name,
+    // position, yaw, faction, species, gender, appearance, worn}], their
+    // bodies from the roster built into the game, what they wear the server's.
+    godot::Array get_villagers() const;
     int64_t get_structure_revision() const;
     // A structure type: {id, name, kind, lots, build_seconds, exported,
     // min_x, min_z, max_x, max_z, top} (its ground in its own space, facing
@@ -323,7 +328,9 @@ public:
     // kind, building, lots, name, owner, planet, position, state,
     // condition, is_public, residence, can_manage, is_owner, pool,
     // maintenance, repair, admins, entry, bans}]}, or {}.
-    bool structure_request(int64_t structure, int64_t action, const godot::String& text = {}, int64_t amount = 0);
+    // H11: `note` is a Senate appeal's argument.
+    bool structure_request(int64_t structure, int64_t action, const godot::String& text = {}, int64_t amount = 0,
+                           const godot::String& note = {});
     godot::Dictionary take_structure_reply();
     // Decor (docs/HOUSING.md, Part 2): the pieces placed in structures near
     // us, [{structure, position, yaw (the structure's), pieces: [{id,

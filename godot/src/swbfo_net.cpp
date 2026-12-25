@@ -17,6 +17,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include "swbfo/core/awards.h"
+#include "swbfo/core/bot_roster.h"
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/profession.h"
@@ -1206,6 +1207,33 @@ godot::Array SwbfoClient::get_cities() const {
         d["radius"] = double(c.radius);
         d["rank"] = int64_t(c.rank);
         d["registered"] = c.registered;
+        d["settlement"] = c.settlement;  // H11: no hall yet
+        out.append(d);
+    }
+    return out;
+}
+
+godot::Array SwbfoClient::get_villagers() const {
+    godot::Array out;
+    if (!client()) return out;
+    const std::vector<core::net::VillagerEntry>& villagers = client()->structures().villagers;
+    if (villagers.empty()) return out;
+    // The roster built into the game, as the server has it.
+    static const std::vector<core::BotProfileEntry> roster = core::build_stock_bot_roster();
+    for (const core::net::VillagerEntry& v : villagers) {
+        const auto bot = std::find_if(roster.begin(), roster.end(),
+                                      [&](const core::BotProfileEntry& b) { return b.name == v.name; });
+        if (bot == roster.end()) continue;  // (a roster newer than ours)
+        godot::Dictionary d;
+        d["structure"] = int64_t(v.structure);
+        d["name"] = godot::String::utf8(v.name.c_str());
+        d["position"] = godot::Vector3(v.position.x, v.position.y, v.position.z);
+        d["yaw"] = double(v.yaw);
+        d["faction"] = godot::String::utf8(bot->faction.c_str());
+        d["species"] = godot::String::utf8(core::species_def(bot->species).id.c_str());
+        d["gender"] = godot::String::utf8(bot->gender == core::Gender::female ? "female" : "male");
+        d["appearance"] = godot::String::utf8(bot->appearance.c_str());
+        d["worn"] = godot::String::utf8(v.worn.c_str());
         out.append(d);
     }
     return out;
@@ -1357,10 +1385,11 @@ godot::Dictionary SwbfoClient::take_place_reply() {
     return d;
 }
 
-bool SwbfoClient::structure_request(int64_t structure, int64_t action, const godot::String& text, int64_t amount) {
+bool SwbfoClient::structure_request(int64_t structure, int64_t action, const godot::String& text, int64_t amount,
+                                    const godot::String& note) {
     if (!client()) return false;
     return client()->structure_request(uint64_t(structure), uint8_t(std::clamp<int64_t>(action, 0, 255)), to_std(text),
-                                       amount);
+                                       amount, to_std(note));
 }
 
 godot::Dictionary SwbfoClient::take_structure_reply() {
@@ -1415,6 +1444,17 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         e["category"] = godot::String::utf8(type != nullptr ? type->category.c_str() : "");
         e["can_collect"] = s.can_collect;
         e["can_move"] = s.can_move;  // (docs/HOUSING.md, Placement overhaul)
+        // H11: its villager (and their side), whether its owner may declare a
+        // settlement here or give it to a villager, and their Senate appeal:
+        // its words, the ruling's cost (-1: none to pay), and seconds until
+        // their account may appeal again.
+        e["villager"] = godot::String::utf8(s.villager.c_str());
+        e["villager_faction"] = godot::String::utf8(s.villager_faction.c_str());
+        e["may_settle"] = s.may_settle;
+        e["may_house_villager"] = s.may_house_villager;
+        e["appeal"] = godot::String::utf8(s.appeal.c_str());
+        e["appeal_cost"] = s.appeal_cost;
+        e["appeal_wait"] = int64_t(s.appeal_wait);
         e["gm"] = s.gm;
         e["resource"] = godot::String::utf8(s.resource.c_str());
         e["status"] = godot::String::utf8(s.status.c_str());
@@ -1507,6 +1547,11 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             c["deadline_in"] = int64_t(h.deadline_in);
             c["update_in"] = int64_t(h.update_in);
             c["citizen_names"] = names(h.citizen_names);
+            // H11: a settlement (no hall yet), its side ("sanctuary": any;
+            // "": a hall's city, no villagers) and its villagers.
+            c["settlement"] = h.settlement;
+            c["faction"] = godot::String::utf8(h.faction.c_str());
+            c["villagers"] = names(h.villagers);
             // H8b: its civic buildings ({name, problem: "" if supported}), and
             // seconds until the unsupported are packed up (0: none warned of).
             godot::Array civic;
@@ -4133,6 +4178,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_quartermasters"), &SwbfoClient::get_quartermasters);
     ClassDB::bind_method(D_METHOD("get_vendors"), &SwbfoClient::get_vendors);
     ClassDB::bind_method(D_METHOD("get_cities"), &SwbfoClient::get_cities);
+    ClassDB::bind_method(D_METHOD("get_villagers"), &SwbfoClient::get_villagers);
     ClassDB::bind_method(D_METHOD("get_targets"), &SwbfoClient::get_targets);
     ClassDB::bind_method(D_METHOD("get_vehicles"), &SwbfoClient::get_vehicles);
     ClassDB::bind_method(D_METHOD("get_corpses"), &SwbfoClient::get_corpses);
@@ -4179,8 +4225,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("request_hub_edit", "request"), &SwbfoClient::request_hub_edit);
     ClassDB::bind_method(D_METHOD("take_hub_edit_reply"), &SwbfoClient::take_hub_edit_reply);
     ClassDB::bind_method(D_METHOD("get_structure_types"), &SwbfoClient::get_structure_types);
-    ClassDB::bind_method(D_METHOD("structure_request", "structure", "action", "text", "amount"),
-                         &SwbfoClient::structure_request, DEFVAL(godot::String()), DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("structure_request", "structure", "action", "text", "amount", "note"),
+                         &SwbfoClient::structure_request, DEFVAL(godot::String()), DEFVAL(0), DEFVAL(godot::String()));
     ClassDB::bind_method(D_METHOD("take_structure_reply"), &SwbfoClient::take_structure_reply);
     ClassDB::bind_method(D_METHOD("get_decor"), &SwbfoClient::get_decor);
     ClassDB::bind_method(D_METHOD("get_planet_resources"), &SwbfoClient::get_planet_resources);

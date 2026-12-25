@@ -56,6 +56,7 @@ add_library(swbfo_core STATIC
   src/server_npc_specials.cpp
   src/server_factories.cpp
   src/server_cities.cpp
+  src/server_settlements.cpp
   src/server_tow.cpp
   src/server_quests.cpp
   src/server_sabacc.cpp
