@@ -474,6 +474,16 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 			color = ENEMY
 			alpha = BRIGHTNESS * seen
 		pivot.visible = alpha > 0.01
+		# Faded out (an enemy's behind the map), still stood over its body by
+		# OverheadStack, taking no room there: the rays go where they are.
+		# Left where they went behind cover, they were sent there, still
+		# blocked, and an enemy who walked out into the open never got his
+		# back while that spot stayed in view (admin report 286).
+		if pivot.visible == pivot.has_meta(OverheadStack.PLACE_HIDDEN):
+			if pivot.visible:
+				pivot.remove_meta(OverheadStack.PLACE_HIDDEN)
+			else:
+				pivot.set_meta(OverheadStack.PLACE_HIDDEN, true)
 		var own_colors: Dictionary = tag.get("own_colors", {})
 		for material: StandardMaterial3D in tag["materials"]:
 			var shade := color

@@ -62,6 +62,9 @@ const LIFT_META := &"overhead_lift"
 const CENTER_META := &"overhead_center"  # where the layout last stood its middle
 const BODY_META := &"overhead_body"      # set_body's: the body an anchor stands for
 const MEASURE_META := &"overhead_measure"
+# On a hidden item: placed in its stack all the same, taking no room there
+# (TeamTags' insignia faded out behind the map: its rays go where it is).
+const PLACE_HIDDEN := &"overhead_place_hidden"
 
 # The head's bone, by the skeletons' names for it (Galaxies', Battlefront's,
 # the astromechs'). One whose head isn't near its top (a quadruped's) is
@@ -164,14 +167,16 @@ static func layout_all() -> void:
 		if not (item is Node3D and is_instance_valid(item)) or not (anchor is Node3D and is_instance_valid(anchor)):
 			_items.erase(id)
 			continue
-		if not (item as Node3D).is_inside_tree() or not (anchor as Node3D).is_inside_tree() \
-				or not (item as Node3D).is_visible_in_tree():
+		if not (item as Node3D).is_inside_tree() or not (anchor as Node3D).is_inside_tree():
+			continue
+		var hidden := not (item as Node3D).is_visible_in_tree()
+		if hidden and not (item as Node3D).has_meta(PLACE_HIDDEN):
 			continue
 		var body := _body(anchor)
 		var key := body.get_instance_id()
 		if not groups.has(key):
 			groups[key] = [body, []]
-		(groups[key][1] as Array).append([item, int(entry[1]), float(entry[2]), bool(entry[3])])
+		(groups[key][1] as Array).append([item, int(entry[1]), float(entry[2]), bool(entry[3]), hidden])
 	_tops.clear()
 	for key: int in groups:
 		var body: Node3D = groups[key][0]
@@ -206,14 +211,20 @@ static func _layout(body: Node3D, entries: Array, camera: Camera3D) -> void:
 	var dir := Vector3.UP if upright else camera.global_basis.y.normalized()
 	var between := GAP_SCREEN * view_span(camera, depth)
 	var cursor := maxf(GAP_MIN, between) if measured != null else 0.0
+	var any_shown := false
 	for e: Array in entries:
 		var item: Node3D = e[0]
 		var tall := item_height(item, depth)
+		if bool(e[4]):  # (hidden, PLACE_HIDDEN: where it would stand, taking no room)
+			_place(item, base + dir * cursor, dir, tall, depth)
+			continue
+		any_shown = true
 		cursor += float(item.get_meta(LIFT_META, 0.0)) * tall
 		_place(item, base + dir * cursor, dir, tall, depth)
 		item.set_meta(CENTER_META, base + dir * (cursor + tall * 0.5))
 		cursor += tall + between
-	_tops[body.get_instance_id()] = base + dir * cursor
+	if any_shown:
+		_tops[body.get_instance_id()] = base + dir * cursor
 
 
 # How far in front of `camera` `point` is (its view space depth): what a
