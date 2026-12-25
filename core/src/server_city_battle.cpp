@@ -927,11 +927,24 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                     const RepTier was = reputation_tier(c.reputation[key]);
                     earn_faction_standing(c, key, points, rep);
                     const RepTier now = reputation_tier(c.reputation[key]);
-                    const std::string earned =
+                    std::string earned =
                         now != was ? std::format("{} Faction Points and {} reputation with {} (now {})", points, rep,
                                                  pvp_side_name(side), reputation_tier_name(now))
                                    : std::format("{} Faction Points and {} reputation with {}", points, rep,
                                                  pvp_side_name(side));
+                    // As much with the town fought over (the user, 2026-12-24).
+                    if (const auto town = std::find_if(towns_.begin(), towns_.end(),
+                                                       [&](const TownArea& t) { return t.id == s.town_id; });
+                        town != towns_.end()) {
+                        const std::string town_key = town_reputation_key(town->id);
+                        const RepTier town_was = reputation_tier(c.reputation[town_key]);
+                        earn_town_reputation(c, *town, rep, true);
+                        const RepTier town_now = reputation_tier(c.reputation[town_key]);
+                        earned += town_now != town_was
+                                      ? std::format(", and {} with {} (now {})", rep, town->name,
+                                                    reputation_tier_name(town_now))
+                                      : std::format(", and {} with {}", rep, town->name);
+                    }
                     notify(c.entity, place == 1
                                          ? std::format("{} won the battle for {}. You earned {} for 1st place.",
                                                        pvp_side_name(e.side), s.town_name, earned)

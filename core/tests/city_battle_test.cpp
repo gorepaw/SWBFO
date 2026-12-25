@@ -1095,6 +1095,9 @@ void test_spectators() {
     setup.area_radius = 120;
     setup.abandon_after = 1e9;
     setup.posts = {post_at(40, 0), post_at(-40, 0), post_at(0, 40), post_at(0, -40)};
+    // (Testville, a town: its reputation earned too.)
+    setup.town_id = "testville";
+    server.set_towns({{"testville", "Testville", {0, 0, 0}, 100}});
     // Killed till its side's out, deployed again in between.
     const auto knock_out = [&](GameClient& who, int side) {
         for (int i = 0; i < 4 && server.city_battle()->fighting(side); ++i) {
@@ -1194,6 +1197,11 @@ void test_spectators() {
     CHECK(told(bob, "finished 2nd") && told(ann, "1st place"));
     CHECK(told(ann, "500 Faction Points and 500 reputation with the Rebellion") &&
           told(cy, "200 Faction Points and 200 reputation with the Republic"));
+    // As much with the town fought over (the user, 2026-12-24), whichever side.
+    const std::string town = town_reputation_key("testville");
+    CHECK(rep(ann, town.c_str()) == 500 && rep(bob, town.c_str()) == 300 && rep(cy, town.c_str()) == 200 &&
+          rep(dee, town.c_str()) == 100);
+    CHECK(told(cy, "200 with Testville"));
     server.end_city_battle();
 }
 
