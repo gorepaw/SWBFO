@@ -11,6 +11,8 @@ const OverheadStack = preload("res://rendering/overhead_stack.gd")
 const FRAMING_MEASURE_MS := 250  # framing()'s drawn top measured again this often
 const SOLE_REACH := 0.03  # m: a mesh's vertices this near its lowest at rest are its soles (_sole_vertices)
 const SOLE_POINTS := 40  # the most of them followed every frame, a surface (_lowest_sole)
+const HEAD_ZONES := ["skull", "face", "sideburn_l", "sideburn_r"]  # SwgOcclusion's zones of the head (_bare_head)
+const HEAD_RIDE := 0.5  # a worn vertex this much on the head's bones rides the head (_bare_head)
 
 var model: Node3D
 var hair_node: Node3D
@@ -368,7 +370,10 @@ func _process(_delta: float) -> void:
 	_ground()
 
 
-func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle") -> void:
+# `bare_head`: nothing worn on the head (the creator's face view, as the
+# helmet comes off there): what a worn piece carries on the head not drawn
+# (_bare_head: a Wookiee's chest plates carry their helmet, hood or headdress).
+func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle", bare_head := false) -> void:
 	_remeasure_frame = Engine.get_process_frames() + 1  # (framing: what's replaced is gone by then)
 	if worn_node != null and is_instance_valid(worn_node):
 		worn_node.queue_free()
@@ -424,6 +429,7 @@ func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle
 				if src != null and src.resource_name.ends_with("_body"):
 					body_material = mi.get_active_material(surface)
 					break
+		var head_bones := _head_bones() if bare_head else {}
 		var holder := Node3D.new()
 		holder.name = "StageWorn"
 		_skeleton.add_child(holder)
@@ -456,6 +462,8 @@ func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle
 				mi.owner = null
 				holder.add_child(mi)
 				mi.skeleton = NodePath("../..")
+				if bare_head:
+					_bare_head(mi, head_bones)
 				if mi.mesh != null and body_material != null:
 					for surface in mi.mesh.get_surface_count():
 						var worn_mat := mi.mesh.surface_get_material(surface)
@@ -498,6 +506,162 @@ func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle
 						weapon_node = attach
 					else:
 						wscene.queue_free()
+
+
+# The skeleton's head bones: {name: true} for the head's bone (OverheadStack's
+# HEAD_BONES) and every bone under it (eyes, jaw, an Ithorian's hammerhead).
+func _head_bones() -> Dictionary:
+	var out := {}
+	if _skeleton == null:
+		return out
+	var head := -1
+	for bone_name: String in OverheadStack.HEAD_BONES:
+		head = _skeleton.find_bone(bone_name)
+		if head >= 0:
+			break
+	if head < 0:
+		return out
+	for b in _skeleton.get_bone_count():
+		var at := b
+		while at >= 0 and at != head:
+			at = _skeleton.get_bone_parent(at)
+		if at == head:
+			out[_skeleton.get_bone_name(b)] = true
+	return out
+
+
+# A worn mesh with nothing on the head (set_worn_models' bare_head): its
+# triangles whose corners all ride the head (HEAD_RIDE of their weight or
+# more on `head_bones`) not drawn, nor kept (the drawn top, OverheadStack's,
+# is the head's again), and it hides none of the head's own zones
+# (HEAD_ZONES: the skull it covered shows again). A Wookiee's Black Mountain
+# chest plate carries its helmet, its Hunting one a hood and feathers, its
+# Ceremonial one a headdress: no helmet to take off.
+static func _bare_head(mi: MeshInstance3D, head_bones: Dictionary) -> void:
+	if mi.has_meta(SwgOcclusion.META):
+		var entry: Dictionary = (mi.get_meta(SwgOcclusion.META) as Dictionary).duplicate()
+		var kept_zones: Array = []
+		for zone: String in entry.get("occludes", []):
+			if not HEAD_ZONES.has(zone):
+				kept_zones.append(zone)
+		entry["occludes"] = kept_zones
+		mi.set_meta(SwgOcclusion.META, entry)
+	var mesh := mi.mesh as ArrayMesh
+	if mesh == null or mi.skin == null or head_bones.is_empty():
+		return
+	var on_head := PackedByteArray()  # per bind: 1 if a head bone
+	on_head.resize(mi.skin.get_bind_count())
+	for i in mi.skin.get_bind_count():
+		on_head[i] = 1 if head_bones.has(String(mi.skin.get_bind_name(i))) else 0
+	if not on_head.has(1):
+		return
+	var out := ArrayMesh.new()
+	out.resource_name = mesh.resource_name
+	out.blend_shape_mode = mesh.blend_shape_mode
+	for b in mesh.get_blend_shape_count():
+		out.add_blend_shape(mesh.get_blend_shape_name(b))
+	var changed := false
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		var blends := mesh.surface_get_blend_shape_arrays(s)
+		var flags := mesh.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+		var bared := _bared_surface(arrays, blends, on_head)
+		if not bared.is_empty():
+			arrays = bared[0]
+			blends.assign(bared[1])
+			changed = true
+		out.add_surface_from_arrays(mesh.surface_get_primitive_type(s), arrays, blends, {}, flags)
+		out.surface_set_material(s, mesh.surface_get_material(s))
+		out.surface_set_name(s, mesh.surface_get_name(s))
+	if not changed:
+		return
+	if mi.has_meta(SwgOcclusion.META):
+		var entry: Dictionary = mi.get_meta(SwgOcclusion.META)
+		entry["surfaces"] = []  # (its per-triangle zones are the whole mesh's)
+	SwgOcclusion._set_mesh(mi, out)
+
+
+# A surface's arrays and blend shape arrays without its triangles on the
+# head and the vertices only they used: [arrays, blend arrays], or [] with
+# none on the head. A surface all on the head keeps one triangle on its
+# lowest vertex, drawn as nothing, so the surfaces (and their colors) stay.
+static func _bared_surface(arrays: Array, blends: Array[Array], on_head: PackedByteArray) -> Array:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] if arrays[Mesh.ARRAY_VERTEX] != null else PackedVector3Array()
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES] if arrays[Mesh.ARRAY_BONES] != null else PackedInt32Array()
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS] if arrays[Mesh.ARRAY_WEIGHTS] != null \
+			else PackedFloat32Array()
+	if verts.is_empty() or indices.is_empty() or bones.size() != weights.size() or bones.size() < verts.size():
+		return []
+	var per := bones.size() / verts.size()
+	var rides := PackedByteArray()
+	rides.resize(verts.size())
+	for v in verts.size():
+		var share := 0.0
+		for k in per:
+			var bone := bones[v * per + k]
+			if bone < on_head.size() and on_head[bone] == 1:
+				share += weights[v * per + k]
+		rides[v] = 1 if share >= HEAD_RIDE else 0
+	if not rides.has(1):
+		return []
+	var kept := PackedInt32Array()
+	for t in indices.size() / 3:
+		var a := indices[3 * t]
+		var b := indices[3 * t + 1]
+		var c := indices[3 * t + 2]
+		if rides[a] == 0 or rides[b] == 0 or rides[c] == 0:
+			kept.append(a)
+			kept.append(b)
+			kept.append(c)
+	if kept.size() == indices.size():
+		return []
+	if kept.is_empty():
+		var lowest := 0
+		for v in verts.size():
+			if verts[v].y < verts[lowest].y:
+				lowest = v
+		kept = PackedInt32Array([lowest, lowest, lowest])
+	# The vertices still used, renumbered.
+	var remap := PackedInt32Array()
+	remap.resize(verts.size())
+	remap.fill(-1)
+	var order := PackedInt32Array()
+	for i in kept.size():
+		var v := kept[i]
+		if remap[v] < 0:
+			remap[v] = order.size()
+			order.append(v)
+		kept[i] = remap[v]
+	var out := _picked(arrays, order, verts.size())
+	out[Mesh.ARRAY_INDEX] = kept
+	var out_blends: Array = []
+	for shape: Variant in blends:
+		out_blends.append(_picked(shape as Array, order, verts.size()))
+	return [out, out_blends]
+
+
+# `arrays` (a surface's or a blend shape's) with only the vertices `order`
+# names, in that order: each per-vertex array (as many elements a vertex
+# as it has over `count`, the vertex count), the rest as they are.
+static func _picked(arrays: Array, order: PackedInt32Array, count: int) -> Array:
+	var out := arrays.duplicate()
+	for i in arrays.size():
+		var a: Variant = arrays[i]
+		if i == Mesh.ARRAY_INDEX or a == null or not (a is PackedVector3Array or a is PackedVector2Array \
+				or a is PackedFloat32Array or a is PackedInt32Array or a is PackedColorArray or a is PackedByteArray):
+			continue
+		var n: int = a.size()
+		if n == 0 or n % count != 0:
+			continue
+		var k := n / count
+		var picked: Variant = a.duplicate()
+		picked.resize(order.size() * k)
+		for j in order.size():
+			for c in k:
+				picked[j * k + c] = a[order[j] * k + c]
+		out[i] = picked
+	return out
 
 
 func clear() -> void:

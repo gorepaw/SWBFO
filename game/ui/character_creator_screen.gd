@@ -267,11 +267,12 @@ func _apply_outfit() -> void:
 				anim_set = str(look["anim_set"])
 	elif _outfit == "clothes":
 		worn = _wearable_clothes()
-	var key := "|".join([",".join(PackedStringArray(worn)), weapon, anim_set])
+	var bare := _hide_helmet()  # (and what else is worn on the head: a Wookiee's chest plate's helmet)
+	var key := "|".join([",".join(PackedStringArray(worn)), weapon, anim_set, str(bare)])
 	if key == _worn_key:
 		return
 	_worn_key = key
-	_stage.set_worn_models(worn, weapon, anim_set)
+	_stage.set_worn_models(worn, weapon, anim_set, bare)
 	_apply_to_stage()  # (the body's shape on what's put on)
 
 
