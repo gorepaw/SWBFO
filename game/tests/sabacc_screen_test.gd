@@ -16,6 +16,7 @@ extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const SabaccScreen = preload("res://ui/sabacc_screen.gd")
+const ItemTooltip = preload("res://ui/item_tooltip.gd")
 
 var _screen: SabaccScreen
 var _asked: Array = []
@@ -219,6 +220,14 @@ func _initialize() -> void:
 	assert(emblems.size() == 66, "expected 66 emblems, got %d" % emblems.size())
 	var crest: Dictionary = emblems.filter(func(d: Dictionary) -> bool: return str(d["id"]) == "emblem_imperial_crest")[0]
 	assert(bool(crest["voice"]) and bool(crest["flourish"]) and crest["emblem_color"] is Color and str(crest["reputation"]) == "empire")
+	# Not gear (admin report 291: "emblems are miscategorized as chest gear"): none has a gear
+	# slot, and its tooltip names no slot and compares with nothing worn.
+	for e: Dictionary in emblems:
+		assert(str(e["slot"]) == "emblem", "%s has slot %s" % [e["id"], e["slot"]])
+	var tip_lines: Array = ItemTooltip.build_lines(crest, {}, null)
+	assert(str(tip_lines[0]["text"]) == "Sabacc Emblem | Empire", str(tip_lines[0]["text"]))
+	for tl: Dictionary in tip_lines:
+		assert(not str(tl["text"]).contains("Chest") and not str(tl["text"]).begins_with("Equipped"), str(tl["text"]))
 	# A card with emblem slots: its own tile, and "#<item id>" in the deck.
 	_screen.inventory.append({"id": 501, "def_id": "sabacc_plus_4", "quantity": 1,
 			"color_json": "{\"sockets\":\"2\",\"mods\":\"emblem_mos_eisley\"}"})

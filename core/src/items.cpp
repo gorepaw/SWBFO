@@ -1295,6 +1295,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             else if (def.kind == ItemKind::enhancement) default_slot = "enhancement";
             else if (def.kind == ItemKind::vehicle) default_slot = "vehicle";
             else if (def.kind == ItemKind::sabacc_card) default_slot = "sabacc";
+            else if (def.kind == ItemKind::sabacc_emblem) default_slot = "emblem";  // (not gear: bug report 291)
             else if (def.kind == ItemKind::instrument) default_slot = "instrument";
             else if (def.kind == ItemKind::deed) default_slot = "deed";
             else if (def.kind == ItemKind::decor) default_slot = "decor";

@@ -456,6 +456,15 @@ void test_emblems() {
         if (def.kind != ItemKind::sabacc_emblem) continue;
         CHECK(!def.emblem_reputation.empty() && !def.emblem_reputation_name.empty());
         CHECK(!gear_vendor_sells(def));
+        // Not gear (admin report 291: "emblems are miscategorized as chest gear"): no
+        // worn slot, fits none of the gear's or the override's slots, and it still
+        // fits a Sabacc card's emblem slot.
+        CHECK(def.slot == "emblem" && !is_worn_slot(def.slot));
+        for (const std::string_view slot : worn_slots) {
+            CHECK(!item_fits_slot(def, slot, false) && !item_fits_slot(def, slot, true));
+        }
+        CHECK(!item_fits_slot(def, full_body_slot, true) && !item_fits_slot(def, "primary", false));
+        CHECK(emblem_fit_problem(catalog, def, *catalog.find("sabacc_plus_1"), 2, {}, 0).empty());
         const bool exalted = def.emblem_flourish;
         flourishes += exalted;
         voices += def.emblem_voice;

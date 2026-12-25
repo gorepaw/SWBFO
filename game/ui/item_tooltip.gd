@@ -361,8 +361,11 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		kind_label = armor_class_label(str(def["armor_class"]))  # "Medium Armor"
 	elif kind == "weapon" and weapon_type_label(str(def.get("archetype", ""))) != "":
 		kind_label = weapon_type_label(str(def["archetype"]))  # "Sniper Rifle (Rifles)"
-	lines.append({"text": "%s | %s | %s" % [kind_label, slot_label(slot), faction],
-			"color": Bf2Screen.DIM})
+	if kind == "sabacc_emblem":  # (fitted to a card, not worn: it has no slot to show; bug report 291)
+		lines.append({"text": "%s | %s" % [kind_label, faction], "color": Bf2Screen.DIM})
+	else:
+		lines.append({"text": "%s | %s | %s" % [kind_label, slot_label(slot), faction],
+				"color": Bf2Screen.DIM})
 	if kind == "clothing":
 		lines.append({"text": "Clothing: counts as Unarmored", "color": Bf2Screen.DIM})
 		# A Tailor's garb (docs/TAILORING.md): trade garb's effect, worn in the
