@@ -1062,6 +1062,86 @@ int main(int argc, char** argv) {
                     }
                     std::cout << std::format("    spawn spots: {}\n", bad_spots == 0 ? std::string("all on the ground")
                                                                                      : std::format("{} FAULTS", bad_spots));
+                    // Its file's staging points each within
+                    // city_staging_post_reach of their nearest post (Theed's
+                    // east point stood 431 m from Theed East: a side with no
+                    // posts walked back from the country). For one farther,
+                    // the nearest spot to its line that keeps 80 to 145 m
+                    // from its nearest post, inside the area, on open ground,
+                    // walked in from, its 16 spawn spots on the ground and no
+                    // drop on the straight way in: the line to put in.
+                    const auto spot_fits = [&](core::Vec3 at) {
+                        const core::Vec3 mid = stood(at, at.y);
+                        for (uint32_t k = 0; k < 16; ++k) {
+                            const core::Vec3 p = core::city_spawn_spot(*world, at, 4.0, k, step_up);
+                            if (world->ground_at(p.x, p.z, p.y, 0.05).water || !area_grid.walkable(p) || !walks(p, mid)) {
+                                return false;
+                            }
+                        }
+                        const auto nearest = std::min_element(plan.posts.begin(), plan.posts.end(), [&](const auto& a, const auto& b) {
+                            return std::hypot(a.position.x - at.x, a.position.z - at.z) <
+                                   std::hypot(b.position.x - at.x, b.position.z - at.z);
+                        });
+                        const core::Vec3 to = stood(nearest->position, nearest->position.y);
+                        const double length = std::hypot(to.x - mid.x, to.z - mid.z);
+                        double lowest = 1e300;
+                        for (double d = 0; d <= length; d += 2) {
+                            core::Vec3 p = mid + (to - mid) * (length > 0 ? d / length : 0);
+                            p.y = std::max(mid.y, to.y);
+                            lowest = std::min(lowest, stood(p, p.y).y);
+                        }
+                        if (std::min(mid.y, to.y) - lowest > 20) return false;
+                        return walks(at, nearest->position) || walks(at, plan.hub);
+                    };
+                    for (size_t s = 0; fixed && s < size_t(core::city_battle_sides); ++s) {
+                        const core::Vec3 line = town.battle_staging[s];
+                        const double gap = core::city_staging_post_gap(plan.posts, line);
+                        if (gap <= core::city_staging_post_reach) continue;
+                        ++unreachable;
+                        std::cout << std::format("    staging {}: its line {:.1f} {:.1f} is {:.0f} m from its nearest post, over {:.0f}",
+                                                 s + 1, -line.x, line.z, gap, core::city_staging_post_reach);
+                        std::optional<core::Vec3> fit;
+                        std::vector<core::Vec3> failed;
+                        int tried = 0;
+                        for (double r = 5; r <= 600 && !fit && tried < 40; r += 5) {
+                            const int steps = std::max(8, int(r / 4));
+                            for (int k = 0; k < steps && !fit && tried < 40; ++k) {
+                                const double b = k * (2 * std::numbers::pi / steps);
+                                const core::Vec3 p{line.x + std::cos(b) * r, 0, line.z + std::sin(b) * r};
+                                if (std::hypot(p.x - middle.x, p.z - middle.z) > core::city_area_radius(town.radius) - 15) continue;
+                                const double g = core::city_staging_post_gap(plan.posts, p);
+                                if (g < 80 || g > 145) continue;
+                                bool crowded = false;  // (another side's point within 150 m)
+                                for (size_t o = 0; o < town.battle_staging.size(); ++o) {
+                                    const core::Vec3 other = town.battle_staging[o];
+                                    crowded = crowded || (o != s && std::hypot(other.x - p.x, other.z - p.z) < 150);
+                                }
+                                if (crowded) continue;
+                                double ground = 0;
+                                if (!core::open_ground_for_post(*world, p, ground)) continue;
+                                const core::Vec3 at{p.x, ground, p.z};
+                                if (std::any_of(failed.begin(), failed.end(), [&](const core::Vec3& f) {
+                                        return std::hypot(f.x - at.x, f.z - at.z) < 15;
+                                    })) {
+                                    continue;
+                                }
+                                ++tried;
+                                if (spot_fits(at)) {
+                                    fit = at;
+                                } else {
+                                    failed.push_back(at);
+                                }
+                            }
+                        }
+                        if (fit) {
+                            std::cout << std::format(": BattleStaging = {:.1f} {:.1f} ({:.0f} m from its nearest post, {:.0f} m "
+                                                     "from the line)\n",
+                                                     -fit->x, fit->z, core::city_staging_post_gap(plan.posts, *fit),
+                                                     std::hypot(fit->x - line.x, fit->z - line.z));
+                        } else {
+                            std::cout << ": no spot found near it\n";
+                        }
+                    }
                     if (!fixed) {
                         ++unreachable;
                         std::cout << std::format("    for {}'s [town] (or [hub]) section:\n", town.name);

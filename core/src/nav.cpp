@@ -140,6 +140,62 @@ constexpr double feet_slack = 0.3;
 // a step might be a little higher where a soldier crosses it.
 constexpr double step_margin = 0.1;
 
+// A surface's tests (NavGrid::build's, for a cell's middle at x z; and
+// NavGrid::stands'): `open` going in is what the battlefield says (in
+// bounds, out of death regions). Whether it's walkable, and at an edge.
+struct SurfaceLook {
+    bool open = false;
+    bool edge = false;
+};
+SurfaceLook look_at_surface(const World& world, double x, double z, const World::Ground& ground, const MoveParams& move,
+                            double radius, double min_normal_y, double cell, bool look_inside, double inside_reach,
+                            bool open) {
+    const double steepest_y = std::cos(move.max_slope_degrees * std::numbers::pi / 180);  // movement's
+    open = open && ground.normal.y >= min_normal_y;
+    if (open) {
+        // No wall within the (widened) body...
+        open = !world.overlaps_walls({x, ground.height, z}, radius, move.height, move.step_up);
+    }
+    if (open) {
+        // ...and nothing over it, between knees and head (inside a
+        // rock or a trunk, under a low branch).
+        open = !world.raycast({x, ground.height + move.headroom, z}, {x, ground.height + move.step_up, z});
+    }
+    // ...nor anywhere a soldier's middle passes going on to the next
+    // cells: movement stops one stepping under a floor too high to
+    // step onto and too low to duck under (a rail's coping along
+    // Naboo's terraces, narrower than a cell).
+    // (On a coarse grid, a guide's, as near as on a fine one: a cell
+    // across round, the rails along Tyrena's high bridge shut it.)
+    for (int k = 0; open && k < 8; ++k) {
+        const double angle = k * std::numbers::pi / 4, r = std::min(cell, 0.5) * 0.6;
+        open = !world.floor_between(x + r * std::cos(angle), z + r * std::sin(angle), ground.height + move.step_up,
+                                    ground.height + move.headroom);
+    }
+    if (open && look_inside) {
+        // ...and not shut inside a model (the ground under a stepped
+        // pyramid): no one gets in, and a way that drops in from its
+        // top lands on it instead. (Not on a guide: the slowest of
+        // these to work out, and its routes are walked out on the
+        // fine grid, which looks.)
+        open = !world.inside_solid({x, ground.height + 1, z}, inside_reach);
+    }
+    // At an edge: more than a step down within the (widened) body's
+    // reach, all around. And no ground there rising steeper than a
+    // soldier walks up: movement stops one stepping onto it, as one
+    // straying off a route at the foot of a hillside does (by
+    // Geonosis's hangar door).
+    bool edge = false;
+    for (int k = 0; open && k < 8; ++k) {
+        const double angle = k * std::numbers::pi / 4;
+        const World::Ground beside =
+            world.ground_at(x + radius * std::cos(angle), z + radius * std::sin(angle), ground.height, move.step_up);
+        edge = edge || beside.height < ground.height - move.step_up;
+        open = beside.on_floor || beside.height <= ground.height || beside.normal.y >= steepest_y;
+    }
+    return {open, edge};
+}
+
 } // namespace
 
 NavGrid::NavGrid(const World& world, const Battlefield& field, const MoveParams& move)
@@ -433,7 +489,6 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
     const double cell = settings_.cell;
     const double radius = move_.radius + settings_.clearance;
     const double min_normal_y = std::cos(slope_degrees() * std::numbers::pi / 180);
-    const double steepest_y = std::cos(move_.max_slope_degrees * std::numbers::pi / 180);  // movement's
     // The barriers reaching into this tile.
     const double low_x = x0_ + tile_x * tile_size * cell, high_x = low_x + tile_size * cell;
     const double low_z = z0_ + tile_z * tile_size * cell, high_z = low_z + tile_size * cell;
@@ -476,51 +531,10 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
             // the cell's middle at the ground is outside its box.)
             const bool here = on_field || (!area_.capital_ships.empty() &&
                                            area_.contains({c.x, ground.height + 1, c.z}));
-            bool open = here && ground.normal.y >= min_normal_y &&
-                        !area_.harmful({c.x, ground.height, c.z});
-            if (open) {
-                // No wall within the (widened) body...
-                open = !world_.overlaps_walls({c.x, ground.height, c.z}, radius, move_.height, move_.step_up);
-            }
-            if (open) {
-                // ...and nothing over it, between knees and head (inside a
-                // rock or a trunk, under a low branch).
-                open = !world_.raycast({c.x, ground.height + move_.headroom, c.z},
-                                       {c.x, ground.height + move_.step_up, c.z});
-            }
-            // ...nor anywhere a soldier's middle passes going on to the next
-            // cells: movement stops one stepping under a floor too high to
-            // step onto and too low to duck under (a rail's coping along
-            // Naboo's terraces, narrower than a cell).
-            // (On a coarse grid, a guide's, as near as on a fine one: a cell
-            // across round, the rails along Tyrena's high bridge shut it.)
-            for (int k = 0; open && k < 8; ++k) {
-                const double angle = k * std::numbers::pi / 4, r = std::min(cell, 0.5) * 0.6;
-                open = !world_.floor_between(c.x + r * std::cos(angle), c.z + r * std::sin(angle),
-                                             ground.height + move_.step_up, ground.height + move_.headroom);
-            }
-            if (open && cell < guide_cell) {
-                // ...and not shut inside a model (the ground under a stepped
-                // pyramid): no one gets in, and a way that drops in from its
-                // top lands on it instead. (Not on a guide: the slowest of
-                // these to work out, and its routes are walked out on the
-                // fine grid, which looks.)
-                open = !world_.inside_solid({c.x, ground.height + 1, c.z}, settings_.inside_reach);
-            }
-            // At an edge: more than a step down within the (widened) body's
-            // reach, all around. And no ground there rising steeper than a
-            // soldier walks up: movement stops one stepping onto it, as one
-            // straying off a route at the foot of a hillside does (by
-            // Geonosis's hangar door).
-            bool edge = false;
-            for (int k = 0; open && k < 8; ++k) {
-                const double angle = k * std::numbers::pi / 4;
-                const World::Ground beside = world_.ground_at(c.x + radius * std::cos(angle),
-                                                              c.z + radius * std::sin(angle), ground.height,
-                                                              move_.step_up);
-                edge = edge || beside.height < ground.height - move_.step_up;
-                open = beside.on_floor || beside.height <= ground.height || beside.normal.y >= steepest_y;
-            }
+            const SurfaceLook look =
+                look_at_surface(world_, c.x, c.z, ground, move_, radius, min_normal_y, cell, cell < guide_cell,
+                                settings_.inside_reach, here && !area_.harmful({c.x, ground.height, c.z}));
+            const bool open = look.open, edge = look.edge;
             // A coarse grid's (a guide's, guide_cell across): deep water
             // anywhere in the cell (its corners, at this surface), not only at
             // its middle, or its route steps from rock to rock across a river
@@ -776,6 +790,17 @@ bool NavGrid::water(Vec3 point) const {
 bool NavGrid::walkable_between(double x, double z, double low, double high) const {
     const Node node = under({x, high, z});
     return (flags(node) & walkable_bit) != 0 && double(height(node)) >= low;
+}
+
+bool NavGrid::stands(const World& world, Vec3 point, const MoveParams& move, const Settings& settings) {
+    const World::Ground ground = world.ground_at(point.x, point.z, point.y, move.step_up);
+    if (ground.height < -1e8 || ground.height > point.y + move.step_up + 1e-6) {
+        return false;
+    }
+    const double min_normal_y = std::cos((move.max_slope_degrees - settings.slope_margin) * std::numbers::pi / 180);
+    return look_at_surface(world, point.x, point.z, ground, move, move.radius + settings.clearance, min_normal_y,
+                           settings.cell, settings.cell < guide_cell, settings.inside_reach, true)
+        .open;
 }
 
 NavGrid::Node NavGrid::nearest_walkable(Vec3 p, double reach) const {

@@ -120,6 +120,15 @@ public:
     // Whether there's walkable ground at (x, z) between heights low and high
     // (the highest surface up to a step over high).
     bool walkable_between(double x, double z, double low, double high) const;
+    // Whether a soldier with feet at `point` stands on ground a grid made
+    // with `move` and `settings` would call walkable: the surface at most a
+    // step over the feet, tested as a grid tests a cell's (the slope, no
+    // wall in the widened body, nothing overhead, no rail's coping, not shut
+    // inside a model, no too-steep ground beside it), with no battlefield
+    // (its bounds, barriers and death regions aren't looked at). For a spot
+    // picked with no grid at hand (city_spawn_spot: Coronet's South-East
+    // Outskirts put two fighters against a wall no bot's grid stands on).
+    static bool stands(const World& world, Vec3 point, const MoveParams& move = {}, const Settings& settings = {});
     // Whether a soldier with feet at `from` who drops to `landing` can walk
     // back from there (off a walkway onto Kamino's pod roofs, no way up from
     // them: no). Remembered: a pocket once found is known in all of it.

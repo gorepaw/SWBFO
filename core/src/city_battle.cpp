@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "swbfo/core/movement.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -73,6 +74,22 @@ Vec3 stood_spawn(const World& world, Vec3 p, double above, double step_up) {
 Vec3 city_spawn_spot(const World& world, Vec3 middle, double ring, uint32_t salt, double step_up) {
     const Vec3 mid = stood_spawn(world, middle, middle.y, step_up);
     const Vec3 chest{0, 1.0, 0}, knee{0, 0.6, 0};
+    MoveParams move;
+    move.step_up = step_up;
+    // Ground a bots' grid stands on (NavGrid::stands), at the spot and round
+    // it out to half a cell each way (a grid's cells lie where its
+    // battlefield puts them: whichever holds the spot, its middle is in
+    // there): Coronet's South-East Outskirts, Central Panshee's North and
+    // nine more posts and staging points put a fighter or three against a
+    // wall or among props that passed the probes below.
+    const auto grid_stands = [&](Vec3 p) {
+        const double half = NavGrid::Settings{}.cell * 0.5;
+        for (int c = 0; c < 9; ++c) {
+            const Vec3 q{p.x + (c % 3 - 1) * half, p.y, p.z + (c / 3 - 1) * half};
+            if (!NavGrid::stands(world, q, move)) return false;
+        }
+        return true;
+    };
     // First as strictly as bots' routes judge ground (within a meter of the
     // middle's level, under 40 degrees, half a meter clear of walls and props
     // all round); where nothing round passes, as loosely as one can still
@@ -94,6 +111,7 @@ Vec3 city_spawn_spot(const World& world, Vec3 middle, double ring, uint32_t salt
                 const double a = d * (std::numbers::pi / 4);
                 clear = !world.walk_blocked(p + knee, p + knee + Vec3{std::cos(a) * body, 0, std::sin(a) * body});
             }
+            if (clear && strict) clear = grid_stands(p);
             if (clear) return p;
         }
     }

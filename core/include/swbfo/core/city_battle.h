@@ -269,7 +269,8 @@ inline constexpr size_t city_post_route_most = 250000;
 // what's there as GameServer::respawn stands it, if that's ground to stand
 // on at the middle's level (not deep water, not down a bank or up on a roof,
 // not a slope steeper than 40 degrees, nothing solid between it and the
-// middle nor within half a meter of it); else the next round that is; else
+// middle nor within half a meter of it, and ground a bots' grid stands on:
+// NavGrid::stands, there and a half cell round); else the next round that is; else
 // the same, judged as loosely as one can still stand (1.5 m off level, 55
 // degrees, no clearance); else the middle itself. Spots off its level put
 // fighters on Theed's channel banks and on ledges under Deeja Peak's posts.

@@ -400,10 +400,13 @@ void test_post_placement() {
 // Every town's staging points (its file's BattleStaging lines) at least
 // city_staging_post_clear from each of its posts (admin report 277: Bestine's
 // north point stood 38 m from Bestine North, a side coming back in the
-// post's fight). Read off the files alone: no terrain needed.
+// post's fight), and its nearest within city_staging_post_reach (Theed's
+// east point stood 431 m from Theed East, Kor Vella's east 342 m: a side
+// with no posts walked back from the country). Read off the files alone: no
+// terrain needed.
 void test_town_staging_clear() {
     const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
-    int towns = 0, near = 0;
+    int towns = 0, near = 0, far = 0;
     for (const PlanetConfig& planet : galaxy.planets) {
         const HubConfig hub = load_hub(planet.hub);
         for (const HubTown& town : hub.towns) {
@@ -412,6 +415,11 @@ void test_town_staging_clear() {
             CHECK(town.battle_staging.size() == size_t(city_battle_sides) && !town.battle_posts.empty());
             for (size_t s = 0; s < town.battle_staging.size(); ++s) {
                 const double gap = city_staging_post_gap(town.battle_posts, town.battle_staging[s]);
+                if (gap > city_staging_post_reach) {
+                    ++far;
+                    std::printf("  %s (%s): staging %zu is %.0f m from its nearest post, over %.0f\n", town.name.c_str(),
+                                planet.name.c_str(), s + 1, gap, city_staging_post_reach);
+                }
                 if (gap >= city_staging_post_clear) continue;
                 ++near;
                 std::printf("  %s (%s): staging %zu is %.0f m from a post, under %.0f\n", town.name.c_str(),
@@ -419,8 +427,10 @@ void test_town_staging_clear() {
             }
         }
     }
-    std::printf("test_town_staging_clear: %d towns, %d staging points too near a post\n", towns, near);
+    std::printf("test_town_staging_clear: %d towns, %d staging points too near a post, %d too far from one\n", towns,
+                near, far);
     CHECK(near == 0);
+    CHECK(far == 0);
     CHECK(towns >= 44);
 }
 

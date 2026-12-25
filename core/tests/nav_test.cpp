@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 #include "swbfo/core/bot.h"
@@ -893,7 +894,7 @@ void test_keren_keeps_dry_if_present() {
         const char* post;
     };
     for (const Way way : {Way{1799, 3168, "Keren South-East Outskirts"}, Way{1799, 3168, "Keren South-West Outskirts"},
-                          Way{1366, 2691, "Keren South-West Outskirts"}}) {
+                          Way{1408.9, 2678.7, "Keren South-West Outskirts"}}) {
         const auto from = std::find_if(plan.staging.begin(), plan.staging.end(), [&](const Vec3& v) {
             return std::abs(v.x + way.from_x) < 1 && std::abs(v.z - way.from_z) < 1;
         });
@@ -920,8 +921,14 @@ void test_keren_keeps_dry_if_present() {
 // fighter's spawn spot round a point (city_spawn_spot, 4 m) is out of deep
 // water, and a route from the point gets within 4 m of its nearest post or
 // the hub (the post the others are reached from), inside the battle's area.
-// (city_battle_test's test_town_staging_clear holds the files to their 75 m
-// from every post, no terrain needed; this needs the terrain.)
+// (city_battle_test's test_town_staging_clear holds the files to their 75 to
+// 150 m from the nearest post, no terrain needed; this needs the terrain.)
+// And every fighter's spawn spot round each post (its spawn ring) and each
+// staging point is ground the battle's grid stands on, dry, and walks to
+// its middle, as the audit checks them: city_spawn_spot took spots against
+// walls and among props no bot's grid stands on (Coronet's South-East
+// Outskirts, Central Panshee's North and East, Theed's staging 2 and seven
+// more), until it asked the grid's tests (NavGrid::stands).
 void test_town_staging_walked_in_if_present() {
     if (!std::filesystem::exists("game/hubs/galaxy.ini")) {
         std::printf("staging: no galaxy here, skipped\n");
@@ -929,7 +936,7 @@ void test_town_staging_walked_in_if_present() {
     }
     const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
     const auto began = std::chrono::steady_clock::now();
-    int planets = 0, towns = 0, wet = 0, stranded = 0;
+    int planets = 0, towns = 0, wet = 0, stranded = 0, unstood = 0;
     for (const PlanetConfig& planet : galaxy.planets) {
         if (!std::filesystem::exists(planet.bake.string() + ".r32")) continue;
         const HubConfig hub = load_hub(planet.hub);
@@ -956,8 +963,28 @@ void test_town_staging_walked_in_if_present() {
                 const std::vector<Vec3> path = grid.find_path(a, b, city_post_route_most);
                 return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
             };
+            // Each fighter's spot round a post or staging point.
+            const auto ring_check = [&](const std::string& what, Vec3 at, double ring) {
+                Vec3 mid = world->clamp(at);
+                const double terrain = world->terrain().height_at(mid.x, mid.z);
+                mid.y = world->support_at(mid.x, mid.z, std::max(terrain, at.y) + 1.0, step_up).height;
+                if (mid.y < -1e8) mid.y = terrain;
+                for (uint32_t k = 0; k < 16; ++k) {
+                    const Vec3 p = city_spawn_spot(*world, at, ring, k, step_up);
+                    const char* fault = world->ground_at(p.x, p.z, p.y, 0.05).water ? "in deep water"
+                                        : !grid.walkable(p)                         ? "not walkable"
+                                        : !walks(p, mid)                            ? "no way to its middle"
+                                                                                    : nullptr;
+                    if (fault == nullptr) continue;
+                    ++unstood;
+                    std::printf("  %s (%s): %s spawn ring, fighter %u at %.1f %.1f: %s\n", town.name.c_str(),
+                                planet.name.c_str(), what.c_str(), k, -p.x, p.z, fault);
+                }
+            };
+            for (const CommandPost& post : plan.posts) ring_check(post.shown_name(), post.position, post.spawn_radius);
             for (int s = 0; s < city_battle_sides; ++s) {
                 const Vec3 st = plan.staging[size_t(s)];
+                ring_check("staging " + std::to_string(s + 1), st, 4.0);
                 int in_water = 0;
                 for (uint32_t k = 0; k < 16; ++k) {
                     const Vec3 p = city_spawn_spot(*world, st, 4.0, k, step_up);
@@ -983,10 +1010,12 @@ void test_town_staging_walked_in_if_present() {
         }
     }
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-    std::printf("staging: %d planets, %d towns, %d staging points in deep water, %d not walked in from, %.0f s\n", planets,
-                towns, wet, stranded, took);
+    std::printf("staging: %d planets, %d towns, %d staging points in deep water, %d not walked in from, %d spawn spots "
+                "not stood on, %.0f s\n",
+                planets, towns, wet, stranded, unstood, took);
     CHECK(wet == 0);
     CHECK(stranded == 0);
+    CHECK(unstood == 0);
     if (planets == int(galaxy.planets.size())) CHECK(towns >= 44);
 }
 
