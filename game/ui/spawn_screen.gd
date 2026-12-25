@@ -66,6 +66,12 @@ func map_box() -> Rect2:
 	return Rect2(Vector2(size.x * 0.5 - 85 * u, top * u), Vector2(485, panel_h) * u)
 
 
+# The carousel's label for a loadout: its name alone, no slot number (admin
+# report 292; the number keys still pick by position).
+static func unit_label(chosen: Dictionary) -> String:
+	return str(chosen.get("name", ""))
+
+
 func _paint_units(box: Rect2) -> void:
 	frame(box)
 	var x := box.position.x + 16 * u
@@ -75,7 +81,7 @@ func _paint_units(box: Rect2) -> void:
 	text("gamefont_medium", str(side.get("name", "")), Vector2(x + 40 * u, y + 5 * u), "Left", side.get("color", TEXT))
 	y += 42 * u
 	var chosen: Dictionary = loadouts[loadout] if loadout >= 0 and loadout < loadouts.size() else {}
-	carousel_row(Rect2(x, y, w, 28 * u), "%d  %s" % [loadout + 1, chosen.get("name", "")] if not chosen.is_empty() else "",
+	carousel_row(Rect2(x, y, w, 28 * u), unit_label(chosen),
 			"unit", loadouts.size())
 	y += 34 * u
 	_view = Rect2(x, y, w, 190 * u)
