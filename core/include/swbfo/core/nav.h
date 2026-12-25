@@ -128,7 +128,11 @@ public:
     // (its bounds, barriers and death regions aren't looked at). For a spot
     // picked with no grid at hand (city_spawn_spot: Coronet's South-East
     // Outskirts put two fighters against a wall no bot's grid stands on).
-    static bool stands(const World& world, Vec3 point, const MoveParams& move = {}, const Settings& settings = {});
+    static bool stands(const World& world, Vec3 point, const MoveParams& move, const Settings& settings);
+    // The same with the default Settings. (Not `const Settings& = {}`: GCC
+    // can't take a default argument of a nested class with member
+    // initialisers inside its enclosing class; the VPS's server build broke.)
+    static bool stands(const World& world, Vec3 point, const MoveParams& move);
     // Whether a soldier with feet at `from` who drops to `landing` can walk
     // back from there (off a walkway onto Kamino's pod roofs, no way up from
     // them: no). Remembered: a pocket once found is known in all of it.

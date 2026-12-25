@@ -792,6 +792,10 @@ bool NavGrid::walkable_between(double x, double z, double low, double high) cons
     return (flags(node) & walkable_bit) != 0 && double(height(node)) >= low;
 }
 
+bool NavGrid::stands(const World& world, Vec3 point, const MoveParams& move) {
+    return stands(world, point, move, Settings{});
+}
+
 bool NavGrid::stands(const World& world, Vec3 point, const MoveParams& move, const Settings& settings) {
     const World::Ground ground = world.ground_at(point.x, point.z, point.y, move.step_up);
     if (ground.height < -1e8 || ground.height > point.y + move.step_up + 1e-6) {
