@@ -291,12 +291,14 @@ func _paint_panel() -> void:
 	for i in 4:
 		var x := box.position.x + 10 * u + i * col_w
 		var y := box.position.y + 24 * u
-		var out := i < tickets.size() and float(tickets[i]) <= 0.0 and phase == "live"
-		var color: Color = _color(i) if not out else DIM
+		var none := i < tickets.size() and float(tickets[i]) <= 0.0
+		var out := none and phase == "live"
+		var absent := none and phase == "forming"  # (not in it: a player city's, Part 7)
+		var color: Color = _color(i) if not (out or absent) else DIM
 		var label := side_name(i) + (" *" if i == own_side else "")
 		text("gamefont_tiny", label, Vector2(x, y), "Left", color, 0.85)
 		var t := int(ceil(float(tickets[i]))) if i < tickets.size() else 0
-		text("gamefont_small", "OUT" if out else str(t), Vector2(x, y + 12 * u), "Left", color)
+		text("gamefont_small", "OUT" if out else "-" if absent else str(t), Vector2(x, y + 12 * u), "Left", color)
 		if i < fighters.size():
 			text("gamefont_tiny", "%d" % int(fighters[i]), Vector2(x + col_w - 12 * u, y + 15 * u), "Right", DIM, 0.75)
 		if i == own_side:

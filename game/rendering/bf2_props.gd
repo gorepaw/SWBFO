@@ -7,6 +7,10 @@ extends RefCounted
 const MODEL_DIRS := ["res://imported_assets/maps/cor1/models", "res://imported_assets/maps/dag1/models",
 		"res://imported_assets/maps/dea1/models"]
 
+# Every prop standing (structures_view.gd puts them in it): a city battle's
+# posts draw no second model where one is (city_battle_posts.gd).
+const GROUP := "bf2_structure_props"
+
 static var _templates := {}  # model name -> Node3D (or null: not found)
 
 

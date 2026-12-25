@@ -633,6 +633,15 @@ private:
     // the slot, and the city last fought for.
     int64_t player_city_slot_ = -1;
     uint64_t last_player_city_ = 0;
+    // The next slot's city, picked ahead for the map (0: none can be fought
+    // for), and when that was last looked at again (a city gaining its
+    // first post, or losing it, between slots).
+    uint64_t next_player_city_ = 0;
+    double player_city_looked_ = -1e9;
+    void plan_next_player_city_battle();
+    // The map's next battle: the town's at the next :00/:30 or the player
+    // city's at the next :15/:45, whichever comes first.
+    void tell_next_city_battle();
     // Starts one now for the player city named (any case, or the start of
     // its name; empty: at random among those with command posts and a rival
     // faction city of another side on the planet, not the last one again);

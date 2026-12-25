@@ -188,7 +188,7 @@ Battlefront II's own vehicles (`game/imported_assets/vehicles`), each side's (de
 
 ## Part 7: Player city battles
 
-**Being built (2026-12-25).** A player's faction city (docs/HOUSING.md, H11) can hold command posts, and other sides with faction cities on its planet come for them. This part follows town battles' rules (Parts 1 and 2) except where it says otherwise.
+**Built (2026-12-25).** A player's faction city (docs/HOUSING.md, H11) can hold command posts, and other sides with faction cities on its planet come for them. This part follows town battles' rules (Parts 1 and 2) except where it says otherwise.
 
 ### Decisions
 
@@ -226,6 +226,8 @@ The user's choices (2026-12-24 and 2026-12-25):
 - **Rewards:** as in town battles (Part 2, Rewards): 500, 300, 200, 100 by place, in Faction Points, in standing with the side and in standing with the city fought over (`city:<id>`), for every player who fought 2 minutes or more. The winner doesn't hold the planet (bug report 127's planet control is town battles' only).
 - **No vehicles** at the posts, and no capital ships.
 - **An admin** starts one with `/citybattle city [name]` (any case, or the start of its name).
+- **On the map:** the next slot's city is picked ahead, as a town's is (bug report 24), and looked at again every minute (a city gaining or losing its posts). The map shows whichever battle comes first, the town's or the player city's.
+- **On screen:** the battle's own posts draw only their hologram where a command post stands (its model is the structure's). Before it goes live, a side not in it shows "-" on the panel; once live, "OUT", as a side out of reinforcements does, and the pick can't take it.
 
 ### Villagers fight
 
@@ -241,7 +243,7 @@ The user's choices (2026-12-24 and 2026-12-25):
 | P1 | The command post: its structure type, BF2 model, schematic, placement rules and limits | done (c54594c7) |
 | P2 | The battle on the server: the :15/:45 slots, the city, its sides, posts held by the defenders, staging, uncontested, rewards with the city's standing | done |
 | P3 | Villagers fight | done |
-| P4 | The client: the pick's sides, the map's next battle, the HUD's sides in it | |
+| P4 | The client: the pick's sides, the map's next battle, the HUD's sides in it | done |
 
 ---
 
@@ -258,4 +260,4 @@ The user's choices (2026-12-24 and 2026-12-25):
 | C7 | Bot pilots from the starport pads near the town (Part 5) | done |
 | C8 | Capital ships over the big cities, step 1: lifted, placed, solid, drawn; the hangar a spawn point with summon pads; bot pilots launch from it (Part 6) | done |
 | C9 | Capital ships, step 2: systems and turrets cost reinforcements; a lost ship loses its hangar (Part 6) | done |
-| P1-P4 | Player city battles: command posts in faction cities, battles at :15/:45 (Part 7) | being built |
+| P1-P4 | Player city battles: command posts in faction cities, battles at :15/:45 (Part 7) | done |

@@ -61,6 +61,7 @@ func update(client: Object, world: Node3D, streamer: Object, flora: Object) -> b
 			prop.set_meta(SwgCity.STRUCTURE, id)
 			if str(s.get("owner", "")) != "":
 				prop.set_meta(OWNED, true)
+			prop.add_to_group(Bf2Props.GROUP)
 			world.add_child(prop)
 			continue
 		if not SwgCity.has_city(prefix):

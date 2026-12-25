@@ -51,6 +51,22 @@ std::string lower(std::string_view text) {
     return out;
 }
 
+// The player cities a battle can be for (Part 7): with a command post, and
+// a faction city of another side on the planet to come for it; named
+// `want` (any case, or its name's start) if given.
+std::vector<size_t> player_city_choices(const std::vector<GameServer::PlayerCityBattleSite>& sites,
+                                        const std::string& want) {
+    std::vector<size_t> choices;
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const GameServer::PlayerCityBattleSite& site = sites[i];
+        if (site.posts.empty()) continue;
+        if (std::none_of(sites.begin(), sites.end(), [&](const auto& o) { return o.side != site.side; })) continue;
+        if (!want.empty() && lower(site.name) != want && !lower(site.name).starts_with(want)) continue;
+        choices.push_back(i);
+    }
+    return choices;
+}
+
 }  // namespace
 
 Hub::CityBots::~CityBots() {
@@ -97,11 +113,15 @@ void Hub::update_city_battle() {
         const int64_t player_slot = (server_.wall_time() - interval / 2) / interval;
         if (player_city_slot_ < 0) {
             player_city_slot_ = player_slot;
+            plan_next_player_city_battle();
         } else if (player_slot != player_city_slot_) {
             player_city_slot_ = player_slot;
             if (!city_run_ && !city_planning_ && server_.city_battle() == nullptr && server_.player_count() > 0) {
                 (void)start_player_city_battle({});
             }
+            plan_next_player_city_battle();
+        } else if (now_ - player_city_looked_ >= 60) {
+            plan_next_player_city_battle();
         }
     }
     if (config_.city_battle_interval <= 0 || config_.towns.empty()) return;
@@ -137,10 +157,51 @@ void Hub::plan_next_city_battle() {
         }
         next_city_town_ = choices[std::uniform_int_distribution<size_t>(0, choices.size() - 1)(random_)];
     }
-    const HubTown& town = config_.towns[next_city_town_];
-    const Vec3 center{town.center.x, world_.terrain().height_at(town.center.x, town.center.z), town.center.z};
-    server_.set_next_city_battle(town.name, center, area_radius_for(town),
-                                 (city_slot_ + 1) * int64_t(config_.city_battle_interval));
+    tell_next_city_battle();
+}
+
+// The next player city slot's city (Part 7): the one picked, while it can
+// still be fought for; else at random among those that can, not the last
+// one again where there's a choice; 0 if none can.
+void Hub::plan_next_player_city_battle() {
+    player_city_looked_ = now_;
+    const std::vector<GameServer::PlayerCityBattleSite> sites = server_.player_city_battle_sites();
+    std::vector<size_t> choices = player_city_choices(sites, {});
+    const bool kept = std::any_of(choices.begin(), choices.end(),
+                                  [&](size_t i) { return sites[i].city == next_player_city_; });
+    if (!kept) {
+        if (choices.size() > 1) std::erase_if(choices, [&](size_t i) { return sites[i].city == last_player_city_; });
+        next_player_city_ =
+            choices.empty() ? 0 : sites[choices[std::uniform_int_distribution<size_t>(0, choices.size() - 1)(random_)]].city;
+    }
+    tell_next_city_battle();
+}
+
+void Hub::tell_next_city_battle() {
+    if (config_.city_battle_interval <= 0) return;
+    const int64_t interval = int64_t(config_.city_battle_interval);
+    std::string name;
+    Vec3 center;
+    double area = 0;
+    int64_t at = -1;
+    if (!config_.towns.empty() && city_slot_ >= 0 && next_city_town_ < config_.towns.size()) {
+        const HubTown& town = config_.towns[next_city_town_];
+        name = town.name;
+        center = Vec3{town.center.x, world_.terrain().height_at(town.center.x, town.center.z), town.center.z};
+        area = area_radius_for(town);
+        at = (city_slot_ + 1) * interval;
+    }
+    if (player_city_slot_ >= 0 && next_player_city_ != 0) {
+        const int64_t city_at = (player_city_slot_ + 1) * interval + interval / 2;
+        for (const GameServer::PlayerCityBattleSite& site : server_.player_city_battle_sites()) {
+            if (site.city != next_player_city_ || (at >= 0 && city_at >= at)) continue;
+            name = site.name;
+            center = Vec3{site.center.x, world_.terrain().height_at(site.center.x, site.center.z), site.center.z};
+            area = player_city_area_radius(site.radius);
+            at = city_at;
+        }
+    }
+    if (at >= 0) server_.set_next_city_battle(name, center, area, at);
 }
 
 std::string Hub::start_city_battle(const std::string& wanted) {
@@ -309,13 +370,12 @@ std::string Hub::start_player_city_battle(const std::string& wanted) {
     const std::vector<GameServer::PlayerCityBattleSite> sites = server_.player_city_battle_sites();
     // One with a command post, and a faction city of another side on the planet to come for it.
     const std::string want = lower(wanted);
-    std::vector<size_t> choices;
-    for (size_t i = 0; i < sites.size(); ++i) {
-        const GameServer::PlayerCityBattleSite& site = sites[i];
-        if (site.posts.empty()) continue;
-        if (std::none_of(sites.begin(), sites.end(), [&](const auto& o) { return o.side != site.side; })) continue;
-        if (!want.empty() && lower(site.name) != want && !lower(site.name).starts_with(want)) continue;
-        choices.push_back(i);
+    std::vector<size_t> choices = player_city_choices(sites, want);
+    // (The slot's: the one on the map, if it still can be.)
+    if (want.empty()) {
+        const auto planned =
+            std::find_if(choices.begin(), choices.end(), [&](size_t i) { return sites[i].city == next_player_city_; });
+        if (planned != choices.end()) choices = {*planned};
     }
     if (choices.empty()) {
         return want.empty() ? std::string("No player city here has a command post and a rival faction city of another side.")

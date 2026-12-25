@@ -3861,6 +3861,13 @@ void test_hub_player_city() {
     run(1.0);
     CHECK(player->status() == GameClient::Status::connected);
     CHECK(server.city_battle() == nullptr);
+    // On the map: Dune Rest's, at :15, before Alpha's at :30.
+    run(5.0);
+    {
+        const auto next = player->next_city_battle();
+        CHECK(next && next->town == "Dune Rest" && next->starts_in >= 790 && next->starts_in <= 800);
+        CHECK(next && near(next->center.x, -250));
+    }
     // :15: Dune Rest's battle, at once (its posts are its command posts).
     wall += 900;
     run(0.5);
@@ -3880,6 +3887,12 @@ void test_hub_player_city() {
         const CityBattleState& st = battle->state();
         CHECK(st.tickets[0] == 100 && st.tickets[1] == 100 && st.tickets[2] == 0 && st.tickets[3] == 0);
         CHECK(st.posts.size() == 2 && st.posts[0].owner == 1 && st.posts[1].owner == 1);
+    }
+    // Then, on the map, Alpha's at :30.
+    run(5.0);
+    {
+        const auto next = player->next_city_battle();
+        CHECK(next && next->town == "Alpha" && next->starts_in >= 790 && next->starts_in <= 800);
     }
     // :30: the town's slot passes with it still on; an admin can't start another.
     wall += 900;

@@ -23,6 +23,7 @@ const MODEL_DIRS := ["res://imported_assets/maps/cor1/models", "res://imported_a
 const MODEL_FILE := "com_bldg_controlzone.gltf"
 const REHIDE_SECONDS := 2.0
 const StructuresView = preload("res://rendering/structures_view.gd")
+const Bf2Props = preload("res://rendering/bf2_props.gd")
 var hub_ui: Object  # hub_ui.gd (unused now: the posts draw their own holograms)
 
 var _template: Node3D
@@ -63,6 +64,7 @@ func update(battle: Dictionary, own_side: int, delta: float) -> void:
 		_rehide_at = _time + REHIDE_SECONDS
 	elif _time >= _rehide_at:
 		_hide_terminals(battle["center"], float(battle["area_radius"]))
+		_drop_doubled_models()
 		_rehide_at = _time + REHIDE_SECONDS
 	for i in posts.size():
 		_show_post(i, posts[i], own_side)
@@ -74,14 +76,16 @@ func _build(posts: Array) -> void:
 		root.name = "CityPost"
 		root.position = p["position"]
 		add_child(root)
-		var model := _model()
+		# (A player city's command post stands there already, Part 7: its
+		# model is the structure's, the hologram this one's.)
+		var model: Node3D = null if _structure_post_at(root.position) else _model()
 		if model != null:
 			root.add_child(model)
 		if not _holo_tried:
 			_holo_tried = true
 			_holo = PostHologram.any_map_spec()
 		var hologram := PostHologram.make(root, Vector3.ZERO, _holo["spec"], _holo["dir"]) if not _holo.is_empty() else {}
-		_posts.append({"root": root, "hologram": hologram})
+		_posts.append({"root": root, "hologram": hologram, "model": model})
 
 
 func _show_post(i: int, p: Dictionary, own_side: int) -> void:
@@ -112,6 +116,28 @@ func _model() -> Node3D:
 				_template = document.generate_scene(state) as Node3D
 				break
 	return _template.duplicate() as Node3D if _template != null else null
+
+
+# Whether a structure's Battlefront II prop (a player city's command post)
+# stands within a meter and a half of `at`.
+func _structure_post_at(at: Vector3) -> bool:
+	if not is_inside_tree():
+		return false
+	for node: Node in get_tree().get_nodes_in_group(Bf2Props.GROUP):
+		var n := node as Node3D
+		if n != null and Vector2(n.global_position.x - at.x, n.global_position.z - at.z).length() < 1.5:
+			return true
+	return false
+
+
+# A command post drawn after the battle came (joined mid-battle): this
+# post's model goes, the structure's stays.
+func _drop_doubled_models() -> void:
+	for post: Dictionary in _posts:
+		var model: Variant = post.get("model")
+		if model != null and is_instance_valid(model) and _structure_post_at((post["root"] as Node3D).position):
+			(model as Node).queue_free()
+			post["model"] = null
 
 
 func _hide_terminals(center: Vector3, radius: float) -> void:
