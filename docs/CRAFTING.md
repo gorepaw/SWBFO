@@ -33,9 +33,9 @@ Not crafted:
 
 | Class | Sets |
 |---|---|
-| Light | Ubese, Tantel, Bone, Chitin, Nomad Marauder, Mabari Armorweave |
-| Medium | Padded, Marine (Jabba's blueprint), Raider Marauder, R.I.S. |
-| Heavy | Bounty Hunter, Composite (a rare blueprint drop: [ARMOR.md](ARMOR.md)), Mandalorian, Warlord Marauder |
+| Light | Padded, Ubese, Tantel, Nomad Marauder, Mabari Armorweave |
+| Medium | Bone, Marine (Nashal's blueprint), Raider Marauder, R.I.S. |
+| Heavy | Chitin, Bounty Hunter (Jabba's blueprint), Composite (a rare blueprint drop: [ARMOR.md](ARMOR.md)), Mandalorian, Warlord Marauder |
 
 ## Schematics ✅
 
@@ -108,9 +108,9 @@ One item in each crafting group stays craftable from level 1 by anyone holding t
 | Beams & Flamers | Flame Thrower |
 | Heavy Weapons | Rocket Launcher (the PLX-1 is the Republic's, from 2026-12-24) |
 | Grenades & Mines | C-22 Frag Detonator |
-| Light Armor | Bone |
-| Medium Armor | Padded |
-| Heavy Armor | Bounty Hunter |
+| Light Armor | Padded |
+| Medium Armor | Bone |
+| Heavy Armor | Chitin |
 | Deflector Shields | Personal Shield Generator |
 | Ammunition | Standard Tibanna Cells (bug report 189: needed again, so the General Store sells them; never a blueprint) |
 

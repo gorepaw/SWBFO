@@ -87,7 +87,7 @@ void test_starter_choices() {
     const auto option = [](const std::vector<StarterOption>& options, std::string_view id) {
         return std::find_if(options.begin(), options.end(), [&](const StarterOption& o) { return o.id == id; });
     };
-    CHECK(option(starter_armors(), "unarmored")->pieces.empty() && option(starter_armors(), "heavy")->pieces.size() == 8);
+    CHECK(option(starter_armors(), "unarmored")->pieces.empty() && option(starter_armors(), "heavy")->pieces.size() == 7);
     const ItemDef* launcher = real.find(option(starter_primaries(), "launcher")->pieces.front().item);
     CHECK(launcher && launcher->bf2_base != "rep_weap_inf_rocket_launcher" &&
           launcher->archetype == WeaponArchetype::heavy_launcher && launcher->basic);
@@ -98,8 +98,15 @@ void test_starter_choices() {
     for (const char* slot : {"helmet", "chest", "leggings", "boots", "gloves", "biceps", "bracers"}) {
         const ItemDef* comp = real.find(std::string("armor_composite_") + slot);
         const ItemDef* bh = real.find(std::string("armor_bounty_hunter_") + slot);
+        const ItemDef* chitin = real.find(std::string("armor_chitin_") + slot);
+        const ItemDef* bone = real.find(std::string("armor_bone_") + slot);
+        const ItemDef* padded = real.find(std::string("armor_padded_") + slot);
         CHECK(comp && !comp->basic && comp->armor_class == "heavy");
-        CHECK(bh && bh->basic && bh->armor_class == "heavy");
+        // (Jabba's blueprint since 2026-12-24: Padded, Bone and Chitin are the basics.)
+        CHECK(bh && !bh->basic && bh->armor_class == "heavy");
+        CHECK(chitin && chitin->basic && chitin->armor_class == "heavy");
+        CHECK(bone && bone->basic && bone->armor_class == "medium");
+        CHECK(padded && padded->basic && padded->armor_class == "light");
     }
 
     // The text: parsed part by part, unknown parts kept at their defaults.
@@ -140,15 +147,15 @@ void test_starter_choices() {
     store.set_extra(tank.id, starter_kit_key, "launcher,heavy,vibroblade");
     ensure_starter_kit(store, tank.id);
     CHECK(held(tank.id, "primary") == "wp_heavy_shoulder_launcher" && held(tank.id, "sidearm") == "wp_melee_vibroblade");
-    CHECK(held(tank.id, "chest") == "armor_bounty_hunter_chest" && held(tank.id, "helmet") == "armor_bounty_hunter_helmet" &&
-          held(tank.id, "belt") == "armor_bounty_hunter_belt" && held(tank.id, "boots") == "armor_bounty_hunter_boots");
+    CHECK(held(tank.id, "chest") == "armor_chitin_chest" && held(tank.id, "helmet") == "armor_chitin_helmet" &&
+          held(tank.id, "belt").empty() && held(tank.id, "boots") == "armor_chitin_boots");
     CHECK(held(tank.id, "deflector_shield") == "psg_mark1" && held(tank.id, "ammo_standard") == standard_ammo_item);
     // Carried: the plain clothes and the spare jacket, beside the armor.
     const auto tank_items = store.list_items(tank.id);
     for (const char* id : {"cloth_shirt_tunic", "cloth_pants_cargo", "cloth_boots_leather", "cloth_jacket_rebel"}) {
         CHECK(std::any_of(tank_items.begin(), tank_items.end(), [&](const ItemInstance& i) { return i.def_id == id; }));
     }
-    CHECK(tank_items.size() == 9 + 8 && store.find(tank.id)->credits == 500);
+    CHECK(tank_items.size() == 9 + 7 && store.find(tank.id)->credits == 500);
     // Unarmored, picked: plain clothes and the extra credits.
     const auto runner = store.create_character({0, "Runner", {0, 0, 0}, 0, "human", "male"});
     store.set_extra(runner.id, starter_kit_key, "sniper,unarmored,pistol");
@@ -156,12 +163,12 @@ void test_starter_choices() {
     CHECK(held(runner.id, "primary") == "wp_rifle_dlt20a" && held(runner.id, "chest") == "cloth_shirt_tunic" &&
           held(runner.id, "sidearm") == "wp_pistol_dh17");
     CHECK(store.find(runner.id)->credits == 500 + starter_unarmored_credits);
-    // A Wookiee in light armor: the bone pieces worn (its species' set shows), its own clothes carried.
+    // A Wookiee in light armor: the padded pieces worn (its species' set shows), its own clothes carried.
     const auto wookiee = store.create_character({0, "Kashyyk", {0, 0, 0}, 0, "wookiee", "male"});
     store.set_extra(wookiee.id, starter_kit_key, "melee,light,pistol");
     ensure_starter_kit(store, wookiee.id);
-    CHECK(held(wookiee.id, "primary") == "wp_melee_vibrolance" && held(wookiee.id, "chest") == "armor_bone_chest" &&
-          held(wookiee.id, "leggings") == "armor_bone_leggings");
+    CHECK(held(wookiee.id, "primary") == "wp_melee_vibrolance" && held(wookiee.id, "chest") == "armor_padded_chest" &&
+          held(wookiee.id, "leggings") == "armor_padded_leggings");
     const auto wk_items = store.list_items(wookiee.id);
     CHECK(std::any_of(wk_items.begin(), wk_items.end(), [](const ItemInstance& i) { return i.def_id == "cloth_shirt_wke_s01"; }));
     // No choice (an older client, a test): the old kit, no extra credits.

@@ -2970,19 +2970,20 @@ const std::vector<StarterOption>& starter_primaries() {
 const std::vector<StarterOption>& starter_armors() {
     static const std::vector<StarterOption> options{
         {"unarmored", "Unarmored", {}},
+        // The basic set of each weight (city_quartermasters.ini [basic]):
+        // Padded, Bone and Chitin since 2026-12-24.
         {"light", "Light Armor",
-         {{"helmet", "armor_bone_helmet"}, {"chest", "armor_bone_chest"}, {"leggings", "armor_bone_leggings"},
-          {"boots", "armor_bone_boots"}, {"gloves", "armor_bone_gloves"}, {"biceps", "armor_bone_biceps"},
-          {"bracers", "armor_bone_bracers"}}},
-        {"medium", "Medium Armor",
          {{"helmet", "armor_padded_helmet"}, {"chest", "armor_padded_chest"}, {"leggings", "armor_padded_leggings"},
           {"boots", "armor_padded_boots"}, {"gloves", "armor_padded_gloves"}, {"biceps", "armor_padded_biceps"},
           {"bracers", "armor_padded_bracers"}, {"belt", "armor_padded_belt"}}},
+        {"medium", "Medium Armor",
+         {{"helmet", "armor_bone_helmet"}, {"chest", "armor_bone_chest"}, {"leggings", "armor_bone_leggings"},
+          {"boots", "armor_bone_boots"}, {"gloves", "armor_bone_gloves"}, {"biceps", "armor_bone_biceps"},
+          {"bracers", "armor_bone_bracers"}}},
         {"heavy", "Heavy Armor",
-         {{"helmet", "armor_bounty_hunter_helmet"}, {"chest", "armor_bounty_hunter_chest"},
-          {"leggings", "armor_bounty_hunter_leggings"}, {"boots", "armor_bounty_hunter_boots"},
-          {"gloves", "armor_bounty_hunter_gloves"}, {"biceps", "armor_bounty_hunter_biceps"},
-          {"bracers", "armor_bounty_hunter_bracers"}, {"belt", "armor_bounty_hunter_belt"}}},
+         {{"helmet", "armor_chitin_helmet"}, {"chest", "armor_chitin_chest"}, {"leggings", "armor_chitin_leggings"},
+          {"boots", "armor_chitin_boots"}, {"gloves", "armor_chitin_gloves"}, {"biceps", "armor_chitin_biceps"},
+          {"bracers", "armor_chitin_bracers"}}},
     };
     return options;
 }

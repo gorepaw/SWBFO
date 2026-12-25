@@ -746,7 +746,7 @@ void test_server_triggers() {
     client.disconnect();
     run(0.1);
 
-    // A guard in padded (medium) armor: Adaptive Plating and Second Chance.
+    // A guard in bone (medium) armor: Adaptive Plating and Second Chance.
     const CharacterRecord guard = store.create("Guard", {0, 0, 0}, 0);
     ensure_starter_kit(store, guard.id);
     const std::vector<ProfessionProgress> guard_levels{{"medium_armor", master}};
@@ -756,7 +756,7 @@ void test_server_triggers() {
     CHECK(!guard_los.empty());
     if (guard_los.empty()) return;
     for (const char* piece : {"chest", "leggings", "boots", "helmet"}) {
-        const ItemInstance item = store.grant_item({0, guard.id, std::string("armor_padded_") + piece, ItemGrade::standard, "", "{}"});
+        const ItemInstance item = store.grant_item({0, guard.id, std::string("armor_bone_") + piece, ItemGrade::standard, "", "{}"});
         guard_los[0].gear_ids[piece] = item.id;
     }
     store.save_loadout(guard.id, guard_los[0]);

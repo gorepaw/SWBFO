@@ -416,8 +416,8 @@ void test_families() {
     CHECK(!made("wp_trap_laser"));
     // The crafted armor sets, the Empire's trooper sets and the Rebels' Battle
     // and Assault sets (from their faction quartermasters' blueprints), the
-    // Marine set (Jabba's, but its Rebel chests) and the Bounty Hunter (the
-    // basic heavy set), not the rest of the faction issue or the Katarn.
+    // Marine set (Nashal's, but its Rebel chests) and the Bounty Hunter
+    // (Jabba's), not the rest of the faction issue or the Katarn.
     CHECK(made("armor_padded_gloves") && made("armor_ubese_helmet") && made("armor_mandalorian_boots"));
     CHECK(made("armor_stormtrooper_chest") && made("armor_scout_trooper_belt") && made("armor_shocktrooper_helmet"));
     CHECK(made("armor_rebel_battle_chest") && made("armor_rebel_assault_boots"));
@@ -426,8 +426,8 @@ void test_families() {
 
     // A family's schematic: its group, level and recipe; a piece costs its
     // slot's share of a chest's.
-    const SchematicDef* chest = book.find_schematic("sch_armor_padded_chest");
-    const SchematicDef* gloves = book.find_schematic("sch_armor_padded_gloves");
+    const SchematicDef* chest = book.find_schematic("sch_armor_bone_chest");
+    const SchematicDef* gloves = book.find_schematic("sch_armor_bone_gloves");
     CHECK(chest && gloves && chest->group == "Medium Armor" && chest->profession == "armorsmith");
     // (Gear rolls augment sockets and takes no modules: docs/AUGMENTS.md.)
     CHECK(chest->required_level == 1 && chest->enhancement_slots == 0 && chest->sockets && chest->marks);

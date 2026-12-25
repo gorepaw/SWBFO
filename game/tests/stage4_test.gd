@@ -188,15 +188,16 @@ func _initialize() -> void:
 			"grade": 1, "mark": 3}, store)
 	assert(not chest_tip.any(func(l: Dictionary) -> bool: return str(l["text"]).contains("full kit")),
 			"the tooltip still has the full kit line")
-	# Sell value: SellValue x Mk x grade (a Padded Belt: 80 credits, sells for 20).
-	assert(int(store.item_sell_value("armor_padded_belt", 1, 0)) == 20, "a Padded Belt doesn't sell for 20")
-	assert(int(store.item_sell_value("armor_padded_belt", 1, 1)) == 22, "a Mk I Padded Belt doesn't sell for 22")
-	assert(int(store.item_sell_value("armor_padded_belt", 3, 3)) == 30, "a Mk III Exceptional belt doesn't sell for 30")
+	# Sell value: SellValue x Mk x grade (a medium belt, the Raider Marauder
+	# Double Bandolier: 80 credits, sells for 20).
+	assert(int(store.item_sell_value("armor_marauder_raider_belt", 1, 0)) == 20, "a medium belt doesn't sell for 20")
+	assert(int(store.item_sell_value("armor_marauder_raider_belt", 1, 1)) == 22, "a Mk I medium belt doesn't sell for 22")
+	assert(int(store.item_sell_value("armor_marauder_raider_belt", 3, 3)) == 30, "a Mk III Exceptional belt doesn't sell for 30")
 	var belt_def: Dictionary = {}
 	for d: Dictionary in catalog:
-		if str(d.get("id", "")) == "armor_padded_belt":
+		if str(d.get("id", "")) == "armor_marauder_raider_belt":
 			belt_def = d
-	var belt_tip := ItemTooltip.build_lines(belt_def, {"id": 990004, "def_id": "armor_padded_belt", "grade": 3,
+	var belt_tip := ItemTooltip.build_lines(belt_def, {"id": 990004, "def_id": "armor_marauder_raider_belt", "grade": 3,
 			"mark": 3}, store)
 	assert(belt_tip.any(func(l: Dictionary) -> bool: return str(l["text"]) == "Sell Value: 30 Credits"),
 			"the belt's tooltip doesn't sell at its Mk and grade")

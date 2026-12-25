@@ -2829,12 +2829,15 @@ void test_group_rewards() {
           rsf->ranks.size() == 7 && rsf->ranks.front() == "Private" && rsf->ranks.back() == "Lieutenant");
     CHECK(town_reputation_key("anchorhead") == "town:anchorhead" && town_reputation_key("group:jabba") == "group:jabba");
     const ItemDef* ee3 = catalog.find("bp_wp_carbine_ee3");
-    // (Marine Armor since Bounty Hunter armor became the basic heavy set, 2026-12-24.)
+    // (Bounty Hunter Armor again since Chitin became the basic heavy set,
+    // 2026-12-24; Marine Armor is Nashal's, in Chitin's place.)
+    const ItemDef* hunter = catalog.find("bp_armor_bounty_hunter");
     const ItemDef* marine = catalog.find("bp_armor_marine");
     CHECK(ee3 && ee3->town == "group:jabba" && ee3->required_rank == RepTier::friendly && ee3->cost_credits == 4000);
-    CHECK(marine && marine->town == "group:jabba" && marine->required_rank == RepTier::honored &&
-          marine->cost_credits == 18000);
-    CHECK(catalog.find("bp_armor_bounty_hunter") == nullptr);
+    CHECK(hunter && hunter->town == "group:jabba" && hunter->required_rank == RepTier::honored &&
+          hunter->cost_credits == 18000);
+    CHECK(marine && marine->town == "nashal" && marine->required_rank == RepTier::honored);
+    CHECK(catalog.find("bp_armor_chitin") == nullptr);
     CHECK(catalog.find("bp_wp_melee_rsf_sword") && catalog.find("bp_wp_melee_rsf_sword")->town == "group:rsf");
 
     // Every shipped Reputation and Rank names a group (and a rank of its).
@@ -3064,7 +3067,7 @@ void test_server_groups() {
                   }));
         }
         CHECK(rep("rank:rsf") == 3);  // Corporal, not lowered to Private
-        client.buy_item("bp_armor_marine", false);  // needs Honored
+        client.buy_item("bp_armor_bounty_hunter", false);  // needs Honored
         run(0.3);
         CHECK(client.player_status().notice.find("Requires Honored standing with Jabba the Hutt") != std::string::npos);
         client.buy_item("bp_wp_carbine_ee3", false);  // Friendly: 3500 will do
@@ -3076,7 +3079,7 @@ void test_server_groups() {
             return std::any_of(client.items().begin(), client.items().end(),
                                [&](const ItemInstance& item) { return item.def_id == id; });
         };
-        CHECK(holds("bp_wp_carbine_ee3") && !holds("bp_wp_pistol_dl44_metal") && !holds("bp_armor_marine"));
+        CHECK(holds("bp_wp_carbine_ee3") && !holds("bp_wp_pistol_dl44_metal") && !holds("bp_armor_bounty_hunter"));
         client.disconnect();
         run(0.1);
     }

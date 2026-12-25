@@ -18,7 +18,7 @@ The owner's decisions (2026-12-21):
 
 Mk 0 is unchanged. `armor_weight` still reads the class budget's health. Weapon knobs, ShieldScale, the x1.6 vs heavy trade and aim feel are untouched, and no game data changed. Wire formats didn't change (clients resolve item stats with the same core), so the protocol version stayed. `items_test` checks whole Standard kits (light, medium, heavy) against the old health at every Mk, an Exceptional Mk X medium kit at 1,096, a belt's line rising at every Mk, and sell values; `stage4_test` checks the tooltip and the store.
 
-The Padded Belt's tooltip now reads "Max Health: +11" at Mk I and "+18" at Mk III (Standard), "+13" and "+21" Exceptional; a medium chest "+36" at Mk I and "+51" at Mk III.
+The Padded Belt's tooltip (medium then; Padded is light since 2026-12-24) now read "Max Health: +11" at Mk I and "+18" at Mk III (Standard), "+13" and "+21" Exceptional; a medium chest "+36" at Mk I and "+51" at Mk III.
 
 ## Part 1: the formulas before
 

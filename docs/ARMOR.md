@@ -7,9 +7,9 @@ Every armor set in Galaxies, sorted into our three armor classes, and how we tur
 | Class | Profession | What it's for | Today's sets |
 |---|---|---|---|
 | None (clothing) | Unarmored | The fastest feet and deepest stamina | tunic, jacket, pants, boots; 152 Galaxies pieces the Tailor makes ([CRAFTING.md](CRAFTING.md)); a Wookiee's and an Ithorian's own (below); trade, Doctor's and Force garb ([TAILORING.md](TAILORING.md): no health or general mitigation) |
-| Light / Recon | Light Armor | Mobility, stamina; electro and bio | Ubese ✅ |
-| Medium / Battle | Medium Armor | Balanced; laser and ballistic | Padded ✅, Stormtrooper ✅ |
-| Heavy / Assault | Heavy Armor | Protection at a slower pace; explosive, melee, ballistic | Bounty Hunter ✅ (the basic), Composite ✅ (endgame) |
+| Light / Recon | Light Armor | Mobility, stamina; electro and bio | Padded ✅ (the basic), Ubese ✅ |
+| Medium / Battle | Medium Armor | Balanced; laser and ballistic | Bone ✅ (the basic), Stormtrooper ✅ |
+| Heavy / Assault | Heavy Armor | Protection at a slower pace; explosive, melee, ballistic | Chitin ✅ (the basic), Bounty Hunter ✅, Composite ✅ (endgame) |
 
 A loadout's armor class is its pieces' majority, and that class's profession is the one that levels and applies (`loadout_armor_class`).
 
@@ -76,15 +76,14 @@ Galaxies has 285 armor templates but 234 models: crafted, quest, "reinforced" an
 
 The class each set is in comes from our armor professions where they name it, and from Galaxies' own descriptions otherwise ("heavy armor", "lightweight", "light, modern combat"). Galaxies' own category (recon, battle, assault) is on the server, not in the client files we have. ASSUMPTION marks a guess.
 
-### Light / Recon (7)
+### Light / Recon (6)
 
 | Set | Models | Pieces | Notes |
 |---|---|---|---|
+| Padded ✅ | `armor_padded_s01_*` | 10 | The basic light set since 2026-12-24 (was medium) |
 | Ubese ✅ | `armor_ubese_*` | helmet, shirt or jacket, pants, boots, gloves, bracers, bandolier | Two chest pieces (shirt, jacket); no biceps. The bandolier fills the belt slot |
 | Tantel ✅ | `armor_tantel_skreej_*` | 9: no belt | "Padded Tantel" variants reuse the models |
 | Scout Trooper ✅ | `armor_scout_trooper_*` | 10 | Empire |
-| Bone ✅ | `armor_bone_s01_*` | 9: no belt | Crafted from creature bone |
-| Chitin ✅ | `armor_chitin_s01_*` | 9: no belt | Crafted from insect shells |
 | Marauder (nomad) ✅ | `armor_marauder_s02_*` | 9: no belt | "Lightweight, cheap, mobile" in Galaxies |
 | Mabari Armorweave ✅ | `armor_zam_wesell_*` | helmet, chest, pants, boots, gloves, belt | Zam Wesell's; no biceps or bracers. ASSUMPTION: light (a mercenary's) |
 
@@ -92,19 +91,20 @@ The class each set is in comes from our armor professions where they name it, an
 
 | Set | Models | Pieces | Notes |
 |---|---|---|---|
-| Padded ✅ | `armor_padded_s01_*` | 10 | |
+| Bone ✅ | `armor_bone_s01_*` | 9: no belt | Crafted from creature bone. The basic medium set since 2026-12-24 (was light) |
 | Stormtrooper ✅ | `armor_stormtrooper_*` | 10 | Empire. "Reinforced" variants reuse the models |
-| Marine ✅ | `armor_marine_*` | 9, plus a backpack | A Rebel chest plate too (`armor_marine_chest_plate_rebel`). Jabba's blueprint (Honored) since 2026-12-24 |
+| Marine ✅ | `armor_marine_*` | 9, plus a backpack | A Rebel chest plate too (`armor_marine_chest_plate_rebel`). Nashal's blueprint (Honored) since 2026-12-24 (Jabba's for a few hours before) |
 | Rebel Battle ✅ | `armor_rebel_s02_*` | 9: no belt | Rebellion |
 | Katarn (clone commando) ✅ | `armor_clonetrooper_*` | 10 | Clone Wars. Three paint schemes (Imperial, Rebel, neutral) on one model, below; ASSUMPTION: medium |
 | Marauder (raider) ✅ | `armor_marauder_s03_*` | 9, plus a double bandolier | ASSUMPTION: medium |
 | R.I.S. ✅ | `armor_ris_s01_*` | 9: no belt | A high-end crafted set. ASSUMPTION: medium |
 
-### Heavy / Assault (6)
+### Heavy / Assault (7)
 
 | Set | Models | Pieces | Notes |
 |---|---|---|---|
-| Bounty Hunter ✅ | `armor_bounty_hunter_*` | 10 | The basic heavy set since 2026-12-24 (was medium): plain trooper plate, no faction's. Crafted variants reuse the models |
+| Chitin ✅ | `armor_chitin_s01_*` | 9: no belt | Crafted from insect shells. The basic heavy set since 2026-12-24 (was light, Nashal's blueprint) |
+| Bounty Hunter ✅ | `armor_bounty_hunter_*` | 10 | Jabba's blueprint (Honored). Medium until 2026-12-24, then the basic heavy set for a few hours, until Chitin replaced it (the owner: too impressive for a basic). Crafted variants reuse the models |
 | Composite ✅ | `armor_composite_s01_*` | 9: no belt | "A heavy armor type" in Galaxies. Endgame since 2026-12-24: twice the price, its blueprint drop-only (below) |
 | Rebel Assault ✅ | `armor_rebel_s03_*` | 9: no belt | Rebellion |
 | Shock Trooper ✅ | `armor_shocktrooper_*` | 10 | Empire (Galaxies' assault trooper) |
@@ -152,7 +152,7 @@ R2-D2 (the rebuild's `GALAXIES_DROIDS`, `characters/swg_r2d2/`) can't take a sol
 - **Classes are sidegrades, as weapon archetypes are.** Heavier armor protects more and moves slower; no class is better. Within a class, every full set has the same budget; sets differ in which damage types they resist and in a small perk of their own.
 - **Species sets are how their species looks armored.** A Wookiee or Ithorian wearing armor of any class shows their own species' set of that class (a Wookiee in heavy armor looks like Kashyyykian Hunting armor), on the slots that set has. Gearing stays the same for every species, and Wookiees and Ithorians finally look armored. It goes piece by piece: each slot shows the species' piece of the class of what's worn there (or of what the Cosmetic Override has there), so mixed classes show mixed sets; other clothing, and a slot the species' sets don't have (a Wookiee's helmet), show nothing; their own clothing shows (Species clothing, above). Where a Galaxies piece leaves the wearer's skin showing (a `skin_body` surface: the Ceremonial leggings), it's drawn with the wearer's own skin.
 - **Faction pieces** (the Rebel marine chest) and the bodysuits sell from their faction's quartermaster, for Faction Points. The **faction sets** are crafted instead: the Imperial quartermaster sells the blueprints of the Empire's three (Stormtrooper, Scout Trooper, Shock Trooper), the Rebel quartermaster those of the Rebels' two (Battle, Assault), each a whole set, for Faction Points, and neither sells the pieces ([CRAFTING.md](CRAFTING.md), The quartermaster). Galaxies has no Rebel light set in these files, and no clone set but the Katarn's model. The Katarn is not sold by any quartermaster: it's meant for its own questline or faction later (playnotes, 2026-11-26), so for now it's a gear vendor's, in neutral paint.
-- **Crafted sets:** any armorsmith makes the three basics (Bone, Padded, Bounty Hunter: one of each class); most others come from city quartermasters' blueprints, a whole set to a blueprint ([CRAFTING.md](CRAFTING.md), City quartermasters). Gear vendors and the bazaar's general store sell the basics. A new character can start in any of the three (the character creator's Starting Gear: [DESIGN.md](DESIGN.md), Character creation).
+- **Crafted sets:** any armorsmith makes the three basics (Padded light, Bone medium, Chitin heavy: one of each class, since 2026-12-24); most others come from city quartermasters' blueprints, a whole set to a blueprint ([CRAFTING.md](CRAFTING.md), City quartermasters). Gear vendors and the bazaar's general store sell the basics. A new character can start in any of the three (the character creator's Starting Gear: [DESIGN.md](DESIGN.md), Character creation).
 - **Composite, the endgame set (2026-12-24):** the heaviest plate, its blueprint (`bp_armor_composite`, Exalted) a rare drop and nothing else: from the level 65+ mercenaries and Nym's destroyer crews (1 in 3,300 to 7,700), and from every heroic's last boss (1 in 50; 1 in 200 at Echo Base). Those foes wear it and drop its chest, helmet and leggings too. Composite pieces cost twice what they did. Everyone else who wore it before wears Bounty Hunter armor now.
 - **One item per model.** Crafted, quest, reinforced and insulated variants become Mk tiers and grades, as weapon variants did.
 - **Any piece can be worn as a look:** owning it, you can put it in the Cosmetic Override, so you can wear Mandalorian looks over light-armor statistics.

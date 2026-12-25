@@ -152,7 +152,7 @@ The creator (`game/ui/character_creator_screen.gd`) has two steps, named at its 
 | Carbine / Rifle / Scattergun / Sniper Rifle | E-11 Blaster Carbine / Light Laser Rifle / SG-82 Sonic Scattergun / DLT-20A Longblaster |
 | Rocket Launcher / Melee | Rocket Launcher (the basic) / Vibrolance |
 | Unarmored | Plain clothes and +750 credits |
-| Light / Medium / Heavy | The basic set of that weight: Bone, Padded or Bounty Hunter, worn over the plain clothes |
+| Light / Medium / Heavy | The basic set of that weight: Padded, Bone or Chitin, worn over the plain clothes |
 | Pistol / Vibroblade | DH-17 Blaster Pistol / Vibroblade |
 
 The creator offers carbine, medium and pistol first.

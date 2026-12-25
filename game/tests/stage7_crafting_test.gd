@@ -77,11 +77,11 @@ func _initialize() -> void:
 	_screen.queue_redraw()
 	# docs/CRAFTING.md: the families' schematics, with their groups and Mk
 	# tiers; amounts at a mark; the group picker; the Dye tab (drawn below).
-	var padded: Dictionary = {}
+	var bone: Dictionary = {}
 	for s: Dictionary in sch:
-		if str(s["id"]) == "sch_armor_padded_chest":
-			padded = s
-	assert(str(padded.get("group", "")) == "Medium Armor" and bool(padded.get("marks", false)), "padded: %s" % padded)
+		if str(s["id"]) == "sch_armor_bone_chest":
+			bone = s
+	assert(str(bone.get("group", "")) == "Medium Armor" and bool(bone.get("marks", false)), "bone: %s" % bone)
 	assert(store.auto_fill_schematic("sch_wp_pistol_d18", vault, "best_stat", 10)[0] != "", "Mk X fits 25 durasteel")
 	assert(store.auto_fill_schematic("sch_wp_pistol_d18", [{"resource_id": "min_tatooine_durasteel", "amount": 5},
 			{"resource_id": "gas_inert_argon", "amount": 5}], "best_stat", 2)[0] == "", "Mk II takes 6 durasteel")
