@@ -34,6 +34,9 @@ double area_radius_for(const HubTown& town) { return city_area_radius(town.radiu
 // within city_bots_margin m of the area, and for city_bots_linger s after
 // the last one goes.
 constexpr int city_bots_per_side = 8;
+// A player city's villagers fighting for it (Part 7, P3): at most this many
+// at once (proposal: a Metropolis may house dozens).
+constexpr int city_villagers_fighting = 16;
 constexpr double city_bots_margin = 300;
 constexpr double city_bots_linger = 120;
 // Threads working out a battle's ground ahead of its bots (NavWarmup): two
@@ -407,9 +410,8 @@ void Hub::update_city_bots() {
     const bool live = battle->state().phase == CityPhase::live;
     if (live && server_.players_near_city_battle(city_bots_margin) > 0) city_run_->players_near_at = now_;
     const bool wanted = live && now_ - city_run_->players_near_at < city_bots_linger;
-    // (No roster bots in a player city's battle, Part 7: its villagers and
-    // players only.)
-    if (wanted && !city_run_->bots && city_run_->city == 0) {
+    // (A player city's: its villagers, start_city_bots.)
+    if (wanted && !city_run_->bots) {
         start_city_bots();
     } else if (!wanted && city_run_->bots) {
         stop_city_bots();
@@ -444,7 +446,29 @@ void Hub::start_city_bots() {
     std::vector<ClientConfig> configs;
     city_bot_profiles_.clear();
     server_.clear_city_bots();
-    for (int side = 0; side < city_battle_sides; ++side) {
+    // A player city's (Part 7): its villagers, for its side, each out of its
+    // own house; no side's roster bots.
+    if (setup.city != 0 && setup.defender >= 0 && setup.defender < city_battle_sides) {
+        const CityBattleState& now = battle->state();
+        const int room = now.phase == CityPhase::live
+                             ? int(std::ceil(double(now.tickets[size_t(setup.defender)]))) -
+                                   int(now.fighters[size_t(setup.defender)])
+                             : city_villagers_fighting;
+        const int wanted = std::clamp(room, 0, city_villagers_fighting);
+        for (const GameServer::CityDefender& villager : server_.city_defenders(setup.city)) {
+            if (int(configs.size()) >= wanted) break;
+            if (villager.bot == nullptr || city_bot_profiles_.contains(villager.name)) continue;
+            ClientConfig config = base;
+            config.name = villager.name;
+            city_bot_profiles_[config.name] = {
+                PlayerProfile{villager.bot->species, villager.bot->gender, villager.bot->appearance},
+                build_bot_loadouts(*villager.bot, server_.catalog())};
+            config.loadout_weights = bot_loadout_weights(*villager.bot);
+            server_.add_city_bot(config.name, setup.defender, villager.home);
+            configs.push_back(std::move(config));
+        }
+    }
+    for (int side = 0; side < city_battle_sides && setup.city == 0; ++side) {
         // None for a side that's out, nor more than the reinforcements it
         // has left past its fighters there (bug report 48: each one in the
         // field stands for one).
@@ -510,7 +534,7 @@ void Hub::start_city_bots() {
         });
     }
     city_run_->bots = std::move(bots);
-    say(std::format("city battle: {} bots in {}", configs.size(), setup.town_name));
+    say(std::format("city battle: {} {} in {}", configs.size(), setup.city != 0 ? "villagers" : "bots", setup.town_name));
 }
 
 void Hub::stop_city_bots() {

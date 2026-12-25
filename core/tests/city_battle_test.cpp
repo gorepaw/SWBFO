@@ -3734,7 +3734,9 @@ void test_hub_schedule() {
 // Part 7: player city battles at :15 and :45 (half way between the towns'),
 // for a faction city with command posts while a faction city of another
 // side stands on the planet. The defenders hold its posts; the sides with
-// no faction city there don't fight; no roster bots. With no attacking
+// no faction city there don't fight; no roster bots, but the city's
+// villagers fight for it (P3), out of their houses, their figures there
+// hidden till it's over. With no attacking
 // player ever in it, its defenders win uncontested after 10 minutes, their
 // players earning 100 Faction Points, as much reputation with their side
 // and as much with the city.
@@ -3761,7 +3763,11 @@ void test_hub_player_city() {
     post_type.template_name.clear();
     post_type.model = "com_bldg_controlzone";
     book->add(post_type);
-    const auto put = [&](const char* type, Vec3 at, uint64_t owner) {
+    StructureType house_type = civic("house_generic_small_1", "", 4);
+    house_type.kind = StructureKind::house;
+    house_type.lots = 2;
+    book->add(house_type);
+    const auto put = [&](const char* type, Vec3 at, uint64_t owner, const std::string& villager = {}) {
         StructureRecord r;
         r.planet = "tatooine";
         r.type = type;
@@ -3769,8 +3775,15 @@ void test_hub_player_city() {
         r.placed.placement.position = at;
         r.placed.owner = owner;
         r.placed.owner_name = "Mayor";
+        r.placed.villager = villager;
         return store.structures()->create_structure(r).placed.id;
     };
+    // Two of the Empire's roster bots live in Dune Rest.
+    const std::vector<BotProfileEntry> stock = build_stock_bot_roster();
+    const std::vector<const BotProfileEntry*> imperials = roster_for_faction(stock, "empire");
+    CHECK(imperials.size() >= 2);
+    if (imperials.size() < 2) return;
+    const std::string vil_a = imperials[0]->name, vil_b = imperials[1]->name;
     const auto found = [&](const char* name, const char* faction, uint64_t hall, Vec3 at, uint64_t mayor) {
         City c;
         c.planet = "tatooine";
@@ -3787,6 +3800,8 @@ void test_hub_player_city() {
     const uint64_t dune_hall = put("civic_cityhall_tatooine", {-250, 0, 0}, 7);
     put("civic_command_post", {-250, 0, 40}, 7);
     put("civic_command_post", {-210, 0, 0}, 7);
+    put("house_generic_small_1", {-280, 0, -30}, 7, vil_a);
+    put("house_generic_small_1", {-220, 0, -40}, 7, vil_b);
     const uint64_t echo_hall = put("civic_cityhall_tatooine", {250, 0, 0}, 8);
     const uint64_t haven_hall = put("civic_cityhall_tatooine", {0, 0, 400}, 9);
     put("civic_command_post", {20, 0, 400}, 9);
@@ -3871,6 +3886,9 @@ void test_hub_player_city() {
     run(0.5);
     CHECK(server.city_battle() == battle && battle->setup().city == dune);
     CHECK(server.on_city_battle_request("city").starts_with("A battle is on"));
+    // Its villagers stand in their houses till it's live.
+    run(1.0);
+    CHECK(player->structures().villagers.size() == 2);
     // Live: Pat comes in and fights for the Empire (the Republic, not in it, can't be picked).
     run(61.0);
     CHECK(battle->state().phase == CityPhase::live);
@@ -3885,11 +3903,23 @@ void test_hub_player_city() {
     CHECK(battle->state().fighters[2] == 0);
     player->service(net::ServiceRequest::battle_side, "", 1, 0);
     run(0.5);
-    CHECK(battle->state().fighters[1] == 1);
     player->request_spawn(0, 0);  // (at the city's own post)
-    run(1.0);
-    // No roster bots came, for either side.
-    CHECK(battle->state().fighters[0] == 0);
+    run(3.0);
+    // The villagers fight for it (Pat near), out of their houses; no roster bots came, for either side.
+    CHECK(battle->state().fighters[1] == 3 && battle->state().fighters[0] == 0);
+    CHECK(player->structures().villagers.empty());
+    {
+        // Each comes in just outside its own house, toward the city's middle.
+        const auto defenders = server.city_defenders(dune);
+        CHECK(defenders.size() == 2);
+        for (const GameServer::CityDefender& d : defenders) {
+            CHECK(d.bot != nullptr && (d.name == vil_a || d.name == vil_b));
+            const Vec3 house = d.name == vil_a ? Vec3{-280, 0, -30} : Vec3{-220, 0, -40};
+            const double out = std::hypot(d.home.x - house.x, d.home.z - house.z);
+            CHECK(out > 6 && out < 12);
+            CHECK(std::hypot(d.home.x + 250, d.home.z) < std::hypot(house.x + 250, house.z));
+        }
+    }
     // Ten minutes with no attacker: the Empire keeps it, uncontested.
     run(600.0);
     CHECK(battle->state().phase == CityPhase::ended && battle->state().winner == 1 && battle->uncontested());
@@ -3901,6 +3931,8 @@ void test_hub_player_city() {
     // Over and taken down; an admin's, by name (the one city it can be).
     for (int i = 0; i < 30 && server.city_battle() != nullptr; ++i) run(1.0);
     CHECK(server.city_battle() == nullptr);
+    run(1.0);
+    CHECK(player->structures().villagers.size() == 2);  // (home again)
     CHECK(server.on_city_battle_request("city nowhere").starts_with("No player city here called nowhere"));
     CHECK(server.on_city_battle_request("city echo").starts_with("No player city here called echo"));
     CHECK(server.on_city_battle_request("city dune").starts_with("A battle for Dune Rest"));

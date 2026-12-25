@@ -229,7 +229,8 @@ The user's choices (2026-12-24 and 2026-12-25):
 
 ### Villagers fight
 
-- Each of the city's villagers (a housed roster bot of its side) joins the battle as a bot of the defenders, with its roster look and its roster loadout, starting at its house. A villager killed costs the defenders a reinforcement and comes back at a post they hold, else their staging point.
+- Each of the city's villagers (a housed roster bot of its side) joins the battle as a bot of the defenders, with its roster look and its roster loadout. It comes in just outside its house, on the side toward the city's middle, and its figure standing in the house is hidden until the battle is over. A villager killed costs the defenders a reinforcement and comes back at a post they hold, else their staging point.
+- **At most 16 at once. proposal:** a Metropolis may house dozens.
 - A city's villagers are its defense. A sanctuary has none (it holds no posts), and a faction city's are all its side's.
 - They play only while a player is near (Part 2, Bots), and go home when it ends.
 
@@ -239,7 +240,7 @@ The user's choices (2026-12-24 and 2026-12-25):
 |---|---|---|
 | P1 | The command post: its structure type, BF2 model, schematic, placement rules and limits | done (c54594c7) |
 | P2 | The battle on the server: the :15/:45 slots, the city, its sides, posts held by the defenders, staging, uncontested, rewards with the city's standing | done |
-| P3 | Villagers fight | |
+| P3 | Villagers fight | done |
 | P4 | The client: the pick's sides, the map's next battle, the HUD's sides in it | |
 
 ---

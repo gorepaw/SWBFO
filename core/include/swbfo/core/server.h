@@ -54,6 +54,8 @@
 
 namespace swbfo::core {
 
+struct BotProfileEntry;  // bot_roster.h
+
 struct PlayerProfile {
     Species species = Species::human;
     Gender gender = Gender::male;
@@ -1202,8 +1204,21 @@ public:
     // with bot_ticket under these names. Each comes with no character (none
     // saved), flagged for its side's battle, at its side's respawn point,
     // and is never put on another side. Cleared when their battle's over.
-    void add_city_bot(const std::string& name, int side) { city_bots_[name] = side; }
-    void clear_city_bots() { city_bots_.clear(); }
+    // `home` (a player city's villager, docs/CITY_BATTLES.md Part 7): where
+    // it first comes in, outside its house; its figure standing in the
+    // house is hidden from then until the bots are cleared.
+    void add_city_bot(const std::string& name, int side, std::optional<Vec3> home = std::nullopt);
+    void clear_city_bots();
+    // A player city's villagers as its battle's defenders (Part 7, P3):
+    // each one's name, roster bot (null if the stock roster has none by
+    // that name) and the spot outside its house, toward the city's middle,
+    // it comes in at.
+    struct CityDefender {
+        std::string name;
+        const BotProfileEntry* bot = nullptr;
+        Vec3 home;
+    };
+    std::vector<CityDefender> city_defenders(uint64_t city) const;
     // Players (not bots) within `margin` m of a city battle's area, or
     // within its reach (city_battle_reach): its bots play only while there
     // are some.
@@ -3324,6 +3339,7 @@ private:
     // Whether `p` is aboard one of the battle's capital ships still there.
     bool aboard_city_ship(Vec3 p) const;
     std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)
+    std::map<std::string, Vec3> city_bot_homes_;  // villagers among them -> where they come in (Part 7)
     std::map<uint64_t, int> city_sides_;     // its players' characters -> the side each fought for (no rejoining)
     std::map<uint64_t, int> city_sat_out_;   // bug report 94: players' characters with no reinforcement left -> their side
     void city_bot_joined(Client& joined, Vec3& spawn);

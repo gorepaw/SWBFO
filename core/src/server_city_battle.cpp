@@ -83,11 +83,33 @@ double GameServer::city_battle_reach() const {
     return reach;
 }
 
+void GameServer::add_city_bot(const std::string& name, int side, std::optional<Vec3> home) {
+    city_bots_[name] = side;
+    if (!home) return;
+    city_bot_homes_[name] = *home;
+    // (Its figure in its house goes: villager_entries.)
+    ++structures_rev_;
+    for (Client& c : clients_) c.structures_sync_tick = 0;
+}
+
+void GameServer::clear_city_bots() {
+    city_bots_.clear();
+    if (city_bot_homes_.empty()) return;
+    city_bot_homes_.clear();
+    ++structures_rev_;  // (the villagers back in their houses)
+    for (Client& c : clients_) c.structures_sync_tick = 0;
+}
+
 void GameServer::city_bot_joined(Client& joined, Vec3& spawn) {
     const int side = city_bots_.at(joined.name);
     joined.location = config_.planet;  // (here, not sent anywhere)
     joined.pvp = PvpFlag{};
     pvp_battle_flag(joined.pvp, side);
+    // A player city's villager (Part 7): out of its own house.
+    if (const auto home = city_bot_homes_.find(joined.name); city_battle_ && home != city_bot_homes_.end()) {
+        spawn = city_spawn_spot(world_, home->second, 2.0, joined.entity, joined.stats.move.step_up);
+        return;
+    }
     if (city_battle_) {
         double ring = 0;
         const Vec3 middle = city_battle_->respawn_middle(side, city_battle_->setup().center, ring);
@@ -406,7 +428,7 @@ void GameServer::end_city_battle() {
     city_doors_.clear();
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     city_battle_.reset();
-    city_bots_.clear();
+    clear_city_bots();
     city_sides_.clear();
     city_sat_out_.clear();
 }

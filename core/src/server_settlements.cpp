@@ -144,6 +144,27 @@ std::string GameServer::villager_house_problem(const Client& client, const Place
     return {};
 }
 
+std::vector<GameServer::CityDefender> GameServer::city_defenders(uint64_t city_id) const {
+    std::vector<CityDefender> out;
+    const auto city = std::find_if(cities_.begin(), cities_.end(), [&](const City& c) { return c.id == city_id; });
+    if (city == cities_.end() || !config_.structures) return out;
+    for (const auto& [id, name] : city_villagers(*city)) {
+        const auto found = std::find_if(structures_.begin(), structures_.end(),
+                                        [&, id = id](const PlacedStructure& p) { return p.id == id; });
+        if (found == structures_.end() || found->state != StructureState::standing) continue;
+        const PlacedStructure* s = &*found;
+        const StructureType& t = config_.structures->types()[size_t(s->type)];
+        // Out past its walls, toward the city's middle.
+        const Vec3 at = s->placement.position;
+        double dx = city->center.x - at.x, dz = city->center.z - at.z;
+        double len = std::hypot(dx, dz);
+        if (len < 1) dx = 0, dz = 1, len = 1;
+        const double out_by = std::hypot(std::max(-t.min_x, t.max_x), std::max(-t.min_z, t.max_z)) + 3;
+        out.push_back({name, roster_bot(name), Vec3{at.x + dx / len * out_by, at.y, at.z + dz / len * out_by}});
+    }
+    return out;
+}
+
 std::vector<std::pair<uint64_t, std::string>> GameServer::city_villagers(const City& city) const {
     std::vector<std::pair<uint64_t, std::string>> out;
     if (!config_.structures) return out;
@@ -163,6 +184,7 @@ std::vector<net::VillagerEntry> GameServer::villager_entries() const {
     if (!config_.structures) return out;
     for (const PlacedStructure& s : structures_) {
         if (s.villager.empty() || s.state != StructureState::standing) continue;
+        if (city_bot_homes_.contains(s.villager)) continue;  // (out fighting for its city, Part 7)
         if (out.size() >= net::max_villagers_synced) break;
         const StructureType& t = config_.structures->types()[size_t(s.type)];
         // In the middle of its largest room (where a civic building's
