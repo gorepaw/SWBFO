@@ -631,14 +631,6 @@ int GameServer::use_level(uint32_t entity) const {
     return c != nullptr && (c->bot || c->bot_ticketed) ? own_use_level : fight_level(entity);
 }
 
-// On yourself, your own level in the profession, ungapped, as on a bot (admin
-// report 288, 2026-12-25: until then a self-heal paid u at your combat level,
-// cut by the gap to your Doctor level: a Doctor of 30 at combat level 14 got
-// 5 for a dart's worth, now about 96, half what an ally of 30 pays).
-int GameServer::use_level(const Client& user, uint32_t entity) const {
-    return entity != 0 && entity == user.entity ? own_use_level : use_level(entity);
-}
-
 std::pair<int, int> GameServer::use_pay_level(const Client& user, const std::string& profession, int level) const {
     if (!conquest_ && level != own_use_level) return {std::max(1, level), std::max(1, level)};
     // The user's own (a battle's kit carries it: specialist_levels), else what's learned.
@@ -658,13 +650,17 @@ double GameServer::heal_units(const Client& healer, const Client& healed, double
     return use_heal_bar_units * (&healed == &healer ? use_self_heal_share : 1.0) * counted / healed.stats.max_health;
 }
 
-// ...paid at the healed one's level (use_level: in a queued battle, or on a
-// bot, the healer's own, ungapped).
+// ...paid at the healer's own level in the profession, ungapped, whoever's
+// healed (own_use_level): the owner, 2026-12-25, after admin report 288, "i
+// never intended combat level differential to effect healing exp". Until then
+// it was u at the healed one's combat level cut by the gap to the healer's
+// Doctor level: a Doctor of 30 healing a combat level 14 ally got a tenth of
+// u at 14, and on themselves the same, halved (5 for a self-heal).
 void GameServer::pay_heal(Client& healer, const std::string& profession, const Client& healed, double counted) {
     const XpSource xp_from(*this, "ability");
     const double units = heal_units(healer, healed, counted);
     if (units <= 0) return;
-    const auto [at, content] = use_pay_level(healer, profession, use_level(healer, healed.entity));
+    const auto [at, content] = use_pay_level(healer, profession, own_use_level);
     earn_specialist_xp(healer, profession, int64_t(std::llround(units * double(level_unit_xp(at)))), content);
 }
 
@@ -755,8 +751,8 @@ void GameServer::pay_sample(Client& client, const Npc& creature, const Companion
     earn_specialist_xp(client, "bio_engineer", std::max<int64_t>(1, kill * 3 / 4), level);
 }
 
-// An order or buff (4.5): 0.5 u for each ally in a fight it reached, at their
-// level, up to use_most_allies; and, if it reached you in a fight too (a
+// An order or buff (4.5): 0.5 u for each ally in a fight it reached, at your
+// own level (pay_heal's rule), up to use_most_allies; and, if it reached you in a fight too (a
 // buff meant for others: not a self-buff alone, like a Flourish), use_self_buff_share
 // of that, by the same once-in-use_repeat_seconds rule (bug report 249: a solo
 // Squad Leader could earn nothing).
@@ -766,12 +762,12 @@ void GameServer::pay_allies(Client& client, const AbilityDef& a, const std::vect
         if (paid >= use_most_allies) break;
         if (t == &client || !in_combat(*t) || !fresh_use(client, a.id, t->entity)) continue;
         ++paid;
-        pay_use(client, a.profession, use_ally_units, use_level(t->entity));
+        pay_use(client, a.profession, use_ally_units, own_use_level);
     }
     const bool for_others = a.radius > 0 || a.target == AbilityTarget::ally;
     if (for_others && std::ranges::find(allies, &client) != allies.end() && in_combat(client) &&
         fresh_use(client, a.id, client.entity)) {
-        pay_use(client, a.profession, use_ally_units * use_self_buff_share, use_level(client, client.entity));
+        pay_use(client, a.profession, use_ally_units * use_self_buff_share, own_use_level);
     }
 }
 
@@ -1374,7 +1370,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 notify(t->entity, std::format("{} brought you back!", client.name));
                 // (4.5: a full bar's healing, a third given back three times
                 // over, only for one whose wounds were enemies'.)
-                if (t->enemy_hurt > 0) pay_use(client, profession, use_heal_bar_units, use_level(t->entity));
+                if (t->enemy_hurt > 0) pay_use(client, profession, use_heal_bar_units, own_use_level);
                 return true;
             }
         }
@@ -1411,8 +1407,8 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         // Lingering Bacta (45): 12 health a second for 10 s after.
         const bool lingering = doctor && granted(client, "doctor", "lingering_bacta");
-        // Paid for what it gives back, whatever took it, at each one's
-        // level (pay_heal: 4.5; half on yourself, the owner's call,
+        // Paid for what it gives back, whatever took it, at the Doctor's
+        // own level (pay_heal: 4.5; half on yourself, the owner's call,
         // 2026-12-23; falls and your own hurt pay too, bug report 246).
         for (const auto& [who, amount] : healed_who) {
             double counted = 0;
@@ -1520,12 +1516,12 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             t->spec.sync_tick = 0;
         }
         // (4.5: only with something to remove, 1 u for each one freed, at
-        // their level, a quarter yourself, up to use_most_enemies.)
+        // your own level, a quarter yourself, up to use_most_enemies.)
         int paid = 0;
         for (Client* t : freed) {
             if (paid >= use_most_enemies || !fresh_use(client, a.id, t->entity)) continue;
             ++paid;
-            pay_use(client, profession, t == &client ? 0.25 : 1.0, use_level(client, t->entity));
+            pay_use(client, profession, t == &client ? 0.25 : 1.0, own_use_level);
         }
         return true;
     }
@@ -1556,7 +1552,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         t->wants_spawn.reset();
         notify(t->entity, std::format("{} brought you back!", client.name));
         // (4.5: a full bar's healing, for one whose wounds were enemies'.)
-        if (t->enemy_hurt > 0) pay_use(client, profession, use_heal_bar_units, use_level(t->entity));
+        if (t->enemy_hurt > 0) pay_use(client, profession, use_heal_bar_units, own_use_level);
         return true;
     }
     case AbilityEffect::cloak: {
@@ -1706,7 +1702,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         // Every one fielded of its kind (two with a Creature Handler's The Pack).
         const bool for_droids = profession == "droid_operations";
         bool any = false, other_kind = false, reached = false, mended = false;
-        std::vector<std::pair<int, double>> paid;  // (each one's level, and its units: 4.5)
+        std::vector<std::pair<int, double>> paid;  // (each one's level, and its units: 4.5; paid at your own: pay_heal's rule)
         for (ActiveCompanion& c : companions_) {
             Npc* npc = c.owner == me ? find_npc(c.entity) : nullptr;
             if (npc == nullptr || npc->life != Life::alive) continue;
@@ -1747,7 +1743,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             notify(client.entity, "Your companion isn't hurt");
             return false;
         }
-        for (const auto& [level, units] : paid) pay_use(client, profession, units, level);
+        for (const auto& [level, units] : paid) pay_use(client, profession, units, own_use_level);
         return true;
     }
     case AbilityEffect::companion_self_destruct: {
@@ -3881,8 +3877,8 @@ void GameServer::update_specialists(double dt) {
         case DeployKind::camp:
         case DeployKind::rest:
         case DeployKind::barricade: {
-            // Its healing paid at 4.5's rate, owed till whole: at each one's
-            // level, the gap taken here.
+            // Its healing paid at 4.5's rate, owed till whole: at the owner's
+            // own level, ungapped (pay_heal's rule).
             const AbilityDef* aura = book->ability(d.ability);
             const std::string aura_profession =
                 aura ? aura->profession : d.ability.starts_with("arch_") ? "architect" : "doctor";
@@ -3895,7 +3891,7 @@ void GameServer::update_specialists(double dt) {
                     if (d.amount > 0) {
                         double counted = 0;
                         heal(c, d.amount * dt, &counted);  // (what it gives back: what teaches)
-                        const auto [at, content] = use_pay_level(*owner, aura_profession, use_level(*owner, c.entity));
+                        const auto [at, content] = use_pay_level(*owner, aura_profession, own_use_level);
                         d.owed += heal_units(*owner, c, counted) * double(level_unit_xp(at)) *
                                   (content > 0 ? level_gap_share(aura_level, content) : 1.0);
                     }

@@ -5434,14 +5434,14 @@ void GameServer::advance_pickups() {
             }
             if (used) {
                 // A Supply Drop's or a dispenser's (docs/XP_BALANCE.md 4.5):
-                // 0.75 u at the taker's level to whoever put it down when an
+                // 0.75 u at their own level to whoever put it down when an
                 // ally in a fight takes it (use_self_buff_share their own), once in
                 // use_repeat_seconds a taker.
                 Client* by = pickup.owner != 0 && !pickup.profession.empty() ? find(pickup.owner) : nullptr;
                 const bool ally = by != nullptr && (by == &client || (conquest_ ? allied(client.team, by->team)
                                                                                  : !pvp_allowed(by->entity, client.entity)));
                 if (ally && in_combat(client) && fresh_use(*by, "pickup", client.entity)) {
-                    pay_use(*by, pickup.profession, by == &client ? 0.75 * use_self_buff_share : 0.75, use_level(*by, client.entity));
+                    pay_use(*by, pickup.profession, by == &client ? 0.75 * use_self_buff_share : 0.75, own_use_level);
                 }
                 return true;
             }

@@ -63,8 +63,8 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
     const LevelGapShape gap = level_gap_shape();
     out.push_back({"gap", std::format("Content below a profession's level pays less: in full up to {} levels below it, "
                                       "then {} less for each level more, never under {} ({} or more levels below). "
-                                      "A profession counts as level {} at most for this. Battles and anything with no "
-                                      "level always pay in full.",
+                                      "A profession counts as level {} at most for this. Battles, anything with no "
+                                      "level and help given to allies or yourself always pay in full.",
                                       gap.full_until, percent(gap.step), percent(gap.floor), gap.floor_from,
                                       content_top_level)});
     out.push_back({"armor", std::format("Armor learns only from hits you take wearing it: {:g} experience a point of "
@@ -73,8 +73,10 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
                                         "enemy. Quest, mission and battle rewards are split between your loadout's "
                                         "weapon and armor professions.",
                                         armor_xp_per_damage, battle_armor_damage_per_unit)});
-    out.push_back({"use", std::format("Abilities pay only when they do something, in u at the level of whoever they "
-                                      "reach (in a battle, on a bot, or on yourself, at your own level in that profession): a "
+    out.push_back({"use", std::format("Abilities pay only when they do something. On enemies they pay in u at the "
+                                      "enemy's level (in a battle, or on a bot, at your own level in that profession); "
+                                      "heals, revives, cleanses, orders, buffs and supplies pay in u at your own level in "
+                                      "that profession, whoever they reach, with no level gap: a "
                                       "heal {:g} u for each full health bar it gives back, whatever took it ({} of that "
                                       "on yourself), and a revive as much as a full bar; an order or "
                                       "buff {:g} u for each ally in a fight "

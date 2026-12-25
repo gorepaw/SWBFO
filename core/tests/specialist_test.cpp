@@ -2733,11 +2733,12 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     // Triage: both healed, though only one was aimed at; Lingering Bacta: and still healing.
     CHECK(server.health_of(el) > hurt_l + 80 && server.health_of(er) > hurt_r + 80);
     // Each heal 4 u a full health bar given back of what the brute took, at
-    // the healed one's level (1), the level gap's tenth for a Doctor of 90
-    // (docs/XP_BALANCE.md 4.5): something for each, never more than the 200.
+    // the Doctor's own 90, whatever the healed one's level (1), with no gap
+    // (docs/XP_BALANCE.md 4.5; the owner, 2026-12-25, after admin report 288):
+    // something for each, never more than the 200.
     std::printf("open-world dart: +%lld Doctor XP\n", (long long)(doctor_xp() - xp_start));
-    const int64_t most_each = level_gap_xp(int64_t(std::llround(4.0 * 200 / full_l * double(level_unit_xp(1)))), 90, 1);
-    CHECK(doctor_xp() >= xp_start + 2 && doctor_xp() <= xp_start + 2 * (most_each + 1));
+    const int64_t most_each = std::llround(4.0 * 200 / full_l * double(level_unit_xp(90)));
+    CHECK(doctor_xp() >= xp_start + 2 * level_unit_xp(90) / 10 && doctor_xp() <= xp_start + 2 * (most_each + 1));
     const SpecialistState* ls = server.specialist_state(el);
     CHECK(ls && std::any_of(ls->effects.begin(), ls->effects.end(), [](const TimedEffect& e) { return e.id == "doc_lingering_bacta"; }));
     run(7.0);  // the dart's cooldown
@@ -3042,11 +3043,12 @@ void test_match_heal_xp_report_285(const SpecialistBook& book, const ProfessionB
 }
 
 // 2026-12-23 (a quarter from 2026-12-21): in the open world too, a Doctor's
-// heal on themselves earns half the experience the same heal earns on an ally
-// of their level, and a heal on an ally is unchanged. Admin report 288
-// (2026-12-25): on themselves at their own Doctor level, ungapped, as on a
-// bot; before, u at their combat level cut by the gap to their Doctor level,
-// a tenth of that for a Doctor of 30 at combat level 14.
+// heal on themselves earns half the experience the same heal earns on an
+// ally. The owner, 2026-12-25, after admin report 288 ("i never intended
+// combat level differential to effect healing exp"): every heal pays at the
+// Doctor's own level, ungapped, whoever's healed; before, u at the healed
+// one's combat level cut by the gap to the Doctor level (a tenth for a
+// Doctor of 30 healing a combat level 14 ally or themselves).
 void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
@@ -3097,7 +3099,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     brute_spec.max_health = 1000;
     const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
     // On the ally, hurt by 200: 4 u a full health bar of what's healed, at
-    // their level (1), the level gap's tenth for a Doctor of 50 (4.5).
+    // the Doctor's 50, though the ally is level 1 (4.5).
     const double full_pal = server.health_of(ep);
     server.npc_melee(brute, ep, 200, DamageType::ballistic);
     run(0.5);
@@ -3107,9 +3109,14 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     run(0.5);
     const double healed_pal = server.health_of(ep) - hurt_pal;
     const int64_t on_ally = doctor_xp() - before;
-    const int64_t heal_due =
+    const double unit_self = double(level_unit_xp(50));
+    const int64_t heal_due = std::llround(4.0 * healed_pal / full_pal * unit_self);
+    const int64_t ally_old =
         level_gap_xp(int64_t(std::llround(4.0 * healed_pal / full_pal * double(level_unit_xp(1)))), 50, 1);
+    std::printf("report 288: open-world dart on a level-1 ally +%lld Doctor XP (due %lld; before %lld)\n",
+                (long long)on_ally, (long long)heal_due, (long long)ally_old);
     CHECK(healed_pal > 50 && on_ally > 0 && std::llabs(on_ally - heal_due) <= 2);
+    CHECK(on_ally >= 20 * ally_old);
     run(7.0);  // the dart's cooldown
     // On themselves, hurt by as much: half of that.
     server.npc_melee(brute, em, 200, DamageType::ballistic);
@@ -3122,13 +3129,12 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     const int64_t on_self = doctor_xp() - before;
     std::printf("open-world dart: on an ally +%lld Doctor XP (healed %.0f), on themselves +%lld (healed %.0f)\n",
                 (long long)on_ally, healed_pal, (long long)on_self, healed_self);
-    const double unit_self = double(level_unit_xp(50));
     const int64_t self_due = std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_pal * unit_self);
     const int64_t self_old = level_gap_xp(
         int64_t(std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_pal * double(level_unit_xp(1)))), 50, 1);
-    // An ally of their own level would pay twice that: 4 u a bar at 50, ungapped.
+    // A heal of as much on an ally pays twice that.
     const int64_t at_level_ally = std::llround(use_heal_bar_units * healed_self / full_pal * unit_self);
-    std::printf("report 288: open-world self-heal +%lld Doctor XP (due %lld, an ally of 50 %lld; before the fix %lld)\n",
+    std::printf("report 288: open-world self-heal +%lld Doctor XP (due %lld, as much on an ally %lld; before the fix %lld)\n",
                 (long long)on_self, (long long)self_due, (long long)at_level_ally, (long long)self_old);
     CHECK(healed_self > 50);
     CHECK(std::llabs(on_self - self_due) <= 1 && std::llabs(on_self * 2 - at_level_ally) <= 2);
@@ -3154,8 +3160,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     run(0.5);
     const double healed_fall = server.health_of(ep) - hurt_fall;
     const int64_t on_fall = doctor_xp() - before;
-    const int64_t fall_due =
-        level_gap_xp(int64_t(std::llround(4.0 * healed_fall / full_pal * double(level_unit_xp(1)))), 50, 1);
+    const int64_t fall_due = std::llround(4.0 * healed_fall / full_pal * unit_self);
     std::printf("open-world dart on a fall's hurt: healed %.0f, +%lld Doctor XP (due %lld)\n", healed_fall,
                 (long long)on_fall, (long long)fall_due);
     CHECK(healed_fall > 50 && on_fall > 0 && std::llabs(on_fall - fall_due) <= 2);
@@ -3185,8 +3190,8 @@ void test_squad_leader_self_order_xp(const SpecialistBook& book, const Professio
     World world{ground};
     MemoryCharacterStore store;
     const CharacterRecord leader = store.create("Leader", {0, 0, 0}, 0);
-    // Level 5: the gap to the level-1 ally they're paid at is within 5, so no
-    // cut; on themselves, u at their own 5 (admin report 288).
+    // Level 5: an order pays u at their own 5, on an ally (level 1) or
+    // themselves, ungapped (the owner, 2026-12-25, after admin report 288).
     store.save_professions(leader.id, std::vector<ProfessionProgress>{{"squad_leader", professions.xp_for_level(5), 0}});
     store.set_extra(leader.id, "perks:squad_leader", "sl_perk_rally");
     store.create("Pal", {6, 0, 0}, 0);
@@ -3228,9 +3233,9 @@ void test_squad_leader_self_order_xp(const SpecialistBook& book, const Professio
     brute_spec.passive = true;
     brute_spec.max_health = 1000;
     const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
-    const int64_t ally_due = int64_t(std::llround(use_ally_units * double(level_unit_xp(1))));
+    const int64_t ally_due = int64_t(std::llround(use_ally_units * double(level_unit_xp(5))));
     const int64_t self_due = int64_t(std::llround(use_ally_units * use_self_buff_share * double(level_unit_xp(5))));
-    CHECK(ally_due > 0 && self_due > 0);
+    CHECK(ally_due > 0 && self_due > 0 && self_due < ally_due);
     // Nobody in a fight: the order pays nothing, on anyone.
     int64_t before = squad_xp();
     CHECK(before >= 0);
