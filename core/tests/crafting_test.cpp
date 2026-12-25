@@ -1584,6 +1584,26 @@ void test_materials() {
     CHECK(batch != nullptr && batch->category == ResourceCategory::component && book.resource_has_type(*batch, "blaster_barrel"));
     CHECK(batch != nullptr && !book.resource_has_type(*batch, "metal_fasteners"));
     CHECK(book.components().size() == 18);
+    // What the scanner, vault and picker say a resource is: the types recipes
+    // name, most specific first (the user, 2026-12-25: "some recipes require
+    // copper or aluminum ... i cant tell which").
+    {
+        const ResourceDef* copper = book.find_resource("copper_desh");
+        CHECK(copper != nullptr && book.recipe_type_line(*copper) == "Copper / Non-Ferrous Metal / Metal");
+        const ResourceDef* steel = book.find_resource("steel_rhodium");
+        CHECK(steel != nullptr && book.recipe_type_line(*steel).starts_with("Steel / Ferrous Metal / Metal"));
+        ResourceDef spawn;  // (a spawn of a class: by its class)
+        spawn.id = "res_0123456789ab";
+        spawn.class_id = "aluminum_titanium";
+        spawn.category = ResourceCategory::mineral;
+        CHECK(book.recipe_type_line(spawn) == "Aluminum / Non-Ferrous Metal / Metal");
+        const ResourceDef* wool = book.find_resource("hide_wooly_tatooine");
+        CHECK(wool != nullptr && book.recipe_type_line(*wool).starts_with("Wooly Hide / Hide"));
+        const ResourceDef* barrel = book.find_resource(component_batch_id("blaster_barrel", 500));
+        CHECK(barrel != nullptr && book.recipe_type_line(*barrel) == "Blaster Barrel");
+        if (copper) std::printf("  copper: %s\n", book.recipe_type_line(*copper).c_str());
+        if (wool) std::printf("  wooly hide: %s\n", book.recipe_type_line(*wool).c_str());
+    }
     // A slot of an unknown type is refused at load.
     bool threw = false;
     try {

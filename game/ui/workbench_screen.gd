@@ -957,6 +957,34 @@ func _fills(sl: Dictionary, r: Dictionary) -> bool:
 	return want in (r["_types"] as PackedStringArray)
 
 
+# What recipes take a resource as (docs/MATERIALS.md): "Copper / Non-Ferrous
+# Metal / Metal"; its category's label without the store.
+func _type_line(r: Dictionary) -> String:
+	if store == null or not store.has_method("resource_type_line"):
+		return str(r.get("category_label", ""))
+	if not r.has("_type_line"):
+		r["_type_line"] = str(store.resource_type_line(r))
+	return str(r["_type_line"])
+
+
+# Where a slot's type comes from, for a slot the vault has nothing for.
+static func _type_source(sl: Dictionary) -> String:
+	var label := str(sl.get("category_label", ""))
+	match str(sl.get("category", "")):
+		"mineral", "chemical", "gas", "water":
+			return "Surveying: Multi-Scanner in %s mode; the spawns list says what each is, pin one marked %s." % [
+					str(sl.get("category", "")).capitalize(), label]
+		"flora":
+			return "Foraging: Multi-Scanner in Flora mode; pin a spawn marked %s." % label
+		"organic":
+			return "Foraging: harvest creatures' remains (each kind gives its own meat, hide and bone)."
+		"component":
+			return "Crafted: the Components group at a workbench, or salvaged from gear and droids."
+		"energy":
+			return "Surveying: Multi-Scanner in Energy mode."
+	return ""
+
+
 static func _match(sch: Dictionary, r: Dictionary) -> float:
 	var stats: Dictionary = r.get("stats", {})
 	var total := 0.0
@@ -996,8 +1024,12 @@ func _paint_picker(area: Rect2, sch: Dictionary, mark: int) -> void:
 			unknown += 1
 	if choices.is_empty():
 		text("gamefont_tiny", "No %s in your Material Vault." % label.to_lower(), Vector2(x, y + 6 * u), "Left", WARN)
+		var source := _type_source(sl)
+		if source != "":
+			text("gamefont_tiny", fit_text("gamefont_tiny", source, area.size.x - 24 * u), Vector2(x, y + 24 * u),
+					"Left", TEXT)
 		if unknown > 0:
-			text("gamefont_tiny", "(%d of its materials are still being looked up.)" % unknown, Vector2(x, y + 24 * u),
+			text("gamefont_tiny", "(%d of its materials are still being looked up.)" % unknown, Vector2(x, y + 42 * u),
 					"Left", DIM)
 		return
 	var row_h := 40.0 * u
@@ -1017,8 +1049,8 @@ func _paint_picker(area: Rect2, sch: Dictionary, mark: int) -> void:
 				else (Color(0.18, 0.24, 0.33, 0.6) if lit else Color(0.1, 0.13, 0.18, 0.45))))
 		region(row, id)
 		var have := int(c["have"])
-		text("gamefont_tiny", str(r.get("name", c["id"])), row.position + Vector2(6, 3) * u, "Left",
-				ACCENT if lit else TEXT)
+		text("gamefont_tiny", fit_text("gamefont_tiny", "%s  (%s)" % [str(r.get("name", c["id"])), _type_line(r)],
+				row.size.x - 100 * u), row.position + Vector2(6, 3) * u, "Left", ACCENT if lit else TEXT)
 		text("gamefont_tiny", "%d in vault" % have, Vector2(row.end.x - 6 * u, row.position.y + 3 * u), "Right",
 				GOOD if have >= need else BAD)
 		var parts := PackedStringArray()
@@ -1087,7 +1119,7 @@ func _paint_vault(rect: Rect2) -> void:
 		var stats_x: float = row.end.x - 12 * u - art.text_width("gamefont_tiny", line, u)
 		var count_x := stats_x - VAULT_COUNT_W * u
 		text("gamefont_small", fit_text("gamefont_small", "%s  (%s)" % [str(r.get("name", entry["id"])),
-				str(r.get("category_label", ""))], count_x - row.position.x - 22 * u),
+				_type_line(r)], count_x - row.position.x - 22 * u),
 				row.position + Vector2(10, 6) * u, "Left", ACCENT)
 		text("gamefont_small", "x%d" % int(entry["amount"]), Vector2(count_x, row.position.y + 6 * u), "Left", GOOD)
 		text("gamefont_tiny", line, Vector2(stats_x, row.position.y + 9 * u), "Left", TEXT)

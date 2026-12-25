@@ -815,13 +815,26 @@ godot::Dictionary SwbfoCharacterStore::scan_terrain(const godot::String& categor
     return scan_to_dict(crafting_.scan_terrain(*cat, x, z, radius, int(grid_n)));
 }
 
-godot::PackedStringArray SwbfoCharacterStore::resource_types(const godot::Dictionary& resource) const {
-    // (A resource as get_known_resources has it: its id, class and category.)
+namespace {
+
+// A resource as get_known_resources has it: its id, class and category.
+core::ResourceDef resource_from_dict(const godot::Dictionary& resource) {
     core::ResourceDef r;
     r.id = resource.has("id") ? to_std(resource["id"]) : "";
     r.class_id = resource.has("class_id") ? to_std(resource["class_id"]) : "";
     r.category = core::resource_category_from_name(resource.has("category") ? to_std(resource["category"]) : "")
                      .value_or(core::ResourceCategory::mineral);
+    return r;
+}
+
+}  // namespace
+
+godot::String SwbfoCharacterStore::resource_type_line(const godot::Dictionary& resource) const {
+    return godot::String::utf8(crafting_.recipe_type_line(resource_from_dict(resource)).c_str());
+}
+
+godot::PackedStringArray SwbfoCharacterStore::resource_types(const godot::Dictionary& resource) const {
+    const core::ResourceDef r = resource_from_dict(resource);
     godot::PackedStringArray out;
     for (const std::string& t : crafting_.resource_types(r)) out.push_back(godot::String::utf8(t.c_str()));
     return out;
@@ -1514,6 +1527,7 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_resources"), &SwbfoCharacterStore::get_resources);
     ClassDB::bind_method(D_METHOD("get_schematics"), &SwbfoCharacterStore::get_schematics);
     ClassDB::bind_method(D_METHOD("resource_types", "resource"), &SwbfoCharacterStore::resource_types);
+    ClassDB::bind_method(D_METHOD("resource_type_line", "resource"), &SwbfoCharacterStore::resource_type_line);
     ClassDB::bind_method(D_METHOD("scan_terrain", "category", "x", "z", "radius", "grid_n"),
                          &SwbfoCharacterStore::scan_terrain, DEFVAL(60.0), DEFVAL(17));
     ClassDB::bind_method(D_METHOD("auto_fill_schematic", "schematic_id", "materials", "mode", "mark", "focus_pct"),

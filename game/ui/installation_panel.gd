@@ -42,6 +42,7 @@ var vault: Array = []     # get_materials(): our Material Vault, for depositing 
 # Item and schematic names for factories (hub_ui's catalog and crafting store).
 static var item_names := {}      # ItemDef id -> its name
 static var schematic_info := {}  # SchematicDef id -> {"name", "profession", "component": made by hand only}
+static var type_store: Object = null  # the crafting store, for what recipes take a spawn as (resource_type_line)
 
 
 static func set_books(catalog: Array, schematics: Array) -> void:
@@ -67,6 +68,16 @@ func name_of(id: String) -> String:
 	if resources.has(id):
 		return str(resources[id].get("name", id))
 	return id
+
+
+# A spawn's name and what recipes take it as (docs/MATERIALS.md): "Desh Copper (Copper / Non-Ferrous Metal / Metal)".
+func name_with_types(id: String) -> String:
+	if not resources.has(id) or type_store == null or not type_store.has_method("resource_type_line"):
+		return name_of(id)
+	var r: Dictionary = resources[id]
+	if not r.has("_type_line"):
+		r["_type_line"] = str(type_store.resource_type_line(r))
+	return "%s (%s)" % [name_of(id), str(r["_type_line"])]
 
 
 func category_of(id: String) -> String:
@@ -151,7 +162,7 @@ func paint(s: Object, rect: Rect2, d: Dictionary, page: String, may_collect: boo
 				s.draw_rect(row, Color(0.1, 0.13, 0.18, 0.4))
 				var rr: Dictionary = resources.get(id, {})
 				var secs := int(rr.get("seconds_left", -1))
-				s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "%s  %d%%  %s" % [name_of(id), int(round(float(c["concentration"]) * 100.0)),
+				s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "%s  %d%%  %s" % [name_with_types(id), int(round(float(c["concentration"]) * 100.0)),
 						(duration(secs) + " left") if secs >= 0 else ""], w - 96 * u),
 						Vector2(x + 6 * u, y + 5 * u), "Left", s.TEXT)
 				if id == res:

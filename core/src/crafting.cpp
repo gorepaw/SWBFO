@@ -260,6 +260,25 @@ std::vector<std::string> CraftingBook::resource_types(const ResourceDef& r) cons
     return out;
 }
 
+std::vector<std::string> CraftingBook::recipe_types(const ResourceDef& r) const {
+    // (resource_types runs from the category down the tree: the leaf last.)
+    const std::vector<std::string> all = resource_types(r);
+    std::vector<std::string> out;
+    for (auto it = all.rbegin(); it != all.rend(); ++it) {
+        const bool named = std::any_of(schematics_.begin(), schematics_.end(), [&](const SchematicDef& s) {
+            return std::any_of(s.slots.begin(), s.slots.end(), [&](const SchematicSlot& sl) { return sl.type == *it; });
+        });
+        if (named && std::find(out.begin(), out.end(), *it) == out.end()) out.push_back(*it);
+    }
+    return out;
+}
+
+std::string CraftingBook::recipe_type_line(const ResourceDef& r) const {
+    std::string line;
+    for (const std::string& t : recipe_types(r)) line += (line.empty() ? "" : " / ") + type_label(t);
+    return line.empty() ? std::string(resource_category_label(r.category)) : line;
+}
+
 bool CraftingBook::resource_has_type(const ResourceDef& r, std::string_view type) const {
     if (const auto cat = resource_category_from_name(type)) return r.category == *cat;
     const std::vector<std::string> types = resource_types(r);

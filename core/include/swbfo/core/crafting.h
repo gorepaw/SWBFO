@@ -270,6 +270,12 @@ public:
     bool known_type(std::string_view type) const;
     // What a slot shows: "Steel", "Wooly Hide", "Metal Fasteners", "Mineral".
     std::string type_label(std::string_view type) const;
+    // The types of a resource's that some recipe slot names, most specific
+    // first (a copper class: copper, metal_nonferrous, metal), and as the
+    // scanner, vault and picker show them: "Copper / Non-Ferrous Metal /
+    // Metal". (None a recipe names: its category's label.)
+    std::vector<std::string> recipe_types(const ResourceDef& r) const;
+    std::string recipe_type_line(const ResourceDef& r) const;
     std::optional<ResourceCategory> type_category(std::string_view type) const;
     const std::vector<ResourceType>& resource_type_branches() const { return types_; }
     const std::vector<ComponentDef>& components() const { return components_; }

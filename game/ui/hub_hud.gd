@@ -46,6 +46,9 @@ var scanner := {}     # {mode, resource_name, concentration, peak_distance, cool
 var scanner_covers: Array = []
 # Where the scanner's panels began when last drawn (pixels); 0: not drawn.
 var scanner_top := 0.0
+# Where the scanner's panels were drawn (empty: none): the feed's notices beside
+# them wrap short of them (hub_ui hands the feed's HUD the main one's).
+var scanner_rect := Rect2()
 var comm := {}        # a comm message being shown: {from, text, alpha, waiting (more after it)}; empty: none
 var feed: Array = []  # notices, oldest first: [{text, alpha}], stacked at the left under the comm window
 var floaters: Array = []  # gains floating up by the crosshair: [{text, color, t (0..1 of its life)}]
@@ -88,6 +91,8 @@ func _paint() -> void:
 		_paint_tracker()
 	if not scanner.is_empty():
 		_paint_scanner()
+	elif not feed_only:
+		scanner_rect = Rect2()
 	if tooltip != "":
 		_paint_tooltip()
 	if not queue.is_empty():
@@ -386,13 +391,24 @@ func _paint_feed() -> void:
 	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
 	for f: Dictionary in feed:
 		var alpha := clampf(float(f.get("alpha", 1.0)), 0.0, 1.0)
-		var lines := _wrap_line(str(f.get("text", "")), rail_w - 24 * u)
+		var room := rail_w
+		var lines := _wrap_line(str(f.get("text", "")), room - 24 * u)
+		# Beside the scanner's panels: short of them, wrapped narrower (none
+		# at all where there's no room left of them).
+		if scanner_rect.has_area():
+			var tall := 16 * u + lines.size() * lh
+			if y + tall > scanner_rect.position.y and y < scanner_rect.end.y \
+					and 14 * u + rail_w > scanner_rect.position.x - RAIL_GAP * u:
+				room = scanner_rect.position.x - RAIL_GAP * u - 14 * u
+				if room < 140 * u:
+					break
+				lines = _wrap_line(str(f.get("text", "")), room - 24 * u)
 		# As wide as its longest line (a short notice gets a short box), at
 		# most the comm window's width.
 		var widest := 0.0
 		for line in lines:
 			widest = maxf(widest, art.text_width("gamefont_tiny", line, u))
-		var box := Rect2(Vector2(14 * u, y), Vector2(minf(rail_w, widest + 26 * u), 16 * u + lines.size() * lh))
+		var box := Rect2(Vector2(14 * u, y), Vector2(minf(room, widest + 26 * u), 16 * u + lines.size() * lh))
 		frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
 		var ty := y + 8 * u
 		for line in lines:
@@ -621,7 +637,8 @@ const SCANNER_H := 74.0     # the scanner's panel's height (units)
 const SCANNER_GAP := 6.0    # between its panels, and from the screen's bottom and what they keep clear of
 const SCANNER_MIN_W := 220.0
 const COLUMN_GAP := 20.0    # between a line's left and right parts (a spawn's name and its stats)
-const SPAWNS_SHOWN := 5
+const SPAWNS_SHOWN := 12  # (a planet keeps 12 minerals, docs/MATERIALS.md)
+const TYPES_COLOR := Color(0.62, 0.8, 0.95)  # a spawn's recipe types, after its name
 
 var _digit_w := 0.0  # the widest digit's width, this frame (_steady_width)
 
@@ -639,6 +656,8 @@ func _paint_scanner() -> void:
 	var res_name := str(scanner.get("resource_name", ""))
 	if res_name == "":
 		res_name = "Scanning..."
+	elif str(scanner.get("resource_type", "")) != "":
+		res_name += " (%s)" % str(scanner.get("resource_type", ""))  # (what recipes take it as)
 	var pinned := str(scanner.get("pinned_id", "")) != ""
 	if pinned:
 		res_name = "PINNED: " + res_name
@@ -680,7 +699,7 @@ func _paint_scanner() -> void:
 	var name_w := 0.0
 	var stats_w := 0.0
 	for row: Dictionary in rows:
-		name_w = maxf(name_w, _steady_width(str(row["label"])))
+		name_w = maxf(name_w, _steady_width(_spawn_name_line(row)) + 6 * u)  # (a few pixels' slack: the types drawn after the name)
 		stats_w = maxf(stats_w, _steady_width(str(row["stats"])))
 	var list_w := 0.0
 	var list_h := 0.0
@@ -691,6 +710,7 @@ func _paint_scanner() -> void:
 	var scan_h := SCANNER_H * u
 	var stack := _scanner_place(w, scan_h + (list_h + SCANNER_GAP * u if list_h > 0.0 else 0.0))
 	scanner_top = stack.position.y
+	scanner_rect = stack
 	var box := Rect2(stack.position, Vector2(w, scan_h))
 	frame(box)
 	var reading_w: float = art.text_width("gamefont_tiny", reading, u)
@@ -757,7 +777,7 @@ func _scanner_place(w: float, h: float) -> Rect2:
 
 
 # The planet's resources of the scanner's mode, best first (at most
-# SPAWNS_SHOWN), as the list shows them: [{label, stats, color}].
+# SPAWNS_SHOWN), as the list shows them: [{label, types, stats, color}].
 func _spawn_rows() -> Array:
 	var rows: Array = []
 	var spawns: Array = scanner.get("spawns", [])
@@ -777,11 +797,18 @@ func _spawn_rows() -> Array:
 		var is_pinned := str(r.get("id", "")) != "" and str(r.get("id", "")) == str(scanner.get("pinned_id", ""))
 		if is_pinned:
 			label = "> " + label
-		rows.append({"label": label,
+		# What recipes take it as (docs/MATERIALS.md): "Copper / Non-Ferrous Metal / Metal".
+		rows.append({"label": label, "types": str(r.get("type_line", "")),
 				"stats": "Q%d C%d T%d M%d P%d   %s" % [int(st.get("quality", 0)), int(st.get("conductivity", 0)),
 					int(st.get("toughness", 0)), int(st.get("malleability", 0)), int(st.get("purity", 0)), when],
 				"color": ACCENT if is_pinned else (DIM if generator else TEXT)})
 	return rows
+
+
+# A spawn row's name and types as one line (its width).
+static func _spawn_name_line(row: Dictionary) -> String:
+	var types := str(row.get("types", ""))
+	return str(row["label"]) + ("  " + types if types != "" else "")
 
 
 # The resources' list in `list`, under the scanner: each row's name at the
@@ -794,7 +821,12 @@ func _paint_spawns(list: Rect2, rows: Array, title: String, stats_w: float) -> v
 	var name_room := list.size.x - 24 * u - COLUMN_GAP * u - stats_w
 	var y := list.position.y + 22 * u
 	for row: Dictionary in rows:
-		text("gamefont_tiny", fit_text("gamefont_tiny", str(row["label"]), name_room),
-				Vector2(list.position.x + 12 * u, y), "Left", row["color"])
+		# The name, then what recipes take it as, dimmer (the name kept whole first).
+		var nm := fit_text("gamefont_tiny", str(row["label"]), name_room)
+		text("gamefont_tiny", nm, Vector2(list.position.x + 12 * u, y), "Left", row["color"])
+		var after: float = art.text_width("gamefont_tiny", nm + "  ", u)
+		if str(row.get("types", "")) != "" and name_room - after > 24 * u:
+			text("gamefont_tiny", fit_text("gamefont_tiny", str(row["types"]), name_room - after),
+					Vector2(list.position.x + 12 * u + after, y), "Left", TYPES_COLOR)
 		text("gamefont_tiny", str(row["stats"]), Vector2(list.end.x - 12 * u, y), "Right", DIM)
 		y += 17.0 * u

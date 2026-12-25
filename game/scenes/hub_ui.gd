@@ -525,6 +525,7 @@ func set_crafting(store: Object) -> void:
 	_crafting_store = store
 	if store != null:
 		InstallationPanel.set_books([], store.get_schematics())  # (a factory's presets and what they make)
+		InstallationPanel.type_store = store  # (what recipes take a spawn as)
 	if _workbench_screen != null:
 		_workbench_screen.store = store
 		if store != null:
@@ -1393,7 +1394,9 @@ func pin_scanner(client: Object) -> void:
 	elif bool(r.get("generator", false)):
 		show_local_notice("Scanner pinned: %s (generators harvest it: find a spot for one)." % str(r.get("name", "")))
 	else:
-		show_local_notice("Scanner pinned: %s." % str(r.get("name", "")))
+		# (What recipes take it as: "Copper / Non-Ferrous Metal / Metal", docs/MATERIALS.md.)
+		var types := _scanner.type_line(_crafting_store, r)
+		show_local_notice("Scanner pinned: %s%s." % [str(r.get("name", "")), (" (%s)" % types) if types != "" else ""])
 	# A Prospector's Eye hat (docs/TAILORING.md): a wide survey, its
 	# richest spot a waypoint.
 	if not bool(r.get("generator", false)) and _wears_garb(client, "prospector_eye"):
@@ -3890,6 +3893,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	_feed_hud.queue = _hub_hud.queue if _hub_hud.visible else {}
 	_feed_hud.notice = _hub_hud.notice if _hub_hud.visible else ""
 	_feed_hud.notice_alpha = _hub_hud.notice_alpha
+	_feed_hud.scanner_rect = _hub_hud.scanner_rect if _hub_hud.visible else Rect2()  # (notices beside it wrap short of it)
 	_feed_hud.level_up = _hub_hud.level_up if _hub_hud.visible else {}
 	# A queued battle (bug report 76): the world's HUD is down there, so the
 	# feed HUD shows what's earned alone (the battle has its own feed).

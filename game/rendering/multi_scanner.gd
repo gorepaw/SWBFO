@@ -36,6 +36,9 @@ var _spawns: Array = []  # the mode's (spawns_of), at the last scan
 # peak is that one's nearest, and [E] takes it. None: the best of the mode
 # where you stand. A generator's can be pinned to find a spot for one.
 var pinned := {}
+# What recipes take each class as (docs/MATERIALS.md): class id -> "Copper /
+# Non-Ferrous Metal / Metal", from the crafting store (type_line).
+var _type_lines := {}
 # The ground the last extraction worked out (the server's player status):
 # where, and how far from there the next must be for this mode (0: none).
 var _site := Vector2.ZERO
@@ -89,6 +92,16 @@ func pinned_id() -> String:
 	return str(pinned.get(current_mode(), ""))
 
 
+# What recipes take a spawn as: "Copper / Non-Ferrous Metal / Metal" ("" without a store).
+func type_line(store: Object, r: Dictionary) -> String:
+	if store == null or not store.has_method("resource_type_line"):
+		return ""
+	var key := str(r.get("class_id", r.get("id", "")))
+	if not _type_lines.has(key):
+		_type_lines[key] = str(store.resource_type_line(r))
+	return _type_lines[key]
+
+
 # Pins the mode's next resource (spawns_of's order, as the list shows them),
 # past the last back to none. Returns the one pinned ({}: none).
 func cycle_pin(client: Object) -> Dictionary:
@@ -108,9 +121,10 @@ func cycle_pin(client: Object) -> Dictionary:
 
 # The planet's resources (docs/HOUSING.md, Part 3: its spawns, as the
 # server tells of them) scanned where you stand, and those of the mode listed
-# best first. (`_store`: no longer read; the planet's are the client's.)
+# best first, each with what recipes take it as ("type_line"; `store`: the
+# crafting store, null in a test without one).
 # `status`: the player status (get_player_status), for the worked-out ground.
-func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: float,
+func update_scanner(client: Object, store: Object, player_pos: Vector3, delta: float,
 		status: Dictionary = {}) -> Dictionary:
 	extract_cooldown = maxf(0.0, extract_cooldown - delta)
 	if not active or client == null:
@@ -125,6 +139,8 @@ func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: 
 		_last_mode = mode
 		# (A pinned spawn that ended is let go.)
 		_spawns = spawns_of(client, mode)
+		for r: Dictionary in _spawns:
+			r["type_line"] = type_line(store, r)
 		if pinned_id() != "" and not _spawns.any(func(r: Dictionary) -> bool: return str(r.get("id", "")) == pinned_id()):
 			pinned.erase(mode)
 		last_scan = client.scan_terrain(mode, player_pos.x, player_pos.z, SCAN_RADIUS, GRID_N, pinned_id())
@@ -141,10 +157,16 @@ func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: 
 	var conc := float(last_scan.get("concentration", 0.0))
 	var scan_n := int(last_scan.get("grid_n", 0))
 	var mid := scan_n >> 1
+	# The read one's most specific type ("Copper"), for the header.
+	var read_type := ""
+	for r: Dictionary in _spawns:
+		if str(r.get("id", "")) == str(last_scan.get("resource_id", "")):
+			read_type = str(r.get("type_line", "")).get_slice(" / ", 0)
 	return {
 		"mode": mode,
 		"mode_label": current_mode_label(),
 		"resource_name": str(last_scan.get("resource_name", "")),
+		"resource_type": read_type,
 		"pinned_id": pinned_id(),
 		"concentration": conc,
 		"concentration_pct": roundi(conc * 100.0),
