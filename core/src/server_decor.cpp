@@ -228,6 +228,27 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
                                                  out == 1 ? "" : "s", level));
             }
         }
+        // A City Quest Terminal (docs/HOUSING.md, H12): in a building within
+        // a player city's limits, as many in the city as its rank (a
+        // settlement: one).
+        if (def->decor_terminal == "city_quests") {
+            const City* city = city_at(s.placement.position);
+            if (city == nullptr) return answer(false, "A City Quest Terminal goes in a building inside a player city.");
+            int out = 0;
+            for (const PlacedStructure& other : structures_) {
+                const City* there = city_at(other.placement.position);
+                const auto d = decor_.find(other.id);
+                if (there == nullptr || there->id != city->id || d == decor_.end()) continue;
+                for (const StructureItem& i : d->second.items) {
+                    const ItemDef* placed_def = i.container == 0 ? config_.catalog->find(i.item.def_id) : nullptr;
+                    if (placed_def != nullptr && placed_def->decor_terminal == "city_quests") ++out;
+                }
+            }
+            if (const int most = std::max(1, city->rank); out >= most) {
+                return answer(false, std::format("{} has {} City Quest Terminal{}, as many as its rank allows.", city->name,
+                                                 out, out == 1 ? "" : "s"));
+            }
+        }
         int cell = -1;
         if (std::string why = where(cell); !why.empty()) return answer(false, why);
         StructureItem piece;

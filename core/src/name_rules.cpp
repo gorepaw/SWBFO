@@ -167,4 +167,52 @@ std::string character_name_problem(std::string_view name) {
     return {};
 }
 
+bool offensive_text(std::string_view text) {
+    static const std::vector<std::string> any = decoded(any_rot13);
+    static const std::vector<std::string> word = decoded(word_rot13);
+    const auto hit = [](const std::string& p, std::string_view term, bool whole) {
+        const std::string sq = squeezed(p);
+        const bool squeezable = squeezed(std::string(term)) == term;
+        if (whole) return p == term || (squeezable && sq == term);
+        return p.find(term) != std::string::npos || (squeezable && sq.find(term) != std::string::npos);
+    };
+    // Word by word (split at spaces; a word's hyphens, apostrophes and other
+    // marks dropped, so "f-u-c-k" is one word), and the single letters spaced
+    // out in a row joined ("f u c k").
+    std::vector<std::string> tokens(1);
+    std::string spaced;
+    const auto end_token = [&]() {
+        if (tokens.back().empty()) return;
+        if (tokens.back().size() == 1) {
+            spaced += tokens.back();
+        } else if (!spaced.empty()) {
+            tokens.insert(tokens.end() - 1, spaced);
+            spaced.clear();
+        }
+        tokens.emplace_back();
+    };
+    for (const char c : text) {
+        if (c == ' ' || c == '\n' || c == '\t') {
+            end_token();
+        } else {
+            tokens.back() += c;
+        }
+    }
+    end_token();
+    if (!spaced.empty()) tokens.push_back(spaced);
+    for (const char one : {'i', 'l'}) {
+        for (const std::string& token : tokens) {
+            const std::string p = plain(token, one);
+            if (p.empty()) continue;
+            for (const std::string& t : any) {
+                if (hit(p, t, false)) return true;
+            }
+            for (const std::string& t : word) {
+                if (hit(p, t, true)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace swbfo::core

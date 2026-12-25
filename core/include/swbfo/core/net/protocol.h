@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 161;
+inline constexpr uint16_t protocol_version = 162;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1857,6 +1857,90 @@ struct VendorSync {
 };
 inline constexpr size_t max_vendor_stock = 100;
 
+// Client -> server: a City Quest Terminal in a player city (docs/HOUSING.md,
+// H12). Anyone: its city's quests (open), one taken (accept, `quest`), or a
+// bring step's items handed in (hand_in: every city quest of this city that
+// waits on them). A citizen: a quest written (post: its title, text, steps,
+// reward each time, times, the standing it asks for, and inventory items
+// escrowed, one to each completion) or one of theirs taken down (withdraw:
+// what's left comes back). Answered with CityQuestSync, the same serial.
+struct CityQuestStepWire {
+    uint8_t kind = 0;    // a CityQuestStepKind
+    std::string target;  // an item's id, a creature type's, a villager's name
+    std::string label;   // its name (the server's, in a sync)
+    uint16_t count = 1;
+    bool has_where = false;
+    Vec3 where;          // game space
+    float radius = 0;
+
+    friend bool operator==(const CityQuestStepWire&, const CityQuestStepWire&) = default;
+};
+struct CityQuestRequest {
+    enum Action : uint8_t { open = 0, post = 1, withdraw = 2, accept = 3, hand_in = 4 };
+    uint16_t serial = 0;
+    uint64_t structure = 0;
+    uint64_t piece = 0;
+    uint8_t action = open;
+    uint64_t quest = 0;
+    std::string title;
+    std::string text;
+    std::vector<CityQuestStepWire> steps;
+    int64_t credits = 0;
+    uint8_t times = 1;
+    uint8_t tier = 2;             // a RepTier (2: Neutral)
+    std::vector<uint64_t> items;  // inventory items' ids
+
+    friend bool operator==(const CityQuestRequest&, const CityQuestRequest&) = default;
+};
+struct CityQuestSync {
+    uint16_t serial = 0;
+    uint64_t structure = 0;
+    uint64_t piece = 0;
+    bool ok = false;
+    std::string message;
+    std::string city;           // its name
+    int32_t standing = 0;       // the asker's with it
+    bool citizen = false;       // the asker may write its quests
+    uint8_t mine_posted = 0;    // the asker's quests up (in all cities), and the most
+    uint8_t mine_limit = 0;
+    uint8_t city_posted = 0;    // this city's quests up, and the most its rank allows
+    uint8_t city_limit = 0;
+    uint8_t xp_left = 0;        // city quests that still pay experience today
+    struct Entry {
+        uint64_t id = 0;
+        std::string title;
+        std::string text;
+        std::string author;
+        int64_t credits = 0;
+        std::vector<ItemInstance> items;  // still escrowed, the next first
+        uint8_t times = 0;    // completions left
+        uint8_t open = 0;     // of those, not held by someone taking it
+        uint8_t tier = 2;     // the standing it asks for
+        int64_t expires = 0;  // unix seconds
+        bool mine = false;    // the asker wrote it
+        bool taken = false;   // the asker has it
+        bool done = false;    // the asker has done it (once each)
+        std::vector<CityQuestStepWire> steps;
+        friend bool operator==(const Entry&, const Entry&) = default;
+    };
+    std::vector<Entry> quests;
+    // For writing one (citizens only): the planet's creature types and the
+    // city's villagers.
+    struct Choice {
+        std::string id;
+        std::string name;
+        uint16_t level = 0;
+        Vec3 where;
+        friend bool operator==(const Choice&, const Choice&) = default;
+    };
+    std::vector<Choice> creatures;
+    std::vector<Choice> villagers;
+
+    friend bool operator==(const CityQuestSync&, const CityQuestSync&) = default;
+};
+inline constexpr size_t max_city_quest_list = 200;
+inline constexpr size_t max_city_quest_choices = 400;
+
 // Resources (docs/HOUSING.md, Part 3, H4). Client -> server every 10 s, and
 // sooner while its vault or presets name resources it hasn't been told of:
 // the planet's spawns when `active_rev` isn't the server's, and the named
@@ -2041,7 +2125,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest,
                              VendorRequest, VendorSync, GroupSync, GroupAck, GroupRequest, BugShotPart,
                              BugShotAck, PlayerReportSend, SiteShotSend, SocialSync, SocialAck,
-                             HubEditRequest, HubEditReply, HubPlaceMoved>;
+                             HubEditRequest, HubEditReply, HubPlaceMoved, CityQuestRequest, CityQuestSync>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

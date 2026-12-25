@@ -401,6 +401,16 @@ uint16_t GameClient::vendor_request(net::VendorRequest request) {
 
 std::optional<net::VendorSync> GameClient::take_vendor_sync() { return std::exchange(vendor_sync_, {}); }
 
+uint16_t GameClient::city_quest_request(net::CityQuestRequest request) {
+    if (status_ != Status::connected) return 0;
+    if (++city_quest_serial_ == 0) ++city_quest_serial_;
+    request.serial = city_quest_serial_;
+    link_.send(config_.server, net::encode(request));
+    return city_quest_serial_;
+}
+
+std::optional<net::CityQuestSync> GameClient::take_city_quest_sync() { return std::exchange(city_quest_sync_, {}); }
+
 void GameClient::request_decor(double now) {
     // Structures gone: their decor forgotten.
     for (auto it = decor_.begin(); it != decor_.end();) {
@@ -1089,6 +1099,10 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
     }
     if (auto* sync = std::get_if<net::VendorSync>(&message)) {
         if (sync->serial == vendor_serial_) vendor_sync_ = std::move(*sync);
+        return;
+    }
+    if (auto* sync = std::get_if<net::CityQuestSync>(&message)) {
+        if (sync->serial == city_quest_serial_) city_quest_sync_ = std::move(*sync);
         return;
     }
     if (const auto* sync = std::get_if<net::StructureSync>(&message)) {

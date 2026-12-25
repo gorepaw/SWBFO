@@ -1753,6 +1753,20 @@ void Hub::add_people() {
         population_ = std::make_unique<WorldPopulation>(server_, world_, streets_.get(), *config_.spawns,
                                                         server_.catalog(), look_map);
         population_->spawn_all();
+        {
+            // The creatures a player city's quest may send hunters after (H12):
+            // the kinds whose lairs stand here, by name.
+            std::vector<net::CityQuestSync::Choice> hunted;
+            for (const CreatureArchetype& c : config_.spawns->creatures) {
+                const bool here = std::any_of(config_.spawns->lairs.begin(), config_.spawns->lairs.end(),
+                                              [&](const LairSpawn& l) { return l.type_id == c.id; });
+                if (here) hunted.push_back({c.id, c.name, uint16_t(std::clamp(c.level, 0, 65535)), {}});
+            }
+            std::sort(hunted.begin(), hunted.end(), [](const auto& a, const auto& b) {
+                return a.level != b.level ? a.level < b.level : a.name < b.name;
+            });
+            server_.set_city_quest_creatures(std::move(hunted));
+        }
         for (EncounterConfig e : config_.spawns->encounters) {
             for (EncounterWard& w : e.wards) {
                 if (const auto it = look_map.find(w.def.template_path); it != look_map.end()) w.def.look = it->second;

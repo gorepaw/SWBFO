@@ -1562,6 +1562,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (!client->bot) handle_container_request(*client, *container);
     } else if (const auto* vendor = std::get_if<net::VendorRequest>(&message)) {
         if (!client->bot) handle_vendor_request(*client, *vendor);  // H9
+    } else if (const auto* city_quest = std::get_if<net::CityQuestRequest>(&message)) {
+        if (!client->bot) handle_city_quest_request(*client, *city_quest);  // H12
     } else if (const auto* resources = std::get_if<net::ResourceRequest>(&message)) {
         if (!client->bot) handle_resource_request(*client, *resources);
     } else if (const auto* targeting = std::get_if<net::TargetRequest>(&message)) {

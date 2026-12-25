@@ -341,6 +341,9 @@ public:
     // A vendor (VendorRequest, H9), likewise.
     uint16_t vendor_request(net::VendorRequest request);
     std::optional<net::VendorSync> take_vendor_sync();
+    // A City Quest Terminal (CityQuestRequest, H12), likewise.
+    uint16_t city_quest_request(net::CityQuestRequest request);
+    std::optional<net::CityQuestSync> take_city_quest_sync();
     // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
@@ -579,6 +582,8 @@ private:
     std::optional<net::ContainerSync> container_sync_;
     uint16_t vendor_serial_ = 0;
     std::optional<net::VendorSync> vendor_sync_;
+    uint16_t city_quest_serial_ = 0;
+    std::optional<net::CityQuestSync> city_quest_sync_;
     // Asks for the decor of structures in range that we haven't, or whose rev moved.
     void request_decor(double now);
     std::vector<ResourceDef> planet_resources_;

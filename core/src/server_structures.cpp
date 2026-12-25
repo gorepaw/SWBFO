@@ -837,6 +837,7 @@ void GameServer::sweep_structures(int64_t now) {
     }
     for (const auto& [id, why] : pack) pack_up(id, why);
     accrue_vendors(now);  // H9
+    sweep_city_quests(now);  // H12 (the board's server, once a minute)
     update_cities(now);
     if (changed) {
         ++structures_rev_;
@@ -858,6 +859,15 @@ void GameServer::structure_login(Client& client) {
                                                    "while you were away.",
                                                    owed));
         }
+        // H12: what came back to them of their city quests while they were away.
+        if (const int64_t back = std::atoll(store_->get_extra(client.character, "city_quest_refund").c_str()); back > 0) {
+            client.credits += back;
+            store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
+                                   int(client.loadout));
+            store_->set_extra(client.character, "city_quest_refund", "");
+            chat_->notice(client.name, std::format("{} credits back from your city quests while you were away.", back));
+        }
+        tidy_city_quests(client);  // (quests taken down while they were away)
         // H9: what their vendors sold while they were away (or on another planet).
         if (const int64_t sold = std::atoll(store_->get_extra(client.character, "vendor_sales").c_str()); sold > 0) {
             client.credits += sold;

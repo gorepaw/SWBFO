@@ -36,6 +36,7 @@ A GM:
   - It moves anyone's structure (`/move`, or the terminal's Move).
   - It's every structure's admin at its terminal, with **GM: Pack up**.
 - **Sits as the Galactic Senate** (docs/HOUSING.md, H11): `/appeals` lists the open appeals to evict a villager, `/appeals <id>` reads one (its reason and argument), and `/judge <id> just` evicts the villager free or `/judge <id> <credits>` sets what the owner pays to evict them. Every GM online hears of a new appeal. Anyone else is told there's no such command.
+- **Takes down any city quest** (docs/HOUSING.md, H12): at one of its city's City Quest Terminals, Take down works on anyone's quest (an offensive one the filter missed). What's left of its reward goes back to its author, as when they take it down.
 
 These powers apply out in the world only. Match servers don't load the character, so a GM plays a battle like anyone else.
 

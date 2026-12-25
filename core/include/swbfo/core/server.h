@@ -22,6 +22,7 @@
 #include "swbfo/core/bot_seat.h"
 #include "swbfo/core/chat.h"
 #include "swbfo/core/city_battle.h"
+#include "swbfo/core/city_quests.h"
 #include "swbfo/core/city_ships.h"
 #include "swbfo/core/socials.h"
 #include "swbfo/core/combat.h"
@@ -619,6 +620,11 @@ public:
     // A hub's quests: its quest book (outliving the server), the people who
     // give quests or take part in them, and its mission terminals, told to
     // clients as they join. Characters' journals are saved with them.
+    // Player-made city quests (docs/HOUSING.md, H12): the creature types a
+    // kill step may name here (the hub's: those with lairs on the planet).
+    void set_city_quest_creatures(std::vector<net::CityQuestSync::Choice> creatures) {
+        city_quest_creatures_ = std::move(creatures);
+    }
     void set_quests(const QuestBook* book, std::vector<net::QuestNpc> npcs,
                     std::vector<net::MissionTerminal> terminals);
     // Standing with a guild faction each space battle fought from here earns
@@ -1575,6 +1581,7 @@ private:
         std::optional<net::DecorReply> decor_reply;
         std::optional<net::ContainerSync> container_reply;
         std::optional<net::VendorSync> vendor_reply;  // (H9) likewise
+        std::optional<net::CityQuestSync> city_quest_reply;  // (H12) likewise
         double resources_asked = -1.0;  // its last ResourceRequest answered (server time)
         std::shared_ptr<BotSeat> seat;      // its seat, once it sat down (bot_seats)
         uint32_t seat_serial = 0;           // the seat's input_serial as of the last tick
@@ -2399,7 +2406,8 @@ private:
     std::string item_name(const std::string& def_id) const;
     int held_count(const Client& client, const std::string& def_id) const;
     void give_item(Client& client, const std::string& def_id, ItemGrade grade = ItemGrade::standard);
-    void take_items(Client& client, const std::string& def_id, int count);
+    // (What it took, as they were: a city quest's go to its author.)
+    std::vector<ItemInstance> take_items(Client& client, const std::string& def_id, int count);
     void save_economy(Client& client);
     // A faction mission's standing: faction points, `points` with the side
     // and half that off its enemy's (as a battle's rewards are), saved.
@@ -3038,6 +3046,36 @@ private:
     void save_senate_appeals(const std::vector<SenateAppeal>& appeals);
     void senate_command(Client& client, const ChatCommand& command);
     int64_t appeal_wait(const Client& client, const std::vector<SenateAppeal>& appeals) const;
+    // H12 (server_city_quests.cpp): player-made city quests. The galaxy's
+    // board is bazaar_home's (the store's extra 0 "city_quests"), loaded on
+    // first use; each quest's journal quest (city_quest_lookup, what the quest
+    // book's find gives for "mission:city:<n>"). A City Quest Terminal's
+    // request; a city quest done (from apply_quests: its escrow, standing
+    // with the city, capped experience, its author told); one dropped from a
+    // journal (its slot free again); the minute's sweep (quests past their
+    // days or whose city is gone taken down, what's left back to their
+    // authors); credits and items to a character wherever they are (offline:
+    // at their next login); journals rid of quests no longer up.
+    void handle_city_quest_request(Client& client, const net::CityQuestRequest& request);
+    std::vector<CityQuest>& city_quest_board();
+    void save_city_quest_board();
+    const QuestDef* city_quest_lookup(std::string_view id);
+    void finish_city_quest(Client& client, const QuestDef& def, std::vector<std::string>& notes);
+    void release_city_quest(uint64_t character, std::string_view quest_id);
+    void sweep_city_quests(int64_t now);
+    void close_city_quest(uint64_t number, const std::string& why);
+    void pay_anywhere(uint64_t character, int64_t credits, std::vector<ItemInstance> items, const std::string& why);
+    void tidy_city_quests(Client& client);
+    int city_quests_xp_paid_today(uint64_t character) const;
+    std::vector<CityQuest> city_quests_;
+    std::map<uint64_t, QuestDef> city_quest_defs_;
+    std::map<uint64_t, QuestDef> retired_city_quest_defs_;  // (kept to the next sweep: pointers to them may be held)
+    bool city_quests_loaded_ = false;
+    uint64_t next_city_quest_ = 1;
+    int64_t city_quests_swept_ = 0;
+    std::vector<net::CityQuestSync::Choice> city_quest_creatures_;
+    // (The quest book's look-up holds this weakly: a server gone, it answers nothing.)
+    std::shared_ptr<GameServer*> self_token_ = std::make_shared<GameServer*>(this);
     std::shared_ptr<const CityRules> city_rules_ = std::make_shared<CityRules>();
     std::vector<City> cities_;
     uint64_t next_city_id_ = 1;  // with no store

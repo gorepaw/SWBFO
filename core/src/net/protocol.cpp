@@ -80,6 +80,8 @@ enum class Type : uint8_t {
     hub_edit_request,
     hub_edit_reply,
     hub_place_moved,
+    city_quest_request,
+    city_quest_sync,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -94,6 +96,18 @@ Vec3 get_vec3(ByteReader& in) {
     v.y = in.get<double>();
     v.z = in.get<double>();
     return v;
+}
+
+CityQuestStepWire get_city_step(ByteReader& in) {
+    CityQuestStepWire st;
+    st.kind = in.get<uint8_t>();
+    st.target = in.get_string();
+    st.label = in.get_string();
+    st.count = in.get<uint16_t>();
+    st.has_where = in.get<uint8_t>() != 0;
+    st.where = get_vec3(in);
+    st.radius = in.get<float>();
+    return st;
 }
 
 void put_quest(ByteWriter& out, const QuestInfo& q) {
@@ -2496,6 +2510,91 @@ struct Encoder {
         out.put(m.entity);
         put_vec3(out, m.position);
     }
+    void put_city_step(const CityQuestStepWire& st) {
+        out.put(st.kind);
+        out.put_string(st.target);
+        out.put_string(st.label);
+        out.put(st.count);
+        out.put(uint8_t(st.has_where));
+        put_vec3(out, st.where);
+        out.put(st.radius);
+    }
+    void operator()(const CityQuestRequest& m) {
+        out.put(uint8_t(Type::city_quest_request));
+        out.put(m.serial);
+        out.put(m.structure);
+        out.put(m.piece);
+        out.put(m.action);
+        out.put(m.quest);
+        out.put_string(m.title);
+        out.put_string(m.text);
+        const size_t steps = std::min<size_t>(m.steps.size(), 8);
+        out.put(uint8_t(steps));
+        for (size_t i = 0; i < steps; ++i) put_city_step(m.steps[i]);
+        out.put(m.credits);
+        out.put(m.times);
+        out.put(m.tier);
+        const size_t items = std::min<size_t>(m.items.size(), 32);
+        out.put(uint8_t(items));
+        for (size_t i = 0; i < items; ++i) out.put(m.items[i]);
+    }
+    void operator()(const CityQuestSync& m) {
+        out.put(uint8_t(Type::city_quest_sync));
+        out.put(m.serial);
+        out.put(m.structure);
+        out.put(m.piece);
+        out.put(uint8_t(m.ok));
+        out.put_string(m.message);
+        out.put_string(m.city);
+        out.put(m.standing);
+        out.put(uint8_t(m.citizen));
+        out.put(m.mine_posted);
+        out.put(m.mine_limit);
+        out.put(m.city_posted);
+        out.put(m.city_limit);
+        out.put(m.xp_left);
+        const size_t count = std::min(m.quests.size(), max_city_quest_list);
+        out.put(uint16_t(count));
+        for (size_t i = 0; i < count; ++i) {
+            const CityQuestSync::Entry& e = m.quests[i];
+            out.put(e.id);
+            out.put_string(e.title);
+            out.put_string(e.text);
+            out.put_string(e.author);
+            out.put(e.credits);
+            const size_t items = std::min<size_t>(e.items.size(), 32);
+            out.put(uint8_t(items));
+            for (size_t k = 0; k < items; ++k) {
+                const ItemInstance& inst = e.items[k];
+                out.put(inst.id);
+                out.put_string(inst.def_id);
+                out.put(uint8_t(inst.grade));
+                out.put(uint8_t(clamp_mark(inst.mark)));
+                out.put(uint16_t(std::clamp(inst.quantity, 1, 65535)));
+                out.put_string(inst.custom_name);
+                out.put_string(inst.color_json);
+            }
+            out.put(e.times);
+            out.put(e.open);
+            out.put(e.tier);
+            out.put(e.expires);
+            out.put(uint8_t(uint8_t(e.mine) | (uint8_t(e.taken) << 1) | (uint8_t(e.done) << 2)));
+            const size_t steps = std::min<size_t>(e.steps.size(), 8);
+            out.put(uint8_t(steps));
+            for (size_t k = 0; k < steps; ++k) put_city_step(e.steps[k]);
+        }
+        for (const std::vector<CityQuestSync::Choice>* list : {&m.creatures, &m.villagers}) {
+            const size_t n = std::min(list->size(), max_city_quest_choices);
+            out.put(uint16_t(n));
+            for (size_t i = 0; i < n; ++i) {
+                const CityQuestSync::Choice& c = (*list)[i];
+                out.put_string(c.id);
+                out.put_string(c.name);
+                out.put(c.level);
+                put_vec3(out, c.where);
+            }
+        }
+    }
     void operator()(const StructurePlaceReply& m) {
         out.put(uint8_t(Type::structure_place_reply));
         out.put(m.serial);
@@ -4431,6 +4530,93 @@ Message decode(std::span<const uint8_t> packet) {
         m.entity = in.get<uint32_t>();
         m.position = get_vec3(in);
         message = m;
+        break;
+    }
+    case Type::city_quest_request: {
+        CityQuestRequest m;
+        m.serial = in.get<uint16_t>();
+        m.structure = in.get<uint64_t>();
+        m.piece = in.get<uint64_t>();
+        m.action = in.get<uint8_t>();
+        if (m.action > CityQuestRequest::hand_in) throw PacketError("bad city quest action");
+        m.quest = in.get<uint64_t>();
+        m.title = in.get_string();
+        m.text = in.get_string();
+        const size_t steps = in.get<uint8_t>();
+        if (steps > 8) throw PacketError("too many city quest steps");
+        for (size_t i = 0; i < steps; ++i) m.steps.push_back(get_city_step(in));
+        m.credits = in.get<int64_t>();
+        m.times = in.get<uint8_t>();
+        m.tier = in.get<uint8_t>();
+        const size_t items = in.get<uint8_t>();
+        if (items > 32) throw PacketError("too many city quest items");
+        for (size_t i = 0; i < items; ++i) m.items.push_back(in.get<uint64_t>());
+        message = std::move(m);
+        break;
+    }
+    case Type::city_quest_sync: {
+        CityQuestSync m;
+        m.serial = in.get<uint16_t>();
+        m.structure = in.get<uint64_t>();
+        m.piece = in.get<uint64_t>();
+        m.ok = in.get<uint8_t>() != 0;
+        m.message = in.get_string();
+        m.city = in.get_string();
+        m.standing = in.get<int32_t>();
+        m.citizen = in.get<uint8_t>() != 0;
+        m.mine_posted = in.get<uint8_t>();
+        m.mine_limit = in.get<uint8_t>();
+        m.city_posted = in.get<uint8_t>();
+        m.city_limit = in.get<uint8_t>();
+        m.xp_left = in.get<uint8_t>();
+        const size_t count = in.get<uint16_t>();
+        if (count > max_city_quest_list) throw PacketError("too many city quests");
+        for (size_t i = 0; i < count; ++i) {
+            CityQuestSync::Entry e;
+            e.id = in.get<uint64_t>();
+            e.title = in.get_string();
+            e.text = in.get_string();
+            e.author = in.get_string();
+            e.credits = in.get<int64_t>();
+            const size_t items = in.get<uint8_t>();
+            if (items > 32) throw PacketError("too many city quest items");
+            for (size_t k = 0; k < items; ++k) {
+                ItemInstance inst;
+                inst.id = in.get<uint64_t>();
+                inst.def_id = in.get_string();
+                inst.grade = clamp_grade(in.get<uint8_t>());
+                inst.mark = clamp_mark(in.get<uint8_t>());
+                inst.quantity = std::max<int>(1, in.get<uint16_t>());
+                inst.custom_name = in.get_string();
+                inst.color_json = in.get_string();
+                e.items.push_back(std::move(inst));
+            }
+            e.times = in.get<uint8_t>();
+            e.open = in.get<uint8_t>();
+            e.tier = in.get<uint8_t>();
+            e.expires = in.get<int64_t>();
+            const uint8_t flags = in.get<uint8_t>();
+            e.mine = (flags & 1) != 0;
+            e.taken = (flags & 2) != 0;
+            e.done = (flags & 4) != 0;
+            const size_t steps = in.get<uint8_t>();
+            if (steps > 8) throw PacketError("too many city quest steps");
+            for (size_t k = 0; k < steps; ++k) e.steps.push_back(get_city_step(in));
+            m.quests.push_back(std::move(e));
+        }
+        for (std::vector<CityQuestSync::Choice>* list : {&m.creatures, &m.villagers}) {
+            const size_t n = in.get<uint16_t>();
+            if (n > max_city_quest_choices) throw PacketError("too many city quest choices");
+            for (size_t i = 0; i < n; ++i) {
+                CityQuestSync::Choice c;
+                c.id = in.get_string();
+                c.name = in.get_string();
+                c.level = in.get<uint16_t>();
+                c.where = get_vec3(in);
+                list->push_back(std::move(c));
+            }
+        }
+        message = std::move(m);
         break;
     }
     case Type::group_request: {

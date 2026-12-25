@@ -139,6 +139,15 @@ std::vector<std::string> GameServer::reward_standing_lines(const QuestReward& re
 void GameServer::set_quests(const QuestBook* book, std::vector<net::QuestNpc> npcs,
                             std::vector<net::MissionTerminal> terminals) {
     quest_book_ = book;
+    // Its city quests (H12) from this galaxy's board.
+    if (book != nullptr) {
+        book->bind_city_quests(
+            [token = std::weak_ptr<GameServer*>(self_token_)](std::string_view id) -> const QuestDef* {
+                const std::shared_ptr<GameServer*> server = token.lock();
+                return server ? (*server)->city_quest_lookup(id) : nullptr;
+            },
+            self_token_.get());
+    }
     quest_npcs_ = std::move(npcs);
     mission_terminals_ = std::move(terminals);
     for (Client& client : clients_) {
@@ -181,7 +190,7 @@ void GameServer::give_item(Client& client, const std::string& def_id, ItemGrade 
     client.last_sync_tick = 0;
 }
 
-void GameServer::take_items(Client& client, const std::string& def_id, int count) {
+std::vector<ItemInstance> GameServer::take_items(Client& client, const std::string& def_id, int count) {
     // The worst first: a delivery hands over what's worth least.
     std::vector<ItemInstance> matching;
     for (const ItemInstance& item : client.items) {
@@ -190,8 +199,10 @@ void GameServer::take_items(Client& client, const std::string& def_id, int count
     std::sort(matching.begin(), matching.end(),
               [](const ItemInstance& a, const ItemInstance& b) { return a.grade < b.grade; });
     bool loadouts = false;
+    std::vector<ItemInstance> taken;
     for (int i = 0; i < count && i < int(matching.size()); ++i) {
         const uint64_t id = matching[size_t(i)].id;
+        taken.push_back(matching[size_t(i)]);
         if (store_ != nullptr && client.character != 0) {
             store_->remove_item(id);
         }
@@ -208,6 +219,7 @@ void GameServer::take_items(Client& client, const std::string& def_id, int count
     }
     ++client.inventory_rev;
     client.last_sync_tick = 0;
+    return taken;
 }
 
 void GameServer::save_economy(Client& client) {
@@ -290,6 +302,12 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         for (const std::string& id : effects.completed) {
             const QuestDef* def = quest_book_->find(id);
             if (def == nullptr) continue;
+            // A player's city quest (H12): paid from its escrow, its own way.
+            if (city_quest_number(def->id) != 0) {
+                finish_city_quest(client, *def, notes);
+                inventory = true;
+                continue;
+            }
             if (!def->slot_of.empty()) {
                 // A collection's slot: its pieces go into it (they're taken), and how far it is.
                 for (const QuestStep& step : def->steps) {
@@ -1200,6 +1218,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         }
         const QuestDef* def = quest_book_->find(request.quest_id);
         QuestEffects effects = quest_book_->abandon(client.quests, request.quest_id);
+        if (effects.changed) release_city_quest(client.character, request.quest_id);  // (H12: its slot free again)
         if (def != nullptr && effects.changed) {
             for (const QuestStep& step : def->steps) {
                 const ItemDef* item = config_.catalog ? config_.catalog->find(step.target) : nullptr;

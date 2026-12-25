@@ -16,4 +16,9 @@ inline constexpr size_t character_name_max = 20;
 // letters and digits standing in for letters ("F u-u-c k", "5h1t").
 std::string character_name_problem(std::string_view name);
 
+// Whether free text (a player-made quest's title and words: docs/HOUSING.md,
+// H12) holds an offensive word, caught as names' are (digits for letters,
+// repeated letters, marks inside a word, single letters spaced out).
+bool offensive_text(std::string_view text);
+
 } // namespace swbfo::core

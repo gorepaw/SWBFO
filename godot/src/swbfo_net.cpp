@@ -1855,6 +1855,123 @@ godot::Dictionary SwbfoClient::take_vendor_sync() {
     return d;
 }
 
+int64_t SwbfoClient::city_quest_request(const godot::Dictionary& request) {
+    if (!client()) return 0;
+    core::net::CityQuestRequest r;
+    r.structure = uint64_t(int64_t(request.get("structure", 0)));
+    r.piece = uint64_t(int64_t(request.get("piece", 0)));
+    r.action = uint8_t(std::clamp<int64_t>(int64_t(request.get("action", 0)), 0, 255));
+    r.quest = uint64_t(int64_t(request.get("quest", 0)));
+    r.title = godot::String(request.get("title", "")).utf8().get_data();
+    r.text = godot::String(request.get("text", "")).utf8().get_data();
+    const godot::Array steps = request.get("steps", godot::Array());
+    for (int64_t i = 0; i < steps.size() && i < 8; ++i) {
+        const godot::Dictionary s = steps[i];
+        core::net::CityQuestStepWire w;
+        w.kind = uint8_t(std::clamp<int64_t>(int64_t(s.get("kind", 0)), 0, 255));
+        w.target = godot::String(s.get("target", "")).utf8().get_data();
+        w.label = godot::String(s.get("label", "")).utf8().get_data();
+        w.count = uint16_t(std::clamp<int64_t>(int64_t(s.get("count", 1)), 1, 65535));
+        if (s.has("where")) {
+            const godot::Vector3 at = s["where"];
+            w.has_where = true;
+            w.where = {double(at.x), double(at.y), double(at.z)};
+        }
+        w.radius = float(double(s.get("radius", 0.0)));
+        r.steps.push_back(std::move(w));
+    }
+    r.credits = std::max<int64_t>(0, int64_t(request.get("credits", 0)));
+    r.times = uint8_t(std::clamp<int64_t>(int64_t(request.get("times", 1)), 0, 255));
+    r.tier = uint8_t(std::clamp<int64_t>(int64_t(request.get("tier", 2)), 0, 255));
+    const godot::Array items = request.get("items", godot::Array());
+    for (int64_t i = 0; i < items.size() && i < 32; ++i) r.items.push_back(uint64_t(int64_t(items[i])));
+    return client()->city_quest_request(std::move(r));
+}
+
+godot::Dictionary SwbfoClient::take_city_quest_sync() {
+    godot::Dictionary d;
+    if (!client()) return d;
+    const auto sync = client()->take_city_quest_sync();
+    if (!sync) return d;
+    const auto str = [](const std::string& s) { return godot::String::utf8(s.c_str()); };
+    const auto steps_of = [&](const std::vector<core::net::CityQuestStepWire>& steps) {
+        godot::Array out;
+        for (const core::net::CityQuestStepWire& w : steps) {
+            godot::Dictionary e;
+            e["kind"] = int64_t(w.kind);
+            e["target"] = str(w.target);
+            e["label"] = str(w.label);
+            e["count"] = int64_t(w.count);
+            if (w.has_where) e["where"] = godot::Vector3(w.where.x, w.where.y, w.where.z);
+            e["radius"] = double(w.radius);
+            out.append(e);
+        }
+        return out;
+    };
+    d["serial"] = int64_t(sync->serial);
+    d["structure"] = int64_t(sync->structure);
+    d["piece"] = int64_t(sync->piece);
+    d["ok"] = sync->ok;
+    d["message"] = str(sync->message);
+    d["city"] = str(sync->city);
+    d["standing"] = int64_t(sync->standing);
+    d["citizen"] = sync->citizen;
+    d["mine_posted"] = int64_t(sync->mine_posted);
+    d["mine_limit"] = int64_t(sync->mine_limit);
+    d["city_posted"] = int64_t(sync->city_posted);
+    d["city_limit"] = int64_t(sync->city_limit);
+    d["xp_left"] = int64_t(sync->xp_left);
+    godot::Array quests;
+    for (const core::net::CityQuestSync::Entry& q : sync->quests) {
+        godot::Dictionary e;
+        e["id"] = int64_t(q.id);
+        e["title"] = str(q.title);
+        e["text"] = str(q.text);
+        e["author"] = str(q.author);
+        e["credits"] = int64_t(q.credits);
+        godot::Array items;
+        for (const core::ItemInstance& inst : q.items) {
+            godot::Dictionary i;
+            i["id"] = int64_t(inst.id);
+            i["def_id"] = str(inst.def_id);
+            i["grade"] = int64_t(inst.grade);
+            i["mark"] = int64_t(inst.mark);
+            i["quantity"] = int64_t(inst.quantity);
+            i["custom_name"] = str(inst.custom_name);
+            items.append(i);
+        }
+        e["items"] = items;
+        e["times"] = int64_t(q.times);
+        e["open"] = int64_t(q.open);
+        e["tier"] = int64_t(q.tier);
+        e["expires"] = int64_t(q.expires);
+        e["mine"] = q.mine;
+        e["taken"] = q.taken;
+        e["done"] = q.done;
+        e["steps"] = steps_of(q.steps);
+        quests.append(e);
+    }
+    d["quests"] = quests;
+    godot::Array creatures;
+    for (const core::net::CityQuestSync::Choice& c : sync->creatures) {
+        godot::Dictionary e;
+        e["id"] = str(c.id);
+        e["name"] = str(c.name);
+        e["level"] = int64_t(c.level);
+        creatures.append(e);
+    }
+    d["creatures"] = creatures;
+    godot::Array villagers;
+    for (const core::net::CityQuestSync::Choice& c : sync->villagers) {
+        godot::Dictionary e;
+        e["name"] = str(c.name);
+        e["where"] = godot::Vector3(c.where.x, c.where.y, c.where.z);
+        villagers.append(e);
+    }
+    d["villagers"] = villagers;
+    return d;
+}
+
 godot::Array SwbfoClient::get_terrain_patches() const {
     godot::Array out;
     for (const core::TerrainPatch& p : ground_.patches()) {
@@ -4246,6 +4363,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("vendor_request", "structure", "piece", "action", "item", "amount", "text"),
                          &SwbfoClient::vendor_request);
     ClassDB::bind_method(D_METHOD("take_vendor_sync"), &SwbfoClient::take_vendor_sync);
+    ClassDB::bind_method(D_METHOD("city_quest_request", "request"), &SwbfoClient::city_quest_request);
+    ClassDB::bind_method(D_METHOD("take_city_quest_sync"), &SwbfoClient::take_city_quest_sync);
     ClassDB::bind_method(D_METHOD("get_terrain_patches"), &SwbfoClient::get_terrain_patches);
     ClassDB::bind_method(D_METHOD("get_bank"), &SwbfoClient::get_bank);
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);

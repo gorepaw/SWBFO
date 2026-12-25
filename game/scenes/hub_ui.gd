@@ -38,6 +38,7 @@ const StructureScreen = preload("res://ui/structure_screen.gd")
 const InstallationPanel = preload("res://ui/installation_panel.gd")
 const ContainerScreen = preload("res://ui/container_screen.gd")
 const VendorStallScreen = preload("res://ui/vendor_stall_screen.gd")
+const CityQuestScreen = preload("res://ui/city_quest_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const OverheadStack = preload("res://rendering/overhead_stack.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
@@ -166,6 +167,7 @@ var _travel_screen: TravelScreen
 var _structure_screen: StructureScreen  # a player structure's terminal (docs/HOUSING.md)
 var _container_screen: ContainerScreen  # a storage container placed in a structure
 var _stall_screen: VendorStallScreen  # a player's vendor placed in a structure (H9)
+var _city_quest_screen: CityQuestScreen  # a City Quest Terminal in a player city (H12)
 var _own_waypoint := {}  # a waypoint set from the bazaar's search (H9): {position, name}
 var _structure_door := Vector3.INF      # where its terminal was opened (walk off: it closes)
 var _professions: Array = []       # the professions' defs (set_professions), for the trainers
@@ -498,6 +500,11 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_stall_screen.visible = false
 	_stall_screen.closed.connect(close_all_screens)
 	layer.add_child(_stall_screen)
+	_city_quest_screen = CityQuestScreen.new(art)
+	_city_quest_screen.visible = false
+	_city_quest_screen.closed.connect(close_all_screens)
+	_city_quest_screen.waypoint_requested.connect(set_waypoint)
+	layer.add_child(_city_quest_screen)
 
 	if world_root != null:
 		_scanner = MultiScanner3D.new()
@@ -548,6 +555,8 @@ func set_catalog(catalog: Array, store: Object, species: String, gender: String,
 		_container_screen.catalog = catalog
 	if _stall_screen != null:
 		_stall_screen.catalog = catalog
+	if _city_quest_screen != null:
+		_city_quest_screen.catalog = catalog
 	if _loot_screen != null:
 		_loot_screen.catalog = catalog
 		_loot_screen.store = store
@@ -701,6 +710,7 @@ func is_any_screen_open() -> bool:
 			or (_travel_screen != null and _travel_screen.visible) \
 			or (_structure_screen != null and _structure_screen.visible) \
 			or (_container_screen != null and _container_screen.visible) 			or (_stall_screen != null and _stall_screen.visible) \
+			or (_city_quest_screen != null and _city_quest_screen.visible) \
 			or (_map_screen != null and _map_screen.visible)
 
 
@@ -723,7 +733,7 @@ func try_open_terminal(client: Object) -> bool:
 # the ride is the answer).
 static func _interact_cue(picks: Dictionary, aimed: String, opened: bool) -> StringName:
 	match aimed:
-		"recruiter", "terminal", "wb":
+		"recruiter", "terminal", "wb", "cityquest":
 			return &"terminal"
 		"qm", "vendor", "stall":
 			return &"shop"
@@ -895,6 +905,12 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 	var stall: Dictionary = picks["stall"] if aimed == "stall" else {}
 	if _stall_screen != null and not stall.is_empty():
 		_stall_screen.open_vendor(client, int(stall["structure"]), int(stall["piece"]), str(stall["name"]))
+		return true
+	var city_quests: Dictionary = picks.get("cityquest", {}) if aimed == "cityquest" else {}
+	if _city_quest_screen != null and not city_quests.is_empty():
+		_city_quest_screen.waypoint = _own_waypoint.duplicate()
+		_city_quest_screen.open_terminal(client, int(city_quests["structure"]), int(city_quests["piece"]),
+				str(city_quests["name"]))
 		return true
 	var wb: Dictionary = picks["wb"] if aimed == "wb" else {}
 	if _workbench_screen != null and not wb.is_empty():
@@ -1490,6 +1506,8 @@ func _hide_all_screens() -> bool:
 		_container_screen.close_screen()
 	if _stall_screen != null and _stall_screen.visible:
 		_stall_screen.close_screen()
+	if _city_quest_screen != null and _city_quest_screen.visible:
+		_city_quest_screen.close_screen()
 	_offer_serial = -1
 	return was_open
 
@@ -1572,7 +1590,8 @@ func _interact_picks(client: Object) -> Dictionary:
 			"recruiter": at_recruiter(client), "qm": at_quartermaster(client), "service": at_service(client),
 			"vendor": at_vendor(client), "wb": at_workbench(client), "npc": at_quest_npc(client),
 			"terminal": at_mission_terminal(client), "corpse": at_lootable_corpse(client),
-			"container": at_container(client), "stall": at_player_vendor(client)}
+			"container": at_container(client), "stall": at_player_vendor(client),
+			"cityquest": at_city_quest_terminal(client)}
 	# A city battle's town has put its terminals and people away (war_zone):
 	# none of them answers until it's over (players' own buildings still do).
 	for kind: String in ["recruiter", "qm", "service", "vendor", "wb", "npc", "terminal"]:
@@ -1906,6 +1925,30 @@ func at_player_vendor(client: Object) -> Dictionary:
 				var name := str(piece.get("name", ""))
 				best = {"position": at, "structure": int(s["structure"]), "piece": int(piece["id"]),
 						"name": name if name != "" else str(def.get("name", "Vendor"))}
+	return best
+
+
+# A City Quest Terminal placed in a player city's building (H12), in reach:
+# the one aimed at ({position, structure, piece, name}; {} if none).
+func at_city_quest_terminal(client: Object) -> Dictionary:
+	if client == null or not client.is_spawned() or not client.has_method("get_decor"):
+		return {}
+	var position: Vector3 = client.get_presented()["position"]
+	var best := {}
+	var best_cost := INF
+	for s: Dictionary in ClientLists.of(client, &"get_decor"):
+		for piece: Dictionary in s["pieces"]:
+			var def := _item_def(str(piece["def_id"]))
+			if str(def.get("terminal", "")) != "city_quests":
+				continue
+			var at: Vector3 = piece["position"]
+			if Vector2(position.x - at.x, position.z - at.z).length() > STALL_REACH or absf(position.y - at.y) > 2.5:
+				continue
+			var cost := _aim_cost(client, at)
+			if cost < best_cost:
+				best_cost = cost
+				best = {"position": at, "structure": int(s["structure"]), "piece": int(piece["id"]),
+						"name": str(def.get("name", "City Quest Terminal"))}
 	return best
 
 
@@ -3570,6 +3613,9 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		_container_screen.step(client, delta)
 	if _stall_screen != null and _stall_screen.visible:
 		_stall_screen.step(client, delta)
+	if _city_quest_screen != null and _city_quest_screen.visible:
+		_city_quest_screen.waypoint = _own_waypoint
+		_city_quest_screen.step(client, delta)
 	if _structure_screen != null and _structure_screen.visible:
 		_structure_screen.step(client, delta)
 		var own: Vector3 = client.get_presented()["position"]
@@ -3653,6 +3699,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var wb: Dictionary = _unless_war(at_workbench(client)) if reach else {}
 	var box: Dictionary = at_container(client) if reach else {}
 	var stall: Dictionary = at_player_vendor(client) if reach else {}
+	var city_quests: Dictionary = at_city_quest_terminal(client) if reach else {}
 	var corpse: Dictionary = at_lootable_corpse(client) if reach else {}
 	var quest_npc: Dictionary = _unless_war(at_quest_npc(client)) if reach else {}
 	var mission_terminal: Dictionary = _unless_war(at_mission_terminal(client)) if reach else {}
@@ -3709,7 +3756,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	# The prompt is for what the interact key would use: the one aimed at.
 	var aimed := _aim_pick(client, {"quest_object": quest_object, "apply": apply, "lift": lift,
 			"recruiter": terminal, "qm": qm, "service": service, "vendor": vendor, "wb": wb, "npc": quest_npc,
-			"terminal": mission_terminal, "corpse": corpse, "container": box, "stall": stall}) if reach else ""
+			"terminal": mission_terminal, "corpse": corpse, "container": box, "stall": stall,
+			"cityquest": city_quests}) if reach else ""
 	if aimed != "quest_object": quest_object = {}
 	if aimed != "apply": apply = {}
 	if aimed != "lift": lift = {}
@@ -3720,6 +3768,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if aimed != "wb": wb = {}
 	if aimed != "container": box = {}
 	if aimed != "stall": stall = {}
+	if aimed != "cityquest": city_quests = {}
 	if aimed != "npc": quest_npc = {}
 	if aimed != "terminal": mission_terminal = {}
 	if aimed != "corpse": corpse = {}
@@ -3749,6 +3798,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		tip = "Press %s to open %s" % [_key_name("interact"), box["name"]]
 	elif not stall.is_empty():
 		tip = "Press %s to shop at %s" % [_key_name("interact"), stall["name"]]
+	elif not city_quests.is_empty():
+		tip = "Press %s to use the %s" % [_key_name("interact"), city_quests["name"]]
 	elif not quest_npc.is_empty():
 		tip = "Press %s to talk to %s" % [_key_name("interact"), quest_npc["name"]]
 	elif not mission_terminal.is_empty():

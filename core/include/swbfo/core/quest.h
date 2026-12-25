@@ -504,6 +504,13 @@ public:
     // A quest, or a mission by its id; nullptr if there's none. Another
     // planet's (add_elsewhere) after this book's own.
     const QuestDef* find(std::string_view id) const;
+    // Player-made city quests (docs/HOUSING.md, H12): who answers find for
+    // "mission:city:<n>" ids (a game server, from its galaxy's board; the
+    // pointers it gives stay good until it unbinds or drops them from the
+    // journals). Bound by the server the book is set on; `owner` unbinds only its own.
+    using CityQuestLookup = std::function<const QuestDef*(std::string_view id)>;
+    void bind_city_quests(CityQuestLookup lookup, const void* owner) const;
+    void unbind_city_quests(const void* owner) const;
     const std::vector<QuestDef>& quests() const { return quests_; }
     // Names of the people who give quests here (local quests'), and who
     // offer chain quests again (regiver).
@@ -780,6 +787,8 @@ private:
     std::map<std::string, std::string> standing_names_;
     std::function<int64_t()> clock_;
     mutable std::map<std::string, QuestDef, std::less<>> missions_;  // built on demand
+    mutable CityQuestLookup city_quests_;          // bind_city_quests
+    mutable const void* city_quests_owner_ = nullptr;
     mutable std::map<std::string, Rehand, std::less<>> rehands_;     // built on demand (rehands)
     mutable bool rehands_built_ = false;
 };

@@ -383,6 +383,19 @@ public:
     int64_t vendor_request(int64_t structure, int64_t piece, int64_t action, int64_t item, int64_t amount,
                            const godot::String& text);
     godot::Dictionary take_vendor_sync();
+    // A City Quest Terminal (net::CityQuestRequest, H12): `request` {structure,
+    // piece, action (0 open, 1 post, 2 withdraw, 3 accept, 4 hand in), quest,
+    // and to post: title, text, steps [{kind, target, label, count, where
+    // (Vector3, if marked), radius}], credits, times, tier, items [inventory
+    // ids]}. Returns the serial; take_city_quest_sync gives the newest answer
+    // once: {serial, structure, piece, ok, message, city, standing, citizen,
+    // mine_posted, mine_limit, city_posted, city_limit, xp_left, quests: [{id,
+    // title, text, author, credits, items [{id, def_id, grade, mark, quantity,
+    // custom_name}], times, open, tier, expires, mine, taken, done, steps
+    // [{kind, target, label, count, where?, radius}]}], creatures [{id, name,
+    // level}], villagers [{name, where}]}, or {}.
+    int64_t city_quest_request(const godot::Dictionary& request);
+    godot::Dictionary take_city_quest_sync();
     // Their flattened ground, for SwbfoTerrain.set_patches: [{x, z, yaw,
     // min_x, min_z, max_x, max_z, feather, feather_kind, height}].
     godot::Array get_terrain_patches() const;

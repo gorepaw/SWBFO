@@ -783,6 +783,7 @@ void QuestBook::set_towns(std::vector<std::pair<std::string, Vec3>> towns) {
 }
 
 const QuestDef* QuestBook::find(std::string_view id) const {
+    if (id.starts_with("mission:city:")) return city_quests_ ? city_quests_(id) : nullptr;
     if (id.starts_with("mission:")) {
         return mission(id);
     }
@@ -805,6 +806,17 @@ QuestBook::Elsewhere QuestBook::elsewhere_of(const QuestBook& other, std::string
         out.emplace(copy.id, std::move(copy));
     }
     return out;
+}
+
+void QuestBook::bind_city_quests(CityQuestLookup lookup, const void* owner) const {
+    city_quests_ = std::move(lookup);
+    city_quests_owner_ = owner;
+}
+
+void QuestBook::unbind_city_quests(const void* owner) const {
+    if (city_quests_owner_ != owner) return;
+    city_quests_ = nullptr;
+    city_quests_owner_ = nullptr;
 }
 
 void QuestBook::add_elsewhere(std::shared_ptr<const Elsewhere> quests) {
