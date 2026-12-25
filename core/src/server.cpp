@@ -684,6 +684,7 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.hit_height = std::max(0.4, spec.hit_height);
     npc.hit_length = std::max(0.0, spec.hit_length);
     npc.hit_below = std::max(0.0, spec.hit_below);
+    npc.hit_lift = std::max(0.0, spec.hit_lift);
     npc.mitigation = std::clamp(spec.mitigation, 0.0, 0.9);
     npc.walk_speed = spec.walk_speed;
     npc.run_speed = spec.run_speed;
@@ -4238,14 +4239,15 @@ void GameServer::advance_bolts() {
                 // Where its shooter saw it (bug report 19).
                 const PoseSample seen = pose_at(npc.history, npc.state, double(tick_) - bolt.rewind);
                 // (A lair's den reaches under its middle, where a slope falls
-                // away under its rocks: bug reports 163, 164.)
-                const auto t = segment_hits_body(from, to, seen.position - Vec3{0, npc.hit_below, 0}, seen.yaw,
-                                                 npc.hit_radius, h + npc.hit_below, npc.hit_length);
+                // away under its rocks: bug reports 163, 164. A flier's body
+                // hovers over its feet: admin report 293.)
+                const auto t = segment_hits_body(from, to, seen.position + Vec3{0, npc.hit_lift - npc.hit_below, 0},
+                                                 seen.yaw, npc.hit_radius, h + npc.hit_below, npc.hit_length);
                 if (t && (!nearest || *t < *nearest)) {
                     nearest = t;
                     victim = nullptr;
                     hit_npc = &npc;
-                    victim_top = seen.position.y + h;
+                    victim_top = seen.position.y + npc.hit_lift + h;
                     const double speed = bolt.velocity.length();
                     normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
                 }
@@ -4397,7 +4399,7 @@ void GameServer::advance_bolts() {
             if (bolt.team != hostile_npc_team) {
                 for (const Npc& npc : npcs_) {
                     if (!npc.hidden && npc.actor_kind >= 2 && npc.life == Life::alive) {
-                        check(npc.state.position + Vec3{0, npc.hit_height * 0.5, 0});
+                        check(npc.state.position + Vec3{0, npc.hit_lift + npc.hit_height * 0.5, 0});
                     }
                 }
             }
@@ -4439,7 +4441,7 @@ void GameServer::advance_bolts() {
                 if (const Client* back = find(shooter); back != nullptr && back->life == Life::alive) {
                     aim = back->state.position + Vec3{0, 1.0, 0};
                 } else if (const Npc* npc = find_npc(shooter); npc != nullptr && npc->life == Life::alive) {
-                    aim = npc->state.position + Vec3{0, npc->hit_height * 0.5, 0};
+                    aim = npc->state.position + Vec3{0, npc->hit_lift + npc->hit_height * 0.5, 0};
                 }
                 // Not dead on: anywhere within 4 degrees of its shooter
                 // (ASSUMPTION, J7 tunes it), by the bolt's new id; dead on
@@ -4925,11 +4927,15 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
                 continue;
             }
             // A lair's den (actor kind 5) by its rocks, as a shot finds it
-            // (bug reports 163, 164); everyone else by a soldier's body.
+            // (bug reports 163, 164), and a flier by its hovering body (admin
+            // report 293); everyone else by a soldier's body.
             const double amount =
                 npc.actor_kind == 5
                     ? explosion_damage(def, blast.at, npc.state.position - Vec3{0, npc.hit_below, 0}, npc.hit_radius,
                                        npc.hit_height + npc.hit_below)
+                : npc.hit_lift > 0
+                    ? explosion_damage(def, blast.at, npc.state.position + Vec3{0, npc.hit_lift, 0}, npc.hit_radius,
+                                       npc.hit_height)
                     : explosion_damage(def, blast.at, npc.state.position);
             if (amount > 0) {
                 const bool was_alive = npc.life == Life::alive;

@@ -3552,6 +3552,15 @@ func _update_person(id: int, state: Dictionary) -> void:
 			drawn_top = maxf(drawn_top, box.end.y)
 			body = box if first else body.merge(box)
 			first = false
+		# A flier (a mynock, a bat, a kai-tok: admin report 293) hovers in its
+		# clips, its body held up off its feet by its root: its body and top
+		# as its idle holds it, not as its meshes lie by its feet. (A wild
+		# creature's or a companion's: people never fly, and measuring their
+		# idles would hold up each new look's first frame.)
+		var hover := _hover_box(model, player) if actor_kind in [2, 4] else AABB()
+		if hover.size != Vector3.ZERO:
+			body = hover
+			drawn_top = maxf(drawn_top, hover.end.y)
 		drawn_top *= model.scale.y
 		if actor_kind == 3 and player != null and player.has_animation("human_rifle_stand_idle_emote_full"):
 			var soldier := Soldier.new(model)
@@ -4006,6 +4015,20 @@ static func _clip_end_box(model: Node3D, player: AnimationPlayer, clip: String) 
 			box = AABB(Vector3(xs[low], ys[low], zs[low]), Vector3(xs[high] - xs[low], ys[high] - ys[low], zs[high] - zs[low]))
 	anim.set_meta(&"end_box", box)
 	return box
+
+
+# A flier's body as its idle holds it up (admin report 293: a mynock's
+# hovers 1.8 m over its feet), in its model's own space; an empty AABB for
+# one whose idle has its body's low under HOVER_LEAST off the ground (all
+# that walk), or with no idle.
+const HOVER_LEAST := 0.5  # m
+
+
+static func _hover_box(model: Node3D, player: AnimationPlayer) -> AABB:
+	if player == null or not player.has_animation("idle"):
+		return AABB()
+	var box := _clip_end_box(model, player, "idle")
+	return box if box.size != Vector3.ZERO and box.position.y >= HOVER_LEAST else AABB()
 
 
 # _clip_end_box's skin binds of `mi`, with its bones at `posed` (its

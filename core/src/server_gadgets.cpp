@@ -87,7 +87,7 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
     if (shooter.team != hostile_npc_team) {
         for (Npc& npc : npcs_) {
             if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive) continue;
-            const Vec3 chest = npc.state.position + Vec3{0, npc.hit_height * 0.5, 0};
+            const Vec3 chest = npc.state.position + Vec3{0, npc.hit_lift + npc.hit_height * 0.5, 0};
             if (const auto dist = in_cone(chest, npc.hit_radius)) hits.push_back({*dist, nullptr, &npc, nullptr, nullptr, chest});
         }
     }

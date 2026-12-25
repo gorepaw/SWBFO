@@ -32,6 +32,22 @@ enum class CreatureBehavior : uint8_t { passive = 0, herd = 1, territorial = 2, 
 // A lair's look when its creature type names none (Lair =): Galaxies'
 // generic pile of bones.
 inline constexpr const char* default_lair_template = "object/tangible/lair/base/shared_poi_all_lair_bones.iff";
+// Galaxies' fliers (admin report 293: mynocks sat sunk in Tatooine's sand to
+// their wings) hover in all their clips (swgtool's export_person gives them
+// their hover and fly clips, as Galaxies' animation tables do), their body
+// held up over their feet, which stay on the ground: where they walk, and
+// where a blade reaches them. Their middle's height over their feet (m, at
+// their look's size: idle, as exported), by their look (an object/mobile
+// template); 0 for one that walks. Measured from game/imported_assets'
+// exports (game/tests/flier_hover_test.gd checks them).
+double creature_hover(std::string_view template_path);
+// Where a flier's hit volume `height` high starts over its feet, its body's
+// middle `hover` up (NpcCombatSpec::hit_lift): round its middle, never
+// under its feet. 0 for one that walks.
+inline double creature_hover_lift(double hover, double height) {
+    return hover > 0 ? std::max(0.0, hover - 0.5 * height) : 0.0;
+}
+
 // A lair, as Galaxies': a den its creatures come from, to be destroyed
 // (docs/LEGACY.md's destroy missions). ASSUMPTIONs: its health is its
 // creatures' LairHealth (else six times one of them), it's worth three of
@@ -78,6 +94,9 @@ struct CreatureArchetype {
     // Nose to tail (m), hit along its facing (an eopie's 5.7 m: a row of
     // its radius's cylinders); 0, as wide as it's long (one).
     double length = 0;
+    // A flier's (admin report 293): how high its body's middle hovers over
+    // its feet (m), Hover; else creature_hover(its Template); 0: it walks.
+    double hover = 0;
     double damage = 14;
     double attack_range = 2.4;
     double attack_cooldown = 1.4;

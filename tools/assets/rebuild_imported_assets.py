@@ -836,6 +836,10 @@ def run(steps, log_dir):
 # at, and none gentler is put in for one (admin report 282: a player walked
 # up the Darklighter cave's 48-degree rock past its first tunnel's edge and
 # the back panel left there shut him in).
+# swgtool export-people 6: Galaxies' fliers (mynocks, bats, moths, kai-toks,
+# reptilian fliers: those whose animation table stands them in a hover)
+# hover in their idle, walk, run, attack and flinch, their fall to the
+# ground (admin report 293: mynocks sat sunk in the sand to their wings).
 # bf2tool export-vehicle 14: each [weapon]'s hardpoints its shots leave by turns
 # (FirePoints: bug report 265, the game draws its bolts from them).
 # bf2tool export-shell 1: shell.lvl's textures, for the title and Character Select.
@@ -843,7 +847,7 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 22, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 5,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)

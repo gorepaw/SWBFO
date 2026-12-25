@@ -12,6 +12,7 @@
 #include "swbfo/core/server.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/performance.h"
+#include "swbfo/core/wildlife.h"
 
 namespace swbfo::core {
 
@@ -3002,6 +3003,8 @@ void GameServer::summon_companion(Client& client, uint64_t record_id) {
     spec.max_health = stats.max_health;
     spec.hit_radius = tpl->radius * shrink;
     spec.hit_height = tpl->height * shrink;
+    // (A flier's body hovers over its feet: admin report 293.)
+    spec.hit_lift = creature_hover_lift(creature_hover(tpl->look), tpl->height) * shrink;
     spec.mitigation = stats.mitigation;
     spec.walk_speed = stats.speed * 0.5;
     spec.run_speed = stats.speed;

@@ -25,6 +25,7 @@ void grow_spec(GameServer::NpcCombatSpec& spec, double grow) {
     spec.hit_radius *= grow;
     spec.hit_height *= grow;
     spec.hit_length *= grow;
+    spec.hit_lift *= grow;
 }
 
 bool same_ci(std::string_view a, std::string_view b) {
@@ -297,6 +298,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             a.radius = std::max(0.2, s.number("Radius", 0.6));
             a.height = std::max(0.4, s.number("Height", 1.2));
             a.length = std::max(0.0, s.number("Length", 0));
+            a.hover = std::max(0.0, s.number("Hover", creature_hover(a.template_path)));
             a.damage = std::max(0.0, s.number("Damage", 14));
             a.attack_range = std::max(1.2, s.number("AttackRange", 2.4));
             a.attack_cooldown = std::max(0.4, s.number("AttackCooldown", 1.4));
@@ -462,7 +464,7 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
     const std::optional<size_t> spit = creature_spit_[mob.archetype];
     const double raw = arch.damage * creature_bite_factor(creature_level(mob)) * mob.damage_scale;
     const double reach = creature_reach(mob, arch);
-    const Vec3 mouth = pos + Vec3{0, arch.height * mob.size * 0.7, 0};
+    const Vec3 mouth = pos + Vec3{0, (creature_hover_lift(arch.hover, arch.height) + arch.height * 0.7) * mob.size, 0};
     const Vec3 chest = target.position + Vec3{0, 1.0, 0};
     const auto special_of = [&](int i) -> const NpcSpecial& {
         return i < 0 ? plain_spit_ : spawns_.specials.specials()[uses[size_t(i)].special];
@@ -696,6 +698,34 @@ Loadout WorldPopulation::build_bandit_loadout(const BanditArchetype& arch) const
     return lo;
 }
 
+double creature_hover(std::string_view template_path) {
+    // Its look's name: object/mobile/shared_mynock.iff -> mynock.
+    std::string_view stem = template_path;
+    if (const size_t slash = stem.find_last_of('/'); slash != stem.npos) stem.remove_prefix(slash + 1);
+    if (stem.size() >= 7 && same_ci(stem.substr(0, 7), "shared_")) stem.remove_prefix(7);
+    if (stem.size() >= 4 && same_ci(stem.substr(stem.size() - 4), ".iff")) stem.remove_suffix(4);
+    // Its body's middle in its idle (m), as game/tests/flier_hover_test.gd
+    // measures the exports; the many that share one skeleton listed by it.
+    struct Flier {
+        double middle;
+        std::vector<std::string_view> looks;
+    };
+    static const std::vector<Flier> fliers{
+        {1.5, {"mynock", "fynock", "vynock"}},                                                      // mynock
+        {1.6, {"gackle_bat", "bloodfanged_gackle_bat", "giant_gackle_bat", "borgle", "flit"}},     // bat
+        {1.7, {"capper_spineflap", "capper_spineflap_hue", "flewt"}},                              // insect_moth
+        {3.3, {"kai_tok", "perlek", "mantigrue_night_stalker"}},                                   // griffon
+        {3.45, {"lantern_bird"}},                                                                  // bird_giant
+        {3.7, {"reptilian_flier"}},
+    };
+    for (const Flier& f : fliers) {
+        for (std::string_view look : f.looks) {
+            if (same_ci(look, stem)) return f.middle;
+        }
+    }
+    return 0;
+}
+
 LairDenSize lair_den_size(const std::string& lair_template) {
     // Its look's name: object/tangible/lair/ronto/shared_lair_ronto.iff -> lair_ronto.
     std::string_view stem = lair_template;
@@ -799,6 +829,7 @@ void WorldPopulation::spawn_all() {
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
             spec.hit_length = arch->length;
+            spec.hit_lift = creature_hover_lift(arch->hover, arch->height);
             spec.walk_speed = arch->walk_speed;
             spec.run_speed = arch->run_speed;
             // A boss, out of doors, bigger (bug report 172; a cave's keeps its size).
@@ -1747,6 +1778,7 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     spec.hit_radius = arch.radius;
     spec.hit_height = arch.height;
     spec.hit_length = arch.length;
+    spec.hit_lift = creature_hover_lift(arch.hover, arch.height);
     spec.walk_speed = arch.walk_speed;
     spec.run_speed = arch.run_speed;
     // A boss: bigger, the smaller its kind (bug report 172).
@@ -1825,6 +1857,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
             spec.hit_length = arch->length;
+            spec.hit_lift = creature_hover_lift(arch->hover, arch->height);
             spec.walk_speed = arch->walk_speed;
             spec.run_speed = arch->run_speed;
             // A boss in a quest's ambush out of doors, bigger (bug report 172);

@@ -239,29 +239,71 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
             return {};
         };
         const auto either = [](std::string a, const std::string& b) { return a.empty() ? b : a; };
+        // A flier (a mynock, a bat, a moth, a kai-tok, a reptilian flier)
+        // hovers in all its clips, Galaxies' hover and fly clips, which hold
+        // its body up off the ground (the mynock's 1.8 m) by its root.
+        // Admin report 293: a mynock's were never found (its idle idl_hover,
+        // its walk loc_fly_slow), so they sat in their bind pose, sunk in
+        // the sand to the wings, attacking and flinching with their additive
+        // clips (cbt_attack_add, rea_get_hit_add), which hold nothing up.
+        // A flier is as Galaxies' own animation table for it (the .lat its
+        // appearance names) says: one standing in a hover, never breathing
+        // on its feet (griffon.lat's kai-tok and perlek hover, while
+        // griffon_ground.lat's stand). Its fall is its incapacitated clip,
+        // which lies on the ground.
+        const auto raw_has = [](std::span<const uint8_t> bytes, std::string_view text) {
+            return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
+        };
+        bool flier = false;
+        {
+            const std::vector<uint8_t> sat = library.read(shared.appearance);
+            constexpr std::string_view lat_dir = "appearance/lat/";
+            const auto at = std::search(sat.begin(), sat.end(), lat_dir.begin(), lat_dir.end());
+            if (at != sat.end()) {
+                const std::string lat(at, std::find(at, sat.end(), uint8_t(0)));
+                if (lat.ends_with(".lat") && library.contains(lat)) {
+                    const std::vector<uint8_t> table = library.read(lat);
+                    flier = !raw_has(table, "stand_breathe") &&
+                            (raw_has(table, "_idl_hover.ans") || raw_has(table, "_loc_hover.ans"));
+                }
+            }
+        }
+        const auto hover = [&](std::initializer_list<std::string> candidates) {
+            return flier ? first_existing(candidates) : std::string();
+        };
         clips = {
-            {"walk", either(first_existing({clip_prefix + "_loc_walk.ans"}), named({"loc_move_slow"}))},
-            {"run", either(first_existing({clip_prefix + "_loc_run.ans"}), named({"loc_move_fast"}))},
-            {"idle", either(first_existing({clip_prefix + "_idl_stand_breathe.ans"}), named({"idl_stand"}))},
+            {"walk", either(hover({clip_prefix + "_loc_fly_slow.ans", clip_prefix + "_loc_fly.ans"}),
+                            either(first_existing({clip_prefix + "_loc_walk.ans"}), named({"loc_move_slow"})))},
+            {"run", either(hover({clip_prefix + "_loc_fly_fast.ans", clip_prefix + "_loc_fly.ans"}),
+                           either(first_existing({clip_prefix + "_loc_run.ans"}), named({"loc_move_fast"})))},
+            {"idle", either(hover({clip_prefix + "_idl_hover.ans", clip_prefix + "_loc_hover.ans"}),
+                            either(first_existing({clip_prefix + "_idl_stand_breathe.ans"}), named({"idl_stand"})))},
             {"sit", first_existing({clip_prefix + "_idl_kneel_breathe.ans", clip_prefix + "_idl_lie_breathe.ans"})},
-            {"attack", either(either(first_existing({clip_prefix + "_cbt_stand_combat_attack_light.ans",
-                                                     clip_prefix + "_cbt_stand_combat_attack_heavy.ans",
-                                                     clip_prefix + "_cbt_attack_add.ans"}),
-                                     named({"cbt_", "attack"})),
-                              named({"cbt_", "fire"}))},
+            {"attack", either(hover({clip_prefix + "_cbt_hover_attack_light.ans",
+                                     clip_prefix + "_cbt_hover_attack_heavy.ans"}),
+                              either(either(first_existing({clip_prefix + "_cbt_stand_combat_attack_light.ans",
+                                                            clip_prefix + "_cbt_stand_combat_attack_heavy.ans",
+                                                            clip_prefix + "_cbt_attack_add.ans"}),
+                                            named({"cbt_", "attack"})),
+                                     named({"cbt_", "fire"})))},
             {"die", either(first_existing({clip_prefix + "_idl_incapacitated.ans",
                                            clip_prefix + "_incapacitated_idle.ans"}),
                            either(named({"incapacitated"}), first_existing({clip_prefix + "_idl_lie_breathe.ans"})))},
             // Flinching from a hit (the client plays it as damage lands).
-            {"hit", either(first_existing({clip_prefix + "_rea_stand_combat_get_hit_light.ans",
-                                           clip_prefix + "_rea_stand_get_hit_light.ans",
-                                           clip_prefix + "_rea_std_get_hit_light.ans"}),
-                           named({"get_hit"}))},
+            {"hit", either(hover({clip_prefix + "_rea_hover_get_hit_light.ans", clip_prefix + "_hover_get_hit_light.ans",
+                                  clip_prefix + "_rea_hover_get_hit_medium.ans"}),
+                           either(first_existing({clip_prefix + "_rea_stand_combat_get_hit_light.ans",
+                                                  clip_prefix + "_rea_stand_get_hit_light.ans",
+                                                  clip_prefix + "_rea_std_get_hit_light.ans"}),
+                                  named({"get_hit"})))},
             // Special attacks (core/npc_special.h: a creature's poses 4 to
             // 6): Galaxies' special_1 and _2 and its ranged attack (a spit).
-            {"special_1", first_existing({clip_prefix + "_cbt_stand_combat_attack_special_1.ans"})},
-            {"special_2", first_existing({clip_prefix + "_cbt_stand_combat_attack_special_2.ans"})},
-            {"ranged", first_existing({clip_prefix + "_cbt_attack_ranged.ans"})},
+            {"special_1", either(hover({clip_prefix + "_cbt_hover_attack_special_1.ans"}),
+                                 first_existing({clip_prefix + "_cbt_stand_combat_attack_special_1.ans"}))},
+            {"special_2", either(hover({clip_prefix + "_cbt_hover_attack_special_2.ans"}),
+                                 first_existing({clip_prefix + "_cbt_stand_combat_attack_special_2.ans"}))},
+            {"ranged", either(hover({clip_prefix + "_cbt_hover_attack_ranged.ans"}),
+                              first_existing({clip_prefix + "_cbt_attack_ranged.ans"}))},
         };
     }
     for (const auto& [name, path] : clips) {

@@ -1723,6 +1723,109 @@ void test_pack_pull_capped() {
     std::printf("pack pull capped: %d of 8 came, %d stayed home\n", came(), home);
 }
 
+// Galaxies' fliers hover (admin report 293: mynocks sat sunk in Tatooine's
+// sand to their wings). A flier's body hovers over its feet (creature_hover,
+// by its look), which stay on the ground; its hit volume is round its body:
+// a shot at a mynock's body hits it, one under it, at its feet, misses.
+void test_flier_hover() {
+    CHECK(std::abs(creature_hover("object/mobile/shared_mynock.iff") - 1.5) < 1e-9);
+    CHECK(std::abs(creature_hover("OBJECT/MOBILE/SHARED_GACKLE_BAT.IFF") - 1.6) < 1e-9);
+    CHECK(std::abs(creature_hover("object/mobile/shared_kai_tok.iff") - 3.3) < 1e-9);
+    CHECK(creature_hover("object/mobile/shared_womp_rat.iff") == 0);
+    CHECK(creature_hover_lift(0, 1.0) == 0);
+    CHECK(std::abs(creature_hover_lift(1.5, 1.0) - 1.0) < 1e-9);  // round its middle
+    CHECK(creature_hover_lift(0.3, 1.0) == 0);                    // never under its feet
+    // Tatooine's greater mynocks (Wald's Woes) hover by their look.
+    const WorldSpawns tatooine = load_world_spawns("game/hubs/legacy/spawns/tatooine.ini");
+    bool found = false;
+    for (const CreatureArchetype& c : tatooine.creatures) {
+        if (c.id == "greater_mynock") {
+            found = true;
+            CHECK(std::abs(c.hover - 1.5) < 1e-9);
+        }
+    }
+    CHECK(found);
+
+    const Heightfield ground(201, 4.0, -400.0, -400.0, std::vector<float>(201 * 201, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 16};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    CreatureArchetype mynock;
+    mynock.id = "mynock";
+    mynock.name = "Mynock";
+    mynock.template_path = "object/mobile/shared_mynock.iff";
+    mynock.hover = creature_hover(mynock.template_path);
+    mynock.behavior = CreatureBehavior::passive;
+    mynock.health = 5000;
+    mynock.radius = 0.7;
+    mynock.height = 1.0;
+    mynock.walk_speed = 0.5;
+    mynock.run_speed = 0.5;
+    spawns.creatures.push_back(mynock);
+    LairSpawn lair{"mynock", {0, 0, 0}, 4.0, 1};
+    lair.den = false;
+    spawns.lairs.push_back(lair);
+    std::map<std::string, uint16_t> looks{{mynock.template_path, uint8_t(1)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    std::vector<uint32_t> ids;
+    for (uint32_t e = 1; e < 64; ++e) {
+        if (const auto info = server.npc_info(e); info && info->actor_kind == 2) ids.push_back(e);
+    }
+    CHECK(ids.size() == 1);
+    if (ids.size() != 1) return;
+    const uint32_t id = ids[0];
+    // Its feet on the ground.
+    CHECK(std::abs(server.npc_info(id)->state.position.y) < 0.05);
+
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hunter";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    auto step_sim = [&](double secs, auto&& fn) {
+        const double end = now + secs;
+        for (; now < end; now += 1.0 / 60) {
+            fn();
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    const auto shoot_at = [&](double up) {
+        GameClient::Controls ctrl;
+        const auto it = server.npc_info(id);
+        if (const auto pst = server.state_of(client.entity_id()); it && pst) {
+            const Vec3 d = (it->state.position + Vec3{0, up, 0}) - (pst->position + Vec3{0, 1.6, 0});
+            ctrl.yaw = float(std::atan2(-d.x, -d.z));
+            ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+            ctrl.fire = true;
+        }
+        client.set_input(ctrl);
+    };
+    step_sim(0.6, [] {});
+    CHECK(client.spawned());
+    const double full = server.npc_info(id)->max_health;
+    // Under it, at its feet (where its body sat sunk before): nothing.
+    step_sim(1.0, [&] { shoot_at(0.4); });
+    step_sim(0.5, [&] { client.set_input({}); });
+    CHECK(server.npc_info(id)->health >= full - 1e-9);
+    // At its body, 1.5 m up: hit.
+    step_sim(1.0, [&] { shoot_at(1.5); });
+    step_sim(0.5, [&] { client.set_input({}); });
+    CHECK(server.npc_info(id)->health < full);
+    std::printf("flier hover: shot at its body, %.0f of %.0f left\n", server.npc_info(id)->health, full);
+}
+
 int main() {
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
@@ -1730,6 +1833,7 @@ int main() {
     test_creature_behaviors_leash_and_respawn();
     test_lair_den();
     test_lair_den_shot_where_drawn();
+    test_flier_hover();
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();
     test_ambush();

@@ -748,6 +748,10 @@ public:
         // How far its hit volume reaches under its feet (a lair's den, its
         // rocks sunk into a slope: bug reports 163, 164); 0: from its feet.
         double hit_below = 0;
+        // How far over its feet its hit volume starts: a flier's, its body
+        // hovering (creature_hover_lift, admin report 293); 0: at its feet.
+        // Its feet stay on the ground (where it walks, and a blade reaches).
+        double hit_lift = 0;
         // Its body's radius against walls and the ground; 0: hit_radius.
         double move_radius = 0;
         double mitigation = 0.0;
@@ -1886,6 +1890,7 @@ private:
         double hit_height = 1.8;
         double hit_length = 0;  // nose to tail along its facing (a creature's), 0: round
         double hit_below = 0;   // NpcCombatSpec::hit_below
+        double hit_lift = 0;    // NpcCombatSpec::hit_lift (a flier's)
         double mitigation = 0.0;
         double walk_speed = 4.0;
         double run_speed = 6.5;
