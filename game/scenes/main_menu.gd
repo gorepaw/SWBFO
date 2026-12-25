@@ -47,6 +47,7 @@ var _audio: Bf2Audio
 var _camera: Camera3D
 var _backdrop: Node3D
 var _stage: CharacterStage
+var _stage_target := Vector3.ZERO  # where the camera looks in the creator (eased to stage_camera's)
 # The creator's studio (_build_studio): the stage on Character Select's
 # plinth, lit as it is, against the dark; the city, its sky and its sun
 # put away meanwhile.
@@ -124,15 +125,19 @@ func _process(delta: float) -> void:
 	if _camera == null:
 		return
 	if _mode == "create" and _stage != null:
-		var eye_y := _stage.eye_y()
-		var target := Vector3(0.0, eye_y - 0.05, 0.0) if _creator_screen.is_face_camera() \
-				else Vector3(0.0, eye_y * 0.47, 0.0)
-		# (Back far enough for the plinth under the feet, above the bottom bar.)
-		var wanted := Vector3(0.0, eye_y, 0.85) if _creator_screen.is_face_camera() \
-				else Vector3(0.0, eye_y * 0.62, 3.6)
-		_camera.global_position = _camera.global_position.lerp(wanted, minf(1.0, 8.0 * delta))
-		_camera.look_at(target, Vector3.UP)
+		# The head (View: Face) or the whole body on its plinth, as it stands
+		# now, in the open middle between the creator's panels and bars.
+		var shot: Dictionary = _creator_screen.stage_camera(_camera.fov)
+		if not shot.is_empty():
+			var blend := minf(1.0, 8.0 * delta)
+			_camera.global_position = _camera.global_position.lerp(shot["position"], blend)
+			_stage_target = _stage_target.lerp(shot["target"], blend)
+			_camera.h_offset = lerpf(_camera.h_offset, float(shot["h_offset"]), blend)
+			_camera.v_offset = lerpf(_camera.v_offset, float(shot["v_offset"]), blend)
+			_camera.look_at(_stage_target, Vector3.UP)
 	else:
+		_camera.h_offset = 0.0
+		_camera.v_offset = 0.0
 		# Slowly round the city, high over its rooftops, now nearer, now further.
 		var angle := _orbit_time * 0.025
 		var reach := 150.0 + 30.0 * sin(_orbit_time * 0.05)
@@ -432,6 +437,7 @@ func _show_mode(mode: String) -> void:
 			_load_screen.open(_store)
 		"create":
 			_camera.global_position = Vector3(0.0, 1.0, 3.6)
+			_stage_target = Vector3(0.0, 0.9, 0.0)
 			_creator_screen.set("gm_allowed", _admin_account())
 			_creator_screen.open(_store, _stage)
 		"settings":

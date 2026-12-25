@@ -16,7 +16,7 @@ const CharacterStage = preload("res://rendering/character_stage.gd")
 const CharacterLooks = preload("res://ui/character_looks.gd")
 
 const TABS := ["Body", "Face", "Colors", "Hair", "Traits"]
-const STEPS := ["1  Appearance", "2  Starting Gear"]
+const STEPS := ["Appearance", "Starting Gear"]
 # What the stage wears: the starting gear picked, the plain clothes under it,
 # or nothing.
 const OUTFITS := ["gear", "clothes", "none"]
@@ -41,6 +41,9 @@ const ROLES := {
 const NOTICE := "This only picks the gear you start with. None of it is permanent: any character can use any " \
 		+ "weapon or armor, and you'll find, buy and craft more as you play."
 const RING := Color(0.35, 0.65, 1.0)  # (the plinth's, character_preview.gd)
+const CharacterPreview = preload("res://ui/character_preview.gd")  # (the plinth's size)
+const FACE_PITCH := 4.0  # degrees the menu's camera looks down at the head (stage_camera)
+const BODY_PITCH := 6.0  # ... and at the whole body on its plinth
 
 const NAME_PREFIXES := {
 	"human": ["Jarek", "Kael", "Mira", "Tarin", "Vex", "Sera", "Corin", "Dax"],
@@ -75,6 +78,7 @@ var _allow_bald := true
 var _char_name := ""
 var _error_msg := ""
 var _camera_face := false
+var _stage_rect := Rect2()           # stage_rect's, as last painted
 # A Game Master character (docs/GM.md), offered to an admin account only (the
 # menu sets gm_allowed; the server decides): it can't die, buys from NPC
 # vendors for nothing and wears a GM mark. Kept apart from normal characters.
@@ -125,6 +129,82 @@ func open(store: Object, stage: CharacterStage) -> void:
 
 func is_face_camera() -> bool:
 	return _camera_face
+
+
+# Where the stage shows (this screen's coordinates): the open middle between
+# the side panels, under the top buttons and over the Name bar, as last
+# painted; the whole screen before that.
+func stage_rect() -> Rect2:
+	return _stage_rect if _stage_rect.has_area() else Rect2(Vector2.ZERO, size)
+
+
+# The menu's camera for the stage (main_menu.gd), seeing it through `fov`
+# (vertical, degrees) on a screen this one's shape: {position, target,
+# h_offset, v_offset}, or {} with nothing on the stage. View: Face frames the
+# head as it stands now (CharacterStage.framing: after the species, Height and
+# the idle stance) at half stage_rect's height; Full Body the head's top down
+# to the plinth's foot; either in the middle of stage_rect, not of the screen.
+func stage_camera(fov: float) -> Dictionary:
+	if _stage == null:
+		return {}
+	var at := _stage.framing()
+	if at.is_empty():
+		return {}
+	var head: Vector3 = at["head"]
+	var top := float(at["top"])
+	var points := PackedVector3Array()
+	if _camera_face:
+		var chin := float(at["chin"])
+		var middle := Vector3(head.x, (top + chin) * 0.5, head.z)
+		var half := Vector3(0.4, 0.5, 0.0) * (top - chin)  # (a head's about four fifths as wide as tall)
+		for corner: Vector3 in [Vector3(-1, -1, 0), Vector3(1, -1, 0), Vector3(-1, 1, 0), Vector3(1, 1, 0)]:
+			points.append(middle + half * corner)
+		return frame_points(points, middle, FACE_PITCH, fov, size, stage_rect(), Vector2(0.6, 0.5))
+	for i in 12:
+		var a := TAU * i / 12.0
+		var round_dir := Vector3(sin(a), 0.0, cos(a))
+		points.append(round_dir * (CharacterPreview.PLINTH_RADIUS + 0.08) + Vector3.DOWN * CharacterPreview.PLINTH_TOP)
+		points.append(round_dir * CharacterPreview.PLINTH_RADIUS)
+	for side in [-0.25, 0.25]:
+		points.append(Vector3(head.x + side, top + 0.05, head.z))
+	return frame_points(points, Vector3(0.0, (top - CharacterPreview.PLINTH_TOP) * 0.5, 0.0), BODY_PITCH, fov, size,
+			stage_rect(), Vector2(0.92, 0.94))
+
+
+# A camera looking at `center` from in front (+z), `pitch_deg` down, far
+# enough back that `points` take up `fill` of `free` (a rect of a `view`-sized
+# screen) across and down at most, and offset (Camera3D h_offset, v_offset:
+# the view slid, not turned) so they're in its middle. `fov`: vertical,
+# degrees (KEEP_HEIGHT, Camera3D's default). Returns {position, target,
+# h_offset, v_offset}.
+static func frame_points(points: PackedVector3Array, center: Vector3, pitch_deg: float, fov: float, view: Vector2,
+		free: Rect2, fill: Vector2) -> Dictionary:
+	var tall := maxf(1.0, view.y)
+	var k := 0.5 / tan(deg_to_rad(fov * 0.5))  # screen heights per unit across, a unit away
+	var room := Rect2(free.position / tall, free.size / tall)  # (in screen heights)
+	var back := Vector3(0.0, sin(deg_to_rad(pitch_deg)), cos(deg_to_rad(pitch_deg)))
+	var look := Basis.looking_at(-back, Vector3.UP)
+	var to_camera := look.inverse()
+	var distance := 3.0
+	var lo := Vector2.ZERO
+	var hi := Vector2.ZERO
+	for pass_n in 8:
+		var eye := center + back * distance
+		lo = Vector2(INF, INF)
+		hi = -lo
+		for p in points:
+			var c := to_camera * (p - eye)
+			var on := Vector2(c.x, -c.y) / maxf(0.05, -c.z) * k  # screen heights from its middle, y down
+			lo = lo.min(on)
+			hi = hi.max(on)
+		if pass_n == 7:
+			break
+		# (Their spread goes about as one over the distance.)
+		distance = maxf(0.3, distance * maxf((hi.x - lo.x) / maxf(1e-4, room.size.x * fill.x),
+				(hi.y - lo.y) / maxf(1e-4, room.size.y * fill.y)))
+	var shift := room.get_center() - Vector2(view.x / tall * 0.5, 0.5) - (lo + hi) * 0.5
+	return {"position": center + back * distance, "target": center,
+			"h_offset": -shift.x * distance / k, "v_offset": shift.y * distance / k}
 
 
 func _load_clothes() -> void:
@@ -385,6 +465,9 @@ func _paint() -> void:
 			"View: Face" if _camera_face else "View: Full Body", "cam_toggle", _camera_face)
 	button(Rect2(mid + 5 * u, 56 * u, 170 * u, 26 * u), OUTFIT_LABELS[_outfit], "outfit", _outfit == "gear")
 	text("gamefont_tiny", "Drag to turn", Vector2(mid, size.y - 98 * u), "Center", DIM)
+	# The open middle the stage is framed in (stage_camera): between the panels,
+	# from under the View button to over the bottom bar (size.y - 72 units).
+	_stage_rect = Rect2(left.end.x + 10 * u, 92 * u, right.position.x - left.end.x - 20 * u, size.y - 172 * u)
 
 	if _phase == 1:
 		_paint_summary(left)

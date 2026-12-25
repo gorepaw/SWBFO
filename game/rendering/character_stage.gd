@@ -7,6 +7,10 @@ extends Node3D
 const SPECIES_DIR := "res://imported_assets/species"
 const SwgOcclusion = preload("res://rendering/swg_occlusion.gd")
 const Soldier = preload("res://rendering/soldier.gd")
+const OverheadStack = preload("res://rendering/overhead_stack.gd")
+const FRAMING_MEASURE_MS := 250  # framing()'s drawn top measured again this often
+const SOLE_REACH := 0.03  # m: a mesh's vertices this near its lowest at rest are its soles (_sole_vertices)
+const SOLE_POINTS := 40  # the most of them followed every frame, a surface (_lowest_sole)
 
 var model: Node3D
 var hair_node: Node3D
@@ -20,6 +24,12 @@ var _has_helmet := false
 var _skeleton: Skeleton3D
 var _meshes: Array[MeshInstance3D] = []
 var _blend_indices: Dictionary = {}  # blend_name -> Array[{mesh: MeshInstance3D, idx: int}]
+var _measure: Dictionary = {}        # framing()'s OverheadStack.measure_body of the model
+var _measure_id := 0                 # ... which model it was (its instance id)
+var _measured_at := 0
+var _remeasure_frame := 0            # ... and again from this frame on (what's worn or the hair changed)
+var _soles: Array = []               # _find_soles': the vertices lowest as drawn ([mesh instance, vertex, bones, weights])
+static var _sole_cache := {}         # _sole_vertices': "<mesh id>:<surface>" -> its soles
 
 
 func load_species(species_id: String, gender: String) -> Dictionary:
@@ -77,6 +87,7 @@ func load_override(rel_gltf: String) -> void:
 
 
 func set_hair(hair_rel_gltf: String, color_overrides: Dictionary) -> void:
+	_remeasure_frame = Engine.get_process_frames() + 1  # (framing: what's replaced is gone by then)
 	if hair_node != null and is_instance_valid(hair_node):
 		hair_node.queue_free()
 		hair_node = null
@@ -177,7 +188,188 @@ func eye_y() -> float:
 	return base_eye * (model.scale.y if model != null else 1.0)
 
 
+# Where the head is as posed now, for the creator's camera (main_menu.gd):
+# {head: the head's middle (world; at its bone's height), chin: its neck's
+# height, top: the top of the head (hair included)}; {} with no body. Not the
+# species' eye_height: that's the bind pose's, and the idle stance stands
+# lower (a human's eyes 0.2 m), on a body sized by Height and the species.
+func framing() -> Dictionary:
+	if model == null or not is_instance_valid(model):
+		return {}
+	_remeasure()
+	var scale_y := model.global_basis.y.length()
+	var top := float(_measure.get("top", 1.8)) * scale_y + model.global_position.y
+	if _skeleton != null and is_instance_valid(_skeleton):
+		var head := _skeleton.find_bone("Head")
+		if head < 0:
+			for bone_name: String in OverheadStack.HEAD_BONES:
+				head = maxi(head, _skeleton.find_bone(bone_name))
+		if head >= 0:
+			var at := _skeleton.global_transform * _skeleton.get_bone_global_pose(head).origin
+			# (The bone's at the back of the skull: the head's middle is halfway
+			# to the eyes, or to an Ithorian's hammerhead, seen from the side.)
+			var front := Vector3.ZERO
+			var marks := 0
+			for bone_name: String in ["rEye", "lEye", "up_head"]:
+				var b := _skeleton.find_bone(bone_name)
+				if b >= 0 and (marks == 0 or bone_name != "up_head"):
+					front += _skeleton.global_transform * _skeleton.get_bone_global_pose(b).origin
+					marks += 1
+			if marks > 0:
+				var middle := (at + front / marks) * 0.5
+				at = Vector3(middle.x, at.y, middle.z)
+			var rise := float(_measure.get("rise", 0.18))
+			var neck := _skeleton.get_bone_parent(head)
+			var chin := at.y - 0.08 * scale_y
+			if neck >= 0:
+				chin = (_skeleton.global_transform * _skeleton.get_bone_global_pose(neck).origin).y
+			return {"head": at, "chin": chin, "top": at.y + rise * scale_y}
+	# (No head bone: by the drawn top.)
+	return {"head": Vector3(model.global_position.x, top - 0.15 * scale_y, model.global_position.z),
+			"chin": top - 0.3 * scale_y, "top": top}
+
+
+# The model's measures: OverheadStack's (its top, its head's rise) again
+# every FRAMING_MEASURE_MS, and with it, for a new body or once what's worn
+# or the hair changed, the vertices its soles are (_find_soles).
+func _remeasure() -> void:
+	var now := Time.get_ticks_msec()
+	var frame := Engine.get_process_frames()
+	var changed := _measure_id != model.get_instance_id() or (_remeasure_frame > 0 and frame >= _remeasure_frame)
+	if not changed and now - _measured_at <= FRAMING_MEASURE_MS:
+		return
+	_remeasure_frame = 0
+	_measure = OverheadStack.measure_body(model)  # (hair and what's worn come and go)
+	_measure_id = model.get_instance_id()
+	_measured_at = now
+	if changed:
+		_find_soles()  # (a few ms: only for a new body, or new boots)
+
+
+# The vertices the soles are, followed by _lowest_sole: [[mesh instance,
+# vertex, bones, weights]], from the body's and what's worn's (boots) skinned
+# meshes, not what's held: each near-the-floor surface's soles at rest
+# (_sole_vertices), those within SOLE_REACH of the lowest. (What's replaced
+# is gone by now: set_worn_models' _remeasure_frame.)
+func _find_soles() -> void:
+	var found: Array = []  # [[mesh instance, its surface's soles]]
+	var lowest := INF
+	for node: Node in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null or mi.skin == null or not mi.is_visible_in_tree() \
+				or (weapon_node != null and is_instance_valid(weapon_node) and weapon_node.is_ancestor_of(mi)):
+			continue
+		for surface in mi.mesh.get_surface_count():
+			var soles := _sole_vertices(mi.mesh, surface)
+			if not (soles["points"] as Array).is_empty():
+				found.append([mi, soles])
+				lowest = minf(lowest, float(soles["low"]))
+	_soles.clear()
+	for entry: Array in found:
+		if float(entry[1]["low"]) <= lowest + SOLE_REACH:
+			for point: Array in entry[1]["points"]:
+				_soles.append([entry[0], point[0], point[1], point[2]])
+
+
+# `mi`'s bind poses as its skeleton's posed now, into body space; [] with no
+# skeleton.
+func _skin_poses(mi: MeshInstance3D) -> Array[Transform3D]:
+	var poses: Array[Transform3D] = []
+	var skeleton := mi.get_node_or_null(mi.skeleton) as Skeleton3D
+	if skeleton == null:
+		return poses
+	var to_bones := model.global_transform.affine_inverse() * skeleton.global_transform
+	for i in mi.skin.get_bind_count():
+		var bind_name := mi.skin.get_bind_name(i)
+		var bone := skeleton.find_bone(bind_name) if bind_name != &"" else mi.skin.get_bind_bone(i)
+		poses.append(to_bones * skeleton.get_bone_global_pose(maxi(bone, 0)) * mi.skin.get_bind_pose(i))
+	return poses
+
+
+static func _skinned(poses: Array[Transform3D], v: Vector3, bones: PackedInt32Array, weights: PackedFloat32Array) -> Vector3:
+	var at := Vector3.ZERO
+	for k in bones.size():
+		if bones[k] < poses.size():
+			at += (poses[bones[k]] * v) * weights[k]
+	return at
+
+
+# The lowest sole as drawn now (body space): _find_soles' vertices, skinned.
+func _lowest_sole() -> float:
+	var low := INF
+	var poses_of := {}
+	for point: Array in _soles:
+		var mi: Variant = point[0]
+		if not is_instance_valid(mi):
+			continue
+		if not poses_of.has(mi):
+			poses_of[mi] = _skin_poses(mi)
+		low = minf(low, _skinned(poses_of[mi], point[1], point[2], point[3]).y)
+	return low
+
+
+# A mesh surface's soles at rest: {low: its lowest vertex's height, points:
+# [[vertex, bones, weights]] of its vertices within SOLE_REACH of that, at
+# most SOLE_POINTS of them, spread over the lot}; kept per mesh.
+static func _sole_vertices(mesh: Mesh, surface: int) -> Dictionary:
+	var key := "%d:%d" % [mesh.get_instance_id(), surface]
+	if _sole_cache.has(key):
+		return _sole_cache[key]
+	var out := {"low": INF, "points": []}
+	var arrays := mesh.surface_get_arrays(surface)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] if arrays[Mesh.ARRAY_VERTEX] != null else PackedVector3Array()
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES] if arrays[Mesh.ARRAY_BONES] != null else PackedInt32Array()
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS] if arrays[Mesh.ARRAY_WEIGHTS] != null \
+			else PackedFloat32Array()
+	if not verts.is_empty() and bones.size() == weights.size() and bones.size() >= verts.size():
+		var per := bones.size() / verts.size()
+		var low := INF
+		for v in verts:
+			low = minf(low, v.y)
+		var near := PackedInt32Array()
+		for i in verts.size():
+			if verts[i].y <= low + SOLE_REACH:
+				near.append(i)
+		var step := maxf(1.0, float(near.size()) / SOLE_POINTS)
+		var points: Array = []
+		var at := 0.0
+		while int(at) < near.size():
+			var i := near[int(at)]
+			var used := PackedInt32Array()
+			var share := PackedFloat32Array()
+			for k in per:
+				if weights[i * per + k] > 0.0:
+					used.append(bones[i * per + k])
+					share.append(weights[i * per + k])
+			points.append([verts[i], used, share])
+			at += step
+		out = {"low": low, "points": points}
+	if _sole_cache.size() > 256:
+		_sole_cache.clear()
+	_sole_cache[key] = out
+	return out
+
+
+# The soles on the floor (the plinth's top, y 0), as the game keeps a body's
+# feet out of the ground (Soldier.Grounder): the idle clips drop the hips
+# further than the legs bend, and the stage, played without the Soldier,
+# stood a human's boots 13 cm into the plinth. By the lowest sole as posed
+# now (_lowest_sole), whatever the species, Height and boots.
+func _ground() -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	_remeasure()
+	var low := _lowest_sole()
+	if is_finite(low):
+		model.position.y = -low * model.scale.y
+
+
+func _process(_delta: float) -> void:
+	_ground()
+
+
 func set_worn_models(worn_paths: Array, weapon_model: String, anim_set := "rifle") -> void:
+	_remeasure_frame = Engine.get_process_frames() + 1  # (framing: what's replaced is gone by then)
 	if worn_node != null and is_instance_valid(worn_node):
 		worn_node.queue_free()
 		worn_node = null
