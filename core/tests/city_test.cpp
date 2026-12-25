@@ -1390,6 +1390,16 @@ void test_settlement() {
     auto book = std::make_shared<StructureBook>();
     book->add(box_type("house_generic_small_1", StructureKind::house, 4, 2));
     book->add(box_type("civic_cityhall_tatooine", StructureKind::civic, 6, 0, "city_hall"));
+    {
+        // A command post: Battlefront's control zone, drawn from its model
+        // (docs/CITY_BATTLES.md Part 7).
+        StructureType post = box_type("civic_command_post", StructureKind::civic, 1.5, 0, "command_post");
+        post.template_name.clear();
+        post.model = "com_bldg_controlzone";
+        post.maintenance = 0;
+        post.city_rank = 0;
+        book->add(post);
+    }
     auto rules = std::make_shared<CityRules>();
     rules->citizen_scale = 0.15;  // (an Outpost: 2 citizens)
 
@@ -1416,6 +1426,9 @@ void test_settlement() {
     };
     const std::vector<ItemInstance> mara_deeds = deeds(mara, 4), vel_deeds = deeds(vel, 4), pell_deeds = deeds(pell, 1);
     const ItemInstance hall_deed = store.grant_item({0, mara.id, "deed_civic_cityhall_tatooine"});
+    const ItemInstance vel_post = store.grant_item({0, vel.id, "deed_civic_command_post"});
+    std::vector<ItemInstance> posts;
+    for (int i = 0; i < 3; ++i) posts.push_back(store.grant_item({0, mara.id, "deed_civic_command_post"}));
     const auto house_deeds_of = [&](uint64_t owner) {
         int n = 0;
         for (const ItemInstance& i : store.list_items(owner)) n += i.def_id == "deed_house_generic_small_1";
@@ -1653,6 +1666,46 @@ void test_settlement() {
     // (Not Mara's to give.)
     reply = ask(m, A::villager_house, vel_houses[2]);
     CHECK(reply && !reply->ok);
+
+    // Command posts (docs/CITY_BATTLES.md Part 7): a faction city's, never a
+    // sanctuary's; its mayor at Politician 40; 2 at a settlement.
+    {
+        CHECK(CityRules::command_posts(0) == 2 && CityRules::command_posts(1) == 2 &&
+              CityRules::command_posts(2) == 4 && CityRules::command_posts(3) == 6 &&
+              CityRules::command_posts(4) == 8 && CityRules::command_posts(5) == 8);
+        move_to(v, {-1585, 0, 1585});
+        placed = place(v, vel_post.id, {-1580, 0, 1620}, true);
+        CHECK(!placed.ok && placed.reason.find("sanctuary") != std::string::npos);
+        move_to(v, {-1500, 0, 1500});
+        move_to(m, {-420, 0, 420});
+        placed = place(m, posts[0].id, {-440, 0, 440}, true);
+        CHECK(!placed.ok && placed.reason.find("Politician 40") != std::string::npos);
+        server.award_profession_xp("Mara", {{"politician", professions.xp_for_level(41)}}, 0);
+        run(1.0);
+        CHECK(professions.level_for(politician_xp(m)) >= 40);
+        placed = place(m, posts[0].id, {-440, 0, 440}, false);
+        CHECK(placed.ok && placed.placed);
+        move_to(m, {-380, 0, 420});
+        placed = place(m, posts[1].id, {-360, 0, 440}, false);
+        CHECK(placed.ok && placed.placed);
+        clock += 31;
+        run(1.0);
+        placed = place(m, posts[2].id, {-380, 0, 445}, true);
+        CHECK(!placed.ok && placed.reason.find("a Settlement keeps 2 command posts") != std::string::npos);
+        int standing = 0;
+        for (const PlacedStructure& s : server.structures()) {
+            standing += book->types()[size_t(s.type)].function == "command_post" && s.owner == mara.id;
+        }
+        CHECK(standing == 2);
+        // Everyone sees them, the model theirs to draw.
+        run(1.0);
+        int seen = 0;
+        for (const net::StructureEntry& s : p.structures().structures) {
+            seen += s.type == "civic_command_post";
+        }
+        CHECK(seen == 2);
+        move_to(m, {-385, 0, 385});
+    }
 
     // A week: the mayor's wage, Mara's settlement still a settlement.
     const int64_t xp2 = politician_xp(m);

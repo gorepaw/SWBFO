@@ -95,6 +95,16 @@ void test_parse() {
     CHECK(throws("[structure]\nId = a\n"));
     CHECK(throws("[structure]\nId = a\nTemplate = t\nKind = castle\n"));
     CHECK(throws("[structure]\nId = a\nTemplate = t\n[structure]\nId = a\nTemplate = t\n"));
+    // A Battlefront II model in place of a Galaxies template (a command post,
+    // docs/CITY_BATTLES.md Part 7): its ground given, exported as it is.
+    StructureBook posts;
+    posts.parse(Ini::parse("[structure]\nId = post\nKind = civic\nModel = com_bldg_controlzone\n"
+                           "Bounds = -1.5 -1.5 1.5 1.5\nTop = 0.6\nClearFloraRadius = 2\nFunction = command_post\n"),
+                "test");
+    const StructureType& post = posts.types()[0];
+    CHECK(post.model == "com_bldg_controlzone" && post.template_name.empty() && post.exported);
+    CHECK(near(post.min_x, -1.5) && near(post.max_z, 1.5) && near(post.top, 0.6) && near(post.clear_radius, 2));
+    CHECK(throws("[structure]\nId = a\nModel = m\n"));  // (no Bounds)
 }
 
 void test_export() {
@@ -1109,7 +1119,7 @@ void test_real_data() {
         // (Civic types too: city halls from H8a, the rest from H8b, each doing a job.)
         if (t.kind == StructureKind::civic) {
             CHECK(t.function == "city_hall" || t.function == "garden" || t.function == "theater" ||
-                  !civic_service(t.function).kind.empty());
+                  t.function == "command_post" || !civic_service(t.function).kind.empty());
         }
         if (deed == nullptr || deed->deed != t.id) std::printf("no deed: %s\n", t.id.c_str());
         CHECK(deed != nullptr && deed->kind == ItemKind::deed && deed->deed == t.id);

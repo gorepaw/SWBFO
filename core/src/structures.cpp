@@ -54,7 +54,9 @@ bool is_installation(StructureKind kind) {
 void StructureBook::load(const std::filesystem::path& structures_ini, const std::filesystem::path& export_dir) {
     parse(Ini::load(structures_ini), structures_ini.string());
     if (!export_dir.empty()) {
-        for (StructureType& t : types_) load_export(t, export_dir);
+        for (StructureType& t : types_) {
+            if (t.model.empty()) load_export(t, export_dir);  // (a Battlefront II model's ground is its own)
+        }
     }
 }
 
@@ -64,8 +66,9 @@ void StructureBook::parse(const Ini& ini, const std::string& where) {
         StructureType t;
         t.id = section.get("Id").value_or("");
         t.template_name = section.get("Template").value_or("");
-        if (t.id.empty() || t.template_name.empty()) {
-            throw std::runtime_error(where + ": a [structure] needs Id and Template");
+        t.model = section.get("Model").value_or("");
+        if (t.id.empty() || (t.template_name.empty() && t.model.empty())) {
+            throw std::runtime_error(where + ": a [structure] needs Id and Template (or Model)");
         }
         if (find(t.id) != nullptr) throw std::runtime_error(where + ": structure " + t.id + " listed twice");
         t.name = section.get("Name").value_or(t.id);
@@ -91,6 +94,15 @@ void StructureBook::parse(const Ini& ini, const std::string& where) {
             const auto a = numbers(*arrival);
             if (a.size() != 2) throw std::runtime_error(where + ": structure " + t.id + ": Arrival needs x z");
             t.arrival = Vec3{a[0], 0, a[1]};
+        }
+        if (!t.model.empty()) {
+            // A Battlefront II model (no export): its ground is given here.
+            const auto b = numbers(section.get("Bounds").value_or(""));
+            if (b.size() != 4) throw std::runtime_error(where + ": structure " + t.id + ": a Model needs Bounds = min_x min_z max_x max_z");
+            t.min_x = b[0], t.min_z = b[1], t.max_x = b[2], t.max_z = b[3];
+            t.top = section.number("Top", 1);
+            t.clear_radius = section.number("ClearFloraRadius", 0);
+            t.exported = true;
         }
         types_.push_back(std::move(t));
     }

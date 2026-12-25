@@ -123,6 +123,9 @@ size_t export_structures(TreLibrary& library, const std::filesystem::path& struc
     size_t done = 0, failed = 0;
     for (const core::Ini::Section& section : ini.sections()) {
         if (section.name != "structure") continue;
+        // A Battlefront II model (a command post, docs/CITY_BATTLES.md Part 7):
+        // nothing of Galaxies' to export; the client draws its model.
+        if (section.get("Model").has_value()) continue;
         const std::string id = section.get("Id").value_or("");
         const std::string template_name = normalize_path(section.get("Template").value_or(""));
         if (id.empty() || template_name.empty()) {

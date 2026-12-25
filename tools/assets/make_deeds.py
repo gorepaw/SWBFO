@@ -82,6 +82,23 @@ def main():
             ]
             count += 1
             continue
+        if kind == "civic" and s.get("Function") == "command_post":
+            # A faction city's command post (docs/CITY_BATTLES.md Part 7).
+            name = s.get("Name", s["Id"])
+            out += [
+                "[item]",
+                f"Id = deed_{s['Id']}",
+                f"Name = Deed: {name}",
+                "Description = The deed to a command post, Battlefront's control zone: a faction city's mayor "
+                "(Politician 40) puts it up within its limits, 2 a rank up to 8, and the city's side holds it "
+                "against the other sides' cities on its planet. Never in a sanctuary. It takes none of your lots.",
+                "Kind = deed",
+                f"Deed = {s['Id']}",
+                "SellValue = 200",
+                "",
+            ]
+            count += 1
+            continue
         if kind == "civic":
             # A city's other buildings (H8b): its mayor's, within its limits.
             name = s.get("Name", s["Id"])

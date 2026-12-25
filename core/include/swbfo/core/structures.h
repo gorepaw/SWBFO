@@ -35,6 +35,11 @@ struct StructureType {
     std::string name;
     StructureKind kind = StructureKind::house;
     std::string template_name;  // Galaxies' object template
+    // A Battlefront II model the client draws instead of a Galaxies export
+    // ("com_bldg_controlzone": a player city's command post, docs/CITY_BATTLES.md
+    // Part 7). Its ground is its [structure]'s Bounds and Top; it has no
+    // export and no collision.
+    std::string model;
     std::string construction;   // its construction site's template ("" if none)
     std::string style;          // generic, tatooine, naboo, corellia, ... (workbench and quartermasters only)
     int lots = 1;

@@ -11,6 +11,7 @@
 extends RefCounted
 
 const SwgCity = preload("res://rendering/swg_city.gd")
+const Bf2Props = preload("res://rendering/bf2_props.gd")
 const EXPORT_DIR := "res://imported_assets/structures/"
 # The meta a player-owned structure's objects carry (a town's own, its
 # shuttleport, is owned by no one): a city battle never hides their
@@ -49,6 +50,19 @@ func update(client: Object, world: Node3D, streamer: Object, flora: Object) -> b
 		if _drawn.has(id):
 			_remove(world, {id: true})  # its site, finished, or moved
 		_drawn[id] = look
+		# A Battlefront II model (a command post, docs/CITY_BATTLES.md Part 7): no export.
+		var bf2 := str(client.get_structure_type(str(s["type"])).get("model", "")) if client.has_method("get_structure_type") else ""
+		if bf2 != "":
+			var prop := Bf2Props.model(bf2)
+			if prop == null:
+				printerr("structure ", s["type"], ": no exported map has ", bf2)
+				continue
+			prop.transform = Transform3D(Basis(Vector3.UP, float(s["yaw"])), at)
+			prop.set_meta(SwgCity.STRUCTURE, id)
+			if str(s.get("owner", "")) != "":
+				prop.set_meta(OWNED, true)
+			world.add_child(prop)
+			continue
 		if not SwgCity.has_city(prefix):
 			printerr("structure ", s["type"], " isn't exported (tools/assets/rebuild_imported_assets.py)")
 			continue

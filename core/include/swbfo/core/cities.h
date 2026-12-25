@@ -128,6 +128,9 @@ struct CityRules {
     std::string rank_name(int rank) const;
     // Gardens a rank keeps (0 below the first).
     int gardens(int rank) const;
+    // Command posts a faction city keeps (docs/CITY_BATTLES.md Part 7, the
+    // user's): 2 a rank, at least 2 (a settlement's, an Outpost's), at most 8.
+    static int command_posts(int rank) { return rank <= 1 ? 2 : rank >= 4 ? 8 : 2 * rank; }
     // H8c: a city's own maintenance, credits a week, at a rank (registered or not).
     int64_t weekly_upkeep(int rank, bool registered) const;
     // The most a tax ("income", "property", "sales", "travel") may be; -1 for no such tax.

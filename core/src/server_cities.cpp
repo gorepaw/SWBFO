@@ -78,6 +78,7 @@ std::string civic_does(std::string_view function, const std::string& city) {
     if (function == "cantina") return city + "'s cantina: a Sabacc table, and a stage for gigs.";
     if (function == "theater") return city + "'s theater: a stage for gigs.";
     if (function == "garden") return "One of " + city + "'s gardens.";
+    if (function == "command_post") return "One of " + city + "'s command posts: its side holds it when the other sides' cities come.";
     return {};
 }
 
@@ -86,8 +87,30 @@ std::string civic_does(std::string_view function, const std::string& city) {
 std::string civic_word(const StructureType& t) {
     if (t.function == "cloning") return "cloning facility";
     if (t.function == "hospital") return "medical center";
+    if (t.function == "command_post") return "command post";
     return t.function;  // bank, cantina, garage, garden, shuttleport, theater
 }
+
+// Kinds a city keeps several of: gardens by rank, command posts by rank
+// (docs/CITY_BATTLES.md Part 7); the rest one each (CityRules::civic_limit).
+int civic_kind_limit(const CityRules& rules, const StructureType& t, int rank) {
+    if (t.function == "garden") return rules.gardens(rank);
+    if (t.function == "command_post") return CityRules::command_posts(rank);
+    return rules.civic_limit;
+}
+
+// Why a city can't hold command posts ("" if it can): only a faction city,
+// never a sanctuary or a city with no side (docs/CITY_BATTLES.md Part 7).
+std::string command_post_city_problem(const City& city) {
+    if (city.faction == sanctuary_city) return std::format("{} is a sanctuary: it never holds command posts", city.name);
+    if (std::find(playable_factions.begin(), playable_factions.end(), city.faction) == playable_factions.end()) {
+        return std::format("{} has no side: only a faction city holds command posts", city.name);
+    }
+    return {};
+}
+
+// A command post's Politician level (the user's 40, as the Architect's).
+constexpr int command_post_politician_level = 40;
 
 } // namespace
 
@@ -155,17 +178,21 @@ std::string GameServer::civic_problem(const PlacedStructure& s) const {
     if (city->rank < t.city_rank) {
         return std::format("{} must be a {} to keep a {}", city->name, rules.rank_name(t.city_rank), civic_word(t));
     }
-    // Over its limit (a rank lost: fewer gardens): the latest beyond it.
-    const bool garden = t.function == "garden";
-    const int limit = garden ? rules.gardens(city->rank) : rules.civic_limit;
+    if (t.function == "command_post") {
+        if (std::string why = command_post_city_problem(*city); !why.empty()) return why;
+    }
+    // Over its limit (a rank lost: fewer gardens or command posts): the latest beyond it.
+    const bool several = t.function == "garden" || t.function == "command_post";
+    const int limit = civic_kind_limit(rules, t, city->rank);
     int before = 0;
     for (const PlacedStructure* o : civic_buildings(*city)) {
         if (o->id >= s.id) break;
         if (config_.structures->types()[size_t(o->type)].function == t.function) ++before;
     }
     if (before >= limit) {
-        return garden ? std::format("a {} keeps {} garden{}", rules.rank_name(city->rank), limit, limit == 1 ? "" : "s")
-                      : std::format("{} has a {} already", city->name, civic_word(t));
+        return several ? std::format("{} {} keeps {} {}{}", rules.rank_name(city->rank).starts_with('O') ? "an" : "a",
+                                     rules.rank_name(city->rank), limit, civic_word(t), limit == 1 ? "" : "s")
+                       : std::format("{} has a {} already", city->name, civic_word(t));
     }
     return {};
 }
@@ -185,15 +212,23 @@ std::string GameServer::civic_placement_problem(const Client& client, const Stru
     if (city->rank < t.city_rank) {
         return std::format("{} must be a {} first", city->name, rules.rank_name(t.city_rank));
     }
-    const bool garden = t.function == "garden";
-    const int limit = garden ? rules.gardens(city->rank) : rules.civic_limit;
+    if (t.function == "command_post") {
+        if (std::string why = command_post_city_problem(*city); !why.empty()) return why;
+        if (config_.professions != nullptr &&
+            config_.professions->level_for(profession_xp(client.professions, "politician")) < command_post_politician_level) {
+            return std::format("a command post takes Politician {}", command_post_politician_level);
+        }
+    }
+    const bool several = t.function == "garden" || t.function == "command_post";
+    const int limit = civic_kind_limit(rules, t, city->rank);
     int has = 0;
     for (const PlacedStructure* o : civic_buildings(*city)) {
         if (config_.structures->types()[size_t(o->type)].function == t.function) ++has;
     }
     if (has >= limit) {
-        return garden ? std::format("a {} keeps {} garden{}", rules.rank_name(city->rank), limit, limit == 1 ? "" : "s")
-                      : std::format("{} has a {} already", city->name, civic_word(t));
+        return several ? std::format("{} {} keeps {} {}{}", rules.rank_name(city->rank).starts_with('O') ? "an" : "a",
+                                     rules.rank_name(city->rank), limit, civic_word(t), limit == 1 ? "" : "s")
+                       : std::format("{} has a {} already", city->name, civic_word(t));
     }
     return {};
 }
@@ -208,7 +243,8 @@ void GameServer::civic_placed(Client& client, const PlacedStructure& building) {
     for (const PlacedStructure* o : civic_buildings(*city)) {
         if (config_.structures->types()[size_t(o->type)].function == t.function) ++count;
     }
-    const std::string key = std::format("{}:{}{}", city->id, t.function, t.function == "garden" ? std::to_string(count) : "");
+    const bool several = t.function == "garden" || t.function == "command_post";
+    const std::string key = std::format("{}:{}{}", city->id, t.function, several ? std::to_string(count) : "");
     std::string done = store_->get_extra(client.character, "civic_xp");
     if (("," + done + ",").find("," + key + ",") != std::string::npos) return;
     store_->set_extra(client.character, "civic_xp", done.empty() ? key : done + "," + key);

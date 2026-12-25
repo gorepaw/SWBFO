@@ -186,6 +186,62 @@ Battlefront II's own vehicles (`game/imported_assets/vehicles`), each side's (de
 
 ---
 
+## Part 7: Player city battles
+
+**Being built (2026-12-25).** A player's faction city (docs/HOUSING.md, H11) can hold command posts, and other sides with faction cities on its planet come for them. This part follows town battles' rules (Parts 1 and 2) except where it says otherwise.
+
+### Decisions
+
+The user's choices (2026-12-24 and 2026-12-25):
+
+1. **Command posts are Battlefront II's** hologram emitter (`com_bldg_controlzone`), the same model and hologram as a town battle's. An Architect of 40 crafts one; the mayor places it inside the city's limits.
+2. **Only faction cities** hold them: never a sanctuary.
+3. **How many: by rank, up to 8.** A city needs only one to be fought over.
+4. **At :15 and :45**, between the town battles, on a planet with two or more faction cities of different sides. A planet with one city, or only one side's cities, or only sanctuaries, has none.
+5. **One city attacked.** Each slot picks one faction city with command posts. Its side defends, and every other side that has a faction city on the planet attacks.
+6. **Rewards only.** Winning and placing pay Faction Points, standing with the side and standing with the city, as a town battle's do. Nobody loses anything.
+7. **Villagers and real players only.** The defenders' bots are the city's own villagers. No side gets roster bots. Attackers bring their own players, so a city often goes uncontested: it takes enough of them to beat its villagers.
+
+### Command posts
+
+- **The item:** a civic building, `civic_command_post` (`Function = command_post`), drawn as Battlefront II's control zone. Its deed comes from an Architect schematic at level 40. Placing it takes the mayor, who needs Politician 40 (the user's 40 for both). **proposal** for the Politician level.
+- **Where:** inside the city's limits, on open ground, as any civic building is placed.
+- **How many:** 2 a rank, at least 2, at most 8: a settlement or Outpost keeps 2, a Village 4, a Township 6, a City or Metropolis 8. A rank lost leaves the latest beyond the limit unsupported, as gardens are (packed up after the mayor's warning).
+- **Which cities:** a faction city (`City::faction` one of the four). A sanctuary, or a city founded by its hall alone (no side), can't place one.
+- **No upkeep. proposal:** a settlement has no treasury to pay it from, and the post costs its crafting.
+- **Outside a battle** it stands with no hologram. It can't be harmed.
+
+### The battle
+
+- **Schedule:** at :15 and :45 on the wall clock (UTC), with a 60 s warning, as town battles at :00 and :30. **One battle a planet at a time** (decision 10 still holds): a slot that comes while another battle of either kind is going is skipped. **proposal**
+- **The city:** at random among the planet's faction cities that have at least one command post standing and supported, and a faction city of another side on the planet. Not the last one again, where there's a choice.
+- **Sides:** the city's side defends. Each other side with a faction city on the planet attacks. A side with no city there isn't in the battle: the pick offers only the sides in it, and a player flagged for a side not in it is a spectator inside the area.
+- **The area:** the city's limits plus a quarter, at least 150 m. **proposal**
+- **Posts:** its command posts. **They start held by the defenders. proposal** The attackers have to take them.
+- **Staging points:** the defenders' at the city's middle (its hall, or the house it was declared at). Each attacker's at a compass point outside its limits, planned as a town's are (a route walking in, 75 to 150 m from a post).
+- **Reinforcements: 100 a side. proposal** Bleed as a town battle's.
+- **Fighters:** players, as in town battles, and the defenders' villagers (below).
+- **Uncontested: proposal.** Live for 10 minutes with no attacking player in the area, and none ever there, it ends: the defenders win by default. It pays as a battle with no winner does (100), so standing in your own city isn't a Faction Point farm.
+- **Won:** last side standing, as in town battles. Attackers still fight each other.
+- **Rewards:** as in town battles (Part 2, Rewards): 500, 300, 200, 100 by place, in Faction Points, in standing with the side and in standing with the city fought over (`city:<id>`), for every player who fought 2 minutes or more.
+
+### Villagers fight
+
+- Each of the city's villagers (a housed roster bot of its side) joins the battle as a bot of the defenders, with its roster look and its roster loadout, starting at its house. A villager killed costs the defenders a reinforcement and comes back at a post they hold, else their staging point.
+- A city's villagers are its defense. A sanctuary has none (it holds no posts), and a faction city's are all its side's.
+- They play only while a player is near (Part 2, Bots), and go home when it ends.
+
+### Phases
+
+| Phase | What | Status |
+|---|---|---|
+| P1 | The command post: its structure type, BF2 model, schematic, placement rules and limits | |
+| P2 | The battle on the server: the :15/:45 slots, the city, its sides, posts held by the defenders, staging, uncontested, rewards with the city's standing | |
+| P3 | Villagers fight | |
+| P4 | The client: the pick's sides, the map's next battle, the HUD's sides in it | |
+
+---
+
 ## Phases
 
 | Phase | What | Status |
@@ -199,3 +255,4 @@ Battlefront II's own vehicles (`game/imported_assets/vehicles`), each side's (de
 | C7 | Bot pilots from the starport pads near the town (Part 5) | done |
 | C8 | Capital ships over the big cities, step 1: lifted, placed, solid, drawn; the hangar a spawn point with summon pads; bot pilots launch from it (Part 6) | done |
 | C9 | Capital ships, step 2: systems and turrets cost reinforcements; a lost ship loses its hangar (Part 6) | done |
+| P1-P4 | Player city battles: command posts in faction cities, battles at :15/:45 (Part 7) | being built |

@@ -1294,6 +1294,7 @@ godot::Dictionary SwbfoClient::get_structure_type(const godot::String& type_id) 
     d["lots"] = int64_t(t->lots);
     d["build_seconds"] = t->build_seconds;
     d["exported"] = t->exported;
+    d["model"] = godot::String::utf8(t->model.c_str());  // a Battlefront II model's name ("" a Galaxies export)
     // Its ground in its own space (facing +Z), and its height.
     d["min_x"] = t->min_x;
     d["min_z"] = t->min_z;

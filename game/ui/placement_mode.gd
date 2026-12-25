@@ -105,7 +105,13 @@ func _start(parent: Node3D, type: Dictionary, yaw: float, builder := false) -> v
 	_ghost = Node3D.new()
 	_root.add_child(_ghost)
 	var prefix := EXPORT_DIR + str(type["id"])
-	if SwgCity.has_city(prefix):
+	if str(type.get("model", "")) != "":
+		# A Battlefront II model (a command post): no Galaxies export.
+		var prop := preload("res://rendering/bf2_props.gd").model(str(type["model"]))
+		if prop != null:
+			_ghost.add_child(prop)
+			_see_through(_ghost)
+	elif SwgCity.has_city(prefix):
 		SwgCity.add_objects(_ghost, prefix, false, Vector2.ZERO, -1.0, true)
 		_see_through(_ghost)
 	# Its ground, outlined.
