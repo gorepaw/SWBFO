@@ -66,7 +66,18 @@ std::optional<ShipSpec> resolve_ship(const ShipLoadout& loadout, std::span<const
                                      const ItemCatalog& catalog);
 std::vector<ShipSpec> resolve_ships(std::span<const ShipLoadout> loadouts, std::span<const ItemInstance> items,
                                     const ItemCatalog& catalog);
-// What a ship loadout keeps of a save: slot 0..4, a name (else "Ship N"),
+// A ship loadout's name as shown (admin report 279): the player's, else its
+// chassis's without " Chassis" ("Vulture Droid"), following the chassis
+// fitted; "Empty Ship" with none (every such one). Two unnamed on one chassis, or one whose
+// chassis name a player's name already took: the later slot gets the lowest
+// free number from 2 ("Vulture Droid 2"). A saved name still the old default
+// "Ship N" (its own slot's) counts as unnamed. Aligned with loadouts.
+// (resolve_ships names its specs by it.)
+std::vector<std::string> ship_loadout_names(std::span<const ShipLoadout> loadouts, std::span<const ItemInstance> items,
+                                            const ItemCatalog& catalog);
+// A chassis item's name without its " Chassis" ("X-wing Chassis": "X-wing").
+std::string ship_chassis_label(std::string_view chassis_name);
+// What a ship loadout keeps of a save: slot 0..4, a name (blank: unnamed),
 // the chassis if it's an owned chassis, each part if it's an owned part of
 // that slot. Throws nothing: what doesn't fit is left out.
 ShipLoadout clean_ship_loadout(const ShipLoadout& loadout, std::span<const ItemInstance> items,

@@ -2,7 +2,9 @@
 # space battle's hangar, the Mount key opens your ship loadouts as a
 # carousel in Battlefront II's style, the chosen ship turning in 3D. A / D,
 # the arrows, the wheel or a pip turn it; Summon (or Enter) puts that ship on
-# the pad with you in the cockpit, and its number summons one at once. Any
+# the pad with you in the cockpit, and 1-5 (its Ships tab) summons one at
+# once. Each shows by its name alone (admin report 279: no slot number; an
+# unnamed one its chassis's, core ship_loadout_names). Any
 # side's chassis flies for yours (its side's insignia over it in the battle).
 # The server checks it all.
 extends "res://ui/bf2_screen.gd"
@@ -13,6 +15,9 @@ signal picked(slot: int)
 signal closed
 
 const ROLES := {"fighter": "Fighter", "interceptor": "Interceptor", "bomber": "Bomber", "transport": "Transport"}
+# The footer. The number keys still summon by slot, the Ships tabs' order
+# (no number shown to point at: admin report 279).
+const HINT := "A / D to choose  |  Enter or 1-5 to summon  |  Esc to close"
 
 # [{slot, name, chassis, role, faction, model (res:// glTF)}]
 var choices: Array = []
@@ -67,8 +72,7 @@ func _paint() -> void:
 		return
 	current = clampi(current, 0, choices.size() - 1)
 	var c: Dictionary = choices[current]
-	carousel_row(Rect2(x, y, w, 28 * u), "%d  %s" % [int(c.get("slot", 0)) + 1, str(c.get("name", ""))], "ship",
-			choices.size(), TEXT)
+	carousel_row(Rect2(x, y, w, 28 * u), header_text(c), "ship", choices.size(), TEXT)
 	y += 34 * u
 	_view = Rect2(x, y, w, 240 * u)
 	draw_rect(_view, ui(Color(0, 0, 0, 0.35)))
@@ -85,8 +89,13 @@ func _paint() -> void:
 	var sub := "%s  |  %s" % [str(c.get("chassis", "")), ROLES.get(str(c.get("role", "")), "Ship")]
 	text("gamefont_small", fit_text("gamefont_small", sub, w), Vector2(box.get_center().x, y), "Center", DIM)
 	button(Rect2(x, box.end.y - 84 * u, w, 36 * u), "Summon", "summon", false, true, true)
-	text("gamefont_tiny", "A / D to choose  |  Enter or its number to summon  |  Esc to close",
-			Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
+	text("gamefont_tiny", HINT, Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
+
+
+# The carousel's row: the ship's name, no slot number (admin report 279).
+static func header_text(choice: Dictionary) -> String:
+	var named := str(choice.get("name", ""))
+	return named if named != "" else str(choice.get("chassis", "Ship"))
 
 
 func _on_click(id: String, at: Vector2) -> void:

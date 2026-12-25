@@ -893,7 +893,7 @@ struct CharacterLoadout {
 // a part in each ship_part_slots slot (by slot name; missing: none).
 struct ShipLoadout {
     int slot_index = 0;
-    std::string name = "Ship 1";
+    std::string name;  // blank: unnamed, its chassis names it (ship_loadout_names)
     uint64_t chassis_id = 0;
     std::map<std::string, uint64_t> part_ids;
 

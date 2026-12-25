@@ -1208,6 +1208,25 @@ godot::Dictionary SwbfoCharacterStore::ship_loadout_stats(const godot::Dictionar
     return out;
 }
 
+godot::Dictionary SwbfoCharacterStore::ship_loadout_names(const godot::Array& loadouts, const godot::Array& items) const {
+    std::vector<core::ItemInstance> inv;
+    inv.reserve(size_t(items.size()));
+    for (int i = 0; i < items.size(); ++i) {
+        const godot::Dictionary d = items[i];
+        core::ItemInstance inst;
+        inst.id = d.has("id") ? uint64_t(int64_t(d["id"])) : 0;
+        inst.def_id = d.has("def_id") ? to_std(d["def_id"]) : "";
+        inv.push_back(std::move(inst));
+    }
+    std::vector<core::ShipLoadout> los;
+    los.reserve(size_t(loadouts.size()));
+    for (int i = 0; i < loadouts.size(); ++i) los.push_back(ship_loadout_from_dict(loadouts[i]));
+    const std::vector<std::string> names = core::ship_loadout_names(los, inv, catalog_);
+    godot::Dictionary out;
+    for (size_t i = 0; i < los.size(); ++i) out[int64_t(los[i].slot_index)] = godot::String::utf8(names[i].c_str());
+    return out;
+}
+
 godot::Dictionary SwbfoCharacterStore::ship_part_stats(const godot::String& def_id, int64_t grade, int64_t mark,
                                                      const godot::String& color_json) const {
     const core::ItemDef* def = catalog_.find(to_std(def_id));
@@ -1463,6 +1482,7 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("compute_loadout_stats", "species", "loadout", "items"),
                          &SwbfoCharacterStore::compute_loadout_stats);
     ClassDB::bind_method(D_METHOD("ship_loadout_stats", "loadout", "items"), &SwbfoCharacterStore::ship_loadout_stats);
+    ClassDB::bind_method(D_METHOD("ship_loadout_names", "loadouts", "items"), &SwbfoCharacterStore::ship_loadout_names);
     ClassDB::bind_method(D_METHOD("ship_part_stats", "def_id", "grade", "mark", "color_json"),
                          &SwbfoCharacterStore::ship_part_stats);
     ClassDB::bind_method(D_METHOD("worn_models", "species", "gender", "loadout", "items"),

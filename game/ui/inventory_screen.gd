@@ -217,8 +217,7 @@ func _on_rename_submitted(new_name: String) -> void:
 	_name_edit.release_focus()
 	if _paperdoll_mode == "ships":
 		var ship := _current_ship().duplicate(true)
-		var named := new_name.strip_edges()
-		ship["name"] = named if named != "" else "Ship %d" % (_ship_slot + 1)
+		ship["name"] = new_name.strip_edges()  # (blank: unnamed, its chassis names it)
 		_save_ship(ship)
 		return
 	var lo := _current_loadout().duplicate(true)
@@ -246,24 +245,36 @@ func _tab_label(slot: int) -> String:
 	return named + suffix
 
 
-# A ship loadout's name for its tab: "S1" until it's named.
-func _ship_tab_label(slot: int) -> String:
-	var named := ""
-	for lo: Dictionary in ship_loadouts:
-		if int(lo.get("slot_index", -1)) == slot:
-			named = str(lo.get("name", ""))
-	if named == "" or named == "Ship %d" % (slot + 1):
-		named = "S%d" % (slot + 1)
-	while named.length() > 1 and art.text_width("gamefont_small", named, u) > 70.0 * u:
-		named = named.left(named.length() - 1)
-	return named
+# A ship loadout's name for its tab: its shown name (ship_names), as much
+# of it as fits.
+func _ship_tab_label(slot: int, names: Dictionary) -> String:
+	return fit_text("gamefont_small", str(names.get(slot, "")), 112.0 * u)
+
+
+# The five ship loadouts' names as shown, {slot: name} (admin report 279):
+# core ship_loadout_names, the player's name, else the chassis's ("Vulture
+# Droid", a second "Vulture Droid 2"), else "Empty Ship". No slot numbers.
+func ship_names() -> Dictionary:
+	var all: Array = []
+	for slot in 5:
+		all.append(_ship_at(slot))
+	if store != null and store.has_method("ship_loadout_names"):
+		return store.ship_loadout_names(all, inventory)
+	var out := {}  # (no store, as in a bare test: the saved names)
+	for lo: Dictionary in all:
+		out[int(lo.get("slot_index", 0))] = str(lo.get("name", ""))
+	return out
 
 
 func _current_ship() -> Dictionary:
+	return _ship_at(_ship_slot)
+
+
+func _ship_at(slot: int) -> Dictionary:
 	for lo: Dictionary in ship_loadouts:
-		if int(lo.get("slot_index", -1)) == _ship_slot:
+		if int(lo.get("slot_index", -1)) == slot:
 			return lo
-	return {"slot_index": _ship_slot, "name": "Ship %d" % (_ship_slot + 1), "chassis_id": 0, "part_ids": {}}
+	return {"slot_index": slot, "name": "", "chassis_id": 0, "part_ids": {}}
 
 
 # Sent to the server, and shown at once (its copy follows).
@@ -811,9 +822,10 @@ func _paint() -> void:
 	var x := box.position.x + 16 * u
 	var y := box.position.y + 12 * u
 	var ships := _paperdoll_mode == "ships"
+	var names := ship_names() if ships else {}
 	for s in 5:
-		if ships:
-			button(Rect2(x + s * 86 * u, y, 80 * u, 28 * u), _ship_tab_label(s), "stab:%d" % s, _ship_slot == s)
+		if ships:  # (wider: a ship's tab shows its name, "Vulture Droid 2", not "S2")
+			button(Rect2(x + s * 128 * u, y, 122 * u, 28 * u), _ship_tab_label(s, names), "stab:%d" % s, _ship_slot == s)
 		else:
 			button(Rect2(x + s * 86 * u, y, 80 * u, 28 * u), _tab_label(s), "tab:%d" % s, _edit_slot == s)
 
@@ -877,7 +889,7 @@ func _paint_paperdoll(box: Rect2) -> void:
 	var x := box.position.x + 10 * u
 	var y := box.position.y + 10 * u
 	var lo := _current_loadout()
-	var shown_name := str(_current_ship().get("name", "Ship")) if _paperdoll_mode == "ships" \
+	var shown_name := str(ship_names().get(_ship_slot, "")) if _paperdoll_mode == "ships" \
 			else str(lo.get("name", "Loadout"))
 	if _name_edit.visible:
 		_name_edit.position = Vector2(x, y)
@@ -1640,6 +1652,9 @@ func _find_equipped_for_def(def: Dictionary) -> Dictionary:
 func _on_click(id: String, _at: Vector2) -> void:
 	if id == "rename":
 		_name_edit.text = str((_current_ship() if _paperdoll_mode == "ships" else _current_loadout()).get("name", ""))
+		# (An unnamed ship's chassis names it: left blank, it stays so.)
+		_name_edit.placeholder_text = "Ship name, then Enter (blank: its chassis's)" if _paperdoll_mode == "ships" \
+				else "Loadout name, then Enter"
 		_name_edit.visible = true
 		_name_edit.grab_focus()
 		_name_edit.select_all()

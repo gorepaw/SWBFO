@@ -118,6 +118,9 @@ public:
     // resolve_ship): {vehicle, faction, role, name, mods: ship_mods_to_dict};
     // {} without an owned chassis.
     godot::Dictionary ship_loadout_stats(const godot::Dictionary& loadout, const godot::Array& items) const;
+    // The ship loadouts' names as shown (core ship_loadout_names, admin
+    // report 279): {slot_index: name}, a blank name its chassis's.
+    godot::Dictionary ship_loadout_names(const godot::Array& loadouts, const godot::Array& items) const;
     // A ship part's modifiers at a grade and Mk (core ship_part_mods), as
     // ship_mods_to_dict; {} for anything but a part.
     godot::Dictionary ship_part_stats(const godot::String& def_id, int64_t grade, int64_t mark,

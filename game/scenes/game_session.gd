@@ -1465,7 +1465,12 @@ func _resolve_ship_choices() -> Array:
 		for def: Dictionary in _catalog:
 			if str(def.get("kind", "")) == "ship_chassis":
 				_ship_names[str(def.get("id", ""))] = str(def.get("name", ""))
-	for lo: Dictionary in _client.get_ship_loadouts():
+	var loadouts: Array = _client.get_ship_loadouts()
+	# Named as the Ships tabs name them (core ship_loadout_names, admin report
+	# 279): the player's name, else the chassis's ("Vulture Droid").
+	var names: Dictionary = _catalog_store.ship_loadout_names(loadouts, items) \
+			if _catalog_store.has_method("ship_loadout_names") else {}
+	for lo: Dictionary in loadouts:
 		var spec: Dictionary = _catalog_store.ship_loadout_stats(lo, items)
 		if spec.is_empty():
 			continue
@@ -1473,7 +1478,8 @@ func _resolve_ship_choices() -> Array:
 		for item: Dictionary in items:
 			if int(item.get("id", 0)) == int(lo.get("chassis_id", 0)):
 				chassis = str(_ship_names.get(str(item.get("def_id", "")), ""))
-		out.append({"slot": int(lo.get("slot_index", 0)), "name": str(spec.get("name", "")),
+		out.append({"slot": int(lo.get("slot_index", 0)),
+				"name": str(names.get(int(lo.get("slot_index", 0)), spec.get("name", ""))),
 				"chassis": chassis if chassis != "" else str(spec.get("vehicle", "")), "role": str(spec.get("role", "")),
 				"faction": str(spec.get("faction", "")), "model": _ship_model(str(spec.get("vehicle", "")))})
 	return out

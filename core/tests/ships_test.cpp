@@ -234,7 +234,7 @@ void test_loadouts_kept_and_sent() {
     a.part_ids = {{"weapon", 7}, {"shield", 9}};
     ShipLoadout b;
     b.slot_index = 3;
-    b.name.clear();  // (unnamed: its slot's)
+    b.name = "Ship 4";  // (the slot's old default: unnamed, admin report 279)
     b.chassis_id = 0;
     const std::vector<ShipLoadout> both{a, b};
     const std::vector<ShipLoadout> back = decode_ship_loadouts(encode_ship_loadouts(both));
@@ -243,7 +243,7 @@ void test_loadouts_kept_and_sent() {
     CHECK(back[0].chassis_id == 42);
     CHECK(back[0].part_ids == a.part_ids);
     CHECK(back[1].slot_index == 3);
-    CHECK(back[1].name == "Ship 4");
+    CHECK(back[1].name.empty());
     CHECK(decode_ship_loadouts("garbage\n9|x|1|\n").empty());
     CHECK(item_in_ship_loadouts(both, 9));
     CHECK(!item_in_ship_loadouts(both, 8));
@@ -305,6 +305,64 @@ void test_resolve_from_catalog() {
     CHECK(near(spec->mods.shield, 0.15, 1.0 / 2048));
     lo.chassis_id = 2;  // a part isn't a chassis
     CHECK(!resolve_ship(lo, items, catalog).has_value());
+    std::filesystem::remove_all(dir);
+}
+
+// A ship loadout's shown name (admin report 279): the player's, else its
+// chassis's without " Chassis", else "Empty Ship"; a second on one chassis
+// numbered from 2; the old default "Ship N" unnamed.
+void test_loadout_names() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_ships_names_test";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_vulture\nName = Vulture Droid Chassis\nKind = ship_chassis\n"
+             "Vehicle = cis_fly_droidfighter_sc\nFaction = cis\nRole = fighter\n\n"
+             "[item]\nId = chassis_z95\nName = Z-95 Headhunter Chassis\nKind = ship_chassis\n"
+             "Vehicle = all_fly_xwing_sc\nFaction = neutral\nRole = fighter\n\n"
+             "[item]\nId = part_cannon\nName = Laser Cannon\nKind = ship_part\nSlot = weapon\nDamage = 1.1\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    const std::vector<ItemInstance> items{{.id = 1, .def_id = "chassis_vulture"},
+                                          {.id = 2, .def_id = "chassis_vulture"},
+                                          {.id = 3, .def_id = "chassis_z95"},
+                                          {.id = 4, .def_id = "part_cannon"},
+                                          {.id = 5, .def_id = "chassis_vulture"}};
+    CHECK(ship_chassis_label("X-wing Chassis") == "X-wing");
+    CHECK(ship_chassis_label("Chassis") == "Chassis");
+    // Listed out of slot order: numbered by slot all the same.
+    std::vector<ShipLoadout> los(7);
+    los[0] = {.slot_index = 2, .name = "", .chassis_id = 2};        // the second Vulture: "Vulture Droid 2"
+    los[1] = {.slot_index = 0, .name = "Ship 1", .chassis_id = 1};  // the old default: unnamed
+    los[2] = {.slot_index = 1, .name = "Red Five", .chassis_id = 3};
+    los[3] = {.slot_index = 3, .name = "", .chassis_id = 0};        // no chassis
+    los[4] = {.slot_index = 4, .name = "Ship 2", .chassis_id = 4};  // another slot's default is a name; 4's a part
+    los[5] = {.slot_index = 4, .name = "", .chassis_id = 3};        // (a duplicate slot: still named)
+    los[6] = {.slot_index = 4, .name = "", .chassis_id = 99};       // not owned: empty too, not "Empty Ship 2"
+    std::vector<std::string> names = ship_loadout_names(los, items, catalog);
+    CHECK(names.size() == 7);
+    CHECK(names[6] == "Empty Ship");
+    CHECK(names[1] == "Vulture Droid");
+    CHECK(names[0] == "Vulture Droid 2");
+    CHECK(names[2] == "Red Five");
+    CHECK(names[3] == "Empty Ship");
+    CHECK(names[4] == "Ship 2");
+    CHECK(names[5] == "Z-95 Headhunter");
+    // The chassis name follows the chassis while unnamed; a player's name
+    // taking a chassis's name numbers the unnamed one.
+    los.resize(3);
+    los[1].chassis_id = 3;
+    los[2].name = "Vulture Droid";
+    names = ship_loadout_names(los, items, catalog);
+    CHECK(names[1] == "Z-95 Headhunter" && names[0] == "Vulture Droid 2" && names[2] == "Vulture Droid");
+    // resolve_ships names its specs the same; a lone resolve_ship keeps the saved name.
+    los[0].chassis_id = 5;
+    const std::vector<ShipSpec> specs = resolve_ships(los, items, catalog);
+    CHECK(specs.size() == 3 && specs[0].name == "Vulture Droid 2" && specs[1].name == "Z-95 Headhunter");
+    CHECK(clean_ship_loadout(los[1], items, catalog).name.empty());
+    CHECK(clean_ship_loadout({.slot_index = 0, .name = "  Ship 1 "}, items, catalog).name.empty());
+    CHECK(clean_ship_loadout({.slot_index = 1, .name = "Ship 1"}, items, catalog).name == "Ship 1");
     std::filesystem::remove_all(dir);
 }
 
@@ -2113,6 +2171,7 @@ void test_galaxies_ships() {
 int main() {
     swbfo::core::test_part_mods_and_derived_class();
     swbfo::core::test_loadouts_kept_and_sent();
+    swbfo::core::test_loadout_names();
     swbfo::core::test_resolve_from_catalog();
     swbfo::core::test_ship_loadout_items();
     swbfo::core::test_faction_chassis_costs_both();

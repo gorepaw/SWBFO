@@ -84,7 +84,10 @@ std::string clean_name(std::string_view name, int slot) {
     while (!out.empty() && out.front() == ' ') out.erase(out.begin());
     while (!out.empty() && out.back() == ' ') out.pop_back();
     if (out.size() > 20) out.resize(20);
-    return out.empty() ? std::format("Ship {}", slot + 1) : out;
+    // Unnamed: blank (admin report 279: its chassis names it, ship_loadout_names).
+    // "Ship N" was the slot's old default, kept in saves made before.
+    if (out == std::format("Ship {}", slot + 1)) out.clear();
+    return out;
 }
 
 } // namespace
@@ -212,8 +215,57 @@ std::optional<ShipSpec> resolve_ship(const ShipLoadout& loadout, std::span<const
 std::vector<ShipSpec> resolve_ships(std::span<const ShipLoadout> loadouts, std::span<const ItemInstance> items,
                                     const ItemCatalog& catalog) {
     std::vector<ShipSpec> out;
-    for (const ShipLoadout& lo : loadouts) {
-        if (auto spec = resolve_ship(lo, items, catalog)) out.push_back(std::move(*spec));
+    const std::vector<std::string> names = ship_loadout_names(loadouts, items, catalog);
+    for (size_t i = 0; i < loadouts.size(); ++i) {
+        if (auto spec = resolve_ship(loadouts[i], items, catalog)) {
+            spec->name = names[i];
+            out.push_back(std::move(*spec));
+        }
+    }
+    return out;
+}
+
+std::string ship_chassis_label(std::string_view chassis_name) {
+    constexpr std::string_view suffix = " Chassis";
+    if (chassis_name.size() > suffix.size() && chassis_name.ends_with(suffix)) {
+        chassis_name.remove_suffix(suffix.size());
+    }
+    return std::string(chassis_name);
+}
+
+std::vector<std::string> ship_loadout_names(std::span<const ShipLoadout> loadouts, std::span<const ItemInstance> items,
+                                            const ItemCatalog& catalog) {
+    std::vector<std::string> out(loadouts.size());
+    std::vector<size_t> order(loadouts.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(),
+                     [&](size_t a, size_t b) { return loadouts[a].slot_index < loadouts[b].slot_index; });
+    // The player's names first: taken wherever they are.
+    std::vector<std::string> taken;
+    for (size_t i : order) {
+        out[i] = clean_name(loadouts[i].name, loadouts[i].slot_index);
+        if (!out[i].empty()) taken.push_back(out[i]);
+    }
+    const auto is_taken = [&](const std::string& n) { return std::find(taken.begin(), taken.end(), n) != taken.end(); };
+    // The rest by their chassis, in slot order: a name already taken gets
+    // the lowest free number from 2 ("Vulture Droid", "Vulture Droid 2").
+    // Empty slots are all just "Empty Ship" (nothing to tell apart).
+    for (size_t i : order) {
+        if (!out[i].empty()) continue;
+        std::string base;
+        const ItemInstance* inst = nullptr;
+        if (owned(items, loadouts[i].chassis_id, &inst)) {
+            const ItemDef* def = catalog.find(inst->def_id);
+            if (def != nullptr && def->kind == ItemKind::ship_chassis) base = ship_chassis_label(def->display_name);
+        }
+        if (base.empty()) {
+            out[i] = "Empty Ship";
+            continue;
+        }
+        std::string name = base;
+        for (int n = 2; is_taken(name); ++n) name = std::format("{} {}", base, n);
+        taken.push_back(name);
+        out[i] = std::move(name);
     }
     return out;
 }
