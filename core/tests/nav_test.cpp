@@ -1,6 +1,7 @@
 // Bots' walkable grid (NavGrid): routes around walls and barriers, on
 // synthetic ground, and a soldier actually walking them.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -909,6 +910,86 @@ void test_keren_keeps_dry_if_present() {
     }
 }
 
+// Every town's staging points (its file's BattleStaging lines) out of deep
+// water and walked in from, on each planet whose terrain is here, as
+// swbfo_hub_audit --battle-posts finds them: Gondula Ewok Lakeside
+// Village's west point stood out in the lake (its side came back swimming),
+// and the Imperial Prison's west and south points up on the plateau round
+// its sunken yard, 610 to 770 m round to a gate, where the route search the
+// planner and the audit use (city_post_route_most) found no way in. Each
+// fighter's spawn spot round a point (city_spawn_spot, 4 m) is out of deep
+// water, and a route from the point gets within 4 m of its nearest post or
+// the hub (the post the others are reached from), inside the battle's area.
+// (city_battle_test's test_town_staging_clear holds the files to their 75 m
+// from every post, no terrain needed; this needs the terrain.)
+void test_town_staging_walked_in_if_present() {
+    if (!std::filesystem::exists("game/hubs/galaxy.ini")) {
+        std::printf("staging: no galaxy here, skipped\n");
+        return;
+    }
+    const GalaxyConfig galaxy = load_galaxy("game/hubs/galaxy.ini");
+    const auto began = std::chrono::steady_clock::now();
+    int planets = 0, towns = 0, wet = 0, stranded = 0;
+    for (const PlanetConfig& planet : galaxy.planets) {
+        if (!std::filesystem::exists(planet.bake.string() + ".r32")) continue;
+        const HubConfig hub = load_hub(planet.hub);
+        if (std::none_of(hub.towns.begin(), hub.towns.end(), [](const HubTown& t) { return !t.battle_staging.empty(); })) {
+            continue;
+        }
+        ++planets;
+        const auto world = load_world(planet.bake);
+        const double step_up = MoveParams{}.step_up;
+        for (const HubTown& town : hub.towns) {
+            if (town.battle_staging.size() < size_t(city_battle_sides) || town.battle_posts.empty()) continue;
+            ++towns;
+            const Vec3 middle{town.center.x, world->terrain().height_at(town.center.x, town.center.z), town.center.z};
+            const CityPostPlan plan = plan_city_posts(*world, town.name, middle, town.radius, 0, {}, town.battle_posts,
+                                                      town.battle_staging);
+            // The audit's grid: the area, out to the pads its pilots walk to.
+            Battlefield area;
+            area.name = town.name + " battle";
+            const double reach_out = city_area_radius(town.radius) + city_pad_reach + 60;
+            area.min_x = middle.x - reach_out, area.max_x = middle.x + reach_out;
+            area.min_z = middle.z - reach_out, area.max_z = middle.z + reach_out;
+            const NavGrid grid(*world, area);
+            const auto walks = [&](Vec3 a, Vec3 b) {
+                const std::vector<Vec3> path = grid.find_path(a, b, city_post_route_most);
+                return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
+            };
+            for (int s = 0; s < city_battle_sides; ++s) {
+                const Vec3 st = plan.staging[size_t(s)];
+                int in_water = 0;
+                for (uint32_t k = 0; k < 16; ++k) {
+                    const Vec3 p = city_spawn_spot(*world, st, 4.0, k, step_up);
+                    in_water += world->ground_at(p.x, p.z, p.y, 0.05).water;
+                }
+                const auto nearest = std::min_element(plan.posts.begin(), plan.posts.end(), [&](const auto& a, const auto& b) {
+                    return std::hypot(a.position.x - st.x, a.position.z - st.z) <
+                           std::hypot(b.position.x - st.x, b.position.z - st.z);
+                });
+                const bool inside = std::hypot(st.x - middle.x, st.z - middle.z) <= city_area_radius(town.radius);
+                const bool in = inside && (walks(st, nearest->position) || walks(st, plan.hub));
+                if (in_water > 0) {
+                    ++wet;
+                    std::printf("  %s (%s): staging %d at %.1f %.1f puts %d of 16 fighters in deep water\n",
+                                town.name.c_str(), planet.name.c_str(), s + 1, -st.x, st.z, in_water);
+                }
+                if (!in) {
+                    ++stranded;
+                    std::printf("  %s (%s): staging %d at %.1f %.1f: %s\n", town.name.c_str(), planet.name.c_str(), s + 1,
+                                -st.x, st.z, inside ? "no way in to its nearest post or the hub" : "past the area");
+                }
+            }
+        }
+    }
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    std::printf("staging: %d planets, %d towns, %d staging points in deep water, %d not walked in from, %.0f s\n", planets,
+                towns, wet, stranded, took);
+    CHECK(wet == 0);
+    CHECK(stranded == 0);
+    if (planets == int(galaxy.planets.size())) CHECK(towns >= 44);
+}
+
 // A city battle's ground worked out ahead (NavWarmup, in its minute's
 // warning): a grid sharing its store plans Tyrena's far routes with
 // nothing left to work out but the search, and finds the same routes as a
@@ -1099,5 +1180,6 @@ int main() {
     test_tyrena_keeps_dry_if_present();
     test_keren_keeps_dry_if_present();
     test_warmed_routes_if_present();
+    test_town_staging_walked_in_if_present();
     return swbfo::test::finish("nav_test");
 }
