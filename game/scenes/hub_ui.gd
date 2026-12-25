@@ -6,6 +6,7 @@ class_name HubUI
 extends Node
 
 const Settings = preload("res://ui/settings.gd")
+const LoadoutNames = preload("res://ui/loadout_names.gd")
 const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 # A new character's Getting Started lead (game/hubs/starter/mos_eisley.ini,
@@ -242,6 +243,9 @@ var top_cover := 0.0  # screen heights a city battle's panel covers at the top (
 var _catalog: Array = []
 var _store: Object = null
 var _crafting_store: Object = null
+var _lo_names := {}          # the character loadouts' shown names, {slot: name} (LoadoutNames)
+var _lo_names_key := ""      # what they were made from (the loadouts)
+var _lo_names_at := -10000   # when (ticks ms): the inventory's weapons are read again each second
 var _static_resources: Array = []  # the store's (resources.ini), with the spawns the server tells of
 var _resources_version := -1
 var _tracked := ""                 # the tracked quest's id
@@ -3309,6 +3313,25 @@ const SCREEN_SYNC_IDLE_MS := 250
 var _screen_sync_until := 0
 
 
+# The character loadouts' names as shown (admin report 292: no slot numbers;
+# LoadoutNames): made again when a loadout changes, and each second for its
+# weapons (the inventory is not copied every frame).
+func _loadout_names(client: Object, los: Array) -> Dictionary:
+	var key := ""
+	for lo: Dictionary in los:
+		key += "%d|%s|%d|%d;" % [int(lo.get("slot_index", 0)), str(lo.get("name", "")), int(lo.get("primary_id", 0)),
+				int(lo.get("sidearm_id", 0))]
+	var now := Time.get_ticks_msec()
+	if key != _lo_names_key or now - _lo_names_at > 1000:
+		_lo_names_key = key
+		_lo_names_at = now
+		var store := _crafting_store
+		var item_name := func(def_id: String) -> String:
+			return str(store.item_display_name(def_id, 0)) if store != null and store.has_method("item_display_name") else def_id
+		_lo_names = LoadoutNames.character_names(los, client.get_inventory(), item_name)
+	return _lo_names
+
+
 # `each_frame`: update_hub's call, put off while no screen is open.
 func _sync_screen_data(client: Object, each_frame := false) -> void:
 	if each_frame and PerfSwitches.screen_sync and not is_any_screen_open():
@@ -3831,8 +3854,9 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var los: Array = client.get_character_loadouts()
 	var active_idx := int(status.get("active_loadout", 0))
 	var lo_name := "Standard Issue"
+	var shown := _loadout_names(client, los)
 	if active_idx >= 0 and active_idx < los.size():
-		lo_name = str((los[active_idx] as Dictionary).get("name", lo_name))
+		lo_name = str(shown.get(int((los[active_idx] as Dictionary).get("slot_index", active_idx)), lo_name))
 	_hub_hud.info = {
 		"credits": int(status.get("credits", 0)),
 		"fp": int(status.get("faction_points", 0)),
@@ -3847,9 +3871,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	}
 	var sw_slot := int(status.get("switching_loadout", -1))
 	if sw_slot >= 0:
-		var sw_name := "Loadout %d" % (sw_slot + 1)
-		if sw_slot < los.size():
-			sw_name = str((los[sw_slot] as Dictionary).get("name", sw_name))
+		var sw_name := str(shown.get(sw_slot, "Loadout"))
 		_hub_hud.switching = {"name": sw_name, "progress": float(status.get("switch_progress", 0.0))}
 	else:
 		_hub_hud.switching = {}

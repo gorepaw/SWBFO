@@ -8,6 +8,7 @@ const CENTER_FONT := "gamefont_large"  # the middle of the screen's messages ("E
 const BANNER_FONT := "gamefont_tiny"   # the top of the screen's match banner (capital ships, flags)
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
+const LoadoutNames = preload("res://ui/loadout_names.gd")
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const CaptureDisplay = preload("res://ui/capture_display.gd")  # Battlefront's capture display (bug report 42)
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
@@ -1203,11 +1204,12 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		var custom_lo: Array = client.get_custom_loadouts()
 		var raw_loadouts: Array = custom_lo if not custom_lo.is_empty() else _battlefield["teams"][team]["loadouts"]
 		var loadouts: Array = []
+		var shown := _shown_loadout_names(custom_lo)
 		for entry: Dictionary in raw_loadouts:
 			var weapons: Array = []
 			for weapon: String in entry["weapons"] + ([entry["secondary"]] if entry["secondary"] != "" else []):
 				weapons.append(_display_name(weapon))
-			loadouts.append({"name": str(entry["name"]) if not custom_lo.is_empty() else _unit_name(str(entry["name"])),
+			loadouts.append({"name": str(shown[loadouts.size()]) if not custom_lo.is_empty() else _unit_name(str(entry["name"])),
 					"weapons": weapons, "max_health": entry["max_health"],
 					"look": _loadout_look(loadouts.size(), str(entry["name"])) if not custom_lo.is_empty() else {}})
 		var posts: Array = []
@@ -1280,17 +1282,36 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		_score_screen.queue_redraw()
 
 
+# The character's loadouts' names on the spawn carousel, {index: name} (admin
+# report 292: no slot numbers; LoadoutNames): what the player typed, else the
+# primary weapon's ("Empty Loadout" with none). A battle's client has no
+# inventory, so the weapon is the first of the loadout's own (not fists).
+func _shown_loadout_names(custom_lo: Array) -> Dictionary:
+	var entries: Array = []
+	for i in custom_lo.size():
+		var entry: Dictionary = custom_lo[i]
+		var weapon := ""
+		for raw: String in entry["weapons"]:
+			if raw != "swg_unarmed":
+				weapon = _display_name(raw)
+				break
+		entries.append({"slot_index": i, "name": str(entry["name"]), "weapon": weapon})
+	return LoadoutNames.names(entries)
+
+
 # A city battle's spawn screen (bug report 48): queued battles' own, with
 # the battle's posts (those your side holds yours to pick), your side's
 # staging point and its ship's hangar, and your character's loadouts.
 func _fill_city_spawn_screen(client: Object, city: Dictionary) -> void:
 	var side: int = city["side"]
 	var loadouts: Array = []
-	for entry: Dictionary in client.get_custom_loadouts():
+	var custom_lo: Array = client.get_custom_loadouts()
+	var shown := _shown_loadout_names(custom_lo)
+	for entry: Dictionary in custom_lo:
 		var weapons: Array = []
 		for weapon: String in entry["weapons"] + ([entry["secondary"]] if entry["secondary"] != "" else []):
 			weapons.append(_display_name(weapon))
-		loadouts.append({"name": str(entry["name"]), "weapons": weapons, "max_health": entry["max_health"],
+		loadouts.append({"name": str(shown[loadouts.size()]), "weapons": weapons, "max_health": entry["max_health"],
 				"look": _loadout_look(loadouts.size(), str(entry["name"]))})
 	var posts: Array = []
 	var battle: Dictionary = city["battle"]

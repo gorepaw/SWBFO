@@ -8,6 +8,7 @@ extends "res://ui/bf2_screen.gd"
 const CharacterStage = preload("res://rendering/character_stage.gd")
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
+const LoadoutNames = preload("res://ui/loadout_names.gd")
 
 signal loadout_saved(slot_index: int, loadout: Dictionary)
 signal ship_loadout_saved(loadout: Dictionary)  # {slot_index, name, chassis_id, part_ids}
@@ -211,7 +212,8 @@ func _ready() -> void:
 		_setup_viewport()
 
 
-# Names the loadout being edited (blank: its default, "Loadout N").
+# Names the loadout being edited (blank: unnamed, its primary weapon's name
+# shows: LoadoutNames).
 func _on_rename_submitted(new_name: String) -> void:
 	_name_edit.visible = false
 	_name_edit.release_focus()
@@ -230,19 +232,29 @@ func _on_rename_submitted(new_name: String) -> void:
 	queue_redraw()
 
 
-# A loadout's name for its tab: "L1" until it's named, then as much of its
-# name as fits.
-func _tab_label(slot: int) -> String:
-	var named := ""
-	for lo: Dictionary in loadouts:
-		if int(lo.get("slot_index", -1)) == slot:
-			named = str(lo.get("name", ""))
-	if named == "" or named == "Loadout %d" % (slot + 1):
-		named = "L%d" % (slot + 1)
+# A loadout's name for its tab: its shown name (loadout_names), as much of it
+# as fits beside the active mark.
+func _tab_label(slot: int, names: Dictionary) -> String:
 	var suffix := " *" if slot == active_loadout_idx else ""
-	while named.length() > 1 and art.text_width("gamefont_small", named + suffix, u) > 70.0 * u:
-		named = named.left(named.length() - 1)
-	return named + suffix
+	var room: float = 88.0 * u - art.text_width("gamefont_small", suffix, u)
+	return fit_text("gamefont_small", str(names.get(slot, "")), room) + suffix
+
+
+# The five ground loadouts' names as shown, {slot: name} (admin report 292): the
+# player's name, else the primary weapon's ("DLT-20A Longblaster", a second
+# "... 2"), else "Empty Loadout". No slot numbers.
+func loadout_names() -> Dictionary:
+	var all: Array = []
+	for slot in 5:
+		all.append(_loadout_at(slot))
+	return LoadoutNames.character_names(all, inventory, _item_base_name)
+
+
+# An item's name without its Mk, for a loadout named after its weapon.
+func _item_base_name(def_id: String) -> String:
+	if store != null and store.has_method("item_display_name"):
+		return str(store.item_display_name(def_id, 0))
+	return str((_def_by_id.get(def_id, {}) as Dictionary).get("name", def_id))
 
 
 # A ship loadout's name for its tab: its shown name (ship_names), as much
@@ -407,10 +419,9 @@ func _loadout_at(slot: int) -> Dictionary:
 	}
 
 
-# A loadout's name in full ("Loadout N" until it's named).
+# A loadout's name in full, as shown (loadout_names).
 func _loadout_name(slot: int) -> String:
-	var named := str(_loadout_at(slot).get("name", "")).strip_edges()
-	return named if named != "" else "Loadout %d" % (slot + 1)
+	return str(loadout_names().get(slot, ""))
 
 
 # How many slots a loadout fills, gear and cosmetic override together.
@@ -822,15 +833,15 @@ func _paint() -> void:
 	var x := box.position.x + 16 * u
 	var y := box.position.y + 12 * u
 	var ships := _paperdoll_mode == "ships"
-	var names := ship_names() if ships else {}
+	var names := ship_names() if ships else loadout_names()
 	for s in 5:
 		if ships:  # (wider: a ship's tab shows its name, "Vulture Droid 2", not "S2")
 			button(Rect2(x + s * 128 * u, y, 122 * u, 28 * u), _ship_tab_label(s, names), "stab:%d" % s, _ship_slot == s)
-		else:
-			button(Rect2(x + s * 86 * u, y, 80 * u, 28 * u), _tab_label(s), "tab:%d" % s, _edit_slot == s)
+		else:  # (wider than "L1" was: its tab shows its name, cut short if long; Activate sits after them)
+			button(Rect2(x + s * 100 * u, y, 96 * u, 28 * u), _tab_label(s, names), "tab:%d" % s, _edit_slot == s)
 
 	if not ships:
-		button(Rect2(x + 438 * u, y, 134 * u, 28 * u),
+		button(Rect2(x + 504 * u, y, 134 * u, 28 * u),
 				"Active" if _edit_slot == active_loadout_idx else "Activate Loadout",
 				"activate", false, false, _edit_slot != active_loadout_idx)
 	text("gamefont_small", "%d FP  |  %d Cr" % [faction_points, credits],
@@ -890,7 +901,7 @@ func _paint_paperdoll(box: Rect2) -> void:
 	var y := box.position.y + 10 * u
 	var lo := _current_loadout()
 	var shown_name := str(ship_names().get(_ship_slot, "")) if _paperdoll_mode == "ships" \
-			else str(lo.get("name", "Loadout"))
+			else str(loadout_names().get(_edit_slot, ""))
 	if _name_edit.visible:
 		_name_edit.position = Vector2(x, y)
 		_name_edit.size = Vector2(box.size.x - 414 * u, 24 * u)
@@ -1651,10 +1662,13 @@ func _find_equipped_for_def(def: Dictionary) -> Dictionary:
 
 func _on_click(id: String, _at: Vector2) -> void:
 	if id == "rename":
-		_name_edit.text = str((_current_ship() if _paperdoll_mode == "ships" else _current_loadout()).get("name", ""))
+		if _paperdoll_mode == "ships":
+			_name_edit.text = str(_current_ship().get("name", ""))
+		else:  # (only what the player typed: an unnamed loadout's box starts blank)
+			_name_edit.text = LoadoutNames.typed(_edit_slot, str(_current_loadout().get("name", "")))
 		# (An unnamed ship's chassis names it: left blank, it stays so.)
 		_name_edit.placeholder_text = "Ship name, then Enter (blank: its chassis's)" if _paperdoll_mode == "ships" \
-				else "Loadout name, then Enter"
+				else "Loadout name, then Enter (blank: its weapon's)"
 		_name_edit.visible = true
 		_name_edit.grab_focus()
 		_name_edit.select_all()
