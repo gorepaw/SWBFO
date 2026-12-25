@@ -27,6 +27,9 @@
 #include "test.h"
 
 using namespace swbfo::core;
+
+// A test player's full health: the base 400 and a human's own 15.
+constexpr double player_hp = 415;  // (checked against species.cpp at the start of main)
 using swbfo::test::near;
 
 namespace {
@@ -444,7 +447,7 @@ void test_open_world_npc_ranged_damage() {
 void test_kill_and_respawn() {
     Arena arena(0, 0.5);
     arena.run(0.5, [] {});
-    CHECK(arena.a.spawned() && arena.b.spawned() && arena.a.health() == 400);
+    CHECK(arena.a.spawned() && arena.b.spawned() && arena.a.health() == player_hp);
     const uint32_t b_id = arena.b.entity_id();
     const Vec3 b_spawn = arena.b.predicted().position;
     bool killed = false;
@@ -457,7 +460,7 @@ void test_kill_and_respawn() {
                       event.attacker == arena.a.entity_id();
         }
     });
-    // 400 health at 60 a bolt: seven hits.
+    // 415 health at 60 a bolt: seven hits.
     CHECK(killed && hits == 7 && !arena.server.alive(b_id) && !arena.b.alive() && arena.b.health() == 0);
     // B's client knows who killed it, and that A was on foot (bug report 65:
     // a bot's next loadout goes by it), though no one took B's events.
@@ -471,7 +474,7 @@ void test_kill_and_respawn() {
     CHECK(arena.b.predicted().position == dead_at);
     // Respawn 5 s after dying, at full health, at its spawn point.
     arena.run(4.5, [&] { arena.b.set_input({}); });
-    CHECK(arena.server.alive(b_id) && arena.b.alive() && arena.b.health() == 400);
+    CHECK(arena.server.alive(b_id) && arena.b.alive() && arena.b.health() == player_hp);
     CHECK(near(arena.b.predicted().position.x, b_spawn.x) && near(arena.b.presented().position.x, b_spawn.x, 0.01));
 }
 
@@ -508,7 +511,7 @@ void test_headshot_and_falloff() {
         const uint32_t b = arena.b.entity_id();
         arena.run(1.0 / 30, [&] { arena.a.set_input(arena.a_aims_at_b(true, height)); });
         arena.run(0.5, [&] { arena.a.set_input(arena.a_aims_at_b(false, height)); });
-        const double lost = 400 - arena.server.health_of(b);
+        const double lost = player_hp - arena.server.health_of(b);
         std::printf("a shot %.1f m up: %.0f damage\n", height, lost);
         CHECK(near(lost, height > 1.5 ? 60 * headshot_multiplier : 60, 1e-6));
     }
@@ -534,7 +537,7 @@ void test_wall_blocks() {
             impacts.push_back(imp);
         }
     });
-    CHECK(arena.a.take_shots().size() >= 10 && arena.server.health_of(arena.b.entity_id()) == 400);
+    CHECK(arena.a.take_shots().size() >= 10 && arena.server.health_of(arena.b.entity_id()) == player_hp);
     // Bolts stopping at the wall report surface impacts facing back toward A (-X).
     CHECK(impacts.size() >= 5 && !impacts[0].hit_character && near(impacts[0].position.x, 6.0, 0.05) &&
           near(impacts[0].normal.x, -1.0, 0.05));
@@ -681,7 +684,7 @@ void test_grenade_and_rocket_kills() {
             explosions.push_back(e);
         }
     });
-    CHECK(explosions.size() == 1 && !arena.server.alive(b_id) && arena.server.health_of(arena.a.entity_id()) == 400);
+    CHECK(explosions.size() == 1 && !arena.server.alive(b_id) && arena.server.health_of(arena.a.entity_id()) == player_hp);
     if (!explosions.empty()) {
         std::printf("grenade: exploded %.1f m from B\n", (explosions[0].position - b_spawn).length());
         CHECK(explosions[0].owner == arena.a.entity_id() && explosions[0].radius == 6.5f);
@@ -760,7 +763,7 @@ void test_walls_and_push() {
         const uint32_t b = arena.b.entity_id();
         arena.run(1.0 / 30, [&] { arena.a.set_input(arena.a_aims_at_b(true)); });
         arena.run(1.0, [&] { arena.a.set_input(arena.a_aims_at_b(false)); });
-        CHECK(arena.server.health_of(b) == 400);
+        CHECK(arena.server.health_of(b) == player_hp);
     }
     {
         // A grenade (all push, a scratch of damage) at B's feet throws B.
@@ -959,7 +962,7 @@ void test_rocket_splash() {
         fired = true;
     });
     // 2 m from the impact: 1.65 m from the body, between 1 m and 3 m.
-    const double expected = 400 - 400 * (3 - 1.65) / (3 - 1);
+    const double expected = player_hp - 400 * (3 - 1.65) / (3 - 1);
     std::printf("rocket splash: B at %.0f health (expected about %.0f)\n", arena.server.health_of(b_id), expected);
     CHECK(near(arena.server.health_of(b_id), expected, 25));
 }
@@ -1019,7 +1022,7 @@ void test_deflector_shield() {
         CHECK(near(arena.b.self().shield, 100.0) && near(arena.b.self().max_shield, 100.0));
         arena.run(1.0 / 30, [&] { arena.a.set_input(arena.a_aims_at_b(true)); });
         arena.run(0.3, [&] { arena.a.set_input(arena.a_aims_at_b(false)); });
-        CHECK(arena.b.self().shield < 100.0 && near(arena.b.self().health, 400.0));
+        CHECK(arena.b.self().shield < 100.0 && near(arena.b.self().health, player_hp));
         const double after_hit = arena.b.self().shield;
         arena.run(0.4, [] {});
         CHECK(near(arena.b.self().shield, after_hit));  // still within 1.0s recharge delay
@@ -1101,10 +1104,10 @@ void test_hit_effects() {
         const uint32_t b = arena.b.entity_id();
         arena.run(1.0 / 30, [&] { arena.a.set_input(arena.a_aims_at_b(true)); });
         arena.run(0.3, [&] { arena.a.set_input(arena.a_aims_at_b(false)); });
-        const double early = 400 - arena.server.health_of(b);
+        const double early = player_hp - arena.server.health_of(b);
         CHECK(early > 60 && early < 60 + 12 * 3 * (1 - resist));  // the bolt, and burning under way
         arena.run(4.0, [&] { arena.a.set_input(arena.a_aims_at_b(false)); });
-        const double lost = 400 - arena.server.health_of(b);
+        const double lost = player_hp - arena.server.health_of(b);
         std::printf("burning with %.0f%% resistance: %.1f damage\n", resist * 100, lost);
         CHECK(near(lost, 60 + 12 * 3 * (1 - resist), 0.5));
     }
@@ -1140,6 +1143,7 @@ void test_placed_mines_and_traps() {
         Arena arena(0, 0.5, {}, carried);
         arena.run(0.5, [] {});
         const uint32_t b = arena.b.entity_id();
+        const double full = player_hp;
         std::vector<net::Explosion> explosions;
         const auto watch = [&] {
             for (const auto& e : arena.a.take_explosions()) explosions.push_back(e);
@@ -1156,7 +1160,7 @@ void test_placed_mines_and_traps() {
             tossed = true;
             watch();
         });
-        CHECK(explosions.empty() && arena.server.health_of(b) == 400);
+        CHECK(explosions.empty() && arena.server.health_of(b) == full);
         CHECK(arena.server.mine_count() == (run == Run::expired ? 0u : 1u));
         Vec3 lies;
         for (const net::BoltState& bolt : arena.b.bolts(arena.now)) {
@@ -1192,7 +1196,7 @@ void test_placed_mines_and_traps() {
             arena.b.set_input({.forward = 1, .yaw = std::numbers::pi / 2});
             watch();
         });
-        const double lost = 400 - arena.server.health_of(b);
+        const double lost = full - arena.server.health_of(b);
         const char* names[] = {"mine", "trap", "expired", "shot", "disarmed"};
         std::printf("placed (%s): %zu explosions, B lost %.0f\n", names[int(run)], explosions.size(), lost);
         if (run == Run::mine) {
@@ -1206,7 +1210,7 @@ void test_placed_mines_and_traps() {
         } else {
             CHECK(explosions.empty() && lost == 0);
         }
-        CHECK(arena.server.health_of(arena.a.entity_id()) == 400);
+        CHECK(arena.server.health_of(arena.a.entity_id()) == full);
     }
 }
 
@@ -1236,10 +1240,10 @@ void test_beam_and_flamer() {
         arena.run(0.5, [] {});
         const uint32_t b = arena.b.entity_id();
         arena.run(2.0 / 30, [&] { arena.a.set_input(arena.a_aims_at_b(true)); });
-        CHECK(arena.server.health_of(b) < 400);  // already: 12 m in a tick
+        CHECK(arena.server.health_of(b) < player_hp);  // already: 12 m in a tick
         arena.run(0.5, [&] { arena.a.set_input(arena.a_aims_at_b(true)); });
-        std::printf("beam: %.0f damage in 0.57 s\n", 400 - arena.server.health_of(b));
-        CHECK(arena.server.health_of(b) < 400 - 100);
+        std::printf("beam: %.0f damage in 0.57 s\n", player_hp - arena.server.health_of(b));
+        CHECK(arena.server.health_of(b) < player_hp - 100);
     }
 
     const WeaponDef flame = catalog.resolve_weapon(*catalog.find("flame"));
@@ -1254,7 +1258,7 @@ void test_beam_and_flamer() {
         const uint32_t b = arena.b.entity_id();
         arena.run(0.5, [&] { arena.a.set_input(arena.a_aims_at_b(true)); });
         arena.run(1.5, [&] { arena.a.set_input(arena.a_aims_at_b(false)); });
-        const double lost = 400 - arena.server.health_of(b);
+        const double lost = player_hp - arena.server.health_of(b);
         std::printf("flamer at 12 m%s: %.0f damage\n", reach ? " (three times the reach)" : "", lost);
         CHECK(reach ? lost > 12 * 1.5 : lost == 0);  // burning still going after the stream stops
     }
@@ -1412,7 +1416,7 @@ void test_melee_combat() {
         arena.a.set_input({.yaw = std::atan2(-delta.x, -delta.z)});
         arena.b.set_input({.yaw = std::atan2(delta.x, delta.z)});
     });
-    CHECK(near(arena.server.health_of(b_id), 300.0));
+    CHECK(near(arena.server.health_of(b_id), player_hp - 100));
     CHECK(arena.b.predicted().stagger > 0.0f);
 
     // Wait out cooldown and parry window while B holds block: regular block reduces damage to 45%.
@@ -1431,7 +1435,7 @@ void test_melee_combat() {
         arena.a.set_input({.yaw = std::atan2(-delta.x, -delta.z)});
         arena.b.set_input({.yaw = std::atan2(delta.x, delta.z), .block = true});
     });
-    CHECK(near(arena.server.health_of(b_id), 255.0));
+    CHECK(near(arena.server.health_of(b_id), player_hp - 145));
 
     // Release block, wait out cooldown, then start a fresh block (parry window) right before A swings.
     arena.run(0.55, [&] {
@@ -1454,7 +1458,7 @@ void test_melee_combat() {
         arena.a.set_input({.yaw = std::atan2(-delta.x, -delta.z)});
         arena.b.set_input({.yaw = std::atan2(delta.x, delta.z), .block = true});
     });
-    CHECK(near(arena.server.health_of(b_id), 240.0));
+    CHECK(near(arena.server.health_of(b_id), player_hp - 160));
     CHECK(arena.a.predicted().stagger > 0.0f);
 }
 
@@ -2006,12 +2010,12 @@ void test_medpacks() {
         });
         const double after = arena.server.health_of(b);
         if (!over_time) {
-            CHECK(near(after, std::min(400.0, wounded + 100), 0.5));
+            CHECK(near(after, std::min(player_hp, wounded + 100), 0.5));
             CHECK(arena.b.predicted().combat.weapons[secondary_slot].rounds == 1);  // one left this life
         } else {
             CHECK(after > wounded + 15 && after < wounded + 60);  // about 30 a second so far
             arena.run(8.0, [&] { arena.b.set_input({}); });
-            CHECK(near(arena.server.health_of(b), std::min(400.0, wounded + 240), 1.0));
+            CHECK(near(arena.server.health_of(b), std::min(player_hp, wounded + 240), 1.0));
         }
         std::printf("medpack (%s): %.0f -> %.0f\n", over_time ? "over time" : "at once", wounded, after);
     }
@@ -2278,7 +2282,7 @@ void test_bf2_weapons_on_server() {
         const uint32_t b = arena.b.entity_id();
         int steps = 0;
         arena.run(0.5, [&] { arena.a.set_input(arena.a_aims_at_b(steps++ < 6)); });
-        CHECK(near(arena.server.health_of(b), 300, 0.5));
+        CHECK(near(arena.server.health_of(b), player_hp - 100, 0.5));
         std::printf("cone: B at %.0f\n", arena.server.health_of(b));
     }
     for (const std::string_view kind : {"detpack", "cloak", "dispenser", "turret", "drone"}) {
@@ -2318,7 +2322,7 @@ void test_bf2_weapons_on_server() {
             // Within its 20 m, B is shot at, salvo after salvo.
             CHECK(arena.server.mine_count() == 1);
             arena.run(2.0, [&] { arena.a.set_input({}); });
-            CHECK(arena.server.health_of(b) < 400);
+            CHECK(arena.server.health_of(b) < player_hp);
             std::printf("auto-turret: B at %.0f\n", arena.server.health_of(b));
         } else if (kind == "drone") {
             CHECK(out && arena.server.mine_count() == 1);
@@ -2327,7 +2331,7 @@ void test_bf2_weapons_on_server() {
                 if (bolt.kind == Projectile::grenade) height = bolt.position.y;
             }
             CHECK(height > 1.5 && height < 2.5);  // hovering 2 m up
-            CHECK(arena.server.health_of(b) < 400);  // and shooting B
+            CHECK(arena.server.health_of(b) < player_hp);  // and shooting B
             steps = 0;
             arena.run(0.5, [&] {
                 arena.a.set_input({.secondary = tap(steps, 0)});
@@ -2772,6 +2776,7 @@ void test_heat_recovery() {
 }
 
 int main() {
+    CHECK(stats_for(Loadout{}, Species::human).max_health == player_hp);
     test_fire_rates();
     test_heat_progression();
     test_heat_recovery();

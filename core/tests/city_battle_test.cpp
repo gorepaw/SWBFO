@@ -31,6 +31,7 @@
 #include "swbfo/core/city_battle.h"
 #include "swbfo/core/city_ships.h"
 #include "swbfo/core/client.h"
+#include "swbfo/core/fall_damage.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/hub.h"
@@ -1476,7 +1477,8 @@ void test_server() {
     const MoveState* back = server.state_of(bob.entity_id());
     CHECK(back && std::hypot(back->position.x - setup.staging[3].x, back->position.z - setup.staging[3].z) < 5);
     const auto bob_now = server.describe(bob.entity_id());
-    CHECK(bob_now && bob_now->loadout == 1 && near(bob_now->max_health, 500) && near(bob_now->health, 500));
+    // (400, the padding's 100, and a human's own 15.)
+    CHECK(bob_now && bob_now->loadout == 1 && near(bob_now->max_health, 515) && near(bob_now->health, 515));
     // Over: the battle's flags run out 5 minutes later; Ann's quartermaster flag comes back.
     server.end_city_battle();
     run(0.5);
@@ -1608,7 +1610,7 @@ void test_loadout_switch_in_battle() {
     ann.request_spawn(1, int(setup.posts.size()));
     run(0.5);
     const auto back = server.describe(ann.entity_id());
-    CHECK(server.alive(ann.entity_id()) && back && back->loadout == 1 && near(back->max_health, 500));
+    CHECK(server.alive(ann.entity_id()) && back && back->loadout == 1 && near(back->max_health, 515));
 
     // Over: the open world's switch again.
     server.end_city_battle();
@@ -2886,11 +2888,14 @@ void test_city_boarder_leaves_ship() {
     CHECK(left >= 0);
     // Not before its two minutes aboard (it had systems to go for).
     CHECK(left < 0 || deaths > 0 || left > 100);
-    // Down on the ground under the ship, alive (a fall takes at most 30%).
+    // Down on the ground under the ship, alive: a fall takes at most 30% of
+    // its most health, so only one hurt aboard past that may die of it.
+    const auto bo_was = server.describe(bo.entity_id());
+    const bool fall_may_kill = bo_was && bo_was->health <= fall_most_damage * bo_was->max_health + 1e-6;
     for (int i = 0; i < 120 && left >= 0 && server.alive(bo.entity_id()) && bo.predicted().position.y > 1; ++i) run(0.5);
     std::printf("  city boarder leaves ship: landed at %.0f m, %s\n", bo.predicted().position.y,
                 server.alive(bo.entity_id()) ? "alive" : "dead");
-    CHECK(left < 0 || (server.alive(bo.entity_id()) && bo.predicted().position.y < 1));
+    CHECK(left < 0 || ((server.alive(bo.entity_id()) || fall_may_kill) && bo.predicted().position.y < 1));
     server.end_city_battle();
     run(0.5);
 }

@@ -412,8 +412,9 @@ void test_match_server() {
     a.request_spawn(0, 0);
     c.request_spawn(0, 0);
     field.run(0.5);
-    CHECK(a.alive() && b.alive() && c.alive() && b.self().loadout == 1 && b.health() == 200);
-    CHECK(b.loadout().name == "scout" && b.character_stats().max_health == 200);
+    CHECK(a.alive() && b.alive() && c.alive() && b.self().loadout == 1 && near(b.health(), 207.5));
+    // (The suit halves the 400 and a human's own 15.)
+    CHECK(b.loadout().name == "scout" && near(b.character_stats().max_health, 207.5));
     CHECK((b.predicted().position - battlefield.posts[2].position).length() < 6.5);
     // The match goes live at the end of the warmup: everyone spawns again.
     field.run(0.6);
@@ -438,7 +439,7 @@ void test_match_server() {
         return controls;
     };
     field.run(2, [&] { a.set_input(aim(a, c.entity_id())); });
-    CHECK(c.health() == 400 && a.take_shots().size() >= 5);
+    CHECK(c.health() == 415 && a.take_shots().size() >= 5);
 
     // B runs out of bounds (East is 40 m from the edge) and dies there.
     double tickets = a.match()->tickets[1];

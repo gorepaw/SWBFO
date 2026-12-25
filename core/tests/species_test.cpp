@@ -43,7 +43,16 @@ int main() {
     const CharacterStats worn = stats_for(armored, Species::wookiee);
     CHECK(near(worn.max_health, wke_stats.max_health + 100));
     CHECK(near(worn.mitigation_by_type[size_t(DamageType::laser)], 0.15));
-    CHECK(near(stats_for(armored, Species::human).max_health, 500));
+    CHECK(near(stats_for(armored, Species::human).max_health, 515));
+
+    // Humans: a little of everything, no species left without a trait.
+    const CharacterStats none = stats_for(Loadout{});
+    const CharacterStats hum = stats_for(Loadout{}, Species::human);
+    CHECK(near(hum.max_health, none.max_health + 15) && near(hum.move.max_energy, none.move.max_energy + 10) &&
+          near(hum.move.energy_restore, none.move.energy_restore * 1.04));
+    for (const SpeciesDef& d : all_species()) {
+        CHECK(!d.modifiers.empty());
+    }
 
     // Body dimensions scale with height slider.
     const SpeciesBody tall_wke = species_body(Species::wookiee, Gender::male, 1.0);

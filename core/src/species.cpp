@@ -39,8 +39,10 @@ const std::array<SpeciesDef, species_count> species_table = [] {
         d.display_name = "Human";
         d.male_body = {0.40, 1.78, 1.60, 1.10, 0.88, 1.12};
         d.female_body = scaled_female(d.male_body, 0.95);
-        d.modifiers = {};
-        d.traits_summary = "Baseline stats; wears all standard armor";
+        // A little of everything, about as much in all as any other species'
+        // pair (Galaxies' humans were the all-rounders).
+        d.modifiers = {{Stat::max_health, 15, 1}, {Stat::max_energy, 10, 1}, {Stat::energy_restore, 0, 1.04}};
+        d.traits_summary = "+15 Health, +10 Energy, +4% Energy Regen; wears all standard armor";
     }
     {
         SpeciesDef& d = table[size_t(Species::twilek)];

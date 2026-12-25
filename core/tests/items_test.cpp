@@ -269,7 +269,7 @@ int main() {
     const Loadout wke_lo = catalog.build_loadout(cl, inv, Species::wookiee);
     CHECK(wke_lo.gear.size() == 2);
 
-    const CharacterStats hum_stats = stats_for(hum_lo, Species::human);
+    const CharacterStats hum_stats = stats_for(hum_lo);
     const CharacterStats wke_stats = stats_for(wke_lo, Species::wookiee);
     // The chest: its 2/7 share of the medium budget (100 health, 12% typed,
     // all of it laser), with the shield's 12% laser.
@@ -310,7 +310,7 @@ int main() {
         std::vector<ItemInstance> marked = inv;
         for (ItemInstance& i : marked) i.mark = 10;
         const Loadout hum10_lo = catalog.build_loadout(cl, marked, Species::human);
-        const CharacterStats hum10 = stats_for(hum10_lo, Species::human);
+        const CharacterStats hum10 = stats_for(hum10_lo);
         // A Mk X medium chest: +0.15 x 500 flat; a Mk X Deflector Shield: +0.3 x
         // the health before marks of the armor worn with it (400 + the chest's).
         CHECK(near(hum10.max_health, chest_hp + 0.15 * 500 + 0.30 * chest_hp));
@@ -386,7 +386,7 @@ int main() {
             }
             items.push_back({id, 10, "kit_shield", grade, "", "{}", 1, mark});
             lo.gear_ids["deflector_shield"] = id;
-            return stats_for(kits.build_loadout(lo, items, Species::human), Species::human).max_health;
+            return stats_for(kits.build_loadout(lo, items, Species::human)).max_health;
         };
         CHECK(near(kit_health("medium", 0, ItemGrade::standard), 500));
         CHECK(near(kit_health("medium", 1, ItemGrade::standard), 550));
@@ -1079,7 +1079,7 @@ int main() {
                 kit_lo.gear_ids[std::string(s)] = kit.back().id;
             }
             const Loadout full = real.build_loadout(kit_lo, kit, Species::human);
-            const CharacterStats st = stats_for(full, Species::human);
+            const CharacterStats st = stats_for(full);
             const ArmorBudget& mb = armor_budget("medium");
             CHECK(full.armor_class == "medium");
             CHECK(near(st.mitigation, mb.mitigation) && near(st.mitigation_by_type[size_t(DamageType::laser)], mb.typed));
@@ -1094,11 +1094,11 @@ int main() {
             kit_lo.gear_ids["full_body"] = 100;
             const Loadout suited = real.build_loadout(kit_lo, kit, Species::human);
             CHECK(suited.armor_class == "medium" &&
-                  near(stats_for(suited, Species::human).mitigation, mb.mitigation) &&
-                  near(stats_for(suited, Species::human).max_health, st.max_health));
+                  near(stats_for(suited).mitigation, mb.mitigation) &&
+                  near(stats_for(suited).max_health, st.max_health));
             CharacterLoadout look_lo;
             look_lo.appearance_ids = kit_lo.gear_ids;
-            const CharacterStats looks = stats_for(real.build_loadout(look_lo, kit, Species::human), Species::human);
+            const CharacterStats looks = stats_for(real.build_loadout(look_lo, kit, Species::human));
             CHECK(looks.mitigation == 0 && near(looks.max_health, CharacterStats{}.max_health));
 
             // Clothes are worn (unarmored); a loadout mostly in them is too.
@@ -1148,7 +1148,7 @@ int main() {
                                                {3, 1, "jw_ornate_bracelet"}};
                 CharacterLoadout jewel_lo;
                 jewel_lo.gear_ids = {{"ring1", 1}, {"ring2", 2}, {"wrist", 3}};
-                const CharacterStats js = stats_for(real.build_loadout(jewel_lo, worn, Species::human), Species::human);
+                const CharacterStats js = stats_for(real.build_loadout(jewel_lo, worn, Species::human));
                 CHECK(near(js.mitigation, 0.02 + 0.01 + 0.03) && near(js.stagger_resist, 0.16) &&
                       near(js.effect_resistance, 0.12));
                 CHECK(real.build_loadout(jewel_lo, worn, Species::human).armor_class == "none");  // (not armor)
@@ -1172,7 +1172,7 @@ int main() {
                 const auto stats_with = [&](std::map<std::string, uint64_t> ids) {
                     CharacterLoadout lo;
                     lo.gear_ids = std::move(ids);
-                    return stats_for(real.build_loadout(lo, owned, Species::human), Species::human);
+                    return stats_for(real.build_loadout(lo, owned, Species::human));
                 };
                 const CharacterStats none = stats_with({});
                 const CharacterStats one = stats_with({{"neck", 1}});
@@ -1536,7 +1536,7 @@ int main() {
         CHECK(lo.garb == std::vector<std::string>{"field_workshop"});
         CHECK(std::count_if(lo.gear.begin(), lo.gear.end(),
                             [](const Gear& g) { return g.name.starts_with(force_garb_gear); }) == 1);
-        const CharacterStats st = stats_for(lo, Species::human);
+        const CharacterStats st = stats_for(lo);
         CHECK(st.heal_given > 1.0 && st.doctor_cooldown < 1.0);  // (Force regen: per second, once the Force is open)
         CHECK(st.mitigation_by_type[size_t(DamageType::electro)] > 0.0);
         CHECK(near(st.max_health, CharacterStats{}.max_health));
