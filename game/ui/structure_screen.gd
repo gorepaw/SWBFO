@@ -67,6 +67,7 @@ const SETTLEMENT_DECLARE := 42  # H11: a settlement here, its villagers `text`'s
 const VILLAGER_HOUSE := 43      # given up to a villager
 const SENATE_APPEAL := 44       # `text` the reason, `note` the argument
 const APPEAL_PAY := 45          # the Senate's ruling, `amount` its credits
+const CITY_PERK := 46           # H12: perk `text` ("sales", "travel", "build") from standing `amount` (0 none)
 const CITY_LIST_ROWS := 5  # each Militia (and Zoning) page list's rows (the latest)
 
 const REFRESH_SECONDS := 2.0
@@ -76,14 +77,20 @@ const BUILDING_LISTS := ["entry", "bans", "admins", "vendors"]  # (a building's:
 const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
 		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury",
-		"election": "Election", "militia": "Militia", "zoning": "Zoning", "specialty": "Specialty",
+		"election": "Election", "militia": "Militia", "zoning": "Zoning", "specialty": "Special", "perks": "Perks",
 		"vendors": "Vendors", "ledger": "Ledger", "settle": "Villager"}
 # A settlement's sides (H11): the server's names and the buttons'.
 const SETTLEMENT_SIDES := [["rebellion", "Rebellion"], ["empire", "Empire"], ["republic", "Republic"],
 		["separatists", "Separatists"], ["sanctuary", "Sanctuary"]]
 const SIDE_NAMES := {"rebellion": "the Rebellion", "empire": "the Empire", "republic": "the Republic",
 		"separatists": "the Separatists", "sanctuary": "a sanctuary"}
-const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning", "specialty"]
+const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning", "specialty", "perks"]
+# H12: a mayor's perks (the server's names, what each gives) and the
+# standings one may ask (RepTier values; 0 none).
+const CITY_PERKS := [["sales", "No sales tax at its vendors"], ["travel", "No travel fee at its shuttleport"],
+		["build", "Building within its limits while it's zoned"]]
+const PERK_TIERS := [[0, "None"], [3, "Friendly"], [4, "Honored"], [5, "Revered"], [6, "Exalted"]]
+const STANDING_NAMES := ["Hated", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted"]
 # A ledger line's kind as the page names it.
 const LEDGER_KINDS := {"deposit": "Deposit", "income_tax": "Income tax", "property_tax": "Property tax",
 		"sales_tax": "Sales tax", "travel_fee": "Travel fee", "upkeep": "Upkeep", "repairs": "Repairs"}
@@ -439,9 +446,9 @@ func _paint() -> void:
 		var vw := box.end.x - 20 * u - vx
 		if not _city_page(_list):
 			_list = "civic"
-		var vtw := (vw - 6 * u * (CITY_TABS.size() - 1)) / float(CITY_TABS.size())
+		var vtw := (vw - 3 * u * (CITY_TABS.size() - 1)) / float(CITY_TABS.size())
 		for i in CITY_TABS.size():
-			button(Rect2(vx + i * (vtw + 6 * u), vy, vtw, 26 * u), LIST_TITLES[CITY_TABS[i]], "list:" + CITY_TABS[i],
+			button(Rect2(vx + i * (vtw + 3 * u), vy, vtw, 26 * u), LIST_TITLES[CITY_TABS[i]], "list:" + CITY_TABS[i],
 					_list == CITY_TABS[i] or (CITY_TABS[i] == "treasury" and _list == "ledger"))
 		vy += 34 * u
 		_paint_city_page(Rect2(vx, vy, vw, box.end.y - 50 * u - vy))
@@ -459,10 +466,11 @@ func _paint() -> void:
 			tabs = tabs + ["settle"]
 		if not _list in tabs and not (hall and _city_page(_list)) and not (hall and _list in LISTS):
 			_list = tabs[0]
-		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
+		var gap := (3 if tabs.size() > 6 else 6) * u  # (a hall's seven tabs, H12)
+		var tw := (right_w - gap * (tabs.size() - 1)) / float(tabs.size())
 		for i in tabs.size():
 			var l: String = tabs[i]
-			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), _tab_label(l), "list:" + l,
+			button(Rect2(right_x + i * (tw + gap), ly, tw, 26 * u), _tab_label(l), "list:" + l,
 					_list == l or (l == "treasury" and _list == "ledger"))
 		ly += 34 * u
 		# A hall's door lists (H8d): on the left, below its own buttons; shown on the right.
@@ -739,6 +747,8 @@ func _paint_city_page(rect: Rect2) -> void:
 			_paint_zoning(rect)
 		"specialty":
 			_paint_specialty(rect)
+		"perks":
+			_paint_perks(rect)
 		"ledger":
 			_paint_ledger(rect)
 		_:
@@ -947,6 +957,42 @@ func _specialization_name(c: Dictionary, id: String) -> String:
 # A city's specialization (H8f): what it is, and what there is; its mayor
 # chooses one whose Politician perk they know (from its rank, one at a
 # time, changed again after a cooldown), or gives it up.
+# A city's perks (H12): what its mayor gives those whose standing with the
+# city (earned at its City Quest Terminals) meets a tier.
+func _paint_perks(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	var mayor := bool(c.get("is_mayor", false))
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's perks" % str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	y += 28 * u
+	var mine := clampi(int(c.get("my_standing", 2)), 0, STANDING_NAMES.size() - 1)
+	text("gamefont_small", "Your standing", Vector2(x, y), "Left", DIM)
+	text("gamefont_small", STANDING_NAMES[mine], Vector2(x + 140 * u, y), "Left", ACCENT)
+	y += 30 * u
+	for perk: Array in CITY_PERKS:
+		var tier := int(c.get("perk_" + str(perk[0]), 0))
+		var r := Rect2(x, y, w, (56 if mayor else 34) * u)
+		draw_rect(r, ui(Color(0.1, 0.13, 0.18, 0.4)))
+		text("gamefont_tiny", fit_text("gamefont_tiny", str(perk[1]), w - 16 * u), Vector2(x + 8 * u, y + 3 * u), "Left", TEXT)
+		var given := "Nobody" if tier == 0 else "%s or better" % STANDING_NAMES[clampi(tier, 0, 6)]
+		var yours := tier != 0 and mine >= tier
+		text("gamefont_tiny", fit_text("gamefont_tiny", given + ("  (you)" if yours else ""), w - 16 * u),
+				Vector2(x + 8 * u, y + 17 * u), "Left", ACCENT if yours else DIM)
+		if mayor:
+			var bw := (w - 16 * u - 4 * u * (PERK_TIERS.size() - 1)) / float(PERK_TIERS.size())
+			for i in PERK_TIERS.size():
+				var t: Array = PERK_TIERS[i]
+				button(Rect2(x + 8 * u + i * (bw + 4 * u), y + 32 * u, bw, 20 * u), str(t[1]),
+						"perk:%s:%d" % [str(perk[0]), int(t[0])], int(t[0]) == tier)
+		y += r.size.y + 4 * u
+	_paragraph("Standing with the city comes from its citizens' quests at its City Quest Terminals, and from its battles. Its mayor chooses who each perk is for; what it waives is the city's own income.",
+			Vector2(x, y + 4 * u), w, DIM)
+
+
 func _paint_specialty(rect: Rect2) -> void:
 	var c: Dictionary = detail.get("city_hall", {})
 	if c.is_empty():
@@ -1180,6 +1226,9 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_ask(CITY_BAN_REMOVE, id.substr(11))
 	elif id.begins_with("specialize:"):
 		_ask(CITY_SPECIALIZE, id.substr(11))
+	elif id.begins_with("perk:"):
+		var parts := id.split(":")
+		_ask(CITY_PERK, parts[1], int(parts[2]))
 	elif id == "city_zoning":
 		_ask(CITY_ZONING, "", 0 if bool((detail.get("city_hall", {}) as Dictionary).get("zoned", false)) else 1)
 	elif id == "permit_add":

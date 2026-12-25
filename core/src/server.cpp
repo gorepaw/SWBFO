@@ -1773,10 +1773,11 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 } else if (!buy->use_faction_points && near_gear_vendor && def->cost_credits > 0 &&
                            (client->gm ||  // (a Game Master's are free: docs/GM.md)
                             client->credits >= haggled(*client, def->cost_credits) +
-                                                   sales_tax_on(client->state.position, haggled(*client, def->cost_credits)))) {
+                                                   sales_tax_on(client->state.position, haggled(*client, def->cost_credits),
+                                                                client))) {
                     sync_client_ammo(*client, true);
                     const int64_t price = client->gm ? 0 : haggled(*client, def->cost_credits);
-                    const int64_t tax = client->gm ? 0 : sales_tax_on(client->state.position, price);  // a city's (H8c)
+                    const int64_t tax = client->gm ? 0 : sales_tax_on(client->state.position, price, client);  // a city's (H8c)
                     const int64_t cost = price + tax;
                     client->credits -= cost;
                     if (!client->gm) city_income(client->state.position, tax, "sales_tax", client->name);

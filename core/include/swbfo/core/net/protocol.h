@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 162;
+inline constexpr uint16_t protocol_version = 163;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1482,6 +1482,10 @@ struct StructureRequest {
         villager_house = 43,      // its owner, the mayor where it stands: given up to a villager of the city's faction
         senate_appeal = 44,       // its owner: evict its villager? `text` the reason, `note` the argument
         appeal_pay = 45,          // its owner: pay the Senate's ruling (`amount` its credits) and evict them
+        // docs/HOUSING.md, H12, at a city hall: its mayor sets a perk (`text`
+        // "sales", "travel" or "build") to a standing (`amount` a RepTier,
+        // Friendly 3 to Exalted 6; 0 none).
+        city_perk = 46,
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1672,6 +1676,12 @@ struct StructureDetail {
         bool settlement = false;
         std::string faction;
         std::vector<std::string> villagers;
+        // H12: its mayor's perks (a RepTier each, 0 none: City::perk_sales
+        // and the rest) and the asker's standing with the city (a RepTier).
+        uint8_t perk_sales = 0;
+        uint8_t perk_travel = 0;
+        uint8_t perk_build = 0;
+        uint8_t my_standing = 2;
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;

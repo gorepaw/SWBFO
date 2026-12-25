@@ -2990,8 +2990,12 @@ private:
     // by its rank and its citizens seen in the week.
     void pay_civic_week(const City& city, int64_t now);
     // A city's sales tax on a price paid at a vendor where `at` stands (0
-    // outside cities), and credits into the treasury of the city at `at`.
-    int64_t sales_tax_on(Vec3 at, int64_t price) const;
+    // outside cities, and for a buyer whose standing with the city meets its
+    // mayor's sales perk, H12), and credits into the treasury of the city at `at`.
+    int64_t sales_tax_on(Vec3 at, int64_t price, const Client* buyer = nullptr) const;
+    // H12: whether a character's standing with a city meets one of its
+    // mayor's perks (a RepTier; 0, no perk, never).
+    bool city_perk_met(const Client& client, const City& city, uint8_t perk) const;
     // A city's income at `at` (its ledger's kind, and whose).
     void city_income(Vec3 at, int64_t credits, std::string_view kind, std::string_view who);
     // After H9: a line for a character's next login (the newest

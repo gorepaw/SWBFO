@@ -1592,6 +1592,11 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             c["zoned"] = h.zoned;
             c["may_build"] = h.may_build;
             c["permits"] = names(h.permits);
+            // H12: its mayor's perks and the asker's standing (RepTier values).
+            c["perk_sales"] = int64_t(h.perk_sales);
+            c["perk_travel"] = int64_t(h.perk_travel);
+            c["perk_build"] = int64_t(h.perk_build);
+            c["my_standing"] = int64_t(h.my_standing);
             // H8f: its specialization and what there is.
             c["specialization"] = godot::String::utf8(h.specialization.c_str());
             c["specialize_in"] = int64_t(h.specialize_in);

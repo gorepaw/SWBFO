@@ -344,7 +344,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
         });
         if (it == decor->items.end()) return answer(false, "That's been sold.");
         const StructureItem sold = *it;
-        const int64_t tax = sales_tax_on(at, sold.price);  // the city's (H8c)
+        const int64_t tax = sales_tax_on(at, sold.price, &client);  // the city's (H8c; H12 its perk)
         const int64_t cost = sold.price + tax;
         if (client.credits < cost) {
             return answer(false, tax > 0 ? std::format("Not enough credits ({} with the city's tax).", cost)

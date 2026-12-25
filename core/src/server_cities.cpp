@@ -540,10 +540,17 @@ void GameServer::collect_income_tax(City& city) {
     if (collected > 0) say(std::format("city {} ({}) collected {:.0f} Cr income tax", city.id, city.name, collected));
 }
 
-int64_t GameServer::sales_tax_on(Vec3 at, int64_t price) const {
+int64_t GameServer::sales_tax_on(Vec3 at, int64_t price, const Client* buyer) const {
     const City* city = city_at(at);
     if (city == nullptr || city->sales_tax <= 0 || price <= 0) return 0;
+    if (buyer != nullptr && city_perk_met(*buyer, *city, city->perk_sales)) return 0;  // (H12)
     return int64_t(std::ceil(double(price) * city->sales_tax / 100.0));
+}
+
+bool GameServer::city_perk_met(const Client& client, const City& city, uint8_t perk) const {
+    if (perk == 0) return false;
+    const auto rep = client.reputation.find(city_reputation_key(city.id));
+    return int(reputation_tier(rep == client.reputation.end() ? 0 : rep->second)) >= int(perk);
 }
 
 void GameServer::city_income(Vec3 at, int64_t credits, std::string_view kind, std::string_view who) {
@@ -630,6 +637,33 @@ std::string GameServer::city_treasury_request(Client& client, const PlacedStruct
         return {};
     }
     if (city->mayor != client.character) return "Only its mayor does that.";
+    if (request.action == A::city_perk) {
+        // H12: a perk for those whose standing with the city meets a tier.
+        const std::string& perk = request.text;
+        uint8_t* slot = perk == "sales"    ? &city->perk_sales
+                        : perk == "travel" ? &city->perk_travel
+                        : perk == "build"  ? &city->perk_build
+                                           : nullptr;
+        if (slot == nullptr) return "No such perk.";
+        if (request.amount != 0 && (request.amount < int(RepTier::friendly) || request.amount > int(RepTier::exalted))) {
+            return "A perk asks for Friendly, Honored, Revered or Exalted standing, or none.";
+        }
+        const uint8_t tier = uint8_t(request.amount);
+        if (*slot == tier) return "It's set so already.";
+        *slot = tier;
+        save_city(*city);
+        const std::string what = perk == "sales"    ? std::string("pay no sales tax at its vendors")
+                                 : perk == "travel" ? std::string("pay no travel fee at its shuttleport")
+                                                    : std::string("build within its limits while it's zoned");
+        say(std::format("city {} ({}): perk {} set to {} by {}", city->id, city->name, perk, int(tier), client.name));
+        message = tier == 0 ? std::format("Nobody's standing lets them {} now.", what)
+                            : std::format("Those {} or better with {} {}.", reputation_tier_name(RepTier(tier)), city->name, what);
+        if (tier != 0) {
+            tell_citizens(*city, std::format("{}'s mayor has set a perk: those {} or better with the city {}.", city->name,
+                                             reputation_tier_name(RepTier(tier)), what));
+        }
+        return {};
+    }
     if (request.action == A::city_register) {
         if (city->deadline != 0) return std::format("{} must stand first.", city->name);
         city->registered = request.amount != 0;
@@ -1038,9 +1072,18 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     }
     // H8e: its zoning, its permits, and whether the asker may build here.
     h.zoned = city->zoned;
-    h.may_build = !city->zoned || city->mayor == client.character || h.is_citizen || has(city->permits, client.character);
+    h.may_build = !city->zoned || city->mayor == client.character || h.is_citizen || has(city->permits, client.character) ||
+                  city_perk_met(client, *city, city->perk_build);
     for (const CityPerson& p : city->permits) {
         if (h.permits.size() < net::max_city_people) h.permits.push_back(p.name);
+    }
+    // H12: its mayor's perks, and the asker's standing with it.
+    h.perk_sales = city->perk_sales;
+    h.perk_travel = city->perk_travel;
+    h.perk_build = city->perk_build;
+    {
+        const auto rep = client.reputation.find(city_reputation_key(city->id));
+        h.my_standing = uint8_t(reputation_tier(rep == client.reputation.end() ? 0 : rep->second));
     }
     // H8f: its specialization, and those its mayor knows the perks for.
     h.specialization = city->specialization;
@@ -1134,7 +1177,10 @@ std::string GameServer::zoning_problem(const Client& client, Vec3 at) const {
         return std::format("{}'s militia has banned you: you can't build within its limits", c->name);
     }
     for (const City& c : cities_) {
-        if (!c.zoned || !in_city(*city_rules_, c, at) || may_build_in(c, client.character)) continue;
+        if (!c.zoned || !in_city(*city_rules_, c, at) || may_build_in(c, client.character) ||
+            city_perk_met(client, c, c.perk_build)) {
+            continue;
+        }
         return std::format("{} is zoned: only its citizens, and those on its permit list, build within its limits "
                            "(ask at its city hall)",
                            c.name);

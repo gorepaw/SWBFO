@@ -633,7 +633,9 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         // A city's shuttleport adds its travel fee, for its treasury (H8c).
         const bool civic_port = !camp_flight && size_t(from - vendors_.data()) >= town_vendors_;
         const City* port_city = civic_port ? city_at(from->position) : nullptr;
-        const int64_t fee = port_city != nullptr ? std::max(0, port_city->travel_fee) : 0;
+        const int64_t fee = port_city == nullptr || city_perk_met(client, *port_city, port_city->perk_travel)
+                                ? 0
+                                : std::max(0, port_city->travel_fee);  // (H12: its mayor's perk waives it)
         // (A Traveller's Cloak's ticket is free; a player city's own fee isn't.)
         int64_t fare = (wears_garb(client, "travellers_cloak") ? 0 : travel_fare) + fee;
         if (camp_flight) {

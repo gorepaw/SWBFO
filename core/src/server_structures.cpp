@@ -1171,7 +1171,8 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     }
     case A::city_deposit:
     case A::city_tax:
-    case A::city_register: {
+    case A::city_register:
+    case A::city_perk: {
         if (const City* c = home->city_of_hall(s.id); c != nullptr && is_settlement(*c)) {
             return refuse(std::format("{} is a settlement: a city hall makes it an Outpost, with a treasury.", c->name));
         }

@@ -18,7 +18,8 @@
 #    Choose sends city_specialize (38) with the id, Give it up with "".
 #    Her Ledger page from the Treasury page (after H9): the week's totals and
 #    the last 30 days' lines, newest first, paged Older and Newer; not a
-#    visitor's.
+#    visitor's. Her Perks page (H12): a perk's tier button sends city_perk
+#    (46) with the perk and the tier.
 # 4. A civic building's terminal: why it isn't working (H8b).
 # 5. A house in the city says it's in it.
 # 6. H11: a house's Villager page: Declare (pressed twice) sends
@@ -31,7 +32,7 @@
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_visitor_treasury.png,
 # <prefix>_treasury.png, <prefix>_election.png, <prefix>_militia.png,
-# <prefix>_zoning.png, <prefix>_specialty.png, <prefix>_ledger.png, <prefix>_doors.png,
+# <prefix>_zoning.png, <prefix>_specialty.png, <prefix>_perks.png, <prefix>_ledger.png, <prefix>_doors.png,
 # <prefix>_civic.png, <prefix>_villager.png, <prefix>_appeal.png, <prefix>_settlement.png).
 extends SceneTree
 
@@ -90,6 +91,7 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 			"my_vote": "", "is_citizen": mayor, "standing": false, "may_stand": false, "is_militia": false,
 			"militia": PackedStringArray(["Bo"]), "bans": PackedStringArray(["Pell"]),
 			"zoned": true, "may_build": true, "permits": PackedStringArray(["Kel", "Tam"]),
+			"perk_sales": 4, "perk_travel": 0, "perk_build": 6, "my_standing": 4 if mayor else 2,
 			"specialization": "research_center", "specialize_in": 0, "specialization_rank": 2,
 			"specializations": [
 				{"id": "sample_rich", "name": "Sample Rich", "effect": "Hand extraction yields 20% more.", "upkeep": 1500, "known": true},
@@ -263,6 +265,18 @@ func _process(_delta: float) -> bool:
 			assert(_client.asked[-1] == [7, 38, "clone_lab", 0], "asked: %s" % [_client.asked[-1]])
 			_screen._on_click("specialize:", Vector2.ZERO)
 			assert(_client.asked[-1] == [7, 38, "", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("list:perks", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 101
+		101:
+			# Her Perks page (H12): a tier's button sends city_perk (46).
+			if not _has_region("perk:sales:4") or not _has_region("perk:build:0"):
+				return false
+			_save("perks")
+			_screen._on_click("perk:travel:5", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 46, "travel", 5], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("perk:build:0", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 46, "build", 0], "asked: %s" % [_client.asked[-1]])
 			# Her ledger, from her Treasury page.
 			_screen._on_click("list:treasury", Vector2.ZERO)
 			_screen.queue_redraw()

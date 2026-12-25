@@ -549,7 +549,10 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " zoned INTEGER NOT NULL DEFAULT 0,"
              " specialization TEXT NOT NULL DEFAULT '',"
              " specialized_at INTEGER NOT NULL DEFAULT 0,"
-             " ledger TEXT NOT NULL DEFAULT ''"
+             " ledger TEXT NOT NULL DEFAULT '',"
+             " perk_sales INTEGER NOT NULL DEFAULT 0,"
+             " perk_travel INTEGER NOT NULL DEFAULT 0,"
+             " perk_build INTEGER NOT NULL DEFAULT 0"
              ") STRICT");
         exec("CREATE INDEX IF NOT EXISTS cities_planet ON cities(planet)");
         // Its candidates, votes, militia and bans (H8d): role "candidate",
@@ -565,14 +568,15 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              ") STRICT");
         exec("CREATE INDEX IF NOT EXISTS city_people_city ON city_people(city)");
         // Its mayor's warning (H8b), its treasury and taxes (H8c), its term (H8d), its zoning (H8e), its
-        // specialization (H8f): added where they aren't yet.
+        // specialization (H8f), its mayor's perks (H12): added where they aren't yet.
         for (const auto& [column, kind] : {std::pair<const char*, const char*>{"warned_at", "INTEGER"},
                                            {"treasury", "REAL"}, {"income_tax", "INTEGER"},
                                            {"property_tax", "INTEGER"}, {"sales_tax", "INTEGER"},
                                            {"travel_fee", "INTEGER"}, {"registered", "INTEGER"},
                                            {"term_ends", "INTEGER"}, {"zoned", "INTEGER"},
                                            {"specialization", "TEXT"}, {"specialized_at", "INTEGER"},
-                                           {"ledger", "TEXT"}}) {
+                                           {"ledger", "TEXT"}, {"perk_sales", "INTEGER"},
+                                           {"perk_travel", "INTEGER"}, {"perk_build", "INTEGER"}}) {
             sqlite3_stmt* has = prepare(db_, "SELECT 1 FROM pragma_table_info('cities') WHERE name = ?");
             sqlite3_bind_text(has, 1, column, -1, SQLITE_STATIC);
             const bool had = sqlite3_step(has) == SQLITE_ROW;
@@ -2031,7 +2035,7 @@ namespace {
 constexpr const char* city_columns =
     "id, planet, name, hall, x, y, z, mayor, mayor_name, rank, founded_at, deadline, ranked_at, faction, warned_at, "
     "treasury, income_tax, property_tax, sales_tax, travel_fee, registered, term_ends, zoned, specialization, "
-    "specialized_at, ledger";
+    "specialized_at, ledger, perk_sales, perk_travel, perk_build";
 
 // Binds a city's columns after its id, from `first`.
 void bind_city(sqlite3_stmt* st, int first, const City& c) {
@@ -2060,6 +2064,9 @@ void bind_city(sqlite3_stmt* st, int first, const City& c) {
     bind_text(st, first + 22, c.specialization);
     sqlite3_bind_int64(st, first + 23, c.specialized_at);
     bind_text(st, first + 24, city_ledger_text(c.ledger));
+    sqlite3_bind_int64(st, first + 25, c.perk_sales);
+    sqlite3_bind_int64(st, first + 26, c.perk_travel);
+    sqlite3_bind_int64(st, first + 27, c.perk_build);
 }
 
 } // namespace
@@ -2095,6 +2102,9 @@ std::vector<City> SqliteCharacterStore::list_cities(const std::string& planet) {
         c.specialization = text_column(q.st, 23);
         c.specialized_at = sqlite3_column_int64(q.st, 24);
         c.ledger = parse_city_ledger(text_column(q.st, 25));
+        c.perk_sales = uint8_t(std::clamp<int64_t>(sqlite3_column_int64(q.st, 26), 0, 6));
+        c.perk_travel = uint8_t(std::clamp<int64_t>(sqlite3_column_int64(q.st, 27), 0, 6));
+        c.perk_build = uint8_t(std::clamp<int64_t>(sqlite3_column_int64(q.st, 28), 0, 6));
         out.push_back(std::move(c));
     }
     if (rc != SQLITE_DONE) fail(db_, "list cities");
@@ -2146,7 +2156,8 @@ City SqliteCharacterStore::create_city(const City& city) {
     Statement st{prepare(db_, "INSERT INTO cities (planet, name, hall, x, y, z, mayor, mayor_name, rank, founded_at, "
                               "deadline, ranked_at, faction, warned_at, treasury, income_tax, property_tax, "
                               "sales_tax, travel_fee, registered, term_ends, zoned, specialization, specialized_at, "
-                              "ledger) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+                              "ledger, perk_sales, perk_travel, perk_build) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                              "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
     bind_city(st.st, 1, city);
     if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "create city");
     City saved = city;
@@ -2160,9 +2171,10 @@ void SqliteCharacterStore::save_city(const City& city) {
                               "mayor_name = ?, rank = ?, founded_at = ?, deadline = ?, ranked_at = ?, faction = ?, "
                               "warned_at = ?, treasury = ?, income_tax = ?, property_tax = ?, sales_tax = ?, "
                               "travel_fee = ?, registered = ?, term_ends = ?, zoned = ?, specialization = ?, "
-                              "specialized_at = ?, ledger = ? WHERE id = ?")};
+                              "specialized_at = ?, ledger = ?, perk_sales = ?, perk_travel = ?, perk_build = ? "
+                              "WHERE id = ?")};
     bind_city(st.st, 1, city);
-    sqlite3_bind_int64(st.st, 26, sqlite3_int64(city.id));
+    sqlite3_bind_int64(st.st, 29, sqlite3_int64(city.id));
     if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "save city");
     save_city_people(city);
 }

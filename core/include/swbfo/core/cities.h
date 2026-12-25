@@ -221,6 +221,12 @@ struct City {
     // structures within its limits.
     bool zoned = false;
     std::vector<CityPerson> permits;
+    // H12: its mayor's perks, each the standing with the city (a RepTier:
+    // Friendly 3 to Exalted 6; 0 none) from which its sales tax is waived,
+    // its travel fee waived, and building allowed while it's zoned.
+    uint8_t perk_sales = 0;
+    uint8_t perk_travel = 0;
+    uint8_t perk_build = 0;
     // H8f: its specialization ("" none; its mayor's choice, a perk they
     // know, from its specialization rank), and when it was last chosen.
     std::string specialization;

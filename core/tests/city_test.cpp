@@ -199,6 +199,9 @@ void check_store(StructureStore& store) {
     a.property_tax = 10;
     a.sales_tax = 5;
     a.travel_fee = 25;
+    a.perk_sales = 3;  // (H12)
+    a.perk_travel = 5;
+    a.perk_build = 6;
     a.registered = true;
     a.candidates = {{4, "Ann"}, {5, "Bo"}};
     a.votes = {{4, 4}, {6, 3}};
@@ -351,6 +354,10 @@ void test_wire() {
     d.city_hall.property_tax = 50;
     d.city_hall.sales_tax = 20;
     d.city_hall.travel_fee = 500;
+    d.city_hall.perk_sales = 4;  // (H12)
+    d.city_hall.perk_travel = 6;
+    d.city_hall.perk_build = 3;
+    d.city_hall.my_standing = 5;
     d.city_hall.registered = true;
     d.city_hall.weekly_upkeep = 2928;
     d.city_hall.ballot = {{"Mara", 2}, {"Ann", 3}};
@@ -1245,6 +1252,66 @@ void test_treasury() {
             CHECK(near(treasury(), t + 20, 0.01));
             CHECK(server.state_of(ann.entity_id())->position.z > 1600);
         }
+    }
+
+    // H12: the mayor's perks, for those whose standing with the city meets a
+    // tier. Dee, Honored with it, buys untaxed, rides with no fee and builds
+    // while it's zoned; Ann, Neutral, paid both above.
+    CHECK(!ask(p, A::city_perk, hall, "sales", 4).ok);    // (only its mayor)
+    CHECK(!ask(m, A::city_perk, hall, "customs", 4).ok);
+    CHECK(!ask(m, A::city_perk, hall, "sales", 2).ok);    // (Neutral isn't one)
+    CHECK(ask(m, A::city_perk, hall, "sales", 4).ok && server.cities()[0].perk_sales == 4);
+    CHECK(ask(m, A::city_perk, hall, "travel", 4).ok);
+    CHECK(!ask(m, A::city_perk, hall, "travel", 4).ok);   // (so already)
+    CHECK(store.structures()->list_cities("tatooine")[0].perk_travel == 4);
+    {
+        const CharacterRecord dee = store.create("Dee", center, 0);
+        store.update_economy(dee.id, 20000, 0, 0, 0);
+        store.save_reputation(dee.id, {{city_reputation_key(server.cities()[0].id), reputation_threshold(RepTier::honored)}});
+        Player d;
+        d.link = std::make_unique<net::LoopbackLink>(hub, net::Endpoint{port++, 1});
+        d.client = std::make_unique<GameClient>(*d.link, c_world, ClientConfig{.server = {1, 1}, .name = "Dee", .structures = book});
+        players.push_back(std::move(d));
+        GameClient& dc = *players.back().client;
+        run(2.0);
+        CHECK(dc.status() == GameClient::Status::connected);
+        net::StructureReply info = ask(dc, A::info, hall);
+        CHECK(!info.structures.empty() && info.structures[0].city_hall.perk_sales == 4 &&
+              info.structures[0].city_hall.perk_travel == 4 && info.structures[0].city_hall.perk_build == 0 &&
+              info.structures[0].city_hall.my_standing == uint8_t(RepTier::honored));
+        if (buy != nullptr) {
+            move_to(dc, gear_at);
+            const int64_t before = credits(dee.id);
+            dc.buy_item(buy->id, false);
+            run(0.5);
+            CHECK(credits(dee.id) == before - buy->cost_credits);  // (no sales tax)
+        }
+        for (const net::Vendor& v : server.civic_services()) {
+            if (v.kind != "travel") continue;
+            move_to(dc, v.position);
+            const int64_t before = credits(dee.id);
+            const double t = treasury();
+            dc.service(net::ServiceRequest::travel, testtown_port.name, 0, 0);
+            run(0.5);
+            CHECK(credits(dee.id) == before - 100);  // (the fare, no fee)
+            CHECK(near(treasury(), t, 0.01));
+            break;
+        }
+        // Zoned: Dee builds once the build perk is Honored, not before.
+        CHECK(ask(m, A::city_zoning, hall, "", 1).ok);
+        info = ask(dc, A::info, hall);
+        CHECK(!info.structures.empty() && !info.structures[0].city_hall.may_build);
+        CHECK(ask(m, A::city_perk, hall, "build", 5).ok);
+        info = ask(dc, A::info, hall);
+        CHECK(!info.structures.empty() && !info.structures[0].city_hall.may_build);  // (Revered asked)
+        CHECK(ask(m, A::city_perk, hall, "build", 4).ok);
+        info = ask(dc, A::info, hall);
+        CHECK(!info.structures.empty() && info.structures[0].city_hall.may_build);
+        CHECK(ask(m, A::city_zoning, hall, "", 0).ok);
+        // None again: Dee pays the tax.
+        CHECK(ask(m, A::city_perk, hall, "sales", 0).ok && server.cities()[0].perk_sales == 0);
+        dc.disconnect();
+        run(1.0);
     }
 
     // A week: the city's upkeep and the shuttleport's from the treasury; each

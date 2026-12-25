@@ -2468,6 +2468,10 @@ struct Encoder {
                 const size_t villagers = std::min(c.villagers.size(), max_city_citizen_names);
                 out.put(uint8_t(villagers));
                 for (size_t k = 0; k < villagers; ++k) out.put_string(c.villagers[k]);
+                out.put(c.perk_sales);
+                out.put(c.perk_travel);
+                out.put(c.perk_build);
+                out.put(c.my_standing);
             }
         }
         out.put(uint8_t(m.at_network));
@@ -4258,6 +4262,10 @@ Message decode(std::span<const uint8_t> packet) {
                 const size_t villagers = in.get<uint8_t>();
                 if (villagers > max_city_citizen_names) throw PacketError("too many villagers");
                 for (size_t k = 0; k < villagers; ++k) c.villagers.push_back(in.get_string());
+                c.perk_sales = in.get<uint8_t>();
+                c.perk_travel = in.get<uint8_t>();
+                c.perk_build = in.get<uint8_t>();
+                c.my_standing = in.get<uint8_t>();
             }
             m.structures.push_back(std::move(d));
         }
