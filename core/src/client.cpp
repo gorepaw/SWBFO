@@ -106,6 +106,22 @@ void GameClient::set_city_ships(const std::vector<CityShipPlacement>& placed) {
     sink_city_ships();
 }
 
+void GameClient::refresh_structure_pads() {
+    if (config_.battlefield) return;  // (the open world's only)
+    auto& pads = world_hangar_.pads;
+    std::vector<ShipPad> ships(pads.begin() + std::ptrdiff_t(std::min(starport_pads_, pads.size())), pads.end());
+    pads.resize(std::min(pads.size(), town_pads_));
+    if (config_.structures) {
+        for (const net::StructureEntry& e : structures_.structures) {
+            const StructureType* t = config_.structures->find(e.type);
+            if (t == nullptr || e.state != uint8_t(StructureState::standing) || !is_landing_pad(*t)) continue;
+            pads.push_back(structure_pad(*t, e.position, e.yaw));
+        }
+    }
+    starport_pads_ = pads.size();
+    pads.insert(pads.end(), ships.begin(), ships.end());
+}
+
 // Bug report 88: a knocked-out side's ship gone, as the server has it (read
 // off the battle's state): out of our world, its hangar's pads with it.
 void GameClient::sink_city_ships() {
@@ -905,7 +921,8 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 pad.radius = std::hypot(pad.half_width, pad.half_length);
                 world_hangar_.pads.push_back(pad);
             }
-            starport_pads_ = world_hangar_.pads.size();
+            town_pads_ = starport_pads_ = world_hangar_.pads.size();
+            refresh_structure_pads();  // (the player cities', from the structures we have)
             city_ship_placements_.clear();  // (lifted anew from the next snapshot: their pads go after these)
             next_city_.reset();  // (another planet's, maybe)
             if (!config_.battlefield) {
@@ -1123,6 +1140,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 if (moved) ++decor_version_;
                 structures_ = *sync;
                 structures_at_ = std::chrono::steady_clock::now();
+                refresh_structure_pads();  // (a landing pad put up, finished or gone)
                 // Cities' civic services (H8b) after the towns'.
                 vendors_ = town_vendors_;
                 vendors_.insert(vendors_.end(), structures_.services.begin(), structures_.services.end());

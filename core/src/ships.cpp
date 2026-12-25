@@ -10,6 +10,7 @@
 
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/nav.h"
+#include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -913,6 +914,19 @@ void starport_pad_size(std::span<const VehicleClass> ships, bool large, double& 
     if (small_w <= 0) small_w = large_w, small_l = large_l;
     half_width = (large ? large_w : small_w) + pad_margin;
     half_length = (large ? large_l : small_l) + pad_margin;
+}
+
+bool is_landing_pad(const StructureType& type) { return type.function == "landing_pad"; }
+
+ShipPad structure_pad(const StructureType& type, Vec3 position, double yaw) {
+    ShipPad pad;
+    pad.position = place_point({position, yaw}, {(type.min_x + type.max_x) * 0.5, 0, (type.min_z + type.max_z) * 0.5});
+    pad.position.y = position.y;
+    pad.yaw = yaw;
+    pad.half_width = (type.max_x - type.min_x) * 0.5;
+    pad.half_length = (type.max_z - type.min_z) * 0.5;
+    pad.radius = std::hypot(pad.half_width, pad.half_length);
+    return pad;
 }
 
 namespace {

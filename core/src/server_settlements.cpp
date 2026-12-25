@@ -144,6 +144,11 @@ std::string GameServer::villager_house_problem(const Client& client, const Place
     return {};
 }
 
+double GameServer::city_fought_seconds(uint32_t entity) const {
+    const Client* c = find(entity);
+    return c == nullptr ? 0.0 : c->fought_seconds;
+}
+
 std::vector<GameServer::CityDefender> GameServer::city_defenders(uint64_t city_id) const {
     std::vector<CityDefender> out;
     const auto city = std::find_if(cities_.begin(), cities_.end(), [&](const City& c) { return c.id == city_id; });

@@ -765,6 +765,7 @@ void GameServer::update_structures() {
         // revisions, a second's changes at once).
         decor_dirty_ = false;
         ++structures_rev_;
+        if (changed) refresh_structure_pads();  // (a landing pad finished)
         for (Client& c : clients_) c.structures_sync_tick = 0;
     }
     if (now - structures_swept_at_ >= 3600) {
@@ -1311,6 +1312,7 @@ std::optional<Heightfield::Area> GameServer::take_structure_changes() {
 
 void GameServer::structures_changed() {
     ++structures_rev_;
+    refresh_structure_pads();
     for (Client& c : clients_) c.structures_sync_tick = 0;  // now, not at the next resend
     if (!config_.structures) return;
     Heightfield::Area changed = apply_structures(world_, *config_.structures, structures_);

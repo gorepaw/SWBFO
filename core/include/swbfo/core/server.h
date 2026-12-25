@@ -1219,6 +1219,9 @@ public:
         Vec3 home;
     };
     std::vector<CityDefender> city_defenders(uint64_t city) const;
+    // Seconds a client has fought alive in this city battle (its rewards
+    // take 120); 0 for none such.
+    double city_fought_seconds(uint32_t entity) const;
     // Players (not bots) within `margin` m of a city battle's area, or
     // within its reach (city_battle_reach): its bots play only while there
     // are some.
@@ -2871,6 +2874,9 @@ private:
     void send_structure_sync(Client& client);
     void structure_command(Client& client, const ChatCommand& command);
     void structures_changed();
+    // The player cities' landing pads standing (docs/CITY_BATTLES.md Part 7)
+    // into world_hangar_ anew, after the towns' starports'.
+    void refresh_structure_pads();
     // Placement mode's StructurePlaceRequest (docs/HOUSING.md, Placement
     // overhaul): a deed placed, a structure moved, or a Game Master's built;
     // unless check_only, done if it may be.
@@ -3328,7 +3334,11 @@ private:
     std::optional<CityFleet> city_fleet_;    // their parts (C9), while they're in the world
     std::vector<uint8_t> city_fleet_health_, city_fleet_shields_;  // as last sent (CityFleet::wire)
     double city_fleet_changed_at_ = -1e9;    // perk_clock() they last changed
-    size_t starport_pads_ = 0;               // world_hangar_'s first, the starports'; then the ships' hangars'
+    // world_hangar_'s first, the starports' and the player cities' landing
+    // pads; then a city battle's ships' hangars'. The towns' starports' are
+    // the first town_pads_ (the Welcome's: a city's come from its structures).
+    size_t starport_pads_ = 0;
+    size_t town_pads_ = 0;
     NextCityBattle next_city_;               // bug report 24 (its starts_in set as it's sent)
     int64_t next_city_at_ = 0;               // its wall time
     double next_city_changed_at_ = -1e9;     // perk_clock(); never set: not sent

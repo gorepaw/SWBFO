@@ -24,6 +24,7 @@
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
@@ -105,6 +106,20 @@ void test_parse() {
     CHECK(post.model == "com_bldg_controlzone" && post.template_name.empty() && post.exported);
     CHECK(near(post.min_x, -1.5) && near(post.max_z, 1.5) && near(post.top, 0.6) && near(post.clear_radius, 2));
     CHECK(throws("[structure]\nId = a\nModel = m\n"));  // (no Bounds)
+    // Ground alone (a player city's landing pad): neither, its Bounds given;
+    // a summon pad, its box its ground, a ship's nose to its -Z.
+    StructureBook pads;
+    pads.parse(Ini::parse("[structure]\nId = pad\nKind = civic\nBounds = -10 -12 10 12\nTop = 0.2\n"
+                          "ClearFloraRadius = 14\nFunction = landing_pad\n"),
+               "test");
+    const StructureType& pad_type = pads.types()[0];
+    CHECK(pad_type.model.empty() && pad_type.template_name.empty() && pad_type.exported && is_landing_pad(pad_type));
+    CHECK(!is_landing_pad(post));
+    const ShipPad pad = structure_pad(pad_type, {100, 5, 50}, std::numbers::pi / 2);
+    CHECK(near(pad.position.x, 100) && near(pad.position.y, 5) && near(pad.position.z, 50));
+    CHECK(near(pad.half_width, 10) && near(pad.half_length, 12) && near(pad.yaw, std::numbers::pi / 2));
+    CHECK(pad.team == -1 && pad.post == -1);
+    CHECK(throws("[structure]\nId = a\nKind = civic\n"));  // (nothing at all)
 }
 
 void test_export() {
@@ -1119,10 +1134,28 @@ void test_real_data() {
         // (Civic types too: city halls from H8a, the rest from H8b, each doing a job.)
         if (t.kind == StructureKind::civic) {
             CHECK(t.function == "city_hall" || t.function == "garden" || t.function == "theater" ||
-                  t.function == "command_post" || !civic_service(t.function).kind.empty());
+                  t.function == "command_post" || t.function == "landing_pad" ||
+                  !civic_service(t.function).kind.empty());
         }
         if (deed == nullptr || deed->deed != t.id) std::printf("no deed: %s\n", t.id.c_str());
         CHECK(deed != nullptr && deed->kind == ItemKind::deed && deed->deed == t.id);
+    }
+    // A city's landing pad holds every ship a starport's large pad does
+    // (starport_pad_size: Battlefront's, pad_margin round the largest).
+    if (const StructureType* landing = book.find("civic_landing_pad"); landing != nullptr) {
+        CHECK(is_landing_pad(*landing) && landing->model.empty() && landing->template_name.empty());
+        const std::vector<VehicleClass> ships = load_world_ships("game/imported_assets/vehicles");
+        if (!ships.empty()) {
+            double hw = 0, hl = 0;
+            starport_pad_size(ships, true, hw, hl);
+            const ShipPad pad = structure_pad(*landing, {}, 0);
+            std::printf("large starport pad %.2f x %.2f; civic_landing_pad %.2f x %.2f\n", 2 * hw, 2 * hl,
+                        2 * pad.half_width, 2 * pad.half_length);
+            CHECK(pad.half_width >= hw - 1e-6 && pad.half_length >= hl - 1e-6);
+            CHECK(pad.half_width <= hw + 1.0 && pad.half_length <= hl + 1.0);  // (and no bigger than it needs)
+        }
+    } else {
+        CHECK(!"civic_landing_pad is listed");
     }
     if (!std::filesystem::exists(exported)) return;
     for (const StructureType& t : book.types()) {

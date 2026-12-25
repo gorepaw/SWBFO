@@ -3933,13 +3933,15 @@ void test_hub_player_city() {
             CHECK(std::hypot(d.home.x + 250, d.home.z) < std::hypot(house.x + 250, house.z));
         }
     }
-    // Two minutes and more of fighting (back in each time they fall), then
-    // the other three out: the Empire wins it, and Pat earns 500, with the
-    // Empire and with Dune Rest.
-    for (int i = 0; i < 130; ++i) {
+    // Two minutes and more of fighting alive (back in each time they fall:
+    // the attackers' bots kill Pat now and then, more on some machines),
+    // then the other three out: the Empire wins it, and Pat earns 500,
+    // with the Empire and with Dune Rest.
+    for (int i = 0; i < 600 && server.city_fought_seconds(player->entity_id()) < 125; ++i) {
         player->request_spawn(0, 0);
         run(1.0);
     }
+    CHECK(server.city_fought_seconds(player->entity_id()) >= 125);
     CHECK(battle->state().phase == CityPhase::live && !battle->uncontested());
     for (const char* side : {"rebellion", "republic", "separatists"}) (void)server.knock_out_city_side(side);
     CHECK(battle->state().phase == CityPhase::ended && battle->state().winner == 1 && !battle->uncontested());

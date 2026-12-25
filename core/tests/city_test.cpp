@@ -1399,6 +1399,13 @@ void test_settlement() {
         post.maintenance = 0;
         post.city_rank = 0;
         book->add(post);
+        // A landing pad: ground alone, a starport's large pad's box.
+        StructureType pad = box_type("civic_landing_pad", StructureKind::civic, 12, 0, "landing_pad");
+        pad.template_name.clear();
+        pad.min_x = -12.4, pad.max_x = 12.4, pad.min_z = -14, pad.max_z = 14;
+        pad.maintenance = 0;
+        pad.city_rank = 0;
+        book->add(pad);
     }
     auto rules = std::make_shared<CityRules>();
     rules->citizen_scale = 0.15;  // (an Outpost: 2 citizens)
@@ -1429,6 +1436,8 @@ void test_settlement() {
     const ItemInstance vel_post = store.grant_item({0, vel.id, "deed_civic_command_post"});
     std::vector<ItemInstance> posts;
     for (int i = 0; i < 3; ++i) posts.push_back(store.grant_item({0, mara.id, "deed_civic_command_post"}));
+    std::vector<ItemInstance> vel_pads;
+    for (int i = 0; i < 2; ++i) vel_pads.push_back(store.grant_item({0, vel.id, "deed_civic_landing_pad"}));
     const auto house_deeds_of = [&](uint64_t owner) {
         int n = 0;
         for (const ItemInstance& i : store.list_items(owner)) n += i.def_id == "deed_house_generic_small_1";
@@ -1705,6 +1714,41 @@ void test_settlement() {
         }
         CHECK(seen == 2);
         move_to(m, {-385, 0, 385});
+    }
+
+    // Landing pads (Part 7): any city's, a sanctuary's too; its mayor at
+    // Politician 60; 1 at a settlement. Standing, it's a summon pad for
+    // everyone, on the server and in each client's world.
+    {
+        CHECK(CityRules::landing_pads(0) == 1 && CityRules::landing_pads(1) == 1 && CityRules::landing_pads(2) == 2 &&
+              CityRules::landing_pads(3) == 3 && CityRules::landing_pads(4) == 4 && CityRules::landing_pads(5) == 4);
+        const Vec3 pad_at{-1560, 0, 1650};
+        move_to(v, {-1530, 0, 1620});
+        placed = place(v, vel_pads[0].id, pad_at, true);
+        CHECK(!placed.ok && placed.reason.find("a landing pad takes Politician 60") != std::string::npos);
+        server.award_profession_xp("Vel", {{"politician", professions.xp_for_level(61)}}, 0);
+        run(1.0);
+        placed = place(v, vel_pads[0].id, pad_at, false);
+        if (!placed.placed) std::printf("  (pad not placed: %s)\n", placed.reason.c_str());
+        CHECK(placed.ok && placed.placed);
+        CHECK(server.world_pads().empty());  // (still going up)
+        move_to(v, {-1535, 0, 1545});
+        placed = place(v, vel_pads[1].id, {-1560, 0, 1560}, true);
+        CHECK(!placed.ok && placed.reason.find("a Settlement keeps 1 landing pad") != std::string::npos);
+        clock += 31;
+        run(2.0);
+        const auto is_ours = [&](const ShipPad& pad) {
+            return std::abs(pad.position.x - pad_at.x) < 0.01 && std::abs(pad.position.z - pad_at.z) < 0.01 &&
+                   std::abs(pad.half_width - 12.4) < 1e-6 && std::abs(pad.half_length - 14) < 1e-6 && pad.team == -1;
+        };
+        CHECK(server.world_pads().size() == 1 && is_ours(server.world_pads()[0]));
+        for (GameClient* who : {&m, &v, &p}) {
+            const HangarPlan* plan = who->hangar_plan();
+            CHECK(plan != nullptr && plan->pads.size() == 1 && is_ours(plan->pads[0]));
+        }
+        // A summon pad where Vel stands on it (anyone's).
+        CHECK(summon_pad_at(*p.hangar_plan(), {pad_at.x + 5, 5, pad_at.z - 8}, -1).has_value());
+        move_to(v, {-1585, 0, 1585});
     }
 
     // A week: the mayor's wage, Mara's settlement still a settlement.

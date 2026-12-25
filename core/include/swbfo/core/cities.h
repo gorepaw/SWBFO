@@ -131,6 +131,9 @@ struct CityRules {
     // Command posts a faction city keeps (docs/CITY_BATTLES.md Part 7, the
     // user's): 2 a rank, at least 2 (a settlement's, an Outpost's), at most 8.
     static int command_posts(int rank) { return rank <= 1 ? 2 : rank >= 4 ? 8 : 2 * rank; }
+    // Landing pads a city keeps (Architect and Politician 60, proposal): 1 at
+    // a settlement or an Outpost, a rank more each to 4 (a City, a Metropolis).
+    static int landing_pads(int rank) { return rank <= 1 ? 1 : rank >= 4 ? 4 : rank; }
     // H8c: a city's own maintenance, credits a week, at a rank (registered or not).
     int64_t weekly_upkeep(int rank, bool registered) const;
     // The most a tax ("income", "property", "sales", "travel") may be; -1 for no such tax.

@@ -99,6 +99,23 @@ def main():
             ]
             count += 1
             continue
+        if kind == "civic" and s.get("Function") == "landing_pad":
+            # A city's landing pad (docs/CITY_BATTLES.md Part 7).
+            name = s.get("Name", s["Id"])
+            out += [
+                "[item]",
+                f"Id = deed_{s['Id']}",
+                f"Name = Deed: {name}",
+                "Description = The deed to a landing pad: a city's mayor (Politician 60) puts it up within its "
+                "limits, 1 at an Outpost and a rank more each to 4, and anyone summons a starship on it as on a "
+                "starport's. It takes none of your lots.",
+                "Kind = deed",
+                f"Deed = {s['Id']}",
+                "SellValue = 300",
+                "",
+            ]
+            count += 1
+            continue
         if kind == "civic":
             # A city's other buildings (H8b): its mayor's, within its limits.
             name = s.get("Name", s["Id"])

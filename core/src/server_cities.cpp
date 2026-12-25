@@ -79,6 +79,7 @@ std::string civic_does(std::string_view function, const std::string& city) {
     if (function == "theater") return city + "'s theater: a stage for gigs.";
     if (function == "garden") return "One of " + city + "'s gardens.";
     if (function == "command_post") return "One of " + city + "'s command posts: its side holds it when the other sides' cities come.";
+    if (function == "landing_pad") return "One of " + city + "'s landing pads: anyone may summon a ship on it.";
     return {};
 }
 
@@ -88,15 +89,20 @@ std::string civic_word(const StructureType& t) {
     if (t.function == "cloning") return "cloning facility";
     if (t.function == "hospital") return "medical center";
     if (t.function == "command_post") return "command post";
+    if (t.function == "landing_pad") return "landing pad";
     return t.function;  // bank, cantina, garage, garden, shuttleport, theater
 }
 
-// Kinds a city keeps several of: gardens by rank, command posts by rank
-// (docs/CITY_BATTLES.md Part 7); the rest one each (CityRules::civic_limit).
+// Kinds a city keeps several of: gardens, command posts and landing pads
+// by rank (docs/CITY_BATTLES.md Part 7); the rest one each (CityRules::civic_limit).
 int civic_kind_limit(const CityRules& rules, const StructureType& t, int rank) {
     if (t.function == "garden") return rules.gardens(rank);
     if (t.function == "command_post") return CityRules::command_posts(rank);
+    if (t.function == "landing_pad") return CityRules::landing_pads(rank);
     return rules.civic_limit;
+}
+bool civic_several(const StructureType& t) {
+    return t.function == "garden" || t.function == "command_post" || t.function == "landing_pad";
 }
 
 // Why a city can't hold command posts ("" if it can): only a faction city,
@@ -109,8 +115,13 @@ std::string command_post_city_problem(const City& city) {
     return {};
 }
 
-// A command post's Politician level (the user's 40, as the Architect's).
-constexpr int command_post_politician_level = 40;
+// The Politician level a civic kind takes (0: none past the mayor's): the
+// user's 40 for a command post, 60 for a landing pad, as the Architect's.
+int civic_politician_level(const StructureType& t) {
+    if (t.function == "command_post") return 40;
+    if (t.function == "landing_pad") return 60;
+    return 0;
+}
 
 } // namespace
 
@@ -204,7 +215,7 @@ std::string GameServer::civic_problem(const PlacedStructure& s) const {
         if (std::string why = command_post_city_problem(*city); !why.empty()) return why;
     }
     // Over its limit (a rank lost: fewer gardens or command posts): the latest beyond it.
-    const bool several = t.function == "garden" || t.function == "command_post";
+    const bool several = civic_several(t);
     const int limit = civic_kind_limit(rules, t, city->rank);
     int before = 0;
     for (const PlacedStructure* o : civic_buildings(*city)) {
@@ -236,12 +247,13 @@ std::string GameServer::civic_placement_problem(const Client& client, const Stru
     }
     if (t.function == "command_post") {
         if (std::string why = command_post_city_problem(*city); !why.empty()) return why;
-        if (config_.professions != nullptr &&
-            config_.professions->level_for(profession_xp(client.professions, "politician")) < command_post_politician_level) {
-            return std::format("a command post takes Politician {}", command_post_politician_level);
-        }
     }
-    const bool several = t.function == "garden" || t.function == "command_post";
+    if (const int level = civic_politician_level(t);
+        level > 0 && config_.professions != nullptr &&
+        config_.professions->level_for(profession_xp(client.professions, "politician")) < level) {
+        return std::format("a {} takes Politician {}", civic_word(t), level);
+    }
+    const bool several = civic_several(t);
     const int limit = civic_kind_limit(rules, t, city->rank);
     int has = 0;
     for (const PlacedStructure* o : civic_buildings(*city)) {
@@ -265,7 +277,7 @@ void GameServer::civic_placed(Client& client, const PlacedStructure& building) {
     for (const PlacedStructure* o : civic_buildings(*city)) {
         if (config_.structures->types()[size_t(o->type)].function == t.function) ++count;
     }
-    const bool several = t.function == "garden" || t.function == "command_post";
+    const bool several = civic_several(t);
     const std::string key = std::format("{}:{}{}", city->id, t.function, several ? std::to_string(count) : "");
     std::string done = store_->get_extra(client.character, "civic_xp");
     if (("," + done + ",").find("," + key + ",") != std::string::npos) return;

@@ -536,6 +536,9 @@ private:
     void set_city_ships(const std::vector<CityShipPlacement>& placed);
     // A knocked-out side's ship gone (bug report 88), off the battle's state.
     void sink_city_ships();
+    // The player cities' landing pads standing (StructureSync), as the
+    // server's refresh_structure_pads has them, after the starports'.
+    void refresh_structure_pads();
     std::optional<NextCityBattle> next_city_;            // as last sent
     std::chrono::steady_clock::time_point next_city_at_;  // when
     std::optional<net::SpawnRequest> spawn_request_;
@@ -630,7 +633,11 @@ private:
     std::vector<net::Snapshot::ShipClass> ship_classes_;
     std::optional<HangarPlan> hangar_;
     HangarPlan world_hangar_;  // the open world's landing pads, from the Welcome (docs/CITY_BATTLES.md, Part 3)
-    size_t starport_pads_ = 0;  // world_hangar_'s first (the Welcome's); then a city battle's ships' (Part 6)
+    // world_hangar_'s first: the Welcome's (town_pads_, the starports'), then
+    // the player cities' landing pads (their structures'); then a city
+    // battle's ships' (Part 6).
+    size_t starport_pads_ = 0;
+    size_t town_pads_ = 0;
     std::optional<net::Transfer> transfer_;
     std::vector<net::BoltState> bolts_;  // others', from the newest snapshot
     double bolts_time_ = 0;

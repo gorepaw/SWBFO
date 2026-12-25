@@ -51,7 +51,11 @@ func update(client: Object, world: Node3D, streamer: Object, flora: Object) -> b
 			_remove(world, {id: true})  # its site, finished, or moved
 		_drawn[id] = look
 		# A Battlefront II model (a command post, docs/CITY_BATTLES.md Part 7): no export.
-		var bf2 := str(client.get_structure_type(str(s["type"])).get("model", "")) if client.has_method("get_structure_type") else ""
+		var type: Dictionary = client.get_structure_type(str(s["type"])) if client.has_method("get_structure_type") else {}
+		# Ground alone (a city's landing pad): its marks are the world's pads'.
+		if bool(type.get("ground_only", false)):
+			continue
+		var bf2 := str(type.get("model", ""))
 		if bf2 != "":
 			var prop := Bf2Props.model(bf2)
 			if prop == null:

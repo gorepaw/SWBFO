@@ -20,6 +20,8 @@
 
 namespace swbfo::core {
 
+struct StructureType;
+
 struct Battlefield;
 class NavGrid;
 class World;
@@ -310,6 +312,12 @@ bool pad_walked_to(const NavGrid& grid, Vec3 from, const ShipPad& pad, size_t mo
 // Galaxies' ships: oversized_ship), a
 // small one's all but the transports (pad_margin round them).
 void starport_pad_size(std::span<const VehicleClass> ships, bool large, double& half_width, double& half_length);
+// A player city's landing pad (docs/CITY_BATTLES.md Part 7): a structure
+// type whose Function is landing_pad is a summon pad once it stands, as a
+// starport's (anyone's, team -1), its box its ground (Bounds), facing as
+// it was put up (a ship's nose to its -Z).
+bool is_landing_pad(const StructureType& type);
+ShipPad structure_pad(const StructureType& type, Vec3 position, double yaw);
 // What keeps a pad off the ground where it stands (its box and `margin` m
 // round it; its height ignored), plan_starport_pads' test: 0, nothing (and
 // `height`, if given, is its middle's ground); '~' water; 'f' a building's

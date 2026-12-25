@@ -245,6 +245,29 @@ The user's choices (2026-12-24 and 2026-12-25):
 | P3 | Villagers fight | done |
 | P4 | The client: the pick's sides, the map's next battle, the HUD's sides in it | done |
 
+## Part 8: Player city landing pads and ships
+
+The user's plan for player cities (2026-12-24): command posts at Architect and Politician 40 (Part 7), landing pads at 60, ships floating over a city at 70 and up.
+
+### Landing pads
+
+**Built (2026-12-25).**
+
+- **The item:** a civic building, `civic_landing_pad` (`Function = landing_pad`). Its deed comes from an Architect schematic at level 60. Placing it takes the mayor, who needs Politician 60. **proposal** for the Politician level.
+- **What it is:** ground alone, a structure type with neither a Template nor a Model (`Bounds` given). Its box is a starport's large pad's (`starport_pad_size`: 24.8 by 28 m, every Battlefront ship with `pad_margin` round the largest; `structures_test` checks it against the real ships). The client draws nothing of its own: the pad's marks are the world's pads', as a starport's are.
+- **A summon pad once it stands** (not while it's going up), for anyone, as a starport's (Part 3): summoning, landing, and putting a ship away on it. The server puts the standing pads after the towns' starport pads in its open-world pads (`refresh_structure_pads`, whenever the structures change or one is finished). The client does the same from the structures it's sent, so the Welcome carries only the towns' pads (`town_pads_`). A city battle's capital ships' hangar pads still go after both.
+- **How many: proposal.** 1 at a settlement or an Outpost, then a rank more each up to 4: a Village 2, a Township 3, a City or Metropolis 4 (`CityRules::landing_pads`). A rank lost leaves the latest beyond the limit unsupported, as gardens and command posts are. An unsupported pad still works as a pad until it's packed up.
+- **Which cities:** any city, a sanctuary's too.
+- **No upkeep. proposal**, as command posts.
+
+### City ships
+
+**Not built: being decided.** A ship floating over a city, with an interior reached by teleport. It is both a showpiece and part of the city's battles, as town battles' capital ships are (Part 6: a hangar to spawn in, loaners and turrets).
+
+- **Tiers (the user, 2026-12-25):** 70 a light freighter (YT-1300, YKL-37R or Decimator, 32 to 43 m long), 80 the SoroSuub yacht (70 m), 90 the Y-8 mining ship (100 m long and 126 m tall with its rig), 100 the Corellian Corvette (150 m). Town battles' capital ships (1.2 to 2.9 km) are bigger than a Metropolis, so they're out.
+- **How many:** probably 1 a city (the user: "1 probably but we need to figure other stuff out").
+- **To do:** the corvette has no hull exported (only its dungeon interior), and the freighters' and yacht's interiors are Galaxies buildings with real cells, which the structure exporter draws only the first of. The Y-8 floats with its rig's foot well over the city's roofs.
+
 ---
 
 ## Phases
@@ -261,3 +284,5 @@ The user's choices (2026-12-24 and 2026-12-25):
 | C8 | Capital ships over the big cities, step 1: lifted, placed, solid, drawn; the hangar a spawn point with summon pads; bot pilots launch from it (Part 6) | done |
 | C9 | Capital ships, step 2: systems and turrets cost reinforcements; a lost ship loses its hangar (Part 6) | done |
 | P1-P4 | Player city battles: command posts in faction cities, battles at :15/:45 (Part 7) | done |
+| L1 | Player city landing pads: summon pads at Architect and Politician 60 (Part 8) | done |
+| S1 | City ships: tiers 70 to 100 (Part 8) | being decided |

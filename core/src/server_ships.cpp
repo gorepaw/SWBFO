@@ -373,9 +373,25 @@ void GameServer::set_world_pads(std::vector<ShipPad> pads) {
     // (A city battle's hangars' pads, after them, stay.)
     std::vector<ShipPad> hangars(world_hangar_.pads.begin() + std::ptrdiff_t(std::min(starport_pads_, world_hangar_.pads.size())),
                                  world_hangar_.pads.end());
-    starport_pads_ = pads.size();
+    town_pads_ = starport_pads_ = pads.size();
     world_hangar_.pads = std::move(pads);
     world_hangar_.pads.insert(world_hangar_.pads.end(), hangars.begin(), hangars.end());
+    refresh_structure_pads();  // (the player cities' after them)
+}
+
+void GameServer::refresh_structure_pads() {
+    auto& pads = world_hangar_.pads;
+    std::vector<ShipPad> hangars(pads.begin() + std::ptrdiff_t(std::min(starport_pads_, pads.size())), pads.end());
+    pads.resize(std::min(pads.size(), town_pads_));
+    if (config_.structures) {
+        for (const PlacedStructure& s : structures_) {
+            const StructureType& t = config_.structures->types()[size_t(s.type)];
+            if (s.state != StructureState::standing || !is_landing_pad(t)) continue;
+            pads.push_back(structure_pad(t, s.placement.position, s.placement.yaw));
+        }
+    }
+    starport_pads_ = pads.size();
+    pads.insert(pads.end(), hangars.begin(), hangars.end());
 }
 
 // In the open world (docs/CITY_BATTLES.md, Part 3): one of the player's own
