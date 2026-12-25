@@ -243,7 +243,14 @@ func _process(_delta: float) -> bool:
 	assert(names.has("Mos Eisley Junk Dealer"), "the junk dealer (a talk_to step) isn't a quest person")
 	assert(client.get_mission_terminals().size() >= 10, "expected at least 10 mission terminals")
 	var quests: Dictionary = client.get_quests()
-	assert((quests["active"] as Array).is_empty() and (quests["completed"] as Array).is_empty())
+	# A new character starts with the two breadcrumb quests (NewCharacter = yes,
+	# GameServer::offer_starting_quests) and nothing completed.
+	var active_ids := []
+	for q: Dictionary in quests["active"]:
+		active_ids.append(str(q["id"]))
+	active_ids.sort()
+	assert(active_ids == ["gs_meet_ilsa", "legacy_0_meet_trehla"], "new character's quests: %s" % [active_ids])
+	assert((quests["completed"] as Array).is_empty())
 	var hub_ui: Node = _session.get("_hub_ui")
 	assert(hub_ui != null and hub_ui.radar_markers(client).size() >= 14, "radar: 4 givers and >= 10 terminals")
 	var battle_ui: Node = _session.get("_battle_ui")
