@@ -72,40 +72,14 @@ const LAYER := 2  # render layer (its bit) of what's drawn over the world for th
 const DRAINED := Color(0.42, 0.42, 0.45)
 const SHIELD_COLOR := Color(0.45, 0.85, 1.0)
 const SHIELD_RING := 1.4  # its width, of the insignia's widest
-# How they're drawn (admin report 294: "my allies are missing their
-# holograms", a city battle in Mos Espa at midday). Each glows as it always
-# did, its color added to what's behind it, but it also covers COVER of what's
-# behind it, where its shape is (premultiplied alpha: what's behind x (1 -
-# cover) + its glow). Added alone, as they were, a purple insignia over
-# sunlit sand or a whitewashed wall was a few tenths on a scene several times
-# brighter, and the tonemapper washed what was left to the sand's own
-# cream: an ally 15 m off in plain view showed nothing over his head. Over
-# the dark (night, shade, a cave) it looks as it did, the glow on almost
-# nothing; in the sun its own color now shows. The cover goes with how
-# clearly it's seen: a friend's greyed behind the map covers less, an
-# enemy's faded out covers nothing.
-const COVER := 0.85
-const GLOW_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_premul_alpha, cull_disabled, depth_test_disabled, shadows_disabled;
-uniform vec4 color : source_color = vec4(1.0);
-uniform float cover = 0.0;
-uniform sampler2D tex : source_color, hint_default_white;
-void fragment() {
-	vec4 t = texture(tex, UV);
-	ALBEDO = t.rgb * color.rgb * clamp(t.a * color.a, 0.0, 1.0);
-	ALPHA = clamp(t.a * cover, 0.0, 1.0);
-}
-"""
 const VITALS_SHADER := """
 shader_type spatial;
-render_mode unshaded, blend_premul_alpha, cull_disabled, depth_test_disabled, shadows_disabled;
+render_mode unshaded, blend_add, cull_disabled, depth_test_disabled, shadows_disabled;
 uniform vec4 color : source_color = vec4(1.0);
 uniform vec4 drained : source_color = vec4(0.4, 0.4, 0.4, 1.0);
 uniform sampler2D tex : source_color, hint_default_white;
 uniform float fill_y = 100000.0;
 uniform float edge = 0.03;
-uniform float cover = 0.0;
 varying float world_y;
 void vertex() {
 	world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
@@ -114,16 +88,15 @@ void fragment() {
 	vec4 t = texture(tex, UV);
 	vec4 c = world_y <= fill_y ? color : drained;
 	float line = 1.0 - smoothstep(0.0, edge, abs(world_y - fill_y));
-	ALBEDO = (t.rgb * c.rgb + line * color.rgb * 0.8) * clamp(t.a * max(c.a, line * color.a), 0.0, 1.0);
-	ALPHA = clamp(t.a * cover, 0.0, 1.0);
+	ALBEDO = t.rgb * c.rgb + line * color.rgb * 0.8;
+	ALPHA = clamp(t.a * max(c.a, line * color.a), 0.0, 1.0);
 }
 """
 const SHIELD_SHADER := """
 shader_type spatial;
-render_mode unshaded, blend_premul_alpha, cull_disabled, depth_test_disabled, shadows_disabled;
+render_mode unshaded, blend_add, cull_disabled, depth_test_disabled, shadows_disabled;
 uniform vec4 color : source_color = vec4(0.45, 0.85, 1.0, 1.0);
 uniform float fill = 1.0;
-uniform float cover = 0.0;
 void fragment() {
 	vec2 p = vec2(UV.x * 2.0 - 1.0, 1.0 - UV.y * 2.0);
 	float r = length(p);
@@ -131,40 +104,12 @@ void fragment() {
 	float band = smoothstep(0.80, 0.86, r) * (1.0 - smoothstep(0.92, 0.98, r));
 	float shown = 1.0 - smoothstep(fill - 0.004, fill, around);
 	float crackle = 0.65 + 0.35 * sin(TIME * 9.0 + around * 48.0) * sin(TIME * 5.3 - around * 29.0);
-	ALBEDO = color.rgb * clamp(band * shown * crackle * color.a, 0.0, 1.0);
-	ALPHA = clamp(band * shown * cover, 0.0, 1.0);
+	ALBEDO = color.rgb;
+	ALPHA = clamp(band * shown * crackle * color.a, 0.0, 1.0);
 }
 """
-static var _glow_shader: Shader
 static var _vitals_shader: Shader
 static var _shield_shader: Shader
-
-
-# A glowing material for an insignia's or a symbol's mesh (GLOW_SHADER):
-# `texture` its image (null: plain).
-static func glow_material(texture: Texture2D) -> ShaderMaterial:
-	if _glow_shader == null:
-		_glow_shader = Shader.new()
-		_glow_shader.code = GLOW_SHADER
-	var glow := ShaderMaterial.new()
-	glow.shader = _glow_shader
-	glow.render_priority = 1
-	if texture != null:
-		glow.set_shader_parameter("tex", texture)
-	return glow
-
-
-# A glow's color this frame: `color` glowing at `alpha` (as it was added),
-# covering `cover` of what's behind it (COVER at most).
-static func set_glow(material: ShaderMaterial, color: Color, alpha: float, cover: float) -> void:
-	material.set_shader_parameter("color", Color(color, alpha))
-	material.set_shader_parameter("cover", cover)
-
-
-# How much of what's behind it a tag drawn at `alpha` covers: COVER seen
-# clearly at full brightness, less greyed behind the map, none faded out.
-static func cover_of(alpha: float) -> float:
-	return COVER * clampf(alpha / BRIGHTNESS, 0.0, 1.0)
 const UNZOOMED_FOV := &"unzoomed_fov"  # camera meta: its field of view (degrees) with no zoom
 
 
@@ -386,15 +331,14 @@ func _add_vitals(tag: Dictionary) -> void:
 	var vital_materials: Array = []
 	for mesh: MeshInstance3D in pivot.find_children("*", "MeshInstance3D", true, false):
 		for surface in mesh.mesh.get_surface_count():
-			var glow := mesh.get_surface_override_material(surface) as ShaderMaterial
+			var glow := mesh.get_surface_override_material(surface) as StandardMaterial3D
 			if glow == null:
 				continue
 			var vital := ShaderMaterial.new()
 			vital.shader = _vitals_shader
 			vital.render_priority = 1
-			var image: Variant = glow.get_shader_parameter("tex")
-			if image is Texture2D:
-				vital.set_shader_parameter("tex", image)
+			if glow.albedo_texture != null:
+				vital.set_shader_parameter("tex", glow.albedo_texture)
 			mesh.set_surface_override_material(surface, vital)
 			vital_materials.append(vital)
 	tag["vital_materials"] = vital_materials
@@ -540,21 +484,18 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 				pivot.remove_meta(OverheadStack.PLACE_HIDDEN)
 			else:
 				pivot.set_meta(OverheadStack.PLACE_HIDDEN, true)
-		# (Over sunlit sand its own color, not the sand's: COVER.)
-		var cover := cover_of(alpha)
 		var own_colors: Dictionary = tag.get("own_colors", {})
-		for material: ShaderMaterial in tag["materials"]:
+		for material: StandardMaterial3D in tag["materials"]:
 			var shade := color
 			if own_colors.has(material):
 				shade = (own_colors[material] as Color).lerp(BLOCKED_FRIEND, 1.0 - seen)
-			set_glow(material, shade, alpha * flicker, cover)
+			material.albedo_color = Color(shade, alpha * flicker)
 		var ring: MeshInstance3D = tag.get("ring")
 		if ring != null:
 			var outline: Color = tag["outline"]
 			ring.visible = outline.a > 0.0
-			var ring_alpha := lerpf(BLOCKED_FRIEND_ALPHA, BRIGHTNESS, seen) * outline.a
-			set_glow(ring.material_override as ShaderMaterial, outline.lerp(BLOCKED_FRIEND, 1.0 - seen),
-					ring_alpha * flicker, cover_of(ring_alpha))
+			(ring.material_override as StandardMaterial3D).albedo_color = Color(outline.lerp(BLOCKED_FRIEND, 1.0 - seen),
+					lerpf(BLOCKED_FRIEND_ALPHA, BRIGHTNESS, seen) * outline.a * flicker)
 		# Facing the camera, swaying either way; sized by its distance.
 		var at := pivot.global_position
 		var to_camera := Vector2(eye.x - at.x, eye.z - at.z)
@@ -576,7 +517,6 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 				vital.set_shader_parameter("drained", Color(DRAINED, alpha * flicker * 0.7))
 				vital.set_shader_parameter("fill_y", fill_y)
 				vital.set_shader_parameter("edge", half * 0.06)
-				vital.set_shader_parameter("cover", cover)
 			var shield_ring: MeshInstance3D = tag["shield_ring"]
 			var shield := float(tag.get("shield", -1.0))
 			shield_ring.visible = shield > 0.0
@@ -584,7 +524,6 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 				var energy := shield_ring.material_override as ShaderMaterial
 				energy.set_shader_parameter("fill", clampf(shield, 0.0, 1.0))
 				energy.set_shader_parameter("color", Color(SHIELD_COLOR.lerp(BLOCKED_FRIEND, 1.0 - seen), alpha))
-				energy.set_shader_parameter("cover", cover)
 		# How tall it's drawn (its shield's ring round it, if up), for
 		# OverheadStack to stand it on its body's head, its bottom there.
 		var drawn := float(tag.get("tall", 1.0)) * size / _width(tag)
@@ -639,7 +578,7 @@ func _make(model: Node3D, side: String, height := HEIGHT) -> Dictionary:
 				half = str(up.name)
 			up = up.get_parent()
 		for surface in mesh.mesh.get_surface_count():
-			var glow := (mesh.get_surface_override_material(surface) as ShaderMaterial).duplicate() as ShaderMaterial
+			var glow := (mesh.get_surface_override_material(surface) as StandardMaterial3D).duplicate() as StandardMaterial3D
 			mesh.set_surface_override_material(surface, glow)
 			materials.append(glow)
 			if half != "":
@@ -660,7 +599,7 @@ func _ring(tag: Dictionary) -> MeshInstance3D:
 	var ring := root.get_child(0) as MeshInstance3D
 	root.remove_child(ring)
 	root.free()  # (a template's root: not wanted)
-	var glow := ring.get_surface_override_material(0) as ShaderMaterial
+	var glow := ring.get_surface_override_material(0) as StandardMaterial3D
 	ring.set_surface_override_material(0, null)
 	ring.material_override = glow
 	ring.layers = LAYER
@@ -715,8 +654,15 @@ func _template(side: String) -> Node3D:
 		bounds = box if first else bounds.merge(box)
 		first = false
 		for surface in mesh.mesh.get_surface_count():
-			var source := mesh.mesh.surface_get_material(surface) as BaseMaterial3D
-			mesh.set_surface_override_material(surface, glow_material(source.albedo_texture if source != null else null))
+			var source := mesh.mesh.surface_get_material(surface) as StandardMaterial3D
+			var glow := source.duplicate() as StandardMaterial3D if source != null else StandardMaterial3D.new()
+			glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+			glow.no_depth_test = true
+			glow.render_priority = 1
+			mesh.set_surface_override_material(surface, glow)
 	if first:
 		scene.free()
 		return null
@@ -825,7 +771,15 @@ func _flat_template(texture: Texture2D) -> Node3D:
 	quad.size = Vector2.ONE
 	mesh.mesh = quad
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mesh.set_surface_override_material(0, glow_material(texture))
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glow.no_depth_test = true
+	glow.render_priority = 1
+	glow.albedo_texture = texture
+	mesh.set_surface_override_material(0, glow)
 	root.add_child(mesh)
 	root.set_meta("width", 1.0)
 	return root
