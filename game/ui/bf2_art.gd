@@ -297,6 +297,25 @@ func draw_frame(canvas: CanvasItem, rect: Rect2, style := "border_3_pieces", tin
 		canvas.draw_rect(rect, Color(0.08, 0.09, 0.14, 0.85))
 
 
+# A panel's border alone, no fill under it (the status panel's outer ring:
+# request 295's double frame). Battlefront's art only: nothing in another
+# skin, whose frames are its own.
+func draw_border(canvas: CanvasItem, rect: Rect2, style := "border_3_pieces", tint := Color.WHITE, margin := 18.0) -> void:
+	if _skin() != null:
+		return
+	var key := "%s@%s@hollow" % [style, margin]
+	if not _styles.has(key):
+		var solid := _style(style, margin)
+		var hollow: StyleBoxTexture = solid.duplicate() if solid != null else null
+		if hollow != null:
+			hollow.draw_center = false
+		_styles[key] = hollow
+	var box: StyleBoxTexture = _styles[key]
+	if box != null:
+		box.modulate_color = tint
+		canvas.draw_style_box(box, rect)
+
+
 # A pill button: Battlefront's chrome caps around a label; blue when
 # highlighted (hovered or selected), red for headers. `hovered` tells a
 # hovered one from a selected one (the Galaxies skin shows them apart).

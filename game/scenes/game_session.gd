@@ -983,11 +983,12 @@ func _map_title() -> String:
 func _input(event: InputEvent) -> void:
 	if not _started or _exiting or _bot != "":
 		return
-	# The cursor free over the scanner's spawn list: its clicks, drags and
-	# wheel are the list's (it scrolls), not a click away from the chat nor
-	# one that takes the mouse back.
+	# The cursor free over the scanner's spawn list or the status panel's
+	# loadout boxes and lights: its clicks, drags and wheel are theirs (the
+	# list scrolls, a box switches loadout, a light opens its screen), not a
+	# click away from the chat nor one that takes the mouse back.
 	if event is InputEventMouseButton and not _mouse_captured and _hub_ui != null \
-			and _hub_ui.over_scanner_list((event as InputEventMouseButton).position):
+			and _hub_ui.over_hud_controls((event as InputEventMouseButton).position):
 		return
 	# A click away from the chat while typing in it puts it away.
 	if _chat != null and _chat.is_open() and event is InputEventMouseButton and event.pressed:
@@ -2193,6 +2194,15 @@ func _switch_loadout(slot: int) -> void:
 	if bool(_client.get_player_status().get("city_fighter", false)) and _battle_ui != null:
 		_battle_ui.next_spawn_loadout = slot
 	_client.switch_loadout(slot)
+
+
+# A screen's light clicked in the status panel (request 295): its key's
+# action run through _input, so it does exactly what the key does there.
+func _press_screen_key(action: String) -> void:
+	var press := InputEventAction.new()
+	press.action = action
+	press.pressed = true
+	_input(press)
 
 
 func _local_notice(message: String) -> void:
@@ -5643,6 +5653,7 @@ func _setup_scene() -> void:
 	_hub_ui = HubUI.new()
 	add_child(_hub_ui)
 	_hub_ui.setup(layer, self, _battle_ui.art(), _settings)
+	_hub_ui.panel_name = str(_config.get("name", ""))
 	# A new character's welcome, once a character: only for play begun at the
 	# main menu (not tests, tools or screenshots).
 	if bool(_config.get("welcome", false)):
@@ -5727,6 +5738,7 @@ func _setup_scene() -> void:
 			_client.copy_loadout(from_slot, to_slot)
 	)
 	_hub_ui.loadout_activated.connect(_switch_loadout)
+	_hub_ui.screen_light_clicked.connect(_press_screen_key)
 	_hub_ui.item_destroyed.connect(func(iid: int) -> void: _client.destroy_item(iid))
 	_hub_ui.item_used.connect(_use_item)
 	_hub_ui.deed_used.connect(_begin_placement)

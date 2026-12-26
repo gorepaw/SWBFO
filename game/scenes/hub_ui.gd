@@ -45,6 +45,7 @@ const OverheadStack = preload("res://rendering/overhead_stack.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
+const ScreenLights = preload("res://ui/screen_lights.gd")
 const LOOT_BEAM_HEIGHT := 40.0  # m: a corpse's loot beam
 const LOOT_BEAM_REACH := 0.5   # m: the ground a corpse's beam is set on is found from this far over its spot
 const LOOT_BEAM_FALL := 60.0   # m: past this far under its spot a floor isn't its ground
@@ -122,6 +123,9 @@ signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
 signal junk_salvaged(item_ids: PackedInt64Array)  # the Salvage tab's "Salvage All Junk"
 signal augment_fit_requested(item_id: int, augment_id: int, socket: int)  # docs/AUGMENTS.md
+# A screen's light in the status panel clicked: its key's action ("inventory",
+# "datapad", "professions"), for the game to run as if the key were pressed.
+signal screen_light_clicked(action: String)
 # A station's Gene Lab egg, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal service_requested(action: int, id: String, amount: int, item_id: int)
@@ -159,6 +163,7 @@ var _welcome_screen: WelcomeScreen
 var _confirm_screen: ConfirmScreen
 var _on_confirm := Callable()
 var character_name := ""
+var panel_name := ""  # (the status panel's name line: set for every session, where character_name is only for a welcome)
 var _welcome_wait := 0.0
 const WELCOMED_FILE := "user://welcomed.cfg"
 var _slot_screen: SlotMachineScreen  # the Lugjack (a "Slot Machine" gambling service)
@@ -288,6 +293,10 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		return
 	_hub_hud = HubHud.new(art)
 	layer.add_child(_hub_hud)
+	# The status panel's clicks, while the cursor is free (request 295): a
+	# loadout's box as its key, a light as its screen's key.
+	_hub_hud.loadout_clicked.connect(func(index: int) -> void: loadout_activated.emit(index))
+	_hub_hud.light_clicked.connect(func(action: String) -> void: screen_light_clicked.emit(action))
 	_feed_hud = HubHud.new(art)
 	_feed_hud.feed_only = true
 	_feed_hud.z_index = 100  # over the screens added after it, and the datapad's
@@ -1149,8 +1158,10 @@ func _await_offers(client: Object, from: String) -> void:
 
 
 # Tells the server a screen was opened, for Getting Started's "open the
-# map" steps (it counts only the screens it knows).
-static func _report_opened(client: Object, screen: String) -> void:
+# map" steps (it counts only the screens it knows); a screen with a light in
+# the status panel puts out what waited for it to be opened.
+func _report_opened(client: Object, screen: String) -> void:
+	screen_opened(screen)
 	if client != null and client.has_method("report_screen_opened"):
 		client.report_screen_opened(screen)
 
@@ -1379,6 +1390,13 @@ func toggle_scanner() -> bool:
 # Whether `at` (viewport pixels) is over the scanner's spawn list while the
 # cursor is free: the list takes the mouse there (it scrolls).
 func over_scanner_list(at: Vector2) -> bool:
+	return _hub_hud != null and _hub_hud.is_visible_in_tree() and _hub_hud.over_spawn_list(at - _hub_hud.global_position)
+
+
+# Whether `at` (viewport pixels) is over what the world's HUD takes clicks on
+# while the cursor is free: the scanner's spawn list, the status panel's
+# loadout boxes and lights (a click there isn't one that takes the mouse back).
+func over_hud_controls(at: Vector2) -> bool:
 	return _hub_hud != null and _hub_hud.is_visible_in_tree() and _hub_hud._has_point(at - _hub_hud.global_position)
 
 
@@ -3894,12 +3912,26 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var shown := _loadout_names(client, los)
 	if active_idx >= 0 and active_idx < los.size():
 		lo_name = str(shown.get(int((los[active_idx] as Dictionary).get("slot_index", active_idx)), lo_name))
+	var lo_names: Array = []
+	var lo_keys: Array = []
+	for i in 5:
+		lo_names.append(str(shown.get(i, LoadoutNames.EMPTY)))
+		lo_keys.append(_key_name("loadout_%d" % (i + 1)))
 	_hub_hud.info = {
+		"name": panel_name,
 		"credits": int(status.get("credits", 0)),
 		"fp": int(status.get("faction_points", 0)),
 		"level": int(status.get("combat_level", 1)),
 		"loadout_name": lo_name,
-		"inv_key": _key_name("inventory"),
+		# The five loadouts (request 295): the worn one's slot (as the 1-5
+		# keys and the inventory count them), each one's name and key.
+		"loadout_index": active_idx,
+		"loadout_names": lo_names,
+		"loadout_keys": lo_keys,
+		# The screens' lights: each one's key (rebindable) and what it shows.
+		"keys": {"inventory": _key_name("inventory"), "datapad": _key_name("datapad"),
+				"professions": _key_name("professions")},
+		"lights": _lights.states(),
 		# PvP flag (docs/CITY_BATTLES.md): the side's insignia and, if it runs
 		# out, the battle flag's (or a pending unflag's) seconds left.
 		"pvp_side": int(status.get("pvp_side", -1)),
@@ -4199,3 +4231,19 @@ func _check_profession_level_ups(client: Object) -> void:
 			var pname := str(names.get(id, id.capitalize()))
 			_queue_level_up("PROFESSION LEVEL UP", "%s reached level %d" % [pname, lv])
 		_prof_levels[id] = lv
+
+
+# --- The status panel's screen lights (request 295; the owner's rules,
+# 2026-12-25). ScreenLights keeps each light's reasons, which the HUD shows.
+var _lights := ScreenLights.new()
+
+
+# A screen with a light was opened (its key, a click on its light): what
+# waited for that is put out.
+func screen_opened(screen: String) -> void:
+	_lights.opened(screen)
+
+
+# The lights' registry (tests, and what the HUD shows).
+func screen_lights() -> ScreenLights:
+	return _lights

@@ -1,11 +1,19 @@
 # What a hub shows over Battlefront's HUD, in its style: the tooltip bar
 # with what you can do where you stand (at a war terminal), the queue while
 # you wait for a battle (your side, where, when), and how your last battle
-# went when you're back. Draws only; the keys are the game's.
+# went when you're back. Draws, and while the cursor is free takes clicks on
+# the status panel's loadouts and lights and the scanner's spawn list; the
+# keys are the game's.
 extends "res://ui/bf2_screen.gd"
+
+# The status panel: a loadout's box clicked (0..4), and a screen's light
+# clicked ("inventory", "datapad", "professions": its key's action).
+signal loadout_clicked(index: int)
+signal light_clicked(action: String)
 
 const QuestLines = preload("res://ui/quest_lines.gd")
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
+const ScreenLights = preload("res://ui/screen_lights.gd")
 
 const TOOLTIP_COLOR := Color8(192, 224, 224)  # Battlefront's tooltip box's
 const VICTORY := Color(0.4, 0.65, 1.0)
@@ -18,6 +26,40 @@ const LEVEL_UP_MAX_W := 460.0  # the level-up banner's widest
 # 198: the battle result's line ran across the tracker).
 const COLUMN_LEFT := 206.0
 const COLUMN_MARGIN := 14.0
+# The status panel (panel_layout; units). Its frame's top-left corner, height
+# and least width; the level's cell and the name line inset from its top
+# left, the name and stats from its left, the stats row from its top.
+const PANEL_TOP := 14.0
+const PANEL_H := 62.0
+const PANEL_MIN_W := 280.0
+const PANEL_INSET := 9.0
+const LEVEL_CELL := 44.0
+const PANEL_TEXT_X := 60.0
+const STATS_Y := 33.0
+const PANEL_PAD_RIGHT := 12.0
+const RING := 5.0          # the outer metal ring, outside the frame
+const RIVET_AT := 2.6      # the rivets' line outside the frame (the ring's middle)
+const RIVET_R := 2.8
+const LOADOUT_BOX := 14.0  # a loadout's box, the gap between boxes, and the room after the name
+const LOADOUT_GAP := 3.0
+const LOADOUT_LEAD := 10.0
+# A name wider than this is drawn smaller (down to NAME_MIN_SCALE), then cut
+# short: the panel and its lights stay clear of a city battle's scoreboard.
+const NAME_MAX_W := 128.0
+const NAME_MIN_SCALE := 0.8
+# The lights: radius, centres apart, K's centre from the frame's
+# bottom-right corner (each way), the keycap's side and text scale, an idle
+# jewel's brightness, and the room under them before the left rail.
+const LIGHT_R := 9.45
+const LIGHT_PITCH := 21.7
+const LIGHT_CORNER := -1.0
+const KEYCAP := 7.65
+const KEYCAP_TEXT := 0.612
+const LIGHT_IDLE := 0.38
+const LIGHT_RAIL_GAP := 6.0
+# [action (its key and its screen), jewel, glow], left to right.
+const LIGHTS := [["inventory", "green", Color(0.2, 1.0, 0.3)], ["datapad", "blue", Color(0.3, 0.55, 1.0)],
+		["professions", "red", Color(1.0, 0.22, 0.15)]]
 
 # Set by the game before each redraw:
 var tooltip := ""     # e.g. "Press E to use the War Terminal"; empty: none
@@ -28,7 +70,7 @@ var level_up := {}    # {title, detail, alpha}: BF2-style profession level-up ba
 # Screen heights covered at the top (a city battle's panel): the level-up
 # banner goes under it (bug report 122).
 var top_cover := 0.0
-var info := {}        # {credits, fp, xp, loadout_name, inv_key}
+var info := {}        # the status panel's: see panel_layout
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
 var tracker := {}     # the tracked quest: {title, step, line, progress, distance, log_key, timer {text, urgent}}; empty: none
 var tracker_hidden := false  # the spawn or results screen is up: the tracker isn't drawn over it (bug report 55)
@@ -69,33 +111,66 @@ var popup := {}
 # In a queued battle, where the world's HUD is down (bug report 76): the feed
 # HUD draws what's earned (floaters) and a profession's level-up banner too.
 var draws_gains := false
+# The status panel's boxes and lights as drawn ("loadout:<i>", "light:<action>"
+# -> Rect2): the mouse takes them while the cursor is free.
+var _panel_hits := {}
 
 
 func _init(shared_art: RefCounted = null) -> void:
 	super._init(shared_art)
-	# (The mouse goes through it everywhere but the scanner's spawn list while
-	# the cursor is free: _has_point.)
+	# (The mouse goes through it everywhere but the status panel's boxes and
+	# lights and the scanner's spawn list while the cursor is free: _has_point.)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	click_cue = &""  # (a light's screen sounds as it opens; a loadout's box clicks: _on_click)
 
 
 func _has_point(point: Vector2) -> bool:
+	if feed_only or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		return false
+	if not scanner.is_empty() and _spawn_list_rect.has_point(point):
+		return true
+	for r: Rect2 in _panel_hits.values():
+		if r.has_point(point):
+			return true
+	return false
+
+
+# Whether `point` is over the scanner's spawn list while the cursor is free.
+func over_spawn_list(point: Vector2) -> bool:
 	return not feed_only and not scanner.is_empty() and _spawn_list_rect.has_point(point) \
 			and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
 
 
-# The wheel over the spawn list scrolls it; the rest (its scrollbar dragged) as any screen's.
+# The wheel over the spawn list scrolls it; the rest (its scrollbar dragged,
+# the status panel's clicks) as any screen's.
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and \
 			(event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
-		_spawn_scroll += -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
-		queue_redraw()
+		if over_spawn_list(event.position):
+			_spawn_scroll += -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+			queue_redraw()
 		accept_event()
 		return
 	super._gui_input(event)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and _hover != "":
+		_hover = ""  # (a loadout's name put away)
+		queue_redraw()
+
+
+func _on_click(id: String, _at: Vector2) -> void:
+	if id.begins_with("loadout:"):
+		UiSounds.play(&"click")
+		loadout_clicked.emit(int(id.substr(8)))
+	elif id.begins_with("light:"):
+		light_clicked.emit(id.substr(6))
+
+
 func _paint() -> void:
 	scanner_top = 0.0
+	_panel_hits.clear()
 	if feed_only:
 		if not feed.is_empty():
 			_paint_feed()
@@ -135,18 +210,184 @@ func _paint() -> void:
 		_paint_notice()
 	if not level_up.is_empty() and float(level_up.get("alpha", 0.0)) > 0.0:
 		_paint_level_up()
+	if _hover.begins_with("loadout:") and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_paint_loadout_tip()
+
+
+# The status panel at the top left (request 295; the owner, 2026-12-25:
+# "looks perfect in the city battle full, implement it"), in a double frame
+# (Battlefront's panel, and its metal ring again outside it, riveted): the
+# combat level big in a sunken cell, the character's name and the five
+# loadouts beside it (the worn one lit), the faction points and credits under
+# them with the PvP flag at that row's end, and on the frame's bottom-right
+# corner three lights for the Inventory, Datapad and Professions screens,
+# each with its key. While the cursor is free a loadout's box switches to it
+# and a light opens its screen; a box's name shows over it.
+# info: {name, level, fp, credits, loadout_index (0..4), loadout_names [5],
+# loadout_keys [5], keys {inventory, datapad, professions}, lights {screen:
+# "idle" | "lit" | "bright"}, pvp_side, pvp_seconds}
+func panel_layout() -> Dictionary:
+	var name := str(info.get("name", ""))
+	var name_scale := 1.0
+	var full_w: float = art.text_width("gamefont_small", name, u)
+	if full_w > NAME_MAX_W * u:
+		# A long name smaller, then cut short: the panel never reaches a city battle's scoreboard.
+		name_scale = maxf(NAME_MIN_SCALE, NAME_MAX_W * u / full_w)
+		name = fit_text("gamefont_small", name, NAME_MAX_W * u, name_scale)
+	var name_w := minf(art.text_width("gamefont_small", name, u * name_scale), NAME_MAX_W * u)
+	var q := LOADOUT_BOX * u
+	var boxes_w := 5 * q + 4 * LOADOUT_GAP * u
+	var w := maxf(PANEL_MIN_W * u, (PANEL_TEXT_X + LOADOUT_LEAD + PANEL_PAD_RIGHT) * u + name_w + boxes_w)
+	var box := Rect2(Vector2(PANEL_TOP, PANEL_TOP) * u, Vector2(w, PANEL_H * u))
+	var name_at := box.position + Vector2(PANEL_TEXT_X, PANEL_INSET) * u
+	var line_mid: float = name_at.y + art.line_height("gamefont_small", u) * 0.5
+	var loadouts: Array[Rect2] = []
+	var bx := name_at.x + name_w + LOADOUT_LEAD * u
+	for i in 5:
+		loadouts.append(Rect2(Vector2(bx + i * (q + LOADOUT_GAP * u), line_mid - q * 0.5), Vector2(q, q)))
+	# The lights: K's centre on the frame's corner (a unit in), P and I to its left.
+	var r := LIGHT_R * u
+	var corner := box.end + Vector2(LIGHT_CORNER, LIGHT_CORNER) * u
+	var keys: Dictionary = info.get("keys", {})
+	var lights: Array = []
+	var drawn := box.grow(RING * u)
+	for i in LIGHTS.size():
+		var action: String = LIGHTS[i][0]
+		var c := corner - Vector2((LIGHTS.size() - 1 - i) * LIGHT_PITCH * u, 0)
+		var key := str(keys.get(action, ""))
+		var cap_w := maxf(KEYCAP * u, art.text_width("gamefont_tiny", key, u * KEYCAP_TEXT) + 3 * u)
+		var keycap := Rect2(c + Vector2(r * 0.42, r * 0.38), Vector2(cap_w, KEYCAP * u))
+		var disc := Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)
+		lights.append({"action": action, "centre": c, "disc": disc, "keycap": keycap, "key": key,
+				"rect": disc.merge(keycap)})
+		drawn = drawn.merge(disc.merge(keycap))
+	# Rivets on the ring: its corners, and a third and two thirds along its
+	# top and bottom; none under the lights (the bottom-right corner's is K's).
+	var ring_line := box.grow(RIVET_AT * u)
+	var lights_left: float = (lights[0]["disc"] as Rect2).position.x
+	var rivets: Array = []
+	var rr := RIVET_R * u
+	for at: Vector2 in [ring_line.position, Vector2(ring_line.end.x, ring_line.position.y),
+			Vector2(ring_line.position.x, ring_line.end.y), ring_line.end]:
+		if at.y < box.end.y or at.x < lights_left - 2.0 * rr:
+			rivets.append({"at": at, "r": rr})
+	for share: float in [1.0 / 3.0, 2.0 / 3.0]:
+		var x := ring_line.position.x + ring_line.size.x * share
+		rivets.append({"at": Vector2(x, ring_line.position.y), "r": rr * 0.8})
+		if x < lights_left - 2.0 * rr:
+			rivets.append({"at": Vector2(x, ring_line.end.y), "r": rr * 0.8})
+	return {"box": box, "ring": box.grow(RING * u), "level_cell": Rect2(box.position + Vector2(PANEL_INSET, PANEL_INSET) * u,
+			Vector2(LEVEL_CELL, LEVEL_CELL) * u), "name": name, "name_scale": name_scale, "name_w": name_w,
+			"name_at": Vector2(name_at.x, line_mid - art.line_height("gamefont_small", u * name_scale) * 0.5),
+			"loadouts": loadouts, "stats_at": box.position + Vector2(PANEL_TEXT_X, STATS_Y) * u, "lights": lights,
+			"rivets": rivets, "rect": drawn}
 
 
 func _paint_info() -> void:
-	var stats := "%d FP   |   %d Cr   |   Level %d" % [int(info.get("fp", 0)), int(info.get("credits", 0)), int(info.get("level", 1))]
-	# Wider when the stats and the PvP flag (icon and clock, ~64) wouldn't fit side by side.
-	var need: float = art.text_width("gamefont_tiny", stats, u) + (88 * u if int(info.get("pvp_side", -1)) >= 0 else 24 * u)
-	var box := Rect2(Vector2(14, 14) * u, Vector2(maxf(280 * u, need), 56 * u))
+	var lay := panel_layout()
+	var box: Rect2 = lay["box"]
+	art.draw_border(self, lay["ring"], "border_3_pieces", Color(0.95, 0.97, 1.0))
 	frame(box, "border_3_pieces")
-	text("gamefont_tiny", "Loadout: %s   [%s] Gear" % [str(info.get("loadout_name", "Standard Issue")), str(info.get("inv_key", "I"))],
-			box.position + Vector2(12, 10) * u, "Left", ACCENT)
-	text("gamefont_tiny", stats, box.position + Vector2(12, 30) * u, "Left", TEXT)
+	if art.skin() == null:  # (the ring and its rivets are Battlefront's metal: none in another skin)
+		for rivet: Dictionary in lay["rivets"]:
+			_rivet(rivet["at"], rivet["r"])
+	# The combat level, big in its cell.
+	var cell: Rect2 = lay["level_cell"]
+	_sunken(cell)
+	text("gamefont_tiny", "LEVEL", Vector2(cell.get_center().x, cell.position.y + 4 * u), "Center", DIM, 0.75)
+	var level := str(int(info.get("level", 1)))
+	var level_scale := minf(1.3, (LEVEL_CELL - 6.0) * u / maxf(1.0, art.text_width("gamefont_large", level, u)))
+	text("gamefont_large", level, Vector2(cell.get_center().x, cell.position.y + 14 * u), "Center", ACCENT, level_scale)
+	text("gamefont_small", str(lay["name"]), lay["name_at"], "Left", ACCENT, float(lay["name_scale"]))
+	var free := Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
+	var active := int(info.get("loadout_index", -1))
+	var boxes: Array[Rect2] = lay["loadouts"]
+	for i in boxes.size():
+		var r := boxes[i]
+		var on := i == active
+		_sunken(r)
+		if on:
+			draw_rect(r.grow(-1), Color(ACCENT, 0.28))
+			draw_rect(r, ACCENT, false, maxf(1.5, 0.9 * u))
+		elif free and _hover == "loadout:%d" % i:
+			draw_rect(r, Color(TEXT, 0.6), false, maxf(1.0, 0.6 * u))
+		text("gamefont_tiny", str(i + 1), Vector2(r.get_center().x, r.get_center().y - art.line_height("gamefont_tiny", u * 0.8) * 0.5),
+				"Center", ACCENT if on else DIM, 0.8)
+		_panel_hits["loadout:%d" % i] = r
+		region(r, "loadout:%d" % i)
+	text("gamefont_tiny", "%d FP   |   %d Cr" % [int(info.get("fp", 0)), int(info.get("credits", 0))], lay["stats_at"], "Left", TEXT)
 	_paint_pvp_flag(box)
+	var states: Dictionary = info.get("lights", {})
+	for i in (lay["lights"] as Array).size():
+		var light: Dictionary = lay["lights"][i]
+		_paint_light(light, LIGHTS[i], str(states.get(light["action"], "idle")))
+		_panel_hits["light:" + str(light["action"])] = light["rect"]
+		region(light["rect"], "light:" + str(light["action"]))
+
+
+# A light: BF2's loading light in its colour, dimmed while idle; blinking, a
+# brighter jewel with a near-white hot centre, every glow inside its circle;
+# its key on a keycap at its bottom right.
+func _paint_light(light: Dictionary, spec: Array, state: String) -> void:
+	var c: Vector2 = light["centre"]
+	var r := LIGHT_R * u
+	var glow: Color = spec[2]
+	draw_circle(c + Vector2(1.2, 1.6), r * 0.98, Color(0, 0, 0, 0.6))
+	var jewel := ScreenLights.jewel(str(spec[1]))
+	var disc: Rect2 = light["disc"]
+	if jewel != null:
+		draw_texture_rect(jewel, disc, false, Color(LIGHT_IDLE, LIGHT_IDLE, LIGHT_IDLE) if state == "idle" else Color.WHITE)
+	else:
+		draw_circle(c, r * 0.9, Color(glow, 0.4 if state == "idle" else 1.0))
+	if state == "bright":
+		# (The jewel is about 0.72 of the light's radius, inside the bezel.)
+		draw_circle(c, r * 0.66, Color(glow, 0.45))
+		draw_circle(c, r * 0.46, Color(glow.lerp(Color.WHITE, 0.45), 0.6))
+		draw_circle(c, r * 0.24, Color(glow.lerp(Color.WHITE, 0.85), 0.85))
+	var keycap: Rect2 = light["keycap"]
+	draw_rect(keycap, Color(0.05, 0.06, 0.08, 0.9))
+	draw_rect(keycap, Color(0.62, 0.65, 0.7, 0.9), false, 1.0)
+	text("gamefont_tiny", str(light["key"]), Vector2(keycap.get_center().x,
+			keycap.get_center().y - art.line_height("gamefont_tiny", u * KEYCAP_TEXT) * 0.5), "Center", TEXT, KEYCAP_TEXT)
+
+
+# A rivet on the outer ring: its shadow, the head and its highlight.
+func _rivet(c: Vector2, r: float) -> void:
+	draw_circle(c + Vector2(1, 1), r + 0.8, Color(0, 0, 0, 0.7))
+	draw_circle(c, r, Color(0.42, 0.44, 0.46))
+	draw_circle(c - Vector2(r, r) * 0.25, r * 0.7, Color(0.62, 0.64, 0.66))
+	draw_circle(c - Vector2(r, r) * 0.35, r * 0.3, Color(0.85, 0.87, 0.9))
+
+
+# A cell sunk into the panel: dark, shadowed at its top and left, lit at its
+# bottom and right (the level's, a loadout's box).
+func _sunken(rect: Rect2) -> void:
+	draw_rect(rect, Color(0, 0, 0, 0.55))
+	draw_line(rect.position, Vector2(rect.end.x, rect.position.y), Color(0, 0, 0, 0.9), 2.0)
+	draw_line(rect.position, Vector2(rect.position.x, rect.end.y), Color(0, 0, 0, 0.9), 2.0)
+	draw_line(Vector2(rect.position.x, rect.end.y), rect.end, Color(0.72, 0.74, 0.78, 0.55), 1.0)
+	draw_line(Vector2(rect.end.x, rect.position.y), rect.end, Color(0.72, 0.74, 0.78, 0.55), 1.0)
+
+
+# A loadout box under the cursor: its name (and how to switch to it) just
+# under it.
+func _paint_loadout_tip() -> void:
+	var i := int(_hover.substr(8))
+	var names: Array = info.get("loadout_names", [])
+	if i < 0 or i >= names.size() or not _panel_hits.has(_hover):
+		return
+	var anchor: Rect2 = _panel_hits[_hover]
+	var title := str(names[i])
+	var keys: Array = info.get("loadout_keys", [])
+	var detail := "Worn now" if i == int(info.get("loadout_index", -1)) else \
+			"Click or press %s to switch" % (str(keys[i]) if i < keys.size() else str(i + 1))
+	var w: float = maxf(art.text_width("gamefont_small", title, u), art.text_width("gamefont_tiny", detail, u)) + 24 * u
+	var tip := Rect2(Vector2(anchor.position.x - 8 * u, anchor.end.y + 8 * u), Vector2(w, 40 * u))
+	tip.position.x = clampf(tip.position.x, 4 * u, maxf(4 * u, size.x - tip.size.x - 4 * u))
+	draw_rect(tip, ui(Color(0.04, 0.05, 0.07, 0.92)))
+	frame(tip)
+	text("gamefont_small", title, tip.position + Vector2(12, 5) * u, "Left", ACCENT)
+	text("gamefont_tiny", detail, tip.position + Vector2(12, 23) * u, "Left", DIM)
 
 
 # Flagged for PvP: the side's insignia at the stats row's right end, in its
@@ -156,14 +397,15 @@ func _paint_pvp_flag(box: Rect2) -> void:
 	if side < 0:
 		return
 	var color := CityBattleHud.side_color(side, side)  # (as its own side sees it)
-	var right := box.end.x - 12 * u
+	var right := box.end.x - 10 * u
+	var y := box.position.y + STATS_Y * u
 	var seconds := int(info.get("pvp_seconds", 0))
 	if seconds > 0:
 		var clock := "%d:%02d" % [seconds / 60, seconds % 60]
-		text("gamefont_tiny", clock, Vector2(right, box.position.y + 30 * u), "Right", color)
+		text("gamefont_tiny", clock, Vector2(right, y), "Right", color)
 		right -= art.text_width("gamefont_tiny", clock, u) + 4 * u
 	var icon := 13 * u
-	var line_mid: float = box.position.y + 30 * u + art.line_height("gamefont_tiny", u) * 0.5
+	var line_mid: float = y + art.line_height("gamefont_tiny", u) * 0.5
 	art.draw_icon(self, ["all_icon", "imp_icon", "rep_icon", "cis_icon"][side] if side < 4 else "",
 			Rect2(Vector2(right - icon, line_mid - icon * 0.5), Vector2(icon, icon)), color)
 
@@ -331,10 +573,11 @@ func _comm_rect() -> Rect2:
 	return Rect2(Vector2(14 * u, _rail_top()), Vector2(w, 50 * u + lines.size() * lh))
 
 
-# The left rail (comm window, then the notices) starts under the loadout box
-# at the gap the notices keep between themselves.
+# The left rail (comm window, then the notices) starts under the status
+# panel's lights (K's bottom, a unit inside the frame's corner, plus its
+# radius) with LIGHT_RAIL_GAP between.
 func _rail_top() -> float:
-	return (14 + 56 + RAIL_GAP) * u
+	return (PANEL_TOP + PANEL_H + LIGHT_CORNER + LIGHT_R + LIGHT_RAIL_GAP) * u
 
 
 # The left rail's width: 340 at most, and never into what's in the middle

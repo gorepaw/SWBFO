@@ -15,7 +15,7 @@
 #    bar) and so above the health bar, never meeting a weapon panel;
 # 3. two are stacked, the second wholly over the first, not meeting it;
 # 4. they never meet the ability bar's slots (with their labels) or the
-#    channel bar, and stay under the loadout box at the top left;
+#    channel bar, and stay under the status panel at the top left;
 # 5. without a status stack (no HUD), they stand at the bottom left, on screen.
 extends SceneTree
 
@@ -123,8 +123,8 @@ func _initialize() -> void:
 								return _fail("frame %d meets the slots at %s: %s" % [i, tag, r])
 							if bar.channel_rect.has_area() and r.intersects(bar.channel_rect):
 								return _fail("frame %d meets the channel bar at %s: %s, %s" % [i, tag, r, bar.channel_rect])
-							if r.position.y < 76.0 * u:
-								return _fail("frame %d runs up into the loadout box at %s: %s" % [i, tag, r])
+							if r.position.y < 90.45 * u:  # (the status panel and its lights: hub_hud._rail_top, request 295)
+								return _fail("frame %d runs up into the status panel at %s: %s" % [i, tag, r])
 						if not bar.pet_rect.encloses(previous):
 							return _fail("pet_rect doesn't hold its frames at %s" % tag)
 				bar.status_stack = Rect2()
