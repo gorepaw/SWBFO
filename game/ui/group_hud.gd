@@ -26,10 +26,15 @@ const HEALTH := Color(0.35, 0.9, 0.4)
 const AWAY := Color(0.5, 0.55, 0.65)
 const NEED := Color(1.0, 0.82, 0.3)
 const GREED := Color(0.55, 0.85, 1.0)
+const RAIL_CLEAR := 24.0  # units from the left rail's end to the first row (its "GROUP" header 18 over the row)
 
 var settings: Settings
 var catalog: Array = []
 var covered := false      # a screen's up: nothing shown
+# Where the left rail (the status panel, comm window and notices: hub_hud)
+# ends, pixels, set by the game each frame (0: none): the list starts under it
+# (request 295: a commander's transmission and two notices ran into it).
+var rail_bottom := 0.0
 
 var _group: Dictionary = {}
 var _health: Dictionary = {}  # member entity -> share of health (0..1); dead: -1
@@ -125,12 +130,18 @@ func _paint() -> void:
 	_paint_prompts()
 
 
+# The first member's row's top, pixels: 30% down the screen, or under the
+# left rail where that ends lower.
+func members_top() -> float:
+	return maxf(size.y * 0.3, rail_bottom + RAIL_CLEAR * u if rail_bottom > 0.0 else 0.0)
+
+
 func _paint_members() -> void:
 	var members: Array = _group.get("members", [])
 	if members.is_empty():
 		return
 	var x0 := 14.0 * u
-	var y0 := size.y * 0.3
+	var y0 := members_top()
 	text("gamefont_tiny", "GROUP (%d)" % members.size(), Vector2(x0, y0 - 18 * u), "Left", ACCENT, 0.9)
 	var skin: Variant = art.skin() if art != null else null  # (the Galaxies UI skin: its group window's status plates)
 	for i in members.size():

@@ -1400,6 +1400,16 @@ func over_hud_controls(at: Vector2) -> bool:
 	return _hub_hud != null and _hub_hud.is_visible_in_tree() and _hub_hud._has_point(at - _hub_hud.global_position)
 
 
+# Where the left rail (the status panel, the comm window, the notices) ends
+# on screen, pixels (0: nothing of it drawn): the group list starts under it.
+func rail_bottom() -> float:
+	var end := 0.0
+	for hud: HubHud in [_hub_hud, _feed_hud]:
+		if hud != null and hud.is_visible_in_tree():
+			end = maxf(end, hud.rail_end)
+	return end
+
+
 func is_scanner_active() -> bool:
 	return _scanner != null and _scanner.active
 

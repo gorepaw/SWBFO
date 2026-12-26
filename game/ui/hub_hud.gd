@@ -111,6 +111,9 @@ var popup := {}
 # In a queued battle, where the world's HUD is down (bug report 76): the feed
 # HUD draws what's earned (floaters) and a profession's level-up banner too.
 var draws_gains := false
+# Where the left rail (the status panel, comm window and notices) ended when
+# last drawn, pixels (0: nothing drawn): the group list starts under it.
+var rail_end := 0.0
 # The status panel's boxes and lights as drawn ("loadout:<i>", "light:<action>"
 # -> Rect2): the mouse takes them while the cursor is free.
 var _panel_hits := {}
@@ -170,6 +173,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 
 func _paint() -> void:
 	scanner_top = 0.0
+	rail_end = 0.0
 	_panel_hits.clear()
 	if feed_only:
 		if not feed.is_empty():
@@ -323,6 +327,7 @@ func _paint_info() -> void:
 		_paint_light(light, LIGHTS[i], str(states.get(light["action"], "idle")))
 		_panel_hits["light:" + str(light["action"])] = light["rect"]
 		region(light["rect"], "light:" + str(light["action"]))
+	rail_end = maxf(rail_end, (lay["rect"] as Rect2).end.y)
 
 
 # A light: BF2's loading light in its colour, dimmed while idle; blinking, a
@@ -581,7 +586,9 @@ func _rail_top() -> float:
 
 
 # The left rail's width: 340 at most, and never into what's in the middle
-# (the queue, a notice, a level-up banner), RAIL_GAP short of it.
+# (the queue, a notice, a level-up banner), RAIL_GAP short of it; nor into a
+# city battle's scoreboard (top_cover: it's up), RAIL_GAP short of it, so a
+# commander's transmission wraps rather than run under it.
 func _rail_width() -> float:
 	var middle := size.x
 	if not queue.is_empty():
@@ -592,7 +599,10 @@ func _rail_width() -> float:
 	if not level_up.is_empty() and float(level_up.get("alpha", 0.0)) > 0.0:
 		var col := _column(LEVEL_UP_MAX_W * u)
 		middle = minf(middle, col.x - col.y * 0.5)
-	return clampf(middle - RAIL_GAP * 2 * u - 14 * u, 160 * u, 340 * u)
+	var w := middle - RAIL_GAP * 2 * u - 14 * u
+	if top_cover > 0.0:
+		w = minf(w, (size.x - CityBattleHud.PANEL_W * u) * 0.5 - RAIL_GAP * u - 14 * u)
+	return clampf(w, 160 * u, 340 * u)
 
 
 # The free middle of the screen, as x pixels (left, right): from the left
@@ -648,6 +658,7 @@ func _paint_comm() -> void:
 	for line in lines:
 		text("gamefont_tiny", line, Vector2(box.position.x + 12 * u, y), "Left", Color(TEXT, alpha))
 		y += lh
+	rail_end = maxf(rail_end, box.end.y)
 
 
 # The notices, a box each in the comm window's frame, under it (or where it
@@ -683,6 +694,7 @@ func _paint_feed() -> void:
 		for line in lines:
 			text("gamefont_tiny", line, Vector2(box.position.x + 12 * u, ty), "Left", Color(TEXT, alpha))
 			ty += lh
+		rail_end = maxf(rail_end, box.end.y)
 		y = box.end.y + RAIL_GAP * u
 
 

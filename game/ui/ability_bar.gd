@@ -79,11 +79,32 @@ var cover_top := 0.0
 var pet_rect := Rect2()      # the companions' frames as last drawn, together (pixels); empty: none
 var pet_rects: Array[Rect2] = []  # ... each one, the first at the bottom
 var channel_rect := Rect2()  # the channel's name, bar and share as last drawn (pixels); empty: none
+var effect_rects: Array[Rect2] = []  # the effects' pills as last drawn (pixels)
+var effects_compact := false  # ... drawn on one line each, names only (too many for one column at full height)
 
 
 func _init(shared_art: RefCounted = null) -> void:
 	super._init(shared_art)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# (The mouse goes through it everywhere but the effects' pills while the
+	# cursor is free: one under it says what it does. _has_point.)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	focus_mode = Control.FOCUS_NONE
+	click_cue = &""
+
+
+func _has_point(point: Vector2) -> bool:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		return false
+	for r in effect_rects:
+		if r.has_point(point):
+			return true
+	return false
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and _hover != "":
+		_hover = ""
+		queue_redraw()
 
 
 func _paint() -> void:
@@ -152,13 +173,23 @@ func _paint() -> void:
 	# Debuffs first, at the top: the ones to act on.
 	var listed := effects.filter(func(e: Dictionary) -> bool: return EffectIcons.is_debuff(e, EffectIcons.describe(e))) \
 			+ effects.filter(func(e: Dictionary) -> bool: return not EffectIcons.is_debuff(e, EffectIcons.describe(e)))
+	# More than one column would hold at their full height (a second line
+	# where they say what they do): every pill on one line, its name alone
+	# (request 295), so about six fit in one column; what each does is told
+	# in its tooltip.
+	var full := 10.0 * u
+	for e: Dictionary in listed:
+		full += (31.0 if not EffectIcons.describe(e).is_empty() else 18.0) * u + 4 * u
+	effects_compact = full - 4 * u > size.y * EFFECTS_BOTTOM
+	effect_rects.clear()
 	for e: Dictionary in listed:
 		# (A medal's bonus lasts the life: no time shown. awards.h award_effect_seconds.)
 		var left := float(e.get("remaining", 0.0))
 		var label := str(e.get("name", "")) if left > 86400.0 else "%s %ds" % [str(e.get("name", "")), ceili(left)]
 		# What it does (bug report 127): the condition's icon before its name,
 		# and under it each change, by an icon for what it touches.
-		var parts := EffectIcons.describe(e)
+		var described := EffectIcons.describe(e)
+		var parts := [] if effects_compact else described
 		var w: float = art.text_width("gamefont_tiny", label, u * 0.9) + 30 * u
 		w = maxf(w, _effect_parts_width(parts) + 14 * u)
 		var h := (31.0 if not parts.is_empty() else 18.0) * u
@@ -167,18 +198,24 @@ func _paint() -> void:
 			ey = 10 * u
 		var pill := Rect2(col_right - w, ey, w, h)
 		col_left = minf(col_left, pill.position.x)
-		var tone: Color = DEBUFF if EffectIcons.is_debuff(e, parts) else BUFF
+		effect_rects.append(pill)
+		region(pill, "effect:%d" % (effect_rects.size() - 1))
+		var tone: Color = DEBUFF if EffectIcons.is_debuff(e, described) else BUFF
 		if skin != null:
 			skin.draw_effect_pill(self, pill, tone)
 		else:
 			draw_rect(pill, Color(tone.r * 0.2, tone.g * 0.2, tone.b * 0.2, 0.8))
 			draw_rect(pill, tone, false, 1.0)
-		var lead := EffectIcons.texture(EffectIcons.lead_icon(e, parts))
+		var lead := EffectIcons.texture(EffectIcons.lead_icon(e, described))
 		if lead != null:
 			draw_texture_rect(lead, Rect2(pill.position.x + 5 * u, ey + 2.5 * u, 13 * u, 13 * u), false, tone)
 		text("gamefont_tiny", label, Vector2(pill.position.x + (23 if lead != null else 7) * u, ey + 2 * u), "Left", tone, 0.9)
 		_paint_effect_parts(parts, Vector2(pill.position.x + 7 * u, ey + 17 * u))
 		ey += h + 4 * u
+	if _hover.begins_with("effect:") and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		var at := int(_hover.substr(7))
+		if at < listed.size() and at < effect_rects.size():
+			_paint_effect_tip(listed[at], effect_rects[at])
 	# "Performing" just over the bar, or over the "Press E to ..." bar when
 	# that's up (it sits where this would).
 	var perform_y := size.y - 120 * u if prompt_up else top - 30 * u
@@ -276,6 +313,29 @@ func _paint() -> void:
 const PART_ICON := 10.0
 const PART_GAP := 7.0
 const PART_SCALE := 0.75
+
+
+# An effect's pill under the cursor: its name and, a line each, what it does.
+func _paint_effect_tip(e: Dictionary, pill: Rect2) -> void:
+	var parts := EffectIcons.describe(e)
+	var tone: Color = DEBUFF if EffectIcons.is_debuff(e, parts) else BUFF
+	var title := str(e.get("name", ""))
+	var w: float = art.text_width("gamefont_small", title, u)
+	for p: Dictionary in parts:
+		w = maxf(w, art.text_width("gamefont_tiny", str(p["text"]), u))
+	var lh: float = art.line_height("gamefont_tiny", u) + 2 * u
+	var tip := Rect2(Vector2(pill.end.x - w - 24 * u, pill.end.y + 6 * u), Vector2(w + 24 * u, (26 + 4) * u + parts.size() * lh))
+	tip.position.x = maxf(4 * u, tip.position.x)
+	if tip.end.y > size.y:
+		tip.position.y = pill.position.y - 6 * u - tip.size.y
+	draw_rect(tip, ui(Color(0.04, 0.05, 0.07, 0.92)))
+	frame(tip)
+	text("gamefont_small", title, tip.position + Vector2(12, 5) * u, "Left", tone)
+	var y := tip.position.y + 24 * u
+	for p: Dictionary in parts:
+		text("gamefont_tiny", str(p["text"]), Vector2(tip.position.x + 12 * u, y), "Left",
+				(BUFF if bool(p.get("good", true)) else DEBUFF).lerp(TEXT, 0.35))
+		y += lh
 
 
 func _effect_parts_width(parts: Array) -> float:

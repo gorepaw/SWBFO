@@ -802,6 +802,7 @@ func step_frame(delta: float) -> void:
 		_specialist_ui.update(_client, _camera, _catalog, delta)
 	if _group_hud != null:
 		_group_hud.catalog = _catalog
+		_group_hud.rail_bottom = _hub_ui.rail_bottom() if _hub_ui != null else 0.0  # (under the left rail)
 		_group_hud.covered = (_hub_ui != null and _hub_ui.is_any_screen_open()) \
 				or (_pause_menu != null and _pause_menu.visible) or _battle_ui.is_screen_up() \
 				or (_specialist_ui != null and _specialist_ui.has_ui())
