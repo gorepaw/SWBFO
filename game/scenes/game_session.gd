@@ -4493,6 +4493,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 	var driving := int(_client.get_presented().get("vehicle", -1))
 	_update_ride_view(driving)
 	if driving >= 0:
+		_seated_zoom_guard()
 		# Behind and over it, from its TrackCenter, turning with the look.
 		if soldier != null:
 			PlayerAppearance.set_first_person(_own, false)
@@ -4668,12 +4669,24 @@ func _zoom_steps() -> Array[float]:
 # when the loading screen comes down, and getting on or off a ride (bug
 # reports 18, 50 and 51: a zoom step left on read as the camera stuck zoomed
 # in). The view's back to its unzoomed field of view too (riding, it isn't set
-# each frame).
+# each frame). The scope's frame comes down with it: only _update_zoom drew
+# or hid it, and that isn't run while riding, so a scope up as the player got
+# on a mount or into a seat stayed up over the ride (bug report 297).
 func _reset_zoom() -> void:
 	if _zoom != 1.0 and _camera != null and _settings != null:
 		_camera.fov = _settings.field_of_view
 	_zoom_step = 0
 	_zoom = 1.0
+	if _battle_ui != null:
+		_battle_ui.set_scope_visible(false, "")
+
+
+# No ground zoom in any seat: nothing there steps or draws one (the zoom key is
+# ignored while riding). Whatever got through, a press the frame it was seated,
+# is cleared, scope frame and all (bug report 297).
+func _seated_zoom_guard() -> void:
+	if _zoom_step != 0 or _zoom != 1.0:
+		_reset_zoom()
 
 
 # The loading screen's up (the first load, a transfer, a long jump): the
