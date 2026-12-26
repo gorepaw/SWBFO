@@ -1,6 +1,13 @@
 [
   {
    "date": "2026-12-25",
+   "title": "Patch notes: 2026.12.25.4",
+   "tag": "patch",
+   "version": "2026.12.25.4",
+   "body_html": "<p>A new status panel with indicator lights, the Legacy's dead ends closed, copper and aluminum back on every planet, and fixes from today's reports.</p><h3>New</h3><ul><li><strong>Status panel.</strong> The panel at the top left is new: a double metal frame, your combat level in its own cell, your name, and your five loadouts as numbered boxes beside it. Free the cursor (Enter) and click a box to switch loadout, or hover it to see its name. Three lights sit on the panel's corner: green for Inventory, blue for Datapad, red for Professions, each with its key on it; click one to open that screen. They blink when there's something for you: new items (Inventory, two quick blinks); a level-up, a new perk tier or a perk choice waiting (Professions); a companion perk pick, a fallen companion, an egg or droid made, a slice asked of you, or a structure needing attention (Datapad). Some stay lit or keep blinking until you open the screen.</li><li><strong>Hide the quest tracker</strong> with Shift+L; it stays hidden or shown next time you play. You can change the key in Settings, and keys can now be bound with Shift, Ctrl or Alt held.</li></ul><h3>Changes</h3><ul><li><strong>Holograms</strong> over heads look as they did before the last update again.</li><li><strong>Crowded city battles:</strong> the group list, commander transmissions and buff list no longer run into each other or under the scoreboard. When there are many buffs they show as one line each, with details on hover.</li></ul><h3>Fixes</h3><ul><li><strong>Copper and aluminum.</strong> Every planet now has the resources it should, including copper, aluminum and iron: spawns left over from before the crafting update were holding their places, and now give way to the right ones.</li><li><strong>The Legacy</strong> no longer stops after the Darklighter Cache, Squill Diving, Jabba's Theme Park or the Meatlump hideout: each turn-in now starts the next quest, and characters who were already stuck get it the next time they log in.</li><li><strong>Scopes and mounts.</strong> Getting on a mount, vehicle or seat while zoomed in with a scope now takes the scope down, so the scope frame no longer covers the screen for the whole ride.</li></ul>"
+  },
+  {
+   "date": "2026-12-25",
    "title": "Patch notes: 2026.12.25.3",
    "tag": "patch",
    "version": "2026.12.25.3",
