@@ -780,6 +780,7 @@ func step_frame(delta: float) -> void:
 		# frame and the chat (bug report 149; last frame's, drawn after this).
 		_hub_ui.set_scanner_covers([_specialist_ui.pet_rect() if _specialist_ui != null else Rect2(),
 				_chat.drawn_rect() if _chat != null else Rect2()])
+		_hub_ui.specialist_open = _specialist_ui != null and _specialist_ui.has_ui()
 		_hub_ui.update_hub(_client, _world, delta, _pause_menu != null and _pause_menu.visible,
 				_battle_ui.center_label(), _battle_ui.match_label())
 		_hub_ui.set_tracker_hidden(_battle_ui.is_screen_up())  # (bug report 55: not over the spawn screen)
@@ -5720,6 +5721,7 @@ func _setup_scene() -> void:
 				and (_battle_ui == null or not _battle_ui.is_results_up()):
 			_capture_mouse(true))
 	_specialist_ui.screen_opened.connect(func() -> void: _capture_mouse(false))
+	_specialist_ui.datapad_opened.connect(func() -> void: _hub_ui.screen_opened("datapad"))
 	_hub_ui.bazaar_opener = func(c: Object, title: String) -> bool: return _specialist_ui.open_bazaar(c, title)
 	_specialist_ui.waypoint_requested.connect(_hub_ui.set_waypoint)  # (H9)
 	_specialist_ui.city_page_requested.connect(func(hall: int, city: String) -> void:

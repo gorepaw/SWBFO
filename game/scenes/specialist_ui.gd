@@ -54,6 +54,7 @@ const BOOK_PATH := "professions/specialists.ini"
 var professions_store: Object = null
 
 signal screen_opened
+signal datapad_opened  # (the status panel's Datapad light: what waited for it is put out)
 signal screen_closed
 signal waypoint_requested(position: Vector3, name: String)  # a vendor found through the bazaar (H9)
 signal city_page_requested(hall: int, city: String)  # a Civic Office robe's (docs/TAILORING.md)
@@ -769,6 +770,7 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 			_datapad.open_datapad(_datapad.STRUCTURES_TAB if _at_artisan_terminal(client) else -1)
 			if client.has_method("report_screen_opened"):
 				client.report_screen_opened("datapad")
+			datapad_opened.emit()
 			screen_opened.emit()
 		return true
 	if pressed.call("beacon_spawn") and _beacon_ready(client):

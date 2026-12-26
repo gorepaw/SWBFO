@@ -1612,6 +1612,8 @@ func on_world_arrived() -> void:
 	clear_recruiters()
 	close_all_screens()
 	_notice_id = 0
+	_inv_counts = {}  # (what's carried read afresh: no light for the new world's first look)
+	_inv_rev = -1
 
 
 # The War Terminals: each gets a hologram, as the world's other places do (a
@@ -3724,6 +3726,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if in_hub:
 		_maybe_welcome(client, delta)
 	var status: Dictionary = client.get_player_status()
+	if in_hub:
+		_update_lights(client, status, delta)
 	if int(status.get("notice_id", 0)) != _notice_id:
 		_notice_id = int(status["notice_id"])
 		var incoming := str(status.get("notice", ""))
@@ -4230,20 +4234,279 @@ func _check_profession_level_ups(client: Object) -> void:
 		if not initial and _prof_levels.has(id) and lv > int(_prof_levels[id]):
 			var pname := str(names.get(id, id.capitalize()))
 			_queue_level_up("PROFESSION LEVEL UP", "%s reached level %d" % [pname, lv])
+			_light_blinks("professions", "level_up", 3)
 		_prof_levels[id] = lv
 
 
 # --- The status panel's screen lights (request 295; the owner's rules,
-# 2026-12-25). ScreenLights keeps each light's reasons, which the HUD shows.
+# 2026-12-25). ScreenLights keeps each light's reasons; these find them in
+# what the client already has:
+#   Inventory    something new carried (looted, bought, crafted, a quest's or
+#                mission's reward): 2 blinks. (Inventory space is unlimited:
+#                no "full".)
+#   Professions  a profession's level up: 3 blinks. A new perk tier reached,
+#                or a perk choice open (a tier reached with none of its perks
+#                known, room in its pool): a slow blink until it's opened (an
+#                open choice's also ends when none is left).
+#   Datapad      a companion's Mk perk pick waiting: a slow blink until it's
+#                opened (or none waits); a companion fallen: lit until one is
+#                fielded again or it's opened; a structure wanting attention
+#                (a full hopper, a factory's run done, under a day's upkeep
+#                left): 3 blinks, then lit until it's opened; one condemned: a
+#                slow blink until it's opened; an egg or droid made (the Lab's)
+#                or a slice asked of you: 3 blinks, then lit until it's opened.
+# A light's own screen open when its reason comes: nothing (it's being looked at).
+
+const LIGHTS_LOOK := 1.0          # s between looks at the professions and companions
+const STRUCTURES_LOOK := 60.0     # s between asks after your structures (the Structures tab's own request)
+const STRUCTURES_FIRST := 5.0     # s into the world before the first
+const STRUCTURES_WAIT := 10.0     # s an ask's answer is waited for
+const UPKEEP_LOW_HOURS := 24.0    # a structure's pool under this many hours' upkeep (the Structures tab's warning)
+const LAB_RESULTS := ["bio_creature_egg", "companion_droid"]
+
 var _lights := ScreenLights.new()
+# A datapad or bazaar screen is up (game_session sets it): the structure
+# answers are its own then.
+var specialist_open := false
+var _inv_rev := -1
+var _inv_counts := {}        # def id -> how many carried, last look ({}: none yet)
+var _lab_items := {}         # eggs' and droids' item ids carried, last look
+var _lights_look := 0.0
+var _tiers_reached := {}     # profession id -> its perk tiers reached, last look ({}: none yet)
+var _open_choices := {}      # "<profession>:<tier>" perk choices open, last look
+var _choices_seen := false
+var _companion_picks := {}   # companion ids with a Mk perk pick waiting, last look
+var _companion_cooldown := -1.0  # its death wait, last look (-1: none yet)
+var _companion_down := false
+var _slice_jobs := {}        # slice jobs asked of you, last look
+var _structures_look := STRUCTURES_FIRST
+var _structures_asked := -1.0  # s since the ask (-1: none out)
+var _structure_alerts := {}  # "<id>:<what>" last answer's
 
 
-# A screen with a light was opened (its key, a click on its light): what
-# waited for that is put out.
+# A screen with a light was opened (its key, a click on its light; the
+# datapad's from SpecialistUI): what waited for that is put out.
 func screen_opened(screen: String) -> void:
 	_lights.opened(screen)
+	if screen == "datapad":
+		_companion_down = false
+		_lights.clear("datapad", "companion_down")
 
 
 # The lights' registry (tests, and what the HUD shows).
 func screen_lights() -> ScreenLights:
 	return _lights
+
+
+func _screen_showing(screen: String) -> bool:
+	match screen:
+		"inventory": return _inv_screen != null and _inv_screen.visible
+		"professions": return _profession_screen != null and _profession_screen.visible
+		"datapad": return specialist_open
+	return false
+
+
+func _light_blinks(screen: String, id: String, times: int, then_lit := false) -> void:
+	if not _screen_showing(screen):
+		_lights.blink(screen, id, times, then_lit)
+
+
+func _light_slow(screen: String, id: String) -> void:
+	if not _screen_showing(screen):
+		_lights.slow(screen, id)
+
+
+func _update_lights(client: Object, status: Dictionary, delta: float) -> void:
+	_watch_carried(client, status)
+	_lights_look -= delta
+	if _lights_look <= 0.0:
+		_lights_look = LIGHTS_LOOK
+		_watch_perk_choices(client)
+		if client.has_method("get_specialist"):
+			_watch_datapad(client.get_specialist())
+	_watch_structures(client, delta)
+
+
+# Inventory: something new carried (a def's count up); the Lab: an egg or
+# droid item that wasn't there. Not while moving things in from a bank or a
+# container (nothing new there), and not on the first look.
+func _watch_carried(client: Object, status: Dictionary) -> void:
+	var rev := int(status.get("inventory_rev", 0))
+	if rev == _inv_rev:
+		return
+	_inv_rev = rev
+	var counts := {}
+	var lab := {}
+	for inst: Dictionary in client.get_inventory():
+		var def := str(inst.get("def_id", ""))
+		counts[def] = int(counts.get(def, 0)) + maxi(1, int(inst.get("quantity", 1)))
+		if def in LAB_RESULTS:
+			lab[int(inst.get("id", 0))] = true
+	if counts.is_empty():
+		_inv_counts = {}  # (not read yet, or between worlds)
+		return
+	var moving := (_bank_screen != null and _bank_screen.visible) or (_container_screen != null and _container_screen.visible)
+	if not _inv_counts.is_empty() and not moving:
+		for def: String in counts:
+			if int(counts[def]) > int(_inv_counts.get(def, 0)):
+				_light_blinks("inventory", "new_item", 2)
+				break
+		for id: int in lab:
+			if not _lab_items.has(id):
+				_light_blinks("datapad", "lab", 3, true)
+				break
+	_inv_counts = counts
+	_lab_items = lab
+
+
+# Professions: a perk tier newly reached, and perk choices open (a tier
+# reached with neither of its perks known, while its pool has room).
+func _watch_perk_choices(client: Object) -> void:
+	if _store == null or _professions.is_empty():
+		return
+	var known := {}
+	var xp := {}
+	for p: Dictionary in client.get_professions():
+		known[str(p.get("id", ""))] = p.get("perks", [])
+		xp[str(p.get("id", ""))] = int(p.get("xp", 0))
+	if xp.is_empty():
+		return
+	var cap := int(_store.get_perk_cap()) if _store.has_method("get_perk_cap") else 10
+	var defs := _shown_professions(client)
+	var in_pool := {}
+	for d: Dictionary in defs:
+		var mine: Array = known.get(str(d.get("id", "")), [])
+		for perk: Dictionary in d.get("perks", []):
+			if str(perk.get("id", "")) in mine:
+				var pool := str(d.get("pool", "combat"))
+				in_pool[pool] = int(in_pool.get(pool, 0)) + 1
+	var tiers := {}
+	var open := {}
+	for d: Dictionary in defs:
+		var id := str(d.get("id", ""))
+		var mine: Array = known.get(id, [])
+		var level := int(_store.profession_level(int(xp.get(id, 0))).get("level", 1))
+		var learned_at := {}  # tier level -> one of its perks known
+		for perk: Dictionary in d.get("perks", []):
+			var at := int(perk.get("level", 0))
+			learned_at[at] = bool(learned_at.get(at, false)) or str(perk.get("id", "")) in mine
+		var reached := 0
+		for at: int in learned_at:
+			if at > level:
+				continue
+			reached += 1
+			if not learned_at[at] and int(in_pool.get(str(d.get("pool", "combat")), 0)) < cap:
+				open["%s:%d" % [id, at]] = true
+		tiers[id] = reached
+	if not _tiers_reached.is_empty():
+		for id: String in tiers:
+			if int(tiers[id]) > int(_tiers_reached.get(id, 0)):
+				_light_slow("professions", "tier")
+	_tiers_reached = tiers
+	for key: String in open:
+		if not _open_choices.has(key) or not _choices_seen:
+			_light_slow("professions", "perk_choice")
+			break
+	if open.is_empty():
+		_lights.clear("professions", "perk_choice")
+	_open_choices = open
+	_choices_seen = true
+
+
+# The datapad: companions' Mk perk picks waiting, a companion fallen (its
+# death wait jumps up: core companion_death_wait), slices asked of you.
+func _watch_datapad(spec: Dictionary) -> void:
+	if spec.is_empty():
+		return
+	var picks := {}
+	for c: Dictionary in spec.get("companions", []):
+		var chosen: Variant = c.get("perks", PackedInt32Array())
+		for t in int(c.get("mark", 0)):
+			if t >= chosen.size() or int(chosen[t]) == 0:
+				picks[int(c.get("id", 0))] = true
+				break
+	for id: int in picks:
+		if not _companion_picks.has(id):
+			_light_slow("datapad", "companion_perk")
+			break
+	if picks.is_empty():
+		_lights.clear("datapad", "companion_perk")
+	_companion_picks = picks
+	var wait := float(spec.get("companion_cooldown", 0.0))
+	if _companion_cooldown >= 0.0 and wait > _companion_cooldown + 1.0:
+		_companion_down = true
+	_companion_cooldown = wait
+	if _companion_down and int(spec.get("active_companion", 0)) != 0 and wait <= 0.0:
+		_companion_down = false  # (another fielded)
+	_lights.set_while("datapad", "companion_down", _companion_down)
+	var jobs := {}
+	for j: Dictionary in spec.get("slice_jobs", []):
+		jobs[int(j.get("id", 0))] = true
+	for id: int in jobs:
+		if not _slice_jobs.has(id):
+			_light_blinks("datapad", "slice", 3, true)
+			break
+	_slice_jobs = jobs
+
+
+# Your structures, asked after now and then the way the datapad's Structures
+# tab asks (StructureRequest mine), while no screen that asks itself is up:
+# what wants attention.
+func _watch_structures(client: Object, delta: float) -> void:
+	if not client.has_method("structure_request"):
+		return
+	var free := _hub_hud != null and _hub_hud.visible and not specialist_open
+	if not free:
+		_structures_asked = -1.0  # (a screen's up: an answer now is its own)
+		return
+	if _structures_asked >= 0.0:
+		_structures_asked += delta
+		var reply: Dictionary = client.take_structure_reply()
+		if not reply.is_empty():
+			_structures_asked = -1.0
+			_read_structure_alerts(reply.get("structures", []))
+		elif _structures_asked > STRUCTURES_WAIT:
+			_structures_asked = -1.0
+		return
+	_structures_look -= delta
+	if _structures_look <= 0.0:
+		_structures_look = STRUCTURES_LOOK
+		if client.structure_request(0, 1):  # (net::StructureRequest::mine)
+			_structures_asked = 0.0
+
+
+func _read_structure_alerts(structures: Array) -> void:
+	var alerts := structure_alerts(structures)
+	for key: String in alerts:
+		if _structure_alerts.has(key):
+			continue
+		if key.ends_with(":condemned"):
+			_light_slow("datapad", "condemned")
+		else:
+			_light_blinks("datapad", "structure", 3, true)
+	_structure_alerts = alerts
+
+
+# What wants attention among `structures` (take_structure_reply's):
+# {"<id>:condemned" | "<id>:upkeep" | "<id>:hopper" | "<id>:factory": true}.
+static func structure_alerts(structures: Array) -> Dictionary:
+	var out := {}
+	for s: Dictionary in structures:
+		var id := int(s.get("id", 0))
+		if str(s.get("state", "")) == "condemned":
+			out["%d:condemned" % id] = true
+		var rate := float(s.get("maintenance", 0.0))
+		if rate > 0.0 and float(s.get("pool", 0.0)) < rate * UPKEEP_LOW_HOURS:
+			out["%d:upkeep" % id] = true
+		if bool(s.get("factory", false)):
+			if str(s.get("factory_schematic", "")) != "" and int(s.get("factory_count", 0)) > 0 \
+					and int(s.get("factory_made", 0)) >= int(s.get("factory_count", 0)):
+				out["%d:factory" % id] = true
+		elif bool(s.get("installation", false)):
+			var held := 0.0
+			for h: Dictionary in s.get("hopper", []):
+				held += float(h.get("amount", 0.0))
+			var room := float(s.get("hopper_capacity", 0.0))
+			if room > 0.0 and held >= room:
+				out["%d:hopper" % id] = true
+	return out
