@@ -2199,6 +2199,11 @@ private:
     // professions reach their levels (QuestDef::calls: the Force's call):
     // taken for them, once each (server_quests.cpp).
     void offer_called_quests(Client& client);
+    // The Legacy's hand-offs a character missed (QuestBook::missed_hand_offs:
+    // a Next added after they finished the quest before it, one held back for
+    // combat level, a full journal): taken for them now, on joining and on
+    // going up a level (admin report 296: no gaps).
+    void resume_hand_offs(Client& client);
     // A character made on this join takes every NewCharacter = yes quest
     // (QuestDef::start: Getting Started's and the Legacy's first leads).
     void offer_starting_quests(Client& client);

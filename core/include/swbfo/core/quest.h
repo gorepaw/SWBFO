@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -521,6 +522,17 @@ public:
     // player to (Lar's Homestead's Zef Ando), else the one the quest before
     // it ends with; "" for any other quest.
     const std::string& regiver(std::string_view id) const;
+    // Whether a quest is on the Legacy's path: a Legacy quest, or one whose
+    // Next leads on to one (the Meatlump Themepark's hideout, before part 18).
+    bool on_legacy(std::string_view id) const;
+    // Hand-offs on the Legacy's path this journal missed (admin report 296):
+    // for each finished quest on it none of whose Next quests was ever taken
+    // (a Next added since, one held back for combat level `level`, a journal
+    // that was full), those that can be accepted now. The game server starts
+    // them when a character joins and when they go up a level, so the chain
+    // never stops with nothing next. Each at most once, in journal order.
+    std::vector<const QuestDef*> missed_hand_offs(const std::vector<QuestProgress>& journal,
+                                                  const QuestStandings* standings = nullptr, int level = 0) const;
     // What `giver` offers a character with this journal now. `level`: their
     // combat level, for quest_level_met (0: not known, not held back).
     std::vector<const QuestDef*> offered_by(std::string_view giver, const std::vector<QuestProgress>& journal,
@@ -791,6 +803,8 @@ private:
     mutable const void* city_quests_owner_ = nullptr;
     mutable std::map<std::string, Rehand, std::less<>> rehands_;     // built on demand (rehands)
     mutable bool rehands_built_ = false;
+    mutable std::set<std::string, std::less<>> legacy_path_;  // built on demand (on_legacy)
+    mutable bool legacy_path_built_ = false;
 };
 
 // A planet's name as quests compare it: lower case, letters and digits only

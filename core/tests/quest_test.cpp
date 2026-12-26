@@ -10,6 +10,8 @@
 #include <format>
 #include <map>
 #include <fstream>
+#include <set>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -2399,6 +2401,199 @@ void test_chain_regivers() {
     CHECK(ids("Zef", journal) == std::vector<std::string>{"homestead"});  // dropped: Zef has it again
     CHECK(book.why_none("Zef", journal).empty());
     std::filesystem::remove_all(dir);
+}
+
+// The Legacy, the shipped quests, has no gaps (admin report 296: Darklighter
+// Cache's turn-in offered nothing next): walked as a player would, from its
+// first lead to its last quest, every turn-in starts the next quest (Next)
+// or the one turned in to offers it, for either side and each branch of a
+// choice. (Levels aside: a Next held back for combat level is taken when
+// they're there, GameServer::resume_hand_offs.)
+QuestBook shipped_legacy_book() {
+    const auto root = repo_root();
+    QuestBook book;  // (no planet: every quest's givers are here)
+    book.load(root / "game" / "hubs" / "legacy" / "quests");
+    // The Meatlump Themepark's hideout, which part 18 runs through.
+    book.load(root / "game" / "hubs" / "themeparks" / "quests");
+    return book;
+}
+
+void test_legacy_no_gaps() {
+    const QuestBook book = shipped_legacy_book();
+    const char* first = "legacy_0_meet_trehla";
+    const char* last = "legacy_18_bounty_by_proxy";
+    CHECK(book.find(first) != nullptr && book.find(last) != nullptr);
+    if (book.find(first) == nullptr || book.find(last) == nullptr) return;
+    std::set<std::string> reached;
+    for (const char* side : {"rebel", "imperial"}) {
+        const std::string sided = std::string("legacy_1_starting_the_search_") + side;
+        for (int pick = 0; pick < 3; ++pick) {
+            std::vector<QuestProgress> journal;
+            std::vector<std::string> doing = {first};
+            book.accept(journal, *book.find(first));
+            std::string stopped;  // the turn-in after which nothing was left
+            int turned_in = 0;
+            while (!doing.empty() && turned_in < 2000) {
+                const std::string id = doing.front();
+                doing.erase(doing.begin());
+                const QuestDef* def = book.find(id);
+                QuestProgress* p = nullptr;
+                for (QuestProgress& q : journal) p = q.id == id ? &q : p;
+                if (def == nullptr || p == nullptr) continue;
+                p->done = true;
+                p->step = int(def->steps.size());
+                ++turned_in;
+                reached.insert(id);
+                for (const std::string& next_id : def->next) {
+                    const QuestDef* next = book.find(next_id);
+                    CHECK(next != nullptr);
+                    if (next == nullptr || !book.open_to(*next, journal)) continue;
+                    book.accept(journal, *next);
+                    doing.push_back(next->id);
+                }
+                // Turned in to someone: what they offer now (one branch of each choice).
+                const QuestStep& end = def->steps.back();
+                if (end.kind == QuestStepKind::talk_to || end.kind == QuestStepKind::deliver) {
+                    const auto offers = book.offered_by(end.npc, journal);
+                    for (const QuestDef* offer : offers) {
+                        if (!book.open_to(*offer, journal)) continue;  // (its other branch taken just now)
+                        if (offer->id.starts_with("legacy_1_starting_the_search_") && offer->id != sided) continue;
+                        if (!offer->id.starts_with("legacy_1_starting_the_search_")) {
+                            std::vector<std::string> branches = {offer->id};
+                            for (const QuestDef* other : offers) {
+                                if (std::find(offer->excludes.begin(), offer->excludes.end(), other->id) !=
+                                    offer->excludes.end()) {
+                                    branches.push_back(other->id);
+                                }
+                            }
+                            std::sort(branches.begin(), branches.end());
+                            if (branches[std::min<size_t>(size_t(pick), branches.size() - 1)] != offer->id) continue;
+                        }
+                        book.accept(journal, *offer);
+                        doing.push_back(offer->id);
+                    }
+                }
+                if (doing.empty()) stopped = id;
+            }
+            const bool finished = std::any_of(journal.begin(), journal.end(), [&](const QuestProgress& q) {
+                return q.id == last && q.done;
+            });
+            if (!finished) {
+                std::fprintf(stderr, "  the Legacy (%s, branch %d) stops after %s: nothing next\n", side, pick,
+                             stopped.c_str());
+            }
+            CHECK(finished);
+        }
+    }
+    // Everything on the Legacy is reached, but the side quests their own
+    // givers offer (a quest that needs one before it and has a Giver who
+    // isn't who that one ends with) and a battle's ground version (SkipTo).
+    for (const QuestDef& def : book.quests()) {
+        if (def.line != "legacy" || reached.contains(def.id)) continue;
+        bool skip_to = false;
+        for (const QuestDef& other : book.quests()) {
+            for (const QuestStep& step : other.steps) skip_to = skip_to || step.skip_to == def.id;
+        }
+        bool other_branch = false;  // (both investigations start; the first report rules out the other)
+        for (const std::string& id : def.excludes) other_branch = other_branch || reached.contains(id);
+        if (!def.giver.empty() || skip_to || other_branch) continue;
+        std::fprintf(stderr, "  %s: never reached from the Legacy's start\n", def.id.c_str());
+        CHECK(false);
+    }
+}
+
+// Characters past a hand-off that wasn't there yet (report 296's: Darklighter
+// Cache done, Jem Lavar never offered) pick it up: missed_hand_offs, and the
+// server takes it when they join.
+void test_missed_hand_offs() {
+    const QuestBook book = shipped_legacy_book();
+    const auto ids = [&](const std::vector<QuestProgress>& journal, int level = 0) {
+        std::vector<std::string> out;
+        for (const QuestDef* def : book.missed_hand_offs(journal, nullptr, level)) out.push_back(def->id);
+        return out;
+    };
+    CHECK(book.on_legacy("legacy_2_darklighter_cache") && book.on_legacy("jabba_1_reelo_baruk"));
+    CHECK(book.on_legacy("ml_first_time") && book.on_legacy("ml_meet_the_meatlumps"));  // (on to part 18)
+    CHECK(!book.on_legacy("ml_hideout_1") && !book.on_legacy("ml_map_maker_lunch"));
+    // The reporter's journal, as saved: the Imperial side, the cache done.
+    std::vector<QuestProgress> imperial = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
+                                           {"legacy_2_tosche_station", 5, 0, true},
+                                           {"legacy_2_lars_homestead", 5, 0, true},
+                                           {"legacy_2_flowers_for_shmi", 2, 0, true},
+                                           {"legacy_2_jawa_tracks", 5, 0, true},
+                                           {"legacy_2_valarian_haul", 1, 0, true},
+                                           {"legacy_2_darklighter_cache", 4, 0, true}};
+    CHECK(ids(imperial) == std::vector<std::string>{"legacy_2_agent_of_the_empire"});
+    CHECK(ids(imperial, 20) == std::vector<std::string>{"legacy_2_agent_of_the_empire"});
+    CHECK(ids(imperial, 5).empty());  // too far below it: when they're level 6
+    CHECK(ids(imperial, 6) == std::vector<std::string>{"legacy_2_agent_of_the_empire"});
+    std::vector<QuestProgress> rebel = imperial;
+    rebel[0].id = "legacy_1_starting_the_search_rebel";
+    CHECK(ids(rebel) == std::vector<std::string>{"legacy_2_rebel_spy"});
+    // Taken (underway or done): nothing missed.
+    imperial.push_back({"legacy_2_agent_of_the_empire", 0, 0, false});
+    CHECK(ids(imperial).empty());
+    imperial.back().done = true;
+    imperial.push_back({"legacy_2_go_see_watto", 1, 0, true});
+    CHECK(ids(imperial).empty());  // (Watto offers the next himself)
+    // Squill Diving done before it handed on: the Theme Park's first part,
+    // or Tracking the Head once Jabba's park is done.
+    std::vector<QuestProgress> diver = {{"legacy_2_squill_diving", 2, 0, true}};
+    CHECK(ids(diver) == std::vector<std::string>{"jabba_1_reelo_baruk"});
+    std::vector<QuestProgress> friend_of_jabba = {{"legacy_2_squill_diving", 2, 0, true}, {"jabba_7_jabba", 4, 0, true}};
+    for (const char* part : {"jabba_1_reelo_baruk", "jabba_2_ree_yees", "jabba_3_ephant_mon", "jabba_4_porcellus",
+                             "jabba_5_barada", "jabba_6_bib_fortuna"}) {
+        friend_of_jabba.push_back({part, 1, 0, true});
+    }
+    // (Its park done before it: a hand-off taken, so none missed. Jabba, its
+    // Giver, offers Tracking the Head; Squill Diving's Next starts it now.)
+    CHECK(ids(friend_of_jabba).empty());
+    // A full journal waits for room.
+    std::vector<QuestProgress> full = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
+                                       {"legacy_2_darklighter_cache", 4, 0, true}};
+    for (int i = 0; i < max_active_quests; ++i) full.push_back({std::format("legacy_6_x{}", i), 0, 0, false});
+    CHECK(ids(full).empty());
+
+    // Through a server: saved journals, then joining (combat level 1 here,
+    // with no professions: the cache's hand-off waits for level 6, Find
+    // Dunir, level 10's, opens at 1).
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Gapper", {0, 0, 0}, 0);
+    std::vector<QuestProgress> saved = {{"legacy_1_short_walk", 1, 0, true},
+                                        {"legacy_1_respect", 2, 0, true},
+                                        {"legacy_1_starting_the_search_imperial", 1, 0, true},
+                                        {"legacy_2_darklighter_cache", 4, 0, true}};
+    store.save_quests(rec.id, saved);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_quests(&book, {}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Gapper"});
+    double now = 0;
+    for (; now < 0.6; now += 1.0 / 60.0) {
+        server.update(now);
+        client.update(now);
+    }
+    const auto journal = server.quests_of(client.entity_id());
+    const auto holds = [](const std::vector<QuestProgress>& in, const char* id) {
+        return std::any_of(in.begin(), in.end(), [&](const QuestProgress& q) { return q.id == id && !q.done; });
+    };
+    CHECK(journal != nullptr && holds(*journal, "legacy_1_find_dunir"));
+    CHECK(journal != nullptr && !holds(*journal, "legacy_2_agent_of_the_empire"));  // (level 1)
+    CHECK(holds(store.list_quests(rec.id), "legacy_1_find_dunir"));  // saved
+    client.disconnect();
+    for (const double end = now + 0.1; now < end; now += 1.0 / 60.0) server.update(now);
 }
 
 void test_ambush_steps() {
@@ -4919,6 +5114,8 @@ int main() {
     test_death_steps();
     test_guarded_spots();
     test_chain_regivers();
+    test_legacy_no_gaps();
+    test_missed_hand_offs();
     test_server_ambush();
     test_server_turns();
     test_escort_cooldown_reset();

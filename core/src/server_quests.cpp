@@ -566,6 +566,16 @@ void GameServer::offer_called_quests(Client& client) {
     }
 }
 
+void GameServer::resume_hand_offs(Client& client) {
+    if (quest_book_ == nullptr || client.character == 0) return;
+    const int level = combat_level_of(client);
+    for (const QuestDef* def : quest_book_->missed_hand_offs(client.quests, &client.reputation, level)) {
+        if (!quest_book_->can_accept(*def, client.quests, &client.reputation, level)) continue;
+        say(std::format("{} picks up {}, a hand-off they missed", client.name, def->id));
+        apply_quests(client, quest_book_->accept(client.quests, *def));
+    }
+}
+
 void GameServer::offer_starting_quests(Client& client) {
     if (quest_book_ == nullptr || client.character == 0) return;
     for (const QuestDef& def : quest_book_->quests()) {

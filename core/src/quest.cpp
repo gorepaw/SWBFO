@@ -726,6 +726,7 @@ void QuestBook::add(QuestDef def) {
     index_[def.id] = quests_.size();
     quests_.push_back(std::move(def));
     rehands_built_ = false;
+    legacy_path_built_ = false;
 }
 
 const std::map<std::string, QuestBook::Rehand, std::less<>>& QuestBook::rehands() const {
@@ -769,6 +770,55 @@ bool QuestBook::gives(const QuestDef& def, std::string_view giver, const std::ve
         const QuestProgress* p = find_progress(journal, id);
         return p != nullptr && p->done;
     });
+}
+
+bool QuestBook::on_legacy(std::string_view id) const {
+    if (!legacy_path_built_) {
+        legacy_path_.clear();
+        for (const QuestDef& def : quests_) {
+            if (def.line == "legacy") legacy_path_.insert(def.id);
+        }
+        // And whatever hands on to it, a few links back.
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const QuestDef& def : quests_) {
+                if (legacy_path_.contains(def.id)) continue;
+                for (const std::string& next : def.next) {
+                    if (legacy_path_.contains(next)) {
+                        legacy_path_.insert(def.id);
+                        grew = true;
+                        break;
+                    }
+                }
+            }
+        }
+        legacy_path_built_ = true;
+    }
+    return legacy_path_.contains(id);
+}
+
+std::vector<const QuestDef*> QuestBook::missed_hand_offs(const std::vector<QuestProgress>& journal,
+                                                         const QuestStandings* standings, int level) const {
+    std::vector<const QuestDef*> out;
+    std::vector<QuestProgress> taking = journal;  // with those picked so far (one of a pair rules out the other)
+    for (const QuestProgress& p : journal) {
+        if (!p.done || !on_legacy(p.id)) continue;
+        const QuestDef* def = find(p.id);
+        if (def == nullptr || def->next.empty()) continue;
+        // Its hand-off happened if any of its Next quests was taken (done,
+        // underway, or the other side's): those are the player's business.
+        if (std::any_of(def->next.begin(), def->next.end(),
+                        [&](const std::string& id) { return find_progress(journal, id) != nullptr; })) {
+            continue;
+        }
+        for (const std::string& id : def->next) {
+            const QuestDef* next = find(id);
+            if (next == nullptr || !can_accept(*next, taking, standings, level)) continue;
+            out.push_back(next);
+            taking.push_back({next->id, 0, 0, false});
+        }
+    }
+    return out;
 }
 
 void QuestBook::set_world(const WorldSpawns* spawns, Vec3 origin) {

@@ -114,6 +114,7 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     notify(client.entity, level_up_line(*def, before, after));
     save_professions(client);
     offer_called_quests(client);  // (any two at 100: the Force calls)
+    if (!conquest_) resume_hand_offs(client);  // (a Legacy quest held back for combat level)
     return xp;
 }
 

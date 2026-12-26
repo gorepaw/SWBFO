@@ -2370,6 +2370,8 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     if (!conquest_ && clients_.back().character != 0) restore_jobs(clients_.back());
     // Levels reached while away (a battle's, a match's): a quest they call.
     if (!conquest_ && clients_.back().character != 0) offer_called_quests(clients_.back());
+    // The Legacy's hand-offs missed (a Next added since, one held back for level).
+    if (!conquest_ && clients_.back().character != 0) resume_hand_offs(clients_.back());
     // Just made: Getting Started's and the Legacy's first leads (NewCharacter = yes).
     if (!conquest_ && made_now && clients_.back().character != 0) offer_starting_quests(clients_.back());
     // The one-time standard ammo grant, said once (the join that gave it).

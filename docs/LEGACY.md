@@ -71,7 +71,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 | Finished quests kept on other planets (`tidy` deleted any whose definition the planet didn't know: a live bug) | everything | 1a |
 | Several quest files per hub, and a folder (`Quests =` repeated) | the legacy folder | 1a |
 | `Excludes =`: quests that rule each other out | Bib's offer, the mayor's three chains, Rebel/Imperial contacts, Typho's routes, Runaways space/ground | 1a |
-| `Next =`: completing a quest starts the next by itself | the chain's hand-offs; quests given by comm | 1a |
+| `Next =`: completing a quest starts the next by itself. No gaps (admin report 296): every turn-in starts the next quest or is to the person who offers it (`quest_test`'s `test_legacy_no_gaps` walks the chain, both sides, each branch), and a hand-off missed (a `Next` added since, one held back for combat level, a full journal) is taken when the character joins or goes up a level (`QuestBook::missed_hand_offs`) | the chain's hand-offs; quests given by comm | 1a |
 | `Comm =` on a quest or step: a message from a named speaker when it starts | Han, Bib, Jabba, Panaka, Joth, Taarna, ... | 1a; the comm window, 1b |
 | `use` steps: interact with a quest object placed in the world (terminal, datapad, crate, bomb, panel) | in most quests | 1b |
 | Choosing one reward item from several | about 20 quests | 1c (done) |
