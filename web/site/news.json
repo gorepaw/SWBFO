@@ -1,6 +1,13 @@
 [
   {
    "date": "2026-12-25",
+   "title": "Patch notes: 2026.12.25.3",
+   "tag": "patch",
+   "version": "2026.12.25.3",
+   "body_html": "<p>A quick fix for 2026.12.25.2.</p><h3>Fixes</h3><ul><li><strong>Launcher setup.</strong> The buildings step (\"structures\") failed for everyone after the last update, on the new city landing pads. It finishes again; the launcher re-runs it once after updating, which takes about a minute.</li></ul>"
+  },
+  {
+   "date": "2026-12-25",
    "title": "Patch notes: 2026.12.25.2",
    "tag": "patch",
    "version": "2026.12.25.2",
