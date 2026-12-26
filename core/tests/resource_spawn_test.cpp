@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -493,6 +494,143 @@ void test_planet() {
 
 } // namespace
 
+// The types recipes name that spawn (not a creature's, not a component): on
+// every planet, for any seed and at any time, a spawn whose material fills
+// the slot by the workbench's own test (CraftingBook::resource_has_type, as
+// auto-fill and the server's craft check use). Admin report 298: "all this
+// different minerals on tattoine and still no copper or alluminum?"
+std::vector<std::string> spawned_slot_types(const CraftingBook& book) {
+    std::set<std::string> types;
+    for (const SchematicDef& s : book.schematics()) {
+        for (const SchematicSlot& sl : s.slots) {
+            const auto cat = book.type_category(sl.type);
+            if (cat && *cat != ResourceCategory::organic && *cat != ResourceCategory::component) types.insert(sl.type);
+        }
+    }
+    return {types.begin(), types.end()};
+}
+
+bool fills(const CraftingBook& book, std::span<const ResourceDef* const> spawns, const std::string& type) {
+    return std::any_of(spawns.begin(), spawns.end(), [&](const ResourceDef* s) {
+        const ResourceDef* material = book.find_resource(s->material());
+        return material != nullptr && !s->generator && book.resource_has_type(*material, type);
+    });
+}
+
+void test_recipe_types() {
+    if (!have_game()) return;
+    CraftingBook book = load_book();
+    book.load_schematics(root / "game/crafting/schematics.ini");
+    const std::vector<std::string> types = spawned_slot_types(book);
+    for (const char* t : {"copper", "aluminum", "metal_nonferrous", "steel", "iron", "metal", "ore", "petrochem_inert", "fiberplast",
+                          "gas_reactive", "gas_inert", "water", "wood"}) {
+        CHECK(std::find(types.begin(), types.end(), t) != types.end());
+    }
+    int missing = 0;
+    for (const char* planet : {"Tatooine", "Naboo", "Corellia", "Dathomir", "Endor", "Lok", "Rori", "Talus", "Yavin 4", "Dantooine"}) {
+        for (const uint64_t seed : {uint64_t(1), uint64_t(1234), uint64_t(98765), uint64_t(14546240745115003038ull)}) {
+            for (const int64_t at : {start, start + 5 * day + 3600, start + 23 * day, start + 61 * day + 7 * 3600, start + 200 * day}) {
+                const ActiveSpawns p = resource_spawns(book.resource_classes(), book.spawn_rules(), seed, planet, at);
+                std::vector<const ResourceDef*> spawns;
+                for (const ResourceDef& s : p.spawns) spawns.push_back(&s);
+                for (const std::string& type : types) {
+                    if (fills(book, spawns, type)) continue;
+                    if (++missing <= 10) std::printf("  %s seed %llu at %lld: nothing fills %s\n", planet,
+                                                     static_cast<unsigned long long>(seed), static_cast<long long>(at), type.c_str());
+                }
+            }
+        }
+    }
+    CHECK(missing == 0);
+}
+
+// The rules changed under spawns already kept (the owner's galaxy at
+// 2026-12-25's deploy: 4 minerals with no Ensure, then 12 with it). A slot's
+// id doesn't name its class, so the kept spawn of the old rules' class held
+// the slot until its life ran out, and 7 of 10 planets had no copper. The
+// server gives such a slot an id of its own: what the rules say now, at the
+// first update; the kept one stays known; the ids hold over a restart.
+void test_rules_changed() {
+    if (!have_game()) return;
+    ItemCatalog catalog;
+    catalog.load(root / "game/items/swg_catalog.ini");
+    CraftingBook crafting = load_book();
+    crafting.load_schematics(root / "game/crafting/schematics.ini");
+    const Heightfield ground(129, 2, 0, 0, std::vector<float>(129 * 129, 5.0f));
+    const World world(ground);
+    const int64_t clock = start + 17 * day + 1234;
+    constexpr uint64_t seed = 14546240745115003038ull;  // (the live galaxy's)
+    SpawnRules old_rules = crafting.spawn_rules();
+    old_rules.ensure.clear();
+    old_rules.counts = {};
+    old_rules.counts[size_t(ResourceCategory::mineral)] = 4;
+    old_rules.counts[size_t(ResourceCategory::chemical)] = 3;
+    old_rules.counts[size_t(ResourceCategory::gas)] = 3;
+    old_rules.counts[size_t(ResourceCategory::flora)] = 3;
+    old_rules.counts[size_t(ResourceCategory::water)] = 1;
+    old_rules.counts[size_t(ResourceCategory::energy)] = 3;
+    const ActiveSpawns before = resource_spawns(crafting.resource_classes(), old_rules, seed, "Tatooine", clock);
+    const ActiveSpawns now = resource_spawns(crafting.resource_classes(), crafting.spawn_rules(), seed, "Tatooine", clock);
+    MemoryCharacterStore store;
+    store.set_extra(0, "resource_seed", std::to_string(seed));
+    for (const ResourceDef& d : before.spawns) store.add_resource_spawn(d);
+    // Some slots kept under the old rules are another class now (else this tests nothing).
+    std::map<std::string, std::string> stale;  // id -> the old class
+    for (const ResourceDef& d : now.spawns) {
+        for (const ResourceDef& b : before.spawns) {
+            if (b.id == d.id && b.class_id != d.class_id) stale[b.id] = b.class_id;
+        }
+    }
+    CHECK(stale.size() >= 5);
+
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.crafting = &crafting;
+    config.planet = "Tatooine";
+    std::vector<std::string> ids;
+    for (int run = 0; run < 2; ++run) {  // (a restart on the same store)
+        net::LoopbackHub hub;
+        net::LoopbackLink link(hub, {1, 1});
+        GameServer server(link, world, config, &store);
+        server.set_unix_clock([&] { return clock; });
+        server.set_crafting(&crafting, {});
+        server.refresh_resource_spawns();
+        const std::vector<const ResourceDef*> served = server.planet_resources();
+        CHECK(served.size() == now.spawns.size());
+        std::set<std::string> unique;
+        for (size_t i = 0; i < served.size() && i < now.spawns.size(); ++i) {
+            unique.insert(served[i]->id);
+            CHECK(served[i]->class_id == now.spawns[i].class_id);
+            CHECK(served[i]->starts == now.spawns[i].starts && served[i]->ends == now.spawns[i].ends);
+            CHECK(!stale.contains(served[i]->id));
+        }
+        CHECK(unique.size() == served.size());
+        // What every recipe names that spawns, copper and aluminum among it.
+        for (const std::string& type : spawned_slot_types(crafting)) {
+            const bool ok = fills(crafting, served, type);
+            if (!ok) std::printf("  after the rules changed: nothing fills %s\n", type.c_str());
+            CHECK(ok);
+        }
+        // The old ones still known, as they were (a harvester on one runs on).
+        for (const auto& [id, cls] : stale) {
+            const ResourceDef* kept = ResourceRegistry::shared().find(id);
+            CHECK(kept != nullptr && kept->class_id == cls);
+        }
+        std::vector<std::string> these;
+        for (const ResourceDef* r : served) these.push_back(r->id);
+        if (run == 0) ids = these;
+        else CHECK(these == ids);  // (the same ids after a restart)
+    }
+    // The new ones kept too, beside the old.
+    const std::vector<ResourceDef> rows = store.list_resource_spawns();
+    for (const std::string& id : ids) {
+        CHECK(std::any_of(rows.begin(), rows.end(), [&](const ResourceDef& r) { return r.id == id; }));
+    }
+    for (const auto& [id, cls] : stale) {
+        CHECK(std::any_of(rows.begin(), rows.end(), [&](const ResourceDef& r) { return r.id == id && r.class_id == cls; }));
+    }
+}
+
 int main() {
     test_classes();
     test_spawner();
@@ -500,5 +638,7 @@ int main() {
     test_store();
     test_wire();
     test_planet();
+    test_recipe_types();
+    test_rules_changed();
     return swbfo::test::finish("resource_spawn_test");
 }

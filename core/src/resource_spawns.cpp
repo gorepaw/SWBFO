@@ -315,6 +315,11 @@ ActiveSpawns resource_spawns(std::span<const ResourceClass> classes, const Spawn
     return out;
 }
 
+std::string resource_spawn_rekeyed(std::string_view id, std::string_view class_id) {
+    const uint64_t h = mix(hash_text(id) ^ mix(hash_text(class_id) ^ 0x52454B4559ull));
+    return std::format("res_{:012x}", h & 0xFFFFFFFFFFFFull);
+}
+
 ResourceRegistry& ResourceRegistry::shared() {
     static ResourceRegistry registry;
     return registry;

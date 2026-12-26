@@ -83,9 +83,20 @@ void GameServer::update_resource_spawns() {
         resource_spawns(book.resource_classes(), book.spawn_rules(), resource_seed(), config_.planet, now);
     std::vector<const ResourceDef*> current;
     current.reserve(active.spawns.size());
-    for (const ResourceDef& def : active.spawns) {
+    for (ResourceDef def : active.spawns) {
+        // A slot's id is its seed's, planet's, place's and life's, not its
+        // class's: one kept under other rules (before [spawns] Ensure, admin
+        // report 298) is another class's. That one stays known (a harvester
+        // on it runs out its life) and the slot takes its own id, so the
+        // planet has what the rules say now, from the first update after a
+        // deploy.
+        for (int tries = 0; tries < 8; ++tries) {
+            const ResourceDef* was = registry.find(def.id);
+            if (was == nullptr || was->class_id == def.class_id) break;
+            def.id = resource_spawn_rekeyed(def.id, def.class_id);
+        }
         // (One already kept stays as it was kept.)
-        const ResourceDef* kept = registry.add(def).first;
+        const ResourceDef* kept = registry.add(std::move(def)).first;
         if (store_ != nullptr) store_->add_resource_spawn(*kept);
         current.push_back(kept);
     }

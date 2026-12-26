@@ -176,6 +176,11 @@ struct ActiveSpawns {
 ActiveSpawns resource_spawns(std::span<const ResourceClass> classes, const SpawnRules& rules, uint64_t seed,
                              std::string_view planet, int64_t now);
 
+// A spawn's id when its slot's (resource_spawns') was kept for another class:
+// the rules changed since (GameServer::update_resource_spawns). From the id
+// and the class, so it's the same in every process and after every restart.
+std::string resource_spawn_rekeyed(std::string_view id, std::string_view class_id);
+
 // Every spawn there's been, by id: a vault stack's stats outlive its spawn.
 // One for the process (every planet's server, and the client's from what the
 // server sends), safe from any thread; what it hands out is never moved or
