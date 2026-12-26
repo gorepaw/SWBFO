@@ -623,6 +623,7 @@ func is_terminal_open() -> bool:
 func set_tracker_hidden(hidden: bool) -> void:
 	if _hub_hud != null:
 		_hub_hud.tracker_hidden = hidden
+		_hub_hud.tracker_off = _settings != null and _settings.quest_tracker_hidden
 
 
 # The notices to stack under the minimap (bug reports 71, 72, 207): [{text,
@@ -1152,6 +1153,23 @@ func _await_offers(client: Object, from: String) -> void:
 static func _report_opened(client: Object, screen: String) -> void:
 	if client != null and client.has_method("report_screen_opened"):
 		client.report_screen_opened(screen)
+
+
+# Shift+L: hides or shows the quest tracker's panel (the markers in the world
+# and the arrow stay), kept in the settings; says which in the feed. True if
+# the tracker is shown now.
+func toggle_quest_tracker() -> bool:
+	if _settings == null:
+		return true
+	_settings.quest_tracker_hidden = not _settings.quest_tracker_hidden
+	_settings.save_file()
+	if _hub_hud != null:
+		_hub_hud.tracker_off = _settings.quest_tracker_hidden
+		_hub_hud.queue_redraw()
+	var key := _key_name("quest_tracker")
+	show_local_notice(("Quest tracker hidden (%s to show it)" if _settings.quest_tracker_hidden
+			else "Quest tracker shown (%s to hide it)") % key)
+	return not _settings.quest_tracker_hidden
 
 
 # Opens or closes the quest log; true if it's open now.

@@ -1052,7 +1052,7 @@ func _input(event: InputEvent) -> void:
 		if _hub_ui.is_loot_open() and event.is_action_pressed("interact") and not event.is_echo():
 			_hub_ui.loot_all_and_harvest(_client)
 		# Its own key (or another panel's) puts a panel away again.
-		elif escape or event.is_action_pressed("interact") or event.is_action_pressed("quest_log") \
+		elif escape or event.is_action_pressed("interact") or _quest_log_pressed(event) \
 				or event.is_action_pressed("inventory") \
 				or event.is_action_pressed("professions") \
 				or event.is_action_pressed("world_map"):
@@ -1134,7 +1134,10 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("inventory") and not event.is_echo() and _hub_ui != null \
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
 		_capture_mouse(not _hub_ui.toggle_inventory(_client))
-	elif event.is_action_pressed("quest_log") and not event.is_echo() and _hub_ui != null \
+	elif event.is_action_pressed("quest_tracker") and not event.is_echo() and _hub_ui != null \
+			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
+		_hub_ui.toggle_quest_tracker()  # Shift+L (before L's, which fires with Shift held too)
+	elif _quest_log_pressed(event) and not event.is_echo() and _hub_ui != null \
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
 		_capture_mouse(not _hub_ui.toggle_quest_log(_client))
 	elif event.is_action_pressed("world_map") and not event.is_echo() and _hub_ui != null \
@@ -2039,6 +2042,12 @@ func _watch_bug_shot() -> void:
 	if _hub_ui != null:
 		_hub_ui.show_local_notice(message)
 	print(message)
+
+
+# The quest log's key pressed, and not the quest tracker's (Shift+L): L's own
+# binding fires with Shift held too.
+func _quest_log_pressed(event: InputEvent) -> bool:
+	return event.is_action_pressed("quest_log") and not event.is_action_pressed("quest_tracker")
 
 
 # F10: the HUD hidden (or back). Nothing of the game's own is touched: the

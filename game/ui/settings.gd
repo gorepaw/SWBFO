@@ -88,7 +88,7 @@ const WINDOW_CMDLINE_FLAGS := ["--screen", "--position", "--resolution", "--wind
 
 # Actions in the order the options screen lists them: name, label, default
 # (a physical key, or a mouse button as "mouse:<button>").
-const ACTIONS := [
+const ACTIONS := [  # (a key binding may carry Shift, Ctrl, Alt or Meta: BINDING_MODIFIERS)
 	["move_forward", "Move Forward", KEY_W],
 	["move_back", "Move Back", KEY_S],
 	["move_left", "Strafe Left", KEY_A],
@@ -120,6 +120,8 @@ const ACTIONS := [
 	["leave_queue", "Leave the Queue", KEY_X],
 	["inventory", "Inventory & Loadouts", KEY_I],
 	["quest_log", "Quest Log", KEY_L],
+	# Shift+L (the owner, 2026-12-25): a binding may carry modifiers (BINDING_MODIFIERS).
+	["quest_tracker", "Hide / Show Quest Tracker", KEY_L | KEY_MASK_SHIFT],
 	["world_map", "Map", KEY_M],
 	["professions", "Professions", KEY_K],
 	["scanner", "Multi-Scanner", KEY_G],
@@ -197,6 +199,7 @@ var path := PATH             # (a test saves elsewhere)
 var bindings := {}           # action -> physical keycode (int), "mouse:<button>" or "" (none)
 var pad_bindings := {}       # action -> a controller binding (above) or ""
 var pad_rest := {}           # "<device>:<axis>" -> where each axis sat when a rebinding began (axes_at_rest)
+var rebind_modifier := KEY_NONE  # a modifier pressed while a binding waits, not yet let go (OptionsView.rebind)
 var mouse_sensitivity := 1.0 # times the base sensitivity
 var invert_mouse := false
 # Battlefront's Auto Target: in a starfighter, the first enemy ship you hit is
@@ -215,6 +218,8 @@ var first_person := false
 # Your own name over your head as others see theirs (bug report 202), in third
 # person only: from your eyes it would stand in the view.
 var show_own_name := false
+# The quest tracker (the HUD's right-hand panel) hidden by Shift+L; kept across sessions.
+var quest_tracker_hidden := false
 # Graphics (OptionsView's Graphics page). The defaults are the High preset:
 # the look from before the page.
 var window_mode := WINDOWED  # WINDOWED, BORDERLESS (fullscreen in a borderless window) or FULLSCREEN (exclusive)
@@ -292,6 +297,7 @@ func load_file() -> void:
 		show_fps = bool(file.get_value("display", "show_fps", show_fps))
 		ui_skin = clampi(int(file.get_value("interface", "skin", ui_skin)), SKIN_BF2, SKIN_GALAXIES)
 		ui_scheme = clampi(int(file.get_value("interface", "scheme", ui_scheme)), 0, SwgSkin.SCHEMES.size() - 1)
+		quest_tracker_hidden = bool(file.get_value("interface", "quest_tracker_hidden", quest_tracker_hidden))
 		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
 		lighting_quality = clampi(int(file.get_value("display", "lighting_quality", lighting_quality)),
 				Lighting.LOW, Lighting.ULTRA)
@@ -347,6 +353,7 @@ func save_file() -> void:
 	file.set_value("display", "show_fps", show_fps)
 	file.set_value("interface", "skin", ui_skin)
 	file.set_value("interface", "scheme", ui_scheme)
+	file.set_value("interface", "quest_tracker_hidden", quest_tracker_hidden)
 	file.set_value("display", "ground_cover", ground_cover)
 	file.set_value("display", "lighting_quality", lighting_quality)
 	file.set_value("display", "view_distance", view_distance)
@@ -659,15 +666,37 @@ static func event_for(binding: Variant) -> InputEvent:
 		button.button_index = int(str(binding).substr(6)) as MouseButton
 		return button
 	var key := InputEventKey.new()
-	key.physical_keycode = int(binding) as Key
+	var code := int(binding)
+	key.physical_keycode = (code & KEY_CODE_MASK) as Key
+	key.shift_pressed = (code & KEY_MASK_SHIFT) != 0
+	key.ctrl_pressed = (code & KEY_MASK_CTRL) != 0
+	key.alt_pressed = (code & KEY_MASK_ALT) != 0
+	key.meta_pressed = (code & KEY_MASK_META) != 0
 	return key
 
 
-# A binding from a pressed key or mouse button; null for other events.
+# The modifiers a key binding may carry (OR'd into the keycode, as Godot's
+# own shortcuts do): the binding then fires only while they're held, and a
+# plain binding on the same key (L, the quest log) still fires with them held,
+# so a handler of a plain key checks the modified one first (game_session).
+const BINDING_MODIFIERS := KEY_MASK_SHIFT | KEY_MASK_CTRL | KEY_MASK_ALT | KEY_MASK_META
+
+
+# Whether `key` is itself a modifier (Shift, Ctrl, Alt, Meta): alone, it's a
+# binding of its own (Sprint on Shift), never a modifier of a binding.
+static func is_modifier_key(key: int) -> bool:
+	return key == KEY_SHIFT or key == KEY_CTRL or key == KEY_ALT or key == KEY_META
+
+
+# A binding from a pressed key or mouse button; null for other events. A key
+# pressed with Shift, Ctrl, Alt or Meta held is that combination ("Shift+L").
 static func binding_from(event: InputEvent) -> Variant:
 	if event is InputEventKey and event.pressed:
 		var key := event as InputEventKey
-		return int(key.physical_keycode if key.physical_keycode != KEY_NONE else key.keycode)
+		var code := int(key.physical_keycode if key.physical_keycode != KEY_NONE else key.keycode)
+		if is_modifier_key(code):
+			return code
+		return code | (int(key.get_modifiers_mask()) & BINDING_MODIFIERS)
 	if event is InputEventMouseButton and event.pressed:
 		return "mouse:%d" % int((event as InputEventMouseButton).button_index)
 	return null

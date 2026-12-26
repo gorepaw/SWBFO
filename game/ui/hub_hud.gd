@@ -32,6 +32,7 @@ var info := {}        # {credits, fp, xp, loadout_name, inv_key}
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
 var tracker := {}     # the tracked quest: {title, step, line, progress, distance, log_key, timer {text, urgent}}; empty: none
 var tracker_hidden := false  # the spawn or results screen is up: the tracker isn't drawn over it (bug report 55)
+var tracker_off := false     # the player hid the tracker (Shift+L): its panel only, not the notices under the minimap
 # Notices stacked under the minimap, centred on it: [{text, color, after
 # ([[text, color]], optional: what follows the text)}] (the city battle's
 # "Battle for X" with its scores or countdown, spectating; bug reports 71, 72,
@@ -111,7 +112,7 @@ func _paint() -> void:
 		_paint_waypoint()
 	if not tracker_hidden:
 		_paint_status_lines()
-	if not tracker.is_empty() and not tracker_hidden:
+	if _tracker_shown():
 		_paint_tracker()
 	if not scanner.is_empty():
 		_paint_scanner()
@@ -285,7 +286,7 @@ func _tracker_parts() -> Dictionary:
 
 # Whether the tracker is on screen (it's drawn by the world's HUD only).
 func _tracker_shown() -> bool:
-	return not feed_only and not tracker.is_empty() and not tracker_hidden
+	return not feed_only and not tracker.is_empty() and not tracker_hidden and not tracker_off
 
 
 # The tracked quest, at the right: its title, the step it's on and how far.

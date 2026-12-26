@@ -207,6 +207,7 @@ static func paint_keybinds(s: Control, box: Rect2, settings: Settings, rebinding
 # a stick or trigger counts from where it sits.
 static func begin_rebind(settings: Settings) -> void:
 	settings.pad_rest = Settings.axes_at_rest()
+	settings.rebind_modifier = KEY_NONE
 
 
 # An input while `rebinding` waits: a key or mouse button sets the action's
@@ -214,8 +215,22 @@ static func begin_rebind(settings: Settings) -> void:
 # binding, whichever of the two was clicked; Escape cancels, Backspace clears
 # the one clicked. Returns what's waiting afterwards ("" when done), or null
 # if the event is none of those (a mouse moved, a stick barely pushed).
+# A modifier (Shift, Ctrl, Alt, Meta) pressed waits for what comes with it
+# (Shift, then L, is "Shift+L"): let go with nothing between, it's the binding.
 static func rebind(settings: Settings, rebinding: String, event: InputEvent) -> Variant:
 	var action := rebinding.trim_prefix("pad:")
+	if event is InputEventKey and not rebinding.begins_with("pad:"):
+		var held := (event as InputEventKey).physical_keycode
+		if Settings.is_modifier_key(held):
+			if event.pressed:
+				if not event.echo:
+					settings.rebind_modifier = held
+			elif settings.rebind_modifier == held:
+				settings.rebind_modifier = KEY_NONE
+				settings.bindings[action] = int(held)
+				settings.apply()
+				return ""
+			return rebinding
 	if event is InputEventKey and event.pressed:
 		var key := (event as InputEventKey).physical_keycode
 		if key == KEY_ESCAPE:
