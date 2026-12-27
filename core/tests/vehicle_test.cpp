@@ -1529,6 +1529,112 @@ void test_battlefield_vehicle_spawns() {
                 field.vehicles.size());
 }
 
+// Eyvarr Kresh (2026-12-27): he "cant fire lasers while turning right in his
+// ship", his new Z-95. A flyer leans into its turns, its lean kept in
+// MoveState::roll (positive turning right), and that read as a dodge roll,
+// which holds fire: no starfighter fired while it leaned right. Every way of
+// turning, either way, at the whole or a part of its turn rate, fires as
+// flying straight does: the look off to a side (the mouse's; a stick's and
+// the look keys' turn the look the same way), the strafe keys' lean, and
+// both together. A plain flyer always; the Z-95, the TIE/In, Battlefront's
+// X-wing and TIE fighter where the game's export is here.
+void test_flyer_fires_turning() {
+    // On foot a roll is still a roll; riding, `roll` is the vehicle's bank.
+    MoveState dodging;
+    dodging.roll = 0.5f;
+    CHECK(dodging.rolling());
+    dodging.vehicle = 0;
+    CHECK(!dodging.rolling());
+
+    VehicleClass plain;
+    plain.name = "test_fighter";
+    plain.kind = VehicleKind::flyer;
+    plain.min_speed = 30;
+    plain.max_speed = plain.forward_speed = 90;
+    plain.acceleration = 30;
+    plain.turn_rate = 1.5;
+    plain.pitch_rate = 1.5;
+    plain.yaw_min = plain.pitch_min = -0.2;
+    plain.yaw_max = plain.pitch_max = 0.2;
+    plain.bounds_min = {-4, -1, -4};
+    plain.bounds_max = {4, 1.5, 6};
+    WeaponDef laser;
+    laser.name = "test_laser";
+    laser.shot_delay = 0.2;
+    laser.rounds_per_clip = 0;
+    laser.ammo = 0;
+    plain.loadout.weapons = {laser, std::nullopt, std::nullopt};
+    std::vector<VehicleClass> ships{plain};
+    const auto root = repo_root();
+    const auto exported = root / "game" / "imported_assets" / "vehicles";
+    if (std::filesystem::exists(exported / "all_fly_xwing_sc" / "all_fly_xwing_sc.ini") &&
+        std::filesystem::exists(exported / "imp_fly_tiefighter_sc" / "imp_fly_tiefighter_sc.ini")) {
+        for (const VehicleClass& c : load_vehicle_classes(root / "game" / "vehicles")) {
+            if (c.name == "swg_ship_z95" || c.name == "swg_ship_tie_in") ships.push_back(c);
+        }
+        ships.push_back(load_vehicle_class(exported / "all_fly_xwing_sc" / "all_fly_xwing_sc.ini"));
+        ships.push_back(load_vehicle_class(exported / "imp_fly_tiefighter_sc" / "imp_fly_tiefighter_sc.ini"));
+        CHECK(ships.size() == 5);
+    } else {
+        std::printf("flyer fires turning: no exported ships here, the plain flyer only\n");
+    }
+    // How far off the nose the look is held (+ left, as yaw turns), and the strafe keys.
+    struct Turn {
+        const char* name;
+        double look;
+        int8_t right;
+    };
+    const Turn turns[] = {
+        {"straight", 0, 0},
+        {"look right", -1.5, 0},
+        {"look left", 1.5, 0},
+        {"look a little right", -0.12, 0},
+        {"look a little left", 0.12, 0},
+        {"keys right", 0, 127},
+        {"keys left", 0, -127},
+        {"keys a little right", 0, 40},
+        {"look and keys right", -1.5, 127},
+        {"look and keys left", 1.5, -127},
+        {"look right, keys left", -1.5, -127},
+        {"look left, keys right", 1.5, 127},
+    };
+    Heightfield flat{401, 4.0, -800, -800, std::vector<float>(401 * 401, 0.0f)};
+    World world(flat);
+    for (const VehicleClass& ship : ships) {
+        CHECK(ship.loadout.weapons[0].has_value());
+        const std::vector<VehicleClass> classes{ship};
+        int straight = -1;
+        double right_lean = 0, left_lean = 0;
+        for (const Turn& turn : turns) {
+            MoveState state;
+            state.vehicle = 0;
+            state.position = {0, 300, 0};
+            state.velocity = {0, 0, -ship.min_speed};
+            state.grounded = false;
+            reset_loadout(state, ship.loadout, CharacterStats{});
+            int shots = 0;
+            for (int i = 0; i < int(4 / dt); ++i) {
+                MoveInput input;
+                input.sequence = uint32_t(i + 1);
+                input.forward = 127;
+                input.right = turn.right;
+                input.yaw = float(double(state.yaw) + turn.look);
+                input.buttons = MoveInput::fire;
+                if (simulate_character(state, input, true, world, Loadout{}, CharacterStats{}, dt, classes)) ++shots;
+                right_lean = std::max(right_lean, double(state.roll));
+                left_lean = std::min(left_lean, double(state.roll));
+            }
+            if (straight < 0) straight = shots;
+            if (shots != straight || shots == 0) {
+                std::printf("flyer fires turning: %s, %s: %d shots, %d flying straight\n", ship.name.c_str(),
+                            turn.name, shots, straight);
+            }
+            CHECK(shots > 0 && shots == straight);
+        }
+        CHECK(right_lean > 0.2 && left_lean < -0.2);  // (it leaned both ways)
+    }
+}
+
 // Bug report 194: the exported Hailfire and snail tank carry their wheels
 // (export-vehicle 11): the Hailfire's hoops scroll their own meshes' textures
 // round them, against each other as it turns; the snail tank's treads scroll
@@ -2524,6 +2630,7 @@ int main() {
     test_vehicle_weapons_own_refire();
     test_turret_labels();
     test_flyer();
+    test_flyer_fires_turning();
     test_flyer_city_hull();
     test_flyer_real_city_hulls();
     test_tilted_box();

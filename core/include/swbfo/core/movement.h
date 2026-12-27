@@ -165,7 +165,11 @@ struct MoveState {
     std::array<float, max_perk_timers> perk_time{};
     float still = 0;
 
-    bool rolling() const { return roll > 0; }
+    // A dodge roll under way: on foot only. Riding, `roll` is the vehicle's
+    // bank (a flyer leans into its turns, positive turning right): read as a
+    // roll, it held a starfighter's lasers and torpedoes whenever it leaned
+    // right (Eyvarr Kresh, 2026-12-27).
+    bool rolling() const { return roll > 0 && vehicle < 0; }
 
     friend bool operator==(const MoveState&, const MoveState&) = default;
 };

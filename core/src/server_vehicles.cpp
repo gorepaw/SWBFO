@@ -907,6 +907,7 @@ void GameServer::leave_vehicle(Client& client) {
     client.state.seat = 0;
     Vehicle* v = seat > 0 ? vehicle_gunned_by(client.entity) : vehicle_of(client.entity);
     if (v == nullptr || cls < 0 || size_t(cls) >= classes.size()) {
+        client.state.roll = 0;
         return;
     }
     CombatState own;
@@ -921,6 +922,9 @@ void GameServer::leave_vehicle(Client& client) {
         own = v->driver_combat;
     }
     const Vec3 carried = v->state.velocity;
+    // (Riding, `roll` was the vehicle's bank, which stays with it: on foot,
+    // left over, it was a dodge roll of that many seconds.)
+    client.state.roll = 0;
     const VehicleClass& vehicle = classes[size_t(cls)];
     if (client.remote_chair >= 0 && conquest_ &&
         size_t(client.remote_chair) < conquest_->battlefield().turret_chairs.size()) {
