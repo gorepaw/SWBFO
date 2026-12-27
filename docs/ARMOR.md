@@ -21,6 +21,7 @@ There are no cosmetic-only items but one, the bodysuit. Armor and clothing are e
 
 - **In the gear panel** it's worn for its statistics, and shows.
 - **In the Cosmetic Override panel** it only shows, in place of what the gear has in that slot. The override has the same worn slots as the gear.
+- **Hidden** (2026-12-27, bug report 318, the owner: "we need a hide slot option in cosmetic override, like so i can hide my helm and other pieces of gear"): each Cosmetic Override slot has a Hide toggle. A hidden slot shows nothing, neither the gear's piece nor the override's, and the body under it shows, as with nothing worn there: a hidden helmet shows the head and hair, a hidden robe leaves the legs' pieces showing, a hidden Bodysuit shows the pieces instead. Hiding wins over an item in the override slot, which stays there for when it's shown again; [x] or a right-click clears the slot to Empty and shown. The gear still counts in full. Hidden slots are kept per loadout, on the server with its other slots, copied with it, and everyone sees them (`CharacterLoadout::appearance_hidden`, `resolve_worn_models`; protocol 165; loadouts saved before hide nothing).
 
 Clothing is worn like armor, with no armor's statistics: a loadout mostly in clothes is unarmored (its pieces count toward the majority as "none"). Quartermasters sell their faction's equipment for Faction Points. (`item_fits_slot`, `resolve_worn_models`; old saves' cosmetic items become the equipment, or bodysuit, they showed.)
 

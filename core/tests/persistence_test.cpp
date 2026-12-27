@@ -95,9 +95,14 @@ void test_store(CharacterStore& store) {
     lo.primary_id = i1.id;
     lo.gear_ids["deflector_shield"] = i2.id;
     lo.appearance_ids["chest"] = 99;
+    lo.appearance_hidden = {"helmet", "full_body"};  // its hidden override slots are kept (bug report 318)
     store.save_loadout(created_wke.id, lo);
     const auto loadouts = store.list_loadouts(created_wke.id);
     CHECK(loadouts.size() == 1 && loadouts[0] == lo);
+    CHECK(loadouts[0].appearance_hidden == (std::set<std::string>{"full_body", "helmet"}));
+    lo.appearance_hidden.clear();  // ...and none, when shown again
+    store.save_loadout(created_wke.id, lo);
+    CHECK(store.list_loadouts(created_wke.id).at(0).appearance_hidden.empty());
 
     store.update_economy(created_wke.id, 1500, 320, 450, 1);
     const auto updated_wke = store.find(created_wke.id);
@@ -167,6 +172,34 @@ void test_sqlite_file() {
         sqlite3_exec(db, "PRAGMA user_version = 99", nullptr, nullptr, nullptr);
         sqlite3_close(db);
         CHECK(throws([&] { SqliteCharacterStore store(database.path); }));
+    }
+    // A database from before hidden override slots (bug report 318): its
+    // loadouts table has no appearance_hidden column; opened, it gets one,
+    // and every loadout saved before hides nothing.
+    {
+        TempDatabase old_db;
+        PersistentId owner = 0;
+        {
+            SqliteCharacterStore fresh(old_db.path);
+            owner = fresh.create("unhidden", {}, 0).id;
+            CharacterLoadout old;
+            old.name = "Before";
+            old.appearance_ids = {{"helmet", 7}};
+            fresh.save_loadout(owner, old);
+        }
+        sqlite3* db = nullptr;
+        CHECK(sqlite3_open(old_db.path.string().c_str(), &db) == SQLITE_OK);
+        CHECK(sqlite3_exec(db, "ALTER TABLE loadouts DROP COLUMN appearance_hidden", nullptr, nullptr, nullptr) ==
+              SQLITE_OK);
+        sqlite3_close(db);
+
+        SqliteCharacterStore reopened(old_db.path);
+        auto los = reopened.list_loadouts(owner);
+        CHECK(los.size() == 1 && los[0].name == "Before" && los[0].appearance_ids.at("helmet") == 7 &&
+              los[0].appearance_hidden.empty());
+        los[0].appearance_hidden.insert("helmet");  // and it saves them from then on
+        reopened.save_loadout(owner, los[0]);
+        CHECK(reopened.list_loadouts(owner).at(0).appearance_hidden == (std::set<std::string>{"helmet"}));
     }
     // A v8 database's cosmetic-only items become the equipment they showed,
     // and its cosmetic override's slots the worn slots (docs/ARMOR.md).

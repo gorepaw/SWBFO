@@ -951,7 +951,7 @@ void test_stage4_hub_loop() {
             << "Faction = neutral\nCostFactionPoints = 0\nCostCredits = 100\nModifier = mitigation_laser + 0.08\n"
             << "[item]\nId = cloth_jacket_rebel\nName = Jacket\nKind = clothing\nSlot = chest\nFaction = neutral\n"
             << "[item]\nId = cloth_imp_uniform\nName = Imperial Officer Jacket\nKind = clothing\nSlot = chest\n"
-            << "Faction = empire\nCostFactionPoints = 50\nCostCredits = 0\n"
+            << "Faction = empire\nCostFactionPoints = 50\nCostCredits = 0\nModel = clothing/imp_uniform_{g}.gltf\n"
             << "[item]\nId = cloth_pants_cargo\nName = Pants\nKind = clothing\nSlot = leggings\nFaction = neutral\n"
             << "[item]\nId = cloth_boots_leather\nName = Boots\nKind = clothing\nSlot = boots\nFaction = neutral\n"
             // The starter kit's standard rounds (bug report 189): without them its guns don't fire.
@@ -1145,6 +1145,34 @@ void test_stage4_hub_loop() {
         CHECK(los().at(3).primary_id == hq_t21.id && los().at(0).primary_id == lo0.primary_id);
         // The loadout in hand (Heavy) still has its Fine T-21.
         CHECK(session.client().loadout().name == "Heavy");
+
+        // Bug report 318: a hidden Cosmetic Override slot is saved with its
+        // loadout and shows nothing, in the worn models every client is sent
+        // (others' as well as our own); its override item stays. A name
+        // that isn't a worn slot, or the bodysuit's, is dropped.
+        CharacterLoadout heavy = los().at(1);
+        heavy.appearance_ids["chest"] = uniform_id;
+        session.client().save_loadout(heavy);
+        step_for(0.35);
+        CHECK(session.client().self().worn.find("clothing/imp_uniform_m.gltf") != std::string::npos);
+        heavy.appearance_hidden = {"chest", "primary"};
+        session.client().save_loadout(heavy);
+        step_for(0.35);
+        CHECK(los().at(1).appearance_hidden == (std::set<std::string>{"chest"}));
+        CHECK(los().at(1).appearance_ids.count("chest") == 1 && los().at(1).appearance_ids.at("chest") == uniform_id);
+        CHECK(session.client().self().worn.find("imp_uniform") == std::string::npos);
+        CHECK(session.client().loadout().name == "Heavy" &&
+              weapon_in_slot(session.client().loadout(), primary_slot) != nullptr);  // (the gear's unchanged)
+        // Copied with the rest of the loadout; shown again, the look's back.
+        session.client().copy_loadout(1, 2);
+        step_for(0.35);
+        CHECK(los().at(2).appearance_hidden == (std::set<std::string>{"chest"}));
+        heavy = los().at(1);
+        heavy.appearance_hidden.clear();
+        session.client().save_loadout(heavy);
+        step_for(0.35);
+        CHECK(los().at(1).appearance_hidden.empty());
+        CHECK(session.client().self().worn.find("clothing/imp_uniform_m.gltf") != std::string::npos);
     }
 
     // Queue -> the match counts its grade: Fine's +8%.

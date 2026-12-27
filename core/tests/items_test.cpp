@@ -616,6 +616,27 @@ int main() {
     scl.appearance_ids["full_body"] = 8;
     CHECK(resolve_worn_models(worn_cat, scl, winv, Species::human, Gender::male) ==
           "override:characters/droid/droid.gltf?index_texture_1=3&index_color_1=7&index_color_1=2");
+    // A slot hidden in the override (bug report 318) shows nothing: not the
+    // gear's piece, nor the override's (hiding wins; the item stays in it).
+    {
+        CharacterLoadout hidden = wcl;  // (gear chest 1; override chest 2, helmet 4)
+        hidden.appearance_hidden = {"helmet"};
+        CHECK(resolve_worn_models(worn_cat, hidden, winv, Species::human, Gender::male) == "clothing/jacket_rebel_m.gltf");
+        CHECK(hidden.appearance_ids.at("helmet") == 4);
+        hidden.appearance_hidden.insert("chest");
+        CHECK(resolve_worn_models(worn_cat, hidden, winv, Species::human, Gender::male).empty());
+        hidden.appearance_ids.erase("chest");  // (the gear's own chest, hidden all the same)
+        CHECK(resolve_worn_models(worn_cat, hidden, winv, Species::human, Gender::male).empty());
+        // A hidden bodysuit: none, and the pieces show as without one.
+        CharacterLoadout suited = scl;  // (gear chest 1; override helmet 4, bodysuit 8)
+        suited.appearance_hidden = {"full_body"};
+        CHECK(resolve_worn_models(worn_cat, suited, winv, Species::human, Gender::male) ==
+              "armor/stormtrooper/chest_m.gltf,armor/h_m.gltf");
+        suited.appearance_hidden.insert("chest");
+        CHECK(resolve_worn_models(worn_cat, suited, winv, Species::human, Gender::male) == "armor/h_m.gltf");
+        suited.appearance_hidden = {"helmet"};  // (a bodysuit not hidden still shows alone)
+        CHECK(resolve_worn_models(worn_cat, suited, winv, Species::human, Gender::male).starts_with("override:"));
+    }
 
     // A jetpack in the tactical slot takes the back: the back slot's piece,
     // gear's or the override's, isn't shown, and a jetpack's Back prop (the

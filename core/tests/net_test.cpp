@@ -123,6 +123,7 @@ void test_protocol() {
     cl.primary_id = 10;
     cl.gear_ids["deflector_shield"] = 11;
     cl.appearance_ids["leggings"] = 12;
+    cl.appearance_hidden = {"helmet", "leggings"};  // hidden override slots (bug report 318, protocol 165)
     isync.loadouts.push_back(cl);
     Loadout rl;
     rl.name = "Heavy";
@@ -157,8 +158,10 @@ void test_protocol() {
     const Message decoded_sync = decode(encode(isync));
     const auto* ds = std::get_if<InventorySync>(&decoded_sync);
     CHECK(ds != nullptr && ds->revision == 4 && ds->items.size() == 1 && ds->items[0] == isync.items[0] &&
-          ds->loadouts.size() == 1 &&
+          ds->loadouts.size() == 1 && ds->loadouts[0] == cl &&
           ds->resolved_loadouts.size() == 1 && ds->resolved_loadouts[0].name == "Heavy");
+    CHECK(ds != nullptr && ds->loadouts.size() == 1 &&
+          ds->loadouts[0].appearance_hidden == (std::set<std::string>{"helmet", "leggings"}));
     CHECK(ds != nullptr && ds->slot_spin == isync.slot_spin && ds->roulette_spin == isync.roulette_spin);
     CHECK(ds != nullptr && ds->beacon_planet == "Naboo" && ds->beacon_starport == "Theed Spaceport" &&
           ds->beacon_here == "Keren Starport");

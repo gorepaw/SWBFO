@@ -1074,6 +1074,14 @@ void put_char_loadout(ByteWriter& out, const CharacterLoadout& lo) {
         out.put(v);
     }
     out.put_string(lo.companion);
+    // Its hidden Cosmetic Override slots (bug report 318, protocol 165).
+    const size_t hn = std::min<size_t>(lo.appearance_hidden.size(), 16);
+    out.put(uint8_t(hn));
+    size_t written = 0;
+    for (const std::string& slot : lo.appearance_hidden) {
+        if (written++ == hn) break;
+        out.put_string(slot);
+    }
 }
 
 CharacterLoadout get_char_loadout(ByteReader& in) {
@@ -1097,6 +1105,8 @@ CharacterLoadout get_char_loadout(ByteReader& in) {
         lo.appearance_ids[k] = in.get<uint64_t>();
     }
     lo.companion = in.get_string();
+    const size_t hn = in.get<uint8_t>();
+    for (size_t i = 0; i < hn; ++i) lo.appearance_hidden.insert(in.get_string());
     return lo;
 }
 

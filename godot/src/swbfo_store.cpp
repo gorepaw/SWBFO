@@ -67,6 +67,9 @@ godot::Dictionary to_dict(const core::CharacterLoadout& lo) {
     }
     out["gear_ids"] = gear;
     out["appearance_ids"] = app;
+    godot::Array hidden;  // its hidden Cosmetic Override slots (bug report 318)
+    for (const std::string& slot : lo.appearance_hidden) hidden.push_back(godot::String::utf8(slot.c_str()));
+    out["appearance_hidden"] = hidden;
     out["companion"] = godot::String::utf8(lo.companion.c_str());
     return out;
 }
@@ -1003,6 +1006,10 @@ godot::Error SwbfoCharacterStore::save_loadout(int64_t char_id, int64_t slot_ind
                 lo.appearance_ids[to_std(keys[i])] = uint64_t(int64_t(app[keys[i]]));
             }
         }
+        if (loadout.has("appearance_hidden")) {
+            godot::Array hidden = loadout["appearance_hidden"];
+            for (int i = 0; i < hidden.size(); ++i) lo.appearance_hidden.insert(to_std(hidden[i]));
+        }
         if (loadout.has("companion")) {
             lo.companion = to_std(loadout["companion"]);
         }
@@ -1330,6 +1337,11 @@ godot::String SwbfoCharacterStore::worn_models(const godot::String& species, con
         for (int i = 0; i < keys.size(); ++i) {
             into[to_std(keys[i])] = uint64_t(int64_t(ids[keys[i]]));
         }
+    }
+    // Its hidden Cosmetic Override slots: nothing drawn there (bug report 318).
+    if (loadout.has("appearance_hidden")) {
+        godot::Array hidden = loadout["appearance_hidden"];
+        for (int i = 0; i < hidden.size(); ++i) cl.appearance_hidden.insert(to_std(hidden[i]));
     }
     // Its tactical: a jetpack takes the back (resolve_worn_models).
     cl.secondary_id = loadout.has("secondary_id") ? uint64_t(int64_t(loadout["secondary_id"])) : 0;

@@ -354,6 +354,16 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
             if (!had) exec("ALTER TABLE recipe_presets ADD COLUMN mark INTEGER NOT NULL DEFAULT 255");
         }
 
+        // A loadout's hidden Cosmetic Override slots (bug report 318), comma-
+        // separated, added where it isn't yet: none, for loadouts saved before.
+        {
+            sqlite3_stmt* has_hidden =
+                prepare(db_, "SELECT 1 FROM pragma_table_info('loadouts') WHERE name = 'appearance_hidden'");
+            const bool had = sqlite3_step(has_hidden) == SQLITE_ROW;
+            sqlite3_finalize(has_hidden);
+            if (!had) exec("ALTER TABLE loadouts ADD COLUMN appearance_hidden TEXT NOT NULL DEFAULT ''");
+        }
+
         // Small per-character facts (CharacterStore::get_extra); a table of their own, outside
         // the versioned ones, so it exists in a database of any version.
         exec("CREATE TABLE IF NOT EXISTS character_extras ("
@@ -680,14 +690,14 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
         update_item_quantity_ = prepare(db_, "UPDATE items SET quantity = ? WHERE id = ?");
         remove_items_by_owner_ = prepare(db_, "DELETE FROM items WHERE owner_id = ?");
         list_loadouts_ = prepare(db_, "SELECT slot_index, name, primary_id, sidearm_id, secondary_id, gear_json, appearance_json, "
-                                      "companion FROM loadouts WHERE owner_id = ? ORDER BY slot_index ASC");
+                                      "companion, appearance_hidden FROM loadouts WHERE owner_id = ? ORDER BY slot_index ASC");
         save_loadout_ = prepare(db_, "INSERT INTO loadouts (owner_id, slot_index, name, primary_id, sidearm_id, secondary_id, gear_json, "
-                                     "appearance_json, companion) "
-                                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                                     "appearance_json, companion, appearance_hidden) "
+                                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                                      "ON CONFLICT(owner_id, slot_index) DO UPDATE SET "
                                      "name = excluded.name, primary_id = excluded.primary_id, sidearm_id = excluded.sidearm_id, "
                                      "secondary_id = excluded.secondary_id, gear_json = excluded.gear_json, appearance_json = excluded.appearance_json, "
-                                     "companion = excluded.companion");
+                                     "companion = excluded.companion, appearance_hidden = excluded.appearance_hidden");
         remove_loadouts_by_owner_ = prepare(db_, "DELETE FROM loadouts WHERE owner_id = ?");
         update_economy_ = prepare(db_, "UPDATE characters SET credits = ?, faction_points = ?, experience = ?, active_loadout = ? WHERE id = ?");
         list_quests_ = prepare(db_, "SELECT quest_id, step, count, done, finished FROM quests WHERE owner_id = ? ORDER BY rowid ASC");
@@ -1124,6 +1134,10 @@ std::vector<CharacterLoadout> SqliteCharacterStore::list_loadouts(PersistentId o
         lo.gear_ids = decode_id_map(col_str(5));
         lo.appearance_ids = decode_id_map(col_str(6));
         lo.companion = col_str(7);
+        std::stringstream hidden(col_str(8));
+        for (std::string slot; std::getline(hidden, slot, ',');) {
+            if (!slot.empty()) lo.appearance_hidden.insert(slot);
+        }
         out.push_back(std::move(lo));
     }
     return out;
@@ -1132,6 +1146,8 @@ std::vector<CharacterLoadout> SqliteCharacterStore::list_loadouts(PersistentId o
 void SqliteCharacterStore::save_loadout(PersistentId owner_id, const CharacterLoadout& loadout) {
     const std::string gear_json = encode_id_map(loadout.gear_ids);
     const std::string app_json = encode_id_map(loadout.appearance_ids);
+    std::string hidden;
+    for (const std::string& slot : loadout.appearance_hidden) hidden += (hidden.empty() ? "" : ",") + slot;
     Reset reset{save_loadout_};
     sqlite3_bind_int64(save_loadout_, 1, sqlite3_int64(owner_id));
     sqlite3_bind_int(save_loadout_, 2, loadout.slot_index);
@@ -1142,6 +1158,7 @@ void SqliteCharacterStore::save_loadout(PersistentId owner_id, const CharacterLo
     sqlite3_bind_text(save_loadout_, 7, gear_json.c_str(), int(gear_json.size()), SQLITE_TRANSIENT);
     sqlite3_bind_text(save_loadout_, 8, app_json.c_str(), int(app_json.size()), SQLITE_TRANSIENT);
     sqlite3_bind_text(save_loadout_, 9, loadout.companion.c_str(), int(loadout.companion.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_text(save_loadout_, 10, hidden.c_str(), int(hidden.size()), SQLITE_TRANSIENT);
     if (sqlite3_step(save_loadout_) != SQLITE_DONE) {
         fail(db_, "save_loadout");
     }

@@ -187,6 +187,8 @@ var bottom_line_rects: Array[Rect2] = []  # the left panel's foot lines as last 
 var tooltip_rect := Rect2()
 var tooltip_title := ""
 const COPY_LABEL := "Copy From..."
+const HIDE_W := 30.0                              # a Cosmetic Override slot's Hide toggle, units wide (bug report 318)
+const HIDDEN_LOOK := Color(0.45, 0.48, 0.55)      # "(Hidden)" in a hidden override slot: dimmer than DIM
 const STATS_LINE_STEP := 18.0    # the second stats line under the first
 
 var _viewport: SubViewport
@@ -435,7 +437,29 @@ func _loadout_at(slot: int) -> Dictionary:
 		"secondary_id": 0,
 		"gear_ids": {},
 		"appearance_ids": {},
+		"appearance_hidden": [],
 	}
+
+
+# A loadout's hidden Cosmetic Override slots (bug report 318: core
+# CharacterLoadout::appearance_hidden): nothing is drawn in one, neither the
+# gear's piece nor the override's, and what's under shows. An Array of slots.
+static func hidden_looks(lo: Dictionary) -> Array:
+	var v: Variant = lo.get("appearance_hidden", [])
+	if v is PackedStringArray:
+		return Array(v as PackedStringArray)
+	return v as Array if v is Array else []
+
+
+# `lo` (a copy) with its override slot `slot` hidden or not.
+static func with_look_hidden(lo: Dictionary, slot: String, hide: bool) -> Dictionary:
+	var out := lo.duplicate(true)
+	var hidden := hidden_looks(lo).duplicate()
+	hidden.erase(slot)
+	if hide:
+		hidden.append(slot)
+	out["appearance_hidden"] = hidden
+	return out
 
 
 # A loadout's name in full, as shown (loadout_names).
@@ -723,16 +747,21 @@ func _inst_by_id(id: int) -> Dictionary:
 	return {}
 
 
+# What the preview shows of the loadout being edited, as the world shows it
+# (core resolve_worn_models): its gear and cosmetic override, a bodysuit in
+# place of everything, a Wookiee's or Ithorian's own armor, nothing in a
+# hidden override slot (bug report 318). "" without a store.
+func preview_worn_csv() -> String:
+	if store != null and store.has_method("worn_models"):
+		return str(store.worn_models(species, gender, _current_loadout(), inventory))
+	return ""
+
+
 func _sync_stage() -> void:
 	if _stage == null:
 		return
 	var lo := _current_loadout()
-	# What it shows, as the world shows it (core resolve_worn_models): its
-	# gear and cosmetic override, a bodysuit in place of everything, a
-	# Wookiee's or Ithorian's own armor.
-	var worn_csv := ""
-	if store != null and store.has_method("worn_models"):
-		worn_csv = str(store.worn_models(species, gender, lo, inventory))
+	var worn_csv := preview_worn_csv()
 	var ov_rel := worn_csv.trim_prefix("override:") if worn_csv.begins_with("override:") else ""
 	var key := "%s|%s|%s|%s" % [species, gender, appearance_json, ov_rel]
 	if key != _stage_key:
@@ -1050,9 +1079,15 @@ func _paint_paperdoll(box: Rect2) -> void:
 			if not is_app:
 				eq_flags = ItemTooltip.socket_flags(store, eq_inst)
 		var slot_name := s_lbl + (" (not shown)" if hidden else "")
+		# A hidden override slot (bug report 318) shows nothing, whatever's in
+		# it: "(Hidden)", dimmed; its [x] clears it to Empty.
+		var look_hidden := is_app and hidden_looks(lo).has(s_id)
+		if look_hidden:
+			eq_name = "(Hidden)"
+			eq_color = HIDDEN_LOOK
 		# Within the slot (and clear of its [x]): a long name with a Mk is cut short.
 		var filled := not eq_inst.is_empty() or not comp.is_empty()
-		var has_x := eq_id > 0 or not comp.is_empty()  # (its [x])
+		var has_x := eq_id > 0 or not comp.is_empty() or look_hidden  # (its [x])
 		var name_w := col_w - (32.0 if has_x else 12.0) * u
 		var pip_px := 7.0 * u
 		var pips_w := ItemTooltip.socket_pips_width(eq_flags.size(), pip_px, u)
@@ -1061,7 +1096,9 @@ func _paint_paperdoll(box: Rect2) -> void:
 		if is_app:
 			# Its two rows centred in the slot (slots shrink when there are many).
 			var pad := maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
-			text("gamefont_tiny", slot_name, Vector2(sx + 6 * u, sy + pad), "Left", DIM)
+			# (Its name clear of the Hide toggle and [x] beside it.)
+			text("gamefont_tiny", fit_text("gamefont_tiny", slot_name, col_w - (34.0 + HIDE_W) * u),
+					Vector2(sx + 6 * u, sy + pad), "Left", DIM)
 			text("gamefont_tiny", fit_text("gamefont_tiny", eq_name, name_w),
 					Vector2(sx + 6 * u, sy + pad + 15 * u), "Left", eq_color)
 		else:
@@ -1080,6 +1117,12 @@ func _paint_paperdoll(box: Rect2) -> void:
 				clear_y = sy + (slot_h - 16.0 * u) * 0.5  # centred, with the one line
 			var clear_r := Rect2(r.end.x - 20 * u, clear_y, 16 * u, 16 * u)
 			button(clear_r, "x", "unequip:%s:%s" % ["app" if is_app else "gear", s_id])
+		if is_app:
+			# Its Hide toggle (bug report 318), left of where its [x] goes,
+			# beside the slot's name; lit while hidden.
+			var hide_y := sy + maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
+			var hide_r := Rect2(r.end.x - (24.0 + HIDE_W) * u, hide_y, HIDE_W * u, 16 * u)
+			button(hide_r, "Hide", "apphide:" + s_id, look_hidden)
 
 	# Bottom stats summary
 	bottom_line_rects.clear()
@@ -1830,6 +1873,7 @@ func _unequip_slot(slot: String, is_app: bool) -> void:
 		var app: Dictionary = (lo.get("appearance_ids", {}) as Dictionary).duplicate()
 		app.erase(slot)
 		lo["appearance_ids"] = app
+		lo = with_look_hidden(lo, slot, false)  # (cleared to Empty: shown again, bug report 318)
 	elif slot == "primary":
 		lo["primary_id"] = 0
 	elif slot == "sidearm":
@@ -1841,6 +1885,25 @@ func _unequip_slot(slot: String, is_app: bool) -> void:
 		gear.erase(slot)
 		lo["gear_ids"] = gear
 	loadout_saved.emit(_edit_slot, lo)
+
+
+# A Cosmetic Override slot's Hide toggle (bug report 318): hidden, nothing
+# shows there (whatever's in it stays); again, it shows. Saved with the
+# loadout, as an equip is, and shown at once in the preview.
+func toggle_look_hidden(slot: String) -> void:
+	if not APPEARANCE_SLOTS.any(func(s: Array) -> bool: return s[0] == slot):
+		return
+	var lo := with_look_hidden(_current_loadout(), slot, not hidden_looks(_current_loadout()).has(slot))
+	var found := false
+	for i in loadouts.size():
+		if int((loadouts[i] as Dictionary).get("slot_index", -1)) == _edit_slot:
+			loadouts[i] = lo
+			found = true
+	if not found:
+		loadouts.append(lo)
+	loadout_saved.emit(_edit_slot, lo)
+	_sync_stage()
+	queue_redraw()
 
 
 func _find_equipped_for_def(def: Dictionary) -> Dictionary:
@@ -1894,6 +1957,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		var parts := id.split(":")
 		if parts.size() == 3:
 			_unequip_slot(parts[2], parts[1] == "app")
+	elif id.begins_with("apphide:"):
+		toggle_look_hidden(id.substr(8))
 	elif id == "activate":
 		loadout_activated.emit(_edit_slot)
 	elif id == "copy:open":

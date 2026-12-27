@@ -2892,14 +2892,19 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
 
     // A bodysuit shows in place of everything, in its paint (a Galaxies
     // body's scheme: "override:<path>?index_texture_1=3&...").
+    // (Hidden: no bodysuit, the pieces show; bug report 318.)
     if (const auto it = look.find(std::string(full_body_slot));
-        it != look.end() && !it->second.def->model_path.empty()) {
+        it != look.end() && !it->second.def->model_path.empty() &&
+        !cl.appearance_hidden.contains(std::string(full_body_slot))) {
         const std::string paint = paint_of(it->second);
         return "override:" + substitute_gender(it->second.def->model_path, gender) + (paint.empty() ? "" : "?" + paint);
     }
 
     std::map<std::string, Worn> shown = gear;
     for (const auto& [slot, worn] : look) shown[slot] = worn;
+    // A slot hidden in the override shows nothing, the gear's piece or the
+    // override's: the body under it shows (a hidden robe covers nothing).
+    for (const std::string& slot : cl.appearance_hidden) shown.erase(slot);
     // A jetpack in the tactical slot takes the back: nothing else shows there.
     const ItemDef* jetpack = nullptr;
     if (cl.secondary_id != 0) {

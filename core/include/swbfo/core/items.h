@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -883,6 +884,11 @@ struct CharacterLoadout {
     uint64_t secondary_id = 0;
     std::map<std::string, uint64_t> gear_ids;        // worn slots, deflector_shield, ammo, mount
     std::map<std::string, uint64_t> appearance_ids;  // the cosmetic override: worn slots, shown over the gear
+    // The cosmetic override's hidden slots (bug report 318): worn slots, or
+    // full_body, where nothing is drawn, neither the gear's piece nor the
+    // override's (hiding wins over an override item, which stays). What's
+    // under shows, as with nothing worn there; the gear still counts.
+    std::set<std::string> appearance_hidden;
     // Its Companion Slot: a companion from the datapad (its id), or none.
     std::string companion;
 
@@ -1044,7 +1050,9 @@ bool is_jetpack(const ItemDef& def);
 // The models a loadout shows (comma-separated, game/imported_assets/-relative;
 // "override:<path>" for a bodysuit): its gear's worn slots, each shown as
 // what its cosmetic override has there instead, if anything; or the
-// override's bodysuit, in place of all of them. In a slot this species
+// override's bodysuit, in place of all of them. A slot in the override's
+// appearance_hidden shows nothing (a hidden full_body: no bodysuit, the
+// pieces show). In a slot this species
 // doesn't show, its own piece of the worn piece's armor class
 // (species_look), if it has one; else nothing; but a piece cut for this
 // species (its own clothing) shows wherever it's worn. A painted piece's models carry

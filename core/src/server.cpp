@@ -1298,6 +1298,9 @@ void GameServer::save_character_loadout(Client& client, CharacterLoadout clean) 
             ++it;
         }
     }
+    // Hidden override slots (bug report 318): only the worn ones and the bodysuit's.
+    std::erase_if(clean.appearance_hidden,
+                  [](const std::string& slot) { return !is_worn_slot(slot) && slot != full_body_slot; });
     // Bug report 189: a blank slot first given a weapon, with nothing in its
     // Std Ammo slot, takes the biggest plain stack carried, so its guns fire
     // (a new character's starter kit fills only its first loadout; the

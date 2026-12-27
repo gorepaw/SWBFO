@@ -712,6 +712,9 @@ godot::Array SwbfoClient::get_character_loadouts() const {
             }
             entry["gear_ids"] = gear;
             entry["appearance_ids"] = app;
+            godot::Array hidden;  // its hidden Cosmetic Override slots (bug report 318)
+            for (const std::string& slot : lo.appearance_hidden) hidden.push_back(godot::String::utf8(slot.c_str()));
+            entry["appearance_hidden"] = hidden;
             entry["companion"] = godot::String::utf8(lo.companion.c_str());
             out.push_back(entry);
         }
@@ -842,6 +845,10 @@ void SwbfoClient::save_loadout(int64_t slot_index, const godot::Dictionary& load
         for (int i = 0; i < keys.size(); ++i) {
             lo.appearance_ids[to_std(keys[i])] = uint64_t(int64_t(app[keys[i]]));
         }
+    }
+    if (loadout.has("appearance_hidden")) {
+        godot::Array hidden = loadout["appearance_hidden"];
+        for (int i = 0; i < hidden.size(); ++i) lo.appearance_hidden.insert(to_std(hidden[i]));
     }
     if (loadout.has("companion")) {
         lo.companion = to_std(loadout["companion"]);
