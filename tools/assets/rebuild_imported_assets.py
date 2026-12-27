@@ -849,8 +849,11 @@ def run(steps, log_dir):
 # ground (admin report 293: mynocks sat sunk in the sand to their wings).
 # bf2tool export-vehicle 14: each [weapon]'s hardpoints its shots leave by turns
 # (FirePoints: bug report 265, the game draws its bolts from them).
+# bf2tool export-map 7: shapes a class names under VehicleCollisionOnly stop
+# vehicles only, not soldiers or bolts (admin reports 312/313: Geonosis's
+# rock clusters and Techno Union hull blocked shots past their models).
 # bf2tool export-shell 1: shell.lvl's textures, for the title and Character Select.
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 6, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 23, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
