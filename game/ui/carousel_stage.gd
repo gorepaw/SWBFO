@@ -10,6 +10,7 @@
 extends SubViewport
 
 const PlayerAppearance = preload("res://rendering/player_appearance.gd")
+const GalaxiesShips = preload("res://rendering/galaxies_ships.gd")
 const TURN_SPEED := 0.6  # radians a second
 const FOV := 40.0
 
@@ -170,13 +171,34 @@ func texture() -> Texture2D:
 	return get_texture()
 
 
-# A Battlefront vehicle's model (res:// glTF), from its export's ini (its
-# first Model); "" if it has none.
-static func vehicle_model(vehicle: String) -> String:
+# A vehicle's model (res:// glTF); "" if it has none. The game's own classes
+# (res://vehicles/<name>.ini: Galaxies' starships, the Clone Wars veterans)
+# first, as the server reads them: its own Model (relative to that folder),
+# else its Base's. Then a Battlefront export's ini (its first Model). Bug
+# report 321: a Galaxies ship (the starter Z-95) showed no ship in the summon
+# picker, as only Battlefront exports were looked up.
+static func vehicle_model(vehicle: String, depth := 0) -> String:
+	if vehicle == "" or depth > 4:
+		return ""
+	var own := "res://vehicles/%s.ini" % vehicle
+	if FileAccess.file_exists(own):
+		var base := ""
+		var ini := FileAccess.open(own, FileAccess.READ)
+		while ini != null and not ini.eof_reached():
+			var line := ini.get_line().strip_edges()
+			if line.begins_with(";") or not line.contains("="):
+				continue
+			var key := line.get_slice("=", 0).strip_edges()
+			var value := line.get_slice("=", 1).strip_edges()
+			if key == "Model" and value != "":
+				return ("res://vehicles/" + value).simplify_path()
+			if key == "Base":
+				base = value
+		return vehicle_model(base, depth + 1)
 	var dir := "res://imported_assets/vehicles/" + vehicle
-	var ini := FileAccess.open(dir.path_join(vehicle + ".ini"), FileAccess.READ) if vehicle != "" else null
-	while ini != null and not ini.eof_reached():
-		var line := ini.get_line().strip_edges()
+	var bf2 := FileAccess.open(dir.path_join(vehicle + ".ini"), FileAccess.READ)
+	while bf2 != null and not bf2.eof_reached():
+		var line := bf2.get_line().strip_edges()
 		if line.begins_with("Model") and line.contains("="):
 			return dir.path_join(line.get_slice("=", 1).strip_edges())
 	return ""
@@ -191,6 +213,14 @@ func _ship_model(model: String) -> Node3D:
 		var state := GLTFState.new()
 		if document.append_from_file(ProjectSettings.globalize_path(model), state) == OK:
 			node = document.generate_scene(state) as Node3D
+	# A Galaxies ship's model holds every piece its chassis can show: stock
+	# ones only (its first engine and booster, Laser Cannons), as it flies.
+	if node != null:
+		var data := GalaxiesShips.sidecar(model)
+		if not data.is_empty():
+			var shown := GalaxiesShips.shown_nodes(data, {})
+			for child: Node in node.find_children("piece_*", "Node3D", true, false):
+				(child as Node3D).visible = shown.has(String(child.name))
 	_ships[model] = node
 	return node
 
@@ -202,13 +232,15 @@ func _exit_tree() -> void:
 	_ships.clear()
 
 
-# Its meshes' box, in the space of `root`'s parent (root not yet moved).
+# Its shown meshes' box, in the space of `root`'s parent (root not yet moved).
 static func _bounds(root: Node3D) -> AABB:
 	var out := AABB()
 	var first := true
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
 		var node: Node = stack.pop_back()
+		if node != root and node is Node3D and not (node as Node3D).visible:
+			continue  # (a Galaxies ship's unshown pieces)
 		stack.append_array(node.get_children())
 		if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
 			var mi := node as MeshInstance3D
