@@ -259,7 +259,8 @@ constexpr double stuck_seconds = 2.0;
 // whoever it's after is within its leash, a few thousand away at most.
 constexpr size_t mob_route_budget = 20000;
 // Meters off past which a bandit gives up whoever it's after (hitting
-// back, twice that). A player
+// back, mob_lose_target_hit: whoever shot it from as far as a gun carries,
+// out to the edge of its open_world_chase_leash, bug report 299). A player
 // flying a ship 100 m over the open desert stayed in sight of a camp's
 // bandits held at their leash; each of them looked for a route to the ship
 // every half second, and on open ground a search runs straight at its goal,
@@ -267,6 +268,7 @@ constexpr size_t mob_route_budget = 20000;
 // few of them on Tatooine's live server, its loop took 1-1.7 s a pass and
 // the ship rubberbanded until it landed.
 constexpr double mob_lose_target = 150.0;
+constexpr double mob_lose_target_hit = 450.0;
 
 } // namespace
 
@@ -790,6 +792,7 @@ void WorldPopulation::spawn_all() {
         center.y = lair.height ? *lair.height : world_.terrain().height_at(center.x, center.z);
         lair_states_.push_back({center, lair.radius, false, center, 3.0 + random_unit() * 5.0});
         lair_states_.back().floor = lair.height;
+        lair_states_.back().leash_floor = lair.height ? 0.0 : chase_leash_;  // (a cave's rooms: its type's)
 
         const auto lit = look_indices_.find(arch->template_path);
         const uint16_t look = lit != look_indices_.end() ? lit->second : 0;
@@ -858,6 +861,7 @@ void WorldPopulation::spawn_all() {
         center.y = camp.height ? *camp.height : world_.terrain().height_at(center.x, center.z);
         camp_states_.push_back({center, camp.radius});
         camp_states_.back().floor = camp.height;
+        camp_states_.back().leash_floor = camp.height ? 0.0 : chase_leash_;  // (a bunker's rooms: its type's)
 
         for (size_t mi = 0; mi < camp.members.size(); ++mi) {
             size_t arch_idx = 0;
@@ -1256,6 +1260,18 @@ void WorldPopulation::update_creatures(double now) {
         };
 
         // Handle returning / leashing
+        // Going home with no player near (out past npc_sim_radius, where the
+        // server doesn't move it): home at once, whole, not standing out in
+        // the wastes until someone comes by (bug report 299's chases run far).
+        if (mob.returning && !server_.npc_awake_at(pos)) {
+            server_.respawn_npc(mob.entity, mob.home, info->state.yaw);
+            mob.returning = false;
+            mob.target = 0;
+            mob.chase_target = 0;
+            mob.goal = mob.home;
+            mob.last_seen_damage_tick = 0;  // (respawn_npc's)
+            continue;
+        }
         if (mob.returning) {
             server_.heal_npc(mob.entity, arch.health * 0.15 * dt);
             if (horiz_dist(pos, mob.home) <= 4.0) {
@@ -1275,6 +1291,7 @@ void WorldPopulation::update_creatures(double now) {
         // Check if damaged since last update
         if (info->last_damaged_tick != mob.last_seen_damage_tick && info->last_attacker != 0) {
             mob.last_seen_damage_tick = info->last_damaged_tick;
+            mob.engaged_at = now;
             if (arch.behavior == CreatureBehavior::passive) {
                 mob.flee_until = now + 8.0;
                 mob.target = info->last_attacker;
@@ -1328,10 +1345,13 @@ void WorldPopulation::update_creatures(double now) {
             continue;
         }
 
-        // Leash check
-        if (mob.target != 0 && horiz_dist(pos, lair_states_[mob.lair].center) > arch.leash_radius) {
+        // Leash check (from its lair's middle: its type's LeashRadius, out of
+        // doors open_world_chase_leash at least, bug report 299).
+        const double leash = std::max(arch.leash_radius, lair_states_[mob.lair].leash_floor);
+        if (mob.target != 0 && horiz_dist(pos, lair_states_[mob.lair].center) > leash) {
             mob.returning = true;
             mob.target = 0;
+            mob.chase_target = 0;
             mob.pending = -1;
             mob.next_special = 0;
             mob.pose = 0;
@@ -1375,8 +1395,29 @@ void WorldPopulation::update_creatures(double now) {
             const Vec3 d{target_st->position.x - pos.x, 0, target_st->position.z - pos.z};
             const double dist = (target_st->position - pos).length();
             input.yaw = float(std::atan2(-d.x, -d.z));
+            // Getting nowhere with them (chase_give_up_seconds, bug report
+            // 299): not hurt, not at them, no closer. It gives up and goes
+            // home, healing.
+            if (mob.chase_target != mob.target) {
+                mob.chase_target = mob.target;
+                mob.chase_closest = dist;
+                mob.engaged_at = now;
+            } else if (dist < mob.chase_closest - 1.0) {
+                mob.chase_closest = dist;
+                mob.engaged_at = now;
+            }
+            if (now - mob.engaged_at > chase_give_up_seconds) {
+                mob.target = 0;
+                mob.chase_target = 0;
+                mob.pending = -1;
+                mob.next_special = 0;
+                mob.returning = true;
+                server_.steer_npc(mob.entity, input);
+                continue;
+            }
             // Its specials (and a spitter's spit): winding up, it stands.
             if (creature_special(mob, arch, pos, *target_st, dist, now)) {
+                mob.engaged_at = now;
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
@@ -1388,20 +1429,24 @@ void WorldPopulation::update_creatures(double now) {
                                   !world_.raycast(pos + Vec3{0, arch.height * mob.size * 0.7, 0},
                                                   target_st->position + Vec3{0, 1.0, 0});
             if (spitting) {
+                mob.engaged_at = now;
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
             if (dist > creature_reach(mob, arch)) {
                 input.forward = 127;
                 input.buttons = MoveInput::sprint;
-            } else if (now >= mob.next_attack) {
-                mob.next_attack = now + arch.attack_cooldown;
-                mob.pose = 2;
-                mob.attack_pose_until = now + 0.45;
-                server_.set_npc_pose(mob.entity, 2);
-                server_.npc_melee(mob.entity, mob.target,
-                                  arch.damage * creature_bite_factor(creature_level(mob)) * mob.damage_scale,
-                                  DamageType::melee);
+            } else {
+                mob.engaged_at = now;  // (at them)
+                if (now >= mob.next_attack) {
+                    mob.next_attack = now + arch.attack_cooldown;
+                    mob.pose = 2;
+                    mob.attack_pose_until = now + 0.45;
+                    server_.set_npc_pose(mob.entity, 2);
+                    server_.npc_melee(mob.entity, mob.target,
+                                      arch.damage * creature_bite_factor(creature_level(mob)) * mob.damage_scale,
+                                      DamageType::melee);
+                }
             }
             server_.steer_npc(mob.entity, input);
             continue;
@@ -1509,6 +1554,7 @@ void WorldPopulation::update_bandits(double now) {
             mob.last_seen_damage_tick = info->last_damaged_tick;
             mob.target = info->last_attacker;
             mob.lost_target_at = 0;
+            mob.engaged_at = now;
             mob.retaliating_until = now + retaliate_seconds;
             if (mob.returning) {
                 mob.returning = false;  // (hit on the way home: it turns back)
@@ -1521,6 +1567,16 @@ void WorldPopulation::update_bandits(double now) {
             mob.lost_target_at = 0;
         }
 
+        if (mob.returning && !server_.npc_awake_at(pos)) {  // (as a creature's)
+            server_.respawn_npc(mob.entity, mob.home, info->state.yaw);
+            mob.returning = false;
+            mob.target = 0;
+            mob.chase_target = 0;
+            mob.brain.reset();
+            mob.patrol_goal = mob.home;
+            mob.last_seen_damage_tick = 0;
+            continue;
+        }
         if (mob.returning) {
             server_.heal_npc(mob.entity, arch.health * 0.2 * dt);
             if (horiz_dist(pos, mob.home) <= 4.0) {
@@ -1556,13 +1612,17 @@ void WorldPopulation::update_bandits(double now) {
         }
 
         // Past the leash it goes home, unless it's hitting back: then it holds
-        // at the leash's edge (up to 15 m past it) and fights from there.
+        // at the leash's edge (up to 15 m past it) and fights from there. Its
+        // leash: its type's LeashRadius, out of doors open_world_chase_leash
+        // at least (bug report 299).
         const Vec3 camp_center = camp_states_[mob.camp].center;
         const double from_camp = horiz_dist(pos, camp_center);
+        const double leash = std::max(arch.leash_radius, camp_states_[mob.camp].leash_floor);
         const bool retaliating = mob.target != 0 && now < mob.retaliating_until;
-        if (from_camp > arch.leash_radius + (retaliating ? 15.0 : 0.0)) {
+        if (from_camp > leash + (retaliating ? 15.0 : 0.0)) {
             mob.returning = true;
             mob.target = 0;
+            mob.chase_target = 0;
             mob.brain.reset();
             server_.steer_npc(mob.entity, input);
             continue;
@@ -1577,8 +1637,9 @@ void WorldPopulation::update_bandits(double now) {
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
-            // (Hitting back at a sniper: twice as far.)
-            if (horiz_dist(pos, target_st->position) > (now < mob.retaliating_until ? 2.0 : 1.0) * mob_lose_target) {
+            // (Hitting back at a sniper: as far as a gun carries and more.)
+            const double apart = horiz_dist(pos, target_st->position);
+            if (apart > (now < mob.retaliating_until ? mob_lose_target_hit : mob_lose_target)) {
                 mob.target = 0;
                 mob.brain.reset();
                 mob.returning = horiz_dist(pos, mob.home) > 12.0;
@@ -1597,6 +1658,27 @@ void WorldPopulation::update_bandits(double now) {
                 continue;
             }
             const bool los = !world_.raycast(pos + Vec3{0, 1.6, 0}, target_st->position + Vec3{0, 1.2, 0});
+            // Getting nowhere with them (chase_give_up_seconds, bug report
+            // 299): not hurt, not shooting at them, no closer.
+            const double shoots_to = retaliating ? std::max(arch.skill.fire_range, std::min(120.0, apart + 5.0))
+                                                 : arch.skill.fire_range;
+            if (mob.chase_target != mob.target) {
+                mob.chase_target = mob.target;
+                mob.chase_closest = apart;
+                mob.engaged_at = now;
+            } else if (apart < mob.chase_closest - 1.0) {
+                mob.chase_closest = apart;
+                mob.engaged_at = now;
+            }
+            if (los && apart <= shoots_to) mob.engaged_at = now;
+            if (now - mob.engaged_at > chase_give_up_seconds) {
+                mob.target = 0;
+                mob.chase_target = 0;
+                mob.brain.reset();
+                mob.returning = true;
+                server_.steer_npc(mob.entity, input);
+                continue;
+            }
             if (los) {
                 mob.lost_target_at = 0;
             } else {
@@ -1624,7 +1706,7 @@ void WorldPopulation::update_bandits(double now) {
                                           stats, mob.target, target_st->position, target_st->velocity, world_, nav_,
                                           skill, now, rng_);
             // At the leash's edge: no further out (it keeps aiming and firing).
-            if (from_camp > arch.leash_radius - 3.0) {
+            if (from_camp > leash - 3.0) {
                 const double s = std::sin(double(input.yaw)), c = std::cos(double(input.yaw));
                 const Vec3 fwd{-s, 0, -c}, right{c, 0, -s};
                 Vec3 move = fwd * (input.forward / 127.0) + right * (input.right / 127.0);
@@ -1633,7 +1715,7 @@ void WorldPopulation::update_bandits(double now) {
                     out = out * (1.0 / out.length());
                     const double outward = move.dot(out);
                     if (outward > 0) move = move - out * outward;
-                    if (from_camp > arch.leash_radius) move = move - out * 0.5;  // (past it: back in)
+                    if (from_camp > leash) move = move - out * 0.5;  // (past it: back in)
                 }
                 input.forward = int8_t(std::lround(std::clamp(move.dot(fwd), -1.0, 1.0) * 127.0));
                 input.right = int8_t(std::lround(std::clamp(move.dot(right), -1.0, 1.0) * 127.0));
@@ -1693,6 +1775,7 @@ std::vector<uint32_t> WorldPopulation::spawn_mark(const std::string& name, Vec3 
     center.y = world_.terrain().height_at(center.x, center.z);
     const size_t camp = camp_states_.size();
     camp_states_.push_back({center, 12.0, true});
+    camp_states_.back().leash_floor = chase_leash_;
     for (int m = 0; m <= guards; ++m) {
         const size_t arch_idx = fit[size_t(random_unit() * double(fit.size())) % fit.size()];
         const BanditArchetype& arch = spawns_.bandits[arch_idx];
@@ -1766,6 +1849,7 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     center = world_.clamp(center);
     center.y = world_.terrain().height_at(center.x, center.z);
     lair_states_.push_back({center, 20.0, true, center, 3.0 + random_unit() * 5.0});
+    lair_states_.back().leash_floor = chase_leash_;
     const auto lit = look_indices_.find(arch.template_path);
     GameServer::NpcCombatSpec spec;
     spec.actor_kind = 2;
@@ -1846,6 +1930,8 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
     size_t arch_idx = 0;
     if (const CreatureArchetype* arch = find_creature_type(type_id, arch_idx)) {
         lair_states_.push_back({center, 30.0, true, center, 3.0});
+        // (An encounter's, or one indoors: its type's leash alone.)
+        lair_states_.back().leash_floor = on_spot || indoors ? 0.0 : chase_leash_;
         const auto lit = look_indices_.find(arch->template_path);
         for (int i = 0; i < count; ++i) {
             GameServer::NpcCombatSpec spec;
@@ -1886,6 +1972,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
     }
     if (const BanditArchetype* arch = find_bandit_type(type_id, arch_idx)) {
         camp_states_.push_back({center, 30.0, true});
+        camp_states_.back().leash_floor = on_spot || indoors ? 0.0 : chase_leash_;
         const auto lit = look_indices_.find(arch->template_path);
         for (int i = 0; i < count; ++i) {
             GameServer::NpcCombatSpec spec;

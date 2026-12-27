@@ -222,6 +222,23 @@ inline constexpr double pack_assist_radius = 30.0;
 // someone calls: hitting one already fighting calls no more.
 inline constexpr int pack_pull_most = 3;
 
+// How far a fight takes a creature or outlaw from its lair or camp out of
+// doors (bug report 299: a dewback shot from a sniper's range turned for home
+// 80 m out). Its type's LeashRadius, or this if more: 100 m past the
+// DLT-20A's reach (300 m, the longest of the rifles and carbines the shops
+// and crafters make; the E-11's 240), so whoever shoots it from as far as
+// their gun carries is run down, and a pull still can't drag it across the
+// map. Measured from its lair's or camp's middle. A cave's or building's
+// rooms (a Height) and an instance keep their types' own, as do an
+// encounter's spawns (WorldPopulation::set_chase_leash).
+inline constexpr double open_world_chase_leash = 400.0;
+// A creature or outlaw after someone gives up and goes home (healing as it
+// goes, whole once there) when for this long it hasn't been hurt, hasn't hit
+// or shot at them (in its reach, a spitter in its spit's, an outlaw seeing
+// them in its range) and hasn't got any closer to them (bug report 299): a
+// target it can't reach (up on a rock, behind a wall) or that outruns it.
+inline constexpr double chase_give_up_seconds = 30.0;
+
 // Open-world creature tuning (2026-12-07 playtest: early creatures' bites too
 // soft). A creature's bite is its type's Damage times creature_bite_factor(level):
 // twice it to level 10, easing to 1.25x by level 40 and on.
@@ -297,6 +314,11 @@ public:
 
     // Before spawn_all().
     void set_activity(const PopulationActivity& activity) { activity_ = activity; }
+    // Before spawn_all(): the least leash its outdoor lairs and camps (and a
+    // mark's, a quarry's, an ambush's out of doors) give their own (bug
+    // report 299: open_world_chase_leash). 0: their types' LeashRadius alone
+    // (an instance's hub).
+    void set_chase_leash(double meters) { chase_leash_ = std::max(0.0, meters); }
     void spawn_all();
     void update(double now);
 
@@ -401,6 +423,12 @@ private:
         std::vector<double> special_ready;
         int pending = -1;
         double pending_at = 0;
+        // Its chase (chase_give_up_seconds): whom it's after, the closest
+        // it's been to them, and when it was last hurt, hit at them or got
+        // closer.
+        uint32_t chase_target = 0;
+        double chase_closest = 0;
+        double engaged_at = 0;
     };
 
     struct LairState {
@@ -418,6 +446,8 @@ private:
         uint32_t structure = 0;
         double destroyed_at = -1;
         uint32_t structure_damage_tick = 0;
+        // Its creatures' leash at least (set_chase_leash; 0: their type's alone).
+        double leash_floor = 0;
     };
 
     struct BanditMob {
@@ -443,6 +473,9 @@ private:
         bool gone = false;  // a retired mark's: out of the world for good
         double next_special = 0;  // (as a creature's)
         std::vector<double> special_ready;
+        uint32_t chase_target = 0;  // (as a creature's: chase_give_up_seconds)
+        double chase_closest = 0;
+        double engaged_at = 0;
     };
 
     struct CampState {
@@ -453,6 +486,7 @@ private:
         double quiet_since = -1;
         std::vector<size_t> mobs;  // indices into bandits_
         std::optional<double> floor;  // CampSpawn::height: its members stand on the floor below it
+        double leash_floor = 0;  // (as a lair's)
     };
 
     struct PlayerPos {
@@ -519,6 +553,7 @@ private:
     uint64_t rng_ = 0x5441544F4F494E45ull;
     double last_update_ = 0;
     PopulationActivity activity_;
+    double chase_leash_ = open_world_chase_leash;
     double next_activity_check_ = 0;
     std::vector<PlayerPos> players_;  // this update's, alive
     // entity -> (bandit?, index into creatures_ or bandits_)

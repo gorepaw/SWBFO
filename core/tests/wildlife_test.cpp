@@ -245,6 +245,7 @@ void test_creature_behaviors_leash_and_respawn() {
         {aggro.template_path, uint8_t(3)},
     };
     WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.set_chase_leash(0);  // (its types' own leashes, as a cave's or an instance's: step 5)
     pop.spawn_all();
     CHECK(pop.creature_count() == 4);
 
@@ -1826,6 +1827,242 @@ void test_flier_hover() {
     std::printf("flier hover: shot at its body, %.0f of %.0f left\n", server.npc_info(id)->health, full);
 }
 
+// Bug report 299 (the owner: "with how far away you can shoot, the enemies
+// should chase you pretty freaking far before having to go back to spawn"):
+// a dewback (LeashRadius 80) sniped from 260 m, inside the DLT-20A's 300 m,
+// runs all the way to whoever shot it, out of doors (open_world_chase_leash,
+// 400 m from its lair). Past that it goes home and is whole again there. An
+// instance's (set_chase_leash(0)) still turns at its type's 80 m.
+namespace {
+struct SnipeResult {
+    double closest = 1e9;     // to the sniper
+    double furthest = 0;      // from its lair
+    bool bit = false;         // the sniper was hurt
+    bool home_whole = false;  // back home and healed, after the sniper left past the leash
+};
+
+SnipeResult snipe_a_dewback(double chase_leash) {
+    const Heightfield ground(401, 4.0, -800.0, -800.0, std::vector<float>(401 * 401, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 260};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    CreatureArchetype dewback;
+    dewback.id = "dewback";
+    dewback.name = "Wild Dewback";
+    dewback.template_path = "object/mobile/shared_dewback.iff";
+    dewback.behavior = CreatureBehavior::territorial;
+    dewback.health = 340;
+    dewback.walk_speed = 2.5;
+    dewback.run_speed = 6.2;
+    dewback.damage = 1;
+    dewback.aggro_radius = 16;
+    dewback.leash_radius = 80;  // (Tatooine's)
+    spawns.creatures.push_back(dewback);
+    spawns.lairs.push_back({"dewback", {0, 0, 0}, 6.0, 1, std::nullopt, false});
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{dewback.template_path, uint8_t(1)}});
+    pop.set_chase_leash(chase_leash);
+    pop.set_activity({.wake_radius = 0});  // (always awake: its own way home, not its lair's sleep)
+    pop.spawn_all();
+    ClientConfig acfg{.server = {1, 1}, .name = "Sniper", .loadout = scfg.loadout};
+    GameClient a(a_link, world, acfg);
+    double now = 0;
+    SnipeResult r;
+    uint32_t dew = 0;
+    Vec3 home;
+    double full_hp = 0;
+    double me_full = -1;
+    const auto run = [&](double secs, bool snipe) {
+        double next_shot = now;
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            a.update(now);
+            server.update(now);
+            pop.update(now);
+            if (dew == 0 || !a.spawned()) continue;
+            const auto info = server.npc_info(dew);
+            const MoveState* me = server.state_of(a.entity_id());
+            if (!info || !me) continue;
+            // (A sniper's shot, every 4 s: what the rifle would land.)
+            if (snipe && now >= next_shot) {
+                server.npc_melee(a.entity_id(), dew, 8, DamageType::laser);
+                next_shot = now + 4.0;
+            }
+            r.closest = std::min(r.closest, hdist(info->state.position, me->position));
+            r.furthest = std::max(r.furthest, hdist(info->state.position, {0, 0, 0}));
+            if (me_full < 0) me_full = server.health_of(a.entity_id());
+            if (server.health_of(a.entity_id()) < me_full - 0.5) r.bit = true;
+        }
+    };
+    run(0.5, false);
+    CHECK(a.spawned() && pop.mob_entities().size() == 1);
+    dew = pop.mob_entities().front();
+    home = server.npc_info(dew)->state.position;
+    full_hp = server.npc_info(dew)->max_health;
+    run(60.0, true);  // (260 m at 6.2 m/s: some 42 s)
+    // The sniper moves off, past its leash and out of sight (700 m): it gives
+    // them up and is home, whole.
+    MoveState far = *server.state_of(a.entity_id());
+    far.position = {0, 0, 700};
+    far.velocity = {};
+    server.set_state(a.entity_id(), far);
+    run(110.0, false);
+    const auto info = server.npc_info(dew);
+    r.home_whole = info && info->life == Life::alive && hdist(info->state.position, home) < 16.0 &&  // (grazing: 14 m)
+                   info->health >= full_hp - 0.5;
+    std::printf("sniped dewback (leash floor %.0f): closest %.1f m, furthest %.1f m from its lair, bit %d, home and whole %d "
+                "(%.1f m from home, %.0f/%.0f, life %d)\n",
+                chase_leash, r.closest, r.furthest, int(r.bit), int(r.home_whole), info ? hdist(info->state.position, home) : -1.0,
+                info ? info->health : -1.0, full_hp, info ? int(info->life) : -1);
+    return r;
+}
+}  // namespace
+
+void test_sniped_creature_chases_far() {
+    const SnipeResult open = snipe_a_dewback(open_world_chase_leash);
+    CHECK(open.closest < 6.0 && open.bit);             // ran the sniper down, 260 m out
+    CHECK(open.furthest > 250.0 && open.furthest < open_world_chase_leash + 10.0);
+    CHECK(open.home_whole);                             // past 400 m: home, healed
+    const SnipeResult instance = snipe_a_dewback(0);
+    CHECK(!instance.bit && instance.furthest < 90.0);  // its type's 80 m
+    CHECK(instance.home_whole);
+}
+
+// A creature that gets nowhere with whoever it's after (always 30 m behind
+// them, never hurt) gives up after chase_give_up_seconds and goes home,
+// well inside its leash, and is whole again there (bug report 299).
+void test_creature_gives_up_a_chase_it_cant_close() {
+    const Heightfield ground(401, 4.0, -800.0, -800.0, std::vector<float>(401 * 401, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 12};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    CreatureArchetype rat;
+    rat.id = "womp_rat";
+    rat.name = "Womp Rat";
+    rat.template_path = "object/mobile/shared_womp_rat.iff";
+    rat.behavior = CreatureBehavior::aggressive;
+    rat.health = 80;
+    rat.damage = 1;
+    rat.aggro_radius = 20;
+    rat.leash_radius = 30;
+    spawns.creatures.push_back(rat);
+    spawns.lairs.push_back({"womp_rat", {0, 0, 0}, 2.0, 1, std::nullopt, false});
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{rat.template_path, uint8_t(1)}});
+    pop.spawn_all();
+    ClientConfig acfg{.server = {1, 1}, .name = "Runner", .loadout = scfg.loadout};
+    GameClient a(a_link, world, acfg);
+    double now = 0;
+    double furthest = 0;
+    bool bit = false;
+    uint32_t mob = 0;
+    double me_full = 1e9;
+    const auto run = [&](double secs, bool keep_ahead) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            if (keep_ahead && mob != 0) {
+                if (const auto info = server.npc_info(mob)) {
+                    MoveState me = *server.state_of(a.entity_id());
+                    me.position = info->state.position + Vec3{0, 0, 30};
+                    me.position.y = 0;
+                    me.velocity = {};
+                    server.set_state(a.entity_id(), me);
+                }
+            }
+            a.update(now);
+            server.update(now);
+            pop.update(now);
+            if (mob != 0) {
+                furthest = std::max(furthest, hdist(server.npc_info(mob)->state.position, {0, 0, 0}));
+                if (a.spawned() && server.health_of(a.entity_id()) < me_full - 0.5) bit = true;
+            }
+        }
+    };
+    run(1.0, false);  // (12 m off: it's after them)
+    CHECK(a.spawned() && pop.mob_entities().size() == 1);
+    mob = pop.mob_entities().front();
+    me_full = server.health_of(a.entity_id());
+    const Vec3 home{0, 0, 0};
+    server.npc_melee(a.entity_id(), mob, 10, DamageType::laser);  // (hurt once, at the start)
+    run(chase_give_up_seconds + 3.0, true);
+    const double gave_up_at = hdist(server.npc_info(mob)->state.position, home);
+    run(80.0, false);  // (the runner stands where they are, 30 m on)
+    const auto info = server.npc_info(mob);
+    CHECK(furthest > 100.0 && furthest < open_world_chase_leash - 50.0);  // ran a long way, gave up short of its leash
+    CHECK(!bit);
+    CHECK(info && hdist(info->state.position, home) < 8.0 && info->health >= info->max_health - 0.5);
+    std::printf("chase given up: furthest %.1f m from its lair (%.1f m when it turned), home %.1f m, health %.0f/%.0f\n",
+                furthest, gave_up_at, hdist(info->state.position, home), info->health, info->max_health);
+}
+
+// An outlaw sniped from 250 m (bug report 299) comes out after the sniper,
+// past its 85 m LeashRadius, into its own gun's reach (hitting back, to
+// 120 m), where before it held at its leash's edge, out of range.
+void test_sniped_outlaw_chases_far() {
+    const Heightfield ground(401, 4.0, -800.0, -800.0, std::vector<float>(401 * 401, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 250};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    BanditArchetype barch;
+    barch.id = "thug";
+    barch.name = "Valarian Thug";
+    barch.template_path = "object/mobile/shared_dressed_tatooine_valarian_thug.iff";
+    barch.health = 400;
+    barch.skill = BotSkill::preset("easy");
+    barch.aggro_radius = 35;
+    barch.leash_radius = 85;
+    spawns.bandits.push_back(barch);
+    spawns.camps.push_back({"Camp", {0, 0, 0}, 6.0, {"thug"}});
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{barch.template_path, uint8_t(1)}});
+    pop.spawn_all();
+    ClientConfig acfg{.server = {1, 1}, .name = "Sniper", .loadout = scfg.loadout};
+    GameClient a(a_link, world, acfg);
+    double now = 0;
+    double furthest = 0;
+    bool hit = false;
+    uint32_t thug = 0;
+    double next_shot = 0.5;
+    double me_full = -1;
+    double closest = 1e9;
+    for (; now < 60.0; now += 1.0 / 60.0) {
+        a.update(now);
+        server.update(now);
+        pop.update(now);
+        if (thug == 0 && !pop.mob_entities().empty()) thug = pop.mob_entities().front();
+        if (thug == 0 || !a.spawned()) continue;
+        if (now >= next_shot) {
+            server.npc_melee(a.entity_id(), thug, 5, DamageType::laser);
+            next_shot = now + 4.0;
+        }
+        furthest = std::max(furthest, hdist(server.npc_info(thug)->state.position, {0, 0, 0}));
+        closest = std::min(closest, hdist(server.npc_info(thug)->state.position, server.state_of(a.entity_id())->position));
+        if (me_full < 0) me_full = server.health_of(a.entity_id());
+        if (server.health_of(a.entity_id()) < me_full - 0.5) hit = true;
+    }
+    // (Before: held at 85 + 15 m, 150 m short of the sniper.)
+    CHECK(furthest > 120.0 && furthest < open_world_chase_leash + 20.0);
+    CHECK(closest <= 125.0);  // in its gun's reach hitting back (to 120 m)
+    std::printf("sniped outlaw: out to %.1f m from its camp, %.1f m from the sniper at closest, sniper hit %d\n", furthest,
+                closest, int(hit));
+}
+
 int main() {
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
@@ -1846,5 +2083,8 @@ int main() {
     test_pack_pulls_from_range();
     test_pack_pull_capped();
     test_lone_creatures_and_aggro_on_approach();
+    test_sniped_creature_chases_far();
+    test_creature_gives_up_a_chase_it_cant_close();
+    test_sniped_outlaw_chases_far();
     return swbfo::test::finish("wildlife_test");
 }

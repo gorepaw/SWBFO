@@ -1759,6 +1759,9 @@ void Hub::add_people() {
         }
         population_ = std::make_unique<WorldPopulation>(server_, world_, streets_.get(), *config_.spawns,
                                                         server_.catalog(), look_map);
+        // (An instance's rooms keep its types' own leashes: bug report 299's
+        // longer chase is the open world's.)
+        if (config_.instance) population_->set_chase_leash(0);
         population_->spawn_all();
         {
             // The creatures a player city's quest may send hunters after (H12):
