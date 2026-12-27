@@ -2585,7 +2585,62 @@ void test_breadcrumbs_not_starts() {
             CHECK(false);
         }
     }
-    CHECK(crumbs >= 19);  // (the Legacy's 12, the themeparks' 7)
+    CHECK(crumbs >= 21);  // (the Legacy's 12, the themeparks' 7, Getting Started's 2 to Mendra)
+}
+
+// Admin report 317: Wings done at Vargan, and no fighter. The fighter is A
+// Ship of Your Own's, which Mendra gives, and nothing said so: Wings hands
+// on to a breadcrumb back to her (Vargan's comm), she offers the quest with
+// the four starters to choose from, and A Ship of Your Own hands on alike to
+// Shakedown Flight. Neither breadcrumb is offered once its quest is taken.
+void test_wings_leads_to_ship() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "starter" / "mos_eisley.ini");
+    const QuestDef* wings = book.find("gs_pilot");
+    const QuestDef* ship = book.find("gs_starfighter");
+    const QuestDef* shakedown = book.find("gs_shakedown_flight");
+    CHECK(wings != nullptr && ship != nullptr && shakedown != nullptr);
+    if (wings == nullptr || ship == nullptr || shakedown == nullptr) return;
+    CHECK(wings->steps.back().npc == "Wing Leader Vargan" && ship->giver == "Mendra");
+    CHECK(ship->reward.choices.size() == 4);
+    for (const std::string& chassis : ship->reward.choices) CHECK(chassis.starts_with("chassis_neutral_"));
+    const auto no_held = [](const std::string&) { return 0; };
+    struct Leg {
+        const QuestDef* before;
+        const QuestDef* after;
+    };
+    for (const Leg& leg : {Leg{wings, ship}, Leg{ship, shakedown}}) {
+        CHECK(leg.before->next.size() == 1);
+        if (leg.before->next.size() != 1) continue;
+        const QuestDef* crumb = book.find(leg.before->next[0]);
+        CHECK(crumb != nullptr);
+        if (crumb == nullptr) continue;
+        CHECK(crumb->line == "starter" && crumb->giver.empty() && crumb->steps.size() == 1);
+        CHECK(crumb->steps[0].kind == QuestStepKind::talk_to && crumb->steps[0].npc == leg.after->giver);
+        CHECK(crumb->steps[0].comm_from == "Wing Leader Vargan" && !crumb->steps[0].comm.empty());
+        CHECK(crumb->prerequisites == std::vector<std::string>{leg.before->id});
+        // Turned in: the breadcrumb is taken (a Getting Started pool of five
+        // with room), and the next quest isn't started for them.
+        std::vector<QuestProgress> journal = {{"gs_first_battle", 4, 0, true}, {"gs_pilot", 5, 0, true}};
+        if (leg.before == ship) journal.push_back({"gs_starfighter", 3, 0, true});
+        for (const char* busy : {"gs_mission_board", "gs_junk_and_credits", "gs_choosing_sides"}) {
+            journal.push_back({busy, 0, 0, false});  // (the reporter's: three under way)
+        }
+        CHECK(book.can_accept(*crumb, journal));
+        book.accept(journal, *crumb);
+        CHECK(std::none_of(journal.begin(), journal.end(),
+                           [&](const QuestProgress& q) { return q.id == leg.after->id; }));
+        // Dropped, Vargan offers it again.
+        CHECK(book.regiver(crumb->id) == "Wing Leader Vargan");
+        // Met: Mendra offers the quest, and once it's taken the breadcrumb is spent.
+        const QuestEffects met = book.on_talk(journal, leg.after->giver, no_held);
+        CHECK(met.completed == std::vector<std::string>{crumb->id});
+        const auto offers = book.offered_by(leg.after->giver, journal);
+        CHECK(std::any_of(offers.begin(), offers.end(), [&](const QuestDef* d) { return d->id == leg.after->id; }));
+        std::vector<QuestProgress> taken = {{leg.before->id, int(leg.before->steps.size()), 0, true},
+                                            {leg.after->id, 0, 0, false}};
+        CHECK(!book.open_to(*crumb, taken));
+    }
 }
 
 // Characters past a hand-off that wasn't there yet (report 296's: Darklighter
@@ -5239,6 +5294,7 @@ int main() {
     test_chain_regivers();
     test_legacy_no_gaps();
     test_breadcrumbs_not_starts();
+    test_wings_leads_to_ship();
     test_missed_hand_offs();
     test_server_ambush();
     test_server_turns();
