@@ -252,6 +252,29 @@ void test_collision() {
     CHECK(listed[0].soldiers && listed[0].ordnance && !listed[0].vehicles);
     CHECK(!listed[3].soldiers && !listed[3].ordnance && listed[3].vehicles);
     CHECK(!listed[15].soldiers && listed[15].ordnance && !listed[15].vehicles);
+    // VehicleCollisionOnly (Geonosis's rock clusters, and its crashed Techno
+    // Union ship with VehicleCollision CLEAR too): the crate, which has no
+    // flags, stops vehicles and nothing else, so shots and soldiers meet the
+    // mesh and the trunk only, not a box wider than the model.
+    OdfClass hull;
+    hull.properties = {{odf_hash("VehicleCollision"), "CLEAR"}, {odf_hash("VehicleCollisionOnly"), "p_crate"}};
+    CHECK(odf_property_name(odf_hash("VehicleCollisionOnly")) == "VehicleCollisionOnly");
+    const CollisionUse hull_use = collision_use(hull);
+    CHECK(hull_use.vehicles_only == std::vector<std::string>{"p_crate"});
+    const std::vector<CollisionTriangle> hulled = model_collision(library, "test_prop", hull_use);
+    CHECK(hulled.size() == 3 + 12 + 48);  // mesh, crate, trunk; the wall's vehicles were cleared
+    CHECK(hulled[0].soldiers && hulled[0].ordnance && !hulled[0].vehicles);
+    for (size_t i = 3; i < 15; ++i) {
+        CHECK(!hulled[i].soldiers && !hulled[i].ordnance && hulled[i].vehicles);
+    }
+    CHECK(hulled[15].soldiers && hulled[15].ordnance && !hulled[15].vehicles);
+    OdfClass rocks;
+    rocks.properties = {{odf_hash("VehicleCollisionOnly"), "p_crate"}};
+    const std::vector<CollisionTriangle> rock = model_collision(library, "test_crate", collision_use(rocks));
+    CHECK(rock.size() == 12 + 12);
+    for (const CollisionTriangle& t : rock) {
+        CHECK(!t.soldiers && !t.ordnance && t.vehicles);
+    }
     // Without a mesh, the crate stops everything: 1 m up from the root; the
     // ramp ("p_v-": Geonosis's hangar's kind of name) stops vehicles only.
     const std::vector<CollisionTriangle> alone = model_collision(library, "test_crate");

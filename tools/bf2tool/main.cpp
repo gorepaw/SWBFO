@@ -2709,7 +2709,8 @@ int cmd_export_map(const std::vector<std::string>& args) {
                     // ordnance and vehicles meet.
                     const CollisionUse use = collision_use(resolved);
                     std::string key = lowercase(*geometry);
-                    for (const auto& names : {use.soldiers, use.ordnance, use.vehicles}) {
+                    for (const auto& names : {use.soldiers, use.ordnance, use.vehicles,
+                                              std::optional(use.vehicles_only)}) {
                         key += '|';
                         for (const std::string& name : names.value_or(std::vector<std::string>{"*"})) {
                             key += name + ',';

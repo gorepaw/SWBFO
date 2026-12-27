@@ -194,6 +194,9 @@ CollisionUse collision_use(const OdfClass& resolved) {
     collect("SoldierCollision", use.soldiers);
     collect("OrdnanceCollision", use.ordnance);
     collect("VehicleCollision", use.vehicles);
+    std::optional<std::vector<std::string>> only;
+    collect("VehicleCollisionOnly", only);
+    use.vehicles_only = only.value_or(std::vector<std::string>{});
     return use;
 }
 
@@ -211,9 +214,14 @@ std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std:
         if (names) return listed(names, "collisionmesh");
         return !read || !read->mask || (*read->mask & bits) != 0;
     };
-    const bool mesh_soldiers = meets(use.soldiers, collision_mask_soldier);
-    const bool mesh_ordnance = meets(use.ordnance, collision_mask_ordnance);
-    const bool mesh_vehicles = meets(use.vehicles, collision_mask_vehicle | collision_mask_flyer);
+    // VehicleCollisionOnly: vehicles and nothing else.
+    const auto vehicles_only = [&](const std::string& name) {
+        return std::find(use.vehicles_only.begin(), use.vehicles_only.end(), name) != use.vehicles_only.end();
+    };
+    const bool mesh_only = vehicles_only("collisionmesh");
+    const bool mesh_soldiers = !mesh_only && meets(use.soldiers, collision_mask_soldier);
+    const bool mesh_ordnance = !mesh_only && meets(use.ordnance, collision_mask_ordnance);
+    const bool mesh_vehicles = mesh_only || meets(use.vehicles, collision_mask_vehicle | collision_mask_flyer);
     if (read && (mesh_soldiers || mesh_ordnance || mesh_vehicles)) {
         const CollisionMesh& mesh = *read;
         const Transform bone = skeleton.model_transform(mesh.bone);
@@ -225,9 +233,10 @@ std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std:
     if (const UcfbNode* prim = library.collision_primitives(model)) {
         for (const CollisionPrimitive& primitive : read_collision_primitives(*prim).primitives) {
             const std::string name = lowercase(primitive.name);
-            const bool soldiers = use.soldiers ? listed(use.soldiers, name) : primitive.stops('s');
-            const bool ordnance = use.ordnance ? listed(use.ordnance, name) : primitive.stops('o');
-            const bool vehicles = use.vehicles ? listed(use.vehicles, name) : primitive.stops('v');
+            const bool only = vehicles_only(name);
+            const bool soldiers = !only && (use.soldiers ? listed(use.soldiers, name) : primitive.stops('s'));
+            const bool ordnance = !only && (use.ordnance ? listed(use.ordnance, name) : primitive.stops('o'));
+            const bool vehicles = only || (use.vehicles ? listed(use.vehicles, name) : primitive.stops('v'));
             if (!soldiers && !ordnance && !vehicles) {
                 continue;
             }

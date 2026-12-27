@@ -126,8 +126,13 @@ struct CollisionTriangle {
 // Naboo's buildings list their boxes for vehicles only, and the mesh for
 // soldiers and ordnance: floors inside the boxes are walked on. A capital
 // ship's hangar shield is VehicleCollision CLEAR: starfighters fly through.
+// VehicleCollisionOnly names primitives (or the mesh) that stop vehicles and
+// nothing else, whatever the other lists or their flags say: Geonosis's
+// rock clusters' and crashed Techno Union ship's coarse "p_vehicle" boxes,
+// which stopped shots and soldiers well outside the drawn rock and hull.
 struct CollisionUse {
     std::optional<std::vector<std::string>> soldiers, ordnance, vehicles;
+    std::vector<std::string> vehicles_only;
 };
 CollisionUse collision_use(const OdfClass& resolved);
 std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std::string_view model,

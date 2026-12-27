@@ -58,7 +58,7 @@ constexpr std::array known_names = {
     "UnitType", "GeometryLowRes", "HealthType", "DropItemClass", "DropItemProbability", "NextDropItem",
     "HurtSound", "DeathSound", "ChunkSound", "FoleyFXGroup", "VOSound", "PointsToUnlock", "IconTexture",
     "SoldierCollision", "OrdnanceCollision", "VehicleCollision", "BuildingCollision", "TargetableCollision",
-    "TerrainCollision", "FlyerCollision",
+    "TerrainCollision", "FlyerCollision", "VehicleCollisionOnly",
     // powerups (powerupitem, powerupstation)
     "SoldierHealth", "SoldierAmmo", "SoldierEnergy", "PowerupDelay", "PowerupSound", "Lighting", "Friction",
     "BuffOffenseTimer", "BuffOffenseMult", "BuffDefenseTimer", "BuffDefenseMult", "IdleRotateSpeed", "IdleWaitTime",
