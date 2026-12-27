@@ -126,6 +126,8 @@ var _pick_scroll := 0
 var _slot_enhancements: Array = []    # item_id (int) per enhancement slot (refitting: a fitted module's id, a String)
 var _exp_quality_pct := 0  # Experimentation Focus: better grade odds for up to 10x the materials
 var _sch_scroll := 0
+var _slot_scroll := 0       # the first of the recipe's rows shown (material and module slots)
+var _recipe_rect := Rect2() # the recipe column as painted: the wheel over it scrolls its rows
 var _group := ""  # the schematics' group shown ("" every group)
 var _mark := -1   # the Mk chosen (-1: the highest the crafter may make)
 var _dye_item := 0
@@ -442,6 +444,7 @@ func _select_schematic(id: String) -> void:
 	_refit = 0
 	var sch := _current_schematic()
 	var slots: Array = sch.get("slots", [])
+	_slot_scroll = 0
 	_slot_resources.resize(slots.size())
 	for i in slots.size():
 		_slot_resources[i] = ""
@@ -721,6 +724,7 @@ func _paint_workbench(rect: Rect2) -> void:
 	# Center column: 1-step slots + enhancements + auto-fill
 	var center := Rect2(left.end.x + 12 * u, y, 300 * u, col_h)
 	draw_rect(center, ui(Color(0.04, 0.06, 0.09, 0.65)))
+	_recipe_rect = center
 	var sch := _current_schematic()
 	if sch.is_empty():
 		return
@@ -764,62 +768,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		button(Rect2(cx + 212 * u, cy, 64 * u, 22 * u), "Cheapest", "fill:cheapest")
 		cy += 30 * u
 
-	for i in slots.size():
-		var sl: Dictionary = slots[i]
-		var rid := str(_slot_resources[i]) if i < _slot_resources.size() else ""
-		var r: Dictionary = _res_by_id.get(rid, {})
-		var have := _vault_amount(rid) if rid != "" else 0
-		var need := _slot_need(sch, int(sl.get("amount", 1)), mark)
-		var sr := Rect2(cx, cy, center.size.x - 24 * u, (28 if droid else 42) * u)
-		frame(sr, "border_3_pieces", ACCENT if _picking == i else Color(1, 1, 1, 0.85))
-		region(sr, "cslot:%d" % i)
-		var pick_hot := _picking == i or _hover == "cslot:%d" % i
-		if droid:
-			var dlabel := "%s %d: %s" % [str(sl.get("category_label", "")), need,
-					"%s (%d)" % [str(r.get("name", rid)), have] if rid != "" else "choose"]
-			while dlabel.length() > 8 and art.text_width("gamefont_tiny", dlabel, u) > sr.size.x - 16 * u:
-				dlabel = dlabel.left(dlabel.length() - 4) + "..."
-			text("gamefont_tiny", dlabel, sr.position + Vector2(8, 7) * u, "Left",
-					ACCENT if pick_hot else (GOOD if have >= need else (BAD if rid != "" else WARN)))
-			cy += 32 * u
-			continue
-		text("gamefont_tiny", "%s (%d needed)" % [str(sl.get("category_label", "")), need],
-				sr.position + Vector2(8, 4) * u, "Left", DIM)
-		text("gamefont_tiny", "Change" if rid != "" else "Choose", sr.end - Vector2(8, 38) * u, "Right",
-				ACCENT if pick_hot else DIM)
-		var rlabel := "%s (%d in vault)" % [str(r.get("name", rid)), have] if rid != "" else "Click to choose material"
-		text("gamefont_tiny", rlabel, sr.position + Vector2(8, 21) * u, "Left",
-				GOOD if have >= need else (BAD if rid != "" else WARN))
-		cy += 48 * u
-
-	var enh_n := _slot_enhancements.size()
-	if enh_n > 0:
-		cy += 4 * u
-		var bays_label := "Optional Enhancement Slots (%d):" % enh_n
-		if droid:
-			var chassis: Dictionary = (book.get("companions", {}) as Dictionary).get(str(sch["droid"]), {})
-			bays_label = "%s droid: its primary function (enhancements go in from the datapad)" % \
-					str(chassis.get("role", "")).capitalize()
-		text("gamefont_tiny", bays_label, Vector2(cx, cy), "Left", ACCENT)
-		cy += 18 * u
-		# (A droid with more bays than fit: the slots shrink to fit the column.)
-		var slot_h := minf(34.0 * u, (center.end.y - cy - 4 * u) / enh_n - 6 * u)
-		for ei in enh_n:
-			var entry := _slot_entry(_slot_enhancements[ei])
-			var er := Rect2(cx, cy, center.size.x - 24 * u, slot_h)
-			frame(er, "border_3_pieces", Color(0.7, 0.85, 1.0, 0.7))
-			region(er, "eslot:%d" % ei)
-			var elabel := ("Empty bay (click to fit a primary function)" if droid else "Empty module slot (click to attach)") \
-					if entry.is_empty() else str(entry[0])
-			var edesc := "" if entry.is_empty() or slot_h < 30 * u else str(entry[1])
-			text("gamefont_tiny", elabel, er.position + Vector2(8, 3 if edesc != "" else 10) * u, "Left",
-					DIM if entry.is_empty() else TEXT)
-			if edesc != "":
-				var shown := edesc
-				while shown.length() > 8 and art.text_width("gamefont_tiny", shown, u * 0.8) > er.size.x - 16 * u:
-					shown = shown.left(shown.length() - 4) + "..."
-				text("gamefont_tiny", shown, er.position + Vector2(8, 18) * u, "Left", DIM, 0.8)
-			cy += slot_h + 6 * u
+	_paint_recipe_rows(Rect2(cx, cy, center.end.x - cx - 12 * u, center.end.y - cy - 4 * u), sch, slots, mark, droid)
 
 	# Right column: Stat weights, Experimentation odds, Presets & Craft
 	var right := Rect2(center.end.x + 12 * u, y, rect.end.x - center.end.x - 12 * u, col_h)
@@ -993,6 +942,93 @@ static func _match(sch: Dictionary, r: Dictionary) -> float:
 		total += float(stats.get(str(w.get("stat", "")), 0)) * float(w.get("weight", 0.0))
 		wsum += float(w.get("weight", 0.0))
 	return clampf((total / wsum if wsum > 0.0 else float(stats.get("quality", 0))) / 1000.0, 0.0, 1.0)
+
+
+# The recipe's rows in `area`: a row per material slot, then the module slots
+# under their heading. What doesn't fit scrolls (whole rows; the wheel over
+# the column, or the scroll bar).
+func _paint_recipe_rows(area: Rect2, sch: Dictionary, slots: Array, mark: int, droid: bool) -> void:
+	var heights: Array[float] = []
+	for i in slots.size():
+		heights.append((32.0 if droid else 48.0) * u)
+	var enh_n := _slot_enhancements.size()
+	if enh_n > 0:
+		heights.append(22.0 * u)  # (the module slots' heading)
+		for ei in enh_n:
+			heights.append(40.0 * u)
+	# The last first row: from it, everything under fits (each row's last 4-6
+	# units are its gap, which may hang over).
+	var last := heights.size()
+	var used := -6.0 * u
+	while last > 0 and used + heights[last - 1] <= area.size.y:
+		last -= 1
+		used += heights[last]
+	last = mini(last, maxi(0, heights.size() - 1))
+	_slot_scroll = clampi(_slot_scroll, 0, last)
+	var wide := area.size.x
+	if last > 0:
+		wide -= 10.0 * u
+		scrollbar(Rect2(area.end.x - 2 * u, area.position.y, 7 * u, area.size.y), "_slot_scroll",
+				heights.size() - last, heights.size())
+	var cy := area.position.y
+	for row in range(_slot_scroll, heights.size()):
+		if cy + heights[row] - 6 * u > area.end.y:
+			break
+		var at := Vector2(area.position.x, cy)
+		cy += heights[row]
+		if row < slots.size():
+			_paint_slot_row(at, wide, sch, slots[row], row, mark, droid)
+		elif row == slots.size():
+			var bays_label := "Optional Enhancement Slots (%d):" % enh_n
+			if droid:
+				var chassis: Dictionary = (book.get("companions", {}) as Dictionary).get(str(sch["droid"]), {})
+				bays_label = "%s droid: its primary function (enhancements go in from the datapad)" % \
+						str(chassis.get("role", "")).capitalize()
+			text("gamefont_tiny", fit_text("gamefont_tiny", bays_label, wide), at + Vector2(0, 4) * u, "Left", ACCENT)
+		else:
+			_paint_module_row(Rect2(at, Vector2(wide, 34 * u)), row - slots.size() - 1, droid)
+
+
+func _paint_slot_row(at: Vector2, wide: float, sch: Dictionary, sl: Dictionary, i: int, mark: int, droid: bool) -> void:
+	var rid := str(_slot_resources[i]) if i < _slot_resources.size() else ""
+	var r: Dictionary = _res_by_id.get(rid, {})
+	var have := _vault_amount(rid) if rid != "" else 0
+	var need := _slot_need(sch, int(sl.get("amount", 1)), mark)
+	var sr := Rect2(at, Vector2(wide, (28 if droid else 42) * u))
+	frame(sr, "border_3_pieces", ACCENT if _picking == i else Color(1, 1, 1, 0.85))
+	region(sr, "cslot:%d" % i)
+	var pick_hot := _picking == i or _hover == "cslot:%d" % i
+	if droid:
+		var dlabel := "%s %d: %s" % [str(sl.get("category_label", "")), need,
+				"%s (%d)" % [str(r.get("name", rid)), have] if rid != "" else "choose"]
+		while dlabel.length() > 8 and art.text_width("gamefont_tiny", dlabel, u) > sr.size.x - 16 * u:
+			dlabel = dlabel.left(dlabel.length() - 4) + "..."
+		text("gamefont_tiny", dlabel, sr.position + Vector2(8, 7) * u, "Left",
+				ACCENT if pick_hot else (GOOD if have >= need else (BAD if rid != "" else WARN)))
+		return
+	text("gamefont_tiny", "%s (%d needed)" % [str(sl.get("category_label", "")), need],
+			sr.position + Vector2(8, 4) * u, "Left", DIM)
+	text("gamefont_tiny", "Change" if rid != "" else "Choose", sr.end - Vector2(8, 38) * u, "Right",
+			ACCENT if pick_hot else DIM)
+	var rlabel := "%s (%d in vault)" % [str(r.get("name", rid)), have] if rid != "" else "Click to choose material"
+	text("gamefont_tiny", rlabel, sr.position + Vector2(8, 21) * u, "Left",
+			GOOD if have >= need else (BAD if rid != "" else WARN))
+
+
+func _paint_module_row(er: Rect2, ei: int, droid: bool) -> void:
+	var entry := _slot_entry(_slot_enhancements[ei])
+	frame(er, "border_3_pieces", Color(0.7, 0.85, 1.0, 0.7))
+	region(er, "eslot:%d" % ei)
+	var elabel := ("Empty bay (click to fit a primary function)" if droid else "Empty module slot (click to attach)") \
+			if entry.is_empty() else str(entry[0])
+	var edesc := "" if entry.is_empty() else str(entry[1])
+	text("gamefont_tiny", elabel, er.position + Vector2(8, 3 if edesc != "" else 10) * u, "Left",
+			DIM if entry.is_empty() else TEXT)
+	if edesc != "":
+		var shown := edesc
+		while shown.length() > 8 and art.text_width("gamefont_tiny", shown, u * 0.8) > er.size.x - 16 * u:
+			shown = shown.left(shown.length() - 4) + "..."
+		text("gamefont_tiny", shown, er.position + Vector2(8, 18) * u, "Left", DIM, 0.8)
 
 
 # The material picker: a slot clicked lists what the vault holds of its
@@ -1528,6 +1564,8 @@ func _gui_input(event: InputEvent) -> void:
 			"workbench":
 				if _picking >= 0:
 					_pick_scroll = maxi(0, _pick_scroll + step)
+				elif _recipe_rect.has_point((event as InputEventMouseButton).position):
+					_slot_scroll = maxi(0, _slot_scroll + step)
 				else:
 					_sch_scroll = maxi(0, _sch_scroll + step)
 			"vault":
