@@ -58,6 +58,7 @@ static func load_lit(path: String) -> Node3D:
 		building.set_meta(OPEN_ROOMS, open_rooms)
 		building.set_meta(ROOM_EXITS, exits)
 		building.set_meta(INNER_DOORWAYS, _inner_doorways(layout))
+		_keep_portals(building, layout)
 		if not beyond.is_empty():
 			building.set_meta(BEYOND, beyond)
 		var all := rooms[0]
@@ -81,6 +82,9 @@ const INNER_DOORWAYS := "swg_inner_doorways"  # its doorways between rooms ([{bo
 # camera's in one of its rooms: the guild theaters' backstage floor hung in
 # the street past their back wall (bug report 228).
 const BEYOND := "swg_beyond"
+const PORTALS := "swg_portals"  # its portals' outlines (PackedVector3Array each, its space)
+const CELL_PORTALS := "swg_cell_portals"  # by cell (0: the outside), its portals: [[portal, target cell], ...]
+const PIVOT_REACH := 30.0  # m: a camera farther than this from its pivot isn't walked to (_room_along)
 const DOORWAY_DEPTH := 2.0  # m either side of an inner doorway's portal that its passage reaches
 const DOORWAY_INSET := 0.02  # m in from its portal's edges (a jamb on the edge stays whole)
 const DOORWAY_ACROSS := 0.75  # a face across a doorway: |cos| of its normal to the portal's, at least
@@ -129,6 +133,74 @@ static func _inner_doorways(layout: Dictionary) -> Array:
 				planes.append(Plane(side, side.dot(a) - DOORWAY_INSET))
 			out.append({"box": box, "planes": planes, "normal": normal})
 	return out
+
+
+# Keeps the layout's portals (their outlines, the building's space) and which
+# cell each leads to from each cell, for _room_along.
+static func _keep_portals(building: Node3D, layout: Dictionary) -> void:
+	var outlines: Array[PackedVector3Array] = []
+	for portal: Array in layout.get("portals", []):
+		var outline := PackedVector3Array()
+		for v: Array in portal:
+			outline.append(vec3(v))
+		outlines.append(outline)
+	var links: Array = []
+	for cell: Dictionary in layout.get("cells", []):
+		var own: Array = []
+		for portal: Dictionary in cell.get("portals", []):
+			var index := int(portal.get("portal", -1))
+			if index >= 0 and index < outlines.size() and outlines[index].size() >= 3:
+				own.append([index, int(portal.get("target_cell", -1))])
+		links.append(own)
+	building.set_meta(PORTALS, outlines)
+	building.set_meta(CELL_PORTALS, links)
+
+
+# The room (ROOMS' index) a camera at `to` is in, followed from the room its
+# pivot's in (`room`, at `from`; both in the building's space) through the
+# portals the line between them crosses, as Galaxies follows its camera from
+# cell to cell; -1 if the line goes out a doorway to the street. Through a
+# wall, with no portal, it's still in the room it was in. A rider's camera has
+# no boom (vehicles keep their framing: aim feel locked), so behind a mount it
+# stood in the starport's walls 7 m back, in none of its rooms, and the
+# outside's shell was drawn whole: its sandstone wall across the lobby stood
+# through the floor beside the ticket terminals (admin reports 319, 320).
+static func _room_along(building: Node3D, room: int, from: Vector3, to: Vector3) -> int:
+	var outlines: Array = building.get_meta(PORTALS, [])
+	var links: Array = building.get_meta(CELL_PORTALS, [])
+	var length := from.distance_to(to)
+	if length < 1e-4:
+		return room
+	var cell := room + 1
+	var done := 0.0  # how far along the line it's been followed (m)
+	var last := -1  # the portal just crossed
+	for _step in 32:
+		if cell < 0 or cell >= links.size():
+			return -1
+		var next := -1
+		var nearest := INF
+		var crossed := -1
+		for link: Array in links[cell]:
+			var index: int = link[0]
+			if index == last:
+				continue
+			var outline: PackedVector3Array = outlines[index]
+			for k in range(1, outline.size() - 1):
+				var hit: Variant = Geometry3D.segment_intersects_triangle(from, to, outline[0], outline[k], outline[k + 1])
+				if hit == null:
+					continue
+				var along := from.distance_to(hit as Vector3)
+				if along > done + 1e-4 and along < nearest:
+					nearest = along
+					next = int(link[1])
+					crossed = index
+				break
+		if next < 0:
+			break
+		cell = next
+		done = nearest
+		last = crossed
+	return cell - 1 if cell > 0 else -1
 
 
 # The doorways (of `doorways`: _inner_doorways) a triangle (building space)
@@ -378,13 +450,21 @@ static func with_rooms(parent: Node) -> Array[Node3D]:
 # report 91).
 # What of its rooms reaches out past its outside (BEYOND) is drawn only while
 # the camera's in one of them.
+# A camera in none of a building's rooms (in a wall, over a gap in the
+# floors) while its pivot (`pivot`: the head or the ridden mount it looks out
+# from) is in one is in the room the line out to it reaches (_room_along).
 # Returns whether the camera's in a room (Lighting: no weather in its air).
-static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> bool:
+static func update_exteriors(buildings: Array[Node3D], camera: Vector3, pivot := Vector3.INF) -> bool:
 	var in_any := false
 	for building in buildings:
 		if not is_instance_valid(building):
 			continue
 		var room := room_at(building, camera)
+		if room < 0 and pivot.is_finite() and pivot.distance_to(camera) <= PIVOT_REACH:
+			var start := room_at(building, pivot)
+			if start >= 0:
+				var to_local := building.global_transform.affine_inverse()
+				room = _room_along(building, start, to_local * pivot, to_local * camera)
 		var inside := room >= 0
 		var open: Array = building.get_meta(OPEN_ROOMS, [])
 		var sees_out := inside and room < open.size() and bool(open[room])

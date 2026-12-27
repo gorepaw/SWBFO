@@ -205,6 +205,71 @@ func _theater_backstage() -> void:
 	_check(not past.visible, "back in the street: hidden again")
 
 
+# Riding a mount in the starport's lobby (foyer4), by the ticket terminals:
+# the rider's camera has no boom (vehicles keep their framing), so 7 m back
+# toward the front door it stood in the wall between the lobby and the
+# foyer, in none of the rooms, and the outside's shell was drawn whole. Its
+# sandstone wall across the lobby (z 62, 28 m wide) stood through the floor
+# beside the terminals; turned a little, the camera was back in the lobby and
+# it was gone (admin reports 319: "boulder still there at this angle", and
+# 320: "not at this one"). With its pivot, the camera's in the room the line
+# out to it reaches: the lobby, through no portal. Out the front door, the
+# line crosses the doorway to the street: outside.
+func _starport_rider_camera() -> void:
+	var building := SwgBuilding.load_lit(STARPORT)
+	_check(building != null, "the starport loads (rider)")
+	if building == null:
+		return
+	root.add_child(building)
+	var exterior := building.get_node(building.get_meta(SwgBuilding.EXTERIOR)) as MeshInstance3D
+	var rooms: Array = building.get_meta(SwgBuilding.ROOMS)
+	var floors: Array = building.get_meta(SwgBuilding.FLOORS)
+	var list: Array[Node3D] = [building]
+	const LOBBY := 3  # foyer4
+	var feet := Vector3(-1.74, 0.8, 65.23)  # the reports' spot (Galaxies 3553.7 -4800.6), in the starport's space
+	var pivot := feet + Vector3(0, 2.0, 0)
+	_check(SwgBuilding.room_at(building, pivot) == LOBBY, "the rider's in the lobby (room %d)" % SwgBuilding.room_at(building, pivot))
+	var to_building := SwgBuilding._in_building(building, exterior)
+	var walled := 0
+	for deg: int in [0, 15, 30, 330, 345]:
+		var a := deg_to_rad(float(deg))
+		var camera := feet + Vector3(sin(a) * 6.6, 2.2, cos(a) * 6.6)  # 6.9 m from the feet
+		var was := SwgBuilding.room_at(building, camera)
+		if was < 0:
+			walled += 1
+		SwgBuilding.update_exteriors(list, camera)
+		var before := exterior.visible
+		SwgBuilding.update_exteriors(list, camera, pivot)
+		_check(not exterior.visible, "camera %d deg behind (room_at %d, shell drawn without its pivot: %s): the lobby's, shell hidden"
+				% [deg, was, before])
+	_check(walled >= 3, "the reports' camera spots are in none of the rooms (%d of 5)" % walled)
+	# The shell's wall across the lobby is what showed.
+	var across := 0.0
+	var whole := building.get_meta(SwgBuilding.SHELL) as Mesh
+	var faces := whole.get_faces()
+	for i in range(0, faces.size() - 2, 3):
+		var p0 := to_building * faces[i]
+		var p1 := to_building * faces[i + 1]
+		var p2 := to_building * faces[i + 2]
+		var n := (p1 - p0).cross(p2 - p0)
+		var middle := (p0 + p1 + p2) / 3.0
+		if absf(n.normalized().y) < 0.8 and (rooms[LOBBY] as AABB).has_point(middle) \
+				and SwgBuilding._over_floor(floors[LOBBY], middle):
+			across += n.length() * 0.5
+	_check(across > 100.0, "the shell has walls over the lobby's floor (%.0f m2): hidden from it" % across)
+	# Out the front door: from the foyer by the door to a camera in the street.
+	var by_door := Vector3(0, 2.3, 76.0)
+	var street := Vector3(0, 3.0, 85.0)
+	_check(SwgBuilding.room_at(building, by_door) == 0 and SwgBuilding.room_at(building, street) < 0,
+			"by the front door in the foyer, the camera out in the street")
+	_check(SwgBuilding._room_along(building, 0, by_door, street) == -1, "the line out crosses the front door: outside")
+	SwgBuilding.update_exteriors(list, street, by_door)
+	_check(exterior.visible and exterior.mesh == whole, "from the street: the shell drawn whole")
+	SwgBuilding.update_exteriors(list, pivot, pivot)
+	_check(not exterior.visible, "the camera back in the lobby: hidden")
+	building.queue_free()
+
+
 func _process(_delta: float) -> bool:
 	var building := SwgBuilding.load_lit(FILE)
 	root.add_child(building)
@@ -289,5 +354,6 @@ func _process(_delta: float) -> bool:
 	_cantina_arch()
 	_despot_front_door()
 	_theater_backstage()
+	_starport_rider_camera()
 	quit(1 if _failures > 0 else 0)
 	return true

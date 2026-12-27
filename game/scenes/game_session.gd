@@ -161,6 +161,11 @@ var _weather := Weather.new()
 var _camera_yaw := 0.0
 var _camera_distance := CAMERA_DISTANCE  # (the boom let out this frame, in CAMERA_DISTANCE's terms)
 var _boom_fraction := 1.0                # the third-person boom's let-out share (CameraBoom.follow)
+# What the camera looks out from this frame (_update_camera: the head, a
+# ridden mount's pivot, the eyes); INF when it's placed otherwise. A camera in
+# a building's wall is in the room its pivot's line out reaches (admin reports
+# 319, 320: SwgBuilding.update_exteriors).
+var _view_pivot := Vector3.INF
 var _first_person := false
 var _ride_vehicle := -1          # the vehicle we're on (-1: none), to see getting on and off
 var _view_from_eyes := false     # the camera at our eyes this frame (_update_camera): our own name tag hidden
@@ -729,6 +734,7 @@ func step_frame(delta: float) -> void:
 		Bf2Map.update_damage_effects(get_tree(), game.get("destructibles", PackedFloat32Array()), _effects)
 		Bf2Map.update_chunks(delta, _client.raycast)
 		_show_destroyed(Bf2Map.update_destructibles(get_tree(), game.get("destructibles", PackedFloat32Array())))
+		_view_pivot = Vector3.INF
 		if own["life"] == "waiting" and (not game.is_empty() or _battle_ui.is_choosing_spawn(_client)):
 			_choose_spawn(game, own)  # (a city battle's too: bug report 48)
 		else:
@@ -755,7 +761,7 @@ func step_frame(delta: float) -> void:
 					people.append(remote["position"])
 			SwgCity.update_doors(_near_doors, people, delta)
 		_indoors = not _near_rooms.is_empty() \
-				and SwgBuilding.update_exteriors(_near_rooms, _camera.global_position)
+				and SwgBuilding.update_exteriors(_near_rooms, _camera.global_position, _view_pivot)
 		_room_wait -= delta
 		if _room_wait <= 0.0:
 			_room_wait = ROOM_REFRESH
@@ -4536,6 +4542,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 			if seat > 0 and seat - 1 < seats.size():
 				eye = (seats[seat - 1] as Dictionary).get("eye", eye)
 			_camera.global_position = node.global_transform * eye
+			_view_pivot = _camera.global_position
 			if str(cls.get("kind", "")) == "flyer" and seat == 0:
 				_camera.global_basis = node.global_basis * Basis(Vector3.UP, PI)  # (its model's +z is ahead)
 			else:
@@ -4565,6 +4572,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		if not bool(_battlefield.get("is_space", false)):
 			at.y = _camera_lift(at, pivot, 0.5)
 		_camera.global_position = at
+		_view_pivot = pivot
 		_camera.look_at(pivot + look * Vector3(0, 0, -10), Vector3.UP)
 		return
 	var scoped := _update_zoom(delta)
@@ -4587,6 +4595,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		_crouch_view = 0.0
 		var look := _camera_basis()
 		_camera.global_position = soldier.view_point(look)  # (at the eyes: bug report 268)
+		_view_pivot = _camera.global_position
 		_camera.global_basis = look
 		if scoped:
 			soldier.model.visible = false
@@ -4600,6 +4609,7 @@ func _update_camera(target: Vector3, delta: float) -> void:
 	var pivot := _camera_pivot(target)
 	var position := _boom_position(pivot, basis, delta)
 	_camera.global_position = position
+	_view_pivot = pivot
 	_camera.look_at(pivot + basis * Vector3(CAMERA_SHOULDER, 0, -10), Vector3.UP)
 	# Pulled in to the head (a wall at our back): our body hidden, not the
 	# back of our head filling the view. (_pose shows it again each frame.)
