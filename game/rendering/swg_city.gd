@@ -34,16 +34,22 @@ static func has_city(prefix: String) -> bool:
 # `outdoors_only` none of what's inside buildings (a backdrop's). With
 # `placed_at`, every object is moved by it (a player structure's export,
 # around its own origin: rendering/structures_view.gd), and with a `tag`
-# each carries it as its STRUCTURE meta.
+# each carries it as its STRUCTURE meta. With `loaded` (load_objects'
+# answer for the same prefix, camera_collision, center, radius and
+# outdoors_only), its file and models aren't read again here, and its
+# models are left to the caller to free (free_loaded).
 static func add_objects(parent: Node, prefix: String, camera_collision := false, center := Vector2.ZERO,
-		radius := -1.0, outdoors_only := false, placed_at := Transform3D.IDENTITY, tag := "") -> int:
+		radius := -1.0, outdoors_only := false, placed_at := Transform3D.IDENTITY, tag := "",
+		loaded := {}) -> int:
 	var path := prefix + ".objects.json"
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var parsed: Variant = loaded["parsed"] if loaded.has("parsed") \
+			else JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not parsed is Dictionary:
 		printerr("cannot read ", path)
 		return 0
 	var dir := prefix.replace("\\", "/").get_base_dir()
-	var models := {}  # file -> loaded scene (null if it failed)
+	var given: Dictionary = loaded.get("models", {})
+	var models := given.duplicate()  # file -> loaded scene (null if it failed)
 	var cells := {}   # a building's file -> its cells (from its sidecar), for furniture's lights
 	var placed: Array[Node3D] = []  # by the objects' index; null where one wasn't
 	var count := 0
@@ -54,29 +60,11 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 	var shuttles: Array[Vector3] = []  # where the snapshot already has a shuttle
 	for object: Dictionary in parsed["objects"]:
 		placed.append(null)
-		if radius > 0.0:
-			var at: Array = object["position"]
-			if Vector2(float(at[0]), float(at[2])).distance_to(center) > radius:
-				continue
-		if outdoors_only and int(object.get("inside", -1)) >= 0:
+		if not _wanted(object, center, radius, outdoors_only):
 			continue
 		var model: String = object.get("model", "")
 		if not models.has(model):
-			var file := dir.path_join(model)
-			if object.get("particles", false):
-				models[model] = SwgParticles.load_effect(file)
-			elif object.get("building", false):
-				models[model] = SwgBuilding.load_lit(file)
-			else:
-				models[model] = _load_model(file)
-			if models[model] != null and object.get("creature", false):
-				SwgColors.apply(models[model], SwgColors.load_colors(file), 0)
-			if camera_collision and models[model] != null and object.get("building", false):
-				SwgBuilding.add_camera_collision(models[model])
-			if models[model] != null:
-				_set_draw_distance(models[model], _draw_distance(object))
-				if object.get("building", false):
-					_mark_rooms(models[model])
+			models[model] = _load_object_model(dir, object, camera_collision)
 		if models[model] == null:
 			continue
 		var node := (models[model] as Node3D).duplicate() as Node3D
@@ -137,11 +125,74 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 	count += _land_shuttles(parent, dir, pads, shuttles)
 	parent.set_meta(FOOTPRINTS, footprints)
 	parent.set_meta(PROPS, props)
-	for template: Variant in models.values():
-		if template != null:
-			(template as Node).free()
+	for model: String in models:
+		if models[model] != null and not given.has(model):
+			(models[model] as Node).free()
 	print("placed ", count, " objects (", models.size(), " models) from ", path.get_file())
 	return count
+
+
+# Whether add_objects places `object` (within `radius` of `center`; not
+# inside a building with `outdoors_only`).
+static func _wanted(object: Dictionary, center: Vector2, radius: float, outdoors_only: bool) -> bool:
+	if radius > 0.0:
+		var at: Array = object["position"]
+		if Vector2(float(at[0]), float(at[2])).distance_to(center) > radius:
+			return false
+	return not (outdoors_only and int(object.get("inside", -1)) >= 0)
+
+
+# An object's model as add_objects copies it (null if it can't be read).
+static func _load_object_model(dir: String, object: Dictionary, camera_collision: bool) -> Node3D:
+	var file := dir.path_join(str(object.get("model", "")))
+	var model: Node3D = null
+	if object.get("particles", false):
+		model = SwgParticles.load_effect(file)
+	elif object.get("building", false):
+		model = SwgBuilding.load_lit(file)
+	else:
+		model = _load_model(file)
+	if model == null:
+		return null
+	if object.get("creature", false):
+		SwgColors.apply(model, SwgColors.load_colors(file), 0)
+	if camera_collision and object.get("building", false):
+		SwgBuilding.add_camera_collision(model)
+	_set_draw_distance(model, _draw_distance(object))
+	if object.get("building", false):
+		_mark_rooms(model)
+	return model
+
+
+# What add_objects reads for `prefix` (the same camera_collision, center,
+# radius and outdoors_only): its objects file and the models it would load,
+# {"parsed", "models": file -> template (null if it failed)}; {} if the file
+# can't be read. Touches no scene tree, so it may run on another thread
+# (rendering/menu_backdrop.gd loads its next planet so). Hand it to
+# add_objects as `loaded`, then free_loaded it.
+static func load_objects(prefix: String, camera_collision := false, center := Vector2.ZERO,
+		radius := -1.0, outdoors_only := false) -> Dictionary:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(prefix + ".objects.json"))
+	if not parsed is Dictionary:
+		return {}
+	var dir := prefix.replace("\\", "/").get_base_dir()
+	var models := {}
+	for object: Dictionary in parsed["objects"]:
+		if not _wanted(object, center, radius, outdoors_only):
+			continue
+		var model: String = object.get("model", "")
+		if not models.has(model):
+			models[model] = _load_object_model(dir, object, camera_collision)
+	return {"parsed": parsed, "models": models}
+
+
+# Frees load_objects' templates (copies made of them are their own nodes).
+static func free_loaded(loaded: Dictionary) -> void:
+	var models: Dictionary = loaded.get("models", {})
+	for template: Variant in models.values():
+		if template != null and is_instance_valid(template):
+			(template as Node).free()
+	models.clear()
 
 
 # A street lamp's light and the glow round its head: off until dusk

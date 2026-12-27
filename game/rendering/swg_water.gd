@@ -52,11 +52,15 @@ static func load_tables(bake: String) -> Array:
 	return tables
 
 
-static func add_water(parent: Node, bake: String, sun: DirectionalLight3D, sky_color: Color) -> int:
+# `ripples`: _ripples() made once before, to share (each call makes its own
+# without: 16 frames read back and mipmapped).
+static func add_water(parent: Node, bake: String, sun: DirectionalLight3D, sky_color: Color,
+		ripples: Texture2DArray = null) -> int:
 	var tables := load_tables(bake)
 	if tables.is_empty():
 		return 0
-	var ripples := _ripples()
+	if ripples == null:
+		ripples = _ripples()
 	var materials := {}  # texture -> ShaderMaterial
 	var count := 0
 	for table: Dictionary in tables:

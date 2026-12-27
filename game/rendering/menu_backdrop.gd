@@ -6,6 +6,18 @@
 # diagonal panels separated by glowing cyan/gold seams. When a slice scrolls
 # off the left edge, its SubViewport recycles off-screen on the right and
 # loads the next planet in the 10-planet tour.
+#
+# Only the 3 planets on show (and the next one, being read) are ever held:
+# the one scrolling off is freed. The next planet's files (its whole-planet
+# heightfield, its ground textures, its objects file and its ~50-160 glTF
+# models) are read on a thread of its own during the ~29 s its slot is on
+# show, so the recycle itself only places copies. (The owner, 2026-12-27:
+# the menu froze for good after a few minutes. Each recycle read all of that
+# on the main thread, seconds a time, every 29 s; see
+# menu_backdrop_cycle_test.gd.) A Thread, not a WorkerThreadPool task:
+# ResourceLoader.load() inside a pool task hands the load to another pool
+# task, and that one drops the last reference to its load token without
+# freeing it, one leaked object per texture loaded (~200 a planet).
 extends Control
 
 const Lighting = preload("res://rendering/lighting.gd")
@@ -53,6 +65,15 @@ var _blur_target := 0.0
 var _blur_now := 0.0
 var _flyer_templates: Array = []  # preloaded Node3D prototypes [xwing, tie]
 var _headless := false
+var _prep_thread: Thread          # reading the next planet; null none
+var _prep: Dictionary = {}        # what it read (_prepare), for planet _prep_idx
+var _prep_idx := -1
+var _ripples: Texture2DArray      # the water's ripple frames, made once and shared
+var _ripples_made := false
+# Tests: build the strip headless too (it's skipped there otherwise), and how
+# many planets have been loaded into recycled slots so far.
+var build_headless := false
+var recycles := 0
 
 
 func _init() -> void:
@@ -72,7 +93,7 @@ func _ready() -> void:
 	_rect.material = _mat
 	add_child(_rect)
 
-	if _headless:
+	if _headless and not build_headless:
 		set_process(false)
 		return
 
@@ -100,6 +121,7 @@ func _ready() -> void:
 			_load_planet_into_slot(slot, idx)
 			_next_planet = (idx + 1) % _available.size()
 	_sync_shader()
+	_start_prep(_next_planet)
 
 
 func set_active(on: bool) -> void:
@@ -117,7 +139,12 @@ func set_softened(on: bool) -> void:
 func _process(delta: float) -> void:
 	if not _active or _slots.is_empty():
 		return
-	var dt := minf(delta, 0.05)
+	advance(minf(delta, 0.05))
+
+
+# Scrolls the strip on by `dt` seconds (each frame: _process; a test calls it
+# with more to run through the tour quickly).
+func advance(dt: float) -> void:
 	_blur_now = move_toward(_blur_now, _blur_target, dt * 4.0)
 
 	# Keep SubViewport resolution in step with window resizes.
@@ -136,6 +163,8 @@ func _process(delta: float) -> void:
 			if _available.size() > SLOT_COUNT:
 				_load_planet_into_slot(slot, _next_planet)
 				_next_planet = (_next_planet + 1) % maxi(1, _available.size())
+				recycles += 1
+				_start_prep(_next_planet)
 
 		var vis := _slot_visible(slot)
 		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if vis else SubViewport.UPDATE_DISABLED
@@ -154,6 +183,7 @@ func _slot_visible(slot: Dictionary) -> bool:
 
 
 func _exit_tree() -> void:
+	_drop_prep()
 	for proto in _flyer_templates:
 		if proto is Node and is_instance_valid(proto):
 			(proto as Node).free()
@@ -275,6 +305,8 @@ func _load_planet_into_slot(slot: Dictionary, idx: int) -> void:
 	var old_world: Node3D = slot["world"]
 	if old_world != null and is_instance_valid(old_world):
 		old_world.queue_free()
+	# Its files, read already on the prep thread (or read now if they aren't).
+	var prep := _take_prep(idx)
 	var holder := Node3D.new()
 	holder.name = "Planet_" + str(p["name"])
 	(slot["root"] as Node3D).add_child(holder)
@@ -292,9 +324,43 @@ func _load_planet_into_slot(slot: Dictionary, idx: int) -> void:
 	var gy := float(p["y"])
 	var offset := Vector3(gx, -gy, -gz)
 
+	if prep.get("terrain", false):
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = prep["terrain_mesh"]
+		mesh.material_override = prep["terrain_material"]
+		mesh.position = offset
+		holder.add_child(mesh)
+
+	if SwgCity.has_city(bake):
+		var city := Node3D.new()
+		city.position = offset
+		holder.add_child(city)
+		var loaded: Dictionary = prep.get("city", {})
+		SwgCity.add_objects(city, bake, false, Vector2(-gx, gz), BACKDROP_RADIUS, true, Transform3D.IDENTITY, "", loaded)
+		SwgCity.free_loaded(loaded)
+
+	# Lakes/rivers/sea where the planet has water (Naboo, Corellia, Rori, Talus...).
+	var water_root := Node3D.new()
+	water_root.position = offset
+	holder.add_child(water_root)
+	var we: WorldEnvironment = slot["we"]
+	SwgWater.add_water(water_root, bake, slot["sun"], we.environment.fog_light_color, _shared_ripples())
+
+	_add_flyers_to_slot(slot, holder)
+	_step_slot(slot, 0.016)
+
+
+# Reads planet `p`'s files into `into` (on the prep thread, or here): its
+# terrain mesh and ground material ("terrain": true with "terrain_mesh" and
+# "terrain_material", if its bake's .json reads) and its city's objects and
+# models (SwgCity.load_objects: "city"). Touches no node in the tree.
+static func _prepare(p: Dictionary, into: Dictionary) -> void:
+	var bake: String = p["bake"]
+	var gx := float(p["gx"])
+	var gz := float(p["gz"])
 	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(bake + ".json"))
 	if meta is Dictionary:
-		var mesh := MeshInstance3D.new()
+		var mesh: Mesh = null
 		if ClassDB.class_exists("SwbfoTerrain"):
 			var swbfo_t: Object = ClassDB.instantiate("SwbfoTerrain")
 			if swbfo_t.load_bake(ProjectSettings.globalize_path(bake)) == OK:
@@ -303,30 +369,80 @@ func _load_planet_into_slot(slot: Dictionary, idx: int) -> void:
 				var sp := float(meta["spacing"])
 				var c0 := clampi(int((gx - ox) / sp) - 256, 0, int(meta["samples"]) - 2)
 				var r0 := clampi(int((gz - oz) / sp) - 256, 0, int(meta["samples"]) - 2)
-				mesh.mesh = swbfo_t.build_chunk(c0, r0, 512, 2, 0.0)
-		if mesh.mesh == null:
+				mesh = swbfo_t.build_chunk(c0, r0, 512, 2, 0.0)
+		if mesh == null:
 			var heights := FileAccess.get_file_as_bytes(bake + ".r32").to_float32_array()
-			mesh.mesh = TerrainTool.build_mesh(heights, int(meta["samples"]), float(meta["spacing"]),
+			mesh = TerrainTool.build_mesh(heights, int(meta["samples"]), float(meta["spacing"]),
 					Vector2(float(meta["origin_x"]), float(meta["origin_z"])), 4)
-		mesh.material_override = TerrainTool.build_material(bake, meta)
-		mesh.position = offset
-		holder.add_child(mesh)
-
+		into["terrain"] = true
+		into["terrain_mesh"] = mesh
+		into["terrain_material"] = TerrainTool.build_material(bake, meta)
 	if SwgCity.has_city(bake):
-		var city := Node3D.new()
-		city.position = offset
-		holder.add_child(city)
-		SwgCity.add_objects(city, bake, false, Vector2(-gx, gz), BACKDROP_RADIUS, true)
+		into["city"] = SwgCity.load_objects(bake, false, Vector2(-gx, gz), BACKDROP_RADIUS, true)
 
-	# Lakes/rivers/sea where the planet has water (Naboo, Corellia, Rori, Talus...).
-	var water_root := Node3D.new()
-	water_root.position = offset
-	holder.add_child(water_root)
-	var we: WorldEnvironment = slot["we"]
-	SwgWater.add_water(water_root, bake, slot["sun"], we.environment.fog_light_color)
 
-	_add_flyers_to_slot(slot, holder)
-	_step_slot(slot, 0.016)
+# Starts reading planet `idx` on its own thread, unless it's read or being read.
+func _start_prep(idx: int) -> void:
+	if _available.size() <= SLOT_COUNT or _prep_thread != null or _prep_idx == idx:
+		return
+	_drop_prep()  # (another planet's: not wanted now)
+	var entry: Dictionary = _available[idx % _available.size()]
+	var into := {}
+	var thread := Thread.new()
+	if thread.start(func() -> void: _prepare(entry, into), Thread.PRIORITY_LOW) != OK:
+		return  # (read when it's wanted, then: _take_prep)
+	_prep_thread = thread
+	_prep = into
+	_prep_idx = idx
+
+
+# Planet `idx`'s files: as the thread read them (waited for if it's still
+# going), or read here and now.
+func _take_prep(idx: int) -> Dictionary:
+	_finish_prep_thread()
+	if _prep_idx == idx:
+		var done := _prep
+		_prep = {}
+		_prep_idx = -1
+		return done
+	var made := {}
+	_prepare(_available[idx % _available.size()], made)
+	return made
+
+
+# Waits for the thread, doing the drawing's queued work meanwhile: a glTF
+# made off the main thread asks the drawing things that only the main thread
+# answers (rendering/worker_tasks.gd, bug report 99), so waiting outright
+# would hang.
+func _finish_prep_thread() -> void:
+	if _prep_thread == null:
+		return
+	while _prep_thread.is_alive():
+		RenderingServer.force_sync()
+		OS.delay_usec(500)
+	_prep_thread.wait_to_finish()
+	_prep_thread = null
+
+
+# Lets go of what was read ahead (its model templates freed).
+func _drop_prep() -> void:
+	_finish_prep_thread()
+	if _prep.has("city"):
+		SwgCity.free_loaded(_prep["city"])
+	_prep = {}
+	_prep_idx = -1
+
+
+# Whether the next planet is still being read (tests wait for it).
+func prep_busy() -> bool:
+	return _prep_thread != null and _prep_thread.is_alive()
+
+
+func _shared_ripples() -> Texture2DArray:
+	if not _ripples_made:
+		_ripples = SwgWater._ripples()
+		_ripples_made = true
+	return _ripples
 
 
 func _planet_look(planet: String) -> Dictionary:
