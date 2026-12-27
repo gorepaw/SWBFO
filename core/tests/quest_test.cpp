@@ -3134,13 +3134,15 @@ void test_group_rewards() {
     CHECK(town_reputation_key("anchorhead") == "town:anchorhead" && town_reputation_key("group:jabba") == "group:jabba");
     const ItemDef* ee3 = catalog.find("bp_wp_carbine_ee3");
     // (Bounty Hunter Armor again since Chitin became the basic heavy set,
-    // 2026-12-24; Marine Armor is Nashal's, in Chitin's place.)
+    // 2026-12-24. Marine Armor was Nashal's then; since 2026-12-26 it's the
+    // Rebel quartermaster's light set, for Faction Points, 14e6b5cf.)
     const ItemDef* hunter = catalog.find("bp_armor_bounty_hunter");
     const ItemDef* marine = catalog.find("bp_armor_marine");
     CHECK(ee3 && ee3->town == "group:jabba" && ee3->required_rank == RepTier::friendly && ee3->cost_credits == 4000);
     CHECK(hunter && hunter->town == "group:jabba" && hunter->required_rank == RepTier::honored &&
           hunter->cost_credits == 18000);
-    CHECK(marine && marine->town == "nashal" && marine->required_rank == RepTier::honored);
+    CHECK(marine && marine->faction == "rebellion" && marine->town.empty() &&
+          marine->required_rank == RepTier::honored && marine->cost_faction_points > 0);
     CHECK(catalog.find("bp_armor_chitin") == nullptr);
     CHECK(catalog.find("bp_wp_melee_rsf_sword") && catalog.find("bp_wp_melee_rsf_sword")->town == "group:rsf");
 
