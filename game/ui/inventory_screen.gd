@@ -9,6 +9,7 @@ const CharacterStage = preload("res://rendering/character_stage.gd")
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
 const LoadoutNames = preload("res://ui/loadout_names.gd")
+const ItemSort = preload("res://ui/item_sort.gd")
 
 signal loadout_saved(slot_index: int, loadout: Dictionary)
 signal ship_loadout_saved(loadout: Dictionary)  # {slot_index, name, chassis_id, part_ids}
@@ -46,6 +47,10 @@ const GEAR_SLOTS := [
 	["ring1", "Ring"],
 	["ring2", "Ring"],
 	["instrument", "Instrument"],
+	# The loadout's companion (bug report 309): one of the datapad's, not an
+	# item; the one the companion key fields (the datapad's Equip sets the
+	# same thing, for the active loadout).
+	["companion", "Companion"],
 ]
 
 # The cosmetic override: the same worn slots, shown over the gear. Any armor
@@ -79,21 +84,22 @@ const SHIP_SLOTS := [
 ]
 const SHIP_ROLES := {"fighter": "Fighter", "interceptor": "Interceptor", "bomber": "Bomber", "transport": "Transport"}
 
+# Bug reports 307-309: shields and jewelry are armor slots, so under Armor;
+# instruments and ammo under Weapons; Junk and Medical apart; and the
+# datapad's companions under their own tab.
 const CATEGORIES := [
 	["all", "All"],
 	["weapon", "Weapons"],
 	["armor", "Armor"],
-	["deflector_shield", "Shields"],
-	["ammo", "Ammo"],
 	["clothing", "Clothing"],
 	["vehicle", "Mounts"],
+	["companion", "Companions"],
 	["ship", "Ships"],
-	["jewelry", "Jewelry"],
-	["instrument", "Instruments"],
 	["sabacc_card", "Sabacc"],
 	["housing", "Deeds/Decor"],
-	["misc", "Junk/Med"],
-	["other", "Misc"],  # whatever no other tab takes (_category_kinds)
+	["junk", "Junk"],
+	["medical", "Medical"],
+	["other", "Misc"],  # whatever no other tab takes (tab_of)
 ]
 # Always at the top of every list it's in, whatever the sort: the Rescue
 # Beacon everyone carries (the way home when you're stuck).
@@ -125,7 +131,18 @@ var _edit_slot := 0
 var _ship_slot := 0            # the ship loadout being edited (Ships mode)
 var _paperdoll_mode := "gear"  # "gear", "appearance" or "ships"
 var _category := "all"
-var _sort_by := "name"         # "name", "kind", "slot", "grade"
+# The list's sort (bug report 307): [[field, dir]], most important first
+# (ItemSort; empty: by name).
+var sort_keys: Array = []
+# The datapad's companions (SwbfoClient.get_specialist()["companions"]) and
+# the specialist book (names of their kinds), for the Companions tab and the
+# Companion slot (bug report 309).
+var companions: Array = []
+var companion_book: Dictionary = {}
+var _companion_rows: Array = []  # the Companions tab's companions as last listed (before its items)
+var _hover_comp: Dictionary = {}  # the companion row under the mouse
+var _drag_companion := 0          # a companion being dragged (its datapad id)
+var sort_button_rects: Array[Rect2] = []  # the sort buttons as last drawn (game/tests/inventory_tabs_test.gd)
 var _scroll := 0
 var _rows_visible := 8
 var _selected_item_id := 0
@@ -342,6 +359,7 @@ func open_screen() -> void:
 	_edit_slot = clampi(active_loadout_idx, 0, 4)
 	_confirm_destroy_id = 0
 	_dragging_inst = {}
+	_drag_companion = 0
 	_drag_active = false
 	_copy_step = ""
 	_copy_note = ""
@@ -361,6 +379,7 @@ func close_screen() -> void:
 	if _search_edit != null:
 		_search_edit.release_focus()
 	_dragging_inst = {}
+	_drag_companion = 0
 	_drag_active = false
 	_copy_step = ""
 	_salvage_ask_id = 0
@@ -686,6 +705,15 @@ func _hovered_slot_item() -> Dictionary:
 	return {}
 
 
+# The Companion slot under the mouse with a companion in it: {rect, companion}, or {}.
+func _hovered_slot_companion() -> Dictionary:
+	for sr: Dictionary in _slot_rects:
+		if int(sr.get("companion", 0)) != 0 and (sr["rect"] as Rect2).has_point(_mouse_pos):
+			var c := _companion_by_id(int(sr["companion"]))
+			return {} if c.is_empty() else {"rect": sr["rect"], "companion": c}
+	return {}
+
+
 func _inst_by_id(id: int) -> Dictionary:
 	if id <= 0:
 		return {}
@@ -762,7 +790,7 @@ func _gui_input(event: InputEvent) -> void:
 			_stage.rotate_by(event.relative.x * 0.012)
 			accept_event()
 			return
-		if not _dragging_inst.is_empty() and _mouse_pos.distance_to(_drag_origin) > 6.0 * u:
+		if (not _dragging_inst.is_empty() or _drag_companion != 0) and _mouse_pos.distance_to(_drag_origin) > 6.0 * u:
 			_drag_active = true
 		queue_redraw()
 	elif event is InputEventMouseButton:
@@ -772,7 +800,7 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 			return
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
-			_scroll = mini(maxi(0, _filtered.size() - _rows_visible), _scroll + 1)
+			_scroll = mini(maxi(0, _list_count() - _rows_visible), _scroll + 1)
 			queue_redraw()
 			accept_event()
 			return
@@ -806,8 +834,33 @@ func _gui_input(event: InputEvent) -> void:
 						_dragging_inst = {}
 						accept_event()
 						return
+				if not _hover_comp.is_empty():
+					# A companion (bug report 309): dragged onto the Companion
+					# slot, or double-clicked, it's this loadout's.
+					_drag_companion = int(_hover_comp.get("id", 0))
+					_drag_origin = event.position
+					_drag_active = false
+					if event.double_click:
+						_paperdoll_mode = "gear"
+						_set_companion(_drag_companion)
+						_drag_companion = 0
+						accept_event()
+						return
 			else:
 				_rotating = false
+				if _drag_companion != 0:
+					var dropped := _drag_companion
+					var was_drag := _drag_active
+					_drag_companion = 0
+					_drag_active = false
+					if was_drag:
+						for sr: Dictionary in _slot_rects:
+							if (sr["rect"] as Rect2).has_point(event.position) and str(sr["slot"]) == "companion":
+								_set_companion(dropped)
+								break
+						queue_redraw()
+						accept_event()
+						return
 				if _drag_active and not _dragging_inst.is_empty():
 					for sr: Dictionary in _slot_rects:
 						if (sr["rect"] as Rect2).has_point(event.position):
@@ -865,6 +918,12 @@ func _paint() -> void:
 		frame(ghost, "border_popup")
 		text("gamefont_tiny", ItemTooltip.item_name(ddef, _dragging_inst), ghost.position + Vector2(8, 6) * u, "Left",
 				ItemTooltip.name_color(ddef, _dragging_inst))
+	elif _drag_active and _drag_companion != 0:
+		var dc := _companion_by_id(_drag_companion)
+		var cghost := Rect2(_mouse_pos + Vector2(10, 10) * u, Vector2(180, 26) * u)
+		frame(cghost, "border_popup")
+		text("gamefont_tiny", companion_name(dc, companion_book), cghost.position + Vector2(8, 6) * u, "Left",
+				ItemGrade.color_of(int(dc.get("grade", 1))))
 	elif _popup_open():
 		pass  # (nor under a chooser or question)
 	elif not beacon_tip.is_empty():
@@ -880,6 +939,21 @@ func _paint() -> void:
 		tooltip_title = ItemTooltip.item_name(sdef, sinst)
 		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, tooltip_title, ItemTooltip.build_lines(sdef, sinst, store),
 				ItemTooltip.name_color(sdef, sinst), slot_hover["rect"])
+	elif not _hover_comp.is_empty() or not _hovered_slot_companion().is_empty():
+		# A companion (its row, or the Companion slot): its Mk, grade, lean and the rest.
+		var hc := _hover_comp
+		var anchor := Rect2()
+		if hc.is_empty():
+			var hs := _hovered_slot_companion()
+			hc = hs["companion"]
+			anchor = hs["rect"]
+		tooltip_title = companion_name(hc, companion_book)
+		var tpl: Dictionary = (companion_book.get("companions", {}) as Dictionary).get(str(hc.get("template", "")), {})
+		var clines := ItemTooltip.companion_lines(hc.merged({"droid": str(tpl.get("kind", "")) == "droid"}))
+		clines.append({"text": "Drag onto the Companion slot (or Equip): the one the companion key fields with this loadout",
+				"color": DIM})
+		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, tooltip_title, clines,
+				ItemGrade.color_of(int(hc.get("grade", 1))), anchor)
 	elif not _hover_inst.is_empty():
 		var hdef: Dictionary = _def_by_id.get(str(_hover_inst.get("def_id", "")), {})
 		var eq := _find_equipped_for_def(hdef)
@@ -950,16 +1024,24 @@ func _paint_paperdoll(box: Rect2) -> void:
 		var sy := slots_y + row * step
 		var r := Rect2(sx, sy, col_w, slot_h)
 		var hidden := _hidden_slots.has(s_id)
-		var valid_drop := _drag_active and _is_compatible(drag_def, s_id, is_app)
+		var valid_drop := _drag_active and (s_id == "companion" if _drag_companion != 0
+				else _is_compatible(drag_def, s_id, is_app))
 		var tint := Color(0.65, 1.0, 0.7) if valid_drop else Color.WHITE
 		frame(r, "border_3_pieces", tint)
-		var eq_id := _equipped_id_in_slot(lo, s_id, is_app)
-		_slot_rects.append({"rect": r, "slot": s_id, "is_app": is_app, "item_id": eq_id})
+		var is_comp := s_id == "companion" and not is_app
+		var eq_id := 0 if is_comp else _equipped_id_in_slot(lo, s_id, is_app)
+		var comp := _companion_by_id(_loadout_companion(lo)) if is_comp else {}
+		_slot_rects.append({"rect": r, "slot": s_id, "is_app": is_app, "item_id": eq_id,
+				"companion": int(comp.get("id", 0))})
 		var eq_inst := _inst_by_id(eq_id)
 		var eq_name := "(Empty)"
 		var eq_color := DIM
 		var eq_flags: Array = []  # (its sockets, as diamonds: gear only, a look has none)
-		if not eq_inst.is_empty():
+		if not comp.is_empty():
+			# The loadout's companion (bug report 309): the datapad's, by name.
+			eq_name = companion_name(comp, companion_book)
+			eq_color = ItemGrade.color_of(int(comp.get("grade", 1)))
+		elif not eq_inst.is_empty():
 			var edef: Dictionary = _def_by_id.get(str(eq_inst.get("def_id", "")), {})
 			# (Clothing cut for this species shows where the rest doesn't.)
 			hidden = hidden and not (edef.get("species", PackedStringArray()) as PackedStringArray).has(species)
@@ -969,7 +1051,9 @@ func _paint_paperdoll(box: Rect2) -> void:
 				eq_flags = ItemTooltip.socket_flags(store, eq_inst)
 		var slot_name := s_lbl + (" (not shown)" if hidden else "")
 		# Within the slot (and clear of its [x]): a long name with a Mk is cut short.
-		var name_w := col_w - (32.0 if eq_id > 0 else 12.0) * u
+		var filled := not eq_inst.is_empty() or not comp.is_empty()
+		var has_x := eq_id > 0 or not comp.is_empty()  # (its [x])
+		var name_w := col_w - (32.0 if has_x else 12.0) * u
 		var pip_px := 7.0 * u
 		var pips_w := ItemTooltip.socket_pips_width(eq_flags.size(), pip_px, u)
 		if pips_w > 0.0:
@@ -982,7 +1066,6 @@ func _paint_paperdoll(box: Rect2) -> void:
 					Vector2(sx + 6 * u, sy + pad + 15 * u), "Left", eq_color)
 		else:
 			# One line, centred: the item when there is one, else the slot's name.
-			var filled := not eq_inst.is_empty()
 			var line := fit_text("gamefont_tiny", eq_name if filled else slot_name, name_w)
 			var line_y: float = sy + (slot_h - art.line_height("gamefont_tiny", u)) * 0.5
 			text("gamefont_tiny", line, Vector2(sx + 6 * u, line_y), "Left", eq_color if filled else DIM)
@@ -991,7 +1074,7 @@ func _paint_paperdoll(box: Rect2) -> void:
 			socket_marks.append({"kind": "slot", "id": eq_id, "area": r, "flags": eq_flags,
 					"rects": ItemTooltip.draw_socket_pips(self, pip_at, eq_flags, pip_px),
 					"text_end": sx + 6 * u + art.text_width("gamefont_tiny", fit_text("gamefont_tiny", eq_name, name_w), u)})
-		if eq_id > 0:
+		if has_x:
 			var clear_y := sy + maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)  # beside the slot's name
 			if not is_app:
 				clear_y = sy + (slot_h - 16.0 * u) * 0.5  # centred, with the one line
@@ -1173,46 +1256,150 @@ static func ship_heat_text(m: Dictionary) -> String:
 	return "" if bits.is_empty() else "shots before overheating: " + ", ".join(bits)
 
 
-# The tab (CATEGORIES' id) an item kind is listed under; "" for none of
-# them, which Misc ("other") lists.
-static func _tab_of_kind(kind: String) -> String:
+# The tab (CATEGORIES' id) an item is listed under; "" for none of them,
+# which Misc ("other") lists: quest items, blueprints and dye formulas,
+# camp kits, augments, the rescue beacon.
+static func tab_of(def: Dictionary) -> String:
+	var kind := str(def.get("kind", ""))
 	match kind:
-		"weapon", "armor", "deflector_shield", "ammo", "jewelry", "instrument", "sabacc_card", "clothing":
-			return kind
-		"sabacc_emblem":
-			return "sabacc_card"  # (with the cards)
-		"bodysuit":
-			return "clothing"  # (bodysuits with the clothes)
+		"weapon", "instrument", "ammo":
+			return "weapon"  # (what you play and what you load, with the guns: bug reports 307, 308)
+		"armor", "deflector_shield", "jewelry":
+			return "armor"  # (other armor slots: bug report 307)
+		"clothing", "bodysuit":
+			return "clothing"
+		"sabacc_card", "sabacc_emblem":
+			return "sabacc_card"
 		"vehicle":
 			return "vehicle"
 		"ship_chassis", "ship_part":
 			return "ship"
 		"deed", "decor":
 			return "housing"
-		"junk", "supply", "quest":
-			return "misc"
+		"junk":
+			return "junk"
+		"supply":
+			var id := str(def.get("id", ""))
+			# Eggs, droids, carriers and familiars: with the companions they become.
+			if bool(def.get("companion_item", false)) or id.begins_with("creature_carrier"):
+				return "companion"
+			if str(def.get("teaches", "")) != "" or bool(def.get("structure_kit", false)) or id in PINNED:
+				return ""
+			return "medical"  # (stims, medicine, food and drink, repair kits)
 	return ""
+
+
+# Rows in the list: the Companions tab's companions, then the items.
+func _list_count() -> int:
+	return _companion_rows.size() + _filtered.size()
+
+
+## A companion's shown name: the one given it, else its kind's (the book's).
+static func companion_name(c: Dictionary, book: Dictionary) -> String:
+	var given := str(c.get("name", ""))
+	if given != "":
+		return given
+	var tpl: Dictionary = (book.get("companions", {}) as Dictionary).get(str(c.get("template", "")), {})
+	return str(tpl.get("name", str(c.get("template", "Companion")).capitalize()))
+
+
+## The Companions tab's companions (bug report 309): those whose name or kind
+## has `needle` in it, sorted as the list is (ItemSort: by name, Mk, grade, kind
+## or newest; slot and value don't tell them apart).
+static func companion_rows(list: Array, book: Dictionary, needle: String, keys: Array) -> Array:
+	var entries: Array = []
+	var templates: Dictionary = book.get("companions", {})
+	for c: Dictionary in list:
+		var tpl: Dictionary = templates.get(str(c.get("template", "")), {})
+		var shown := companion_name(c, book)
+		var kind_name := str(tpl.get("name", c.get("template", "")))
+		if needle != "" and not shown.to_lower().contains(needle) and not kind_name.to_lower().contains(needle):
+			continue
+		entries.append({"c": c, "def": {"name": shown, "kind": kind_name, "graded": true},
+				"inst": {"id": int(c.get("id", 0)), "mark": int(c.get("mark", 0)), "grade": int(c.get("grade", 1))}})
+	ItemSort.sort_entries(entries, keys)
+	return entries.map(func(e: Dictionary) -> Dictionary: return e["c"])
+
+
+# The datapad id of a loadout's companion (0: none).
+static func _loadout_companion(lo: Dictionary) -> int:
+	return str(lo.get("companion", "")).to_int()
+
+
+# Puts a companion (0: none) in the loadout being edited's Companion slot, as
+# its other slots are saved; the server keeps only one of the datapad's. On
+# the active loadout it's the datapad's Equip (the one the companion key fields).
+func _set_companion(cid: int) -> void:
+	var lo := _current_loadout().duplicate(true)
+	lo["companion"] = str(cid) if cid > 0 else ""
+	for i in loadouts.size():  # (shown at once; the server's copy follows)
+		if int((loadouts[i] as Dictionary).get("slot_index", -1)) == _edit_slot:
+			loadouts[i] = lo
+	loadout_saved.emit(_edit_slot, lo)
+	queue_redraw()
+
+
+func _companion_by_id(cid: int) -> Dictionary:
+	if cid <= 0:
+		return {}
+	for c: Dictionary in companions:
+		if int(c.get("id", 0)) == cid:
+			return c
+	return {}
+
+
+# Which loadouts have a companion in their Companion slot ("[L1,L3]").
+func _companion_badges(cid: int) -> String:
+	var tags: PackedStringArray = []
+	for lo: Dictionary in loadouts:
+		if _loadout_companion(lo) == cid:
+			tags.append("L%d" % (int(lo.get("slot_index", 0)) + 1))
+	return ("[" + ",".join(tags) + "]") if not tags.is_empty() else ""
+
+
+# A Companions tab row: its name (in its grade's colour), Mk, grade and kind,
+# the loadouts it's in, and Equip (Equipped: this loadout's; a click takes it out).
+func _paint_companion_row(c: Dictionary, r: Rect2) -> void:
+	var cid := int(c.get("id", 0))
+	var hovered := r.has_point(_mouse_pos) and not _drag_active
+	if hovered:
+		_hover_comp = c
+	frame(r, "border_3_pieces", Color(0.75, 0.88, 1.0) if hovered else Color(0.85, 0.85, 0.9))
+	var equipped := _loadout_companion(_current_loadout()) == cid
+	var bw := 84.0 * u
+	var br := Rect2(r.end.x - bw - 8 * u, r.position.y + (r.size.y - 22 * u) * 0.5, bw, 22 * u)
+	var name_w := br.position.x - r.position.x - 16 * u
+	text("gamefont_small", fit_text("gamefont_small", companion_name(c, companion_book), name_w),
+			Vector2(r.position.x + 8 * u, r.position.y + 5 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
+	var tpl: Dictionary = (companion_book.get("companions", {}) as Dictionary).get(str(c.get("template", "")), {})
+	var mark := clampi(int(c.get("mark", 0)), 0, 10)
+	var bits := PackedStringArray(["Companion"])
+	var kind_name := str(tpl.get("name", ""))
+	if kind_name != "" and kind_name != companion_name(c, companion_book):
+		bits.append(kind_name)
+	bits.append("Mk %s" % (ItemTooltip.MARK_NUMERALS[mark] if mark > 0 else "0"))
+	bits.append(str(c.get("grade_name", ItemGrade.NAMES[clampi(int(c.get("grade", 1)), 0, 4)])))
+	text("gamefont_tiny", fit_text("gamefont_tiny", " | ".join(bits) + " " + _companion_badges(cid), name_w),
+			Vector2(r.position.x + 8 * u, r.position.y + 20 * u), "Left", DIM)
+	button(br, "Equipped" if equipped else "Equip", "cequip:%d" % cid, equipped)
 
 
 func _paint_inventory(box: Rect2) -> void:
 	frame(box)
 	var x := box.position.x + 10 * u
 	var y := box.position.y + 10 * u
-	var cx := x
 	var row_w := box.size.x - 20 * u
 	# The categories in two rows (one doesn't have the room for them all).
-	var per_row := ceili(CATEGORIES.size() / 2.0)
+	@warning_ignore("integer_division")
+	var per_row := (CATEGORIES.size() + 1) / 2
 	var cat_bw := (row_w - float(per_row - 1) * 3.0 * u) / float(per_row)
 	for i in CATEGORIES.size():
 		var cat: Array = CATEGORIES[i]
 		button(Rect2(x + (i % per_row) * (cat_bw + 3 * u), y + (i / per_row) * 24 * u, cat_bw, 22 * u),
 				cat[1], "icat:" + cat[0], _category == cat[0])
 	y += 50 * u
-	cx = x
-	for s_entry: Array in [["name", "Name"], ["kind", "Kind"], ["slot", "Slot"], ["grade", "Grade"]]:
-		var bw := 82.0 * u
-		button(Rect2(cx, y, bw, 22 * u), "Sort: " + s_entry[1], "sort:" + s_entry[0], _sort_by == s_entry[0])
-		cx += bw + 4 * u
+	# The sort (bug report 307): a button a field, several at once (ItemSort).
+	sort_button_rects = ItemSort.paint(self, Rect2(x, y, row_w, 22 * u), sort_keys, "sort:")
 	y += 30 * u
 	_search_edit.visible = true
 	_search_edit.position = Vector2(x, y)
@@ -1245,41 +1432,46 @@ func _paint_inventory(box: Rect2) -> void:
 				_filtered.append(inst)
 			continue
 		if _category == "other":
-			if _tab_of_kind(k) != "":
+			if tab_of(def) != "":
 				continue
-		elif _category != "all" and _tab_of_kind(k) != _category:
+		elif _category != "all" and tab_of(def) != _category:
 			continue
 		_filtered.append(inst)
 
-	_filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var da: Dictionary = _def_by_id.get(str(a.get("def_id", "")), {})
-		var db: Dictionary = _def_by_id.get(str(b.get("def_id", "")), {})
-		var pa := str(a.get("def_id", "")) in PINNED
-		if pa != (str(b.get("def_id", "")) in PINNED):
-			return pa
-		match _sort_by:
-			"kind": return str(da.get("kind", "")) < str(db.get("kind", ""))
-			"slot": return str(da.get("slot", "")) < str(db.get("slot", ""))
-			"grade": return ItemGrade.shown(da, a) > ItemGrade.shown(db, b)
-		return str(da.get("name", "")) < str(db.get("name", ""))
-	)
+	var entries: Array = _filtered.map(func(inst: Dictionary) -> Dictionary:
+		return {"inst": inst, "def": _def_by_id.get(str(inst.get("def_id", "")), {})})
+	ItemSort.sort_entries(entries, sort_keys, store, PINNED)
+	_filtered = entries.map(func(e: Dictionary) -> Dictionary: return e["inst"])
+	# The Companions tab: the datapad's companions first, then the eggs and
+	# droids carried (bug report 309).
+	_companion_rows = companion_rows(companions, companion_book, needle, sort_keys) \
+			if _category == "companion" and _fit_aug_id == 0 else []
+	var n_comp := _companion_rows.size()
+	var total := _list_count()
 
-	_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
+	_scroll = clampi(_scroll, 0, maxi(0, total - _rows_visible))
 	_hover_inst = {}
+	_hover_comp = {}
 	var row_h := 36.0 * u
 	scrollbar(Rect2(x + row_w - 8 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",
-			_rows_visible, _filtered.size())
-	if _filtered.size() > _rows_visible:
+			_rows_visible, total)
+	if total > _rows_visible:
 		row_w -= 14 * u  # (room for the scroll bar)
 	if _filtered.is_empty() and _fit_aug_id != 0:
 		text("gamefont_small", "Nothing carried has a socket this fits.", Vector2(x + row_w * 0.5, y + 30 * u), "Center", DIM)
-	elif _filtered.is_empty() and needle != "":
+	elif total == 0 and needle != "":
 		text("gamefont_small", "Nothing carried matches \"%s\"." % needle, Vector2(x + row_w * 0.5, y + 30 * u), "Center", DIM)
+	elif total == 0 and _category == "companion":
+		text("gamefont_small", "No companions yet: hatch an egg or register a droid.", Vector2(x + row_w * 0.5, y + 30 * u),
+				"Center", DIM)
 	for row_i in _rows_visible:
 		var idx := _scroll + row_i
-		if idx >= _filtered.size():
+		if idx >= total:
 			break
-		var inst: Dictionary = _filtered[idx]
+		if idx < n_comp:
+			_paint_companion_row(_companion_rows[idx], Rect2(x, y + row_i * (row_h + 4 * u), row_w, row_h))
+			continue
+		var inst: Dictionary = _filtered[idx - n_comp]
 		var iid := int(inst.get("id", 0))
 		var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
 		var ry := y + row_i * (row_h + 4 * u)
@@ -1407,8 +1599,8 @@ func _paint_inventory(box: Rect2) -> void:
 				button(beacon_bind_rect, "Bind Here", "beacon_bind", false, false, beacon_bind_enabled(beacon))
 				foot_right = beacon_bind_rect.end.x
 	# (The count is left out when the buttons run under it.)
-	if _filtered.size() > _rows_visible and foot_right < box.end.x - 100 * u:
-		text("gamefont_tiny", "%d-%d of %d" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
+	if _list_count() > _rows_visible and foot_right < box.end.x - 100 * u:
+		text("gamefont_tiny", "%d-%d of %d" % [_scroll + 1, mini(_scroll + _rows_visible, _list_count()), _list_count()],
 				Vector2(box.end.x - 16 * u, foot_y + 6 * u), "Right", DIM)
 
 
@@ -1629,6 +1821,10 @@ func _unequip_slot(slot: String, is_app: bool) -> void:
 			ship["part_ids"] = parts
 		_save_ship(ship)
 		return
+	if slot == "companion" and not is_app:
+		if _loadout_companion(_current_loadout()) != 0:
+			_set_companion(0)
+		return
 	var lo := _current_loadout().duplicate(true)
 	if is_app:
 		var app: Dictionary = (lo.get("appearance_ids", {}) as Dictionary).duplicate()
@@ -1689,7 +1885,11 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_category = id.substr(5)
 		_scroll = 0
 	elif id.begins_with("sort:"):
-		_sort_by = id.substr(5)
+		sort_keys = ItemSort.on_click(sort_keys, id.substr(5))
+	elif id.begins_with("cequip:"):
+		# A companion row's Equip / Equipped (bug report 309).
+		var cid := int(id.substr(7))
+		_set_companion(0 if _loadout_companion(_current_loadout()) == cid else cid)
 	elif id.begins_with("unequip:"):
 		var parts := id.split(":")
 		if parts.size() == 3:

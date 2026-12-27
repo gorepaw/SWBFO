@@ -3441,6 +3441,11 @@ func _sync_screen_data(client: Object, each_frame := false) -> void:
 			_inv_screen.ship_loadouts = client.get_ship_loadouts()
 		if client.has_method("get_beacon"):
 			_inv_screen.beacon = client.get_beacon()  # (admin report 275)
+		if client.has_method("get_specialist") and (_inv_screen.visible or not each_frame):
+			# The datapad's companions: its Companions tab and Companion slot (bug report 309).
+			_inv_screen.companions = client.get_specialist().get("companions", [])
+			if _inv_screen.companion_book.is_empty() and FileAccess.file_exists("res://" + SPECIALIST_BOOK):
+				_inv_screen.companion_book = client.get_specialist_book(ProjectSettings.globalize_path("res://" + SPECIALIST_BOOK))
 		_inv_screen.refresh_data()
 	if _qm_screen != null:
 		_qm_screen.credits = int(status.get("credits", 0))

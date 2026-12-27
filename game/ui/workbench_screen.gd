@@ -84,6 +84,7 @@ const STAT_SORTS := [
 const VAULT_COUNT_W := 72.0  # a vault row's count, before its stats ("x2000" and a gap)
 const ItemGrade = preload("res://ui/item_grade.gd")
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
+const ItemSort = preload("res://ui/item_sort.gd")
 const GOOD := Color(0.45, 0.9, 0.5)
 const WARN := Color(0.95, 0.72, 0.25)
 const BAD := Color(0.95, 0.4, 0.35)
@@ -138,6 +139,10 @@ var _vault_cat := "all"
 var _vault_sort := "quality"
 var _vault_scroll := 0
 var _salvage_scroll := 0
+# The Salvage tab's sort (bug report 310): [[field, dir]], as the
+# inventory's (ItemSort; empty: by name); where its buttons were last drawn.
+var salvage_sort: Array = []
+var salvage_sort_rects: Array[Rect2] = []
 # The Salvage tab's question (2026-12-21): the item asked about (0: none
 # open), a green or better one (ItemGrade.salvage_asks); where it was drawn.
 var _salvage_ask_id := 0
@@ -1178,6 +1183,13 @@ func _salvage_list() -> Array:
 	return list
 
 
+# The Salvage tab's rows: _salvage_list in its sort (bug report 310).
+func salvage_rows() -> Array:
+	var list := _salvage_list()
+	ItemSort.sort_entries(list, salvage_sort, store)
+	return list
+
+
 # What "Salvage All Junk" takes (admin request 269; core salvage_junk): of
 # the Salvage tab's list, junk (a junk dealer's) that's white, no grade or
 # Flawed (green and better ask before they're salvaged, 2026-12-21). The
@@ -1206,9 +1218,14 @@ func junk_confirm_text(entries: Array) -> String:
 			"" if entries.size() == 1 else "s", ", ".join(names), " +%d more" % more if more > 0 else ""]
 
 
-func _paint_salvage(rect: Rect2) -> void:
+func _paint_salvage(body: Rect2) -> void:
+	# The sort across the top (bug report 310: "especially Mk and Grade"),
+	# the list under it.
+	salvage_sort_rects = ItemSort.paint(self, Rect2(body.position.x + 10 * u, body.position.y, body.size.x - 20 * u, 22 * u),
+			salvage_sort, "ssort:")
+	var rect := Rect2(body.position.x, body.position.y + 28 * u, body.size.x, body.size.y - 28 * u)
 	draw_rect(rect, ui(Color(0.04, 0.06, 0.09, 0.65)))
-	var list := _salvage_list()
+	var list := salvage_rows()
 	var rows := 9
 	var row_h := (rect.size.y - 12 * u) / rows
 	_salvage_scroll = clampi(_salvage_scroll, 0, maxi(0, list.size() - rows))
@@ -1742,6 +1759,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_vault_scroll = 0
 	elif id.begins_with("vsort:"):
 		_vault_sort = id.substr(6)
+	elif id.begins_with("ssort:"):
+		salvage_sort = ItemSort.on_click(salvage_sort, id.substr(6))
 	elif id.begins_with("salvage:"):
 		# A green or better item asks first (2026-12-21); a white one goes.
 		var sid := int(id.substr(8))
