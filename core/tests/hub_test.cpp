@@ -1867,6 +1867,139 @@ void test_battle_pay_keeps_perks_and_licences() {
     }
 }
 
+// Eyvarr Kresh, 2026-12-27: "went into a battle with loads on ammo, left the
+// battle with ammo still and now i have none". Players going straight on from
+// one queued battle to the next took the loadouts they first brought, pools
+// and all: the next battle started back at the first count (or, after one
+// that spent their stack, with rounds from a stack no longer there), and what
+// it left was saved over the first's (or onto nothing). Now the next starts
+// from what the last left, the inventory's stack keeps what the last one
+// left, and the results line says how many that is.
+void test_chained_battles_carry_ammo() {
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    const auto cat_path = std::filesystem::temp_directory_path() / "swbfo_chained_ammo_catalog.ini";
+    {
+        std::ofstream out(cat_path);
+        out << "[item]\nId = wp_rifle_e11\nName = E-11\nKind = weapon\nArchetype = rifle_auto\nSlot = primary\n"
+            << "Faction = neutral\nCostFactionPoints = 0\nCostCredits = 100\n"
+            << "[item]\nId = ammo_tibanna_standard\nName = Standard Tibanna Cell\nKind = ammo\nAmmoClass = standard\n"
+            << "AmmoBatch = 100\nSlot = ammo_standard\nFaction = neutral\nCostFactionPoints = 0\nCostCredits = 25\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(cat_path);
+    std::filesystem::remove(cat_path);
+    MemoryCharacterStore store;
+    constexpr int brought = 3000;
+    std::map<std::string, PersistentId> ids;
+    for (const char* name : {"alice", "bob"}) {
+        const auto ch = store.create_character({0, name, {0, 0, 0}, 0, "human", "male"});
+        const auto rifle = store.grant_item({0, ch.id, "wp_rifle_e11", ItemGrade::standard, "", "{}"});
+        const auto ammo = store.grant_item({0, ch.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", brought});
+        store.set_extra(ch.id, standard_ammo_grant_key, "1");  // (no one-time 2,000 on top)
+        CharacterLoadout lo;
+        lo.slot_index = 0;
+        lo.name = "Standard Issue";
+        lo.primary_id = rifle.id;
+        lo.gear_ids["ammo_standard"] = ammo.id;
+        store.save_loadout(ch.id, lo);
+        ids[name] = ch.id;
+    }
+    const auto stack = [&](const std::string& name) {
+        for (const ItemInstance& inst : store.list_items(ids[name])) {
+            if (inst.def_id == standard_ammo_item) return inst.quantity;
+        }
+        return 0;
+    };
+
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig hub_config;
+    hub_config.spawn = {0, 0, 0};
+    hub_config.catalog = &catalog;
+    GameServer hub_server(hub_link, world, hub_config, &store);
+    HubConfig config;
+    config.name = "Test Hub";
+    config.recruiters = {{"Terminal", {0, 0, 20}, 4}};
+    config.sides = {"Empire", "Rebellion"};
+    config.battlefields = {{"test_field", small_field(), teams_for_sides(small_field(), std::array<std::string, 2>{"Empire", "Rebellion"})}};
+    config.team_size = 2;
+    config.queue_time = 2;
+    config.return_delay = 2;
+    Hub hub(hub_server, 1, world, config, network);
+    hub.load_battle_world = [](const Battlefield&) { return std::shared_ptr<const World>{}; };
+    const auto find = [&](const std::string& name) -> std::optional<Battlefield> {
+        return name == "test_field" ? std::optional(small_field()) : std::nullopt;
+    };
+    net::LoopbackLink alice_link{links, {10, 1}};
+    net::LoopbackLink bob_link{links, {11, 1}};
+    ClientSession alice(alice_link, world, ClientConfig{.server = {1, 1}, .name = "alice"}, find);
+    ClientSession bob(bob_link, world, ClientConfig{.server = {1, 1}, .name = "bob"}, find);
+    struct Player {
+        ClientSession& session;
+        std::string name;
+        int team;
+        std::unique_ptr<Bot> bot;
+        int generation = -1;
+        int first_pool = -1;      // their pool in the first battle, at its start
+        int next_pool = -1;       // and in the next, at its start
+        int saved_at_next = -1;   // their stack as the next began (the first's left, saved)
+        double next_since = -1;
+        bool left = false;
+        std::string notice;
+    };
+    Player players[] = {{alice, "alice", 0, nullptr}, {bob, "bob", 1, nullptr}};
+    double now = 0;
+    for (; now < 400; now += 1.0 / 60) {
+        while (hub.loading()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        for (Player& p : players) {
+            if (p.generation != p.session.generation()) {
+                p.generation = p.session.generation();
+                p.bot = std::make_unique<Bot>(uint64_t(p.team + 7));
+                p.bot->set_queue_team(p.team);
+            }
+            if (!p.left || p.session.client().match()) p.bot->update(p.session.client(), p.session.world(), now);
+            p.session.update(now);
+            const GameClient& client = p.session.client();
+            if (!client.player_status().notice.empty()) p.notice = client.player_status().notice;
+            const bool in_battle = client.match() && client.status() == GameClient::Status::connected &&
+                                   !client.custom_loadouts().empty();
+            if (in_battle && p.session.generation() == 1 && p.first_pool < 0) {
+                p.first_pool = client.custom_loadouts()[0].unified_standard_ammo;
+            }
+            if (in_battle && p.session.generation() == 2 && p.next_pool < 0) {
+                p.next_pool = client.custom_loadouts()[0].unified_standard_ammo;
+                p.saved_at_next = stack(p.name);
+                p.next_since = now;
+            }
+            // In the next one a while (firing at the other), then Leave Match.
+            if (in_battle && p.session.generation() == 2 && !p.left && now - p.next_since > 15) {
+                p.left = true;
+                p.session.client().service(net::ServiceRequest::leave_match, "", 0, 0);
+            }
+        }
+        hub_server.update(now);
+        hub.update(now);
+        if (players[0].left && players[1].left && !alice.client().match() && !bob.client().match() &&
+            hub.battle_count() == 0 && !players[0].notice.empty() && !players[1].notice.empty()) {
+            break;
+        }
+    }
+    for (const Player& p : players) {
+        std::printf("hub: %s brought %d rounds, the next battle began with %d (saved %d), %d left: \"%s\"\n",
+                    p.name.c_str(), p.first_pool, p.next_pool, p.saved_at_next, stack(p.name), p.notice.c_str());
+        CHECK(p.first_pool == brought && p.left);
+        // The first battle's fighting spent some, saved as it ended ...
+        CHECK(p.saved_at_next >= 0 && p.saved_at_next < brought);
+        // ... and the next began from that, not from what they first brought.
+        CHECK(p.next_pool == p.saved_at_next);
+        // Left with rounds still: the stack keeps them, no more than that.
+        CHECK(stack(p.name) > 0 && stack(p.name) <= p.next_pool);
+        CHECK(p.notice.find(std::format("; {} standard rounds left", stack(p.name))) != std::string::npos);
+    }
+}
+
 int main() {
     test_hub_file();
     test_city_quartermasters();
@@ -1886,5 +2019,6 @@ int main() {
     test_battle_pays_as_earned();
     test_battle_rewards_saved_as_earned();
     test_battle_pay_keeps_perks_and_licences();
+    test_chained_battles_carry_ammo();
     return swbfo::test::finish("hub_test");
 }

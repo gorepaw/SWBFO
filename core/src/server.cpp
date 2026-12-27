@@ -463,7 +463,11 @@ void GameServer::top_up_battle_ammo(Client& client) {
         ++client.inventory_rev;
         client.last_sync_tick = 0;
     }
-    notify(client.entity, std::format("Out of standard ammo: {} rounds issued for the battle", free_battle_standard_ammo));
+    // (A queued battle's are its own, gone at its end; a city battle's go in the inventory.)
+    notify(client.entity, conquest_ ? std::format("Out of your standard ammo: {} free rounds, for this battle only",
+                                                  free_battle_standard_ammo)
+                                    : std::format("Out of standard ammo: {} rounds issued for the battle",
+                                                  free_battle_standard_ammo));
 }
 
 void GameServer::sync_client_ammo(Client& client, bool flush_now) {
@@ -3553,11 +3557,9 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
         const int rem_hvy = remaining_unified_ammo(client.state.combat, prev, AmmoClass::heavy);
         bool ran_dry = false;
         for (Loadout& lo : client.custom_loadouts) {
-            if (rem_std >= 0 && lo.unified_standard_ammo >= 0) lo.unified_standard_ammo = rem_std;
-            if (rem_hvy >= 0 && lo.unified_heavy_ammo >= 0) lo.unified_heavy_ammo = rem_hvy;
             // An effect heavy ammo run out last life: plain warheads from this
             // one. (Standard rounds run out get free ones: top_up_battle_ammo.)
-            if (rem_hvy == 0) ran_dry |= fall_back_to_plain_ammo(lo, AmmoClass::heavy);
+            ran_dry |= carry_ammo_left(lo, rem_std, rem_hvy);
         }
         if (ran_dry) {
             ++client.inventory_rev;  // (its guns as they are now, to the client)

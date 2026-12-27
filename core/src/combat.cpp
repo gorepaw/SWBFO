@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <numbers>
 #include <string_view>
 
@@ -168,6 +169,18 @@ bool fall_back_to_plain_ammo(Loadout& loadout, AmmoClass ac) {
         }
     }
     return true;
+}
+
+bool carry_ammo_left(Loadout& loadout, int rem_std, int rem_hvy) {
+    if (rem_std >= 0 && loadout.unified_standard_ammo >= 0) loadout.unified_standard_ammo = rem_std;
+    if (rem_hvy >= 0 && loadout.unified_heavy_ammo >= 0) loadout.unified_heavy_ammo = rem_hvy;
+    return rem_hvy == 0 && fall_back_to_plain_ammo(loadout, AmmoClass::heavy);
+}
+
+std::string battle_ammo_left_text(int remaining_std_ammo) {
+    if (remaining_std_ammo < 0) return "";
+    if (remaining_std_ammo == 0) return "; no standard ammo left: buy or craft Standard Tibanna Cells";
+    return std::format("; {} standard round{} left", remaining_std_ammo, remaining_std_ammo == 1 ? "" : "s");
 }
 
 void require_standard_ammo(Loadout& loadout) {

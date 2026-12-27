@@ -351,6 +351,22 @@ static func ammo_stack_text(def: Dictionary, quantity: int) -> String:
 	return "%s Ammo: %d rounds" % [ac, quantity]
 
 
+# Where a counted ammo's rounds go (Eyvarr Kresh, 2026-12-27: "went into a
+# battle with loads on ammo ... and now i have none"): every standard ammo and
+# an effect heavy one is spent from the stack, out in the world and in queued
+# and city battles alike (a battle's results line says how many are left);
+# a queued battle run dry gives free rounds that stay in it. Plain heavy
+# warheads aren't counted: nothing to say. (core::is_counted_ammo)
+static func ammo_use_lines(def: Dictionary) -> Array:
+	var ac := str(def.get("ammo_class", ""))
+	if ac == "standard":
+		return [{"text": "Your standard guns fire from this stack, in the world and in battles", "color": Bf2Screen.DIM},
+				{"text": "Run dry in a queued battle: 99 free rounds, for that battle only", "color": Bf2Screen.DIM}]
+	if ac == "heavy" and not bool(def.get("generic_ammo", false)):
+		return [{"text": "Your heavy weapons fire from this stack, in the world and in battles", "color": Bf2Screen.DIM}]
+	return []
+
+
 static func ammo_pack_text(def: Dictionary) -> String:
 	var ac := str(def.get("ammo_class", "standard")).capitalize()
 	var cap := ammo_cap(def)
@@ -417,6 +433,7 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			lines.append({"text": ammo_stack_text(def, int(inst.get("quantity", 1))), "color": Bf2Screen.ACCENT})
 		else:
 			lines.append({"text": ammo_pack_text(def), "color": Bf2Screen.ACCENT})
+		lines.append_array(ammo_use_lines(def))
 		var dt_s := str(def.get("damage_type", ""))
 		if dt_s != "":
 			lines.append({"text": "Damage Type: %s" % dt_s.capitalize(), "color": Bf2Screen.TEXT})

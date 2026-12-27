@@ -1966,6 +1966,71 @@ void test_unified_ammo() {
     CHECK(hold(state, lo, MoveInput::fire, 15, seq, sidearm_slot) == 0);
 }
 
+// Eyvarr Kresh, 2026-12-27: "went into a battle with loads on ammo, left the
+// battle with ammo still and now i have none". Going straight on from one
+// queued battle to the next, the hub hands on the loadouts they first
+// brought; carry_ammo_left sets them to what the last battle left, so the
+// next starts there (not back at the first count, nor from a stack the last
+// one spent), and the results line says what the inventory now holds.
+void test_battle_ammo_carried() {
+    Loadout brought;
+    WeaponDef pistol;
+    pistol.ammo_class = AmmoClass::standard;
+    pistol.rounds_per_clip = 0;
+    pistol.shot_delay = 0.2;
+    brought.weapons[sidearm_slot] = pistol;
+    brought.unified_standard_ammo = 25;
+
+    // Battle one: 3 rounds fired, 22 left.
+    MoveState first;
+    reset_loadout(first, brought, stats_for(brought));
+    uint32_t seq = 0;
+    CHECK(hold(first, brought, MoveInput::fire, 28, seq, sidearm_slot) == 3);
+    const int left = remaining_unified_ammo(first.combat, brought, AmmoClass::standard);
+    CHECK(left == 22);
+
+    // Battle two, from the carried loadout: 22, not 25.
+    Loadout carried = brought;
+    CHECK(!carry_ammo_left(carried, left, -1));
+    CHECK(carried.unified_standard_ammo == 22 && carried.unified_heavy_ammo == -1);
+    MoveState second;
+    reset_loadout(second, carried, stats_for(carried));
+    CHECK(remaining_unified_ammo(second.combat, carried, AmmoClass::standard) == 22);
+    // Fire some more: what's left is what the inventory keeps.
+    CHECK(hold(second, carried, MoveInput::fire, 28, seq, sidearm_slot) == 3);
+    CHECK(remaining_unified_ammo(second.combat, carried, AmmoClass::standard) == 19);
+
+    // All spent in battle one (their stack gone): none carried, so the
+    // next battle's free rounds (issue_free_standard_ammo), not the first count.
+    Loadout dry = brought;
+    carry_ammo_left(dry, 0, -1);
+    CHECK(dry.unified_standard_ammo == 0);
+    CHECK(issue_free_standard_ammo(dry, free_battle_standard_ammo) && dry.unified_standard_ammo == free_battle_standard_ammo);
+    // A pool not counted (a bot's, plain warheads) stays as it is.
+    Loadout uncounted = brought;
+    uncounted.unified_standard_ammo = -1;
+    carry_ammo_left(uncounted, 10, 10);
+    CHECK(uncounted.unified_standard_ammo == -1 && uncounted.unified_heavy_ammo == -1);
+    // An effect heavy ammo spent falls back to plain warheads, as at a respawn.
+    Loadout heavy = brought;
+    WeaponDef launcher;
+    launcher.ammo_class = AmmoClass::heavy;
+    launcher.rounds_per_clip = 1;
+    launcher.ammo = 4;
+    heavy.weapons[secondary_slot] = launcher;
+    heavy.plain_weapons[secondary_slot] = launcher;
+    heavy.unified_heavy_ammo = 6;
+    CHECK(!carry_ammo_left(heavy, -1, 2) && heavy.unified_heavy_ammo == 2);
+    CHECK(carry_ammo_left(heavy, -1, 0) && heavy.ammo_spent[size_t(AmmoClass::heavy)]);
+    CHECK(heavy.unified_standard_ammo == 25);  // (-1: standard left as it was)
+
+    // The results line's end.
+    CHECK(battle_ammo_left_text(19) == "; 19 standard rounds left");
+    CHECK(battle_ammo_left_text(1) == "; 1 standard round left");
+    CHECK(battle_ammo_left_text(0).find("no standard ammo left") != std::string::npos);
+    CHECK(battle_ammo_left_text(-1).empty());
+}
+
 } // namespace
 
 // Medpacks (docs/PROFESSIONS.md, Support Scopes): tactical gear used from
@@ -2816,6 +2881,7 @@ int main() {
     test_stowed();
     test_scanner_holds_fire();
     test_unified_ammo();
+    test_battle_ammo_carried();
     test_medpacks();
     test_jump_pack();
     test_jetpacks();

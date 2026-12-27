@@ -2495,11 +2495,12 @@ void Hub::start_battle(const QueueKey& key) {
         const auto count = [](int n, const char* one, const char* many) {
             return std::format("{} {}", n, n == 1 ? one : many);
         };
-        const std::string line = std::format("{} at {}: {}, {}, {} (+{} FP, +{} Cr, +{} profession XP)", outcome,
+        const std::string line = std::format("{} at {}: {}, {}, {} (+{} FP, +{} Cr, +{} profession XP){}", outcome,
                                              b->field.field.name, count(player.kills, "kill", "kills"),
                                              count(player.deaths, "death", "deaths"),
                                              count(player.captures, "capture", "captures"),
-                                             paid.total.faction_points, paid.total.credits, paid.profession_total);
+                                             paid.total.faction_points, paid.total.credits, paid.profession_total,
+                                             battle_ammo_left_text(player.remaining_std_ammo));
         if (!server_.notify_player(player.name, line)) {
             notices_[player.name] = line;
         }
@@ -2580,6 +2581,17 @@ void Hub::start_battle(const QueueKey& key) {
         return -1;
     };
     b->server->on_match_ended = [this, b, reward_player, show, sent_here, later](const MatchResult& ended) {
+      // Its players going straight on to the next battle (carry_on) take
+      // their loadouts as they went into this one, with the ammo it left
+      // them: not what they first brought, nor rounds from a stack it spent
+      // (Eyvarr Kresh, 2026-12-27: "went into a battle with loads on ammo,
+      // left the battle with ammo still and now i have none"). (Here, with
+      // server_mutex held, as send() reads them.)
+      for (const PlayerResult& player : ended.players) {
+          if (const auto it = b->player_loadouts.find(player.name); it != b->player_loadouts.end()) {
+              for (Loadout& lo : it->second) carry_ammo_left(lo, player.remaining_std_ammo, player.remaining_hvy_ammo);
+          }
+      }
       later([this, b, reward_player, show, sent_here, result = ended] {
         last_result_ = result;
         record_telemetry(*b, result);

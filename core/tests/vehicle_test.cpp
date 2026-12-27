@@ -676,6 +676,71 @@ void test_killed_from_a_vehicle() {
     CHECK(b.last_death().count == 1 && b.last_death().killer == a.entity_id() && b.last_death().by_vehicle);
 }
 
+// Eyvarr Kresh, 2026-12-27 ("happened to me on a space battle before as
+// well"): a vehicle's or ship's guns fire their own loads, never the
+// soldier's rounds. In a queued battle what the hub saves back to the
+// inventory's stack (PlayerResult's remaining) is the soldier's pool, aboard
+// and after, however much the vehicle fired (even a gun of the same class).
+void test_vehicle_guns_keep_the_soldiers_ammo() {
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {60, 0, 0}, .owner = 1}};
+    field.warmup = 0.2;
+    VehicleClass gunned = bike();
+    gunned.loadout.weapons[0]->ammo_class = AmmoClass::standard;  // (as a soldier's rifle)
+    field.vehicles = {gunned};
+    VehicleSpawn spawn;
+    spawn.name = "bikes";
+    spawn.position = {-55, 0, 10};
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    field.vehicle_spawns = {spawn};
+    Field f(field);
+    GameClient& a = f.join("a", 0);
+    f.run(0.3);
+    Loadout carried;
+    WeaponDef rifle;
+    rifle.name = "rifle";
+    rifle.ammo_class = AmmoClass::standard;
+    rifle.rounds_per_clip = 0;
+    rifle.heat_per_shot = 0.0;
+    rifle.shot_delay = 0.2;
+    carried.weapons = {rifle, std::nullopt, std::nullopt};
+    carried.unified_standard_ammo = 120;  // (their stack's, as a hub hands it over)
+    f.server->set_player_loadouts(a.entity_id(), {carried});
+    int reported = -2;
+    f.server->on_match_progress = [&](const PlayerResult& p) { reported = p.remaining_std_ammo; };
+    a.request_spawn(0, 0);
+    f.run(1.0);
+    CHECK(a.alive());
+    // A second's fire on foot: some of the 120 spent.
+    f.run(1.0, [&] { a.set_input({.fire = true}); });
+    f.run(1.2, [&] { a.set_input({}); });
+    const int on_foot = reported;
+    CHECK(on_foot > 0 && on_foot < 120);
+    // Aboard, firing its gun a while: the soldier's rounds unchanged.
+    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    f.run(4, [&] {
+        const Vec3 d = at - a.predicted().position;
+        a.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
+    });
+    f.run(0.1, [&] { a.set_input({.use = true}); });
+    f.run(0.3, [&] { a.set_input({}); });
+    CHECK(a.predicted().vehicle == 0);
+    f.run(3.0, [&] { a.set_input({.fire = true}); });
+    f.run(1.2, [&] { a.set_input({}); });
+    std::printf("vehicle ammo: 120 brought, %d left on foot, %d aboard after firing its gun\n", on_foot, reported);
+    CHECK(reported == on_foot);
+    // Out again: still theirs.
+    f.run(0.1, [&] { a.set_input({.use = true}); });
+    f.run(1.5, [&] { a.set_input({}); });
+    CHECK(a.predicted().vehicle < 0 && reported == on_foot);
+}
+
 void test_shot_off_a_bike() {
     const auto [open_rider, open_bike] = shot_at_rider(true);
     CHECK(open_rider && !open_bike);
@@ -2637,6 +2702,7 @@ int main() {
     test_vehicle_lag_compensation();
     test_shot_off_a_bike();
     test_killed_from_a_vehicle();
+    test_vehicle_guns_keep_the_soldiers_ammo();
     test_tow_cable();
     test_world_vehicles();
     test_vehicle_exit();

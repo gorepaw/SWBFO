@@ -10,6 +10,7 @@
 #include "swbfo/core/vehicle.h"
 
 #include <span>
+#include <string>
 
 namespace swbfo::core {
 
@@ -122,6 +123,16 @@ void unlimited_world_ammo(Loadout& loadout);
 // only now: standard rounds run dry get issue_free_standard_ammo.)
 bool fall_back_to_plain_ammo(Loadout& loadout, AmmoClass ac);
 
+// A loadout's counted pools set to what a player has left (`rem_std`,
+// `rem_hvy`: remaining_unified_ammo's; -1 leaves that pool as it is), at a
+// match respawn and going straight on from one queued battle to the next
+// (the hub's carry: the next battle starts from what the last one left, not
+// from what they first brought; Eyvarr Kresh, 2026-12-27). An effect heavy
+// ammo left at 0 falls back to plain warheads (fall_back_to_plain_ammo);
+// standard rounds left at 0 stay 0, for the battle's free ones
+// (issue_free_standard_ammo). Returns whether a heavy one fell back.
+bool carry_ammo_left(Loadout& loadout, int rem_std, int rem_hvy);
+
 // Bug report 189: standard ammo is needed again. A player's loadout with no
 // standard ammo in its Std Ammo slot (its pool -1) has a pool of 0: its
 // standard guns don't fire till some is equipped. (Bots' and NPCs' loadouts
@@ -137,6 +148,14 @@ inline constexpr int free_battle_standard_ammo = 99;
 // plain_weapons, where it has them: an effect ammo's stack is gone). Returns
 // whether it changed anything (not: no standard pool).
 bool issue_free_standard_ammo(Loadout& loadout, int rounds);
+
+// The end of a queued battle's results line (the hub's "Victory at ...")
+// on the standard rounds a player has left, which is what their inventory's
+// stack now holds: "; 1234 standard rounds left", or none left (their stack
+// spent, the battle's free ones gone with it) and where more come from; ""
+// for a pool not counted (-1). (Eyvarr Kresh, 2026-12-27: ammo spent in
+// battles is the inventory's, said where it shows.)
+std::string battle_ammo_left_text(int remaining_std_ammo);
 
 // A jetpack in the tactical slot (Projectile::jet; WeaponDef::jet_*), its
 // step before the move: lit by a press of the tactical button (a launch, a

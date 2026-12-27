@@ -3,6 +3,7 @@
 # clamps to (core::max_ammo_for, exported as the def's ammo_cap): 9,999
 # standard rounds, 99 heavy, for every ammo item in the catalog, both on a
 # stack ("Standard Ammo: 9999 / 9999 rounds") and on the bare item ("Max N").
+# And where a counted stack's rounds go: in the world and in battles alike.
 # Needs the built GDExtension.
 #   godot --headless --path game --script res://tests/ammo_tooltip_test.gd
 extends SceneTree
@@ -52,6 +53,16 @@ func _initialize() -> void:
 		_check(stack == want, "%s's stack tooltip says \"%s\" (want \"%s\")" % [id, stack, want])
 		var pack := _line_with(ItemTooltip.build_lines(def, {}, store), "(Max ")
 		_check(pack.ends_with("(Max %d)" % cap), "%s's pack tooltip says \"%s\"" % [id, pack])
+		# Where its rounds go (Eyvarr Kresh, 2026-12-27): a counted stack says
+		# battles spend it too (and a queued battle's free rounds stay there);
+		# plain heavy warheads, not counted, say nothing.
+		var lines := ItemTooltip.build_lines(def, {"quantity": 5000}, store)
+		var use := _line_with(lines, "fire from this stack")
+		var counted := ac == "standard" or not bool(def.get("generic_ammo", false))
+		_check((use.contains("in the world and in battles")) == counted,
+				"%s (%s%s) says where it's spent: \"%s\"" % [id, ac, "" if counted else ", plain", use])
+		_check(_line_with(lines, "for that battle only").is_empty() == (ac != "standard"),
+				"%s's tooltip tells a queued battle's free rounds only on standard ammo" % id)
 
 	_check(seen["standard"] > 0, "the catalog has standard ammo (%d)" % seen["standard"])
 	_check(seen["heavy"] > 0, "the catalog has heavy ammo (%d)" % seen["heavy"])
@@ -59,6 +70,9 @@ func _initialize() -> void:
 	# A def without a cap leaves the maximum out rather than guessing one.
 	var bare := ItemTooltip.ammo_stack_text({"ammo_class": "standard"}, 7)
 	_check(bare == "Standard Ammo: 7 rounds", "no ammo_cap: \"%s\"" % bare)
+	_check(ItemTooltip.ammo_use_lines({"ammo_class": "heavy", "generic_ammo": true}).is_empty(),
+			"plain heavy warheads say nothing of where they're spent")
+	_check(ItemTooltip.ammo_use_lines({"ammo_class": "heavy"}).size() == 1, "an effect heavy ammo says it's spent")
 
 	print("ammo_tooltip_test: %s" % ("all passed" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed > 0 else 0)
