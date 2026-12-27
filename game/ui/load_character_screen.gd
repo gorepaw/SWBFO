@@ -133,6 +133,7 @@ func _select(index: int) -> void:
 
 func _paint() -> void:
 	fit_width(MIN_WIDTH)
+	fit_height(BAR_Y + BAR_H + FIT_MARGIN, false)  # (from the top: the bottom bar and a margin under it)
 	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0.02, 0.03, 0.06, 0.55)))
 	ShellArt.draw_titlebar(self, Rect2((size.x - 380 * u) * 0.5, TITLE_Y * u, 380 * u, TITLE_H * u), "Character Select")
 	_paint_list(Rect2(MARGIN * u, PANEL_Y * u, LIST_W * u, (PANEL_BOTTOM - PANEL_Y) * u))

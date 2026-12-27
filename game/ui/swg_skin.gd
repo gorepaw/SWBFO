@@ -18,6 +18,7 @@ const SCHEMES := [["alpha_blue", "Galaxies"], ["destroyer", "Destroyer"], ["rebe
 # Galaxies' UI was drawn for a 1024 x 768 screen: its art's pixels are this
 # share of the screen's height (and Battlefront's units are of 600).
 const DESIGN_HEIGHT := 768.0
+const Bf2Art = preload("res://ui/bf2_art.gd")  # (its UI Scale: art_scale)
 # Battlefront's fonts as Galaxies faces: [face, share of Battlefront's line
 # its text is drawn at]. Verdana runs wider than Battlefront's fonts (a
 # line's text 10% wider, bold 20%), so it's drawn a little smaller to keep
@@ -155,7 +156,8 @@ func tint(c: Color) -> Color:
 # Screen pixels per Galaxies art pixel, for a canvas on this screen (art
 # drawn for 768 lines high; never below its own size).
 static func art_scale(canvas: CanvasItem) -> float:
-	return maxf(1.0, canvas.get_viewport_rect().size.y / DESIGN_HEIGHT)
+	var tall := canvas.get_viewport_rect().size.y
+	return maxf(1.0, tall / DESIGN_HEIGHT * Bf2Art.ui_factor_at(tall))  # (at the UI Scale)
 
 
 func _texture(directory: String, name: String) -> Texture2D:

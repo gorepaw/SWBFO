@@ -23,6 +23,7 @@
 # (ui/city_battle_hud.gd).
 extends RefCounted
 
+const Bf2Art = preload("res://ui/bf2_art.gd")
 const TEXTURE := "hud_flag_timer"
 const SIZE := 64.0             # px of a 480-high screen
 const RAISE := 30.0            # px its top sits over the screen's middle
@@ -66,9 +67,10 @@ static func paint(canvas: CanvasItem, art: RefCounted, screen: Vector2, shown: D
 	var texture: Texture2D = art.texture(TEXTURE)
 	if texture == null:
 		return
-	var px := screen.y / REFERENCE_HEIGHT
+	var f := Bf2Art.ui_factor_at(screen.y)  # (the UI Scale)
+	var px := screen.y / REFERENCE_HEIGHT * f
 	var side := SIZE * px
-	var origin := Vector2(screen.x - side - EDGE_GAP * screen.y, screen.y * 0.5 - RAISE * px)
+	var origin := Vector2(screen.x - side - EDGE_GAP * screen.y * f, screen.y * 0.5 - RAISE * px)
 	var split := clampf(float(shown.get("split", 1.0)), 0.0, 1.0)
 	var tex := texture.get_size()
 	var shadow := Vector2(1, 1) * maxf(1.0, px)

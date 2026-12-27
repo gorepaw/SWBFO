@@ -167,7 +167,8 @@ func _paint() -> void:
 	# tracker begins, then a further column to the left. Clear of the team
 	# counts and banners at the top middle, the prompts at the bottom, and
 	# the bar (over it they read as the slots' labels).
-	var col_right := size.x * MAP_CENTER_X - size.y * MAP_EDGE
+	var map_f: float = Bf2Art.ui_factor_at(size.y)  # (the radar's scaled about the screen's right edge: Bf2Hud)
+	var col_right := size.x - (size.x * (1.0 - MAP_CENTER_X) + size.y * MAP_EDGE) * map_f
 	var col_left := col_right
 	var ey := 10 * u
 	# Debuffs first, at the top: the ones to act on.

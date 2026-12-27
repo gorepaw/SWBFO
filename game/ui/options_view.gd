@@ -1,6 +1,6 @@
 # The options, as the pause menu and the main menu's Settings screen both
 # show them (in Battlefront II's style): three pages, General (page id
-# "settings": mouse, view, audio, the UI skin), Graphics (the window, resolution and
+# "settings": mouse, view, audio, the UI scale and skin), Graphics (the window, resolution and
 # rendering quality) and Keybinds (every rebindable action with its keyboard
 # and controller bindings, scrolled with the wheel), with tabs between them.
 # Draws on and handles clicks for a Bf2Screen `s` (its text, buttons and
@@ -64,12 +64,17 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 			["Music", "music_volume", settings.music_volume], ["Voice", "voice_volume", settings.voice_volume]]:
 		_slider(s, Vector2(x, y), row[0], row[1], row[2], "%d%%" % roundi(float(row[2]) * 100.0))
 		y += 34 * u
-	# The look: Battlefront II's or Galaxies' (docs/GALAXIES_UI_SKIN.md), when
-	# Galaxies' was exported.
+	# The interface: its size (applied when the slider's let go: the screen
+	# would change size under the pointer), and the look, Battlefront II's or
+	# Galaxies' (docs/GALAXIES_UI_SKIN.md), when Galaxies' was exported.
+	y += 12 * u
+	s.text("gamefont_medium", "Interface", Vector2(x, y), "Left", Bf2Screen.ACCENT)
+	y += 30 * u
+	_slider(s, Vector2(x, y), "UI Scale", "ui_scale",
+			inverse_lerp(Settings.UI_SCALE_MIN, Settings.UI_SCALE_MAX, settings.ui_scale),
+			"%d%%" % roundi(settings.ui_scale * 100.0))
 	if Settings.galaxies_skin_available():
-		y += 12 * u
-		s.text("gamefont_medium", "Interface", Vector2(x, y), "Left", Bf2Screen.ACCENT)
-		y += 30 * u
+		y += 34 * u
 		_choice(s, Vector2(x, y), "UI Skin", "ui_skin", Settings.SKIN_NAMES[settings.ui_skin])
 		y += 34 * u
 		_choice(s, Vector2(x, y), "Colours", "ui_scheme", Settings.SwgSkin.SCHEMES[settings.ui_scheme][1],
@@ -367,7 +372,7 @@ static func step_choice(settings: Settings, what: String, by: int) -> void:
 # A slider let go: the resolution's applied now (not while it's dragged: the
 # window would change size under the pointer).
 static func release(id: String, settings: Settings) -> void:
-	if id == "slider:resolution":
+	if id == "slider:resolution" or id == "slider:ui_scale":
 		settings.apply()
 
 
@@ -385,6 +390,9 @@ static func drag(s: Control, id: String, at: Vector2, settings: Settings) -> voi
 	match id.substr(7):
 		"sensitivity": settings.mouse_sensitivity = snappedf(0.2 + fraction * 2.8, 0.1)
 		"fov": settings.field_of_view = roundf(50.0 + fraction * 50.0)
+		"ui_scale":  # (applied when let go: release)
+			settings.ui_scale = clampf(snappedf(lerpf(Settings.UI_SCALE_MIN, Settings.UI_SCALE_MAX, fraction),
+					Settings.UI_SCALE_STEP), Settings.UI_SCALE_MIN, Settings.UI_SCALE_MAX)
 		"resolution":
 			var list := Settings.resolutions()
 			settings.resolution = list[roundi(fraction * (list.size() - 1))]

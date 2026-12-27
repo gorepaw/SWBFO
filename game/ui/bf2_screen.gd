@@ -2,9 +2,11 @@
 # a full-window Control that paints itself with Battlefront's art (Bf2Art)
 # and turns clicks on the regions it painted into `clicked(id)`. Sizes are
 # in units of a 600-pixel-high screen (`u`), as Battlefront's menus were,
-# unless the window is too narrow for what the screen paints (a 4:3 or 5:4
-# one is 800 or 750 units across, and the widest screens are 900-940): then
-# a unit is smaller, so that it fits (fit_width).
+# times the player's UI Scale (Bf2Art.unit), unless the window is too narrow
+# for what the screen paints (a 4:3 or 5:4 one is 800 or 750 units across,
+# and the widest screens are 900-940), or a bigger UI Scale leaves it too
+# short for a centered box: then a unit is smaller, so that it fits
+# (fit_width, fit_height).
 extends Control
 
 signal clicked(id: String)
@@ -26,7 +28,7 @@ const DOCK_GAP := 24.0
 const DOCK_CHAT := 194.0
 
 var art: RefCounted
-var u := 1.0              # pixels per unit (screen height / 600, or less in a narrow window: fit_width)
+var u := 1.0              # pixels per unit (screen height / 600 x the UI Scale, or less where it doesn't fit: fit_width)
 var dock_left := false    # placed() boxes against the left edge (room for the chat at the right)
 var _regions: Array = []  # [{rect, id}] painted this frame
 var _hover := ""
@@ -39,6 +41,7 @@ var _dead_buttons: Array[Rect2] = []  # disabled buttons painted this frame: a c
 var painted_frames: Array[Rect2] = []  # the frames (panels) painted this frame
 var painted_styles: Array[String] = []  # ... and the style each was drawn in (the same order)
 var _fits: Array[Vector2] = []  # what fit_width was asked this frame: [units across, full-height units beside]
+var _fits_h: Array[float] = []  # what fit_height was asked this frame: units high
 var _painting := false
 # Every screen: redrawn when the UI skin changes (Settings.apply_ui_skin).
 const SKINNED_GROUP := &"ui_skinned"
@@ -53,7 +56,7 @@ func _init(shared_art: RefCounted = null) -> void:
 
 
 func _draw() -> void:
-	var tall := size.y / Bf2Art.FONT_REFERENCE
+	var tall: float = Bf2Art.unit(size.y)
 	# At the unit last frame's boxes fit; if this frame's need another (the
 	# first frame, or a page as wide as the window replaced by a wider one),
 	# it's painted again at that one, so nothing ever shows cut off.
@@ -74,6 +77,7 @@ func _paint_pass() -> void:
 	painted_frames.clear()
 	painted_styles.clear()
 	_fits.clear()
+	_fits_h.clear()
 	if art != null:
 		_painting = true
 		_paint()
@@ -86,6 +90,8 @@ func _fitted(tall: float) -> float:
 	var fit := tall
 	for need: Vector2 in _fits:
 		fit = minf(fit, (size.x - need.y * tall) / need.x)
+	for high: float in _fits_h:
+		fit = minf(fit, size.y / high)
 	return maxf(fit, tall * 0.25)
 
 
@@ -98,6 +104,16 @@ func _fitted(tall: float) -> float:
 func fit_width(w: float, beside := 0.0) -> void:
 	if _painting:
 		_fits.append(Vector2(w + 2.0 * FIT_MARGIN, beside))
+
+
+# The screen paints something `h` units high, with FIT_MARGIN units clear
+# above and below (none added with `margins` false: a screen laid out from
+# the window's top and bottom, whose `h` has its own): in a window shorter
+# than that (a big UI Scale), units shrink until it fits. centered() and
+# placed() ask it for their boxes.
+func fit_height(h: float, margins := true) -> void:
+	if _painting:
+		_fits_h.append(h + (2.0 * FIT_MARGIN if margins else 0.0))
 
 
 # Subclasses paint here, registering clickable regions.
@@ -294,6 +310,7 @@ func placed(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
 # window's units small enough for it to fit: fit_width).
 func centered(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
 	fit_width(w + 2.0 * absf(offset.x))
+	fit_height(h + 2.0 * absf(offset.y))
 	var s := Vector2(w, h) * u
 	return Rect2((size - s) * 0.5 + offset * u, s)
 

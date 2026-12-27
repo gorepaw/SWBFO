@@ -502,8 +502,10 @@ func _tracker_top() -> float:
 # Returns {centre (x, pixels), max_w, rows: [{pieces ([[text, color]]), rect
 # (pixels)}], rect (all of them)}.
 func status_layout() -> Dictionary:
-	var centre := size.x * MAP_CENTER_X
-	var effects_right := size.x * EFFECTS_RIGHT_X - size.y * EFFECTS_EDGE
+	# (The minimap's scaled about the screen's right edge by the UI Scale: Bf2Hud.)
+	var map_f: float = Bf2Art.ui_factor_at(size.y)
+	var centre := size.x - size.x * (1.0 - MAP_CENTER_X) * map_f
+	var effects_right := size.x - (size.x * (1.0 - EFFECTS_RIGHT_X) + size.y * EFFECTS_EDGE) * map_f
 	var half := minf(size.x - STATUS_MARGIN * u - centre, centre - effects_right - EFFECTS_CLEAR * u)
 	var max_w := maxf(half * 2.0, 40.0 * u)
 	var gap := STATUS_GAP * u

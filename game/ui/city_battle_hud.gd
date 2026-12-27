@@ -204,7 +204,7 @@ func panel_bottom() -> float:
 	if not visible or covered or _battle.is_empty() or not _near():
 		return 0.0
 	var rows := 78.0 + (SHIP_ROW if not (_battle.get("ships", []) as Array).is_empty() else 0.0)
-	return (4.0 + rows + 4.0) / Bf2Art.FONT_REFERENCE
+	return (4.0 + rows + 4.0) * Bf2Art.ui_factor_at(size.y) / Bf2Art.FONT_REFERENCE  # (at the UI Scale)
 
 
 func _paint() -> void:

@@ -52,6 +52,7 @@ func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), ui(Color(0, 0, 0, 0.5)))
 	fit_width(800)  # (the units and the map, 400 units either side of the middle)
 	var panel_h := 470.0
+	fit_height(2.0 * (panel_h * 0.5 - 10 + 44))  # (the panels 10 units under the middle, the title 44 over them)
 	var top := (size.y / u - panel_h) * 0.5 + 10
 	var units := Rect2(Vector2(size.x * 0.5 - 400 * u, top * u), Vector2(300, panel_h) * u)
 	text("gamefont_large", title, Vector2(size.x * 0.5, (top - 44) * u), "Center", ACCENT)

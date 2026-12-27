@@ -552,19 +552,23 @@ func _place_target_readout() -> void:
 	if _bf2_hud == null:
 		return
 	var screen_h := maxf(1.0, _match_label.get_viewport_rect().size.y)
+	# The HUD's top-middle elements are scaled down from the top by the UI
+	# Scale (Bf2Hud): their places (and nudges) are in screen heights before it.
+	var f := Bf2Art.ui_factor_at(screen_h)
 	var banner := _match_label.text != ""
-	_match_label.position.y = (TARGET_BAR_AT_TOP + TARGET_BAR_TALL) * screen_h + 4.0 if banner else BANNER_TOP
+	_match_label.position.y = (TARGET_BAR_AT_TOP + TARGET_BAR_TALL) * f * screen_h + 4.0 if banner else BANNER_TOP
 	var bottom := (_match_label.position.y + _match_label.get_content_height() + 6.0) / screen_h \
 			if banner else 0.0
-	bottom = maxf(bottom, top_cover)  # under a city battle's panel too (bug report 79)
+	bottom = maxf(bottom, top_cover) / f  # under a city battle's panel too (bug report 79)
+	var cover := top_cover / f
 	if bottom > TARGET_READOUT_TOP:
 		_bf2_hud.nudges[TARGET_READOUT] = Vector2(0.0, bottom - TARGET_READOUT_TOP)
 	else:
 		_bf2_hud.nudges.erase(TARGET_READOUT)
 	if banner:
 		_bf2_hud.nudges[TARGET_BAR] = Vector2(0.0, TARGET_BAR_AT_TOP - TARGET_BAR_TOP)
-	elif top_cover > TARGET_READOUT_TOP:
-		_bf2_hud.nudges[TARGET_BAR] = Vector2(0.0, top_cover - TARGET_READOUT_TOP)
+	elif cover > TARGET_READOUT_TOP:
+		_bf2_hud.nudges[TARGET_BAR] = Vector2(0.0, cover - TARGET_READOUT_TOP)
 	else:
 		_bf2_hud.nudges.erase(TARGET_BAR)
 
@@ -1865,11 +1869,11 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 	_center.text = ""
 	if _center.has_theme_font_override("font"):
 		# Battlefront's fonts are drawn for a 600-pixel-high screen.
-		var font_size := roundi(float(_bf2_hud.art.line_height(CENTER_FONT)) * _center.get_viewport_rect().size.y / 600.0)
+		var font_size := roundi(float(_bf2_hud.art.line_height(CENTER_FONT)) * Bf2Art.unit(_center.get_viewport_rect().size.y))
 		if _center.get_theme_font_size("font_size") != font_size:
 			_center.add_theme_font_size_override("font_size", font_size)
 	if _match_label.has_theme_font_override("normal_font"):
-		var banner_size := roundi(float(_bf2_hud.art.line_height(BANNER_FONT)) * _match_label.get_viewport_rect().size.y / 600.0)
+		var banner_size := roundi(float(_bf2_hud.art.line_height(BANNER_FONT)) * Bf2Art.unit(_match_label.get_viewport_rect().size.y))
 		if _match_label.get_theme_font_size("normal_font_size") != banner_size:
 			_match_label.add_theme_font_size_override("normal_font_size", banner_size)
 	var game: Dictionary = client.get_match()

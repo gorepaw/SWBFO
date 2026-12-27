@@ -11,6 +11,9 @@
 #    height / 600.
 # 3. A gambling table docked at the left leaves the docked chat's room at the
 #    right.
+# 4. The same at the UI Scale's least and most (50% and 125%, request 303) at
+#    1920x1080 and 1360x768: everything inside the window, no buttons on top of
+#    each other, and never under Bf2Art.MIN_UNIT_PX pixels a unit (legible).
 # A screen too wide for the window shrinks to fit (Bf2Screen.fit_width); the
 # ones that did are listed.
 extends SceneTree
@@ -20,6 +23,9 @@ const Settings = preload("res://ui/settings.gd")
 const SIZES := [Vector2(1920, 1080), Vector2(1600, 900), Vector2(1366, 768), Vector2(1280, 720),
 		Vector2(1280, 1024), Vector2(1024, 768)]
 const UNCHANGED := [Vector2(1920, 1080), Vector2(1600, 900)]
+# [UI Scale, window] painted besides SIZES (at 100%).
+const SCALED := [[0.5, Vector2(1920, 1080)], [0.5, Vector2(1360, 768)], [1.25, Vector2(1920, 1080)],
+		[1.25, Vector2(1360, 768)]]
 const SCREENS := [
 	"ability_bar", "bank_screen", "bazaar_screen", "character_creator_screen", "chat_bubbles", "chat_panel",
 	"city_battle_hud", "confirm_screen", "container_screen", "datapad_screen", "group_hud", "hub_hud",
@@ -286,7 +292,14 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 			screen.queue_free()
 			return
 		screen.set(k, _settings if props[k] is String and props[k] == SETTINGS else (_packed(props[k]) if k == "spec" else props[k]))
+	var cases: Array = []
 	for s: Vector2 in SIZES:
+		cases.append([1.0, s])
+	cases.append_array(SCALED)
+	for c: Array in cases:
+		var factor: float = c[0]
+		var s: Vector2 = c[1]
+		Bf2Art.ui_factor = factor
 		screen.size = s
 		var companions := label.begins_with("datapad_screen (companions")
 		var trace_text := companions or label == "world_map_screen"
@@ -305,10 +318,14 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 			else:
 				_map_clock(screen, trace, "%s at %dx%d" % [label, int(s.x), int(s.y)], Rect2(Vector2.ZERO, s).grow(0.5))
 		var where := "%s at %dx%d" % [label, int(s.x), int(s.y)]
-		var tall := s.y / Bf2Art.FONT_REFERENCE
+		if factor != 1.0:
+			where += " at %d%% UI Scale" % roundi(factor * 100.0)
+		var tall: float = Bf2Art.unit(s.y)
 		var u: float = screen.u
 		var window := Rect2(Vector2.ZERO, s).grow(0.5)
-		if UNCHANGED.has(s) and not is_equal_approx(u, tall):
+		if factor != 1.0 and u < Bf2Art.MIN_UNIT_PX - 1e-4:
+			_failures.append("%s: %.3f pixels a unit, under the legible least (%.2f)" % [where, u, Bf2Art.MIN_UNIT_PX])
+		if factor == 1.0 and UNCHANGED.has(s) and not is_equal_approx(u, tall):
 			_failures.append("%s: %.3f pixels a unit, not the window's height / 600 (%.3f)" % [where, u, tall])
 		if u < tall - 1e-6:
 			_shrunk.append("%s (x%.2f)" % [where, u / tall])
@@ -340,5 +357,6 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 			for r: Rect2 in frames:
 				if r.end.x > chat_x + 0.5:
 					_failures.append("%s: a frame %s reaches under the docked chat (from x %.0f)" % [where, r, chat_x])
+	Bf2Art.ui_factor = 1.0
 	screen.queue_free()
 	await process_frame

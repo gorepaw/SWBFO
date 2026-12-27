@@ -8,7 +8,8 @@
 #   art.draw_button(self, Rect2(...), "Spawn", hovered)
 #
 # Scale: Battlefront's menus were made for a 600-pixel-high screen
-# (ASSUMPTION); `ui_scale(screen)` gives the factor for the current one.
+# (ASSUMPTION); `ui_scale(screen)` gives the factor for the current one
+# (at the player's UI Scale: ui_factor).
 extends RefCounted
 
 const FONT_REFERENCE := 600.0
@@ -84,7 +85,42 @@ static func load_from(directory: String) -> RefCounted:
 
 
 static func ui_scale(screen: Vector2) -> float:
-	return screen.y / FONT_REFERENCE
+	return unit(screen.y)
+
+
+# The player's UI Scale (Settings.ui_scale, set by Settings.apply_ui_scale):
+# every screen's and the HUD's unit is the window's height / 600 times this.
+# A small window keeps its unit at least MIN_UNIT_PX pixels (the smallest
+# font, 13 a line, about 10 pixels high), so text stays legible there; the
+# floor never takes the factor above 1.
+const UI_SCALE_MIN := 0.5
+const UI_SCALE_MAX := 1.25
+const MIN_UNIT_PX := 0.8
+static var ui_factor := 1.0
+
+
+# Sets the UI Scale (Settings.apply_ui_scale); false if it was that already.
+static func set_ui_factor(f: float) -> bool:
+	f = clampf(f, UI_SCALE_MIN, UI_SCALE_MAX)
+	if is_equal_approx(ui_factor, f):
+		return false
+	ui_factor = f
+	return true
+
+
+# The UI Scale as it applies in a window `height` pixels high (ui_factor,
+# or more where that would make a unit smaller than MIN_UNIT_PX).
+static func ui_factor_at(height: float) -> float:
+	var f := clampf(ui_factor, UI_SCALE_MIN, UI_SCALE_MAX)
+	if height <= 0.0:
+		return f
+	return maxf(f, minf(1.0, MIN_UNIT_PX * FONT_REFERENCE / height))
+
+
+# Pixels per unit (a 600th of the screen's height at 100%) in a window
+# `height` pixels high, at the player's UI Scale.
+static func unit(height: float) -> float:
+	return height / FONT_REFERENCE * ui_factor_at(height)
 
 
 # This art as the screens use it: the same textures, fonts and strings, but

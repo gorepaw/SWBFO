@@ -43,6 +43,10 @@ const SHADOW_SIZES := [1024, 2048, 4096, 8192]  # pixels a side, of the sun's sh
 const FPS_LIMITS := [30, 60, 75, 90, 120, 144, 165, 240, 360, 0]
 const RENDER_SCALE_MIN := 0.5
 const RENDER_SCALE_MAX := 2.0
+# The UI Scale's range and step (the owner, 2026-12-26, request 303: 50% to 125%, "the UI is big").
+const UI_SCALE_MIN := 0.5
+const UI_SCALE_MAX := 1.25
+const UI_SCALE_STEP := 0.05
 # Resolutions offered, every common shape: 4:3, 5:4, 3:2, 16:10, 16:9, 21:9
 # and 32:9, from 640x360 to 8K (the screen's own is added if it's not here).
 # Listed smallest first by pixel count (resolutions()).
@@ -242,6 +246,7 @@ var texture_filtering := 2   # anisotropic filtering, Viewport.ANISOTROPY_*: 0 o
 var show_fps := false        # the frame-rate counter (FpsCounter)
 var ui_skin := SKIN_BF2      # SKIN_BF2 or SKIN_GALAXIES: the menus' and screens' look (the battle HUD stays Battlefront's)
 var ui_scheme := 0           # the Galaxies skin's colour scheme: an index of SwgSkin.SCHEMES
+var ui_scale := 1.0          # UI_SCALE_MIN..UI_SCALE_MAX: every screen's and the HUD's size (Bf2Art.ui_factor)
 var ground_cover := true     # Galaxies' bushes and grass (SwgFlora); off on a slow machine (trees that stop you stay)
 var lighting_quality := 2    # Lighting.LOW, MEDIUM, HIGH, ULTRA: shadows' reach, occlusion, volumetric haze
 var view_distance := 1.0     # ViewDistance.MIN..MAX: how far props, plants, terrain detail and people's shadows reach
@@ -298,6 +303,8 @@ func load_file() -> void:
 		ui_skin = clampi(int(file.get_value("interface", "skin", ui_skin)), SKIN_BF2, SKIN_GALAXIES)
 		ui_scheme = clampi(int(file.get_value("interface", "scheme", ui_scheme)), 0, SwgSkin.SCHEMES.size() - 1)
 		quest_tracker_hidden = bool(file.get_value("interface", "quest_tracker_hidden", quest_tracker_hidden))
+		ui_scale = clampf(snappedf(float(file.get_value("interface", "ui_scale", ui_scale)), UI_SCALE_STEP),
+				UI_SCALE_MIN, UI_SCALE_MAX)
 		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
 		lighting_quality = clampi(int(file.get_value("display", "lighting_quality", lighting_quality)),
 				Lighting.LOW, Lighting.ULTRA)
@@ -354,6 +361,7 @@ func save_file() -> void:
 	file.set_value("interface", "skin", ui_skin)
 	file.set_value("interface", "scheme", ui_scheme)
 	file.set_value("interface", "quest_tracker_hidden", quest_tracker_hidden)
+	file.set_value("interface", "ui_scale", ui_scale)
 	file.set_value("display", "ground_cover", ground_cover)
 	file.set_value("display", "lighting_quality", lighting_quality)
 	file.set_value("display", "view_distance", view_distance)
@@ -388,6 +396,7 @@ func apply() -> void:
 			InputMap.action_add_event(name, pad)
 	apply_graphics()
 	apply_ui_skin()
+	apply_ui_scale()
 	ViewDistance.set_scale(view_distance)
 	Lighting.reflections = reflections
 	Lighting.bolt_lights = bolt_lights
@@ -422,6 +431,18 @@ func apply_ui_skin() -> void:
 	art_script.set_ui_skin(skin)
 	var sounds: GDScript = load("res://audio/ui_sounds.gd")
 	sounds.galaxies = skin != null
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null:
+		tree.call_group(&"ui_skinned", "queue_redraw")
+
+
+# The UI Scale: every screen and the HUD redraw at it now (Bf2Art.ui_factor;
+# Bf2Hud redraws every frame).
+func apply_ui_scale() -> void:
+	var art_script: GDScript = load("res://ui/bf2_art.gd")
+	var f := clampf(ui_scale, UI_SCALE_MIN, UI_SCALE_MAX)
+	if not art_script.set_ui_factor(f):
+		return
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null:
 		tree.call_group(&"ui_skinned", "queue_redraw")

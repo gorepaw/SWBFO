@@ -19,6 +19,7 @@ const InventoryScreen = preload("res://ui/inventory_screen.gd")
 const LootScreen = preload("res://ui/loot_screen.gd")
 const VendorScreen = preload("res://ui/vendor_screen.gd")
 const HubHud = preload("res://ui/hub_hud.gd")
+const Bf2Art = preload("res://ui/bf2_art.gd")
 const QuestScreen = preload("res://ui/quest_screen.gd")
 const RewardChoiceScreen = preload("res://ui/reward_choice_screen.gd")
 const QuestLines = preload("res://ui/quest_lines.gd")
@@ -2491,7 +2492,7 @@ func _screen_marker(camera: Camera3D, at: Vector3, distance: String) -> Dictiona
 	var center := view * 0.5
 	var behind := camera.is_position_behind(at)
 	var point := camera.unproject_position(at)
-	var margin := 48.0 * view.y / 600.0
+	var margin := 48.0 * view.y / 600.0 * Bf2Art.ui_factor_at(view.y)  # (at the UI Scale)
 	var inside := Rect2(Vector2(margin, margin), view - Vector2(margin, margin) * 2)
 	if not behind and inside.has_point(point):
 		return {"at": point, "onscreen": true, "distance": distance}

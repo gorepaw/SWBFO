@@ -665,6 +665,7 @@ class MainMenuOverlay extends Bf2Screen:
 
 	func _paint() -> void:
 		fit_width(MIN_WIDTH)
+		fit_height(PANEL_BOTTOM + 8 + 24, false)  # (the panels from the top, the build's line 24 units off the bottom)
 		_paint_shade()
 		_paint_logo(Vector2((SIDE + 8) * u, 26 * u))
 		_paint_menu(Rect2(SIDE * u, MENU_Y * u, MENU_W * u, (PANEL_BOTTOM - MENU_Y) * u))

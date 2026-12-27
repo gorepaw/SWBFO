@@ -297,7 +297,7 @@ func _add_stat_panel() -> void:
 	var panel: Rect2 = bars[0]
 	for r: Rect2 in bars:
 		panel = panel.merge(r)
-	var pad := maxf(3.0, size.y * 0.006)
+	var pad := maxf(3.0, size.y * 0.006 * ui_factor())
 	panel = panel.grow(pad)
 	var tracks := [_health_rect, _energy_rect].filter(func(r: Rect2) -> bool: return r.size.x > 0.0)
 	if skin != null:
@@ -338,7 +338,7 @@ func _draw_tactical_ring(screen: Vector2) -> void:
 		draw_arc(center, radius, -PI * 0.5, -PI * 0.5 + TAU * frac, maxi(4, roundi(40 * frac)),
 				Color(1.0, 0.82, 0.35, 0.95), maxf(2.0, radius * 0.22), true)
 	if art != null and art.has_font("gamefont_tiny") and tactical_seconds > 0:
-		var scale := screen.y / FONT_REFERENCE
+		var scale := screen.y / FONT_REFERENCE * ui_factor()
 		var h: float = art.line_height("gamefont_tiny", scale)
 		art.draw_text(self, "gamefont_tiny", str(tactical_seconds), center - Vector2(0, h * 0.5), scale, "Center",
 				Color(0.9, 0.93, 1.0, 0.95), true)
@@ -351,7 +351,7 @@ func _draw_perks(screen: Vector2) -> void:
 	var font := "gamefont_small"
 	if health.size.x <= 0.0 or art == null or not art.has_font(font):
 		return
-	var scale := screen.y / FONT_REFERENCE
+	var scale := screen.y / FONT_REFERENCE * ui_factor()
 	var step: float = art.line_height(font, scale)
 	var bottom := health.position.y - health.size.y * (2.6 if shield_fraction >= 0.0 else 1.0)
 	for i in perks.size():
@@ -437,10 +437,23 @@ func _local(node: Dictionary, top: bool, screen: Vector2) -> Transform2D:
 		var nudge: Vector2 = nudges[name]
 		position += Vector2(nudge.x * ASPECT * screen.y, nudge.y * screen.y)
 	var event: Variant = spec[SPEC_EVENT_POSITION]
+	var pinned := false
 	if event != null and bindings.get(event) is Vector2:
 		var p: Vector2 = bindings[event]
 		position = Vector2(p.x * screen.x, p.y * screen.y)
+		pinned = true
 	var scale: Vector2 = spec[SPEC_SCALE]
+	if top:
+		# The UI Scale: a top-level element (and all under it) scaled about
+		# the screen's edge or corner it's near, so it keeps to it (one in the
+		# middle third, or placed by an event, scaled where it stands).
+		var f := ui_factor()
+		if not is_equal_approx(f, 1.0):
+			var pivot := position
+			if not pinned and screen.x > 0.0 and screen.y > 0.0:
+				pivot = Vector2(_edge(position.x, screen.x), _edge(position.y, screen.y))
+			position = pivot + (position - pivot) * f
+			scale *= f
 	var event_scale: Variant = spec[SPEC_EVENT_SCALE]
 	if event_scale != null and bindings.get(event_scale) is float:
 		scale *= float(bindings[event_scale])
@@ -449,6 +462,18 @@ func _local(node: Dictionary, top: bool, screen: Vector2) -> Transform2D:
 	if event_rotation != null and bindings.get(event_rotation) is float:
 		rotation += float(bindings[event_rotation])  # (radians, ours)
 	return Transform2D(rotation, scale, 0.0, position)
+
+
+# Where a top-level element at `at` (of `span`) is scaled about: the near
+# edge, or itself in the middle third.
+static func _edge(at: float, span: float) -> float:
+	var frac := at / span
+	return 0.0 if frac < 1.0 / 3.0 else (span if frac > 2.0 / 3.0 else at)
+
+
+# The UI Scale as it applies to this HUD (Bf2Art.ui_factor_at its height).
+func ui_factor() -> float:
+	return Bf2Art.ui_factor_at(size.y)
 
 
 func _color(node: Dictionary) -> Color:
@@ -1163,7 +1188,7 @@ func _target(node: Dictionary, z: float, screen: Vector2) -> void:
 	if texture == null:
 		return
 	var color := _color(child)
-	var size := _rect(child, "BitmapRect", screen).size
+	var size := _rect(child, "BitmapRect", screen).size * ui_factor()
 	var tex := texture.get_size()
 	if on_screen:
 		var around: Rect2 = locked_target["rect"]
