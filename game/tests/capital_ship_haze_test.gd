@@ -51,6 +51,7 @@ func _process(_delta: float) -> bool:
 	var environment := Environment.new()
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.9, 0.8, 0.6)
+	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_depth_begin = 10.0
 	environment.fog_depth_end = 100.0
 	var by_look := {}
@@ -101,6 +102,27 @@ func _process(_delta: float) -> bool:
 		k = CapitalShips.HAZE_MAX_IN_BATTLE
 		_check((by_look["lit"] as BaseMaterial3D).albedo_color.is_equal_approx(Color(0.8 * (1.0 - k), 0.8 * (1.0 - k), 0.8 * (1.0 - k))),
 				"in a city battle, a far ship hazes only so much")
+		# Galaxies' exponential fog (bug report 300: over Tatooine the ships
+		# were flat tan up close, its depth begin and end being Godot's
+		# defaults): as hazed as the ground that far off, at most `most`.
+		var galaxies := Environment.new()
+		galaxies.fog_enabled = true
+		galaxies.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		galaxies.fog_density = 0.00016  # Lighting.SWG_HAZE
+		var near := CapitalShips.haze_at(500.0, galaxies)
+		var mid := CapitalShips.haze_at(2500.0, galaxies)
+		var very_far := CapitalShips.haze_at(50000.0, galaxies)
+		_check(near < 0.1 and is_equal_approx(mid, 1.0 - exp(-0.4)) and is_equal_approx(very_far, CapitalShips.HAZE_MAX),
+				"Galaxies' fog: %f at 500 m, %f at 2.5 km, %f at 50 km" % [near, mid, very_far])
+		_check(is_equal_approx(CapitalShips.haze_at(2500.0, galaxies, CapitalShips.HAZE_MAX_IN_BATTLE),
+				CapitalShips.HAZE_MAX_IN_BATTLE), "Galaxies' fog: still at most a city battle's")
+		# A ship 400 m off: barely hazed (was HAZE_MAX).
+		ships.update(Vector3(410, 0, 0), galaxies)
+		k = 1.0 - exp(-400.0 * 0.00016)
+		_check((by_look["lit"] as BaseMaterial3D).albedo_color.is_equal_approx(Color(0.8 * (1.0 - k), 0.8 * (1.0 - k), 0.8 * (1.0 - k))),
+				"under Galaxies' fog, a ship 400 m off is barely hazed (k %f)" % k)
+		galaxies.fog_enabled = false
+		_check(CapitalShips.haze_at(2500.0, galaxies) == 0.0, "no fog, no haze")
 	holder.free()
 	if _failures == 0:
 		print("capital_ship_haze_test: all passed")

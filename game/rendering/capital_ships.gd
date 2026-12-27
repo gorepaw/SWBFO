@@ -9,7 +9,9 @@ extends RefCounted
 # leave the scene's fog out and take a haze of their own instead, by the
 # camera's distance from each ship: the albedo dimmed by k and the fog's color
 # times k added as emission, k rising from nothing at the fog's start to
-# HAZE_MAX at HAZE_REACH times its end. From inside a hangar, none. What
+# HAZE_MAX at HAZE_REACH times its end; under Galaxies' exponential fog (a
+# city battle's ships), what that fog puts on the ground as far off, at most
+# HAZE_MAX (haze_at). From inside a hangar, none. What
 # glows takes it too (bug report 35: engines and lit systems stood out of
 # the hazed hull): an unlit surface's color goes toward the fog's, an
 # additive one's fades, a lit one's own glow goes toward the fog's.
@@ -793,6 +795,23 @@ static func battle_haze_max(camera: Vector3, center: Vector3, radius: float, shi
 	return lerpf(HAZE_MAX_IN_BATTLE, HAZE_MAX, clampf(out / HAZE_BATTLE_FADE, 0.0, 1.0))
 
 
+# The haze (k) on a ship `d` meters from the camera under `environment`'s
+# fog, at most `most`. A Battlefront map's depth fog: rising from its start
+# to `most` at HAZE_REACH times its end. Galaxies' exponential fog (bug report
+# 300: over Tatooine the ships were flat tan up close): what the scene's fog
+# puts on the ground at that distance, 1 - e^(-density d), as Godot's is; the
+# depth fog's begin and end are Godot's defaults there (10 and 100 m), which
+# hazed every ship past 400 m all it could be.
+static func haze_at(d: float, environment: Environment, most := HAZE_MAX) -> float:
+	if environment == null or not environment.fog_enabled:
+		return 0.0
+	if environment.fog_mode == Environment.FOG_MODE_EXPONENTIAL:
+		return minf(most, 1.0 - exp(-maxf(d, 0.0) * environment.fog_density))
+	var begin := environment.fog_depth_begin
+	var reach := maxf(begin + 1.0, environment.fog_depth_end * HAZE_REACH)
+	return most * clampf((d - begin) / (reach - begin), 0.0, 1.0)
+
+
 # Each frame: the haze on each ship for the camera at `camera`, under
 # `environment`'s fog, at most `most` (battle_haze_max's, for a city battle).
 func update(camera: Vector3, environment: Environment, most := HAZE_MAX) -> void:
@@ -804,15 +823,12 @@ func update(camera: Vector3, environment: Environment, most := HAZE_MAX) -> void
 		_update_sinking(camera)
 	var fogged := environment != null and environment.fog_enabled
 	var fog := environment.fog_light_color if fogged else Color.BLACK
-	var begin := environment.fog_depth_begin if fogged else 0.0
-	var reach := maxf(begin + 1.0, environment.fog_depth_end * HAZE_REACH) if fogged else 1.0
 	for ship: Dictionary in _ships:
 		var k := 0.0
 		if fogged:
 			var local := (ship["inverse"] as Transform3D) * camera
 			var box: AABB = ship["box"]
-			var d := local.distance_to(local.clamp(box.position, box.end))
-			k = most * clampf((d - begin) / (reach - begin), 0.0, 1.0)
+			k = haze_at(local.distance_to(local.clamp(box.position, box.end)), environment, most)
 		if absf(k - float(ship["k"])) < HAZE_STEP:
 			continue
 		ship["k"] = k
