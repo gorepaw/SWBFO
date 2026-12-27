@@ -43,6 +43,11 @@ const RIVET_R := 2.8
 const LOADOUT_BOX := 14.0  # a loadout's box, the gap between boxes, and the room after the name
 const LOADOUT_GAP := 3.0
 const LOADOUT_LEAD := 10.0
+# A box's key ("F1"): a long one widens its box (to LOADOUT_BOX_MAX, the name
+# giving up the room), then is drawn smaller (down to LOADOUT_TEXT_MIN), then cut.
+const LOADOUT_BOX_MAX := 20.0
+const LOADOUT_TEXT := 0.8
+const LOADOUT_TEXT_MIN := 0.55
 # A name wider than this is drawn smaller (down to NAME_MIN_SCALE), then cut
 # short: the panel and its lights stay clear of a city battle's scoreboard.
 const NAME_MAX_W := 128.0
@@ -222,7 +227,8 @@ func _paint() -> void:
 # "looks perfect in the city battle full, implement it"), in a double frame
 # (Battlefront's panel, and its metal ring again outside it, riveted): the
 # combat level big in a sunken cell, the character's name and the five
-# loadouts beside it (the worn one lit), the faction points and credits under
+# loadouts beside it (the worn one lit), each box saying the key that switches
+# to it (request 306), the faction points and credits under
 # them with the PvP flag at that row's end, and on the frame's bottom-right
 # corner three lights for the Inventory, Datapad and Professions screens,
 # each with its key. While the cursor is free a loadout's box switches to it
@@ -231,24 +237,31 @@ func _paint() -> void:
 # loadout_keys [5], keys {inventory, datapad, professions}, lights {screen:
 # "idle" | "lit" | "bright"}, pvp_side, pvp_seconds}
 func panel_layout() -> Dictionary:
+	var q := LOADOUT_BOX * u
+	var labels: Array = []  # [{text, scale, w}], a box each
+	var boxes_w := 4 * LOADOUT_GAP * u
+	for i in 5:
+		var label := _loadout_label(i)
+		labels.append(label)
+		boxes_w += float(label["w"])
+	var name_max := NAME_MAX_W * u - (boxes_w - 5 * q - 4 * LOADOUT_GAP * u)
 	var name := str(info.get("name", ""))
 	var name_scale := 1.0
 	var full_w: float = art.text_width("gamefont_small", name, u)
-	if full_w > NAME_MAX_W * u:
+	if full_w > name_max:
 		# A long name smaller, then cut short: the panel never reaches a city battle's scoreboard.
-		name_scale = maxf(NAME_MIN_SCALE, NAME_MAX_W * u / full_w)
-		name = fit_text("gamefont_small", name, NAME_MAX_W * u, name_scale)
-	var name_w := minf(art.text_width("gamefont_small", name, u * name_scale), NAME_MAX_W * u)
-	var q := LOADOUT_BOX * u
-	var boxes_w := 5 * q + 4 * LOADOUT_GAP * u
+		name_scale = maxf(NAME_MIN_SCALE, name_max / full_w)
+		name = fit_text("gamefont_small", name, name_max, name_scale)
+	var name_w := minf(art.text_width("gamefont_small", name, u * name_scale), name_max)
 	var w := maxf(PANEL_MIN_W * u, (PANEL_TEXT_X + LOADOUT_LEAD + PANEL_PAD_RIGHT) * u + name_w + boxes_w)
 	var box := Rect2(Vector2(PANEL_TOP, PANEL_TOP) * u, Vector2(w, PANEL_H * u))
 	var name_at := box.position + Vector2(PANEL_TEXT_X, PANEL_INSET) * u
 	var line_mid: float = name_at.y + art.line_height("gamefont_small", u) * 0.5
 	var loadouts: Array[Rect2] = []
 	var bx := name_at.x + name_w + LOADOUT_LEAD * u
-	for i in 5:
-		loadouts.append(Rect2(Vector2(bx + i * (q + LOADOUT_GAP * u), line_mid - q * 0.5), Vector2(q, q)))
+	for label: Dictionary in labels:
+		loadouts.append(Rect2(Vector2(bx, line_mid - q * 0.5), Vector2(float(label["w"]), q)))
+		bx += float(label["w"]) + LOADOUT_GAP * u
 	# The lights: K's centre on the frame's corner (a unit in), P and I to its left.
 	var r := LIGHT_R * u
 	var corner := box.end + Vector2(LIGHT_CORNER, LIGHT_CORNER) * u
@@ -283,7 +296,7 @@ func panel_layout() -> Dictionary:
 	return {"box": box, "ring": box.grow(RING * u), "level_cell": Rect2(box.position + Vector2(PANEL_INSET, PANEL_INSET) * u,
 			Vector2(LEVEL_CELL, LEVEL_CELL) * u), "name": name, "name_scale": name_scale, "name_w": name_w,
 			"name_at": Vector2(name_at.x, line_mid - art.line_height("gamefont_small", u * name_scale) * 0.5),
-			"loadouts": loadouts, "stats_at": box.position + Vector2(PANEL_TEXT_X, STATS_Y) * u, "lights": lights,
+			"loadouts": loadouts, "loadout_labels": labels, "stats_at": box.position + Vector2(PANEL_TEXT_X, STATS_Y) * u, "lights": lights,
 			"rivets": rivets, "rect": drawn}
 
 
@@ -315,8 +328,10 @@ func _paint_info() -> void:
 			draw_rect(r, ACCENT, false, maxf(1.5, 0.9 * u))
 		elif free and _hover == "loadout:%d" % i:
 			draw_rect(r, Color(TEXT, 0.6), false, maxf(1.0, 0.6 * u))
-		text("gamefont_tiny", str(i + 1), Vector2(r.get_center().x, r.get_center().y - art.line_height("gamefont_tiny", u * 0.8) * 0.5),
-				"Center", ACCENT if on else DIM, 0.8)
+		var label: Dictionary = lay["loadout_labels"][i]
+		var scale := float(label["scale"])
+		text("gamefont_tiny", str(label["text"]), Vector2(r.get_center().x,
+				r.get_center().y - art.line_height("gamefont_tiny", u * scale) * 0.5), "Center", ACCENT if on else DIM, scale)
 		_panel_hits["loadout:%d" % i] = r
 		region(r, "loadout:%d" % i)
 	text("gamefont_tiny", "%d FP   |   %d Cr" % [int(info.get("fp", 0)), int(info.get("credits", 0))], lay["stats_at"], "Left", TEXT)
@@ -374,6 +389,27 @@ func _sunken(rect: Rect2) -> void:
 	draw_line(Vector2(rect.end.x, rect.position.y), rect.end, Color(0.72, 0.74, 0.78, 0.55), 1.0)
 
 
+# Loadout `i`'s switch key as its box says it: the player's binding, the long
+# names shortened ("Mouse 4" as "M4"), "-" for none. {text, scale, w (pixels)}
+func _loadout_label(i: int) -> Dictionary:
+	var keys: Array = info.get("loadout_keys", [])
+	var key := str(keys[i]) if i < keys.size() else str(i + 1)
+	if key == "" or key == "Unbound":
+		key = "-"
+	for pair: Array in [["Left Mouse", "LMB"], ["Right Mouse", "RMB"], ["Middle Mouse", "MMB"],
+			["Wheel Up", "WhU"], ["Wheel Down", "WhD"], ["Mouse ", "M"], ["Kp ", "K"],
+			["Shift+", "S+"], ["Ctrl+", "C+"], ["Alt+", "A+"]]:
+		key = key.replace(pair[0], pair[1])
+	var pad := 3.0 * u
+	var full_w: float = art.text_width("gamefont_tiny", key, u * LOADOUT_TEXT)
+	var w := clampf(full_w + pad, LOADOUT_BOX * u, LOADOUT_BOX_MAX * u)
+	var scale := LOADOUT_TEXT
+	if full_w > w - pad:
+		scale = maxf(LOADOUT_TEXT_MIN, LOADOUT_TEXT * (w - pad) / full_w)
+		key = fit_text("gamefont_tiny", key, w - pad, scale)
+	return {"text": key, "scale": scale, "w": w}
+
+
 # A loadout box under the cursor: its name (and how to switch to it) just
 # under it.
 func _paint_loadout_tip() -> void:
@@ -384,8 +420,9 @@ func _paint_loadout_tip() -> void:
 	var anchor: Rect2 = _panel_hits[_hover]
 	var title := str(names[i])
 	var keys: Array = info.get("loadout_keys", [])
+	var key := str(keys[i]) if i < keys.size() else str(i + 1)
 	var detail := "Worn now" if i == int(info.get("loadout_index", -1)) else \
-			"Click or press %s to switch" % (str(keys[i]) if i < keys.size() else str(i + 1))
+			"Click to switch" if key == "" or key == "Unbound" else "Click or press %s to switch" % key
 	var w: float = maxf(art.text_width("gamefont_small", title, u), art.text_width("gamefont_tiny", detail, u)) + 24 * u
 	var tip := Rect2(Vector2(anchor.position.x - 8 * u, anchor.end.y + 8 * u), Vector2(w, 40 * u))
 	tip.position.x = clampf(tip.position.x, 4 * u, maxf(4 * u, size.x - tip.size.x - 4 * u))

@@ -4,7 +4,9 @@
 # 1. The layout (hub_hud.panel_layout) at 1920x1080 and 1360x768: the frame
 #    at (14, 14) units, 62 tall, at least 280 wide; the level's 44-unit cell
 #    at (+9, +9); the five 14-unit loadout boxes 3 apart, 10 right of the
-#    name, on its line; the lights 9.45 in radius, 21.7 apart, K's centre a
+#    name, on its line, each saying its switch key (request 306: F1-F5 by
+#    default, the player's rebinding; a long one widens its box to 20 at most
+#    and takes the room from the name); the lights 9.45 in radius, 21.7 apart, K's centre a
 #    unit inside the frame's bottom-right corner, each with a 7.65 keycap at
 #    its bottom right carrying its (rebindable) key; no rivet under the
 #    lights; the left rail 90.45 units down. A long name shrinks (not under
@@ -53,7 +55,7 @@ func _process(_delta: float) -> bool:
 func _info(name := "Landon Gorepaw") -> Dictionary:
 	return {"name": name, "level": 16, "fp": 4748, "credits": 4428, "loadout_index": 2,
 			"loadout_names": ["E-11", "Sniper", "Field Medic", "Empty Loadout", "Empty Loadout"],
-			"loadout_keys": ["1", "2", "3", "4", "5"], "keys": {"inventory": "I", "datapad": "Tab", "professions": "K"},
+			"loadout_keys": ["F1", "F2", "F3", "F4", "F5"], "keys": {"inventory": "I", "datapad": "Tab", "professions": "K"},
 			"lights": {"inventory": "bright", "datapad": "idle", "professions": "lit"}, "pvp_side": 3, "pvp_seconds": 111}
 
 
@@ -133,8 +135,33 @@ func _run() -> void:
 	# The texts drawn.
 	hud.size = Vector2(1920, 1080)
 	var trace := await _paint(hud)
-	for t: String in ["LEVEL", "16", "Landon Gorepaw", "4748 FP   |   4428 Cr", "1:51", "I", "Tab", "K", "1", "5"]:
+	for t: String in ["LEVEL", "16", "Landon Gorepaw", "4748 FP   |   4428 Cr", "1:51", "I", "Tab", "K", "F1", "F2", "F3", "F4", "F5"]:
 		_check(trace.any(func(e: Dictionary) -> bool: return str(e["text"]) == t), "drawn: %s" % t)
+	# Rebound keys (request 306): the boxes say the new ones; long ones fit.
+	for s: Vector2 in [Vector2(1920, 1080), Vector2(1360, 768)]:
+		hud.size = s
+		hud.info = _info("Bartholomew Xandercrombie-Velasquez the Magnificent")
+		hud.info["loadout_keys"] = ["Q", "Unbound", "Mouse 8", "Shift+F1", "QuoteLeft"]
+		var rebound := await _paint(hud)
+		var tag := "%dx%d" % [int(s.x), int(s.y)]
+		var lay: Dictionary = hud.panel_layout()
+		var labels: Array = lay["loadout_labels"]
+		for t: String in ["Q", "-", "M8", str(labels[3]["text"]), str(labels[4]["text"])]:
+			_check(rebound.any(func(e: Dictionary) -> bool: return str(e["text"]) == t), "%s: rebound, drawn: %s" % [tag, t])
+		_check(str(labels[3]["text"]).begins_with("S+"), "%s: Shift+F1 shortened: %s" % [tag, labels[3]["text"]])
+		var fits := true
+		var end := -INF
+		for i in 5:
+			var r: Rect2 = lay["loadouts"][i]
+			var label: Dictionary = labels[i]
+			fits = fits and r.size.x / hud.u <= 20.05 and r.position.x > end and float(label["scale"]) >= 0.55 \
+					and art.text_width("gamefont_tiny", str(label["text"]), hud.u * float(label["scale"])) <= r.size.x
+			end = r.end.x
+		_check(fits, "%s: each label inside its box, boxes apart, none over 20 units" % tag)
+		_check((lay["box"] as Rect2).size.x <= 292.0 * hud.u + 0.5 and end <= (lay["box"] as Rect2).end.x,
+				"%s: the panel still within 292 units: %.1f" % [tag, (lay["box"] as Rect2).size.x / hud.u])
+	hud.size = Vector2(1920, 1080)
+
 	# A long name.
 	hud.info = _info("Bartholomew Xandercrombie-Velasquez the Magnificent")
 	await _paint(hud)
@@ -172,7 +199,7 @@ func _run() -> void:
 	var frames_before := 1
 	var tip_trace := await _paint(hud)
 	_check(tip_trace.any(func(e: Dictionary) -> bool: return str(e["text"]) == "Sniper"), "hovering box 2 shows its name")
-	_check(tip_trace.any(func(e: Dictionary) -> bool: return str(e["text"]) == "Click or press 2 to switch"), "... and how to switch to it")
+	_check(tip_trace.any(func(e: Dictionary) -> bool: return str(e["text"]) == "Click or press F2 to switch"), "... and how to switch to it")
 	_check(hud.painted_frames.size() == frames_before + 1 and hud.painted_frames[-1].position.y > (lay2["loadouts"][1] as Rect2).end.y,
 			"... in a frame under it")
 	motion.position = (lay2["loadouts"][2] as Rect2).get_center()
