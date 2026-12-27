@@ -14,25 +14,15 @@ const LoadCharacterScreen = preload("res://ui/load_character_screen.gd")
 const CharacterCreatorScreen = preload("res://ui/character_creator_screen.gd")
 const CharacterStage = preload("res://rendering/character_stage.gd")
 const CharacterPreview = preload("res://ui/character_preview.gd")
-const TerrainTool = preload("res://tools/render_terrain.gd")
-const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const MusicPlayer = preload("res://audio/music_player.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
 const GameSession = preload("res://scenes/game_session.gd")
 const DISCORD_URL := "https://discord.gg/phyKtzWT9"
 const LoadingScreen = preload("res://ui/loading_screen.gd")
-const SwgCity = preload("res://rendering/swg_city.gd")
 const TitleFeed = preload("res://ui/title_feed.gd")
 const ShellArt = preload("res://ui/shell_art.gd")
-# The backdrop: Mos Eisley itself (its buildings, round its middle), with
-# starfighters crossing its sky now and then.
-const BACKDROP_CENTER := Vector3(3550.0, -5.0, 4780.0)  # Galaxies (3550, -4780), Mos Eisley's middle, at the origin
-const BACKDROP_RADIUS := 260.0
-const FLYBY_EVERY := 14.0    # s between starfighter passes
-const FLYBY_SPEED := 90.0    # m/s
-const FLYERS := ["res://imported_assets/vehicles/all_fly_xwing_sc/all_fly_xwing.gltf",
-		"res://imported_assets/vehicles/imp_fly_tiefighter_sc/imp_fly_tiefighter.gltf"]
+const MenuBackdrop = preload("res://rendering/menu_backdrop.gd")
 
 const HUD_DIR := "res://imported_assets/hud"
 const AUDIO_DIR := "res://imported_assets/audio"
@@ -45,28 +35,20 @@ var _settings: Settings
 var _store: Object
 var _audio: Bf2Audio
 var _camera: Camera3D
-var _backdrop: Node3D
+var _menu_backdrop: MenuBackdrop
 var _stage: CharacterStage
 var _stage_target := Vector3.ZERO  # where the camera looks in the creator (eased to stage_camera's)
 # The creator's studio (_build_studio): the stage on Character Select's
-# plinth, lit as it is, against the dark; the city, its sky and its sun
-# put away meanwhile.
+# plinth, lit as it is, against the dark; the planetary backdrop put away meanwhile.
 var _studio: Node3D
 var _world_env: WorldEnvironment
-var _menu_env: Environment
 var _studio_env: Environment
-var _sun: DirectionalLight3D
 var _menu_overlay: Control
 var _settings_screen: Control
 var _load_screen: Control
 var _creator_screen: Control
 var _loading_screen: LoadingScreen
 var _mode := "main"
-var _orbit_time := 0.0
-var _flyers: Array[Node3D] = []   # an X-wing, chased by TIEs
-var _flyby_time := 4.0           # s into a pass (the first soon after the menu opens)
-var _flyby_from := Vector3.ZERO
-var _flyby_dir := Vector3.FORWARD
 var _status_msg := ""
 var _join_screen: Control
 # The server to join instead of hosting one ("ip:port"); empty: play locally.
@@ -119,7 +101,6 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_orbit_time += delta
 	if _audio != null:
 		_audio.update(delta, _camera.global_position if _camera != null else Vector3.ZERO)
 	if _camera == null:
@@ -138,52 +119,6 @@ func _process(delta: float) -> void:
 	else:
 		_camera.h_offset = 0.0
 		_camera.v_offset = 0.0
-		# Slowly round the city, high over its rooftops, now nearer, now further.
-		var angle := _orbit_time * 0.025
-		var reach := 150.0 + 30.0 * sin(_orbit_time * 0.05)
-		_camera.global_position = Vector3(sin(angle) * reach, 46.0 + 8.0 * sin(_orbit_time * 0.07), cos(angle) * reach)
-		_camera.look_at(Vector3(0.0, 10.0, 0.0), Vector3.UP)
-		_update_flyby(delta)
-
-
-# An X-wing and two TIE fighters on its tail, from the starfighters'
-# Battlefront models: they cross the sky over the city every FLYBY_EVERY.
-func _add_flyers() -> void:
-	for i in 3:
-		var path: String = FLYERS[0 if i == 0 else 1]
-		if not FileAccess.file_exists(path):
-			return
-		var document := GLTFDocument.new()
-		var state := GLTFState.new()
-		if document.append_from_file(ProjectSettings.globalize_path(path), state) != OK:
-			return
-		var ship := document.generate_scene(state) as Node3D
-		ship.visible = false
-		_backdrop.add_child(ship)
-		_flyers.append(ship)
-
-
-func _update_flyby(delta: float) -> void:
-	if _flyers.size() < 3:
-		return
-	_flyby_time += delta
-	if _flyby_time >= FLYBY_EVERY:
-		_flyby_time = 0.0
-		# Across the camera's view: from one side of the city to the other.
-		var across := _camera.global_basis.x.slide(Vector3.UP).normalized()
-		var side := 1.0 if randf() < 0.5 else -1.0
-		_flyby_dir = (across * side + Vector3(randf_range(-0.3, 0.3), 0.0, randf_range(-0.3, 0.3))).normalized()
-		_flyby_from = Vector3(0.0, randf_range(55.0, 85.0), 0.0) - _flyby_dir * 700.0
-	var lead := _flyby_from + _flyby_dir * FLYBY_SPEED * _flyby_time
-	var offsets := [Vector3.ZERO, Vector3(-14.0, 3.0, 0.0), Vector3(12.0, -4.0, 0.0)]
-	var trail := [0.0, 55.0, 70.0]  # m behind the X-wing
-	var basis := Basis.looking_at(-_flyby_dir, Vector3.UP)  # (their models' +z is ahead)
-	for i in _flyers.size():
-		var ship := _flyers[i]
-		var weave := Vector3(0.0, sin(_flyby_time * 1.7 + i) * 3.0, 0.0) + basis * Vector3(sin(_flyby_time * 1.3 + i) * 6.0, 0, 0)
-		ship.global_position = lead - _flyby_dir * float(trail[i]) + basis * (offsets[i] as Vector3) + weave
-		ship.global_basis = basis.rotated(_flyby_dir, sin(_flyby_time * 1.3 + i) * 0.35)
-		ship.visible = _flyby_time * FLYBY_SPEED < 1500.0
 
 
 func _exit_tree() -> void:
@@ -194,74 +129,20 @@ func _exit_tree() -> void:
 
 
 func _setup_3d() -> void:
-	var env := Environment.new()
-	var sky_mat := ShaderMaterial.new()
-	sky_mat.shader = TATOOINE_SKY
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.background_mode = Environment.BG_SKY
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.75
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.86, 0.77, 0.63)
-	env.fog_density = 0.0005
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
-	_world_env = we
-	_menu_env = env
-
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42.0, -35.0, 0.0)
-	sun.light_energy = 1.4
-	add_child(sun)
-	_sun = sun
-	Lighting.setup_menu(env, sun)  # (its shadows and occlusion, as in the game)
-
 	_camera = Camera3D.new()
 	_camera.fov = 55.0
 	_camera.far = 4000.0
-	# The city far off softened, as a film's title is shot (_show_mode sets how much).
-	_camera.attributes = CameraAttributesPractical.new()
 	add_child(_camera)
-
-	_backdrop = Node3D.new()
-	add_child(_backdrop)
-	var bake := TERRAIN_BAKE if FileAccess.file_exists(TERRAIN_BAKE + ".json") else TERRAIN_BAKE_FALLBACK
-	if FileAccess.file_exists(bake + ".json") and FileAccess.file_exists(bake + ".r32"):
-		var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(bake + ".json"))
-		if meta is Dictionary:
-			var mesh := MeshInstance3D.new()
-			if ClassDB.class_exists("SwbfoTerrain"):
-				var swbfo_t: Object = ClassDB.instantiate("SwbfoTerrain")
-				if swbfo_t.load_bake(ProjectSettings.globalize_path(bake)) == OK:
-					var ox := float(meta["origin_x"])
-					var oz := float(meta["origin_z"])
-					var sp := float(meta["spacing"])
-					var c0 := clampi(int((3500.0 - ox) / sp) - 256, 0, int(meta["samples"]) - 2)
-					var r0 := clampi(int((-4800.0 - oz) / sp) - 256, 0, int(meta["samples"]) - 2)
-					mesh.mesh = swbfo_t.build_chunk(c0, r0, 512, 2, 0.0)
-			if mesh.mesh == null:
-				var heights := FileAccess.get_file_as_bytes(bake + ".r32").to_float32_array()
-				mesh.mesh = TerrainTool.build_mesh(heights, int(meta["samples"]), float(meta["spacing"]),
-						Vector2(float(meta["origin_x"]), float(meta["origin_z"])), 4)
-			mesh.material_override = TerrainTool.build_material(bake, meta)
-			mesh.position = BACKDROP_CENTER
-			_backdrop.add_child(mesh)
-		# Its buildings, streets and stalls round the middle (not what's indoors).
-		if SwgCity.has_city(bake):
-			var city := Node3D.new()
-			city.position = BACKDROP_CENTER
-			_backdrop.add_child(city)
-			SwgCity.add_objects(city, bake, false, Vector2(-BACKDROP_CENTER.x, -BACKDROP_CENTER.z), BACKDROP_RADIUS,
-					true)
-	_add_flyers()
 
 	_stage = CharacterStage.new()
 	_stage.visible = false
 	add_child(_stage)
 	_build_studio()
+
+	var we := WorldEnvironment.new()
+	we.environment = _studio_env
+	add_child(we)
+	_world_env = we
 
 
 # Character Select's look for the creator (character_preview.gd): its plinth
@@ -357,6 +238,9 @@ func _setup_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 
+	_menu_backdrop = MenuBackdrop.new()
+	layer.add_child(_menu_backdrop)
+
 	_menu_overlay = MainMenuOverlay.new(_art)
 	_menu_overlay.action_chosen.connect(_on_menu_action)
 	_menu_overlay.set("version_text", TitleFeed.build_text())
@@ -419,11 +303,10 @@ func _show_mode(mode: String) -> void:
 	_settings_screen.visible = mode == "settings"
 	_join_screen.visible = mode == "join"
 	_stage.visible = mode == "create"
-	_backdrop.visible = mode != "create"
 	_studio.visible = mode == "create"
-	_sun.visible = mode != "create"
-	_world_env.environment = _studio_env if mode == "create" else _menu_env
-	_focus_backdrop(mode)
+	if _menu_backdrop != null:
+		_menu_backdrop.set_active(mode != "create")
+		_menu_backdrop.set_softened(mode == "load")
 	if _feed != null:
 		_feed.active = mode == "main"
 	match mode:
@@ -444,22 +327,6 @@ func _show_mode(mode: String) -> void:
 			_settings_screen.open(_settings)
 		"join":
 			_join_screen.call("open", _settings.server_address)
-
-
-# The backdrop's depth of field: on the title the far city softened a
-# little; behind Character Select, more, so the panels and the character in
-# front read (none on Low lighting, or in the creator, whose stage is near).
-func _focus_backdrop(mode: String) -> void:
-	var dof: CameraAttributesPractical = null
-	if _camera != null:
-		dof = _camera.attributes as CameraAttributesPractical
-	if dof == null:
-		return
-	var on := mode != "create" and Lighting.quality >= Lighting.MEDIUM
-	dof.dof_blur_far_enabled = on
-	dof.dof_blur_far_distance = 90.0 if mode == "load" else 320.0
-	dof.dof_blur_far_transition = 140.0 if mode == "load" else 500.0
-	dof.dof_blur_amount = 0.14 if mode == "load" else 0.08
 
 
 # What swbfo.com has said (the news, the galaxy's status), onto the title.
@@ -642,8 +509,9 @@ class MainMenuOverlay extends Bf2Screen:
 
 	const MIN_WIDTH := 768.0     # units: a 4:3 window's 800 holds the menu and the news side by side
 	const SIDE := 24.0
-	const MENU_Y := 172.0
+	const MENU_Y := 178.0
 	const MENU_W := 280.0
+	const MENU_H := 288.0
 	const PANEL_BOTTOM := 508.0
 	const NEWS_W := 300.0
 	const LOGO_SCALE := 2.6
@@ -668,7 +536,7 @@ class MainMenuOverlay extends Bf2Screen:
 		fit_height(PANEL_BOTTOM + 8 + 24, false)  # (the panels from the top, the build's line 24 units off the bottom)
 		_paint_shade()
 		_paint_logo(Vector2((SIDE + 8) * u, 26 * u))
-		_paint_menu(Rect2(SIDE * u, MENU_Y * u, MENU_W * u, (PANEL_BOTTOM - MENU_Y) * u))
+		_paint_menu(Rect2(SIDE * u, MENU_Y * u, MENU_W * u, MENU_H * u))
 		var right := size.x - (SIDE + NEWS_W) * u
 		_paint_galaxy(Rect2(right, 26 * u, NEWS_W * u, 84 * u))
 		_paint_news(Rect2(right, 122 * u, NEWS_W * u, (PANEL_BOTTOM - 122) * u))
@@ -717,12 +585,9 @@ class MainMenuOverlay extends Bf2Screen:
 
 	func _paint_menu(box: Rect2) -> void:
 		frame(box)
-		# Its header: Battlefront's red header pill (a label, not a button).
-		art.draw_button(self, Rect2(box.position.x + 26 * u, box.position.y + 16 * u, box.size.x - 52 * u, 30 * u),
-				"Main Menu", false, true)
 		var w := box.size.x - 52 * u
 		var x := box.position.x + 26 * u
-		var y := box.position.y + 62 * u
+		var y := box.position.y + 22 * u
 		for item: Array in ITEMS:
 			button(Rect2(x, y, w, 34 * u), str(item[0]), str(item[1]))
 			y += 42 * u
