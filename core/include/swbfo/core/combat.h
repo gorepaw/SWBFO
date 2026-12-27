@@ -133,6 +133,33 @@ bool fall_back_to_plain_ammo(Loadout& loadout, AmmoClass ac);
 // (issue_free_standard_ammo). Returns whether a heavy one fell back.
 bool carry_ammo_left(Loadout& loadout, int rem_std, int rem_hvy);
 
+// Whether `other` draws its `ac` pool from the same place as `from`: the
+// same inventory stack (Loadout::ammo_stack), or, for standard rounds, both
+// a battle's free ones. A player's loadouts on different stacks keep their
+// own counts: what one spends is never taken from (or credited to) another
+// stack (Eyvarr Kresh, 2026-12-27).
+bool shares_ammo_pool(const Loadout& from, const Loadout& other, AmmoClass ac);
+
+// A counted stack's rounds left in a match: the inventory item (its id) and
+// how many go back to it.
+struct StackAmmoLeft {
+    uint64_t stack = 0;
+    AmmoClass ammo_class = AmmoClass::none;
+    int left = 0;
+};
+
+// Each of a player's stacks once, with what it has left: the loadout in hand
+// (`current`) from its live `combat`, the others from their pools (as last
+// carried at a respawn). A battle's free rounds, and an effect stack run dry,
+// leave their stack none; pools not counted (no stack) aren't listed.
+std::vector<StackAmmoLeft> stack_ammo_left(const std::vector<Loadout>& loadouts, size_t current,
+                                           const CombatState& combat);
+
+// carry_ammo_left by stack (the hub's carry on to the next battle): each
+// pool whose stack is listed set to what that stack has left. Returns
+// whether an effect heavy one fell back to plain warheads.
+bool carry_stack_ammo_left(Loadout& loadout, const std::vector<StackAmmoLeft>& stacks);
+
 // Bug report 189: standard ammo is needed again. A player's loadout with no
 // standard ammo in its Std Ammo slot (its pool -1) has a pool of 0: its
 // standard guns don't fire till some is equipped. (Bots' and NPCs' loadouts

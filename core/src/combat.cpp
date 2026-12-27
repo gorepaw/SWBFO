@@ -177,6 +177,48 @@ bool carry_ammo_left(Loadout& loadout, int rem_std, int rem_hvy) {
     return rem_hvy == 0 && fall_back_to_plain_ammo(loadout, AmmoClass::heavy);
 }
 
+bool shares_ammo_pool(const Loadout& from, const Loadout& other, AmmoClass ac) {
+    if (ac == AmmoClass::standard && (from.free_standard_ammo || other.free_standard_ammo)) {
+        return from.free_standard_ammo && other.free_standard_ammo;
+    }
+    return from.ammo_stack[size_t(ac)] == other.ammo_stack[size_t(ac)];
+}
+
+std::vector<StackAmmoLeft> stack_ammo_left(const std::vector<Loadout>& loadouts, size_t current,
+                                           const CombatState& combat) {
+    std::vector<StackAmmoLeft> out;
+    const auto add = [&](size_t i) {
+        const Loadout& lo = loadouts[i];
+        for (const AmmoClass ac : {AmmoClass::standard, AmmoClass::heavy}) {
+            const uint64_t id = lo.ammo_stack[size_t(ac)];
+            if (id == 0 || std::any_of(out.begin(), out.end(), [&](const StackAmmoLeft& s) { return s.stack == id; })) {
+                continue;
+            }
+            int left = i == current ? remaining_unified_ammo(combat, lo, ac)
+                                    : (lo.ammo_spent[size_t(ac)] ? 0 : lo.unified_ammo(ac));
+            if (ac == AmmoClass::standard && lo.free_standard_ammo) left = 0;  // (the battle's, not theirs)
+            if (left >= 0) out.push_back({id, ac, left});
+        }
+    };
+    if (current < loadouts.size()) add(current);  // (in hand: its live count first)
+    for (size_t i = 0; i < loadouts.size(); ++i) {
+        if (i != current) add(i);
+    }
+    return out;
+}
+
+bool carry_stack_ammo_left(Loadout& loadout, const std::vector<StackAmmoLeft>& stacks) {
+    bool fell_back = false;
+    for (const StackAmmoLeft& s : stacks) {
+        if (s.stack == 0 || s.ammo_class == AmmoClass::none || loadout.ammo_stack[size_t(s.ammo_class)] != s.stack) {
+            continue;
+        }
+        fell_back |= carry_ammo_left(loadout, s.ammo_class == AmmoClass::standard ? s.left : -1,
+                                     s.ammo_class == AmmoClass::heavy ? s.left : -1);
+    }
+    return fell_back;
+}
+
 std::string battle_ammo_left_text(int remaining_std_ammo) {
     if (remaining_std_ammo < 0) return "";
     if (remaining_std_ammo == 0) return "; no standard ammo left: buy or craft Standard Tibanna Cells";
@@ -194,6 +236,7 @@ bool issue_free_standard_ammo(Loadout& loadout, int rounds) {
         return false;
     }
     loadout.unified_standard_ammo = rounds;
+    loadout.free_standard_ammo = true;  // (none of them its stack's)
     for (int s = 0; s < weapon_slots; ++s) {
         std::optional<WeaponDef>& w = loadout.weapons[size_t(s)];
         if (w && w->ammo_class == AmmoClass::standard && loadout.plain_weapons[size_t(s)]) {

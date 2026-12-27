@@ -2024,6 +2024,47 @@ void test_battle_ammo_carried() {
     CHECK(carry_ammo_left(heavy, -1, 0) && heavy.ammo_spent[size_t(AmmoClass::heavy)]);
     CHECK(heavy.unified_standard_ammo == 25);  // (-1: standard left as it was)
 
+    // Loadouts on their own stacks keep their own counts: fought with B's
+    // stack, A's isn't touched (nor credited with B's rounds), and each
+    // stack's leftovers go back to it alone.
+    {
+        constexpr size_t std_ac = size_t(AmmoClass::standard);
+        Loadout a = brought;
+        a.ammo_stack[std_ac] = 11;
+        a.unified_standard_ammo = 300;
+        Loadout b = brought;
+        b.ammo_stack[std_ac] = 22;
+        b.unified_standard_ammo = 200;
+        const Loadout a_too = a;  // (another loadout on A's stack)
+        CHECK(shares_ammo_pool(a, a_too, AmmoClass::standard) && !shares_ammo_pool(a, b, AmmoClass::standard));
+        const std::vector<Loadout> los{a, b, a_too};
+        MoveState fought;
+        reset_loadout(fought, los[1], stats_for(los[1]));
+        CHECK(hold(fought, los[1], MoveInput::fire, 28, seq, sidearm_slot) == 3);
+        const std::vector<StackAmmoLeft> stacks = stack_ammo_left(los, 1, fought.combat);
+        CHECK(stacks.size() == 2);  // (A's once, though two loadouts hold it)
+        if (stacks.size() == 2) {
+            CHECK(stacks[0].stack == 22 && stacks[0].left == 197 && stacks[0].ammo_class == AmmoClass::standard);
+            CHECK(stacks[1].stack == 11 && stacks[1].left == 300);
+        }
+        Loadout next_a = a, next_b = b;
+        carry_stack_ammo_left(next_a, stacks);
+        carry_stack_ammo_left(next_b, stacks);
+        CHECK(next_a.unified_standard_ammo == 300 && next_b.unified_standard_ammo == 197);
+        // B run dry, on the battle's free rounds: none of them go back to its stack.
+        Loadout dry_b = b;
+        dry_b.unified_standard_ammo = 0;
+        CHECK(issue_free_standard_ammo(dry_b, free_battle_standard_ammo) && dry_b.free_standard_ammo);
+        CHECK(!shares_ammo_pool(dry_b, b, AmmoClass::standard) && !shares_ammo_pool(a, dry_b, AmmoClass::standard));
+        const std::vector<Loadout> on_free{a, dry_b};
+        MoveState free_life;
+        reset_loadout(free_life, on_free[1], stats_for(on_free[1]));
+        const std::vector<StackAmmoLeft> after = stack_ammo_left(on_free, 1, free_life.combat);
+        CHECK(after.size() == 2 && after[0].stack == 22 && after[0].left == 0 && after[1].left == 300);
+        // No stack (a bot's, a guest's): nothing listed.
+        CHECK(stack_ammo_left({brought}, 0, first.combat).empty());
+    }
+
     // The results line's end.
     CHECK(battle_ammo_left_text(19) == "; 19 standard rounds left");
     CHECK(battle_ammo_left_text(1) == "; 1 standard round left");

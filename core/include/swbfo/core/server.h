@@ -366,6 +366,11 @@ struct PlayerResult {
     // Inspirations multiply the battle's rewards by.
     std::string inspiration;
     double xp_gain = 1, faction_gain = 1;
+    // Each counted ammo stack's rounds left (stack_ammo_left): what the hub
+    // saves back to each, the stack fought with, whichever loadout is active
+    // (Eyvarr Kresh, 2026-12-27). remaining_*_ammo above are the loadout in
+    // hand's alone (the results line).
+    std::vector<StackAmmoLeft> ammo_left;
     // Stage 11 telemetry: the loadout's primary weapon, and kills by weapon.
     std::string primary_weapon;
     std::map<std::string, uint16_t> weapon_kills;
@@ -672,8 +677,11 @@ public:
     std::array<SpaceSideTelemetry, 2> space_telemetry() const;
     // Persists battle rewards & faction reputation for a player by name and updates live balance if connected.
     void award_battle_rewards(const std::string& name, const std::string& faction, const BattleReward& reward);
-    // Syncs remaining unified ammo quantities back from a finished battle to the player's equipped stacks.
-    void apply_match_ammo_consumption(const std::string& name, int remaining_std_ammo, int remaining_hvy_ammo);
+    // A battle's ammo spent, saved back: each stack (by its item id) to what
+    // it has left (none: gone, and out of every loadout), the stacks the
+    // player fought with whichever loadout is active now. Stacks they no
+    // longer have are skipped.
+    void apply_match_ammo_consumption(const std::string& name, const std::vector<StackAmmoLeft>& stacks);
     // A match's Inspiration left, kept with the character (empty: none left).
     void apply_match_inspiration(const std::string& name, const std::string& inspiration);
     // Professions: experience a player earned in a match (by profession), and

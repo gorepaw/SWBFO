@@ -8,6 +8,7 @@
 #include <numbers>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/net/bytes.h"
@@ -264,21 +265,19 @@ void GameServer::award_battle_rewards(const std::string& name, const std::string
 
 namespace {
 
-bool apply_ammo_quantities(CharacterStore* store, PersistentId char_id, std::vector<ItemInstance>& items,
-                           std::vector<CharacterLoadout>& char_loadouts, size_t active_slot,
-                           int rem_std, int rem_hvy, bool& scrubbed) {
+// Each stack (an item id) set to what it has left; at none, gone, and out of
+// every loadout (`scrubbed`).
+bool apply_stack_quantities(CharacterStore* store, PersistentId char_id, std::vector<ItemInstance>& items,
+                            std::vector<CharacterLoadout>& char_loadouts, const std::vector<StackAmmoLeft>& stacks,
+                            bool& scrubbed) {
     bool changed = false;
     scrubbed = false;
-    if (store == nullptr || char_id == 0 || char_loadouts.empty()) return false;
-    const CharacterLoadout& cl = char_loadouts[std::min(active_slot, char_loadouts.size() - 1)];
-    for (const auto& [slot_key, new_qty] :
-         {std::pair<const char*, int>{"ammo_standard", rem_std},
-          std::pair<const char*, int>{"ammo_heavy", rem_hvy}}) {
-        if (new_qty < 0) continue;
-        const auto git = cl.gear_ids.find(slot_key);
-        if (git == cl.gear_ids.end() || git->second == 0) continue;
+    if (store == nullptr || char_id == 0) return false;
+    for (const StackAmmoLeft& stack : stacks) {
+        const int new_qty = stack.left;
+        if (new_qty < 0 || stack.stack == 0) continue;
         const auto it = std::find_if(items.begin(), items.end(),
-                                     [&](const ItemInstance& inst) { return inst.id == git->second; });
+                                     [&](const ItemInstance& inst) { return inst.id == stack.stack; });
         if (it == items.end() || it->quantity == new_qty) continue;
         changed = true;
         if (new_qty > 0) {
@@ -302,6 +301,24 @@ bool apply_ammo_quantities(CharacterStore* store, PersistentId char_id, std::vec
     return changed;
 }
 
+// The world's: the loadout in hand's stacks (`active_slot`'s ammo slots) set
+// to what's left of them.
+bool apply_ammo_quantities(CharacterStore* store, PersistentId char_id, std::vector<ItemInstance>& items,
+                           std::vector<CharacterLoadout>& char_loadouts, size_t active_slot,
+                           int rem_std, int rem_hvy, bool& scrubbed) {
+    scrubbed = false;
+    if (char_loadouts.empty()) return false;
+    const CharacterLoadout& cl = char_loadouts[std::min(active_slot, char_loadouts.size() - 1)];
+    std::vector<StackAmmoLeft> stacks;
+    for (const auto& [slot_key, ac, qty] :
+         {std::tuple<const char*, AmmoClass, int>{"ammo_standard", AmmoClass::standard, rem_std},
+          std::tuple<const char*, AmmoClass, int>{"ammo_heavy", AmmoClass::heavy, rem_hvy}}) {
+        const auto git = cl.gear_ids.find(slot_key);
+        if (qty >= 0 && git != cl.gear_ids.end() && git->second != 0) stacks.push_back({git->second, ac, qty});
+    }
+    return apply_stack_quantities(store, char_id, items, char_loadouts, stacks, scrubbed);
+}
+
 } // namespace
 
 void GameServer::apply_match_inspiration(const std::string& name, const std::string& inspiration) {
@@ -319,9 +336,8 @@ void GameServer::apply_match_inspiration(const std::string& name, const std::str
     }
 }
 
-void GameServer::apply_match_ammo_consumption(const std::string& name, int remaining_std_ammo,
-                                              int remaining_hvy_ammo) {
-    if (store_ == nullptr || (remaining_std_ammo < 0 && remaining_hvy_ammo < 0)) {
+void GameServer::apply_match_ammo_consumption(const std::string& name, const std::vector<StackAmmoLeft>& stacks) {
+    if (store_ == nullptr || stacks.empty()) {
         return;
     }
     try {
@@ -334,13 +350,17 @@ void GameServer::apply_match_ammo_consumption(const std::string& name, int remai
         }
         if (live != nullptr && live->character != 0) {
             bool scrubbed = false;
-            if (apply_ammo_quantities(store_, live->character, live->items, live->char_loadouts, live->loadout,
-                                      remaining_std_ammo, remaining_hvy_ammo, scrubbed)) {
+            if (apply_stack_quantities(store_, live->character, live->items, live->char_loadouts, stacks, scrubbed)) {
                 rebuild_client_loadouts(*live);
-                // (Special cells spent in the match: plain ones carried in their place, bug report 189.)
-                if (scrubbed && remaining_std_ammo == 0) equip_plain_standard_ammo(*live);
-                live->synced_std_ammo = remaining_std_ammo;
-                live->synced_hvy_ammo = remaining_hvy_ammo;
+                // (Special cells spent in the match: plain ones carried in
+                // their place, bug report 189; only where a slot's emptied.)
+                if (scrubbed) equip_plain_standard_ammo(*live);
+                // Back already: their guns hold what's left now, so the
+                // world's next sync doesn't save the old count over it.
+                // (Aboard, their own combat is stashed: as before.)
+                if (live->state.vehicle < 0) reset_loadout(live->state, loadout_of(*live), live->stats);
+                live->synced_std_ammo = remaining_unified_ammo(live->state.combat, loadout_of(*live), AmmoClass::standard);
+                live->synced_hvy_ammo = remaining_unified_ammo(live->state.combat, loadout_of(*live), AmmoClass::heavy);
                 ++live->inventory_rev;
                 live->last_sync_tick = 0;
             }
@@ -350,8 +370,7 @@ void GameServer::apply_match_ammo_consumption(const std::string& name, int remai
             auto items = store_->list_items(saved->id);
             auto los = loadout_slots(*store_, saved->id);
             bool scrubbed = false;
-            apply_ammo_quantities(store_, saved->id, items, los, size_t(std::max(0, saved->active_loadout)),
-                                  remaining_std_ammo, remaining_hvy_ammo, scrubbed);
+            apply_stack_quantities(store_, saved->id, items, los, stacks, scrubbed);
         }
     } catch (const std::exception& e) {
         say(std::format("ammo sync error for {}: {}", name, e.what()));
@@ -447,7 +466,10 @@ void GameServer::top_up_battle_ammo(Client& client) {
     if (conquest_) {
         // A queued battle's: for the match only. What's left of their own
         // stack is nothing now (player_result), whatever of these is left.
-        for (Loadout& l : client.custom_loadouts) issue_free_standard_ammo(l, free_battle_standard_ammo);
+        // (Every loadout run dry: one on a stack with rounds left keeps its own.)
+        for (Loadout& l : client.custom_loadouts) {
+            if (l.unified_standard_ammo == 0) issue_free_standard_ammo(l, free_battle_standard_ammo);
+        }
         client.free_std_ammo = true;
         ++client.inventory_rev;  // (its pool, and its guns firing plain rounds, to the client)
         client.last_sync_tick = 0;
@@ -493,9 +515,13 @@ void GameServer::sync_client_ammo(Client& client, bool flush_now) {
     client.ammo_sync_timer = 0.0;
     client.synced_std_ammo = rem_std;
     client.synced_hvy_ammo = rem_hvy;
+    // The loadouts on the same stacks as the one in hand: one on another
+    // stack keeps that stack's count (Eyvarr Kresh, 2026-12-27: before, a
+    // switch to it wrote this stack's rounds onto it).
+    const Loadout in_hand = lo;
     for (Loadout& cur : client.custom_loadouts) {
-        if (rem_std >= 0) cur.unified_standard_ammo = rem_std;
-        if (rem_hvy >= 0) cur.unified_heavy_ammo = rem_hvy;
+        if (rem_std >= 0 && shares_ammo_pool(in_hand, cur, AmmoClass::standard)) cur.unified_standard_ammo = rem_std;
+        if (rem_hvy >= 0 && shares_ammo_pool(in_hand, cur, AmmoClass::heavy)) cur.unified_heavy_ammo = rem_hvy;
     }
     bool scrubbed = false;
     if (apply_ammo_quantities(store_, client.character, client.items, client.char_loadouts, client.loadout,
@@ -3556,10 +3582,15 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
         const int rem_std = remaining_unified_ammo(client.state.combat, prev, AmmoClass::standard);
         const int rem_hvy = remaining_unified_ammo(client.state.combat, prev, AmmoClass::heavy);
         bool ran_dry = false;
+        // To the loadouts on the same stacks only: another stack keeps its
+        // own count (Eyvarr Kresh, 2026-12-27). (prev is one of them: its
+        // stacks are read before it changes, and carrying doesn't change them.)
+        const Loadout from = prev;
         for (Loadout& lo : client.custom_loadouts) {
             // An effect heavy ammo run out last life: plain warheads from this
             // one. (Standard rounds run out get free ones: top_up_battle_ammo.)
-            ran_dry |= carry_ammo_left(lo, rem_std, rem_hvy);
+            ran_dry |= carry_ammo_left(lo, shares_ammo_pool(from, lo, AmmoClass::standard) ? rem_std : -1,
+                                       shares_ammo_pool(from, lo, AmmoClass::heavy) ? rem_hvy : -1);
         }
         if (ran_dry) {
             ++client.inventory_rev;  // (its guns as they are now, to the client)
@@ -5552,13 +5583,16 @@ PlayerResult GameServer::player_result(const Client& client) {
     PlayerResult out{client.name, client.team, client.kills, client.deaths, client.captures,
                      client.battle_profession_xp,
                      // (On free rounds: their own stack's spent, bug report 189.)
-                     client.free_std_ammo ? 0 : remaining_unified_ammo(own, lo, AmmoClass::standard),
+                     lo.free_standard_ammo ? 0 : remaining_unified_ammo(own, lo, AmmoClass::standard),
                      remaining_unified_ammo(own, lo, AmmoClass::heavy),
                      format_inspiration(client.spec.inspiration), client.stats.xp_gain,
                      client.stats.faction_gain};
     if (const WeaponDef* primary = weapon_in_slot(lo, 0)) {
         out.primary_weapon = primary->name;
     }
+    // Each stack's own leftovers, for the hub to save back to it (not to
+    // whatever loadout is active when they're back).
+    out.ammo_left = stack_ammo_left(client.custom_loadouts, client.loadout, own);
     out.weapon_kills = client.weapon_kills;
     out.headshots = client.headshots;
     out.vehicles_destroyed = client.vehicles_destroyed;

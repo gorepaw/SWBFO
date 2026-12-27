@@ -190,6 +190,16 @@ void add_galaxy_quests(QuestBook& book, const std::filesystem::path& hub_path,
     }
 }
 
+// The standard rounds a battle leaves a player, all their stacks together
+// (the results line); with none listed (no stack), the loadout in hand's.
+int standard_rounds_left(const PlayerResult& player) {
+    int sum = -1;
+    for (const StackAmmoLeft& s : player.ammo_left) {
+        if (s.ammo_class == AmmoClass::standard) sum = std::max(sum, 0) + s.left;
+    }
+    return sum >= 0 ? sum : player.remaining_std_ammo;
+}
+
 } // namespace
 
 std::array<int, 2> teams_for_sides(const Battlefield& field, const std::array<std::string, 2>& sides) {
@@ -2484,7 +2494,7 @@ void Hub::start_battle(const QueueKey& key) {
         pay(player, result);
         const BattlePaid paid = b->paid[player.name];
         b->paid.erase(player.name);
-        server_.apply_match_ammo_consumption(player.name, player.remaining_std_ammo, player.remaining_hvy_ammo);
+        server_.apply_match_ammo_consumption(player.name, player.ammo_left);
         server_.apply_match_inspiration(player.name, player.inspiration);
         // Their career (Statistics): the battle's figures and medals.
         const CareerMatch::Outcome career_outcome = outcome == "Victory"  ? CareerMatch::victory
@@ -2500,7 +2510,7 @@ void Hub::start_battle(const QueueKey& key) {
                                              count(player.deaths, "death", "deaths"),
                                              count(player.captures, "capture", "captures"),
                                              paid.total.faction_points, paid.total.credits, paid.profession_total,
-                                             battle_ammo_left_text(player.remaining_std_ammo));
+                                             battle_ammo_left_text(standard_rounds_left(player)));
         if (!server_.notify_player(player.name, line)) {
             notices_[player.name] = line;
         }
@@ -2587,9 +2597,10 @@ void Hub::start_battle(const QueueKey& key) {
       // (Eyvarr Kresh, 2026-12-27: "went into a battle with loads on ammo,
       // left the battle with ammo still and now i have none"). (Here, with
       // server_mutex held, as send() reads them.)
+      // Each stack its own leftovers (the loadouts on another stack keep theirs).
       for (const PlayerResult& player : ended.players) {
           if (const auto it = b->player_loadouts.find(player.name); it != b->player_loadouts.end()) {
-              for (Loadout& lo : it->second) carry_ammo_left(lo, player.remaining_std_ammo, player.remaining_hvy_ammo);
+              for (Loadout& lo : it->second) carry_stack_ammo_left(lo, player.ammo_left);
           }
       }
       later([this, b, reward_player, show, sent_here, result = ended] {

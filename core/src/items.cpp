@@ -2681,6 +2681,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         }
         out.set_unified_ammo(expected_ac,
                              std::clamp(inst->quantity, 0, int(max_ammo_for(expected_ac) * max_ammo_capacity)));
+        out.ammo_stack[size_t(expected_ac)] = inst->id;  // (its leftovers go back to this one)
         return adef;
     };
     const ItemDef* standard_ammo = ammo_in("ammo_standard", AmmoClass::standard);

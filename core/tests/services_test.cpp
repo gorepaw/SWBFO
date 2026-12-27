@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <numbers>
 #include <tuple>
 #include <vector>
 
@@ -1816,6 +1817,142 @@ void test_standard_ammo() {
     }
 }
 
+// Eyvarr Kresh, 2026-12-27 (follow-up): a battle's ammo goes back to the
+// stacks it was fought with. A character with loadout A on one stack (300)
+// and B on another (200), A the active one: in the battle they fight with A,
+// die, come back with B. B starts with its own 200 (not A's leftovers), A's
+// count stays as A left it, and back at the galaxy, A still active, each
+// stack is set to its own leftovers (before, the one count in hand went to
+// the active loadout's stack, A's, and B's was never spent).
+void test_battle_ammo_by_stack() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const auto ch = store.create_character({0, "Eyvarr", {0, 0, 0}, 0, "human", "male"});
+    const auto rifle = store.grant_item({0, ch.id, "wp_rifle_e11", ItemGrade::standard, "", "{}"});
+    const auto x = store.grant_item({0, ch.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", 300});
+    const auto y = store.grant_item({0, ch.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", 200});
+    store.set_extra(ch.id, standard_ammo_grant_key, "1");
+    CharacterLoadout la;
+    la.slot_index = 0;
+    la.name = "A";
+    la.primary_id = rifle.id;
+    la.gear_ids["ammo_standard"] = x.id;
+    CharacterLoadout lb = la;
+    lb.slot_index = 1;
+    lb.name = "B";
+    lb.gear_ids["ammo_standard"] = y.id;
+    store.save_loadout(ch.id, la);
+    store.save_loadout(ch.id, lb);  // (active_loadout stays 0: A)
+    const std::vector<ItemInstance> inv = store.list_items(ch.id);
+    const Loadout a = catalog.build_loadout(la, inv, Species::human);
+    const Loadout b = catalog.build_loadout(lb, inv, Species::human);
+    constexpr size_t std_ac = size_t(AmmoClass::standard);
+    CHECK(a.ammo_stack[std_ac] == x.id && a.unified_standard_ammo == 300);
+    CHECK(b.ammo_stack[std_ac] == y.id && b.unified_standard_ammo == 200);
+    const auto qty = [&](uint64_t id) {
+        for (const ItemInstance& inst : store.list_items(ch.id)) {
+            if (inst.id == id) return inst.quantity;
+        }
+        return 0;
+    };
+    const auto left_of = [](const PlayerResult& p, uint64_t id) {
+        for (const StackAmmoLeft& s : p.ammo_left) {
+            if (s.stack == id) return s.left;
+        }
+        return -1;
+    };
+
+    Battlefield field;
+    field.name = "Stack Field";
+    field.teams[0] = {"Rebellion", {Loadout{}}};
+    field.teams[1] = {"Empire", {Loadout{}}};
+    field.min_x = -52;
+    field.max_x = 100;
+    field.min_z = -60;
+    field.max_z = 60;
+    field.posts = {{.name = "West", .position = {-40, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {40, 0, 0}, .owner = 1}};
+    field.tickets = 50;
+    field.warmup = 0.5;
+    field.out_of_bounds_time = 0.5;
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink a_link{links, {2, 1}};
+    ServerConfig config;
+    config.battlefield = field;
+    config.respawn_delay = 0.5;
+    GameServer server(srv_link, world, config);
+    GameClient me(a_link, world, ClientConfig{.server = server_ep, .name = "Eyvarr", .battlefield = field, .team = 0});
+    double now = 0;
+    const auto run = [&](double seconds, GameClient::Controls controls) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            me.set_input(controls);
+            server.update(now);
+            me.update(now);
+        }
+    };
+    run(0.6, {});
+    CHECK(me.status() == GameClient::Status::connected);
+    server.set_player_loadouts(me.entity_id(), {a, b});
+    PlayerResult last;
+    server.on_match_progress = [&](const PlayerResult& p) {
+        if (p.name == "Eyvarr") last = p;
+    };
+    const auto rounds_left = [](const MoveState* s) {
+        return s == nullptr ? -1 : std::max<int>(0, s->combat.weapons[primary_slot].rounds) +
+                                       std::max<int>(0, s->combat.weapons[primary_slot].reserve);
+    };
+    // With A: some of its 300 fired.
+    me.request_spawn(0, 0);
+    run(1.5, {});
+    CHECK(server.alive(me.entity_id()) && rounds_left(server.state_of(me.entity_id())) == 300);
+    run(1.0, {.fire = true});
+    run(1.5, {});
+    const int a_left = left_of(last, x.id);
+    std::printf("stack ammo: A fired down to %d (of 300), B %d\n", a_left, left_of(last, y.id));
+    CHECK(a_left > 0 && a_left < 300 && left_of(last, y.id) == 200);
+    // Out of bounds (west) till they fall, then back with B.
+    for (int i = 0; i < 300 && server.alive(me.entity_id()); ++i) {
+        run(1.0 / 30.0, {.forward = 1.0, .yaw = std::numbers::pi / 2});
+    }
+    CHECK(!server.alive(me.entity_id()));
+    run(1.0, {});
+    me.request_spawn(1, 0);
+    run(1.5, {});
+    CHECK(server.alive(me.entity_id()));
+    // B's own 200, not A's leftovers.
+    CHECK(rounds_left(server.state_of(me.entity_id())) == 200);
+    run(0.6, {.fire = true});
+    run(1.5, {});
+    const int b_left = left_of(last, y.id);
+    std::printf("stack ammo: then B fired down to %d (of 200); A still %d\n", b_left, left_of(last, x.id));
+    CHECK(b_left > 0 && b_left < 200 && left_of(last, x.id) == a_left);
+    CHECK(last.remaining_std_ammo == b_left);  // (the one in hand)
+
+    // Back at the galaxy, A the active loadout: each stack its own.
+    net::LoopbackLink galaxy_link{links, {5, 1}};
+    ServerConfig galaxy_config;
+    galaxy_config.catalog = &catalog;
+    GameServer galaxy(galaxy_link, world, galaxy_config, &store);
+    CHECK(store.find(ch.id) && store.find(ch.id)->active_loadout == 0);
+    galaxy.apply_match_ammo_consumption("Eyvarr", last.ammo_left);
+    std::printf("stack ammo: saved A %d, B %d\n", qty(x.id), qty(y.id));
+    CHECK(qty(x.id) == a_left && qty(y.id) == b_left);
+    // A stack spent in the battle goes, and out of its loadout; the other stays.
+    galaxy.apply_match_ammo_consumption("Eyvarr", {{y.id, AmmoClass::standard, 0}});
+    CHECK(qty(x.id) == a_left && qty(y.id) == 0);
+    const auto slots = store.list_loadouts(ch.id);
+    for (const CharacterLoadout& lo : slots) {
+        if (lo.slot_index == 1) CHECK(!lo.gear_ids.contains("ammo_standard") || lo.gear_ids.at("ammo_standard") != y.id);
+        if (lo.slot_index == 0) CHECK(lo.gear_ids.at("ammo_standard") == x.id);
+    }
+}
+
 // Bug report 261: Choosing Sides' "spend Faction Points at your side's
 // quartermaster" points at the war faction quartermaster of the side the
 // player stands best with (the nearest of the tied sides' for a new
@@ -1980,6 +2117,7 @@ int main() {
     test_beacon_bind();
     test_beacon_not_destroyable();
     test_standard_ammo();
+    test_battle_ammo_by_stack();
     test_fall_rescue();
     test_npc_fall_rescue();
     test_fall_damage_curve();

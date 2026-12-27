@@ -725,6 +725,15 @@ struct Loadout {
     // a gun with none left refusing to fire as the server does.
     int unified_standard_ammo = -1;
     int unified_heavy_ammo = -1;
+    // The inventory stack each counted pool is drawn from (by AmmoClass; 0:
+    // none, or a pool not counted): which of a player's loadouts share a
+    // pool, and where a battle's leftovers go back to (Eyvarr Kresh,
+    // 2026-12-27: each stack its own, never another's rounds). Not sent to
+    // clients.
+    std::array<uint64_t, 3> ammo_stack{};
+    // Its standard pool is a queued battle's free rounds
+    // (issue_free_standard_ammo), not its stack's: none of them go back.
+    bool free_standard_ammo = false;
 
     int unified_ammo(AmmoClass ac) const {
         if (ac == AmmoClass::standard) return unified_standard_ammo;
