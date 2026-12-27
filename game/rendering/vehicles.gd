@@ -395,6 +395,19 @@ func _update_effects(entry: Dictionary, v: Dictionary) -> void:
 	var node: Node3D = entry["node"]
 	var c := class_of(int(entry["class"]))
 	var running: Dictionary = entry.get("effects", {})
+	# A Galaxies ship's pieces changed (GalaxiesShips.dress): its glow and
+	# contrails move to the shown pieces' (lit again below).
+	var spots_rev := int(entry.get("swg_spots_rev", 0))
+	if int(entry.get("spots_rev", 0)) != spots_rev:
+		entry["spots_rev"] = spots_rev
+		for key: String in running.keys():
+			if key.begins_with("thrust"):
+				var old: Variant = running[key]
+				running.erase(key)
+				if is_instance_valid(old):
+					(old as Node).queue_free()
+			elif key.begins_with("contrail"):
+				_run(node, running, key, "", Vector3.ZERO, false)
 	var percent := 100.0 * float(v["health"]) / maxf(1.0, float(v["max_health"]))
 	var list: Array = c.get("damage_effects", [])
 	for i in list.size():
@@ -424,11 +437,14 @@ func _update_effects(entry: Dictionary, v: Dictionary) -> void:
 		var least := float(c.get("min_speed", 0.0))
 		var most := maxf(least + 1.0, maxf(float(c.get("boost_speed", 0.0)), float(c.get("top_speed", 1.0))))
 		var t := clampf(((v["velocity"] as Vector3).length() - least) / (most - least), 0.0, 1.0)
-		for i in thrusts.size():
-			var th: Dictionary = thrusts[i]
+		# A Galaxies ship's: at its shown engines' exhausts (GalaxiesShips.effect_spots).
+		var spots: Array = entry.get("swg_exhausts", _NONE)
+		for i in (spots.size() if not spots.is_empty() else thrusts.size()):
+			var th: Dictionary = thrusts[mini(i, thrusts.size() - 1)]
 			var key := "thrust%d" % i
 			if lit and not running.has(key):
-				running[key] = _thrust_node(entry, str(th["effect"]), th["at"])
+				var spot: Node3D = spots[i] if i < spots.size() else null
+				running[key] = _thrust_node(entry, str(th["effect"]), th["at"], spot)
 			elif not lit and running.has(key):
 				var old: Node3D = running[key]
 				running.erase(key)
@@ -455,12 +471,15 @@ func _update_contrails(entry: Dictionary, node: Node3D, running: Dictionary, c: 
 		near = node.global_position.distance_squared_to(_view) < reach * reach
 	entry["contrails_near"] = near
 	var fraction := speed / engine_top(c)
-	for i in mini(contrails.size(), CONTRAIL_KEYS.size()):
-		var e: Dictionary = contrails[i]
+	# A Galaxies ship's: at its shown guns' contrail points (GalaxiesShips.effect_spots).
+	var spots: Array = entry.get("swg_contrails", _NONE)
+	for i in mini(spots.size() if not spots.is_empty() else contrails.size(), CONTRAIL_KEYS.size()):
+		var e: Dictionary = contrails[mini(i, contrails.size() - 1)]
 		var key: String = CONTRAIL_KEYS[i]
 		var least := float(e.get("min_speed", 0.0))
 		var on := flying and near and fraction >= least
-		_run(node, running, key, str(e["effect"]), e["at"], on, entry)
+		var spot: Node3D = spots[i] if i < spots.size() else null
+		_run(node, running, key, str(e["effect"]), e["at"], on, entry, spot)
 		if on and running.has(key) and is_instance_valid(running[key]):
 			var t := clampf((fraction - least) / maxf(0.01, 1.0 - least), 0.0, 1.0)
 			var size := lerpf(float(e.get("min_scale", 1.0)), float(e.get("max_scale", 1.0)), t)
@@ -469,9 +488,9 @@ func _update_contrails(entry: Dictionary, node: Node3D, running: Dictionary, c: 
 
 # An engine's glow: its effect held to the engine (its particles go with
 # the ship, not left behind it at speed), streaming back out of it.
-func _thrust_node(entry: Dictionary, effect: String, at: Vector3) -> Node3D:
+func _thrust_node(entry: Dictionary, effect: String, at: Vector3, spot: Node3D = null) -> Node3D:
 	# Its effect's up: back, out of the engine (models face +z).
-	var holder := _holder(entry, Transform3D(Basis.from_euler(Vector3(-PI * 0.5, 0, 0)), at))
+	var holder := _holder(entry, Transform3D(Basis.from_euler(Vector3(-PI * 0.5, 0, 0)), at), spot)
 	var glow: Node3D = _effects.attach_trail(holder, effect)
 	if glow != null:
 		for p: Node in glow.get_children():
@@ -488,10 +507,17 @@ func _thrust_node(entry: Dictionary, effect: String, at: Vector3) -> Node3D:
 # goes where that part is drawn: the X-wing's engines and wingtips on its
 # S-foils, opened 15 degrees in flight (its contrails were a metre off its
 # wingtips), the Belbullab-22's engines set down with its body landed. Any
-# other: under the vehicle's node, as before.
-func _holder(entry: Dictionary, place: Transform3D) -> Node3D:
+# other: under the vehicle's node, as before. Given a `spot` (a Galaxies
+# ship's hardpoint node: GalaxiesShips.effect_spots), there instead, turned
+# as `place` is in the vehicle's space (it goes where the spot goes: on a
+# wing, as it folds).
+func _holder(entry: Dictionary, place: Transform3D, spot: Node3D = null) -> Node3D:
 	var node: Node3D = entry["node"]
 	var holder := Node3D.new()
+	if spot != null:
+		holder.transform = Transform3D(space_of(node, spot).basis.orthonormalized().inverse() * place.basis, Vector3.ZERO)
+		spot.add_child(holder)
+		return holder
 	holder.transform = place
 	var bone_name := ""
 	if str(entry.get("takeoff_clip", "")) != "":
@@ -767,15 +793,15 @@ func _footfall(entry: Dictionary) -> void:
 # out where it was. With its `entry`, held to the part of its model it's on
 # (_holder); without, to the vehicle (its wake: the ground under it).
 func _run(node: Node3D, running: Dictionary, key: String, effect: String, at: Vector3, on: bool,
-		entry: Dictionary = {}) -> void:
+		entry: Dictionary = {}, spot: Node3D = null) -> void:
 	if on and not running.has(key):
 		var holder: Node3D
-		if entry.is_empty():
+		if entry.is_empty() and spot == null:
 			holder = Node3D.new()
 			holder.position = at
 			node.add_child(holder)
 		else:
-			holder = _holder(entry, Transform3D(Basis.IDENTITY, at))
+			holder = _holder(entry, Transform3D(Basis.IDENTITY, at), spot)
 		var trail: Node3D = _effects.attach_trail(holder, effect)
 		running[key] = trail if trail != null else holder
 	elif not on and running.has(key):

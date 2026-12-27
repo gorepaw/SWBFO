@@ -16,7 +16,15 @@ extends SceneTree
 # from the resting model's (the same few vertices, skinned as drawn); the
 # X-wing and Y-wing aren't lifted, their lowest point drawn landed where the
 # server sets them down (their lowest point at rest); the X-wing's glow is
-# held to its S-foils. Needs the imported assets (bf2tool export-vehicle).
+# held to its S-foils.
+# And Galaxies' ships (bug report 322: "the engine particle effects arent
+# quite lined up", a parked Z-95): each engine's glow is centred on a
+# nozzle of the engine piece drawn (its rear rim's middle, across its
+# axis), landed and flying, stock and with its tier 2 engine: the Z-95, the
+# Advanced X-wing (its S-foils folding), the Black Sun light fighter and
+# the Y-wing Longprobe. Their classes' Thrust lines took the first engine
+# their sidecar lists, often not the one drawn.
+# Needs the imported assets (bf2tool export-vehicle, swgtool export-ships).
 # Run:
 #   godot --headless --path game --script res://tests/engine_glow_place_test.gd
 
@@ -31,6 +39,12 @@ const XWING_ENGINES := ["xwing_bl_hatch3", "xwing_br_hatch3", "xwing_bl_hatch4",
 const NEAREST := 4  # resting vertices each effect is measured from
 const HOLD := 0.03  # m: an effect's distance to them may change this much
 const STEP := 0.05
+# Galaxies ships (game/vehicles), and the engine tiers each is checked with.
+const SWG_SHIPS := {"swg_ship_z95": [1, 2], "swg_ship_advanced_xwing": [1], "swg_ship_blacksun_light": [1],
+		"swg_ship_ywing_longprobe": [1, 2]}
+const NOZZLE_REACH := 0.4  # m across its axis: a nozzle's rim, round its glow
+const RIM := 0.05  # m: its rear rim's depth
+const CENTRED := 0.05  # m: a glow this near its nozzle's middle, across it
 
 var _failures := 0
 
@@ -277,7 +291,90 @@ func _run() -> void:
 				"%s flying: its engines glow and its contrails trail (%d)" % [name, points.size()])
 		_held(name, "flying", node, skin, points)
 		vehicles.clear()
+	_galaxies(world)
 	world.queue_free()
 	if _failures == 0:
 		print("engine glow place: all checks passed")
 	quit(1 if _failures > 0 else 0)
+
+
+# Every vertex of `node`'s meshes drawn now (its pieces shown), in its space.
+func _drawn_vertices(node: Node3D) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or not mi.is_visible_in_tree():
+			continue
+		var to_node := Vehicles.space_of(node, mi)
+		for s in mi.mesh.get_surface_count():
+			var points: PackedVector3Array = mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+			for p in points:
+				out.append(to_node * p)
+	return out
+
+
+# How far `at` is, across its nozzle's axis (the ship's z), from the middle of
+# the rear rim of the drawn nozzle round it; INF with none.
+func _off_nozzle(verts: PackedVector3Array, at: Vector3) -> float:
+	var lo := Vector3.INF
+	var near := PackedVector3Array()
+	for p in verts:
+		if Vector2(p.x - at.x, p.y - at.y).length() < NOZZLE_REACH and absf(p.z - at.z) < 1.0:
+			near.append(p)
+			lo.z = minf(lo.z, p.z)
+	if near.is_empty():
+		return INF
+	var low := Vector2.INF
+	var high := -Vector2.INF
+	for p in near:
+		if p.z < lo.z + RIM:
+			low = Vector2(minf(low.x, p.x), minf(low.y, p.y))
+			high = Vector2(maxf(high.x, p.x), maxf(high.y, p.y))
+	return ((low + high) * 0.5).distance_to(Vector2(at.x, at.y))
+
+
+func _galaxies_glow(name: String, when: String, node: Node3D, entry: Dictionary) -> void:
+	var spots: Array = entry.get("swg_exhausts", [])
+	_check(not spots.is_empty(), "%s %s: its shown engines' exhausts are found" % [name, when])
+	var running: Dictionary = entry.get("effects", {})
+	var verts := _drawn_vertices(node)
+	var glows := 0
+	while running.get("thrust%d" % glows) is Node3D:
+		var at := Vehicles.space_of(node, running["thrust%d" % glows] as Node3D).origin
+		var off := _off_nozzle(verts, at)
+		_check(off < CENTRED, "%s %s: engine %d's glow at %s is centred on its nozzle (off by %.3f m)"
+				% [name, when, glows, str(at), off])
+		glows += 1
+	_check(glows > 0 and glows == spots.size(), "%s %s: a glow at each of its exhausts (%d glows, %d exhausts)"
+			% [name, when, glows, spots.size()])
+
+
+func _galaxies(world: Node3D) -> void:
+	var client: Object = ClassDB.instantiate("SwbfoClient")
+	client.set_world_vehicles(ProjectSettings.globalize_path("res://vehicles"))
+	var classes: Array = client.get_vehicle_classes()
+	var vehicles := Vehicles.new()
+	vehicles.setup(world, classes, StubEffects.new(), null)
+	for name: String in SWG_SHIPS:
+		var index := -1
+		for k in classes.size():
+			if str((classes[k] as Dictionary).get("name", "")) == name:
+				index = k
+		_check(index >= 0, "%s loads" % name)
+		if index < 0:
+			continue
+		var c: Dictionary = classes[index]
+		for tier: int in SWG_SHIPS[name]:
+			vehicles.ship_looks = {index: {"engine": tier}}
+			var what := "%s (engine tier %d)" % [name, tier]
+			var landed := _vehicle(index, true, Vector3.ZERO)
+			vehicles.update([landed], {}, STEP)
+			var node: Node3D = vehicles.node_of(100 + index)
+			_check(node != null, "%s drawn" % what)
+			if node == null:
+				continue
+			var entry: Dictionary = vehicles.get("_nodes")[100 + index]
+			_galaxies_glow(what, "landed", node, entry)
+			var flying := _vehicle(index, false, Vector3(0, 0, -float(c.get("top_speed", 95.0))))
+			_frames(vehicles, [flying], 3.5)  # (its wings open: Galaxies' 3 s)
+			_galaxies_glow(what, "flying", node, entry)
+			vehicles.clear()

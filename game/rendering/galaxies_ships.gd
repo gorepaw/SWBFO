@@ -140,6 +140,53 @@ static func dress(entry: Dictionary, model: String, looks: Dictionary, seats: Ar
 		for t: Dictionary in turrets:
 			points[(int(t["seat"]) + 1) * 16] = by_piece.get(str(t["piece"]), [])
 	entry["gun_points"] = points
+	var spots := effect_spots(node, data, shown)
+	entry["swg_exhausts"] = spots["exhaust"]
+	entry["swg_contrails"] = spots["contrail"]
+	entry["swg_spots_rev"] = int(entry.get("swg_spots_rev", 0)) + 1
+
+
+# Where a ship's engines' glow and its contrails come from, as its pieces
+# show (bug report 322: a Z-95's glow sat off its nozzles): the hardpoint
+# nodes of its body's exhausts and its shown engine pieces' (each nozzle's
+# middle, a little inside it), and of its body's contrails and its shown
+# guns' (weapon_0). {exhaust: [Node3D], contrail: [Node3D]}, at most
+# MAX_SPOTS each. Its class's Thrust and Contrail lines
+# (galaxies_ship_classes.py) took the first engine its sidecar lists, often
+# not the one drawn (sorted by name, its tier's: the Z-95's starter engine
+# is z95_engine_s01, its exhausts 0.4 m in from and 0.2 m above and below
+# the s02's the class had), and stayed put when a better engine showed.
+const MAX_SPOTS := 8
+
+
+static func effect_spots(node: Node3D, data: Dictionary, shown: Array) -> Dictionary:
+	var out := {"exhaust": [], "contrail": []}
+	var slots := {"engine": "exhaust", "weapon_0": "contrail"}
+	for hp: String in (data.get("hardpoints", {}) as Dictionary):
+		for kind: String in ["exhaust", "contrail"]:
+			if hp.begins_with(kind):
+				_add_spot(out[kind], node.find_child("hp_%s" % hp, true, false))
+	for piece: String in shown:
+		var kind := str(slots.get(_slot_of(data, piece), ""))
+		if kind == "":
+			continue
+		var info: Dictionary = (data.get("nodes", {}) as Dictionary).get(piece, {})
+		for hp: String in (info.get("hardpoints", {}) as Dictionary):
+			if hp.begins_with(kind):
+				_add_spot(out[kind], node.find_child("hp_%s_%s" % [str(info.get("name", "")), hp], true, false))
+	return out
+
+
+static func _add_spot(list: Array, found: Node) -> void:
+	if found is Node3D and list.size() < MAX_SPOTS:
+		list.append(found)
+
+
+static func _slot_of(data: Dictionary, piece: String) -> String:
+	for opt: Dictionary in data.get("options", []):
+		if (opt.get("nodes", []) as Array).has(piece):
+			return str(opt.get("slot", ""))
+	return ""
 
 
 # Its gunner seats' turrets, as Vehicles._aim_turrets turns them: each seat
