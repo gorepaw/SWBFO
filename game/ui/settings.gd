@@ -146,7 +146,7 @@ const ACTIONS := [  # (a key binding may carry Shift, Ctrl, Alt or Meta: BINDING
 	["ability_10", "Ability 10", KEY_0],
 	["datapad", "Datapad", KEY_P],
 	["companion_command", "Companion: Attack / Guard / Follow", KEY_T],
-	["companion_summon", "Companion: Field / Store", KEY_Y],
+	["companion_summon", "Companion: Field / Store Equipped", KEY_Y],
 	["beacon_spawn", "Spawn at Squad Beacon", KEY_N],
 	["cancel_action", "Cancel Action (Performance, Sampling...)", KEY_J],
 	# Groups: the oldest loot roll waiting on you, else a group invite.

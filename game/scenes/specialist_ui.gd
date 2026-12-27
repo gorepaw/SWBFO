@@ -6,7 +6,8 @@
 #                  (an ally, an enemy, a creature, or the ground it points at)
 #   companion_command  one-key context ping: on an enemy, attack; on the
 #                  ground, guard there; twice quickly, follow / recall
-#   companion_summon   field the Companion Slot's (or first) companion, or store it
+#   companion_summon   field the equipped companion (the datapad's Equip: the
+#                  loadout's Companion Slot), else the first you can field; or store it
 #   beacon_spawn   in a match, waiting to spawn: at your side's squad beacon
 #   cancel_action  stops a performance or a channel (sampling)
 #
@@ -88,6 +89,7 @@ var _channel_left := 0.0    # ...and its time left when last drawn (a jump back 
 var _clock := 0.0
 var _last_command := -10.0
 var _hint := ""
+var _told_equip := false  # the summon key's "no companion equipped" said once (bug report 302)
 var _hint_time := 0.0
 var _ally_lock := 0  # the ally an ally ability is aimed at (_aim's sticky pick), 0 none
 var _catalog: Array = []
@@ -468,6 +470,43 @@ func _pet_frame(client: Object, entity: int, record: int) -> Dictionary:
 	return {}
 
 
+# Which companion the companion_summon key fields (bug report 302): the
+# active loadout's equipped one (its Companion Slot, the datapad's Equip),
+# else, out of a match, the first one your levels can field (its kind's level
+# and its Mk's, as summon_companion checks). In a match, 0: the server sends
+# the loadout's. {id, name, fallback (none equipped), blocked (none equipped
+# and none can be fielded: why the first can't, e.g. "a Kreetle needs Creature
+# Handler 1"; id the first's, for the server to say yes or no)}.
+static func summon_choice(spec: Dictionary, book: Dictionary, levels: Dictionary, in_match: bool) -> Dictionary:
+	var out := {"id": int(spec.get("companion_slot", 0)), "name": "", "fallback": false, "blocked": ""}
+	var list: Array = spec.get("companions", [])
+	if int(out["id"]) != 0 or in_match or list.is_empty():
+		return out
+	out["fallback"] = true
+	var templates: Dictionary = book.get("companions", {})
+	var first_why := ""
+	for c: Dictionary in list:
+		var tpl: Dictionary = templates.get(str(c.get("template", "")), {})
+		var droid := str(tpl.get("kind", "")) == "droid"
+		var skill := "Droid Operations" if droid else "Creature Handler"
+		var level := int(levels.get("droid_operations" if droid else "creature_handler", 0))
+		var given := str(c.get("name", ""))
+		var why := ""
+		if level < int(tpl.get("level", 0)):
+			why = "a %s needs %s %d" % [str(tpl.get("name", c.get("template", "companion"))), skill, int(tpl.get("level", 0))]
+		elif level < clampi(int(c.get("mark", 0)), 0, 10) * 10:
+			why = "%s (Mk %d) needs %s %d" % [given, int(c.get("mark", 0)), skill, clampi(int(c.get("mark", 0)), 0, 10) * 10]
+		if why == "":
+			out["id"] = int(c["id"])
+			out["name"] = given if given != "" else str(tpl.get("name", "your companion"))
+			return out
+		if first_why == "":
+			first_why = why
+	out["id"] = int((list[0] as Dictionary)["id"])
+	out["blocked"] = first_why
+	return out
+
+
 func _key_name(action: String) -> String:
 	if _settings == null:
 		return ""
@@ -552,6 +591,7 @@ func _fill_datapad(client: Object) -> void:
 	_datapad.key_names = {}
 	for i in ABILITY_KEYS:
 		_datapad.key_names["ability_%d" % (i + 1)] = _key_name("ability_%d" % (i + 1))
+	_datapad.key_names["companion_summon"] = _key_name("companion_summon")
 	_datapad.civic_hall = 0
 	if own.is_empty():
 		return
@@ -801,10 +841,17 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 		if int(_spec.get("active_companion", 0)) != 0:
 			client.specialist(DISMISS, "", 0, Vector3.ZERO, 0, 0, "")
 		else:
-			var id := int(_spec.get("companion_slot", 0))
 			var list: Array = _spec.get("companions", [])
-			if id == 0 and not list.is_empty() and client.get_match().is_empty():
-				id = int((list[0] as Dictionary)["id"])
+			var pick := summon_choice(_spec, _book, _levels(client), not client.get_match().is_empty())
+			var id := int(pick["id"])
+			if str(pick["blocked"]) != "":
+				# (None equipped and none you can field: say how to equip one,
+				# not just the first one's level, bug report 302. The server
+				# still has the last word on the first.)
+				_say("No companion equipped, and %s. Equip one: %s, Companions, Equip" % [str(pick["blocked"]), _key_name("datapad")])
+			elif bool(pick["fallback"]) and not _told_equip:
+				_told_equip = true
+				_say("No companion equipped: fielding %s. Equip one: %s, Companions, Equip" % [str(pick["name"]), _key_name("datapad")])
 			if id == 0 and list.is_empty():
 				# (A match has the one its loadout brought: none fit for a battle,
 				# or none trained for, with the datapad's left behind.)

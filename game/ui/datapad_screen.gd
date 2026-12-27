@@ -3,8 +3,8 @@
 #
 #   Kit         the active loadout's abilities and being open to bounty hunters
 #   Companions  hatched and registered creatures and droids: field or
-#               store one, put it in the loadout's Companion Slot, train a
-#               mount, rename, release
+#               store one, Equip one (the loadout's Companion Slot: the one
+#               the companion_summon key fields), train a mount, rename, release
 #   Lab         the DNA samples you hold (destroy one); hatch eggs and register droids you
 #               carry. (Eggs are engineered at a Food & Chemical station's
 #               Gene Lab, droids assembled and refitted at a Weapon & Droid
@@ -280,7 +280,9 @@ func _paint_companions(body: Rect2) -> void:
 		var bx := rect.end.x - 8 * u
 		var buttons := [["Release" if _confirm_release != id else "Sure?", "release:%d" % id],
 				["More", "detail:%d" % id],
-				["Slot" if slot != id else "Slotted", "slot:%d" % id]]
+				# (Equip: the loadout's Companion Slot, the one the summon key
+				# fields; it said "Slot", and the owner couldn't find it: bug report 302.)
+				["Equip" if slot != id else "Equipped", "slot:%d" % id]]
 		if bool(tpl.get("mountable", false)) and not bool(c.get("mount", false)):
 			buttons.append(["Train mount", "mount:%d" % id])
 		var out := id == active or id == second
@@ -288,7 +290,7 @@ func _paint_companions(body: Rect2) -> void:
 		for b: Array in buttons:
 			var w := 92.0 * u if str(b[0]) != "Train mount" else 120.0 * u
 			bx -= w
-			button(Rect2(bx, y + 10 * u, w, 26 * u), str(b[0]), str(b[1]), str(b[0]) == "Slotted")
+			button(Rect2(bx, y + 10 * u, w, 26 * u), str(b[0]), str(b[1]), str(b[0]) == "Equipped")
 			bx -= 4 * u
 		# Its name and stats stop short of the first button (the stat line ran under
 		# them, bug report 251); More has the whole of it.
@@ -297,13 +299,37 @@ func _paint_companions(body: Rect2) -> void:
 		var slots_w := _slots_width(int(c.get("sockets", 0)), 9.0 * u)
 		# Its name in its grade's color, as items' (docs/COMPANIONS.md), its Enhancement Slots at the end of that line,
 		# its stats and, under them, its progress toward the next Mk (bug report 252).
-		text("gamefont_small", fit_text("gamefont_small", _companion_title(c, tpl), room - slots_w - (6.0 * u if slots_w > 0.0 else 0.0)),
+		var title := _companion_title(c, tpl)
+		if id == slot:
+			title = "[%s] %s" % [_summon_key(), title]  # the equipped one: the key that fields it
+		text("gamefont_small", fit_text("gamefont_small", title, room - slots_w - (6.0 * u if slots_w > 0.0 else 0.0)),
 				Vector2(left, y + 3 * u), "Left", ItemGrade.color_of(int(c.get("grade", 1))))
 		_paint_slots(c, Vector2(left + room - slots_w, y + 5 * u), 9.0 * u)
 		text("gamefont_tiny", fit_text("gamefont_tiny", _traits(c, tpl), room, 0.9), Vector2(left, y + 19 * u), "Left", DIM, 0.9)
 		_paint_mark_bar(Rect2(left, y + 37 * u, room, 5 * u), c, tpl, false)
 		y += 50 * u
 	scrollbar(Rect2(body.end.x + 5 * u, body.position.y + 28 * u, 8 * u, 7 * 50 * u - 4 * u), "_scroll", 7, list.size())
+	if _renaming < 0:
+		text("gamefont_tiny", fit_text("gamefont_tiny", companions_hint(_hover, slot, _summon_key()), body.size.x, 0.85),
+				Vector2(body.position.x, body.end.y - 26 * u), "Left", DIM, 0.85)
+
+
+# The summon key's name ("Y"), from key_names.
+func _summon_key() -> String:
+	var key := str(key_names.get("companion_summon", ""))
+	return key if key != "" else "Y"
+
+
+# The Companions list's line under the rows (bug report 302): what Equip does
+# while the cursor is on an Equip button, else whether one is equipped.
+static func companions_hint(hover: String, slot: int, key: String) -> String:
+	if hover.begins_with("slot:"):
+		if int(hover.substr(5)) == slot:
+			return "Equipped: %s fields it. Click to unequip; %s then fields the first you can." % [key, key]
+		return "Equip: %s fields this one (this loadout's companion; each loadout keeps its own)." % key
+	if slot == 0:
+		return "None equipped: %s fields the first you can. Equip one to choose (each loadout keeps its own)." % key
+	return "%s fields the equipped one, marked [%s]. Each loadout keeps its own." % [key, key]
 
 
 # A companion's line: Mk, grade, lean, health, a hit, role and primary
