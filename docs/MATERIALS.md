@@ -90,8 +90,8 @@ Every recipe names types and components, on Galaxies' own as far as they fit our
 | Nomad Marauder | light | leathery hide 3, wooly hide 2, metal 2; Hide Padding 1, Fiberplast Panel 1, Kinetic Layer 1 |
 | Mabari Armorweave | light | fiberplast 4, metal 2, inert petrochemical 2; Synthetic Cloth 2, Energy Layer 1 |
 | Scout Trooper | light | aluminum 3, inert petrochemical 3, steel 2; Armor Plate 1, Fiberplast Panel 1, Energy Layer 1 |
+| Rebel Marine | light | steel 3, aluminum 2, inert petrochemical 2, fiberplast 2; Armor Plate 1, Synthetic Cloth 1, Kinetic Layer 1 |
 | Bone | medium | bone 6, leathery hide 3, metal 3, inert petrochemical 1; Bone Segment 1, Fiberplast Panel 1, Kinetic Layer 1 |
-| Marine | medium | steel 4, aluminum 3, inert petrochemical 3, fiberplast 2; Armor Plate 1, Synthetic Cloth 1, Kinetic Layer 1 |
 | Katarn | medium | steel 5, aluminum 3, inert petrochemical 3; Armor Plate 1, Electronics Module 1, Blast Layer 1 |
 | Raider Marauder | medium | leathery hide 4, wooly hide 3, ferrous metal 3; Hide Padding 1, Metal Fasteners 1, Kinetic Layer 1 |
 | R.I.S. | medium | aluminum 4, intrusive ore 4, fiberplast 3; Composite Plate 1, Synthetic Cloth 1, Electrical Layer 1, Acid Layer 1 |

@@ -1047,8 +1047,17 @@ int main() {
                   armor_budget("light").run_speed > armor_budget("heavy").run_speed && armor_budget("none").health == 0);
         }
         for (const ItemDef& def : real.all()) {
-            if (def.kind == ItemKind::clothing) {  // only a backpack and Doctor's or Force garb carry modifiers
-                CHECK(is_worn_slot(def.slot) && (def.modifiers.empty() || def.slot == back_slot || is_line_garb(def)));
+            if (def.kind == ItemKind::clothing) {
+                // Clothing never gives health, general mitigation or healing received;
+                // only Doctor's (bio) and Force (electro) garb carry typed resistance.
+                bool ok = is_worn_slot(def.slot);
+                for (const StatModifier& m : def.modifiers) {
+                    const bool forbidden = m.stat == Stat::max_health || m.stat == Stat::mitigation ||
+                                           m.stat == Stat::damage_taken || m.stat == Stat::healing_received;
+                    const bool typed = m.stat >= Stat::mitigation_ballistic && m.stat <= Stat::mitigation_melee;
+                    ok = ok && !forbidden && (!typed || is_line_garb(def));
+                }
+                CHECK(ok);
                 continue;
             }
             if (def.kind == ItemKind::bodysuit) {  // the one look-only item
@@ -1058,10 +1067,21 @@ int main() {
             if (def.kind != ItemKind::armor) continue;
             double resist = 0;
             for (const auto& [type, share] : def.resist) resist += share;
-            bool perk_ok = def.perks.size() <= 1;
+            bool perk_ok = def.perks.size() <= 3;
             for (const StatModifier& p : def.perks) {
-                perk_ok = perk_ok && (p.add == 0 ? std::abs(p.multiply - 1) <= 0.05 + 1e-9
-                                                 : p.stat == Stat::max_energy && p.add <= 20);
+                // Signature-piece perks stay strictly sidegrades: never raw
+                // max health, general mitigation or typed resistance.
+                const bool forbidden = p.stat == Stat::max_health || p.stat == Stat::mitigation ||
+                                       (p.stat >= Stat::mitigation_ballistic && p.stat <= Stat::mitigation_melee);
+                const bool mult_ok = p.multiply > 0.5 && p.multiply <= 1.30 + 1e-9;
+                const bool add_ok = p.add == 0 ||
+                                    (p.stat == Stat::max_energy && p.add <= 30) ||
+                                    (p.stat == Stat::slide_time && p.add <= 0.8) ||
+                                    (p.stat == Stat::charge && p.add <= 0.8) ||
+                                    (p.stat == Stat::roll_chain && p.add <= 1.0) ||
+                                    (p.stat == Stat::radar_quiet && p.add <= 1.0) ||
+                                    (p.add > 0 && p.add <= 0.50 + 1e-9);
+                perk_ok = perk_ok && !forbidden && mult_ok && add_ok;
             }
             std::printf("%-28s %-7s %-9s resist %.2f perks %zu%s\n", def.id.c_str(), def.armor_class.c_str(),
                         def.slot.c_str(), resist, def.perks.size(), near(resist, 1.0) && perk_ok ? "" : "  BAD");

@@ -229,6 +229,14 @@ static func stat_label(stat_name: String) -> String:
 		"effect_resistance": return "Debuff Resist"
 		"stagger_resist": return "Stagger Resist"
 		"slow_resist": return "Slow Resist"
+		"blast_shield": return "Blast-to-Shield"
+		"shield_overcharge": return "Shield Overcharge"
+		"self_blast": return "Self-Blast Damage"
+		"notice": return "Enemy Detection Range"
+		"slide_time": return "Sprint Slide"
+		"roll_chain": return "Chain Rolls"
+		"charge": return "Shoulder Charge"
+		"radar_quiet": return "Silent Firing (Off Radar)"
 		"roll_cost": return "Roll Stamina Cost"
 		"ammo_capacity": return "Ammo Carried"
 		"xp_gain": return "Experience Gained"
@@ -266,8 +274,8 @@ static func percent_text(fraction: float) -> String:
 static func add_text(raw_name: String, add: float) -> String:
 	if is_share_stat(raw_name):
 		return percent_text(add)
-	if raw_name == "shield_delay":
-		return "%s%.1fs" % ["+" if add > 0 else "", add]
+	if raw_name == "shield_delay" or raw_name == "slide_time" or raw_name == "charge":
+		return "%s%.2fs" % ["+" if add > 0 else "", add] if absf(add * 10.0 - roundf(add * 10.0)) > 0.05 else "%s%.1fs" % ["+" if add > 0 else "", add]
 	return "%s%.0f" % ["+" if add > 0 else "", add]
 
 
@@ -276,6 +284,8 @@ static func format_modifier(m: Dictionary) -> String:
 	var sname := stat_label(raw_name)
 	var add := float(m.get("add", 0.0))
 	var mult := float(m.get("multiply", 1.0))
+	if raw_name == "radar_quiet" and add > 0.0:
+		return sname
 	var parts: PackedStringArray = []
 	if absf(add) > 1e-4:
 		parts.append(add_text(raw_name, add))

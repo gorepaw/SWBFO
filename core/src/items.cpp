@@ -2608,6 +2608,10 @@ Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark, bo
         }
         return g;
     }
+    if (def.kind == ItemKind::clothing) {
+        g.modifiers = def.modifiers;
+        return g;
+    }
     for (StatModifier m : def.modifiers) {
         if (m.add > 0) {
             m.add *= g_mult;
@@ -2735,10 +2739,10 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                 if (def->kind == ItemKind::jewelry && !def->modifiers.empty()) {
                     out.gear.push_back(Gear{def->id, slot, def->modifiers});
                 }
-                // A backpack: its modifiers, as they are, and its Tailor's
-                // grade (below); not a piece of the kit.
-                if (def->kind == ItemKind::clothing && slot == back_slot && !def->modifiers.empty() &&
-                    !is_line_garb(*def)) {
+                // Worn non-line clothing with its own modifiers (backpacks,
+                // Unarmored signature pieces, iconic species pieces): as they
+                // are, alongside its Tailor's grade (below).
+                if (def->kind == ItemKind::clothing && !def->modifiers.empty() && !is_line_garb(*def)) {
                     out.gear.push_back(Gear{def->id, slot, def->modifiers});
                 }
                 // Clothing is worn too: it counts toward being unarmored.

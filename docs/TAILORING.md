@@ -15,9 +15,9 @@
 
 | Line | What it is | Mk | Grade does | Made by |
 |---|---|---|---|---|
-| **Everyday clothing** | Most of today's 152 pieces, the species clothing and the backpacks: the Unarmored's kit | no | stamina back faster, as now (`clothing_stamina_mult`, Couturier) | any Tailor: the starters and one plain piece per slot known; the rest from blueprints (style sets since 2026-12-21) |
-| **Trade garb** | 14 named pieces, each with one non-combat effect | no | stamina back faster, as everyday clothing's (user, 2026-12-17) | any Tailor (as now: open or city blueprint) |
-| **Doctor's garb** and **Force garb** | new pieces with stats for that profession, plus shielding and one resistance | yes, gated by the **wearer's** Doctor or Force level | scales the stats, as armor's grade does | Doctor's garb: any Tailor. Force garb: a Tailor holding a dropped blueprint |
+| **Everyday clothing** | Most of today's 152 pieces, the species clothing and the backpacks: the Unarmored's kit, with mix-and-match signature pieces (2026-12-26) in the style sets and iconic species pieces (no health or general mitigation) | no | stamina back faster, as now (`clothing_stamina_mult`, Couturier) | any Tailor: the starters and one plain piece per slot known; style sets and species pieces from blueprints |
+| **Trade garb** | 14 named pieces, each with one non-combat effect | no | stamina back faster, as everyday clothing's (user, 2026-12-17) | Cargo Vest & Workman's Gloves default-known; the other 12 from themed town quartermasters (2026-12-26, `Grandfather = yes`) |
+| **Doctor's garb** and **Force garb** | new pieces with stats for that profession, plus shielding and one resistance | yes, gated by the **wearer's** Doctor or Force level | scales the stats, as armor's grade does | Doctor's starters (slacks, shoes) default-known; Field Surgeon's Kit (Coronet, Honored) and Field Medic's Pack (Dathomir Science Outpost, Honored). Force garb: dropped blueprints only |
 
 Shared rules:
 
@@ -112,10 +112,9 @@ ASSUMPTION: the values and the odds are starting points, to tune in play.
 - **Mk:** `item_takes_marks` takes Doctor's and Force garb. Their Mk scales their own modifiers (adds and multipliers, as a Deflector Shield's), never Mk health (`mark_health_weight` skips clothing, and `resolve_gear` gives it to armor and shields only).
 - **Crafting orders:** a clothing order may name trade garb (graded as clothing). Doctor's garb may come at a Mk, as weapons and armor do.
 - **Quartermasters:** finished Doctor's garb isn't sold (the Tailor's work, as clothing today), and Force garb never is.
-- **Fewer known (2026-12-21, [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)):** a Tailor knows 35 everyday pieces, down from 167: the starter clothes (species starters included), one plain piece per slot, and all 14 pieces of trade garb. The other Style 2s and cuts went into style sets.
-  - Sold at Friendly: Formal Wear at Theed, Workwear at Kor Vella, Desert Wear at Bestine, Cold Weather Wear at Deeja Peak, Military Surplus at the Rori Rebel Outpost, Spacer Fashions at Lok's Scrapyard Landing.
-  - Drop only, at 0.01% a kill from humanoid foes: Casual Wear, Outlaw's Leathers, Traveller's Robes, Expedition Packs.
-  - Tailors who could make them keep them, up to their level. Force garb's odds are unchanged.
+- **Progression & Unarmored signature pieces (2026-12-26):**
+  - **Style sets:** Formal Wear (Theed, Friendly), Desert Wear (Bestine, Friendly), Cold Weather Wear (Deeja Peak, Friendly), Workwear (Kor Vella, Honored), Military Surplus (Rori Rebel Outpost, Honored), Spacer Fashions (Lok Scrapyard, Honored), plus drop-only Casual Wear, Outlaw's Leathers, Traveller's Robes, and Expedition Packs. Each style set now carries 2–3 mix-and-match Unarmored signature pieces (mobility, evasion, stealth, piloting, anti-CC, cooldowns, shield tech, XP/FP — never health or mitigation), alongside starters (Alliance Flight Jacket, Bantha-Hide Boots) and four iconic species pieces (Wookiee Life Day Robe, Wookiee Traveller's Helm, Ithorian Merchant's Robe, Ithorian Ceremonial Garb).
+  - **Trade & Doctor's garb:** Cargo Vest, Workman's Gloves, Orderly's Slacks, and Clinic Shoes remain default-known starters; the other 12 Trade Garb pieces, Field Surgeon's Kit (Coronet, Honored), Field Medic's Pack (Dathomir Science Outpost, Honored), and Tribal Waist Pack (Dathomir Trade Outpost, Honored) moved to town quartermaster blueprints (`Grandfather = yes`). Force garb's drop-only odds are unchanged.
 - **Owned copies:** a piece that becomes trade garb keeps its grade's stamina and gains its effect. A Doctor's Dress already owned becomes Mk 0 of the line.
 
 ## Plan

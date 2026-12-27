@@ -513,6 +513,13 @@ CharacterStats apply_all(const CharacterStats& base, std::span<const StatModifie
     stats.effect_resistance = std::clamp(stats.effect_resistance, 0.0, max_mitigation);
     stats.stagger_resist = std::clamp(stats.stagger_resist, 0.0, 1.0);
     stats.slow_resist = std::clamp(stats.slow_resist, 0.0, 1.0);
+    stats.blast_shield = std::clamp(stats.blast_shield, 0.0, 0.5);
+    stats.shield_overcharge = std::clamp(stats.shield_overcharge, 0.0, 0.4);
+    stats.self_blast = std::clamp(stats.self_blast, 0.1, 2.0);
+    stats.notice = std::clamp(stats.notice, 0.25, 2.0);
+    stats.move.slide_time = std::clamp(stats.move.slide_time, 0.0, 1.4);
+    stats.move.roll_chain = std::clamp(stats.move.roll_chain, 0.0, 2.0);
+    stats.charge = std::clamp(stats.charge, 0.0, 1.2);
     stats.ammo_capacity = std::clamp(stats.ammo_capacity, 0.1, max_ammo_capacity);
     stats.ability_cooldown = std::max(0.1, stats.ability_cooldown);  // (never instant)
     stats.doctor_cooldown = std::max(0.1, stats.doctor_cooldown);

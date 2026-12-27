@@ -7,9 +7,9 @@ Every armor set in Galaxies, sorted into our three armor classes, and how we tur
 | Class | Profession | What it's for | Today's sets |
 |---|---|---|---|
 | None (clothing) | Unarmored | The fastest feet and deepest stamina | tunic, jacket, pants, boots; 152 Galaxies pieces the Tailor makes ([CRAFTING.md](CRAFTING.md)); a Wookiee's and an Ithorian's own (below); trade, Doctor's and Force garb ([TAILORING.md](TAILORING.md): no health or general mitigation) |
-| Light / Recon | Light Armor | Mobility, stamina; electro and bio | Padded ✅ (the basic), Ubese ✅ |
-| Medium / Battle | Medium Armor | Balanced; laser and ballistic | Bone ✅ (the basic), Stormtrooper ✅ |
-| Heavy / Assault | Heavy Armor | Protection at a slower pace; explosive, melee, ballistic | Chitin ✅ (the basic), Bounty Hunter ✅, Composite ✅ (endgame) |
+| Light / Recon | Light Armor | Mobility, stamina; electro and bio | Padded ✅ (basic), Tantel ✅, Mabari Armorweave ✅, Ubese ✅, Nomad Marauder ✅, Scout Trooper ✅, Rebel Marine ✅, Imperial & Rebel Forest Camo ✅ |
+| Medium / Battle | Medium Armor | Balanced; laser and ballistic | Bone ✅ (basic), Katarn ✅, R.I.S. ✅, Raider Marauder ✅, Stormtrooper ✅, Rebel Battle ✅ |
+| Heavy / Assault | Heavy Armor | Protection at a slower pace; explosive, melee, ballistic | Chitin ✅ (basic), Bounty Hunter ✅, Warlord Marauder ✅, Shock Trooper ✅, Rebel Assault ✅, Mandalorian ✅, Composite ✅ (endgame) |
 
 A loadout's armor class is its pieces' majority, and that class's profession is the one that levels and applies (`loadout_armor_class`).
 
@@ -36,16 +36,16 @@ The back slot (2026-12-12) holds a backpack: clothing with `Slot = back`, in the
 
 | Pack | Modifiers | Made by |
 |---|---|---|
-| Travel Pack | ammunition x1.20 | any Tailor, level 15 |
-| Military Travel Pack | ammunition x1.10, stamina back x1.03 | any Tailor, level 15 |
-| Tech Pack | stamina back x1.06 | any Tailor, level 15 |
-| Bounty Hunter Pack | ammunition x1.15, stamina back x1.015 | any Tailor, level 15 |
-| Spec-Ops Pack | ammunition x1.10, noticed from x0.92 as far | any Tailor, level 15 |
-| Tribal Waist Pack (Singing Mountain Clan) | stamina back x1.04, effect resistance +2% | any Tailor, level 45 |
-| Marine Armor Backpack | ammunition x1.25, run speed x0.99 | any Tailor, level 45 |
-| Chiss Poacher Backpack | noticed from x0.90 as far, ammunition x1.05 | any Tailor, level 45 |
+| Travel Pack | ammunition x1.25 | any Tailor (default) |
+| Military Travel Pack | sprint drain x0.86, ammunition x1.15 | Military Surplus (Rori Rebel Outpost, Honored) |
+| Spec-Ops Pack | noticed from x0.80 as far, roll cost x0.88 | Military Surplus (Rori Rebel Outpost, Honored) |
+| Tech Pack | shield recharge x1.15, ability cooldowns x0.94 | Spacer Fashions (Lok Scrapyard Landing, Honored) |
+| Bounty Hunter Pack | ability cooldowns x0.92, ammunition x1.20 | Spacer Fashions (Lok Scrapyard Landing, Honored) |
+| Tribal Waist Pack (Singing Mountain Clan) | effect resistance +16%, stamina back x1.12 | Dathomir Trade Outpost (Honored) |
+| Chiss Poacher Backpack | noticed from x0.74 as far, slow resist +18% | Expedition Packs (drop-only) |
+| Marine Armor Backpack | ammunition x1.30, blast knockback resist +25%, run speed x0.98 | Expedition Packs (drop-only) |
 | The Ithorian Travel, Military, Hunter and Spec-Ops Packs | as the packs they're cut from | a Tailor with the Ithorian Packs blueprint (Dantooine's Agro Outpost, Honored) |
-| Lok Revenant Backpack | ammunition x1.15, stamina back x1.03, effect resistance +2% | nobody: the Kusaks' collection's reward ([THEMEPARKS.md](THEMEPARKS.md), T2) |
+| Lok Revenant Backpack | ammunition x1.20, stamina back x1.12, effect resistance +14%, roll cost x0.90 | nobody: the Kusaks' collection's reward ([THEMEPARKS.md](THEMEPARKS.md), T2) |
 
 Wookiees and Ithorians wear any pack for its statistics, but a standard one doesn't show on them; an Ithorian's own does. The rates are ASSUMPTIONs, to tune in play. Left out: Galaxies' Scout Trooper and Snowtrooper backpacks, which name no object of their own.
 
@@ -76,40 +76,42 @@ Galaxies has 285 armor templates but 234 models: crafted, quest, "reinforced" an
 
 The class each set is in comes from our armor professions where they name it, and from Galaxies' own descriptions otherwise ("heavy armor", "lightweight", "light, modern combat"). Galaxies' own category (recon, battle, assault) is on the server, not in the client files we have. ASSUMPTION marks a guess.
 
-### Light / Recon (6)
+### Light / Recon (9)
 
-| Set | Models | Pieces | Notes |
-|---|---|---|---|
-| Padded ✅ | `armor_padded_s01_*` | 10 | The basic light set since 2026-12-24 (was medium) |
-| Ubese ✅ | `armor_ubese_*` | helmet, shirt or jacket, pants, boots, gloves, bracers, bandolier | Two chest pieces (shirt, jacket); no biceps. The bandolier fills the belt slot |
-| Tantel ✅ | `armor_tantel_skreej_*` | 9: no belt | "Padded Tantel" variants reuse the models |
-| Scout Trooper ✅ | `armor_scout_trooper_*` | 10 | Empire |
-| Marauder (nomad) ✅ | `armor_marauder_s02_*` | 9: no belt | "Lightweight, cheap, mobile" in Galaxies |
-| Mabari Armorweave ✅ | `armor_zam_wesell_*` | helmet, chest, pants, boots, gloves, belt | Zam Wesell's; no biceps or bracers. ASSUMPTION: light (a mercenary's) |
+| Set | Models | Pieces | Availability | Signature pieces |
+|---|---|---|---|---|
+| Padded ✅ | `armor_padded_s01_*` | 8 | Basic (default learned, gear vendors) | **Boots:** roll cost ×0.80 |
+| Tantel ✅ | `armor_tantel_skreej_*` | 7 (no belt) | Mos Espa, Tatooine (Revered) | **Helmet:** stagger resist +25%; **Gloves:** slow resist +25% |
+| Mabari Armorweave ✅ | `armor_zam_wesell_*` | 6 (no biceps/bracers) | Keren, Naboo (Revered) | **Leggings:** sprint slide +0.65s; **Chest:** accel ×1.12, strafe ×1.06 |
+| Ubese ✅ | `armor_ubese_*` | 7 (2 chests, no biceps) | Coronet, Corellia (Revered) | **Helmet:** debuff resist +22%; **Bandolier (belt):** ammo ×1.25 |
+| Nomad Marauder ✅ | `armor_marauder_s02_*` | 7 (no belt) | Endor Smuggler Outpost (Revered) | **Boots:** sprint drain ×0.82, max energy +15; **Bracers:** healing received ×1.14 |
+| Scout Trooper ✅ | `armor_scout_trooper_*` | 8 | Empire QM (Honored, 1,300 FP) | **Helmet:** enemy notice ×0.72; **Boots:** sprint drain ×0.85, strafe ×1.05 |
+| Rebel Marine ✅ | `armor_marine_*` | 8 (plain + Rebel chest, no belt) | Rebellion QM (Honored, 1,200 FP) | **Chest (both):** ability cooldowns ×0.90, max energy +15; **Gloves:** ammo ×1.20 |
+| Imperial Forest Camo ✅ | `armor_scout_trooper_*` (olive paint) | 8 | Imperial Themepark (Lv 75+) | **Helmet:** silent firing (off radar), notice ×0.82; **Belt:** slow resist +25% |
+| Rebel Forest Camo ✅ | `armor_rebel_s03_*` (camo paint) | 7 (no belt) | Rebel Themepark (Lv 75+) | **Boots:** chain rolls +1, roll cost ×1.10; **Biceps:** notice ×0.80 |
 
-### Medium / Battle (7)
+### Medium / Battle (6)
 
-| Set | Models | Pieces | Notes |
-|---|---|---|---|
-| Bone ✅ | `armor_bone_s01_*` | 9: no belt | Crafted from creature bone. The basic medium set since 2026-12-24 (was light) |
-| Stormtrooper ✅ | `armor_stormtrooper_*` | 10 | Empire. "Reinforced" variants reuse the models |
-| Marine ✅ | `armor_marine_*` | 9, plus a backpack | A Rebel chest plate too (`armor_marine_chest_plate_rebel`). Nashal's blueprint (Honored) since 2026-12-24 (Jabba's for a few hours before) |
-| Rebel Battle ✅ | `armor_rebel_s02_*` | 9: no belt | Rebellion |
-| Katarn (clone commando) ✅ | `armor_clonetrooper_*` | 10 | Clone Wars. Three paint schemes (Imperial, Rebel, neutral) on one model, below; ASSUMPTION: medium |
-| Marauder (raider) ✅ | `armor_marauder_s03_*` | 9, plus a double bandolier | ASSUMPTION: medium |
-| R.I.S. ✅ | `armor_ris_s01_*` | 9: no belt | A high-end crafted set. ASSUMPTION: medium |
+| Set | Models | Pieces | Availability | Signature pieces |
+|---|---|---|---|---|
+| Bone ✅ | `armor_bone_s01_*` | 7 (no belt) | Basic (default learned, gear vendors) | **Bracers:** healing received ×1.14 |
+| Katarn (clone commando) ✅ | `armor_clonetrooper_*` | 8 | Dearic, Talus (Revered; planned *Avenging Mort* quest gate) | **Chest:** shield overcharge +18%, shield delay ×0.82; **Bracers:** shield recharge ×1.20 |
+| R.I.S. ✅ | `armor_ris_s01_*` | 7 (no belt) | Dantooine Agro Outpost (Revered; planned *Mol Ni'mai* quest gate) | **Helmet:** ability cooldowns ×0.88, debuff resist +18%; **Gloves:** energy regen ×1.14 |
+| Raider Marauder ✅ | `armor_marauder_s03_*` | 8 | Endor Research Outpost (Revered) | **Leggings:** strafe ×1.08, slow resist +25%; **Belt:** stagger resist +25% |
+| Stormtrooper ✅ | `armor_stormtrooper_*` | 8 | Empire QM (Honored, 1,500 FP) | **Belt:** max energy +25, ammo ×1.20; **Helmet:** debuff resist +16%, stagger resist +15% |
+| Rebel Battle ✅ | `armor_rebel_s02_*` | 7 (no belt) | Rebellion QM (Honored, 1,200 FP) | **Leggings:** run speed ×1.04, roll cost ×0.85; **Biceps:** ability cooldowns ×0.92 |
 
 ### Heavy / Assault (7)
 
-| Set | Models | Pieces | Notes |
-|---|---|---|---|
-| Chitin ✅ | `armor_chitin_s01_*` | 9: no belt | Crafted from insect shells. The basic heavy set since 2026-12-24 (was light, Nashal's blueprint) |
-| Bounty Hunter ✅ | `armor_bounty_hunter_*` | 10 | Jabba's blueprint (Honored). Medium until 2026-12-24, then the basic heavy set for a few hours, until Chitin replaced it (the owner: too impressive for a basic). Crafted variants reuse the models |
-| Composite ✅ | `armor_composite_s01_*` | 9: no belt | "A heavy armor type" in Galaxies. Endgame since 2026-12-24: twice the price, its blueprint drop-only (below) |
-| Rebel Assault ✅ | `armor_rebel_s03_*` | 9: no belt | Rebellion |
-| Shock Trooper ✅ | `armor_shocktrooper_*` | 10 | Empire (Galaxies' assault trooper) |
-| Mandalorian ✅ | `armor_mandalorian_*` | 10, with shoes for boots | |
-| Marauder (warlord) ✅ | `armor_marauder_s01_*` | 10 | ASSUMPTION: heavy, the third of the three marauder sets |
+| Set | Models | Pieces | Availability | Signature pieces |
+|---|---|---|---|---|
+| Chitin ✅ | `armor_chitin_s01_*` | 7 (no belt) | Basic (default learned, gear vendors) | **Gloves:** debuff resist +20% |
+| Bounty Hunter ✅ | `armor_bounty_hunter_*` | 8 | Jabba QM, Tatooine (Honored, 18,000 Cr) | **Bracers:** ability cooldowns ×0.90; **Belt:** ammo ×1.25, max energy +15 |
+| Warlord Marauder ✅ | `armor_marauder_s01_*` | 8 | Endor rare drop (`bp_armor_marauder_warlord`) + Meplee quests | **Biceps:** shoulder charge +0.70s, slow resist +20%; **Gloves:** stagger resist +28% |
+| Shock Trooper ✅ | `armor_shocktrooper_*` | 8 | Empire QM (Honored, 1,300 FP) | **Chest:** blast-to-shield +22%, self-blast ×0.65; **Boots:** blast knockback resist +40% |
+| Rebel Assault ✅ | `armor_rebel_s03_*` | 7 (no belt) | Rebellion QM (Honored, 1,200 FP) | **Chest:** shield capacity ×1.22, shield recharge ×0.92; **Leggings:** blast knockback resist +35%, stagger resist +18% |
+| Mandalorian ✅ | `armor_mandalorian_*` | 8 | Endor Death Watch Bunker (Forges + DWB drops) | **Boots:** jump height ×1.16, sprint drain ×0.85; **Helmet:** ability cooldowns ×0.92, notice ×0.85 (+ DWB fume immunity) |
+| Composite ✅ | `armor_composite_s01_*` | 7 (no belt) | Endgame drop-only (Lv 65+ mercs & Heroic bosses) | **Chest:** healing received ×1.22, stagger resist +25%, run speed ×0.97; **Biceps:** blast knockback resist +35%, shield capacity ×1.10 |
 
 ### Species sets (6) ✅
 
@@ -151,8 +153,9 @@ R2-D2 (the rebuild's `GALAXIES_DROIDS`, `characters/swg_r2d2/`) can't take a sol
 
 - **Classes are sidegrades, as weapon archetypes are.** Heavier armor protects more and moves slower; no class is better. Within a class, every full set has the same budget; sets differ in which damage types they resist and in a small perk of their own.
 - **Species sets are how their species looks armored.** A Wookiee or Ithorian wearing armor of any class shows their own species' set of that class (a Wookiee in heavy armor looks like Kashyyykian Hunting armor), on the slots that set has. Gearing stays the same for every species, and Wookiees and Ithorians finally look armored. It goes piece by piece: each slot shows the species' piece of the class of what's worn there (or of what the Cosmetic Override has there), so mixed classes show mixed sets; other clothing, and a slot the species' sets don't have (a Wookiee's helmet), show nothing; their own clothing shows (Species clothing, above). Where a Galaxies piece leaves the wearer's skin showing (a `skin_body` surface: the Ceremonial leggings), it's drawn with the wearer's own skin.
-- **Faction pieces** (the Rebel marine chest) and the bodysuits sell from their faction's quartermaster, for Faction Points. The **faction sets** are crafted instead: the Imperial quartermaster sells the blueprints of the Empire's three (Stormtrooper, Scout Trooper, Shock Trooper), the Rebel quartermaster those of the Rebels' two (Battle, Assault), each a whole set, for Faction Points, and neither sells the pieces ([CRAFTING.md](CRAFTING.md), The quartermaster). Galaxies has no Rebel light set in these files, and no clone set but the Katarn's model. The Katarn is not sold by any quartermaster: it's meant for its own questline or faction later (playnotes, 2026-11-26), so for now it's a gear vendor's, in neutral paint.
-- **Crafted sets:** any armorsmith makes the three basics (Padded light, Bone medium, Chitin heavy: one of each class, since 2026-12-24); most others come from city quartermasters' blueprints, a whole set to a blueprint ([CRAFTING.md](CRAFTING.md), City quartermasters). Gear vendors and the bazaar's general store sell the basics. A new character can start in any of the three (the character creator's Starting Gear: [DESIGN.md](DESIGN.md), Character creation).
+- **Faction sets** are crafted from their faction quartermasters' blueprints (for Faction Points at Honored): the Imperial quartermaster sells Stormtrooper (medium), Scout Trooper (light) and Shock Trooper (heavy); the Rebel quartermaster sells Rebel Marine (light, moved from neutral medium on 2026-12-26 to match SWG's Rebel Marine reconnaissance set), Rebel Battle (medium) and Rebel Assault (heavy). Each faction quartermaster also sells Standard finished pieces beside the blueprints.
+- **Crafted neutral sets:** any armorsmith makes the three basics (Padded light, Bone medium, Chitin heavy) from level 1; other sets sit on planet/guild quartermasters matching real SWG progression (2026-12-26): Tantel (Mos Espa), Mabari Armorweave (Keren), Ubese (Coronet), Katarn (Dearic, moved off generic gear vendors), R.I.S. (Dantooine Agro Outpost, moved from Naboo drop-only), Nomad & Raider Marauder (Endor Smuggler & Research Outposts), and Bounty Hunter (Jabba's Palace). Warlord Marauder (Endor), Mandalorian (Endor Death Watch Bunker Forges + DWB drops; stray Dathomir drop removed), and Composite (Lv 65+ mercs & Heroic bosses) remain drop/forge endgame sets.
+- **Mix-and-match signature pieces (2026-12-26):** No armor set bonuses. Instead, every set places strong, thematic sidegrade bonuses on 1–2 logically relevant slots (basic sets get 1 timeless piece; non-basic sets get a flagship piece + a supporting piece), encouraging players to mix pieces from across the galaxy while keeping the Cosmetic Override for looks. Several flagship pieces grant cross-class mechanics (`slide_time`, `roll_chain`, `radar_quiet`, `shield_overcharge`, `blast_shield`, `charge`) or trade-offs; safe caps in `core/src/loadout.cpp` prevent degenerate stacking with trainer perks.
 - **Composite, the endgame set (2026-12-24):** the heaviest plate, its blueprint (`bp_armor_composite`, Exalted) a rare drop and nothing else: from the level 65+ mercenaries and Nym's destroyer crews (1 in 3,300 to 7,700), and from every heroic's last boss (1 in 50; 1 in 200 at Echo Base). Those foes wear it and drop its chest, helmet and leggings too. Composite pieces cost twice what they did. Everyone else who wore it before wears Bounty Hunter armor now.
 - **One item per model.** Crafted, quest, reinforced and insulated variants become Mk tiers and grades, as weapon variants did.
 - **Any piece can be worn as a look:** owning it, you can put it in the Cosmetic Override, so you can wear Mandalorian looks over light-armor statistics.
@@ -178,7 +181,7 @@ The sets were uneven (a full Stormtrooper kit gave 42% general mitigation, 18% m
 
 ASSUMPTION: these are a starting point, to be tuned in play (`armor_budget` in core). Mk tiers add health on top, on each piece's own Max Health line (bug report 204, [GEAR_SCALING.md](GEAR_SCALING.md)): its slot's Mk health weight (`mark_health_weight`: chest 0.15, leggings 0.11, helmet 0.08, boots 0.06, the four small slots 0.075 each; the Deflector Shield 0.30) x 0.1 a mark x its class's health before marks (light 460, medium 500, heavy 540), times its grade. A whole Standard kit of one class at Mk N has its class's health x (1 + 0.1 N). The armor weight that sets a heavy hitter's bonus reads the budget's health only, never Mk health.
 
-A catalog armor item doesn't list its statistics: the loader gives it its slot's share of its class's budget. The item says only how its typed resistance is spread (`Resist = laser:0.6, ballistic:0.4`) and its one small perk, if any (a `Modifier`: a multiplier within 5%, or a little energy). The test `items_test` checks every piece (its Resist adds up, at most one perk) and that a whole Stormtrooper kit is the medium budget.
+A catalog armor item doesn't list its base statistics: the loader gives it its slot's share of its class's budget. The item says how its typed resistance is spread (`Resist = laser:0.6, ballistic:0.4`) and, on signature pieces, its sidegrade perks (`Modifier` lines: never raw max health, general mitigation, or typed resist). `items_test` checks every piece's resist sum and sidegrade perk bounds, and verifies a whole Stormtrooper kit matches the medium budget.
 
 A set's identity is its typed resistance and that perk: Stormtrooper against lasers (a utility belt's energy), Composite against explosives, Padded against slugs, blades and spores, Bone against claws and slugs, Chitin against blades and blasts, sealed against acid, Ubese against electro and bio (a little more jump), Bounty Hunter a little of everything, Mandalorian a jump boost, Scout Trooper quieter footsteps (when there's a stealth system), and so on. A set's resistance follows its material too, and its recipe says what it's made of ([MATERIALS.md](MATERIALS.md), Recipes).
 

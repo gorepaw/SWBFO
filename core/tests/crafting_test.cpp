@@ -438,15 +438,14 @@ void test_families() {
         if (def.kind == ItemKind::bodysuit) CHECK(!made(def.id));  // (the quartermasters')
     }
     CHECK(!made("wp_trap_laser"));
-    // The crafted armor sets, the Empire's trooper sets and the Rebels' Battle
-    // and Assault sets (from their faction quartermasters' blueprints), the
-    // Marine set (Nashal's, but its Rebel chests) and the Bounty Hunter
-    // (Jabba's), not the rest of the faction issue or the Katarn.
+    // Every armor set is crafted from its blueprint (the basics from level 1,
+    // Empire's three and Rebellion's three from their faction quartermasters,
+    // Katarn from Dearic, R.I.S. from Dantooine, Bounty Hunter from Jabba's).
     CHECK(made("armor_padded_gloves") && made("armor_ubese_helmet") && made("armor_mandalorian_boots"));
     CHECK(made("armor_stormtrooper_chest") && made("armor_scout_trooper_belt") && made("armor_shocktrooper_helmet"));
-    CHECK(made("armor_rebel_battle_chest") && made("armor_rebel_assault_boots"));
-    CHECK(made("armor_marine_chest") && made("armor_bounty_hunter_chest") && made("armor_composite_chest"));
-    CHECK(!made("armor_katarn_chest") && !made("armor_marine_chest_rebel"));
+    CHECK(made("armor_marine_chest") && made("armor_marine_chest_rebel") && made("armor_rebel_battle_chest") &&
+          made("armor_rebel_assault_boots"));
+    CHECK(made("armor_katarn_chest") && made("armor_bounty_hunter_chest") && made("armor_composite_chest"));
 
     // A family's schematic: its group, level and recipe; a piece costs its
     // slot's share of a chest's.
@@ -705,12 +704,14 @@ void test_blueprints() {
         const ItemDef& corsec = *catalog.find("bp_wp_pistol_scout_corsec");
         CHECK(std::abs(quartermaster_gear_cost(corsec, max_mark) - 2 * quartermaster_gear_cost(corsec, 0)) <= 10);
     }
-    // What no crafter makes stays a gear vendor's (the Katarn: docs/ARMOR.md, Paint).
+    // Katarn is Dearic's (Talus) blueprint, no longer sold on generic gear vendors.
     const ItemDef* katarn = catalog.find("armor_katarn_chest");
-    CHECK(katarn != nullptr && !katarn->blueprint_taught && gear_vendor_sells(*katarn));
+    const ItemDef* katarn_bp = catalog.find("bp_armor_katarn");
+    CHECK(katarn != nullptr && katarn->blueprint_taught && !gear_vendor_sells(*katarn));
+    CHECK(katarn_bp != nullptr && katarn_bp->town == "dearic" && blueprint_teaches(*katarn_bp).size() == 8);
     // A whole set from one blueprint.
     const ItemDef* ubese = catalog.find("bp_armor_ubese");
-    CHECK(ubese != nullptr && ubese->town == "dantooine_agro_outpost" && blueprint_teaches(*ubese).size() >= 6 &&
+    CHECK(ubese != nullptr && ubese->town == "coronet" && blueprint_teaches(*ubese).size() >= 6 &&
           ubese->cost_credits == city_blueprint_cost(ubese->required_rank, true));
     // The Imperial quartermaster's: the trooper sets' blueprints, whole, for
     // Faction Points; their pieces aren't sold.
@@ -723,11 +724,13 @@ void test_blueprints() {
             CHECK(piece != nullptr && piece->cost_faction_points == 0 && piece->blueprint_taught);
         }
     }
-    // The Rebel quartermaster's: the Battle and Assault sets' (no belt).
-    for (const std::string set : {"rebel_battle", "rebel_assault"}) {
+    // The Rebel quartermaster's: Marine (light, 8 pieces incl. Rebel chest),
+    // Battle (medium, 7) and Assault (heavy, 7).
+    for (const auto& [set, pieces] : std::vector<std::pair<std::string, size_t>>{
+             {"marine", 8}, {"rebel_battle", 7}, {"rebel_assault", 7}}) {
         const ItemDef* bp = catalog.find("bp_armor_" + set);
         CHECK(bp != nullptr && bp->faction == "rebellion" && bp->town.empty() && bp->cost_faction_points > 0 &&
-              bp->cost_credits == 0 && blueprint_teaches(*bp).size() == 7);
+              bp->cost_credits == 0 && blueprint_teaches(*bp).size() == pieces);
         for (const char* slot : {"helmet", "chest", "boots"}) {
             const ItemDef* piece = catalog.find("armor_" + set + "_" + slot);
             CHECK(piece != nullptr && piece->cost_faction_points == 0 && piece->blueprint_taught);
@@ -1111,20 +1114,20 @@ void test_marks_modules_and_dyes() {
         run(0.3);
         const int64_t cr = client.player_status().credits;
         const ItemDef& corsec = *catalog.find("bp_wp_pistol_scout_corsec");  // Friendly
-        const ItemDef& tantel = *catalog.find("bp_armor_tantel");           // Honored
+        const ItemDef& ubese = *catalog.find("bp_armor_ubese");              // Revered
         CHECK(corsec.town == "coronet" && corsec.required_rank == RepTier::friendly);
-        CHECK(tantel.town == "coronet" && tantel.required_rank == RepTier::honored);
-        client.buy_item(tantel.id, false);
+        CHECK(ubese.town == "coronet" && ubese.required_rank == RepTier::revered);
+        client.buy_item(ubese.id, false);
         client.buy_item("bp_wp_pistol_dl44_metal", false);  // Mos Eisley's
         run(0.4);
-        CHECK(owned(tantel.id).empty() && owned("bp_wp_pistol_dl44_metal").empty());
+        CHECK(owned(ubese.id).empty() && owned("bp_wp_pistol_dl44_metal").empty());
         CHECK(client.player_status().credits == cr);
         client.buy_item(corsec.id, false);
         run(0.4);
         CHECK(owned(corsec.id).size() == 1 && client.player_status().credits == cr - corsec.cost_credits);
         // And the finished pistol it teaches, Standard, at the Mk the buyer can
         // use (no Pistols levels: Mk 0), at the blueprint's standing; not the
-        // Tantel pieces (Honored), nor for Faction Points.
+        // Ubese pieces (Honored), nor for Faction Points.
         {
             const ItemDef& pistol = *catalog.find("wp_pistol_scout_corsec");
             CHECK(pistol.sold_with_blueprint == corsec.id);
@@ -1134,9 +1137,9 @@ void test_marks_modules_and_dyes() {
             CHECK(price == (corsec.cost_credits / 4 + 5) / 10 * 10);
             const int64_t cr3 = client.player_status().credits;
             client.buy_item(pistol.id, true);
-            client.buy_item("armor_tantel_chest", false);
+            client.buy_item("armor_ubese_shirt", false);
             run(0.4);
-            CHECK(owned(pistol.id).empty() && owned("armor_tantel_chest").empty());
+            CHECK(owned(pistol.id).empty() && owned("armor_ubese_shirt").empty());
             client.buy_item(pistol.id, false);
             run(0.4);
             const auto bought = owned(pistol.id);

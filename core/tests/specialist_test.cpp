@@ -1868,10 +1868,15 @@ void test_trade_garb(const std::filesystem::path& root, const ProfessionBook& pr
     CraftingBook crafting;
     crafting.load_resources(root / "game" / "crafting" / "resources.ini");
     crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
-    // Force garb is learned from a dropped blueprint, never known at the start.
+    // Force garb is learned from a dropped blueprint; Doctor's starters (slacks,
+    // shoes) are default-known while specialist pieces sit on town quartermasters.
     for (const SchematicDef& s : crafting.schematics()) {
         if (s.output_item.starts_with("garb_force_")) CHECK(s.blueprint && s.profession == "tailor");
-        if (s.output_item.starts_with("garb_doc_")) CHECK(!s.blueprint && s.profession == "tailor");
+        if (s.output_item == "garb_doc_slacks" || s.output_item == "garb_doc_shoes") {
+            CHECK(!s.blueprint && s.profession == "tailor");
+        } else if (s.output_item.starts_with("garb_doc_")) {
+            CHECK(s.blueprint && s.profession == "tailor");
+        }
     }
     Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
     World world{ground};

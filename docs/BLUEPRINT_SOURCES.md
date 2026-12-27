@@ -105,11 +105,11 @@ Medical Garb, modules and Force garb are unchanged.
 | Woven Rugs | 15 | Mos Entha, Friendly |
 | Streetlamp Colours | 15 | Tyrena, Friendly |
 | Formal Wear | 22 | Theed, Friendly |
-| Workwear | 17 | Kor Vella, Friendly |
+| Workwear | 17 | Kor Vella, Honored |
 | Desert Wear | 11 | Bestine, Friendly |
 | Cold Weather Wear | 8 | Deeja Peak, Friendly |
-| Military Surplus | 15 | Rori Rebel Outpost, Friendly |
-| Spacer Fashions | 13 | Lok Scrapyard Landing, Friendly |
+| Military Surplus | 15 | Rori Rebel Outpost, Honored |
+| Spacer Fashions | 13 | Lok Scrapyard Landing, Honored |
 | Rustic Furniture | 9 | drop |
 | Lamp Styles | 25 | drop |
 | Household Furniture Styles | 23 | drop |
