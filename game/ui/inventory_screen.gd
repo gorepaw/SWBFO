@@ -1084,7 +1084,7 @@ func _paint_paperdoll(box: Rect2) -> void:
 	# Bottom stats summary
 	bottom_line_rects.clear()
 	var stats_y := _stats_top(box)
-	var st: Dictionary = store.compute_loadout_stats(species, lo, inventory, true) if store != null else {}
+	var st: Dictionary = store.compute_loadout_stats(species, lo, inventory) if store != null else {}
 	if not st.is_empty():
 		# Worn as: the class most pieces are (clothing is Unarmored), the
 		# armor profession taking hits levels.

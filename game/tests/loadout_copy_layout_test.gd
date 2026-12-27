@@ -22,7 +22,7 @@ const SIZES := [Vector2(1920, 1080), Vector2(1600, 900), Vector2(1280, 720), Vec
 
 # The stats lines' numbers, as the store's compute_loadout_stats gives them.
 class StubStore extends RefCounted:
-	func compute_loadout_stats(_species: String, _lo: Dictionary, _inv: Array, _resolved: bool) -> Dictionary:
+	func compute_loadout_stats(_species: String, _lo: Dictionary, _inv: Array) -> Dictionary:
 		return {"max_health": 415.0, "run_speed": 7.0, "max_energy": 100.0, "armor_class": "none",
 				"mitigation": 0.0, "mitigation_laser": 0.0, "mitigation_ballistic": 0.0, "mitigation_explosive": 0.0}
 
