@@ -151,7 +151,11 @@ def services():
 LINE = re.compile(r"^(\d+\.\d+) \S+ ([^\[:]+)(?:\[(\d+)\])?: (.*)$")
 STAMP = re.compile(r"^\[\s*[\d.]+\]\s*")
 JOIN = re.compile(r"^(.+?) joined from ([\d.:a-fA-F\[\]]+):(\d+) as entity (\d+) \((new|returning) character (\d+)\)")
-LEFT = re.compile(r"^(.+?) \(entity (\d+)\) left")
+# Every way the server logs a client going (core/src/server.cpp): a goodbye,
+# silence past client_timeout (closed or killed without one), or a transfer
+# to another server that never said goodbye. Missing one left a session
+# "online" until the next restart.
+LEFT = re.compile(r"^(.+?) \(entity (\d+)\) (?:left|timed out|transferred)$")
 SLOW = re.compile(r"^slow pass: (\d+) ms")
 TICK = re.compile(r"^tick (\d+), (\d+) client\(s\)")
 PERF = re.compile(r"^perf: tick ([\d.]+) ms avg, ([\d.]+) ms worst \((\d+)% of budget\), npcs (\d+) simulated / (\d+) frozen"
@@ -172,7 +176,7 @@ def journal(since, grep):
 
 def events(current_pid):
     sessions, open_by, restarts, slow = [], {}, [], {}
-    pattern = r"(joined from|\) left|^Started |^Stopping |stopped; saved|slow pass:)"
+    pattern = r"(joined from|\) left|\) timed out|\) transferred|^Started |^Stopping |stopped; saved|slow pass:)"
     for t, prog, pid, msg in journal("-%dd" % EVENT_DAYS, pattern):
         if msg.startswith("battle "):
             continue
