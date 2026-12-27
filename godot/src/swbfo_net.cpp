@@ -2649,6 +2649,10 @@ godot::Array SwbfoClient::get_workbenches() const {
     return out;
 }
 
+int64_t SwbfoClient::get_materials_revision() const {
+    return client() ? int64_t(client()->crafting().revision) : 0;
+}
+
 godot::Array SwbfoClient::get_materials() const {
     godot::Array out;
     if (client()) {
@@ -4402,6 +4406,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_specialist_book", "path"), &SwbfoClient::get_specialist_book);
     ClassDB::bind_method(D_METHOD("get_workbenches"), &SwbfoClient::get_workbenches);
     ClassDB::bind_method(D_METHOD("get_materials"), &SwbfoClient::get_materials);
+    ClassDB::bind_method(D_METHOD("get_materials_revision"), &SwbfoClient::get_materials_revision);
     ClassDB::bind_method(D_METHOD("get_blueprints"), &SwbfoClient::get_blueprints);
     ClassDB::bind_method(D_METHOD("get_presets"), &SwbfoClient::get_presets);
     ClassDB::bind_method(D_METHOD("gather_extract", "category_name", "resource_id"), &SwbfoClient::gather_extract,

@@ -1624,6 +1624,8 @@ func on_world_arrived() -> void:
 	_notice_id = 0
 	_inv_counts = {}  # (what's carried read afresh: no light for the new world's first look)
 	_inv_rev = -1
+	_mat_seen = false
+	_mat_rev = -1
 
 
 # The War Terminals: each gets a hologram, as the world's other places do (a
@@ -4252,8 +4254,9 @@ func _check_profession_level_ups(client: Object) -> void:
 # 2026-12-25). ScreenLights keeps each light's reasons; these find them in
 # what the client already has:
 #   Inventory    something new carried (looted, bought, crafted, a quest's or
-#                mission's reward): 2 blinks. (Inventory space is unlimited:
-#                no "full".)
+#                mission's reward), or materials gained into the vault
+#                (extracted, harvested, salvaged, collected): 2 blinks.
+#                (Inventory space is unlimited: no "full".)
 #   Professions  a profession's level up: 3 blinks. A new perk tier reached,
 #                or a perk choice open (a tier reached with none of its perks
 #                known, room in its pool): a slow blink until it's opened (an
@@ -4281,6 +4284,9 @@ var specialist_open := false
 var _inv_rev := -1
 var _inv_counts := {}        # def id -> how many carried, last look ({}: none yet)
 var _lab_items := {}         # eggs' and droids' item ids carried, last look
+var _mat_rev := -1
+var _mat_amounts := {}       # resource id -> how much the vault holds, last look
+var _mat_seen := false       # a first look taken (the vault may well be empty)
 var _lights_look := 0.0
 var _tiers_reached := {}     # profession id -> its perk tiers reached, last look ({}: none yet)
 var _open_choices := {}      # "<profession>:<tier>" perk choices open, last look
@@ -4328,6 +4334,7 @@ func _light_slow(screen: String, id: String) -> void:
 
 func _update_lights(client: Object, status: Dictionary, delta: float) -> void:
 	_watch_carried(client, status)
+	_watch_materials(client)
 	_lights_look -= delta
 	if _lights_look <= 0.0:
 		_lights_look = LIGHTS_LOOK
@@ -4335,6 +4342,29 @@ func _update_lights(client: Object, status: Dictionary, delta: float) -> void:
 		if client.has_method("get_specialist"):
 			_watch_datapad(client.get_specialist())
 	_watch_structures(client, delta)
+
+
+# Inventory: more of a resource in the vault than at the last look (gathered
+# materials go there, not into what's carried). Same rules as _watch_carried.
+func _watch_materials(client: Object) -> void:
+	if not client.has_method("get_materials_revision"):
+		return
+	var rev := int(client.get_materials_revision())
+	if rev <= 0 or rev == _mat_rev:  # (0: not sent yet)
+		return
+	_mat_rev = rev
+	var amounts := {}
+	for stack: Dictionary in client.get_materials():
+		var id := str(stack.get("resource_id", ""))
+		amounts[id] = float(amounts.get(id, 0.0)) + float(stack.get("amount", 0.0))
+	var moving := (_bank_screen != null and _bank_screen.visible) or (_container_screen != null and _container_screen.visible)
+	if _mat_seen and not moving:
+		for id: String in amounts:
+			if float(amounts[id]) > float(_mat_amounts.get(id, 0.0)) + 0.001:
+				_light_blinks("inventory", "new_item", 2)
+				break
+	_mat_amounts = amounts
+	_mat_seen = true
 
 
 # Inventory: something new carried (a def's count up); the Lab: an egg or

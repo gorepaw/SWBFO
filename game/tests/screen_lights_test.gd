@@ -1,7 +1,7 @@
 # The status panel's screen lights (request 295; the owner's rules,
 # 2026-12-25): hub_ui's triggers, from what the client already has.
 # - Inventory: something new carried blinks (not the first look, not a stack
-#   moved); an egg made (the Lab's) blinks the Datapad too.
+#   moved), and so do materials gained into the vault; an egg made (the Lab's) blinks the Datapad too.
 # - Datapad: a companion's Mk perk pick waiting blinks slowly until picked; a
 #   companion fallen keeps it lit until another is fielded or it's opened; a
 #   slice asked of you blinks then stays lit; a structure's full hopper blinks
@@ -25,8 +25,17 @@ class FakeClient:
 	var inventory: Array = []
 	var professions: Array = []
 
+	var materials: Array = []
+	var materials_rev := 0
+
 	func get_inventory() -> Array:
 		return inventory
+
+	func get_materials() -> Array:
+		return materials
+
+	func get_materials_revision() -> int:
+		return materials_rev
 
 	func get_professions() -> Array:
 		return professions
@@ -82,6 +91,28 @@ func _run() -> void:
 	hub._watch_carried(client, {"inventory_rev": 4})
 	_check(lights.has("datapad", "lab") and lights.has("inventory", "new_item"), "P: an egg made (the Lab's) blinks, I too")
 	lights.clear_all()
+	# Gathered materials (request 304): the vault, empty at first.
+	hub._watch_materials(client)
+	client.materials_rev = 1
+	hub._watch_materials(client)
+	_check(not lights.has("inventory", "new_item"), "I: the vault's first look sets what's held")
+	client.materials = [{"resource_id": "orveth_gas", "amount": 13.0}]
+	client.materials_rev = 2
+	hub._watch_materials(client)
+	_check(lights.has("inventory", "new_item"), "I: the first material ever gathered blinks")
+	lights.clear_all()
+	client.materials = [{"resource_id": "orveth_gas", "amount": 9.0}]
+	client.materials_rev = 3
+	hub._watch_materials(client)
+	_check(not lights.has("inventory", "new_item"), "I: materials spent don't")
+	client.materials = [{"resource_id": "orveth_gas", "amount": 22.0}]
+	client.materials_rev = 4
+	hub._watch_materials(client)
+	_check(lights.has("inventory", "new_item"), "I: more of one gathered blinks")
+	lights.clear_all()
+	hub.on_world_arrived()
+	hub._watch_materials(client)
+	_check(not lights.has("inventory", "new_item"), "I: a new world's first look at the vault doesn't")
 	hub._watch_datapad({"companions": [{"id": 7, "mark": 2, "perks": PackedInt32Array([1])}], "companion_cooldown": 0.0,
 			"active_companion": 7, "slice_jobs": []})
 	_check(lights.has("datapad", "companion_perk"), "P: a companion's Mk perk pick waiting: slow blink")

@@ -460,6 +460,8 @@ public:
     godot::Dictionary get_field() const;
     // The abilities, companions, droid modules and slices (specialists.ini), for screens.
     godot::Dictionary get_specialist_book(const godot::String& path);
+    // The vault's revision (0 until the server has sent it).
+    int64_t get_materials_revision() const;
     godot::Array get_materials() const;
     godot::PackedStringArray get_blueprints() const;  // `Blueprint = yes` schematics learned
     godot::Array get_presets() const;
