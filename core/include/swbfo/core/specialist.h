@@ -760,6 +760,10 @@ struct Job {
     // was restored (bug report 199), so only the rest are spawned again and
     // its count carries on.
     int fallen_before = 0;
+    // A crafting order's or supply run's, while it's being made: the crafting
+    // station its waypoint was last sent for (the nearest that makes it; -1
+    // none yet), so the log's sent again when another is nearer. Not saved.
+    int station = -1;
 };
 // Jobs saved with their character (bug report 199: they were kept only in
 // memory, and lost when the player left for a battle, relogged, or the

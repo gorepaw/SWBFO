@@ -4169,6 +4169,14 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         s.count = std::max(1, count);
         return s;
     };
+    // An order's first step: the items made ("Craft 3 Stimpack A"), no place
+    // of its own (the waypoint's the nearest station that makes them).
+    const auto craft_step = [&](const std::string& what, const std::string& profession, int count) {
+        QuestStep s = step(QuestStepKind::event, "Craft " + what, std::nullopt, 0, count);
+        s.target = "craft";
+        s.detail = profession;
+        return s;
+    };
     if (t.kind == "bounty") {
         // Marks of their own, out in the wilds, as tough as the hunter is
         // seasoned (a tier every 25 levels); they spawn when one is taken.
@@ -4438,7 +4446,10 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.radius = t.radius + 2;
             j.quest.title = std::format("Crafting Order: {}", o.name);
             j.quest.summary = std::format("Make {} and bring them to {}.", o.what, t.name);
-            j.quest.steps = {step(QuestStepKind::event, std::format("Bring {} to {}", o.what, t.name), j.waypoint,
+            // Made first (at the nearest station that makes them: describe_job),
+            // then brought here (admin request 315; one step, the bringing, before).
+            j.quest.steps = {craft_step(o.what, s.profession, int(j.needed)),
+                             step(QuestStepKind::event, std::format("Bring {} to {}", o.what, t.name), j.waypoint,
                                   j.radius, int(j.needed))};
             j.quest.reward.credits = int64_t(double(job_reward(j.kind, tier, 0) * count) * o.pay);
             j.quest.reward.experience = s.base_xp * count;
@@ -4498,7 +4509,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
                 const std::string where = to.name + (there ? " in " + there->name : std::string());
                 j.quest.title = std::format("Supply Run: {}", o.name);
                 j.quest.summary = std::format("Make {} and carry them to {}.", o.what, where);
-                j.quest.steps = {step(QuestStepKind::event, std::format("Carry {} to {}", o.what, where), j.waypoint,
+                j.quest.steps = {craft_step(o.what, s.profession, int(j.needed)),
+                                 step(QuestStepKind::event, std::format("Carry {} to {}", o.what, where), j.waypoint,
                                       j.radius, int(j.needed))};
                 j.quest.reward.credits = job_reward(j.kind, tier, d) * count;
                 // (The distance's share by mount time, at the crafter's level in
@@ -5064,6 +5076,24 @@ bool GameServer::order_counts(const Client& client, const Job& j, const ItemInst
     return def != nullptr && def->kind == ItemKind::ammo;
 }
 
+// The nearest of a planet's crafting stations that makes a profession's
+// schematics (station_makes), one `closed` (a city battle's) passed over: its
+// index, or -1 for none (admin request 315: an order's making leads there).
+static int nearest_station(const std::vector<net::Workbench>& benches, std::string_view profession, Vec3 from,
+                           const std::function<bool(Vec3)>& closed) {
+    int best = -1;
+    double nearest = 1e300;
+    for (size_t i = 0; i < benches.size(); ++i) {
+        const net::Workbench& w = benches[i];
+        if (!station_makes(w.kind, profession) || closed(w.position)) continue;
+        if (const double d = flat_distance(w.position, from); d < nearest) {
+            nearest = d;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
 // A finished job's pay: its credits (with the perks that add to them), its
 // profession's experience (a faction's orders: standing and the loadout's),
 // and its town's reputation. What it asked for is handed over.
@@ -5322,13 +5352,28 @@ void GameServer::update_jobs(Client& client) {
         case JobKind::craft_order:
         case JobKind::supply_run: {
             // How many of its item are held (not in a loadout; its Mk and grade
-            // or better); handed in at the terminal (a supply run's: the far one).
+            // or better; made by them: order_counts); handed in at the terminal
+            // (a supply run's: the far one). Made first, then brought (admin
+            // request 315): once they hold them all, made ones already on them
+            // included, the last step's the bringing. One saved before then
+            // has the bringing alone.
             int have = 0;
             for (const ItemInstance& inst : client.items) {
                 if (order_counts(client, j, inst)) have += std::max(1, inst.quantity);
             }
-            set(j, 0, std::min(double(have), j.needed));
-            done = have >= int(j.needed) && alive && there;
+            const int bring = std::max(0, int(j.quest.steps.size()) - 1);
+            const int on = j.step >= bring || have >= int(j.needed) ? bring : j.step;
+            set(j, on, std::min(double(have), j.needed));
+            if (on < bring) {
+                // (Its waypoint, the nearest station that makes it, follows them.)
+                const int at = nearest_station(workbenches_, j.profession, client.state.position,
+                                               [&](Vec3 p) { return war_zone(p); });
+                if (at != j.station) {
+                    j.station = at;
+                    changed = true;
+                }
+            }
+            done = on == bring && have >= int(j.needed) && alive && there;
             break;
         }
         case JobKind::track: {
@@ -5396,6 +5441,17 @@ net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool
         return info;
     }
     if (j.kind == JobKind::pvp_mark) info.bounty_target = j.target_name;
+    // An order's making: the nearest crafting station that makes its
+    // profession's (admin request 315; one shut for a city battle passed over).
+    if ((j.kind == JobKind::craft_order || j.kind == JobKind::supply_run) && step != nullptr &&
+        size_t(j.step) + 1 < j.quest.steps.size() && !step->where) {
+        const int at = nearest_station(workbenches_, j.profession, client.state.position,
+                                       [&](Vec3 p) { return war_zone(p); });
+        if (at >= 0) {
+            info.has_waypoint = true;
+            info.waypoint = workbenches_[size_t(at)].position;
+        }
+    }
     // A gig's: who it's played for (bug reports 114 and 115: a person there
     // turns to watch and applauds while the player performs).
     if (j.kind == JobKind::gig && !j.target_name.empty()) {

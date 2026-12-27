@@ -952,6 +952,187 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     CHECK(mine && profession_xp(*mine, "doctor") > xp);
 }
 
+// Admin request 315: a crafting order's first step is making its items, its
+// waypoint the nearest crafting station that makes them (of the right kind,
+// following the player); once they hold them all (made ones carried
+// already count), bringing them to the terminal. An order saved with the
+// bringing alone still plays and pays.
+void test_craft_order_making(const std::filesystem::path& root, const SpecialistBook& book,
+                             const ProfessionBook& professions, const ItemCatalog& catalog) {
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const int64_t xp = professions.xp_for_level(100);
+    const CharacterRecord medic = store.create("Maker", {0, 0, 0}, 0);
+    store.save_professions(medic.id, std::vector<ProfessionProgress>{{"doctor", xp, 0}});
+    store.set_extra(medic.id, "trained:doctor", "100");
+    std::vector<MaterialStack> stocked;
+    for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 100000});
+    for (const ResourceDef& r : crafting.materials()) stocked.push_back({r.id, 100000});
+    store.save_materials(medic.id, stocked);
+    const CharacterRecord old_hand = store.create("Oldhand", {0, 0, 0}, 0);
+    store.save_professions(old_hand.id, std::vector<ProfessionProgress>{{"doctor", xp, 0}});
+    store.set_extra(old_hand.id, "trained:doctor", "100");
+
+    const Vec3 terminal{60, 0, 0};
+    const Vec3 food{-40, 0, 0}, far_food{-90, 0, -90};
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    // (The weapon station's nearest, but a Doctor's work is done at a Food & Chemical one.)
+    server.set_crafting(&crafting, {{"Weapon Station", {5, 0, 0}, 4, "weapon"},
+                                    {"Food Station", food, 4, "food"},
+                                    {"Far Food Station", far_food, 4, "food"}});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", terminal, 3, "artisan"}});
+    double now = 0;
+    const auto run = [&](GameClient& client, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto put = [&](const GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        server.set_state(who.entity_id(), s);
+    };
+    const auto info_of = [](const GameClient& client) -> std::optional<net::QuestInfo> {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (job_of_quest(q.id) != 0) return q;
+        }
+        return std::nullopt;
+    };
+    const auto flat = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+
+    std::string ordered;
+    int needed = 0;
+    {
+        net::LoopbackLink link{links, {2, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Maker"});
+        run(client, 1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        // An order with no Mk or grade asked, for something the test can make.
+        put(client, terminal);
+        run(client, 0.3);
+        std::optional<Job> order;
+        for (int i = 0; i < 40 && !order; ++i) {
+            client.use_mission_terminal(0);
+            run(client, 0.3);
+            for (const Job& j : server.job_offers_of(client.entity_id())) {
+                const SchematicDef* sch = nullptr;
+                for (const SchematicDef& s : crafting.schematics()) {
+                    if (s.output_item == j.item && s.profession == j.profession && !s.blueprint) sch = &s;
+                }
+                if (j.kind == JobKind::craft_order && j.min_mark == 0 && j.min_grade == 0 && sch != nullptr &&
+                    sch->droid.empty() && sch->component.empty() && !order) {
+                    order = j;
+                }
+            }
+        }
+        CHECK(order.has_value());
+        if (!order) return;
+        needed = int(order->needed);
+        ordered = order->item;
+        // Two steps: the making, then the bringing.
+        CHECK(order->quest.steps.size() == 2);
+        if (order->quest.steps.size() != 2) return;
+        CHECK(order->quest.steps[0].text.starts_with("Craft ") && order->quest.steps[0].count == needed &&
+              !order->quest.steps[0].where);
+        CHECK(order->quest.steps[1].text.starts_with("Bring ") && order->quest.steps[1].where &&
+              flat(*order->quest.steps[1].where, terminal) < 0.01);
+        const int64_t credits = client.player_status().credits;
+        client.accept_quest(order->quest.id);
+        run(client, 1.0);
+        // The making shown, its waypoint the nearest Food & Chemical station (not the weapon one).
+        std::optional<net::QuestInfo> q = info_of(client);
+        CHECK(q && q->steps.size() == 1 && q->steps[0].starts_with("Craft ") && q->needed == needed && q->count == 0);
+        CHECK(q && q->has_waypoint && flat(q->waypoint, food) < 0.01);
+        // It follows them: by the far one, that's the nearest.
+        put(client, far_food + Vec3{3, 0, 3});
+        run(client, 1.0);
+        q = info_of(client);
+        CHECK(q && q->has_waypoint && flat(q->waypoint, far_food) < 0.01);
+        // Made at the station: the bringing, to the terminal.
+        put(client, food);
+        run(client, 0.5);
+        const SchematicDef* sch = nullptr;
+        for (const SchematicDef& s : crafting.schematics()) {
+            if (s.output_item == ordered && s.profession == "doctor" && !s.blueprint) sch = &s;
+        }
+        for (int i = 0; i < 10 && sch != nullptr; ++i) {
+            const auto& jobs = server.jobs_of(client.entity_id());
+            if (jobs.empty() || jobs.front().step == 1) break;
+            client.craft_item(sch->id, crafting.auto_fill(*sch, stocked, AutoFillMode::best_stat), {}, 0, 1);
+            run(client, 0.5);
+        }
+        CHECK(server.jobs_of(client.entity_id()).size() == 1);
+        if (server.jobs_of(client.entity_id()).empty()) return;
+        CHECK(server.jobs_of(client.entity_id()).front().step == 1);
+        run(client, 0.5);
+        q = info_of(client);
+        CHECK(q && q->steps.size() == 2 && q->steps[1].starts_with("Bring ") && q->count == needed);
+        CHECK(q && q->has_waypoint && flat(q->waypoint, terminal) < 0.01);
+        CHECK(client.player_status().credits == credits);  // (not handed in away from the terminal)
+        put(client, terminal);
+        run(client, 1.0);
+        CHECK(server.jobs_of(client.entity_id()).empty());
+        CHECK(client.player_status().credits > credits);
+        client.disconnect();
+        run(client, 0.5);
+    }
+    // One saved before (the bringing alone), with the items made already.
+    {
+        Job old;
+        old.kind = JobKind::craft_order;
+        old.profession = "doctor";
+        old.item = ordered;
+        old.needed = needed;
+        old.target_name = "Artisan Terminal";
+        old.waypoint = terminal;
+        old.radius = 5;
+        old.quest.title = "Crafting Order: Old";
+        old.quest.reward.credits = 100;
+        QuestStep bring;
+        bring.kind = QuestStepKind::event;
+        bring.text = "Bring them to Artisan Terminal";
+        bring.where = terminal;
+        bring.radius = 5;
+        bring.count = needed;
+        old.quest.steps = {bring};
+        store.set_extra(old_hand.id, std::string(job_extra), format_jobs(std::vector<Job>{old}));
+        const std::string own = with_item_json_field("{}", "crafter", std::to_string(old_hand.id));
+        for (int i = 0; i < needed; ++i) {
+            store.grant_item(ItemInstance{0, old_hand.id, ordered, ItemGrade::standard, "", own});
+        }
+        net::LoopbackLink link{links, {3, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Oldhand"});
+        run(client, 1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        CHECK(server.jobs_of(client.entity_id()).size() == 1);
+        if (server.jobs_of(client.entity_id()).empty()) return;
+        CHECK(server.jobs_of(client.entity_id()).front().quest.steps.size() == 1 &&
+              server.jobs_of(client.entity_id()).front().step == 0);
+        const std::optional<net::QuestInfo> q = info_of(client);
+        CHECK(q && q->has_waypoint && flat(q->waypoint, terminal) < 0.01 && q->count == needed);
+        const int64_t credits = client.player_status().credits;
+        put(client, terminal);
+        run(client, 1.0);
+        CHECK(server.jobs_of(client.entity_id()).empty());
+        CHECK(client.player_status().credits > credits);
+    }
+}
+
 // A Surveyor with Quick Extraction, Close Spacing, Twin Seams, Core Sample
 // and Mother Lode: extractions in 4 s, 10 m apart; an artisan terminal's
 // survey mission done at a far peak, with a second resource from the core.
@@ -6500,6 +6681,7 @@ int main() {
     test_wire();
     test_server(root, book, professions, catalog);
     test_craft_orders(root, book, professions, catalog);
+    test_craft_order_making(root, book, professions, catalog);
     test_surveying(root, book, professions, catalog);
     test_faction_missions(book, professions, catalog);
     test_faction_missions_four_sides(book, professions, catalog);
