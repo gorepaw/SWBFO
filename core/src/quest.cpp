@@ -1075,6 +1075,16 @@ bool QuestBook::ruled_out(const QuestDef& def, const std::vector<QuestProgress>&
         if (names(def.excludes, p.id) || names(def.unless, p.id)) return true;
         const QuestDef* other = p.id.starts_with("mission:") ? nullptr : find(p.id);
         if (other != nullptr && names(other->excludes, def.id)) return true;
+        // A breadcrumb (no Giver, one talk) is spent once the quest it leads
+        // to is taken: one its person gives that needs what it needs (Find
+        // Jem Lavar, once Agent of the Empire was taken from Jem, or started
+        // for them before there were breadcrumbs: admin report 296).
+        if (other != nullptr && def.giver.empty() && def.steps.size() == 1 &&
+            def.steps[0].kind == QuestStepKind::talk_to && same_ci(other->giver, def.steps[0].npc) &&
+            std::any_of(def.prerequisites.begin(), def.prerequisites.end(),
+                        [&](const std::string& id) { return names(other->prerequisites, id); })) {
+            return true;
+        }
     }
     return false;
 }

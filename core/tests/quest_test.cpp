@@ -2438,20 +2438,8 @@ void test_legacy_no_gaps() {
     const char* last = "legacy_18_bounty_by_proxy";
     CHECK(book.find(first) != nullptr && book.find(last) != nullptr);
     if (book.find(first) == nullptr || book.find(last) == nullptr) return;
-    // Next starts a quest with a Giver only from that Giver (Trehla's Speeder,
-    // Pooja's mainframe): anyone else's, a breadcrumb goes to.
-    for (const QuestDef& def : book.quests()) {
-        if (!book.on_legacy(def.id) || def.steps.empty()) continue;
-        const QuestStep& end = def.steps.back();
-        const std::string by = end.kind == QuestStepKind::talk_to || end.kind == QuestStepKind::deliver ? end.npc : "";
-        for (const std::string& id : def.next) {
-            const QuestDef* next = book.find(id);
-            if (next == nullptr || next->giver.empty() || next->giver == by) continue;
-            std::fprintf(stderr, "  %s's Next starts %s, which %s gives: a breadcrumb to them instead\n",
-                         def.id.c_str(), id.c_str(), next->giver.c_str());
-            CHECK(false);
-        }
-    }
+    // (No Next starts a quest someone else gives: test_breadcrumbs_not_starts,
+    // over every chain.)
     std::set<std::string> reached;
     for (const char* side : {"rebel", "imperial"}) {
         const std::string sided = std::string("legacy_1_starting_the_search_") + side;
@@ -2528,6 +2516,74 @@ void test_legacy_no_gaps() {
         std::fprintf(stderr, "  %s: never reached from the Legacy's start\n", def.id.c_str());
         CHECK(false);
     }
+}
+
+// No chain starts the next quest for you when someone else gives it (the
+// owner, 2026-12-26, after report 296: "i dont want it to start the next
+// quest for you i want it to give you a breadcrumb to go to the next quest"):
+// over every shipped quest, a Next starts a quest with a Giver only from the
+// one it was turned in to (Trehla's Speeder, Huff's guard's test), or, with
+// no one turned in to, from its own Giver handing on (Commander D'krn's comm
+// at the Death Watch's door). Anyone else's, a breadcrumb goes to. And a
+// breadcrumb is spent once the quest it leads to is taken (started for them
+// before there were breadcrumbs, or taken from its giver without it).
+void test_breadcrumbs_not_starts() {
+    const auto hubs = repo_root() / "game" / "hubs";
+    QuestBook book;
+    for (const char* dir : {"legacy", "themeparks", "dungeons", "jedi"}) book.load(hubs / dir / "quests");
+    book.load(hubs / "starter");
+    for (const auto& entry : std::filesystem::directory_iterator(hubs)) {
+        const std::string name = entry.path().filename().string();
+        if (entry.is_regular_file() && name.ends_with("_quests.ini")) book.load(entry.path());
+    }
+    CHECK(book.find("coa_rebel_caravan") != nullptr && book.find("ks_niksel") != nullptr &&
+          book.find("dwb_dkrn_hideout") != nullptr && book.find("legacy_2_darklighter_cache") != nullptr);
+    int crumbs = 0;
+    for (const QuestDef& def : book.quests()) {
+        if (def.steps.empty()) continue;
+        const QuestStep& end = def.steps.back();
+        const bool to_someone = end.kind == QuestStepKind::talk_to || end.kind == QuestStepKind::deliver ||
+                                (end.kind == QuestStepKind::apply && !end.npc.empty());
+        const std::string by = to_someone ? end.npc : def.giver;
+        for (const std::string& id : def.next) {
+            const QuestDef* next = book.find(id);
+            CHECK(next != nullptr);
+            if (next == nullptr || next->giver.empty() || next->giver == by) continue;
+            std::fprintf(stderr, "  %s's Next starts %s, which %s gives: a breadcrumb to them instead\n",
+                         def.id.c_str(), id.c_str(), next->giver.c_str());
+            CHECK(false);
+        }
+        // A breadcrumb (no Giver, one talk, a Next): its person offers a quest
+        // that needs what it needs, and once that's taken it isn't offered.
+        if (!def.giver.empty() || def.steps.size() != 1 || end.kind != QuestStepKind::talk_to) continue;
+        const QuestDef* leads_to = nullptr;
+        for (const QuestDef& to : book.quests()) {
+            if (to.giver != end.npc) continue;
+            for (const std::string& need : def.prerequisites) {
+                if (std::find(to.prerequisites.begin(), to.prerequisites.end(), need) != to.prerequisites.end()) {
+                    leads_to = leads_to ? leads_to : &to;
+                }
+            }
+        }
+        bool is_next = false;
+        for (const QuestDef& before : book.quests()) {
+            is_next = is_next || std::find(before.next.begin(), before.next.end(), def.id) != before.next.end();
+        }
+        if (!is_next || leads_to == nullptr) continue;
+        ++crumbs;
+        std::vector<QuestProgress> journal;
+        for (const std::string& need : def.prerequisites) journal.push_back({need, 1, 0, true});
+        QuestStandings standings;
+        for (const QuestStanding& need : def.standing) standings[need.key] = 1'000'000'000;
+        for (const QuestStanding& need : def.any_standing) standings[need.key] = 1'000'000'000;
+        CHECK(book.open_to(def, journal, &standings));
+        journal.push_back({leads_to->id, 0, 0, false});
+        if (book.open_to(def, journal, &standings)) {
+            std::fprintf(stderr, "  %s is still offered once %s is taken\n", def.id.c_str(), leads_to->id.c_str());
+            CHECK(false);
+        }
+    }
+    CHECK(crumbs >= 19);  // (the Legacy's 12, the themeparks' 7)
 }
 
 // Characters past a hand-off that wasn't there yet (report 296's: Darklighter
@@ -5178,6 +5234,7 @@ int main() {
     test_guarded_spots();
     test_chain_regivers();
     test_legacy_no_gaps();
+    test_breadcrumbs_not_starts();
     test_missed_hand_offs();
     test_server_ambush();
     test_server_turns();

@@ -783,7 +783,8 @@ public:
 
 private:
     const QuestDef* mission(std::string_view id) const;
-    // Whether a quest of this journal excludes `def`, or `def` excludes it.
+    // Whether a quest of this journal excludes `def`, or `def` excludes it
+    // (or names it in Unless), or `def` is a breadcrumb whose quest was taken.
     bool ruled_out(const QuestDef& def, const std::vector<QuestProgress>& journal) const;
     // Chain quests' regivers (by: who; after: the quests whose Next it is).
     struct Rehand {
