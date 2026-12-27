@@ -103,6 +103,8 @@ func _initialize() -> void:
 		cfg["db"] = a[1]
 		cfg["species"] = a[2]
 		cfg["gender"] = a[3]
+		if OS.get_environment("SWBFO_SHOTS_NAME") != "":
+			cfg["name"] = OS.get_environment("SWBFO_SHOTS_NAME")
 		GameSession.pending_config = cfg
 		_session = (load("res://scenes/game_session.tscn") as PackedScene).instantiate() as GameSession
 		root.add_child(_session)
@@ -125,6 +127,8 @@ func _initialize() -> void:
 		cfg["hub"] = a[3] if _mode != "city" else _city_hub(a[3], _town)
 		cfg["spawn"] = Vector2(float(a[4]), float(a[5]))
 		cfg["solo"] = true
+		if OS.get_environment("SWBFO_SHOTS_SINGLE_PLANET") == "1":
+			cfg["galaxy"] = ""
 		cfg["db"] = _out + "world.sqlite"  # (its own: runs side by side share nothing)
 		if _mode != "street" and _mode != "city" and a.size() > 6:
 			_settle = float(a[6])
@@ -160,6 +164,8 @@ func _initialize() -> void:
 		cfg["db"] = OS.get_environment("SWBFO_SHOTS_DB")  # (kept: it's dressed)
 		cfg["species"] = OS.get_environment("SWBFO_SHOTS_SPECIES")
 		cfg["gender"] = OS.get_environment("SWBFO_SHOTS_GENDER")
+		if OS.get_environment("SWBFO_SHOTS_NAME") != "":
+			cfg["name"] = OS.get_environment("SWBFO_SHOTS_NAME")
 	GameSession.pending_config = cfg
 	RenderingServer.frame_pre_draw.connect(_clean_frame)
 	_session = (load("res://scenes/game_session.tscn") as PackedScene).instantiate() as GameSession
@@ -506,6 +512,9 @@ func _clean_frame() -> void:
 	var own: Variant = _session.get("_own")
 	if (_mode == "world" or _mode == "scenic") and own is Dictionary and is_instance_valid((own as Dictionary).get("model")):
 		((own as Dictionary)["model"] as Node3D).visible = false
+	var fps_node := root.get_node_or_null("FpsCounter")
+	if fps_node is CanvasLayer:
+		(fps_node as CanvasLayer).visible = false
 	if _show_hud:
 		return
 	for ui_name: String in ["_battle_ui", "_hub_ui"]:
@@ -674,27 +683,35 @@ func _battle_shot(client: Object) -> void:
 			soldiers.append(r)
 	var me: Dictionary = client.get_presented()
 	var my_team := int(me.get("team", client.get_match().get("team", -1)))
-	var me_in_it := true  # our soldier with an enemy fighter near (city runs: else no shot of it)
+	var me_in_it := OS.get_environment("SWBFO_SHOTS_ROSTER_ONLY") != "1"  # our soldier with an enemy fighter near (city runs: else no shot of it)
 	if _mode == "city":
 		my_team = int(me.get("pvp_side", _side))
 		me_in_it = false
 		# (A fresh character, a bare body with nothing in its hands: none of it.)
 		var armed := str(me.get("weapon_model", "")) != ""
-		for o: Dictionary in soldiers if armed else []:
+		if OS.get_environment("SWBFO_SHOTS_HUD_MODE") == "city_hud" and armed:
+			me_in_it = true
+		for o: Dictionary in soldiers if (armed and not me_in_it) else []:
 			if int(o["team"]) != my_team and (o["position"] as Vector3).distance_to(me.get("position", Vector3.ZERO)) < 40.0:
 				me_in_it = true
 				break
 	var kind := (_shot + _misses) % 8
+	var hud_mode := OS.get_environment("SWBFO_SHOTS_HUD_MODE")
+	var want_own_cam := kind == 7
+	if hud_mode == "mix":
+		want_own_cam = kind == 2 or kind == 5 or kind == 7
+	elif hud_mode == "always" or hud_mode == "city_hud":
+		want_own_cam = true
 	# Now and then the game's own camera on our soldier (half of them with the HUD).
-	if kind == 7 and bool(me.get("alive", true)) and me_in_it:
+	if want_own_cam and bool(me.get("alive", true)) and me_in_it:
 		var game_cam: Camera3D = _session.get("_camera")
 		if game_cam:
 			game_cam.make_current()
 		_own_shots += 1
-		_show_hud = _own_shots % 2 == 1
+		_show_hud = true if hud_mode != "" else (_own_shots % 2 == 1)
 		if _show_hud:
 			_set_hud(_session, true)
-			await _wait(0.1)
+			await _wait(0.15)
 		await _save("hud" if _show_hud else "own")
 		_show_hud = false
 		_busy = false
