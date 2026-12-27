@@ -538,13 +538,15 @@ void test_tatooine_quests() {
     // the cache was turned in to offers it again, for the side met.
     const auto guard = hub.quests.offered_by("Darklighter Guard", rebel);
     CHECK(guard.size() == 1 && guard[0]->id == "legacy_2_find_jem_lavar_rebel");
-    // Watto's errands, one after another; the last part lies deep in the Squill cave.
+    // Watto's errands, one after another, from his slave Arlo (Watto is away:
+    // no Toydarian in the Total Experience, admin report 314); the last part
+    // lies deep in the Squill cave.
     const char* errands[] = {"legacy_2_go_see_watto", "legacy_2_wattos_bargain", "legacy_2_body_building",
                              "legacy_2_leg_work", "legacy_2_pod_retrieval", "legacy_2_repo_man",
                              "legacy_2_squill_diving"};
     for (size_t i = 1; i < std::size(errands); ++i) {
         const QuestDef* errand = hub.quests.find(errands[i]);
-        CHECK(errand != nullptr && errand->giver == "Watto" &&
+        CHECK(errand != nullptr && errand->giver == "Arlo Venn" &&
               errand->prerequisites == std::vector<std::string>{errands[i - 1]});
     }
     const QuestDef* squill = hub.quests.find("legacy_2_squill_diving");
@@ -586,7 +588,7 @@ void test_tatooine_quests() {
           ground->steps[0].defeats && catalog.find("quest_legacy_runaway_datadisc") != nullptr);
     // EV-9D9: the head needs Jabba's trust (his theme park, or a pilot's
     // Honored standing); Runaways' space battle can be skipped for its
-    // ground version, and both hand the droid to Watto.
+    // ground version, and both hand the droid to Arlo in Watto's shop.
     const QuestDef* head = hub.quests.find("legacy_2_tracking_the_head");
     CHECK(head != nullptr && head->any_quests == std::vector<std::string>{"jabba_7_jabba"} &&
           (head->any_standing == std::vector<QuestStanding>{{"group:jabba", 9000}}));
@@ -2624,7 +2626,7 @@ void test_missed_hand_offs() {
     CHECK(ids(imperial).empty());
     imperial.back().done = true;
     imperial.push_back({"legacy_2_go_see_watto", 1, 0, true});
-    CHECK(ids(imperial).empty());  // (Watto offers the next himself)
+    CHECK(ids(imperial).empty());  // (Arlo offers the next himself)
     // Through the breadcrumb: Jem offers his quest for the side, and only it.
     {
         std::vector<QuestProgress> j = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
