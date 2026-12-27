@@ -16,7 +16,9 @@
 # Its weapon stowed (state "stowed") it moves empty-handed, on Galaxies' own
 # clips. With the resource scanner out (state "scanner": 1 + its mode) it
 # holds the mode's survey tool instead, its weapon put away, out before it
-# as a pistol's held (seen in first person too); playing an
+# as a pistol's held (seen in first person too), or, one built as a datapad
+# (held_props.ini, Hold = both), in both hands before its eyes, its screen
+# turned to them (FrontHold); playing an
 # action's clip that holds something (a datapad's) it holds that meanwhile
 # (game/items/held_props.ini). A Galaxies melee weapon (one whose catalog Template is a melee one)
 # is held and swung on Galaxies' own melee clips for its kind.
@@ -298,6 +300,10 @@ const VIEW_OFFSET := Vector3(-0.015, -0.015, 0.0)  # m the arms sit lower and to
 # clips hold the rifle 6 cm closer under the eyes than a Galaxies body's
 # copies of them do, where it and the forearm filled the lower view.
 const VIEW_OFFSET_BATTLEFRONT := Vector3(0.0, -0.06, -0.04)
+# ... and further out holding a prop in both hands before the eyes
+# (FrontHold), which the arms couldn't reach far enough from the shoulders to
+# keep it from filling the view.
+const HOLD_PUSH := Vector3(0.0, 0.0, 0.10)
 const FIRST_PERSON_FORWARD := 0.12  # m the first-person camera sits ahead of the head's joint (view_point)
 const DIP_SPEED := 5.0           # per second, the gun dipping for a first-person reload or throw
 const DIP_TURN := Vector2(deg_to_rad(16), deg_to_rad(10))  # its muzzle down, and rolled
@@ -326,6 +332,7 @@ var _skeleton: Skeleton3D
 var _head := -1
 var _tree: AnimationTree
 var _aimer: Aimer
+var _front: FrontHold  # a prop held in both hands (held_props.ini, Hold = both)
 var _grounder: Grounder
 var _view_pin: ViewPin
 var _muzzle: Node3D
@@ -729,6 +736,134 @@ class Aimer extends SwbfoBoneAimer:
 		skeleton.set_bone_pose_rotation(bone, rotated.get_rotation_quaternion())
 
 
+# A held prop in both hands, raised before the eyes and looked at
+# (held_props.ini, Hold = both: the survey tools built as a datapad, bug
+# report 301: "hes supposed to hold one handle with each hand and look at it,
+# not point it like a scanner gun"). Before the Aimer, so its steadied chest,
+# its aim's bend and first person's arms carry both arms, and the prop, as
+# they carry a rifle: each arm reaches by two-bone IK for its handle, the
+# elbow down and out to the side, the hand turned to close round it. The
+# prop (`turn` puts the model in its frame: +X its right, +Y up, +Z its
+# screen) sits with its handles' middle ahead of and under the head's joint,
+# its right to the body's right and its screen turned to the eyes; higher and
+# further out in first person, so it shows in the view's lower half.
+# The right hand holds the prop (Soldier._show_prop: on its hold point,
+# hold_frame's inverse); the left hand's handle is the Aimer's grip, which
+# keeps it there and closes its fingers.
+class FrontHold extends SkeletonModifier3D:
+	# m from the head's joint to the handles' middle (+Y up, +Z ahead), on a
+	# body whose arm is HUMAN_ARM long (ASSUMPTION: by eye, game/tools/pose_props.gd).
+	const AT := Vector3(0.0, -0.30, 0.30)
+	const AT_FIRST_PERSON := Vector3(0.015, -0.195, 0.40)  # (and HOLD_PUSH: 0.38 ahead of the camera, 0.21 under)
+	const HUMAN_ARM := 0.54
+	const INWARD := deg_to_rad(40)  # the forearms' turn in toward the middle
+	const ELBOW := Vector3(0.6, -1.0, -0.3)  # where an elbow points (right arm; +X out to that side)
+	var aimer: Aimer = null
+	var right_grip := Vector3.ZERO  # the handles, in the prop's frame
+	var left_grip := Vector3.ZERO
+	var _head := -1
+	var _arms := [[-1, -1, -1, -1], [-1, -1, -1, -1]]  # right, left: [arm, forearm, wrist, hold]
+	var _scale := 1.0
+
+	func setup(skeleton: Skeleton3D) -> void:
+		_head = skeleton.find_bone("Head")
+		for side in 2:
+			var s := "r" if side == 0 else "l"
+			_arms[side] = [skeleton.find_bone(s + "Arm"), skeleton.find_bone(s + "ForeArm"),
+					skeleton.find_bone(s + "Wrist"), skeleton.find_bone("hold_" + s)]
+		var right: Array = _arms[0]
+		if right[0] >= 0 and right[1] >= 0 and right[2] >= 0:
+			var a := skeleton.get_bone_global_rest(right[0]).origin
+			var b := skeleton.get_bone_global_rest(right[1]).origin
+			var c := skeleton.get_bone_global_rest(right[2]).origin
+			_scale = clampf(((b - a).length() + (c - b).length()) / HUMAN_ARM, 0.5, 2.0)
+
+	# Whether the body has what it takes: a head, both arms and a right hold point.
+	func can_hold() -> bool:
+		return _head >= 0 and not (_arms[0] as Array).slice(0, 4).has(-1) and not (_arms[1] as Array).slice(0, 3).has(-1)
+
+	# Where a hand's hold point goes, in the prop's frame: on its handle, the
+	# fist closed round the prop's up (its +Y: Galaxies' hold points grip
+	# along theirs), the forearm (the hold point's +Z) in toward the middle
+	# and away from the screen; the left the right's mirror image.
+	func hold_frame(left: bool) -> Transform3D:
+		var along := Vector3(-sin(INWARD), 0.0, -cos(INWARD))  # the right forearm, in and away
+		var up := Vector3.UP
+		var right_hold := Transform3D(Basis(up.cross(along), up, along), right_grip)
+		if not left:
+			return right_hold
+		var mirror := Basis.from_scale(Vector3(-1, 1, 1))
+		return Transform3D(mirror * right_hold.basis * mirror, left_grip)
+
+	# The prop's frame in skeleton space.
+	func prop_frame(skeleton: Skeleton3D) -> Transform3D:
+		var head := skeleton.get_bone_global_pose(_head).origin
+		var at := (AT_FIRST_PERSON if aimer != null and aimer.first_person else AT) * _scale
+		var center := head + at
+		# (First person: the Aimer carries the arms up by the eyes' rise, as the camera.)
+		var rise := 0.0 if aimer == null or aimer.first_person else aimer.eye_rise
+		var eyes := head + Vector3(0.0, rise, FIRST_PERSON_FORWARD)
+		var right := Vector3.LEFT  # (the model faces +Z: its right is -X)
+		var face := eyes - center
+		face = (face - right * face.dot(right)).normalized()
+		var basis := Basis(right, face.cross(right), face)
+		return Transform3D(basis, center - basis * ((right_grip + left_grip) * 0.5))
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null or not can_hold():
+			return
+		var prop := prop_frame(skeleton)
+		for side in 2:
+			var elbow := ELBOW * Vector3(-1 if side == 0 else 1, 1, 1)
+			_reach(skeleton, _arms[side], prop * hold_frame(side == 1), elbow)
+
+	# Two-bone IK: the arm's hold point onto `target` (skeleton space), the
+	# elbow swung toward `elbow`. Without a hold point (a left hand of
+	# Battlefront's bodies) the Aimer's palm goes there, the hand as it was.
+	func _reach(skeleton: Skeleton3D, bones: Array, target: Transform3D, elbow: Vector3) -> void:
+		var arm: int = bones[0]
+		var forearm: int = bones[1]
+		var wrist: int = bones[2]
+		var hold: int = bones[3]
+		var wrist_pose := skeleton.get_bone_global_pose(wrist)
+		var goal: Transform3D
+		if hold >= 0:
+			goal = target * (wrist_pose.affine_inverse() * skeleton.get_bone_global_pose(hold)).affine_inverse()
+		else:
+			var palm: Variant = aimer.palm_left if aimer != null else null
+			var offset := wrist_pose.basis * (palm as Vector3) if palm is Vector3 else Vector3.ZERO
+			goal = Transform3D(wrist_pose.basis, target.origin - offset)
+		var a := skeleton.get_bone_global_pose(arm).origin
+		var b := skeleton.get_bone_global_pose(forearm).origin
+		var c := wrist_pose.origin
+		var upper := (b - a).length()
+		var lower := (c - b).length()
+		if upper < 1e-4 or lower < 1e-4:
+			return
+		var to := goal.origin - a
+		var reach := clampf(to.length(), absf(upper - lower) + 1e-3, upper + lower - 1e-3)
+		# The elbow opened or closed to the reach.
+		var normal := (a - b).cross(c - b)
+		if normal.length() < 1e-6:
+			normal = to.cross(elbow)
+		if normal.length() > 1e-6:
+			var wanted := acos(clampf((upper * upper + lower * lower - reach * reach) / (2.0 * upper * lower), -1.0, 1.0))
+			Aimer._rotate_global(skeleton, forearm, Basis(normal.normalized(), wanted - (a - b).angle_to(c - b)))
+		# The arm pointed at it.
+		var toward := to.normalized()
+		var from := (skeleton.get_bone_global_pose(wrist).origin - a).normalized()
+		if from.cross(toward).length() > 1e-6:
+			Aimer._rotate_global(skeleton, arm, Basis(Quaternion(from, toward)))
+		# Turned about that line, the elbow toward `elbow`.
+		var bent := skeleton.get_bone_global_pose(forearm).origin - a
+		bent -= toward * bent.dot(toward)
+		var swing := elbow - toward * elbow.dot(toward)
+		if bent.length() > 1e-4 and swing.length() > 1e-4:
+			Aimer._rotate_global(skeleton, arm, Basis(toward, bent.signed_angle_to(swing, toward)))
+		Aimer._set_global(skeleton, wrist, Transform3D(goal.basis, skeleton.get_bone_global_pose(wrist).origin))
+
+
 func _init(scene: Node3D) -> void:
 	model = scene
 	_player = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -744,9 +879,14 @@ func _init(scene: Node3D) -> void:
 	if skeleton != null:
 		_head = skeleton.find_bone("Head")
 		_hold_offset = hold_offset(skeleton)
+		_front = FrontHold.new()
+		_front.setup(skeleton)
+		_front.active = false
+		skeleton.add_child(_front)  # (before the Aimer: FrontHold)
 		_aimer = Aimer.new()
 		_aimer.setup(skeleton)
 		skeleton.add_child(_aimer)
+		_front.aimer = _aimer
 		_grounder = Grounder.new()
 		_grounder.setup(skeleton)
 		_grounder.aimer = _aimer
@@ -1422,6 +1562,8 @@ func _first_person_motion(state: Dictionary, speed: float, delta: float) -> void
 	_aimer.step = _step
 	# The chest's frame: +Z forward, +Y up, +X the soldier's left.
 	var body_offset := VIEW_OFFSET_BATTLEFRONT if _battlefront_body else Vector3.ZERO
+	if _front != null and _front.active:
+		body_offset += HOLD_PUSH
 	var offset := VIEW_OFFSET + body_offset + Vector3(BOB.x * sin(_bob_phase) * run,
 			BOB.y * sin(2.0 * _bob_phase) * run - DIP_DROP * dip, -KICK_BACK * _kick)
 	var turn := Basis(Vector3.UP, _sway) * Basis(Vector3.RIGHT, -KICK_UP * _kick)
@@ -2221,6 +2363,12 @@ func _apply_stow() -> void:
 func _set_grip() -> void:
 	if _aimer == null:
 		return
+	if _front != null and _front.active:
+		# A prop in both hands (FrontHold): the left hand on its left handle,
+		# closed round it.
+		_aimer.grip = _front.hold_frame(false).affine_inverse() * _front.left_grip
+		_aimer.left_curl = 1.0
+		return
 	if _style != "":
 		_aimer.grip = null  # Galaxies' clips put both hands where they go
 		_aimer.left_curl = 0.0
@@ -2383,7 +2531,8 @@ static func _model_template(full: String) -> Node3D:
 
 
 # The held props (held_props.ini): Id -> {"path", "turn": Basis, "bone", "scanner", "clip"}; a
-# back prop's (Bone) also "worn": true, "offset": Vector3 and "flames": its jets' points.
+# back prop's (Bone) also "worn": true, "offset": Vector3 and "flames": its jets' points; one
+# held in both hands (Hold = both) "both": true and its handles, "right" and "left" (Vector3s).
 static var _props := {}
 
 
@@ -2408,6 +2557,12 @@ static func props() -> Dictionary:
 					current["clip"] = value
 				elif key == "Hand":
 					current["bone"] = "hold_l" if value == "left" else "hold_r"
+				elif key == "Hold":
+					current["both"] = value == "both"
+				elif key in ["Right", "Left"]:
+					var g := value.split_floats(" ", false)
+					if g.size() == 3:
+						current[key.to_lower()] = Vector3(g[0], g[1], g[2])
 				elif key == "Bone":
 					current["bone"] = value
 					current["worn"] = true
@@ -2493,6 +2648,13 @@ func _show_prop(id: String) -> void:
 	if _prop != null:
 		_prop.queue_free()
 		_prop = null
+	_show_prop_model(id)
+	if _front != null:
+		_front.active = _prop != null and _two_handed_prop()
+	_set_grip()
+
+
+func _show_prop_model(id: String) -> void:
 	var info: Dictionary = props().get(id, {})
 	if info.is_empty():
 		return
@@ -2503,6 +2665,20 @@ func _show_prop(id: String) -> void:
 	_prop = template.duplicate() as Node3D
 	hold.add_child(_prop)
 	_prop.transform.basis = info["turn"]
+	# In both hands (FrontHold): the right hand's hold point on its right
+	# handle, the left hand on the other.
+	if _two_handed_prop() and str(info["bone"]) == "hold_r":
+		var turn: Basis = info["turn"]
+		_front.right_grip = turn * (info.get("right", Vector3.ZERO) as Vector3)
+		_front.left_grip = turn * (info.get("left", Vector3.ZERO) as Vector3)
+		_prop.transform = _front.hold_frame(false).affine_inverse() * Transform3D(turn)
+
+
+# Whether the prop shown is one held in both hands, raised and looked at
+# (held_props.ini, Hold = both), on a body that can (FrontHold.can_hold).
+func _two_handed_prop() -> bool:
+	return _prop_id != "" and bool((props().get(_prop_id, {}) as Dictionary).get("both", false)) \
+			and _front != null and _front.can_hold()
 
 
 # The model's own weapon: the mesh on its right hand's hold point.
