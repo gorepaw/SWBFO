@@ -16,7 +16,8 @@ extends SceneTree
 #   (Bf2Effects.pace_fps); a long-lived one on the graphics card (to_gpu);
 # - a worker's task that asks the drawing something, as making a model does,
 #   waited for on the main thread without hanging (WorkerTasks.finish), and
-#   a city battle's capital ships freed while theirs runs.
+#   a city battle's capital ships freed while their loading thread runs
+#   (WorkerTasks.finish_loading).
 # Run:
 #   godot --headless --path game --script res://tests/city_battle_frame_test.gd
 
@@ -317,8 +318,8 @@ func _waits() -> void:
 	_check(int(asked.get("surfaces", 0)) == 1, "a worker's drawing question waited for: %s" % asked)
 	var ships := CapitalShips.new()
 	var loading := {}
-	ships._task = WorkerThreadPool.add_task(func() -> void:
+	ships._task = WorkerTasks.start_loading(func() -> void:
 		OS.delay_msec(30)
-		loading["surfaces"] = RenderingServer.mesh_get_surface_count(rid), false, "test capital ships")
+		loading["surfaces"] = RenderingServer.mesh_get_surface_count(rid))
 	ships = null  # (freed here, its task still running)
 	_check(int(loading.get("surfaces", 0)) == 1, "capital ships freed while loading: their task waited for")

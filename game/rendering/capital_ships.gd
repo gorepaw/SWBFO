@@ -60,7 +60,8 @@ const SINK_SECONDS := 4.0    # the bursts spread over this; then it's hidden
 const SINK_EFFECTS := ["spa_sfx_frigate_exp_1", "spa_sfx_frigate_exp_2", "spa_sfx_frigate_exp_3",
 		"spa_sfx_frigate_exp_4", "spa_sfx_frigate_exp_5"]
 
-# build_async's: the models loading on a worker thread (-1: none), what it
+# build_async's: the models loading on a thread of their own
+# (WorkerTasks.start_loading's id, -1: none), what it
 # fills (prefix -> Bf2Map.load_objects), the ships still to draw from it, one
 # a frame ({holder, prefix, cut, ship}), and the loads of builds cleared
 # before they finished ([task, loaded]), freed once they do.
@@ -179,7 +180,7 @@ func build_async(parent: Node3D, battlefield: Dictionary, path_of: Callable, arr
 		_pending.append({"holder": holder, "prefix": prefix, "cut": cut, "ship": _ships.size() - 1})
 	var loaded := {}
 	_loaded = loaded
-	_task = WorkerThreadPool.add_task(func() -> void: _load(loaded, cuts), false, "capital ships")
+	_task = WorkerTasks.start_loading(func() -> void: _load(loaded, cuts))
 	return _ships.size()
 
 
@@ -192,10 +193,10 @@ static func _load(into: Dictionary, cuts: Dictionary) -> void:
 # the models are in.
 func _draw_pending() -> void:
 	_free_stale(false)
-	if _task < 0 or not WorkerThreadPool.is_task_completed(_task):
+	if _task < 0 or not WorkerTasks.is_loaded(_task):
 		return
 	if _pending.is_empty():
-		WorkerThreadPool.wait_for_task_completion(_task)
+		WorkerTasks.finish_loading(_task)
 		_task = -1
 		_free_loaded(_loaded)
 		_loaded = {}
@@ -224,8 +225,8 @@ static func _free_loaded(loaded: Dictionary) -> void:
 # for them).
 func _free_stale(all: bool) -> void:
 	for stale: Array in _stale.duplicate():
-		if all or WorkerThreadPool.is_task_completed(int(stale[0])):
-			WorkerTasks.finish(int(stale[0]))
+		if all or WorkerTasks.is_loaded(int(stale[0])):
+			WorkerTasks.finish_loading(int(stale[0]))
 			_free_loaded(stale[1])
 			_stale.erase(stale)
 
@@ -252,7 +253,7 @@ func _notification(what: int) -> void:
 		if _task >= 0:
 			_stale.append([_task, _loaded])
 		for stale: Array in _stale:
-			WorkerTasks.finish(int(stale[0]))  # (not waiting outright: that hung, freed while loading)
+			WorkerTasks.finish_loading(int(stale[0]))  # (not waiting outright: that hung, freed while loading)
 			for entry: Dictionary in (stale[1] as Dictionary).values():
 				Bf2Map.free_models(entry)
 		_stale.clear()

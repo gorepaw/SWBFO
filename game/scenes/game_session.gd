@@ -329,8 +329,8 @@ var _room_wait := 0.0
 var _ship_lights := ShipLights.new()  # (looked at with the rooms)
 var _people := {}
 var _people_colors := {}
-var _people_loading := {}  # look -> [task id, {model, colors}]: its model loading (_person_loaded)
-var _bodies_loading := {}  # remote id -> [task id, {scene}, model file]: its body loading (_body_loaded)
+var _people_loading := {}  # look -> [WorkerTasks.start_loading id, {model, colors}]: its model loading (_person_loaded)
+var _bodies_loading := {}  # remote id -> [WorkerTasks.start_loading id, {scene}, model file]: its body loading (_body_loaded)
 var _shot_delay := 0
 var _loading_screen: LoadingScreen
 var _first_load_wait := 0.0          # s waited for the first spawn under the loading screen
@@ -3114,8 +3114,8 @@ func _update_remotes(own_team: int) -> void:
 	# (Bodies loading for those gone: dropped once they're in.)
 	for id: int in _bodies_loading.keys():
 		var pending: Array = _bodies_loading[id]
-		if not seen.has(id) and WorkerThreadPool.is_task_completed(int(pending[0])):
-			WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+		if not seen.has(id) and WorkerTasks.is_loaded(int(pending[0])):
+			WorkerTasks.finish_loading(int(pending[0]))
 			_bodies_loading.erase(id)
 			var scene: Variant = (pending[1] as Dictionary).get("scene")
 			if scene != null and is_instance_valid(scene):
@@ -3123,16 +3123,18 @@ func _update_remotes(own_team: int) -> void:
 
 
 # Remote `id`'s body (PlayerAppearance.load_scene of the model file it's
-# drawn with, `remote` its state), loaded on a worker thread, BODY_LOADS at
-# once (bug report 99: loaded on the spot, each held the game some hundreds of
-# ms, a city battle's soldiers coming into range): null till it's in, then the
-# scene, once; false if it wouldn't load (load_character tries itself).
+# drawn with, `remote` its state), loaded on a thread of its own
+# (WorkerTasks.start_loading: on a pool task each leaked ~6 objects for good),
+# BODY_LOADS at once (bug report 99: loaded on the spot, each held the game
+# some hundreds of ms, a city battle's soldiers coming into range): null till
+# it's in, then the scene, once; false if it wouldn't load (load_character
+# tries itself).
 func _body_loaded(id: int, remote: Dictionary) -> Variant:
 	var pending: Variant = _bodies_loading.get(id)
 	if pending != null:
-		if not WorkerThreadPool.is_task_completed(int(pending[0])):
+		if not WorkerTasks.is_loaded(int(pending[0])):
 			return null
-		WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+		WorkerTasks.finish_loading(int(pending[0]))
 		_bodies_loading.erase(id)
 		var scene: Variant = (pending[1] as Dictionary).get("scene")
 		if str(pending[2]) == _body_path(remote):
@@ -3143,7 +3145,7 @@ func _body_loaded(id: int, remote: Dictionary) -> Variant:
 		return null
 	var path := _body_path(remote)
 	var holder := {}
-	var task := WorkerThreadPool.add_task(func() -> void: holder["scene"] = PlayerAppearance.load_scene(path), false, "body")
+	var task := WorkerTasks.start_loading(func() -> void: holder["scene"] = PlayerAppearance.load_scene(path))
 	_bodies_loading[id] = [task, holder, path]
 	return null
 
@@ -4124,13 +4126,14 @@ static func _clip_lies(model: Node3D, player: AnimationPlayer, clip: String) -> 
 
 # Whether look `look`'s model is in _people (bug report 99: loaded on the
 # spot, each new look held the frame some tens of ms, flying over a city
-# battle's people): loaded on a worker thread, one look at a time, and
+# battle's people): loaded on a thread of its own (WorkerTasks.start_loading:
+# on a pool task each leaked objects for good), one look at a time, and
 # false till it's in.
 func _person_loaded(look: int) -> bool:
 	for other: int in _people_loading.keys():
 		var pending: Array = _people_loading[other]
-		if WorkerThreadPool.is_task_completed(int(pending[0])):
-			WorkerThreadPool.wait_for_task_completion(int(pending[0]))
+		if WorkerTasks.is_loaded(int(pending[0])):
+			WorkerTasks.finish_loading(int(pending[0]))
 			_people_loading.erase(other)
 			var loaded: Dictionary = pending[1]
 			_people[other] = loaded.get("model")
@@ -4147,7 +4150,7 @@ func _person_loaded(look: int) -> bool:
 	var holder := {}
 	var name := looks[look - 1]
 	var bake := _people_bake if _people_bake != "" else _start_bake
-	var task := WorkerThreadPool.add_task(func() -> void: holder.merge(_load_person_file(name, bake)), false, "person")
+	var task := WorkerTasks.start_loading(func() -> void: holder.merge(_load_person_file(name, bake)))
 	_people_loading[look] = [task, holder]
 	return false
 
@@ -4156,13 +4159,13 @@ func _person_loaded(look: int) -> bool:
 # dropped (the server or the planet changed: they're the last one's).
 func _drop_people_loading() -> void:
 	for pending: Array in _people_loading.values():
-		WorkerTasks.finish(int(pending[0]))
+		WorkerTasks.finish_loading(int(pending[0]))
 		var model: Variant = (pending[1] as Dictionary).get("model")
 		if model != null and is_instance_valid(model):
 			(model as Node).free()
 	_people_loading.clear()
 	for pending: Array in _bodies_loading.values():
-		WorkerTasks.finish(int(pending[0]))
+		WorkerTasks.finish_loading(int(pending[0]))
 		var scene: Variant = (pending[1] as Dictionary).get("scene")
 		if scene != null and is_instance_valid(scene):
 			(scene as Node).free()
