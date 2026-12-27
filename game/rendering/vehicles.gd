@@ -77,6 +77,10 @@ const LAID := &"laid"  # an entry's: its effects and engine worked out once
 # AnimationName bank's), as bf2tool export-vehicle names it, or by its hash
 # (as exports before it knew the name have it).
 const TAKEOFF_CLIPS: Array[String] = ["takeoff", "2e85b141"]
+# An effect on a flyer is held to the bone of its model's surface nearest it
+# within this many m (_holder): Battlefront's engines' glow sits 0.15-0.55 m
+# behind its nozzles.
+const ANCHOR_REACH := 1.5
 const _NONE: Array = []
 
 var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_battlefield)
@@ -96,6 +100,7 @@ var _dying: Array = []       # fallen, falling: {node, class, age, until, landed
 var _frame := 0             # update()s so far (FAR_STRIDE's stagger)
 var _wrecks: Array = []      # turrets' wrecks left standing: Node3D
 var _wreck_templates := {}   # file -> Node3D (null: it failed)
+var _anchor_bones := {}      # "<class>|<point>" -> the bone an effect there rides on, "<class>" -> its surface (_anchor_bone)
 var _clock := 0.0
 var _view := Vector3.ZERO     # the camera's place this frame (contrails' reach)
 var _view_known := false
@@ -138,6 +143,7 @@ func clear() -> void:
 		if template != null and is_instance_valid(template):
 			(template as Node).free()
 	_wreck_templates.clear()
+	_anchor_bones.clear()
 
 
 # A summoned ship (docs/SHIPS.md) is drawn, seated and viewed as the class
@@ -394,7 +400,7 @@ func _update_effects(entry: Dictionary, v: Dictionary) -> void:
 	for i in list.size():
 		var e: Dictionary = list[i]
 		_run(node, running, "damage%d" % i, str(e["effect"]), e["at"],
-				bool(v["alive"]) and percent <= float(e["start"]) and percent > float(e["stop"]))
+				bool(v["alive"]) and percent <= float(e["start"]) and percent > float(e["stop"]), entry)
 	var wake := str(c.get("wake_effect", ""))
 	if wake != "":
 		var moving := (v["velocity"] as Vector3).length() > 3.0 and bool(v["alive"])
@@ -422,7 +428,7 @@ func _update_effects(entry: Dictionary, v: Dictionary) -> void:
 			var th: Dictionary = thrusts[i]
 			var key := "thrust%d" % i
 			if lit and not running.has(key):
-				running[key] = _thrust_node(node, str(th["effect"]), th["at"])
+				running[key] = _thrust_node(entry, str(th["effect"]), th["at"])
 			elif not lit and running.has(key):
 				var old: Node3D = running[key]
 				running.erase(key)
@@ -454,7 +460,7 @@ func _update_contrails(entry: Dictionary, node: Node3D, running: Dictionary, c: 
 		var key: String = CONTRAIL_KEYS[i]
 		var least := float(e.get("min_speed", 0.0))
 		var on := flying and near and fraction >= least
-		_run(node, running, key, str(e["effect"]), e["at"], on)
+		_run(node, running, key, str(e["effect"]), e["at"], on, entry)
 		if on and running.has(key) and is_instance_valid(running[key]):
 			var t := clampf((fraction - least) / maxf(0.01, 1.0 - least), 0.0, 1.0)
 			var size := lerpf(float(e.get("min_scale", 1.0)), float(e.get("max_scale", 1.0)), t)
@@ -463,17 +469,156 @@ func _update_contrails(entry: Dictionary, node: Node3D, running: Dictionary, c: 
 
 # An engine's glow: its effect held to the engine (its particles go with
 # the ship, not left behind it at speed), streaming back out of it.
-func _thrust_node(node: Node3D, effect: String, at: Vector3) -> Node3D:
-	var holder := Node3D.new()
-	holder.position = at
-	holder.rotation = Vector3(-PI * 0.5, 0, 0)  # its effect's up: back, out of the engine (models face +z)
-	node.add_child(holder)
+func _thrust_node(entry: Dictionary, effect: String, at: Vector3) -> Node3D:
+	# Its effect's up: back, out of the engine (models face +z).
+	var holder := _holder(entry, Transform3D(Basis.from_euler(Vector3(-PI * 0.5, 0, 0)), at))
 	var glow: Node3D = _effects.attach_trail(holder, effect)
 	if glow != null:
 		for p: Node in glow.get_children():
 			if p is CPUParticles3D:
 				(p as CPUParticles3D).local_coords = true
 	return holder
+
+
+# A holder for an effect at `place` (in its model's space as the model
+# rests: Battlefront's hardpoints, as export-vehicle writes them), on
+# `entry`'s vehicle. On a flyer whose takeoff clip moves its parts (bug
+# report 316), it's held to the part it's on: the bone the model's surface
+# nearest it is skinned to (_anchor_bone), through a BoneAttachment3D, so it
+# goes where that part is drawn: the X-wing's engines and wingtips on its
+# S-foils, opened 15 degrees in flight (its contrails were a metre off its
+# wingtips), the Belbullab-22's engines set down with its body landed. Any
+# other: under the vehicle's node, as before.
+func _holder(entry: Dictionary, place: Transform3D) -> Node3D:
+	var node: Node3D = entry["node"]
+	var holder := Node3D.new()
+	holder.transform = place
+	var bone_name := ""
+	if str(entry.get("takeoff_clip", "")) != "":
+		bone_name = _anchor_bone(entry, place.origin)
+	var skeleton: Skeleton3D = null
+	if bone_name != "":
+		var skeletons: Array = node.find_children("*", "Skeleton3D", true, false)
+		if not skeletons.is_empty():
+			skeleton = skeletons[0]
+	var bone: int = skeleton.find_bone(bone_name) if skeleton != null else -1
+	if bone < 0:
+		node.add_child(holder)
+		return holder
+	var attachments: Dictionary = entry.get("attachments", {})
+	var attachment: BoneAttachment3D = null
+	var made: Variant = attachments.get(bone, null)
+	if is_instance_valid(made):
+		attachment = made
+	if attachment == null:
+		attachment = BoneAttachment3D.new()
+		attachment.bone_name = bone_name
+		skeleton.add_child(attachment)
+		attachment.transform = skeleton.get_bone_global_pose(bone)  # (where it is till the skeleton next updates)
+		attachments[bone] = attachment
+		entry["attachments"] = attachments
+	# Where `place` is in the bone's own space, the model at rest: the
+	# attachment carries it as the bone moves.
+	holder.transform = skeleton.get_bone_global_rest(bone).affine_inverse() \
+			* space_of(node, skeleton).affine_inverse() * place
+	attachment.add_child(holder)
+	return holder
+
+
+# `child`'s transform in `ancestor`'s space (identity if it isn't under it).
+static func space_of(ancestor: Node, child: Node) -> Transform3D:
+	var out := Transform3D.IDENTITY
+	var at := child
+	while at != null and at != ancestor:
+		if at is Node3D:
+			out = (at as Node3D).transform * out
+		at = at.get_parent()
+	return out if at == ancestor else Transform3D.IDENTITY
+
+
+# The bone an effect at `at` (its model's space, at rest) rides on, for
+# `entry`'s class: found once per class and point (nearest_bone), its model's
+# surface read once per class (rest_surface), "" for none.
+func _anchor_bone(entry: Dictionary, at: Vector3) -> String:
+	var key := "%d|%s" % [int(entry["class"]), str(at)]
+	if not _anchor_bones.has(key):
+		var surface_key := "%d" % int(entry["class"])
+		if not _anchor_bones.has(surface_key):
+			_anchor_bones[surface_key] = rest_surface(entry["node"])
+		_anchor_bones[key] = nearest_bone(_anchor_bones[surface_key], at)
+	return str(_anchor_bones[key])
+
+
+# `node`'s skinned model's surface as it rests, in `node`'s space: each
+# vertex's place and the bone it's skinned to most, by name ({points:
+# PackedVector3Array, bones: PackedStringArray}; empty with no skinned mesh).
+# (Battlefront's models are one skinned mesh, each part's surface on its
+# part's bone alone.)
+static func rest_surface(node: Node3D) -> Dictionary:
+	var out := {"points": PackedVector3Array(), "bones": PackedStringArray()}
+	var out_points: PackedVector3Array = out["points"]
+	var out_bones: PackedStringArray = out["bones"]
+	for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or mi.skin == null:
+			continue
+		var skeleton: Skeleton3D = null
+		if not mi.skeleton.is_empty():
+			skeleton = mi.get_node_or_null(mi.skeleton) as Skeleton3D
+		if skeleton == null:
+			skeleton = mi.get_parent() as Skeleton3D
+		if skeleton == null:
+			continue
+		var skin := mi.skin
+		var to_node := space_of(node, skeleton)
+		# Each bind's bone and where it puts a vertex at rest (rest * bind *
+		# vertex, in the skeleton's space), into `node`'s.
+		var bind_names := PackedStringArray()
+		var bind_rests: Array[Transform3D] = []
+		for b in skin.get_bind_count():
+			var bone := skin.get_bind_bone(b)
+			if bone < 0:
+				bone = skeleton.find_bone(String(skin.get_bind_name(b)))
+			bind_names.append(skeleton.get_bone_name(bone) if bone >= 0 else "")
+			bind_rests.append(to_node * skeleton.get_bone_global_rest(bone) * skin.get_bind_pose(b) if bone >= 0
+					else Transform3D.IDENTITY)
+		for s in mi.mesh.get_surface_count():
+			var arrays := mi.mesh.surface_get_arrays(s)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			if arrays[Mesh.ARRAY_BONES] == null or arrays[Mesh.ARRAY_WEIGHTS] == null or points.is_empty():
+				continue
+			var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			var per := bones.size() / points.size()
+			if per < 1 or weights.size() != bones.size():
+				continue
+			for i in points.size():
+				var most := i * per
+				for k in range(i * per + 1, i * per + per):
+					if weights[k] > weights[most]:
+						most = k
+				var bind := bones[most]
+				if bind < 0 or bind >= bind_names.size() or bind_names[bind] == "":
+					continue
+				out_points.append(bind_rests[bind] * points[i])
+				out_bones.append(bind_names[bind])
+	out["points"] = out_points
+	out["bones"] = out_bones
+	return out
+
+
+# The bone of `surface` (rest_surface's) nearest `at`, by name: "" if none of
+# it is within ANCHOR_REACH m.
+static func nearest_bone(surface: Dictionary, at: Vector3) -> String:
+	var points: PackedVector3Array = surface.get("points", PackedVector3Array())
+	var bones: PackedStringArray = surface.get("bones", PackedStringArray())
+	var best := ANCHOR_REACH * ANCHOR_REACH
+	var found := ""
+	for i in mini(points.size(), bones.size()):
+		var d := points[i].distance_squared_to(at)
+		if d < best:
+			best = d
+			found = bones[i]
+	return found
 
 
 # Its engine: on while it's driven (rising over TurnOnTime), off once it's
@@ -619,12 +764,18 @@ func _footfall(entry: Dictionary) -> void:
 
 
 # An effect trailing from a point on the vehicle while `on`; off, it fades
-# out where it was.
-func _run(node: Node3D, running: Dictionary, key: String, effect: String, at: Vector3, on: bool) -> void:
+# out where it was. With its `entry`, held to the part of its model it's on
+# (_holder); without, to the vehicle (its wake: the ground under it).
+func _run(node: Node3D, running: Dictionary, key: String, effect: String, at: Vector3, on: bool,
+		entry: Dictionary = {}) -> void:
 	if on and not running.has(key):
-		var holder := Node3D.new()
-		holder.position = at
-		node.add_child(holder)
+		var holder: Node3D
+		if entry.is_empty():
+			holder = Node3D.new()
+			holder.position = at
+			node.add_child(holder)
+		else:
+			holder = _holder(entry, Transform3D(Basis.IDENTITY, at))
 		var trail: Node3D = _effects.attach_trail(holder, effect)
 		running[key] = trail if trail != null else holder
 	elif not on and running.has(key):
@@ -863,6 +1014,7 @@ func _takeoff_pose(entry: Dictionary, v: Dictionary, delta: float) -> void:
 		entry["takeoff_clip"] = found
 		if found != "":
 			player.get_animation(found).loop_mode = Animation.LOOP_NONE  # (held at its last frame)
+			hold_root(player.get_animation(found), entry["node"])
 	var clip := str(entry["takeoff_clip"])
 	if clip == "":
 		return
@@ -876,6 +1028,39 @@ func _takeoff_pose(entry: Dictionary, v: Dictionary, delta: float) -> void:
 	if player.assigned_animation != clip:
 		player.assigned_animation = clip
 	player.seek(at, true)
+
+
+# Bug report 316: the X-wing's and Y-wing's takeoff clips lift the whole
+# model (dummyroot, Battlefront's whole-model bone) by its landed height in
+# every frame, 1.792 m and 1.330 m: Battlefront's origin for them is on the
+# ground under their gear. Ours is the model's own as it rests (the server
+# sets a landed one down on its lowest point, the X-wing's 1.784 m under it),
+# and everything placed on it is in that space: its engines' glow, its
+# contrails and smoke, its guns, its box. Since the clip has played (bug
+# report 262) the drawn ship hung that far above all of them: parked in a
+# hangar it floated over the deck, its engines' glow under its nozzles. The
+# clip's moves of dummyroot are held where it rests (the server places the
+# ship); its parts' moves play as before. Returns the tracks held.
+static func hold_root(anim: Animation, node: Node3D) -> int:
+	if anim == null or node == null:
+		return 0
+	var skeletons := node.find_children("*", "Skeleton3D", true, false)
+	if skeletons.is_empty():
+		return 0
+	var skeleton: Skeleton3D = skeletons[0]
+	var held := 0
+	for t in anim.get_track_count():
+		var path := anim.track_get_path(t)
+		if anim.track_get_type(t) != Animation.TYPE_POSITION_3D or path.get_subname_count() == 0:
+			continue
+		var bone := skeleton.find_bone(str(path.get_subname(0)))
+		if bone < 0 or skeleton.get_bone_name(bone).to_lower() != "dummyroot":
+			continue
+		var rest := skeleton.get_bone_rest(bone).origin
+		for k in anim.track_get_key_count(t):
+			anim.track_set_key_value(t, k, rest)
+		held += 1
+	return held
 
 
 # The takeoff clip `player` holds (TAKEOFF_CLIPS), or "" for none.
