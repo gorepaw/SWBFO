@@ -358,6 +358,8 @@ void QuestBook::load(const std::filesystem::path& path) {
                     for (std::string& name : split_list(value)) def.pieces_from.push_back(std::move(name));
                 } else if (same_ci(key, "Excludes")) {
                     for (std::string& id : split_list(value)) def.excludes.push_back(std::move(id));
+                } else if (same_ci(key, "Unless")) {
+                    for (std::string& id : split_list(value)) def.unless.push_back(std::move(id));
                 } else if (same_ci(key, "Next")) {
                     for (std::string& id : split_list(value)) def.next.push_back(std::move(id));
                 } else if (same_ci(key, "CallsAt") && same_ci(trim(value).substr(0, 4), "any ")) {
@@ -739,7 +741,18 @@ const std::map<std::string, QuestBook::Rehand, std::less<>>& QuestBook::rehands(
             const QuestDef& def = quests_[it->second];
             if (!def.giver.empty() || !def.collection.empty() || def.steps.empty()) continue;
             std::string by;
-            if (def.steps[0].kind == QuestStepKind::talk_to) by = def.steps[0].npc;
+            // A breadcrumb (one talk, to whoever offers the next quest) is
+            // offered again by the one the quest before was turned in to,
+            // when they're on its planet: the one it sends the player to
+            // offers the next quest itself (Darklighter Cache's guard, admin
+            // report 296).
+            const QuestStep& last = before.steps.empty() ? def.steps[0] : before.steps.back();
+            if (def.steps.size() == 1 && def.steps[0].kind == QuestStepKind::talk_to && !before.steps.empty() &&
+                (last.kind == QuestStepKind::talk_to || last.kind == QuestStepKind::deliver) &&
+                before.planet == def.planet && (last.planet.empty() || last.planet == def.planet)) {
+                by = last.npc;
+            }
+            if (by.empty() && def.steps[0].kind == QuestStepKind::talk_to) by = def.steps[0].npc;
             for (auto step = before.steps.rbegin(); by.empty() && step != before.steps.rend(); ++step) {
                 if (step->kind == QuestStepKind::talk_to || step->kind == QuestStepKind::deliver) by = step->npc;
             }
@@ -778,17 +791,31 @@ bool QuestBook::on_legacy(std::string_view id) const {
         for (const QuestDef& def : quests_) {
             if (def.line == "legacy") legacy_path_.insert(def.id);
         }
+        // A breadcrumb to it: a talk to the Giver of a quest on it, after
+        // what that quest needs (the Meatlump hideout's to its King).
+        const auto leads_on = [&](const QuestDef& def) {
+            if (def.steps.empty() || !def.giver.empty() || def.prerequisites.empty() ||
+                def.steps.back().kind != QuestStepKind::talk_to) {
+                return false;
+            }
+            return std::any_of(quests_.begin(), quests_.end(), [&](const QuestDef& to) {
+                return legacy_path_.contains(to.id) && same_ci(to.giver, def.steps.back().npc) &&
+                       std::any_of(def.prerequisites.begin(), def.prerequisites.end(), [&](const std::string& id) {
+                           return std::find(to.prerequisites.begin(), to.prerequisites.end(), id) !=
+                                  to.prerequisites.end();
+                       });
+            });
+        };
         // And whatever hands on to it, a few links back.
         for (bool grew = true; grew;) {
             grew = false;
             for (const QuestDef& def : quests_) {
                 if (legacy_path_.contains(def.id)) continue;
-                for (const std::string& next : def.next) {
-                    if (legacy_path_.contains(next)) {
-                        legacy_path_.insert(def.id);
-                        grew = true;
-                        break;
-                    }
+                const bool hands_on = std::any_of(def.next.begin(), def.next.end(),
+                                                  [&](const std::string& next) { return legacy_path_.contains(next); });
+                if (hands_on || leads_on(def)) {
+                    legacy_path_.insert(def.id);
+                    grew = true;
                 }
             }
         }
@@ -806,9 +833,18 @@ std::vector<const QuestDef*> QuestBook::missed_hand_offs(const std::vector<Quest
         const QuestDef* def = find(p.id);
         if (def == nullptr || def->next.empty()) continue;
         // Its hand-off happened if any of its Next quests was taken (done,
-        // underway, or the other side's): those are the player's business.
+        // underway, or the other side's), or a quest after it was (one
+        // requiring it: the next quest, taken from its giver without the
+        // breadcrumb): those are the player's business.
         if (std::any_of(def->next.begin(), def->next.end(),
                         [&](const std::string& id) { return find_progress(journal, id) != nullptr; })) {
+            continue;
+        }
+        if (std::any_of(journal.begin(), journal.end(), [&](const QuestProgress& q) {
+                const QuestDef* after = q.id.starts_with("mission:") ? nullptr : find(q.id);
+                return after != nullptr && std::find(after->prerequisites.begin(), after->prerequisites.end(),
+                                                     def->id) != after->prerequisites.end();
+            })) {
             continue;
         }
         for (const std::string& id : def->next) {
@@ -1036,7 +1072,7 @@ bool QuestBook::ruled_out(const QuestDef& def, const std::vector<QuestProgress>&
     };
     for (const QuestProgress& p : journal) {
         if (p.id == def.id) continue;
-        if (names(def.excludes, p.id)) return true;
+        if (names(def.excludes, p.id) || names(def.unless, p.id)) return true;
         const QuestDef* other = p.id.starts_with("mission:") ? nullptr : find(p.id);
         if (other != nullptr && names(other->excludes, def.id)) return true;
     }

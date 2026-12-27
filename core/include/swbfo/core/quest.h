@@ -266,6 +266,11 @@ struct QuestDef {
     // Quests it rules out, and that rule it out (both ways): once one of them
     // is taken or done, this one isn't offered (a choice between branches).
     std::vector<std::string> excludes;
+    // Quests that rule it out one way (Unless): once one of them is taken or
+    // done, this one isn't offered, but it rules none of them out (Squill
+    // Diving's breadcrumb to the palace gate, not for one who's started
+    // Jabba's Theme Park already).
+    std::vector<std::string> unless;
     // Quests completing this one starts by itself (no giver needed).
     std::vector<std::string> next;
     // Given to every new character when it's made (NewCharacter = yes: the
@@ -520,15 +525,19 @@ public:
     // Next) once its hand-off was missed: dropped, or the journal was full
     // when the quest before it was done. The person its first step sends the
     // player to (Lar's Homestead's Zef Ando), else the one the quest before
-    // it ends with; "" for any other quest.
+    // it ends with; "" for any other quest. A breadcrumb (its one step a
+    // talk) is offered again by the one the quest before was turned in to,
+    // on the same planet (Darklighter Cache's guard, for Find Jem Lavar).
     const std::string& regiver(std::string_view id) const;
-    // Whether a quest is on the Legacy's path: a Legacy quest, or one whose
-    // Next leads on to one (the Meatlump Themepark's hideout, before part 18).
+    // Whether a quest is on the Legacy's path: a Legacy quest, one whose Next
+    // leads on to one, or a breadcrumb to one's Giver (the Meatlump
+    // Themepark's First Time and its breadcrumb to the King, before part 18).
     bool on_legacy(std::string_view id) const;
     // Hand-offs on the Legacy's path this journal missed (admin report 296):
-    // for each finished quest on it none of whose Next quests was ever taken
-    // (a Next added since, one held back for combat level `level`, a journal
-    // that was full), those that can be accepted now. The game server starts
+    // for each finished quest on it none of whose Next quests was ever taken,
+    // nor any quest that requires it (a Next added since, one held back for
+    // combat level `level`, a journal that was full), those that can be
+    // accepted now: the breadcrumbs to whoever offers the next quest. The game server starts
     // them when a character joins and when they go up a level, so the chain
     // never stops with nothing next. Each at most once, in journal order.
     std::vector<const QuestDef*> missed_hand_offs(const std::vector<QuestProgress>& journal,

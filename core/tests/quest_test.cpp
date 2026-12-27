@@ -534,6 +534,10 @@ void test_tatooine_quests() {
                                         {"legacy_2_darklighter_cache", 4, 0, true}};
     const auto jem = hub.quests.offered_by("Jem Lavar", rebel);
     CHECK(jem.size() == 1 && jem[0]->id == "legacy_2_rebel_spy");
+    // The breadcrumb to him, the cache's Next, missed or dropped: the guard
+    // the cache was turned in to offers it again, for the side met.
+    const auto guard = hub.quests.offered_by("Darklighter Guard", rebel);
+    CHECK(guard.size() == 1 && guard[0]->id == "legacy_2_find_jem_lavar_rebel");
     // Watto's errands, one after another; the last part lies deep in the Squill cave.
     const char* errands[] = {"legacy_2_go_see_watto", "legacy_2_wattos_bargain", "legacy_2_body_building",
                              "legacy_2_leg_work", "legacy_2_pod_retrieval", "legacy_2_repo_man",
@@ -2372,10 +2376,17 @@ void test_chain_regivers() {
            "[quest]\nId = homestead\nTitle = Homestead\n"
            "[step]\nKind = talk_to\nNpc = Zef\n[step]\nKind = kill\nTarget = droid\nCount = 2\n"
            "[quest]\nId = tracks\nTitle = Tracks\n"
-           "[step]\nKind = kill\nTarget = tusken\nCount = 3\n";
+           "[step]\nKind = kill\nTarget = tusken\nCount = 3\n"
+           // A breadcrumb (one talk) to whoever gives the next quest: offered
+           // again by the one the quest before was turned in to.
+           "[quest]\nId = cache\nTitle = Cache\nGiver = Guard\nNext = crumb\n"
+           "[step]\nKind = talk_to\nNpc = Guard\n"
+           "[quest]\nId = crumb\nTitle = Find Jem\n"
+           "[step]\nKind = talk_to\nNpc = Jem\n";
     QuestBook book;
     book.load(dir / "q.ini");
     CHECK(book.regiver("homestead") == "Zef" && book.regiver("tracks") == "Cuan" && book.regiver("station").empty());
+    CHECK(book.regiver("crumb") == "Guard");
     const auto givers = book.givers();
     CHECK(std::find(givers.begin(), givers.end(), "Zef") != givers.end());
     const auto ids = [&](std::string_view who, const std::vector<QuestProgress>& journal) {
@@ -2405,10 +2416,13 @@ void test_chain_regivers() {
 
 // The Legacy, the shipped quests, has no gaps (admin report 296: Darklighter
 // Cache's turn-in offered nothing next): walked as a player would, from its
-// first lead to its last quest, every turn-in starts the next quest (Next)
-// or the one turned in to offers it, for either side and each branch of a
-// choice. (Levels aside: a Next held back for combat level is taken when
-// they're there, GameServer::resume_hand_offs.)
+// first lead to its last quest, every turn-in starts the next quest (Next),
+// or a breadcrumb (Next) to the one who offers it, or is to the one who
+// offers it, for either side and each branch of a choice. A Next never
+// starts a quest someone else gives (the owner, after report 296: "i dont
+// want it to start the next quest for you i want it to give you a
+// breadcrumb"). (Levels aside: a Next held back for combat level is taken
+// when they're there, GameServer::resume_hand_offs.)
 QuestBook shipped_legacy_book() {
     const auto root = repo_root();
     QuestBook book;  // (no planet: every quest's givers are here)
@@ -2424,6 +2438,20 @@ void test_legacy_no_gaps() {
     const char* last = "legacy_18_bounty_by_proxy";
     CHECK(book.find(first) != nullptr && book.find(last) != nullptr);
     if (book.find(first) == nullptr || book.find(last) == nullptr) return;
+    // Next starts a quest with a Giver only from that Giver (Trehla's Speeder,
+    // Pooja's mainframe): anyone else's, a breadcrumb goes to.
+    for (const QuestDef& def : book.quests()) {
+        if (!book.on_legacy(def.id) || def.steps.empty()) continue;
+        const QuestStep& end = def.steps.back();
+        const std::string by = end.kind == QuestStepKind::talk_to || end.kind == QuestStepKind::deliver ? end.npc : "";
+        for (const std::string& id : def.next) {
+            const QuestDef* next = book.find(id);
+            if (next == nullptr || next->giver.empty() || next->giver == by) continue;
+            std::fprintf(stderr, "  %s's Next starts %s, which %s gives: a breadcrumb to them instead\n",
+                         def.id.c_str(), id.c_str(), next->giver.c_str());
+            CHECK(false);
+        }
+    }
     std::set<std::string> reached;
     for (const char* side : {"rebel", "imperial"}) {
         const std::string sided = std::string("legacy_1_starting_the_search_") + side;
@@ -2513,7 +2541,8 @@ void test_missed_hand_offs() {
         return out;
     };
     CHECK(book.on_legacy("legacy_2_darklighter_cache") && book.on_legacy("jabba_1_reelo_baruk"));
-    CHECK(book.on_legacy("ml_first_time") && book.on_legacy("ml_meet_the_meatlumps"));  // (on to part 18)
+    CHECK(book.on_legacy("ml_first_time") && book.on_legacy("ml_find_the_king") &&
+          book.on_legacy("ml_meet_the_meatlumps"));  // (on to part 18)
     CHECK(!book.on_legacy("ml_hideout_1") && !book.on_legacy("ml_map_maker_lunch"));
     // The reporter's journal, as saved: the Imperial side, the cache done.
     std::vector<QuestProgress> imperial = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
@@ -2523,31 +2552,53 @@ void test_missed_hand_offs() {
                                            {"legacy_2_jawa_tracks", 5, 0, true},
                                            {"legacy_2_valarian_haul", 1, 0, true},
                                            {"legacy_2_darklighter_cache", 4, 0, true}};
-    CHECK(ids(imperial) == std::vector<std::string>{"legacy_2_agent_of_the_empire"});
-    CHECK(ids(imperial, 20) == std::vector<std::string>{"legacy_2_agent_of_the_empire"});
+    // The breadcrumb to Jem Lavar, for their side (he offers the quest).
+    CHECK(ids(imperial) == std::vector<std::string>{"legacy_2_find_jem_lavar_imperial"});
+    CHECK(ids(imperial, 20) == std::vector<std::string>{"legacy_2_find_jem_lavar_imperial"});
     CHECK(ids(imperial, 5).empty());  // too far below it: when they're level 6
-    CHECK(ids(imperial, 6) == std::vector<std::string>{"legacy_2_agent_of_the_empire"});
+    CHECK(ids(imperial, 6) == std::vector<std::string>{"legacy_2_find_jem_lavar_imperial"});
     std::vector<QuestProgress> rebel = imperial;
     rebel[0].id = "legacy_1_starting_the_search_rebel";
-    CHECK(ids(rebel) == std::vector<std::string>{"legacy_2_rebel_spy"});
-    // Taken (underway or done): nothing missed.
+    CHECK(ids(rebel) == std::vector<std::string>{"legacy_2_find_jem_lavar_rebel"});
+    // The breadcrumb taken, or the quest after it (from Jem, without it): nothing missed.
+    std::vector<QuestProgress> crumb = imperial;
+    crumb.push_back({"legacy_2_find_jem_lavar_imperial", 1, 0, true});
+    CHECK(ids(crumb).empty());
     imperial.push_back({"legacy_2_agent_of_the_empire", 0, 0, false});
     CHECK(ids(imperial).empty());
     imperial.back().done = true;
     imperial.push_back({"legacy_2_go_see_watto", 1, 0, true});
     CHECK(ids(imperial).empty());  // (Watto offers the next himself)
+    // Through the breadcrumb: Jem offers his quest for the side, and only it.
+    {
+        std::vector<QuestProgress> j = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
+                                        {"legacy_2_darklighter_cache", 4, 0, true}};
+        book.accept(j, *book.find("legacy_2_find_jem_lavar_imperial"));
+        CHECK(book.offered_by("Jem Lavar", j).size() == 1);  // (he gives his quest to anyone after the cache)
+        const QuestEffects met = book.on_talk(j, "Jem Lavar", {});
+        CHECK(met.completed == std::vector<std::string>{"legacy_2_find_jem_lavar_imperial"});
+        const auto offers = book.offered_by("Jem Lavar", j);
+        CHECK(offers.size() == 1 && offers[0]->id == "legacy_2_agent_of_the_empire");
+        CHECK(std::none_of(j.begin(), j.end(), [](const QuestProgress& q) {
+            return q.id == "legacy_2_agent_of_the_empire";  // offered, not taken for them
+        }));
+    }
     // Squill Diving done before it handed on: the Theme Park's first part,
     // or Tracking the Head once Jabba's park is done.
     std::vector<QuestProgress> diver = {{"legacy_2_squill_diving", 2, 0, true}};
-    CHECK(ids(diver) == std::vector<std::string>{"jabba_1_reelo_baruk"});
+    CHECK(ids(diver) == std::vector<std::string>{"legacy_2_the_palace_gate"});
+    // (In Jabba's Theme Park already: its parts lead to Jabba, who offers Tracking the Head.)
+    std::vector<QuestProgress> in_park = {{"legacy_2_squill_diving", 2, 0, true},
+                                          {"jabba_1_reelo_baruk", 4, 0, true},
+                                          {"jabba_2_see_ree_yees", 1, 0, true},
+                                          {"jabba_2_ree_yees", 1, 0, false}};
+    CHECK(ids(in_park).empty());
     std::vector<QuestProgress> friend_of_jabba = {{"legacy_2_squill_diving", 2, 0, true}, {"jabba_7_jabba", 4, 0, true}};
     for (const char* part : {"jabba_1_reelo_baruk", "jabba_2_ree_yees", "jabba_3_ephant_mon", "jabba_4_porcellus",
                              "jabba_5_barada", "jabba_6_bib_fortuna"}) {
         friend_of_jabba.push_back({part, 1, 0, true});
     }
-    // (Its park done before it: a hand-off taken, so none missed. Jabba, its
-    // Giver, offers Tracking the Head; Squill Diving's Next starts it now.)
-    CHECK(ids(friend_of_jabba).empty());
+    CHECK(ids(friend_of_jabba) == std::vector<std::string>{"legacy_2_jabbas_audience"});
     // A full journal waits for room.
     std::vector<QuestProgress> full = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
                                        {"legacy_2_darklighter_cache", 4, 0, true}};
@@ -4944,7 +4995,19 @@ void test_level_gate() {
     add("far", "Gav", 12);   // 11 above: not yet
     add("faraway", "Hal", 30);
     add("chain_a", "Ana", 1, {"chain_b"});
-    add("chain_b", "", 20, {}, "Zef");  // (Ana's Next; Zef takes it up again)
+    {  // (Ana's Next, its first step to Zef; Zef takes it up again)
+        QuestDef def;
+        def.id = def.title = "chain_b";
+        def.level = 20;
+        QuestStep talk, kill;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Zef";
+        kill.kind = QuestStepKind::kill;
+        kill.target = "droid";
+        kill.count = 1;
+        def.steps = {talk, kill};
+        book.add(def);
+    }
     std::vector<QuestProgress> journal;
     const auto ids = [&](const std::vector<const QuestDef*>& defs) {
         std::vector<std::string> out;
