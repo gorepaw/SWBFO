@@ -14,7 +14,8 @@
 # bodysuit has them too: a Galaxies body its own (<name>_melee.gltf, swgtool
 # export-character --bf2-sabre), a Battlefront body the shared BF2_MELEE
 # (Battlefront's banks on its soldier's bones, which every Battlefront body
-# shares: laid on its own bones as they are, the hips where its own stand).
+# shares: laid on its own bones as they are, the hips where its own stand,
+# moving as far as its legs are long: Yoda's a third as far).
 extends RefCounted
 
 const PREFIX := "all_b_emt_"
@@ -25,12 +26,14 @@ static var _tasks := {}    # emotes file -> WorkerThreadPool task id
 static var _loaded := {}   # emotes file -> {clip name: Animation}, filled by the task
 static var _onto := {}     # "<file>|<skeleton path>[|<hips' shift>]" -> {clip name: Animation}: on that skeleton, shared
 static var _hips := {}     # file -> its skeleton's hips' rest position (HIPS), with its clips
+static var _thighs := {}   # file -> its skeleton's thighs' rest height (THIGH), with its clips
 static var _mutex := Mutex.new()
 
 
 const BF2_MELEE := "res://imported_assets/characters/bf2_melee/bf2_melee.gltf"
 const BF2_BODY_BONE := "dummyroot"  # a Battlefront body's skeleton has it
 const HIPS := "root"                # (Battlefront's bone_root): its clips' one moving position
+const THIGH := "lThigh"             # how long a body's legs are: its rest height
 
 
 static func is_emote(clip: StringName) -> bool:
@@ -89,6 +92,8 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 		_loaded.erase(file)
 		_hips[file] = _loaded.get(file + "|hips", null)
 		_loaded.erase(file + "|hips")
+		_thighs[file] = _loaded.get(file + "|thigh", null)
+		_loaded.erase(file + "|thigh")
 		_mutex.unlock()
 	var clips: Dictionary = _clips[file]
 	if clips.is_empty() or not player.has_animation_library(&""):
@@ -102,12 +107,20 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 	var to := str(root.get_path_to(skeleton))
 	var key := file + "|" + to
 	# The shared Battlefront file on another Battlefront body, or a borrowed
-	# file: its hips where this body's stand (the file's legs are its own length).
+	# file: its hips where this body's stand (the file's legs are its own
+	# length). The shared file's hips move as far as this body's legs are
+	# long next to its soldier's (`stretch`, as bf2tool export-character
+	# fits a body's own clips: they bend as far): Yoda crouched a human's
+	# drop, his legs folded up under him in the floor.
 	var shift := Vector3.ZERO
+	var stretch := 1.0
 	var hips := skeleton.find_bone(HIPS)
 	if (file == BF2_MELEE or borrow != "") and _hips.get(file) is Vector3 and hips >= 0:
 		shift = skeleton.get_bone_rest(hips).origin - (_hips[file] as Vector3)
-		key += "|" + str(shift.snapped(Vector3.ONE * 0.001))
+		var thigh := skeleton.find_bone(THIGH)
+		if file == BF2_MELEE and thigh >= 0 and _thighs.get(file) is float and float(_thighs[file]) > 0.0:
+			stretch = skeleton.get_bone_global_rest(thigh).origin.y / float(_thighs[file])
+		key += "|" + str(shift.snapped(Vector3.ONE * 0.001)) + "|" + str(snappedf(stretch, 0.001))
 	if not _onto.has(key):
 		var moved := {}
 		for name: StringName in clips:
@@ -115,10 +128,12 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 			for t in animation.get_track_count():
 				var path := animation.track_get_path(t)
 				animation.track_set_path(t, NodePath("%s:%s" % [to, path.get_concatenated_subnames()]))
-				if shift != Vector3.ZERO and animation.track_get_type(t) == Animation.TYPE_POSITION_3D \
+				if (shift != Vector3.ZERO or stretch != 1.0) and animation.track_get_type(t) == Animation.TYPE_POSITION_3D \
 						and path.get_concatenated_subnames() == HIPS:
+					var file_rest: Vector3 = _hips[file]
 					for k in animation.track_get_key_count(t):
-						animation.track_set_key_value(t, k, (animation.track_get_key_value(t, k) as Vector3) + shift)
+						var at: Vector3 = animation.track_get_key_value(t, k)
+						animation.track_set_key_value(t, k, file_rest + shift + (at - file_rest) * stretch)
 			moved[name] = animation
 		_onto[key] = moved
 	var library := player.get_animation_library(&"")
@@ -133,6 +148,7 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName, kind :=
 static func _load(file: String, path: String, every := false) -> void:
 	var out := {}
 	var hips: Variant = null
+	var thigh: Variant = null
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	if doc.append_from_file(path, state) == OK:
@@ -146,8 +162,11 @@ static func _load(file: String, path: String, every := false) -> void:
 			var skeleton := _skeleton_of(scene)
 			if skeleton != null and skeleton.find_bone(HIPS) >= 0:
 				hips = skeleton.get_bone_rest(skeleton.find_bone(HIPS)).origin
+			if skeleton != null and skeleton.find_bone(THIGH) >= 0:
+				thigh = skeleton.get_bone_global_rest(skeleton.find_bone(THIGH)).origin.y
 			scene.free()
 	_mutex.lock()
 	_loaded[file] = out
 	_loaded[file + "|hips"] = hips
+	_loaded[file + "|thigh"] = thigh
 	_mutex.unlock()

@@ -646,6 +646,8 @@ class Aimer extends SwbfoBoneAimer:
 		root_bone = skeleton.find_bone("root")
 		head_bone = skeleton.find_bone("Head")
 		eye_rise = _eye_rise(skeleton, head_bone)
+		if eye_rise == 0.0:
+			eye_rise = _battlefront_eye_rise(skeleton, head_bone)
 		var arms_moved := PackedInt32Array()
 		for bone_name: String in ["rClav", "lClav"]:
 			var bone := skeleton.find_bone(bone_name)
@@ -720,6 +722,29 @@ class Aimer extends SwbfoBoneAimer:
 					sum += y
 				return clampf(sum / found.size(), 0.0, 0.2)
 		return 0.0
+
+	# A Battlefront body's (no eye joints: on a human body its eyes are its
+	# head's joint, 0.131 m over its neck's): as far over its neck's joint as
+	# a human's, times its size (its legs' length over a human's). Its clips
+	# keep its own proportions (bf2tool export-character), its head's joint
+	# where its own model has it: a Wookiee's sits 5 cm over its neck, deep in
+	# its fur, and looking down it looked out through its own chest; a B2's
+	# up in the box on top of its chest, and looking down the camera was on
+	# the box. Their heads' joints were where a human's sits on its neck while
+	# they played the human's bone lengths: their eyes stay there (scaled), a
+	# B1's and a B2's camera where it was; 0 for a human's. Nothing without a
+	# neck (General Grievous: his own skeleton).
+	const HUMAN_HEAD_OVER_NECK := 0.131  # m
+	const HUMAN_THIGH_HEIGHT := 1.054    # m (Soldier.HUMAN_THIGH)
+	static func _battlefront_eye_rise(skeleton: Skeleton3D, head: int) -> float:
+		if head < 0 or skeleton.find_bone("dummyroot") < 0 or skeleton.find_bone("lThigh") < 0:
+			return 0.0
+		var neck := skeleton.get_bone_parent(head)
+		if neck < 0 or skeleton.get_bone_name(neck) != "neck":
+			return 0.0
+		var size := skeleton.get_bone_global_rest(skeleton.find_bone("lThigh")).origin.y / HUMAN_THIGH_HEIGHT
+		var rise := HUMAN_HEAD_OVER_NECK * size - skeleton.get_bone_rest(head).origin.length()
+		return clampf(rise, -0.2, 0.2) if absf(rise) >= 0.01 else 0.0
 
 	# (For the other modifiers: SwbfoBoneAimer's own, as the script had them.)
 	static func _local(skeleton: Skeleton3D, bone: int) -> Transform3D:
@@ -903,6 +928,7 @@ func _init(scene: Node3D) -> void:
 		skeleton.add_child(_view_pin)
 	_crouch_floats = _crouch_lacks_hips()
 	_hold_body_still()
+	_leg_scale = _legs_scale()
 	_body_meshes = model.find_children("*", "MeshInstance3D", true, false)
 	if _player == null or not _player.has_animation(SHOOT):
 		return  # an older export without the firing clips: run and idle only
@@ -1403,12 +1429,15 @@ func pose(state: Dictionary, delta: float) -> void:
 	_leg_yaw = lerp_angle(_leg_yaw, leg_yaw, minf(1.0, 10.0 * delta))
 	# Galaxies' clips (stowed, melee) play at their own paces.
 	var galaxies := _style != "" and not _moves
-	var run_pace := (GALAXIES_BACK_SPEED if blend < 0.0 else _stowed_run_pace) if galaxies else RUN_SPEED
+	# (A body with legs of its own length steps that much farther or shorter,
+	# and quicker: _leg_scale.)
+	var run_pace := ((GALAXIES_BACK_SPEED if blend < 0.0 else _stowed_run_pace) if galaxies else RUN_SPEED) * _leg_scale
 	# (A body drawn bigger or smaller steps that much farther or shorter.)
 	var crouch_pace := (GALAXIES_CROUCH_SPEED if galaxies
-			else CROUCH_WALK_SPEED if _battlefront_body else SPECIES_CROUCH_WALK_SPEED) * maxf(0.25, model.scale.y)
-	var top_rate := GALAXIES_MAX_RATE if galaxies else 1.5
-	var crouch_top := GALAXIES_MAX_RATE if galaxies else CROUCH_MAX_RATE
+			else CROUCH_WALK_SPEED if _battlefront_body else SPECIES_CROUCH_WALK_SPEED) * maxf(0.25, model.scale.y) \
+			* _leg_scale
+	var top_rate := (GALAXIES_MAX_RATE if galaxies else 1.5) / minf(1.0, _leg_scale)
+	var crouch_top := (GALAXIES_MAX_RATE if galaxies else CROUCH_MAX_RATE) / minf(1.0, _leg_scale)
 	var move_scale := clampf(speed / run_pace, 0.6, top_rate) if speed > 0.5 else 1.0
 	var crouch_scale := clampf(speed / crouch_pace, 0.6, crouch_top) if speed > 0.5 else 1.0
 	for params: Array in MOVE_PARAMS:
@@ -1716,6 +1745,20 @@ func _crouch_lacks_hips() -> bool:
 					and str(path.get_subname(0)) == "root":
 				return false
 	return true
+
+
+# A Battlefront body's legs' length over a human's (Yoda's 0.34, a Wookiee's
+# 1.23; 1 for any other body): its thighs' rest height over a human
+# Battlefront body's, HUMAN_THIGH. Its clips keep its own proportions
+# (bf2tool export-character), so its stride is that much shorter or longer,
+# and its runs and crouch walks play that much faster or slower to keep its
+# feet from sliding (Yoda's run turns over three times as fast).
+const HUMAN_THIGH := 1.054  # m: a human Battlefront body's thighs' rest height
+func _legs_scale() -> float:
+	if not _battlefront_body or _skeleton == null or _skeleton.find_bone("lThigh") < 0 or _droideka:
+		return 1.0
+	var height := _skeleton.get_bone_global_rest(_skeleton.find_bone("lThigh")).origin.y
+	return clampf(height / HUMAN_THIGH, 0.25, 2.0) if height > 0.0 else 1.0
 
 
 # A Battlefront body's own ride poses (a bot's soldier suit: the "override:"
@@ -2320,6 +2363,7 @@ static var _weapon_models := {}  # model path -> template (null: none there)
 var _bare := false  # its weapon has no model (Model = none): its hands are empty
 var _battlefront_body := false  # one of Battlefront's own bodies (a bodysuit), not a Galaxies species'
 var _crouch_floats := false     # its crouch clips don't lower its hips (_crouch_lacks_hips)
+var _leg_scale := 1.0           # its legs' length over a human's (_legs_scale)
 var _weapon_path := "<baked>"    # what it holds: "" or "<baked>" the model's own (the E-11 it was exported with)
 var _weapon: Node3D              # the weapon it holds in place of that, if any
 

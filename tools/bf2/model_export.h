@@ -86,6 +86,35 @@ struct ModelClip {
     Animation animation;
 };
 
+// How much taller a body stands than `source` (a bank's skeleton): its
+// thighs' rest height over the source's; 1 if either lacks thighs.
+float hip_height_ratio(const AnimationSkeleton& body, const AnimationSkeleton& source);
+
+// A clip of the human bank (`source`: its skeleton, ingame.lvl's human_0)
+// for a body of its own proportions (`body`: model_animation_skeleton's,
+// with its hold point). Each bone keeps the body's own length: the clip
+// gives turns only (as Battlefront plays a bank on any body, as they are:
+// the bodies' rest turns differ from the human's, the rebel soldier's arms
+// by 50 degrees, and look right so). The clip's own lengths are the
+// human's: played as they were, every body was stretched to a human's
+// proportions (Yoda on legs three times as long as his, an Ewok's ankles
+// 0.33 m below its feet, a B1's head 0.15 m off its neck). Moved from rest
+// as the human's move from theirs, times hip_height_ratio (its legs fold as
+// far, being as much shorter): the hips (bone_root), the whole body
+// (dummyroot) and the hold point (hp_weapons: a dying soldier's dropped
+// gun), each from the body's own rest. Tracks: the clip's, translations for
+// those three only.
+// With `plant` (the clip, or the human bank's of the same posture for one
+// that doesn't move its hips: a droid's crouch, the Magnaguard's stand; on
+// `source`), its feet are kept on the floor besides: the hips raised or
+// lowered each frame so its lowest foot (ankle or toe) is as far over its
+// rest height as `plant`'s is over the source's, times hip_height_ratio
+// (every bend of its own legs, a Gungan's long feet, a Gamorrean's short
+// thighs, stood it in the floor or over it). Not for a rider's poses (its
+// seat holds its hips).
+Animation fit_clip_to_body(const AnimationSkeleton& body, const AnimationSkeleton& source, const Animation& clip,
+                           const Animation* plant = nullptr);
+
 // Writes model `name` as `<model_dir>/<name>.gltf` (and .bin) in game space,
 // which is Battlefront's as it stands (model.h). Each segment is a
 // primitive with its own material: its diffuse texture, alpha-tested

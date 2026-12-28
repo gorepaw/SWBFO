@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <optional>
+#include <set>
 #include <stdexcept>
 
 #include "bf2/hash.h"
@@ -445,6 +447,132 @@ AnimationSkeleton model_animation_skeleton(const AssetLibrary& library, std::str
     return out;
 }
 
+namespace {
+
+// A skeleton's world pose at `frame` of `clip` (its rest pose without one):
+// the clip's turns, its translations where it has them, but the whole
+// body's (dummyroot: the game moves the body); each bone's world turn into
+// `rotation`, its place into `position`.
+void pose_of(const AnimationSkeleton& skeleton, const Animation* clip, uint32_t frame, std::vector<Quat>& rotation,
+             std::vector<Vec3>& position) {
+    rotation.assign(skeleton.joints.size(), Quat{});
+    position.assign(skeleton.joints.size(), Vec3{});
+    for (size_t i = 0; i < skeleton.joints.size(); ++i) {
+        const AnimationJoint& joint = skeleton.joints[i];
+        const int parent = joint.parent_hash == 0 ? -1 : skeleton.find(joint.parent_hash);
+        Quat local_rotation = joint.rotation;
+        Vec3 local_translation = joint.translation;
+        if (const AnimationTrack* t = clip != nullptr ? clip->track(joint.hash) : nullptr) {
+            if (!t->rotations.empty()) {
+                local_rotation = t->rotations[std::min<size_t>(frame, t->rotations.size() - 1)];
+            }
+            if (!t->translations.empty() && joint.hash != name_hash("dummyroot")) {
+                local_translation = t->translations[std::min<size_t>(frame, t->translations.size() - 1)];
+            }
+        }
+        const Quat parent_rotation = parent < 0 ? Quat{} : rotation[size_t(parent)];
+        const Vec3 parent_position = parent < 0 ? Vec3{} : position[size_t(parent)];
+        rotation[i] = normalized(parent_rotation * local_rotation);
+        position[i] = parent_position + rotate(parent_rotation, local_translation);
+    }
+}
+
+// A skeleton's bone's rest height (world), or nothing without it.
+std::optional<float> rest_height(const AnimationSkeleton& skeleton, uint32_t bone) {
+    const int i = skeleton.find(bone);
+    if (i < 0) {
+        return std::nullopt;
+    }
+    std::vector<Quat> rotation;
+    std::vector<Vec3> position;
+    pose_of(skeleton, nullptr, 0, rotation, position);
+    return position[size_t(i)].y;
+}
+
+// The lowest of a pose's feet (ankles and toes), or nothing without them.
+std::optional<float> lowest_foot(const AnimationSkeleton& skeleton, const std::vector<Vec3>& position) {
+    std::optional<float> low;
+    for (const char* bone : {"bone_l_foot", "bone_r_foot", "bone_l_toe", "bone_r_toe"}) {
+        if (const int i = skeleton.find(name_hash(bone)); i >= 0) {
+            low = low ? std::min(*low, position[size_t(i)].y) : position[size_t(i)].y;
+        }
+    }
+    return low;
+}
+
+} // namespace
+
+float hip_height_ratio(const AnimationSkeleton& body, const AnimationSkeleton& source) {
+    const std::optional<float> b = rest_height(body, name_hash("bone_l_thigh"));
+    const std::optional<float> s = rest_height(source, name_hash("bone_l_thigh"));
+    return b && s && *b > 0 && *s > 0 ? *b / *s : 1.0f;
+}
+
+Animation fit_clip_to_body(const AnimationSkeleton& body, const AnimationSkeleton& source, const Animation& clip,
+                           const Animation* plant) {
+    const float scale = hip_height_ratio(body, source);
+    const uint32_t root_hash = name_hash("bone_root");
+    static const std::set<uint32_t> moving = {name_hash("bone_root"), name_hash("dummyroot"), name_hash("hp_weapons")};
+    Animation out = clip;
+    for (AnimationTrack& track : out.tracks) {
+        const int b = body.find(track.bone_hash);
+        const int s = source.find(track.bone_hash);
+        if (!moving.contains(track.bone_hash) || b < 0 || track.translations.empty()) {
+            track.translations.clear();
+            continue;
+        }
+        const Vec3 body_rest = body.joints[size_t(b)].translation;
+        const Vec3 source_rest = s >= 0 ? source.joints[size_t(s)].translation : track.translations.front();
+        for (Vec3& t : track.translations) {
+            t = body_rest + (t - source_rest) * scale;
+        }
+    }
+    const int root = body.find(root_hash);
+    if (plant == nullptr || plant->frame_count == 0 || out.frame_count == 0 || root < 0) {
+        return out;
+    }
+    // Feet on the floor: the hips raised or lowered, frame by frame, so the
+    // body's lowest foot stands as far over its rest height as the human's
+    // over its (times the hip ratio: a jump as much lower). Its legs' own
+    // bends differ from the human's (a Gungan's long feet, a Gamorrean's
+    // short thighs): moved only as far as the human's hips, they stood in
+    // the floor or over it.
+    std::vector<Quat> rotation;
+    std::vector<Vec3> position;
+    pose_of(body, nullptr, 0, rotation, position);
+    const std::optional<float> body_floor = lowest_foot(body, position);
+    pose_of(source, nullptr, 0, rotation, position);
+    const std::optional<float> source_floor = lowest_foot(source, position);
+    if (!body_floor || !source_floor) {
+        return out;
+    }
+    AnimationTrack* hips = nullptr;
+    for (AnimationTrack& track : out.tracks) {
+        if (track.bone_hash == root_hash) hips = &track;
+    }
+    if (hips == nullptr) {
+        out.tracks.push_back({root_hash, {}, {}});
+        hips = &out.tracks.back();
+    }
+    if (hips->translations.empty()) {
+        hips->translations.assign(out.frame_count, body.joints[size_t(root)].translation);
+    }
+    const int parent = body.find(body.joints[size_t(root)].parent_hash);
+    for (uint32_t f = 0; f < out.frame_count; ++f) {
+        const uint32_t g = out.frame_count < 2 ? 0
+                                                : uint32_t(std::lround(float(f) * float(plant->frame_count - 1) /
+                                                                       float(out.frame_count - 1)));
+        pose_of(source, plant, g, rotation, position);
+        const float wanted = *body_floor + (*lowest_foot(source, position) - *source_floor) * scale;
+        pose_of(body, &out, f, rotation, position);
+        const float lift = wanted - *lowest_foot(body, position);
+        const Quat parent_rotation = parent < 0 ? Quat{} : rotation[size_t(parent)];
+        Vec3& t = hips->translations[std::min<size_t>(f, hips->translations.size() - 1)];
+        t = t + rotate(conjugate(parent_rotation), Vec3{0, lift, 0});
+    }
+    return out;
+}
+
 ModelExport export_model(const AssetLibrary& library, std::string_view name, const std::filesystem::path& model_dir,
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips,
@@ -604,8 +732,9 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
     }
     if (animated) {
         if (!bone_rename.empty()) {
-            const bool has_weapon = std::any_of(skeleton.bones.begin(), skeleton.bones.end(),
-                                                [](const ModelBone& b) { return lowercase(b.name) == "hp_weapons"; });
+            const auto is_weapon = [](const ModelBone& b) { return lowercase(b.name) == "hp_weapons"; };
+            const bool has_weapon = std::any_of(skeleton.bones.begin(), skeleton.bones.end(), is_weapon) ||
+                                    std::any_of(extra_bones.begin(), extra_bones.end(), is_weapon);
             if (!has_weapon) {
                 const auto hand = std::find_if(skeleton.bones.begin(), skeleton.bones.end(),
                                                [](const ModelBone& b) { return lowercase(b.name) == "bone_r_hand"; });

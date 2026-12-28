@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "bf2/hash.h"
 #include "bf2/model.h"
 #include "bf2/model_export.h"
 #include "bf2/ucfb.h"
@@ -431,6 +432,107 @@ void test_wheels() {
     CHECK(wheel_materials(library, "no_such_model", "child").empty());
 }
 
+// A pose's bone's world place (FK over the skeleton, the clip's turns and
+// translations at `frame`; the whole body, dummyroot, left at rest).
+swbfo::Vec3 world_at(const AnimationSkeleton& skeleton, const Animation& clip, uint32_t frame, const char* bone) {
+    std::vector<swbfo::Quat> rotation(skeleton.joints.size());
+    std::vector<swbfo::Vec3> position(skeleton.joints.size());
+    for (size_t i = 0; i < skeleton.joints.size(); ++i) {
+        const AnimationJoint& j = skeleton.joints[i];
+        swbfo::Quat r = j.rotation;
+        swbfo::Vec3 t = j.translation;
+        if (const AnimationTrack* track = clip.track(j.hash)) {
+            if (!track->rotations.empty()) r = track->rotations[frame];
+            if (!track->translations.empty()) t = track->translations[frame];
+        }
+        const int p = j.parent_hash == 0 ? -1 : skeleton.find(j.parent_hash);
+        rotation[i] = p < 0 ? r : rotation[size_t(p)] * r;
+        position[i] = p < 0 ? t : position[size_t(p)] + swbfo::rotate(rotation[size_t(p)], t);
+    }
+    return position[size_t(skeleton.find(name_hash(bone)))];
+}
+
+// The owner, 2026-12-28 ("fix the body proportions for all of them"): a
+// bodysuit plays the human clips at its own proportions. A leg of the
+// human's (hips 1 m up, thigh and shin 0.45 m) and a body half as tall
+// (hips 0.5 m, a 0.3 m thigh and a 0.15 m shin), the knee bent: the turns
+// carry over as they are, every bone keeps the body's length (the clip's
+// shin translation is the human's), the hips drop half as far (its hip
+// height over the human's), the hold point moves half as far from its own
+// rest; and planted, the hips go as low as its own shorter shin lets its
+// foot stay on the floor (moved half the human's drop, it stood in it).
+void test_fit_clip_to_body() {
+    using swbfo::Quat;
+    using swbfo::Vec3;
+    const auto joint = [](const char* name, const char* parent, Vec3 t) {
+        return AnimationJoint{name_hash(name), parent[0] ? name_hash(parent) : 0u, Quat{}, t};
+    };
+    const AnimationSkeleton human{{joint("dummyroot", "", {}), joint("bone_root", "dummyroot", {0, 1.0f, 0}),
+                                   joint("bone_pelvis", "bone_root", {}),
+                                   joint("bone_l_thigh", "bone_pelvis", {0.1f, -0.1f, 0}),
+                                   joint("bone_l_calf", "bone_l_thigh", {0, -0.45f, 0}),
+                                   joint("bone_l_foot", "bone_l_calf", {0, -0.45f, 0}),
+                                   joint("bone_r_hand", "bone_root", {-0.5f, 0.4f, 0}),
+                                   joint("hp_weapons", "bone_r_hand", {-0.15f, 0, 0})}};
+    const AnimationSkeleton body{{joint("dummyroot", "", {}), joint("bone_root", "dummyroot", {0, 0.5f, 0}),
+                                  joint("bone_pelvis", "bone_root", {}),
+                                  joint("bone_l_thigh", "bone_pelvis", {0.05f, -0.05f, 0}),
+                                  joint("bone_l_calf", "bone_l_thigh", {0, -0.3f, 0}),
+                                  joint("bone_l_foot", "bone_l_calf", {0, -0.15f, 0}),
+                                  joint("bone_r_hand", "bone_root", {-0.25f, 0.2f, 0}),
+                                  joint("hp_weapons", "bone_r_hand", {-0.1f, 0, 0})}};
+    CHECK(std::abs(hip_height_ratio(body, human) - 0.5f) < 1e-5f);
+    // Frame 0 at rest; frame 1 the thigh 30 degrees forward, the knee bent
+    // 90 back, the human's hips down so its foot stays on the floor.
+    const float pi = 3.14159265f;
+    const auto about_x = [](float a) { return Quat{std::cos(a / 2), std::sin(a / 2), 0, 0}; };
+    const float drop = 0.9f - 0.45f * std::cos(pi / 6) - 0.45f * std::cos(pi / 3);
+    Animation clip{name_hash("human_rifle_crouch_idle_emote_full"), 2, {}};
+    clip.tracks.push_back({name_hash("bone_root"), {Quat{}, Quat{}}, {{0, 1.0f, 0}, {0, 1.0f - drop, 0.1f}}});
+    clip.tracks.push_back({name_hash("bone_l_thigh"), {Quat{}, about_x(pi / 6)}, {{0.1f, -0.1f, 0}, {0.1f, -0.1f, 0}}});
+    clip.tracks.push_back({name_hash("bone_l_calf"), {Quat{}, about_x(-pi / 2)}, {{0, -0.45f, 0}, {0, -0.45f, 0}}});
+    clip.tracks.push_back({name_hash("hp_weapons"), {Quat{}, Quat{}}, {{-0.15f, 0, 0}, {-0.15f, -0.6f, 0}}});
+    CHECK(std::abs(world_at(human, clip, 1, "bone_l_foot").y) < 1e-4f);  // (the human's own foot on the floor)
+
+    const Animation fitted = fit_clip_to_body(body, human, clip);
+    CHECK(fitted.frame_count == 2 && fitted.tracks.size() == clip.tracks.size());
+    const AnimationTrack* calf = fitted.track(name_hash("bone_l_calf"));
+    CHECK(calf != nullptr && calf->translations.empty() && calf->rotations.size() == 2);
+    if (calf != nullptr && calf->rotations.size() == 2) {
+        CHECK(std::abs(calf->rotations[1].x - about_x(-pi / 2).x) < 1e-6f);  // its turn as the clip's
+    }
+    const AnimationTrack* hips = fitted.track(name_hash("bone_root"));
+    CHECK(hips != nullptr && hips->translations.size() == 2);
+    if (hips != nullptr && hips->translations.size() == 2) {
+        CHECK(std::abs(hips->translations[0].y - 0.5f) < 1e-5f);
+        CHECK(std::abs(hips->translations[1].y - (0.5f - drop / 2)) < 1e-5f);
+        CHECK(std::abs(hips->translations[1].z - 0.05f) < 1e-5f);
+    }
+    const AnimationTrack* hold = fitted.track(name_hash("hp_weapons"));
+    CHECK(hold != nullptr && hold->translations.size() == 2);
+    if (hold != nullptr && hold->translations.size() == 2) {
+        CHECK(std::abs(hold->translations[0].x + 0.1f) < 1e-5f && std::abs(hold->translations[1].y + 0.3f) < 1e-5f);
+    }
+    // Its bones at its own lengths, bent: the foot 0.15 m from the knee.
+    const Vec3 knee = world_at(body, fitted, 1, "bone_l_calf");
+    const Vec3 foot = world_at(body, fitted, 1, "bone_l_foot");
+    CHECK(std::abs(swbfo::length(foot - knee) - 0.15f) < 1e-4f);
+    // Half the human's drop: its foot 2.7 cm in the floor.
+    CHECK(world_at(body, fitted, 1, "bone_l_foot").y < -0.02f);
+
+    const Animation planted = fit_clip_to_body(body, human, clip, &clip);
+    CHECK(std::abs(world_at(body, planted, 0, "bone_l_foot").y) < 1e-4f);
+    CHECK(std::abs(world_at(body, planted, 1, "bone_l_foot").y) < 1e-4f);
+    CHECK(std::abs(world_at(body, planted, 1, "bone_root").z - 0.05f) < 1e-5f);  // forward as far as unplanted
+    // A clip that doesn't move its hips (a droid's crouch) planted by the
+    // human's: its hips given a track, lowered.
+    Animation still = clip;
+    still.tracks.erase(still.tracks.begin());
+    const Animation lowered = fit_clip_to_body(body, human, still, &clip);
+    CHECK(lowered.track(name_hash("bone_root")) != nullptr);
+    CHECK(std::abs(world_at(body, lowered, 1, "bone_l_foot").y) < 1e-4f);
+}
+
 } // namespace
 
 int main() {
@@ -439,6 +541,7 @@ int main() {
         test_collision();
         test_drawn_walls();
         test_wheels();
+        test_fit_clip_to_body();
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         ++failures;

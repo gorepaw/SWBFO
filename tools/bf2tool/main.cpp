@@ -4846,6 +4846,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
     // the game aims, holds and fires with them as with anyone's.
     std::string own_skeleton;  // its bank's name ("grevious"), else ""
     std::vector<Animation> own_anims;
+    std::string skeleton_name;  // its class's SkeletonName ("yoda"), else ""
     if (anim_prefix == "human" && !walker_body) {
         std::optional<OdfClass> cls;
         if (library.classes().find(target) != nullptr) {
@@ -4859,7 +4860,6 @@ int cmd_export_character(const std::vector<std::string>& args) {
                 }
             }
         }
-        std::string skeleton_name;
         if (cls) {
             if (const auto s = cls->get("SkeletonName")) {
                 skeleton_name = lowercase(s->substr(0, s->find(' ')));
@@ -4958,7 +4958,8 @@ int cmd_export_character(const std::vector<std::string>& args) {
         }
         return out;
     };
-    const auto find_clip = [&](const std::string& target_clip) -> std::optional<ModelClip> {
+    // The names a clip may go by in a bank, after its prefix.
+    const auto variants_of = [](const std::string& target_clip) {
         const std::string suffix = target_clip.rfind("human_", 0) == 0 ? target_clip.substr(6) : target_clip;
         std::vector<std::string> suffix_variants = {suffix};
         if (suffix.size() > 5 && suffix.compare(suffix.size() - 5, 5, "_full") == 0) {
@@ -4968,6 +4969,18 @@ int cmd_export_character(const std::vector<std::string>& args) {
             suffix_variants.push_back("rifle_stand_idle_emote");
             suffix_variants.push_back("rifle_stand_idle");
         }
+        return suffix_variants;
+    };
+    // The human bank's own clip (whatever bank the body plays first), or nullptr.
+    const auto human_clip = [&](const std::string& target_clip) -> const Animation* {
+        for (const LoadedBank& bank : banks) {
+            if (bank.prefix != "human") continue;
+            if (const Animation* anim = bank_clip(bank, variants_of(target_clip))) return anim;
+        }
+        return nullptr;
+    };
+    const auto find_clip = [&](const std::string& target_clip) -> std::optional<ModelClip> {
+        const std::vector<std::string> suffix_variants = variants_of(target_clip);
         for (size_t i = 0; i < banks.size(); ++i) {
             const Animation* anim = bank_clip(banks[i], suffix_variants);
             if (anim == nullptr) {
@@ -5066,6 +5079,25 @@ int cmd_export_character(const std::vector<std::string>& args) {
     // saber bank's) is made for it.
     AnimationSkeleton own_body;
     std::vector<ModelBone> own_bones;  // added to the model's skeleton: the hold point
+    // A hold point (hp_weapons) for a model without one, on its bone `hold`
+    // names as its parent, into own_bones.
+    const auto add_hold_point = [&](const AnimationJoint& hold) {
+        const Skeleton model_skeleton = library.read_skeleton_of(model_name);
+        for (const ModelBone& b : model_skeleton.bones) {
+            if (name_hash(b.name) == hold.parent_hash) {
+                ModelBone point{.name = "hp_weapons", .parent = b.name};
+                const Vec3 axes[3] = {rotate(hold.rotation, Vec3{1, 0, 0}), rotate(hold.rotation, Vec3{0, 1, 0}),
+                                      rotate(hold.rotation, Vec3{0, 0, 1})};
+                for (int c = 0; c < 3; ++c) {
+                    point.rotation[size_t(c * 3 + 0)] = axes[c].x;
+                    point.rotation[size_t(c * 3 + 1)] = axes[c].y;
+                    point.rotation[size_t(c * 3 + 2)] = axes[c].z;
+                }
+                point.position = {hold.translation.x, hold.translation.y, hold.translation.z};
+                own_bones.push_back(point);
+            }
+        }
+    };
     const std::vector<retarget::BodyMapping> own_mapping = retarget::grievous_mapping();
     std::set<uint32_t> own_arms;  // what holds the gun: shoulders, front arms, hands, hold point
     std::optional<AnimationSkeleton> human_skeleton;
@@ -5085,21 +5117,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
         own_body = model_animation_skeleton(library, model_name);
         const AnimationJoint hold = retarget::weapon_point(own_body, *human_skeleton, own_mapping);
         own_body.joints.push_back(hold);
-        const Skeleton model_skeleton = library.read_skeleton_of(model_name);
-        for (const ModelBone& b : model_skeleton.bones) {
-            if (name_hash(b.name) == hold.parent_hash) {
-                ModelBone point{.name = "hp_weapons", .parent = b.name};
-                const Vec3 axes[3] = {rotate(hold.rotation, Vec3{1, 0, 0}), rotate(hold.rotation, Vec3{0, 1, 0}),
-                                      rotate(hold.rotation, Vec3{0, 0, 1})};
-                for (int c = 0; c < 3; ++c) {
-                    point.rotation[size_t(c * 3 + 0)] = axes[c].x;
-                    point.rotation[size_t(c * 3 + 1)] = axes[c].y;
-                    point.rotation[size_t(c * 3 + 2)] = axes[c].z;
-                }
-                point.position = {hold.translation.x, hold.translation.y, hold.translation.z};
-                own_bones.push_back(point);
-            }
-        }
+        add_hold_point(hold);
         for (const retarget::BodyMapping& m : own_mapping) {
             for (const char* part : {"clavicle", "upperarm", "forearm", "hand"}) {
                 if (m.source.find(part) != std::string::npos) own_arms.insert(name_hash(m.target));
@@ -5153,10 +5171,86 @@ int cmd_export_character(const std::vector<std::string>& args) {
             }
         }
     }
+    // Every other body (but a walker's) keeps its own proportions: the
+    // clips' turns on its bones at their own lengths, the hips moved as far
+    // as its legs fold (fit_clip_to_body). As written, the clips carried the
+    // human's bone lengths, and each body was stretched or squashed to a
+    // human's: Yoda ran on human legs, an Ewok's feet hung under its ankles,
+    // a Wookiee's arms were a human's long. A body without a hold point of
+    // its own (Yoda) takes its skeleton's (his class's SkeletonName's: his
+    // saber hand's), else the human's, its hand that much smaller.
+    std::optional<AnimationSkeleton> fit_body, fit_source;
+    static const std::set<std::string> rider_clips = {
+        "human_speederbike_9pose", "human_barc_9pose", "human_stap_ride", "human_speederbike_sit", "human_minigun_9pose",
+        "human_dishcannon_9pose", "human_drive", "human_drivesnowspeeder", "human_ride"};
+    if (own_skeleton.empty() && !walker_body && !saber_only) {
+        const std::vector<uint8_t> ingame = read_file(dir / "ingame.lvl");
+        fit_source = parse_animation_skeleton(bank_payload(parse_ucfb(ingame), "zaf_", "human_0"));
+        fit_body = model_animation_skeleton(library, model_name);
+        const int hand = fit_body->find(name_hash("bone_r_hand"));
+        if (fit_body->find(name_hash("hp_weapons")) < 0 && hand >= 0) {
+            std::optional<AnimationJoint> hold;
+            if (!skeleton_name.empty() && skeleton_name != "human") {
+                try {
+                    const std::vector<uint8_t> side_bytes = read_file(side_lvl);
+                    const AnimationSkeleton own = parse_animation_skeleton(
+                        bank_payload(parse_ucfb(side_bytes), "zaf_", skeleton_name));
+                    if (const int h = own.find(name_hash("hp_weapons"));
+                        h >= 0 && own.joints[size_t(h)].parent_hash == name_hash("bone_r_hand")) {
+                        hold = own.joints[size_t(h)];
+                    }
+                } catch (const std::exception&) {
+                }
+            }
+            if (!hold) {
+                const int h = fit_source->find(name_hash("hp_weapons"));
+                const int sh = fit_source->find(name_hash("bone_r_hand"));
+                if (h >= 0) {
+                    hold = fit_source->joints[size_t(h)];
+                    if (sh >= 0 && length(fit_source->joints[size_t(sh)].translation) > 0) {
+                        hold->translation = hold->translation * (length(fit_body->joints[size_t(hand)].translation) /
+                                                                 length(fit_source->joints[size_t(sh)].translation));
+                    }
+                }
+            }
+            if (hold) {
+                fit_body->joints.push_back(*hold);
+                add_hold_point(*hold);
+            }
+        }
+    }
     for (const std::string& name : walker_body || saber_only ? std::vector<std::string>{} : required_clips) {
         if (auto clip = find_clip(name)) {
             if (!own_skeleton.empty()) {
                 clip->animation = for_own_body(name, clip->animation, *human_skeleton);
+            } else if (fit_body) {
+                // (Feet planted by its own hips' motion, or where it has none
+                // (a droid's crouch and landing, the Magnaguard's stand: their
+                // hips stayed at standing height, the feet up to 0.5 m off the
+                // floor) by the human clip's, but in the air or dying (its own
+                // jump, dive or death throws its legs where the human's
+                // don't). A rider's hips stay where the pose has them, on its
+                // seat, whatever its size.)
+                const Animation* plant = nullptr;
+                if (!rider_clips.contains(name)) {
+                    const AnimationTrack* hips = clip->animation.track(name_hash("bone_root"));
+                    bool airborne = false;
+                    for (const char* w : {"death", "jump", "fall", "dive"}) {
+                        airborne = airborne || name.find(w) != std::string::npos;
+                    }
+                    plant = hips != nullptr && !hips->translations.empty() ? &clip->animation
+                            : airborne                                       ? nullptr
+                                                                             : human_clip(name);
+                }
+                Animation fitted = fit_clip_to_body(*fit_body, *fit_source, clip->animation, plant);
+                if (rider_clips.contains(name)) {
+                    for (AnimationTrack& t : fitted.tracks) {
+                        if (t.bone_hash == name_hash("bone_root")) {
+                            t.translations = clip->animation.track(t.bone_hash)->translations;
+                        }
+                    }
+                }
+                clip->animation = std::move(fitted);
             }
             clips.push_back(std::move(*clip));
         }
@@ -5178,7 +5272,9 @@ int cmd_export_character(const std::vector<std::string>& args) {
         }
         swg::TreLibrary tre(swg_dir);
         const swg::Skeleton human = swg::load_appearance_skeleton(tre, "appearance/hum_m.sat");
-        const AnimationSkeleton body = own_skeleton.empty() ? model_animation_skeleton(library, model_name) : own_body;
+        const AnimationSkeleton body = !own_skeleton.empty() ? own_body
+                                       : fit_body           ? *fit_body
+                                                            : model_animation_skeleton(library, model_name);
         const std::vector<retarget::BoneMapping> mapping =
             own_skeleton.empty() ? retarget::humanoid_mapping() : retarget::grievous_galaxies_mapping();
         std::vector<ModelClip> galaxies;
