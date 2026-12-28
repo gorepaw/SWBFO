@@ -4108,7 +4108,11 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     run(0.5);
     CHECK(quarry != 0 && server.jobs_of(client.entity_id()).size() == 1 && server.jobs_of(client.entity_id())[0].target_entity == quarry);
     CHECK(quarry_level == 80);
-    CHECK(server.jobs_of(client.entity_id())[0].target_name.find("the Kreetle") != std::string::npos);
+    // The job keeps the bare name; its step names the kind (bug report 325).
+    CHECK(server.jobs_of(client.entity_id())[0].target_name == hunt->target_name &&
+          hunt->target_name.find(" the ") == std::string::npos);
+    CHECK(server.jobs_of(client.entity_id())[0].quest.steps[0].text ==
+          "Track down and kill " + hunt->target_name + " the Kreetle");
     // A Trapper's first trap, out of the way; the second, under the quarry, brings it down.
     trap({-5, 0, 0});
     run(0.5);
@@ -4128,6 +4132,202 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     CHECK(server.deployable_count() == 2);
     const std::vector<ItemInstance> left = store.list_items(rec.id);
     CHECK(std::none_of(left.begin(), left.end(), [&](const ItemInstance& i) { return i.id == kit.id; }));
+}
+
+// Bug report 325 (the owner, 2026-12-27: "se the like neverending name of the
+// quest target? thats a bug"): a hunt's quarry is spawned again at every
+// relog, battle and restart, and the job kept its spawned name ("Nightstalker
+// the Bull Ronto"), so each spawn added another " the <kind>" to it, saved
+// with it. Now the job keeps the bare name and only its step names the kind
+// it spawned as: taken, then the terminal used again and again (its offers
+// rolled anew), and logged out and in ten times, its kind changing as it
+// may, the hunt reads "<Name> the <kind>" every time; and one saved grown
+// already is put right when it's taken up again.
+void test_hunt_name_kept(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    // The bare name from any grown one, the Widowmaker's "the" kept.
+    CHECK(quarry_base_name("Nightstalker") == "Nightstalker");
+    CHECK(quarry_base_name("Nightstalker the Bull Ronto") == "Nightstalker");
+    CHECK(quarry_base_name("Nightstalker the Bull Ronto the Canyon Krayt Dragon the Canyon Krayt Dragon the Canyon "
+                           "Krayt Dragon the Bull Ronto") == "Nightstalker");
+    CHECK(quarry_base_name("the Widowmaker") == "the Widowmaker");
+    CHECK(quarry_base_name("the Widowmaker the Kreetle the Kreetle") == "the Widowmaker");
+    CHECK(quarry_base_name("Someone Else the Womp Rat the Womp Rat") == "Someone Else");
+    CHECK(quarry_base_name(quarry_base_name("Old Scar the Worrt")) == "Old Scar");  // (as often as it's done)
+
+    Heightfield ground{401, 2.0, -400, -400, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Tracker", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"ranger", professions.xp_for_level(20), 0}});
+    store.set_extra(rec.id, "perks:ranger", "rg_perk_tracking");  // (licensed: a trained Ranger)
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    config.planet = "Tatooine";
+    GameServer server(srv_link, world, config, &store);
+    server.set_quests(&no_quests, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
+    // A population that turns up a different kind each time (as it could:
+    // the kind it's of is the population's), titling it as spawn_quarry does.
+    static constexpr const char* kinds[] = {"Bull Ronto", "Canyon Krayt Dragon", "Kreetle"};
+    int spawns = 0;
+    std::string last_kind;
+    std::vector<std::string> asked;
+    server.on_spawn_quarry = [&](const std::string& name, Vec3 at, int) {
+        asked.push_back(name);
+        last_kind = kinds[size_t(spawns++) % std::size(kinds)];
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 2;
+        spec.max_health = 500;
+        return server.add_combat_npc(std::format("{} the {}", name, last_kind), at, 0, 0, spec);
+    };
+    server.on_retire_mark = [&](const std::vector<uint32_t>& gone) {
+        for (const uint32_t e : gone) server.remove_npc(e);
+    };
+    double now = 0;
+    const auto run = [&](GameServer& on, GameClient& client, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            on.update(now);
+            client.update(now);
+        }
+    };
+    const auto hunt_shown = [](const GameClient& client) -> const net::QuestInfo* {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (job_of_quest(q.id) != 0 && q.title.starts_with("Hunt: ")) return &q;
+        }
+        return nullptr;
+    };
+    const auto count_the = [](std::string_view text) {
+        int n = 0;
+        for (size_t at = text.find(" the "); at != std::string_view::npos; at = text.find(" the ", at + 1)) ++n;
+        return n;
+    };
+
+    std::string base;
+    uint16_t port = 2;
+    {
+        net::LoopbackLink link{links, {port++, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tracker"});
+        run(server, client, 1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        client.use_mission_terminal(0);
+        run(server, client, 0.5);
+        for (const Job& j : server.job_offers_of(client.entity_id())) {
+            if (j.kind == JobKind::track && base.empty()) {
+                base = j.target_name;
+                client.accept_quest(j.quest.id);
+            }
+        }
+        run(server, client, 0.5);
+        CHECK(!base.empty() && server.jobs_of(client.entity_id()).size() == 1);
+        client.disconnect();
+        run(server, client, 0.5);
+    }
+    for (int round = 0; round < 10; ++round) {
+        net::LoopbackLink link{links, {port++, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tracker"});
+        run(server, client, 1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        // The terminal's offers rolled again (the hunt taken stays as it is).
+        client.use_mission_terminal(0);
+        run(server, client, 0.5);
+        const std::vector<Job>& jobs = server.jobs_of(client.entity_id());
+        CHECK(jobs.size() == 1);
+        if (jobs.size() != 1) break;
+        const Job& j = jobs[0];
+        const std::string titled = base + " the " + last_kind;
+        CHECK(j.target_name == base && j.quest.title == "Hunt: " + base);
+        CHECK(j.quest.steps[0].text == "Track down and kill " + titled && j.quest.steps[0].target == titled);
+        const auto npc = server.npc_info(j.target_entity);
+        CHECK(npc && npc->name == titled);
+        const net::QuestInfo* shown = hunt_shown(client);
+        CHECK(shown != nullptr && shown->title == "Hunt: " + base && !shown->steps.empty() &&
+              shown->steps.back() == "Track down and kill " + titled);
+        client.disconnect();
+        run(server, client, 0.5);
+        // What's saved has the bare name, never one grown.
+        const std::vector<Job> saved = parse_jobs(store.get_extra(rec.id, "jobs"));
+        CHECK(saved.size() == 1 && saved[0].target_name == base);
+        CHECK(saved.size() == 1 && count_the(saved[0].quest.steps[0].text) <= 1);
+    }
+    CHECK(spawns == 11);
+    CHECK(std::all_of(asked.begin(), asked.end(), [&](const std::string& n) { return n == base; }));
+
+    // One saved grown before the fix (the owner's, as stored): taken up
+    // again, it reads "Nightstalker the <kind>" (here, spawned), or just
+    // "Nightstalker" (waiting on another planet).
+    const std::string grown = "Nightstalker the Bull Ronto the Canyon Krayt Dragon the Canyon Krayt Dragon the Canyon "
+                              "Krayt Dragon the Bull Ronto";
+    const auto grown_job = [&] {
+        Job j;
+        j.kind = JobKind::track;
+        j.profession = "ranger";
+        j.target_name = grown;
+        j.planet = "tatooine";
+        j.waypoint = {30, 0, 30};
+        j.radius = 100;
+        j.tier = 1;
+        j.quest.title = "Hunt: Nightstalker";
+        j.quest.level = 12;
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.text = "Track down and kill " + grown;
+        kill.target = grown;
+        kill.where = j.waypoint;
+        kill.radius = 100;
+        j.quest.steps = {kill};
+        return j;
+    };
+    {
+        const CharacterRecord old = store.create("Old Tracker", {0, 0, 0}, 0);
+        store.save_professions(old.id, std::vector<ProfessionProgress>{{"ranger", professions.xp_for_level(20), 0}});
+        store.set_extra(old.id, "perks:ranger", "rg_perk_tracking");
+        store.set_extra(old.id, "jobs", format_jobs(std::vector<Job>{grown_job()}));
+        // On Naboo first: waiting, with the bare name.
+        {
+            net::LoopbackHub naboo_links;
+            net::LoopbackLink naboo_srv{naboo_links, server_ep};
+            ServerConfig naboo_config = config;
+            naboo_config.planet = "Naboo";
+            GameServer naboo(naboo_srv, world, naboo_config, &store);
+            naboo.set_quests(&no_quests, {}, {});
+            net::LoopbackLink link{naboo_links, {2, 1}};
+            GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Old Tracker"});
+            run(naboo, client, 1.5);
+            CHECK(client.status() == GameClient::Status::connected);
+            const std::vector<Job>& jobs = naboo.jobs_of(client.entity_id());
+            CHECK(jobs.size() == 1 && jobs[0].target_name == "Nightstalker" &&
+                  jobs[0].quest.steps[0].text == "Track down and kill Nightstalker" && jobs[0].target_entity == 0);
+            client.disconnect();
+            run(naboo, client, 0.5);
+        }
+        const std::vector<Job> after_naboo = parse_jobs(store.get_extra(old.id, "jobs"));
+        CHECK(after_naboo.size() == 1 && after_naboo[0].target_name == "Nightstalker");
+        // Back on Tatooine: spawned, and read with its one kind.
+        store.set_extra(old.id, "jobs", format_jobs(std::vector<Job>{grown_job()}));
+        net::LoopbackLink link{links, {port++, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Old Tracker"});
+        run(server, client, 1.0);
+        const std::vector<Job>& jobs = server.jobs_of(client.entity_id());
+        CHECK(jobs.size() == 1);
+        if (!jobs.empty()) {
+            CHECK(asked.back() == "Nightstalker");
+            CHECK(jobs[0].target_name == "Nightstalker" &&
+                  jobs[0].quest.steps[0].text == "Track down and kill Nightstalker the " + last_kind);
+            const net::QuestInfo* shown = hunt_shown(client);
+            CHECK(shown != nullptr && !shown->steps.empty() &&
+                  shown->steps.back() == "Track down and kill Nightstalker the " + last_kind);
+        }
+        client.disconnect();
+        run(server, client, 0.5);
+        const std::vector<Job> saved = parse_jobs(store.get_extra(old.id, "jobs"));
+        CHECK(saved.size() == 1 && saved[0].target_name == "Nightstalker");
+    }
 }
 
 // Admin request 259 ("give ranger scouting ability ... immobilization and a
@@ -6703,6 +6903,7 @@ int main() {
     test_marked_for_death(book, professions, catalog);
     test_smuggler(book, professions, catalog);
     test_ranger(book, professions, catalog);
+    test_hunt_name_kept(book, professions, catalog);
     test_task_channels(book, professions, catalog);
     test_merchant(book, professions, catalog);
     test_trade_xp(catalog);

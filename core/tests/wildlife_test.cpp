@@ -1,6 +1,9 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <set>
+#include <string>
+#include <utility>
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/heightfield.h"
@@ -881,6 +884,58 @@ void test_quarry_elite() {
     CHECK(std::abs(boss_growth(spawns.creatures[0]) - grown) < 1e-9);
     CHECK(info && info->scale == uint8_t(std::lround(grown * 100)) && std::abs(info->hit_radius - 0.6 * grown) < 1e-9 &&
           std::abs(info->hit_height - 1.2 * grown) < 1e-9);
+}
+
+// Bug report 325: of several wild kinds as tough as each other (Tatooine's
+// Bull Ronto and Canyon Krayt Dragon, both level 10), a quarry is the one its
+// name picks, so spawned again (at every relog, battle or restart) it's the
+// same beast, not one kind and then the other; other names pick the others.
+void test_quarry_kind_kept() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    for (const auto& [id, name] : {std::pair{"ronto", "Bull Ronto"}, std::pair{"juvenile_canyon_krayt", "Canyon Krayt Dragon"},
+                                   std::pair{"dewback", "Dewback"}}) {
+        CreatureArchetype c;
+        c.id = id;
+        c.name = name;
+        c.template_path = "object/mobile/shared_worrt.iff";
+        c.level = 10;
+        c.health = 500;
+        c.xp_reward = 100;
+        spawns.creatures.push_back(c);
+        LairSpawn l;
+        l.type_id = id;
+        l.position = {150, 0, 150};
+        spawns.lairs.push_back(l);
+    }
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{"object/mobile/shared_worrt.iff", uint8_t(1)}});
+    std::set<std::string> kinds_seen;
+    for (const std::string_view base : {"Nightstalker", "Old Scar", "Ironhide", "Red Fang", "Bone-Eater", "Greymane",
+                                        "Broken Horn", "Ashback", "Longtooth", "Dune Ghost", "Splitclaw", "the Widowmaker"}) {
+        const std::string name(base);
+        std::string first;
+        for (int i = 0; i < 8; ++i) {
+            const uint32_t e = pop.spawn_quarry(name, {double(i) * 5, 0, 0}, 12);
+            const auto info = server.npc_info(e);
+            CHECK(info && info->name.starts_with(name + " the "));
+            if (!info) continue;
+            if (first.empty()) first = info->name;
+            CHECK(info->name == first);  // the same kind each time
+            pop.retire_mark({e});
+        }
+        kinds_seen.insert(first);
+        CHECK(first.find(" the ", name.size() + 1) == std::string::npos);  // one kind, once
+    }
+    std::set<std::string> kinds;
+    for (const std::string& n : kinds_seen) kinds.insert(n.substr(n.find(" the ", n.starts_with("the ") ? 4 : 0) + 5));
+    CHECK(kinds.size() >= 2);  // (twelve names, not all one kind)
 }
 
 // Bug report 172: boss creatures grow the more, the smaller their kind
@@ -2075,6 +2130,7 @@ int main() {
     test_interest_and_dormancy();
     test_ambush();
     test_quarry_elite();
+    test_quarry_kind_kept();
     test_boss_growth();
     test_encounter();
     test_encounter_wards();

@@ -1637,11 +1637,30 @@ std::string bounty_mark_name(double first_roll, double last_roll) {
     return std::format("{} {}", pick(firsts, first_roll), pick(lasts, last_roll));
 }
 
+static constexpr std::array<std::string_view, 12> quarry_names{"Old Scar",  "Ironhide",  "Red Fang",   "Bone-Eater",
+                                                               "Greymane",  "Nightstalker", "Broken Horn", "Ashback",
+                                                               "Longtooth", "Dune Ghost", "Splitclaw",  "the Widowmaker"};
+
 std::string quarry_name(double roll) {
-    static constexpr std::array<std::string_view, 12> names{"Old Scar",  "Ironhide",  "Red Fang",   "Bone-Eater",
-                                                            "Greymane",  "Nightstalker", "Broken Horn", "Ashback",
-                                                            "Longtooth", "Dune Ghost", "Splitclaw",  "the Widowmaker"};
-    return std::string(names[std::min(names.size() - 1, size_t(std::clamp(roll, 0.0, 1.0) * double(names.size())))]);
+    return std::string(
+        quarry_names[std::min(quarry_names.size() - 1, size_t(std::clamp(roll, 0.0, 1.0) * double(quarry_names.size())))]);
+}
+
+std::string quarry_base_name(std::string_view titled) {
+    // One of the names quarry_name gives, followed by nothing or by " the
+    // <kind>" (as many times as it grew): that name ("the Widowmaker" starts
+    // with "the", so known names first, the longest that fits).
+    std::string_view best;
+    for (const std::string_view n : quarry_names) {
+        if (titled.starts_with(n) && (titled.size() == n.size() || titled.substr(n.size()).starts_with(" the ")) &&
+            n.size() > best.size()) {
+            best = n;
+        }
+    }
+    if (!best.empty()) return std::string(best);
+    // Another name: up to its first " the ".
+    const size_t cut = titled.find(" the ");
+    return std::string(cut == std::string_view::npos ? titled : titled.substr(0, cut));
 }
 
 std::string format_posted_bounties(std::span<const PostedBounty> bounties) {

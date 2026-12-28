@@ -4799,6 +4799,11 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
         const double dist = random_unit() * 80.0;
         Vec3 at = world_.clamp(job.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
         at.y = world_.terrain().height_at(at.x, at.z);
+        // Of its bare name ("Nightstalker"), which the job keeps; only its
+        // step names the kind it spawned as (bug report 325: the job kept the
+        // spawned name, so each respawn, at every relog or restart, added
+        // another " the <kind>" to it).
+        job.target_name = quarry_base_name(job.target_name);
         uint32_t quarry = on_spawn_quarry ? on_spawn_quarry(job.target_name, at, job.quest.level) : 0;
         if (quarry == 0) {
             NpcCombatSpec spec;
@@ -4807,8 +4812,8 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
             quarry = add_combat_npc(job.target_name, at, 0, 0, spec);
         }
         if (const Npc* n = find_npc(quarry)) {
-            job.target_name = n->name;
             job.quest.steps[0].target = n->name;
+
             job.quest.steps[0].text = "Track down and kill " + n->name;
         }
         job.target_entity = quarry;
@@ -4910,7 +4915,19 @@ void GameServer::restore_jobs(Client& client) {
         j.quest.id = job_quest_id(j.id);
         j.target_entity = 0;
         j.fallen_before = 0;
+        if (j.kind == JobKind::track) {
+            // Its quarry's bare name again, one saved grown by respawns
+            // included (bug report 325: "Nightstalker the Bull Ronto the Canyon
+            // Krayt Dragon ..."); its step names its kind once it's spawned.
+            j.target_name = quarry_base_name(j.target_name);
+            j.quest.title = std::format("Hunt: {}", j.target_name);
+            if (!j.quest.steps.empty()) {
+                j.quest.steps[0].target = j.target_name;
+                j.quest.steps[0].text = "Track down and kill " + j.target_name;
+            }
+        }
         if (job_here(j)) {
+
             switch (j.kind) {
             case JobKind::pvp_mark:
                 // The mark, if they're here and still open to it.

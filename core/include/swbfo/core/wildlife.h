@@ -370,7 +370,8 @@ public:
     // A Ranger's quarry (docs/PROFESSIONS.md): one named creature, an elite
     // of `level` (quarry_elite_health and the rest: bug report 170), of the
     // toughest wild kind up to that level (the weakest there is, if none
-    // is), that never comes back once dead. Its entity, or 0 if there are no
+    // is; of several that are, the one its name picks, the same each time:
+    // bug report 325), that never comes back once dead. Its entity, or 0 if there are no
     // creatures to make it of.
     uint32_t spawn_quarry(const std::string& name, Vec3 center, int level);
     // A quest's ambush (Legacy phase 1e): `count` of a creature or bandit

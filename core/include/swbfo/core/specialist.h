@@ -893,6 +893,10 @@ inline constexpr int64_t pvp_mark_repeat = 86'400;  // s
 std::string bounty_mark_name(double first_roll, double last_roll);
 // A Ranger's quarry's name ("Old Scar"), from a roll in [0, 1); the creature's kind follows it.
 std::string quarry_name(double roll);
+// A quarry's bare name from its spawned one ("Nightstalker the Bull Ronto" ->
+// "Nightstalker"), also from one grown by respawns ("Nightstalker the Bull
+// Ronto the Canyon Krayt Dragon ...", bug report 325); a bare one as it is.
+std::string quarry_base_name(std::string_view titled);
 inline constexpr int64_t min_posted_bounty = 500;
 std::string format_posted_bounties(std::span<const PostedBounty> bounties);
 std::vector<PostedBounty> parse_posted_bounties(std::string_view text);

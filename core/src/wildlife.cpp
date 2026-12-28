@@ -1844,7 +1844,13 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
         if (spawns_.creatures[i].level == best) fit.push_back(i);
     }
     if (fit.empty()) return 0;
-    const size_t arch_idx = fit[size_t(random_unit() * double(fit.size())) % fit.size()];
+    // Of those, the one its name picks (FNV-1a), so the same quarry comes back
+    // as the same beast each time it's spawned again (a relog, a battle, a
+    // restart: bug report 325, Nightstalker a Bull Ronto, then a Canyon Krayt
+    // Dragon, then a Bull Ronto again), and different quarries still differ.
+    uint32_t pick = 2166136261u;
+    for (const char ch : name) pick = (pick ^ uint8_t(ch)) * 16777619u;
+    const size_t arch_idx = fit[pick % fit.size()];
     const CreatureArchetype& arch = spawns_.creatures[arch_idx];
     center = world_.clamp(center);
     center.y = world_.terrain().height_at(center.x, center.z);
