@@ -1040,7 +1040,7 @@ Time to 65 is about 20% of the total. The halfway point in hours is level 91.
 1. **The pulse pays 8 for performing, plus 24 for each minute of Inspiration it adds to a listener still building theirs.** A listener fills an hour's Inspiration in 5 minutes (`inspiration_gain`), so each new listener is worth about 1,440. A full room pays only the base until someone new arrives or a listener's buff runs down.
 2. **Bandmates add 4 per pulse each** while there is a listener building.
 3. **No taper and no re-press reset.** Experience follows Inspiration delivered, which is the service the profession exists for.
-4. **Gigs need 2 or more listeners building Inspiration for the 3 minutes.** They pay 2,400 x (1 + 0.25 per listener, at most x3).
+4. **Gigs pay by their audience.** They pay 2,400 x (1 + 0.25 per listener building Inspiration, at most x3), and 600 (a quarter) played to nobody. *Until 2026-12-28 a gig counted only while 2 or more listeners built Inspiration; a player alone in a town never had them, so a gig never began (bug report 329). Played to nobody it pays a quarter, near an empty room's practice rate once the walk between venues is counted.*
 5. **Holo-emitter recordings pay half the base, with no listener share.**
 
 **Rates on the new curve:**

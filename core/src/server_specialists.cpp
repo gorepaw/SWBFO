@@ -3824,9 +3824,10 @@ void GameServer::update_specialists(double dt) {
             save_economy(performer);
         }
         for (Job& j : performer.jobs) {
-            // (A gig counts while gig_listeners or more are building theirs.)
-            if (j.kind == JobKind::gig && job_here(j) && flat_distance(performer.state.position, j.waypoint) <= j.radius &&
-                building >= gig_listeners) {
+            // A gig counts by its venue, an audience or not; its listeners
+            // pay more (bug report 329: it waited on 2 or more building
+            // Inspiration, and at the Mos Entha starport, alone, never began).
+            if (j.kind == JobKind::gig && job_here(j) && flat_distance(performer.state.position, j.waypoint) <= j.radius) {
                 j.progress += performance_pulse;
                 j.listeners = std::max(j.listeners, building);
                 ++performer.quest_rev;  // (its count in the log)
@@ -4344,11 +4345,9 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.target_name = place;
             j.waypoint = where;
             j.radius = 15;
-            j.needed = 180;  // (counted while 2 or more listeners build Inspiration)
+            j.needed = 180;  // (counted by the venue, an audience or not)
             j.quest.title = std::format("Gig: {}", place);
-            j.quest.summary = std::format("Perform by {} for three minutes to two or more listeners still building "
-                                          "their Inspiration (more pay more).",
-                                          place);
+            j.quest.summary = std::format("Perform by {} for three minutes. {}", place, gig_audience_text);
             j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} (seconds)", place), j.waypoint,
                                   j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, 1, 0);
@@ -4926,6 +4925,14 @@ void GameServer::restore_jobs(Client& client) {
                 j.quest.steps[0].text = "Track down and kill " + j.target_name;
             }
         }
+        if (j.kind == JobKind::gig) {
+            // One saved before bug report 329 asks for the audience it no longer needs.
+            constexpr std::string_view asked = "for three minutes to two or more listeners still building their "
+                                               "Inspiration (more pay more).";
+            if (const size_t at = j.quest.summary.find(asked); at != std::string::npos) {
+                j.quest.summary.replace(at, asked.size(), std::format("for three minutes. {}", gig_audience_text));
+            }
+        }
         if (job_here(j)) {
 
             switch (j.kind) {
@@ -5145,7 +5152,8 @@ void GameServer::pay_job(Client& client, Job& j) {
     int64_t xp = j.quest.reward.experience;
     // A gig by its audience (docs/XP_BALANCE.md, Entertainer).
     if (j.kind == JobKind::gig) {
-        xp = int64_t(std::llround(double(xp) * std::min(gig_most_x, 1.0 + gig_listener_share * double(j.listeners))));
+        xp = int64_t(std::llround(double(xp) * (j.listeners > 0 ? std::min(gig_most_x, 1.0 + gig_listener_share * double(j.listeners))
+                                                                 : gig_alone_share)));
     }
     bool floored = false;  // (a repeat's floor, which the level gap doesn't cut again: 4.2)
     switch (j.kind) {

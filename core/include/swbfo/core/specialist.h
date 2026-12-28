@@ -1073,11 +1073,18 @@ int64_t performance_tips(int entertainer_level, int audience);
 inline constexpr double performance_base_xp = 8;
 inline constexpr double performance_minute_xp = 24;
 inline constexpr double performance_band_xp = 4;
-// A gig (docs/XP_BALANCE.md, Entertainer): counted while this many listeners
-// build Inspiration, paid gig_xp x (1 + gig_listener_share a listener, the
-// most at once, at most gig_most_x).
-inline constexpr int gig_listeners = 2;
+// A gig (docs/XP_BALANCE.md, Entertainer): three minutes performing by its
+// venue, an audience or not, paid gig_xp x (1 + gig_listener_share a listener
+// building Inspiration, the most at once, at most gig_most_x); played to
+// nobody, gig_xp x gig_alone_share. (Until 2026-12-28 it counted only while
+// 2 or more listeners built theirs, which a player alone in a town never
+// had: bug report 329.)
 inline constexpr int64_t gig_xp = 2400;
+inline constexpr double gig_alone_share = 0.25;
+// What a gig's summary says of its audience, after "Perform by <venue> for
+// three minutes. ".
+inline constexpr std::string_view gig_audience_text =
+    "Listeners still building their Inspiration pay more; played to nobody, it pays a quarter.";
 inline constexpr double gig_listener_share = 0.25;
 inline constexpr double gig_most_x = 3;
 inline constexpr double performance_taper = 3600;  // s: an empty room's tips, after Perform's pressed

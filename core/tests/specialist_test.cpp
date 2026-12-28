@@ -6556,6 +6556,159 @@ void test_match(const SpecialistBook& book, const ProfessionBook& professions) {
     CHECK(!server.companion_of(ea));
 }
 
+// Bug report 329 (the owner, 2026-12-28, level 32, performing by the travel
+// terminal in the Mos Entha starport's lobby: "this entertainer gig isnt
+// making progress"): a gig counted only while 2 or more listeners built
+// Inspiration, and a player alone in a town never has them, so it sat at
+// 0/180. A gig counts by its venue now, an audience or not, inside a building
+// or out; played to nobody it pays a quarter, its listeners more.
+void test_gig_progress(const ProfessionBook& professions, const ItemCatalog& catalog, const SpecialistBook& book) {
+    // Around the Mos Entha starport (game space, from his saved gig).
+    Heightfield ground{2001, 2.0, -2000, 1000, std::vector<float>(2001 * 2001, 7.64f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const Vec3 starport{-1273.78, 7.64, 3112.46};
+    const Vec3 square{400, 7.64, 3400};  // a swoop vendor's, out in the open
+    const auto entertainer = [&](const std::string& name, Vec3 at, int level) {
+        const CharacterRecord rec = store.create(name, at, 0);
+        store.save_professions(rec.id, std::vector<ProfessionProgress>{{"entertainer", professions.xp_for_level(level), 0}});
+        store.set_extra(rec.id, "perks:entertainer", "ent_perk_dancer");
+        return rec;
+    };
+    // His gig as it was saved: taken at Mos Entha's terminal, nothing counted.
+    const CharacterRecord landon = entertainer("Landon", starport + Vec3{0.8, 0, -0.5}, 32);
+    {
+        Job j;
+        j.kind = JobKind::gig;
+        j.quest.title = "Gig: Mos Entha Starport";
+        j.quest.summary = "Perform by Mos Entha Starport for three minutes to two or more listeners still building their "
+                          "Inspiration (more pay more). It pays Entertainer experience, and takes a trained Entertainer.";
+        j.quest.giver = "Entertainer Mission Terminal";
+        j.quest.level = 32;
+        j.quest.reward.credits = 300;
+        j.quest.reward.experience = gig_xp;
+        QuestStep perform;
+        perform.kind = QuestStepKind::event;
+        perform.text = "Perform by Mos Entha Starport (seconds)";
+        perform.where = starport;
+        perform.radius = 15;
+        perform.count = 180;
+        j.quest.steps = {perform};
+        j.target_name = "Mos Entha Starport";
+        j.waypoint = starport;
+        j.radius = 15;
+        j.needed = 180;
+        j.profession = "entertainer";
+        j.planet = "tatooine";
+        store.set_extra(landon.id, "jobs", format_jobs(std::vector<Job>{j}));
+    }
+    entertainer("Busker", square + Vec3{1, 0, 0}, 32);
+    store.create("Fan", square + Vec3{3, 0, 2}, 0);
+
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = starport;
+    config.planet = "Tatooine";
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    GameServer server(srv_link, world, config, &store);
+    server.set_vendors({{"Mos Entha Starport", "travel", starport, 6, ""}, {"Swoop Vendor", "vendor", square, 4, ""}});
+    server.set_quests(&no_quests, {}, {{"Entertainer Mission Terminal", square + Vec3{-3, 0, 0}, 3, "entertainer"}});
+    std::vector<GameClient*> clients;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (GameClient* c : clients) c->update(now);
+        }
+    };
+    const auto perform = [&](GameClient& who) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::use_ability;
+        r.id = "ent_perform";
+        who.specialist_request(r);
+    };
+    const auto entertainer_xp = [&](uint32_t entity) {
+        const std::vector<ProfessionProgress>* p = server.professions_of(entity);
+        return p ? profession_xp(*p, "entertainer") : int64_t(-1);
+    };
+    const auto gig_of = [&](uint32_t entity) -> const Job* {
+        for (const Job& j : server.jobs_of(entity)) {
+            if (j.kind == JobKind::gig) return &j;
+        }
+        return nullptr;
+    };
+
+    // His case: alone in the starport, by its travel terminal.
+    {
+        net::LoopbackLink link{links, {2, 1}};
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Landon"});
+        clients = {&client};
+        run(1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        const uint32_t me = client.entity_id();
+        const Job* gig = gig_of(me);
+        CHECK(gig && gig->progress == 0 && gig->quest.summary.find("two or more") == std::string::npos &&
+              gig->quest.summary.find(gig_audience_text) != std::string::npos);
+        const int64_t xp_before = entertainer_xp(me);
+        const int64_t credits_before = client.player_status().credits;
+        perform(client);
+        run(61.0);
+        gig = gig_of(me);
+        const SpecialistState* spec = server.specialist_state(me);
+        CHECK(spec && spec->performing);
+        CHECK(gig && gig->progress >= 55 && gig->progress <= 65 && gig->listeners == 0);
+        bool shown = false;
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (q.title == "Gig: Mos Entha Starport") shown = q.count >= 55 && q.count <= 65 && q.needed == 180;
+        }
+        CHECK(shown);
+        run(125.0);
+        CHECK(gig_of(me) == nullptr);  // done at 180, and paid
+        CHECK(entertainer_xp(me) >= xp_before + int64_t(double(gig_xp) * gig_alone_share));
+        CHECK(client.player_status().credits >= credits_before + 300);
+        client.disconnect();
+        run(0.5);
+    }
+
+    // Outdoors, a fan listening: taken at the terminal, it counts and pays
+    // by its audience (2,400 x 1.25).
+    {
+        net::LoopbackLink busker_link{links, {3, 1}};
+        net::LoopbackLink fan_link{links, {4, 1}};
+        GameClient busker(busker_link, world, ClientConfig{.server = server_ep, .name = "Busker"});
+        GameClient fan(fan_link, world, ClientConfig{.server = server_ep, .name = "Fan"});
+        clients = {&busker, &fan};
+        run(1.0);
+        CHECK(busker.status() == GameClient::Status::connected && fan.status() == GameClient::Status::connected);
+        const uint32_t me = busker.entity_id();
+        busker.use_mission_terminal(0);
+        run(0.5);
+        std::string taken;
+        for (const Job& j : server.job_offers_of(me)) {
+            if (j.kind == JobKind::gig && j.target_name == "Swoop Vendor") taken = j.quest.id;
+        }
+        CHECK(!taken.empty());
+        busker.accept_quest(taken);
+        run(0.5);
+        const Job* gig = gig_of(me);
+        CHECK(gig && gig->quest.summary.find(gig_audience_text) != std::string::npos);
+        const int64_t xp_before = entertainer_xp(me);
+        perform(busker);
+        run(30.0);
+        gig = gig_of(me);
+        CHECK(gig && gig->progress >= 25 && gig->listeners == 1);
+        // Paid what its fan's worth: the gig's 3,000 and the pulses' own.
+        run(156.0);
+        CHECK(gig_of(me) == nullptr);
+        CHECK(entertainer_xp(me) >= xp_before + int64_t(double(gig_xp) * (1.0 + gig_listener_share)));
+    }
+}
+
 } // namespace
 
 // Bug report 199: a profession terminal's jobs (here a gig, a crafting order
@@ -6921,6 +7074,7 @@ int main() {
     test_once_per_creature(book, professions, catalog);
     test_pvp_mark_once_a_day(book, professions, catalog);
     test_gigs(professions, catalog);
+    test_gig_progress(professions, catalog, book);
     test_pilot(root, book, professions, catalog);
     test_bio_engineer(book, professions, catalog);
     test_creature_handler(book, professions, catalog);
