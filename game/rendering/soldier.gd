@@ -359,6 +359,7 @@ var _last_yaw := 0.0
 var _last_y := 0.0
 var _step := 0.0             # m the chest still lags a step up or down
 var _crouch := 0.0           # 0 standing .. 1 crouched
+var crouched := false        # crouched as last posed (its shots' eyes: GameSession.shot_eye_height)
 var _swim := 0.0             # 0 on foot .. 1 swimming
 var _can_swim := false       # the export has the swimming clips
 var _perform := 0.0          # 0 not .. 1 performing
@@ -1361,6 +1362,7 @@ const POSTURE_PARAMS: Array[StringName] = [&"parameters/posture/blend_amount",
 
 # state: position, velocity, yaw, pitch, alive, reloading (SwbfoClient).
 func pose(state: Dictionary, delta: float) -> void:
+	crouched = bool(state.get("crouched", false))
 	_jetpack(state)
 	var alive := bool(state.get("alive", true))
 	if _grounder != null:

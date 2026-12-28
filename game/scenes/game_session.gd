@@ -5232,11 +5232,15 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 			else:
 				_audio.play_3d(fsnd, soldier.muzzle(), _camera.global_position, volume)
 	# (From where the server fired it, our own too: shot_eye_height, its
-	# shooter's body's eyes. The muzzle's offset fades into its path.)
+	# shooter's body's eyes, standing or crouched as it's drawn. The muzzle's
+	# offset fades into its path. An NPC's "body" is its drawn box: a
+	# human's eyes.)
 	var own_shot: bool = owner_id == _client.get_entity_id()
-	var crouched: bool = own_shot and bool(_client.get_presented().get("crouched", false))
+	var crouched: bool = bool(_client.get_presented().get("crouched", false)) if own_shot else soldier.crouched
 	var shooter: Dictionary = _own if own_shot else _remotes.get(owner_id, {})
-	var origin := soldier.model.global_position + Vector3.UP * shot_eye_height(crouched, shooter.get("body", {}))
+	var shooter_body: Variant = shooter.get("body", {})
+	var origin := soldier.model.global_position + Vector3.UP * shot_eye_height(crouched,
+			shooter_body if shooter_body is Dictionary else {})
 	var muzzle := soldier.muzzle()
 	if bolt["kind"] != "grenade":
 		_effects.spawn_muzzle_flash(muzzle, bolt["velocity"], bolt)
