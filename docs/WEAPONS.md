@@ -198,7 +198,7 @@ Within an archetype, weapons are different but not better. `sidegrade_score` (`c
 | Spread, range | power −0.35 and 0.35 |
 | Heat per shot | power −0.3 |
 | Clip, reload time | power 0.15 and −0.15 |
-| Headshot, Deflector Shield, vehicle damage | power 0.25, 0.15, 0.1 |
+| Headshot, Deflector Shield, armor, vehicle damage | power 0.25, 0.15, 0.15, 0.1 |
 | Bolt velocity, swap time, aim speed | power 0.1, −0.05, 0.05 |
 | Recoil | ÷ (1 + 0.1 × degrees) |
 | An on-hit effect | × 1.1 |
@@ -294,7 +294,7 @@ Most weapons fit the archetypes we had. These handling styles didn't:
 
 A grenade's or mine's `RangeMult` sizes its blast (its fuse or trigger, not its flight, decides where it goes off), and thrown or placed, it's drawn as its own Galaxies model. The Heavy Fragmentation Grenade now has the wider blast its description promised (`RangeMult` 1.15, `DamageMult` 0.95).
 
-The rest is the sidegrade multipliers we already have, plus effects through `OnHit`, the same way ammo carries burning, chilled and ionized. The primaries added **poisoned** (bio, 8 a second for 4 s, 35% of hits) and **snared** (60% run speed for 2 s, 30% of hits). The sidearms added **bleeding** (ballistic, 6 a second for 5 s, 30% of hits: the flechette pistol, the skinner blade, the razor knuckler) and **dazed** (70% run and sprint speed and no energy regained for 1.5 s, 25% of hits: the Trandoshan suppressor).
+The rest is the sidegrade multipliers we already have (including critical chance, swap speed, armor/shield multipliers, and light held modifiers on select melee blades), plus effects through `OnHit`, the same way ammo carries burning, chilled and ionized. The primaries added **poisoned** (bio, 8 a second for 4 s, 35% of hits) and **snared** (60% run speed for 2 s, 30% of hits). The sidearms added **bleeding** (ballistic, 6 a second for 5 s, 30% of hits) and **dazed** (70% run and sprint speed and no energy regained for 1.5 s, 25% of hits).
 
 Still to come for these archetypes: their look. Beams and flames are drawn as bolts for now, and the particle beam doesn't pierce or the lightning cannon chain, as Galaxies' do.
 
