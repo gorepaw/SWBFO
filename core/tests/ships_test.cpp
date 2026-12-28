@@ -1350,9 +1350,9 @@ void test_ship_catalog() {
     CHECK(chassis == 16 && roles.size() == 16);
     CHECK(neutral == 14);
     CHECK(extra == 18);
-    // One item a part (each slot's, and the four variants), every one at any Mk:
-    // its schematic made at a Mk up to its crafter's level's, as a weapon's.
-    CHECK(parts == 11);
+    // One item a part (each slot's base part, the 4 level-learned weapon/ordnance
+    // variants, and the 9 blueprint variants across the remaining five slots).
+    CHECK(parts == 20);
     for (const char* id : {"ship_weapon_cannon", "ship_ordnance_launcher", "ship_engine", "ship_booster", "ship_shield",
                            "ship_armor", "ship_turret_guns"}) {
         const ItemDef* part = catalog.find(id);
