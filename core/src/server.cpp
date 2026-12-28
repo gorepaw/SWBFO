@@ -3830,7 +3830,8 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                 }
                 const Vec3 target_pos = body_at(target, double(tick_) - rewind);
                 double dist = 0;
-                if (!in_arc(target_pos, target.body.radius, dist, target.body.at(1.0))) {
+                const BodySize body = target.body.posed(target.state);  // (a droideka's ball rolling)
+                if (!in_arc(target_pos, body.radius, dist, body.at(1.0))) {
                     continue;
                 }
                 bool facing_block = false;
@@ -4325,8 +4326,9 @@ void GameServer::advance_bolts() {
                 const auto kinds = vehicle_classes();
                 at_turret = cls >= 0 && size_t(cls) < kinds.size() && kinds[size_t(cls)].kind == VehicleKind::turret;
             }
-            // Its own body's (body.h: a Yoda's 0.77 m, a Wookiee's 2.14).
-            const BodySize& body = target.body;
+            // Its own body's (body.h: a Yoda's 0.77 m, a Wookiee's 2.14; a
+            // droideka rolling, its ball's).
+            const BodySize body = target.body.posed(target.state);
             const double height = at_turret ? body.height
                                   : riding  ? body.at(rider_hit_height)
                                   : body.top(target.state.crouched);
@@ -5019,7 +5021,7 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
             continue;
         }
         // Its own blast (a perk's: Danger Close, less).
-        const double amount = explosion_damage(def, blast.at, target_pos, target.body) *
+        const double amount = explosion_damage(def, blast.at, target_pos, target.body.posed(target.state)) *
                               (target.entity == bolt.owner && !blast.droid ? target.stats.self_blast : 1.0);
         if (amount > 0) {
             const DamageType blast_type = def.damage_type == DamageType::electro ? DamageType::electro : DamageType::explosive;

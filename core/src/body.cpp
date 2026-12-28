@@ -33,8 +33,10 @@ struct SuitBody {
 // (0.221, 0.364; 0.248, 0.301), half of each; its head 0.3 m of a human's
 // 1.8. A body within 2.5% of a human's eyes standing, 6% crouched, 12% of
 // its height and 15% of its girth is a human's (helmets and hair stand
-// higher than the head): it isn't listed.
-//                                              eye  crouched radius height crouched head
+// higher than the head): it isn't listed. A droideka's ball (rolling): its
+// radius as its girth's, curled up as it rolls (1.19 m tall: 1.16 of a human's
+// 1.8 m, a 0.55 m ball as hit, 1.1 m tall).
+//                                              eye  crouched radius height crouched head ball
 constexpr std::array<SuitBody, 28> suit_bodies{{
     {"characters/all_inf_chewbacca/all_inf_chewbacca.gltf", {1.89, 1.29, 0.47, 2.10, 1.51, 0.35}},
     {"characters/all_inf_deathstarleia/all_inf_deathstarleia.gltf", {1.52, 1.04, 0.32, 1.64, 1.18, 0.27}},
@@ -42,7 +44,7 @@ constexpr std::array<SuitBody, 28> suit_bodies{{
     {"characters/all_inf_markspersonsnow/all_inf_markspersonsnow.gltf", {1.51, 1.04, 0.32, 1.65, 1.19, 0.27}},
     {"characters/all_inf_wookie/all_inf_wookie.gltf", {1.98, 1.36, 0.45, 2.14, 1.54, 0.36}},
     {"characters/cis_inf_bdroid/cis_inf_bdroid.gltf", {1.55, 1.10, 0.30, 1.85, 1.34, 0.31}},
-    {"characters/cis_inf_droideka/cis_inf_droideka.gltf", {1.61, 1.40, 0.69, 2.02, 1.83, 0.34}},
+    {"characters/cis_inf_droideka/cis_inf_droideka.gltf", {1.61, 1.40, 0.69, 2.02, 1.83, 0.34, 0.55}},
     {"characters/cis_inf_engineer/cis_inf_engineer.gltf", {1.55, 1.10, 0.30, 1.85, 1.34, 0.31}},
     {"characters/cis_inf_generalgrevious/cis_inf_generalgrevious.gltf", {1.78, 1.38, 0.55, 1.87, 1.63, 0.31}},
     {"characters/cis_inf_magnaguard/cis_inf_magnaguard.gltf", {1.83, 1.27, 0.40, 1.95, 1.40, 0.32}},
@@ -83,6 +85,15 @@ void fit_move(MoveParams& params, const BodySize& body) {
     params.headroom *= tall;
     const double wide = std::max(1.0, body.radius / human_body.radius);
     params.radius = std::min(params.radius * wide, std::max(params.radius, max_move_radius));
+}
+
+BodySize BodySize::posed(const MoveState& state) const {
+    if (ball <= 0 || state.vehicle >= 0 || std::hypot(state.velocity.x, state.velocity.z) <= ball_speed) return *this;
+    BodySize rolled = *this;
+    rolled.radius = ball;
+    rolled.height = rolled.crouched_height = 2 * ball;
+    rolled.head = 0;
+    return rolled;
 }
 
 const BodySize* bodysuit_body(std::string_view model) {

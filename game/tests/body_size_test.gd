@@ -41,7 +41,8 @@ const SPECIES_SLACK := 0.05  # of a species' eyes
 # Bones whose skin is the arms', hands' and guns' (lower case, contained in the bone's name).
 const ARM_BONES := ["clav", "arm", "ulna", "wrist", "index", "ring", "thumb", "pinky", "middle", "knuckle",
 		"hold_", "gun", "shock", "shoulder", "hand", "finger"]
-const PHASES := ["eye", "eye_crouched", "body", "body_crouched"]
+const PHASES := ["eye", "eye_crouched", "body", "body_crouched", "ball"]
+const ROLL_VELOCITY := Vector3(0.0, 0.0, -6.0)  # a droideka this fast is curled into its ball (Soldier's DROIDEKA_ROLL_SPEED)
 # A human body's measures, of each game's (eye, crouched eye, top, crouched
 # top, middle radius, 90th percentile radius): Battlefront's soldiers'
 # (their median), Galaxies' human male at the middle height.
@@ -132,7 +133,8 @@ func _process(delta: float) -> bool:
 		return false
 	_time += delta
 	var crouched := _phase == 1 or _phase == 3
-	_soldier.pose({"position": Vector3.ZERO, "velocity": Vector3.ZERO, "yaw": 0.0, "pitch": 0.0,
+	var velocity := ROLL_VELOCITY if _phase == 4 else Vector3.ZERO
+	_soldier.pose({"position": Vector3.ZERO, "velocity": velocity, "yaw": 0.0, "pitch": 0.0,
 			"alive": true, "reloading": false, "crouched": crouched}, delta)
 	return false
 
@@ -150,13 +152,16 @@ func _measure() -> void:
 		return
 	if _phase < 2:
 		_row[PHASES[_phase]] = _soldier.view_point(Basis()).y
-	else:
+	elif _phase < 4:
 		_row[PHASES[_phase]] = _bounds()
+	else:
+		_row[PHASES[_phase]] = _bounds(true)
 	_phase += 1
 	_time = 0.0
 	if _phase == 2:
 		PlayerAppearance.set_first_person(_character, false)
-	if _phase < PHASES.size():
+	# (Only a droideka curls into a ball.)
+	if _phase < PHASES.size() - (0 if _soldier._droideka else 1):
 		return
 	_waiting = false
 	_judge(_cases[_index])
@@ -184,6 +189,8 @@ func _judge(c: Array) -> void:
 		"crouched_height": 1.3 * float(measured[3]) / float(ref[3]),
 		"radius": 0.35 * (float(measured[4]) / float(ref[4]) + float(measured[5]) / float(ref[5])) * 0.5,
 	}
+	if _soldier._droideka:
+		_judge_ball(c, _row["ball"], ref, core)
 	var said := "%s: measured eye %.2f/%.2f, height %.2f/%.2f, radius %.2f; body_size %.2f/%.2f, %.2f/%.2f, %.2f" % [
 			c[0], own["eye"], own["crouched_eye"], own["height"], own["crouched_height"], own["radius"],
 			core["eye"], core["crouched_eye"], core["height"], core["crouched_height"], core["radius"]]
@@ -207,9 +214,22 @@ func _judge(c: Array) -> void:
 				said + " (a human's)")
 
 
+# A droideka rolling: curled into its ball, hit as one (core BodySize::ball,
+# body_size's "ball": the ball's radius, the hit cylinder's as it rolls; it
+# stands 2 x that tall). Its ball measured (all of it, arms in: they're
+# folded into it) in the server's units: its height over a Battlefront
+# human's, its girth over a human's girth (as every radius).
+func _judge_ball(c: Array, ball: Array, ref: Array, core: Dictionary) -> void:
+	var height := 1.8 * float(ball[0]) / float(ref[2])
+	var radius := 0.35 * (float(ball[1]) / float(ref[4]) + float(ball[2]) / float(ref[5])) * 0.5
+	print("MEASURE %-34s ball top %.3f r50 %.3f r90 %.3f: height %.2f radius %.2f" % [c[0], ball[0], ball[1], ball[2], height, radius])
+	var said := "%s: its ball measured %.2f tall, %.2f round; body_size's ball %.2f" % [c[0], height, radius, core.get("ball", 0.0)]
+	_check(absf(float(core.get("ball", 0.0)) - radius) <= SIZE_SLACK and absf(2.0 * float(core.get("ball", 0.0)) - height) <= 0.15, said)
+
+
 # [top, middle radius, 90th percentile radius] of the body's skinned
-# vertices as posed, arms left out.
-func _bounds() -> Array:
+# vertices as posed, arms left out (`all`: in).
+func _bounds(all := false) -> Array:
 	var top := 0.0
 	var radii: Array[float] = []
 	for node: Node in _model.find_children("*", "MeshInstance3D", true, false):
@@ -247,7 +267,7 @@ func _bounds() -> Array:
 					p += w * (poses[bind] * vertices[v])
 					if arm[bind]:
 						arm_weight += w
-				if arm_weight > 0.5:
+				if arm_weight > 0.5 and not all:
 					continue
 				top = maxf(top, p.y)
 				radii.append(Vector2(p.x, p.z).length())

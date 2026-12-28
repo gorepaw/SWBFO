@@ -10,6 +10,12 @@ namespace net {
 struct EntityState;
 }
 struct MoveParams;
+struct MoveState;
+
+// A droideka rolls curled into its ball faster than this on foot (as the
+// client draws it: Soldier's DROIDEKA_ROLL_SPEED), and is hit as its ball
+// (BodySize::ball, posed).
+inline constexpr double ball_speed = 3.0;  // m/s
 
 // A player character's body, as shots and hits see it (the owner,
 // 2026-12-28: "have shots fire from each body's own eye height with hitboxes
@@ -31,12 +37,19 @@ struct BodySize {
     double height = 1.8;
     double crouched_height = 1.3;
     double head = 0.3;
+    // A body that rolls as a ball (a droideka's), its radius (0: none).
+    double ball = 0;
 
     double eye_at(bool crouched) const { return crouched ? crouched_eye : eye; }
     double top(bool crouched) const { return crouched ? crouched_height : height; }
     // How high on this body a point `human_y` up a human's is (a human's
     // chest at 1.2 m: a body half as tall, 0.6 m), by their heights.
     double at(double human_y) const;
+    // As `state` has it now, for what hits it: a droideka rolling (on foot,
+    // faster than ball_speed) a ball `ball` round and 2 x `ball` tall, no
+    // head of its own (its shell all over); else itself. Its eyes (shots)
+    // and walls (fit_move) don't change.
+    BodySize posed(const MoveState& state) const;
     friend bool operator==(const BodySize&, const BodySize&) = default;
 };
 inline constexpr BodySize human_body{};

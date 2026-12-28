@@ -83,8 +83,9 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
             continue;
         }
         // (Its own body's chest and girth: body.h.)
-        const Vec3 chest = body_at(target, double(tick_) - rewind) + Vec3{0, target.body.at(1.1), 0};
-        if (const auto dist = in_cone(chest, target.body.radius)) {
+        const BodySize body = target.body.posed(target.state);
+        const Vec3 chest = body_at(target, double(tick_) - rewind) + Vec3{0, body.at(1.1), 0};
+        if (const auto dist = in_cone(chest, body.radius)) {
             hits.push_back({*dist, &target, nullptr, nullptr, nullptr, chest});
         }
     }

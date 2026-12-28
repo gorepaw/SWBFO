@@ -758,6 +758,55 @@ void test_body_walls() {
     }
 }
 
+// A droideka rolling is hit as its ball (BodySize::posed; the owner,
+// 2026-12-28).
+void test_droideka_ball() {
+    const std::string yoda = "override:characters/rep_inf_yoda/rep_inf_yoda.gltf";
+    const std::string droideka = "override:characters/cis_inf_droideka/cis_inf_droideka.gltf";
+    const BodySize small = body_size(Species::human, Gender::male, "", yoda);
+    const BodySize dk = body_size(Species::human, Gender::male, "", droideka);
+    // A droideka rolling (on foot, faster than ball_speed) is its ball, 0.55
+    // m round and 1.1 m tall, with no head; walking or standing, itself.
+    MoveState rolling;
+    rolling.velocity = {0, 0, ball_speed + 0.5};
+    MoveState walking;
+    walking.velocity = {ball_speed - 0.5, 0, 0};
+    const BodySize ball = dk.posed(rolling);
+    CHECK(ball.radius == dk.ball && near(ball.height, 2 * dk.ball, 1e-12) && ball.head == 0 && ball.eye == dk.eye);
+    CHECK(dk.posed(walking) == dk && human_body.posed(rolling) == human_body && small.posed(rolling) == small);
+    MoveState riding = rolling;
+    riding.vehicle = 0;
+    CHECK(dk.posed(riding) == dk);
+    // On the server: B, a droideka, running north (rolling) or standing; A
+    // fires one bolt `height` up at it. What B lost.
+    const auto shot_at = [&](bool running, double height) {
+        Arena arena(0, 0.5);
+        arena.run(0.5, [] {});
+        const uint32_t b = arena.b.entity_id();
+        arena.server.set_player_loadouts(b, {arena.loadout}, {droideka});
+        GameClient::Controls run;
+        run.forward = running ? 1 : 0;
+        run.yaw = std::numbers::pi;  // north (+z)
+        arena.run(0.5, [&] { arena.b.set_input(run); });
+        const MoveState* st = arena.server.state_of(b);
+        CHECK(running == (std::hypot(st->velocity.x, st->velocity.z) > ball_speed));
+        arena.run(1.0 / 30, [&] {
+            arena.b.set_input(run);
+            arena.a.set_input(arena.a_aims_at_b(true, height));
+        });
+        arena.run(0.4, [&] {
+            arena.b.set_input(run);
+            arena.a.set_input(arena.a_aims_at_b(false, height));
+        });
+        return player_hp - arena.server.health_of(b);
+    };
+    // 1.5 m up hits it standing and goes over its rolling ball; 0.6 m up
+    // hits the ball, never in the head.
+    CHECK(shot_at(false, 1.5) > 0);
+    CHECK(near(shot_at(true, 1.5), 0, 1e-6));
+    CHECK(near(shot_at(true, 0.6), 60, 1e-6));
+}
+
 void test_wall_blocks() {
     BuildingCollision wall;
     wall.walls.push_back({{6, 0, -5}, {6, 0, 5}, 3});  // between A (x 0) and B (x 12)
@@ -3397,6 +3446,7 @@ int main() {
     test_headshot_and_falloff();
     test_body_sizes();
     test_body_walls();
+    test_droideka_ball();
     test_walls_and_push();
     test_explosives_file();
     test_grenades_and_ammo();

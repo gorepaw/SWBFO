@@ -2765,12 +2765,13 @@ static func shot_eye_height(crouched: bool, body: Dictionary = {}) -> float:
 # A character's body as the server sees it (core body_size: its bodysuit's,
 # by its worn models' "override:<model>", else its species' at its
 # appearance's height): {eye, crouched_eye, radius, height, crouched_height,
-# head}. A human's without the extension.
+# head, ball: a droideka's rolling ball's radius, else 0}. A human's without the
+# extension.
 static func body_size(species: String, gender: String, appearance: String, worn: String) -> Dictionary:
 	if ClassDB.class_has_method("SwbfoCharacterStore", "body_size"):
 		return SwbfoCharacterStore.body_size(species, gender, appearance, worn)
 	return {"eye": EYE_HEIGHT, "crouched_eye": CROUCHED_EYE_HEIGHT, "radius": 0.35, "height": 1.8,
-			"crouched_height": 1.3, "head": 0.3}
+			"crouched_height": 1.3, "head": 0.3, "ball": 0.0}
 
 
 # Riding: what's under the reticle. A vehicle's guns fire from metres off the

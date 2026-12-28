@@ -1493,6 +1493,7 @@ godot::Dictionary SwbfoCharacterStore::body_size(const godot::String& species, c
     d["height"] = body.height;
     d["crouched_height"] = body.crouched_height;
     d["head"] = body.head;
+    d["ball"] = body.ball;
     return d;
 }
 

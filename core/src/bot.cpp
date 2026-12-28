@@ -1359,7 +1359,8 @@ double bot_aim_height(const net::EntityState& target) {
     if (target.actor_kind == 2 || target.actor_kind == 5) return 0.25;
     // A player's or a bot's chest by its body (a Yoda's 0.5 m up, a
     // Wookiee's 1.4); a hub's people a human's.
-    return target.actor_kind == 0 && target.look == 0 ? body_size(target).at(1.2) : 1.2;
+    // (A droideka rolling, its ball's.)
+    return target.actor_kind == 0 && target.look == 0 ? body_size(target).posed(target.state).at(1.2) : 1.2;
 }
 
 bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& weapon, double gravity,

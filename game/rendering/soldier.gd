@@ -1835,7 +1835,7 @@ const DROIDEKA_UNFOLD := &"droideka_unfold"
 const DROIDEKA_ROLL := &"droideka_roll"
 const DROIDEKA_STEPS: Array[StringName] = [&"droideka_52054ecb", &"droideka_92cfb678"]  # its walk: a step a leg
 const DROIDEKA_STEP_PACE := 1.2      # m/s its steps carry it at their own pace (0.64 m in 0.53 s)
-const DROIDEKA_ROLL_SPEED := 3.0     # m/s: faster than this it rolls
+const DROIDEKA_ROLL_SPEED := 3.0     # m/s: faster than this it rolls (and is hit as its ball: core ball_speed)
 const DROIDEKA_FOLD_RATE := 2.0      # its 1 s fold, quickened
 const DROIDEKA_UNFOLD_RATE := 3.0    # its 3.3 s unfold, quickened
 # Its eye, at the front of its face (just inside the front edge of its face
