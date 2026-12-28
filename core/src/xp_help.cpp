@@ -77,8 +77,9 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
                                       "enemy's level (in a battle, or on a bot, at your own level in that profession); "
                                       "heals, revives, cleanses, orders, buffs and supplies pay in u at your own level in "
                                       "that profession, whoever they reach, with no level gap: a "
-                                      "heal {:g} u for each full health bar it gives back, whatever took it ({} of that "
-                                      "on yourself), and a revive as much as a full bar; an order or "
+                                      "heal {:g} u for each full health bar it gives back ({:g} for a Doctor's), whatever "
+                                      "took it ({} of that on yourself), and a revive as much as a full bar; a Doctor's "
+                                      "cleanse {:g} u for each one it frees of something ({} of that on yourself); an order or "
                                       "buff {:g} u for each ally in a fight "
                                       "(up to {} a use; {} of that on yourself, in a fight too); an attack, slow or debuff {:g} u for each "
                                       "enemy in a fight it lands on (up to {}); a scan {:g} u for each enemy it finds "
@@ -86,7 +87,8 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
                                       "enemy near. "
                                       "The same ability pays for the same target once in {:g} seconds. Force powers "
                                       "pay {} of this (their cooldowns are under a second); Force heals pay in full.",
-                                      use_heal_bar_units, percent(use_self_heal_share), use_ally_units,
+                                      use_heal_bar_units, use_doctor_heal_bar_units, percent(use_self_heal_share),
+                                      use_cleanse_units, percent(use_self_cleanse_share), use_ally_units,
                                       use_most_allies, percent(use_self_buff_share), use_enemy_units, use_most_enemies, use_found_units,
                                       use_escape_units, use_repeat_seconds, percent(use_force_share))});
     out.push_back({"samples", "Each creature gives one DNA sample."});

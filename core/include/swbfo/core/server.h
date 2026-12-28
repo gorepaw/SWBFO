@@ -458,6 +458,14 @@ inline constexpr int use_most_allies = 6;
 // fight, a scan for each enemy the last one didn't find, an escape or defence
 // when needed with an enemy near; the Force's share (but its heals in full).
 inline constexpr double use_heal_bar_units = 4.0;
+// ...a Doctor's heals (its Healing Dart and Field Dressing, and a
+// Defibrillator's revive) twice that, and its Bio Cleanse and Purge this for
+// each one freed of something (this share of it on yourself): the owner,
+// 2026-12-28, request 335, "double doctoring exp from active abilities" (4
+// and 1 u until then). heal_bar_units picks a profession's.
+inline constexpr double use_doctor_heal_bar_units = 8.0;
+inline constexpr double use_cleanse_units = 2.0;
+inline constexpr double use_self_cleanse_share = 0.25;
 inline constexpr double use_self_heal_share = 0.5;  // (a quarter until bug report 245, 2026-12-23)
 inline constexpr double use_ally_units = 0.5;
 // ...an order or buff that reaches you pays this share of an ally's (bug report
@@ -468,6 +476,9 @@ inline constexpr double use_enemy_units = 1.0;
 inline constexpr double use_found_units = 0.25;
 inline constexpr double use_escape_units = 1.0;
 inline constexpr double use_force_share = 0.5;
+constexpr double heal_bar_units(std::string_view profession) {
+    return profession == "doctor" ? use_doctor_heal_bar_units : use_heal_bar_units;
+}
 // Seconds someone stays fallen out of the world (World::fallen_out: deep
 // under the terrain with nothing below) before they're brought back
 // (GameServer::rescue_fallen), unhurt: that's no fall (fall_damage.h's are
@@ -2776,7 +2787,7 @@ private:
     int use_level(uint32_t entity) const;
     // ...as {the level whose u it pays, the level gap's content level (0: none)}.
     std::pair<int, int> use_pay_level(const Client& user, const std::string& profession, int level) const;
-    double heal_units(const Client& healer, const Client& healed, double counted) const;
+    double heal_units(const Client& healer, const std::string& profession, const Client& healed, double counted) const;
     void pay_heal(Client& healer, const std::string& profession, const Client& healed, double counted);
     bool fresh_use(Client& client, const std::string& ability, uint32_t whom);
     bool in_fight(const Client& client, uint32_t enemy) const;

@@ -642,13 +642,16 @@ std::pair<int, int> GameServer::use_pay_level(const Client& user, const std::str
     return {std::max(1, own), 0};
 }
 
-// Healing (4.5): 4 u for each full health bar given back, whatever took it (a
-// fall, a hazard, your own grenade, friendly fire or an enemy: the owner's call,
-// bug report 246, 2026-12-23), half on yourself (the owner's call, 2026-12-21: a
-// quarter; eased to half 2026-12-23).
-double GameServer::heal_units(const Client& healer, const Client& healed, double counted) const {
+// Healing (4.5): 4 u for each full health bar given back (a Doctor's 8:
+// request 335), whatever took it (a fall, a hazard, your own grenade,
+// friendly fire or an enemy: the owner's call, bug report 246, 2026-12-23),
+// half on yourself (the owner's call, 2026-12-21: a quarter; eased to half
+// 2026-12-23).
+double GameServer::heal_units(const Client& healer, const std::string& profession, const Client& healed,
+                              double counted) const {
     if (counted <= 0 || healed.stats.max_health <= 0) return 0;
-    return use_heal_bar_units * (&healed == &healer ? use_self_heal_share : 1.0) * counted / healed.stats.max_health;
+    return heal_bar_units(profession) * (&healed == &healer ? use_self_heal_share : 1.0) * counted /
+           healed.stats.max_health;
 }
 
 // ...paid at the healer's own level in the profession, ungapped, whoever's
@@ -659,7 +662,7 @@ double GameServer::heal_units(const Client& healer, const Client& healed, double
 // u at 14, and on themselves the same, halved (5 for a self-heal).
 void GameServer::pay_heal(Client& healer, const std::string& profession, const Client& healed, double counted) {
     const XpSource xp_from(*this, "ability");
-    const double units = heal_units(healer, healed, counted);
+    const double units = heal_units(healer, profession, healed, counted);
     if (units <= 0) return;
     const auto [at, content] = use_pay_level(healer, profession, own_use_level);
     earn_specialist_xp(healer, profession, int64_t(std::llround(units * double(level_unit_xp(at)))), content);
@@ -1371,7 +1374,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 notify(t->entity, std::format("{} brought you back!", client.name));
                 // (4.5: a full bar's healing, a third given back three times
                 // over, only for one whose wounds were enemies'.)
-                if (t->enemy_hurt > 0) pay_use(client, profession, use_heal_bar_units, own_use_level);
+                if (t->enemy_hurt > 0) pay_use(client, profession, heal_bar_units(profession), own_use_level);
                 return true;
             }
         }
@@ -1516,13 +1519,14 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             ++t->spec.revision;
             t->spec.sync_tick = 0;
         }
-        // (4.5: only with something to remove, 1 u for each one freed, at
-        // your own level, a quarter yourself, up to use_most_enemies.)
+        // (4.5: only with something to remove, 2 u for each one freed, at
+        // your own level, a quarter yourself, up to use_most_enemies; 1 u
+        // until request 335.)
         int paid = 0;
         for (Client* t : freed) {
             if (paid >= use_most_enemies || !fresh_use(client, a.id, t->entity)) continue;
             ++paid;
-            pay_use(client, profession, t == &client ? 0.25 : 1.0, own_use_level);
+            pay_use(client, profession, use_cleanse_units * (t == &client ? use_self_cleanse_share : 1.0), own_use_level);
         }
         return true;
     }
@@ -1553,7 +1557,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         t->wants_spawn.reset();
         notify(t->entity, std::format("{} brought you back!", client.name));
         // (4.5: a full bar's healing, for one whose wounds were enemies'.)
-        if (t->enemy_hurt > 0) pay_use(client, profession, use_heal_bar_units, own_use_level);
+        if (t->enemy_hurt > 0) pay_use(client, profession, heal_bar_units(profession), own_use_level);
         return true;
     }
     case AbilityEffect::cloak: {
@@ -3896,7 +3900,7 @@ void GameServer::update_specialists(double dt) {
                         double counted = 0;
                         heal(c, d.amount * dt, &counted);  // (what it gives back: what teaches)
                         const auto [at, content] = use_pay_level(*owner, aura_profession, own_use_level);
-                        d.owed += heal_units(*owner, c, counted) * double(level_unit_xp(at)) *
+                        d.owed += heal_units(*owner, aura_profession, c, counted) * double(level_unit_xp(at)) *
                                   (content > 0 ? level_gap_share(aura_level, content) : 1.0);
                     }
                     if (cover_pulse) {

@@ -21,6 +21,7 @@
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
+#include "swbfo/core/npc_special.h"
 #include "swbfo/core/performance.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/profession.h"
@@ -2922,12 +2923,12 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     run(0.5);
     // Triage: both healed, though only one was aimed at; Lingering Bacta: and still healing.
     CHECK(server.health_of(el) > hurt_l + 80 && server.health_of(er) > hurt_r + 80);
-    // Each heal 4 u a full health bar given back of what the brute took, at
-    // the Doctor's own 90, whatever the healed one's level (1), with no gap
+    // Each heal 8 u a full health bar given back of what the brute took (4
+    // until request 335, 2026-12-28), at the Doctor's own 90, whatever the healed one's level (1), with no gap
     // (docs/XP_BALANCE.md 4.5; the owner, 2026-12-25, after admin report 288):
     // something for each, never more than the 200.
     std::printf("open-world dart: +%lld Doctor XP\n", (long long)(doctor_xp() - xp_start));
-    const int64_t most_each = std::llround(4.0 * 200 / full_l * double(level_unit_xp(90)));
+    const int64_t most_each = std::llround(use_doctor_heal_bar_units * 200 / full_l * double(level_unit_xp(90)));
     CHECK(doctor_xp() >= xp_start + 2 * level_unit_xp(90) / 10 && doctor_xp() <= xp_start + 2 * (most_each + 1));
     const SpecialistState* ls = server.specialist_state(el);
     CHECK(ls && std::any_of(ls->effects.begin(), ls->effects.end(), [](const TimedEffect& e) { return e.id == "doc_lingering_bacta"; }));
@@ -3041,6 +3042,7 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
     CHECK(doctor_xp() == 0);
     // Hurt by the enemy: healed, and the Doctor earns it.
+    const double full_a = server.health_of(ea);
     server.npc_melee(ee, ea, 200, DamageType::ballistic);
     run(0.5);
     const double hurt = server.health_of(ea);
@@ -3051,6 +3053,13 @@ void test_match_doctor_xp(const SpecialistBook& book, const ProfessionBook& prof
     std::printf("match dart: healed %.0f, +%lld Doctor XP\n", healed, (long long)earned);
     CHECK(healed > 50);
     CHECK(earned >= 30);  // (the dart's XP, and a fifth of what it healed)
+    // Request 335 (2026-12-28): a queued battle's Doctor heal pays 8 u a full
+    // bar given back at the Doctor's own 50, twice the 4 it paid before.
+    const int64_t match_due = std::llround(use_doctor_heal_bar_units * healed / full_a * double(level_unit_xp(50)));
+    const int64_t match_was = std::llround(use_heal_bar_units * healed / full_a * double(level_unit_xp(50)));
+    std::printf("request 335: match dart +%lld Doctor XP (due %lld; before %lld)\n", (long long)earned,
+                (long long)match_due, (long long)match_was);
+    CHECK(std::llabs(earned - match_due) <= 1 && std::llabs(earned - 2 * match_was) <= 2);
     // An enemy, hurt and within reach: not healed, nothing more earned.
     run(6.5);  // the dart's cooldown
     server.npc_melee(0, ee, 200, DamageType::ballistic);
@@ -3185,7 +3194,8 @@ void test_match_heal_xp_report_285(const SpecialistBook& book, const ProfessionB
     const double full = server.health_of(eb);
     const double unit = double(level_unit_xp(doctor_level));
     // A dart on the bot, hurt by the enemy (no more than a dart's 90, so it's
-    // whole again after): 4 u a full bar of what it gave back, at the Doctor's 30.
+    // whole again after): 8 u a full bar of what it gave back (4 until request
+    // 335, 2026-12-28), at the Doctor's 30.
     const auto heal_bot = [&](double hurt_by) {
         server.npc_melee(ee, eb, hurt_by, DamageType::ballistic);
         run_all(0.5);
@@ -3196,7 +3206,7 @@ void test_match_heal_xp_report_285(const SpecialistBook& book, const ProfessionB
         return std::pair{server.health_of(eb) - hurt, doctor_xp() - before};
     };
     const auto [healed, earned] = heal_bot(90);
-    const int64_t due = std::llround(use_heal_bar_units * healed / full * unit);
+    const int64_t due = std::llround(use_doctor_heal_bar_units * healed / full * unit);
     const int64_t old = level_gap_xp(std::llround(use_heal_bar_units * healed / full * double(level_unit_xp(1))), doctor_level, 1);
     std::printf("report 285: a battle dart on a bot healed %.0f of %.0f: +%lld Doctor XP (due %lld; before the fix %lld)\n",
                 healed, full, (long long)earned, (long long)due, (long long)old);
@@ -3210,7 +3220,8 @@ void test_match_heal_xp_report_285(const SpecialistBook& book, const ProfessionB
     run_all(5.0);
     const auto [healed_little, earned_little] = heal_bot(20);
     std::printf("report 285: the bot hurt by 20: healed %.0f, +%lld Doctor XP\n", healed_little, (long long)earned_little);
-    CHECK(healed_little <= 20.5 && std::llabs(earned_little - std::llround(use_heal_bar_units * healed_little / full * unit)) <= 1);
+    CHECK(healed_little <= 20.5 &&
+          std::llabs(earned_little - std::llround(use_doctor_heal_bar_units * healed_little / full * unit)) <= 1);
     CHECK(earned_little * 3 < earned);
     // At full health: refused, nothing.
     run_all(5.0);
@@ -3229,7 +3240,7 @@ void test_match_heal_xp_report_285(const SpecialistBook& book, const ProfessionB
     const double healed_self = server.health_of(em) - hurt_self;
     const int64_t self_earned = doctor_xp() - before_self;
     CHECK(healed_self > 50 &&
-          std::llabs(self_earned - std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_self * unit)) <= 1);
+          std::llabs(self_earned - std::llround(use_doctor_heal_bar_units * use_self_heal_share * healed_self / full_self * unit)) <= 1);
 }
 
 // 2026-12-23 (a quarter from 2026-12-21): in the open world too, a Doctor's
@@ -3288,8 +3299,9 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     brute_spec.passive = true;
     brute_spec.max_health = 1000;
     const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
-    // On the ally, hurt by 200: 4 u a full health bar of what's healed, at
-    // the Doctor's 50, though the ally is level 1 (4.5).
+    // On the ally, hurt by 200: 8 u a full health bar of what's healed (4
+    // until request 335, 2026-12-28), at the Doctor's 50, though the ally is
+    // level 1 (4.5).
     const double full_pal = server.health_of(ep);
     server.npc_melee(brute, ep, 200, DamageType::ballistic);
     run(0.5);
@@ -3300,7 +3312,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     const double healed_pal = server.health_of(ep) - hurt_pal;
     const int64_t on_ally = doctor_xp() - before;
     const double unit_self = double(level_unit_xp(50));
-    const int64_t heal_due = std::llround(4.0 * healed_pal / full_pal * unit_self);
+    const int64_t heal_due = std::llround(use_doctor_heal_bar_units * healed_pal / full_pal * unit_self);
     const int64_t ally_old =
         level_gap_xp(int64_t(std::llround(4.0 * healed_pal / full_pal * double(level_unit_xp(1)))), 50, 1);
     std::printf("report 288: open-world dart on a level-1 ally +%lld Doctor XP (due %lld; before %lld)\n",
@@ -3319,11 +3331,11 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     const int64_t on_self = doctor_xp() - before;
     std::printf("open-world dart: on an ally +%lld Doctor XP (healed %.0f), on themselves +%lld (healed %.0f)\n",
                 (long long)on_ally, healed_pal, (long long)on_self, healed_self);
-    const int64_t self_due = std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_pal * unit_self);
+    const int64_t self_due = std::llround(use_doctor_heal_bar_units * use_self_heal_share * healed_self / full_pal * unit_self);
     const int64_t self_old = level_gap_xp(
         int64_t(std::llround(use_heal_bar_units * use_self_heal_share * healed_self / full_pal * double(level_unit_xp(1)))), 50, 1);
     // A heal of as much on an ally pays twice that.
-    const int64_t at_level_ally = std::llround(use_heal_bar_units * healed_self / full_pal * unit_self);
+    const int64_t at_level_ally = std::llround(use_doctor_heal_bar_units * healed_self / full_pal * unit_self);
     std::printf("report 288: open-world self-heal +%lld Doctor XP (due %lld, as much on an ally %lld; before the fix %lld)\n",
                 (long long)on_self, (long long)self_due, (long long)at_level_ally, (long long)self_old);
     CHECK(healed_self > 50);
@@ -3350,7 +3362,7 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     run(0.5);
     const double healed_fall = server.health_of(ep) - hurt_fall;
     const int64_t on_fall = doctor_xp() - before;
-    const int64_t fall_due = std::llround(4.0 * healed_fall / full_pal * unit_self);
+    const int64_t fall_due = std::llround(use_doctor_heal_bar_units * healed_fall / full_pal * unit_self);
     std::printf("open-world dart on a fall's hurt: healed %.0f, +%lld Doctor XP (due %lld)\n", healed_fall,
                 (long long)on_fall, (long long)fall_due);
     CHECK(healed_fall > 50 && on_fall > 0 && std::llabs(on_fall - fall_due) <= 2);
@@ -3365,10 +3377,107 @@ void test_doctor_self_heal_xp(const SpecialistBook& book, const ProfessionBook& 
     run(0.5);
     const double healed_own = server.health_of(em) - hurt_own;
     const int64_t on_own = doctor_xp() - before;
-    const int64_t own_due = std::llround(4.0 * use_self_heal_share * healed_own / full_pal * unit_self);
+    const int64_t own_due = std::llround(use_doctor_heal_bar_units * use_self_heal_share * healed_own / full_pal * unit_self);
     std::printf("open-world dart on their own hurt: healed %.0f, +%lld Doctor XP (due %lld)\n", healed_own,
                 (long long)on_own, (long long)own_due);
     CHECK(healed_own > 50 && on_own > 0 && std::llabs(on_own - own_due) <= 2);
+}
+
+// Request 335 (the owner, 2026-12-28, "double doctoring exp from active
+// abilities. at the source"): a Doctor's Bio Cleanse pays 2 u at their own
+// level for an ally freed of something (1 u before), a quarter of that on
+// themselves, and nothing with nothing to remove. (Its heals' 8 u a bar:
+// the dart tests above.)
+void test_doctor_cleanse_xp(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    static_assert(use_doctor_heal_bar_units == 2 * use_heal_bar_units && use_cleanse_units == 2.0);
+    static_assert(heal_bar_units("doctor") == 8.0 && heal_bar_units("force") == use_heal_bar_units);
+    const NpcSpecialBook specials = NpcSpecialBook::parse(R"(
+[npc_special]
+Id = mildpoison
+Delivery = melee
+Dot = poison
+DotDamage = 0.2
+DotTime = 20
+)");
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord medic = store.create("Medic", {0, 0, 0}, 0);
+    store.save_professions(medic.id, std::vector<ProfessionProgress>{{"doctor", professions.xp_for_level(50), 0}});
+    store.set_extra(medic.id, "perks:doctor", "doc_perk_heal_dart,doc_perk_cleanse");
+    store.create("Pal", {2, 0, 0}, 0);  // (within Bio Cleanse's 4 m)
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink m_link{links, {2, 1}}, p_link{links, {3, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameClient m(m_link, world, ClientConfig{.server = server_ep, .name = "Medic"});
+    GameClient p(p_link, world, ClientConfig{.server = server_ep, .name = "Pal"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            m.update(now);
+            p.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(m.status() == GameClient::Status::connected && p.status() == GameClient::Status::connected);
+    const uint32_t em = m.entity_id(), ep = p.entity_id();
+    const auto cleanse = [&](uint32_t at) {
+        net::SpecialistRequest q;
+        q.action = net::SpecialistRequest::use_ability;
+        q.id = "doc_cleanse";
+        q.target = at;
+        m.specialist_request(q);
+    };
+    const auto doctor_xp = [&] {
+        const std::vector<ProfessionProgress>* pr = server.professions_of(em);
+        return pr ? profession_xp(*pr, "doctor") : int64_t(-1);
+    };
+    GameServer::NpcCombatSpec brute_spec;
+    brute_spec.actor_kind = 2;
+    brute_spec.passive = true;
+    brute_spec.max_health = 1000;
+    const uint32_t brute = server.add_combat_npc("Brute", {0, 0, -30}, 0, 1, brute_spec);
+    const double unit = double(level_unit_xp(50));
+    // Nothing to remove: nothing earned.
+    int64_t before = doctor_xp();
+    CHECK(before >= 0);
+    cleanse(ep);
+    run(0.5);
+    CHECK(doctor_xp() == before);
+    run(16.0);  // (its cooldown, if one was spent)
+    // The ally poisoned: freed, 2 u at the Doctor's 50.
+    server.npc_special_hit(brute, ep, *specials.find("mildpoison"), 1, 5);
+    CHECK(server.has_special_state(ep, "npc:poison"));
+    before = doctor_xp();
+    cleanse(ep);
+    run(0.5);
+    const int64_t on_ally = doctor_xp() - before;
+    const int64_t ally_due = std::llround(use_cleanse_units * unit);
+    std::printf("request 335: Bio Cleanse on a poisoned ally +%lld Doctor XP (due %lld; before %lld)\n",
+                (long long)on_ally, (long long)ally_due, (long long)std::llround(unit));
+    CHECK(!server.has_special_state(ep, "npc:poison"));
+    CHECK(std::llabs(on_ally - ally_due) <= 1);
+    run(16.0);
+    // Themselves poisoned: a quarter of that.
+    server.npc_special_hit(brute, em, *specials.find("mildpoison"), 1, 5);
+    CHECK(server.has_special_state(em, "npc:poison"));
+    before = doctor_xp();
+    cleanse(em);
+    run(0.5);
+    const int64_t on_self = doctor_xp() - before;
+    const int64_t self_due = std::llround(use_cleanse_units * use_self_cleanse_share * unit);
+    std::printf("request 335: Bio Cleanse on themselves +%lld Doctor XP (due %lld)\n", (long long)on_self,
+                (long long)self_due);
+    CHECK(!server.has_special_state(em, "npc:poison"));
+    CHECK(std::llabs(on_self - self_due) <= 1);
 }
 
 // Bug report 249 (2026-12-23): a Squad Leader's order earns on themselves
@@ -7056,6 +7165,7 @@ int main() {
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
     test_doctor_self_heal_xp(book, professions, catalog);
+    test_doctor_cleanse_xp(book, professions, catalog);
     test_squad_leader_self_order_xp(book, professions, catalog);
     test_marked_for_death(book, professions, catalog);
     test_smuggler(book, professions, catalog);
