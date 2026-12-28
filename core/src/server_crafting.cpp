@@ -224,6 +224,10 @@ void GameServer::buy_city_blueprint(Client& client, const net::Quartermaster& qm
         notify(client.entity, std::format("Requires {} standing with {}", reputation_tier_name(rank), qm.town_name));
         return;
     }
+    if (!client.gm && !def.required_quest.empty() && !completed_quest(client, def.required_quest)) {
+        notify(client.entity, std::format("Requires completing {}", quest_title(def.required_quest)));
+        return;
+    }
     if (client.credits < cost) {
         notify(client.entity, "Not enough credits");
         return;
@@ -293,6 +297,10 @@ void GameServer::buy_quartermaster_gear(Client& client, const net::Quartermaster
         notify(client.entity, fp ? std::format("Requires {} standing", reputation_tier_name(bp.required_rank))
                                  : std::format("Requires {} standing with {}", reputation_tier_name(bp.required_rank),
                                                qm.town_name));
+        return;
+    }
+    if (!client.gm && !bp.required_quest.empty() && !completed_quest(client, bp.required_quest)) {
+        notify(client.entity, std::format("Requires completing {}", quest_title(bp.required_quest)));
         return;
     }
     const int mark = config_.professions != nullptr

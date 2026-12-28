@@ -2504,7 +2504,9 @@ private:
     std::string step_text(const QuestStep& step) const;
     std::string item_name(const std::string& def_id) const;
     int held_count(const Client& client, const std::string& def_id) const;
-    void give_item(Client& client, const std::string& def_id, ItemGrade grade = ItemGrade::standard);
+    void give_item(Client& client, const std::string& def_id, ItemGrade grade = ItemGrade::standard, int mark = 0);
+    bool completed_quest(const Client& client, const std::string& quest_id) const;
+    std::string quest_title(const std::string& quest_id) const;
     // (What it took, as they were: a city quest's go to its author.)
     std::vector<ItemInstance> take_items(Client& client, const std::string& def_id, int count);
     void save_economy(Client& client);

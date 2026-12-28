@@ -183,6 +183,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["faction"] = godot::String::utf8(d.faction.c_str());
     out["required_rank"] = godot::String::utf8(std::string(core::reputation_tier_name(d.required_rank)).c_str());
     out["required_rep"] = int64_t(core::reputation_threshold(d.required_rank));
+    out["required_quest"] = godot::String::utf8(d.required_quest.c_str());
     out["cost_fp"] = int64_t(d.cost_faction_points);
     out["cost_credits"] = int64_t(d.cost_credits);
     out["sell_value"] = int64_t(d.sell_value);

@@ -395,9 +395,9 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
             continue;
         }
         // (A collection and its slots have no giver: QuestBook::settle starts them;
-        // nor a new character's leads: NewCharacter = yes.)
+        // nor a new character's leads: NewCharacter = yes; nor a comm-called quest: CallsAt.)
         CHECK(!def.giver.empty() || def.id.starts_with("legacy_") || started_by_next(def.id) ||
-              QuestBook::collection_part(def) || def.start);
+              QuestBook::collection_part(def) || def.start || !def.calls.empty() || def.calls_any.first > 0);
         if (!def.giver.empty()) CHECK(person(def.giver));
         for (const std::string& required : def.prerequisites) CHECK(hub.quests.find(required) != nullptr);
         for (const std::string& next : def.next) CHECK(hub.quests.find(next) != nullptr);
@@ -5309,6 +5309,189 @@ void test_level_gate() {
     run_server();
 }
 
+// Scoped armor questlines (Bounty Hunter on Tatooine, Katarn Avenging Mort on
+// Talus <-> Naboo, R.I.S. Mol Ni'mai on Dantooine <-> Yavin 4 & Lok): every
+// chain validates against its hubs, awards the full set as Standard pieces at
+// the quest's Mk, and RequiredQuest gates the QM blueprint and finished gear.
+void test_armor_questlines_and_blueprint_gates() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+
+    // 1. Blueprint RequiredQuest bindings.
+    const ItemDef* bp_bh = catalog.find("bp_armor_bounty_hunter");
+    const ItemDef* bp_katarn = catalog.find("bp_armor_katarn");
+    const ItemDef* bp_ris = catalog.find("bp_armor_ris");
+    CHECK(bp_bh != nullptr && bp_bh->required_quest == "jabba_7_jabba");
+    CHECK(bp_katarn != nullptr && bp_katarn->required_quest == "katarn_4_avenging_mort");
+    CHECK(bp_ris != nullptr && bp_ris->required_quest == "ris_4_certification");
+
+    // 2. All hubs participating in the cross-planet chains load cleanly and
+    //    every piece of each armor set is awarded across its questline.
+    const HubConfig tatooine = load_hub(root / "game" / "hubs" / "mos_eisley.ini");
+    const HubConfig talus = load_hub(root / "game" / "hubs" / "dearic.ini");
+    const HubConfig naboo = load_hub(root / "game" / "hubs" / "theed.ini");
+    const HubConfig dantooine = load_hub(root / "game" / "hubs" / "dantooine_imperial_outpost.ini");
+    const HubConfig lok = load_hub(root / "game" / "hubs" / "lok_nyms_stronghold.ini");
+    const HubConfig yavin4 = load_hub(root / "game" / "hubs" / "yavin4_mining_outpost.ini");
+    check_planet_quests(tatooine, catalog, "tatooine");
+    check_planet_quests(talus, catalog, "talus");
+    check_planet_quests(naboo, catalog, "naboo");
+    check_planet_quests(dantooine, catalog, "dantooine");
+    check_planet_quests(lok, catalog, "lok");
+    check_planet_quests(yavin4, catalog, "yavin4");
+
+    const auto collect_rewards = [](const QuestBook& book, const std::vector<std::string>& ids) {
+        std::vector<std::string> out;
+        for (const std::string& id : ids) {
+            const QuestDef* q = book.find(id);
+            CHECK(q != nullptr);
+            if (!q) continue;
+            out.insert(out.end(), q->reward.items.begin(), q->reward.items.end());
+        }
+        return out;
+    };
+    const auto has_all_slots = [](const std::vector<std::string>& got, const std::string& prefix,
+                                  const std::vector<std::string>& slots) {
+        for (const std::string& s : slots) {
+            if (std::find(got.begin(), got.end(), prefix + s) == got.end()) return false;
+        }
+        return true;
+    };
+    const std::vector<std::string> slots8 = {"boots", "gloves", "bracers", "biceps", "belt", "leggings", "helmet", "chest"};
+    const std::vector<std::string> slots7 = {"boots", "gloves", "bracers", "biceps", "leggings", "helmet", "chest"};
+    CHECK(has_all_slots(
+        collect_rewards(tatooine.quests, {"jabba_1_reelo_baruk", "jabba_2_ree_yees", "jabba_3_ephant_mon",
+                                          "jabba_4_porcellus", "jabba_5_barada", "jabba_6_bib_fortuna",
+                                          "jabba_7_jabba"}),
+        "armor_bounty_hunter_", slots8));
+    CHECK(has_all_slots(
+        collect_rewards(talus.quests, {"katarn_1_drink_for_mort", "katarn_2_morkovs_trail", "katarn_3_uwo_poal",
+                                       "katarn_4_avenging_mort"}),
+        "armor_katarn_", slots8));
+    CHECK(has_all_slots(
+        collect_rewards(dantooine.quests, {"ris_1_harrower_bones", "ris_2_insulated_hides", "ris_3_feathered_sheath",
+                                           "ris_4_certification"}),
+        "armor_ris_", slots7));
+
+    // 3. End-to-end server check: quest reward Mk scales with quest level, and
+    //    RequiredQuest gates both the QM blueprint and finished QM gear even
+    //    when standing is already met.
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_armor_gate_test.sqlite";
+    std::filesystem::remove(db_path);
+    QuestBook book;
+    const auto add_talk = [&](const std::string& id, const std::string& title, int level,
+                              std::vector<std::string> items, std::vector<std::pair<std::string, int64_t>> rep,
+                              int64_t credits) {
+        QuestDef q;
+        q.id = id;
+        q.title = title;
+        q.giver = "Mort";
+        q.level = level;
+        QuestStep s;
+        s.kind = QuestStepKind::talk_to;
+        s.npc = "Mort";
+        q.steps = {s};
+        q.reward.items = std::move(items);
+        q.reward.reputation = std::move(rep);
+        q.reward.credits = credits;
+        book.add(q);
+    };
+    add_talk("boost", "Standing Boost", 1, {}, {{"jabba", 10000}}, 50000);
+    add_talk("jabba_7_jabba", "Jabba's Trust", 20, {"armor_bounty_hunter_helmet", "armor_bounty_hunter_chest"}, {}, 0);
+    add_talk("katarn_4_avenging_mort", "Avenging Mort: The Last Plate", 45, {"armor_katarn_chest"}, {}, 0);
+    add_talk("ris_4_certification", "R.I.S. Armor: Field Certification", 72, {"armor_ris_chest"}, {}, 0);
+
+    {
+        SqliteCharacterStore store(db_path);
+        ProfessionBook professions;
+        professions.load(root / "game" / "professions" / "professions.ini");
+        // Seed Armorer at combat level 80 so lvl 20/45/72 quests pass the level gate.
+        CharacterRecord ch;
+        ch.name = "Armorer";
+        const CharacterRecord created = store.create_character(ch);
+        const int64_t xp80 = professions.xp_for_level(80);
+        const std::vector<ProfessionProgress> seed_profs = {
+            {"unarmored", xp80, {}}, {"melee", xp80, {}}, {"pistols", xp80, {}}, {"carbines", xp80, {}}, {"rifles", xp80, {}}};
+        store.save_professions(created.id, seed_profs);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+        World world{ground};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &professions;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_dressed_commoner_old_human_male_01.iff"});
+        const uint32_t mort = server.add_npc("Mort", {3, 0, 0}, 0, 1);
+        server.set_quests(&book, {{mort, "Mort", {3, 0, 0}, true}}, {});
+        server.set_quartermasters({{"Jabba's Quartermaster", "neutral", {0, 0, -3}, 4, "group:jabba", "Jabba the Hutt"}});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Armorer"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto do_quest = [&](const std::string& id) {
+            client.talk_to(mort);
+            run(0.3);
+            client.accept_quest(id);
+            run(0.3);
+            client.talk_to(mort);
+            run(0.4);
+        };
+        const auto find_item = [&](const std::string& id) -> const ItemInstance* {
+            for (const ItemInstance& item : client.items()) {
+                if (item.def_id == id) return &item;
+            }
+            return nullptr;
+        };
+
+        run(0.5);
+        // Earn Honored with Jabba + 50,000 Cr, without finishing jabba_7_jabba yet.
+        do_quest("boost");
+        client.buy_item("bp_armor_bounty_hunter", false);
+        run(0.3);
+        CHECK(client.player_status().notice.find("Requires completing Jabba's Trust") != std::string::npos);
+        CHECK(find_item("bp_armor_bounty_hunter") == nullptr);
+
+        // Finished armor sold alongside the blueprint is gated by the same quest.
+        client.buy_item("armor_bounty_hunter_boots", false);
+        run(0.3);
+        CHECK(client.player_status().notice.find("Requires completing Jabba's Trust") != std::string::npos);
+        CHECK(find_item("armor_bounty_hunter_boots") == nullptr);
+
+        // Complete the three armor finales: check Mk-appropriate Standard pieces.
+        do_quest("jabba_7_jabba");
+        do_quest("katarn_4_avenging_mort");
+        do_quest("ris_4_certification");
+        const ItemInstance* bh_chest = find_item("armor_bounty_hunter_chest");
+        const ItemInstance* katarn_chest = find_item("armor_katarn_chest");
+        const ItemInstance* ris_chest = find_item("armor_ris_chest");
+        CHECK(bh_chest != nullptr && bh_chest->grade == ItemGrade::standard && bh_chest->mark == 2);
+        CHECK(katarn_chest != nullptr && katarn_chest->grade == ItemGrade::standard && katarn_chest->mark == 4);
+        CHECK(ris_chest != nullptr && ris_chest->grade == ItemGrade::standard && ris_chest->mark == 7);
+
+        // With jabba_7_jabba done, both the blueprint and finished armor can be bought.
+        client.buy_item("bp_armor_bounty_hunter", false);
+        run(0.3);
+        CHECK(find_item("bp_armor_bounty_hunter") != nullptr);
+        client.buy_item("armor_bounty_hunter_boots", false);
+        run(0.3);
+        CHECK(find_item("armor_bounty_hunter_boots") != nullptr);
+
+        client.disconnect();
+        run(0.1);
+    }
+    std::filesystem::remove(db_path);
+}
+
 int main() {
     test_level_gate();
     test_book_steps();
@@ -5372,5 +5555,6 @@ int main() {
     test_server_collections();
     test_people_give();
     test_force_call();
+    test_armor_questlines_and_blueprint_gates();
     return swbfo::test::finish("quest_test");
 }

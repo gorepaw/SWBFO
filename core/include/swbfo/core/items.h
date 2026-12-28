@@ -300,6 +300,9 @@ struct ItemDef {
     std::string blade_color;
     std::string faction = "neutral";  // neutral | empire | rebellion | republic | separatists
     RepTier required_rank = RepTier::neutral;
+    // Optional quest Id that must be completed before buying this blueprint
+    // (or the finished gear sold alongside it) at a quartermaster.
+    std::string required_quest;
     int64_t cost_faction_points = 0;
     int64_t cost_credits = 0;
     int64_t sell_value = 0;

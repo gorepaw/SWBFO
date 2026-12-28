@@ -1797,6 +1797,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         if (!gm && reputation_tier(rep_val) < def->required_rank) {
                             notify(client->entity,
                                    std::format("Requires {} standing", reputation_tier_name(def->required_rank)));
+                        } else if (!gm && !def->required_quest.empty() &&
+                                   !completed_quest(*client, def->required_quest)) {
+                            notify(client->entity,
+                                   std::format("Requires completing {}", quest_title(def->required_quest)));
                         } else if (const int64_t fp_cost = gm ? 0 : haggled(*client, def->cost_faction_points),
                                    cr_cost = gm ? 0 : haggled(*client, def->cost_credits);
                                    client->faction_points < fp_cost || client->credits < cr_cost) {

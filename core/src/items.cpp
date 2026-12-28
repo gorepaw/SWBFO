@@ -1758,6 +1758,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         const auto rank = reputation_tier_from_name(s->get("Rank").value_or("friendly"));
         if (!rank) throw std::runtime_error(where + ": [blueprint] " + def.id + " has an unknown Rank");
         def.required_rank = *rank;
+        def.required_quest = s->get("RequiredQuest").value_or("");
         if (faction != "neutral") {
             def.faction = faction;
             def.cost_faction_points = int64_t(s->number("Cost", 0));

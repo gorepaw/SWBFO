@@ -178,17 +178,33 @@ std::string GameServer::item_name(const std::string& def_id) const {
     return def ? def->display_name : def_id;
 }
 
-void GameServer::give_item(Client& client, const std::string& def_id, ItemGrade grade) {
+void GameServer::give_item(Client& client, const std::string& def_id, ItemGrade grade, int mark) {
+    const int m = clamp_mark(mark);
     if (store_ != nullptr && client.character != 0) {
-        store_->grant_item({0, client.character, def_id, grade, "", "{}"});
+        store_->grant_item({0, client.character, def_id, grade, "", "{}", 1, m});
         client.items = store_->list_items(client.character);
     } else {
         uint64_t next_id = 1;
         for (const ItemInstance& item : client.items) next_id = std::max(next_id, item.id + 1);
-        client.items.push_back({next_id, 0, def_id, grade, "", "{}"});
+        client.items.push_back({next_id, 0, def_id, grade, "", "{}", 1, m});
     }
     ++client.inventory_rev;
     client.last_sync_tick = 0;
+}
+
+bool GameServer::completed_quest(const Client& client, const std::string& quest_id) const {
+    if (quest_id.empty()) return true;
+    return std::any_of(client.quests.begin(), client.quests.end(),
+                       [&](const QuestProgress& p) { return p.id == quest_id && p.done; });
+}
+
+std::string GameServer::quest_title(const std::string& quest_id) const {
+    if (quest_book_ != nullptr) {
+        if (const QuestDef* q = quest_book_->find(quest_id)) {
+            if (!q->title.empty()) return q->title;
+        }
+    }
+    return quest_id;
 }
 
 std::vector<ItemInstance> GameServer::take_items(Client& client, const std::string& def_id, int count) {
@@ -405,6 +421,19 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     earn_town_reputation(client, *town, quest_town_reputation(def->level, def->mission));
                 }
             }
+            // Gear awarded by a quest comes at the Mk appropriate to the quest's level
+            // (matching mark_level / quartermaster_gear_mark so a player at the quest's
+            // level can equip it immediately).
+            const auto reward_mark = [&](const std::string& item_id) {
+                const ItemDef* idef = config_.catalog ? config_.catalog->find(item_id) : nullptr;
+                if (idef == nullptr) return 0;
+                if (idef->kind == ItemKind::weapon || idef->kind == ItemKind::armor ||
+                    idef->kind == ItemKind::deflector_shield || idef->kind == ItemKind::ship_part ||
+                    is_line_garb(*idef)) {
+                    return clamp_mark(def->level / 10);
+                }
+                return 0;
+            };
             std::vector<std::string> given;  // the reward's items, a collection's piece as which
             for (const std::string& item : def->reward.items) {
                 std::string piece = item;
@@ -416,14 +445,14 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                         uint64_t(tick_) * 2654435761u + client.quests.size());
                     if (piece.empty()) continue;
                 }
-                give_item(client, piece);
+                give_item(client, piece, ItemGrade::standard, reward_mark(piece));
                 given.push_back(piece);
                 inventory = true;
             }
             std::vector<std::string> chosen;  // the reward the player chose, if it had a choice
             for (const auto& [quest, item] : effects.chosen) {
                 if (quest == id) {
-                    give_item(client, item);
+                    give_item(client, item, ItemGrade::standard, reward_mark(item));
                     chosen.push_back(item);
                     inventory = true;
                 }
