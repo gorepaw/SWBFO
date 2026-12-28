@@ -2002,6 +2002,7 @@ private:
         bool aimed = false;
         uint32_t homing = 0;  // a missile's locked-on vehicle (its id; 0: none)
         bool visual = false;  // drawn only: a cone's streak, harming nothing
+        bool from_vehicle = false;  // fired by a vehicle's gun
         // A city battle's spectator's (bug report 56): it flies, lands and
         // goes off as drawn (faint, for everyone), but hits nobody and
         // nothing, homes on nothing and lies down as no mine.
@@ -2256,14 +2257,28 @@ private:
     // (QuestDef::start: Getting Started's and the Legacy's first leads).
     void offer_starting_quests(Client& client);
     // A kill's (and its experience's): the weapon that dealt it, though
-    // another's in hand by then (a Tactician's grenade or mine going off,
-    // explode's credit_), else the weapon in hand's.
+    // another's in hand by then (credit_: a Tactician's grenade or mine
+    // going off, an auto-turret's shot, a burn one of them left), else the
+    // weapon in hand's.
     std::string credit_profession(const Client& client) const;
+    static bool tactical_archetype(std::string_view archetype);
     struct KillCredit {
         uint32_t owner = 0;
         std::string archetype;  // its weapon's ("": the one in hand)
+        // A tactical's (grenade, mine, gadget): its profession's even while
+        // its owner drives, where anything else is Pilot's.
+        bool tactical = false;
     };
     KillCredit credit_;
+    // credit_ for as long as this lives, then what it was.
+    struct CreditScope {
+        KillCredit& now;
+        KillCredit was;
+        CreditScope(KillCredit& credit, KillCredit next) : now(credit), was(credit) { now = std::move(next); }
+        ~CreditScope() { now = std::move(was); }
+        CreditScope(const CreditScope&) = delete;
+        CreditScope& operator=(const CreditScope&) = delete;
+    };
 
     // `xp` as granted (docs/XP_BALANCE.md 4.1), before perks. `battle`: a
     // battle's reward, paid at the hub (its Studious was in the match's).
@@ -3620,6 +3635,7 @@ private:
         bool tranquilized = false;
         double taken = 1;       // the damage it takes times this (the most of any, not stacked)
         double duration = 0;    // its whole length (a blinding's: impairment), 0: not kept
+        std::string credit_archetype;  // a tactical's that left it (KillCredit), "": none
     };
     std::vector<Deployable> deployables_;
     std::vector<Hazard> hazards_;

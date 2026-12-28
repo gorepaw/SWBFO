@@ -3971,6 +3971,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         muzzle = uint8_t((muzzle + 1) % muzzle_cycle);
         bolt.position = shot.origin;
         bolt.def = weapon;
+        bolt.from_vehicle = driving;
         bolt.velocity = direction * (weapon.bolt_speed * throw_factor);
         bolt.ghost = ghost;
         if (weapon.drone) {
@@ -4260,6 +4261,11 @@ void GameServer::advance_bolts() {
             bolt.fresh = false;  // (a beam: seen leaving its gun first)
             return false;
         }
+        // A tactical's own hit (an auto-turret's or recon droid's shot, a
+        // thrown grenade's, a utility shot's) is its profession's, whatever
+        // its owner holds as it lands (the owner, 2026-12-28).
+        const bool tactical = !bolt.from_vehicle && !bolt.deflected && tactical_archetype(def.archetype);
+        const CreditScope credit(credit_, tactical ? KillCredit{bolt.owner, def.archetype, true} : KillCredit{});
         bolt.life -= dt;
         // A thrown lightsaber: flown by update_saber_throw (J5c).
         if (bolt.def.projectile == Projectile::saber) return bolt.life <= 0;
@@ -4968,12 +4974,9 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     const WeaponDef& def = blast.droid || blast.destructible >= 0 || blast.vehicle >= 0 ? droid_def : bolt.def;
     // Its kills are its weapon's: a Tactician's grenade or mine, though a
     // rifle's in hand by the time it goes off (a wreck's: whatever's in hand).
-    struct Credit {
-        KillCredit& now;
-        KillCredit was;
-        ~Credit() { now = std::move(was); }
-    } credit{credit_, credit_};
-    credit_ = {bolt.owner, &def == &bolt.def ? bolt.def.archetype : std::string()};
+    const std::string archetype = &def == &bolt.def ? bolt.def.archetype : std::string();
+    const CreditScope credit(credit_, {bolt.owner, archetype,
+                                       !bolt.from_vehicle && !bolt.deflected && tactical_archetype(archetype)});
     if (blast.vehicle >= 0 && def.explosion_damage <= 0) {
         // No harm, but drawn.
         explosions_.push_back({bolt.owner, bolt.weapon, blast.at, blast.normal, float(def.explosion_outer)});

@@ -62,17 +62,29 @@ std::string GameServer::level_up_line(const ProfessionDef& def, int before, int 
     return text;
 }
 
+bool GameServer::tactical_archetype(std::string_view archetype) {
+    const std::optional<WeaponArchetype> a = weapon_archetype_from_name(archetype);
+    return a == WeaponArchetype::grenade || a == WeaponArchetype::placed || a == WeaponArchetype::utility ||
+           a == WeaponArchetype::gadget;
+}
+
 std::string GameServer::credit_profession(const Client& client) const {
+    const auto items = [&]() -> std::string {  // the item's that did it (credit_)
+        if (config_.professions == nullptr || credit_.owner != client.entity || credit_.archetype.empty()) return {};
+        const ProfessionDef* def = config_.professions->for_archetype(credit_.archetype);
+        return def != nullptr && def->available ? def->id : std::string();
+    };
+    // A tactical set down or thrown before boarding is still its own.
+    if (credit_.tactical) {
+        if (std::string id = items(); !id.empty()) return id;
+    }
     // From a vehicle (a starfighter's guns, a speeder's, a gunner's seat):
     // Pilot's, not the ground loadout's, nor its own missile's archetype.
     if (config_.professions != nullptr && client.state.vehicle >= 0) {
         const ProfessionDef* pilot = config_.professions->find("pilot");
         return pilot != nullptr && pilot->available ? pilot->id : std::string();
     }
-    if (config_.professions != nullptr && credit_.owner == client.entity && !credit_.archetype.empty()) {
-        const ProfessionDef* def = config_.professions->for_archetype(credit_.archetype);
-        if (def != nullptr && def->available) return def->id;
-    }
+    if (std::string id = items(); !id.empty()) return id;
     return held_profession(client);
 }
 

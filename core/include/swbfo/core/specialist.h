@@ -410,6 +410,9 @@ struct TimedEffect {
     // A boss's burn that spreads (docs/DUNGEONS.md, E3: Green Fire): to
     // players this near who haven't it, about once a second (the server's).
     double spread = 0;
+    // The tactical weapon's archetype that left it, so what its harm kills is
+    // that weapon's profession's (the server's; "": none).
+    std::string credit_archetype;
 
     friend bool operator==(const TimedEffect&, const TimedEffect&) = default;
 };

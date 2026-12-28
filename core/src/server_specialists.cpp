@@ -954,6 +954,7 @@ void GameServer::give_hit_effect(const WeaponDef& weapon, uint32_t attacker, Cli
     e.damage_per_second = h.damage_per_second;
     e.damage_type = h.damage_type;
     e.flags = effect_flag::debuff;
+    if (tactical_archetype(weapon.archetype)) e.credit_archetype = weapon.archetype;
     give_effect(victim, std::move(e));
 }
 
@@ -961,16 +962,18 @@ void GameServer::give_hit_effect(const WeaponDef& weapon, uint32_t attacker, Npc
     if (victim.life != Life::alive || !hit_effect_lands(weapon, random_unit())) return;
     const HitEffect& h = *weapon.hit_effect;
     const std::string id = "hit:" + h.id;
+    const std::string credit = tactical_archetype(weapon.archetype) ? weapon.archetype : std::string();
     npc_base_speed_.try_emplace(victim.entity, victim.walk_speed, victim.run_speed);
     for (NpcEffect& e : npc_effects_) {
         if (e.entity == victim.entity && e.id == id) {  // refreshed, never stacked
             e.remaining = std::max(e.remaining, h.duration);
             e.source = attacker;
+            e.credit_archetype = credit;
             return;
         }
     }
     npc_effects_.push_back({victim.entity, id, h.duration, modifier_multiply(h.modifiers, Stat::run_speed),
-                            h.damage_per_second, h.damage_type, attacker, false});
+                            h.damage_per_second, h.damage_type, attacker, false, 1, 0, credit});
 }
 
 void GameServer::mark_entity(uint32_t entity, int team, uint32_t owner, double seconds, uint8_t kind) {
@@ -3644,7 +3647,10 @@ void GameServer::update_effects(Client& client, double dt) {
         return;
     }
     for (const TimedEffect& e : spec.effects) {
-        if (e.damage_per_second > 0) damage(client, e.damage_per_second * dt, e.damage_type, e.source);
+        if (e.damage_per_second > 0) {
+            const CreditScope credit(credit_, {e.source, e.credit_archetype, !e.credit_archetype.empty()});
+            damage(client, e.damage_per_second * dt, e.damage_type, e.source);
+        }
         // A heal over time (a medpack's; a vehicle guard's heal_per_second is its share of damage).
         // (A shown_only effect's is given elsewhere: a camp's, by the camp.)
         if (e.heal_per_second > 0 && (e.flags & (effect_flag::vehicle_guard | effect_flag::shown_only)) == 0) {
@@ -3689,6 +3695,7 @@ void GameServer::update_npc_effects(double dt) {
     for (NpcEffect& e : npc_effects_) {
         e.remaining -= dt;
         if (e.dps > 0) {
+            const CreditScope credit(credit_, {e.source, e.credit_archetype, !e.credit_archetype.empty()});
             if (Npc* n = find_npc(e.entity)) damage_npc(*n, e.dps * dt, e.type, e.source);
         }
     }

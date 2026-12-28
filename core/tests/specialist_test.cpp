@@ -6559,6 +6559,94 @@ void test_auto_turret_spares_friends(const SpecialistBook& book, const Professio
     std::filesystem::remove_all(dir);
 }
 
+// A tactical's kills are its own profession's whatever its owner holds (the
+// owner, 2026-12-28: "autoturret accidentally giving rifles exp instead of
+// tactical"): an auto-turret's shot, a utility shot's own hit and the burn it
+// leaves, all with a rifle in hand; the rifle's own kill still Rifles'.
+void test_gadget_kills_are_tactician(const ProfessionBook& professions) {
+    const auto root = repo_root();
+    ItemCatalog items;
+    items.load(root / "game" / "items" / "swg_catalog.ini");
+    const ItemDef* rifle_def = items.find("wp_rifle_t21");
+    const ItemDef* turret_def = items.find("wp_bf2_cis_autoturret");
+    const ItemDef* flare_def = items.find("wp_tactical_flare");
+    CHECK(rifle_def != nullptr && turret_def != nullptr && flare_def != nullptr);
+    if (rifle_def == nullptr || turret_def == nullptr || flare_def == nullptr) return;
+    const Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    const World world{ground};
+    for (const ItemDef* tactical : {turret_def, flare_def}) {
+        MemoryCharacterStore store;
+        store.create("Sapper", {0, 0, 0}, 0);
+        Loadout carried;
+        carried.weapons[primary_slot] = items.resolve_weapon(*rifle_def);
+        carried.weapons[secondary_slot] = items.resolve_weapon(*tactical);
+        net::LoopbackHub links;
+        const net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink link{links, {2, 1}};
+        ServerConfig config;
+        config.catalog = &items;
+        config.professions = &professions;
+        config.spawn = {0, 0, 0};
+        config.loadout = carried;
+        GameServer server(srv_link, world, config, &store);
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Sapper", .loadout = carried});
+        server.on_npc_killed = [&](uint32_t, uint32_t killer) { server.award_xp(killer, 100); };
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        const uint32_t me = client.entity_id();
+        server.set_player_loadouts(me, {carried});
+        run(0.5);
+        const auto xp = [&](const std::string& id) {
+            int64_t total = 0;
+            if (const auto* all = server.professions_of(me)) {
+                for (const ProfessionProgress& p : *all) {
+                    if (p.id == id) total += p.xp;
+                }
+            }
+            return total;
+        };
+        GameServer::NpcCombatSpec outlaw;
+        outlaw.actor_kind = 3;
+        outlaw.passive = true;
+        outlaw.max_health = tactical == turret_def ? 25 : 40;  // (the flare: its burn kills)
+        const bool turret = tactical == turret_def;
+        if (turret) {
+            // Set down a little ahead, then an outlaw within its reach.
+            client.set_input({.yaw = 0, .pitch = -0.3, .secondary = true});
+            run(0.1);
+            client.set_input({});
+            run(2.5);
+            CHECK(server.mine_count() == 1);
+        }
+        const uint32_t foe = server.add_combat_npc("Outlaw", {0, 0, -12}, 0, 1, outlaw);
+        if (!turret) {
+            client.set_input({.yaw = 0, .pitch = -0.05, .secondary = true});
+            run(0.1);
+            client.set_input({});
+        }
+        run(8.0);
+        const auto info = server.npc_info(foe);
+        CHECK(!info || info->health <= 0);
+        CHECK(xp("tactician") > 0);
+        CHECK(xp("rifles") == 0);
+        std::printf("%s kill, rifle in hand: tactician %lld, rifles %lld\n", tactical->id.c_str(),
+                    static_cast<long long>(xp("tactician")), static_cast<long long>(xp("rifles")));
+        // The rifle's own kill after: Rifles', nothing left over.
+        const int64_t before = xp("tactician");
+        server.on_npc_killed(0, me);
+        CHECK(xp("rifles") > 0);
+        CHECK(xp("tactician") == before);
+    }
+}
+
 // A Field Harvester shoots banthas for their DNA (half of them give a sample),
 // engineers a Tactical Strain egg and hatches a bantha bred small.
 void test_bio_engineer(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
@@ -7430,6 +7518,7 @@ int main() {
     test_creature_handler(book, professions, catalog);
     test_companion_ai(book, professions, catalog);
     test_auto_turret_spares_friends(book, professions);
+    test_gadget_kills_are_tactician(professions);
     test_droid_engineer(root, book, professions, catalog);
     test_droid_operations(book, professions, catalog);
     test_match(book, professions);
