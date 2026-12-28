@@ -1134,7 +1134,7 @@ void test_real_data() {
         // (Civic types too: city halls from H8a, the rest from H8b, each doing a job.)
         if (t.kind == StructureKind::civic) {
             CHECK(t.function == "city_hall" || t.function == "garden" || t.function == "theater" ||
-                  t.function == "command_post" || t.function == "landing_pad" ||
+                  t.function == "command_post" || t.function == "landing_pad" || t.function == "city_ship" ||
                   !civic_service(t.function).kind.empty());
         }
         if (deed == nullptr || deed->deed != t.id) std::printf("no deed: %s\n", t.id.c_str());
@@ -1160,8 +1160,38 @@ void test_real_data() {
     if (!std::filesystem::exists(exported)) return;
     for (const StructureType& t : book.types()) {
         if (!t.exported) std::printf("not exported: %s\n", t.id.c_str());
-        CHECK(t.exported && t.max_x > t.min_x && t.max_z > t.min_z && t.clear_radius > 0);
+        // (A city ship's in the air: no trees cleared under it.)
+        CHECK(t.exported && t.max_x > t.min_x && t.max_z > t.min_z && (t.clear_radius > 0 || t.hover > 0));
         CHECK(!t.collision.triangles.empty() || t.kind == StructureKind::civic);
+    }
+    // City ships (docs/CITY_BATTLES.md Part 8): the six, each with its
+    // rooms, floating, with a spot aboard on one of its floors; the
+    // corvette whole (its Layout), its decks joined by lifts.
+    struct Ship {
+        const char* id;
+        int politician, rooms, lifts;
+    };
+    for (const Ship& want : {Ship{"civic_city_ship_yt1300", 70, 7, 0}, Ship{"civic_city_ship_ykl37r", 70, 10, 0},
+                             Ship{"civic_city_ship_decimator", 70, 4, 0}, Ship{"civic_city_ship_yacht", 80, 11, 1},
+                             Ship{"civic_city_ship_y8", 90, 14, 1}, Ship{"civic_city_ship_corvette", 100, 75, 4}}) {
+        const StructureType* t = book.find(want.id);
+        CHECK(t != nullptr);
+        if (t == nullptr) continue;
+        const std::optional<Vec3> aboard = city_ship_board_spot(*t);
+        std::printf("%s: %zu rooms, %zu lifts, bottom %.1f top %.1f, floats %.1f m\n", t->id.c_str(), t->rooms.size(),
+                    t->lifts.size(), t->bottom, t->top, float_height(*t));
+        CHECK(t->kind == StructureKind::civic && t->function == "city_ship" && t->politician_level == want.politician);
+        CHECK(t->building && int(t->rooms.size()) == want.rooms && int(t->lifts.size()) >= want.lifts);
+        CHECK(t->hover == 40 && t->bottom < 0 && float_height(*t) == t->hover - t->bottom);
+        // (Its Bottom, what's drawn, under all its collision.)
+        double low = 1e300;
+        for (const MapCollision::Triangle& tri : t->collision.triangles) low = std::min({low, tri.a.y, tri.b.y, tri.c.y});
+        CHECK(t->bottom_given && t->bottom <= low);
+        CHECK(aboard.has_value() && aboard->y > t->bottom && aboard->y < t->top);
+        CHECK(t->clear_radius == 0);
+        // Floated: its lowest point Hover over the ground at its origin.
+        const Placement up = floated(*t, {{100, 7, 200}, 0});
+        CHECK(std::abs(up.position.y + t->bottom - 47) < 1e-3);
     }
 }
 

@@ -91,6 +91,10 @@ void StructureBook::parse(const Ini& ini, const std::string& where) {
         t.takes = section.get("Takes").value_or("");
         t.city_rank = int(section.number("CityRank", 0));
         t.function = section.get("Function").value_or("");
+        t.politician_level = int(section.number("PoliticianLevel", 0));
+        t.hover = section.number("Hover", 0);
+        if (section.get("Bottom")) t.bottom = section.number("Bottom", 0), t.bottom_given = true;
+        t.board = section.get("Board").value_or("");
         if (const auto arrival = section.get("Arrival")) {
             const auto a = numbers(*arrival);
             if (a.size() != 2) throw std::runtime_error(where + ": structure " + t.id + ": Arrival needs x z");
@@ -181,7 +185,14 @@ bool StructureBook::load_export(StructureType& t, const std::filesystem::path& e
     const std::filesystem::path collision = map_collision_path(export_dir / t.id);
     if (std::filesystem::exists(collision)) {
         t.collision = load_map_collision(collision);
+        double low = 1e300;
+        for (const MapCollision::Triangle& tri : t.collision.triangles) low = std::min({low, tri.a.y, tri.b.y, tri.c.y});
+        if (low < 1e299 && !t.bottom_given) t.bottom = low;
     }
+    if (const std::filesystem::path lifts = lifts_path(export_dir / t.id); std::filesystem::exists(lifts)) {
+        t.lifts = load_lifts(lifts);
+    }
+    if (t.hover > 0) t.clear_radius = 0;  // (in the air: the trees under it stay)
     t.exported = any;
     return any;
 }
@@ -225,6 +236,29 @@ int structure_quarter(double yaw) {
     return ((q % 4) + 4) % 4;
 }
 
+double float_height(const StructureType& type) { return type.hover > 0 ? type.hover - type.bottom : 0; }
+
+Placement floated(const StructureType& type, Placement ground) {
+    if (type.hover > 0) ground.position.y = double(float(ground.position.y + float_height(type)));  // (as floats: as every client has it)
+    return ground;
+}
+
+std::optional<Vec3> city_ship_board_spot(const StructureType& type) {
+    if (type.board.empty()) return std::nullopt;
+    for (const StructureType::Room& room : type.rooms) {
+        if (room.name != type.board) continue;
+        double best = -1;
+        Vec3 spot;
+        for (const auto& t : room.floor) {
+            const Vec3 u = t[1] - t[0], v = t[2] - t[0];
+            const double area = 0.5 * std::hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
+            if (area > best) best = area, spot = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+        }
+        if (best > 0) return spot;
+    }
+    return std::nullopt;
+}
+
 StructureBox structure_box(const StructureType& type, const Placement& placement) {
     StructureBox box{1e300, 1e300, -1e300, -1e300};
     for (const double x : {type.min_x, type.max_x}) {
@@ -259,6 +293,20 @@ StructureCollision structure_collision(const StructureType& type, const Placemen
             out.doors.push_back({place_point(placement, a), place_point(placement, b), place_point(placement, c),
                                  blocks_characters, 0});
         }
+    }
+    // Its lifts: their boxes turned with it (quarter turns: still square
+    // to the axes), their floors raised with it.
+    for (const Lift& lift : type.lifts) {
+        Lift placed{1e300, 1e300, -1e300, -1e300, {}};
+        for (const double x : {lift.min_x, lift.max_x}) {
+            for (const double z : {lift.min_z, lift.max_z}) {
+                const Vec3 w = place_point(placement, {x, 0, z});
+                placed.min_x = std::min(placed.min_x, w.x), placed.max_x = std::max(placed.max_x, w.x);
+                placed.min_z = std::min(placed.min_z, w.z), placed.max_z = std::max(placed.max_z, w.z);
+            }
+        }
+        for (const double level : lift.levels) placed.levels.push_back(level + placement.position.y);
+        out.lifts.push_back(std::move(placed));
     }
     const StructureBox box = structure_box(type, placement);
     out.min_x = box.min_x, out.min_z = box.min_z, out.max_x = box.max_x, out.max_z = box.max_z;
@@ -307,11 +355,13 @@ PlacementProblem placement_problem(const StructureBook& book, const StructureTyp
         }
     }
     // Its ground, sampled every 2 m or so: dry, and even enough to flatten.
-    const int nx = std::clamp(int(std::ceil((box.max_x - box.min_x) / 2)), 1, 64);
+    // (A city ship's floats: none of that.)
+    const bool floating = type.hover > 0;
+    const int nx = floating ? 0 : std::clamp(int(std::ceil((box.max_x - box.min_x) / 2)), 1, 64);
     const int nz = std::clamp(int(std::ceil((box.max_z - box.min_z) / 2)), 1, 64);
     double low = 1e300, high = -1e300;
     Vec3 low_at, high_at;
-    for (int i = 0; i <= nx; ++i) {
+    for (int i = 0; i <= nx && !floating; ++i) {
         for (int j = 0; j <= nz; ++j) {
             const double x = box.min_x + (box.max_x - box.min_x) * i / nx;
             const double z = box.min_z + (box.max_z - box.min_z) * j / nz;
@@ -322,7 +372,7 @@ PlacementProblem placement_problem(const StructureBook& book, const StructureTyp
             if (h > high) high = h, high_at = {x, h, z};
         }
     }
-    if (high - low > rules.max_rise) {
+    if (!floating && high - low > rules.max_rise) {
         // Marked where it's highest above the placement's own ground (or lowest below it).
         const Vec3 worst = high - placement.position.y >= placement.position.y - low ? high_at : low_at;
         return spot(std::format("too steep (its ground varies {:.1f} m; {:.0f} m is the most)", high - low,
@@ -351,7 +401,12 @@ PlacementProblem placement_problem(const StructureBook& book, const StructureTyp
         if (other.type < 0 || size_t(other.type) >= book.types().size()) continue;
         ++count;
         const StructureType& o = book.types()[size_t(other.type)];
-        if (box.overlaps(structure_box(o, other.placement), rules.gap)) {
+        // (A city ship over a house: apart, unless one reaches the other's height.)
+        const bool apart_in_height =
+            (floating || o.hover > 0) &&
+            (placement.position.y + type.bottom > other.placement.position.y + o.top + rules.gap ||
+             other.placement.position.y + o.bottom > placement.position.y + type.top + rules.gap);
+        if (!apart_in_height && box.overlaps(structure_box(o, other.placement), rules.gap)) {
             return spot("too close to " + (other.name.empty() ? o.name : other.name), other.placement.position);
         }
         if (cell_of(other.placement.position) == here) ++in_cell;
@@ -361,7 +416,9 @@ PlacementProblem placement_problem(const StructureBook& book, const StructureTyp
     // A town's own buildings (and anything else with walls) anywhere under
     // its ground. The structure layer is in the world too, but the overlap
     // test above has already kept clear of those.
-    if (rules.whole_footprint) {
+    if (floating) {
+        // (Up in the air: what's under it is the overlap test's.)
+    } else if (rules.whole_footprint) {
         if (const auto building = world.building_in(box.min_x, box.max_x, box.min_z, box.max_z, building_margin)) {
             return spot("there's a building there", building);
         }
@@ -1024,7 +1081,7 @@ Heightfield::Area apply_structures(const World& world, const StructureBook& book
         if (s.type < 0 || size_t(s.type) >= book.types().size()) continue;
         const StructureType& type = book.types()[size_t(s.type)];
         collisions.push_back(structure_collision(type, s.placement, s.id));
-        patches.push_back(structure_patch(type, s.placement));
+        if (type.hover <= 0) patches.push_back(structure_patch(type, s.placement));  // (a city ship's ground stays as it is)
     }
     world.set_structures(std::move(collisions));
     return world.terrain().set_patches(std::move(patches));

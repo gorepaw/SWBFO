@@ -90,6 +90,7 @@ std::string civic_word(const StructureType& t) {
     if (t.function == "hospital") return "medical center";
     if (t.function == "command_post") return "command post";
     if (t.function == "landing_pad") return "landing pad";
+    if (t.function == "city_ship") return "city ship";
     return t.function;  // bank, cantina, garage, garden, shuttleport, theater
 }
 
@@ -116,8 +117,11 @@ std::string command_post_city_problem(const City& city) {
 }
 
 // The Politician level a civic kind takes (0: none past the mayor's): the
-// user's 40 for a command post, 60 for a landing pad, as the Architect's.
+// user's 40 for a command post, 60 for a landing pad, as the Architect's; a
+// type's own PoliticianLevel first (city ships: 70 to 100 by tier,
+// docs/CITY_BATTLES.md Part 8).
 int civic_politician_level(const StructureType& t) {
+    if (t.politician_level > 0) return t.politician_level;
     if (t.function == "command_post") return 40;
     if (t.function == "landing_pad") return 60;
     return 0;

@@ -153,7 +153,8 @@ PlacementProblem GameServer::placement_problem_for(const StructureType& t, const
                                     ignore);
     if (problem) return problem;
     // Nobody else shut in its walls as it goes up (its placer walks out of
-    // them: walls let anyone inside walk out).
+    // them: walls let anyone inside walk out). A city ship's are in the air.
+    if (t.hover > 0) return {};
     if (const auto who = someone_on(structure_box(t, placement), standing_margin, placer)) {
         return {"someone is standing there", *who, 0};
     }
@@ -428,7 +429,7 @@ net::StructurePlaceReply GameServer::place_request(Client& client, const net::St
     return reply;
 }
 
-PlacementProblem GameServer::place_from_deed(Client& client, uint64_t item_id, const Placement& placement,
+PlacementProblem GameServer::place_from_deed(Client& client, uint64_t item_id, const Placement& ground,
                                              bool check_only) {
     const auto no = [](std::string why) { return PlacementProblem{std::move(why), std::nullopt, 0}; };
     if (store_ == nullptr || client.character == 0 || config_.catalog == nullptr) {
@@ -443,6 +444,7 @@ PlacementProblem GameServer::place_from_deed(Client& client, uint64_t item_id, c
     const int type = book.index_of(def->deed);
     if (type < 0) return no("that deed's structure isn't known here");
     const StructureType& t = book.types()[size_t(type)];
+    const Placement placement = floated(t, ground);  // (a city ship's in the air)
     // A city hall founds a city (H8a); its mayor puts up the other civic
     // buildings (H8b).
     const bool civic = t.kind == StructureKind::civic;
@@ -513,12 +515,13 @@ PlacementProblem GameServer::place_from_deed(Client& client, uint64_t item_id, c
     return {};
 }
 
-PlacementProblem GameServer::move_structure(Client& client, uint64_t id, const Placement& placement,
+PlacementProblem GameServer::move_structure(Client& client, uint64_t id, const Placement& ground,
                                             bool check_only) {
     const auto no = [](std::string why) { return PlacementProblem{std::move(why), std::nullopt, 0}; };
     PlacedStructure* found = find_structure(id);
     if (found == nullptr) return no("that structure isn't here");
     const StructureType& t = config_.structures->types()[size_t(found->type)];
+    const Placement placement = floated(t, ground);  // (a city ship's in the air)
     const bool builder = builds_freely(client);
     if (found->town) return no("a town's own structure stands where its hub file puts it");
     if (!builder) {
@@ -565,7 +568,7 @@ PlacementProblem GameServer::move_structure(Client& client, uint64_t id, const P
 }
 
 PlacementProblem GameServer::build_structure(Client& client, const std::string& type_id, const std::string& owner,
-                                             const Placement& placement, bool check_only) {
+                                             const Placement& ground, bool check_only) {
     const auto no = [](std::string why) { return PlacementProblem{std::move(why), std::nullopt, 0}; };
     if (!builds_freely(client)) return no("only a Game Master builds without a deed");
     const StructureBook& book = *config_.structures;
@@ -576,6 +579,7 @@ PlacementProblem GameServer::build_structure(Client& client, const std::string& 
     if (t.kind == StructureKind::civic && t.function == "city_hall") {
         return no("a city hall founds a city: place one from its deed");
     }
+    const Placement placement = floated(t, ground);  // (a city ship's in the air)
     // Given to a player, or the world's.
     std::optional<CharacterRecord> to;
     if (!owner.empty()) {
@@ -1066,6 +1070,50 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         detail();
         answer(true, "");
         return;
+    }
+    if (request.action == A::city_ship_board) {
+        // A city ship (docs/CITY_BATTLES.md Part 8): aboard from under it,
+        // set down in its Board room; down from there to the ground under it.
+        const auto said = [&](bool ok, const std::string& message) {
+            notify(client.entity, message);
+            answer(ok, message);
+        };
+        const std::optional<Vec3> spot = t.hover > 0 ? city_ship_board_spot(t) : std::nullopt;
+        if (remote || !spot) return said(false, "That isn't a ship you can board here.");
+        if (client.life != Life::alive) return said(false, "Not while you're down.");
+        if (s.state != StructureState::standing) {
+            return said(false, s.state == StructureState::building ? sign + " isn't finished yet." : sign + " is condemned.");
+        }
+        const Vec3 aboard = place_point(s.placement, *spot);
+        const Vec3 me = client.state.position;
+        const auto jump = [&](Vec3 to) {
+            client.state.position = to;
+            client.state.velocity = {};
+            client.history.clear();
+            ++client.spawn_count;  // (clients jump there rather than glide)
+            client.extract_started = -1.0;
+            client.switching_to = -1;
+        };
+        if (request.amount != 0) {
+            if (city_banning(s.placement.position, 0, client.name) != nullptr) {
+                return said(false, std::format("You're banned from its city: {} won't take you aboard.", sign));
+            }
+            const Vec3 local = structure_local(s.placement, me);
+            if (local.x < t.min_x || local.x > t.max_x || local.z < t.min_z || local.z > t.max_z ||
+                me.y > s.placement.position.y + t.bottom) {
+                return said(false, std::format("Stand under {} to board it.", sign));
+            }
+            jump(Vec3{aboard.x, aboard.y + 0.1, aboard.z});
+            say(std::format("{} boarded {} ({})", client.name, sign, s.id));
+            return said(true, std::format("You're aboard {}.", sign));
+        }
+        if (std::hypot(me.x - aboard.x, me.z - aboard.z) > city_ship_board_reach || std::abs(me.y - aboard.y) > 2.5) {
+            return said(false, std::format("Go back to where you came aboard to leave {}.", sign));
+        }
+        const double ground =
+            world_.support_at(aboard.x, aboard.z, s.placement.position.y + t.bottom - 1, client.stats.move.step_up).height;
+        jump(Vec3{aboard.x, ground, aboard.z});
+        return said(true, std::format("You're back on the ground under {}.", sign));
     }
     if ((request.action >= A::collect && request.action <= A::stop) ||
         (request.action >= A::factory_load && request.action <= A::factory_unload)) {

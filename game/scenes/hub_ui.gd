@@ -53,6 +53,8 @@ const LOOT_BEAM_FALL := 60.0   # m: past this far under its spot a floor isn't i
 const LOOT_BEAM_GROW_FROM := 35.0  # m: past this its beam widens with distance, so it stays a few pixels wide
 
 const TALK_REACH := 4.5     # meters from a quest NPC to talk to them (the server allows 6)
+const CITY_SHIP_BOARD_REACH := 3.5  # m from where you came aboard a city ship to leave it (the server allows 4)
+const CITY_SHIP_BOARD := 47  # net::StructureRequest::city_ship_board
 const OFFER_REACH := 8.0    # an offer closes when you walk further than this from it
 const PROSPECT_RADIUS := 250.0  # m: a Prospector's Eye survey's reach (docs/TAILORING.md)
 const GIVER_COLOR := Color(1.0, 0.8, 0.35)
@@ -792,6 +794,12 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 		var down := bool(lift["down"]) and (Input.is_action_pressed("crouch") or not bool(lift["up"]))
 		if down or bool(lift["up"]):
 			service_requested.emit(SERVICE_LIFT, "", -1 if down else 1, 0)
+		return false
+	# A city ship: aboard from under it, down from where you came aboard
+	# (what happened comes back as a notice).
+	var ship: Dictionary = picks.get("ship", {}) if aimed == "ship" else {}
+	if not ship.is_empty():
+		client.structure_request(int(ship["id"]), CITY_SHIP_BOARD, "", 1 if bool(ship["up"]) else 0)
 		return false
 	# Talking to someone a quest names counts, whatever else they do (the
 	# junk dealer buys junk too).
@@ -1656,6 +1664,7 @@ func terminal_pick(n: int) -> void:
 # What's in reach to use, by kind (each kind's own pick, the one aimed at).
 func _interact_picks(client: Object) -> Dictionary:
 	var picks := {"quest_object": at_quest_object(client), "apply": at_apply_target(client), "lift": at_lift(client),
+			"ship": at_city_ship(client),
 			"recruiter": at_recruiter(client), "qm": at_quartermaster(client), "service": at_service(client),
 			"vendor": at_vendor(client), "wb": at_workbench(client), "npc": at_quest_npc(client),
 			"terminal": at_mission_terminal(client), "corpse": at_lootable_corpse(client),
@@ -1720,8 +1729,13 @@ func in_war_zone(at: Vector3) -> bool:
 
 
 # Which kind's pick the interact key uses: the one most nearly where you're
-# looking (a lift, where you stand, only when there's nothing else).
+# looking (a lift, where you stand, only when there's nothing else). Where
+# you came aboard a city ship, leaving it comes first: its own terminal can
+# stand a few steps off, and a step away from the spot frees the key.
 func _aim_pick(client: Object, picks: Dictionary) -> String:
+	var leave: Dictionary = picks.get("ship", {})
+	if not leave.is_empty() and not bool(leave["up"]):
+		return "ship"
 	var best := ""
 	var best_cost := INF
 	for kind: String in picks:
@@ -1734,6 +1748,8 @@ func _aim_pick(client: Object, picks: Dictionary) -> String:
 			best = kind
 	if best == "" and not (picks.get("lift", {}) as Dictionary).is_empty():
 		best = "lift"
+	elif best == "" and not (picks.get("ship", {}) as Dictionary).is_empty():
+		best = "ship"  # (a city ship's, where you stand too)
 	return best
 
 
@@ -2135,6 +2151,37 @@ func at_lift(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
 	return client.lift_at(client.get_presented()["position"])
+
+
+# A city ship (docs/CITY_BATTLES.md Part 8) to board or leave, as the server's
+# city_ship_board allows: standing under one, {id, name, up: true}; where
+# you came aboard one, {id, name, up: false}; else {}. Used where you stand,
+# as a lift is.
+func at_city_ship(client: Object) -> Dictionary:
+	if client == null or not client.is_spawned() or not client.has_method("get_structure_type"):
+		return {}
+	var own: Vector3 = client.get_presented()["position"]
+	for s: Dictionary in ClientLists.of(client, &"get_structures"):
+		if str(s.get("state", "standing")) != "standing":
+			continue
+		var type: Dictionary = client.get_structure_type(str(s["type"]))
+		if float(type.get("float_height", 0.0)) <= 0.0 or not type.has("board"):
+			continue
+		var at: Vector3 = s["position"]
+		var turn := Basis(Vector3.UP, float(s["yaw"]))
+		var name := str(s.get("name", ""))
+		if name == "":
+			name = str(s.get("type_name", "the ship"))
+		var local := turn.inverse() * (own - at)
+		if local.x >= float(type["min_x"]) and local.x <= float(type["max_x"]) \
+				and local.z >= float(type["min_z"]) and local.z <= float(type["max_z"]) \
+				and own.y < at.y + float(type["bottom"]):
+			return {"id": int(s["id"]), "name": name, "up": true}
+		var aboard: Vector3 = at + turn * (type["board"] as Vector3)
+		if Vector2(own.x - aboard.x, own.z - aboard.z).length() <= CITY_SHIP_BOARD_REACH \
+				and absf(own.y - aboard.y) <= 2.5:
+			return {"id": int(s["id"]), "name": name, "up": false}
+	return {}
 
 
 # Who our quests' items are for (an apply step's: its person, or the
@@ -3839,6 +3886,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var mission_terminal: Dictionary = _unless_war(at_mission_terminal(client)) if reach else {}
 	var quest_object: Dictionary = at_quest_object(client) if reach else {}
 	var lift: Dictionary = at_lift(client) if reach else {}
+	var ship: Dictionary = at_city_ship(client) if reach else {}
 	var apply: Dictionary = at_apply_target(client) if reach else {}
 	if _terminal_screen.visible and terminal.is_empty():
 		close_all_screens()
@@ -3888,13 +3936,14 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		_terminal_screen.queue_redraw()
 	_hub_hud.visible = in_hub and not (pause_visible or is_any_screen_open())
 	# The prompt is for what the interact key would use: the one aimed at.
-	var aimed := _aim_pick(client, {"quest_object": quest_object, "apply": apply, "lift": lift,
+	var aimed := _aim_pick(client, {"quest_object": quest_object, "apply": apply, "lift": lift, "ship": ship,
 			"recruiter": terminal, "qm": qm, "service": service, "vendor": vendor, "wb": wb, "npc": quest_npc,
 			"terminal": mission_terminal, "corpse": corpse, "container": box, "stall": stall,
 			"cityquest": city_quests}) if reach else ""
 	if aimed != "quest_object": quest_object = {}
 	if aimed != "apply": apply = {}
 	if aimed != "lift": lift = {}
+	if aimed != "ship": ship = {}
 	if aimed != "recruiter": terminal = {}
 	if aimed != "qm": qm = {}
 	if aimed != "vendor": vendor = {}
@@ -3917,6 +3966,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 					_key_name("interact")]
 		elif bool(lift["up"]) or bool(lift["down"]):
 			tip = "Press %s to ride the lift %s" % [_key_name("interact"), "up" if bool(lift["up"]) else "down"]
+	elif not ship.is_empty():
+		tip = "Press %s to %s %s" % [_key_name("interact"), "board" if bool(ship["up"]) else "leave", ship["name"]]
 	elif not terminal.is_empty() and queued < 0:
 		tip = "Press %s to use the %s" % [_key_name("interact"), terminal["name"]]
 	elif not qm.is_empty():

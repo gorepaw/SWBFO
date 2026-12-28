@@ -1406,6 +1406,20 @@ void test_settlement() {
         pad.maintenance = 0;
         pad.city_rank = 0;
         book->add(pad);
+        // A city ship (Part 8): Politician 70, floating 40 m over the ground,
+        // a hold to stand in (its floor solid) with a lift to a deck 5 m up.
+        StructureType ship = box_type("civic_city_ship_yt1300", StructureKind::civic, 10, 0, "city_ship");
+        ship.city_rank = 0;
+        ship.politician_level = 70;
+        ship.hover = 40;
+        ship.bottom = -3, ship.top = 8;
+        ship.board = "hold";
+        ship.building = true;
+        const Vec3 h0{-4, 0, -4}, h1{-4, 0, 4}, h2{4, 0, 4}, h3{4, 0, -4};
+        ship.collision.triangles = {{h0, h1, h2}, {h0, h2, h3}};
+        ship.rooms = {{1, "hold", {{h0, h1, h2}, {h0, h2, h3}}}};
+        ship.lifts = {{-1, -1, 1, 1, {0, 5}}};
+        book->add(ship);
     }
     auto rules = std::make_shared<CityRules>();
     rules->citizen_scale = 0.15;  // (an Outpost: 2 citizens)
@@ -1438,6 +1452,8 @@ void test_settlement() {
     for (int i = 0; i < 3; ++i) posts.push_back(store.grant_item({0, mara.id, "deed_civic_command_post"}));
     std::vector<ItemInstance> vel_pads;
     for (int i = 0; i < 2; ++i) vel_pads.push_back(store.grant_item({0, vel.id, "deed_civic_landing_pad"}));
+    std::vector<ItemInstance> vel_ships;
+    for (int i = 0; i < 2; ++i) vel_ships.push_back(store.grant_item({0, vel.id, "deed_civic_city_ship_yt1300"}));
     const auto house_deeds_of = [&](uint64_t owner) {
         int n = 0;
         for (const ItemInstance& i : store.list_items(owner)) n += i.def_id == "deed_house_generic_small_1";
@@ -1748,6 +1764,60 @@ void test_settlement() {
         }
         // A summon pad where Vel stands on it (anyone's).
         CHECK(summon_pad_at(*p.hangar_plan(), {pad_at.x + 5, 5, pad_at.z - 8}, -1).has_value());
+        move_to(v, {-1585, 0, 1585});
+    }
+
+    // City ships (Part 8): its mayor at the type's Politician level, one a
+    // city, floating Hover over the ground (its lowest point) with nothing
+    // flattened under it. Boarded from under it, set down in its Board room;
+    // left from there, back to the ground under it. Its lifts work aboard.
+    {
+        const Vec3 ship_at{-1640, 0, 1560};
+        move_to(v, {-1620, 0, 1580});
+        placed = place(v, vel_ships[0].id, ship_at, true);
+        CHECK(!placed.ok && placed.reason.find("a city ship takes Politician 70") != std::string::npos);
+        server.award_profession_xp("Vel", {{"politician", professions.xp_for_level(71)}}, 0);
+        run(1.0);
+        placed = place(v, vel_ships[0].id, ship_at, false);
+        if (!placed.placed) std::printf("  (ship not placed: %s)\n", placed.reason.c_str());
+        CHECK(placed.ok && placed.placed);
+        uint64_t ship_id = 0;
+        Placement ship_place;
+        for (const PlacedStructure& s : server.structures()) {
+            if (book->types()[size_t(s.type)].function == "city_ship") ship_id = s.id, ship_place = s.placement;
+        }
+        CHECK(ship_id != 0 && std::abs(ship_place.position.y - (5 + 40 + 3)) < 1e-3);  // (its bottom 3 m under its origin)
+        placed = place(v, vel_ships[1].id, {-1640, 0, 1620}, true);
+        CHECK(!placed.ok && placed.reason.find("has a city ship already") != std::string::npos);
+        // Still going up: nobody boards.
+        move_to(v, {ship_at.x + 2, 0, ship_at.z + 2});
+        std::optional<net::StructureReply> r = ask(v, A::city_ship_board, ship_id, "", 1);
+        CHECK(r && !r->ok && r->message.find("isn't finished") != std::string::npos);
+        clock += 61;
+        run(2.0);
+        CHECK(std::abs(world.terrain().height_at(ship_at.x, ship_at.z) - 5) < 1e-6);  // (no ground flattened 48 m up)
+        // From beside it, no; from under it, aboard.
+        move_to(v, {ship_at.x + 30, 0, ship_at.z});
+        r = ask(v, A::city_ship_board, ship_id, "", 1);
+        CHECK(r && !r->ok && r->message.find("Stand under") != std::string::npos);
+        move_to(v, {ship_at.x + 2, 0, ship_at.z + 2});
+        r = ask(v, A::city_ship_board, ship_id, "", 1);
+        CHECK(r && r->ok && r->message.find("aboard") != std::string::npos);
+        const Vec3 spot = place_point(ship_place, Vec3{-4.0 / 3, 0, 4.0 / 3});  // (its hold's first floor triangle's middle)
+        Vec3 at = server.state_of(v.entity_id())->position;
+        CHECK(std::abs(at.x - spot.x) < 0.05 && std::abs(at.z - spot.z) < 0.05 && std::abs(at.y - spot.y) < 0.3);
+        // Its lift, in the world for the server and every client.
+        const Lift* lift = world.lift_at({ship_place.position.x, ship_place.position.y, ship_place.position.z});
+        CHECK(lift != nullptr && lift->levels.size() == 2 && std::abs(lift->levels[1] - (ship_place.position.y + 5)) < 1e-3);
+        CHECK(c_world.lift_at({ship_place.position.x, ship_place.position.y, ship_place.position.z}) != nullptr);
+        // Left from where Vel came aboard: on the ground under it.
+        r = ask(v, A::city_ship_board, ship_id, "", 0);
+        CHECK(r && r->ok && r->message.find("back on the ground") != std::string::npos);
+        at = server.state_of(v.entity_id())->position;
+        CHECK(std::abs(at.y - 5) < 0.3 && std::abs(at.x - spot.x) < 0.05);
+        // Only from there.
+        r = ask(v, A::city_ship_board, ship_id, "", 0);
+        CHECK(r && !r->ok && r->message.find("Go back to where you came aboard") != std::string::npos);
         move_to(v, {-1585, 0, 1585});
     }
 

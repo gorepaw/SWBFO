@@ -336,15 +336,6 @@ std::filesystem::path lifts_path(const std::filesystem::path& bake) {
     return std::filesystem::path(bake.string() + ".lifts");
 }
 
-const Lift* World::lift_at(Vec3 feet) const {
-    for (const Lift& lift : lifts_) {
-        if (feet.x >= lift.min_x && feet.x <= lift.max_x && feet.z >= lift.min_z && feet.z <= lift.max_z &&
-            feet.y >= lift.levels.front() - 1.0 && feet.y <= lift.levels.back() + 2.0) {
-            return &lift;
-        }
-    }
-    return nullptr;
-}
 
 std::optional<double> World::lift_stop(const Lift& lift, double y, int direction) {
     if (lift.levels.empty() || direction == 0) {
@@ -432,6 +423,7 @@ bool World::make_solid(const MapCollision::Triangle& t, Solid& s) {
 struct World::StructureLayer {
     static constexpr double cell = 16;  // meters
     std::vector<Solid> solids;
+    std::vector<Lift> lifts;  // its structures' (StructureCollision::lifts)
     std::vector<StructureCollision> structures;  // boxes and clear circles (triangles dropped)
     std::unordered_map<int64_t, std::vector<uint32_t>> solid_cells, box_cells, clear_cells;
     // Doorways: solids of their own, each with its structure's id, met only
@@ -530,6 +522,23 @@ struct World::StructureLayer {
     }
 };
 
+const Lift* World::lift_at(Vec3 feet) const {
+    const auto in = [&](const Lift& lift) {
+        return !lift.levels.empty() && feet.x >= lift.min_x && feet.x <= lift.max_x && feet.z >= lift.min_z &&
+               feet.z <= lift.max_z && feet.y >= lift.levels.front() - 1.0 && feet.y <= lift.levels.back() + 2.0;
+    };
+    for (const Lift& lift : lifts_) {
+        if (in(lift)) return &lift;
+    }
+    // A structure's (a city ship's decks); its layer outlives a query (set_structures).
+    if (const StructureLayer* layer = structures_.load(std::memory_order_acquire)) {
+        for (const Lift& lift : layer->lifts) {
+            if (in(lift)) return &lift;
+        }
+    }
+    return nullptr;
+}
+
 World::~World() = default;
 
 void World::set_structures(std::vector<StructureCollision> structures) const {
@@ -556,6 +565,8 @@ void World::set_structures(std::vector<StructureCollision> structures) const {
         }
         sc.doors.clear();
         sc.doors.shrink_to_fit();
+        layer->lifts.insert(layer->lifts.end(), sc.lifts.begin(), sc.lifts.end());
+        sc.lifts.clear();
         StructureLayer::each_cell(sc.min_x, sc.max_x, sc.min_z, sc.max_z,
                                   [&](int64_t k) { layer->box_cells[k].push_back(index); });
         if (sc.clear_radius > 0) {

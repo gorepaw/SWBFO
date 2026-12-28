@@ -1490,6 +1490,10 @@ struct StructureRequest {
         // "sales", "travel" or "build") to a standing (`amount` a RepTier,
         // Friendly 3 to Exalted 6; 0 none).
         city_perk = 46,
+        // docs/CITY_BATTLES.md Part 8, a city ship: from under it, aboard
+        // (`amount` 1); from where you came aboard, down under it (0).
+        // Anyone not banned from its city.
+        city_ship_board = 47,
     };
     uint64_t structure = 0;
     uint8_t action = info;

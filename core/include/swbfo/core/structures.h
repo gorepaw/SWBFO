@@ -63,6 +63,16 @@ struct StructureType {
     // in its own space, as its export's Bounds), off its landing pad. Galaxies'
     // pads are walled round, so its middle, where its terminal is, shuts them in.
     std::optional<Vec3> arrival;
+    // The Politician level a mayor needs to put it up (PoliticianLevel; 0:
+    // its function's, if any: a command post's 40, a landing pad's 60).
+    int politician_level = 0;
+    // A city ship's (docs/CITY_BATTLES.md Part 8): its lowest point floats
+    // this high over the ground at its origin (Hover, m; 0: it stands on the
+    // ground). It takes no ground: nothing's flattened under it, and only
+    // what reaches up to it keeps it off.
+    double hover = 0;
+    // ...and the room you're set down in aboard (Board: a [room]'s Name).
+    std::string board;
 
     // From the export (exported false if it hasn't been).
     bool exported = false;
@@ -73,6 +83,10 @@ struct StructureType {
     // flattened over it.
     double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
     double top = 0;            // its collision's highest point over its origin
+    // ...and its lowest: its collision's, or its [structure]'s Bottom where
+    // what's drawn reaches lower than anything solid (the Y-8's mining rig).
+    double bottom = 0;
+    bool bottom_given = false;
     double clear_radius = 0;   // trees and rocks gone within this of its origin (Galaxies' clearFloraRadius)
     double feather = 4;        // meters the flattened ground blends back over
     int feather_kind = 3;      // TerrainPatch::feather_kind
@@ -89,6 +103,8 @@ struct StructureType {
         std::vector<std::array<Vec3, 3>> floor;
     };
     std::vector<Room> rooms;
+    // Its lifts between decks (a city ship's: its export's .lifts), its own space.
+    std::vector<Lift> lifts;
 };
 
 class StructureBook {
@@ -263,6 +279,16 @@ inline constexpr double master_planner_factory = 1.25;  // "factory": a factory'
 // a quarter (0..3, about +Y, as Placement's), and the quarter nearest a yaw.
 double structure_yaw(int quarter);
 int structure_quarter(double yaw);
+
+// A city ship's (StructureType::hover): how high its origin floats over the
+// ground under it (0 for anything standing on the ground), and a placement
+// on the ground lifted to it.
+double float_height(const StructureType& type);
+Placement floated(const StructureType& type, Placement ground);
+// Where you're set down aboard a city ship (its own space): the middle of
+// its Board room's largest floor triangle. Nothing if it has none.
+std::optional<Vec3> city_ship_board_spot(const StructureType& type);
+inline constexpr double city_ship_board_reach = 4.0;  // m from it, aboard, to go back down
 
 // Its ground's box in game space where it's placed (axis-aligned: quarter turns).
 // Where a civic building's service point stands (game space), and how far

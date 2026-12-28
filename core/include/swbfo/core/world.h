@@ -112,6 +112,9 @@ struct StructureCollision {
     std::vector<MapCollision::Triangle> doors;
     double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
     double clear_x = 0, clear_z = 0, clear_radius = 0;
+    // Its lifts (a city ship's decks), game space: lift_at finds them as
+    // the world's own.
+    std::vector<Lift> lifts;
 };
 
 // A gate's doorway (docs/DUNGEONS.md, E4) as a structure's: the upright

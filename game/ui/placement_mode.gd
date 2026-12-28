@@ -95,6 +95,12 @@ func _start(parent: Node3D, type: Dictionary, yaw: float, builder := false) -> v
 	var reach := maxf(maxf(-float(type["min_x"]), float(type["max_x"])), maxf(-float(type["min_z"]), float(type["max_z"])))
 	_min_distance = reach + 2.0
 	_distance = reach + 4.0
+	# A city ship floats (docs/CITY_BATTLES.md Part 8): it goes up over you,
+	# its ground outlined under it, in the server's reach.
+	var lift := float(type.get("float_height", 0.0))
+	if lift > 0.0:
+		_min_distance = 8.0
+		_distance = 16.0
 	# Its +Z side (its door, mostly) toward the player.
 	_quarter = posmod(int(round(yaw / (PI / 2.0))), 4)
 	_yaw = _quarter * PI / 2.0
@@ -114,6 +120,7 @@ func _start(parent: Node3D, type: Dictionary, yaw: float, builder := false) -> v
 	elif SwgCity.has_city(prefix):
 		SwgCity.add_objects(_ghost, prefix, false, Vector2.ZERO, -1.0, true)
 		_see_through(_ghost)
+	_ghost.position.y = lift
 	# Its ground, outlined.
 	_material = _flat_material(RED)
 	var box := BoxMesh.new()
@@ -132,7 +139,7 @@ func _start(parent: Node3D, type: Dictionary, yaw: float, builder := false) -> v
 	_label.pixel_size = 0.0015
 	_label.font_size = 28
 	_label.outline_size = 8
-	_label.position = Vector3(0, maxf(4.0, float(type.get("top", 4.0)) + 1.5), 0)
+	_label.position = Vector3(0, maxf(4.0, float(type.get("top", 4.0)) + 1.5) + lift, 0)
 	_root.add_child(_label)
 	# What's in the way, when the server says where: a ring round a keepout,
 	# a post on a spot. In the world, not under the ghost.

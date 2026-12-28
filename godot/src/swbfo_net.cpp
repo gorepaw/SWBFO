@@ -1312,6 +1312,12 @@ godot::Dictionary SwbfoClient::get_structure_type(const godot::String& type_id) 
     d["max_x"] = t->max_x;
     d["max_z"] = t->max_z;
     d["top"] = t->top;
+    // A city ship's (docs/CITY_BATTLES.md Part 8): how high its origin floats
+    // over the ground (0: it stands on it), its lowest point, and where
+    // you're set down aboard (its own space), if anywhere.
+    d["float_height"] = core::float_height(*t);
+    d["bottom"] = t->bottom;
+    if (const auto spot = core::city_ship_board_spot(*t)) d["board"] = godot::Vector3(spot->x, spot->y, spot->z);
     return d;
 }
 

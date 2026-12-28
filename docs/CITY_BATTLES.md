@@ -262,15 +262,27 @@ The user's plan for player cities (2026-12-24): command posts at Architect and P
 
 ### City ships
 
-**Not built: being decided.** A ship floating over a city, with an interior reached by teleport. It is both a showpiece and part of the city's battles, as town battles' capital ships are (Part 6: a hangar to spawn in, loaners and turrets).
+**Step 1 built (2026-12-28): the ships as city structures, floating, boarded by teleport.** A ship floating over a city, with an interior reached by teleport. It is both a showpiece and part of the city's battles, as town battles' capital ships are (Part 6: a hangar to spawn in, loaners and turrets). Its part in battles is step 2.
 
-- **Tiers (the user, 2026-12-25):** 70 a light freighter (YT-1300, YKL-37R or Decimator, 32 to 43 m long), 80 the SoroSuub yacht (70 m), 90 the Y-8 mining ship (100 m long and 126 m tall with its rig), 100 the Corellian Corvette (150 m). Town battles' capital ships (1.2 to 2.9 km) are bigger than a Metropolis, so they're out.
-- **How many:** probably 1 a city (the user: "1 probably but we need to figure other stuff out").
+- **Tiers (the user, 2026-12-25):** 70 a light freighter (the YT-1300, the YKL-37R or the Decimator: any of the three, the user 2026-12-27), 80 the SoroSuub yacht, 90 the Y-8 mining ship, 100 the Corellian Corvette. Town battles' capital ships (1.2 to 2.9 km) are bigger than a Metropolis, so they're out.
+- **How many:** 1 a city, of any of the six (the user: "1 probably"; `civic_kind_limit`'s one of a kind).
+- **The structures** (`structures.ini`, `civic_city_ship_*`; Function `city_ship`):
+  - **Deeds:** an Architect's at the tier's level (70, 80, 90, 100; no blueprint), from `make_deeds.py`.
+  - **Placing:** the city's mayor, at the type's Politician level (`PoliticianLevel`, `civic_politician_level`), within its limits as any civic building. **proposal:** a Village for a freighter, a Township for the yacht, a City for the Y-8 and the corvette (`CityRank`).
+  - **Floating** (`Hover`, `floated`): its lowest point 40 m (**proposal**) over the ground at its origin. Its lowest point is its drawn hull's (`Bottom`): what's drawn reaches lower than its collision (the Y-8's rig, 123 m under its origin, so it floats 163 m up; the corvette's engines).
+  - **What it takes:** no ground. Nothing's flattened under it and no trees are cleared; its ground isn't checked for water or slope; nobody under it stops it going up. Another structure keeps it off only where they'd reach each other's heights (with the usual 8 m gap): a house under it stands, and a second ship can't overlap it. The placement ghost goes up to its height, its ground outlined under it, in a player's 64 m reach.
+  - **Upkeep (proposal):** 50 credits an hour for a freighter, 80 the yacht, 120 the Y-8, 200 the corvette, from the city's treasury as its other civic buildings'. **Decor (proposal):** 100 a freighter, 200 the yacht, 300 the Y-8, 500 the corvette.
+- **Boarding** (`StructureRequest::city_ship_board`, action 47): anyone not banned from its city, once it's finished.
+  - **Aboard:** standing under it (in its box, below its lowest point), the interact key puts you in its Board room (the middle of its largest floor triangle, `city_ship_board_spot`): the YT-1300's main hall, the YKL-37R's airlock, the Decimator's lounge, the yacht's lobby, the Y-8's hallway, the corvette's lounge.
+  - **Down:** within 4 m of that spot, the interact key puts you on the ground (or a roof) under it.
+  - The client offers it where you stand, as a lift (hub_ui.gd `at_city_ship`: "Press <interact> to board ..." or "... to leave ..."); the answer comes back as a notice.
+  - **Lifts aboard:** a structure's lifts (its export's `.lifts`) are in the world with it (`StructureCollision::lifts`, `World::lift_at`): the corvette's 8, the yacht's 2, the Y-8's 1.
 - **Models (2026-12-27):** all six export, outside and every room, through the structure exporter (`swgtool export-structures`) from Galaxies' player ship templates (`object/ship/player/shared_player_<ship>.iff`). Rooms: the YT-1300 7, the Decimator (`vt49.pob`) 4, the YKL-37R 10, the yacht 11, the Y-8 14.
   - **The corvette:** its template names a file no archive holds, so its structure names the layout to draw instead (`Layout = appearance/corellian_corvette_player.pob`): its hull, 75 rooms and the lifts between its decks.
   - **Its doors:** none of its 58 has a hardpoint. In a structure with a Layout, a door stands where its doorway puts it (`doorway_door_transform`), as every one of the dungeon corvette's hardpoints sits. Towns' and houses' doors without a hardpoint are still left out.
   - **Size, at Galaxies' 1:1 (as its buildings, so the rooms fit people):** the YT-1300 41 m long, the Decimator 55, the YKL-37R 50, the yacht 90, the Y-8 129 long and 160 tall with its rig, the corvette 266. The ship exporter's x0.78 (flown ships) would make their 2.7 m doorways 2.1 m.
-- **To do:** the ships as structures, their place over a city, the way in, and their part in its battles. The Y-8 floats with its rig's foot well over the city's roofs.
+- **Tests:** `structures_test` (the six from the real export: rooms, lifts, Bottom under their collision, floated, a spot aboard), `city_test` (`test_settlement`: Politician 70, one a city, its height, no ground flattened, boarding from under it only once it's finished, its lift for the server and a client, down from where you came aboard only), `city_ship_board_test.gd` (the prompt under it and aboard, turned with it).
+- **To do (step 2):** its part in its city's battles (a hangar, loaners, turrets, as town battles' capital ships), and better spots for attackers.
 
 ---
 
@@ -289,4 +301,5 @@ The user's plan for player cities (2026-12-24): command posts at Architect and P
 | C9 | Capital ships, step 2: systems and turrets cost reinforcements; a lost ship loses its hangar (Part 6) | done |
 | P1-P4 | Player city battles: command posts in faction cities, battles at :15/:45 (Part 7) | done |
 | L1 | Player city landing pads: summon pads at Architect and Politician 60 (Part 8) | done |
-| S1 | City ships: tiers 70 to 100 (Part 8) | being decided |
+| S1 | City ships, step 1: tiers 70 to 100 as floating city structures, boarded by teleport (Part 8) | done |
+| S2 | City ships, step 2: their part in their city's battles (Part 8) | not started |

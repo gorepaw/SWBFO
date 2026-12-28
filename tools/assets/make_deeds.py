@@ -116,6 +116,26 @@ def main():
             ]
             count += 1
             continue
+        if kind == "civic" and s.get("Function") == "city_ship":
+            # A city ship (docs/CITY_BATTLES.md Part 8): tiers 70 to 100.
+            name = s.get("Name", s["Id"])
+            level = int(float(s.get("PoliticianLevel", "70")))
+            rank_word = RANK_WORD.get(int(float(s.get("CityRank", "2"))), "Village")
+            out += [
+                "[item]",
+                f"Id = deed_{s['Id']}",
+                f"Name = Deed: {name}",
+                f"Description = The deed to a city ship ({name}): a city's mayor (Politician {level}) puts it "
+                f"up within its limits once the city is {'an' if rank_word[0] in 'AEIOU' else 'a'} {rank_word} "
+                "or more, one a city. It floats over the city, and anyone not banned from it boards from "
+                "under it. It takes none of your lots.",
+                "Kind = deed",
+                f"Deed = {s['Id']}",
+                f"SellValue = {level * 10}",
+                "",
+            ]
+            count += 1
+            continue
         if kind == "civic":
             # A city's other buildings (H8b): its mayor's, within its limits.
             name = s.get("Name", s["Id"])
