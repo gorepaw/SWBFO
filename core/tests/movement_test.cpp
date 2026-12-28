@@ -1,5 +1,6 @@
 // Heightfield sampling and character movement on synthetic terrain.
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -657,6 +658,52 @@ void test_tunnel_past_a_cut() {
     CHECK(world.raycast({-35, 8, 50}, {-35, 2, 50}));
 }
 
+// A cave's room deep under a hill, its mouth a hole in the terrain over its
+// floor (the sand splitters' cave, a player's report 2026-12-28: "im
+// getting shot through the walls of the cave when i cant see enemys"). Its
+// drawn rock stops nothing, so the hill does: a shot from the room up out
+// of the ground meets it, as one coming down onto the hill always did, and
+// so does a sight line, either way. Out by the mouth (the hole), nothing
+// stops either. A muzzle pushed a little into a ridge's crest, the open air
+// behind it, still fires through as before; walking isn't changed.
+void test_shots_out_of_the_ground() {
+    // A hill 5 m high, a ridge 3 m higher along z 80.
+    Heightfield hill = make_ground([](double, double z) { return 5 + std::max(0.0, 2 - std::abs(z - 80)) * 1.5; });
+    TerrainHoles mouth;  // over the floor at x -46..-40, z 45..55
+    mouth.x0 = -46;
+    mouth.z0 = 45;
+    mouth.cell = 0.25;
+    mouth.width = 24;
+    mouth.height = 40;
+    mouth.cells.assign(size_t(mouth.width * mouth.height), 0);
+    for (int row = 0; row < mouth.height; ++row) {
+        for (int column = 0; column < mouth.width; ++column) mouth.set(column, row);
+    }
+    hill.set_holes(mouth);
+    MapCollision floor;  // the mouth's floor and the room's, on east under the hill
+    add_box(floor, {-46, -1, 45}, {-20, 0, 55});
+    World world(hill);
+    world.add_map_collision(floor);
+    const Vec3 inside{-30, 1.5, 50};          // in the room, 3.5 m under the hill
+    const Vec3 on_the_hill{-30, 6.5, 70};     // someone on the hill over it
+    CHECK(world.raycast(inside, on_the_hill));
+    CHECK(world.raycast(on_the_hill, inside));
+    CHECK(world.raycast(inside, {-30, 9, 50}));  // straight up through the roof
+    // Out by the mouth: sideways under the hill into the hole, up out of it.
+    CHECK(!world.raycast(inside, {-43, 4, 50}));
+    CHECK(!world.raycast(inside, {-50, 6.5, 50}));
+    CHECK(!world.raycast({-50, 6.5, 50}, inside));
+    // A bolt that went into the hill (half a meter under it, the hill behind
+    // it) doesn't come out of it either.
+    CHECK(world.raycast({-30, 4.5, 60}, {-30, 8, 66}));
+    // A muzzle a quarter meter into the ridge's crest, its shooter in the
+    // open south of it, fires on through it: as before.
+    CHECK(!world.raycast({-30, 7, 79.5}, {-30, 7, 90}));
+    // Walking from the room's floor up through the ground isn't a cast's
+    // business (the ground holds a walker up or turns it away).
+    CHECK(!world.walk_blocked(inside, on_the_hill));
+}
+
 // A building's room under the ground (the Mos Eisley cantina's main room,
 // a meter down): the terrain's taken away over its floor (TerrainHoles), so
 // a body stands on the floor, not the ground over it, and walks out up its
@@ -1076,6 +1123,7 @@ int main() {
     test_overhead_floors();
     test_terrain_cuts();
     test_tunnel_past_a_cut();
+    test_shots_out_of_the_ground();
     test_terrain_holes();
     test_cellar_under_a_hole();
     test_hole_past_a_floor();

@@ -24,6 +24,12 @@ constexpr uint32_t map_collision_version = 3;  // 1: without parts; 2: without b
 // Map triangles at most this steep (55 degrees, as MoveParams') are ground.
 // (Felucia's ramp up to its cliff top has a stretch of 50.2.)
 const double walkable_normal_y = std::cos(55 * std::numbers::pi / 180);
+// A shot or a sight line starting under the ground is in it (a cave's room,
+// a bullet that went in) if it starts this deep, or if what's this far back
+// along it is under the ground too (World::cast); else it's a muzzle pushed
+// a little into the slope its shooter stands against.
+constexpr double buried_depth = 1.0;   // m
+constexpr double buried_behind = 2.0;  // m
 
 // Building space is small, so floats are plenty on disk. Everyone loads the
 // same file, so everyone gets the same doubles.
@@ -1136,17 +1142,35 @@ std::optional<World::RayHit> World::cast(Vec3 a, Vec3 b, uint8_t blocks, bool fr
         }
         return terrain_.cut_at(p.x, p.z) ? Side::hollow : Side::under;
     };
+    // A shot or a sight line (not a walk: front_only) also meets the ground
+    // going the other way, under to over: up out of it from below, as from a
+    // cave's room deep under a hillside, whose drawn rock stops nothing (a
+    // player, 2026-12-28, in the sand splitters' cave: "im getting shot
+    // through the walls of the cave when i cant see enemys"). Out of a room
+    // by its way out, it goes through the hollow over the room's floor
+    // first, and nothing stops it there. Starting only a little under the
+    // ground with the open air behind it (a muzzle pushed into the slope a
+    // shooter stands against), it skips the terrain as before.
     const auto under = [&](double t) { return side(t) == Side::under; };
-    if (Side prev = side(0); prev != Side::under) {
+    Side prev = side(0);
+    bool buried = false;
+    if (prev == Side::under && !front_only) {
+        const double length = d.length();
+        const Vec3 back = length > 1e-9 ? a - d * (buried_behind / length) : a;
+        buried = terrain_.height_at(a.x, a.z) - a.y > buried_depth || back.y < terrain_.height_at(back.x, back.z);
+    }
+    if (prev != Side::under || buried) {
         const int steps = std::max(1, int(std::ceil(d.length())));
         for (int i = 1; i <= steps; ++i) {
             const double t = double(i) / steps;
             const Side now = side(t);
-            if (now == Side::under && prev == Side::over) {
+            const bool down = now == Side::under && prev == Side::over;
+            const bool up = !front_only && now == Side::over && prev == Side::under;
+            if (down || up) {
                 double lo = double(i - 1) / steps, hi = t;
                 for (int k = 0; k < 12; ++k) {
                     const double mid = (lo + hi) / 2;
-                    (under(mid) ? hi : lo) = mid;
+                    ((down ? under(mid) : side(mid) == Side::over) ? hi : lo) = mid;
                 }
                 // Through a hollow between the two (a step over a cut's
                 // edge): sideways in under the ground, not through it.
