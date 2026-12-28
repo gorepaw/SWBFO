@@ -613,4 +613,336 @@ swg::AnimationClip retarget_galaxies(const swg::Skeleton& target, const swg::Ske
     return out;
 }
 
+std::vector<BodyMapping> grievous_mapping() {
+    return {
+        {"bone_root", "bone_root", "", ""},
+        {"bone_pelvis", "bone_pelvis", "", ""},
+        {"bone_a_spine", "bone_abdomen", "", ""},
+        {"bone_ribcage", "bone_ribcage", "", ""},
+        {"bone_head", "bone_head", "", ""},
+        {"bone_l_clavicle", "bone_l_shoulder", "bone_l_upperarm", "bone_lf_upperarm"},
+        {"bone_l_upperarm", "bone_lf_upperarm", "bone_l_forearm", "bone_lf_forearm"},
+        {"bone_l_forearm", "bone_lf_forearm", "bone_l_hand", "bone_lf_wrist"},
+        {"bone_l_hand", "bone_lf_hand", "", ""},
+        {"bone_r_clavicle", "bone_r_shoulder", "bone_r_upperarm", "bone_rf_upperarm"},
+        {"bone_r_upperarm", "bone_rf_upperarm", "bone_r_forearm", "bone_rf_forearm"},
+        {"bone_r_forearm", "bone_rf_forearm", "bone_r_hand", "bone_rf_wrist"},
+        {"bone_r_hand", "bone_rf_hand", "", ""},
+        {"bone_l_thigh", "bone_l_thigh", "bone_l_calf", "bone_l_calf"},
+        {"bone_l_calf", "bone_l_calf", "bone_l_foot", "bone_l_foot"},
+        {"bone_l_foot", "bone_l_foot", "bone_l_toe", "bone_l_toe"},
+        {"bone_l_toe", "bone_l_toe", "", ""},
+        {"bone_r_thigh", "bone_r_thigh", "bone_r_calf", "bone_r_calf"},
+        {"bone_r_calf", "bone_r_calf", "bone_r_foot", "bone_r_foot"},
+        {"bone_r_foot", "bone_r_foot", "bone_r_toe", "bone_r_toe"},
+        {"bone_r_toe", "bone_r_toe", "", ""},
+    };
+}
+
+std::vector<BoneMapping> grievous_galaxies_mapping() {
+    return {
+        {"root", "bone_root", "", ""},
+        {"spine1", "bone_abdomen", "", ""},
+        {"spine3", "bone_ribcage", "", ""},
+        {"Head", "bone_head", "", ""},
+        {"lClav", "bone_l_shoulder", "lArm", "bone_lf_upperarm"},
+        {"lArm", "bone_lf_upperarm", "lForeArm", "bone_lf_forearm"},
+        {"lForeArm", "bone_lf_forearm", "lWrist", "bone_lf_wrist"},
+        {"lWrist", "bone_lf_hand", "", ""},
+        {"rClav", "bone_r_shoulder", "rArm", "bone_rf_upperarm"},
+        {"rArm", "bone_rf_upperarm", "rForeArm", "bone_rf_forearm"},
+        {"rForeArm", "bone_rf_forearm", "rWrist", "bone_rf_wrist"},
+        {"rWrist", "bone_rf_hand", "", ""},
+        {"lThigh", "bone_l_thigh", "lShin", "bone_l_calf"},
+        {"lShin", "bone_l_calf", "lAnkle", "bone_l_foot"},
+        {"lAnkle", "bone_l_foot", "lToe", "bone_l_toe"},
+        {"lToe", "bone_l_toe", "", ""},
+        {"rThigh", "bone_r_thigh", "rShin", "bone_r_calf"},
+        {"rShin", "bone_r_calf", "rAnkle", "bone_r_foot"},
+        {"rAnkle", "bone_r_foot", "rToe", "bone_r_toe"},
+        {"rToe", "bone_r_toe", "", ""},
+    };
+}
+
+namespace {
+
+std::vector<int> body_parents(const bf2::AnimationSkeleton& skeleton) {
+    std::vector<int> parents(skeleton.joints.size());
+    for (size_t i = 0; i < skeleton.joints.size(); ++i) {
+        parents[i] = skeleton.joints[i].parent_hash == 0 ? -1 : skeleton.find(skeleton.joints[i].parent_hash);
+    }
+    return parents;
+}
+
+// A Battlefront skeleton's pose at `frame` of `clip` (its rest pose without
+// one), world space, in Battlefront's own (no mirroring: both skeletons are
+// Battlefront's). The root keeps its rest transform (no root motion).
+Pose body_pose(const bf2::AnimationSkeleton& skeleton, const std::vector<int>& parents, const bf2::Animation* clip,
+               uint32_t frame) {
+    Pose pose;
+    for (size_t i = 0; i < skeleton.joints.size(); ++i) {
+        const bf2::AnimationJoint& joint = skeleton.joints[i];
+        Quat rotation = joint.rotation;
+        Vec3 translation = joint.translation;
+        const bf2::AnimationTrack* track = clip != nullptr && parents[i] >= 0 ? clip->track(joint.hash) : nullptr;
+        if (track != nullptr && !track->rotations.empty()) {
+            rotation = track->rotations[std::min<size_t>(frame, track->rotations.size() - 1)];
+        }
+        if (track != nullptr && !track->translations.empty()) {
+            translation = track->translations[std::min<size_t>(frame, track->translations.size() - 1)];
+        }
+        if (parents[i] < 0) {
+            pose.rotation.push_back(rotation);
+            pose.position.push_back(translation);
+        } else {
+            const size_t p = size_t(parents[i]);
+            pose.rotation.push_back(normalized(pose.rotation[p] * rotation));
+            pose.position.push_back(pose.position[p] + rotate(pose.rotation[p], translation));
+        }
+    }
+    return pose;
+}
+
+int require_body(const bf2::AnimationSkeleton& skeleton, const std::string& name, const char* which) {
+    const int index = skeleton.find(bf2::name_hash(name));
+    if (index < 0) {
+        throw std::runtime_error(std::string("retarget: ") + which + " skeleton has no bone '" + name + "'");
+    }
+    return index;
+}
+
+struct BodySource {
+    int bone = -1;
+    Quat alignment;  // turns the target's rest bone direction onto the source's
+};
+
+// Each target bone's source bone and alignment (parents' alignments first:
+// the skeleton lists parents before children).
+std::vector<std::optional<BodySource>> resolve_body(const bf2::AnimationSkeleton& target,
+                                                    const bf2::AnimationSkeleton& source,
+                                                    const std::vector<BodyMapping>& mapping, const Pose& target_rest,
+                                                    const Pose& source_rest, const std::vector<int>& parents) {
+    std::vector<std::optional<BodySource>> resolved(target.joints.size());
+    std::vector<bool> aimed(target.joints.size(), false);
+    for (const BodyMapping& m : mapping) {
+        const int t = require_body(target, m.target, "target");
+        BodySource r;
+        r.bone = require_body(source, m.source, "source");
+        if (!m.source_aim.empty()) {
+            const int ta = require_body(target, m.target_aim, "target");
+            const int sa = require_body(source, m.source_aim, "source");
+            r.alignment = rotation_between(normalized(target_rest.position[size_t(ta)] - target_rest.position[size_t(t)]),
+                                           normalized(source_rest.position[size_t(sa)] - source_rest.position[size_t(r.bone)]));
+            aimed[size_t(t)] = true;
+        }
+        resolved[size_t(t)] = r;
+    }
+    for (size_t t = 0; t < resolved.size(); ++t) {
+        if (!resolved[t] || aimed[t]) {
+            continue;
+        }
+        for (int a = parents[t]; a >= 0; a = parents[size_t(a)]) {
+            if (resolved[size_t(a)]) {
+                resolved[t]->alignment = resolved[size_t(a)]->alignment;
+                break;
+            }
+        }
+    }
+    return resolved;
+}
+
+Quat blend(Quat p, Quat q, float s) {
+    if (p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z < 0) {
+        q = {-q.w, -q.x, -q.y, -q.z};
+    }
+    return normalized(Quat{p.w + (q.w - p.w) * s, p.x + (q.x - p.x) * s, p.y + (q.y - p.y) * s, p.z + (q.z - p.z) * s});
+}
+
+} // namespace
+
+bf2::Animation resampled(const bf2::Animation& clip, uint32_t frames) {
+    if (frames == 0 || frames == clip.frame_count || clip.frame_count == 0) {
+        return clip;
+    }
+    bf2::Animation out{clip.name_hash, frames, {}};
+    for (const bf2::AnimationTrack& from : clip.tracks) {
+        bf2::AnimationTrack track{from.bone_hash, {}, {}};
+        for (uint32_t f = 0; f < frames; ++f) {
+            const float at = frames < 2 ? 0.0f : float(f) * float(clip.frame_count - 1) / float(frames - 1);
+            const uint32_t a = std::min(uint32_t(at), clip.frame_count - 1);
+            const uint32_t b = std::min(a + 1, clip.frame_count - 1);
+            const float s = at - float(a);
+            if (!from.rotations.empty()) {
+                track.rotations.push_back(blend(from.rotations[std::min<size_t>(a, from.rotations.size() - 1)],
+                                                from.rotations[std::min<size_t>(b, from.rotations.size() - 1)], s));
+            }
+            if (!from.translations.empty()) {
+                const Vec3 p = from.translations[std::min<size_t>(a, from.translations.size() - 1)];
+                const Vec3 q = from.translations[std::min<size_t>(b, from.translations.size() - 1)];
+                track.translations.push_back(p + (q - p) * s);
+            }
+        }
+        out.tracks.push_back(std::move(track));
+    }
+    return out;
+}
+
+bf2::Animation retarget_body(const bf2::AnimationSkeleton& target, const bf2::AnimationSkeleton& source,
+                             const bf2::Animation& clip, const std::vector<BodyMapping>& mapping, uint32_t frames,
+                             const bf2::Animation* hold) {
+    if (clip.frame_count == 0) {
+        throw std::runtime_error("retarget: clip has no frames");
+    }
+    const bf2::Animation from = resampled(clip, frames);
+    const std::vector<int> target_parents = body_parents(target);
+    const std::vector<int> source_parents = body_parents(source);
+    const Pose target_rest = body_pose(target, target_parents, nullptr, 0);
+    const Pose source_rest = body_pose(source, source_parents, nullptr, 0);
+    const std::vector<std::optional<BodySource>> resolved =
+        resolve_body(target, source, mapping, target_rest, source_rest, target_parents);
+
+    const int target_weapon = target.find(bf2::name_hash("hp_weapons"));
+    const int source_weapon = source.find(bf2::name_hash("hp_weapons"));
+    const int target_root = require_body(target, "bone_root", "target");
+    const int source_root = require_body(source, "bone_root", "source");
+    const int target_hip = require_body(target, "bone_l_thigh", "target");
+    const int source_hip = require_body(source, "bone_l_thigh", "source");
+    const float hip_scale = source_rest.position[size_t(source_hip)].y != 0
+                                ? target_rest.position[size_t(target_hip)].y / source_rest.position[size_t(source_hip)].y
+                                : 1.0f;
+
+    bf2::Animation out{clip.name_hash, from.frame_count, {}};
+    std::vector<int> track_of(target.joints.size(), -1);
+    for (size_t i = 0; i < target.joints.size(); ++i) {
+        if (target_parents[i] >= 0) {
+            track_of[i] = int(out.tracks.size());
+            out.tracks.push_back({target.joints[i].hash, {}, {}});
+        }
+    }
+    for (uint32_t frame = 0; frame < from.frame_count; ++frame) {
+        const Pose posed = body_pose(source, source_parents, &from, frame);
+        std::vector<Quat> world(target.joints.size());
+        std::vector<Vec3> position(target.joints.size());
+        for (size_t i = 0; i < target.joints.size(); ++i) {
+            const bf2::AnimationJoint& joint = target.joints[i];
+            const int parent = target_parents[i];
+            const Quat parent_world = parent < 0 ? Quat{} : world[size_t(parent)];
+            const Vec3 parent_position = parent < 0 ? Vec3{} : position[size_t(parent)];
+            Vec3 local_translation = joint.translation;
+            if (parent < 0) {
+                world[i] = joint.rotation;
+            } else if (resolved[i]) {
+                const size_t s = size_t(resolved[i]->bone);
+                const Quat delta = posed.rotation[s] * conjugate(source_rest.rotation[s]);
+                world[i] = normalized(delta * resolved[i]->alignment * target_rest.rotation[i]);
+            } else if (int(i) == target_weapon && source_weapon >= 0) {
+                world[i] = posed.rotation[size_t(source_weapon)];
+            } else {
+                Quat local = joint.rotation;
+                if (const bf2::AnimationTrack* t = hold != nullptr ? hold->track(joint.hash) : nullptr;
+                    t != nullptr && !t->rotations.empty()) {
+                    local = t->rotations[0];
+                }
+                world[i] = normalized(parent_world * local);
+            }
+            if (int(i) == target_root) {
+                const Vec3 moved = posed.position[size_t(source_root)] - source_rest.position[size_t(source_root)];
+                const Vec3 wanted = target_rest.position[i] + moved * hip_scale;
+                local_translation = rotate(conjugate(parent_world), wanted - parent_position);
+            }
+            position[i] = parent_position + rotate(parent_world, local_translation);
+            if (track_of[i] >= 0) {
+                bf2::AnimationTrack& track = out.tracks[size_t(track_of[i])];
+                track.rotations.push_back(normalized(conjugate(parent_world) * world[i]));
+                if (int(i) == target_root) {
+                    track.translations.push_back(local_translation);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+bf2::AnimationJoint weapon_point(const bf2::AnimationSkeleton& target, const bf2::AnimationSkeleton& source,
+                                 const std::vector<BodyMapping>& mapping) {
+    const std::vector<int> target_parents = body_parents(target);
+    const std::vector<int> source_parents = body_parents(source);
+    const Pose target_rest = body_pose(target, target_parents, nullptr, 0);
+    const Pose source_rest = body_pose(source, source_parents, nullptr, 0);
+    const std::vector<std::optional<BodySource>> resolved =
+        resolve_body(target, source, mapping, target_rest, source_rest, target_parents);
+    const int weapon = require_body(source, "hp_weapons", "source");
+    const int hand = source_parents[size_t(weapon)];
+    for (size_t t = 0; t < resolved.size(); ++t) {
+        if (!resolved[t] || resolved[t]->bone != hand) {
+            continue;
+        }
+        // The target's hand as it turns with the source standing at rest.
+        const Quat posed_hand = normalized(resolved[t]->alignment * target_rest.rotation[t]);
+        const Vec3 offset = source_rest.position[size_t(weapon)] - source_rest.position[size_t(hand)];
+        return bf2::AnimationJoint{bf2::name_hash("hp_weapons"), target.joints[t].hash,
+                                   normalized(conjugate(posed_hand) * source_rest.rotation[size_t(weapon)]),
+                                   rotate(conjugate(posed_hand), offset)};
+    }
+    throw std::runtime_error("retarget: the mapping drives no target bone with the source's weapon hand");
+}
+
+bf2::Animation overlay_bones(const bf2::AnimationSkeleton& skeleton, const bf2::Animation& base,
+                             const bf2::Animation& over, const std::set<uint32_t>& bones) {
+    const std::vector<int> parents = body_parents(skeleton);
+    bf2::Animation out{base.name_hash, base.frame_count, {}};
+    std::vector<int> track_of(skeleton.joints.size(), -1);
+    for (size_t i = 0; i < skeleton.joints.size(); ++i) {
+        const uint32_t hash = skeleton.joints[i].hash;
+        if (parents[i] >= 0 && (base.track(hash) != nullptr || bones.contains(hash))) {
+            track_of[i] = int(out.tracks.size());
+            bf2::AnimationTrack track{hash, {}, {}};
+            if (const bf2::AnimationTrack* b = base.track(hash)) {
+                track.translations = b->translations;
+            }
+            out.tracks.push_back(std::move(track));
+        }
+    }
+    const auto local_rotation = [](const bf2::Animation& clip, const bf2::AnimationJoint& joint, uint32_t frame) {
+        const bf2::AnimationTrack* t = clip.track(joint.hash);
+        return t != nullptr && !t->rotations.empty() ? t->rotations[std::min<size_t>(frame, t->rotations.size() - 1)]
+                                                     : joint.rotation;
+    };
+    for (uint32_t frame = 0; frame < base.frame_count; ++frame) {
+        std::vector<Quat> over_world(skeleton.joints.size());
+        std::vector<Quat> world(skeleton.joints.size());
+        for (size_t i = 0; i < skeleton.joints.size(); ++i) {
+            const bf2::AnimationJoint& joint = skeleton.joints[i];
+            const int parent = parents[i];
+            const Quat over_parent = parent < 0 ? Quat{} : over_world[size_t(parent)];
+            const Quat parent_world = parent < 0 ? Quat{} : world[size_t(parent)];
+            over_world[i] = parent < 0 ? joint.rotation : normalized(over_parent * local_rotation(over, joint, frame));
+            if (parent < 0) {
+                world[i] = joint.rotation;
+            } else if (bones.contains(joint.hash)) {
+                world[i] = over_world[i];
+            } else {
+                world[i] = normalized(parent_world * local_rotation(base, joint, frame));
+            }
+            if (track_of[i] >= 0) {
+                out.tracks[size_t(track_of[i])].rotations.push_back(normalized(conjugate(parent_world) * world[i]));
+            }
+        }
+    }
+    return out;
+}
+
+void hold_untracked(const bf2::AnimationSkeleton& skeleton, bf2::Animation& clip, const bf2::Animation& hold) {
+    for (const bf2::AnimationJoint& joint : skeleton.joints) {
+        if (joint.parent_hash == 0 || clip.track(joint.hash) != nullptr) {
+            continue;
+        }
+        const bf2::AnimationTrack* t = hold.track(joint.hash);
+        if (t == nullptr || t->rotations.empty()) {
+            continue;
+        }
+        clip.tracks.push_back({joint.hash, std::vector<Quat>(clip.frame_count, t->rotations[0]), {}});
+    }
+}
+
 } // namespace swbfo::retarget

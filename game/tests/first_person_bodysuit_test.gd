@@ -17,12 +17,16 @@
 # material drawn from both sides): from inside a closed shell (a B2's chest,
 # which its head is skinned to) nothing of it is drawn.
 #
-# KNOWN: General Grievous's body isn't checked looking down. His clips are
-# the human ones, whose head tracks (a human head's short step and turn from
-# its neck) he plays from his chest, having no neck: his head is drawn sunk
-# in his chest, third person too, and from his eyes, looking down, his chest
-# is all round the camera. That wants his clips exported for his skeleton
-# (bf2tool export-character), not a first-person fix.
+# Each body is also posed in third person, standing: its head must sit on
+# top of it, the top of the head's drawn bounds within TOP_MARGIN of the
+# top of the whole body's (arms left out), and its joint 5 cm or more above
+# its chest's.
+# General Grievous's head was drawn sunk 0.5 m in his chest (he played the
+# human clips as they are, a human head's short step from its neck taken
+# from his chest: he has no neck); he plays his own bank's clips now, and
+# the human ones retargeted onto his bones (bf2tool export-character), and
+# his clips, his gun in his right front hand and his own melee file are
+# checked too.
 #
 # A droideka curled into its ball (rolling) is seen from behind: it asks for
 # third person (Soldier.wants_third_person) until it unfolds.
@@ -44,13 +48,14 @@ const COVER_LIMIT := 3.0   # % of the view the body (but arms) may cover nearer 
 const HEAD_MARGIN := 0.15  # m (the camera sits Soldier.FIRST_PERSON_FORWARD, 12 cm, ahead of the eyes)
 const WEAPON := "weapons/wp_rifle_e11/wp_rifle_e11.gltf"
 const DROIDEKA := "characters/cis_inf_droideka/cis_inf_droideka.gltf"
-const KNOWN_SUNK_HEADS := ["characters/cis_inf_generalgrevious/cis_inf_generalgrevious.gltf"]
+const TOP_MARGIN := 0.25    # m the head's top may be under the body's
+const GRIEVOUS := "characters/cis_inf_generalgrevious/cis_inf_generalgrevious.gltf"
 # Bones whose skin is the view model: arms, hands, a droid's claws, a
 # droideka's arm guns (lower case, contained in the bone's name).
 const ARM_BONES := ["clav", "arm", "ulna", "wrist", "index", "ring", "thumb", "pinky", "middle", "knuckle",
 		"hold_", "gun", "shock", "shoulder"]
 
-var _cases: Array = []  # [model path, pitch, rolling]
+var _cases: Array = []  # [model path, pitch, rolling, third person]
 var _index := -1
 var _character: Dictionary
 var _soldier: Soldier
@@ -81,11 +86,10 @@ func _initialize() -> void:
 		if not FileAccess.file_exists("res://imported_assets/" + path):
 			continue  # (not exported here)
 		for pitch: float in [0.0, -PI / 4.0]:
-			if pitch != 0.0 and KNOWN_SUNK_HEADS.has(path):
-				print("skip  %s looking down (KNOWN, above)" % path.get_file().get_basename())
-				continue
-			_cases.append([path, pitch, false])
-	_cases.append([DROIDEKA, 0.0, true])
+			_cases.append([path, pitch, false, false])
+		_cases.append([path, 0.0, false, true])
+	_check(models.has(GRIEVOUS), "General Grievous is a bodysuit")
+	_cases.append([DROIDEKA, 0.0, true, false])
 	_next()
 
 
@@ -96,8 +100,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _name(c: Array) -> String:
-	return "%s, %d deg%s" % [str(c[0]).get_file().get_basename(), roundi(rad_to_deg(float(c[1]))),
-			", rolling" if c[2] else ""]
+	return "%s, %d deg%s%s" % [str(c[0]).get_file().get_basename(), roundi(rad_to_deg(float(c[1]))),
+			", rolling" if c[2] else "", ", third person" if c[3] else ""]
 
 
 func _next() -> void:
@@ -105,7 +109,7 @@ func _next() -> void:
 	_time = 0.0
 	# The same body looking elsewhere: posed again, not loaded again.
 	if _model != null and _index < _cases.size() and _cases[_index][0] == _cases[_index - 1][0] \
-			and _cases[_index][2] == _cases[_index - 1][2]:
+			and _cases[_index][2] == _cases[_index - 1][2] and _cases[_index][3] == _cases[_index - 1][3]:
 		_waiting = true
 		return
 	if _model != null:
@@ -127,7 +131,7 @@ func _next() -> void:
 	_soldier = _character["soldier"]
 	_soldier.set_anim_set("rifle")
 	_soldier.set_weapon(WEAPON)
-	PlayerAppearance.set_first_person(_character, true)
+	PlayerAppearance.set_first_person(_character, not c[3])
 	_skeleton = _model.find_child("Skeleton3D", true, false) as Skeleton3D
 	_waiting = true
 	if not _skeleton.skeleton_updated.is_connected(_measure):
@@ -170,6 +174,10 @@ func _measure() -> void:
 		_check(_soldier.wants_third_person(), _name(c) + ": seen from behind while it rolls")
 		_next.call_deferred()
 		return
+	if c[3]:
+		_third_person(c)
+		_next.call_deferred()
+		return
 	var look := Basis(Vector3.RIGHT, float(c[1]))
 	var camera := Transform3D(look, _soldier.view_point(look))
 	var to_camera := camera.affine_inverse()
@@ -197,6 +205,58 @@ func _measure() -> void:
 		_check(inside, "%s: the camera %s is in the head (%s: %s)" % [_name(c), eye,
 				_skeleton.get_bone_name(bone) if bone >= 0 else "none", boxes[bone] if bone >= 0 else "none found"])
 	_next.call_deferred()
+
+
+# Standing, seen from outside: the head on top of the body, its joint above
+# its chest's (General Grievous's, played on the human clips, was in his
+# chest). And for Grievous, what his own clips give him.
+func _third_person(c: Array) -> void:
+	var boxes := {}
+	for node: Node in _model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null or mi.skin == null or not mi.is_visible_in_tree() \
+				or mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		_gather(mi, Transform3D(), [], boxes)
+	var head := _head_bone()
+	var bone := head
+	while bone >= 0 and not boxes.has(bone):
+		bone = _skeleton.get_bone_parent(bone)
+	var top := -INF
+	for b: int in boxes:
+		if not _is_arm(b):
+			top = maxf(top, (boxes[b] as AABB).end.y)
+	if head < 0 or bone < 0:
+		_check(false, "%s: a head drawn (none found)" % _name(c))
+		return
+	var head_top := (boxes[bone] as AABB).end.y
+	_check(head_top >= top - TOP_MARGIN, "%s: the head's top %.2f m up, the body's %.2f m (%s)" % [
+			_name(c), head_top, top, _skeleton.get_bone_name(bone)])
+	# (Its chest: past a neck, which may be short: a Jawa's head sits 4 cm over its.)
+	var chest := _skeleton.get_bone_parent(head)
+	while chest >= 0 and _skeleton.get_bone_name(chest).to_lower().contains("neck"):
+		chest = _skeleton.get_bone_parent(chest)
+	if chest >= 0:
+		var head_at := _skeleton.get_bone_global_pose(head).origin
+		var chest_at := _skeleton.get_bone_global_pose(chest).origin
+		_check(head_at.y > chest_at.y + 0.05, "%s: the head's joint %.2f m up, over its %s's %.2f m" % [
+				_name(c), head_at.y, _skeleton.get_bone_name(chest), chest_at.y])
+	if c[0] != GRIEVOUS:
+		return
+	for clip: String in [Soldier.IDLE, Soldier.RUN, Soldier.RUN_BACK, Soldier.CROUCH_IDLE, Soldier.CROUCH_WALK,
+			Soldier.SHOOT, Soldier.RELOAD, Soldier.ROLL, Soldier.DEATHS[0], Soldier.DEATHS[1],
+			"human_rifle_jump", "human_rifle_fall", "human_rifle_landsoft", "all_b_loc_jog"]:
+		_check(_soldier.has_clip(clip), "%s: has %s" % [_name(c), clip])
+	for bone_name: String in ["hold_r", "rArm", "rWrist", "lWrist", "spine1", "spine3", "Head"]:
+		_check(_skeleton.find_bone(bone_name) >= 0, "%s: has its %s" % [_name(c), bone_name])
+	var wrist := _skeleton.find_bone("rWrist")
+	if wrist >= 0:
+		var hand := _skeleton.global_transform * _skeleton.get_bone_global_pose(wrist).origin
+		var muzzle := _soldier.muzzle()
+		_check(muzzle.distance_to(hand) < 0.8, "%s: the E-11's muzzle %s by his right front hand %s" % [
+				_name(c), muzzle, hand])
+	var melee := "res://imported_assets/" + GRIEVOUS.trim_suffix(".gltf") + "_melee.gltf"
+	_check(FileAccess.file_exists(melee), "%s: his own melee file" % _name(c))
 
 
 # A skinned mesh's triangles as posed (on the CPU), in the camera's frame:

@@ -101,12 +101,15 @@ struct ModelClip {
 // the model's primary texture (its first segment's) wherever that is used:
 // how a soldier class recolors a shared model (the Naboo guard's red and
 // blue; its own texture isn't shipped at all).
+// `extra_bones` (animated only) are added to its skeleton, after its own: a
+// hold point for a body without one (General Grievous's).
 // Throws std::runtime_error if there's no such model.
 ModelExport export_model(const AssetLibrary& library, std::string_view name, const std::filesystem::path& model_dir,
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips = {},
                          const std::map<std::string, std::string>& bone_rename = {},
-                         std::string_view out_name = {}, std::string_view override_texture = {});
+                         std::string_view out_name = {}, std::string_view override_texture = {},
+                         const std::vector<ModelBone>& extra_bones = {});
 
 // A model's collision, in its model space (Battlefront coordinates): its
 // collision mesh, and its primitives as triangles (boxes, 12-sided

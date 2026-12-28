@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <set>
 #include <span>
@@ -4831,6 +4832,50 @@ int cmd_export_character(const std::vector<std::string>& args) {
         load_bank(hb, "human", anim_prefix == "human");
     }
 
+    // A body of its own skeleton, which the human clips don't fit: General
+    // Grievous (his class's SkeletonName "grevious": no neck, one spine bone,
+    // four arms). Played as they are, the human clips put his head where a
+    // human's neck puts its head, 0.5 m down in his chest. He gets his own
+    // bank's clips where it has them (its stands, runs, walks, crouches,
+    // jumps, falls, landings, dive and flinch: <skeleton>_sabre_<posture>_*),
+    // his front arms holding the gun as the human clip holds it; the rest
+    // (shots, reloads, deaths, riding, the saber banks) are the human clips
+    // retargeted onto his bones (retarget::retarget_body), his back arms as
+    // his idle holds them. His front arms, shoulders and spine are named as a
+    // human's (rArm, rClav, spine1) and he's given a hold point (hold_r), so
+    // the game aims, holds and fires with them as with anyone's.
+    std::string own_skeleton;  // its bank's name ("grevious"), else ""
+    std::vector<Animation> own_anims;
+    if (anim_prefix == "human" && !walker_body) {
+        std::optional<OdfClass> cls;
+        if (library.classes().find(target) != nullptr) {
+            cls = library.classes().resolve(target);
+        } else {
+            for (const OdfClass& c : library.classes().all()) {
+                const auto g = c.get("GeometryName");
+                if (c.kind == "entc" && g && lowercase(*g) == model_name) {
+                    cls = library.classes().resolve(c.type);
+                    break;
+                }
+            }
+        }
+        std::string skeleton_name;
+        if (cls) {
+            if (const auto s = cls->get("SkeletonName")) {
+                skeleton_name = lowercase(s->substr(0, s->find(' ')));
+            }
+        }
+        const AnimationSkeleton body = model_animation_skeleton(library, model_name);
+        if (!skeleton_name.empty() && skeleton_name != "human" && body.find(name_hash("bone_neck")) < 0) {
+            if (const UcfbNode* zaa = library.animation_bank(skeleton_name)) {
+                if (const UcfbNode* bin = zaa->child("BIN_")) {
+                    own_skeleton = skeleton_name;
+                    own_anims = parse_animation_bank(bin->data);
+                }
+            }
+        }
+    }
+
     static const std::vector<std::string> required_clips = {
         "human_rifle_stand_idle_emote_full",
         "human_rifle_stand_runforward",
@@ -4964,26 +5009,20 @@ int cmd_export_character(const std::vector<std::string>& args) {
     // hips' (bone_root): another body's bones keep their own lengths. Vader's
     // hips go where this body's stand (his skeleton is taller).
     const bool saber_only = std::find(args.begin(), args.end(), "--saber-banks") != args.end();
-    if (saber_only) {
+    // Each saber bank's clips the combos play (and the soldier postures), with
+    // the bank's skeleton: fn(name, clip, skeleton).
+    const auto for_each_saber_clip = [&](const auto& fn) {
         std::vector<std::vector<uint8_t>> keep;
         std::set<std::string> combo_clip_names;
         for (const SideCombo& combo : all_side_combos(dir, keep)) {
             const std::set<std::string> c = combo_clips(combo.tree);
             combo_clip_names.insert(c.begin(), c.end());
         }
-        const AnimationSkeleton body = model_animation_skeleton(library, model_name);
-        const auto root_rest = [](const AnimationSkeleton& sk) -> std::optional<Vec3> {
-            const int i = sk.find(name_hash("bone_root"));
-            if (i < 0) return std::nullopt;
-            return sk.joints[size_t(i)].translation;
-        };
-        const std::optional<Vec3> body_root = root_rest(body);
         for (const auto& [side, bank] : {std::pair{"all", "human_sabre"}, std::pair{"jed", "human_doublesabre"},
                                          std::pair{"imp", "vader"}}) {
             const std::vector<uint8_t> bytes = read_file(dir / "side" / (std::string(side) + ".lvl"));
             const UcfbNode root = parse_ucfb(bytes);
             const AnimationSkeleton bank_skeleton = parse_animation_skeleton(bank_payload(root, "zaf_", bank));
-            const std::optional<Vec3> bank_root = root_rest(bank_skeleton);
             std::map<uint32_t, std::string> names;
             for (const std::string& name : saber_clip_candidates(bank, combo_clip_names)) {
                 names.emplace(name_hash(name), name);
@@ -4992,22 +5031,108 @@ int cmd_export_character(const std::vector<std::string>& args) {
             for (Animation& a : parse_animation_bank(bank_payload(root, "zaa_", bank))) {
                 const auto it = names.find(a.name_hash);
                 if (it == names.end()) continue;
-                for (AnimationTrack& t : a.tracks) {
-                    if (t.bone_hash != name_hash("bone_root")) {
-                        t.translations.clear();
-                    } else if (body_root && bank_root) {
-                        for (Vec3& v : t.translations) {
-                            v = Vec3{v.x - bank_root->x + body_root->x, v.y - bank_root->y + body_root->y,
-                                     v.z - bank_root->z + body_root->z};
-                        }
-                    }
-                }
-                clips.push_back(ModelClip{it->second, std::move(a)});
+                fn(it->second, std::move(a), bank_skeleton);
                 ++count;
             }
             std::cerr << std::format("saber bank {}: {} clips\n", bank, count);
         }
+    };
+    if (saber_only) {
+        const AnimationSkeleton body = model_animation_skeleton(library, model_name);
+        const auto root_rest = [](const AnimationSkeleton& sk) -> std::optional<Vec3> {
+            const int i = sk.find(name_hash("bone_root"));
+            if (i < 0) return std::nullopt;
+            return sk.joints[size_t(i)].translation;
+        };
+        const std::optional<Vec3> body_root = root_rest(body);
+        for_each_saber_clip([&](const std::string& name, Animation a, const AnimationSkeleton& bank_skeleton) {
+            const std::optional<Vec3> bank_root = root_rest(bank_skeleton);
+            for (AnimationTrack& t : a.tracks) {
+                if (t.bone_hash != name_hash("bone_root")) {
+                    t.translations.clear();
+                } else if (body_root && bank_root) {
+                    for (Vec3& v : t.translations) {
+                        v = Vec3{v.x - bank_root->x + body_root->x, v.y - bank_root->y + body_root->y,
+                                 v.z - bank_root->z + body_root->z};
+                    }
+                }
+            }
+            clips.push_back(ModelClip{name, std::move(a)});
+        });
     }
+
+    // Its own skeleton's clips (own_skeleton, above): the body with a hold
+    // point under its right front hand, and how a clip of the human's (or a
+    // saber bank's) is made for it.
+    AnimationSkeleton own_body;
+    std::vector<ModelBone> own_bones;  // added to the model's skeleton: the hold point
+    const std::vector<retarget::BodyMapping> own_mapping = retarget::grievous_mapping();
+    std::set<uint32_t> own_arms;  // what holds the gun: shoulders, front arms, hands, hold point
+    std::optional<AnimationSkeleton> human_skeleton;
+    const Animation* own_idle = nullptr;
+    // Its own bank's clip for a posture (<skeleton>_sabre_<rest>[_full]), or nullptr.
+    const auto own_clip = [&](const std::string& rest) -> const Animation* {
+        for (const std::string& n : {own_skeleton + "_sabre_" + rest, own_skeleton + "_sabre_" + rest + "_full"}) {
+            for (const Animation& a : own_anims) {
+                if (a.name_hash == name_hash(n)) return &a;
+            }
+        }
+        return nullptr;
+    };
+    if (!own_skeleton.empty()) {
+        const std::vector<uint8_t> ingame = read_file(dir / "ingame.lvl");
+        human_skeleton = parse_animation_skeleton(bank_payload(parse_ucfb(ingame), "zaf_", "human_0"));
+        own_body = model_animation_skeleton(library, model_name);
+        const AnimationJoint hold = retarget::weapon_point(own_body, *human_skeleton, own_mapping);
+        own_body.joints.push_back(hold);
+        const Skeleton model_skeleton = library.read_skeleton_of(model_name);
+        for (const ModelBone& b : model_skeleton.bones) {
+            if (name_hash(b.name) == hold.parent_hash) {
+                ModelBone point{.name = "hp_weapons", .parent = b.name};
+                const Vec3 axes[3] = {rotate(hold.rotation, Vec3{1, 0, 0}), rotate(hold.rotation, Vec3{0, 1, 0}),
+                                      rotate(hold.rotation, Vec3{0, 0, 1})};
+                for (int c = 0; c < 3; ++c) {
+                    point.rotation[size_t(c * 3 + 0)] = axes[c].x;
+                    point.rotation[size_t(c * 3 + 1)] = axes[c].y;
+                    point.rotation[size_t(c * 3 + 2)] = axes[c].z;
+                }
+                point.position = {hold.translation.x, hold.translation.y, hold.translation.z};
+                own_bones.push_back(point);
+            }
+        }
+        for (const retarget::BodyMapping& m : own_mapping) {
+            for (const char* part : {"clavicle", "upperarm", "forearm", "hand"}) {
+                if (m.source.find(part) != std::string::npos) own_arms.insert(name_hash(m.target));
+            }
+        }
+        own_arms.insert(name_hash("hp_weapons"));
+        own_idle = own_clip("stand_idle_emote");
+        std::cerr << std::format("{}: its own skeleton's bank {} ({} clips)\n", model_name, own_skeleton,
+                                 own_anims.size());
+    }
+    // A clip of `source`'s skeleton (the human's, a saber bank's) for it: its
+    // own bank's clip of that posture, the front arms as `clip` holds the gun,
+    // where it has one and the posture is one of moving or standing (a
+    // swing's own timing differs from the combos'); else `clip` retargeted.
+    static const std::set<std::string> own_postures = {
+        "stand_idle_emote", "stand_runforward", "stand_runbackward", "stand_walkforward", "stand_walkbackward",
+        "crouch_idle_emote", "crouch_walkforward", "crouch_walkbackward", "diveforward", "jump", "fall",
+        "landsoft", "landhard", "sprint", "stand_hitfront", "stand_turnleft", "stand_turnright"};
+    const auto for_own_body = [&](const std::string& name, const Animation& clip,
+                                  const AnimationSkeleton& source) -> Animation {
+        // The posture: the name after its bank and weapon set ("human_rifle_").
+        std::string rest = name.substr(std::min(name.size(), name.find('_', name.find('_') + 1) + 1));
+        if (rest.size() > 5 && rest.ends_with("_full")) rest.resize(rest.size() - 5);
+        Animation made;
+        if (const Animation* own = own_postures.contains(rest) ? own_clip(rest) : nullptr) {
+            const Animation arms = retarget::retarget_body(own_body, source, clip, own_mapping, own->frame_count, own_idle);
+            made = retarget::overlay_bones(own_body, *own, arms, own_arms);
+        } else {
+            made = retarget::retarget_body(own_body, source, clip, own_mapping, 0, own_idle);
+        }
+        made.name_hash = name_hash(name);
+        return made;
+    };
     if (walker_body && !saber_only) {
         // A walker body (the droideka: a walkerdroid, its own legs and
         // skeleton): its own bank's clips, which Battlefront names bare
@@ -5030,6 +5155,9 @@ int cmd_export_character(const std::vector<std::string>& args) {
     }
     for (const std::string& name : walker_body || saber_only ? std::vector<std::string>{} : required_clips) {
         if (auto clip = find_clip(name)) {
+            if (!own_skeleton.empty()) {
+                clip->animation = for_own_body(name, clip->animation, *human_skeleton);
+            }
             clips.push_back(std::move(*clip));
         }
     }
@@ -5040,7 +5168,8 @@ int cmd_export_character(const std::vector<std::string>& args) {
     // crafting, healing), retargeted from Galaxies' human skeleton onto this
     // body's own: a player in a bodysuit dances, plays and works as anyone
     // does (game/rendering/soldier.gd plays them by name). A body the
-    // humanoid mapping doesn't fit (General Grievous: no spine bones) gets none.
+    // General Grievous takes them on his own mapping (his front arms; his back
+    // arms as his idle holds them).
     size_t galaxies_clips = 0;
     if (const std::string swg_dir = option(args, "--swg"); !swg_dir.empty() && !walker_body && !saber_only) {
         std::vector<std::string> wanted = swg::galaxies_body_clips();
@@ -5049,8 +5178,9 @@ int cmd_export_character(const std::vector<std::string>& args) {
         }
         swg::TreLibrary tre(swg_dir);
         const swg::Skeleton human = swg::load_appearance_skeleton(tre, "appearance/hum_m.sat");
-        const AnimationSkeleton body = model_animation_skeleton(library, model_name);
-        const std::vector<retarget::BoneMapping> mapping = retarget::humanoid_mapping();
+        const AnimationSkeleton body = own_skeleton.empty() ? model_animation_skeleton(library, model_name) : own_body;
+        const std::vector<retarget::BoneMapping> mapping =
+            own_skeleton.empty() ? retarget::humanoid_mapping() : retarget::grievous_galaxies_mapping();
         std::vector<ModelClip> galaxies;
         try {
             for (const std::string& stem : wanted) {
@@ -5061,6 +5191,9 @@ int cmd_export_character(const std::vector<std::string>& args) {
                 const swg::AnimationClip clip =
                     swg::sample_animation(swg::parse_keyframe_animation(tre.read(ans)), human, stem);
                 galaxies.push_back(ModelClip{stem, retarget::retarget_to_battlefront(body, human, clip, mapping)});
+                if (own_idle != nullptr) {
+                    retarget::hold_untracked(body, galaxies.back().animation, *own_idle);
+                }
             }
             galaxies_clips = galaxies.size();
             for (ModelClip& clip : galaxies) {
@@ -5071,7 +5204,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
         }
     }
 
-    static const std::map<std::string, std::string> bone_rename{
+    std::map<std::string, std::string> bone_rename{
         {"bone_root", "root"},
         {"bone_a_spine", "spine1"},
         {"bone_b_spine", "spine2"},
@@ -5097,11 +5230,39 @@ int cmd_export_character(const std::vector<std::string>& args) {
         {"bone_r_toe", "rToe"},
     };
 
+    if (!own_skeleton.empty()) {
+        // (Its arms the game moves by a human's names.)
+        for (const auto& [from, to] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {"bone_abdomen", "spine1"},
+                 {"bone_l_shoulder", "lClav"},
+                 {"bone_lf_upperarm", "lArm"},
+                 {"bone_lf_forearm", "lForeArm"},
+                 {"bone_lf_hand", "lWrist"},
+                 {"bone_r_shoulder", "rClav"},
+                 {"bone_rf_upperarm", "rArm"},
+                 {"bone_rf_forearm", "rForeArm"},
+                 {"bone_rf_hand", "rWrist"}}) {
+            bone_rename[from] = to;
+        }
+    }
+
     const std::string opt_name = option(args, "--name");
     const std::string out_name = opt_name.empty() ? target : lowercase(opt_name);
     std::set<std::string> textures_written;
     const ModelExport written = export_model(library, model_name, out_dir, out_dir, textures_written, clips,
-                                             bone_rename, out_name, override_texture);
+                                             bone_rename, out_name, override_texture, own_bones);
+    if (!own_skeleton.empty()) {
+        // Its own melee file (<name>_melee.gltf, which game/rendering/
+        // emote_clips.gd takes before the shared bf2_melee): the saber banks
+        // retarget onto its bones, as the shared file's can't be laid on them.
+        std::vector<ModelClip> melee;
+        for_each_saber_clip([&](const std::string& name, Animation a, const AnimationSkeleton& bank_skeleton) {
+            melee.push_back(ModelClip{name, for_own_body(name, a, bank_skeleton)});
+        });
+        export_model(library, model_name, out_dir, out_dir, textures_written, melee, bone_rename,
+                     out_name + "_melee", override_texture, own_bones);
+        std::cout << std::format("{} melee clips -> {}/{}_melee.gltf\n", melee.size(), out_dir.string(), out_name);
+    }
     std::cout << std::format("exported {} -> {}/{}.gltf ({} segments, {} clips ({} Galaxies'), {} textures)\n",
                              model_name, out_dir.string(), out_name, written.segments, clips.size(), galaxies_clips,
                              textures_written.size());

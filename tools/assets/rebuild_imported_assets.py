@@ -877,8 +877,12 @@ def run(steps, log_dir):
 # bf2tool export-weapon 7, export-loadout 7: a weapon's TriggerSingle (a
 # press each, held or not): the wrist rockets' (bug report 334: held, all
 # three left at once).
+# bf2tool export-character 7: General Grievous's own clips (his bank's
+# stands, runs, crouches, jumps and landings; the human clips retargeted onto
+# his bones for the rest), a hold point, his own melee file and Galaxies'
+# clips: his head was drawn sunk in his chest.
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 7, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
-                   "bf2tool export-loadout": 7, "bf2tool export-character": 6, "bf2tool export-hud": 4,
+                   "bf2tool export-loadout": 7, "bf2tool export-character": 7, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 23, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,

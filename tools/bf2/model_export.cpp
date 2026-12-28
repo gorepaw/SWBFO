@@ -449,7 +449,8 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips,
                          const std::map<std::string, std::string>& bone_rename,
-                         std::string_view out_name, std::string_view override_texture) {
+                         std::string_view out_name, std::string_view override_texture,
+                         const std::vector<ModelBone>& extra_bones) {
     const UcfbNode* modl = library.model(name);
     if (modl == nullptr) {
         throw std::runtime_error("no model " + std::string(name));
@@ -616,6 +617,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                 }
             }
         }
+        skeleton.bones.insert(skeleton.bones.end(), extra_bones.begin(), extra_bones.end());
         // A node per bone, under its parent (or the root), at its rest
         // transform; in the vertices' space.
         std::map<std::string, int> bone_nodes;
