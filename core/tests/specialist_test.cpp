@@ -807,23 +807,25 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     }
 
     // The general store: a basic at its price, never sold out, nobody paid,
-    // and not a sale for the price trends.
-    if (const ItemDef* d18 = catalog.find("wp_pistol_d18"); d18 != nullptr && d18->basic) {
-        act(buyer, net::SpecialistRequest::bazaar_browse, 0, 0, "D-18");
+    // and not a sale for the price trends. (The basic pistol is the CDEF.)
+    const ItemDef* basic_pistol = catalog.find("wp_pistol_cdef");
+    CHECK(basic_pistol != nullptr && basic_pistol->basic);
+    if (basic_pistol != nullptr && basic_pistol->basic) {
+        act(buyer, net::SpecialistRequest::bazaar_browse, 0, 0, "CDEF");
         run(0.5);
         const auto stocked = [&]() -> const BazaarListing* {
             for (const BazaarListing& l : buyer.specialist().bazaar) {
-                if (l.id >= general_store_listing_base && l.item.def_id == "wp_pistol_d18") return &l;
+                if (l.id >= general_store_listing_base && l.item.def_id == "wp_pistol_cdef") return &l;
             }
             return nullptr;
         };
-        CHECK(stocked() != nullptr && stocked()->price == d18->cost_credits);
+        CHECK(stocked() != nullptr && stocked()->price == basic_pistol->cost_credits);
         if (stocked() != nullptr) {
             const int64_t credits_before = buyer.player_status().credits;
             const std::string sales_before = store.get_extra(0, "bazaar_sales");
             const auto held = [&]() {
                 return std::count_if(buyer.items().begin(), buyer.items().end(),
-                                     [](const ItemInstance& i) { return i.def_id == "wp_pistol_d18"; });
+                                     [](const ItemInstance& i) { return i.def_id == "wp_pistol_cdef"; });
             };
             const auto held_before = held();
             const auto buyer_merchant_xp = [&] {
@@ -834,11 +836,11 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
             const uint64_t store_id = stocked()->id;
             act(buyer, net::SpecialistRequest::bazaar_buy, int64_t(store_id));
             run(0.5);
-            CHECK(buyer.player_status().credits == credits_before - d18->cost_credits);
+            CHECK(buyer.player_status().credits == credits_before - basic_pistol->cost_credits);
             CHECK(buyer_merchant_xp() > xp_before);  // a vendor's buy: Merchant experience
             CHECK(held() == held_before + 1);
             CHECK(server.bazaar_listings().empty() && store.get_extra(0, "bazaar_sales") == sales_before);
-            act(buyer, net::SpecialistRequest::bazaar_browse, 0, 0, "D-18");
+            act(buyer, net::SpecialistRequest::bazaar_browse, 0, 0, "CDEF");
             run(0.5);
             CHECK(stocked() != nullptr);  // still there
         }
@@ -1837,15 +1839,16 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     craft("sch_ammo_tibanna_burning", 0, 0);
     CHECK(held("ammo_tibanna_burning") == 200);
     // Ahead of the Curve: Mk IX at 85, not Mk X. Full focus at half the
-    // extra (5.5x), Thrifty's 20% off: a D-18's 3 metal at Mk IX are 44, and
-    // its reactive gas, power handler and barrel 18 each.
-    craft("sch_wp_pistol_d18", 0, 10);
-    CHECK(held("wp_pistol_d18") == 0);
+    // extra (5.5x), Thrifty's 20% off: a CDEF's 3 metal at Mk IX are 44, and
+    // its reactive gas, power handler and barrel 18 each. (The CDEF is the
+    // basic pistol every Weaponsmith knows; the D-18 is a blueprint now.)
+    craft("sch_wp_pistol_cdef", 0, 10);
+    CHECK(held("wp_pistol_cdef") == 0);
     const int64_t before = vault();
-    craft("sch_wp_pistol_d18", 100, 9);
-    CHECK(held("wp_pistol_d18") == 1);
+    craft("sch_wp_pistol_cdef", 100, 9);
+    CHECK(held("wp_pistol_cdef") == 1);
     CHECK(std::any_of(client.items().begin(), client.items().end(),
-                      [](const ItemInstance& i) { return i.def_id == "wp_pistol_d18" && i.mark == 9; }));
+                      [](const ItemInstance& i) { return i.def_id == "wp_pistol_cdef" && i.mark == 9; }));
     CHECK(before - vault() == 44 + 3 * 18);
 
     // Orders: one asking a Mk (and no grade) or better, asked for again until one does.
@@ -1871,10 +1874,10 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
         }
         return std::nullopt;
     };
-    // (Not the D-18: the Mk IX one above would count.)
+    // (Not the CDEF: the Mk IX one above would count.)
     const std::optional<Job> order = find_offer([](const Job& c) {
         return c.kind == JobKind::craft_order && c.quest.summary.find("Mk") != std::string::npos &&
-               c.quest.summary.find("Fine") == std::string::npos && c.item != "wp_pistol_d18";
+               c.quest.summary.find("Fine") == std::string::npos && c.item != "wp_pistol_cdef";
     });
     CHECK(order.has_value());
     if (!order) return;
