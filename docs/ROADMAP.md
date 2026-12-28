@@ -337,7 +337,7 @@ Deliver the full persistent MMO sandbox layered onto working battles and towns: 
    - Implement the **Politician** profession (city founding, zoning, civic structures, taxation/upkeep). Plan: [Housing, Extractors & Player Cities](HOUSING.md), Part 6.
    - Player cities host their own War Terminals and automatically establish a **no-resource-extraction radius** around placed buildings.
 3. **Orbital Assault (ground and space in one battle):**
-   - A mode of our own on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4; the midsize maps are left alone): each side's capital ship hangs over the battlefield, soldiers take the posts, pilots launch from the hangars or from landing pads at held posts, and capital ship systems cost tickets. Plan: [Orbital Assault](ORBITAL_ASSAULT.md) (O0, the War Terminal merge, done 2026-12-12).
+   - A mode of our own on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4) and Geonosis, each in both eras (2026-12-28; the other midsize maps are left alone): each side's capital ship hangs over the battlefield, soldiers take the posts, pilots launch from the hangars or from landing pads at held posts, and capital ship systems cost tickets. Plan: [Orbital Assault](ORBITAL_ASSAULT.md) (O0, the War Terminal merge, done 2026-12-12).
 4. **Open-World Galactic Civil War & High-Risk Zones:**
    - Transition command-post battles from instanced BF2 maps into live contested open-world territory over faction bases and player cities built from Galaxies assets.
    - Consider making cities climbable for these battles (roofs, ledges, mantling): options and numbers in [City Verticality](CITY_VERTICALITY.md).

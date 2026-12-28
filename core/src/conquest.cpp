@@ -558,14 +558,40 @@ std::string side_for(const std::string& name) {
     return lower.substr(0, 3);
 }
 
+// A battlefield's VehicleSwap line: a map spawn's `side` `name` also
+// spawns `to_side`'s `to_name`, in the same role (atk or def). For an era
+// Battlefront never fought on a map: hoth_cw.ini gives the Separatists
+// spider walkers where Hoth's map spawns the Empire's AT-ATs.
+struct VehicleSwap {
+    std::string side, name, to_side, to_name;
+};
+
+// VehicleSwap = <side> <class> <new side> <new class>, each line of the
+// [battlefield] section.
+std::vector<VehicleSwap> read_vehicle_swaps(const Ini::Section& main, const std::string& where) {
+    std::vector<VehicleSwap> swaps;
+    for (const auto& [key, value] : main.values) {
+        if (!iequals(key, "VehicleSwap")) continue;
+        VehicleSwap swap;
+        if (!(std::istringstream(value) >> swap.side >> swap.name >> swap.to_side >> swap.to_name)) {
+            throw std::runtime_error(where + ": VehicleSwap is \"<side> <class> <new side> <new class>\", got \"" +
+                                     value + "\"");
+        }
+        swaps.push_back(std::move(swap));
+    }
+    return swaps;
+}
+
 // A map file's vehicle spawns ([vehicle_spawn]: Position x z y, Forward x
 // z, Post, SpawnTime, ExpireTimeField, Class = <side> <atk|def> <class>),
 // their classes read from `vehicles` (<class>/<class>.ini, as bf2tool
 // export-vehicle writes them). Team `attacker` attacks (Battlefront's ATT:
 // on Endor the Rebellion, on Yavin the Empire), the other defends. A spawn
-// whose classes aren't exported is left out.
+// whose classes aren't exported is left out. `swaps` add the battlefield's
+// VehicleSwap classes beside the map's own.
 void read_vehicle_spawns(Battlefield& field, const Ini& ini, const std::filesystem::path& vehicles,
-                         const std::string& where, size_t attacker = 0, bool turrets = true) {
+                         const std::string& where, size_t attacker = 0, bool turrets = true,
+                         const std::vector<VehicleSwap>& swaps = {}) {
     for (const Ini::Section& s : ini.sections()) {
         if (s.name != "vehicle_spawn") {
             continue;
@@ -591,11 +617,26 @@ void read_vehicle_spawns(Battlefield& field, const Ini& ini, const std::filesyst
         }
         spawn.respawn_time = s.number("SpawnTime", spawn.respawn_time);
         spawn.expire_time = s.number("ExpireTimeField", spawn.expire_time);
+        struct SpawnClass {
+            std::string side, role, name;
+        };
+        std::vector<SpawnClass> classes;
         for (const auto& [key, value] : s.values) {
             if (!iequals(key, "Class")) continue;
             std::istringstream fields(value);
-            std::string side, role, name;
-            if (!(fields >> side >> role >> name)) continue;
+            SpawnClass c;
+            if (!(fields >> c.side >> c.role >> c.name)) continue;
+            for (const VehicleSwap& swap : swaps) {
+                if (iequals(swap.side, c.side) && iequals(swap.name, c.name)) {
+                    classes.push_back({swap.to_side, c.role, swap.to_name});
+                }
+            }
+            classes.push_back(std::move(c));
+        }
+        for (const SpawnClass& c : classes) {
+            const std::string& side = c.side;
+            const std::string& role = c.role;
+            const std::string& name = c.name;
             for (size_t t = 0; t < field.teams.size(); ++t) {
                 if (!iequals(field.teams[t].side, side) || !iequals(role, t == attacker ? "atk" : "def")) continue;
                 auto it = std::find_if(field.vehicles.begin(), field.vehicles.end(),
@@ -1256,6 +1297,8 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
             field.natives = std::move(natives);
         }
     }
+    // Another era's vehicles where the map spawns this one's (VehicleSwap).
+    const std::vector<VehicleSwap> swaps = read_vehicle_swaps(*main, where);
     // A Battlefront map's posts, bounds and terrain, then any of our own.
     if (const auto map = main->get("Map")) {
         const std::filesystem::path map_path = path.parent_path() / *map;
@@ -1323,7 +1366,8 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
                 }
                 attacker = size_t(it - field.teams.begin());
             }
-            read_vehicle_spawns(field, map_ini, path.parent_path() / *vehicles, map_path.string(), attacker);
+            read_vehicle_spawns(field, map_ini, path.parent_path() / *vehicles, map_path.string(), attacker, true,
+                                swaps);
         }
         // Another mode's layer: its posts, vehicle spawns and flags in
         // place of conquest's (turrets and the rest stay the map's).
@@ -1345,7 +1389,7 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
                     }
                 }
                 read_vehicle_spawns(field, mode_ini, path.parent_path() / *vehicles, mode_map->string(), attacker,
-                                    false);
+                                    false, swaps);
             }
             if (const Ini::Section* about = mode_ini.section("map")) {
                 read_flags(field, *about, mode_map->string());
@@ -1366,7 +1410,7 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
                 if (iequals(field.teams[t].name, *name)) attacker = t;
             }
         }
-        read_vehicle_spawns(field, ini, path.parent_path() / *vehicles, where, attacker, false);
+        read_vehicle_spawns(field, ini, path.parent_path() / *vehicles, where, attacker, false, swaps);
     }
     // What players see the posts called: PostName = x z <name>, by where a
     // post stands (Battlefront's ids repeat within a mode, and mean other

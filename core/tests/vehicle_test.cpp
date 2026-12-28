@@ -1766,6 +1766,79 @@ void test_battlefield_vehicle_spawns() {
                 field.vehicles.size());
 }
 
+// The eras Battlefront never fought on Hoth, Endor and Geonosis (the owner,
+// 2026-12-28: "add geonosis and make all four work for both sets of
+// factions"): each battlefield's VehicleSwap lines put that era's vehicles
+// on the map's own spawns, in the same places, for the side in that part;
+// nothing of the other era is left on them.
+void test_vehicle_swaps() {
+    const auto root = repo_root();
+    if (!std::filesystem::exists(root / "game" / "imported_assets" / "vehicles" / "cis_walk_spider")) {
+        std::printf("vehicle swaps: skipped (no exported vehicles)\n");
+        return;
+    }
+    struct Want {
+        const char* name;
+        const char* team;
+        int count;
+    };
+    struct Case {
+        const char* file;
+        std::vector<Want> wants;
+        std::vector<const char*> gone;  // the other era's sides: none of their classes on a ground spawn
+    };
+    const std::vector<Case> cases{
+        {"hoth_cw.ini",
+         {{"cis_walk_spider", "Separatists", 2}, {"cis_hover_aat", "Separatists", 2}, {"rep_fly_vwing", "Republic", 4},
+          {"rep_hover_barcspeeder", "Republic", 3}, {"tur_bldg_hoth_dishturret", "Republic", 1}},
+         {"imp_", "all_"}},
+        {"endor_cw.ini",
+         {{"rep_hover_barcspeeder", "Republic", 3}, {"cis_hover_stap", "Separatists", 3}, {"cis_hover_aat", "Separatists", 3}},
+         {"imp_", "all_"}},
+        {"geonosis_gcw.ini",
+         {{"imp_hover_fightertank", "Empire", 3}, {"imp_walk_atat", "Empire", 1}, {"imp_hover_speederbike", "Rebellion", 2},
+          {"all_hover_combatspeeder", "Rebellion", 3}, {"imp_fly_tiebomber_sc", "Empire", 2}, {"all_fly_xwing_sc", "Rebellion", 2}},
+         {"rep_", "cis_"}},
+    };
+    for (const Case& c : cases) {
+        const Battlefield field = load_battlefield(root / "game" / "battlefields" / c.file);
+        for (const Want& w : c.wants) {
+            const int team = field.teams[0].name == w.team ? 0 : field.teams[1].name == w.team ? 1 : -1;
+            CHECK(team >= 0);
+            if (team < 0) continue;
+            int n = 0;
+            for (const VehicleSpawn& spawn : field.vehicle_spawns) {
+                const int v = spawn.vehicle[size_t(team)];
+                if (v >= 0 && field.vehicles[size_t(v)].name == w.name) ++n;
+            }
+            if (n < w.count) std::printf("FAIL %s: %d of %s's %s, wanted %d\n", c.file, n, w.team, w.name, w.count);
+            CHECK(n >= w.count);
+        }
+        for (const VehicleSpawn& spawn : field.vehicle_spawns) {
+            for (const int v : spawn.vehicle) {
+                if (v < 0 || field.vehicles[size_t(v)].kind == VehicleKind::turret) continue;
+                const std::string& name = field.vehicles[size_t(v)].name;
+                for (const char* prefix : c.gone) {
+                    if (name.rfind(prefix, 0) == 0) std::printf("FAIL %s: %s at spawn %s\n", c.file, name.c_str(), spawn.name.c_str());
+                    CHECK(name.rfind(prefix, 0) != 0);
+                }
+            }
+        }
+        // Every mode's layer too (their spawns are read again).
+        for (const GameMode mode : field.modes) {
+            if (mode == GameMode::conquest || mode == GameMode::orbital_assault) continue;
+            const Battlefield other = load_battlefield(root / "game" / "battlefields" / c.file, mode);
+            for (const VehicleSpawn& spawn : other.vehicle_spawns) {
+                for (const int v : spawn.vehicle) {
+                    if (v < 0 || other.vehicles[size_t(v)].kind == VehicleKind::turret) continue;
+                    for (const char* prefix : c.gone) CHECK(other.vehicles[size_t(v)].name.rfind(prefix, 0) != 0);
+                }
+            }
+        }
+        std::printf("vehicle swaps: %s, %zu spawns\n", c.file, field.vehicle_spawns.size());
+    }
+}
+
 // Eyvarr Kresh (2026-12-27): he "cant fire lasers while turning right in his
 // ship", his new Z-95. A flyer leans into its turns, its lean kept in
 // MoveState::roll (positive turning right), and that read as a dodge roll,
@@ -2881,6 +2954,7 @@ int main() {
     test_vehicle_exit();
     test_vehicle_exit_mos_eisley();
     test_battlefield_vehicle_spawns();
+    test_vehicle_swaps();
     test_exported_wheels();
     return swbfo::test::finish("vehicle_test");
 }

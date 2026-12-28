@@ -430,6 +430,35 @@ void test_real_roster() {
     // Two-flag and one-flag battlefields alike: Battlefront gave each map one.
     std::printf("roster: Capture the Flag queue: GCW %d, CW %d battlefields\n", flag_fields[0], flag_fields[1]);
     CHECK(flag_fields[0] >= 16 && flag_fields[1] >= 16);
+    // Orbital Assault on its four maps for both side pairs, the queue's
+    // way (Hub::offers: the battlefield's two sides, and the mode among its
+    // modes); hoth_cw, endor_cw and geonosis_gcw are the eras Battlefront
+    // never fought there. Their other modes are offered alongside.
+    const auto side = [&](const char* name) {
+        const auto it = std::find(hub.sides.begin(), hub.sides.end(), name);
+        return it == hub.sides.end() ? -1 : int(it - hub.sides.begin());
+    };
+    for (const char* map : {"Yavin 4", "Hoth", "Endor", "Geonosis"}) {
+        for (const auto& [a, b] : {std::pair{"Empire", "Rebellion"}, std::pair{"Republic", "Separatists"}}) {
+            const std::pair<int, int> pair{std::min(side(a), side(b)), std::max(side(a), side(b))};
+            int orbital = 0, conquest = 0, others = 0;
+            for (const HubBattlefield& bf : hub.battlefields) {
+                if (bf.field.name != map || bf.field.is_space() ||
+                    std::pair{std::min(bf.sides[0], bf.sides[1]), std::max(bf.sides[0], bf.sides[1])} != pair) {
+                    continue;
+                }
+                const auto& m = bf.field.modes;
+                orbital += std::find(m.begin(), m.end(), GameMode::orbital_assault) != m.end() ? 1 : 0;
+                conquest += std::find(m.begin(), m.end(), GameMode::conquest) != m.end() ? 1 : 0;
+                others += int(m.size()) - 2;
+            }
+            if (orbital != 1 || conquest != 1 || others < 1) {
+                std::printf("FAIL %s, %s vs %s: %d Orbital Assault, %d Conquest, %d other modes\n", map, a, b, orbital,
+                            conquest, others);
+            }
+            CHECK(orbital == 1 && conquest == 1 && others >= 1);
+        }
+    }
 }
 
 // Opt-in (SWBFO_STAGE11_E2E=1, with your exported Battlefront II assets): the
@@ -634,10 +663,12 @@ void test_space_ships(const std::filesystem::path& game) {
     }
 }
 
-// Orbital Assault on Yavin 4 (both eras), Hoth and Endor (with your
-// exported Battlefront II maps): the capital ships cut from their space
-// maps, their hangars open toward the battle, their systems' tickets, the
-// ground pads level, clear and their posts', and a ship's loss.
+// Orbital Assault on Yavin 4, Hoth, Endor and Geonosis, each in both eras
+// (with your exported Battlefront II maps; the owner, 2026-12-28: "add
+// geonosis and make all four work for both sets of factions"): the capital
+// ships cut from their space maps, high over the terrain, their hangars
+// open toward the battle, their systems' tickets, the ground pads level,
+// clear and their posts', and a ship's loss.
 void test_orbital_assault(const std::filesystem::path& game) {
     struct Map {
         const char* file;
@@ -646,7 +677,11 @@ void test_orbital_assault(const std::filesystem::path& game) {
     for (const Map& m : {Map{"yavin.ini", {110, 0, -200}},  // the ruins
                          Map{"yavin_cw.ini", {110, 0, -200}},
                          Map{"hoth.ini", {-290, 0, 40}},     // between Echo Base and the Forward Camp
-                         Map{"endor.ini", {-10, 0, 120}}}) { // the Camp and the East Trail
+                         Map{"hoth_cw.ini", {-290, 0, 40}},
+                         Map{"endor.ini", {-10, 0, 120}},    // the Camp and the East Trail
+                         Map{"endor_cw.ini", {-10, 0, 120}},
+                         Map{"geonosis.ini", {20, 0, 100}},  // the Techno Union ship and the CIS Bunker
+                         Map{"geonosis_gcw.ini", {20, 0, 100}}}) {
         const char* file = m.file;
         const Battlefield field = load_battlefield(game / "battlefields" / file, GameMode::orbital_assault);
         std::printf("orbital: %s\n", file);
@@ -677,6 +712,18 @@ void test_orbital_assault(const std::filesystem::path& game) {
             const double keel = ship.place(ship.box_min).y + 15.0;
             const double ground = world->terrain().height_at(ship.at.x, ship.at.z);
             CHECK(keel - ground > 350 && keel - ground < 450);
+            // And its whole box well clear of the terrain under it (a ship's
+            // ends reach out over Hoth's and Geonosis' hills).
+            double clearance = 1e9;
+            for (double u = 0; u <= 1.0001; u += 0.05) {
+                for (double v = 0; v <= 1.0001; v += 0.05) {
+                    const Vec3 w = ship.place({ship.box_min.x + u * (ship.box_max.x - ship.box_min.x), ship.box_min.y,
+                                               ship.box_min.z + v * (ship.box_max.z - ship.box_min.z)});
+                    clearance = std::min(clearance, w.y - world->terrain().height_at(w.x, w.z));
+                }
+            }
+            if (clearance <= 200) std::printf("FAIL %s: team %d's ship %.0f m over the terrain\n", file, ship.team, clearance);
+            CHECK(clearance > 200);
             // In bounds for a pilot all the way from the hangar to the middle,
             // though not for a soldier between the ship and the boundary.
             bool flown = true, gap = false;
