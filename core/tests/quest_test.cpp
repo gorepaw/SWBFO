@@ -20,6 +20,7 @@
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
@@ -2034,6 +2035,96 @@ void test_race_rings_on_ground() {
         }
     }
     std::printf("%d race checkpoints checked\n", checked);
+}
+
+// The Bell, the Book and the Candle's cave, the sand splitters' west of
+// Jabba's palace (a player's report, 2026-12-28: "one cave for the bell the
+// book and the candle questline im on is utterly broken ... im getting shot
+// through the walls of the cave when i cant see enemys and i suspect i am
+// unable to enter it due to theyre being a floor that shouldnt be there").
+// Its ledger, its bell and its three camps stood round the cave's spot with
+// no height: on the hill over its first tunnel, inside the rock mound round
+// its mouth, under the mound's top. And the cave stood on the terrain at its
+// middle, its mouth's sill 2.9 m under the hill in front of it: players
+// dropped in and couldn't climb back out. Now each is on one of its rooms'
+// floors, with nothing of the cave over it, walked to from the open ground
+// outside its mouth and back out; and a shot from the ledger's chamber up
+// through the hill, or out to the hill north of the mouth, meets the rock.
+void test_sand_splitter_cave() {
+    const std::filesystem::path root = repo_root();
+    const GalaxyConfig galaxy = load_galaxy(root / "game" / "hubs" / "galaxy.ini");
+    const PlanetConfig* tatooine = galaxy.find("Tatooine");
+    CHECK(tatooine != nullptr);
+    if (tatooine == nullptr) return;
+    if (!std::filesystem::exists(tatooine->bake.string() + ".json")) {
+        std::printf("Tatooine's terrain bake not present, the sand splitters' cave skipped\n");
+        return;
+    }
+    const HubConfig hub = load_hub(tatooine->hub);
+    const QuestDef* quest = hub.quests.find("jabba_2_ree_yees");
+    CHECK(quest != nullptr);
+    if (quest == nullptr) return;
+    const auto world = load_world(tatooine->bake);
+    std::vector<std::pair<std::string, Vec3>> spots;
+    for (const QuestStep& step : quest->steps) {
+        if (step.kind != QuestStepKind::use) continue;
+        CHECK(step.spot_heights);
+        for (size_t i = 0; i < step.spots.size(); ++i) {
+            spots.emplace_back(QuestBook::object_name(step, int(i)), step.spots[i]);
+        }
+    }
+    CHECK(spots.size() == 2);
+    CHECK(hub.spawns.has_value());
+    if (hub.spawns) {
+        for (const CampSpawn& camp : hub.spawns->camps) {
+            if (!camp.name.starts_with("Sand Splitter")) continue;
+            CHECK(camp.height.has_value());
+            spots.emplace_back(camp.name, Vec3{camp.position.x, camp.height.value_or(0.0), camp.position.z});
+        }
+    }
+    CHECK(spots.size() == 5);
+    // Walked to from the open ground north of the cave's mouth (Galaxies
+    // -6829 -5570), over a grid of the cave and round it.
+    Battlefield around;
+    around.min_x = 6700, around.max_x = 7100, around.min_z = -6000, around.max_z = -5500;
+    NavGrid::Settings settings;  // (a player's body, as swbfo_hub_audit walks: no bot's margin)
+    settings.clearance = 0;
+    settings.max_expansions = 2'000'000;
+    const NavGrid grid(*world, around, MoveParams{}, settings);
+    const Vec3 outside{6829, world->terrain().height_at(6829, -5570), -5570};
+    CHECK(grid.walkable(outside));
+    for (const auto& [what, at] : spots) {
+        const World::Ground g = world->ground_at(at.x, at.z, at.y + 0.5, 0.5);
+        const bool on_floor = g.on_floor && std::abs(g.height - at.y) < 0.6;
+        // (Nothing of the cave over it but the chamber's own roof: no floor,
+        // and the terrain far over it.)
+        const bool under_rock = world->floor_between(at.x, at.z, g.height + 2.0, g.height + 60.0);
+        const double hill = world->terrain().height_at(at.x, at.z) - g.height;
+        const Vec3 feet{at.x, g.height, at.z};
+        // (Not searched for off a floor: under the hill, round it all.)
+        const std::vector<Vec3> path = on_floor ? grid.find_path(outside, feet) : std::vector<Vec3>{};
+        const bool walked = !path.empty() && std::hypot(path.back().x - feet.x, path.back().z - feet.z) < 1.5 &&
+                            std::abs(path.back().y - feet.y) < 1.5;
+        const std::vector<Vec3> back = walked ? grid.find_path(feet, outside) : std::vector<Vec3>{};
+        const bool walked_out = !back.empty() && std::hypot(back.back().x - outside.x, back.back().z - outside.z) < 1.5 &&
+                                std::abs(back.back().y - outside.y) < 1.5;
+        if (!on_floor || under_rock || hill < 6 || !walked || !walked_out) {
+            const Vec3 end = !walked ? (path.empty() ? Vec3{} : path.back()) : (back.empty() ? Vec3{} : back.back());
+            std::printf("FAIL: %s at %.0f %.0f %.1f: %s%s%s%s%s (the way ends at %.0f %.0f %.1f)\n", what.c_str(), -at.x, at.z,
+                        at.y, on_floor ? "" : "not on a floor; ", under_rock ? "a floor over it; " : "",
+                        hill < 6 ? "not deep under the hill; " : "", walked ? "" : "not walked to from outside",
+                        walked && !walked_out ? "not walked back out" : "", -end.x, end.z, end.y);
+        }
+        CHECK(on_floor && !under_rock && hill >= 6 && walked && walked_out);
+        if (!on_floor) continue;
+        // Shots between it and the hill over it, or the ground north of the
+        // mouth, meet the rock, either way.
+        const Vec3 eye = feet + Vec3{0, 1.5, 0};
+        const Vec3 over{at.x, world->terrain().height_at(at.x, at.z) + 1.5, at.z};
+        const Vec3 north = outside + Vec3{0, 1.5, 0};
+        CHECK(world->raycast(eye, over) && world->raycast(over, eye));
+        CHECK(world->raycast(eye, north) && world->raycast(north, eye));
+    }
 }
 
 // A timed step whose own Ambush brought its foes: out of time, the quest
@@ -5532,6 +5623,7 @@ int main() {
     test_each_place_steps_have_places();
     test_timers_and_races();
     test_race_rings_on_ground();
+    test_sand_splitter_cave();
     test_timeouts_spring_again();
     test_server_timers();
     test_apply_steps();
