@@ -76,7 +76,7 @@ struct ServerConfig {
     double tick_rate = 30;
     Vec3 spawn;                  // game space; y comes from the ground
     double spawn_spacing = 3;    // meters between players' spawn points, along x (8 points)
-    double client_timeout = 5;   // seconds of silence before a client is dropped
+    double client_timeout = 5;   // seconds of silence before a client is dropped (of updates: see GameServer::update)
     size_t max_inputs_per_tick = 3;   // lets a client catch up after jitter, but not speed up for long
     size_t max_queued_inputs = 30;
     double save_interval = 10;   // seconds between saves of every connected character
@@ -3532,6 +3532,9 @@ private:
     uint32_t next_spawn_slot_ = 0;  // spreads spawns around a post
     double next_tick_time_ = 0;
     double now_ = 0;  // the clock as of the last update()
+    // A longer gap than this between updates: the server wasn't listening
+    // (its loop held up), so the rest isn't its clients' silence (update).
+    static constexpr double unheard_gap = 0.5;
     double next_save_time_ = 0;
     bool started_ = false;
     std::optional<Vec3> cloning_facility_;

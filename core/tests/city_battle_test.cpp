@@ -4424,6 +4424,120 @@ void test_hub_bots() {
     CHECK(bot_flew);
 }
 
+// Bug report 332 (the owner, 2026-12-28: "got kicked back to main menu at
+// the end of city battle for some reason"): as Mos Espa's battle was won,
+// letting its 32 bots go held up the loop every planet shares 8.3 s (their
+// thread, their route planner's threads finishing the routes they were on,
+// their grids), and every client there gave up meanwhile. On real sockets,
+// as the live server's: the bots on a thread of their own, and taken down
+// on one when the battle ends, no pass of the server's loop over 200 ms
+// from its ending to the town's people back; the player still connected
+// all through, and the bots gone from the server.
+void test_hub_battle_end_no_stall() {
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    UdpHubNetwork network;
+    uint16_t port = 0;
+    const std::unique_ptr<net::Link> server_link = network.open_server(port);
+    ServerConfig server_config;
+    server_config.spawn = {0, 0, 0};
+    for (const std::string_view name : world_ground_classes) {  // the posts' vehicles (Part 4)
+        VehicleClass v;
+        v.name = std::string(name);
+        v.label = std::string(name);
+        v.max_health = 300;
+        v.altitude = 0.8;
+        v.bounds_min = {-0.6, 0, -1.6};
+        v.bounds_max = {0.6, 1.2, 1.6};
+        server_config.world_vehicles.push_back(v);
+    }
+    GameServer server(*server_link, world, server_config, &store);
+    std::vector<std::string> said;
+    server.log = [&](const std::string& line) { said.push_back(line); };
+    HubConfig config;
+    config.name = "Alpha";
+    config.city_battle_warning = 3;
+    HubTown alpha;
+    alpha.id = "alpha";
+    alpha.name = "Alpha";
+    alpha.radius = 80;
+    config.towns = {alpha};
+    Hub hub(server, port, world, config, network);
+    hub.log = [&](const std::string& line) { said.push_back(line); };
+    const std::unique_ptr<net::Link> player_link = network.open_client();
+    GameClient player(*player_link, world, ClientConfig{.server = network.local(port), .name = "Pat"});
+    using clock = std::chrono::steady_clock;
+    const auto began = clock::now();
+    const auto seconds = [&] { return std::chrono::duration<double>(clock::now() - began).count(); };
+    double worst = 0;  // the longest pass of the server and the hub
+    bool dropped = false;
+    const auto run = [&](double most, const std::function<bool()>& done) {
+        for (const double end = seconds() + most; seconds() < end && !(done && done());) {
+            const double now = seconds();
+            server.update(now);
+            hub.update(now);
+            worst = std::max(worst, seconds() - now);
+            player.update(seconds());
+            dropped = dropped || player.status() != GameClient::Status::connected;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    };
+    run(2, [&] { return player.status() == GameClient::Status::connected && player.spawned(); });
+    CHECK(player.status() == GameClient::Status::connected);
+    dropped = false;
+    CHECK(server.on_city_battle_request("alpha").starts_with("A battle for Alpha"));
+    run(30, [&] { return server.city_battle() != nullptr; });
+    CHECK(server.city_battle() != nullptr);
+    if (server.city_battle() == nullptr) return;
+    const auto fighters = [&] {
+        int n = 0;
+        for (const uint16_t f : server.city_battle()->state().fighters) n += f;
+        return n;
+    };
+    // Live in 3 s, its bots in (eight a side), then a while of fighting.
+    run(30, [&] { return server.city_battle()->state().phase == CityPhase::live && fighters() >= 4 * 8; });
+    CHECK(server.city_battle()->state().phase == CityPhase::live);
+    CHECK(fighters() >= 4 * 8);
+    CHECK(server.client_count() > 30);
+    run(8, {});
+    // Ended (an admin's cancel ends it as a win does: no longer live, its
+    // bots go at once), then its result shown 20 s, then over.
+    worst = 0;
+    CHECK(server.cancel_city_battle().starts_with("The battle for Alpha"));
+    const double ended = seconds();
+    // Let go in the next pass, and taken down apart from it (here, on flat
+    // ground, in some 50 ms; in a real town, with routes being worked out
+    // across it, seconds).
+    server.update(seconds());
+    hub.update(seconds());
+    CHECK(std::count(said.begin(), said.end(), std::string("city battle: bots gone, the battle over")) == 1);
+    CHECK(hub.city_bots_leaving() == 1);
+    double taken_down = -1;  // seconds from its end until its bots were all taken down
+    run(40, [&] {
+        if (taken_down < 0 && hub.city_bots_leaving() == 0 &&
+            std::any_of(said.begin(), said.end(), [](const std::string& s) { return s.starts_with("city battle: bots gone"); })) {
+            taken_down = seconds() - ended;
+        }
+        return server.city_battle() == nullptr;
+    });
+    std::printf("battle end: worst pass %.0f ms, bots taken down in %.0f ms (apart)\n", 1000 * worst, 1000 * taken_down);
+    CHECK(server.city_battle() == nullptr);
+    CHECK(worst < 0.2);
+    CHECK(taken_down >= 0 && hub.city_bots_leaving() == 0);
+    CHECK(!dropped && player.status() == GameClient::Status::connected);
+    CHECK(server.client_count() == 1);  // Pat alone: every bot gone
+    // Why they went, said as it was (not "no players near", with Pat there).
+    CHECK(std::count(said.begin(), said.end(), std::string("city battle: bots gone, the battle over")) == 1);
+    CHECK(std::none_of(said.begin(), said.end(), [](const std::string& s) { return s.ends_with("no players near"); }));
+    // Each said goodbye as it went, none timed out.
+    const auto count = [&](std::string_view end) {
+        return std::count_if(said.begin(), said.end(), [&](const std::string& s) { return s.ends_with(end); });
+    };
+    std::printf("battle end: %d bot(s) left, %d timed out\n", int(count(") left")), int(count(") timed out")));
+    CHECK(count(") timed out") == 0);
+}
+
 // A big town's battle on a hub (Part 6): its four capital ships placed and
 // lifted with its posts, in the world while it runs; bot pilots come back
 // in their side's hangar and take off from its pads.
@@ -5043,6 +5157,7 @@ int main() {
     if (in_part(1)) test_hub_next_battle();
     if (in_part(1)) test_hub_player_city();
     if (in_part(2)) test_hub_bots();
+    if (in_part(2)) test_hub_battle_end_no_stall();
     if (in_part(3)) test_hub_city_ships();
     try {
         if (in_part(1)) test_hub_landing_pads();

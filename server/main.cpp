@@ -717,10 +717,12 @@ int main(int argc, char** argv) {
                 galaxy->update(now);  // the other planets, with theirs
             }
             // Everything shares this loop: a slow pass holds up every planet's
-            // ticks, which players feel as being pulled back (at most one line a second).
+            // ticks, which players feel as being pulled back (at most one line
+            // a second, but never one of a second or more left out: bug report
+            // 332's journal had a 5.6 s hold-up unsaid, a moment after a short one).
             const double pass = seconds_since(start) - now;
-            if (pass > 0.1 && now >= next_slow_report) {
-                next_slow_report = now + 1;
+            if (pass > 0.1 && (now >= next_slow_report || pass >= 1)) {
+                next_slow_report = now + pass + 1;
                 server.log(std::format("slow pass: {:.0f} ms (this planet {:.0f}, its hub and battles {:.0f}, other "
                                        "planets {:.0f})",
                                        1000 * pass, 1000 * (served - now), 1000 * (hubbed - served),
@@ -728,10 +730,15 @@ int main(int argc, char** argv) {
             }
             if (!status_file.empty() && now >= next_public_status) {
                 next_public_status = now + 30;
+                const double began = seconds_since(start);
                 try {
                     public_status(now);
                 } catch (const std::exception& error) {
                     server.log(std::string("status file: ") + error.what());
+                }
+                // (Outside the pass timed above, but it holds up the loop as much.)
+                if (const double took = seconds_since(start) - began; took > 0.1) {
+                    server.log(std::format("slow status file: {:.0f} ms", 1000 * took));
                 }
             }
             if (now >= next_status) {

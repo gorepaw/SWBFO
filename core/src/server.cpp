@@ -1436,6 +1436,15 @@ void GameServer::update(double now) {
         started_ = true;
         next_tick_time_ = now;
         next_save_time_ = now + config_.save_interval;
+    } else if (const double gap = now - now_; gap > unheard_gap) {
+        // Not updated a while (bug report 332: the loop every planet shares
+        // held up 8.6 s as a city battle's bots were let go): it wasn't
+        // listening then, so that time isn't its clients' silence. Only the
+        // time it listened through counts toward client_timeout; else
+        // everyone was dropped as it came back, those whose packets of that
+        // time weren't still waiting (the socket's buffer full) at once, as
+        // GameClient::update does for the server.
+        for (Client& client : clients_) client.last_heard += gap - unheard_gap;
     }
     now_ = now;
     chat_->update(now);

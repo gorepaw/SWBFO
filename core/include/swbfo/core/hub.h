@@ -130,6 +130,9 @@ struct HubConfig {
     // every this many seconds of the wall clock (CityBattleInterval; 1800:
     // at :00 and :30), on a planet with players and none going. 0: none.
     double city_battle_interval = 0;
+    // Seconds from a city battle's announcement to its going live
+    // (CityBattleSetup::warning; a test's shorter).
+    double city_battle_warning = 60;
     // An instance's hub (Instance = yes, docs/DUNGEONS.md, E1: the Corvette's
     // ship): no war terminal needed.
     bool instance = false;
@@ -370,6 +373,9 @@ public:
     // The city battle's ground being worked out ahead of its bots, from its
     // warning on (null: no battle).
     const NavWarmup* city_warmup() const { return city_run_ ? city_run_->warmup.get() : nullptr; }
+    // A city battle's bots let go and still being taken down, apart from
+    // its loop (let_city_bots_go).
+    size_t city_bots_leaving() const { return city_bots_ending_.size(); }
 
     std::function<void(const std::string&)> log;
     // Loads the world a battle on a battlefield is fought in, on another
@@ -604,6 +610,9 @@ private:
     // Warmups of battles over before they were done (NavWarmup::stop), let
     // go once they are: waiting would hold up the hub's loop for a route.
     std::vector<std::unique_ptr<NavWarmup>> city_warmups_ending_;
+    // Bots let go (let_city_bots_go), taken down on threads of their own:
+    // forgotten once they're done (any still going waited for as the hub goes).
+    std::vector<std::future<void>> city_bots_ending_;
     // The next one's posts being worked out on a thread of their own (its
     // town, its area's grid, the plan, and what calls it off).
     struct CityPlanning {
@@ -651,7 +660,14 @@ private:
     void restore_city_people();
     void update_city_bots();
     void start_city_bots();
-    void stop_city_bots();
+    // Its bots go: why, for the log.
+    void stop_city_bots(std::string_view why);
+    // Taking bots down (their thread, their route planner's threads, which
+    // finish the route each is working out first, their grids and clients)
+    // took 8.3 s at the end of a battle on the live server (bug report 332),
+    // every planet's ticks held up: on a thread of their own, when theirs
+    // stand alone; else (links in the hub's loop: tests) here.
+    void let_city_bots_go(std::unique_ptr<CityBots> bots);
     bool people_added_ = false;
     uint32_t steered_tick_ = UINT32_MAX;  // the server tick people were last steered on
     std::map<std::string, std::string> notices_;  // player -> how their battle went, for when they're back

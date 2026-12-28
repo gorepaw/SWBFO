@@ -35,7 +35,11 @@ struct ClientConfig {
     // and everyone ran on straight, then was pulled back).
     double interpolation_delay = 0.15;
     double hello_interval = 0.25;
-    double timeout = 5;                // seconds without packets before giving up (of updates: see GameClient::update)
+    // Seconds without packets before giving up (of updates: see
+    // GameClient::update). 15, as a battle server gives its clients (5 until
+    // bug report 332: the server's loop held up 8.6 s as a city battle
+    // ended, and every client there gave up and went back to the menu).
+    double timeout = 15;
     double smoothing = 10;             // 1/s: how fast a correction's visible jump fades
     Loadout loadout;                   // outside a match; must match the server's
     CharacterStats base_stats;         // before gear; must match the server's

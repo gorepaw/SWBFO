@@ -86,6 +86,9 @@ Hub::CityPlanning::~CityPlanning() {
 
 void Hub::update_city_battle() {
     std::erase_if(city_warmups_ending_, [](const std::unique_ptr<NavWarmup>& w) { return w->done(); });
+    std::erase_if(city_bots_ending_, [](const std::future<void>& gone) {
+        return gone.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
     if (city_planning_ && city_planning_->plan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         begin_city_battle();
     }
@@ -313,6 +316,7 @@ void Hub::begin_city_battle() {
     setup.town_name = town.name;
     setup.center = Vec3{town.center.x, world_.terrain().height_at(town.center.x, town.center.z), town.center.z};
     setup.area_radius = area_radius_for(town);
+    setup.warning = config_.city_battle_warning;
     setup.posts = std::move(plan.posts);
     setup.staging = plan.staging;
     setup.vehicle_spawns = std::move(plan.vehicle_spawns);
@@ -398,6 +402,7 @@ std::string Hub::start_player_city_battle(const std::string& wanted) {
     setup.defender = site.side;  // (all four sides take part: each attacker has its bot)
     setup.center = Vec3{site.center.x, world_.terrain().height_at(site.center.x, site.center.z), site.center.z};
     setup.area_radius = player_city_area_radius(site.radius);
+    setup.warning = config_.city_battle_warning;
     setup.tickets = player_city_tickets;
     setup.defender_tickets = player_city_tickets * (1 + site.stronghold);  // (a Stronghold's more)
     setup.uncontested_after = player_city_uncontested_after;
@@ -477,7 +482,8 @@ void Hub::update_city_bots() {
     if (wanted && !city_run_->bots) {
         start_city_bots();
     } else if (!wanted && city_run_->bots) {
-        stop_city_bots();
+        // (Bug report 332: "no players near" was said as a battle ended too.)
+        stop_city_bots(live ? "no players near" : "the battle over");
     }
     CityBots* bots = city_run_->bots.get();
     if (bots == nullptr) return;
@@ -485,7 +491,7 @@ void Hub::update_city_bots() {
         bots->players->update(now_);  // in the hub's loop (links that don't stand alone: tests)
     } else if (bots->stop && !bots->error.empty()) {  // (its thread has returned)
         say(std::format("city battle: bots stopped: {}", bots->error));
-        stop_city_bots();
+        stop_city_bots("their thread stopped");
     }
 }
 
@@ -603,15 +609,23 @@ void Hub::start_city_bots() {
                     setup.city != 0 ? " (its villagers and an attacker a side)" : ""));
 }
 
-void Hub::stop_city_bots() {
+void Hub::stop_city_bots(std::string_view why) {
     if (!city_run_ || !city_run_->bots) return;
-    city_run_->bots.reset();  // (they leave)
-    say("city battle: bots gone, no players near");
+    let_city_bots_go(std::move(city_run_->bots));  // (they leave)
+    say(std::format("city battle: bots gone, {}", why));
+}
+
+void Hub::let_city_bots_go(std::unique_ptr<CityBots> bots) {
+    if (!bots) return;
+    if (!bots->thread.joinable()) return;  // (in the hub's loop: taken down here, as `bots` goes)
+    // Their thread stops after the pass it's in; the rest goes with them.
+    bots->stop = true;
+    city_bots_ending_.push_back(std::async(std::launch::async, [gone = std::move(bots)]() mutable { gone.reset(); }));
 }
 
 void Hub::restore_city_people() {
     if (!city_run_) return;
-    city_run_->bots.reset();
+    let_city_bots_go(std::move(city_run_->bots));
     city_bot_profiles_.clear();
     for (const uint32_t entity : city_run_->hidden) server_.set_npc_hidden(entity, false);
     if (city_run_->warmup && !city_run_->warmup->done()) {

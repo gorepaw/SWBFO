@@ -380,8 +380,9 @@ void test_session() {
         s.server.update(s.now);
     }
     CHECK(s.server.client_count() == 0);
-    // The server goes silent: A gets the last delayed snapshots, then times out.
-    for (const double end = s.now + 6; s.now < end; s.now += 1.0 / 120) {
+    // The server goes silent: A gets the last delayed snapshots, then times
+    // out (ClientConfig::timeout, 15 s).
+    for (const double end = s.now + 16; s.now < end; s.now += 1.0 / 120) {
         s.a.update(s.now);
     }
     CHECK(s.a.status() == GameClient::Status::timed_out);
@@ -411,6 +412,60 @@ void test_lost_welcome() {
         server.update(now);
     }
     CHECK(client.status() == GameClient::Status::connected && client.spawned() && server.client_count() == 1);
+}
+
+// Bug report 332 (the owner, 2026-12-28: "got kicked back to main menu at
+// the end of city battle"): the live server's loop held up 8.6 s in one
+// pass. A server not updated a while wasn't listening then: back, it
+// doesn't drop its clients for that time, even those whose packets of it
+// never came (lost: here, the client held up with it). And a client
+// listening all through a server held up 8.6 s doesn't give up on it
+// (ClientConfig::timeout, 15 s; 5 until then).
+void test_held_up_server() {
+    double now = 0;
+    std::vector<float> flat(4, 0.0f);
+    const Heightfield ground(2, 10.0, 0, 0, flat);
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink server_link(hub, {1, 1});
+    LoopbackLink client_link(hub, {2, 1});
+    GameServer server(server_link, world, ServerConfig{});
+    GameClient client(client_link, world, ClientConfig{.server = {1, 1}});
+    for (; now < 1; now += 0.01) {
+        client.update(now);
+        server.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::connected && server.client_count() == 1);
+    // Both held up 8.6 s (one process), the server back first: still there.
+    now += 8.6;
+    server.update(now);
+    CHECK(server.client_count() == 1);
+    for (const double end = now + 1; now < end; now += 0.01) {
+        client.update(now);
+        server.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::connected && server.client_count() == 1);
+    // The server alone held up 8.6 s, the client listening on: it waits, and
+    // the server, back, hears it (what it sent meanwhile waiting for it).
+    const double stalled = now;
+    for (; now < stalled + 8.6; now += 0.01) {
+        client.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::connected);
+    for (const double end = now + 1; now < end; now += 0.01) {
+        server.update(now);
+        client.update(now);
+    }
+    CHECK(client.status() == GameClient::Status::connected && server.client_count() == 1);
+    // A client gone is still dropped, client_timeout s of listening on.
+    for (const double end = now + 4.5; now < end; now += 0.01) {
+        server.update(now);
+    }
+    CHECK(server.client_count() == 1);
+    for (const double end = now + 1; now < end; now += 0.01) {
+        server.update(now);
+    }
+    CHECK(server.client_count() == 0);
 }
 
 void test_held_up_client() {
@@ -451,11 +506,11 @@ void test_held_up_client() {
     // ClientConfig::timeout s of listening once it's back.
     now += 40;
     const double back = now;
-    for (; now < back + 4; now += 0.01) {
+    for (; now < back + 14; now += 0.01) {
         client.update(now);
     }
     CHECK(client.status() == GameClient::Status::connected);
-    for (; now < back + 5; now += 0.01) {
+    for (; now < back + 15; now += 0.01) {
         client.update(now);
     }
     CHECK(client.status() == GameClient::Status::timed_out);
@@ -725,6 +780,7 @@ int main() {
     test_session();
     test_lost_welcome();
     test_held_up_client();
+    test_held_up_server();
     test_bot_inputs();
     test_species_persistence_and_replication();
     return swbfo::test::finish("net_test");
