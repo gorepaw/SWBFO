@@ -588,6 +588,7 @@ WeaponDef gadget_weapon(std::string_view kind) {
         w.damage = 100;
         w.damage_type = DamageType::laser;
         w.deploy_health = 50;
+        w.deploy_rise = 0.8;  // (com_weap_inf_dropturret's mesh: 0.81 to 1.32 m up)
         w.explosion_damage = 50;  // com_bldg_inf_autoturret_exp
         w.explosion_outer = 2;
         w.ammo = 1;

@@ -377,6 +377,9 @@ struct WeaponDef {
     bool drone = false;
     double cloak_drain = 0;
     double deploy_health = 0;
+    // A deployed thing that floats: how far its body's bottom is above where
+    // it came to rest (the auto-turret, whose model hovers; 0: it lies there).
+    double deploy_rise = 0;
     // A dispenser's pickup (PickupKind), dropped in front of its user.
     uint8_t dispense = 0;
     // A medpack (Projectile::heal): the health it gives its user, at once,

@@ -4236,7 +4236,8 @@ void GameServer::advance_bolts() {
             Bolt shot = bolt;
             shot.id = next_bolt_++;
             shot.weapon = uint8_t(bolt.weapon | net::trap_shot_flag);
-            shot.position = bolt.position + Vec3{0, 0.4, 0};
+            // (A floating turret's from its hovering muzzle.)
+            shot.position = bolt.position + Vec3{0, def.deploy_rise > 0 ? def.deploy_rise + 0.26 : 0.4, 0};
             Vec3 aim = *target - shot.position;
             aim = aim.length() > 1e-6 ? aim * (1 / aim.length()) : Vec3{0, 1, 0};
             shot.def.projectile = Projectile::bolt;
@@ -4442,7 +4443,11 @@ void GameServer::advance_bolts() {
         if (!bounces && !inert) {
             for (Bolt& mine : mines_) {
                 if (mine.owner == bolt.owner || (allied(bolt.team, mine.team) && !config_.friendly_fire)) continue;
-                const auto t = segment_hits_cylinder(from, to, mine.position - Vec3{0, 0.05, 0}, 0.3, 0.35);
+                // Where it's drawn: lying there, or hovering over it (the
+                // auto-turret: bug report 339).
+                const double rise = mine.def.deploy_rise;
+                const auto t = segment_hits_cylinder(from, to, mine.position + Vec3{0, rise > 0 ? rise - 0.02 : -0.05, 0},
+                                                     0.3, rise > 0 ? 0.56 : 0.35);
                 if (t && (!nearest || *t < *nearest)) {
                     nearest = t;
                     victim = nullptr;
@@ -4993,7 +4998,9 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     }
     for (Bolt& mine : mines_) {
         if (mine.id != bolt.id) {
-            mine.health -= explosion_damage(def, blast.at, mine.position - Vec3{0, 1.0, 0});
+            // (explosion_damage measures to 1 m above the feet it's given: its middle.)
+            const double middle = mine.def.deploy_rise > 0 ? mine.def.deploy_rise + 0.26 : 0.0;
+            mine.health -= explosion_damage(def, blast.at, mine.position + Vec3{0, middle - 1.0, 0});
         }
     }
     // From a little off the surface it went off at: walls shelter whoever

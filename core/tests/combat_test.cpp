@@ -2985,6 +2985,43 @@ void test_bf2_weapons_on_server() {
             std::printf("recon droid: hovered at %.1f m, B at %.0f\n", height, arena.server.health_of(b));
         }
     }
+    {
+        // Bug report 339: the auto-turret floats (its model's 0.8 to 1.32 m
+        // up), so it's shot there, not on the floor under it. (Its bolts do
+        // next to nothing here, so B lives to shoot it.)
+        Loadout carried;
+        carried.weapons[primary_slot] = WeaponDef{};
+        carried.weapons[secondary_slot] = gadget_weapon("turret");
+        carried.weapons[secondary_slot]->damage = 1;
+        Arena arena(0, 0.5, {}, carried);
+        arena.run(0.5, [] {});
+        int steps = 0;
+        arena.run(2.5, [&] {
+            arena.a.set_input({.yaw = -std::numbers::pi / 2, .pitch = -0.3, .secondary = tap(steps, 0)});
+            ++steps;
+        });
+        std::optional<Vec3> turret;
+        for (const net::BoltState& bolt : arena.b.bolts(arena.now)) {
+            if (bolt.kind == Projectile::grenade) turret = bolt.position;
+        }
+        CHECK(arena.server.mine_count() == 1 && turret && std::abs(turret->y) < 0.1);
+        if (turret) {
+            // At the floor under it first: missed. Then at its body.
+            const auto shoot = [&](double height) {
+                const Vec3 from = arena.b.predicted().position + Vec3{0, 1.6, 0};
+                const Vec3 d = *turret + Vec3{0, height, 0} - from;
+                const double pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+                arena.run(1.5, [&] {
+                    arena.b.set_input({.yaw = std::atan2(-d.x, -d.z), .pitch = pitch, .fire = true});
+                });
+            };
+            shoot(0.1);
+            CHECK(arena.server.mine_count() == 1);
+            shoot(1.06);
+            CHECK(arena.server.mine_count() == 0);
+            std::printf("auto-turret: shot down, hovering over (%.1f, %.1f)\n", turret->x, turret->z);
+        }
+    }
 }
 
 // On a server (bug report 213): A holds the trigger of a gun that fires 10

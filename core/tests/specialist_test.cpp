@@ -6527,7 +6527,7 @@ void test_auto_turret_spares_friends(const SpecialistBook& book, const Professio
     out.y = 0;
     out = out * (1.0 / std::max(1e-6, out.length()));
     const Vec3 foe = t + out * 18.0;
-    CHECK(segment_hits_vehicle(t + Vec3{0, 0.4, 0}, foe + Vec3{0, 1.2, 0}, own_ship->position, own_ship->yaw,
+    CHECK(segment_hits_vehicle(t + Vec3{0, 1.06, 0}, foe + Vec3{0, 1.2, 0}, own_ship->position, own_ship->yaw,
                                *ship_class)
               .has_value());  // (the ship is in the way)
     const double enemy_full = server.health_of(e);

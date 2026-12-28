@@ -111,6 +111,7 @@ const DRAWN_BODY_RADIUS := 0.45
 const DRAWN_BODY_HEIGHT := 1.8
 const WORLD_GRAVITY := 9.8
 const MUZZLE_BLEND := 20.0
+const GRENADE_BLEND := 3.0  # m: a thrown thing's, from the hand onto its path
 # A vehicle gun's bolt, drawn from its barrel (bug report 265), meets the
 # server's path (from the vehicle's eye) where that first hits something as
 # it's drawn, or this far (m) at most (_converge): it lands where it did.
@@ -5292,7 +5293,7 @@ func _own_swing_sound(shot: Dictionary, own_soldier: Soldier, volume: float) -> 
 			_audio.play_file_2d(path, linear_to_db(volume))
 
 
-# A placed trap's shot: from the trap (just above it), which turns to face
+# A placed trap's shot: from the trap (its muzzle), which turns to face
 # whom it fires at; its owner doesn't move.
 func _trap_shot(bolt: Dictionary) -> Dictionary:
 	var at: Vector3 = bolt["position"]
@@ -5302,9 +5303,9 @@ func _trap_shot(bolt: Dictionary) -> Dictionary:
 	for entry: Dictionary in _remote_bolts.values():
 		var node: Node3D = entry["node"]
 		if int(entry.get("owner", -1)) != int(bolt["owner"]) or not is_instance_valid(node) \
-				or not node.has_meta("placed"):
+				or str(node.get_meta("kind", "")) != "grenade":
 			continue
-		var d := node.position.distance_to(at - Vector3.UP * 0.4)
+		var d := Vector2(node.position.x - at.x, node.position.z - at.z).length()  # (a turret's muzzle floats)
 		if d < best:
 			best = d
 			nearest = node
@@ -5333,8 +5334,14 @@ func _place_drawn_bolt(node: Node3D, bolt: Dictionary, delta: float) -> void:
 	var bent := blend > 0.0
 	if not bent:
 		blend = MUZZLE_BLEND
-	var left := maxf(0.0, 1.0 - travelled / blend)
 	var offset: Vector3 = bolt["offset"]
+	if str(node.get_meta("kind", "")) == "grenade":
+		# Thrown: back on the server's path soon, and lying just where it says
+		# (a muzzle's offset, down by the gun, sank them: bug report 339).
+		blend = GRENADE_BLEND
+		if (bolt["velocity"] as Vector3).length_squared() <= Bf2Effects.REST_SPEED2:
+			offset = Vector3.ZERO
+	var left := maxf(0.0, 1.0 - travelled / blend)
 	var velocity: Vector3 = bolt["velocity"]
 	if bent and left > 0.0:
 		velocity -= offset * (velocity.length() / blend)
@@ -5651,6 +5658,7 @@ func _setup_scene() -> void:
 
 	_pickups = Pickups.new(self, HUD_DIR)
 	_effects = Bf2Effects.new(self, EFFECTS_DIR)
+	_effects.ground_ray = func(from: Vector3, to: Vector3) -> float: return _client.raycast(from, to)
 	_audio = Bf2Audio.new(self, AUDIO_DIR)
 	_audio.apply_volumes(_settings)
 	Soldier.audio = _audio  # (its lightsaber's sounds)

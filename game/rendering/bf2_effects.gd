@@ -256,6 +256,17 @@ func dispose() -> void:
 
 # --- bolts & projectile models ----------------------------------------------
 
+# A thrown or deployed thing slower than this (m/s, squared) lies at rest.
+const REST_SPEED2 := 0.25
+const RISE_SPEED := 3.0  # m/s: a floating turret lifting off where it landed
+# Battlefront's recon droid flies: always upright, where the server has it.
+const FLYING_MODEL := "probedroid"
+
+# The world under a thing at rest (game_session's: the fraction of the way from
+# `from` to `to` it's hit at, -1 for none): laid along a slope by it.
+var ground_ray := Callable()
+
+
 # Creates a projectile node: a camera-facing textured laser beam (+ outer
 # glow, a head and a trail: style_bolt) for bolts, or Battlefront's 3D ordnance model (thermal detonator, missile,
 # mortar shell) for explosives.
@@ -281,12 +292,12 @@ func _make_projectile(look: Dictionary) -> Node3D:
 			elif kind == "grenade" and not model_name.ends_with(".gltf"):
 				mesh_root.scale = Vector3.ONE * 1.4  # (Battlefront's; an item's own is life-size)
 			pivot.add_child(mesh_root)
+			if kind == "grenade":
+				pivot.set_meta("bounds", _bounds(mesh_root, Transform3D.IDENTITY))
+				pivot.set_meta("body", mesh_root)
 			pivot.set_meta("is_model", true)
 			pivot.set_meta("kind", kind)
 			pivot.set_meta("model_name", model_name)
-			if str(look.get("archetype", "")) == "placed":
-				pivot.set_meta("placed", true)  # a mine or trap: lies upright once it lands
-				pivot.set_meta("yaw", 0.0)
 			var light_radius := float(look.get("light_radius", 0.0))
 			if light_radius > 0.0:
 				var light := OmniLight3D.new()
@@ -400,17 +411,7 @@ func place_projectile(pivot: Node3D, position: Vector3, velocity: Vector3, delta
 	var speed2 := velocity.length_squared()
 	if bool(pivot.get_meta("is_model", false)):
 		if str(pivot.get_meta("kind", "")) == "grenade":
-			# Thermal detonators and mortar shells tumble in flight, then rest.
-			if speed2 > 0.25:
-				pivot.rotate_x(7.5 * delta)
-				pivot.rotate_z(5.0 * delta)
-			elif pivot.has_meta("placed"):
-				# A mine or trap at rest: upright, turning (a trap, at whom it
-				# fires) to its yaw.
-				var shown := float(pivot.get_meta("shown_yaw", pivot.get_meta("yaw", 0.0)))
-				shown = lerp_angle(shown, float(pivot.get_meta("yaw", 0.0)), minf(1.0, 12.0 * delta))
-				pivot.set_meta("shown_yaw", shown)
-				pivot.basis = Basis(Vector3.UP, shown)
+			_place_thrown(pivot, position, speed2, delta)
 		elif speed2 > 0.001:
 			var forward := velocity.normalized()
 			var up := Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT
@@ -421,6 +422,68 @@ func place_projectile(pivot: Node3D, position: Vector3, velocity: Vector3, delta
 		var up := Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT
 		pivot.basis = Basis.looking_at(forward, up)
 	_grow_tail(pivot, position)
+
+
+# A grenade's, mine's or gadget's model (bug report 339): tumbling about its
+# middle in flight; at rest upright on the ground, its lowest point on it
+# (Battlefront's origins are often its middle), along a slope. One modelled
+# above its origin (the auto-turret, which floats) rises to its hover instead.
+func _place_thrown(pivot: Node3D, position: Vector3, speed2: float, delta: float) -> void:
+	var body := pivot.get_meta("body") as Node3D
+	var bounds: AABB = pivot.get_meta("bounds")
+	var flies := str(pivot.get_meta("model_name", "")).contains(FLYING_MODEL)
+	if speed2 > REST_SPEED2 and not flies:
+		# (The body's offset is in the pivot's space, so it turns about its middle.)
+		body.position = -bounds.get_center()
+		pivot.rotate_x(7.5 * delta)
+		pivot.rotate_z(5.0 * delta)
+		return
+	body.position = body.position.move_toward(Vector3.ZERO, RISE_SPEED * delta)
+	var shown := float(pivot.get_meta("shown_yaw", pivot.get_meta("yaw", 0.0)))
+	shown = lerp_angle(shown, float(pivot.get_meta("yaw", 0.0)), minf(1.0, 12.0 * delta))
+	pivot.set_meta("shown_yaw", shown)
+	var lift := 0.0 if flies else maxf(0.0, -bounds.position.y)
+	var up := Vector3.UP
+	if not flies and bounds.position.y <= 0.02:
+		up = _ground_normal(pivot, position, maxf(0.1, maxf(bounds.size.x, bounds.size.z) * 0.5))
+	pivot.basis = Basis(Quaternion(Vector3.UP, up)) * Basis(Vector3.UP, shown)
+	pivot.position = position + up * lift
+
+
+# The ground's up under a thing lying at `position`, `reach` m across each way
+# (asked once a spot); straight up over a ledge or with no ground to ask.
+func _ground_normal(pivot: Node3D, position: Vector3, reach: float) -> Vector3:
+	if pivot.has_meta("ground_at") and (pivot.get_meta("ground_at") as Vector3).distance_to(position) < 0.02:
+		return pivot.get_meta("ground_up")
+	var up := Vector3.UP
+	if ground_ray.is_valid():
+		var heights: Array[float] = []
+		for side: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]:
+			var from := position + side * reach + Vector3.UP * 0.4
+			var to := from + Vector3.DOWN
+			var t: float = ground_ray.call(from, to)
+			heights.append(from.y - t if t >= 0.0 else position.y)
+		up = Vector3((heights[1] - heights[0]) / (2.0 * reach), 1.0, (heights[3] - heights[2]) / (2.0 * reach)).normalized()
+		if up.y < 0.7:  # (the server rests nothing on anything steeper)
+			up = Vector3.UP
+	pivot.set_meta("ground_at", position)
+	pivot.set_meta("ground_up", up)
+	return up
+
+
+# The box around a model's meshes, in the space `xform` takes `node`'s parent's to.
+static func _bounds(node: Node3D, xform: Transform3D) -> AABB:
+	var here := xform * node.transform
+	var box := AABB()
+	var mesh := node as MeshInstance3D
+	if mesh != null and mesh.mesh != null:
+		box = here * mesh.mesh.get_aabb()
+	for child: Node in node.get_children():
+		if child is Node3D:
+			var inner := _bounds(child as Node3D, here)
+			if inner.has_volume():
+				box = box.merge(inner) if box.has_volume() else inner
+	return box
 
 
 # A bolt's trail: from its back toward where it was first placed (its gun),
