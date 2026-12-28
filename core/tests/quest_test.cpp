@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "swbfo/core/client.h"
+#include "swbfo/core/galaxy.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/items.h"
@@ -1971,6 +1972,68 @@ void test_timers_and_races() {
     CHECK(throws("[quest]\nId = a\n[step]\nKind = talk_to\nNpc = X\nTime = 5\nTimeout = 2\n"
                  "[step]\nKind = talk_to\nNpc = Y\n"));                                       // Timeout ahead of it
     std::filesystem::remove_all(dir);
+}
+
+// Every race's rings on the ground, where a speeder drives into them (bug
+// report 330: the Race of Navigation's second ring was drawn up on Mos Entha
+// starport's wall, over the landing area it was raced from): the highest
+// surface over each checkpoint, where the client draws its ring (hub_ui's
+// _update_race_gates casts down from over the racer), at most 2 m over the
+// terrain, not on a roof, a wall, a rock or a cliff's ledge; deep water a
+// speeder skims. On each planet whose terrain bake is here (none: skipped).
+// swbfo_hub_audit --races drives each leg too (a ring on ground too steep
+// to drive, a leg that can't get to its ring), and drives up to the few
+// rings Galaxies put up on something on purpose, allowed here as high as
+// they are.
+void test_race_rings_on_ground() {
+    struct Raised {
+        const char* id;
+        size_t checkpoint;  // from 1
+        double most;        // m over the terrain
+    };
+    const Raised raised[] = {
+        {"race_narmle", 8, 7.5},  // the Overlook, up its ramp
+        {"race_narmle", 9, 3.0},  // the Overlook Egress
+    };
+    const std::filesystem::path root = repo_root();
+    const GalaxyConfig galaxy = load_galaxy(root / "game" / "hubs" / "galaxy.ini");
+    int checked = 0;
+    for (const PlanetConfig& planet : galaxy.planets) {
+        const HubConfig hub = load_hub(planet.hub);
+        const std::string slug = normalize_planet(hub.planet.empty() ? planet.name : hub.planet);
+        std::vector<std::pair<std::string, const QuestStep*>> races;
+        for (const QuestDef& def : hub.quests.quests()) {
+            for (const QuestStep& step : def.steps) {
+                const std::string& on = step.planet.empty() ? def.planet : step.planet;
+                if (step.kind == QuestStepKind::race && on == slug) races.emplace_back(def.id, &step);
+            }
+        }
+        if (races.empty()) continue;
+        if (!std::filesystem::exists(planet.bake.string() + ".json")) {
+            std::printf("%s's terrain bake not present, its races skipped\n", planet.name.c_str());
+            continue;
+        }
+        const auto world = load_world(planet.bake);
+        for (const auto& [id, step] : races) {
+            for (size_t i = 0; i < step->spots.size(); ++i) {
+                const Vec3 at = step->spots[i];
+                ++checked;
+                if (world->swim_floor_at(at.x, at.z)) continue;
+                const double terrain = world->terrain().height_at(at.x, at.z);
+                const double ring = world->ground_at(at.x, at.z, terrain + 60, 0.5).height;
+                double most = 2.0;
+                for (const Raised& r : raised) {
+                    if (id == r.id && i + 1 == r.checkpoint) most = r.most;
+                }
+                if (ring - terrain > most) {
+                    std::printf("FAIL: %s checkpoint %zu at %.0f %.0f: its ring is %.1f m up, on something there\n",
+                                id.c_str(), i + 1, -at.x, at.z, ring - terrain);
+                }
+                CHECK(ring - terrain <= most);
+            }
+        }
+    }
+    std::printf("%d race checkpoints checked\n", checked);
 }
 
 // A timed step whose own Ambush brought its foes: out of time, the quest
@@ -5283,6 +5346,7 @@ int main() {
     test_server_each_place();
     test_each_place_steps_have_places();
     test_timers_and_races();
+    test_race_rings_on_ground();
     test_timeouts_spring_again();
     test_server_timers();
     test_apply_steps();

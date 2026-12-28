@@ -30,8 +30,9 @@
 // --quests checks, instead, what the planet's quests and spawns place out
 // in the country (the Legacy's "still to check in game"): each use step's
 // objects, each go_to step's spot, each camp and lair, and each race's
-// checkpoints and the legs between them (see check_race); --races, only
-// the races. Each must stand on
+// checkpoints and the legs between them (see check_race: each ring on open
+// ground a speeder drives into, and each leg driven to its ring); --races,
+// only the races. Each must stand on
 // walkable ground (a floor, if it has a height; not deep water) and be
 // walked to from somewhere about 40 m round it, so nothing waits inside rock,
 // a solid model, up a cliff or under a lake. Reported: WATER, NO GROUND
@@ -53,6 +54,12 @@
 //
 // --fit-race <quest id> prints, instead, a race's checkpoints moved (the
 // nearest spot within 45 m) where the way from the one before gets to them.
+//
+// --tops <x0> <z0> <x1> <z1> draws, instead, the highest surface over each
+// meter of that Galaxies box (where a race's ring is drawn), north at the
+// top: '.' the ground, a digit d (walkable) or a letter a to i (not) that
+// surface d m over the terrain, '+' or '#' 10 m or more, ',' ground too
+// steep to walk, '~' deep water.
 //
 // --shuttleports checks, instead, that a shuttle doesn't set players down
 // shut in at a town's own shuttleport (see audit_shuttleports).
@@ -107,6 +114,7 @@ int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
+                 "                       [--fit-race <quest id>] [--tops <x0> <z0> <x1> <z1>]\n"
                  "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports]\n"
                  "                       [--swim [--water-cost <c>] [--most <n>]]\n";
     return 2;
@@ -126,6 +134,13 @@ core::Vec3 on_ground(const core::World& world, core::Vec3 p) {
     const core::World::Ground g = world.ground_at(p.x, p.z, reach, 0.5);
     p.y = g.on_floor ? g.height : world.terrain().height_at(p.x, p.z);
     return p;
+}
+
+// What a race checkpoint's ring is drawn on (hub_ui's _update_race_gates
+// casts down from 60 m over the racer): the highest surface over its middle,
+// a roof or a wall's top if one's there.
+core::World::Ground ring_floor(const core::World& world, double x, double z) {
+    return world.ground_at(x, z, world.terrain().height_at(x, z) + 60, 0.5);
 }
 
 // A terminal's floor, as the hub snaps it (Hub's snap_floor): one set against
@@ -655,6 +670,8 @@ int main(int argc, char** argv) {
     std::optional<std::pair<core::Vec3, core::Vec3>> route;
     double layer_box[5] = {};
     bool layers = false;
+    double tops_box[4] = {};
+    bool tops = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--galaxy" && i + 1 < argc) {
@@ -681,6 +698,9 @@ int main(int argc, char** argv) {
         } else if (arg == "--layers" && i + 5 < argc) {
             layers = true;
             for (double& d : layer_box) d = std::atof(argv[++i]);
+        } else if (arg == "--tops" && i + 4 < argc) {
+            tops = true;
+            for (double& d : tops_box) d = std::atof(argv[++i]);
         } else if (arg == "--quests") {
             quests = true;
         } else if (arg == "--fit-race" && i + 1 < argc) {
@@ -1156,41 +1176,73 @@ int main(int argc, char** argv) {
                 }
                 continue;
             }
+            // A race checkpoint's ring (drawn on the highest surface over its
+            // middle: ring_floor) and whether a speeder drives into it: over
+            // deep water (it skims), or on a walkable surface, not a roof, a
+            // wall's top or a rock's (bug report 330: the Race of Navigation's
+            // second ring stood on Mos Entha starport's wall); and whether a
+            // way on foot (a speeder climbs no steeper) ends in it: within
+            // half its radius, at its height (not at the foot of a wall it's on).
+            struct Ring {
+                core::Vec3 at;
+                bool wet = false, open = false;
+            };
+            const auto race_ring = [&](core::Vec3 p) {
+                const core::Vec3 g = on_ground(*world, {p.x, 0.0, p.z});
+                if (world->swim_floor_at(g.x, g.z)) return Ring{g, true, true};
+                const core::Vec3 at{p.x, ring_floor(*world, p.x, p.z).height, p.z};
+                return Ring{at, false, grid.walkable(at)};
+            };
+            const auto leg_ends_in = [&](const std::vector<core::Vec3>& path, const Ring& ring, double radius) {
+                if (path.empty()) return false;
+                const core::Vec3 end = path.back();
+                return std::hypot(end.x - ring.at.x, end.z - ring.at.z) <= radius * 0.5 &&
+                       (ring.wet || std::abs(end.y - ring.at.y) <= 2.5);
+            };
             if (!fit_race.empty()) {
                 // A race's checkpoints moved where its legs can be driven:
-                // from the first, each in turn kept if the way from where the
-                // last leg ended gets within half its radius, else the nearest
-                // spot (rings 3 to 45 m out) it gets to, printed as Position lines.
+                // from the first, each in turn kept if its ring is open and
+                // the way from where the last leg ended gets into it, else
+                // the nearest spot (rings 3 to 45 m out) that does, printed
+                // as Position lines.
                 const core::QuestDef* def = hub.quests.find(fit_race);
                 if (def == nullptr) continue;
                 for (const core::QuestStep& step : def->steps) {
                     if (step.kind != core::QuestStepKind::race || step.spots.empty()) continue;
                     std::cout << "; " << step.text << "\n";
                     core::Vec3 reached{};  // where the last reaching way ended
-                    const auto reaches = [&](core::Vec3 a, core::Vec3 b) {
-                        const std::vector<core::Vec3> path = grid.find_path(a, b);
-                        if (path.empty() || std::hypot(path.back().x - b.x, path.back().z - b.z) > step.radius * 0.5) {
-                            return false;
-                        }
+                    double reached_by = 0, driven = 0;  // its length; all the legs'
+                    const auto reaches = [&](core::Vec3 a, const Ring& b) {
+                        if (!b.open) return false;
+                        const std::vector<core::Vec3> path = grid.find_path(a, b.at);
+                        if (!leg_ends_in(path, b, step.radius)) return false;
                         reached = path.back();
+                        reached_by = 0;
+                        core::Vec3 from = a;
+                        for (const core::Vec3& c : path) {
+                            reached_by += std::hypot(c.x - from.x, c.z - from.z);
+                            from = c;
+                        }
                         return true;
                     };
-                    core::Vec3 last = on_ground(*world, {step.spots[0].x, 0.0, step.spots[0].z});
+                    core::Vec3 last = race_ring(step.spots[0]).at;
                     const core::Vec3 first = last;
                     std::cout << std::format("Position = {:.0f} {:.0f}\n", -last.x, last.z);
                     for (size_t i = 1; i < step.spots.size(); ++i) {
-                        const core::Vec3 want = on_ground(*world, {step.spots[i].x, 0.0, step.spots[i].z});
+                        const Ring ring = race_ring(step.spots[i]);
+                        const core::Vec3 want = ring.at;
                         const bool closing = i + 1 == step.spots.size() &&
                                              std::hypot(want.x - first.x, want.z - first.z) < 1;
                         std::optional<core::Vec3> got;
-                        if (reaches(last, want)) got = want;
+                        if (reaches(last, ring)) got = want;
                         for (double r = 3; !got && !closing && r <= 45; r += 3) {
                             for (int k = 0; k < 16 && !got; ++k) {
+                                // (On whole meters, as the Position line has it: by
+                                // a cliff's edge a fraction can be the slope.)
                                 const double a = k * std::numbers::pi / 8;
-                                const core::Vec3 c = on_ground(*world, {want.x + std::cos(a) * r, 0.0,
-                                                                        want.z + std::sin(a) * r});
-                                if (grid.walkable(c) && reaches(last, c)) got = c;
-                                if (got) reached = *got;
+                                const Ring c = race_ring({std::round(want.x + std::cos(a) * r), 0.0,
+                                                          std::round(want.z + std::sin(a) * r)});
+                                if (reaches(last, c)) got = c.at;
                             }
                         }
                         if (!got) {
@@ -1201,11 +1253,41 @@ int main(int argc, char** argv) {
                             continue;
                         }
                         const double moved = std::hypot(got->x - want.x, got->z - want.z);
-                        std::cout << std::format("Position = {:.0f} {:.0f}{}\n", -got->x, got->z,
-                                                 moved > 0.5 ? std::format("  ; moved {:.0f} m", moved) : "");
+                        driven += reached_by;
+                        std::cout << std::format("Position = {:.0f} {:.0f}  ; {:.0f} m driven{}\n", -got->x, got->z,
+                                                 reached_by,
+                                                 moved > 0.5 ? std::format(", moved {:.0f} m", moved) : "");
                         last = reached;
                     }
+                    // (A speeder bike's top speed is 26 m/s: Legacy races give
+                    // about twice the time that takes, round the turns.)
+                    std::cout << std::format("; {:.0f} m driven: {:.0f} s at a speeder bike's 26 m/s; Time = {}\n",
+                                             driven, driven / 26, step.time);
                 }
+                continue;
+            }
+            if (tops) {
+                const double x0 = std::min(tops_box[0], tops_box[2]), x1 = std::max(tops_box[0], tops_box[2]);
+                const double z0 = std::min(tops_box[1], tops_box[3]), z1 = std::max(tops_box[1], tops_box[3]);
+                for (double gz = z1; gz >= z0; gz -= 1) {
+                    std::string line;
+                    for (double gx = x0; gx <= x1; gx += 1) {
+                        const double x = -gx, z = gz;
+                        const double terrain = world->terrain().height_at(x, z);
+                        if (world->swim_floor_at(x, z)) {
+                            line += '~';
+                            continue;
+                        }
+                        const double top = ring_floor(*world, x, z).height;
+                        const bool walk = grid.walkable({x, top, z});
+                        const int up = int(std::lround(std::max(0.0, top - terrain)));
+                        line += up == 0   ? (walk ? '.' : ',')
+                                : up < 10 ? char((walk ? '0' : 'a' - 1) + up)
+                                          : (walk ? '+' : '#');
+                    }
+                    std::cout << std::format("{:6.0f} {}\n", gz, line);
+                }
+                std::cout << std::format("(columns {:.0f} to {:.0f}, west at the left)\n", x0, x1);
                 continue;
             }
             if (layers) {
@@ -1537,56 +1619,53 @@ int main(int argc, char** argv) {
                          at, feet, target, has_height, used, spot_reach});
                 };
                 // A race (raced on a speeder, which hovers over water): each
-                // checkpoint on walkable ground or water, and a way on foot
-                // from each to the next (a speeder climbs no steeper; deep
-                // water a soldier swims, a speeder skims).
+                // checkpoint's ring open to a speeder (race_ring: on walkable
+                // ground or water, not up on a roof, a wall or a rock), and a
+                // way on foot from each to the next that ends in its ring (a
+                // speeder climbs no steeper; deep water a soldier swims, a
+                // speeder skims), or on a rim over it, to drive off.
                 const auto check_race = [&](const std::string& where, const core::QuestStep& step) {
-                    const auto open = [&](core::Vec3 p) {
-                        const core::Vec3 g = on_ground(*world, {p.x, 0.0, p.z});
-                        return world->swim_floor_at(g.x, g.z).has_value() || grid.walkable(g);
-                    };
-                    core::Vec3 racer = on_ground(*world, {step.spots[0].x, 0.0, step.spots[0].z});
+                    core::Vec3 racer = race_ring(step.spots[0]).at;
                     for (size_t i = 0; i < step.spots.size(); ++i) {
                         ++checked;
-                        const core::Vec3 at = step.spots[i];
-                        if (!open(at)) {
-                            bool near = false;
-                            for (int k = 0; k < 16 && !near; ++k) {
-                                const double a = k * std::numbers::pi / 8;
-                                near = open({at.x + std::cos(a) * step.radius * 0.5, 0.0,
-                                             at.z + std::sin(a) * step.radius * 0.5});
-                            }
-                            if (!near) {
-                                ++unreachable;
-                                std::cout << std::format("  NO GROUND {} checkpoint {} at {:.0f} {:.0f}\n", where,
-                                                         i + 1, -at.x, at.z);
-                            }
+                        const Ring ring = race_ring(step.spots[i]);
+                        if (!ring.open) {
+                            ++unreachable;
+                            const double up = ring.at.y - world->terrain().height_at(ring.at.x, ring.at.z);
+                            std::cout << std::format(
+                                "  UNDRIVABLE {} checkpoint {} at {:.0f} {:.0f}: its ring is {}\n", where, i + 1,
+                                -ring.at.x, ring.at.z,
+                                up > 2.0 ? std::format("{:.0f} m up, on something not driven on (a roof, a wall, a rock)", up)
+                                         : std::string("on ground too steep to drive"));
                         }
                         if (i + 1 >= step.spots.size()) continue;
                         // The leg: from where the racer is (the last leg's end,
-                        // within its checkpoint's radius) to the next.
-                        const core::Vec3 next = step.spots[i + 1];
-                        const core::Vec3 to = on_ground(*world, {next.x, 0.0, next.z});
+                        // in its ring) to the next ring.
+                        const Ring next = race_ring(step.spots[i + 1]);
+                        const core::Vec3 to = next.at;
                         const std::vector<core::Vec3> path = grid.find_path(racer, to);
-                        const double short_by =
-                            path.empty() ? std::hypot(to.x - racer.x, to.z - racer.z)
-                                         : std::hypot(path.back().x - to.x, path.back().z - to.z);
                         const core::Vec3 end = path.empty() ? racer : path.back();
+                        const double short_by = std::hypot(end.x - to.x, end.z - to.z);
                         // Ending on a rim over the checkpoint: a speeder drives off
                         // and falls (hovering vehicles take no fall damage).
                         const double drop = end.y - to.y;
-                        if (short_by > step.radius && drop > 5 && short_by < 2 * drop + 20) {
+                        if (leg_ends_in(path, next, step.radius)) {
+                            racer = end;
+                        } else if (short_by > step.radius * 0.5 && drop > 5 && short_by < 2 * drop + 20) {
                             std::cout << std::format("  (drop) {} leg {}-{}: {:.0f} m down off the rim at {:.0f} {:.0f}\n",
                                                      where, i + 1, i + 2, drop, -end.x, end.z);
                             racer = to;
-                        } else if (short_by > step.radius) {
-                            ++unreachable;
-                            std::cout << std::format("  BLOCKED {} leg {}-{}: the way ends {:.0f} m short, at {:.0f} {:.0f} ({:.0f} m {})\n",
-                                                     where, i + 1, i + 2, short_by, -end.x, end.z, std::abs(drop),
-                                                     drop >= 0 ? "above" : "below");
-                            racer = to;
                         } else {
-                            racer = end;
+                            if (next.open) {  // (else said: undrivable)
+                                ++unreachable;
+                                std::cout << std::format(
+                                    "  BLOCKED {} leg {}-{}: the way ends {:.0f} m off its ring, at {:.0f} {:.0f} ({:.0f} m {})\n",
+                                    where, i + 1, i + 2, short_by, -end.x, end.z, std::abs(drop),
+                                    drop >= 0 ? "above" : "below");
+                            }
+                            // (Near an undrivable ring, on from where the way
+                            // got to: not from up on the wall or slope it's on.)
+                            racer = short_by <= step.radius ? end : to;
                         }
                     }
                 };
