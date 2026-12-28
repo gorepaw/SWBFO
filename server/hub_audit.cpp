@@ -670,7 +670,7 @@ int audit_swim(const core::World& world, const core::HubConfig& hub, const std::
 //   NO WAY OUT: a way in players drop into but can't climb back out of (the
 //     sand splitters' cave's mouth: a 2 m drop off the hill in front of it);
 //   ROOM NOT WALKED TO: a room no way reaches from its ways in (nor from
-//     the rooms that are);
+//     the rooms that are), but for those shut on purpose (locked_room);
 //   TERRAIN IN ROOM: the terrain, not taken away, standing 0.3 to 2.2 m over
 //     a room's floor (a false floor, a ceiling at head height);
 //   SHOT THROUGH ROCK: a shot between a room deep under the terrain and
@@ -686,6 +686,13 @@ int audit_swim(const core::World& world, const core::HubConfig& hub, const std::
 //     with no Height, also half or more of 8 spots round it its members may
 //     stand on (a place to go to: all of them, and its middle);
 //   SPOT NOT WALKED TO: one in a room that no way from its ways in reaches.
+// Walked as a player's body: no wall margin, and, between rooms and to
+// spots, also up slopes as steep as a player walks (no bot's slope margin). NO WAY OUT passes a way in whose
+// sill the ground in front stands no more than a jump over (sill_jump),
+// walked on from there out. Then each instance (galaxy.ini's [instance]s,
+// or the one --planet names by id or name): only what its hub places (its
+// foes, its panels), walked to from where its players arrive as well as
+// from the ways in; the buildings' own faults are told on their planet's.
 
 constexpr double cave_depth = 3.0;  // m of terrain over a room's floor
 // Surfaces a search between its ways in, rooms and spots looks at: a big
@@ -693,6 +700,12 @@ constexpr double cave_depth = 3.0;  // m of terrain over a room's floor
 constexpr size_t cave_search_most = 250'000;
 // The highest sill a player jumps up onto (MoveParams' jump reaches 1.78 m).
 constexpr double sill_jump = 1.5;  // m
+
+// Rooms shut on purpose, not reported as not walked to: Jabba's jail cells
+// and his rancor's pit (players fall in through the trapdoor; nobody walks in).
+bool locked_room(std::string_view building, std::string_view cell) {
+    return building == "shared_palace_tatooine_jabba" && (cell.starts_with("jail") || cell == "rancorpit");
+}
 
 // A tiny JSON reader, for a building's sidecar (its cells and portals).
 struct Json {
@@ -909,7 +922,8 @@ struct CaveSpot {
 };
 
 int audit_caves(const core::World& world, const core::HubConfig& hub, const std::filesystem::path& bake,
-                const core::NavGrid& grid, const std::string& slug) {
+                const core::NavGrid& grid, const std::string& slug, const std::vector<core::Vec3>* arrivals,
+                const core::NavGrid* steep = nullptr) {
     int problems = 0;
     // What the hub places out in the country: its quests' objects and places
     // on this planet, its camps, lairs and boss fights.
@@ -1066,7 +1080,10 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
         ++buildings;
         const std::string name = std::filesystem::path(template_name).stem().string();
         std::vector<std::string> faults;
-        const auto fault = [&](int& kind, const std::string& text) {
+        // (An instance's: only what its hub places, the building's own
+        // faults told on its planet's.)
+        const auto fault = [&](int& kind, const std::string& text, bool spot = false) {
+            if (arrivals && !spot) return;
             ++kind, ++problems;
             faults.push_back(text);
         };
@@ -1083,10 +1100,16 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
             }
             return out;
         };
-        const auto walks = [&](core::Vec3 from, core::Vec3 to) {
-            const std::vector<core::Vec3> path = grid.find_path(from, to, cave_search_most);
+        const auto walks_on = [&](const core::NavGrid& on, core::Vec3 from, core::Vec3 to) {
+            const std::vector<core::Vec3> path = on.find_path(from, to, cave_search_most);
             return !path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) <= 1.5 &&
                    std::abs(path.back().y - to.y) <= 2.0;
+        };
+        // (Else up slopes as steep as a player walks, no bot's margin: the
+        // Rancher's house's back bedroom's sill is a 52-degree bevel 0.37 m
+        // high.)
+        const auto walks = [&](core::Vec3 from, core::Vec3 to) {
+            return walks_on(grid, from, to) || (steep && walks_on(*steep, from, to));
         };
         // 1. Its ways in: from the open ground 12 m out to just inside.
         std::vector<core::Vec3> inside_points;
@@ -1141,11 +1164,12 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                 // And back out to the open ground (anywhere 3 m or more out
                 // from its mouth, on the terrain's side of it).
                 const std::vector<core::Vec3> out_way = grid.find_path(inside, outside, cave_search_most);
-                if (!out_way.empty()) {
+                {
                     // Out, or to its sill with the ground in front no more
                     // than a jump over it (a step up out of a bunker's door),
-                    // or under it (a drop).
-                    const core::Vec3 last = out_way.back();
+                    // or under it (a drop). (No way found at all: from just
+                    // inside, where it starts.)
+                    const core::Vec3 last = out_way.empty() ? inside : out_way.back();
                     const double front_x = middle.x + normal.x * 3, front_z = middle.z + normal.z * 3;
                     const double front =
                         world.ground_at(front_x, front_z, std::max(world.terrain().height_at(front_x, front_z), bottom) + 1.8, 0.5)
@@ -1154,6 +1178,16 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                            ((last.x - middle.x) * normal.x + (last.z - middle.z) * normal.z >= 3.0 &&
                             last.y >= world.terrain().height_at(last.x, last.z) - 0.6) ||
                            (std::hypot(last.x - middle.x, last.z - middle.z) <= 2.5 && front - last.y <= sill_jump);
+                    // Or from its sill: the ground in front no more than a
+                    // jump over it, and walked on from there out (a way
+                    // that wandered off inside instead: the Naboo pirate
+                    // bunker's door, 0.6 m under the ground in front).
+                    if (!back && front - inside.y <= sill_jump) {
+                        const core::Vec3 front_at{front_x, front, front_z};
+                        const std::vector<core::Vec3> on = grid.find_path(front_at, outside, cave_search_most);
+                        back = !on.empty() && std::hypot(on.back().x - outside.x, on.back().z - outside.z) <= 1.5 &&
+                               std::abs(on.back().y - outside.y) <= 2.0;
+                    }
                 }
                 break;
             }
@@ -1190,6 +1224,13 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
         }
         // 2. Its rooms, from its ways in and from each other.
         std::vector<core::Vec3> reached = inside_points;
+        if (arrivals) {  // (an instance's players arrive inside)
+            for (const core::Vec3& a : *arrivals) {
+                if (a.x < lo_x - 3 || a.x > hi_x + 3 || a.z < lo_z - 3 || a.z > hi_z + 3) continue;
+                const core::World::Ground g = world.ground_at(a.x, a.z, a.y + 0.5, 0.5);
+                reached.push_back({a.x, g.height, a.z});
+            }
+        }
         int room_count = 0;
         for (size_t c = 1; c < rooms.size(); ++c) {
             Room& r = rooms[c];
@@ -1222,7 +1263,9 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                         near.push_back({std::hypot(w.x - target.x, w.z - target.z) + 2 * std::abs(w.y - target.y), w});
                     }
                     std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-                    for (size_t k = 0; k < near.size() && k < 3 && !r.reached; ++k) r.reached = walks(near[k].second, target);
+                    // (The nearest few: the nearest may be a lift's level, which no way
+                    // leaves on foot: the association halls' dining rooms.)
+                    for (size_t k = 0; k < near.size() && k < 6 && !r.reached; ++k) r.reached = walks(near[k].second, target);
                     if (r.reached) {
                         // (A lift's every floor; else the spot walked to.)
                         if (r.levels.empty()) {
@@ -1239,6 +1282,7 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
         for (size_t c = 1; c < rooms.size(); ++c) {
             const Room& r = rooms[c];
             if (r.area <= 0 || r.reached || model.entrances.empty()) continue;
+            if (c < model.cell_names.size() && locked_room(name, model.cell_names[c])) continue;
             fault(unwalked, std::format("ROOM NOT WALKED TO: {} ({:.0f} m2) at {:.0f} {:.0f} (floor {:.1f})",
                                         c < model.cell_names.size() ? model.cell_names[c] : std::to_string(c), r.area,
                                         -r.at.x, r.at.z, r.at.y));
@@ -1287,9 +1331,19 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                 }
                 if (by_a_way_in) continue;
                 if (leak_count++ == 0) {
-                    leak_example = std::format("{} at {:.0f} {:.0f} (eye {:.1f}) and {:.0f} {:.0f} (eye {:.1f})",
+                    // Where it comes up out of the ground (through a cut in
+                    // the terrain, or not: a hole in the rock's collision).
+                    std::string out = "";
+                    for (int i = 1; i <= 240; ++i) {
+                        const core::Vec3 p = eye + (other - eye) * (i / 240.0);
+                        if (p.y < world.terrain().height_at(p.x, p.z)) continue;
+                        out = std::format(", out of the ground at {:.1f} {:.1f} {:.1f}{}", -p.x, p.z, p.y,
+                                          world.terrain().cut_at(p.x, p.z) ? " through a cut" : "");
+                        break;
+                    }
+                    leak_example = std::format("{} at {:.0f} {:.0f} (eye {:.1f}) and {:.0f} {:.0f} (eye {:.1f}){}",
                                                c < model.cell_names.size() ? model.cell_names[c] : std::to_string(c),
-                                               -eye.x, eye.z, eye.y, -other.x, other.z, other.y);
+                                               -eye.x, eye.z, eye.y, -other.x, other.z, other.y, out);
                 }
             }
         }
@@ -1332,7 +1386,8 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
             if (spot.reach > 0 ? rock_spots + round == 9 : rock_spots > 0 || round >= 4) {
                 fault(in_rock, std::format("IN ITS ROCK: {} at {:.0f} {:.0f} stands at {:.1f}{}{}", spot.what, -spot.at.x,
                                            spot.at.z, at.y, rock_spots > 0 ? ", under its outside, on none of its rooms' floors" : "",
-                                           round > 0 ? std::format(" ({} of 8 spots round it in its rock)", round) : ""));
+                                           round > 0 ? std::format(" ({} of 8 spots round it in its rock)", round) : ""),
+                      true);
                 continue;
             }
             // In one of its rooms: walked to from its ways in or rooms.
@@ -1343,10 +1398,11 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
             for (const core::Vec3& w : reached) near.push_back({std::hypot(w.x - at.x, w.z - at.z) + 2 * std::abs(w.y - at.y), w});
             std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
             bool walked = false;
-            for (size_t k = 0; k < near.size() && k < 3 && !walked; ++k) walked = walks(near[k].second, at);
+            for (size_t k = 0; k < near.size() && k < 6 && !walked; ++k) walked = walks(near[k].second, at);
             if (!walked) {
-                fault(spots_unwalked, std::format("SPOT NOT WALKED TO: {} at {:.0f} {:.0f} (floor {:.1f})", spot.what,
-                                                  -spot.at.x, spot.at.z, at.y));
+                fault(spots_unwalked,
+                      std::format("SPOT NOT WALKED TO: {} at {:.0f} {:.0f} (floor {:.1f})", spot.what, -spot.at.x, spot.at.z, at.y),
+                      true);
             }
         }
         if (!faults.empty()) {
@@ -1626,8 +1682,12 @@ int main(int argc, char** argv) {
             settings.clearance = clearance;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
             if (caves) {
+                core::NavGrid::Settings steep_settings = settings;
+                steep_settings.slope_margin = 0;
+                const core::NavGrid steep(*world, field, core::MoveParams{}, steep_settings);
                 unreachable += audit_caves(*world, hub, planet.bake, grid,
-                                           core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet));
+                                           core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet), nullptr,
+                                           &steep);
                 continue;
             }
             if (battle_posts) {
@@ -2580,6 +2640,43 @@ int main(int argc, char** argv) {
                 if (p.route.empty()) check(p.name, p.position, 0);
             }
             for (const auto& t : hub.mission_terminals) check(t.name, t.position, t.radius + 1.5);
+        }
+        // --caves, the instances too (galaxy.ini's [instance]s: the heroics'
+        // temples and forts, the corvette): what each one's hub places in
+        // them (its foes, its way out's panels), walked to from where its
+        // players arrive. (Not with --planet, but one naming the instance,
+        // by id or name.)
+        if (caves) {
+            for (const core::InstanceConfig& instance : galaxy.instances) {
+                if (!only.empty() && !same_name(only, instance.id) && !same_name(only, instance.name)) continue;
+                const core::HubConfig hub = core::load_hub(instance.hub);
+                const auto world = core::load_world(instance.bake);
+                std::cout << std::format("Instance {} ({}):\n", instance.id, hub.name);
+                std::vector<core::Vec3> arrivals;
+                if (instance.arrival) arrivals.push_back(*instance.arrival);
+                if (hub.spawn) arrivals.push_back(*hub.spawn);
+                core::HubConfig placed = hub;
+                if (placed.spawns) {  // (its panels: switches, consoles, containers, its way out)
+                    for (const core::MapGate& gate : hub.gates) {
+                        if (!gate.has_panel || std::isnan(gate.panel.y)) continue;
+                        core::EncounterConfig panel;
+                        panel.name = "panel " + gate.name;
+                        panel.center = gate.panel;
+                        panel.has_height = true;
+                        placed.spawns->encounters.push_back(panel);
+                    }
+                }
+                core::Battlefield field;
+                field.name = hub.name + " audit";
+                core::NavGrid::Settings settings;
+                settings.max_expansions = 2'000'000;
+                settings.clearance = clearance;
+                const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
+                core::NavGrid::Settings steep_settings = settings;
+                steep_settings.slope_margin = 0;
+                const core::NavGrid steep(*world, field, core::MoveParams{}, steep_settings);
+                unreachable += audit_caves(*world, placed, instance.bake, grid, "", &arrivals, &steep);
+            }
         }
     } catch (const std::exception& e) {
         std::cerr << "swbfo_hub_audit: " << e.what() << '\n';
