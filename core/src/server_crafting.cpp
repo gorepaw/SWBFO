@@ -456,8 +456,9 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
             notify(client.entity, "Nothing salvaged" + kept + ".");
             return;
         }
-        notify(client.entity, std::format("Salvaged {} item{} -> {}{}{}", haul.salvaged, haul.salvaged == 1 ? "" : "s", summary,
-                                          kept, haul.floored ? " (your own craft or a vendor's: little experience)" : ""));
+        // (No note when the experience was floored, the owner's report 327:
+        // "that line in the messages in the left rail is unnecessary".)
+        notify(client.entity, std::format("Salvaged {} item{} -> {}{}", haul.salvaged, haul.salvaged == 1 ? "" : "s", summary, kept));
         show_action(client, "salvage", 0, client.state.position);
     }
 }
@@ -575,8 +576,7 @@ bool GameServer::salvage_owned_item(Client& client, uint64_t item_id, SalvageHau
             for (const std::string& m : recovered) {
                 if (const ItemDef* md = config_.catalog->find(m)) summary += ", and " + md->display_name;
             }
-            notify(client.entity, std::format("Salvaged {} -> {}{}", def->display_name, summary,
-                                              floored ? " (your own craft or a vendor's: little experience)" : ""));
+            notify(client.entity, std::format("Salvaged {} -> {}", def->display_name, summary));
             show_action(client, "salvage", 0, client.state.position);
         }
         salvage_treasure(client);

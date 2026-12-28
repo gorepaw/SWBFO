@@ -1493,7 +1493,8 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(full > 0);
     CHECK(salvage_xp(own.id) == xp_floor(full));
     CHECK(salvage_xp(bought.id) == xp_floor(full));
-    CHECK(client.player_status().notice.find("little experience") != std::string::npos);
+    // The notice doesn't say so (report 327: an unneeded line in the left rail).
+    CHECK(client.player_status().notice.find("little experience") == std::string::npos);
 
     const auto flat_distance = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
     // Droids' remains are Salvaging's (by their template); people's are no one's.
