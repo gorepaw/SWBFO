@@ -2914,8 +2914,9 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
     CHECK(doctor_xp() == xp_start);
     const double full_l = server.health_of(el);
-    server.npc_melee(brute, el, 200, DamageType::ballistic);
-    server.npc_melee(brute, er, 200, DamageType::ballistic);
+    // 300: the base deflector (130 since 67f1307c) takes most of a 200 hit.
+    server.npc_melee(brute, el, 300, DamageType::ballistic);
+    server.npc_melee(brute, er, 300, DamageType::ballistic);
     run(0.5);
     const double hurt_l = server.health_of(el), hurt_r = server.health_of(er);
     CHECK(hurt_l < 350 && hurt_r < 350);
@@ -2926,9 +2927,9 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     // Each heal 8 u a full health bar given back of what the brute took (4
     // until request 335, 2026-12-28), at the Doctor's own 90, whatever the healed one's level (1), with no gap
     // (docs/XP_BALANCE.md 4.5; the owner, 2026-12-25, after admin report 288):
-    // something for each, never more than the 200.
+    // something for each, never more than the 300.
     std::printf("open-world dart: +%lld Doctor XP\n", (long long)(doctor_xp() - xp_start));
-    const int64_t most_each = std::llround(use_doctor_heal_bar_units * 200 / full_l * double(level_unit_xp(90)));
+    const int64_t most_each = std::llround(use_doctor_heal_bar_units * 300 / full_l * double(level_unit_xp(90)));
     CHECK(doctor_xp() >= xp_start + 2 * level_unit_xp(90) / 10 && doctor_xp() <= xp_start + 2 * (most_each + 1));
     const SpecialistState* ls = server.specialist_state(el);
     CHECK(ls && std::any_of(ls->effects.begin(), ls->effects.end(), [](const TimedEffect& e) { return e.id == "doc_lingering_bacta"; }));
@@ -2942,7 +2943,7 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(server.alive(el) && server.health_of(el) > 100);
     run(7.0);
     // The foe: hurt, then fallen, neither healed nor brought back (and no experience for trying).
-    server.npc_melee(0, ef, 200, DamageType::ballistic);
+    server.npc_melee(0, ef, 300, DamageType::ballistic);
     run(0.5);
     const double hurt_f = server.health_of(ef);
     const int64_t xp_before_foe = doctor_xp();
