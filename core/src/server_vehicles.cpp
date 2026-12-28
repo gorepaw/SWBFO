@@ -456,6 +456,7 @@ void GameServer::update_vehicles(double dt) {
         v.state.yaw = float(spawn.yaw);
         v.state.vehicle = int8_t(wanted);
         v.state.grounded = true;
+        if (!field.is_space()) set_landed(v.state, world_, cls);  // (lying as the ground does: bug report 323)
         reset_loadout(v.state, cls.loadout, CharacterStats{});
         v.gunners.assign(cls.seats.size(), 0);
         v.gunner_combat.assign(cls.seats.size(), CombatState{});
@@ -560,6 +561,7 @@ void GameServer::update_city_vehicles(double dt) {
         v.state.yaw = float(spawn.yaw);
         v.state.vehicle = int8_t(wanted);
         v.state.grounded = true;
+        set_landed(v.state, world_, cls);  // (on a deck: level; bug report 323)
         reset_loadout(v.state, cls.loadout, CharacterStats{});
         v.gunners.assign(cls.seats.size(), 0);
         v.gunner_combat.assign(cls.seats.size(), CombatState{});
@@ -729,7 +731,10 @@ void GameServer::use_vehicle(Client& client) {
         }
         if (seat < 0 || (aboard && !ours)) continue;
         const double reach = cls.kind == VehicleKind::flyer ? enter_reach + 1.5 : enter_reach;
-        const double d = distance_to_vehicle(chest, v.state.position, v.state.yaw, cls);
+        // (A flyer landed on a slope: its box tilted as it lies.)
+        const bool lying = cls.kind == VehicleKind::flyer && v.state.grounded;
+        const double d = distance_to_vehicle(chest, v.state.position, v.state.yaw, cls, lying ? v.state.pitch : 0.0,
+                                             lying ? v.state.roll : 0.0);
         if (d <= reach && d < best_distance) {
             best_distance = d;
             best = &v;

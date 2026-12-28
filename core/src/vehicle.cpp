@@ -536,9 +536,131 @@ std::vector<VehicleClass> load_vehicle_classes(const std::filesystem::path& dir)
     return out;
 }
 
+namespace {
+
+// The ground under a landing point at (x, z) of a flyer whose middle is
+// over `under` (ground_at's, at (cx, cz)): the terrain's height there over
+// the terrain, else the plane of the floor (or water) under its middle.
+double landing_ground(const World& world, const World::Ground& under, double cx, double cz, double x, double z) {
+    if (!under.on_floor && !under.water && !world.terrain().cut_at(x, z)) {
+        return world.terrain().height_at(x, z);
+    }
+    const Vec3 n = under.normal;
+    if (n.y < 0.2) return under.height;
+    return under.height - (n.x * (x - cx) + n.z * (z - cz)) / n.y;
+}
+
+// Ground rising or falling away more steeply than this from under a
+// flyer's middle to a landing point is a wall or a drop, not ground it lies
+// on: parked with its tail to a mesa's face (or over its edge), it sits on
+// the ground under its middle, as before, and isn't stood up the face.
+constexpr double landing_wall = 40 * std::numbers::pi / 180;
+
+// Its landing points (landed_contacts) lying at `pitch` and `roll` there:
+// how far each is under its origin, and the ground under it.
+struct Contacts {
+    std::array<double, 5> below{}, ground{};
+};
+Contacts contacts_at(const World& world, const VehicleClass& vehicle, const World::Ground& under, Vec3 position,
+                     double yaw, double pitch, double roll) {
+    Contacts out;
+    const std::array<Vec3, 5> locals = landed_contacts(vehicle);
+    std::array<Vec3, 5> at;
+    for (size_t k = 0; k < 5; ++k) {
+        at[k] = vehicle_to_world(position, yaw, pitch, roll, locals[k]);
+        out.below[k] = position.y - at[k].y;
+        out.ground[k] = landing_ground(world, under, position.x, position.z, at[k].x, at[k].z);
+    }
+    // (From the ground under its origin, where it was set down.)
+    const double middle = landing_ground(world, under, position.x, position.z, position.x, position.z);
+    const double steep = std::tan(landing_wall);
+    for (size_t k = 0; k < 5; ++k) {
+        const double run = std::hypot(at[k].x - position.x, at[k].z - position.z);
+        if (std::abs(out.ground[k] - middle) > steep * run + 0.05) out.ground[k] = middle;
+    }
+    return out;
+}
+
+double rest_y(const World& world, const VehicleClass& vehicle, const World::Ground& under, Vec3 position, double yaw,
+              double pitch, double roll) {
+    if (under.height <= World::void_height) return under.height + vehicle.landed_height;
+    const Contacts c = contacts_at(world, vehicle, under, position, yaw, pitch, roll);
+    double y = -1e18;
+    for (size_t k = 0; k < 5; ++k) y = std::max(y, c.ground[k] + c.below[k]);
+    return y;
+}
+
+LandedRest rest_on(const World& world, const VehicleClass& vehicle, const World::Ground& under, Vec3 position,
+                   double yaw) {
+    LandedRest rest;
+    if (under.height <= World::void_height) {
+        rest.y = under.height + vehicle.landed_height;
+        return rest;
+    }
+    const std::array<Vec3, 5> contacts = landed_contacts(vehicle);
+    const double length = contacts[0].z - contacts[1].z, width = contacts[2].x - contacts[3].x;
+    // Pitch from its nose and tail, bank from its sides, sought again where
+    // they come to lie tilted (a little nearer its middle).
+    for (int pass = 0; pass < 3; ++pass) {
+        const std::array<double, 5> h =
+            contacts_at(world, vehicle, under, position, yaw, rest.pitch, rest.roll).ground;
+        const double pitch = length > 0.1 ? std::asin(std::clamp((h[0] - h[1]) / length, -1.0, 1.0)) : 0.0;
+        const double roll =
+            width > 0.1 ? std::asin(std::clamp((h[2] - h[3]) / (width * std::cos(pitch)), -1.0, 1.0)) : 0.0;
+        // At most max_landed_tilt from level, either way or both (scaled
+        // back, a few times over: the tilt of both together isn't linear).
+        rest.pitch = pitch;
+        rest.roll = roll;
+        for (int fit = 0; fit < 4; ++fit) {
+            const double tilt = std::acos(std::clamp(std::cos(rest.pitch) * std::cos(rest.roll), -1.0, 1.0));
+            if (tilt <= max_landed_tilt) break;
+            rest.pitch *= max_landed_tilt / tilt;
+            rest.roll *= max_landed_tilt / tilt;
+        }
+    }
+    rest.y = rest_y(world, vehicle, under, position, yaw, rest.pitch, rest.roll);
+    return rest;
+}
+
+double ease_toward(double from, double to, double step) {
+    return from + std::clamp(to - from, -step, step);
+}
+
+} // namespace
+
+std::array<Vec3, 5> landed_contacts(const VehicleClass& vehicle) {
+    const Vec3 lo = vehicle.bounds_min, hi = vehicle.bounds_max;
+    const double x = (lo.x + hi.x) / 2, z = (lo.z + hi.z) / 2, y = -vehicle.landed_height;
+    // Its nose, tail, left side (+x), right side, and middle.
+    return {Vec3{x, y, hi.z}, Vec3{x, y, lo.z}, Vec3{hi.x, y, z}, Vec3{lo.x, y, z}, Vec3{x, y, z}};
+}
+
+LandedRest landed_rest(const World& world, const VehicleClass& vehicle, Vec3 position, double yaw) {
+    return rest_on(world, vehicle, world.ground_at(position.x, position.z, position.y + 0.5, 1.5), position, yaw);
+}
+
+double landed_rest_y(const World& world, const VehicleClass& vehicle, Vec3 position, double yaw, double pitch,
+                     double roll) {
+    return rest_y(world, vehicle, world.ground_at(position.x, position.z, position.y + 0.5, 1.5), position, yaw,
+                  pitch, roll);
+}
+
+void set_landed(MoveState& state, const World& world, const VehicleClass& vehicle) {
+    if (vehicle.kind != VehicleKind::flyer) return;
+    // (The floor it was set on: the highest surface no higher than that.)
+    const double floor = state.position.y - vehicle.landed_height;
+    const LandedRest rest =
+        rest_on(world, vehicle, world.ground_at(state.position.x, state.position.z, floor, 0.05), state.position,
+                state.yaw);
+    state.position.y = rest.y;
+    state.pitch = float(rest.pitch);
+    state.roll = float(rest.roll);
+}
+
 void settle_empty_flyer(MoveState& state, const World& world, const VehicleClass& vehicle, double dt) {
     const MoveState before = state;
-    const double floor = world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5).height;
+    const World::Ground under = world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5);
+    const double floor = under.height;
     const Vec3 flat{before.velocity.x, 0, before.velocity.z};
     const double h = flat.length();
     const double slowed = std::max(0.0, h - std::max(vehicle.acceleration, 10.0) * 2 * dt);
@@ -547,17 +669,22 @@ void settle_empty_flyer(MoveState& state, const World& world, const VehicleClass
                      ? std::max(-empty_flyer_fall, before.velocity.y - 9.8 * dt)
                      : -std::max(1.0, vehicle.landing_speed);
     Vec3 position = before.position + velocity * dt;
-    state.pitch = float(double(before.pitch) * std::max(0.0, 1 - 4 * dt));
-    state.roll = float(double(before.roll) * std::max(0.0, 1 - 4 * dt));
+    // Level as it falls; its last few meters down, turning to lie as the
+    // ground under it does (bug report 323).
+    const bool low = before.position.y - floor <= empty_flyer_settle;
+    const LandedRest rest = low ? rest_on(world, vehicle, under, position, before.yaw) : LandedRest{};
+    const double ease = std::max(0.0, 1 - 4 * dt);
+    state.pitch = float(rest.pitch + (double(before.pitch) - rest.pitch) * ease);
+    state.roll = float(rest.roll + (double(before.roll) - rest.roll) * ease);
     state.crouched = false;
     state.sprinting = false;
-    if (position.y <= floor + vehicle.landed_height) {
-        position.y = floor + vehicle.landed_height;
+    const double touch =
+        low ? rest_y(world, vehicle, under, position, before.yaw, state.pitch, state.roll) : floor + vehicle.landed_height;
+    if (position.y <= touch) {
+        position.y = touch;
         state.position = world.clamp(position);
         state.velocity = {};
         state.grounded = true;
-        state.pitch = 0;
-        state.roll = 0;
         return;
     }
     state.position = world.clamp(world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(),
@@ -571,14 +698,26 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
     const double f = input.forward / 127.0;
     const bool space = field != nullptr && field->is_space();
     const bool in_hangar = space && field->in_landing_region(before.position);
-    const double ground = world.ground_at(state.position.x, state.position.z, state.position.y, 1.5).height;
+    const World::Ground under = world.ground_at(state.position.x, state.position.z, state.position.y, 1.5);
+    const double ground = under.height;
     const double speed = state.velocity.length();
     if (state.grounded) {
-        state.pitch = 0;
-        state.roll = 0;
         state.velocity = {};
-        if (!space || in_hangar || ground > field->min_fly_y) {
-            state.position.y = ground + vehicle.landed_height;
+        if (space) {
+            state.pitch = 0;
+            state.roll = 0;
+            if (in_hangar || ground > field->min_fly_y) {
+                state.position.y = ground + vehicle.landed_height;
+            }
+        } else {
+            // Over a planet: lying as the ground under it does (bug report
+            // 323), turned to it at landed_tilt_rate (set down tilted a
+            // little otherwise, from its descent: a skim landing's), never
+            // into it on the way.
+            const LandedRest rest = rest_on(world, vehicle, under, state.position, state.yaw);
+            state.pitch = float(ease_toward(before.pitch, rest.pitch, landed_tilt_rate * dt));
+            state.roll = float(ease_toward(before.roll, rest.roll, landed_tilt_rate * dt));
+            state.position.y = rest_y(world, vehicle, under, state.position, state.yaw, state.pitch, state.roll);
         }
         if (input.held(MoveInput::jump)) {
             // Taking off: straight up to its takeoff height, then away.
@@ -589,13 +728,31 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
     }
     if (state.velocity.y > 0 && std::hypot(state.velocity.x, state.velocity.z) < 0.01) {
         // Still lifting off: up, level, then forward at MinSpeed.
-        const double floor =
-            world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5).height;
+        const World::Ground below =
+            world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5);
+        double floor = below.height;
+        if (space) {
+            state.pitch = 0;
+            state.roll = 0;
+        } else {
+            // From a slope (bug report 323): levelling out on the way up, by
+            // the top, never into the ground, and up to its takeoff height
+            // over the highest ground under it.
+            const double level = max_landed_tilt / std::max(0.1, vehicle.takeoff_time) * dt;
+            state.pitch = float(ease_toward(before.pitch, 0, level));
+            state.roll = float(ease_toward(before.roll, 0, level));
+            if (below.height > World::void_height) {
+                floor = std::max(floor, rest_y(world, vehicle, below, before.position, state.yaw, 0, 0) -
+                                            vehicle.landed_height);
+            }
+        }
         const double top = floor + vehicle.takeoff_height;
-        state.pitch = 0;
-        state.roll = 0;
         // (Far over any floor, as out in open space: away at once.)
         state.position.y = std::min(top, before.position.y + state.velocity.y * dt);
+        if (!space && below.height > World::void_height) {
+            state.position.y = std::max(state.position.y, rest_y(world, vehicle, below, before.position, state.yaw,
+                                                                 state.pitch, state.roll));
+        }
         if (before.position.y - floor > vehicle.takeoff_height + 2.0) {
             state.position.y = before.position.y;
         }
@@ -608,8 +765,9 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
     {
         // Landing (the crouch button), over the ground near enough: slowing
         // to a stop as it comes straight down.
-        const double floor =
-            world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5).height;
+        const World::Ground below =
+            world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5);
+        const double floor = below.height;
         const bool over_floor = space ? field->in_landing_region(before.position) && before.position.y - floor <= 35.0
                                       : before.position.y - floor <= vehicle.takeoff_height + 12.0;
         const bool landing = input.held(MoveInput::crouch) ||
@@ -622,16 +780,25 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
             Vec3 velocity = h > 1e-6 ? flat * (slowed / h) : Vec3{};
             velocity.y = -std::max(1.0, vehicle.landing_speed);
             Vec3 position = before.position + velocity * dt;
-            state.pitch = float(double(before.pitch) * std::max(0.0, 1 - 4 * dt));
-            state.roll = float(double(before.roll) * std::max(0.0, 1 - 4 * dt));
-            if (position.y <= floor + vehicle.landed_height) {
-                position.y = floor + vehicle.landed_height;
+            // Turning as it comes down to lie as the ground under it does
+            // (bug report 323; level out in space), touching down on it.
+            const LandedRest rest =
+                space ? LandedRest{floor + vehicle.landed_height} : rest_on(world, vehicle, below, position, state.yaw);
+            const double ease = std::max(0.0, 1 - 4 * dt);
+            state.pitch = float(rest.pitch + (double(before.pitch) - rest.pitch) * ease);
+            state.roll = float(rest.roll + (double(before.roll) - rest.roll) * ease);
+            const double touch = space ? floor + vehicle.landed_height
+                                       : rest_y(world, vehicle, below, position, state.yaw, state.pitch, state.roll);
+            if (position.y <= touch) {
+                position.y = touch;
                 state.position = world.clamp(position);
                 state.velocity = {};
                 state.grounded = true;
                 state.crouched = false;
-                state.pitch = 0;
-                state.roll = 0;
+                if (space) {
+                    state.pitch = 0;
+                    state.roll = 0;
+                }
                 return;
             }
             const Vec3 moved = world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(),
@@ -741,14 +908,15 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
             state.pitch = float(std::max(0.0, pitch));
             return;
         }
-        // Low (skimming), slow and level with the throttle back: it lands.
+        // Low (skimming), slow and level with the throttle back: it lands,
+        // as tilted as it was (a little), turning from there to lie as the
+        // ground does (bug report 323), none of it into the ground.
         if (position.y < low + 0.5 && f < -0.1 && next <= vehicle.min_speed + 1 && std::abs(pitch) < 0.2) {
-            position.y = floor + vehicle.landed_height;
+            position.y = rest_y(world, vehicle, met, position, state.yaw, pitch, state.roll);
             state.position = world.clamp(position);
             state.velocity = {};
             state.grounded = true;
-            state.pitch = 0;
-            state.roll = 0;
+            state.pitch = float(pitch);
             return;
         }
         if (position.y < low) {
@@ -1037,6 +1205,15 @@ Vec3 vehicle_to_world(Vec3 position, double yaw, Vec3 local) {
     return position + Vec3{local.x * c + local.z * s, local.y, -local.x * s + local.z * c};
 }
 
+Vec3 vehicle_to_world(Vec3 position, double yaw, double pitch, double roll, Vec3 local) {
+    // Banked, then pitched (Godot's YXZ order: to_local's, done), then turned.
+    const double cr = std::cos(roll), sr = std::sin(roll);
+    const Vec3 banked{local.x * cr - local.y * sr, local.x * sr + local.y * cr, local.z};
+    const double cp = std::cos(pitch), sp = std::sin(pitch);
+    const Vec3 pitched{banked.x, banked.y * cp + banked.z * sp, -banked.y * sp + banked.z * cp};
+    return vehicle_to_world(position, yaw, pitched);
+}
+
 Vec3 vehicle_muzzle(const MoveState& state, const VehicleClass& vehicle) {
     return vehicle_to_world(state.position, state.yaw, vehicle.eye);
 }
@@ -1080,8 +1257,9 @@ std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double
     return t0;
 }
 
-double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle) {
-    const Vec3 p = to_local(point, position, yaw);
+double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle, double pitch,
+                           double roll) {
+    const Vec3 p = to_local(point, position, yaw, pitch, roll);
     const double dx = std::max({vehicle.bounds_min.x - p.x, 0.0, p.x - vehicle.bounds_max.x});
     const double dy = std::max({vehicle.bounds_min.y - p.y, 0.0, p.y - vehicle.bounds_max.y});
     const double dz = std::max({vehicle.bounds_min.z - p.z, 0.0, p.z - vehicle.bounds_max.z});
@@ -1106,19 +1284,23 @@ Vec3 vehicle_exit(const World& world, const MoveState& state, const VehicleClass
         return out;
     }
     const double base = under.height;
+    // A flyer landed tilted on a slope (bug report 323): the ground beside
+    // it as high as the slope it lies on climbs there, not its middle's.
+    const bool tilted = vehicle.kind == VehicleKind::flyer && state.grounded && (state.pitch != 0 || state.roll != 0);
     // Walked out to at a body's middle, nothing that stops shots or bodies
     // (either face: a building's skin, a tree, a rise of the ground) between.
     const double middle = std::min(1.0, body.height * 0.5);
     for (const Vec3& side : sides) {
         Vec3 out = world.clamp(vehicle_to_world(at, yaw, side));
-        if (world.raycast_hit({at.x, base + middle, at.z}, {out.x, base + middle, out.z},
+        const double level = tilted ? base + vehicle_to_world(at, yaw, state.pitch, state.roll, side).y - at.y : base;
+        if (world.raycast_hit({at.x, base + middle, at.z}, {out.x, level + middle, out.z},
                               uint8_t(blocks_shots | blocks_characters))) {
             continue;
         }
         // The ground there from a step over the vehicle's own: not a roof
         // over the street, nor a drop off a ledge (a bridge's, a deck's).
-        const World::Ground ground = world.ground_at(out.x, out.z, base, exit_climb);
-        if (ground.height > base + exit_climb || ground.height < base - exit_drop) continue;
+        const World::Ground ground = world.ground_at(out.x, out.z, level, exit_climb);
+        if (ground.height > level + exit_climb || ground.height < level - exit_drop) continue;
         out.y = ground.height;
         if (world.overlaps_walls(out, body.radius, body.height, body.step_up)) continue;
         return out;

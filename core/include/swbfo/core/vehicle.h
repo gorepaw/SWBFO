@@ -270,6 +270,39 @@ inline constexpr double empty_flyer_fall = 30.0;
 inline constexpr double empty_flyer_settle = 15.0;
 void settle_empty_flyer(MoveState& state, const World& world, const VehicleClass& vehicle, double dt);
 
+// A flyer landed over a planet lies with the ground under it (bug report
+// 323: a Z-95 sat level on a dune, its downhill side in the air and its
+// uphill wing in the sand), its yaw its own: pitched and banked to the
+// ground under its landing points (landed_contacts: its box's nose, tail,
+// left and right at its lowest point, and its middle), at most
+// max_landed_tilt from level, and set down so none of them is under the
+// ground (on ground steeper than that, its lowest on the highest). Over
+// the terrain, the terrain's heights there (ground rising or falling away
+// more steeply than 40 degrees from under it is a wall or a drop, not
+// ground to lie on: by a mesa's face it sits as it always did); on a floor
+// (a pad's, a deck's, a building's) or water, level, unless that floor
+// slopes. Out in space,
+// always level. simulate_flyer brings a landed flyer to it at
+// landed_tilt_rate, comes down to it as it lands and levels from it as it
+// takes off; set_landed puts one there at once (a ship summoned or given at
+// a spawn).
+inline constexpr double max_landed_tilt = 25 * std::numbers::pi / 180;
+inline constexpr double landed_tilt_rate = 1.2;  // radians a second
+struct LandedRest {
+    double y = 0;               // its origin's height
+    double pitch = 0, roll = 0; // nose up; banked, positive its left side up (as MoveState::roll)
+};
+LandedRest landed_rest(const World& world, const VehicleClass& vehicle, Vec3 position, double yaw);
+// Its height lying at `pitch` and `roll` there: none of its landing points
+// under the ground.
+double landed_rest_y(const World& world, const VehicleClass& vehicle, Vec3 position, double yaw, double pitch,
+                     double roll);
+std::array<Vec3, 5> landed_contacts(const VehicleClass& vehicle);
+// A flyer just set down with its origin at its landed height over the
+// floor under it (position.y = floor + landed_height), as a spawn or a
+// summon puts one: lying at rest there at once. Other kinds: unchanged.
+void set_landed(MoveState& state, const World& world, const VehicleClass& vehicle);
+
 // Where its guns aim for an input: the input's yaw and pitch, within their
 // limits round its heading.
 std::pair<double, double> vehicle_aim(const MoveState& state, const MoveInput& input, const VehicleClass& vehicle);
@@ -288,13 +321,18 @@ Vec3 seat_muzzle(const MoveState& state, const VehicleSeat& seat);
 // A point in the vehicle's model space (+z forward), in the world, for a
 // vehicle at `position` facing `yaw`.
 Vec3 vehicle_to_world(Vec3 position, double yaw, Vec3 local);
+// The same for a vehicle tilted as a flyer's drawn: nose up `pitch`,
+// banked `roll` (Godot's YXZ order, as the client turns its model).
+Vec3 vehicle_to_world(Vec3 position, double yaw, double pitch, double roll, Vec3 local);
 // Where along the segment a..b (0..1) it first enters the vehicle's box,
 // if it does (the box tilted as a flyer's is drawn: nose up `pitch`, banked
 // `roll`).
 std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double yaw, const VehicleClass& vehicle,
                                            double pitch = 0, double roll = 0);
-// How far a point is from the vehicle's box (0 inside).
-double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle);
+// How far a point is from the vehicle's box (0 inside), tilted by `pitch`
+// and `roll` as segment_hits_vehicle's (a flyer landed on a slope).
+double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle, double pitch = 0,
+                           double roll = 0);
 
 // Where a rider getting out of a vehicle (at `state`: its place and heading)
 // stands, feet: beside it on its left, else its right, behind it or ahead of
@@ -304,7 +342,8 @@ double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleC
 // on that ground. Never on something over that level: a roof's eaves over
 // the street beside a speeder were in reach, so a rider getting off it by
 // Mos Eisley's starport was put on its roof (bug report 215). Over nothing
-// at all (in space), beside it, as it always was.
+// at all (in space), beside it, as it always was. A flyer landed tilted on
+// a slope: about as high as the slope it lies on is there.
 inline constexpr double exit_climb = 1.0;
 inline constexpr double exit_drop = 2.0;
 Vec3 vehicle_exit(const World& world, const MoveState& state, const VehicleClass& vehicle, const MoveParams& body);

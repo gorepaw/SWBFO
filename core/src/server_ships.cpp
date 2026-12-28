@@ -344,6 +344,7 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     v.state.yaw = float(landing.yaw);
     v.state.vehicle = int8_t(cls);
     v.state.grounded = true;
+    if (!field.is_space()) set_landed(v.state, world_, vehicle);  // (lying as the ground does: bug report 323)
     if (outside) put_outside(v.state, *outside, at.yaw, vehicle);
     reset_loadout(v.state, vehicle.loadout, CharacterStats{});
     v.gunners.assign(vehicle.seats.size(), 0);
@@ -552,6 +553,7 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
     v.state.yaw = float(at.yaw);
     v.state.vehicle = int8_t(cls);
     v.state.grounded = true;
+    set_landed(v.state, world_, vehicle);  // (lying as the ground does: bug report 323)
     if (world_outside) put_outside(v.state, *world_outside, at.yaw, vehicle);
     reset_loadout(v.state, vehicle.loadout, CharacterStats{});
     v.gunners.assign(vehicle.seats.size(), 0);

@@ -1417,6 +1417,178 @@ void test_flyer() {
     CHECK(fastest_fall <= empty_flyer_fall + 1e-6);
 }
 
+// Bug report 323: a flyer landed on a slope lies with it, its yaw its own:
+// pitched and banked to the ground under its nose, tail and sides, none of
+// them in the ground and none far over it; at most max_landed_tilt on
+// ground steeper than that, its lowest point on it; level on the flat.
+// It comes down onto a slope and lifts off it levelling out, never snapping
+// and never into the ground, and its pilot gets out beside it on the slope.
+void test_flyer_lands_on_slope() {
+    VehicleClass v;
+    v.kind = VehicleKind::flyer;
+    v.min_speed = 15;
+    v.max_speed = v.forward_speed = 55;
+    v.acceleration = 20;
+    v.turn_rate = 1;
+    v.pitch_rate = 1;
+    v.takeoff_height = 2.5;
+    v.takeoff_time = 1;
+    v.landed_height = 0.5;
+    v.bounds_min = {-5, -0.5, -6};  // (off its middle: a longer tail)
+    v.bounds_max = {5, 1.5, 4};
+    const double yaw = 0.7;
+    const Vec3 forward{-std::sin(yaw), 0, -std::cos(yaw)}, left{-std::cos(yaw), 0, std::sin(yaw)};
+    // A plane: `along` up its nose's way, `across` up its left side's.
+    auto plane = [&](double along, double across) {
+        std::vector<float> heights;
+        for (int row = 0; row < 201; ++row) {
+            for (int column = 0; column < 201; ++column) {
+                const double x = 100.0 - column, z = -100.0 + row;  // (game x runs opposite to the columns)
+                heights.push_back(float(20 + along * (x * forward.x + z * forward.z) +
+                                        across * (x * left.x + z * left.z)));
+            }
+        }
+        return Heightfield{201, 1.0, -100, -100, std::move(heights)};
+    };
+    // How far its landing points are over the ground: the lowest and highest.
+    auto gaps = [&](const Heightfield& ground, const MoveState& s) {
+        std::pair<double, double> out{1e9, -1e9};
+        for (const Vec3& local : landed_contacts(v)) {
+            const Vec3 at = vehicle_to_world(s.position, s.yaw, s.pitch, s.roll, local);
+            const double gap = at.y - ground.height_at(at.x, at.z);
+            out = {std::min(out.first, gap), std::max(out.second, gap)};
+        }
+        return out;
+    };
+    auto tilt = [](const MoveState& s) {
+        return std::acos(std::cos(double(s.pitch)) * std::cos(double(s.roll)));
+    };
+    MoveInput idle;
+    idle.yaw = float(yaw);
+    // Set down at its landed height over the ground under its middle (as a
+    // spawn puts it), it turns to lie as the ground does within a second,
+    // never into it on the way.
+    struct Case {
+        double along, across;
+    };
+    for (const Case c : {Case{0, 0}, Case{0.2, 0}, Case{0, 0.3}, Case{-0.15, 0.25}, Case{0.5, -0.5}}) {
+        const Heightfield ground = plane(c.along, c.across);
+        World world(ground);
+        MoveState state;
+        state.yaw = float(yaw);
+        state.position = {12, ground.height_at(12, -7) + v.landed_height, -7};
+        state.grounded = true;
+        bool sank = false;
+        for (int i = 0; i < 45; ++i) {
+            simulate_vehicle(state, idle, world, v, dt);
+            sank = sank || gaps(ground, state).first < -1e-6;
+        }
+        CHECK(!sank && state.grounded && state.velocity.length() == 0);
+        CHECK(near(state.position.x, 12) && near(state.position.z, -7) && near(state.yaw, yaw, 1e-6));
+        const auto [low, high] = gaps(ground, state);
+        CHECK(low > -1e-6 && low < 1e-3);  // touching
+        if (std::hypot(c.along, c.across) * 1.0 < std::tan(max_landed_tilt)) {
+            // Within its tilt: lying on it, every landing point on the ground.
+            CHECK(high < 0.02);
+            if (c.across == 0) CHECK(near(state.pitch, std::atan(c.along), 1e-3) && near(state.roll, 0, 1e-3));
+            if (c.along == 0) CHECK(near(state.roll, std::atan(c.across), 1e-3) && near(state.pitch, 0, 1e-3));
+            if (c.along != 0 && c.across != 0) CHECK(state.pitch < 0 && state.roll > 0);
+        } else {
+            // Steeper (35 degrees, up ahead and to its right): tilted the
+            // most, its lowest point on the ground, the rest over it.
+            CHECK(near(tilt(state), max_landed_tilt, 2e-3) && state.pitch > 0 && state.roll < 0);
+            CHECK(high > 0.3);
+        }
+        // set_landed puts it there at once (a summon), as landed_rest has it.
+        MoveState summoned;
+        summoned.yaw = float(yaw);
+        summoned.position = {12, ground.height_at(12, -7) + v.landed_height, -7};
+        set_landed(summoned, world, v);
+        const LandedRest rest = landed_rest(world, v, summoned.position, yaw);
+        CHECK(near(summoned.pitch, state.pitch, 1e-4) && near(summoned.roll, state.roll, 1e-4));
+        CHECK(near(summoned.position.y, state.position.y, 1e-4) && near(rest.y, summoned.position.y, 1e-4));
+        CHECK(near(rest.pitch, summoned.pitch, 1e-4) && near(rest.roll, summoned.roll, 1e-4));
+    }
+    {
+        // On the flat it's as it always was: level at its landed height.
+        const Heightfield ground = plane(0, 0);
+        World world(ground);
+        MoveState state;
+        state.yaw = float(yaw);
+        state.position = {0, 20.5, 0};
+        set_landed(state, world, v);
+        CHECK(near(state.position.y, 20.5) && state.pitch == 0 && state.roll == 0);
+    }
+    {
+        // Its nose over a mesa's foot, the face 30 m up: a wall, not ground
+        // to lie on. Level on the ground under its middle, as before.
+        std::vector<float> heights;
+        for (int row = 0; row < 201; ++row) {
+            for (int column = 0; column < 201; ++column) heights.push_back(-100.0 + row <= -60 ? 30.0f : 0.0f);
+        }
+        const Heightfield mesa{201, 1.0, -100, -100, std::move(heights)};
+        World world(mesa);
+        MoveState state;
+        state.position = {0, 0.5, -58};  // (its nose 4 m on, over the top)
+        set_landed(state, world, v);
+        CHECK(near(state.position.y, 0.5) && state.pitch == 0 && state.roll == 0);
+    }
+    // Landing on a slope (the landing button, a little over it at speed):
+    // it turns to the ground as it comes down and touches down on it, none
+    // of it ever in it.
+    const Heightfield slope = plane(0.15, -0.3);
+    World world(slope);
+    MoveState state;
+    state.yaw = float(yaw);
+    state.position = {0, slope.height_at(0, 0) + 8, 0};
+    state.velocity = forward * 20;
+    state.grounded = false;
+    MoveInput land = idle;
+    land.buttons = MoveInput::crouch;
+    bool sank = false;
+    for (int i = 0; i < 10 * 60 && !state.grounded; ++i) {
+        simulate_vehicle(state, land, world, v, dt);
+        sank = sank || gaps(slope, state).first < -1e-6;
+    }
+    CHECK(state.grounded && !sank);
+    for (int i = 0; i < 30; ++i) {
+        simulate_vehicle(state, idle, world, v, dt);
+        sank = sank || gaps(slope, state).first < -1e-6;
+    }
+    CHECK(!sank && state.pitch > 0.1 && state.roll < -0.2 && gaps(slope, state).second < 0.02);
+    // Its pilot gets out on its left, the uphill side (not under it), on the
+    // ground there.
+    const MoveParams body;
+    {
+        MoveState across = state;
+        across.position = {0, 0, 0};
+        const Heightfield side_slope = plane(0, 0.45);  // (24 degrees: its left 5.8 m out is 2.6 m up)
+        World side_world(side_slope);
+        across.position.y = side_slope.height_at(0, 0) + v.landed_height;
+        set_landed(across, side_world, v);
+        const Vec3 out = vehicle_exit(side_world, across, v, body);
+        const Vec3 off = out - across.position;
+        CHECK(off.x * left.x + off.z * left.z > v.bounds_max.x && near(out.y, side_slope.height_at(out.x, out.z), 1e-6));
+        // ...and gets back in from there (its box tilted as it lies).
+        CHECK(distance_to_vehicle(out + Vec3{0, 1.0, 0}, across.position, across.yaw, v, across.pitch, across.roll) <
+              2.0);
+    }
+    // Taking off from it: up and level, never a snap and never into the
+    // ground, away level.
+    MoveInput up = idle;
+    up.buttons = MoveInput::jump;
+    double fastest = 0;
+    for (int i = 0; i < 2 * 60; ++i) {
+        const MoveState was = state;
+        simulate_vehicle(state, up, world, v, dt);
+        fastest = std::max({fastest, std::abs(double(state.pitch) - was.pitch), std::abs(double(state.roll) - was.roll)});
+        sank = sank || gaps(slope, state).first < -1e-6;
+    }
+    CHECK(!state.grounded && !sank && std::hypot(state.velocity.x, state.velocity.z) > 10);
+    CHECK(fastest <= std::max(max_landed_tilt / v.takeoff_time, 2.5) * dt + 1e-6);
+    CHECK(std::abs(state.pitch) < 0.01 && std::abs(state.roll) < 0.01);
+}
+
 // Stage 11: the snowspeeder's tow cable. Its rear gunner harpoons an enemy
 // AT-AT in reach while it flies; the pilot circles the walker; wound round
 // its legs enough times, the walker falls. Too far, the cable snaps.
@@ -2695,6 +2867,7 @@ int main() {
     test_vehicle_weapons_own_refire();
     test_turret_labels();
     test_flyer();
+    test_flyer_lands_on_slope();
     test_flyer_fires_turning();
     test_flyer_city_hull();
     test_flyer_real_city_hulls();
