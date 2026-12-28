@@ -374,6 +374,16 @@ void GameServer::update_vehicles(double dt) {
             }
         }
     }
+    // Anyone still aboard one going (a disabled turret's gunner, a ship whose
+    // owner left): out first, with their own weapons.
+    for (Client& client : clients_) {
+        if (client.state.vehicle < 0) continue;
+        const bool going = std::any_of(vehicles_.begin(), vehicles_.end(), [&](const Vehicle& v) {
+            return v.dead_for >= wreck_time && (v.driver == client.entity ||
+                                                std::find(v.gunners.begin(), v.gunners.end(), client.entity) != v.gunners.end());
+        });
+        if (going) leave_vehicle(client);
+    }
     std::erase_if(vehicles_, [&](const Vehicle& v) {
         const bool gone = v.dead_for >= wreck_time;
         if (gone && v.spawn >= 0 && size_t(v.spawn) < spawned_.size() && spawned_[size_t(v.spawn)] == v.id) {
@@ -908,11 +918,21 @@ void GameServer::leave_vehicle(Client& client) {
     const auto classes = vehicle_classes();
     const int cls = client.state.vehicle;
     const int seat = client.state.seat;
+    CombatState* stash = stashed_combat(client);  // (their own weapons, set by)
     client.state.vehicle = -1;
     client.state.seat = 0;
     Vehicle* v = seat > 0 ? vehicle_gunned_by(client.entity) : vehicle_of(client.entity);
     if (v == nullptr || cls < 0 || size_t(cls) >= classes.size()) {
         client.state.roll = 0;
+        // Blown up or gone under them: their own weapons back all the same.
+        // Left with the vehicle's guns', they read as no rounds at all, and
+        // the player's ammo stack was deleted (request 341).
+        if (stash != nullptr) {
+            client.state.combat = *stash;
+            client.remote_chair = -1;
+        } else {
+            reset_loadout(client.state, loadout_of(client), client.stats);
+        }
         return;
     }
     CombatState own;

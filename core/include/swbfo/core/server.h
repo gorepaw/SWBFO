@@ -1854,6 +1854,11 @@ private:
     // A soldier's own weapons' state: aboard a vehicle, what's stashed with
     // it (their state there is the vehicle's guns').
     CombatState soldier_combat(const Client& client);
+    // That stash, to change: null on foot (their state's own is theirs then).
+    CombatState* stashed_combat(const Client& client);
+    // reset_loadout for a player's own weapons, wherever they are: aboard,
+    // the stash, never the vehicle's guns.
+    void reset_soldier_weapons(Client& client);
     // Where a vehicle or an NPC was at a tick, kept a second (`history`), so
     // a bolt is tested against it where its shooter saw it, as a player's is
     // (rewinding: bug report 19).

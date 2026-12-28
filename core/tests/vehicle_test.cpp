@@ -676,71 +676,6 @@ void test_killed_from_a_vehicle() {
     CHECK(b.last_death().count == 1 && b.last_death().killer == a.entity_id() && b.last_death().by_vehicle);
 }
 
-// Eyvarr Kresh, 2026-12-27 ("happened to me on a space battle before as
-// well"): a vehicle's or ship's guns fire their own loads, never the
-// soldier's rounds. In a queued battle what the hub saves back to the
-// inventory's stack (PlayerResult's remaining) is the soldier's pool, aboard
-// and after, however much the vehicle fired (even a gun of the same class).
-void test_vehicle_guns_keep_the_soldiers_ammo() {
-    Battlefield field;
-    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
-    field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
-    field.min_x = field.min_z = -150;
-    field.max_x = field.max_z = 150;
-    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
-                   {.name = "East", .position = {60, 0, 0}, .owner = 1}};
-    field.warmup = 0.2;
-    VehicleClass gunned = bike();
-    gunned.loadout.weapons[0]->ammo_class = AmmoClass::standard;  // (as a soldier's rifle)
-    field.vehicles = {gunned};
-    VehicleSpawn spawn;
-    spawn.name = "bikes";
-    spawn.position = {-55, 0, 10};
-    spawn.post = 0;
-    spawn.vehicle = {0, -1};
-    field.vehicle_spawns = {spawn};
-    Field f(field);
-    GameClient& a = f.join("a", 0);
-    f.run(0.3);
-    Loadout carried;
-    WeaponDef rifle;
-    rifle.name = "rifle";
-    rifle.ammo_class = AmmoClass::standard;
-    rifle.rounds_per_clip = 0;
-    rifle.heat_per_shot = 0.0;
-    rifle.shot_delay = 0.2;
-    carried.weapons = {rifle, std::nullopt, std::nullopt};
-    carried.unified_standard_ammo = 120;  // (their stack's, as a hub hands it over)
-    f.server->set_player_loadouts(a.entity_id(), {carried});
-    int reported = -2;
-    f.server->on_match_progress = [&](const PlayerResult& p) { reported = p.remaining_std_ammo; };
-    a.request_spawn(0, 0);
-    f.run(1.0);
-    CHECK(a.alive());
-    // A second's fire on foot: some of the 120 spent.
-    f.run(1.0, [&] { a.set_input({.fire = true}); });
-    f.run(1.2, [&] { a.set_input({}); });
-    const int on_foot = reported;
-    CHECK(on_foot > 0 && on_foot < 120);
-    // Aboard, firing its gun a while: the soldier's rounds unchanged.
-    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
-    f.run(4, [&] {
-        const Vec3 d = at - a.predicted().position;
-        a.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
-    });
-    f.run(0.1, [&] { a.set_input({.use = true}); });
-    f.run(0.3, [&] { a.set_input({}); });
-    CHECK(a.predicted().vehicle == 0);
-    f.run(3.0, [&] { a.set_input({.fire = true}); });
-    f.run(1.2, [&] { a.set_input({}); });
-    std::printf("vehicle ammo: 120 brought, %d left on foot, %d aboard after firing its gun\n", on_foot, reported);
-    CHECK(reported == on_foot);
-    // Out again: still theirs.
-    f.run(0.1, [&] { a.set_input({.use = true}); });
-    f.run(1.5, [&] { a.set_input({}); });
-    CHECK(a.predicted().vehicle < 0 && reported == on_foot);
-}
-
 void test_shot_off_a_bike() {
     const auto [open_rider, open_bike] = shot_at_rider(true);
     CHECK(open_rider && !open_bike);
@@ -2918,6 +2853,210 @@ void test_flyer_crash_kills() {
     std::filesystem::remove_all(dir);
 }
 
+// Eyvarr Kresh, 2026-12-27 ("happened to me on a space battle before as
+// well"): a vehicle's or ship's guns fire their own loads, never the
+// soldier's rounds. In a queued battle what the hub saves back to the
+// inventory's stack (PlayerResult's remaining) is the soldier's pool, aboard
+// and after, however much the vehicle fired (even a gun of the same class).
+// The owner, 2026-12-28 (request 341, "do vehicles run down your ammo?"):
+// nor does the vehicle blown up under them: it left the soldier holding the
+// vehicle's guns' state, read as no rounds at all. A bike, a turret and a
+// gunner's seat (its driver a second player).
+enum class Ride { bike, turret, gunner };
+
+void test_vehicle_guns_keep_the_soldiers_ammo(Ride ride) {
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {60, 0, 0}, .owner = 1}};
+    field.warmup = 0.2;
+    VehicleClass gunned = bike();
+    gunned.loadout.weapons[0]->ammo_class = AmmoClass::standard;  // (as a soldier's rifle)
+    if (ride == Ride::turret) gunned.kind = VehicleKind::turret;
+    if (ride == Ride::gunner) {
+        VehicleSeat seat;
+        seat.name = "TURRET1";
+        seat.eye = {0, 2, 0};
+        seat.loadout = gunned.loadout;
+        gunned.seats = {seat};
+    }
+    field.vehicles = {gunned};
+    VehicleSpawn spawn;
+    spawn.name = "bikes";
+    spawn.position = {-55, 0, 10};
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    spawn.respawn_time = 60;
+    field.vehicle_spawns = {spawn};
+    // It burns once someone's at it: destroyed some seconds after.
+    field.damage_regions.push_back({{.center = {-55, 0, 10}, .size = {12, 6, 12}}, 0, 6});
+    Field f(field);
+    GameClient& a = f.join("a");  // the Empire
+    GameClient* driver = nullptr;
+    if (ride == Ride::gunner) {
+        f.join("b");  // the Rebellion's, so the driver is the Empire's too
+        driver = &f.join("driver");
+    }
+    f.run(1.0);  // (past the warmup's end, which sends everyone back to spawn)
+    Loadout carried;
+    WeaponDef rifle;
+    rifle.name = "rifle";
+    rifle.ammo_class = AmmoClass::standard;
+    rifle.rounds_per_clip = 0;
+    rifle.heat_per_shot = 0.0;
+    rifle.shot_delay = 0.2;
+    carried.weapons = {rifle, std::nullopt, std::nullopt};
+    carried.unified_standard_ammo = 120;  // (their stack's, as a hub hands it over)
+    f.server->set_player_loadouts(a.entity_id(), {carried});
+    int reported = -2;
+    f.server->on_match_progress = [&](const PlayerResult& p) {
+        if (p.name == "a") reported = p.remaining_std_ammo;
+    };
+    a.request_spawn(0, 0);
+    if (driver != nullptr) driver->request_spawn(0, 0);
+    f.run(1.0);
+    CHECK(a.alive());
+    // A second's fire on foot: some of the 120 spent.
+    f.run(1.0, [&] { a.set_input({.fire = true}); });
+    f.run(1.2, [&] { a.set_input({}); });
+    const int on_foot = reported;
+    CHECK(on_foot > 0 && on_foot < 120);
+    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    const auto board = [&](GameClient& c) {
+        f.run(4, [&] {
+            const Vec3 d = at - c.predicted().position;
+            c.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
+        });
+        f.run(0.1, [&] { c.set_input({.use = true}); });
+        f.run(0.3, [&] { c.set_input({}); });
+        CHECK(c.predicted().vehicle == 0);
+    };
+    if (driver != nullptr) board(*driver);
+    board(a);
+    CHECK(a.predicted().seat == (ride == Ride::gunner ? 1 : 0));
+    // Aboard, firing its gun a while: the soldier's rounds unchanged.
+    f.run(3.0, [&] { a.set_input({.fire = true}); });
+    f.run(1.2, [&] { a.set_input({}); });
+    CHECK(a.predicted().vehicle == 0 && reported == on_foot);
+    // Still aboard when it blows up: still theirs, dead and respawned.
+    f.run(20, [&] {
+        a.set_input({});
+        if (driver != nullptr) driver->set_input({});
+    });
+    std::printf("vehicle ammo (ride %d): 120 brought, %d left on foot, %d after it blew up under them\n", int(ride),
+                on_foot, reported);
+    CHECK(a.self().deaths == 1 && reported == on_foot);
+    a.request_spawn(0, 0);
+    f.run(3.0);
+    CHECK(a.alive() && reported == on_foot);
+    const MoveState* s = f.server->state_of(a.entity_id());
+    CHECK(s != nullptr && s->combat.weapons[primary_slot].reserve == on_foot);
+}
+
+// The same in the open world (request 341; a city battle's is): the stack in
+// the inventory, through firing a ship's guns, a loadout saved aboard it, and
+// its crash.
+void test_world_vehicle_keeps_the_stack() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const Heightfield ground = mesa_ground();
+    const World world(ground);
+    VehicleClass fighter = crash_fighter();
+    fighter.name = "swg_speeder_bike";  // (what the catalog's mount item calls)
+    WeaponDef gun;
+    gun.name = "fighter_gun";
+    gun.ammo_class = AmmoClass::standard;
+    gun.rounds_per_clip = 0;
+    gun.shot_delay = 0.15;
+    fighter.loadout.weapons = {gun, std::nullopt, std::nullopt};
+    MemoryCharacterStore store;
+    const auto ch = store.create_character({0, "Vette", {0, 0, 100}, 0, "human", "male"});
+    const auto rifle = store.grant_item({0, ch.id, "wp_rifle_e11", ItemGrade::standard, "", "{}"});
+    const auto stack = store.grant_item({0, ch.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", 500});
+    const auto mount = store.grant_item({0, ch.id, "vehicle_speeder_bike", ItemGrade::standard, "", "{}"});
+    store.set_extra(ch.id, standard_ammo_grant_key, "1");
+    CharacterLoadout loadout;
+    loadout.slot_index = 0;
+    loadout.name = "A";
+    loadout.primary_id = rifle.id;
+    loadout.gear_ids["ammo_standard"] = stack.id;
+    store.save_loadout(ch.id, loadout);
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link{hub, {1, 1}};
+    net::LoopbackLink client_link{hub, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.world_vehicles = {fighter};
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 100};
+    config.respawn_delay = 0.5;
+    GameServer server(server_link, world, config, &store);
+    ClientConfig cc{.server = {1, 1}, .name = "Vette"};
+    cc.world_vehicles = {fighter};
+    GameClient pilot(client_link, world, cc);
+    double now = 0;
+    const auto run = [&](double seconds, const GameClient::Controls& controls) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60) {
+            pilot.set_input(controls);
+            server.update(now);
+            pilot.update(now);
+        }
+    };
+    const auto qty = [&] {
+        for (const ItemInstance& inst : store.list_items(ch.id)) {
+            if (inst.id == stack.id) return inst.quantity;
+        }
+        return 0;
+    };
+    run(0.5, {});
+    CHECK(pilot.status() == GameClient::Status::connected);
+    const uint32_t me = pilot.entity_id();
+    run(1.0, {.fire = true});
+    run(1.5, {});
+    const int left = qty();
+    CHECK(left > 0 && left < 500);
+    pilot.use_item(mount.id);
+    run(0.5, {});
+    run(0.1, {.use = true});
+    run(0.3, {});
+    CHECK(server.state_of(me) != nullptr && server.state_of(me)->vehicle == 0);
+    for (int i = 0; i < 5; ++i) {
+        run(1.0, {.fire = true});
+        run(0.2, {});
+    }
+    CHECK(qty() == left);
+    if (!pilot.char_loadouts().empty()) {
+        CharacterLoadout renamed = pilot.char_loadouts()[0];
+        renamed.name = "Renamed";
+        pilot.save_loadout(renamed);
+        run(0.5, {});
+    }
+    CHECK(qty() == left);
+    // Flown into the mesa's face at 150 m/s: destroyed, its pilot dead.
+    if (const MoveState* in = server.state_of(me)) {
+        MoveState s = *in;
+        s.position = {0, 5, 0};
+        s.velocity = {0, 0, -150};
+        s.yaw = 0;
+        s.pitch = 0;
+        s.grounded = false;
+        server.set_state(me, s);
+    }
+    run(1.5, {.forward = 1, .yaw = 0});
+    CHECK(pilot.self().deaths == 1);
+    run(5, {});
+    CHECK(server.alive(me) && qty() == left);
+    const MoveState* s = server.state_of(me);
+    CHECK(s != nullptr && s->vehicle < 0 && s->combat.weapons[primary_slot].reserve == left);
+    pilot.disconnect();
+    run(0.2, {});
+    CHECK(qty() == left);
+}
+
 int main() {
     test_hover();
     test_hover_into_a_rise();
@@ -2948,7 +3087,8 @@ int main() {
     test_vehicle_lag_compensation();
     test_shot_off_a_bike();
     test_killed_from_a_vehicle();
-    test_vehicle_guns_keep_the_soldiers_ammo();
+    for (const Ride ride : {Ride::bike, Ride::turret, Ride::gunner}) test_vehicle_guns_keep_the_soldiers_ammo(ride);
+    test_world_vehicle_keeps_the_stack();
     test_tow_cable();
     test_world_vehicles();
     test_vehicle_exit();

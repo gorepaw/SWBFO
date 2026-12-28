@@ -5769,7 +5769,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             rebuild_client_loadouts(client);
             client.stats = stats_for(loadout_of(client), client.species, config_.base_stats);
             client.health = std::min(client.health, client.stats.max_health);
-            reset_loadout(client.state, loadout_of(client), client.stats);
+            reset_soldier_weapons(client);
         }
         ++client.inventory_rev;
         client.last_sync_tick = 0;

@@ -357,10 +357,10 @@ void GameServer::apply_match_ammo_consumption(const std::string& name, const std
                 if (scrubbed) equip_plain_standard_ammo(*live);
                 // Back already: their guns hold what's left now, so the
                 // world's next sync doesn't save the old count over it.
-                // (Aboard, their own combat is stashed: as before.)
-                if (live->state.vehicle < 0) reset_loadout(live->state, loadout_of(*live), live->stats);
-                live->synced_std_ammo = remaining_unified_ammo(live->state.combat, loadout_of(*live), AmmoClass::standard);
-                live->synced_hvy_ammo = remaining_unified_ammo(live->state.combat, loadout_of(*live), AmmoClass::heavy);
+                reset_soldier_weapons(*live);
+                const CombatState own = soldier_combat(*live);
+                live->synced_std_ammo = remaining_unified_ammo(own, loadout_of(*live), AmmoClass::standard);
+                live->synced_hvy_ammo = remaining_unified_ammo(own, loadout_of(*live), AmmoClass::heavy);
                 ++live->inventory_rev;
                 live->last_sync_tick = 0;
             }
@@ -396,15 +396,17 @@ ItemInstance GameServer::grant_stacked_item(Client& client, const ItemDef& def, 
             if (git == cl.gear_ids.end() || git->second != inst.id) return;
             int clip_sum = 0;
             const Loadout& lo = loadout_of(client);
+            CombatState* stash = stashed_combat(client);  // (bought from the saddle)
+            CombatState& own = stash != nullptr ? *stash : client.state.combat;
             for (int s = 0; s < weapon_slots; ++s) {
                 if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == def.ammo_class) {
-                    clip_sum += std::max<int>(0, client.state.combat.weapons[size_t(s)].rounds);
+                    clip_sum += std::max<int>(0, own.weapons[size_t(s)].rounds);
                 }
             }
             const int spare = std::max(0, qty - clip_sum);
             for (int s = 0; s < weapon_slots; ++s) {
                 if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == def.ammo_class) {
-                    client.state.combat.weapons[size_t(s)].reserve = int16_t(spare);
+                    own.weapons[size_t(s)].reserve = int16_t(spare);
                 }
             }
             if (def.ammo_class == AmmoClass::standard) client.synced_std_ammo = qty;
@@ -1396,7 +1398,7 @@ void GameServer::save_character_loadout(Client& client, CharacterLoadout clean) 
         client.char_loadouts[client.loadout].slot_index == clean.slot_index) {
         client.stats = stats_for(loadout_of(client), client.species, config_.base_stats);
         client.health = std::min(client.health, client.stats.max_health);
-        reset_loadout(client.state, loadout_of(client), client.stats);
+        reset_soldier_weapons(client);
     }
     loadout_quest_events(client, clean);
 }
@@ -1912,7 +1914,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 client->last_sync_tick = 0;
                 client->stats = stats_for(loadout_of(*client), client->species, config_.base_stats);
                 client->health = std::min(client->health, client->stats.max_health);
-                reset_loadout(client->state, loadout_of(*client), client->stats);
+                reset_soldier_weapons(*client);
             }
         }
     } else if (const auto* take = std::get_if<net::LootTakeRequest>(&message)) {
@@ -2006,7 +2008,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             client->last_sync_tick = 0;
                             client->stats = stats_for(loadout_of(*client), client->species, config_.base_stats);
                             client->health = std::min(client->health, client->stats.max_health);
-                            reset_loadout(client->state, loadout_of(*client), client->stats);
+                            reset_soldier_weapons(*client);
                             notify(client->entity, std::format("Sold {} for {} Cr", def->display_name, paid));
                             quest_event(*client, "sell", "junk_dealer");
                         }
@@ -2751,9 +2753,10 @@ void GameServer::step() {
                         client.shield = client.stats.shield_capacity;
                         client.shield_recharge_timer = 0;
                         client.shield_disrupt_timer = 0;
-                        reset_loadout(client.state, loadout_of(client), client.stats);
-                        client.synced_std_ammo = remaining_unified_ammo(client.state.combat, loadout_of(client), AmmoClass::standard);
-                        client.synced_hvy_ammo = remaining_unified_ammo(client.state.combat, loadout_of(client), AmmoClass::heavy);
+                        reset_soldier_weapons(client);
+                        const CombatState own = soldier_combat(client);
+                        client.synced_std_ammo = remaining_unified_ammo(own, loadout_of(client), AmmoClass::standard);
+                        client.synced_hvy_ammo = remaining_unified_ammo(own, loadout_of(client), AmmoClass::heavy);
                         if (store_ != nullptr && client.character != 0) {
                             try {
                                 store_->update_economy(client.character, client.credits, client.faction_points,
@@ -5728,15 +5731,35 @@ void GameServer::report_left_match(const Client& client) {
 }
 
 CombatState GameServer::soldier_combat(const Client& client) {
-    if (client.state.vehicle < 0) return client.state.combat;
-    if (client.state.seat > 0) {
-        if (const Vehicle* v = vehicle_gunned_by(client.entity); v && size_t(client.state.seat - 1) < v->gunner_combat.size()) {
-            return v->gunner_combat[size_t(client.state.seat - 1)];
+    const CombatState* stash = stashed_combat(client);
+    return stash != nullptr ? *stash : client.state.combat;
+}
+
+CombatState* GameServer::stashed_combat(const Client& client) {
+    if (client.state.vehicle < 0) return nullptr;
+    // (A wreck's too, till its crew's out of it: blown up, it's marked dead
+    // before they're thrown out, request 341.)
+    for (Vehicle& v : vehicles_) {
+        if (client.state.seat == 0) {
+            if (v.driver == client.entity) return &v.driver_combat;
+            continue;
         }
-    } else if (const Vehicle* v = vehicle_of(client.entity)) {
-        return v->driver_combat;
+        const size_t k = size_t(client.state.seat - 1);
+        if (k < v.gunners.size() && k < v.gunner_combat.size() && v.gunners[k] == client.entity) return &v.gunner_combat[k];
     }
-    return client.state.combat;
+    return nullptr;
+}
+
+void GameServer::reset_soldier_weapons(Client& client) {
+    CombatState* stash = stashed_combat(client);
+    if (stash == nullptr) {
+        reset_loadout(client.state, loadout_of(client), client.stats);
+        return;
+    }
+    MoveState own;
+    own.combat = *stash;
+    reset_loadout(own, loadout_of(client), client.stats);
+    *stash = own.combat;
 }
 
 // A line typed into the chat (parse_chat_command): said to everyone, aloud
