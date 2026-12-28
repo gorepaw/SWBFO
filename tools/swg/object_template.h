@@ -55,6 +55,9 @@ class ObjectTemplates {
 public:
     explicit ObjectTemplates(TreLibrary& library) : library_(library) {}
     const SharedObjectTemplate& shared(const std::string& path);
+    // From now on, the template at `path` names `layout` as its portal layout
+    // in place of its own (export_structures' Layout).
+    void set_portal_layout(const std::string& path, const std::string& layout);
 
 private:
     struct Read {

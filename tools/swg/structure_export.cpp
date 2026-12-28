@@ -81,9 +81,10 @@ std::string area_section(const char* name, const StructureArea& a) {
 } // namespace
 
 bool export_alone(TreLibrary& library, const std::string& template_name, const std::filesystem::path& out_dir,
-                  const std::string& name, std::ostream& log) {
+                  const std::string& name, std::ostream& log, const std::string& layout) {
     CityExport city;
     city.use_nodes = true;
+    if (!layout.empty()) city.portal_layouts[normalize_path(template_name)] = normalize_path(layout);
     SnapshotNode node;
     node.id = 1;
     node.parent_id = 0;
@@ -135,9 +136,18 @@ size_t export_structures(TreLibrary& library, const std::filesystem::path& struc
             throw std::runtime_error(structures_ini.string() + ": a [structure] needs Id and Template");
         }
         log << std::format("{} ({})\n", id, template_name);
+        // Layout: a portal layout drawn in place of the template's own. The
+        // player corvette's names a file no archive holds; its whole interior
+        // (76 cells and its hull) has no template of its own.
+        const std::string layout_file = normalize_path(section.get("Layout").value_or(""));
         try {
+            if (!layout_file.empty()) {
+                if (!library.contains(layout_file)) throw std::runtime_error("no " + layout_file + " in any archive");
+                templates.set_portal_layout(template_name, layout_file);
+                log << std::format("  layout {}\n", layout_file);
+            }
             const SharedObjectTemplate& shared = templates.shared(template_name);
-            if (!export_alone(library, template_name, out_dir, id, log)) {
+            if (!export_alone(library, template_name, out_dir, id, log, layout_file)) {
                 throw std::runtime_error("nothing placed");
             }
             std::string construction;

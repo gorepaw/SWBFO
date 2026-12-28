@@ -113,6 +113,12 @@ ObjectTemplates::Read ObjectTemplates::read(const std::string& path) {
     return out;
 }
 
+void ObjectTemplates::set_portal_layout(const std::string& path, const std::string& layout) {
+    SharedObjectTemplate values = shared(path);  // (a copy: the cache's entry is replaced)
+    values.portal_layout = normalize_path(layout);
+    cache_[normalize_path(path)] = std::move(values);
+}
+
 const SharedObjectTemplate& ObjectTemplates::shared(const std::string& path_in) {
     const std::string path = normalize_path(path_in);
     if (const auto it = cache_.find(path); it != cache_.end()) {

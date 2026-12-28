@@ -131,6 +131,32 @@ PortalLayout::Cell parse_cell(const IffNode& cell_form) {
 
 } // namespace
 
+Mat4 doorway_door_transform(const std::vector<Vec3>& polygon) {
+    Mat4 out;
+    if (polygon.empty()) return out;
+    Vec3 middle{}, normal{};
+    float bottom = polygon[0].y;
+    for (size_t i = 0; i < polygon.size(); ++i) {
+        middle = middle + polygon[i];
+        normal = normal + cross(polygon[i], polygon[(i + 1) % polygon.size()]);
+        bottom = std::min(bottom, polygon[i].y);
+    }
+    middle = middle * (1.0f / float(polygon.size()));
+    Vec3 z = normalized(Vec3{normal.x, 0, normal.z});
+    if (z.z < -1e-3f || (std::abs(z.z) <= 1e-3f && z.x > 0)) z = z * -1.0f;
+    const Vec3 y{0, 1, 0};
+    const Vec3 x = cross(y, z);
+    for (int r = 0; r < 3; ++r) {
+        out.at(r, 0) = r == 0 ? x.x : r == 1 ? x.y : x.z;
+        out.at(r, 1) = r == 0 ? y.x : r == 1 ? y.y : y.z;
+        out.at(r, 2) = r == 0 ? z.x : r == 1 ? z.y : z.z;
+    }
+    out.at(0, 3) = middle.x;
+    out.at(1, 3) = bottom - 0.2f;
+    out.at(2, 3) = middle.z;
+    return out;
+}
+
 PortalLayout parse_portal_layout(std::span<const uint8_t> bytes) {
     const IffNode root = parse_iff_root(bytes);
     if (root.tag != "PRTO") {

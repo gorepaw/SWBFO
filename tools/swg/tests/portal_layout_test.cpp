@@ -1,6 +1,7 @@
 // Builds a small synthetic building and floor (no game data) and checks parsing.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -247,11 +248,37 @@ void test_rejects_bad_references() {
 
 } // namespace
 
+// A door in a doorway with no hardpoint (doorway_door_transform): where the
+// dungeon corvette's hardpoints put theirs. Its doorway from cell 1 to 2 (at
+// x -39, 0.2 to 2.9 m up) has its door at (-39, 0, 0), +z -x and +x +z; its
+// doorway at z -2 has +z +z and +x +x, whichever way either is wound.
+void test_doorway_door() {
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+    for (const bool reversed : {false, true}) {
+        std::vector<Vec3> across_x{{-39, 0.2f, -1}, {-39, 0.2f, 1}, {-39, 2.9f, 1}, {-39, 2.9f, -1}};
+        std::vector<Vec3> across_z{{-11, 0.2f, -2}, {-9, 0.2f, -2}, {-9, 2.9f, -2}, {-11, 2.9f, -2}};
+        if (reversed) {
+            std::reverse(across_x.begin(), across_x.end());
+            std::reverse(across_z.begin(), across_z.end());
+        }
+        const Mat4 a = doorway_door_transform(across_x);
+        CHECK(near(a.at(0, 3), -39) && near(a.at(1, 3), 0) && near(a.at(2, 3), 0));
+        CHECK(near(a.at(0, 2), -1) && near(a.at(1, 2), 0) && near(a.at(2, 2), 0));  // z
+        CHECK(near(a.at(0, 1), 0) && near(a.at(1, 1), 1) && near(a.at(2, 1), 0));   // y
+        CHECK(near(a.at(0, 0), 0) && near(a.at(1, 0), 0) && near(a.at(2, 0), 1));   // x
+        const Mat4 b = doorway_door_transform(across_z);
+        CHECK(near(b.at(0, 3), -10) && near(b.at(1, 3), 0) && near(b.at(2, 3), -2));
+        CHECK(near(b.at(0, 2), 0) && near(b.at(2, 2), 1));
+        CHECK(near(b.at(0, 0), 1) && near(b.at(2, 0), 0));
+    }
+}
+
 int main() {
     test_portal_layout();
     test_floor();
     test_wall_under_a_ramp();
     test_rejects_bad_references();
+    test_doorway_door();
 
     if (failures == 0) {
         std::printf("portal_layout_test: all passed\n");

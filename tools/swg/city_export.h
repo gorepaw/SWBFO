@@ -93,6 +93,11 @@ struct CityExport {
     // no terrain is read and no holes are written.
     std::vector<SnapshotNode> nodes;
     bool use_nodes = false;
+    // Object templates drawn with another portal layout than their own
+    // (template -> .pob, both normalized): a structure's Layout. With any,
+    // a door with no hardpoint stands where its doorway puts it
+    // (doorway_door_transform); without, such doors are left out.
+    std::map<std::string, std::string> portal_layouts;
     // Where the models go, if not <bake>_city/ (a sibling of the bake's
     // files, so model paths stay relative to the bake's directory).
     std::filesystem::path models_dir;

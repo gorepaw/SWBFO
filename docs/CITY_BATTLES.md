@@ -266,7 +266,11 @@ The user's plan for player cities (2026-12-24): command posts at Architect and P
 
 - **Tiers (the user, 2026-12-25):** 70 a light freighter (YT-1300, YKL-37R or Decimator, 32 to 43 m long), 80 the SoroSuub yacht (70 m), 90 the Y-8 mining ship (100 m long and 126 m tall with its rig), 100 the Corellian Corvette (150 m). Town battles' capital ships (1.2 to 2.9 km) are bigger than a Metropolis, so they're out.
 - **How many:** probably 1 a city (the user: "1 probably but we need to figure other stuff out").
-- **To do:** the corvette has no hull exported (only its dungeon interior), and the freighters' and yacht's interiors are Galaxies buildings with real cells, which the structure exporter draws only the first of. The Y-8 floats with its rig's foot well over the city's roofs.
+- **Models (2026-12-27):** all six export, outside and every room, through the structure exporter (`swgtool export-structures`) from Galaxies' player ship templates (`object/ship/player/shared_player_<ship>.iff`). Rooms: the YT-1300 7, the Decimator (`vt49.pob`) 4, the YKL-37R 10, the yacht 11, the Y-8 14.
+  - **The corvette:** its template names a file no archive holds, so its structure names the layout to draw instead (`Layout = appearance/corellian_corvette_player.pob`): its hull, 75 rooms and the lifts between its decks.
+  - **Its doors:** none of its 58 has a hardpoint. In a structure with a Layout, a door stands where its doorway puts it (`doorway_door_transform`), as every one of the dungeon corvette's hardpoints sits. Towns' and houses' doors without a hardpoint are still left out.
+  - **Size, at Galaxies' 1:1 (as its buildings, so the rooms fit people):** the YT-1300 41 m long, the Decimator 55, the YKL-37R 50, the yacht 90, the Y-8 129 long and 160 tall with its rig, the corvette 266. The ship exporter's x0.78 (flown ships) would make their 2.7 m doorways 2.1 m.
+- **To do:** the ships as structures, their place over a city, the way in, and their part in its battles. The Y-8 floats with its rig's foot well over the city's roofs.
 
 ---
 

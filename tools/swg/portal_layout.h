@@ -53,6 +53,13 @@ struct PortalLayout {
 // Throws std::runtime_error on unsupported or malformed data.
 PortalLayout parse_portal_layout(std::span<const uint8_t> bytes);
 
+// Where a door stands in a doorway (a portal polygon) that names a door style
+// but has no hardpoint, as the player corvette's 116 do: as every one of the
+// dungeon corvette's 116 hardpoints sits in its doorway. Under the doorway's
+// middle, 0.2 m below its bottom edge (on the floor); +y up; +z across the
+// doorway (its level normal, the way with +z, else -x); +x = y cross z.
+Mat4 doorway_door_transform(const std::vector<Vec3>& polygon);
+
 // A walkable floor (.flr, FLOR 0003-0006): the triangles characters stand on.
 // Characters can't leave a floor across an uncrossable edge, so a floor's
 // uncrossable boundary edges are its walls. Furniture and walls are cut out

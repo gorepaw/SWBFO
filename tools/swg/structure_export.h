@@ -62,15 +62,10 @@ size_t export_structures(TreLibrary& library, const std::filesystem::path& struc
 // Exports one object template standing at the origin as `name`: its
 // <name>.objects.json, .collision and .lifts in out_dir, its models in
 // out_dir/models/ (export_city's, for it alone). False if nothing was
-// placed. (A structure's export, and a decor piece's.)
+// placed. (A structure's export, and a decor piece's.) With `layout`, a
+// portal layout (.pob) drawn in place of the template's own (a structure's
+// Layout: a city ship's whole interior, docs/CITY_BATTLES.md Part 8).
 bool export_alone(TreLibrary& library, const std::string& template_name, const std::filesystem::path& out_dir,
-                  const std::string& name, std::ostream& log);
-
-// Exports one object template standing at the origin as `name`: its
-// <name>.objects.json, .collision and .lifts in out_dir, its models in
-// out_dir/models/ (export_city's, for it alone). False if nothing was
-// placed. (A structure's export, and a decor piece's.)
-bool export_alone(TreLibrary& library, const std::string& template_name, const std::filesystem::path& out_dir,
-                  const std::string& name, std::ostream& log);
+                  const std::string& name, std::ostream& log, const std::string& layout = {});
 
 } // namespace swbfo::swg

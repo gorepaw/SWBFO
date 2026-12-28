@@ -2308,6 +2308,8 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     std::filesystem::create_directories(out_dir);
 
     ObjectTemplates templates(library);
+    for (const auto& [template_name, layout] : city.portal_layouts) templates.set_portal_layout(template_name, layout);
+    const bool doorway_doors = !city.portal_layouts.empty();
     AppearanceCollisions collisions(library);
     std::map<std::string, Model> models;  // appearance or portal layout path -> model
     std::map<std::string, int> skipped;   // why objects weren't placed
@@ -2467,8 +2469,19 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             model.drawn_room_of.resize(model.drawn_rooms.size(), int(model.room_shapes.size()) - 1);
                         }
                         // A doorway's door, named on either side: once.
+                        // Without a hardpoint (the player corvette's), where its
+                        // doorway puts it (doorway_door_transform), in a structure
+                        // drawn with a layout of its own only (city ships): towns'
+                        // and houses' such doors stay left out, as they were.
                         for (const PortalLayout::CellPortal& link : cell_layout.portals) {
-                            if (!link.door_style.empty() && link.has_door_hardpoint &&
+                            if (doorway_doors && !link.door_style.empty() && !link.has_door_hardpoint && link.portal >= 0 &&
+                                size_t(link.portal) < layout.portals.size() &&
+                                layout.portals[size_t(link.portal)].size() >= 3) {
+                                if (doorways.insert(link.portal).second) {
+                                    model.doors.push_back({link.door_style, int(c),
+                                                           doorway_door_transform(layout.portals[size_t(link.portal)])});
+                                }
+                            } else if (!link.door_style.empty() && link.has_door_hardpoint &&
                                 doorways.insert(link.portal).second) {
                                 model.doors.push_back({link.door_style, int(c), link.door_transform});
                             } else if (!link.door_style.empty() && !link.has_door_hardpoint) {
