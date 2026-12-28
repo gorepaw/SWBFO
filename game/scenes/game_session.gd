@@ -2558,18 +2558,27 @@ func _controls() -> Dictionary:
 	if is_melee and _thrown_sabers != null and _thrown_sabers.thrown_by(_client.get_entity_id()):
 		can_fire = false
 		is_melee = false
-	var blocking := is_melee and (Input.is_action_pressed("block") or Input.is_action_pressed("grenade"))
+	var hands := guard_and_tactical(is_melee, Input.is_action_pressed("block"), Input.is_action_pressed("grenade"))
 	return {"forward": forward, "right": right, "yaw": aim.x, "pitch": aim.y,
 			"sprint": sprint, "jump": Input.is_action_pressed("jump"),
 			"fire": Input.is_action_pressed("fire") and can_fire, "reload": Input.is_action_pressed("reload") and _scanner_code() == 0,
-			"secondary": false if blocking else Input.is_action_pressed("grenade"),
+			"secondary": hands["secondary"],
 			"crouch": Input.is_action_pressed("crouch"),
 			"use": Input.is_action_pressed("interact"),  # in or out of a vehicle (in the world, one's own)
-			"block": blocking,
+			"block": hands["block"],
 			"aim": _zoom_step > 0,  # aimed down the sights (a perk's condition: Spotter)
 			"stowed": _stowed,
 			"scanner": _scanner_code(),
 			"weapon": _weapon}
+
+
+# The guard and the tactical from their buttons: Block guards with a melee
+# weapon out; Use Tactical throws with any weapon out, a melee one as a gun
+# (bug report 331: it guarded with a melee weapon, and threw nothing). While
+# guarding nothing's thrown (the server holds it too).
+static func guard_and_tactical(is_melee: bool, block_down: bool, tactical_down: bool) -> Dictionary:
+	var blocking := is_melee and block_down
+	return {"block": blocking, "secondary": tactical_down and not blocking}
 
 
 # Turning on a stick (Look Up/Down/Left/Right, bug report 201): a turn rate,

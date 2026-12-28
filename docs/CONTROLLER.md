@@ -145,8 +145,8 @@ Built in C0 (`Settings.PAD_DEFAULTS`), using Xbox names, with PlayStation in the
 | Left stick | Move (analog) |
 | Right stick | Look |
 | Right trigger | Fire |
-| Left trigger | Zoom |
-| Right bumper | Use Tactical (blocks with a melee weapon) |
+| Left trigger | Zoom; Block / Parry with a melee weapon out (it has no zoom) |
+| Right bumper | Use Tactical (with any weapon out, melee too: bug report 331) |
 | Left bumper | Swap Primary / Sidearm |
 | A | Jump |
 | B | Crouch / Roll |

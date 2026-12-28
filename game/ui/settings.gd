@@ -14,10 +14,15 @@ const PATH := "user://settings.cfg"
 # REBOUND (the defaults that moved) set to today's defaults when loaded.
 # 2: the bar's ten keys on 1..0, F swaps primary/sidearm, Block on Alt,
 # loadouts on F1..F5, loot rolls on F6..F8.
-const CONTROLS_VERSION := 2
+# 3: Block on the controller's Left Trigger (PAD_REBOUND): Use Tactical no
+# longer guards with a melee weapon out, it throws (bug report 331).
+const CONTROLS_VERSION := 3
 const REBOUND := ["block", "loadout_1", "loadout_2", "loadout_3", "loadout_4", "loadout_5",
 		"ability_1", "ability_2", "ability_3", "ability_4", "ability_5", "ability_6",
 		"roll_need", "roll_greed", "roll_pass"]
+const REBOUND_VERSION := 2  # (a file older than this has REBOUND's keys reset)
+const PAD_REBOUND := ["block"]  # controller bindings reset in a file older than:
+const PAD_REBOUND_VERSION := 3
 const Lighting = preload("res://rendering/lighting.gd")
 const ViewDistance = preload("res://rendering/view_distance.gd")
 const FpsCounter = preload("res://ui/fps_counter.gd")
@@ -184,6 +189,8 @@ const PAD_DEFAULTS := {
 	"grenade": "pad:b10", "reload": "pad:b2", "interact": "pad:b3", "swap_weapon": "pad:b9",
 	"toggle_view": "pad:b8", "lock_target": "pad:b11", "swap_ammo": "pad:b12",
 	"stow_weapon": "pad:b13", "summon_mount": "pad:b14", "scores": "pad:b4",
+	# Block shares Zoom's trigger: a melee weapon has no zoom, a gun no guard.
+	"block": "pad:a4+",
 }
 # How far a stick or trigger is pushed before its action counts (0..1): past
 # it the action's strength runs from 0 to 1, so movement on a stick is analog.
@@ -319,10 +326,12 @@ func load_file() -> void:
 		music_volume = clampf(float(file.get_value("audio", "music", music_volume)), 0.0, 1.0)
 		voice_volume = clampf(float(file.get_value("audio", "voice", voice_volume)), 0.0, 1.0)
 		server_address = str(file.get_value("network", "server", server_address))
-		var older := int(file.get_value("controls_options", "version", 1)) < CONTROLS_VERSION
+		var version := int(file.get_value("controls_options", "version", 1))
 		for action: Array in ACTIONS:
-			if not (older and REBOUND.has(action[0])):
+			if not (version < REBOUND_VERSION and REBOUND.has(action[0])):
 				bindings[action[0]] = file.get_value("controls", action[0], bindings[action[0]])
+			if version < PAD_REBOUND_VERSION and PAD_REBOUND.has(action[0]):
+				continue
 			# (A file from before controller bindings has none: the defaults stay.)
 			var pad: Variant = file.get_value("controls_pad", action[0], pad_bindings[action[0]])
 			if pad is String and (pad == "" or pad_event(pad) != null):

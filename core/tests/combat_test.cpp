@@ -1591,6 +1591,51 @@ void test_melee_combo_swings() {
     CHECK(near(before - arena.server.health_of(b_id), 100.0 * 400.0 / 300.0 + 100.0));
 }
 
+// A tactical is thrown with a melee weapon out as with a gun (bug report
+// 331: a baton held, the Use Tactical button threw nothing): idle, and
+// pressed during a swing. Only the guard (the Block button's own) holds it.
+void test_tactical_with_melee_out() {
+    add_melee_combo("test_combo", parse_combo(kTestCombo));
+    Heightfield ground{51, 2.0, -50, -50, std::vector<float>(51 * 51, 0.0f)};
+    World world{ground};
+    Loadout loadout;
+    loadout.weapons = {combo_blade(), std::nullopt, rocketeer().weapons[secondary_slot]};
+    CHECK(loadout.weapons[secondary_slot] && loadout.weapons[secondary_slot]->projectile == Projectile::grenade);
+    const CharacterStats stats = stats_for(loadout);
+    MoveState state;
+    reset_loadout(state, loadout, stats);
+    CHECK(state.combat.weapon == primary_slot);
+    uint32_t sequence = 0;
+    const auto run = [&](uint8_t buttons, int ticks) {
+        int thrown = 0;
+        for (int i = 0; i < ticks; ++i) {
+            MoveInput input;
+            input.sequence = ++sequence;
+            input.buttons = buttons;
+            if (auto shot = simulate_character(state, input, true, world, loadout, stats, dt)) {
+                thrown += shot->weapon == secondary_slot ? 1 : 0;
+            }
+        }
+        return thrown;
+    };
+    const int carried = state.combat.weapons[secondary_slot].rounds + state.combat.weapons[secondary_slot].reserve;
+    // Idle with the blade: the press throws one.
+    CHECK(run(MoveInput::secondary, 1) == 1);
+    CHECK(state.combat.weapon == primary_slot);
+    CHECK(state.combat.weapons[secondary_slot].rounds + state.combat.weapons[secondary_slot].reserve == carried - 1);
+    run(0, 60);  // its 1.3 s refire
+    // Mid-swing: a swing started, the tactical pressed on its next tick.
+    run(MoveInput::fire, 1);
+    CHECK(state.combat.combo == 1);
+    CHECK(run(MoveInput::secondary, 1) == 1);
+    run(0, 60);
+    // Guarding (the Block button) holds the throw; let go, it's thrown.
+    CHECK(run(MoveInput::block | MoveInput::secondary, 10) == 0);
+    CHECK(state.blocking);
+    run(0, 2);
+    CHECK(run(MoveInput::secondary, 1) == 1);
+}
+
 // Bots with a blade (MeleeTactics): a press each other step within reach,
 // none beyond it; on into the next hit as often as their skill chains; the
 // guard up a moment against a swing they see begin.
@@ -2920,6 +2965,7 @@ int main() {
     test_melee_combo_swings();
     test_combo_double_edges();
     test_stowed();
+    test_tactical_with_melee_out();
     test_scanner_holds_fire();
     test_unified_ammo();
     test_battle_ammo_carried();
