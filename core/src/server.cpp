@@ -808,13 +808,26 @@ uint32_t GameServer::assist_window_ticks() const {
 }
 
 void GameServer::tally_assist(Client& victim, uint32_t attacker, double amount) {
-    // Only a match's deaths earn weapon experience (an open-world player's
-    // killed by another earns none), so only a match's are tallied.
-    if (!conquest_ || attacker == 0 || attacker == victim.entity || amount <= 0) return;
+    // Only a match's deaths and a city battle's fighters' earn weapon
+    // experience (an open-world player's killed by another earns none), so
+    // only theirs are tallied.
+    if (attacker == 0 || attacker == victim.entity || amount <= 0) return;
     Client* by = find(attacker);
-    if (by == nullptr || allied(by->team, victim.team)) return;
-    by->match_damage += amount;  // (toward taking part: took_part)
+    if (by == nullptr) return;
+    if (conquest_) {
+        if (allied(by->team, victim.team)) return;
+        by->match_damage += amount;  // (toward taking part: took_part)
+    } else if (!city_battle_foes(*by, victim)) {
+        return;
+    }
     victim.assists.hit(attacker, amount, tick_, credit_profession(*by), assist_window_ticks());
+}
+
+bool GameServer::city_battle_foes(const Client& by, const Client& victim) const {
+    // A city battle's player fighting another side's fighter, a player's or a
+    // bot's (bug report 326: these taught nothing). Its bots earn nothing.
+    return !conquest_ && city_battle_ && !by.bot && by.battle_side >= 0 && victim.battle_side >= 0 &&
+           by.battle_side != victim.battle_side;
 }
 
 void GameServer::set_npc_pose(uint32_t entity, uint8_t pose) {
@@ -5351,7 +5364,10 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             const size_t ci = size_t(killer->state.vehicle);
             ++killer->weapon_kills[ci < classes.size() ? "vehicle:" + classes[ci].name : std::string("vehicle")];
         }
-        if (conquest_ && !allied(killer->team, victim.team)) {
+        // A match's kill, or a city battle's (docs/CITY_BATTLES.md, Rewards:
+        // "kills earn profession experience as a match's do"; bug report
+        // 326, the owner: "i dont seem to be getting any weapon exp").
+        if ((conquest_ && !allied(killer->team, victim.team)) || city_battle_foes(*killer, victim)) {
             if (const std::string held = credit_profession(*killer); !held.empty()) {
                 // (A Tactician's 125%, for the wait between throws: 4.5.)
                 const int64_t xp = battle_units_xp(*killer, held,
@@ -5365,8 +5381,9 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
     }
     // Its assists (assists.h, bug report 165): whoever else of another side
     // hurt it enough, lately enough, earns half a kill's for what they hurt
-    // it with. (Its tally starts again with its next life.)
-    if (conquest_) {
+    // it with (a city battle's too: tally_assist). (Its tally starts again
+    // with its next life.)
+    if (conquest_ || (city_battle_ && victim.battle_side >= 0)) {
         for (const KillAssist& assist :
              victim.assists.assists(attacker, tick_, assist_window_ticks(), victim.stats.max_health)) {
             Client* helper = find(assist.entity);

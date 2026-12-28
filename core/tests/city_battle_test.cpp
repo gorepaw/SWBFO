@@ -40,6 +40,7 @@
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
+#include "swbfo/core/profession.h"
 #include "swbfo/core/structures.h"
 #include "swbfo/core/pvp.h"
 #include "swbfo/core/server.h"
@@ -913,6 +914,141 @@ void test_out_side_bots() {
     run(respawn * 3 + 2);
     CHECK(!server.alive(bot.entity_id()) && !sees(ann, bot.entity_id()));
     server.end_city_battle();
+}
+
+// Bug report 326, the owner (2026-12-28, Landon Gorepaw in the battle for
+// Mos Entha, a Wrist Blaster in hand): "i dont seem to be getting any weapon
+// exp". A city battle's kills taught nothing (only a queued match's did),
+// though docs/CITY_BATTLES.md says they earn as a match's do. Now a player's
+// kill of another side's fighter, a bot's or a player's, teaches the held
+// weapon's profession 3 u at its level and an assist half of that, as in a
+// match; out in the open world the same Wrist Blaster teaches Rifles what
+// the hub's award_xp hands it for an NPC's kill, as before.
+void test_city_battle_kill_xp() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    ProfessionBook book;
+    book.load(std::filesystem::path("game") / "professions" / "professions.ini");
+    // The Wrist Blaster (game/items/bf2_weapons.ini's: rifle_auto, Rifles).
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_city_kill_xp_catalog.ini";
+    {
+        std::ofstream out(ini);
+        out << "[item]\nId = wp_bf2_cis_wrist_blaster\nName = Wrist Blaster\nKind = weapon\nArchetype = rifle_auto\n"
+            << "Slot = primary\nAnimSet = rifle\nFaction = separatists\nCostFactionPoints = 0\nCostCredits = 450\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(ini);
+    std::filesystem::remove(ini);
+    MemoryCharacterStore store;
+    const int64_t his_rifles = 117509;  // (the owner's Rifles at the report)
+    for (const char* name : {"Ann", "Bob", "Cy"}) {
+        const CharacterRecord c = store.create(name, {0, 0, 0}, 0.0f);
+        store.save_professions(c.id, std::vector<ProfessionProgress>{{.id = "rifles", .xp = his_rifles}});
+        const ItemInstance wrist = store.grant_item({0, c.id, "wp_bf2_cis_wrist_blaster", ItemGrade::standard, "", "{}"});
+        store.save_loadout(c.id, CharacterLoadout{.slot_index = 0, .name = "Wrist", .primary_id = wrist.id});
+    }
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    config.professions = &book;
+    config.catalog = &catalog;
+    GameServer server{server_link, world, config, &store};
+    server.bot_ticket = 77;
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob", "Cy"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    GameClient& cy = *clients[2];
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        s.velocity = {};
+        server.set_state(who.entity_id(), s);
+    };
+    const auto rifles = [&](const GameClient& who) -> int64_t {
+        const std::vector<ProfessionProgress>* p = server.professions_of(who.entity_id());
+        return p != nullptr ? profession_xp(*p, "rifles") : -1;
+    };
+    // A battle's units at a Rifles experience's level (battle_units_xp).
+    const auto units = [&](int64_t xp, double u) { return int64_t(std::llround(u * double(level_unit_xp(book.level_for(xp))))); };
+    run(1.0);
+    for (auto& c : clients) CHECK(c->status() == GameClient::Status::connected);
+    CHECK(rifles(ann) == his_rifles);
+
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 50;
+    setup.bleed = 0;
+    setup.area_radius = 120;
+    setup.abandon_after = 1e9;
+    setup.posts = {post_at(40, 0), post_at(-40, 0), post_at(0, 40), post_at(0, -40)};
+    server.start_city_battle(setup);
+    server.add_city_bot("TK-1329", 1);  // an Empire bot, as a hub drafts one
+    links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+    clients.push_back(std::make_unique<GameClient>(*links.back(), world,
+                                                   ClientConfig{.server = server_at, .name = "TK-1329", .ticket = 77}));
+    GameClient& bot = *clients.back();
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    put(cy, {60, 0, -60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 3, 0);  // the Separatists
+    bob.service(net::ServiceRequest::battle_side, "", 1, 0);  // the Empire
+    cy.service(net::ServiceRequest::battle_side, "", 2, 0);   // the Republic
+    run(0.5);
+    for (GameClient* c : {&ann, &bob, &cy}) c->request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    put(cy, {60, 0, -60});
+    put(bot, {-60, 0, -60});
+    run(0.5);
+    CHECK(server.city_battle() && server.city_battle()->state().phase == CityPhase::live);
+    CHECK(bot.status() == GameClient::Status::connected);
+    for (GameClient* c : {&ann, &bob, &cy, &bot}) CHECK(server.alive(c->entity_id()));
+
+    // Ann kills the Empire's bot: a match's kill, 3 u at her Rifles level.
+    int64_t before = rifles(ann);
+    server.npc_melee(ann.entity_id(), bot.entity_id(), 1e6, DamageType::ballistic);
+    CHECK(!server.alive(bot.entity_id()));
+    std::printf("city battle kill (Rifles %lld): +%lld, a match's %lld\n", (long long)before,
+                (long long)(rifles(ann) - before), (long long)units(before, 3));
+    CHECK(units(before, 3) > 0 && rifles(ann) == before + units(before, 3));
+
+    // Ann hurts Cy (a Republic player) by 30%, Bob finishes him: Bob's kill,
+    // Ann's assist (half a kill's).
+    before = rifles(ann);
+    const int64_t bob_before = rifles(bob);
+    const double cy_full = server.health_of(cy.entity_id()) + server.shield_of(cy.entity_id());
+    server.npc_melee(ann.entity_id(), cy.entity_id(), 0.3 * cy_full, DamageType::ballistic);
+    CHECK(server.alive(cy.entity_id()));
+    server.npc_melee(bob.entity_id(), cy.entity_id(), 1e6, DamageType::ballistic);
+    CHECK(!server.alive(cy.entity_id()));
+    CHECK(rifles(bob) == bob_before + units(bob_before, 3));
+    CHECK(rifles(ann) == before + units(before, 3 * 0.5));
+    run(0.3);
+    server.end_city_battle();
+    run(ServerConfig{}.respawn_delay + 1);
+
+    // The open world: the hub's award_xp for an NPC's kill (its Xp), with
+    // the Wrist Blaster in hand, goes to Rifles.
+    CHECK(server.alive(ann.entity_id()));
+    before = rifles(ann);
+    CHECK(server.award_xp(ann.entity_id(), 500) == 500);
+    CHECK(rifles(ann) == before + 500);
 }
 
 // Bug report 43: where the sides finished, in the order they went out (the
@@ -4765,6 +4901,7 @@ int main() {
     if (in_part(1)) test_spectators();
     if (in_part(1)) test_spectator_ghosts();
     if (in_part(1)) test_out_side_bots();
+    if (in_part(1)) test_city_battle_kill_xp();
     if (in_part(1)) test_world_stock_ships();
     if (in_part(1)) test_city_ships();
     if (in_part(1)) test_city_ships_clear_towers();

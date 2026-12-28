@@ -2081,6 +2081,9 @@ private:
     // of `victim`'s health (its shield's too) from `attacker`, a player or
     // bot of another side, with the profession it's hurting it with.
     void tally_assist(Client& victim, uint32_t attacker, double amount);
+    // `by`, a city battle's player, fighting `victim`, another side's fighter:
+    // its kills and assists teach as a match's (bug report 326).
+    bool city_battle_foes(const Client& by, const Client& victim) const;
     uint32_t assist_window_ticks() const;
     void respawn(Client& client);
     // Where a character's clone is kept: their cloning terminal's, else the
