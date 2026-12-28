@@ -1051,6 +1051,128 @@ void test_city_battle_kill_xp() {
     CHECK(rifles(ann) == before + 500);
 }
 
+// Bug report 326's follow-up: Heavy Weapons' experience for hurting another
+// side's vehicle (6 u for a vehicle's worth of hull) was a queued match's
+// only. In a city battle a player's launcher on the other side's empty
+// speeder bike teaches it as a match's does.
+void test_city_battle_vehicle_xp() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    ProfessionBook book;
+    book.load(std::filesystem::path("game") / "professions" / "professions.ini");
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    config.professions = &book;
+    for (const std::string_view name : world_ground_classes) {
+        VehicleClass v;
+        v.name = std::string(name);
+        v.label = std::string(name);
+        v.max_health = 300;
+        v.altitude = 0.8;
+        v.bounds_min = {-0.6, 0, -1.6};
+        v.bounds_max = {0.6, 1.2, 1.6};
+        config.world_vehicles.push_back(v);
+    }
+    GameServer server{server_link, world, config, &store};
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    double now = 0;
+    GameClient::Controls bob_controls;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            bob.set_input(bob_controls);
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        s.velocity = {};
+        server.set_state(who.entity_id(), s);
+    };
+    const auto heavy = [&] {
+        const std::vector<ProfessionProgress>* p = server.professions_of(bob.entity_id());
+        return p != nullptr ? profession_xp(*p, "heavy_weapons") : -1;
+    };
+    run(1.0);
+    // Bob's launcher (heavy_launcher: Heavy Weapons).
+    WeaponDef launcher;
+    launcher.name = "launcher";
+    launcher.archetype = "heavy_launcher";
+    launcher.ammo_class = AmmoClass::none;
+    launcher.rounds_per_clip = 0;
+    launcher.heat_per_shot = 0;
+    launcher.shot_delay = 0.2;
+    Loadout carried;
+    carried.name = "Launcher";
+    carried.weapons = {launcher, std::nullopt, std::nullopt};
+    server.set_player_loadouts(bob.entity_id(), {carried});
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = 120;
+    setup.abandon_after = 1e9;
+    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    setup.vehicle_spawns = {CityVehicleSpawn{{40, 0, 20}, 0, 0, false}};
+    server.start_city_battle(setup);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);  // the Empire
+    bob.service(net::ServiceRequest::battle_side, "", 3, 0);  // the Separatists
+    run(0.5);
+    ann.request_spawn(0, int(setup.posts.size()));
+    bob.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && server.alive(bob.entity_id()));
+    // Ann takes the post: the Empire's speeder bike, empty, at its spawn.
+    put(ann, {40, 0, 0});
+    put(bob, {-60, 0, 60});
+    run(setup.posts[0].capture_time + 2.5);
+    CHECK(server.city_battle()->state().posts[0].owner == 1);
+    put(ann, {-60, 0, -60});
+    const auto vehicles = server.vehicles();
+    CHECK(vehicles.size() == 1 && vehicles[0].team == 1);
+    if (vehicles.size() != 1) return;
+    const uint32_t bike = vehicles[0].id;
+    const auto hull = [&] {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.id == bike) return double(v.health);
+        }
+        return 0.0;
+    };
+    // Bob fires on it from 12 m off, a second and a half.
+    put(bob, {52, 0, 20});
+    run(0.3);
+    const double hull_before = hull();
+    const int64_t before = heavy();
+    const Vec3 at = vehicles[0].position + Vec3{0, 0.6, 0};
+    const Vec3 to = at - (server.state_of(bob.entity_id())->position + Vec3{0, eye_height, 0});
+    bob_controls = GameClient::Controls{.yaw = std::atan2(-to.x, -to.z), .pitch = std::atan2(to.y, std::hypot(to.x, to.z)),
+                                        .fire = true};
+    run(1.5);
+    bob_controls = {};
+    run(0.5);
+    const double lost = hull_before - hull();
+    const double expected = 6 * double(level_unit_xp(book.level_for(before))) * lost / 300;
+    std::printf("city battle vehicle hurt: %.0f of 300 hull, Heavy Weapons +%lld (a match's %.1f)\n", lost,
+                (long long)(heavy() - before), expected);
+    CHECK(lost > 0);
+    CHECK(heavy() > before && std::abs(double(heavy() - before) - expected) <= 8);
+    server.end_city_battle();
+}
+
 // Bug report 43: where the sides finished, in the order they went out (the
 // winner 1st, the last out 2nd, the first out 4th), and its Faction Points:
 // 500, 300, 200, 100 (bug report 225); a battle with no winner, 100 for having fought.
@@ -4902,6 +5024,7 @@ int main() {
     if (in_part(1)) test_spectator_ghosts();
     if (in_part(1)) test_out_side_bots();
     if (in_part(1)) test_city_battle_kill_xp();
+    if (in_part(1)) test_city_battle_vehicle_xp();
     if (in_part(1)) test_world_stock_ships();
     if (in_part(1)) test_city_ships();
     if (in_part(1)) test_city_ships_clear_towers();

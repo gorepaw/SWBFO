@@ -1000,8 +1000,9 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     v.health = std::max(0.0, v.health - amount);
     events_.push_back({net::CombatEvent::hit, attacker, v.id, float(amount)});
     // Hurting a vehicle hurts its crew toward an assist (assists.h, bug
-    // report 165): the share of its hull it took, of their health.
-    if (conquest_ && amount > 0) {
+    // report 165): the share of its hull it took, of their health. A city
+    // battle's too (bug report 326: tally_assist, city_battle_foes).
+    if ((conquest_ || city_battle_) && amount > 0) {
         const auto hulls = vehicle_classes();
         const double most = size_t(v.cls) < hulls.size() ? hulls[size_t(v.cls)].max_health : 0.0;
         if (most > 0) {
@@ -1014,9 +1015,18 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
             for (const uint32_t g : v.gunners) crew_hurt(g);
             // Heavy Weapons: 6 u for a vehicle's worth of hull dealt to the
             // other side (docs/XP_BALANCE.md, Part 8: its chances are fewer).
+            // In a city battle, a player's (not a bot's) on another side's
+            // vehicle: its driver's side, else the battle's own vehicle's.
             const Client* rider = v.driver != 0 ? find(v.driver) : nullptr;
-            const int side = rider != nullptr ? rider->team : v.team;
-            if (Client* by = attacker != 0 ? find(attacker) : nullptr; by != nullptr && side >= 0 && !allied(by->team, side)) {
+            const bool city_own = v.city_spawn >= 0 || v.city_gun >= 0;
+            const int side = conquest_ ? (rider != nullptr ? rider->team : v.team)
+                             : rider != nullptr ? rider->battle_side
+                             : city_own         ? v.team
+                                                : -1;
+            const auto foe = [&](const Client& by) {
+                return conquest_ ? !allied(by.team, side) : !by.bot && by.battle_side >= 0 && by.battle_side != side;
+            };
+            if (Client* by = attacker != 0 ? find(attacker) : nullptr; by != nullptr && side >= 0 && foe(*by)) {
                 if (const std::string held = credit_profession(*by); held == "heavy_weapons") {
                     const double dealt = std::min(amount, hull_before) / most;
                     const XpSource xp_from(*this, "vehicle");
