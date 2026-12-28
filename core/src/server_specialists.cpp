@@ -4816,7 +4816,6 @@ void GameServer::spawn_job_targets(Client& client, Job& job) {
         }
         if (const Npc* n = find_npc(quarry)) {
             job.quest.steps[0].target = n->name;
-
             job.quest.steps[0].text = "Track down and kill " + n->name;
         }
         job.target_entity = quarry;
@@ -4938,7 +4937,6 @@ void GameServer::restore_jobs(Client& client) {
             }
         }
         if (job_here(j)) {
-
             switch (j.kind) {
             case JobKind::pvp_mark:
                 // The mark, if they're here and still open to it.

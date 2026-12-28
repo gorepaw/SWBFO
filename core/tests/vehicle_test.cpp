@@ -2862,10 +2862,10 @@ int main() {
     test_bot_missiles_and_warning();
     test_bot_flies();
     test_bot_flies_round_rocks();
+    test_turret_labels();
     test_turret();
     test_beam_weapon();
     test_vehicle_weapons_own_refire();
-    test_turret_labels();
     test_flyer();
     test_flyer_lands_on_slope();
     test_flyer_fires_turning();

@@ -70,6 +70,16 @@ const PAGES := [
 			"reputation": STANDING_REPUTATION, "planet_bake": "tatooine", "player_position": Vector3(-3500, 0, -4800),
 			"_scroll": 9999}],
 ]
+# A Sabacc match on your turn, a flip card first in hand (its key hints and choices).
+const SABACC_MATCH := {"table": "Sabacc Table", "game": 3, "phase": 0, "turn": 0, "you": 0, "set_number": 1,
+		"sets_to_win": 3, "stake": 100, "opponent": "The House", "played": false, "practice": true,
+		"boards": [[{"kind": "table", "value": 5, "counted": 5, "label": "5"}], [{"kind": "table", "value": 7, "counted": 7, "label": "7"}]],
+		"totals": [5, 7], "standing": [false, false], "tiebreaker": [false, false], "sets": [0, 0], "their_hand": 4,
+		"hand": [{"kind": "flip", "value": 3, "counted": 0, "label": "±3", "choices": 2, "grade": 0, "emblems": []},
+				{"kind": "minus", "value": 2, "counted": 0, "label": "-2", "choices": 1, "grade": 0, "emblems": []},
+				{"kind": "double", "value": 0, "counted": 0, "label": "D", "choices": 1, "grade": 0, "emblems": []},
+				{"kind": "plus", "value": 4, "counted": 0, "label": "+4", "choices": 1, "grade": 0, "emblems": []}],
+		"turn_left": 30.0, "payout": 0, "stakes": [20, 40, 100, 200]}
 const STANDING_GROUPS := [
 	{"id": "jabba", "name": "Jabba the Hutt", "description": "Tatooine's crimelord and his court at the palace. Errands for his people, his theme park among them, earn his favor; his quartermaster outfits those he trusts the way his bounty hunters are outfitted."},
 	{"id": "swoop", "name": "Swoop Racers", "description": "Mos Entha's racers, run by Draknus. Win on their courses and they'll sell you what they carry."},
@@ -81,16 +91,6 @@ const STANDING_REPUTATION := {"republic": 50, "separatists": 50, "group:jabba": 
 		"town:endor_gondula_lakeside_village": 21000, "town:yavin4_labor_outpost": 300, "town:lok_nyms_stronghold": 60,
 		"town:dathomir_imperial_prison": 1200, "town:somewhere_new": 5}
 
-# A Sabacc match on your turn, a flip card first in hand (its key hints and choices).
-const SABACC_MATCH := {"table": "Sabacc Table", "game": 3, "phase": 0, "turn": 0, "you": 0, "set_number": 1,
-		"sets_to_win": 3, "stake": 100, "opponent": "The House", "played": false, "practice": true,
-		"boards": [[{"kind": "table", "value": 5, "counted": 5, "label": "5"}], [{"kind": "table", "value": 7, "counted": 7, "label": "7"}]],
-		"totals": [5, 7], "standing": [false, false], "tiebreaker": [false, false], "sets": [0, 0], "their_hand": 4,
-		"hand": [{"kind": "flip", "value": 3, "counted": 0, "label": "±3", "choices": 2, "grade": 0, "emblems": []},
-				{"kind": "minus", "value": 2, "counted": 0, "label": "-2", "choices": 1, "grade": 0, "emblems": []},
-				{"kind": "double", "value": 0, "counted": 0, "label": "D", "choices": 1, "grade": 0, "emblems": []},
-				{"kind": "plus", "value": 4, "counted": 0, "label": "+4", "choices": 1, "grade": 0, "emblems": []}],
-		"turn_left": 30.0, "payout": 0, "stakes": [20, 40, 100, 200]}
 const COMPANIONS_SPEC := {"active_companion": 1, "second_companion": 0, "companion_slot": 2, "companions": [
 	{"id": 1, "name": "Bartholomew the Magnificent", "template": "eopie", "origin": "hatched", "grade": 3,
 			"grade_name": "Exceptional", "lean": "Fierce", "sockets": 3, "mark": 0, "mark_xp": 45.0, "mark_cost": 120,
