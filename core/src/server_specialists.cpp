@@ -5724,6 +5724,11 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             notify(client.entity, "Your rescue beacon isn't for sale");
             return;
         }
+        if (const ItemDef* def = config_.catalog ? config_.catalog->find(it->def_id) : nullptr;
+            def != nullptr && item_no_trade(*def)) {
+            notify(client.entity, item_name(*it) + " is No Trade");
+            return;
+        }
         const int64_t price = std::clamp<int64_t>(request.amount, 1, bazaar_max_price);
         const auto mine = std::count_if(home.bazaar_.begin(), home.bazaar_.end(),
                                         [&](const BazaarListing& l) { return l.seller == client.character; });
@@ -5825,6 +5830,11 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         }
         if (it->seller == client.character) {
             notify(client.entity, "That's your own listing");
+            return;
+        }
+        if (const ItemDef* def = config_.catalog ? config_.catalog->find(it->item.def_id) : nullptr;
+            def != nullptr && item_no_trade(*def)) {
+            notify(client.entity, item_name(it->item) + " is No Trade");
             return;
         }
         // Bought as the general store (an admin's, docs/GM.md): the server

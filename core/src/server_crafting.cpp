@@ -497,6 +497,10 @@ bool GameServer::salvage_owned_item(Client& client, uint64_t item_id, SalvageHau
         if (it == client.items.end()) return false;
         const ItemDef* def = config_.catalog->find(it->def_id);
         if (def == nullptr || def->kind == ItemKind::quest || def->id == rescue_beacon_item) return false;
+        if (item_unsellable(*def)) {
+            if (haul == nullptr) notify(client.entity, def->display_name + " can't be sold or salvaged.");
+            return false;
+        }
         // All Junk's: white junk only (never green or better, which ask
         // first), and none a quest still wants (a collect step's hides).
         if (haul != nullptr && (!salvage_junk(*def, it->grade) || quest_wants_item(client, def->id))) return false;

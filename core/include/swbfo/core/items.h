@@ -844,6 +844,12 @@ double mark_health(std::string_view slot, int mark, double reference);
 // 1 where the def sells at all, 0 where it doesn't.
 int64_t item_sell_value(const ItemDef& def, ItemGrade grade, int mark);
 
+// What's never sold to a vendor, salvaged or traded (the owner, 2026-12-28):
+// Sabacc emblems, ship chassis and bodysuits. Their SellValue is 0 whatever
+// the data says, they have nothing in them (salvage_parts) and they're No
+// Trade (item_no_trade), so no screen offers any of it and the server refuses.
+bool item_unsellable(const ItemDef& def);
+
 // Whether a species may use an item: a species weapon only its own.
 bool species_can_use(const ItemDef& def, Species species);
 

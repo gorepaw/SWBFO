@@ -817,7 +817,7 @@ std::optional<Parts> junk_parts(const std::vector<std::string>& w) {
 std::vector<SalvagePart> salvage_parts(const ItemDef& def) {
     using R = SalvageRole;
     using A = WeaponArchetype;
-    if (def.id == "rescue_beacon") return {};
+    if (def.id == "rescue_beacon" || item_unsellable(def)) return {};
     const std::vector<std::string> name = salvage_words(def.display_name);
     const std::vector<std::string> id = salvage_words(def.id);
     std::vector<std::string> both = name;
@@ -877,15 +877,13 @@ std::vector<SalvagePart> salvage_parts(const ItemDef& def) {
         return {{part, 1}, {R::alloy, 1}};
     }
     case ItemKind::deflector_shield: return {{R::circuit, 1}};
-    case ItemKind::clothing:
-    case ItemKind::bodysuit: return {{R::cloth, 1}};
+    case ItemKind::clothing: return {{R::cloth, 1}};
     case ItemKind::jewelry:
     case ItemKind::instrument: return {{R::alloy, 1}};
     case ItemKind::enhancement: return {{R::circuit, 1}};
     case ItemKind::vehicle: return {{R::alloy, 3}, {R::circuit, 1}, {R::power_cell, 1}};
-    case ItemKind::ship_chassis: return {{R::alloy, 4}, {R::circuit, 2}, {R::power_cell, 1}};
     case ItemKind::ship_part: return {{R::alloy, 1}, {R::circuit, 1}};
-    default: return {};  // quest items, ammo, Sabacc cards, deeds, decor
+    default: return {};  // quest items, ammo, Sabacc cards, deeds, decor (and item_unsellable's)
     }
 }
 

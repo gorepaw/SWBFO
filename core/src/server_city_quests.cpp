@@ -433,7 +433,8 @@ void GameServer::handle_city_quest_request(Client& client, const net::CityQuestR
             case CityQuestStepKind::bring:
             case CityQuestStepKind::craft: {
                 const ItemDef* def = config_.catalog->find(w.target);
-                if (def == nullptr || def->kind == ItemKind::quest) return answer(false, "Choose an item players can have.");
+                // (Brought to its author: a trade.)
+                if (def == nullptr || item_no_trade(*def)) return answer(false, "Choose an item players can trade.");
                 st.target = def->id;
                 st.label = def->display_name;
                 break;
@@ -483,7 +484,7 @@ void GameServer::handle_city_quest_request(Client& client, const net::CityQuestR
                 return answer(false, std::format("Take {} out of your loadouts first.", item_name(it->def_id)));
             }
             const ItemDef* def = config_.catalog->find(it->def_id);
-            if (def == nullptr || def->kind == ItemKind::quest || it->def_id == rescue_beacon_item) {
+            if (def == nullptr || item_no_trade(*def) || it->def_id == rescue_beacon_item) {
                 return answer(false, std::format("{} can't be a reward.", item_name(it->def_id)));
             }
             escrow.push_back(*it);

@@ -816,7 +816,11 @@ std::string token_vendor_key(std::string_view vendor) {
 
 bool is_token_vendor(std::string_view town) { return town.starts_with(token_vendor_prefix); }
 
-bool item_no_trade(const ItemDef& def) { return def.kind == ItemKind::quest || def.no_trade; }
+bool item_unsellable(const ItemDef& def) {
+    return def.kind == ItemKind::sabacc_emblem || def.kind == ItemKind::ship_chassis || def.kind == ItemKind::bodysuit;
+}
+
+bool item_no_trade(const ItemDef& def) { return def.kind == ItemKind::quest || def.no_trade || item_unsellable(def); }
 
 std::string group_rank_key(std::string_view group) {
     return "rank:" + std::string(group);
@@ -1361,6 +1365,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         } else {
             def.sell_value = def.cost_credits > 0 ? std::max<int64_t>(1, def.cost_credits / 4) : 0;
         }
+        if (item_unsellable(def)) def.sell_value = 0;
         def.heal_amount = s.number("HealAmount", 0.0);
         def.heal_time = std::max(0.0, s.number("HealTime", 0.0));
         def.carried = std::max(0, int(s.number("Carried", 0)));
@@ -2203,7 +2208,7 @@ double mark_health(std::string_view slot, int mark, double reference) {
 }
 
 int64_t item_sell_value(const ItemDef& def, ItemGrade grade, int mark) {
-    if (def.sell_value <= 0) return 0;
+    if (def.sell_value <= 0 || item_unsellable(def)) return 0;
     const std::optional<ItemGrade> g = shown_grade(def, grade);
     const double scale = mark_scale(mark) * (g ? grade_stat_mult(*g) : 1.0);
     return std::max<int64_t>(1, std::llround(double(def.sell_value) * scale));

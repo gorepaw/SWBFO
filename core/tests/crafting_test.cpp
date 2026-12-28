@@ -1885,6 +1885,94 @@ void test_salvage_all_junk() {
     std::filesystem::remove_all(dir);
 }
 
+// Sabacc emblems, ship chassis and bodysuits are never sold, salvaged or
+// traded (the owner, 2026-12-28): no sell value, nothing in them, No Trade,
+// and the server refuses a client that asks anyway; the item stays.
+void test_unsellable() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load(root / "game" / "professions" / "professions.ini");
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+
+    SpecialistBook specialists;
+    specialists.load(root / "game" / "professions" / "specialists.ini");
+
+    int kinds = 0;
+    for (const ItemDef& d : catalog.all()) {
+        if (!item_unsellable(d)) continue;
+        ++kinds;
+        CHECK(d.sell_value == 0 && item_sell_value(d, ItemGrade::fine, 5) == 0 && !salvageable(d) && item_no_trade(d));
+    }
+    CHECK(kinds > 100);
+    const char* ids[] = {"emblem_anchorhead", "chassis_rebellion_xwing", "suit_imp_stormtrooper"};
+    for (const char* id : ids) {
+        const ItemDef* d = catalog.find(id);
+        CHECK(d != nullptr && item_unsellable(*d));
+    }
+
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Hoarder", {0, 0, 0}, 0);
+    store.set_extra(rec.id, "perks:salvaging", "salvage_scrapper");  // (salvaging learnt)
+    std::vector<uint64_t> owned;
+    for (const char* id : ids) owned.push_back(store.grant_item({0, rec.id, id}).id);
+
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.crafting = &crafting;
+    config.specialists = &specialists;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Structure & Machinery Crafting Station", {2, 0, 2}, 4.0, "structure"}});
+    server.set_vendors({{"Junk Dealer", "junk_dealer", {0, 0, 0}, 6.0, ""}, {"Bazaar Terminal", "bazaar", {0, 0, 0}, 6.0, ""}});
+    GameClient a(cli_link, world, ClientConfig{.server = server_ep, .name = "Hoarder"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            a.update(now);
+        }
+    };
+    const auto holds = [&](uint64_t id) {
+        return std::any_of(a.items().begin(), a.items().end(), [&](const ItemInstance& i) { return i.id == id; });
+    };
+    const auto told = [&](const char* words) { return a.player_status().notice.find(words) != std::string::npos; };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected);
+    const int64_t credits = a.player_status().credits;
+    for (const uint64_t id : owned) {
+        a.sell_item(id);
+        run(0.3);
+        CHECK(holds(id) && told("can't be sold or salvaged"));
+        a.salvage_item(id);
+        run(0.3);
+        CHECK(holds(id) && told("can't be sold or salvaged"));
+        net::SpecialistRequest list{net::SpecialistRequest::bazaar_list};
+        list.item_id = id;
+        list.amount = 100;
+        a.specialist_request(list);
+        run(0.3);
+        CHECK(holds(id) && told("is No Trade"));
+    }
+    CHECK(server.bazaar_listings().empty());
+    a.sell_all_junk();
+    a.salvage_junk(owned);
+    run(0.5);
+    for (const uint64_t id : owned) CHECK(holds(id));
+    CHECK(a.player_status().credits == credits);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // (a crash keeps what's printed)
     test_extraction_rules();
@@ -1899,5 +1987,6 @@ int main() {
     test_modules();
     test_marks_modules_and_dyes();
     test_salvage_all_junk();
+    test_unsellable();
     return swbfo::test::finish("crafting_test");
 }

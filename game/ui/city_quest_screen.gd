@@ -484,12 +484,14 @@ func _spot_buttons(x: float, y: float, labels: Array) -> void:
 		shown += 1
 
 
-# What a citizen carries that may be a reward: not a quest item or the rescue beacon.
+# What a citizen carries that may be a reward: not a quest item, a No Trade one
+# or the rescue beacon.
 func _carried() -> Array:
 	var out: Array = []
 	for item: Dictionary in inventory:
 		var def: Dictionary = _defs.get(str(item.get("def_id", "")), {})
-		if str(def.get("kind", "")) == "quest" or str(item.get("def_id", "")) == "rescue_beacon":
+		if str(def.get("kind", "")) == "quest" or bool(def.get("no_trade", false)) \
+				or str(item.get("def_id", "")) == "rescue_beacon":
 			continue
 		out.append(item)
 	return out
@@ -503,7 +505,7 @@ func _match_item(typed: String) -> Dictionary:
 		return {}
 	var best := {}
 	for d: Dictionary in catalog:
-		if str(d.get("kind", "")) == "quest":
+		if str(d.get("kind", "")) == "quest" or bool(d.get("no_trade", false)):
 			continue
 		var name := str(d.get("name", "")).to_lower()
 		if name == want:

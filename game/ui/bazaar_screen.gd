@@ -233,7 +233,8 @@ func _paint() -> void:
 	ry += 24 * u
 	var listable: Array = []
 	for item: Dictionary in items:
-		if str(item.get("def_id", "")) != "rescue_beacon":
+		if str(item.get("def_id", "")) != "rescue_beacon" \
+				and not bool(_def(str(item.get("def_id", ""))).get("no_trade", false)):
 			listable.append(item)
 	_scroll_right = clampi(_scroll_right, 0, maxi(0, listable.size() - 5))
 	for i in mini(5, listable.size() - _scroll_right):

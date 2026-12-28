@@ -399,6 +399,10 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
                                                  reputation_tier_name(mine_tier)));
             }
         }
+        // (Stocked before the rule: its owner takes it back.)
+        if (const ItemDef* def = config_.catalog->find(it->item.def_id); def != nullptr && item_no_trade(*def)) {
+            return answer(false, "That isn't for sale.");
+        }
         const StructureItem sold = *it;
         const int64_t tax = sales_tax_on(at, sold.price, &client);  // the city's (H8c; H12 its perk)
         const int64_t cost = sold.price + tax;

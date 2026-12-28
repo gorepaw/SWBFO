@@ -1988,7 +1988,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                                                  [&](const ItemInstance& inst) { return inst.id == sell->item_id; });
                     if (it != client->items.end()) {
                         const ItemDef* def = config_.catalog->find(it->def_id);
-                        if (def != nullptr && def->kind != ItemKind::junk) {
+                        if (def != nullptr && item_unsellable(*def)) {
+                            notify(client->entity, def->display_name + " can't be sold or salvaged.");
+                        } else if (def != nullptr && def->kind != ItemKind::junk) {
                             notify(client->entity, "Junk dealers buy only junk");
                         } else if (def != nullptr && def->sell_value > 0 && store_->remove_item(sell->item_id)) {
                             scrub_item_from_loadouts(*client, sell->item_id);
