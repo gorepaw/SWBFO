@@ -9,6 +9,8 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <numbers>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -84,7 +86,8 @@ files byte-identical to the reference's are read.
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
-                       [--fit-objects <path.ws>] [--trails <hub.ini>]... [--void <height>]
+                       [--fit-objects <path.ws>] [--trails <hub.ini>]... [--places <hub.ini>]... [--void <height>]
+  swgtool pad-check <dir> <bake_prefix> [--snapshot <path.ws>] [--hub <hub.ini>]... [--rise <m>] [--drop <m>]
   swgtool export-flora <dir> <bake_prefix> --trn <path.trn> [--trails <hub.ini>]...
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
@@ -1124,6 +1127,83 @@ std::vector<TerrainTrail> read_trails(const std::vector<std::string>& trail_file
     return trails;
 }
 
+// A placed object's ground pad (GroundPad, swg/terrain.h): its terrain
+// layer's levelling areas, where it stands, turned as it's turned. The layer
+// is `layer` if given ("none": no pad), else its template's. Empty areas if
+// it has no layer, or a layer that levels nothing. Throws if a layer named
+// by `layer` isn't there.
+GroundPad ground_pad(TreLibrary& library, ObjectTemplates& templates,
+                     std::map<std::string, std::vector<GroundPad::Area>>& layers, const std::string& template_name,
+                     double x, double z, double height, Quat rotation, const std::string& named_layer = {}) {
+    GroundPad pad;
+    pad.name = template_name;
+    pad.x = x, pad.z = z, pad.height = height;
+    // Its own axes in the world, laid flat (a pad is level whatever its tilt).
+    const Vec3 ax = rotate(rotation, Vec3{1, 0, 0}), az = rotate(rotation, Vec3{0, 0, 1});
+    const double lx = std::hypot(ax.x, ax.z), lz = std::hypot(az.x, az.z);
+    if (lx > 1e-6 && lz > 1e-6) {
+        pad.x_axis_x = ax.x / lx, pad.x_axis_z = ax.z / lx, pad.z_axis_x = az.x / lz, pad.z_axis_z = az.z / lz;
+    }
+    std::string layer = named_layer;
+    if (layer == "none") return pad;
+    if (layer.empty()) {
+        try {
+            layer = templates.shared(template_name).terrain_layer;
+        } catch (const std::exception&) {
+            return pad;
+        }
+    } else if (!library.contains(layer)) {
+        throw std::runtime_error("no terrain layer " + layer + " (for " + template_name + ")");
+    }
+    if (layer.empty()) return pad;
+    auto it = layers.find(layer);
+    if (it == layers.end()) {
+        std::vector<GroundPad::Area> areas;
+        try {
+            if (library.contains(layer)) areas = pad_areas(parse_terrain_layer_file(library.read(layer)));
+        } catch (const std::exception& e) {
+            std::cerr << "  warning: " << layer << ": " << e.what() << "\n";
+        }
+        it = layers.emplace(layer, std::move(areas)).first;
+    }
+    pad.areas = it->second;
+    return pad;
+}
+
+// The ground pads of hub files' [place]s (Template, Position = x z in
+// Galaxies space, Yaw in degrees, Height: else the ground at its Position,
+// `ground(x, z)`, as export-city stands it), those whose terrain layer levels
+// any ground: TerrainLayer = terrain/<name>.lay names one for a building
+// whose template has none (Galaxies' servers levelled their military sheds,
+// guard houses and houses with layers like these, which the client
+// templates leave out), or none. Read in file order, each pad's ground after
+// the ones before.
+template <class Ground>
+std::vector<GroundPad> place_pads(TreLibrary& library, const std::vector<std::string>& hub_files, Ground&& ground) {
+    ObjectTemplates templates(library);
+    std::map<std::string, std::vector<GroundPad::Area>> layers;
+    std::vector<GroundPad> pads;
+    for (const std::string& path : hub_files) {
+        const swbfo::core::Ini hub = swbfo::core::Ini::load(path);
+        for (const swbfo::core::Ini::Section& section : hub.sections()) {
+            const auto template_name = section.get("Template");
+            if (section.name != "place" || !template_name) continue;
+            std::istringstream fields(section.get("Position").value_or(""));
+            double x = 0, z = 0;
+            if (!(fields >> x >> z)) throw std::runtime_error(path + ": a [place] needs Position = x z");
+            const double yaw = section.number("Yaw", 0) * std::numbers::pi / 180;
+            const Quat rotation{float(std::cos(yaw / 2)), 0, float(std::sin(yaw / 2)), 0};
+            GroundPad pad = ground_pad(library, templates, layers, *template_name, x, z, 0, rotation,
+                                       section.get("TerrainLayer").value_or(""));
+            if (pad.areas.empty()) continue;
+            pad.height = section.number("Height", ground(x, z));
+            pad.name = std::format("{} at {} {} ({})", *template_name, x, z, path);
+            pads.push_back(std::move(pad));
+        }
+    }
+    return pads;
+}
+
 int cmd_bake_terrain(const std::vector<std::string>& args) {
     const std::string trn = option(args, "--trn");
     const auto center = std::find(args.begin(), args.end(), "--center");
@@ -1170,6 +1250,27 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
         lay_trails(grid, trails, lay);
         std::cerr << std::format("trails: {} laid, {} samples on their beds, {} banked\n", trails.size(), lay.laid,
                                  lay.banked);
+    }
+    // The ground under the hub files' [place]d buildings levelled as
+    // Galaxies levelled it under the ones its servers spawned (GroundPad):
+    // each at its Height, else the ground at its Position, where export-city
+    // stands it. --places repeats.
+    if (const std::vector<std::string> place_files = options(args, "--places"); !place_files.empty()) {
+        PadFlatten flatten;
+        std::vector<GroundPad> pads;
+        for (const std::string& file : place_files) {
+            // One file at a time, so a pad's ground is read after the ones before it.
+            std::vector<GroundPad> some =
+                place_pads(library, {file}, [&](double x, double z) { return double(grid.sample_world(x, z)); });
+            for (const GroundPad& pad : some) {
+                const PadMisfit before = pad_misfit(pad, [&](double x, double z) { return grid.sample_world(x, z); });
+                flatten_pads(grid, {pad}, flatten);
+                std::cerr << std::format("  pad: {} at {:.2f} m (the ground had risen {:.1f} m over it, fallen "
+                                         "{:.1f} m under it)\n",
+                                         pad.name, pad.height, before.rise, before.drop);
+            }
+        }
+        std::cerr << std::format("places' pads: {} laid, {} samples levelled\n", flatten.pads, flatten.samples);
     }
     // A void (Galaxies' dungeon1, where the Corvettes are: a "space"
     // environment over nothing): flat far below whatever stands in it, and
@@ -1287,6 +1388,54 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
         }
     }
     return 0;
+}
+
+// pad-check: whether the ground under every placed object Galaxies levelled
+// ground for (GroundPad: its template's terrain layer) is level with it in a
+// bake: the snapshot's objects in the world, at their own heights, and the
+// hub files' [place]s, at their Height or the ground at their Position. One
+// whose fully levelled ground rises more than --rise m (default 0.5) over it,
+// a building sunk in the ground, or falls more than --drop m (default 1)
+// under it, a building in the air, is listed; exits 1 if any is.
+int cmd_pad_check(const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::string rise_text = option(args, "--rise"), drop_text = option(args, "--drop");
+    const double rise = rise_text.empty() ? 0.5 : std::stod(rise_text);
+    const double drop = drop_text.empty() ? 1.0 : std::stod(drop_text);
+    TreLibrary library(args[0]);
+    const core::Heightfield field = core::load_bake(args[1]);
+    const auto ground = [&](double x, double z) { return field.height_at(-x, z); };
+    std::vector<GroundPad> pads;
+    if (const std::string snapshot = option(args, "--snapshot"); !snapshot.empty()) {
+        ObjectTemplates templates(library);
+        std::map<std::string, std::vector<GroundPad::Area>> layers;
+        for (const SnapshotNode& node : parse_world_snapshot(library.read(snapshot))) {
+            if (node.parent_id != 0 || off_world(node.position)) continue;
+            GroundPad pad = ground_pad(library, templates, layers, node.template_name, node.position.x,
+                                       node.position.z, node.position.y, node.rotation);
+            if (pad.areas.empty()) continue;
+            pad.name = std::format("{} at {:.0f} {:.0f} (snapshot {})", node.template_name, node.position.x,
+                                   node.position.z, node.id);
+            pads.push_back(std::move(pad));
+        }
+    }
+    for (GroundPad& pad : place_pads(library, options(args, "--hub"), ground)) pads.push_back(std::move(pad));
+    size_t bad = 0;
+    for (const GroundPad& pad : pads) {
+        const PadMisfit m = pad_misfit(pad, ground);
+        if (m.rise <= rise && m.drop <= drop) continue;
+        ++bad;
+        std::cout << std::format("{}: height {:.2f}; the ground rises {:.1f} m over it (at {:.0f} {:.0f}), falls {:.1f} "
+                                 "m under it (at {:.0f} {:.0f})\n",
+                                 pad.name, pad.height, m.rise, m.rise_at[0], m.rise_at[1], m.drop, m.drop_at[0],
+                                 m.drop_at[1]);
+    }
+    std::cout << std::format("{} levelled objects, {} not level with their ground (over {} m rise, {} m drop)\n",
+                             pads.size(), bad, rise, drop);
+    return bad ? 1 : 0;
 }
 
 int cmd_terrain_trace(const std::vector<std::string>& args) {
@@ -3048,6 +3197,9 @@ int main(int argc, char** argv) {
         }
         if (command == "terrain-trace") {
             return cmd_terrain_trace(args);
+        }
+        if (command == "pad-check") {
+            return cmd_pad_check(args);
         }
         if (command == "export-building") {
             return cmd_export_building(args);

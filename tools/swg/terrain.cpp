@@ -1907,6 +1907,91 @@ void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, Trai
     }
 }
 
+std::array<double, 2> GroundPad::local(double wx, double wz) const {
+    const double dx = wx - x, dz = wz - z;
+    return {dx * x_axis_x + dz * x_axis_z, dx * z_axis_x + dz * z_axis_z};
+}
+
+double GroundPad::reach() const {
+    double r = 0;
+    for (const Area& a : areas) {
+        const TerrainBoundary& b = a.boundary;
+        switch (b.kind) {
+        case TerrainBoundary::Kind::circle: r = std::max(r, std::hypot(b.center_x, b.center_z) + b.radius); break;
+        case TerrainBoundary::Kind::rectangle:
+            r = std::max(r, std::hypot(std::max(std::abs(b.min_x), std::abs(b.max_x)),
+                                       std::max(std::abs(b.min_z), std::abs(b.max_z))));
+            break;
+        default:
+            for (const auto& p : b.points) r = std::max(r, std::hypot(p[0], p[1]) + b.width);
+        }
+    }
+    return r;
+}
+
+namespace {
+void collect_pad_areas(const TerrainLayer& layer, std::vector<GroundPad::Area>& out) {
+    if (!layer.enabled) return;
+    for (const TerrainLayer::Step& step : layer.steps) {
+        if (step.is_layer) {
+            collect_pad_areas(layer.children[step.layer], out);
+            continue;
+        }
+        const TerrainAffector& a = step.affector;
+        if (a.kind != TerrainAffector::Kind::height_constant || a.operation != 0) continue;
+        for (const TerrainBoundary& b : layer.boundaries) {
+            if (b.kind != TerrainBoundary::Kind::circle && b.kind != TerrainBoundary::Kind::rectangle) continue;
+            out.push_back({b, a.value});
+        }
+    }
+}
+} // namespace
+
+std::vector<GroundPad::Area> pad_areas(const std::vector<TerrainLayer>& layers) {
+    std::vector<GroundPad::Area> out;
+    for (const TerrainLayer& layer : layers) collect_pad_areas(layer, out);
+    return out;
+}
+
+void flatten_pads(TerrainGrid& grid, const std::vector<GroundPad>& pads, PadFlatten& out) {
+    const int n = grid.samples;
+    const double s = grid.spacing;
+    for (const GroundPad& pad : pads) {
+        if (pad.areas.empty()) continue;
+        const double r = pad.reach();
+        const int c0 = std::max(0, int(std::floor((pad.x - r - grid.origin_x) / s)));
+        const int c1 = std::min(n - 1, int(std::ceil((pad.x + r - grid.origin_x) / s)));
+        const int r0 = std::max(0, int(std::floor((pad.z - r - grid.origin_z) / s)));
+        const int r1 = std::min(n - 1, int(std::ceil((pad.z + r - grid.origin_z) / s)));
+        if (c0 > c1 || r0 > r1) continue;
+        ++out.pads;
+        for (int row = r0; row <= r1; ++row) {
+            for (int column = c0; column <= c1; ++column) {
+                const auto [lx, lz] = pad.local(grid.origin_x + column * s, grid.origin_z + row * s);
+                float& h = grid.heights[grid.index(column, row)];
+                const float before = h;
+                for (const GroundPad::Area& a : pad.areas) {
+                    // Each sample takes the amount from 1.5 samples nearer
+                    // the area's middle: its level ground reaches a sample
+                    // past where it's fully level, so the bake's 4 m cells
+                    // over all of that are flat (read where they were, a
+                    // cell across the edge still sloped by up to a third of
+                    // the ground's rise: 1.3 m under Janus's warehouse).
+                    const TerrainBoundary& b = a.boundary;
+                    const bool circle = b.kind == TerrainBoundary::Kind::circle;
+                    const double mx = circle ? b.center_x : (b.min_x + b.max_x) * 0.5;
+                    const double mz = circle ? b.center_z : (b.min_z + b.max_z) * 0.5;
+                    const double off = std::hypot(lx - mx, lz - mz), in = std::min(off, s * 1.5);
+                    const double t = off > 0 ? (off - in) / off : 0;
+                    const double amount = b.amount(mx + (lx - mx) * t, mz + (lz - mz) * t);
+                    if (amount > 0) h = float(h + (pad.height + a.height - h) * amount);
+                }
+                if (std::abs(h - before) > 0.001f) ++out.samples;
+            }
+        }
+    }
+}
+
 std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double x, double z) {
     // A 3 x 3 grid at 1 m spacing, so slope and direction filters see neighbors.
     TerrainGrid grid;

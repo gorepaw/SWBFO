@@ -443,6 +443,12 @@ def plan(bf2, swg, scratch):
                 bake += ["--trails", h]
             if any(t.get("Flora") == "no" for t in all_sections(h, "trail")):
                 flora += ["--trails", h]
+            # The ground levelled under the buildings its [place]s stand as
+            # Galaxies levelled it (swg::GroundPad: a terrain layer, the
+            # [place]'s TerrainLayer or its template's), for the files that
+            # name one: they opt in, so a planet with none keeps its bake.
+            if any(p.get("TerrainLayer") for p in all_sections(h, "place")):
+                bake += ["--places", h]
         steps[bake_at] = Step("planets", "bake " + slug, bake)
         steps.append(Step("planets", "city " + slug, city))
         # After the city step, always: that step writes the people as well,
@@ -455,6 +461,16 @@ def plan(bf2, swg, scratch):
         # trees and rocks the server collides with (<prefix>.trees). After the
         # city: nothing grows in its buildings.
         steps.append(Step("planets", "flora " + slug, flora))
+        # Every building its hub files place with a terrain layer level with
+        # its ground on the new bake (swgtool pad-check: one sunk in a
+        # hillside or standing in the air fails it). Not the snapshot's: the
+        # bake doesn't level them (Galaxies' terrain file did; Lok's one
+        # pirate warehouse has a 0.7 m rise 9 m past its walls). A check, so
+        # not in the launcher's recipe.
+        pads = [tool("swgtool"), "pad-check", swg, prefix]
+        for h in hubs:
+            pads += ["--hub", h]
+        steps.append(Step("planets", "pads " + slug, pads, dev=True))
     # Instances' own worlds (docs/DUNGEONS.md, E1): a bake no planet has (a
     # void: Galaxies' dungeon1, where the Corvettes are) and its places, one
     # area per instance hub (its [hub] Center and Radius).
@@ -853,6 +869,11 @@ def run(steps, log_dir):
 # vehicles only, not soldiers or bolts (admin reports 312/313: Geonosis's
 # rock clusters and Techno Union hull blocked shots past their models).
 # bf2tool export-shell 1: shell.lvl's textures, for the title and Character Select.
+# (No bump) swgtool bake-terrain --places: the ground levelled under [place]d
+# buildings by their terrain layers (swg::GroundPad; Janus's warehouse south
+# of Anchorhead stood 4.8 m under a hillside, player report 2026-12-27). The
+# planets whose hub files name a TerrainLayer bake with new argv, which keys
+# their city, people and flora steps again (assign_keys' bake_extra).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
@@ -1122,6 +1143,14 @@ def trail_sections(path):
     return None if s is None else [values for name, values in s if name == "trail"]
 
 
+def pad_place_sections(path):
+    """The [place]s swgtool bake-terrain --places may level ground under (a
+    building's, or one naming a TerrainLayer), each [[key, value], ...]."""
+    s = read_ini(path)
+    return None if s is None else [values for name, values in s if name == "place" and any(
+        (k == "Template" and v.startswith("object/building/")) or k == "TerrainLayer" for k, v in values)]
+
+
 def clip_lines(path):
     """The clips swg add_clips_from_ini (tools/swg/body_clips.cpp) takes from
     an ini (--clips-from: action_looks.ini): each line's Animation or
@@ -1179,6 +1208,9 @@ def step_key(argv, copy, people_hubs=None):
         for t in _options(argv, "--trails"):
             in_part.add(t)
             facts.append(["trails", t.replace("\\", "/"), trail_sections(t)])
+        for t in _options(argv, "--places"):
+            in_part.add(t)
+            facts.append(["places", t.replace("\\", "/"), pad_place_sections(t)])
     elif command in ("export-character", "export-species"):
         for t in _options(argv, "--clips-from"):
             in_part.add(t)

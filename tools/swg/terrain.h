@@ -424,6 +424,74 @@ struct TrailLay {
 };
 void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, TrailLay& lay);
 
+// Where Galaxies levels the ground under a placed object: its template's
+// terrain layer (terrainModificationFileName, a terrain/*.lay), which its
+// client lays round the object as it stands. Each height constant in the
+// layer that replaces (operation 0) sets the ground, within that layer's
+// boundaries and feathered out as they are, to the object's height plus the
+// constant (0 in every one seen). Galaxies' snapshot objects stand on ground
+// its terrain file already levels; the buildings its servers spawned out in
+// the country (the Legacy's warehouses and bunkers: our hub [place]s) had
+// only this, and without it one on a slope stood half buried, its downhill
+// side in the air (Janus's warehouse south of Anchorhead, 4.8 m under the
+// hillside on one side and 7.9 m over it on the other: player report,
+// 2026-12-27).
+struct GroundPad {
+    std::string name;     // what it is, for logs
+    double x = 0, z = 0;  // where it stands (Galaxies space)
+    double height = 0;    // its origin's height
+    // Its own +x and +z in the world (Galaxies x z), as it's turned.
+    double x_axis_x = 1, x_axis_z = 0, z_axis_x = 0, z_axis_z = 1;
+    struct Area {
+        TerrainBoundary boundary;  // its own space (Galaxies')
+        double height = 0;         // meters over its origin
+    };
+    std::vector<Area> areas;
+
+    // A world position (Galaxies x z) in its own space.
+    std::array<double, 2> local(double wx, double wz) const;
+    // How far from its origin any area reaches.
+    double reach() const;
+};
+// A terrain layer file's levelling areas (GroundPad::Area): every enabled
+// layer's boundaries (circles and rectangles) under each of its replacing
+// height constants.
+std::vector<GroundPad::Area> pad_areas(const std::vector<TerrainLayer>& layers);
+struct PadFlatten {
+    size_t pads = 0, samples = 0;  // pads laid, samples they moved
+};
+// Levels the grid under each pad in turn. After the trails: a pad's level
+// ground is what its object stands on.
+void flatten_pads(TerrainGrid& grid, const std::vector<GroundPad>& pads, PadFlatten& out);
+// How far the ground, `ground(x, z)` (Galaxies space), strays from a pad's
+// height where the pad levels it fully (amount 1), looked at every `step` m:
+// its highest rise over the pad (a building buried) and deepest drop under
+// it (a building in the air), and where.
+struct PadMisfit {
+    double rise = 0, drop = 0;
+    std::array<double, 2> rise_at{}, drop_at{};
+    size_t samples = 0;
+};
+template <class Ground>
+PadMisfit pad_misfit(const GroundPad& pad, Ground&& ground, double step = 2) {
+    PadMisfit out;
+    const double r = pad.reach();
+    for (double dz = -r; dz <= r; dz += step) {
+        for (double dx = -r; dx <= r; dx += step) {
+            const double wx = pad.x + dx, wz = pad.z + dz;
+            const auto [lx, lz] = pad.local(wx, wz);
+            for (const GroundPad::Area& a : pad.areas) {
+                if (a.boundary.amount(lx, lz) < 0.999) continue;
+                const double off = double(ground(wx, wz)) - (pad.height + a.height);
+                ++out.samples;
+                if (off > out.rise) out.rise = off, out.rise_at = {wx, wz};
+                if (-off > out.drop) out.drop = -off, out.drop_at = {wx, wz};
+            }
+        }
+    }
+    return out;
+}
+
 // For debugging: every layer and affector that touches the point (x, z), in
 // order, with the layer's amount there and the resulting height and texture.
 std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double x, double z);

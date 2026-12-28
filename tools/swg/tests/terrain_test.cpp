@@ -465,7 +465,66 @@ void test_trace_flora() {
     CHECK(flora);
 }
 
+// A building's pad (Galaxies' Military Storage Shed layer: a 48 m square,
+// feathered over 0.426 of its half width, smoothstep) on a 20-degree
+// hillside, the building turned 30 degrees: its middle is level at its
+// height, the ground past the square untouched, and pad_misfit finds the
+// hillside under it before and nothing after.
+void test_ground_pads() {
+    TerrainGrid grid = level_grid(201, 0);
+    const double slope = std::tan(20 * 3.14159265358979323846 / 180);
+    for (int row = 0; row < 201; ++row) {
+        for (int column = 0; column < 201; ++column) {
+            grid.heights[size_t(row) * 201 + size_t(column)] = float((grid.origin_z + row) * slope);
+        }
+    }
+    GroundPad pad;
+    pad.x = 10, pad.z = 5, pad.height = 5 * slope;
+    const double yaw = 30 * 3.14159265358979323846 / 180;
+    pad.x_axis_x = std::cos(yaw), pad.x_axis_z = -std::sin(yaw);
+    pad.z_axis_x = std::sin(yaw), pad.z_axis_z = std::cos(yaw);
+    GroundPad::Area area;
+    area.boundary.kind = TerrainBoundary::Kind::rectangle;
+    area.boundary.min_x = area.boundary.min_z = -24;
+    area.boundary.max_x = area.boundary.max_z = 24;
+    area.boundary.feather = Feather::ease_in_out;
+    area.boundary.feather_amount = 0.426;
+    pad.areas = {area};
+    CHECK(near(pad.reach(), std::hypot(24.0, 24.0)));
+    const auto ground = [&](double x, double z) { return grid.sample_world(x, z); };
+    const PadMisfit before = pad_misfit(pad, ground);
+    CHECK(before.samples > 0 && before.rise > 4 && before.drop > 4);
+
+    PadFlatten flatten;
+    flatten_pads(grid, {pad}, flatten);
+    CHECK(flatten.pads == 1 && flatten.samples > 0);
+    const PadMisfit after = pad_misfit(pad, ground);
+    CHECK(after.samples == before.samples && after.rise < 0.01 && after.drop < 0.01);
+    CHECK(near(grid.sample_world(10, 5), pad.height, 0.01));
+    // 13 m out along its own +z (turned 30 degrees), still level; 40 m out, the hillside.
+    CHECK(near(grid.sample_world(10 + 13 * std::sin(yaw), 5 + 13 * std::cos(yaw)), pad.height, 0.01));
+    CHECK(near(grid.sample_world(10, 50), 50 * slope, 0.01));
+    CHECK(near(grid.sample_world(-40, -40), -40 * slope, 0.01));
+
+    // A layer file's levelling: a replacing height constant under a
+    // rectangle; an adding one, a disabled layer's, and a flora layer's
+    // boundaries give nothing.
+    TerrainLayer layer;
+    layer.boundaries = {area.boundary};
+    TerrainLayer::Step flat;
+    flat.affector.kind = TerrainAffector::Kind::height_constant;
+    flat.affector.operation = 0;
+    TerrainLayer::Step add = flat;
+    add.affector.operation = 1;
+    layer.steps = {flat, add};
+    TerrainLayer off = layer;
+    off.enabled = false;
+    const std::vector<GroundPad::Area> areas = pad_areas({layer, off});
+    CHECK(areas.size() == 1 && near(areas[0].height, 0) && near(areas[0].boundary.max_x, 24));
+}
+
 int main() {
+    test_ground_pads();
     test_trace_flora();
     test_circle();
     test_terrace();
