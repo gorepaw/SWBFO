@@ -33,7 +33,7 @@ The rest of what Galaxies cut for them is in too (2026-12-06): 112 pieces, every
 
 ### Backpacks
 
-The back slot (2026-12-12) holds a backpack: clothing with `Slot = back`, in the gear or the Cosmetic Override like any worn piece. It isn't a piece of a kit: it has no armor share, and it doesn't count toward being unarmored. Its `Modifier` lines count, as jewelry's do, and they're sidegrades: more ammunition carried, stamina back faster, noticed from less far. A Tailor's grade adds its stamina as for other clothing (`build_loadout`). These are Galaxies' backpacks, each with both genders' models (`game/items/swg_catalog.ini`, Backpacks):
+The back slot (2026-12-12) holds a backpack: clothing with `Slot = back`, in the gear or the Cosmetic Override like any worn piece. It isn't a piece of a kit: it has no armor share, and it doesn't count toward being unarmored. Its `Modifier` lines count, as jewelry's do, and they're sidegrades: less ammo used, stamina back faster, noticed from less far. A Tailor's grade adds its stamina as for other clothing (`build_loadout`). These are Galaxies' backpacks, each with both genders' models (`game/items/swg_catalog.ini`, Backpacks):
 
 | Pack | Modifiers | Made by |
 |---|---|---|
@@ -64,7 +64,7 @@ Jewelry (`Kind = jewelry`, 2026-12-06) has four gear slots: a neck, a wrist and 
 | Endurance | max energy +4 / 6 / 8 / 10 / 12% | energy regen +4 / 5 / 6% |
 | Agility | roll stamina cost -6 / 9 / 12 / 15 / 18% | sprint drain -4 / 5 / 6% |
 | Strength | stagger resist +8 / 12 / 16 / 20 / 24% | blast knockback resist +10 / 12.5 / 15% |
-| Precision | ability cooldowns -2 / 3 / 4 / 5 / 6% | ammunition carried +4 / 5 / 6% |
+| Precision | ability cooldowns -2 / 3 / 4 / 5 / 6% | ammo use -4 / 5 / 6% |
 | Fortune | debuff resist +4 / 6 / 8 / 10 / 12% | slow resist +8 / 10 / 12% |
 | Ward | shield recharge +4 / 6 / 8 / 10 / 12% | blast shield +4 / 5 / 6% |
 | Focus | max Force +4 / 6 / 8 / 10 / 12% | Force regen +4 / 5 / 6% |
