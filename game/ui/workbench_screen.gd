@@ -144,7 +144,7 @@ var _salvage_scroll := 0
 var salvage_sort: Array = []
 var salvage_sort_rects: Array[Rect2] = []
 # The Salvage tab's question (2026-12-21): the item asked about (0: none
-# open), a green or better one (ItemGrade.salvage_asks); where it was drawn.
+# open), a blue or better one (ItemGrade.salvage_asks); where it was drawn.
 var _salvage_ask_id := 0
 var salvage_popup_rect := Rect2()
 # "Salvage All Junk"'s question open (admin request 269), and the ids it
@@ -1249,7 +1249,7 @@ func _paint_salvage(body: Rect2) -> void:
 				ItemGrade.color(def, inst))
 		button(Rect2(row.end.x - 116 * u, row.position.y + 6 * u, 102 * u, row.size.y - 12 * u),
 				"Salvage", "salvage:%d" % int(inst.get("id", 0)), int(inst.get("id", 0)) == _salvage_ask_id)
-	# A green or better item's question, over the list (gone with the item).
+	# A blue or better item's question, over the list (gone with the item).
 	if _salvage_ask_id != 0:
 		var asked: Dictionary = {}
 		for entry: Dictionary in list:
@@ -1762,7 +1762,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id.begins_with("ssort:"):
 		salvage_sort = ItemSort.on_click(salvage_sort, id.substr(6))
 	elif id.begins_with("salvage:"):
-		# A green or better item asks first (2026-12-21); a white one goes.
+		# A blue or better item asks first (report 328); others go.
 		var sid := int(id.substr(8))
 		var sinst: Dictionary = {}
 		for inst: Dictionary in inventory:

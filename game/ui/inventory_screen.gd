@@ -169,7 +169,7 @@ var _copy_note_until := 0
 var copy_button_rect := Rect2()  # where Copy From... was last drawn (game/tests/loadout_copy_layout_test.gd)
 var copy_popup_rect := Rect2()   # and its chooser, while open
 # Salvage's question (2026-12-21): the item asked about (0: none open), for a
-# green or better one (ItemGrade.salvage_asks); where it was last drawn.
+# blue or better one (ItemGrade.salvage_asks); where it was last drawn.
 var _salvage_ask_id := 0
 var salvage_popup_rect := Rect2()
 # Fitting an augment (docs/AUGMENTS.md): the augment being fitted (0: not
@@ -1991,8 +1991,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		else:
 			item_used.emit(_selected_item_id)
 	elif id == "salvage" and _selected_item_id > 0:
-		# The workbench's own request. A green or better item asks first
-		# (2026-12-21), as the workbench's Salvage tab does; a white one goes.
+		# The workbench's own request. A blue or better item asks first
+		# (report 328), as the workbench's Salvage tab does; others go.
 		var salv_inst := _inst_by_id(_selected_item_id)
 		var salv_def: Dictionary = _def_by_id.get(str(salv_inst.get("def_id", "")), {})
 		_confirm_destroy_id = 0

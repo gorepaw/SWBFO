@@ -1,12 +1,12 @@
-# Checks Salvage's question (2026-12-21): the inventory's Salvage button
-# (game/ui/inventory_screen.gd) and the workbench's Salvage tab
-# (game/ui/workbench_screen.gd) ask first for a green or better item
-# (Standard, Fine, Exceptional, Legendary: ItemGrade.salvage_asks) and
-# salvage a white one (Flawed, or ungraded) at once.
+# Checks Salvage's question (2026-12-21; blue and up since report 328): the
+# inventory's Salvage button (game/ui/inventory_screen.gd) and the
+# workbench's Salvage tab (game/ui/workbench_screen.gd) ask first for a blue
+# or better item (Fine, Exceptional, Legendary: ItemGrade.salvage_asks) and
+# salvage a green or white one (Standard, Flawed, or ungraded) at once.
 # 1. ItemGrade.salvage_asks by grade.
-# 2. The flow, as clicks, on both screens: a green item asks and nothing is
-#    salvaged until Salvage; Cancel salvages nothing; a white one goes at
-#    once; close_popup puts the question away, once.
+# 2. The flow, as clicks, on both screens: a blue item asks and nothing is
+#    salvaged until Salvage; Cancel salvages nothing; green and white ones go
+#    at once; close_popup puts the question away, once.
 # 3. At 1920x1080 and smaller windows, the question stays inside the panel
 #    it covers (the inventory's item list, clear of its search box; the
 #    workbench's tab body) with its two buttons inside it and apart, and the
@@ -26,8 +26,8 @@ const CATALOG := [
 	{"id": "junk_plating", "name": "Scrap Plating", "kind": "junk", "salvageable": true},
 ]
 const INVENTORY := [
-	{"id": 1, "def_id": "wp_pistol_d18", "grade": 1, "quantity": 1},  # Standard: green
-	{"id": 2, "def_id": "wp_pistol_d18", "grade": 0, "quantity": 1},  # Flawed: white
+	{"id": 1, "def_id": "wp_pistol_d18", "grade": 2, "quantity": 1},  # Fine: blue
+	{"id": 2, "def_id": "wp_pistol_d18", "grade": 1, "quantity": 1},  # Standard: green (no question)
 	{"id": 3, "def_id": "junk_plating", "quantity": 1},               # ungraded: white
 	{"id": 4, "def_id": "wp_pistol_d18", "grade": 3, "quantity": 1},  # Exceptional: purple
 ]
@@ -91,7 +91,7 @@ func _check_grades() -> String:
 	var gun: Dictionary = CATALOG[0]
 	for g in 5:
 		var asks := ItemGrade.salvage_asks(gun, {"grade": g})
-		if asks != (g >= 1):
+		if asks != (g >= 2):
 			return "salvage_asks for grade %d (%s) is %s" % [g, ItemGrade.NAMES[g], str(asks)]
 	if ItemGrade.salvage_asks(CATALOG[1], {"id": 3}):
 		return "an ungraded (white) item asks before salvage"
@@ -105,7 +105,7 @@ func _check_inventory_flow() -> String:
 	_inv._selected_item_id = 1
 	_inv._on_click("salvage", Vector2.ZERO)
 	if _inv._salvage_ask_id != 1 or not _salvaged.is_empty():
-		return "inventory: a Standard (green) item didn't ask first (asked %d, salvaged %s)" % [
+		return "inventory: a Fine (blue) item didn't ask first (asked %d, salvaged %s)" % [
 				_inv._salvage_ask_id, _salvaged]
 	_inv._on_click("salvage_ask:cancel", Vector2.ZERO)
 	if _inv._salvage_ask_id != 0 or not _salvaged.is_empty():
@@ -119,7 +119,7 @@ func _check_inventory_flow() -> String:
 	_inv._selected_item_id = 3
 	_inv._on_click("salvage", Vector2.ZERO)
 	if _salvaged != [1, 2, 3] or _inv._salvage_ask_id != 0:
-		return "inventory: white items didn't salvage at once: %s" % [_salvaged]
+		return "inventory: green and white items didn't salvage at once: %s" % [_salvaged]
 	_inv._selected_item_id = 4
 	_inv._on_click("salvage", Vector2.ZERO)
 	if _inv._salvage_ask_id != 4:
@@ -146,7 +146,7 @@ func _check_bench_flow() -> String:
 	_bench._on_click("salvage:2", Vector2.ZERO)
 	_bench._on_click("salvage:3", Vector2.ZERO)
 	if _salvaged != [1, 2, 3] or _bench._salvage_ask_id != 0:
-		return "workbench: white items didn't salvage at once: %s" % [_salvaged]
+		return "workbench: green and white items didn't salvage at once: %s" % [_salvaged]
 	_bench._on_click("salvage:1", Vector2.ZERO)
 	_bench._on_click("tab:vault", Vector2.ZERO)
 	if _bench._salvage_ask_id != 0:
