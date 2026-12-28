@@ -1458,11 +1458,12 @@ void GameClient::reconcile(uint32_t last_input, const net::EntityState& server, 
     const double dt = 1 / tick_rate_;
     MoveState state = server_state;
     const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
+    const BodySize body = body_size(self_);  // (its walls as the server's: fit_move)
     for (Pending& p : pending_) {
         if (self_.life != Life::waiting) {
             character_stats_.move.locked_structures = locked_structures_;
             simulate_character(state, p.input, alive(), world_, loadout(), character_stats_, dt,
-                               vehicle_classes(), field);  // shots were drawn already
+                               vehicle_classes(), field, &body);  // shots were drawn already
             character_stats_.move.locked_structures = {};
         }
         p.result = state;

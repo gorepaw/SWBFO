@@ -16,6 +16,7 @@ namespace swbfo::core {
 
 bool GameServer::unstick(Client& client, double reach, double seconds) {
     MoveParams params = client.stats.move;
+    fit_move(params, client.body);  // (its own body's walls, as it walks: body.h)
     params.locked_structures = client.locked_structures;  // (doors shut to them stay walls)
     MoveState here = client.state;
     here.grounded = true;

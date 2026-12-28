@@ -1045,6 +1045,7 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
     // weapon how it blocks and parries (Iron Guard, Riposte).
     const bool was_rolling = state.rolling();
     MoveParams params = loadout.triggered.empty() ? stats.move : perk_stats(stats, loadout, state).move;
+    if (body != nullptr) fit_move(params, *body);  // (its own body's walls: body.h)
     if (active_w != nullptr && active_w->projectile == Projectile::melee) {
         params.block_cost = active_w->block_cost;
         params.parry_window *= active_w->parry_window;

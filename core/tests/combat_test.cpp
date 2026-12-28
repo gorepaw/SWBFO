@@ -652,6 +652,112 @@ void test_body_sizes() {
     }
 }
 
+// Each body walks into the world at its own size (the owner, 2026-12-28:
+// fit_move), the server and its client's prediction alike.
+void test_body_walls() {
+    const std::string yoda = "override:characters/rep_inf_yoda/rep_inf_yoda.gltf";
+    const std::string wookiee = "override:characters/all_inf_wookie/all_inf_wookie.gltf";
+    const std::string droideka = "override:characters/cis_inf_droideka/cis_inf_droideka.gltf";
+    const BodySize small = body_size(Species::human, Gender::male, "", yoda);
+    const BodySize big = body_size(Species::human, Gender::male, "", wookiee);
+    const BodySize dk = body_size(Species::human, Gender::male, "", droideka);
+    // A human's walls are exactly as they were; a Wookiee's taller and
+    // wider; a droideka's no wider than max_move_radius; a Yoda's no lower
+    // than a crouched human's nor narrower than a human's.
+    const MoveParams base;
+    MoveParams p = base;
+    fit_move(p, human_body);
+    CHECK(p.radius == base.radius && p.height == base.height && p.headroom == base.headroom);
+    p = base;
+    fit_move(p, big);
+    CHECK(near(p.height, big.height, 1e-12) && p.radius > base.radius && p.radius < max_move_radius &&
+          p.headroom > base.headroom);
+    p = base;
+    fit_move(p, dk);
+    CHECK(near(p.radius, max_move_radius, 1e-12));
+    p = base;
+    fit_move(p, small);
+    CHECK(near(p.height, min_move_height, 1e-12) && p.radius == base.radius && p.headroom < base.headroom);
+    const BodySize tall = body_size(Species::wookiee, Gender::male, R"({"height":1.0})", "");
+    p = base;
+    fit_move(p, tall);
+    CHECK(near(p.height, tall.height, 1e-12) && p.height > 2.4);
+
+    const auto fit_radius = [&](const BodySize& body) {
+        MoveParams q;
+        fit_move(q, body);
+        return q.radius;
+    };
+
+    // Walking east 2 s at a wall from `bottom` to 3 m up at x 0 (or under a
+    // floor `bottom` up from x 0 on): how far it got.
+    const Heightfield ground{41, 1.0, -20, -20, std::vector<float>(41 * 41, 0.0f)};
+    const auto walk = [&](const BodySize& body, double bottom, bool slab) {
+        World world{ground};
+        if (slab) {
+            MapCollision m;  // (a map's floor overhead: Battlefront's, a cave's)
+            const Vec3 a{0, bottom, -5}, b{10, bottom, -5}, c{10, bottom, 5}, d{0, bottom, 5};
+            m.triangles.push_back({a, c, b, blocks_characters | blocks_shots});
+            m.triangles.push_back({a, d, c, blocks_characters | blocks_shots});
+            world.add_map_collision(m);
+        } else {
+            BuildingCollision b;
+            b.walls.push_back({{0, bottom, -5}, {0, bottom, 5}, 3 - bottom});
+            world.add_building(b, {});
+        }
+        const Loadout lo;
+        const CharacterStats stats = stats_for(lo, Species::human);
+        MoveState st;
+        reset_loadout(st, lo, stats);
+        st.position = {-3, 0, 0};
+        st.grounded = true;
+        MoveInput in;
+        in.forward = 127;
+        in.yaw = float(-std::numbers::pi / 2);
+        for (int i = 0; i < 60; ++i) {
+            in.sequence = uint32_t(i + 1);
+            simulate_character(st, in, true, world, lo, stats, dt, {}, nullptr, &body);
+        }
+        return st.position.x;
+    };
+    // A beam 1.5 m up: a human (and a Yoda) walk under it, a Wookiee's
+    // stopped short by his radius.
+    CHECK(walk(human_body, 1.5, false) > 5 && walk(small, 1.5, false) > 5);
+    CHECK(near(walk(big, 1.5, false), -fit_radius(big), 1e-6));
+    // One 0.85 m up stops a human but not a Yoda (1.3 m: a crouched human's).
+    CHECK(walk(human_body, 0.85, false) < 0 && walk(small, 0.85, false) > 5);
+    // A ceiling 1.6 m up: a human walks under it, a Wookiee doesn't; one
+    // 1.2 m up a Yoda does and a human doesn't.
+    CHECK(walk(human_body, 1.6, true) > 5 && walk(big, 1.6, true) < 0);
+    CHECK(walk(human_body, 1.2, true) < 0 && walk(small, 1.2, true) > 5);
+
+    // On the server, its client predicting: B, a Wookiee, walks west at a
+    // beam 1.5 m up at x 6 and is stopped there; its prediction agrees.
+    {
+        BuildingCollision beam;
+        beam.walls.push_back({{6, 1.5, -5}, {6, 1.5, 5}, 1.5});
+        for (const bool is_big : {true, false}) {
+            Arena arena(0, 0.5, beam);
+            arena.run(0.5, [] {});
+            const uint32_t b = arena.b.entity_id();
+            if (is_big) arena.server.set_player_loadouts(b, {arena.loadout}, {wookiee});
+            arena.run(0.3, [] {});
+            arena.run(1.5, [&] {
+                GameClient::Controls c;
+                c.forward = 1;
+                c.yaw = std::numbers::pi / 2;  // west
+                arena.b.set_input(c);
+            });
+            arena.run(0.3, [&] { arena.b.set_input({}); });
+            const double x = arena.server.state_of(b)->position.x;
+            std::printf("a %s walking at a beam 1.5 m up stops at x %.3f (predicted %.3f)\n", is_big ? "Wookiee" : "human",
+                        x, arena.b.predicted().position.x);
+            CHECK(is_big ? near(x, 6 + fit_radius(big), 1e-6) : x < 6);
+            CHECK(near(arena.b.predicted().position.x, x, 1e-6));
+        }
+    }
+}
+
 void test_wall_blocks() {
     BuildingCollision wall;
     wall.walls.push_back({{6, 0, -5}, {6, 0, 5}, 3});  // between A (x 0) and B (x 12)
@@ -3290,6 +3396,7 @@ int main() {
     test_wall_blocks();
     test_headshot_and_falloff();
     test_body_sizes();
+    test_body_walls();
     test_walls_and_push();
     test_explosives_file();
     test_grenades_and_ammo();

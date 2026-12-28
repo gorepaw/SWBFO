@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "swbfo/core/movement.h"
 #include "swbfo/core/net/protocol.h"
 
 namespace swbfo::core {
@@ -73,6 +74,15 @@ constexpr double human_species_radius = 0.40;
 
 double BodySize::at(double human_y) const {
     return height == human_body.height ? human_y : human_y * height / human_body.height;
+}
+
+void fit_move(MoveParams& params, const BodySize& body) {
+    if (body.height == human_body.height && body.radius == human_body.radius) return;
+    const double tall = std::max(body.height, min_move_height) / human_body.height;
+    params.height *= tall;
+    params.headroom *= tall;
+    const double wide = std::max(1.0, body.radius / human_body.radius);
+    params.radius = std::min(params.radius * wide, std::max(params.radius, max_move_radius));
 }
 
 const BodySize* bodysuit_body(std::string_view model) {
