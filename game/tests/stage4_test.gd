@@ -215,8 +215,9 @@ func _initialize() -> void:
 	for d: Dictionary in catalog:
 		if str(d.get("id", "")) == "wp_rifle_tusken":
 			assert(not bool(d["vendor_sells"]) and not bool(d["basic"]), "the Tusken rifle isn't a basic")
-		elif str(d.get("id", "")) == "wp_pistol_d18":
-			assert(bool(d["vendor_sells"]) and bool(d["basic"]), "the D-18 is the basic pistol")
+		elif str(d.get("id", "")) == "wp_pistol_cdef":
+			# (The CDEF since 1ae44d98; the D-18 went to Kor Vella's quartermaster.)
+			assert(bool(d["vendor_sells"]) and bool(d["basic"]), "the CDEF is the basic pistol")
 	# Its category tabs file a blueprint by what it teaches, an offer by itself.
 	qm_scr.town = "anchorhead"
 	for d: Dictionary in qm_scr._town_wares():
@@ -235,7 +236,7 @@ func _initialize() -> void:
 	assert(town_gear.size() == 4, "Anchorhead should sell its 4 blueprints' weapons finished: %d" % town_gear.size())
 	var knife: Dictionary = store.quartermaster_gear("wp_melee_survival_knife", [])
 	assert(int(knife["mark"]) == 0 and not bool(knife["fp"]) and int(knife["cost"]) == 200, "a Neutral knife at Mk 0: %s" % [knife])
-	assert(store.quartermaster_gear("wp_pistol_d18", []).is_empty(), "a basic isn't a quartermaster's")
+	assert(store.quartermaster_gear("wp_pistol_cdef", []).is_empty(), "a basic isn't a quartermaster's")
 	# Listed from the lowest standing up, a blueprint just ahead of what it teaches.
 	qm_scr._build_wares()
 	var listed: Array = qm_scr._filter_wares(0)
