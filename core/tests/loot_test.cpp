@@ -726,7 +726,7 @@ void test_jewelry_drops() {
     for (const ItemDef& def : catalog.all()) {
         if (def.kind == ItemKind::jewelry && def.drop_level > 0) ++dropping;
     }
-    CHECK(dropping == 90);  // five tiers, three slots, six attributes
+    CHECK(dropping == 150);  // five tiers, three slots, ten attributes
     const ItemDef* ring = catalog.find("jw_corusca_ring_fortitude");
     CHECK(ring && ring->slot == "ring" && ring->drop_level == 80 && ring->modifiers.size() == 2);
     // Bug report 177: no jewel is worthless. Every piece's every stat is at
