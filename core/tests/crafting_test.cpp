@@ -341,31 +341,31 @@ void test_server_client_crafting_loopback() {
                                                 component_batch_id("blaster_barrel", 500)};
 
         // Save and verify a RecipePreset.
-        client.save_recipe_preset("D-18 Batch", "sch_wp_pistol_d18", d18_fill, {}, 70);
+        client.save_recipe_preset("CDEF Batch", "sch_wp_pistol_cdef", d18_fill, {}, 70);
         run(0.3);
         CHECK(client.crafting().presets.size() == 1);
-        CHECK(client.crafting().presets[0].name == "D-18 Batch");
+        CHECK(client.crafting().presets[0].name == "CDEF Batch");
 
         // A pistol isn't made at an Armor & Clothing station...
         const size_t inv_before = client.items().size();
-        client.craft_item("sch_wp_pistol_d18", d18_fill, {}, 0, 3);
+        client.craft_item("sch_wp_pistol_cdef", d18_fill, {}, 0, 3);
         run(0.4);
         CHECK(client.items().size() == inv_before);
-        // ...but at a Weapon & Droid one: 3x D-18 Blaster Pistols (one to salvage).
+        // ...but at a Weapon & Droid one: 3x CDEF Pistols (one to salvage).
         // Full focus would take 10x the materials, more than the vault holds.
         server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {3, 0, 3}, 4.0, "weapon"}});
-        client.craft_item("sch_wp_pistol_d18", d18_fill, {}, 100, 3);
+        client.craft_item("sch_wp_pistol_cdef", d18_fill, {}, 100, 3);
         run(0.4);
         CHECK(client.items().size() == inv_before);
-        client.craft_item("sch_wp_pistol_d18", d18_fill, {}, 0, 3);
+        client.craft_item("sch_wp_pistol_cdef", d18_fill, {}, 0, 3);
         run(0.4);
         CHECK(client.items().size() == inv_before + 3);
         CHECK(profession_xp(client.professions().professions, "weaponsmith") >= 225);  // 3 x BaseXP 75, at least
 
-        // Salvage the remaining crafted D-18 pistol.
+        // Salvage the remaining crafted CDEF pistol.
         uint64_t spare_id = 0;
         for (const ItemInstance& inst : client.items()) {
-            if (inst.def_id == "wp_pistol_d18") {
+            if (inst.def_id == "wp_pistol_cdef") {
                 spare_id = inst.id;
                 break;
             }
@@ -381,7 +381,7 @@ void test_server_client_crafting_loopback() {
         server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {80, 0, 80}, 4.0, "weapon"}});
         uint64_t far_id = 0;
         for (const ItemInstance& inst : client.items()) {
-            if (inst.def_id == "wp_pistol_d18") far_id = inst.id;
+            if (inst.def_id == "wp_pistol_cdef") far_id = inst.id;
         }
         CHECK(far_id != 0);
         const size_t items_far = client.items().size();
@@ -396,7 +396,7 @@ void test_server_client_crafting_loopback() {
         CHECK(client.items().size() == items_far - 1);
 
         // Delete the preset.
-        client.delete_recipe_preset("D-18 Batch");
+        client.delete_recipe_preset("CDEF Batch");
         run(0.3);
         CHECK(client.crafting().presets.empty());
     }

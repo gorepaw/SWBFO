@@ -98,10 +98,10 @@ One item in each crafting group stays craftable from level 1 by anyone holding t
 
 | Group | Basic |
 |---|---|
-| Pistols | D-18 Blaster Pistol |
+| Pistols | CDEF Pistol (swapped from D-18 on 2026-12-27) |
 | Carbines | Laser Carbine |
 | Rifles | Light Laser Rifle |
-| Scatterguns | Spraystick |
+| Scatterguns | Underslung Scattergun (swapped from Spraystick on 2026-12-27) |
 | Sniper Rifles | DLT-20A Longblaster |
 | Melee Weapons | Vibroblade |
 | Two-Handed Melee | Metal Staff |
