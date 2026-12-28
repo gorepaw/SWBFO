@@ -602,7 +602,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - Each style's houses at its planet's towns: generic medium at Mos Eisley and large at Coronet, Tatooine's at Bestine and Mos Espa, Naboo's at Theed and Moenia, Corellia's at Coronet and Tyrena. Merchant tents are at Mos Entha. Guild halls are at Dearic and the three capitals, Revered.
     - Each medium and heavy harvester at a hub that suits what it harvests: mineral at Dantooine's mining outpost and Yavin 4's, chemical at Narmle and the Dathomir science outpost, and so on. The generators are at Mos Taike, Wayfar, Yavin 4's labor outpost and Restuss.
     - Stations and the network terminal at the three capitals. Each town's furniture where its quartermaster sells it, and curios at Dathomir's trade outpost.
-    - Deeds' blueprints cost 3,000 to 15,000 credits.
+    - Deeds' blueprints cost 15,000 to 80,000 credits (3,000 to 16,000 until 2026-12-28, when every city blueprint went up five times: [CRAFTING.md](CRAFTING.md), City quartermasters).
     - The quartermasters' deed and decor offers stay, so every deed is craftable (the factories' since H7), and the personal harvesters, the solar generator and all furniture are buyable too.
   - **Grades into stats:**
     - `item_takes_grade` covers deeds, and decor with a job (`is_graded_decor`: a container or a station). Those are `crafted_grade_only`: dropped or sold, Standard.
@@ -648,7 +648,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Start** and **stop**, as an installation's.
   - **Redeed and pack-up:** redeeding waits until the output is collected and the input unloaded. Any other pack-up puts the input into the owner's vault, and the output and modules into their inventory, wherever they are (into the store if they're offline).
   - **Store:** the SQLite table `structure_factories` (run, with its modules and their stock, and output as text: `factory_run_text`, `factory_output_text`), written only when there's any. `recipe_presets` gains a `mark` column (added to older databases, 255 for their presets).
-  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 4,800 base experience) is behind blueprints at Honored for 10,000 credits each:
+  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 4,800 base experience) is behind blueprints at Honored for 50,000 credits each (10,000 until 2026-12-28):
     - the weapon factory at Bestine;
     - the clothing factory at Keren;
     - the food factory at Dantooine's agro outpost;
@@ -789,8 +789,8 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Deeds and blueprints:**
     - `make_deeds.py` writes every civic deed: 132 in all.
     - Architect families: a Village's buildings at level 45, a Township's at 55, a City's at 65; gardens at 20, 30 and 40.
-    - Blueprints at the capitals' quartermasters: a Village's at Honored for 8,000; a Township's (12,000) and a City's (16,000) at Revered.
-    - Small gardens anyone makes. Each style's medium and large gardens are one blueprint set (Friendly, 3,000) at its planet's town.
+    - Blueprints at the capitals' quartermasters: a Village's at Honored for 40,000; a Township's (60,000) and a City's (80,000) at Revered (8,000, 12,000 and 16,000 until 2026-12-28).
+    - Small gardens anyone makes. Each style's medium and large gardens are one blueprint set (Friendly, 15,000; 3,000 until 2026-12-28) at its planet's town.
     - `/deed` hands out any of them.
   - **Protocol** (still 106: H8a isn't released):
     - `StructureSync::services`.
@@ -980,7 +980,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - The Imperial and Rebel banners and control flags at the faction quartermasters (200 Faction Points, Friendly).
     - The themed sets: Tatooine's at Mos Espa, Imperial at Talus's Imperial outpost, Jedi at Dantooine's agro outpost, starship at Endor's smuggler outpost.
     - Each style's houses, guild halls, gardens, city halls and civic buildings, as before.
-    - Each factory with its private crafting station, where that work is done: weapon at Bestine, clothing at Keren, food at Dantooine's agro outpost, structure at Kor Vella (Honored; 10,000 and 3,000 credits).
+    - Each factory with its private crafting station, where that work is done: weapon at Bestine, clothing at Keren, food at Dantooine's agro outpost, structure at Kor Vella (Honored; 50,000 and 15,000 credits since 2026-12-28).
   - `crafting_test` checks a deed or piece of furniture is a blueprint exactly when one quartermaster teaches it, none is sold finished, the core industry is learned at 30 or later, the generic sets aren't blueprints, and a place in a piece's name puts it at that place's quartermaster. `architect_test`'s unlearned blueprint is now a Tatooine house.
 - **Fewer known (2026-12-21, the owner's call: [BLUEPRINT_SOURCES.md](BLUEPRINT_SOURCES.md)).** The generic furniture an Architect knew (224 pieces) buried a beginner's list in cosmetic variants. They now know 84: the plain set, the toolchests, one of each kind of lamp, one data terminal, the metal chairs, one rug, two streetlamps, one art piece and one technical console, pieces with a name of their own, the fountains and statues, and the core industry.
   - The rest went into style sets, one blueprint per set. The elegant set is sold at Theed, the modern at Coronet, the technical at Kor Vella, the rugs at Mos Entha and the streetlamp colours at Tyrena, all at Friendly. The rustic, lamp, household, terminal and art styles only drop: 0.01% a kill, each from 10 humanoid tables.

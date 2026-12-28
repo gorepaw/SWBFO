@@ -306,13 +306,14 @@ void GameServer::buy_quartermaster_gear(Client& client, const net::Quartermaster
     const int mark = config_.professions != nullptr
                          ? quartermaster_gear_mark(*config_.professions, def, client.professions)
                          : 0;
-    // A Game Master (docs/GM.md): for nothing.
+    // For credits, a war faction's too (the owner, 2026-12-28: what you own and
+    // use costs credits). A Game Master (docs/GM.md): for nothing.
     const int64_t cost = client.gm ? 0 : haggled(client, quartermaster_gear_cost(bp, mark));
-    if ((fp ? client.faction_points : client.credits) < cost) {
-        notify(client.entity, fp ? "Not enough Faction Points" : "Not enough credits");
+    if (client.credits < cost) {
+        notify(client.entity, std::format("Not enough credits: {} needs {} Cr", item_display_name(def, mark), cost));
         return;
     }
-    (fp ? client.faction_points : client.credits) -= cost;
+    client.credits -= cost;
     if (!client.gm) vendor_trade_xp(client, cost);
     save_economy(client);
     // In its quartermaster's faction's paint, if it has one ("bought":
@@ -323,7 +324,7 @@ void GameServer::buy_quartermaster_gear(Client& client, const net::Quartermaster
     client.items = store_->list_items(client.character);
     ++client.inventory_rev;
     client.last_sync_tick = 0;
-    notify(client.entity, std::format("Purchased {} (-{} {})", item_display_name(def, mark), cost, fp ? "FP" : "Cr"));
+    notify(client.entity, std::format("Purchased {} (-{} Cr)", item_display_name(def, mark), cost));
     quest_event(client, "buy", quartermaster_buy_detail(fp ? bp.faction : qm.town, def.id));
 }
 

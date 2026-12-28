@@ -305,6 +305,12 @@ struct ItemDef {
     std::string required_quest;
     int64_t cost_faction_points = 0;
     int64_t cost_credits = 0;
+    // Quartermaster = yes: its Faction's quartermaster sells it, for its
+    // CostCredits at its RequiredRank, and no vendor does (what you own and
+    // use costs credits, what you learn or wear as a look Faction Points: the
+    // owner, 2026-12-28). A war faction's Sabacc emblems, the Alliance Flight
+    // Jacket.
+    bool quartermaster_ware = false;
     int64_t sell_value = 0;
     double heal_amount = 0.0;
     // A medpack (weapon, Archetype = medpack): HealAmount is what it heals,
@@ -922,7 +928,8 @@ bool is_smith_gear(const ItemDef& def);
 // Whether a gear vendor sells it, for its CostCredits: anything priced but a
 // city's blueprint and what one teaches (of the smiths' gear, the basics and
 // what no crafter makes, like the Katarn), a Sabacc card or decor (an
-// Architect's, or a drop: docs/BLUEPRINT_SOURCES.md).
+// Architect's, or a drop: docs/BLUEPRINT_SOURCES.md), or a quartermaster's
+// ware (Quartermaster = yes).
 bool gear_vendor_sells(const ItemDef& def);
 // Whether a flight instructor's ship dealer sells it (docs/SHIPS.md Part 7): a
 // chassis with a Credits price alone. A faction chassis also costs Faction
@@ -950,14 +957,24 @@ inline constexpr std::array<SabaccFinish, 3> sabacc_finishes{{
 const ItemDef::Offer* find_offer(const ItemDef& def, std::string_view town);
 // The schematics a blueprint teaches (its Teaches, comma-separated).
 std::vector<std::string> blueprint_teaches(const ItemDef& def);
+// Credits for each Faction Point a war faction's quartermaster ware was
+// priced at before it moved to credits (the owner, 2026-12-28): its finished
+// gear's, its Sabacc emblems', the flight jacket's.
+inline constexpr int64_t credits_per_faction_point = 50;
 // What a city blueprint costs at a standing, in credits (a whole armor set's
 // twice as much).
 int64_t city_blueprint_cost(RepTier rank, bool armor_set);
+// What a city's [offer] costs at a standing when it names no Cost and its
+// item no CostCredits: a look (a Dye Formula, a native's bodysuit), at what a
+// blueprint cost until 2026-12-28 (city_blueprint_cost went x5 then; looks
+// didn't).
+int64_t city_offer_cost(RepTier rank);
 // Finished gear from a quartermaster (docs/CRAFTING.md, Finished gear): one
 // weapon, armor piece or Deflector Shield its blueprint `bp` teaches, Standard,
-// at `mark`. A quarter of the blueprint's price (a set's: of half of it, as a
-// set's blueprint costs twice), times mark_scale, to the nearest 10; in the
-// blueprint's currency (Faction Points if it has a Faction, else credits).
+// at `mark`, in credits. A quarter of the blueprint's price (a set's: of half
+// of it, as a set's blueprint costs twice), times mark_scale, to the nearest
+// 10; a war faction's blueprint's price is in Faction Points, so its gear's is
+// that figure x credits_per_faction_point.
 int64_t quartermaster_gear_cost(const ItemDef& bp, int mark);
 
 // Dyes (docs/CRAFTING.md, Dyes; game/items/dyes.ini): a color a dyer learns

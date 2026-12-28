@@ -479,9 +479,10 @@ void test_emblems() {
                   def.offers[0].cost > 0);
             if (!exalted) (def.emblem_reputation.starts_with("town:") ? towns : groups)++;
         } else {
-            // A war faction's, for Faction Points.
-            CHECK(def.faction == def.emblem_reputation && def.cost_faction_points > 0 && def.required_rank == rank &&
-                  def.offers.empty());
+            // A war faction's, its quartermaster's ware, for credits (Faction
+            // Points until 2026-12-28): 20,000, or 150,000 at Exalted.
+            CHECK(def.faction == def.emblem_reputation && def.quartermaster_ware && def.cost_faction_points == 0 &&
+                  def.cost_credits == (exalted ? 150000 : 20000) && def.required_rank == rank && def.offers.empty());
             if (!exalted) ++factions;
         }
     }

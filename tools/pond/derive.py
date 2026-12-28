@@ -467,8 +467,10 @@ def derive(records, stats=None):
         if c and (not c["blueprint"] or c["taught"]):
             s.add("crafted")
         # (A faction chassis costs Credits as well as Faction Points: a quartermaster's, not a vendor's.)
+        # (A quartermaster's ware, Quartermaster = yes, is its faction quartermaster's alone.)
+        qm_ware = (first(x, "Quartermaster") or "").lower() == "yes"
         if price > 0 and xk not in ("junk", "quest", "sabacc_card") and x["i"] not in taught and \
-                fnum(first(x, "CostFactionPoints")) <= 0:
+                fnum(first(x, "CostFactionPoints")) <= 0 and not qm_ware:
             gear_stock.append(x)
             if "gear_vendor" in has_vendor:
                 s.add("vendor")
@@ -480,7 +482,7 @@ def derive(records, stats=None):
             junk_buy.append(x)
         if x["i"] in drops:
             s.add("drop")
-        if fnum(first(x, "CostFactionPoints")) > 0:
+        if fnum(first(x, "CostFactionPoints")) > 0 or qm_ware:
             s.add("quartermaster")
         if first(x, "CostTokens"):
             s.add("token vendor")

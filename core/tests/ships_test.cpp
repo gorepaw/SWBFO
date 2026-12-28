@@ -1301,10 +1301,15 @@ void test_ship_catalog() {
             // Friendly at the least, for at least 3,000 FP and 100,000 Cr,
             // Exalted ones for 5,000 FP and millions; never sold back; and its
             // own id (a Clone Wars veteran's once shadowed its line ship's).
+            // The credits by standing since 2026-12-28: Friendly 100,000,
+            // Honored 200,000, Revered 500,000, Exalted 1.5 to 3.5 million.
             CHECK(def.required_rank >= RepTier::friendly);
             CHECK(def.cost_faction_points >= 3000 && def.cost_credits >= 100000);
             CHECK(def.required_rank < RepTier::exalted ||
-                  (def.cost_faction_points >= 5000 && def.cost_credits >= 2000000));
+                  (def.cost_faction_points >= 5000 && def.cost_credits >= 1500000 && def.cost_credits <= 3500000));
+            CHECK(def.required_rank != RepTier::friendly || def.cost_credits == 100000);
+            CHECK(def.required_rank != RepTier::honored || def.cost_credits == 200000);
+            CHECK(def.required_rank != RepTier::revered || def.cost_credits == 500000);
             CHECK(def.sell_value == 0);
             CHECK(catalog.find(def.id) == &def);
         }

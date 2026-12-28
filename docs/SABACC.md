@@ -162,7 +162,8 @@ towns', the five guild factions' that have one (Jabba, the Swoop Racers,
 the RSF, Nym's Lok Revenants, the Meatlumps) and the four war factions'
 (Empire, Rebellion, Republic, Separatists), 53 in all
 (`game/items/sabacc_emblems.ini`). Towns and guilds sell theirs for
-1,000 Cr, the war factions for 400 FP.
+1,000 Cr, the war factions for 20,000 Cr (400 FP until 2026-12-28: a
+quartermaster's ware costs credits now, `Quartermaster = yes`).
 
 Each time you **play** a card from your hand, each emblem on it pays
 **10 FP and 10 standing** with its reputation. A war faction's standing
@@ -210,7 +211,7 @@ Flourish emblems (10,000 Cr), any number to a card:
 | Revenant Smoke Emblem | Nym's Lok Revenants | a smoke bomb (`entertainer_smoke_bomb_level_3`) |
 | Meatlump Emblem | The Meatlumps | a bubble head (`holoemote_bubblehead`) |
 
-**Voice** emblems (15,000 Cr, 3,000 FP at a war faction's), **one to a
+**Voice** emblems (15,000 Cr, 150,000 Cr at a war faction's), **one to a
 card**:
 
 | Emblem | Quartermaster | At the table | Voice |

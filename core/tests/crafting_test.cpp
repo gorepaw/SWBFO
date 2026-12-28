@@ -1130,7 +1130,7 @@ void test_marks_modules_and_dyes() {
         CHECK(owned(corsec.id).size() == 1 && client.player_status().credits == cr - corsec.cost_credits);
         // And the finished pistol it teaches, Standard, at the Mk the buyer can
         // use (no Pistols levels: Mk 0), at the blueprint's standing; not the
-        // Ubese pieces (Honored), nor for Faction Points.
+        // Ubese pieces (Revered).
         {
             const ItemDef& pistol = *catalog.find("wp_pistol_scout_corsec");
             CHECK(pistol.sold_with_blueprint == corsec.id);
@@ -1138,8 +1138,9 @@ void test_marks_modules_and_dyes() {
             CHECK(mark == 0);
             const int64_t price = quartermaster_gear_cost(corsec, mark);
             CHECK(price == (corsec.cost_credits / 4 + 5) / 10 * 10);
+            // (A Friendly city blueprint, 7,500 Cr since 2026-12-28; its pistol 1,880.)
+            CHECK(corsec.cost_credits == 7500 && price == 1880);
             const int64_t cr3 = client.player_status().credits;
-            client.buy_item(pistol.id, true);
             client.buy_item("armor_ubese_shirt", false);
             run(0.4);
             CHECK(owned(pistol.id).empty() && owned("armor_ubese_shirt").empty());
@@ -1181,23 +1182,46 @@ void test_marks_modules_and_dyes() {
         run(0.4);
         CHECK(owned(trooper.id).size() == 1);
         CHECK(client.player_status().faction_points == fp - trooper.cost_faction_points);
-        // Its pieces finished, Standard, for Faction Points at the set's
-        // standing: a quarter of half the set's blueprint each, at Mk 0.
+        // Its pieces finished, Standard, at the set's standing, for credits
+        // (the owner, 2026-12-28: what you own and use costs credits): a
+        // quarter of half the set's blueprint's points each, at Mk 0, x50.
         {
             const ItemDef& chest = *catalog.find("armor_stormtrooper_chest");
             CHECK(chest.sold_with_blueprint == trooper.id);
             const int mark = quartermaster_gear_mark(professions, chest, client.professions().professions);
             const int64_t price = quartermaster_gear_cost(trooper, mark);
-            CHECK(quartermaster_gear_cost(trooper, 0) == (trooper.cost_faction_points / 2 / 4 + 5) / 10 * 10);
+            CHECK(quartermaster_gear_cost(trooper, 0) ==
+                  (trooper.cost_faction_points / 2 / 4 + 5) / 10 * 10 * credits_per_faction_point);
+            CHECK(quartermaster_gear_cost(trooper, 0) == 9500);  // (1,500 FP's set: 190 x 50)
             const int64_t fp1 = client.player_status().faction_points;
-            client.buy_item(chest.id, false);  // (not for credits)
+            const int64_t cr1 = client.player_status().credits;
+            CHECK(cr1 < price);
+            client.buy_item(chest.id, true);  // (short of credits: no sale, no points taken)
             run(0.4);
-            CHECK(owned(chest.id).empty());
-            client.buy_item(chest.id, true);
+            CHECK(owned(chest.id).empty() && client.player_status().faction_points == fp1);
+            server.award_credits(client.entity_id(), price);
+            run(0.3);
+            client.buy_item(chest.id, true);  // (asked in points: for credits all the same)
             run(0.4);
             const auto bought = owned(chest.id);
             CHECK(bought.size() == 1 && bought[0].grade == ItemGrade::standard && bought[0].mark == mark);
-            CHECK(client.player_status().faction_points == fp1 - price);
+            CHECK(client.player_status().faction_points == fp1 && client.player_status().credits == cr1);
+        }
+        // Its own wares (Quartermaster = yes) for credits alone: the Empire's
+        // Sabacc emblem, 20,000 Cr (400 FP until 2026-12-28); no gear vendor
+        // sells it.
+        {
+            const ItemDef& emblem = *catalog.find("emblem_empire");
+            CHECK(emblem.quartermaster_ware && emblem.cost_credits == 20000 && emblem.cost_faction_points == 0);
+            CHECK(!gear_vendor_sells(emblem));
+            const int64_t fp1 = client.player_status().faction_points;
+            server.award_credits(client.entity_id(), 20000);
+            run(0.3);
+            const int64_t cr1 = client.player_status().credits;
+            client.buy_item(emblem.id, false);
+            run(0.4);
+            CHECK(owned(emblem.id).size() == 1);
+            CHECK(client.player_status().credits == cr1 - 20000 && client.player_status().faction_points == fp1);
         }
         // Any war faction's or city's quartermaster takes Faction Points in
         // hundreds, for as much standing (a side's: half that off its enemy's).

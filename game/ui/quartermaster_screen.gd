@@ -1,7 +1,8 @@
-# Quartermaster screen in Battlefront II's style, a faction's (its requisitions,
-# for Faction Points) or a town's (or guild's, for credits): its blueprints, the
-# finished gear they teach (Standard, at the buyer's Mk: docs/CRAFTING.md,
-# Finished gear) and its other wares. Category tabs, then filters (gear or
+# Quartermaster screen in Battlefront II's style, a faction's (its requisitions:
+# blueprints, looks and the ship chassis for Faction Points, everything else
+# for credits) or a town's (or guild's, for credits): its blueprints, the
+# finished gear they teach (Standard, at the buyer's Mk, always for credits:
+# docs/CRAFTING.md, Finished gear) and its other wares. Category tabs, then filters (gear or
 # blueprints, a weapon's type or an armor's class, hide what's locked, sort),
 # and a search by name. Listed from the lowest standing up by default. Compare
 # stats with what's equipped via ItemTooltip, and buy.
@@ -170,9 +171,11 @@ func _def(id: String) -> Dictionary:
 	return _by_id.get(id, {})
 
 
-# What a faction quartermaster sells for Faction Points: neutral or its side's.
+# What a faction quartermaster sells, neutral or its side's: for Faction Points,
+# or a ware of its own for credits (Quartermaster = yes: a war faction's Sabacc
+# emblems, the flight jacket; the owner, 2026-12-28).
 func _on_sale(def: Dictionary) -> bool:
-	if int(def.get("cost_fp", 0)) <= 0:
+	if int(def.get("cost_fp", 0)) <= 0 and not bool(def.get("quartermaster_ware", false)):
 		return false
 	var df := str(def.get("faction", "neutral"))
 	return df == "neutral" or faction == "neutral" or df == faction
@@ -215,8 +218,8 @@ func _town_wares() -> Array:
 	return out
 
 
-# A faction quartermaster's: what it sells for Faction Points, and the
-# finished gear of its blueprints.
+# A faction quartermaster's: what it sells (_on_sale), and the finished gear
+# of its blueprints.
 func _faction_wares() -> Array:
 	var out: Array = []
 	for def: Dictionary in catalog:
@@ -257,16 +260,17 @@ func _build_wares() -> void:
 					if store != null and store.has_method("quartermaster_gear") else {}
 			w["_mark"] = int(offer.get("mark", 0))
 			w["_cost"] = int(offer.get("cost", 0))
-			w["_fp"] = bool(offer.get("fp", town == ""))
+			w["_fp"] = bool(offer.get("fp", false))  # (credits at every quartermaster)
 			w["_name"] = str(offer.get("name", w["_name"]))
 			w["_group"] = str(bp.get("name", "")).trim_prefix("Blueprint: ")
 		else:
 			w["_rep"] = int(def.get("required_rep", 0))
 			w["_rank"] = str(def.get("required_rank", "Neutral"))
-			w["_fp"] = town == ""
-			w["_cost"] = int(def.get("cost_fp", 0)) if town == "" else int(def.get("cost_credits", 0))
+			# A faction's for Faction Points, but its own wares for credits alone.
+			w["_fp"] = town == "" and not bool(def.get("quartermaster_ware", false))
+			w["_cost"] = int(def.get("cost_fp", 0)) if w["_fp"] else int(def.get("cost_credits", 0))
 			# Credits as well as the points (a faction chassis: docs/SHIPS.md Part 1).
-			w["_cr"] = int(def.get("cost_credits", 0)) if town == "" else 0
+			w["_cr"] = int(def.get("cost_credits", 0)) if w["_fp"] else 0
 			w["_group"] = str(w["_name"]).trim_prefix("Blueprint: ")
 			if _tokens():
 				w["_rep"] = 0

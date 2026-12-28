@@ -86,11 +86,12 @@ func _initialize() -> void:
 	var loadouts: Array = store.list_loadouts(cid)
 	assert(loadouts.size() == 1 and int(loadouts[0]["primary_id"]) > 0)
 
-	# Earn FP & Credits; buy cosmetic cloth_jacket_rebel with FP and wp_rifle_dlt20a with Credits
-	var rewarded: Dictionary = store.add_rewards(cid, 250, 200, 300)
-	assert(int(rewarded["faction_points"]) == 300 and int(rewarded["credits"]) == 800)
-	var bought_fp: Dictionary = store.buy_item(cid, "cloth_jacket_rebel", true)
-	assert(not bought_fp.is_empty() and str(bought_fp["def_id"]) == "cloth_jacket_rebel")
+	# Earn FP & Credits; buy the Alliance Flight Jacket (its quartermaster's, 2,500 Cr
+	# since 2026-12-28) and wp_rifle_dlt20a with Credits
+	var rewarded: Dictionary = store.add_rewards(cid, 250, 200, 3000)
+	assert(int(rewarded["faction_points"]) == 300 and int(rewarded["credits"]) == 3500)
+	var bought_jacket: Dictionary = store.buy_item(cid, "cloth_jacket_rebel", false)
+	assert(not bought_jacket.is_empty() and str(bought_jacket["def_id"]) == "cloth_jacket_rebel")
 	var bought_cr: Dictionary = store.buy_item(cid, "wp_rifle_dlt20a", false)
 	assert(not bought_cr.is_empty() and str(bought_cr["def_id"]) == "wp_rifle_dlt20a")
 	store.close()
@@ -98,7 +99,7 @@ func _initialize() -> void:
 	var store2: SwbfoCharacterStore = ClassDB.instantiate("SwbfoCharacterStore")
 	assert(store2.open(db_path) == OK)
 	var chars2: Array = store2.list_characters()
-	assert(chars2.size() == 1 and int(chars2[0]["faction_points"]) == 250 and int(chars2[0]["credits"]) == 300)
+	assert(chars2.size() == 1 and int(chars2[0]["faction_points"]) == 300 and int(chars2[0]["credits"]) == 500)
 	assert(store2.list_items(cid).size() == items.size() + 2)
 	var computed: Dictionary = store.compute_loadout_stats("wookiee", loadouts[0], items)
 	assert(float(computed.get("max_health", 0.0)) > 400.0, "expected Wookiee trait health bonus")
@@ -235,7 +236,8 @@ func _initialize() -> void:
 		return str(d.get("sold_with_blueprint", "")) != "")
 	assert(town_gear.size() == 4, "Anchorhead should sell its 4 blueprints' weapons finished: %d" % town_gear.size())
 	var knife: Dictionary = store.quartermaster_gear("wp_melee_survival_knife", [])
-	assert(int(knife["mark"]) == 0 and not bool(knife["fp"]) and int(knife["cost"]) == 200, "a Neutral knife at Mk 0: %s" % [knife])
+	# (1,000 Cr: a quarter of the Neutral blueprint's 4,000, five times what it was until 2026-12-28.)
+	assert(int(knife["mark"]) == 0 and not bool(knife["fp"]) and int(knife["cost"]) == 1000, "a Neutral knife at Mk 0: %s" % [knife])
 	assert(store.quartermaster_gear("wp_pistol_cdef", []).is_empty(), "a basic isn't a quartermaster's")
 	# Listed from the lowest standing up, a blueprint just ahead of what it teaches.
 	qm_scr._build_wares()
@@ -245,7 +247,7 @@ func _initialize() -> void:
 	var bp_at := listed.find_custom(func(w: Dictionary) -> bool: return str(w["id"]) == "bp_wp_melee_survival_knife")
 	assert(bp_at >= 0 and str(listed[bp_at + 1]["id"]) == "wp_melee_survival_knife", "the knife doesn't follow its blueprint")
 	# The Imperial quartermaster's: its weapons and trooper pieces finished, for
-	# Faction Points, filtered by kind and class.
+	# credits (Faction Points until 2026-12-28), filtered by kind and class.
 	qm_scr.town = ""
 	qm_scr.faction = "empire"
 	qm_scr._build_wares()
@@ -261,7 +263,9 @@ func _initialize() -> void:
 	qm_scr._form = "gear"
 	var armor_gear: Array = qm_scr._filter_wares(0)
 	assert(not armor_gear.is_empty() and armor_gear.all(func(w: Dictionary) -> bool:
-		return w["_cat"] == "armor" and w["_form"] != "blueprint" and bool(w["_fp"])), "Armor > Gear isn't armor pieces for FP")
+		return w["_cat"] == "armor" and w["_form"] != "blueprint" and not bool(w["_fp"])), "Armor > Gear isn't armor pieces for credits")
+	var trooper_chest: Dictionary = store.quartermaster_gear("armor_stormtrooper_chest", [])
+	assert(not bool(trooper_chest["fp"]) and int(trooper_chest["cost"]) == 9500, "a stormtrooper chest at Mk 0: %s" % [trooper_chest])
 	qm_scr._category = "weapon"
 	qm_scr._form = "all"
 	qm_scr._sub = "rifles"

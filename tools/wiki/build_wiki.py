@@ -293,8 +293,9 @@ def build(files, stats=None):
                 w["pk"] = pk
     by_key = {w["key"]: w for w in out}
 
-    # Quartermasters' wares (hub.cpp, server.cpp): a faction's sells for Faction Points,
-    # a guild's and a town's sell their [offer]s, [sabacc_offer]s and [blueprint]s.
+    # Quartermasters' wares (hub.cpp, server.cpp): a faction's sells for Faction Points
+    # (its own wares, Quartermaster = yes, for credits), a guild's and a town's sell
+    # their [offer]s, [sabacc_offer]s and [blueprint]s.
     offers = [w for w in out if w["k"] in ("offer", "sabacc_offer", "blueprint")]
     for w, r in ((key_of[(r["f"], r["key"])], r) for r in kind("quartermaster")):
         w = by_key[w]
@@ -305,7 +306,8 @@ def build(files, stats=None):
             fac = pond_faction(fac)
             wares = [o["key"] for o in offers if o["k"] == "blueprint" and pond_faction(first(o, "Faction") or "") == fac]
             wares += [key_of[(i["f"], i["key"])] for i in kind("item")
-                      if float(first(i, "CostFactionPoints") or 0) > 0
+                      if (float(first(i, "CostFactionPoints") or 0) > 0
+                          or (first(i, "Quartermaster") or "").lower() == "yes")
                       and pond_faction(first(i, "Faction") or "neutral") in ("neutral", fac)]
         else:
             tid = r["f"].rsplit("/", 1)[-1][:-4]

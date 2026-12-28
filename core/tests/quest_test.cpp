@@ -3256,9 +3256,10 @@ void test_group_rewards() {
     // Rebel quartermaster's light set, for Faction Points, 14e6b5cf.)
     const ItemDef* hunter = catalog.find("bp_armor_bounty_hunter");
     const ItemDef* marine = catalog.find("bp_armor_marine");
-    CHECK(ee3 && ee3->town == "group:jabba" && ee3->required_rank == RepTier::friendly && ee3->cost_credits == 4000);
+    // (x5 with every city blueprint, 2026-12-28: 4,000 and 18,000 before.)
+    CHECK(ee3 && ee3->town == "group:jabba" && ee3->required_rank == RepTier::friendly && ee3->cost_credits == 20000);
     CHECK(hunter && hunter->town == "group:jabba" && hunter->required_rank == RepTier::honored &&
-          hunter->cost_credits == 18000);
+          hunter->cost_credits == 90000);
     CHECK(marine && marine->faction == "rebellion" && marine->town.empty() &&
           marine->required_rank == RepTier::honored && marine->cost_faction_points > 0);
     CHECK(catalog.find("bp_armor_chitin") == nullptr);
@@ -5397,7 +5398,8 @@ void test_armor_questlines_and_blueprint_gates() {
         q.reward.credits = credits;
         book.add(q);
     };
-    add_talk("boost", "Standing Boost", 1, {}, {{"jabba", 10000}}, 50000);
+    // (150,000 Cr: the Bounty Hunter Armor blueprint is 90,000 since 2026-12-28.)
+    add_talk("boost", "Standing Boost", 1, {}, {{"jabba", 10000}}, 150000);
     add_talk("jabba_7_jabba", "Jabba's Trust", 20, {"armor_bounty_hunter_helmet", "armor_bounty_hunter_chest"}, {}, 0);
     add_talk("katarn_4_avenging_mort", "Avenging Mort: The Last Plate", 45, {"armor_katarn_chest"}, {}, 0);
     add_talk("ris_4_certification", "R.I.S. Armor: Field Certification", 72, {"armor_ris_chest"}, {}, 0);
@@ -5454,7 +5456,7 @@ void test_armor_questlines_and_blueprint_gates() {
         };
 
         run(0.5);
-        // Earn Honored with Jabba + 50,000 Cr, without finishing jabba_7_jabba yet.
+        // Earn Honored with Jabba + 150,000 Cr, without finishing jabba_7_jabba yet.
         do_quest("boost");
         client.buy_item("bp_armor_bounty_hunter", false);
         run(0.3);

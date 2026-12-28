@@ -851,9 +851,10 @@ bool gear_vendor_sells(const ItemDef& def) {
     // Architect's to make and sell, or a drop: docs/HOUSING.md, and
     // docs/BLUEPRINT_SOURCES.md, one source per thing.)
     // (A chassis for Credits is a flight instructor's to sell: docs/SHIPS.md Part 7.)
+    // (A quartermaster's ware is its quartermaster's alone: the owner, 2026-12-28.)
     return def.cost_credits > 0 && def.town.empty() && !def.blueprint_taught && def.kind != ItemKind::sabacc_card &&
            def.kind != ItemKind::sabacc_emblem && def.kind != ItemKind::ship_chassis &&
-           def.kind != ItemKind::decor;
+           def.kind != ItemKind::decor && !def.quartermaster_ware;
 }
 
 bool ship_dealer_sells(const ItemDef& def) {
@@ -879,27 +880,36 @@ std::vector<std::string> blueprint_teaches(const ItemDef& def) {
     return out;
 }
 
-int64_t city_blueprint_cost(RepTier rank, bool armor_set) {
-    // ASSUMPTION: a starting point, to tune in play (weapons cost 200-900 Cr).
-    int64_t cost = 1500;
+int64_t city_offer_cost(RepTier rank) {
     switch (rank) {
     case RepTier::hated:
     case RepTier::unfriendly:
-    case RepTier::neutral: cost = 800; break;
-    case RepTier::friendly: cost = 1500; break;
-    case RepTier::honored: cost = 4000; break;
-    case RepTier::revered: cost = 9000; break;
-    case RepTier::exalted: cost = 20000; break;
+    case RepTier::neutral: return 800;
+    case RepTier::friendly: return 1500;
+    case RepTier::honored: return 4000;
+    case RepTier::revered: return 9000;
+    case RepTier::exalted: return 20000;
     }
+    return 1500;
+}
+
+int64_t city_blueprint_cost(RepTier rank, bool armor_set) {
+    // ASSUMPTION: a starting point, to tune in play. Five times what it was
+    // until 2026-12-28, so a city's gear no longer undercuts a war faction's
+    // tenfold (the owner: "go ahead with your recommendations").
+    const int64_t cost = city_offer_cost(rank) * 5;
     return armor_set ? cost * 2 : cost;
 }
 
 int64_t quartermaster_gear_cost(const ItemDef& bp, int mark) {
     // ASSUMPTION: a starting point, to tune in play (a Neutral city weapon:
-    // 200 Cr at Mk 0, 400 at Mk X; an Exalted one 5,000 to 10,000).
-    const int64_t whole = bp.faction != "neutral" ? bp.cost_faction_points : bp.cost_credits;
+    // 1,000 Cr at Mk 0, 2,000 at Mk X; an Exalted one 25,000 to 50,000; a
+    // war faction's Honored set piece about 9,500 at Mk 0).
+    const bool fp = bp.faction != "neutral";
+    const int64_t whole = fp ? bp.cost_faction_points : bp.cost_credits;
     const double one = double(whole) / (blueprint_teaches(bp).size() > 1 ? 2.0 : 1.0) / 4.0;
-    return std::max<int64_t>(10, int64_t(std::llround(one * mark_scale(mark) / 10.0)) * 10);
+    const int64_t price = std::max<int64_t>(10, int64_t(std::llround(one * mark_scale(mark) / 10.0)) * 10);
+    return fp ? price * credits_per_faction_point : price;
 }
 
 RepTier reputation_tier(int64_t reputation) {
@@ -1341,6 +1351,11 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         def.cost_faction_points = int64_t(s.number("CostFactionPoints", 0));
         def.cost_credits = int64_t(s.number("CostCredits", 0));
+        def.quartermaster_ware = ascii_lower(s.get("Quartermaster").value_or("no")) == "yes";
+        if (def.quartermaster_ware && (def.faction == "neutral" || def.cost_credits <= 0 || def.cost_faction_points > 0)) {
+            throw std::runtime_error(where + " (" + def.id + "): Quartermaster = yes needs a playable Faction and a "
+                                     "CostCredits (no CostFactionPoints): its faction's quartermaster sells it for credits");
+        }
         if (s.get("SellValue")) {
             def.sell_value = int64_t(s.number("SellValue", 0));
         } else {
@@ -1369,9 +1384,9 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                 throw std::runtime_error(where + " (" + def.id + "): an emblem's Reputation is town:<id>, group:<id> or "
                                          "a war faction (empire, rebellion, republic, separatists)");
             }
-            if (!place && (def.faction != normalize_faction(rep) || def.cost_faction_points <= 0)) {
+            if (!place && (def.faction != normalize_faction(rep) || !def.quartermaster_ware)) {
                 throw std::runtime_error(where + " (" + def.id + "): a war faction's emblem needs Faction = " + rep +
-                                         " and CostFactionPoints");
+                                         ", Quartermaster = yes and CostCredits");
             }
             if (place && def.cost_credits <= 0) {
                 throw std::runtime_error(where + " (" + def.id + "): a town's or guild's emblem needs CostCredits");
@@ -1887,8 +1902,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             if (std::any_of(item.offers.begin(), item.offers.end(), same)) {
                 throw std::runtime_error(where + ": " + item.id + " is offered twice by " + town);
             }
-            const int64_t fallback =
-                cards || item.cost_credits > 0 ? item.cost_credits : city_blueprint_cost(*rank, false);
+            // (A look's default: city_offer_cost, not a blueprint's since 2026-12-28.)
+            const int64_t fallback = cards || item.cost_credits > 0 ? item.cost_credits : city_offer_cost(*rank);
             const int64_t cost = int64_t(s->number("Cost", double(fallback)));
             if (!cards && cost <= 0) throw std::runtime_error(where + ": " + tag + " sells " + item.id + " for nothing");
             item.offers.push_back({town, *rank, cost});

@@ -51,4 +51,31 @@ func _init() -> void:
 		var row := QuartermasterScreen._row_info("Chassis", str(w["_rank"]), int(w["_cost"]), int(w["_cr"]))
 		_check(row.ends_with("Req: Friendly  |  3,000 FP  |  100,000 Cr"), row)
 	qm.free()
+
+	# A faction quartermaster's own ware (Quartermaster = yes: a war faction's
+	# Sabacc emblem) is on sale for credits alone, its blueprints for points
+	# (the owner, 2026-12-28); another side's ware isn't.
+	var qm2 := QuartermasterScreen.new(null)
+	qm2.faction = "empire"
+	qm2.catalog = [
+		{"id": "emblem_empire", "name": "Imperial Emblem", "kind": "sabacc_emblem", "faction": "empire",
+			"cost_fp": 0, "cost_credits": 20000, "quartermaster_ware": true, "required_rep": 3000, "required_rank": "Friendly"},
+		{"id": "emblem_rebellion", "name": "Rebel Alliance Emblem", "kind": "sabacc_emblem", "faction": "rebellion",
+			"cost_fp": 0, "cost_credits": 20000, "quartermaster_ware": true, "required_rep": 3000, "required_rank": "Friendly"},
+		{"id": "wp_carbine_dh17", "name": "DH-17", "kind": "weapon", "faction": "empire", "cost_fp": 0, "cost_credits": 900},
+		{"id": "bp_armor_stormtrooper", "name": "Blueprint: Stormtrooper Armor", "kind": "supply", "faction": "empire",
+			"cost_fp": 1500, "cost_credits": 0, "required_rep": 9000, "required_rank": "Honored"}]
+	qm2._build_wares()
+	var by_id := {}
+	for w2: Dictionary in qm2._wares:
+		by_id[str(w2["id"])] = w2
+	_check(by_id.size() == 2 and by_id.has("emblem_empire") and by_id.has("bp_armor_stormtrooper"),
+			"the Empire's emblem and blueprint, not the Rebels' emblem nor a vendor's carbine: %s" % str(by_id.keys()))
+	if by_id.has("emblem_empire"):
+		var e: Dictionary = by_id["emblem_empire"]
+		_check(not bool(e["_fp"]) and int(e["_cost"]) == 20000 and int(e["_cr"]) == 0, "emblem for credits: %s" % str(e))
+	if by_id.has("bp_armor_stormtrooper"):
+		var b: Dictionary = by_id["bp_armor_stormtrooper"]
+		_check(bool(b["_fp"]) and int(b["_cost"]) == 1500, "blueprint for points: %s" % str(b))
+	qm2.free()
 	quit(1 if _failed else 0)

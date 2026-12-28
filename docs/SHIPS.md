@@ -60,7 +60,7 @@ A chassis is an item, `Kind = ship_chassis`, with `Vehicle = <class>`, `Faction`
 
 **Least speed** (bug report 46). A starship (every chassis's class, and so every flyer of the space maps) flies slower than Battlefront II let it: half its class's MinSpeed, at most 15 m/s, Battlefront's slowest flyer's own (the snowspeeder's). Fighters, interceptors and bombers come down from 35 to 15 m/s, transports from 20 to 10 (`starship_min_speed`, set as the class loads, so in space battles, Orbital Assault and the open world alike). Acceleration stays as Battlefront's range gave it. The ground maps' snowspeeder and LAAT keep Battlefront's. Bots throttled back still slow only to about Battlefront's floor (a little over a third of top speed), at which their dives and runs into hangars were tuned. No ship has a floor above 15 m/s, and nothing that improves a ship raises it: an Engine lifts top speed, never the least (`derive_ship_class`), and the Hotshot pilot's speed lifts only top and boost.
 
-**Sold by** each faction's quartermaster for Faction Points and Credits together. Faction ships are the main PvP grind, so they're dear (the owner, 2026-12-24): the fighter is 3,000 FP + 100,000 Cr at Friendly, the interceptor and bomber 3,000 FP + 500,000 Cr at Honored, the transport 3,000 FP + 1,000,000 Cr at Revered. The ships past the line (Part 7) are priced by the same rule: Galaxies' Civil War ships as strong as the line's at the line's price for their role, and every stronger ship (the upgraded ships and the Clone Wars veterans) at Exalted for 5,000 to 8,000 FP and 2 to 5 million credits. The quartermaster takes both or neither, and says which is short. A chassis is never sold back (`SellValue = 0`). The cheap way into space is a neutral starter: Wings' *A Ship of Your Own* gives one, and Vargan sells the Z-95 and TIE/In for 7,500 credits (Part 7).
+**Sold by** each faction's quartermaster for Faction Points and Credits together. Faction ships are the main PvP grind, so they're dear (the owner, 2026-12-24): the fighter is 3,000 FP + 100,000 Cr at Friendly, the interceptor and bomber 3,000 FP + 200,000 Cr at Honored, the transport 3,000 FP + 200,000 Cr at Revered. The ships past the line (Part 7) are priced by the same rule: Galaxies' Civil War ships as strong as the line's at the line's price for their role, and every stronger ship (the upgraded ships and the Clone Wars veterans) at Exalted for 5,000 to 8,000 FP and 1.5 to 3.5 million credits (a fighter 1,500,000, an interceptor or bomber 2,500,000, a transport 3,500,000). The credits came down on 2026-12-28 (from 500,000, 1,000,000 and 2 to 5 million), when the quartermasters' finished gear and other wares moved from Faction Points to credits, so a ship is no longer a player's first big credit bill ([CRAFTING.md](CRAFTING.md), Finished gear). The quartermaster takes both or neither, and says which is short. A chassis is never sold back (`SellValue = 0`). The cheap way into space is a neutral starter: Wings' *A Ship of Your Own* gives one, and Vargan sells the Z-95 and TIE/In for 7,500 credits (Part 7).
 
 | Faction | Fighter | Interceptor | Bomber | Transport |
 |---|---|---|---|---|
@@ -207,16 +207,16 @@ Roles and base classes are **proposals**, picked by how each ship flew in Galaxi
 | Black Sun medium fighter | `player_blacksun_medium` | interceptor | A-wing | Shipwright (level 25) |
 | Hutt heavy fighter | `player_hutt_heavy` | bomber | Y-wing | Shipwright, dropped blueprint |
 | Black Sun heavy fighter | `player_blacksun_heavy` | bomber | TIE Bomber | Shipwright, dropped blueprint |
-| B-wing | `player_bwing` | bomber | Y-wing | Rebellion QM, Honored, 3,000 FP + 500,000 Cr |
-| TIE Aggressor | `player_tieaggressor` | fighter | TIE Fighter | Empire QM, Honored, 3,000 FP + 500,000 Cr |
-| TIE Oppressor | `player_tieoppressor` | bomber | TIE Bomber | Empire QM, Honored, 3,000 FP + 500,000 Cr |
-| TIE Advanced | `player_tieadvanced` | interceptor | TIE Interceptor | Empire QM, Revered, 3,000 FP + 1,000,000 Cr |
-| Advanced X-wing | `player_advanced_xwing` | fighter | X-wing | Rebellion QM, Exalted, 5,000 FP + 2,000,000 Cr |
-| Advanced Z-95 | `player_advanced_z95` | fighter | X-wing | Rebellion QM, Exalted, 5,000 FP + 2,000,000 Cr |
-| Y-wing Longprobe | `player_ywing_longprobe` | bomber | Y-wing | Rebellion QM, Exalted, 6,000 FP + 3,500,000 Cr |
-| TIE Fighter (modified) | `player_tiefighter_modified` | fighter | TIE Fighter | Empire QM, Exalted, 5,000 FP + 2,000,000 Cr |
-| TIE Advanced (modified) | `player_tieadvanced_modified` | interceptor | TIE Interceptor | Empire QM, Exalted, 6,000 FP + 3,500,000 Cr |
-| Imperial Guard TIE Interceptor | `player_tieinterceptor_imperial_guard` | interceptor | TIE Interceptor | Empire QM, Exalted, 6,000 FP + 3,500,000 Cr |
+| B-wing | `player_bwing` | bomber | Y-wing | Rebellion QM, Honored, 3,000 FP + 200,000 Cr |
+| TIE Aggressor | `player_tieaggressor` | fighter | TIE Fighter | Empire QM, Honored, 3,000 FP + 200,000 Cr |
+| TIE Oppressor | `player_tieoppressor` | bomber | TIE Bomber | Empire QM, Honored, 3,000 FP + 200,000 Cr |
+| TIE Advanced | `player_tieadvanced` | interceptor | TIE Interceptor | Empire QM, Revered, 3,000 FP + 500,000 Cr |
+| Advanced X-wing | `player_advanced_xwing` | fighter | X-wing | Rebellion QM, Exalted, 5,000 FP + 1,500,000 Cr |
+| Advanced Z-95 | `player_advanced_z95` | fighter | X-wing | Rebellion QM, Exalted, 5,000 FP + 1,500,000 Cr |
+| Y-wing Longprobe | `player_ywing_longprobe` | bomber | Y-wing | Rebellion QM, Exalted, 6,000 FP + 2,500,000 Cr |
+| TIE Fighter (modified) | `player_tiefighter_modified` | fighter | TIE Fighter | Empire QM, Exalted, 5,000 FP + 1,500,000 Cr |
+| TIE Advanced (modified) | `player_tieadvanced_modified` | interceptor | TIE Interceptor | Empire QM, Exalted, 6,000 FP + 2,500,000 Cr |
+| Imperial Guard TIE Interceptor | `player_tieinterceptor_imperial_guard` | interceptor | TIE Interceptor | Empire QM, Exalted, 6,000 FP + 2,500,000 Cr |
 | YT-1300 | `player_yt1300` | transport | Rebel gunship | Shipwright; blueprint from Jabba's enforcers (0.02%) |
 | Decimator | `player_decimator` | transport | Republic gunship | Shipwright; blueprint from the Death Watch Bunker's Black Sun (0.1%) |
 | Firespray | `player_firespray` | transport | Imperial shuttle | Shipwright; blueprint from the Death Watch Bunker's Black Sun (0.1%) |
@@ -229,14 +229,14 @@ Roles and base classes are **proposals**, picked by how each ship flew in Galaxi
 
 | Veteran | Republic | Separatists | Rank | FP | Credits |
 |---|---|---|---|---|---|
-| fighter | Veteran ARC-170 | Veteran Vulture Droid | Exalted | 5,000 | 2,000,000 |
-| interceptor | Veteran Eta-2 Interceptor | Veteran Droid Tri-fighter | Exalted | 6,000 | 3,500,000 |
-| bomber | Veteran V-wing | Veteran Belbullab-22 | Exalted | 6,000 | 3,500,000 |
-| transport | Veteran Republic Gunship | Veteran Droid Gunship | Exalted | 8,000 | 5,000,000 |
+| fighter | Veteran ARC-170 | Veteran Vulture Droid | Exalted | 5,000 | 1,500,000 |
+| interceptor | Veteran Eta-2 Interceptor | Veteran Droid Tri-fighter | Exalted | 6,000 | 2,500,000 |
+| bomber | Veteran V-wing | Veteran Belbullab-22 | Exalted | 6,000 | 2,500,000 |
+| transport | Veteran Republic Gunship | Veteran Droid Gunship | Exalted | 8,000 | 3,500,000 |
 
 The Galactic Civil War's extra and upgraded ships, and the veterans, repeat roles the line already has. Bots and loaners still take the line's one chassis of each role (`stock_ship_class`).
 
-**Prices** (**proposal**): Vargan sells the Z-95 and the TIE/In for 7,500 credits each, between a swoop and a landspeeder. Every faction chassis costs Faction Points and Credits, from Friendly up (Part 1): the line's fighter is 3,000 FP + 100,000 Cr, the dearest (the veteran gunships) 8,000 FP + 5,000,000 Cr. Crafted chassis sell on the bazaar at whatever the Shipwright asks. A chassis still isn't graded, crafted or not: the parts carry the quality.
+**Prices** (**proposal**): Vargan sells the Z-95 and the TIE/In for 7,500 credits each, between a swoop and a landspeeder. Every faction chassis costs Faction Points and Credits, from Friendly up (Part 1): the line's fighter is 3,000 FP + 100,000 Cr, the dearest (the veteran gunships) 8,000 FP + 3,500,000 Cr. Crafted chassis sell on the bazaar at whatever the Shipwright asks. A chassis still isn't graded, crafted or not: the parts carry the quality.
 
 **Vargan's shop.** Vargan's trainer screen has a **Starships** button (a `ship_dealer` vendor at his spot, `game/hubs/mos_eisley.ini`). It sells the chassis that have a Credits price alone (a faction chassis, with its Faction Points price too, is its quartermaster's), and nothing else sells them.
 

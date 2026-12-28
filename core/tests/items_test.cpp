@@ -1289,7 +1289,8 @@ int main() {
             const ItemDef* jawa = real.find("suit_nat_jawa");
             CHECK(jawa && find_offer(*jawa, "mos_taike") != nullptr && find_offer(*jawa, "anchorhead") == nullptr &&
                   find_offer(*jawa, "mos_taike")->rank == RepTier::exalted &&
-                  find_offer(*jawa, "mos_taike")->cost == city_blueprint_cost(RepTier::exalted, false));
+                  find_offer(*jawa, "mos_taike")->cost == city_offer_cost(RepTier::exalted) &&
+                  find_offer(*jawa, "mos_taike")->cost == 20000);  // (a look: not x5 with the blueprints, 2026-12-28)
             CHECK(suits["empire"] >= 14 && suits["rebellion"] >= 19 && suits["republic"] >= 25 &&
                   suits["separatists"] >= 9 && suits["neutral"] >= 4);
             const ItemDef* vader = real.find("suit_imp_vader");

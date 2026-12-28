@@ -187,6 +187,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["required_quest"] = godot::String::utf8(d.required_quest.c_str());
     out["cost_fp"] = int64_t(d.cost_faction_points);
     out["cost_credits"] = int64_t(d.cost_credits);
+    out["quartermaster_ware"] = d.quartermaster_ware;  // its faction's quartermaster's, for credits
     out["sell_value"] = int64_t(d.sell_value);
     out["no_trade"] = core::item_no_trade(d);  // stays with its owner: no stall, container or sale
     out["no_destroy"] = d.no_destroy;          // the destroy button is hidden (the rescue beacon)
@@ -1088,7 +1089,7 @@ godot::Dictionary SwbfoCharacterStore::quartermaster_gear(const godot::String& d
     const int mark = core::quartermaster_gear_mark(professions_, *def, progress);
     out["mark"] = int64_t(mark);
     out["cost"] = core::quartermaster_gear_cost(*bp, mark);
-    out["fp"] = bp->faction != "neutral";
+    out["fp"] = false;  // (credits at every quartermaster since 2026-12-28)
     out["name"] = godot::String::utf8(core::item_display_name(*def, mark).c_str());
     return out;
 }

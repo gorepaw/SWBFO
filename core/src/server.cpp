@@ -1740,8 +1740,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                                     : nullptr;
             if (bp != nullptr) {
                 const auto sells = [&](const net::Quartermaster& q) {
-                    // (Asked for in its own currency: Faction Points for a faction's.)
-                    if (buy->use_faction_points != bp->town.empty()) return false;
+                    // (For credits at every quartermaster since 2026-12-28, whatever
+                    // currency the buyer asked in: buy_quartermaster_gear.)
                     if (!bp->town.empty()) return q.town == bp->town;
                     const std::string qf = normalize_faction(q.faction);
                     return q.town.empty() && (qf == "neutral" || qf == bp->faction);
@@ -1800,8 +1800,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     buy_token_ware(*client, *matched_qm, *def);
                 } else if (matched_qm != nullptr && !matched_qm->town.empty()) {
                     buy_city_blueprint(*client, *matched_qm, *def);
-                } else if (buy->use_faction_points && matched_qm != nullptr) {
-                    if (def->cost_faction_points <= 0) {
+                } else if ((buy->use_faction_points || def->quartermaster_ware) && matched_qm != nullptr) {
+                    // (A quartermaster's ware, a war faction's emblem or the flight
+                    // jacket: for credits alone, the owner, 2026-12-28.)
+                    if (def->cost_faction_points <= 0 && !def->quartermaster_ware) {
                         notify(client->entity, def->display_name + " is not available for Faction Points");
                     } else {
                         const std::string qf = normalize_faction(matched_qm->faction);
@@ -1832,12 +1834,14 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                                                      def->display_name, fp_s, cr_s)
                                    : fp_short ? std::format("Not enough Faction Points: {} needs {} FP",
                                                             def->display_name, fp_s)
+                                   : fp_cost <= 0 ? std::format("Not enough credits: {} needs {} Cr", def->display_name, cr_s)
                                               : std::format("Not enough credits: {} needs {} Cr as well as {} FP",
                                                             def->display_name, cr_s, fp_s));
                         } else {
                             client->faction_points -= fp_cost;
                             client->credits -= cr_cost;
-                            if (!gm) vendor_trade_xp(*client, fp_cost);
+                            // (A chassis's by its points; a ware for credits alone, by those.)
+                            if (!gm) vendor_trade_xp(*client, fp_cost > 0 ? fp_cost : cr_cost);
                             store_->update_economy(client->character, client->credits, client->faction_points,
                                                    client->experience, int(client->loadout));
                             // In its quartermaster's faction's paint, if it has one (a Katarn);
@@ -1848,9 +1852,11 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             ++client->inventory_rev;
                             client->last_sync_tick = 0;
                             notify(client->entity,
-                                   cr_cost > 0
+                                   cr_cost > 0 && fp_cost > 0
                                        ? std::format("Purchased {} (-{} FP, -{} Cr)", def->display_name,
                                                      grouped_digits(fp_cost), grouped_digits(cr_cost))
+                                   : cr_cost > 0 || def->quartermaster_ware
+                                       ? std::format("Purchased {} (-{} Cr)", def->display_name, grouped_digits(cr_cost))
                                        : std::format("Purchased {} (-{} FP)", def->display_name, fp_cost));
                             quest_event(*client, "buy",
                                         quartermaster_buy_detail(normalize_faction(matched_qm->faction), def->id));
