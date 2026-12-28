@@ -975,8 +975,10 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     }
     // In the open world, a player's vehicle is hurt by another player only
     // where they may hurt its rider (or, empty, its owner): a bounty, or
-    // flagged for different sides (docs/CITY_BATTLES.md).
-    if (!conquest_ && !config_.pvp_enabled && attacker != 0 && (find(attacker) != nullptr || city_gun_side(attacker) >= 0)) {
+    // flagged for different sides (docs/CITY_BATTLES.md). One who's gone
+    // (their auto-turret or mine left behind) may hurt no one's: anyone but
+    // an NPC is asked (pvp_allowed), a capital ship's guns too.
+    if (!conquest_ && !config_.pvp_enabled && attacker != 0 && find_npc(attacker) == nullptr) {
         const uint32_t rider = v.driver != 0 ? v.driver : v.owner;
         if (rider != 0 && rider != attacker && find(rider) != nullptr && !pvp_allowed(attacker, rider)) return;
     }

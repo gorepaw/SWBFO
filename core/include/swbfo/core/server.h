@@ -2871,6 +2871,16 @@ private:
     // hunter and their mark, or players flagged for different sides
     // (server_city_battle.cpp). Every weapon, blast, gadget and companion asks.
     bool pvp_allowed(uint32_t shooter, uint32_t victim) const;
+    // Whether a placed gadget (an auto-turret, a recon droid, a mine) or its
+    // shot, `bolt`, may harm what's player `player`'s: them, their companion,
+    // what they ride or left parked. As its owner may (the player bug report
+    // of 2026-12-28: a Separatist Auto-Turret shot at everyone's ships,
+    // speeders and companions): in a match not its own side's, in the open
+    // world only where pvp_allowed lets its owner, never its owner's own, and
+    // with its owner gone, no one's. 0: nobody's. An outlaw's: anyone's.
+    bool gadget_may_harm(const Bolt& bolt, uint32_t player) const;
+    // The player whose fielded companion NPC `npc_entity` is; 0: no one's.
+    uint32_t companion_owner_of(uint32_t npc_entity) const;
     bool faction_pvp_allowed(const Client& a, const Client& b) const;
     // PvP flags and city battles (server_city_battle.cpp).
     void load_pvp_flag(Client& client);

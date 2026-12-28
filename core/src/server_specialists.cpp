@@ -3105,7 +3105,15 @@ double GameServer::companion_hit(uint32_t npc_entity, uint32_t attacker, double 
         if (c.entity != npc_entity) continue;
         if (attacker == c.owner) return 0;
         if (const Client* owner = find(c.owner); owner && attacker != 0) {
-            if (const Client* shooter = find(attacker); shooter && !is_enemy(*shooter, c.owner)) return 0;
+            if (const Client* shooter = find(attacker)) {
+                if (!is_enemy(*shooter, c.owner)) return 0;
+            } else if (!conquest_ && !config_.pvp_enabled && find_npc(attacker) == nullptr &&
+                       !pvp_allowed(attacker, c.owner)) {
+                // Outside a match, neither a player here nor an NPC: a
+                // capital ship's guns (at the other sides' only), or a player
+                // gone, whose auto-turret or mine was left behind (no one's).
+                return 0;
+            }
         }
         const CompanionTemplate* tpl = config_.specialists ? config_.specialists->companion(c.template_id) : nullptr;
         // Droids take bonus electro (ion) damage (docs/PROFESSIONS.md); a

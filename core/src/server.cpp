@@ -4164,14 +4164,27 @@ void GameServer::advance_bolts() {
             }
             if (near(target.state.position, r)) return target.state.position + Vec3{0, target.body.at(1.2), 0};
         }
+        // Not a friend's (actor kind 4) but a companion its owner may hurt:
+        // never a quest escort's person or an encounter's ward. Nor an empty
+        // vehicle (nobody's to fight, as Battlefront's go neutral), nor one
+        // whose rider its owner may not hurt (the player bug report of
+        // 2026-12-28: a Separatist Auto-Turret shot at everyone's ships,
+        // speeders and companions).
         if (bolt.team != hostile_npc_team) {
             for (const Npc& npc : npcs_) {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive) continue;
+                if (const uint32_t keeper = npc.actor_kind == 4 ? companion_owner_of(npc.entity) : 0;
+                    npc.actor_kind == 4 && (keeper == 0 || !gadget_may_harm(bolt, keeper))) {
+                    continue;
+                }
                 if (near(npc.state.position, r + npc.hit_radius)) return npc.state.position + Vec3{0, 1.0, 0};
             }
         }
         for (const Vehicle& v : vehicles_) {
-            if (v.dead_for >= 0 || (allied(bolt.team, v.team) && !config_.friendly_fire)) continue;
+            if (v.dead_for >= 0 || v.driver == 0 || (allied(bolt.team, v.team) && !config_.friendly_fire) ||
+                !gadget_may_harm(bolt, v.driver)) {
+                continue;
+            }
             if (near(v.state.position, r + 2.5)) return v.state.position + Vec3{0, 1.0, 0};
         }
         return std::nullopt;
@@ -4284,6 +4297,9 @@ void GameServer::advance_bolts() {
         int hit_powerup = -1;
         const bool bounces = def.projectile == Projectile::grenade && !def.explode_on_impact;
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && bolt.team != hostile_npc_team;
+        // A placed trap's (an auto-turret's, a recon droid's): it passes what
+        // its owner may not harm (gadget_may_harm), as it never aims at it.
+        const bool gadget_shot = (bolt.weapon & net::trap_shot_flag) != 0 && bolt.team != hostile_npc_team;
         for (Client& target : clients_) {
             const bool teammate = allied(bolt.team, target.team) && !config_.friendly_fire;
             if (bounces || inert || (pvp_blocked && !pvp_allowed(bolt.owner, target.entity)) ||
@@ -4326,6 +4342,12 @@ void GameServer::advance_bolts() {
             for (Npc& npc : npcs_) {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || npc.entity == bolt.passed) continue;
                 if (hostile != (npc.actor_kind == 4 && escortee(npc.entity))) continue;
+                // A placed gadget's shot passes a friend's (as it picks its
+                // marks: mine_target) unless a companion its owner may hurt.
+                if (const uint32_t keeper = gadget_shot && npc.actor_kind == 4 ? companion_owner_of(npc.entity) : 0;
+                    gadget_shot && npc.actor_kind == 4 && (keeper == 0 || !gadget_may_harm(bolt, keeper))) {
+                    continue;
+                }
                 const double h = npc.state.crouched ? std::min(npc.hit_height, crouched_hit_height) : npc.hit_height;
                 // Where its shooter saw it (bug report 19).
                 const PoseSample seen = pose_at(npc.history, npc.state, double(tick_) - bolt.rewind);
@@ -4430,6 +4452,9 @@ void GameServer::advance_bolts() {
                 // them (a bike's, a turret's), and its face came first, so a
                 // rider could be hit only above it.
                 if (victim != nullptr && victim->state.vehicle == int(&v - vehicles_.data())) {
+                    continue;
+                }
+                if (gadget_shot && !gadget_may_harm(bolt, v.driver != 0 ? v.driver : v.owner)) {
                     continue;
                 }
                 const VehicleClass& cls = classes[size_t(v.cls)];

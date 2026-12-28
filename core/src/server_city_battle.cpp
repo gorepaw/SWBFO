@@ -140,6 +140,24 @@ bool GameServer::pvp_allowed(uint32_t shooter, uint32_t victim) const {
     return faction_pvp_allowed(*a, *b) || bounty_pvp_allowed(shooter, victim);
 }
 
+bool GameServer::gadget_may_harm(const Bolt& bolt, uint32_t player) const {
+    if (player == 0 || bolt.team == hostile_npc_team) return true;
+    if (player == bolt.owner) return false;
+    if (conquest_) {
+        const Client* p = find(player);
+        return p == nullptr || config_.friendly_fire || !allied(bolt.team, p->team);
+    }
+    if (config_.pvp_enabled) return true;
+    return pvp_allowed(bolt.owner, player);  // (its owner gone: false)
+}
+
+uint32_t GameServer::companion_owner_of(uint32_t npc_entity) const {
+    for (const ActiveCompanion& c : companions_) {
+        if (c.entity == npc_entity) return c.owner;
+    }
+    return 0;
+}
+
 int GameServer::city_out_side(const Client& client) const {
     if (!city_battle_ || city_battle_->state().phase != CityPhase::live) return -1;
     // The side they fought for in it (a bot's, a player's character's: kept

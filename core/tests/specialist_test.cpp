@@ -9,7 +9,10 @@
 #include <ctime>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
+#include <memory>
+#include <numbers>
 #include <set>
 #include <vector>
 
@@ -6320,6 +6323,242 @@ void test_companion_ai(const SpecialistBook& book, const ProfessionBook& profess
     }
 }
 
+// The player bug report of 2026-12-28 (the owner relaying it): "the
+// sepratist auto turret shoots and damages everything including, personal
+// ships speeders and companions". In the open world an auto-turret fires only
+// at what its owner may hurt: never at a friend's (flagged for its side) or a
+// neutral's (not flagged) speeder, ship or companion, ridden or parked, nor
+// at its owner's own. A shot at a foe flies past its owner's own ship in the
+// way, which takes none of it, and it still shoots an enemy soldier and the
+// ship they fly.
+void test_auto_turret_spares_friends(const SpecialistBook& book, const ProfessionBook& professions) {
+    const auto root = repo_root();
+    const std::vector<VehicleClass> classes = load_vehicle_classes(root / "game" / "vehicles");
+    const auto ship_class = std::find_if(classes.begin(), classes.end(),
+                                         [](const VehicleClass& c) { return c.name == "swg_ship_z95"; });
+    CHECK(ship_class != classes.end() && ship_class->kind == VehicleKind::flyer);
+    if (ship_class == classes.end()) return;
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_turret_friends_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        // (A ship called as a mount is: any of the world's classes is called alike.)
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = test_bike\nName = Test Bike\nKind = vehicle\nVehicle = swg_speeder_bike\nSlot = mount\n\n"
+             "[item]\nId = test_ship\nName = Test Ship\nKind = vehicle\nVehicle = swg_ship_z95\nSlot = mount\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    const Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    const World world{ground};
+    MemoryCharacterStore store;
+    const int64_t master = professions.xp_for_level(100);
+    const auto now_s = int64_t(std::time(nullptr));
+    struct Kit {
+        uint64_t bike = 0;
+        uint64_t ship = 0;
+    };
+    // Gunner sets the turret down; Friend is flagged for its side, Neutral
+    // for none, Enemy for the other. The first three have a companion out.
+    const auto make = [&](const std::string& name, Vec3 at, int side, bool handler) {
+        const CharacterRecord rec = store.create(name, at, 0);
+        if (handler) {
+            store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}});
+            store.set_extra(rec.id, "datapad",
+                            format_companion({1, "womp_rat", "Biter", "tamed", 1, 1, 1, 0, {}, false}) + "\n");
+        }
+        if (side >= 0) {
+            PvpFlag flag;
+            pvp_request_flag(flag, side, now_s);
+            store.set_extra(rec.id, "pvp_flag", encode_pvp_flag(flag));
+        }
+        return Kit{store.grant_item({0, rec.id, "test_bike"}).id, store.grant_item({0, rec.id, "test_ship"}).id};
+    };
+    const Kit gunner_kit = make("Gunner", {0, 0, 0}, 0, true);
+    const Kit friend_kit = make("Friend", {4, 0, 0}, 0, true);
+    const Kit neutral_kit = make("Neutral", {-4, 0, 0}, -1, true);
+    const Kit enemy_kit = make("Enemy", {120, 0, 120}, 1, false);
+    Loadout carried;  // everyone's: the auto-turret
+    carried.weapons[primary_slot] = WeaponDef{};
+    carried.weapons[secondary_slot] = gadget_weapon("turret");
+    carried.specialist_levels["creature_handler"] = 100;  // (a companion's fielded at its level)
+    net::LoopbackHub links;
+    const net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    config.world_vehicles = classes;
+    config.loadout = carried;
+    GameServer server(srv_link, world, config, &store);
+    std::vector<std::unique_ptr<net::LoopbackLink>> client_links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    const auto join = [&](const std::string& name) -> GameClient& {
+        client_links.push_back(
+            std::make_unique<net::LoopbackLink>(links, net::Endpoint{uint32_t(10 + client_links.size()), 1}));
+        ClientConfig cc{.server = server_ep, .name = name, .loadout = carried};
+        cc.world_vehicles = classes;
+        clients.push_back(std::make_unique<GameClient>(*client_links.back(), world, cc));
+        return *clients.back();
+    };
+    GameClient& gunner = join("Gunner");
+    GameClient& pal = join("Friend");
+    GameClient& neutral = join("Neutral");
+    GameClient& enemy = join("Enemy");
+    double now = 0;
+    size_t shots = 0;  // the most bolts in flight at once (only the turret fires)
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+            shots = std::max(shots, server.bolt_count());
+        }
+    };
+    run(1.0);
+    for (const auto& c : clients) CHECK(c->status() == GameClient::Status::connected);
+    const uint32_t g = gunner.entity_id(), f = pal.entity_id(), n = neutral.entity_id(), e = enemy.entity_id();
+    CHECK(server.may_hurt(g, e) && !server.may_hurt(g, f) && !server.may_hurt(g, n));
+    // (Its owner's loadout the turret's: a character's are their saved ones.)
+    for (const uint32_t who : {g, f, n, e}) server.set_player_loadouts(who, {carried});
+    run(0.5);
+    // (Facing `yaw`: their look, as their input has it, turns them.)
+    const auto teleport = [&](GameClient& c, Vec3 to, double yaw = 0) {
+        if (const MoveState* s = server.state_of(c.entity_id())) {
+            MoveState moved = *s;
+            moved.position = to;
+            moved.velocity = {};
+            moved.yaw = float(yaw);
+            server.set_state(c.entity_id(), moved);
+        }
+        c.set_input({.yaw = yaw});
+    };
+    const auto press_use = [&](GameClient& c, double yaw) {
+        c.set_input({.yaw = yaw, .use = true});
+        run(0.15);
+        c.set_input({.yaw = yaw});
+        run(0.5);
+    };
+    const auto vehicle_of = [&](uint32_t owner) -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.owner == owner && v.alive) return v;
+        }
+        return std::nullopt;
+    };
+    const auto all_whole = [&] {
+        bool whole = true;
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.owner != e && v.health < v.max_health) {
+                std::printf("  vehicle %u (owner %u) at %.0f of %.0f\n", v.id, v.owner, v.health, v.max_health);
+                whole = false;
+            }
+        }
+        for (const uint32_t owner : {g, f, n}) {
+            const auto pet = server.companion_of(owner);
+            const auto info = pet ? server.npc_info(pet->entity) : std::nullopt;
+            if (!info || info->health < info->max_health) {
+                std::printf("  companion of %u hurt or gone\n", owner);
+                whole = false;
+            }
+        }
+        return whole;
+    };
+
+    // The turret, set down a little ahead of its owner.
+    shots = 0;
+    gunner.set_input({.yaw = 0, .pitch = -0.3, .secondary = true});
+    run(0.1);
+    gunner.set_input({});
+    run(2.5);
+    CHECK(server.mine_count() == 1);
+    std::optional<Vec3> turret;
+    for (const net::BoltState& b : pal.bolts(now)) {
+        if (b.kind == Projectile::grenade && b.owner == g) turret = b.position;
+    }
+    CHECK(turret.has_value());
+    if (!turret) return;
+    const Vec3 t{turret->x, 0, turret->z};
+
+    // Within its reach: the friend by their speeder, the neutral riding
+    // theirs, all three companions, and its owner by their own ship.
+    // (Its owner faces -x: their ship is called on their right, beyond the
+    // turret's +z side, clear of it.)
+    teleport(pal, t + Vec3{5, 0, 0});
+    teleport(neutral, t + Vec3{-5, 0, 0});
+    teleport(gunner, t + Vec3{0, 0, 2}, -std::numbers::pi / 2);
+    run(0.5);
+    pal.use_item(friend_kit.bike);
+    neutral.use_item(neutral_kit.bike);
+    gunner.use_item(gunner_kit.ship);
+    run(0.5);
+    press_use(neutral, 0);
+    CHECK(server.state_of(n) && server.state_of(n)->vehicle >= 0);
+    for (GameClient* c : {&gunner, &pal, &neutral}) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::companion_summon;
+        r.amount = 1;
+        c->specialist_request(r);
+    }
+    run(0.5);
+    CHECK(server.companion_of(g) && server.companion_of(f) && server.companion_of(n));
+    const auto own_ship = vehicle_of(g);
+    CHECK(own_ship && vehicle_of(f) && vehicle_of(n) && vehicle_of(n)->driver == n);
+    shots = 0;
+    run(4.0);
+    CHECK(shots == 0);  // not one shot
+    CHECK(all_whole());
+    // The friend's ship called in place of their speeder: left alone too.
+    pal.use_item(friend_kit.bike);  // (put away)
+    run(0.3);
+    pal.use_item(friend_kit.ship);
+    run(0.3);
+    CHECK(vehicle_of(f) && size_t(vehicle_of(f)->vehicle) == size_t(ship_class - classes.begin()));
+    shots = 0;
+    run(4.0);
+    CHECK(shots == 0);
+    CHECK(all_whole());
+
+    // The enemy past its owner's ship: shot through the gap the ship leaves
+    // (its bolts pass the owner's own), the ship untouched.
+    if (!own_ship) return;
+    Vec3 out = own_ship->position - t;
+    out.y = 0;
+    out = out * (1.0 / std::max(1e-6, out.length()));
+    const Vec3 foe = t + out * 18.0;
+    CHECK(segment_hits_vehicle(t + Vec3{0, 0.4, 0}, foe + Vec3{0, 1.2, 0}, own_ship->position, own_ship->yaw,
+                               *ship_class)
+              .has_value());  // (the ship is in the way)
+    const double enemy_full = server.health_of(e);
+    teleport(enemy, foe);
+    shots = 0;
+    for (int i = 0; i < 60 && server.health_of(e) >= enemy_full; ++i) run(0.05);  // (hit once is enough)
+    CHECK(shots > 0);
+    CHECK(server.health_of(e) < enemy_full);
+    CHECK(all_whole());
+    std::printf("auto-turret: the enemy at %.0f of %.0f, friends' and its owner's things whole\n", server.health_of(e),
+                enemy_full);
+
+    // The enemy in their own ship (called out of its reach, flown in: moved
+    // with its pilot), beside the turret: it's shot.
+    const double side_yaw = std::atan2(out.z, -out.x);
+    teleport(enemy, t + Vec3{-out.z, 0, out.x} * 60.0, side_yaw);
+    run(0.5);
+    enemy.use_item(enemy_kit.ship);
+    run(0.5);
+    press_use(enemy, side_yaw);
+    const auto theirs = vehicle_of(e);
+    CHECK(theirs && theirs->driver == e);
+    teleport(enemy, t + Vec3{-out.z, 0, out.x} * 12.0, side_yaw);
+    run(3.0);
+    const auto hit = vehicle_of(e);
+    CHECK(hit && hit->driver == e && hit->health < hit->max_health);
+    if (hit) std::printf("auto-turret: the enemy's ship at %.0f of %.0f\n", hit->health, hit->max_health);
+    CHECK(all_whole());
+    std::filesystem::remove_all(dir);
+}
+
 // A Field Harvester shoots banthas for their DNA (half of them give a sample),
 // engineers a Tactical Strain egg and hatches a bantha bred small.
 void test_bio_engineer(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
@@ -7190,6 +7429,7 @@ int main() {
     test_bio_engineer(book, professions, catalog);
     test_creature_handler(book, professions, catalog);
     test_companion_ai(book, professions, catalog);
+    test_auto_turret_spares_friends(book, professions);
     test_droid_engineer(root, book, professions, catalog);
     test_droid_operations(book, professions, catalog);
     test_match(book, professions);
