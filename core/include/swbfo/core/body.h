@@ -1,0 +1,62 @@
+#pragma once
+
+#include <string_view>
+
+#include "swbfo/core/species.h"
+
+namespace swbfo::core {
+
+namespace net {
+struct EntityState;
+}
+
+// A player character's body, as shots and hits see it (the owner,
+// 2026-12-28: "have shots fire from each body's own eye height with hitboxes
+// sized to match"): where its shots leave from, its eyes over its feet,
+// standing and crouched; and the upright cylinder from its feet that bolts,
+// blasts, blades and cones hit, its head the top `head` of it. A human's is
+// Battlefront's soldier's (1.6 m eyes, 1.1 m crouched, 0.35 m round, 1.8 m
+// tall, 1.3 m crouched, 0.3 m of head). A Galaxies species' is a human's
+// scaled to its own height and girth, its height slider's too (species_body);
+// a bodysuit's is its own model's (bodysuit_body), measured from the model
+// as the client draws it (game/tests/body_size_test.gd checks the client's
+// first-person camera stands at these eyes). The server and the client both
+// take it from body_size, so the client aims from where the server fires.
+// NPCs have their own (their spec's hit_radius and hit_height).
+struct BodySize {
+    double eye = 1.6;
+    double crouched_eye = 1.1;
+    double radius = 0.35;
+    double height = 1.8;
+    double crouched_height = 1.3;
+    double head = 0.3;
+
+    double eye_at(bool crouched) const { return crouched ? crouched_eye : eye; }
+    double top(bool crouched) const { return crouched ? crouched_height : height; }
+    // How high on this body a point `human_y` up a human's is (a human's
+    // chest at 1.2 m: a body half as tall, 0.6 m), by their heights.
+    double at(double human_y) const;
+    friend bool operator==(const BodySize&, const BodySize&) = default;
+};
+inline constexpr BodySize human_body{};
+
+// A bodysuit's own body, by its model (game/imported_assets/-relative, as an
+// item's Model; a paint query after it is ignored), or null: one a human's
+// size (most of Battlefront's soldiers and heroes).
+const BodySize* bodysuit_body(std::string_view model);
+
+// A species' body at a height slider (0..1; species_body).
+BodySize species_body_size(Species species, Gender gender, double height_slider = 0.5);
+
+// The height slider in a character's appearance JSON (its top-level
+// "height", 0..1); 0.5 without one.
+double appearance_height(std::string_view appearance_json);
+
+// The body a character fights in: its bodysuit's, if what it wears
+// (resolve_worn_models: "override:<model>?<paint>") is one; else its
+// species' at its height.
+BodySize body_size(Species species, Gender gender, std::string_view appearance_json, std::string_view worn);
+// A snapshot's player or bot (its species, gender, appearance and worn).
+BodySize body_size(const net::EntityState& entity);
+
+} // namespace swbfo::core

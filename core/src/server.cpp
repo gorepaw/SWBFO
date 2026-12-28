@@ -669,6 +669,18 @@ const MoveState* GameServer::state_of(uint32_t entity) const {
     return npc == nullptr ? nullptr : &npc->state;
 }
 
+const BodySize* GameServer::body_of(uint32_t entity) const {
+    const Client* client = find(entity);
+    return client == nullptr ? nullptr : &client->body;
+}
+
+BodySize GameServer::body_of(const Client& c) const {
+    // What it shows (describe's worn): its loadout's worn models; a bot's
+    // or a guest's plain clothes are no bodysuit.
+    const bool own_worn = !c.custom_loadouts.empty() && c.loadout < c.worn_per_loadout.size();
+    return body_size(c.species, c.gender, c.appearance, own_worn ? std::string_view(c.worn_per_loadout[c.loadout]) : "");
+}
+
 uint32_t GameServer::add_npc(const std::string& name, Vec3 position, double yaw, uint16_t look, uint8_t pose,
                              uint16_t colors, double radius) {
     constexpr double lift = 1;  // from a meter over where it's put (as spawns are)
@@ -2499,6 +2511,7 @@ void GameServer::step() {
         }
     };
     for (Client& client : clients_) {
+        client.body = body_of(client);  // (its bodysuit, species or height may have changed)
         if (!client.seat && client.bot_ticketed && seats_taken) {
             client.seat = bot_seats->find(client.entity);
             client.bot = client.bot || client.seat != nullptr;
@@ -2594,7 +2607,8 @@ void GameServer::step() {
             client.pushing = input.forward != 0 || input.right != 0;  // (update_unstuck)
             const std::optional<double> falling = fall_watch(client);  // (fall_damage.h)
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
-                                                 loadout_of(client), client.stats, dt, vehicle_classes(), field);
+                                                 loadout_of(client), client.stats, dt, vehicle_classes(), field,
+                                                 &client.body);
             client.stats.move.locked_structures = {};
             if (falling) land(client, *falling, dt);
             stepped = true;
@@ -3788,7 +3802,9 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
             p.combo_count = 0;
             return weapon.combo_stagger;
         };
-        const auto in_arc = [&](Vec3 target_pos, double radius, double& out_dist) {
+        // (`chest`: where on it it's seen from the eyes, over its feet: a
+        // player's by its body, BodySize::at.)
+        const auto in_arc = [&](Vec3 target_pos, double radius, double& out_dist, double chest = 1.0) {
             const Vec3 delta = target_pos - shooter.state.position;
             if (delta.y < -1.2 || delta.y > 2.0) return false;
             const double horiz = std::hypot(delta.x, delta.z);
@@ -3798,7 +3814,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                 if (dot < cos_half) return false;
             }
             out_dist = horiz;
-            return !shot_hit(shot.origin, target_pos + Vec3{0, 1.0, 0});
+            return !shot_hit(shot.origin, target_pos + Vec3{0, chest, 0});
         };
         {
             for (Client& target : clients_) {
@@ -3809,7 +3825,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                 }
                 const Vec3 target_pos = body_at(target, double(tick_) - rewind);
                 double dist = 0;
-                if (!in_arc(target_pos, hit_radius, dist)) {
+                if (!in_arc(target_pos, target.body.radius, dist, target.body.at(1.0))) {
                     continue;
                 }
                 bool facing_block = false;
@@ -3855,7 +3871,8 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     perk_hit(shooter, shot.weapon,
                              {target.entity, &target, nullptr, dist, false, target.life != Life::alive});
                 }
-                impacts_.push_back({shooter.entity, uint8_t(shot.weapon), target_pos + Vec3{0, 1.1, 0}, {0, 1, 0}, true});
+                impacts_.push_back(
+                    {shooter.entity, uint8_t(shot.weapon), target_pos + Vec3{0, target.body.at(1.1), 0}, {0, 1, 0}, true});
             }
         }
         if (shooter.team != hostile_npc_team) {
@@ -4145,7 +4162,7 @@ void GameServer::advance_bolts() {
                 (pvp_blocked && !pvp_allowed(bolt.owner, target.entity))) {
                 continue;
             }
-            if (near(target.state.position, r)) return target.state.position + Vec3{0, 1.2, 0};
+            if (near(target.state.position, r)) return target.state.position + Vec3{0, target.body.at(1.2), 0};
         }
         if (bolt.team != hostile_npc_team) {
             for (const Npc& npc : npcs_) {
@@ -4263,6 +4280,7 @@ void GameServer::advance_bolts() {
         Npc* hit_npc = nullptr;
         RangeTarget* hit_target = nullptr;
         double victim_top = 0;  // the top of the victim's body (its head's), when hit
+        double victim_head = head_size;  // how much of its top is its head (a player's body's own)
         int hit_powerup = -1;
         const bool bounces = def.projectile == Projectile::grenade && !def.explode_on_impact;
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && bolt.team != hostile_npc_team;
@@ -4286,15 +4304,17 @@ void GameServer::advance_bolts() {
                 const auto kinds = vehicle_classes();
                 at_turret = cls >= 0 && size_t(cls) < kinds.size() && kinds[size_t(cls)].kind == VehicleKind::turret;
             }
-            const double height = at_turret ? hit_height
-                                  : riding  ? rider_hit_height
-                                  : target.state.crouched ? crouched_hit_height
-                                                          : hit_height;
-            const auto t = segment_hits_cylinder(from, to, feet, hit_radius, height);
+            // Its own body's (body.h: a Yoda's 0.77 m, a Wookiee's 2.14).
+            const BodySize& body = target.body;
+            const double height = at_turret ? body.height
+                                  : riding  ? body.at(rider_hit_height)
+                                  : body.top(target.state.crouched);
+            const auto t = segment_hits_cylinder(from, to, feet, body.radius, height);
             if (t && (!nearest || *t < *nearest)) {
                 nearest = t;
                 victim = &target;
                 victim_top = feet.y + height;
+                victim_head = body.head;
                 const double speed = bolt.velocity.length();
                 normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
             }
@@ -4319,6 +4339,7 @@ void GameServer::advance_bolts() {
                     victim = nullptr;
                     hit_npc = &npc;
                     victim_top = seen.position.y + npc.hit_lift + h;
+                    victim_head = head_size;
                     const double speed = bolt.velocity.length();
                     normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
                 }
@@ -4334,6 +4355,7 @@ void GameServer::advance_bolts() {
                     hit_npc = nullptr;
                     hit_target = &target;
                     victim_top = target.position.y + hit_height;
+                    victim_head = head_size;
                     const double speed = bolt.velocity.length();
                     normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
                 }
@@ -4465,7 +4487,7 @@ void GameServer::advance_bolts() {
                     (pvp_blocked && !pvp_allowed(bolt.owner, target.entity))) {
                     continue;
                 }
-                check(body_at(target, double(tick_) - bolt.rewind) + Vec3{0, 1.0, 0});
+                check(body_at(target, double(tick_) - bolt.rewind) + Vec3{0, target.body.at(1.0), 0});
             }
             if (bolt.team != hostile_npc_team) {
                 for (const Npc& npc : npcs_) {
@@ -4510,7 +4532,7 @@ void GameServer::advance_bolts() {
                 victim->state.energy = std::max(0.0, victim->state.energy - *cost);
                 Vec3 aim = at - bolt.velocity;  // (its shooter gone: straight back)
                 if (const Client* back = find(shooter); back != nullptr && back->life == Life::alive) {
-                    aim = back->state.position + Vec3{0, 1.0, 0};
+                    aim = back->state.position + Vec3{0, back->body.at(1.0), 0};  // (its own body's middle)
                 } else if (const Npc* npc = find_npc(shooter); npc != nullptr && npc->life == Life::alive) {
                     aim = npc->state.position + Vec3{0, npc->hit_lift + npc->hit_height * 0.5, 0};
                 }
@@ -4564,7 +4586,7 @@ void GameServer::advance_bolts() {
                 }
             }
             // Less after a long flight; double in the head.
-            const bool headshot = at.y >= victim_top - head_size;
+            const bool headshot = at.y >= victim_top - victim_head;
             const double flown = def.bolt_life - bolt.life;
             Client* shooter = find(bolt.owner);
             const double share = victim->stats.max_health > 0 ? victim->health / victim->stats.max_health : 1;
@@ -4967,7 +4989,7 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
             continue;
         }
         // Its own blast (a perk's: Danger Close, less).
-        const double amount = explosion_damage(def, blast.at, target_pos) *
+        const double amount = explosion_damage(def, blast.at, target_pos, target.body) *
                               (target.entity == bolt.owner && !blast.droid ? target.stats.self_blast : 1.0);
         if (amount > 0) {
             const DamageType blast_type = def.damage_type == DamageType::electro ? DamageType::electro : DamageType::explosive;

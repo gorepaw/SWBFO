@@ -1501,8 +1501,10 @@ void GameClient::tick(double now) {
     if (self_.life != Life::waiting) {
         const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
         character_stats_.move.locked_structures = locked_structures_;
+        // (Our shots from our own body's eyes, as the server fires them: body_size.)
+        const BodySize body = body_size(self_);
         auto shot = simulate_character(current_, input, alive(), world_, loadout(), character_stats_, 1 / tick_rate_,
-                                       vehicle_classes(), field);
+                                       vehicle_classes(), field, &body);
         character_stats_.move.locked_structures = {};
         // A space battle's aim assist: the ship the guns hold, sent to the
         // server with the input (it checks it), and our shot drawn bent.

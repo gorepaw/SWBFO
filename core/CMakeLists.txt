@@ -2,6 +2,7 @@
 add_library(swbfo_core STATIC
   src/aim_assist.cpp
   src/bot.cpp
+  src/body.cpp
   src/bot_roster.cpp
   src/build_info.cpp
   src/client.cpp

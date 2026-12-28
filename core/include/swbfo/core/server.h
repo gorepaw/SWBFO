@@ -551,6 +551,9 @@ public:
     std::vector<uint32_t> entities() const;
     // A player's or an NPC's.
     const MoveState* state_of(uint32_t entity) const;
+    // A player's or a bot's body (body.h: its eyes and the cylinder hits
+    // take, by its bodysuit or species and height); null for anyone else.
+    const BodySize* body_of(uint32_t entity) const;
     // Moves a character (a player's, or an NPC's), e.g. a teleport. A
     // player's client gets corrected.
     void set_state(uint32_t entity, const MoveState& state);
@@ -1475,6 +1478,10 @@ private:
         std::string location = "Mos Eisley";
         std::string appearance = "{}";
         MoveState state;
+        // Its body (body.h): where its shots leave from and what hits it, by
+        // the bodysuit it wears or its species and height. Set each tick
+        // (GameServer::body_of) from its appearance and its loadout's worn models.
+        BodySize body;
         double health = 0;
         Life life = Life::alive;
         uint32_t respawn_tick = 0;
@@ -2516,6 +2523,8 @@ private:
     // battle's set amount, bug report 127).
     void earn_faction_standing(Client& client, const std::string& faction, int64_t points, int64_t reputation = -1);
     const Loadout& loadout_of(const Client& client) const;
+    // Its body as it is now (Client::body is this, set each tick).
+    BodySize body_of(const Client& client) const;
     net::EntityState describe(const Client& client) const;
     Vec3 spawn_point(uint32_t index) const;
     Vec3 position_at(const Client& client, double tick) const;

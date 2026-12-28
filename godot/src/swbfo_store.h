@@ -160,6 +160,12 @@ public:
     double perk_bonus(const godot::PackedStringArray& perks, const godot::String& key) const;
 
     static godot::Array get_species_list();
+    // A character's body as shots and hits see it (core body_size: its
+    // bodysuit's, by `worn`'s "override:<model>", else its species' at its
+    // appearance's height): {eye, crouched_eye, radius, height,
+    // crouched_height, head}, metres. The server fires its shots from `eye`.
+    static godot::Dictionary body_size(const godot::String& species, const godot::String& gender,
+                                       const godot::String& appearance, const godot::String& worn);
 
 protected:
     static void _bind_methods();

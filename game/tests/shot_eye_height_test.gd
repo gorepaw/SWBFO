@@ -1,26 +1,29 @@
 # Shots land under the reticle whatever the shooter's body (bug report 234:
 # "gun shoots way lower than reticle in both first and third person now,
-# short and long range", a tall Wookiee). The server fires every character's
-# shots from 1.6 m over its feet (1.1 m crouched: core combat.h
-# eye_height_of), along the yaw and pitch the client sends. GameSession._aim
-# worked those out from the body's own eyes (PlayerAppearance's eye_height:
-# 2.22 m for a male Wookiee at the tallest height), so the server's bolt flew
-# parallel to the line through the reticle, 0.62 m under it at every range.
+# short and long range", a tall Wookiee). The server fires a character's
+# shots from its body's eyes over its feet (core body_size, combat.h
+# eye_height_of: since 2026-12-28 each body's own, the owner: "have shots
+# fire from each body's own eye height with hitboxes sized to match"; 1.6 m
+# for everyone before), along the yaw and pitch the client sends.
+# GameSession._aim worked those out from other eyes than the server's, so the
+# server's bolt flew parallel to the line through the reticle, 0.62 m under
+# it at every range for a tall Wookiee.
 #
-# Here a tall Wookiee faces a wall, the reticle on a point of it, and the
-# server's bolt (from 1.6 m, or 1.1 m crouched, along what _aim sends, under
-# gravity for a dropping one) is followed to the wall: it must meet it within
-# 2 cm of the reticle's point. Third person (over the shoulder) with a
-# straight bolt, first person (the camera in the head) with a dropping one,
-# near and far, standing and crouched. Before the fix each missed by the
-# difference in eye heights (0.62 m standing, 0.42 m crouched).
+# Here a tall Wookiee, a human and Yoda (a bodysuit) face a wall, the
+# reticle on a point of it, and the server's bolt (from body_size's eyes,
+# standing or crouched, along what _aim sends, under gravity for a dropping
+# one) is followed to the wall: it must meet it within 2 cm of the reticle's
+# point. Third person (over the shoulder) with a straight bolt, first person
+# (the camera in the head) with a dropping one, near and far, standing and
+# crouched.
 extends SceneTree
 
 const GameSession = preload("res://scenes/game_session.gd")
 
 const WOOKIEE_EYE := 1.98 * 1.12   # core species.cpp: a male Wookiee's eyes, height slider 1.0
-const SERVER_EYE := 1.6            # core combat.h eye_height
-const SERVER_CROUCHED_EYE := 1.1   # core combat.h crouched_eye_height
+const SERVER_EYE := 1.6            # core body.h human_body's eyes
+const SERVER_CROUCHED_EYE := 1.1   # (crouched)
+const YODA := "override:characters/rep_inf_yoda/rep_inf_yoda.gltf"
 const FEET := Vector3(3.0, 5.0, 2.0)
 
 
@@ -70,26 +73,38 @@ func _run() -> void:
 	var client := FakeClient.new()
 	session._client = client
 	session._camera = camera
-	# Our own body's eyes: a tall Wookiee's (what _aim used before).
-	session._own = {"eye_height": WOOKIEE_EYE, "crouched_eye_height": WOOKIEE_EYE * (1.1 / 1.6)}
 
+	# A human's eyes without a body (or the extension): the server's for a human.
 	_check(is_equal_approx(GameSession.shot_eye_height(false), SERVER_EYE)
 			and is_equal_approx(GameSession.shot_eye_height(true), SERVER_CROUCHED_EYE),
-			"shots leave from the server's eyes: %.2f m, %.2f m crouched" % [
+			"a human's shots leave from 1.6 m, 1.1 m crouched: %.2f m, %.2f m" % [
 				GameSession.shot_eye_height(false), GameSession.shot_eye_height(true)])
+	var human: Dictionary = GameSession.body_size("human", "male", "", "")
+	var wookiee: Dictionary = GameSession.body_size("wookiee", "male", JSON.stringify({"height": 1.0}), "")
+	var yoda: Dictionary = GameSession.body_size("human", "male", "", YODA)
+	_check(is_equal_approx(float(human["eye"]), SERVER_EYE) and is_equal_approx(float(human["crouched_eye"]), SERVER_CROUCHED_EYE),
+			"body_size: a human's eyes at %.2f m, %.2f m crouched" % [human["eye"], human["crouched_eye"]])
+	_check(is_equal_approx(float(wookiee["eye"]), WOOKIEE_EYE), "body_size: a tall Wookiee's at %.2f m" % wookiee["eye"])
+	_check(float(yoda["eye"]) < 0.7 and float(yoda["crouched_eye"]) < float(yoda["eye"]),
+			"body_size: Yoda's at %.2f m, %.2f m crouched" % [yoda["eye"], yoda["crouched_eye"]])
 
 	var straight := {"projectile": "bolt", "bolt_speed": 200.0, "bolt_life": 2.0, "bolt_gravity": 0.0}
 	var dropping := {"projectile": "bolt", "bolt_speed": 200.0, "bolt_life": 2.0, "bolt_gravity": 1.0}
-	for crouched: bool in [false, true]:
-		var posture := "crouched" if crouched else "standing"
-		for distance: float in [4.0, 60.0]:
-			# Third person: the camera over the right shoulder, 3 m back.
-			_shoot(session, client, camera, straight, false, crouched, distance,
-					FEET + Vector3(0.7, 2.3, 3.0), "third person, %s, a wall %.0f m off" % [posture, distance])
-			# First person: the camera in the head (bug report 234's 1.94 m).
-			_shoot(session, client, camera, dropping, true, crouched, distance,
-					FEET + Vector3(0.0, 1.94 if not crouched else 1.35, -0.12),
-					"first person, %s, a dropping bolt, a wall %.0f m off" % [posture, distance])
+	for who: Array in [["a tall Wookiee", wookiee], ["a human", human], ["Yoda", yoda]]:
+		var body: Dictionary = who[1]
+		session._own = {"body": body}
+		for crouched: bool in [false, true]:
+			var posture := "%s, %s" % [who[0], "crouched" if crouched else "standing"]
+			var eye := float(body["crouched_eye"] if crouched else body["eye"])
+			for distance: float in [4.0, 60.0]:
+				# Third person: the camera over the right shoulder, 3 m back.
+				_shoot(session, client, camera, straight, false, crouched, distance,
+						FEET + Vector3(0.7, eye + 0.7, 3.0), body, "third person, %s, a wall %.0f m off" % [posture, distance])
+				# First person: the camera in the head, a little off the eyes
+				# (bug report 234's Wookiee's camera 1.94 m up).
+				_shoot(session, client, camera, dropping, true, crouched, distance,
+						FEET + Vector3(0.0, eye - 0.1, -0.12), body,
+						"first person, %s, a dropping bolt, a wall %.0f m off" % [posture, distance])
 
 	session.free()
 	print("shot_eye_height_test: %s" % ("all passed" if _failures == 0 else "%d failed" % _failures))
@@ -100,19 +115,19 @@ func _run() -> void:
 # above, so neither yaw nor pitch is level): the server's bolt along _aim's
 # yaw and pitch must meet the wall there.
 func _shoot(session: Object, client: FakeClient, camera: Camera3D, weapon: Dictionary, first_person: bool,
-		crouched: bool, distance: float, camera_at: Vector3, what: String) -> void:
+		crouched: bool, distance: float, camera_at: Vector3, body: Dictionary, what: String) -> void:
 	session._weapons = [weapon]
 	session._first_person = first_person
 	client.presented = {"position": FEET, "crouched": crouched, "vehicle": -1, "seat": 0, "weapon": 0, "alive": true}
 	client.wall_z = FEET.z - distance
-	var reticle := Vector3(FEET.x - 0.3 * distance / 4.0, FEET.y + 1.2 + 0.05 * distance, client.wall_z)
+	var reticle := Vector3(FEET.x - 0.3 * distance / 4.0, FEET.y + 0.6 + 0.05 * distance, client.wall_z)
 	camera.global_position = camera_at
 	camera.look_at(reticle, Vector3.UP)
 	var aim: Vector2 = session._aim()
 	var yaw := aim.x
 	var pitch := aim.y
 	var direction := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))  # (core aim_direction)
-	var origin := FEET + Vector3.UP * (SERVER_CROUCHED_EYE if crouched else SERVER_EYE)  # (core combat.cpp's shot)
+	var origin := FEET + Vector3.UP * float(body["crouched_eye"] if crouched else body["eye"])  # (core combat.cpp's shot)
 	var velocity := direction * float(weapon["bolt_speed"])
 	var g := float(weapon["bolt_gravity"]) * GameSession.WORLD_GRAVITY
 	if velocity.z >= 0.0:

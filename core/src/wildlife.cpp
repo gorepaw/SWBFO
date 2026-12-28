@@ -1702,9 +1702,11 @@ void WorldPopulation::update_bandits(double now) {
             }
             if (los && held.stunned <= 0) bandit_special(mob, (target_st->position - pos).length(), now);
             mob.brain.route_budget = mob_route_budget;
+            // (At a player's own body: a Jawa's chest is lower than a human's.)
+            const BodySize* target_body = server_.body_of(mob.target);
             input = mob.brain.step_combat(info->state, info->health / std::max(1.0, info->max_health), mob.loadout,
                                           stats, mob.target, target_st->position, target_st->velocity, world_, nav_,
-                                          skill, now, rng_);
+                                          skill, now, rng_, target_body != nullptr ? *target_body : human_body);
             // At the leash's edge: no further out (it keeps aiming and firing).
             if (from_camp > leash - 3.0) {
                 const double s = std::sin(double(input.yaw)), c = std::cos(double(input.yaw));

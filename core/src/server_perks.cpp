@@ -302,7 +302,8 @@ void GameServer::update_charge(Client& client) {
     for (Client& target : clients_) {
         if (target.entity == client.entity || target.life != Life::alive || target.state.vehicle >= 0 ||
             (allied(client.team, target.team) && !config_.friendly_fire) ||
-            (pvp_blocked && !pvp_allowed(client.entity, target.entity)) || !ahead(target.state.position, hit_radius)) {
+            (pvp_blocked && !pvp_allowed(client.entity, target.entity)) ||
+            !ahead(target.state.position, target.body.radius)) {
             continue;
         }
         stagger(target, client.stats.charge);

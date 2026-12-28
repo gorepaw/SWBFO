@@ -84,8 +84,8 @@ const MOUSE_SENSITIVITY := 0.003
 const CAMERA_DISTANCE := 4.5
 const CAMERA_HEIGHT := 2.0
 const CAMERA_SHOULDER := 0.7
-const EYE_HEIGHT := 1.6           # where the server fires shots from (core combat.h eye_height), every body
-const CROUCHED_EYE_HEIGHT := 1.1  # (combat.h crouched_eye_height)
+const EYE_HEIGHT := 1.6           # where the server fires a human's shots from (core body.h human_body)
+const CROUCHED_EYE_HEIGHT := 1.1  # (its crouched_eye; another body's own: body_size)
 const CROUCH_CAMERA_DROP := 0.5
 const CROUCH_CAMERA_RATE := 6.0
 const ZOOM_RATE := 12.0
@@ -2527,7 +2527,7 @@ func _controls() -> Dictionary:
 			var target := _nearest_enemy()
 			if target.is_empty() or not _client.is_spawned():
 				return {"yaw": _yaw}
-			var eye: Vector3 = _client.get_presented()["position"] + Vector3.UP * shot_eye_height(false)
+			var eye: Vector3 = _client.get_presented()["position"] + Vector3.UP * shot_eye_height(false, _own.get("body", {}))
 			var to: Vector3 = target["position"] + Vector3.UP * 1.0 - eye
 			_yaw = atan2(-to.x, -to.z)
 			var distance := Vector2(to.x, to.z).length()
@@ -2696,7 +2696,7 @@ func _aim() -> Vector2:
 	if not _client.is_spawned():
 		return Vector2(_yaw, 0)
 	var own: Dictionary = _client.get_presented()
-	var eye: Vector3 = own["position"] + Vector3.UP * shot_eye_height(bool(own.get("crouched", false)))
+	var eye: Vector3 = own["position"] + Vector3.UP * shot_eye_height(bool(own.get("crouched", false)), _own.get("body", {}))
 	var driving := int(own.get("vehicle", -1))
 	var seat := int(own.get("seat", 0))
 	if driving >= 0 and seat > 0:
@@ -2746,17 +2746,31 @@ func _aim() -> Vector2:
 
 
 # How far over our feet the server fires our shots from (core combat.h
-# eye_height_of): 1.6 m standing, 1.1 m crouched, whatever our species and
-# height. The yaw and pitch we send point the server's bolt from there, so
-# they're worked out from there. Bug report 234: worked out from our body's
-# own eyes (PlayerAppearance's eye_height, a tall Wookiee's 2.22 m, an
-# Ithorian's 1.88 m), they aimed a line through the reticle's point from
-# those eyes, and the server's bolt flew a line parallel to it from 1.6 m,
-# landing that much under the reticle (0.62 m for the Wookiee) at every
-# range, first and third person, while our own drawn bolt, from the same
-# eyes, went where the reticle was.
-static func shot_eye_height(crouched: bool) -> float:
-	return CROUCHED_EYE_HEIGHT if crouched else EYE_HEIGHT
+# eye_height_of): our body's eyes (`body`: body_size's, kept as a
+# character's "body"), a human's 1.6 m standing and 1.1 m crouched, a Yoda's
+# 0.61 m, a tall Wookiee's 2.22 m (the owner, 2026-12-28: "have shots fire
+# from each body's own eye height with hitboxes sized to match"). The yaw and
+# pitch we send point the server's bolt from there, so they're worked out
+# from there. Bug report 234: worked out from other eyes than the server's
+# (the body's drawn eyes while the server fired every body's from 1.6 m),
+# they aimed a line through the reticle's point from those eyes, and the
+# server's bolt flew a line parallel to it, landing that much under the
+# reticle (0.62 m for a tall Wookiee) at every range.
+static func shot_eye_height(crouched: bool, body: Dictionary = {}) -> float:
+	if crouched:
+		return float(body.get("crouched_eye", CROUCHED_EYE_HEIGHT))
+	return float(body.get("eye", EYE_HEIGHT))
+
+
+# A character's body as the server sees it (core body_size: its bodysuit's,
+# by its worn models' "override:<model>", else its species' at its
+# appearance's height): {eye, crouched_eye, radius, height, crouched_height,
+# head}. A human's without the extension.
+static func body_size(species: String, gender: String, appearance: String, worn: String) -> Dictionary:
+	if ClassDB.class_has_method("SwbfoCharacterStore", "body_size"):
+		return SwbfoCharacterStore.body_size(species, gender, appearance, worn)
+	return {"eye": EYE_HEIGHT, "crouched_eye": CROUCHED_EYE_HEIGHT, "radius": 0.35, "height": 1.8,
+			"crouched_height": 1.3, "head": 0.3}
 
 
 # Riding: what's under the reticle. A vehicle's guns fire from metres off the
@@ -2970,6 +2984,7 @@ func _spawn_character_model(species_id: String, gender: String, appearance_json:
 	var character := PlayerAppearance.load_character(species_id, gender, appearance_json, _character_path, ov, loaded)
 	if not character.is_empty():
 		character["worn_override"] = ov
+		character["body"] = body_size(species_id, gender, appearance_json, worn_csv)  # (its shots' eyes: shot_eye_height)
 		add_child(character["model"])
 	return character
 
@@ -2991,6 +3006,7 @@ func _ensure_character_appearance(character: Dictionary, state: Dictionary, is_o
 		character[k] = replacement[k]
 	character["raw_appearance"] = app
 	character["worn_override"] = ov
+	character["body"] = body_size(sp, gen, app, str(state.get("worn", "")))
 	add_child(character["model"])
 	# Its name tag goes over to the new body. (It was the old one's child and
 	# went with it: the freed tag stopped _update_remotes at this soldier
@@ -5215,10 +5231,12 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 				_audio.play_2d(fsnd, volume)
 			else:
 				_audio.play_3d(fsnd, soldier.muzzle(), _camera.global_position, volume)
-	# (From where the server fired it, our own too: shot_eye_height. The
-	# muzzle's offset fades into its path.)
-	var crouched: bool = owner_id == _client.get_entity_id() and bool(_client.get_presented().get("crouched", false))
-	var origin := soldier.model.global_position + Vector3.UP * shot_eye_height(crouched)
+	# (From where the server fired it, our own too: shot_eye_height, its
+	# shooter's body's eyes. The muzzle's offset fades into its path.)
+	var own_shot: bool = owner_id == _client.get_entity_id()
+	var crouched: bool = own_shot and bool(_client.get_presented().get("crouched", false))
+	var shooter: Dictionary = _own if own_shot else _remotes.get(owner_id, {})
+	var origin := soldier.model.global_position + Vector3.UP * shot_eye_height(crouched, shooter.get("body", {}))
 	var muzzle := soldier.muzzle()
 	if bolt["kind"] != "grenade":
 		_effects.spawn_muzzle_flash(muzzle, bolt["velocity"], bolt)

@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "swbfo/core/body.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/nav.h"
@@ -148,7 +149,8 @@ std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, cons
 bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& weapon, double gravity,
                    double aim_error_deg, double now, double aim_phase, float& out_yaw, float& out_pitch,
                    double aim_height = 1.2);
-// Where a bot aims on someone, above their feet: a person's chest (1.2 m);
+// Where a bot aims on someone, above their feet: a person's chest (1.2 m on
+// a human; a player's or a bot's by its body, body_size: a Yoda's 0.51 m);
 // a creature or a lair's den low, inside the smallest one's body (a hit
 // counts from the feet up to its height, 0.4 m at least: at 1.2 m its
 // shots went over worrts and kreetles).
@@ -215,10 +217,13 @@ struct CombatBrain {
     size_t route_budget = 0;
 
     void reset();
+    // `target_body`: its target's body (a player's: GameServer::body_of),
+    // whose chest it aims at and whose eyes it hides from.
     MoveInput step_combat(const MoveState& me, double health_frac, const Loadout& loadout,
                           const CharacterStats& stats, uint32_t target_id_in, Vec3 target_pos,
                           Vec3 target_vel, const World& world, const NavGrid* nav,
-                          const BotSkill& skill, double now, uint64_t& rng);
+                          const BotSkill& skill, double now, uint64_t& rng,
+                          const BodySize& target_body = human_body);
 };
 
 // A simple soldier that plays through a GameClient, with the same controls

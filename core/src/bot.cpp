@@ -12,6 +12,7 @@
 #include <thread>
 #include <utility>
 
+#include "swbfo/core/body.h"
 #include "swbfo/core/bot_seat.h"
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/nav.h"
@@ -1353,7 +1354,10 @@ std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, cons
 }
 
 double bot_aim_height(const net::EntityState& target) {
-    return target.actor_kind == 2 || target.actor_kind == 5 ? 0.25 : 1.2;
+    if (target.actor_kind == 2 || target.actor_kind == 5) return 0.25;
+    // A player's or a bot's chest by its body (a Yoda's 0.5 m up, a
+    // Wookiee's 1.4); a hub's people a human's.
+    return target.actor_kind == 0 && target.look == 0 ? body_size(target).at(1.2) : 1.2;
 }
 
 bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& weapon, double gravity,
@@ -1447,7 +1451,7 @@ void CombatBrain::reset() {
 MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, const Loadout& loadout,
                                    const CharacterStats& stats, uint32_t target_id_in, Vec3 target_pos,
                                    Vec3 target_vel, const World& world, const NavGrid* nav,
-                                   const BotSkill& skill, double now, uint64_t& rng) {
+                                   const BotSkill& skill, double now, uint64_t& rng, const BodySize& target_body) {
     MoveInput input;
     input.weapon = uint8_t(preferred_hand_slot(loadout));  // a real weapon over fists
     if (target_id_in != target_id) {
@@ -1475,7 +1479,7 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
     if (!cover && now >= next_cover && (reloading || health_frac < 0.5)) {
         next_cover = now + 2;
         if (random_unit(rng) < skill.cover) {
-            const Vec3 enemy_eye = target_pos + Vec3{0, 1.6, 0};
+            const Vec3 enemy_eye = target_pos + Vec3{0, target_body.eye, 0};
             if (auto spot = find_cover_spot(world, nav, nullptr, me.position, enemy_eye, stats.move.step_up, rng,
                                             cover_crouch)) {
                 cover = spot;
@@ -1530,13 +1534,15 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
         }
     }
 
-    const Vec3 enemy_chest = target_pos + Vec3{0, 1.2, 0};
+    // (Its chest: a human's 1.2 m, a Yoda's 0.5: over its head the shots go wide.)
+    const double chest = target_body.at(1.2);
+    const Vec3 enemy_chest = target_pos + Vec3{0, chest, 0};
     const double dist = (target_pos - me.position).length();
     const bool has_los = dist <= skill.fire_range && !world.raycast(eye, enemy_chest);
     float aim_yaw = me.yaw;
     float aim_pitch = 0.0f;
     const bool has_arc = aim_at_target(eye, target_pos, target_vel, weapon, stats.move.gravity,
-                                       skill.aim_error, now, aim_phase, aim_yaw, aim_pitch);
+                                       skill.aim_error, now, aim_phase, aim_yaw, aim_pitch, chest);
     input.yaw = aim_yaw;
     input.pitch = aim_pitch;
     if (blade) {
@@ -1780,7 +1786,9 @@ void Bot::update(GameClient& client, const World& world, double now) {
         return;
     }
     const MoveState& me = client.predicted();
-    const Vec3 eye = me.position + Vec3{0, eye_height_of(me), 0};
+    // (Its shots leave from its own body's eyes: the server's, body_size.)
+    const BodySize own_body = body_size(client.self());
+    const Vec3 eye = me.position + Vec3{0, eye_height_of(me, own_body), 0};
     const Loadout& loadout = client.loadout();
     const double gravity = client.character_stats().move.gravity;
     static const WeaponDef unarmed;
@@ -2114,7 +2122,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
             (reloading || health < 0.5)) {
             next_cover_ = now + 2;
             if (random() < skill_.cover) {
-                const Vec3 enemy = target->state.position + Vec3{0, eye_height, 0};
+                const Vec3 enemy = target->state.position + Vec3{0, body_size(*target).eye, 0};
                 if (auto spot = find_cover(client, world, enemy, cover_crouch_)) {
                     cover_ = spot;
                     cover_reached_ = false;
@@ -2224,7 +2232,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
                     }
                 }
             } else if (target_distance > 5 && target_distance < thrown->bolt_speed * thrown->bolt_life * 0.8) {
-                const Vec3 chest = target->state.position + Vec3{0, 1.2, 0} - eye;
+                const Vec3 chest = target->state.position + Vec3{0, bot_aim_height(*target), 0} - eye;
                 if (const auto arc = ballistic_pitch(thrown->bolt_speed, thrown->bolt_gravity * gravity,
                                                      std::hypot(chest.x, chest.z), chest.y)) {
                     throw_until_ = now + throw_window;
@@ -2799,7 +2807,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             flying(other)) {
             continue;
         }
-        if (distance < target_distance && !world.raycast(eye, other.state.position + Vec3{0, 1.2, 0})) {
+        if (distance < target_distance && !world.raycast(eye, other.state.position + Vec3{0, bot_aim_height(other), 0})) {
             target_distance = distance;
             target = &other;
         }
@@ -2814,7 +2822,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     bool in_arc = false;
     if (target != nullptr) {
         in_arc = aim_at_target(eye, target->state.position, target->state.velocity, weapon, gravity,
-                               skill_.aim_error, now, aim_phase_, aim_yaw, aim_pitch);
+                               skill_.aim_error, now, aim_phase_, aim_yaw, aim_pitch, bot_aim_height(*target));
     }
 
     if (seat != nullptr) {
@@ -2963,7 +2971,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             bool diving = false;
             double prey_distance = 1e9;
             if (prey != nullptr && now >= break_off_until_) {
-                const Vec3 point = prey->state.position + Vec3{0, 1.2, 0};
+                const Vec3 point = prey->state.position + Vec3{0, bot_aim_height(*prey), 0};
                 prey_distance = (point - eye).length();
                 goal = point + prey->state.velocity * (prey_distance / std::max(1.0, weapon.bolt_speed));
                 // Another flyer, up: chased straight in, as in space (no
@@ -3024,7 +3032,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             double pitch = std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z)));
             float aim_yaw_at = float(controls.yaw), aim_pitch_at = float(pitch);  // where its guns should point
             if (diving && aim_at_target(eye, prey->state.position, prey->state.velocity, weapon, gravity,
-                                        skill_.aim_error, now, aim_phase_, aim_yaw_at, aim_pitch_at)) {
+                                        skill_.aim_error, now, aim_phase_, aim_yaw_at, aim_pitch_at,
+                                        bot_aim_height(*prey))) {
                 controls.yaw = aim_yaw_at;
                 pitch = aim_pitch_at;
             }
@@ -3151,9 +3160,9 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                 bears = off * prey_distance < (vehicle ? 4.0 : 1.5) &&
                         prey_distance < std::min(weapon.ai_range > 0 ? weapon.ai_range : weapon.bolt_speed * weapon.bolt_life, vehicle ? 1e9 : 120.0) &&
                         (marking || now - target_since_ >= skill_.reaction) &&
-                        (marking ? clear_to_part(world, eye, prey->state.position + Vec3{0, 1.2, 0},
+                        (marking ? clear_to_part(world, eye, prey->state.position + Vec3{0, bot_aim_height(*prey), 0},
                                                  client.city_fleet()->field().destructibles[size_t(mark_part)], mark_part)
-                                 : !world.raycast(eye, prey->state.position + Vec3{0, 1.2, 0}));
+                                 : !world.raycast(eye, prey->state.position + Vec3{0, bot_aim_height(*prey), 0}));
             }
             // Diving, throttled back for longer on it (not down low: slow
             // and level there, it would land).

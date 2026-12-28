@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "swbfo/core/body.h"
 #include "swbfo/core/loadout.h"
 #include "swbfo/core/movement.h"
 #include "swbfo/core/vec3.h"
@@ -17,20 +18,22 @@ namespace swbfo::core {
 struct Battlefield;
 class World;
 
-// Where shots start: the character's eyes, above its feet.
-inline constexpr double eye_height = 1.6;
-inline constexpr double crouched_eye_height = 1.1;  // Battlefront's crouch camera is half a meter lower
-// Where shots leave from: the eyes, lower crouched.
-inline double eye_height_of(const MoveState& state) {
-    return state.crouched ? crouched_eye_height : eye_height;
+// Where shots start: the character's eyes, above its feet. A human's; a
+// player's own body has its own (body.h, BodySize: a Yoda's are 0.61 m up).
+inline constexpr double eye_height = human_body.eye;
+inline constexpr double crouched_eye_height = human_body.crouched_eye;  // Battlefront's crouch camera is half a meter lower
+// Where shots leave from: the eyes, lower crouched (a human's, else `body`'s).
+inline double eye_height_of(const MoveState& state, const BodySize& body = human_body) {
+    return body.eye_at(state.crouched);
 }
-// The body bolts hit: an upright cylinder from the feet.
-inline constexpr double hit_radius = 0.35;
-inline constexpr double hit_height = 1.8;
-inline constexpr double crouched_hit_height = 1.3;  // ASSUMPTION: a crouched soldier's height
-inline constexpr double rider_hit_height = 1.5;     // ASSUMPTION: a seated rider's, from their seat (an open vehicle's)
+// The body bolts hit: an upright cylinder from the feet. A human's (a
+// player's own: BodySize's radius, height and crouched_height).
+inline constexpr double hit_radius = human_body.radius;
+inline constexpr double hit_height = human_body.height;
+inline constexpr double crouched_hit_height = human_body.crouched_height;  // ASSUMPTION: a crouched soldier's height
+inline constexpr double rider_hit_height = 1.5;     // ASSUMPTION: a seated rider's, from their seat (an open vehicle's); a body's own scaled by its height (BodySize::at)
 // A hit within this much of the top of a soldier is in the head, and does
-// this many times the damage. ASSUMPTION: Battlefront's ODFs give no
+// this many times the damage (a player's body's own: BodySize::head). ASSUMPTION: Battlefront's ODFs give no
 // multiplier (its soldiers have a head collision box); doubled, a sniper
 // rifle's 300 kills a 400-health soldier with a headshot and takes two to
 // the body, as its own tip has it ("a well aimed shot from a sniper unit can
@@ -84,7 +87,9 @@ std::vector<Vec3> cone_streaks(Vec3 aim, const WeaponDef& weapon);
 // switching between the held weapons, firing, and throwing the secondary.
 // Like simulate_move, deterministic: spread comes from the input's sequence
 // number, so the server and the client agree.
-std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& input, const Loadout& loadout, double dt);
+// On foot its shots leave from `body`'s eyes (eye_height_of).
+std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& input, const Loadout& loadout, double dt,
+                                     const BodySize& body = human_body);
 
 // Triggered perks (docs/PERKS.md, Triggers), the same on the server and the
 // client. Whether a loadout's perk (`index`, its timer's) is active now: a
@@ -194,11 +199,12 @@ void step_jetpack(MoveState& state, const MoveInput& input, const WeaponDef& jet
 // One tick of a character: movement (with its statistics), then weapons. A
 // dead character stands still with its weapons idle. Driving a vehicle (its
 // state's vehicle, an index into `vehicles`), the vehicle moves and its
-// guns fire instead, aimed within their limits.
+// guns fire instead, aimed within their limits. On foot its shots leave
+// from its body's eyes (`body`: a player's own, body_size; null: a human's).
 std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input, bool alive, const World& world,
                                        const Loadout& loadout, const CharacterStats& stats, double dt,
                                        std::span<const VehicleClass> vehicles = {},
-                                       const Battlefield* field = nullptr);
+                                       const Battlefield* field = nullptr, const BodySize* body = nullptr);
 
 // The unit aim direction for a yaw and pitch (radians; pitch up is positive).
 Vec3 aim_direction(double yaw, double pitch);
@@ -245,6 +251,9 @@ int remaining_unified_ammo(const CombatState& combat, const Loadout& loadout, Am
 double explosion_push(const WeaponDef& weapon, Vec3 center, Vec3 feet);
 
 double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet);
+// The same to a player's body (body_size: its radius and height; a human's
+// is the one above).
+double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet, const BodySize& body);
 // The same to a body `radius` round and `height` high (a lair's den's rocks:
 // bug reports 163, 164), by the distance to its nearest point; the one above
 // is a soldier's (hit_radius, hit_height).

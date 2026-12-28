@@ -21,9 +21,10 @@ Vec3 normalized(Vec3 v) {
     return length > 1e-9 ? v * (1.0 / length) : Vec3{0, 0, -1};
 }
 
-// Where a soldier's looking: the first thing along their aim within `reach` m.
-Vec3 aim_point(const World& world, const MoveState& state, double reach) {
-    const Vec3 eye = state.position + Vec3{0, eye_height_of(state), 0};
+// Where a soldier's looking: the first thing along their aim within `reach` m
+// (from their own body's eyes, where their shots leave from).
+Vec3 aim_point(const World& world, const MoveState& state, double reach, const BodySize& body) {
+    const Vec3 eye = state.position + Vec3{0, eye_height_of(state, body), 0};
     const Vec3 end = eye + aim_direction(state.yaw, state.pitch) * reach;
     if (const auto hit = world.raycast_hit(eye, end)) {
         return eye + (end - eye) * hit->t;
@@ -81,8 +82,11 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
             (pvp_blocked && !pvp_allowed(shooter.entity, target.entity))) {
             continue;
         }
-        const Vec3 chest = body_at(target, double(tick_) - rewind) + Vec3{0, 1.1, 0};
-        if (const auto dist = in_cone(chest, hit_radius)) hits.push_back({*dist, &target, nullptr, nullptr, nullptr, chest});
+        // (Its own body's chest and girth: body.h.)
+        const Vec3 chest = body_at(target, double(tick_) - rewind) + Vec3{0, target.body.at(1.1), 0};
+        if (const auto dist = in_cone(chest, target.body.radius)) {
+            hits.push_back({*dist, &target, nullptr, nullptr, nullptr, chest});
+        }
     }
     if (shooter.team != hostile_npc_team) {
         for (Npc& npc : npcs_) {
@@ -390,7 +394,7 @@ void GameServer::steer_missile(Bolt& bolt, double dt) const {
         // Remote rockets: wherever their firer's looking.
         const Client* owner = find(bolt.owner);
         if (owner != nullptr && owner->life == Life::alive && owner->state.vehicle < 0) {
-            target = aim_point(world_, owner->state, 400);
+            target = aim_point(world_, owner->state, 400, owner->body);
         }
     } else if (bolt.homing != 0) {
         for (const Vehicle& v : vehicles_) {
@@ -425,7 +429,7 @@ void GameServer::advance_drone(Bolt& drone, double dt) {
         drone.life = 0;
         return;
     }
-    Vec3 goal = aim_point(world_, owner->state, 40);
+    Vec3 goal = aim_point(world_, owner->state, 40, owner->body);
     Vec3 step = goal - drone.position;
     step.y = 0;
     const double far = step.length();

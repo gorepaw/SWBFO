@@ -6,6 +6,7 @@
 
 #include <godot_cpp/core/class_db.hpp>
 
+#include "swbfo/core/body.h"
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/name_rules.h"
 #include "swbfo/core/sabacc.h"
@@ -1477,6 +1478,24 @@ godot::Array SwbfoCharacterStore::get_species_list() {
     return out;
 }
 
+godot::Dictionary SwbfoCharacterStore::body_size(const godot::String& species, const godot::String& gender,
+                                                 const godot::String& appearance, const godot::String& worn) {
+    const std::string sp = species.utf8().get_data();
+    const std::string look = appearance.utf8().get_data();
+    const std::string models = worn.utf8().get_data();
+    const core::BodySize body =
+        core::body_size(core::species_from_name(sp).value_or(core::Species::human),
+                        core::gender_from_name(gender.utf8().get_data()).value_or(core::Gender::male), look, models);
+    godot::Dictionary d;
+    d["eye"] = body.eye;
+    d["crouched_eye"] = body.crouched_eye;
+    d["radius"] = body.radius;
+    d["height"] = body.height;
+    d["crouched_height"] = body.crouched_height;
+    d["head"] = body.head;
+    return d;
+}
+
 void SwbfoCharacterStore::_bind_methods() {
     using godot::ClassDB;
     using godot::D_METHOD;
@@ -1557,6 +1576,8 @@ void SwbfoCharacterStore::_bind_methods() {
                                 &SwbfoCharacterStore::preview_egg);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("get_species_list"),
                                 &SwbfoCharacterStore::get_species_list);
+    ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("body_size", "species", "gender", "appearance", "worn"),
+                                &SwbfoCharacterStore::body_size);
 }
 
 } // namespace swbfo::godot_bindings

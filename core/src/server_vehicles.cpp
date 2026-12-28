@@ -265,7 +265,7 @@ void GameServer::update_vehicles(double dt) {
                             const Vec3 delta = c.state.position - eye;
                             const double d2 = delta.dot(delta);
                             if (d2 >= inf_d2) continue;
-                            const Vec3 aim_pt = c.state.position + Vec3{0, 1.1, 0};
+                            const Vec3 aim_pt = c.state.position + Vec3{0, c.body.at(1.1), 0};  // (its body's chest)
                             if (in_arc(aim_pt - eye) && !world_.raycast_hit(eye, aim_pt)) {
                                 inf_d2 = target_d2 = d2;
                                 target_pos = aim_pt;

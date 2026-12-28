@@ -12,6 +12,7 @@
 #include <optional>
 #include <tuple>
 
+#include "swbfo/core/body.h"
 #include "swbfo/core/bot.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/combat.h"
@@ -523,6 +524,132 @@ void test_headshot_and_falloff() {
     CHECK(bolt_damage(rifle, 0.3) == 60 && near(bolt_damage(rifle, 0.5), 50, 1e-9) && bolt_damage(rifle, 0.7) == 40);
     rifle.damage_final = -1;
     CHECK(bolt_damage(rifle, 0.7) == 60);
+}
+
+// Each body shoots from its own eyes and is hit where it is (the owner,
+// 2026-12-28: "have shots fire from each body's own eye height with hitboxes
+// sized to match"). A human's is Battlefront's soldier's as before; a Yoda's
+// eyes are 0.61 m up and he stands 0.77 m, a Wookiee's 1.98 and 2.14.
+void test_body_sizes() {
+    const std::string yoda = "override:characters/rep_inf_yoda/rep_inf_yoda.gltf?index_texture_1=2";
+    const std::string wookiee = "override:characters/all_inf_wookie/all_inf_wookie.gltf";
+    // A human's, and a human-sized bodysuit's, are as they were.
+    CHECK(human_body.eye == 1.6 && human_body.crouched_eye == 1.1 && human_body.radius == 0.35 &&
+          human_body.height == 1.8 && human_body.crouched_height == 1.3 && human_body.head == 0.3);
+    CHECK(body_size(Species::human, Gender::male, "", "") == human_body);
+    CHECK(body_size(Species::human, Gender::male, R"({"height":0.5,"sliders":{"height":1.0}})", "") == human_body);
+    CHECK(body_size(Species::human, Gender::male, "", "armor/a_m.gltf,armor/b_m.gltf") == human_body);
+    CHECK(body_size(Species::human, Gender::male, "",
+                    "override:characters/imp_inf_stormtrooper/imp_inf_stormtrooper.gltf") == human_body);
+    CHECK(human_body.at(1.2) == 1.2 && eye_height_of(MoveState{}) == 1.6);
+    const BodySize small = body_size(Species::human, Gender::male, "", yoda);
+    const BodySize big = body_size(Species::wookiee, Gender::female, "", wookiee);  // (the suit's, whatever wears it)
+    CHECK(small.eye < 0.7 && small.crouched_eye < small.eye && small.height < 0.8 &&
+          small.crouched_height < small.height && small.radius < 0.3 && near(small.at(1.8), small.height, 1e-12));
+    // A Wookiee's head zone starts higher than a human's top-of-head zone.
+    CHECK(big.eye > 1.9 && big.height > 2.1 && big.height - big.head > human_body.height - human_body.head);
+    // A species by its height slider (its drawn size): a tall Wookiee's
+    // eyes over a short one's, crouched lower.
+    const BodySize tall = body_size(Species::wookiee, Gender::male, R"({"height":1.0})", "");
+    const BodySize short_one = body_size(Species::wookiee, Gender::male, R"({"height":0.0})", "");
+    CHECK(near(tall.eye, 1.98 * 1.12, 1e-9) && tall.eye > short_one.eye && tall.height > short_one.height &&
+          tall.radius > short_one.radius && tall.crouched_eye < tall.eye && tall.crouched_height < tall.height);
+    CHECK(near(tall.crouched_eye, species_body(Species::wookiee, Gender::male, 1.0).crouched_eye_height, 1e-12));
+    CHECK(appearance_height(R"({"sliders":{"height":0.9},"height":0.25})") == 0.25 && appearance_height("{}") == 0.5);
+
+    // Shots leave from the body's eyes, crouched from its crouched eyes.
+    for (const bool crouched : {false, true}) {
+        const Loadout lo;
+        MoveState st;
+        reset_loadout(st, lo, stats_for(lo, Species::human));
+        st.crouched = crouched;
+        MoveInput in;
+        in.sequence = 1;
+        in.buttons = MoveInput::fire;
+        const auto shot = simulate_weapons(st, in, lo, dt, small);
+        CHECK(shot && near(shot->origin.y, small.eye_at(crouched), 1e-9));
+        MoveState human = {};
+        reset_loadout(human, lo, stats_for(lo, Species::human));
+        human.crouched = crouched;
+        const auto theirs = simulate_weapons(human, in, lo, dt);
+        CHECK(theirs && near(theirs->origin.y, crouched ? 1.1 : 1.6, 1e-12));
+    }
+
+    // On the server: B wears `b_worn` (crouched if asked) and A `a_worn`; A
+    // fires one bolt at B, `height` up from its feet (or level, `level`).
+    // What B lost.
+    const auto shot_at = [&](const std::string& b_worn, double height, bool b_crouched = false,
+                             const std::string& a_worn = "", bool level = false) {
+        Arena arena(0, 0.5);
+        arena.run(0.5, [] {});
+        const uint32_t a = arena.a.entity_id();
+        const uint32_t b = arena.b.entity_id();
+        if (!b_worn.empty()) arena.server.set_player_loadouts(b, {arena.loadout}, {b_worn});
+        if (!a_worn.empty()) arena.server.set_player_loadouts(a, {arena.loadout}, {a_worn});
+        if (b_crouched) {
+            arena.run(1.0 / 30, [&] {
+                GameClient::Controls c;
+                c.crouch = true;
+                arena.b.set_input(c);
+            });
+            arena.run(0.3, [&] { arena.b.set_input({}); });
+            CHECK(arena.server.state_of(b)->crouched);
+        }
+        arena.run(0.2, [] {});
+        const auto aim = [&](bool fire) {
+            GameClient::Controls c = arena.a_aims_at_b(fire, height);
+            if (level) c.pitch = 0;
+            return c;
+        };
+        arena.run(1.0 / 30, [&] { arena.a.set_input(aim(true)); });
+        arena.run(0.5, [&] { arena.a.set_input(aim(false)); });
+        return player_hp - arena.server.health_of(b);
+    };
+    const double body_hit = 60, head_hit = 60 * headshot_multiplier;
+    // A bolt 1.2 m up hits a human in the body and passes over a Yoda's
+    // head; 0.4 m up it hits him, 0.7 m up in the head.
+    CHECK(near(shot_at("", 1.2), body_hit, 1e-6));
+    CHECK(near(shot_at(yoda, 1.2), 0, 1e-6));
+    CHECK(near(shot_at(yoda, 0.4), body_hit, 1e-6));
+    CHECK(near(shot_at(yoda, 0.7), head_hit, 1e-6));
+    // Crouched, he's lower still: 0.7 m up goes over him.
+    CHECK(near(shot_at(yoda, 0.7, true), 0, 1e-6));
+    CHECK(near(shot_at("", 1.4, true), 0, 1e-6) && near(shot_at("", 1.2, true), head_hit, 1e-6));
+    // A Wookiee's head is higher: 1.7 m up is a human's head but his
+    // chest; 1.95 m up goes over a human and into his head.
+    CHECK(near(shot_at("", 1.7), head_hit, 1e-6) && near(shot_at(wookiee, 1.7), body_hit, 1e-6));
+    CHECK(near(shot_at("", 1.95), 0, 1e-6) && near(shot_at(wookiee, 1.95), head_hit, 1e-6));
+    // Fired level, a human's bolt (from 1.6 m) takes B in the head; a
+    // Yoda's (from 0.61 m) in the legs.
+    CHECK(near(shot_at("", 0, false, "", true), head_hit, 1e-6));
+    CHECK(near(shot_at("", 0, false, yoda, true), body_hit, 1e-6));
+
+    // A bot aims at a small target's chest, not where a human's would be.
+    net::EntityState target;
+    target.worn = yoda;
+    CHECK(near(bot_aim_height(target), small.at(1.2), 1e-12) && bot_aim_height(target) < small.height - small.head);
+    CHECK(bot_aim_height(net::EntityState{}) == 1.2);
+    // A bandit's brain 10 m from a Yoda: its shot's line meets him in the middle.
+    {
+        Heightfield ground{41, 1.0, -20, -20, std::vector<float>(41 * 41, 0.0f)};
+        const World world{ground};
+        CombatBrain brain;
+        MoveState me;
+        BotSkill skill;
+        skill.aim_error = 0;
+        skill.reaction = 0;
+        uint64_t rng = 3;
+        const Loadout lo;
+        const Vec3 at{0, 0, -10};
+        for (const BodySize& body : {small, human_body}) {
+            const MoveInput in = brain.step_combat(me, 1.0, lo, stats_for(lo, Species::human), 7, at, {}, world,
+                                                   nullptr, skill, 1.0, rng, body);
+            const Vec3 dir = aim_direction(in.yaw, in.pitch);
+            const double y = eye_height_of(me) + dir.y * (10 / -dir.z);
+            std::printf("a bandit at a %.2f m body aims %.2f m up its 10 m off\n", body.height, y);
+            CHECK(dir.z < 0 && near(y, body.at(1.2), 0.03) && y < body.height - body.head);
+        }
+    }
 }
 
 void test_wall_blocks() {
@@ -3162,6 +3289,7 @@ int main() {
     test_lag_compensation();
     test_wall_blocks();
     test_headshot_and_falloff();
+    test_body_sizes();
     test_walls_and_push();
     test_explosives_file();
     test_grenades_and_ammo();

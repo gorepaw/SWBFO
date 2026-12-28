@@ -272,7 +272,7 @@ constexpr double melee_2h_shot_delay = 0.65;
 // goes up, and again each step it's down until the combo leaves its
 // deflect stance.
 std::optional<Shot> step_melee_combo(MoveState& state, const MoveInput& input, const WeaponDef& def,
-                                     const ComboDef& combo, double dt) {
+                                     const ComboDef& combo, double dt, const BodySize& body) {
     CombatState& c = state.combat;
     ComboRun run = start_combo(combo);
     if (c.combo >= 0 && c.combo < int(combo.states.size())) {
@@ -337,7 +337,7 @@ std::optional<Shot> step_melee_combo(MoveState& state, const MoveInput& input, c
         return std::nullopt;
     }
     c.idle = 0;
-    Shot shot{state.position + Vec3{0, eye_height_of(state), 0}, {aim_direction(input.yaw, input.pitch)}, c.weapon,
+    Shot shot{state.position + Vec3{0, eye_height_of(state, body), 0}, {aim_direction(input.yaw, input.pitch)}, c.weapon,
               input.aiming};
     // Every attack starting this tick: a double blade's two edges swing
     // together (Edge 0 and 1 at the same frames), and each one cuts, so
@@ -517,7 +517,8 @@ int remaining_unified_ammo(const CombatState& combat, const Loadout& loadout, Am
 
 namespace {
 
-std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, const Loadout& loadout, double dt) {
+std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, const Loadout& loadout, double dt,
+                                 const BodySize& body) {
     // Rolling, staggered, or blocking: cannot fire, throw or reload (a
     // perk's weapon fires while rolling: Roll Shot, Teras Kasi Master).
     MoveInput input = pressed;
@@ -621,7 +622,7 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     if (thrown != nullptr && thrown->projectile != Projectile::jet && tactical_down && refire_ready(c.cooldown) &&
         c.reload <= 0 && refire_ready(double(c.weapons[secondary_slot].cooldown))) {
         WeaponState& throwables = c.weapons[secondary_slot];
-        const Vec3 eye = state.position + Vec3{0, eye_height_of(state), 0};
+        const Vec3 eye = state.position + Vec3{0, eye_height_of(state, body), 0};
         const double pitch = std::min(1.5, double(input.pitch) + thrown->shot_elevate);
         const bool toggles = thrown->remote_detonate || thrown->drone || thrown->projectile == Projectile::cloak;
         if (toggles && throwables.out) {
@@ -681,7 +682,7 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
             // it (Swift Strikes).
             const double base = def.anim_set == "melee_2h" ? melee_2h_shot_delay : melee_shot_delay;
             const double rate = base / std::max(0.05, def.shot_delay) / std::max(0.1, perk.speed);
-            return step_melee_combo(state, input, def, *combo, dt * rate);
+            return step_melee_combo(state, input, def, *combo, dt * rate, body);
         }
         c.combo = -1;
         c.combo_held = 0;
@@ -780,8 +781,8 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
                 state.velocity.z *= cap / horiz;
             }
         }
-        return Shot{state.position + Vec3{0, eye_height_of(state), 0}, {aim_direction(input.yaw, input.pitch)}, c.weapon,
-                    input.aiming};
+        return Shot{state.position + Vec3{0, eye_height_of(state, body), 0}, {aim_direction(input.yaw, input.pitch)},
+                    c.weapon, input.aiming};
     }
     // Charged, a spread fires more of its pellets the longer it charged
     // (the bowcaster's one to seven).
@@ -819,7 +820,7 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
             }
         }
     }
-    Shot shot{state.position + Vec3{0, eye_height_of(state), 0}, {}, c.weapon, input.aiming};
+    Shot shot{state.position + Vec3{0, eye_height_of(state, body), 0}, {}, c.weapon, input.aiming};
     shot.charge = charge;
     // Which of a vehicle gun's fire points it leaves (bug report 265): the
     // next in turn, a pellet each.
@@ -840,8 +841,9 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
 
 } // namespace
 
-std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& input, const Loadout& loadout, double dt) {
-    std::optional<Shot> shot = step_weapons(state, input, loadout, dt);
+std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& input, const Loadout& loadout, double dt,
+                                     const BodySize& body) {
+    std::optional<Shot> shot = step_weapons(state, input, loadout, dt, body);
     // A gun ready that didn't fire this tick (not wanted, reloading,
     // overheated, charging) isn't owed a shot: its refire stops at 0
     // (loadout.h), so the next comes its whole delay after the one it fires.
@@ -909,7 +911,8 @@ void step_jetpack(MoveState& state, const MoveInput& input, const WeaponDef& jet
 
 std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input, bool alive, const World& world,
                                        const Loadout& loadout, const CharacterStats& stats, double dt,
-                                       std::span<const VehicleClass> vehicles, const Battlefield* field) {
+                                       std::span<const VehicleClass> vehicles, const Battlefield* field,
+                                       const BodySize* body) {
     for (float& t : state.perk_time) {
         t = std::max(0.0f, t - float(dt));
     }
@@ -1061,7 +1064,7 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
             }
         }
     }
-    return simulate_weapons(state, char_input, loadout, dt);
+    return simulate_weapons(state, char_input, loadout, dt, body != nullptr ? *body : human_body);
 }
 
 double explosion_push(const WeaponDef& weapon, Vec3 center, Vec3 feet) {
@@ -1106,15 +1109,19 @@ double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet, double 
 }
 
 double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet) {
+    return explosion_damage(weapon, center, feet, human_body);
+}
+
+double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet, const BodySize& body) {
     if (weapon.explosion_damage <= 0 || weapon.explosion_outer <= 0) {
         return 0;
     }
     // Distance to the body: its axis, less its radius.
-    const double y = std::clamp(center.y, feet.y, feet.y + hit_height);
+    const double y = std::clamp(center.y, feet.y, feet.y + body.height);
     const double distance =
         std::max(0.0, std::sqrt((center.x - feet.x) * (center.x - feet.x) + (center.y - y) * (center.y - y) +
                                 (center.z - feet.z) * (center.z - feet.z)) -
-                          hit_radius);
+                          body.radius);
     return explosion_falloff(weapon, distance);
 }
 
