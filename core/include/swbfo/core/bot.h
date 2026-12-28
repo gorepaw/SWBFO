@@ -30,9 +30,11 @@ Vec3 hangar_launch(const World& world, const CapitalShip& ship, Vec3 from, Vec3 
 // Boarding: where to stand to fire on a destructible inside a capital ship
 // (its middle is often out of sight: a shield generator under a floor), the
 // nearest to `from` of the floors round it from which a shot at its middle
-// meets it, and with `nav`, that a walk from `from` reaches; or none.
+// meets it, and with `nav`, that a walk from `from` reaches; or none. The
+// shot leaves `eye` over the feet (a body's own: body_size; a battle's spots
+// worked out for every bot, boarding_spots, a human's).
 std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Battlefield& field, int destructible,
-                                Vec3 from);
+                                Vec3 from, double eye = eye_height);
 // A city battle's bot pilot's mark (docs/CITY_BATTLES.md, C9 step 3): the
 // nearest to `from`, within `range`, of the systems on the other sides' capital
 // ships (not lost) that their shields no longer cover, the outside ones (those
@@ -140,10 +142,12 @@ struct BotSkill {
 // near its foot (off the edge at a run, a soldier lands meters past it).
 double drop_pace(Vec3 position, const std::vector<Vec3>& path, size_t corner);
 
-// Shared combat helpers for battle bots and open-world bandits.
+// Shared combat helpers for battle bots and open-world bandits. Cover hides
+// `own` (the body taking it: a Yoda's ducks behind what a human's eyes look
+// over), standing or crouched behind it.
 std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, const Battlefield* field,
                                     Vec3 position, Vec3 enemy_eye, double step_up, uint64_t& rng,
-                                    bool& out_crouch);
+                                    bool& out_crouch, const BodySize& own = human_body);
 // `aim_height`: how far above the target's feet it aims (a person's chest;
 // a creature's, bot_aim_height).
 bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& weapon, double gravity,

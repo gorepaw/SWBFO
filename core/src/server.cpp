@@ -674,6 +674,11 @@ const BodySize* GameServer::body_of(uint32_t entity) const {
     return client == nullptr ? nullptr : &client->body;
 }
 
+double GameServer::height_on(uint32_t entity, double human_y) const {
+    const BodySize* body = body_of(entity);
+    return body != nullptr ? body->at(human_y) : human_y;
+}
+
 BodySize GameServer::body_of(const Client& c) const {
     // What it shows (describe's worn): its loadout's worn models; a bot's
     // or a guest's plain clothes are no bodysuit.

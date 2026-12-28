@@ -451,7 +451,7 @@ std::optional<std::pair<int, Vec3>> city_ship_mark(const GameClient& client, Vec
 
 // Boarding: where to fire on a destructible inside a capital ship from (bot.h).
 std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Battlefield& field, int destructible,
-                                Vec3 from) {
+                                Vec3 from, double eye) {
     const Vec3 c = field.destructibles[size_t(destructible)].center;
     const int ship = ship_at(field, c);
     std::vector<std::pair<double, Vec3>> seen;  // (how far from `from`, the feet)
@@ -464,7 +464,7 @@ std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Ba
                 if (floor < c.y + up - 3.5) continue;
                 const Vec3 feet{x, floor, z};
                 if (ship_at(field, feet) != ship || field.deadly(feet)) continue;
-                const auto hit = world.raycast_hit(feet + Vec3{0, eye_height, 0}, c);
+                const auto hit = world.raycast_hit(feet + Vec3{0, eye, 0}, c);
                 if (!hit || hit->destructible != destructible) continue;
                 seen.emplace_back((feet - from).length(), feet);
             }
@@ -1318,7 +1318,7 @@ BotSkill BotSkill::preset(std::string_view /*difficulty*/) {
 
 std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, const Battlefield* field,
                                     Vec3 position, Vec3 enemy_eye, double step_up, uint64_t& rng,
-                                    bool& out_crouch) {
+                                    bool& out_crouch, const BodySize& own) {
     std::optional<Vec3> best;
     double best_score = std::numeric_limits<double>::max();
     const double start = random_unit(rng) * 2 * std::numbers::pi;
@@ -1331,10 +1331,12 @@ std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, cons
                 (nav && !nav->walkable(spot))) {
                 continue;
             }
-            const bool high = world.raycast(enemy_eye, spot + Vec3{0, 1.6, 0}) &&
-                              world.raycast(enemy_eye, spot + Vec3{0, 1.0, 0});
-            const bool low = world.raycast(enemy_eye, spot + Vec3{0, 0.9, 0}) &&
-                             world.raycast(enemy_eye, spot + Vec3{0, 0.4, 0});
+            // (Its own body's eyes and middle standing; crouched, a human's
+            // 0.9 m and 0.4 m on it.)
+            const bool high = world.raycast(enemy_eye, spot + Vec3{0, own.eye, 0}) &&
+                              world.raycast(enemy_eye, spot + Vec3{0, own.at(1.0), 0});
+            const bool low = world.raycast(enemy_eye, spot + Vec3{0, own.at(0.9), 0}) &&
+                             world.raycast(enemy_eye, spot + Vec3{0, own.at(0.4), 0});
             if (!high && !low) {
                 continue;
             }
@@ -1600,7 +1602,8 @@ std::optional<Vec3> Bot::find_cover(const GameClient& client, const World& world
     const MoveState& me = client.predicted();
     const double step_up = client.character_stats().move.step_up;
     const Battlefield* field = client.config().battlefield ? &*client.config().battlefield : nullptr;
-    return find_cover_spot(world, navigation_.get(), field, me.position, enemy, step_up, rng_, crouch);
+    return find_cover_spot(world, navigation_.get(), field, me.position, enemy, step_up, rng_, crouch,
+                           body_size(client.self()));
 }
 
 void Bot::choose_powerup(const GameClient& client, double now) {
@@ -1855,7 +1858,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
                     if (sys >= 0 && boarding_spots_ && size_t(sys) < boarding_spots_->size()) {
                         spot = (*boarding_spots_)[size_t(sys)];
                     }
-                    if (sys >= 0 && !spot) spot = firing_spot(world, nullptr, f, sys, me.position);
+                    if (sys >= 0 && !spot) spot = firing_spot(world, nullptr, f, sys, me.position, own_body.eye);
                     board_spot_ = sys >= 0 ? spot.value_or(f.destructibles[size_t(sys)].center)
                                            : capital_ship(f, aboard_ship)->at;
                 }
@@ -3942,7 +3945,8 @@ std::optional<Vec3> Bot::city_boarding(GameClient& client, const World& world, d
         // Assault works those out for a battle; its route goes as near as it
         // can), else its middle.
         const Battlefield& field = fleet->field();
-        board_spot_ = firing_spot(world, nullptr, field, sys, me.position).value_or(field.destructibles[size_t(sys)].center);
+        board_spot_ = firing_spot(world, nullptr, field, sys, me.position, body_size(client.self()).eye)
+                          .value_or(field.destructibles[size_t(sys)].center);
     }
     return board_spot_;
 }

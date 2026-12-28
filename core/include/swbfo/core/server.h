@@ -554,6 +554,9 @@ public:
     // A player's or a bot's body (body.h: its eyes and the cylinder hits
     // take, by its bodysuit or species and height); null for anyone else.
     const BodySize* body_of(uint32_t entity) const;
+    // How high a point `human_y` up a human's body is on `entity`'s: a
+    // player's or a bot's by its body (BodySize::at), an NPC's a human's.
+    double height_on(uint32_t entity, double human_y) const;
     // Moves a character (a player's, or an NPC's), e.g. a teleport. A
     // player's client gets corrected.
     void set_state(uint32_t entity, const MoveState& state);

@@ -1442,7 +1442,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         for (const uint32_t e : enemies_near(point, radius)) {
             const std::optional<Vec3> spot = position_of(e);
             if (!spot || std::abs(spot->y - point.y) > radius + 2.0) continue;
-            if (world_.raycast(burst, *spot + Vec3{0, 1.0, 0})) continue;
+            if (world_.raycast(burst, *spot + Vec3{0, height_on(e, 1.0), 0})) continue;
             if (blind(e, a.duration, me, a.id, a.name)) blinded.push_back(e);
         }
         explosions_.push_back({me, net::droid_explosion_weapon, point, {0, 1, 0}, float(std::max(1.0, a.radius))});
@@ -1896,7 +1896,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             return false;
         }
         if (client.spec.thrown_bolt != 0) return false;
-        const Vec3 hand = client.state.position + Vec3{0, 1.3, 0};
+        const Vec3 hand = client.state.position + Vec3{0, client.body.at(1.3), 0};
         Vec3 dir = at - hand;
         if (std::hypot(at.x - hand.x, at.z - hand.z) < 1.0) {
             dir = {-std::sin(double(client.state.yaw)), 0, -std::cos(double(client.state.yaw))};
@@ -1994,7 +1994,7 @@ std::optional<net::ForcePower> GameServer::force_power_of(const AbilityDef& a) {
 }
 
 std::vector<uint32_t> GameServer::force_cone(const Client& user, Vec3 aim, double range, double arc, int most) const {
-    const Vec3 eye = user.state.position + Vec3{0, 1.4, 0};
+    const Vec3 eye = user.state.position + Vec3{0, user.body.at(1.4), 0};  // (its own body's: body.h)
     // Toward what the user looks at (the crosshair's point); none: ahead.
     Vec3 dir = aim - eye;
     if (std::hypot(aim.x - eye.x, aim.z - eye.z) < 1.0) {
@@ -2004,7 +2004,7 @@ std::vector<uint32_t> GameServer::force_cone(const Client& user, Vec3 aim, doubl
     const double cos_half = std::cos(std::clamp(arc, 1.0, 360.0) * 0.5 * std::numbers::pi / 180.0);
     std::vector<std::pair<double, uint32_t>> found;
     const auto consider = [&](uint32_t entity, Vec3 feet) {
-        const Vec3 chest = feet + Vec3{0, 1.0, 0};
+        const Vec3 chest = feet + Vec3{0, height_on(entity, 1.0), 0};
         const Vec3 to = chest - eye;
         const double distance = to.length();
         if (distance > range + 0.5 || distance < 1e-4) return;
@@ -2062,7 +2062,7 @@ void GameServer::update_held_power(Client& client, double dt) {
             damage_npc(*n, amount, a->damage_type, me);
         }
     };
-    const Vec3 eye = client.state.position + Vec3{0, 1.4, 0};
+    const Vec3 eye = client.state.position + Vec3{0, client.body.at(1.4), 0};
     const Vec3 ahead{-std::sin(double(client.state.yaw)), 0, -std::cos(double(client.state.yaw))};
     spec.held_pulse -= dt;
     const bool strike = spec.held_pulse <= 0;
@@ -2080,7 +2080,7 @@ void GameServer::update_held_power(Client& client, double dt) {
             held = &n->state;
             n->state.stagger = std::max(n->state.stagger, 0.3f);
         }
-        const Vec3 chest = held != nullptr ? held->position + Vec3{0, 1.0, 0} : Vec3{};
+        const Vec3 chest = held != nullptr ? held->position + Vec3{0, height_on(spec.held_target, 1.0), 0} : Vec3{};
         const auto blocked = held != nullptr ? world_.raycast(eye, chest) : std::nullopt;
         if (held == nullptr || (chest - eye).length() > a->range + 3 || (blocked && *blocked < 0.98)) {
             end_held_power(client, "");
@@ -2162,7 +2162,7 @@ void GameServer::update_saber_throw(Client& client, double dt) {
     } else {
         // Back to the hand, through anything (the Force brings it), in
         // Battlefront's ReturnDuration wherever it turned; caught there.
-        const Vec3 hand = client.state.position + Vec3{0, 1.3, 0};
+        const Vec3 hand = client.state.position + Vec3{0, client.body.at(1.3), 0};
         const Vec3 gap = hand - from;
         const double left = std::max(dt, spec.thrown_back);
         spec.thrown_back -= dt;
@@ -2177,8 +2177,8 @@ void GameServer::update_saber_throw(Client& client, double dt) {
     // Whom it passes through (each once a throw).
     const Vec3 path = to - from;
     const double path_len2 = std::max(1e-9, path.dot(path));
-    const auto passes = [&](Vec3 feet) {
-        const Vec3 chest = feet + Vec3{0, 1.0, 0};
+    const auto passes = [&](Vec3 feet, double middle = 1.0) {
+        const Vec3 chest = feet + Vec3{0, middle, 0};
         const double t = std::clamp((chest - from).dot(path) / path_len2, 0.0, 1.0);
         return (from + path * t - chest).length() <= std::max(0.5, a->radius);
     };
@@ -2186,7 +2186,7 @@ void GameServer::update_saber_throw(Client& client, double dt) {
     std::vector<uint32_t> struck;
     for (const Client& c : clients_) {
         if (c.entity != me && c.life == Life::alive && c.state.vehicle < 0 && is_enemy(client, c.entity) &&
-            passes(c.state.position)) {
+            passes(c.state.position, c.body.at(1.0))) {
             struck.push_back(c.entity);
         }
     }
@@ -2509,7 +2509,7 @@ bool GameServer::companion_signature(ActiveCompanion& c, Client& owner, Npc& npc
         if (c.burst_next <= 0) {
             --c.burst_left;
             c.burst_next = 0.15;
-            const Vec3 aim = ts->position + Vec3{0, 1.0, 0};
+            const Vec3 aim = ts->position + Vec3{0, height_on(c.target, 1.0), 0};
             if (flat_distance(ts->position, me) <= c.stats.attack_range + 0.5 && !shot_hit(me + Vec3{0, 1.0, 0}, aim)) {
                 companion_strike(c, owner, npc, c.target, c.stats.damage * burst_share, c.stats.damage_type);
                 impacts_.push_back({c.entity, 0, aim, {0, 1, 0}, true});
@@ -2526,14 +2526,15 @@ bool GameServer::companion_signature(ActiveCompanion& c, Client& owner, Npc& npc
     if (c.signature_pending == -3) {
         if (ts == nullptr || c.signature_ready > 0) return false;
         const double dist = flat_distance(ts->position, me);
-        const bool sees = !shot_hit(me + Vec3{0, 1.0, 0}, ts->position + Vec3{0, 1.0, 0});
+        const double middle = height_on(c.target, 1.0);  // (a player's body's middle: body.h)
+        const bool sees = !shot_hit(me + Vec3{0, 1.0, 0}, ts->position + Vec3{0, middle, 0});
         if (tpl->kind == CompanionKind::droid) {
             // Its primary function's: a stun emitter's stagger, else a blaster's burst.
             if (dist > c.stats.attack_range + 0.5 || !sees) return false;
             c.signature_ready = interval();
             if (c.primary == "dmod_stun_emitter") {
                 companion_strike(c, owner, npc, c.target, c.stats.damage, c.stats.damage_type, &stun);
-                impacts_.push_back({c.entity, 0, ts->position + Vec3{0, 1.0, 0}, {0, 1, 0}, true});
+                impacts_.push_back({c.entity, 0, ts->position + Vec3{0, middle, 0}, {0, 1, 0}, true});
             } else {
                 c.burst_left = 3;
                 c.burst_next = 0;
@@ -2619,7 +2620,7 @@ bool GameServer::companion_signature(ActiveCompanion& c, Client& owner, Npc& npc
         if (sig != nullptr && sig->spit && *sig->spit < max_spits) {
             // Its spit as drawn (harming nothing: the hit lands as it's thrown).
             const Vec3 mouth = me + Vec3{0, tpl->height * 0.7, 0};
-            const Vec3 chest = ts->position + Vec3{0, 1.0, 0};
+            const Vec3 chest = ts->position + Vec3{0, height_on(c.target, 1.0), 0};
             Vec3 d = chest - mouth;
             const double length = d.length();
             if (length > 1e-3 && !shot_hit(mouth, chest)) {
@@ -3303,9 +3304,11 @@ void GameServer::update_companions(double dt) {
                 pick = c.target;
             } else {
                 const Vec3 eye = me + Vec3{0, 1.0, 0};
-                const Vec3 owner_eye = home + Vec3{0, 1.6, 0};
-                const auto seen = [&](Vec3 at) {
-                    const Vec3 aim = at + Vec3{0, 1.0, 0};
+                // (Its owner's eyes, and a player's middle, their own bodies':
+                // body.h.)
+                const Vec3 owner_eye = home + Vec3{0, owner->body.eye, 0};
+                const auto seen = [&](Vec3 at, double middle = 1.0) {
+                    const Vec3 aim = at + Vec3{0, middle, 0};
                     return !shot_hit(eye, aim) || !shot_hit(owner_eye, aim);
                 };
                 double best = 1e30;
@@ -3315,7 +3318,8 @@ void GameServer::update_companions(double dt) {
                     if (t.life != Life::alive || t.entity == owner->entity) continue;
                     const double d = flat_distance(t.state.position, anchor);
                     if (d < pvp_reach && d < best && within(t.entity, pvp_reach) &&
-                        is_enemy(*owner, t.entity) && !hidden_from(owner->entity, t.entity) && seen(t.state.position)) {
+                        is_enemy(*owner, t.entity) && !hidden_from(owner->entity, t.entity) &&
+                        seen(t.state.position, t.body.at(1.0))) {
                         best = d;
                         pick = t.entity;
                     }
@@ -3416,7 +3420,7 @@ void GameServer::update_companions(double dt) {
                     goal = target_at + Vec3{ts->velocity.x * lead, 0, ts->velocity.z * lead};
                 }
                 if (apart <= c.stats.attack_range + 0.5) {
-                    in_reach = melee || !shot_hit(me + Vec3{0, 1.0, 0}, target_at + Vec3{0, 1.0, 0});
+                    in_reach = melee || !shot_hit(me + Vec3{0, 1.0, 0}, target_at + Vec3{0, height_on(c.target, 1.0), 0});
                 }
                 // Flank (docs/COMPANIONS.md, 3): a biter in front of its
                 // target circles to its side or back first (2 s at most a target).
@@ -3478,7 +3482,7 @@ void GameServer::update_companions(double dt) {
         npc->pose = 0;
         // Attacking: within reach, its hit lands (a droid's needs a clear line).
         if (c.target != 0 && c.next_attack <= 0 && c.stats.damage > 0 && in_reach) {
-            const Vec3 aim = target_at + Vec3{0, 1.0, 0};
+            const Vec3 aim = target_at + Vec3{0, height_on(c.target, 1.0), 0};
             // (Bloodlust: 20% more often a while after a kill.)
             c.next_attack = c.stats.attack_cooldown / (c.bloodlust > 0 && c.stats.has(CompanionBehavior::bloodlust) ? 1.2 : 1.0);
             const double amount = c.stats.damage * (c.overcharge > 0 ? c.overcharge_factor : 1);
