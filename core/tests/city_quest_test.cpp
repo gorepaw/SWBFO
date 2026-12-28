@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@
 #include "swbfo/core/cities.h"
 #include "swbfo/core/city_quests.h"
 #include "swbfo/core/client.h"
+#include "swbfo/core/crafting.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/name_rules.h"
@@ -29,7 +31,9 @@
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/structures.h"
+#include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 #include "test.h"
 
@@ -756,8 +760,17 @@ void test_mission_terminals() {
     const int64_t start = 1'800'000'000;
     MemoryCharacterStore store;
     const CharacterRecord ann = store.create("Ann", {-128, 5, 100}, 0);
+    // A Doctor, and a Politician who knows Improved Job Market.
+    ProfessionProgress politician{"politician", professions.xp_for_level(30)};
+    politician.perks = {"pol_improved_job_market"};
+    store.save_professions(ann.id,
+                           std::vector<ProfessionProgress>{{"doctor", professions.xp_for_level(60), 0}, politician});
+    store.set_extra(ann.id, "trained:doctor", "50");
+    CraftingBook crafting;
+    crafting.load_resources("game/crafting/resources.ini");
+    crafting.load_schematics("game/crafting/schematics.ini");
     // Two cities, each a house Ann owns at its middle: an Outpost, and far
-    // off a Village.
+    // off a Township whose mayor took Improved Job Market.
     const auto city_at = [&](const char* name, Vec3 at, int rank) {
         PlacedStructure placed;
         placed.owner = ann.id;
@@ -776,11 +789,12 @@ void test_mission_terminals() {
         c.deadline = 0;
         c.ranked_at = start;  // (no week's recount in the test)
         c.faction = "empire";
+        if (rank >= 3) c.specialization = "improved_job_market";
         store.structures()->create_city(c);
         return id;
     };
     const uint64_t outpost = city_at("Dune Rest", {-128, 5, 100}, 1);
-    const uint64_t village = city_at("Kessel Rest", {-220, 5, 230}, 2);
+    const uint64_t village = city_at("Kessel Rest", {-220, 5, 230}, 3);
 
     int64_t clock = start;
     net::LoopbackHub hub;
@@ -792,13 +806,19 @@ void test_mission_terminals() {
     config.planet = "Tatooine";
     config.spawn = {-128, 5, 100};
     config.pvp_enabled = false;
+    config.crafting = &crafting;
     GameServer server(server_link, world, config, &store);
     server.set_unix_clock([&] { return clock; });
     server.set_structure_book(book);
     // The towns' terminals: two artisan ones (the nearer is Kessel Rest's
-    // mirror), a general one, and no scout one on the planet.
+    // mirror), a general one, and no scout one on the planet. A womp rat
+    // lair 800 m from the general one, its one mission.
     QuestBook quests;
     quests.set_planet("Tatooine");
+    WorldSpawns spawns;
+    spawns.creatures.push_back({.id = "womp_rat", .name = "Lesser Womp Rat", .tier = 1, .xp_reward = 30});
+    spawns.lairs.push_back({"womp_rat", {-100, 5, 860}, 25, 4});
+    quests.set_world(&spawns, {-100, 5, 60});
     server.set_quests(&quests, {},
                       {{"Far Artisan Terminal", {-20, 5, 20}, 3, "artisan"},
                        {"Near Artisan Terminal", {-200, 5, 180}, 3, "artisan"},
@@ -850,7 +870,7 @@ void test_mission_terminals() {
     move_to({-128, 5, 100});
     net::DecorReply r = edit(outpost, items_of("decor_city_mission_terminal_artisan")[0], {2, 0, 2});
     CHECK(!r.ok && r.message == "Dune Rest must be a Village for its Artisan Terminal.");
-    // A Village: one of each kind (a second artisan refused, a scout beside it fine).
+    // A Village or more: one of each kind (a second artisan refused, a scout beside it fine).
     move_to({-220, 5, 230});
     r = edit(village, items_of("decor_city_mission_terminal_artisan")[0], {2, 0, 2});
     CHECK(r.ok);
@@ -884,6 +904,54 @@ void test_mission_terminals() {
     a.use_city_mission_terminal(village, artisan_piece);
     run(0.5);
     CHECK(a.quests().offer_serial == after);
+
+    // Improved Job Market: a general mission taken at the city's Mission
+    // Terminal pays 15% more when it's done; the extra keeping it is cleared.
+    move_to({-221, 5, 226});
+    a.use_city_mission_terminal(village, general_piece);
+    run(0.5);
+    CHECK(a.quests().offer_source == "Town Mission Terminal" && a.quests().offers.size() == 1);
+    const QuestDef* lair = a.quests().offers.empty() ? nullptr : quests.find(a.quests().offers[0].id);
+    CHECK(lair != nullptr && lair->mission);
+    if (lair == nullptr) return;
+    // (Offered at what it pays taken here.)
+    CHECK(a.quests().offers[0].credits == int64_t(std::llround(double(lair->reward.credits) * 1.15)));
+    a.accept_quest(lair->id);
+    run(0.5);
+    CHECK(store.get_extra(ann.id, std::string(city_mission_extra)) == lair->id + "\t0.15\n");
+    const int64_t credits = a.player_status().credits;
+    server.quest_kill(a.entity_id(), {lair_target("womp_rat"), "", false, true}, {-100, 5, 860});
+    run(1.0);
+    CHECK(a.player_status().credits == credits + int64_t(std::llround(double(lair->reward.credits) * 1.15)));
+    CHECK(store.get_extra(ann.id, std::string(city_mission_extra)).empty());
+
+    // And a crafting order taken at the city's artisan
+    // terminal pays 15% more than the same order at the town's, saved with it.
+    move_to({-219, 5, 232});
+    a.use_city_mission_terminal(village, artisan_piece);
+    run(0.5);
+    std::vector<Job> offered = server.job_offers_of(a.entity_id());
+    CHECK(offered.size() >= 2);
+    if (offered.size() < 2) return;
+    a.accept_quest(job_quest_id(offered[0].id));
+    run(0.5);
+    const std::vector<Job>& taken = server.jobs_of(a.entity_id());
+    CHECK(taken.size() == 1 &&
+          taken[0].quest.reward.credits == int64_t(std::llround(double(offered[0].quest.reward.credits) * 1.15)));
+    const int64_t city_pay = taken.empty() ? 0 : taken[0].quest.reward.credits;
+    // The town's own terminal: the same window's orders, at their pay.
+    move_to({-200, 5, 181});
+    a.use_mission_terminal(1);
+    run(0.5);
+    offered = server.job_offers_of(a.entity_id());
+    CHECK(!offered.empty());
+    if (offered.empty()) return;
+    a.accept_quest(job_quest_id(offered[0].id));
+    run(0.5);
+    CHECK(server.jobs_of(a.entity_id()).size() == 2 &&
+          server.jobs_of(a.entity_id())[1].quest.reward.credits == offered[0].quest.reward.credits);
+    run(5.0);  // (saved)
+    CHECK(store.get_extra(ann.id, "jobs").find(std::format("credits\t{}", city_pay)) != std::string::npos);
 }
 
 } // namespace

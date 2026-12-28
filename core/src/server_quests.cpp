@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <sstream>
 
 #include "swbfo/core/server.h"
 
@@ -334,7 +335,8 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     training_changed(client);
                 }
             }
-            client.credits += def->reward.credits;
+            const int64_t credits = def->mission ? city_mission_credits(client, *def) : def->reward.credits;
+            client.credits += credits;
             client.experience += def->reward.experience;
             const XpSource xp_from(*this, "quest");
             // (The level gap, 4.2; what they got is what the line below quotes: bug report 226.)
@@ -436,7 +438,7 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                 }
             }
             std::string reward;
-            if (def->reward.credits > 0) reward += std::format(" +{} Cr", def->reward.credits);
+            if (credits > 0) reward += std::format(" +{} Cr", credits);
             if (xp_paid > 0) reward += std::format(" +{} XP", xp_paid);
             if (def->reward.faction_points > 0) reward += std::format(" +{} FP", def->reward.faction_points);
             for (const std::string& item : given) reward += ", " + item_name(item);
@@ -1139,6 +1141,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
                 client.offers.push_back(def->id);
             }
             client.offer_source = npc->name;
+            client.offer_bonus = 0;
             client.offer_note = client.offers.empty()
                                     ? (completed_here ? std::string("__completed__")
                                                       : quest_book_->why_none(npc->name, client.quests,
@@ -1153,6 +1156,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
     case net::QuestRequest::terminal: {
         if (client.life != Life::alive) return;
         size_t index = request.target;
+        double bonus = 0;  // (a city's Improved Job Market)
         if (request.target == net::QuestRequest::city_terminal) {
             // A player city's: the nearest town's terminal of its kind's work,
             // used where it stands (docs/HOUSING.md, Civic structures).
@@ -1172,6 +1176,9 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
                 return;
             }
             index = city.mirror;
+            if (const CitySpecialization* spec = specialization_at(city.position, "improved_job_market")) {
+                bonus = spec->value;
+            }
         } else if (index >= mission_terminals_.size() ||
                    flat_distance(mission_terminals_[index].position, client.state.position) >
                        mission_terminals_[index].radius + 1.5) {
@@ -1207,6 +1214,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             }
         }
         client.offer_source = terminal.name;
+        client.offer_bonus = bonus;
         ++client.offer_serial;
         ++client.quest_rev;
         client.quest_sync_tick = 0;
@@ -1235,6 +1243,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         }
         std::erase(client.offers, request.quest_id);
         apply_quests(client, quest_book_->accept(client.quests, *def));
+        if (def->mission) note_city_mission(client, def->id);
         // A chain quest taken back from its regiver: its first step's talk
         // (to them, Zef Ando) is this one.
         if (def->giver.empty() && !def->steps.empty() && def->steps[0].kind == QuestStepKind::talk_to &&
@@ -1636,12 +1645,18 @@ void GameServer::send_quest_sync(Client& client) {
             }
         }
         for (const std::string& id : client.offers) {
+            const size_t before = sync.offers.size();
             if (job_of_quest(id) != 0) {
                 for (const Job& j : client.job_offers) {
                     if (j.quest.id == id) sync.offers.push_back(describe_job(client, j, false));
                 }
             } else if (const QuestDef* def = quest_book_->find(id)) {
                 sync.offers.push_back(describe_quest(client, *def, nullptr));
+            }
+            // (A city's Improved Job Market: what it pays taken here.)
+            if (client.offer_bonus > 0 && sync.offers.size() > before) {
+                int64_t& credits = sync.offers.back().credits;
+                credits = std::llround(double(credits) * (1.0 + client.offer_bonus));
             }
         }
     }
@@ -1732,6 +1747,57 @@ void GameServer::send_quest_sync(Client& client) {
     }
     link_.send(client.endpoint, net::encode(sync));
     client.quest_sync_tick = tick_;
+}
+
+// A city's Improved Job Market (docs/HOUSING.md, Specializations): the
+// general missions taken at its mission terminals, each with how much more
+// it pays ("quest id<TAB>0.15" a line), in one character extra. Kept only
+// while in the journal and not done.
+void GameServer::note_city_mission(Client& client, const std::string& quest_id) {
+    if (store_ == nullptr || client.character == 0) return;
+    try {
+        const std::string text = store_->get_extra(client.character, std::string(city_mission_extra));
+        if (text.empty() && client.offer_bonus <= 0) return;
+        std::string out;
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);) {
+            const size_t tab = line.find('\t');
+            if (tab == std::string::npos || line.substr(0, tab) == quest_id) continue;
+            const std::string id = line.substr(0, tab);
+            const bool open = std::any_of(client.quests.begin(), client.quests.end(),
+                                          [&](const QuestProgress& q) { return q.id == id && !q.done; });
+            if (open) out += line + "\n";
+        }
+        if (client.offer_bonus > 0) out += std::format("{}\t{}\n", quest_id, client.offer_bonus);
+        if (out != text) store_->set_extra(client.character, std::string(city_mission_extra), out);
+    } catch (const std::exception& error) {
+        say(std::format("city mission save error for {}: {}", client.name, error.what()));
+    }
+}
+
+int64_t GameServer::city_mission_credits(Client& client, const QuestDef& def) {
+    int64_t credits = def.reward.credits;
+    if (store_ == nullptr || client.character == 0) return credits;
+    try {
+        const std::string text = store_->get_extra(client.character, std::string(city_mission_extra));
+        if (text.empty()) return credits;
+        std::string out;
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);) {
+            const size_t tab = line.find('\t');
+            if (tab == std::string::npos) continue;
+            if (line.substr(0, tab) == def.id) {
+                const double more = std::clamp(std::atof(line.c_str() + tab + 1), 0.0, 1.0);
+                credits = int64_t(std::llround(double(credits) * (1.0 + more)));
+            } else {
+                out += line + "\n";
+            }
+        }
+        if (out != text) store_->set_extra(client.character, std::string(city_mission_extra), out);
+    } catch (const std::exception& error) {
+        say(std::format("city mission load error for {}: {}", client.name, error.what()));
+    }
+    return credits;
 }
 
 } // namespace swbfo::core

@@ -52,6 +52,9 @@ inline constexpr double city_war_terminal_reach = 3.0;
 // on the planet does (the user's, 2026-12-27).
 inline constexpr int city_mission_terminal_rank = 2;
 inline constexpr double city_mission_terminal_reach = 3.0;  // m
+// The character extra keeping the general missions taken at a city's mission
+// terminal, its city an Improved Job Market, and how much more each pays.
+inline constexpr std::string_view city_mission_extra = "city_missions";
 
 // game/structures/cities.ini. The defaults are its values, so a server
 // without the file still has cities.
@@ -96,11 +99,13 @@ struct CityRules {
     // put up structures within a zoned city's limits).
     int max_permits = 50;
     // H8f: the rank a city takes a specialization at, the time between its
-    // mayor's choices, and what there is (Galaxies' Improved Job Market
-    // waits for the cities' mission terminals; Stronghold for the Civil War).
+    // mayor's choices, and what there is (Galaxies' seven but Farming
+    // Community, which Stronghold replaced, 2026-12-27).
     int specialization_rank = 3;
     int64_t specialization_cooldown = 7 * 86400;
     std::vector<CitySpecialization> specializations{
+        {"improved_job_market", "Improved Job Market", "pol_improved_job_market",
+         "Missions from its terminals pay 15% more.", 1500, 0.15},
         {"sample_rich", "Sample Rich", "pol_sample_rich", "Hand extraction yields 20% more.", 1500, 0.2},
         {"medical_center", "Medical Center", "pol_medical_center", "Doctors heal 10% more.", 1500, 0.1},
         {"entertainment_district", "Entertainment District", "pol_entertainment_district",

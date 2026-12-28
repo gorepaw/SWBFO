@@ -4769,6 +4769,11 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
             return;
         }
     }
+    // Taken at a player city's terminal, its city an Improved Job Market:
+    // that much more (docs/HOUSING.md, Specializations), saved with it.
+    if (client.offer_bonus > 0) {
+        taken.quest.reward.credits = int64_t(std::llround(double(taken.quest.reward.credits) * (1.0 + client.offer_bonus)));
+    }
     spawn_job_targets(client, taken);
     client.job_offers.erase(it);
     for (Client::JobWindow& w : client.job_windows) {

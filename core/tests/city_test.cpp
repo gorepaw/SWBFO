@@ -131,12 +131,13 @@ void test_rules() {
           rules.weekly_upkeep(0, false) == 500);
     CHECK(rules.max_tax("income") == 2000 && rules.max_tax("property") == 50 && rules.max_tax("sales") == 20 &&
           rules.max_tax("travel") == 500 && rules.max_tax("customs") == -1);
-    // H8f: the specializations (Improved Job Market waits), their rank and cooldown.
-    CHECK(rules.specializations.size() == 7 && rules.specialization_rank == 3 &&
+    // H8f: the specializations, their rank and cooldown.
+    CHECK(rules.specializations.size() == 8 && rules.specialization_rank == 3 &&
           rules.specialization_cooldown == 7 * 86400 && rules.max_permits == 50);
     CHECK(rules.specialization("clone_lab") && rules.specialization("clone_lab")->value == 0.08 &&
           rules.specialization("clone_lab")->perk == "pol_clone_lab" && rules.specialization("sample_rich")->value == 0.2);
-    CHECK(!rules.specialization("improved_job_market") && !rules.specialization(""));
+    CHECK(rules.specialization("improved_job_market") && rules.specialization("improved_job_market")->value == 0.15 &&
+          !rules.specialization("farming_community") && !rules.specialization(""));
     for (const CitySpecialization& s : rules.specializations) {
         CHECK(s.upkeep == 1500 && !s.effect.empty() && s.perk.starts_with("pol_"));
     }
@@ -147,7 +148,6 @@ void test_rules() {
             const ProfessionPerkDef* perk = book.find_perk(s.perk);
             CHECK(perk != nullptr && perk->needs.empty());
         }
-        CHECK(book.find_perk("pol_improved_job_market") && book.find_perk("pol_improved_job_market")->needs == "mechanic");
     }
     // H8d: a three-week term; the count.
     CHECK(rules.term_seconds == 21 * 86400 && rules.max_candidates == 20 && rules.max_militia == 20 &&
@@ -2046,7 +2046,7 @@ void test_politics() {
     CHECK(!r.ok && r.message.find("faction city") != std::string::npos);
     CHECK(!ask(m, A::city_specialize, hall, "nonsense").ok);
     h = hall_of(m);
-    CHECK(h.specialization.empty() && h.specializations.size() == 7 && h.weekly_upkeep == 0 &&
+    CHECK(h.specialization.empty() && h.specializations.size() == 8 && h.weekly_upkeep == 0 &&
           h.specialization_rank == 1);
     CHECK(std::count_if(h.specializations.begin(), h.specializations.end(), [](const auto& s) { return s.known; }) == 4);
     const Vec3 inside{-400, 5, 420};

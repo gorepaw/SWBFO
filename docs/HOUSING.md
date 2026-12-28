@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8: H8a and H8b done and released (2026.12.7.3); H8c to H8g done and released (2026.12.7.4; H8 complete but for Improved Job Market, which waits for city mission terminals); H9 done and released (2026.12.7.4); see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8: H8a and H8b done and released (2026.12.7.3); H8c to H8g done and released (2026.12.7.4; H8 complete but for Improved Job Market, which came 2026-12-27 with city mission terminals); H9 done and released (2026.12.7.4); see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -426,7 +426,7 @@ Galaxies (rank 3 and up; one at a time, with a cooldown to change; each raises w
 
 | Specialization | Galaxies (`city.stf`) | Ours, inside the limits |
 |---|---|---|
-| Improved Job Market | Missions pay 15% more | Missions from the city's terminals pay 15% more |
+| Improved Job Market | Missions pay 15% more | Missions and jobs taken at the city's mission terminals pay 15% more (built 2026-12-27) |
 | Sample Rich | 20% bigger samples | Manual extraction yields 20% more |
 | Manufacturing Center | 10% assembly bonus | Crafting at stations and factories uses 10% fewer materials |
 | Research Center | 15% experimentation bonus | Crafts roll grades with `grade` +0.1 |
@@ -914,13 +914,14 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Research Center:** those crafts roll their grades 0.1 better (the perks' `grade`).
     - **Clone Lab:** dying in the wild costs 8% of carried credits, not 10%, for anyone whose clone is kept at a cloning terminal within the limits.
     - **Farming Community:** harvesters and generators within the limits extracted 10% more (and said so). Replaced by Stronghold, 2026-12-27.
-    - **Improved Job Market** stays `Needs = mechanic`: city mission terminals came 2026-12-27, but a mission doesn't yet keep which city's terminal it came from, which its 15% needs. **Stronghold** waited for the Civil War (built 2026-12-27, with player city battles).
-  - **Perks:** the other seven Politician specialization perks are no longer `Needs = mechanic`.
+    - **Improved Job Market** (built 2026-12-27, with the city mission terminals): what's taken at one of the city's mission terminals pays 15% more. A job's pay is raised as it's taken, and saved with it. A general mission (a lair or camp, the same quest for everyone) is kept with its taker in the character extra `city_missions` (its id and how much more) until it's paid, when its credits are 15% more. Whether it pays more is fixed when it's taken: a city that gives the specialization up later doesn't take it back. **Stronghold** waited for the Civil War (built 2026-12-27, with player city battles).
+  - **Perks:** the other Politician specialization perks are no longer `Needs = mechanic` (Improved Job Market too, since 2026-12-27).
   - **Protocol** (still 107): `StructureRequest` `city_specialize` (38, `text` the id, "" none). `CityHall` gains the `specialization`, `specialize_in` (the cooldown left), `specialization_rank`, and the specializations (id, name, effect, upkeep, and whether the mayor knows the perk).
   - **Store:** `cities.specialization` and `specialized_at`, added where they aren't yet (a text column defaults to '').
   - **Client** (`structure_screen.gd`): a sixth city hall tab, **Specialty**: the city's specialization (the mayor's Give it up), the cooldown or rank it waits for, and every specialization with its upkeep and effect; the mayor's Choose by those whose perk they know. The City page lists the specialty.
   - **Tests:**
-    - `city_test`: the rules (seven, their perks working in `professions.ini`, Improved Job Market waiting); the store; the wire.
+    - `city_test`: the rules (eight, their perks working in `professions.ini`); the store; the wire.
+    - `city_quest_test` `test_mission_terminals`: a Township that took Improved Job Market; a lair mission taken at its Mission Terminal pays 15% more and clears `city_missions`; a crafting order taken at its Artisan Terminal pays 15% more than one from the same window at the town's, and is saved so.
     - In `test_politics`: none while founding; not Ann's (no mayor), not one Mara doesn't know, nor none such; the four she knows; Research Center taken, its upkeep, working within the limits and not outside; the cooldown refusing Clone Lab, giving it up, then Clone Lab a week on, kept; Ann elected (no Clone Lab perk): the city loses it.
     - `city_page_test.gd`: the Specialty page, Choose (38 with the id) and Give it up (38 with "").
   - **Not tested end to end:** each effect's one line in its system (extraction, heals, inspiration, crafting, factories, the death penalty, installations) goes through `specialization_at`, which is tested. A full test of each would need those systems' own setups in a city.

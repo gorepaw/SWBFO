@@ -1590,6 +1590,9 @@ private:
         std::string offer_source;
         std::string offer_note;  // the last giver offered nothing: why
         uint16_t offer_serial = 0;
+        // The last terminal's offers pay this much more, taken (a player
+        // city's mission terminal, its city an Improved Job Market: 0.15).
+        double offer_bonus = 0;
         // A profession terminal's jobs: those taken (each in `quests`, as
         // job_quest_id), and the last terminal's offered (in `offers`).
         std::vector<Job> jobs;
@@ -3263,6 +3266,11 @@ private:
     // the quest offers, `client.offers`), taken into the journal, played by
     // their kind's rules every few ticks, paid, failed or abandoned.
     void offer_jobs(Client& client, const net::MissionTerminal& terminal);
+    // A general mission taken where offer_bonus was more (a city's Improved
+    // Job Market): kept with the character (city_mission_extra) until it's
+    // paid, when its credits are that much more (city_mission_credits).
+    void note_city_mission(Client& client, const std::string& quest_id);
+    int64_t city_mission_credits(Client& client, const QuestDef& def);
     Job* find_job(Client& client, std::string_view quest_id);
     void accept_job(Client& client, const std::string& quest_id);
     void use_job_object(Client& client, Job& job, int index);
