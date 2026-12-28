@@ -821,7 +821,15 @@ bool item_unsellable(const ItemDef& def) {
     return def.kind == ItemKind::sabacc_emblem || def.kind == ItemKind::ship_chassis || def.kind == ItemKind::bodysuit;
 }
 
-bool item_no_trade(const ItemDef& def) { return def.kind == ItemKind::quest || def.no_trade || item_unsellable(def); }
+// A Shipwright's chassis (a neutral one: every neutral chassis is a
+// Shipwright recipe's) trades: a Shipwright builds ships for other
+// players (the owner, 2026-12-28: "yes make crafted shipwright chassis
+// tradeable"). It still can't be sold to a vendor or salvaged.
+bool item_no_trade(const ItemDef& def) {
+    if (def.kind == ItemKind::quest || def.no_trade) return true;
+    if (def.kind == ItemKind::ship_chassis && def.faction == "neutral") return false;
+    return item_unsellable(def);
+}
 
 std::string group_rank_key(std::string_view group) {
     return "rank:" + std::string(group);

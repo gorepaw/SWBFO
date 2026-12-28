@@ -1905,9 +1905,16 @@ void test_unsellable() {
     for (const ItemDef& d : catalog.all()) {
         if (!item_unsellable(d)) continue;
         ++kinds;
-        CHECK(d.sell_value == 0 && item_sell_value(d, ItemGrade::fine, 5) == 0 && !salvageable(d) && item_no_trade(d));
+        // (A Shipwright's neutral chassis trades; a faction quartermaster's doesn't.)
+        const bool crafted_chassis = d.kind == ItemKind::ship_chassis && d.faction == "neutral";
+        CHECK(d.sell_value == 0 && item_sell_value(d, ItemGrade::fine, 5) == 0 && !salvageable(d) &&
+              item_no_trade(d) != crafted_chassis);
     }
     CHECK(kinds > 100);
+    for (const char* id : {"chassis_neutral_z95", "chassis_neutral_yt1300", "chassis_neutral_hutt_heavy"}) {
+        const ItemDef* d = catalog.find(id);
+        CHECK(d != nullptr && item_unsellable(*d) && !item_no_trade(*d));
+    }
     const char* ids[] = {"emblem_anchorhead", "chassis_rebellion_xwing", "suit_imp_stormtrooper"};
     for (const char* id : ids) {
         const ItemDef* d = catalog.find(id);
