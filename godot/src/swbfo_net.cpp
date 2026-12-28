@@ -2890,6 +2890,10 @@ void SwbfoClient::use_mission_terminal(int64_t index) {
     }
 }
 
+void SwbfoClient::use_city_mission_terminal(int64_t structure, int64_t piece) {
+    if (client()) client()->use_city_mission_terminal(uint64_t(structure), uint64_t(piece));
+}
+
 void SwbfoClient::accept_quest(const godot::String& id) {
     if (client()) {
         client()->accept_quest(to_std(id));
@@ -4436,6 +4440,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("skip_quest_step", "quest_id"), &SwbfoClient::skip_quest_step);
     ClassDB::bind_method(D_METHOD("report_screen_opened", "screen"), &SwbfoClient::report_screen_opened);
     ClassDB::bind_method(D_METHOD("use_mission_terminal", "index"), &SwbfoClient::use_mission_terminal);
+    ClassDB::bind_method(D_METHOD("use_city_mission_terminal", "structure", "piece"),
+                         &SwbfoClient::use_city_mission_terminal);
     ClassDB::bind_method(D_METHOD("accept_quest", "id"), &SwbfoClient::accept_quest);
     ClassDB::bind_method(D_METHOD("abandon_quest", "id"), &SwbfoClient::abandon_quest);
     ClassDB::bind_method(D_METHOD("get_battlefield"), &SwbfoClient::get_battlefield);

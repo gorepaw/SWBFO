@@ -422,6 +422,8 @@ public:
     // The comm messages heard since the last call, oldest first (each once).
     std::vector<net::QuestComm> take_comms();
     void use_mission_terminal(int index);
+    // A player city's mission terminal: a piece of decor in a structure.
+    void use_city_mission_terminal(uint64_t structure, uint64_t piece);
     void accept_quest(const std::string& id);
     void abandon_quest(const std::string& id);
     // What the server says about us: queue, notices.

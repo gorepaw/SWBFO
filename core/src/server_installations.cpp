@@ -71,9 +71,6 @@ void GameServer::run_installations_now() {
             r.concentration = resource_concentration(*r.spawn, s.placement.position.x, s.placement.position.z);
         }
         r.maintenance = maintenance_rate(s);
-        if (const CitySpecialization* spec = specialization_at(s.placement.position, "farming_community")) {
-            r.rate_mult = 1.0 + spec->value;
-        }
         grids[s.owner].push_back(r);
     }
     for (auto& [owner, runs] : grids) run_installations(runs, now);
@@ -128,7 +125,7 @@ bool GameServer::at_network(const Client& client) const {
         for (const StructureItem& i : it->second.items) {
             if (i.container != 0) continue;
             const ItemDef* def = config_.catalog->find(i.item.def_id);
-            if (def == nullptr || def->decor_terminal != "network") continue;
+            if (def == nullptr || (def->decor_terminal != "network" && def->decor_terminal != "mission_artisan")) continue;
             const Vec3 at = place_point(s.placement, i.position);
             if (std::hypot(me.x - at.x, me.z - at.z) <= placed_network_reach && std::abs(me.y - at.y) < 3) return true;
         }
@@ -172,8 +169,7 @@ void GameServer::installation_detail(net::StructureDetail& d, const PlacedStruct
     const double concentration =
         spawn != nullptr ? resource_concentration(*spawn, s.placement.position.x, s.placement.position.z) : 0;
     d.concentration = float(concentration);
-    const CitySpecialization* farming = specialization_at(s.placement.position, "farming_community");
-    d.rate = float(installation_rate(t, s) * concentration * (farming != nullptr ? 1.0 + farming->value : 1.0));
+    d.rate = float(installation_rate(t, s) * concentration);
     d.power = float(st.power);
     d.power_draw = float(t.power);
     d.powered = float(st.powered);

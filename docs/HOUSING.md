@@ -400,7 +400,7 @@ The mayor places them; the **treasury** pays their maintenance ("Civic structure
 | Hospital | A Doctor venue, as town hospitals are |
 | Garage | A vehicle terminal: call and swap speeders and mounts (repairs too, once vehicles wear) |
 | Gardens | Outdoor decor: look only, civic |
-| Mission terminals (proposal: Village) | General, artisan, scout and bounty terminals with missions around the city |
+| Mission terminals (built 2026-12-27; Village, proposal) | A general Mission Terminal and the Artisan, Bounty, Entertainer and Scout Terminals, each offering what the nearest town's terminal of its kind on the planet offers (the user's, 2026-12-27), used where it stands. Decor, as the War Terminal is: `decor_city_mission_terminal[_artisan\|_bounty\|_entertainer\|_scout]` (`Terminal = mission` or `mission_<kind>`, Galaxies' terminal of each kind), made by an Architect from level 30 (proposal). Each is placed in a building inside the limits of a city that's a Village or more, one of each a city (proposals). Used within 3 m and on its floor (`GameServer::city_mission_terminal`), it offers that town terminal's work: a general terminal's lairs and camps near the town, a profession terminal's jobs, the same ones as at the town's until the window turns. A planet with no town terminal of its kind leaves it with nothing to offer. A city that falls below Village keeps them, but they offer nothing until it's a Village again. A city's Artisan Terminal is a Harvester Network terminal as well, as a town's is. Player-made quests stay on the City Quest Terminal. |
 | War Terminal (built 2026-12-25; Township, proposal) | Every battle queue, ground and space, as [Design](DESIGN.md) promises player cities. Decor, as the City Quest Terminal is: `decor_city_war_terminal` (`Terminal = war`, Galaxies' HQ terminal, as most towns' War Terminals stand over), made by an Architect from level 50 (proposal). It's placed in a building inside the limits of a city that's a Township or more, one a city (proposals), and queues as a town's War Terminal does (`GameServer::city_war_terminals`, within 3 m and on its floor). A city that falls below Township keeps it, but it doesn't queue until the city is a Township again. |
 
 ### Treasury and taxes
@@ -428,13 +428,12 @@ Galaxies (rank 3 and up; one at a time, with a cooldown to change; each raises w
 |---|---|---|
 | Improved Job Market | Missions pay 15% more | Missions from the city's terminals pay 15% more |
 | Sample Rich | 20% bigger samples | Manual extraction yields 20% more |
-| Farming Community | "Not implemented yet" | Harvesters and generators extract 10% more (ours) |
 | Manufacturing Center | 10% assembly bonus | Crafting at stations and factories uses 10% fewer materials |
 | Research Center | 15% experimentation bonus | Crafts roll grades with `grade` +0.1 |
 | Medical Center | Medical healing 10% stronger | Doctor heals 10% more |
 | Entertainment District | Entertainer healing 10% stronger | Entertainer heals and buffs 10% more |
 | Clone Lab | Clone insurance 20% cheaper | Cloned at the city's facility: open-world death penalty 8% instead of 10% |
-| Stronghold | Militia defense bonus | Waits for open-world Civil War battles over cities |
+| Stronghold | Militia defense bonus | A faction city's side has 50% more reinforcements (150, not 100) when other sides' cities come for its command posts ([City battles](CITY_BATTLES.md) Part 7). It took Farming Community's place (ours: Galaxies never had that working) on the Politician's 85 B perk, the user's choice of replacing one (2026-12-27); the 50% is a proposal. A sanctuary can't take it. |
 
 ### The Politician (proposal, approved 2026-12-06)
 
@@ -446,7 +445,7 @@ Non-combat; a licence at 1 (found a city, run for mayor, manage one); **no butto
 | 25 | Improved Job Market | Sample Rich |
 | 45 | Medical Center | Entertainment District |
 | 65 | Manufacturing Center | Research Center |
-| 85 | Clone Lab | Farming Community |
+| 85 | Clone Lab | Stronghold |
 
 **Experience** comes from running a city: citizens joining, civic structures placed, the city ranking up, each week in office, and taxes spent on civic maintenance.
 
@@ -813,7 +812,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - `city_page_test.gd`: the Village page's civic list and warning, and a cantina that isn't working.
   - **Left for later:**
     - A garage's vehicle terminal, calling and swapping speeders (waits for vehicles to wear).
-    - Mission terminals at a Village: they need mission terminals that come and go on a live server (the client's list is by index). (War Terminals came as decor, 2026-12-25: Civic structures.)
+    - (Mission terminals at a Village came as decor, 2026-12-27, as War Terminals did, 2026-12-25: Civic structures. Each offers its kind's nearest town terminal's work, so the client's list of town terminals stays as it is.)
     - Where each building's service point stands, to check in play (`civic_spot`).
 - **H8c done: treasury and taxes.**
   - **Rules** (`cities.ini`, all proposals to tune with `swbfo_balance`):
@@ -914,8 +913,8 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - **Manufacturing Center:** crafting at a station within the limits takes 10% fewer materials, and so does a factory there (its run is planned where it stands).
     - **Research Center:** those crafts roll their grades 0.1 better (the perks' `grade`).
     - **Clone Lab:** dying in the wild costs 8% of carried credits, not 10%, for anyone whose clone is kept at a cloning terminal within the limits.
-    - **Farming Community:** harvesters and generators within the limits extract 10% more (and say so).
-    - **Improved Job Market** stays `Needs = mechanic`: it waits for city mission terminals (H8b left them for later). **Stronghold** waits for the Civil War.
+    - **Farming Community:** harvesters and generators within the limits extracted 10% more (and said so). Replaced by Stronghold, 2026-12-27.
+    - **Improved Job Market** stays `Needs = mechanic`: city mission terminals came 2026-12-27, but a mission doesn't yet keep which city's terminal it came from, which its 15% needs. **Stronghold** waited for the Civil War (built 2026-12-27, with player city battles).
   - **Perks:** the other seven Politician specialization perks are no longer `Needs = mechanic`.
   - **Protocol** (still 107): `StructureRequest` `city_specialize` (38, `text` the id, "" none). `CityHall` gains the `specialization`, `specialize_in` (the cooldown left), `specialization_rank`, and the specializations (id, name, effect, upkeep, and whether the mayor knows the perk).
   - **Store:** `cities.specialization` and `specialized_at`, added where they aren't yet (a text column defaults to '').

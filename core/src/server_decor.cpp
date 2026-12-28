@@ -270,6 +270,27 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
             }
             if (out >= city_war_terminals_a_city) return answer(false, std::format("{} has its War Terminal already.", city->name));
         }
+        // A city's mission terminal (Civic structures): in a building within
+        // a Village's limits or more's, one of each kind in the city.
+        if (const std::string kind = city_mission_terminal_kind(def->decor_terminal); !kind.empty()) {
+            const City* city = city_at(s.placement.position);
+            if (city == nullptr) return answer(false, std::format("A {} goes in a building inside a player city.", def->display_name));
+            if (city->rank < city_mission_terminal_rank) {
+                return answer(false, std::format("{} must be a {} for its {}.", city->name,
+                                                 city_rules_->rank_name(city_mission_terminal_rank), def->display_name));
+            }
+            for (const PlacedStructure& other : structures_) {
+                const City* there = city_at(other.placement.position);
+                const auto d = decor_.find(other.id);
+                if (there == nullptr || there->id != city->id || d == decor_.end()) continue;
+                for (const StructureItem& i : d->second.items) {
+                    const ItemDef* placed_def = i.container == 0 ? config_.catalog->find(i.item.def_id) : nullptr;
+                    if (placed_def != nullptr && placed_def->decor_terminal == def->decor_terminal) {
+                        return answer(false, std::format("{} has its {} already.", city->name, def->display_name));
+                    }
+                }
+            }
+        }
         int cell = -1;
         if (std::string why = where(cell); !why.empty()) return answer(false, why);
         StructureItem piece;

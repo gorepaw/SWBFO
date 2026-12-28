@@ -185,6 +185,7 @@ var _scanner: MultiScanner3D
 var _settings: Settings
 var _world_root: Node3D
 const CITY_WAR_TERMINAL_REACH := 3.0  # m: core city_war_terminal_reach
+const CITY_MISSION_TERMINAL_REACH := 3.0  # m: core city_mission_terminal_reach
 var _recruiter_nodes: Array = []
 var _bare_recruiters: Array = []  # every War Terminal (drawn or not): a hologram stands over each
 var _recruiters_added := false
@@ -942,7 +943,10 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 	if _quest_screen != null and not mission_terminal.is_empty():
 		# Its missions: a general terminal's lairs and camps, a profession
 		# terminal's jobs (bounties, hunts, gigs, orders, faction orders).
-		client.use_mission_terminal(int(mission_terminal["index"]))
+		if int(mission_terminal.get("piece", 0)) != 0:  # (a player city's)
+			client.use_city_mission_terminal(int(mission_terminal["structure"]), int(mission_terminal["piece"]))
+		else:
+			client.use_mission_terminal(int(mission_terminal["index"]))
 		_await_offers(client, str(mission_terminal["name"]))
 		_offers_from_person = false
 		return true
@@ -2212,6 +2216,27 @@ func at_mission_terminal(client: Object) -> Dictionary:
 			if cost < best_cost:
 				best_cost = cost
 				best = t
+	# A player city's (decor, Terminal = mission or mission_<kind>: docs/
+	# HOUSING.md, Civic structures): the nearest town's terminal of its
+	# kind's work, from where it stands.
+	if client.has_method("get_decor"):
+		for s: Dictionary in ClientLists.of(client, &"get_decor"):
+			for piece: Dictionary in s["pieces"]:
+				var def := _item_def(str(piece["def_id"]))
+				var terminal := str(def.get("terminal", ""))
+				if terminal != "mission" and not terminal.begins_with("mission_"):
+					continue
+				var at: Vector3 = piece["position"]
+				if Vector2(position.x - at.x, position.z - at.z).length() > CITY_MISSION_TERMINAL_REACH \
+						or absf(position.y - at.y) > 2.5:
+					continue
+				var cost := _aim_cost(client, at)
+				if cost < best_cost:
+					best_cost = cost
+					best = {"name": str(def.get("name", "Mission Terminal")), "position": at,
+							"radius": CITY_MISSION_TERMINAL_REACH, "index": -1,
+							"kind": "general" if terminal == "mission" else terminal.substr(8),
+							"structure": int(s["structure"]), "piece": int(piece["id"])}
 	return best
 
 

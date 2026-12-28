@@ -488,6 +488,7 @@ public:
     // The comm messages heard since the last call: [{quest_id, from, text}].
     godot::Array take_comms();
     void use_mission_terminal(int64_t index);
+    void use_city_mission_terminal(int64_t structure, int64_t piece);
     void accept_quest(const godot::String& id);
     void abandon_quest(const godot::String& id);
     // The terrain bake (prefix) of the world the client is in now: a

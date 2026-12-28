@@ -196,6 +196,16 @@ void test_player_city_rules() {
               b.state().tickets[3] == 0);
         CHECK(!b.fighting(2) && !b.fighting(3) && b.fighting(0) && b.fighting(1));
         for (const CityPostState& p : b.state().posts) CHECK(p.owner == 1 && p.holder == 1 && p.charge == 1);
+    }
+    {
+        // A Stronghold's defenders: their own reinforcements (half again), the rest as set.
+        CityBattleSetup strong = setup;
+        strong.defender_tickets = 150;
+        CityBattle b{strong};
+        CHECK(b.state().tickets[1] == 150 && b.state().tickets[0] == 100 && b.state().tickets[2] == 0);
+    }
+    {
+        CityBattle b{setup};
         CHECK(b.can_spawn(1, 0) && !b.can_spawn(0, 0));
         b.step(1.0, {});
         CHECK(b.state().phase == CityPhase::live);

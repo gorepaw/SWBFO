@@ -2039,8 +2039,11 @@ void test_politics() {
 
     // H8f, specializations: the mayor's, of the perks she knows.
     CHECK(!ask(ann, A::city_specialize, hall, "research_center").ok);
-    r = ask(m, A::city_specialize, hall, "farming_community");
+    r = ask(m, A::city_specialize, hall, "manufacturing_center");
     CHECK(!r.ok && r.message.find("Learn") != std::string::npos);
+    // (Stronghold, the 85 B perk since 2026-12-27: only for a faction city.)
+    r = ask(m, A::city_specialize, hall, "stronghold");
+    CHECK(!r.ok && r.message.find("faction city") != std::string::npos);
     CHECK(!ask(m, A::city_specialize, hall, "nonsense").ok);
     h = hall_of(m);
     CHECK(h.specialization.empty() && h.specializations.size() == 7 && h.weekly_upkeep == 0 &&

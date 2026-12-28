@@ -219,7 +219,7 @@ The user's choices (2026-12-24 and 2026-12-25):
 - **The area:** the city's limits plus a quarter, at least 150 m. **proposal**
 - **Posts:** its command posts. **They start held by the defenders. proposal** The attackers have to take them.
 - **Staging points:** the defenders' at the city's middle (its hall, or the house it was declared at). Each attacker's at its compass point, 15 m inside the area's edge (side 0 at +x, then a quarter turn each). No route planning yet: a city on a cliff or by water may need it.
-- **Reinforcements: 100 a side. proposal** Bleed as a town battle's.
+- **Reinforcements: 100 a side. proposal** Bleed as a town battle's. A Stronghold city (its specialization, docs/HOUSING.md) defends with half again: 150 (**proposal**).
 - **Fighters:** players, as in town battles; the defenders' villagers (below); and one roster bot for each attacking side, which plays while a player is near, as town battles' bots do.
 - **Uncontested: proposal.** Live for 10 minutes with no attacker (player or bot) ever in the area, it ends: the defenders win by default. Bots only play while a player is near, so this means nobody came. It pays as a battle with no winner does (100). Such a battle is never abandoned for an empty area (Part 2): it waits out its 10 minutes. Once an attacker has come, it runs as any other.
 - **Won:** last side standing, as in town battles. Attackers still fight each other.

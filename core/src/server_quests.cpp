@@ -1151,9 +1151,33 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         break;
     }
     case net::QuestRequest::terminal: {
-        if (request.target >= mission_terminals_.size() || client.life != Life::alive) return;
-        const net::MissionTerminal& terminal = mission_terminals_[request.target];
-        if (flat_distance(terminal.position, client.state.position) > terminal.radius + 1.5) return;
+        if (client.life != Life::alive) return;
+        size_t index = request.target;
+        if (request.target == net::QuestRequest::city_terminal) {
+            // A player city's: the nearest town's terminal of its kind's work,
+            // used where it stands (docs/HOUSING.md, Civic structures).
+            uint64_t structure = 0, piece = 0;
+            if (std::sscanf(request.quest_id.c_str(), "%llu %llu", reinterpret_cast<unsigned long long*>(&structure),
+                            reinterpret_cast<unsigned long long*>(&piece)) != 2) {
+                return;
+            }
+            const CityMissionTerminal city = city_mission_terminal(structure, piece);
+            if (city.why == "That isn't here.") return;
+            if (flat_distance(city.position, client.state.position) > city_mission_terminal_reach + 1.5 ||
+                std::abs(city.position.y - client.state.position.y) > 3) {
+                return;
+            }
+            if (!city.why.empty()) {
+                notify(client.entity, city.why);
+                return;
+            }
+            index = city.mirror;
+        } else if (index >= mission_terminals_.size() ||
+                   flat_distance(mission_terminals_[index].position, client.state.position) >
+                       mission_terminals_[index].radius + 1.5) {
+            return;
+        }
+        const net::MissionTerminal& terminal = mission_terminals_[index];
         client.offers.clear();
         client.job_offers.clear();
         client.offer_note.clear();
@@ -1170,7 +1194,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             std::erase_if(client.job_windows,
                           [&](const Client::JobWindow& w) { return span <= 0 || w.window != window; });
             const auto kept = std::find_if(client.job_windows.begin(), client.job_windows.end(),
-                                           [&](const Client::JobWindow& w) { return w.terminal == request.target; });
+                                           [&](const Client::JobWindow& w) { return w.terminal == index; });
             if (kept != client.job_windows.end()) {
                 client.job_offers = kept->jobs;
                 for (const Job& j : client.job_offers) client.offers.push_back(j.quest.id);
@@ -1179,7 +1203,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
                                         : kept->note;
             } else {
                 offer_jobs(client, terminal);
-                if (span > 0) client.job_windows.push_back({request.target, window, client.job_offers, client.offer_note});
+                if (span > 0) client.job_windows.push_back({index, window, client.job_offers, client.offer_note});
             }
         }
         client.offer_source = terminal.name;

@@ -344,7 +344,7 @@ A licence at 1 (found a city, stand for mayor, manage one); no buttons. Its othe
 | 25 | **Improved Job Market** | **Sample Rich** |
 | 45 | **Medical Center** | **Entertainment District** |
 | 65 | **Manufacturing Center** | **Research Center** |
-| 85 | **Clone Lab** | **Farming Community** |
+| 85 | **Clone Lab** | **Stronghold** (replaced Farming Community, 2026-12-27) |
 
 ### Pilot
 

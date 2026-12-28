@@ -46,6 +46,12 @@ struct CitySpecialization {
 inline constexpr int city_war_terminal_rank = 3;
 inline constexpr int city_war_terminals_a_city = 1;
 inline constexpr double city_war_terminal_reach = 3.0;
+// A city's mission terminals (the same section): a general one and the
+// profession ones, decor, from a Village (proposal), one of each kind a
+// city (proposal). Each offers what the nearest town's terminal of its kind
+// on the planet does (the user's, 2026-12-27).
+inline constexpr int city_mission_terminal_rank = 2;
+inline constexpr double city_mission_terminal_reach = 3.0;  // m
 
 // game/structures/cities.ini. The defaults are its values, so a server
 // without the file still has cities.
@@ -104,8 +110,8 @@ struct CityRules {
         {"research_center", "Research Center", "pol_research_center", "Crafts roll their grades 0.1 better.", 1500, 0.1},
         {"clone_lab", "Clone Lab", "pol_clone_lab", "Clone kept here: wild deaths cost 8%, not 10%.",
          1500, 0.08},
-        {"farming_community", "Farming Community", "pol_farming_community",
-         "Harvesters and generators extract 10% more.", 1500, 0.1}};
+        {"stronghold", "Stronghold", "pol_stronghold",
+         "Its side has 50% more reinforcements defending its command posts.", 1500, 0.5}};
     // Settlements (docs/HOUSING.md, H11): a Politician declares one at a
     // house of theirs with this many of their houses within settlement_radius
     // of it (rank 0, below an Outpost: no hall, no treasury); a city hall

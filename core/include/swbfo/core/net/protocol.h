@@ -920,6 +920,10 @@ struct QuestRequest {
     Action action = talk;
     uint32_t target = 0;
     std::string quest_id;
+    // A terminal action at a player city's mission terminal (decor,
+    // docs/HOUSING.md, Civic structures): target this, quest_id
+    // "<structure id> <piece id>".
+    static constexpr uint32_t city_terminal = 0xFFFFFFFFu;
 };
 
 // Server -> client, repeated until acknowledged: the character's experience

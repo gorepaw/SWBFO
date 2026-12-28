@@ -279,6 +279,11 @@ struct DyeVariable {
 // AimSpeedMult; and CritChance, CritMult, Recoil (degrees), OnHit (a
 // [hit_effect]'s Id). Ammo takes the same (its OnHit goes to every gun
 // firing it).
+// A player city's mission terminal's kind from its decor Terminal
+// (docs/HOUSING.md, Civic structures): "mission" general, "mission_artisan"
+// artisan, and bounty, entertainer and scout; "" for any other Terminal.
+std::string city_mission_terminal_kind(std::string_view terminal);
+
 struct ItemDef {
     std::string id;
     std::string display_name;

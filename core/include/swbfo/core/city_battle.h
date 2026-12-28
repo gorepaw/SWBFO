@@ -61,6 +61,8 @@ struct CityBattleSetup {
     std::vector<CityVehicleSpawn> vehicle_spawns;  // Part 4
     std::vector<CityShipPlacement> ships;          // Part 6: a big town's
     double tickets = 150;          // reinforcements a side
+    // The defenders' own (a player city's: a Stronghold's more, Part 7); 0: `tickets`.
+    double defender_tickets = 0;
     double bleed = 1.0 / 30;       // a second, per post held fewer than the side holding the most
     double warning = 60;           // seconds from its announcement to its going live
     double results = 20;           // seconds the result shows before it's over

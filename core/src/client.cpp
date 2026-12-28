@@ -540,6 +540,13 @@ void GameClient::use_mission_terminal(int index) {
     }
 }
 
+void GameClient::use_city_mission_terminal(uint64_t structure, uint64_t piece) {
+    if (status_ == Status::connected && structure != 0 && piece != 0) {
+        link_.send(config_.server, net::encode(net::QuestRequest{net::QuestRequest::terminal, net::QuestRequest::city_terminal,
+                                                                 std::format("{} {}", structure, piece)}));
+    }
+}
+
 void GameClient::accept_quest(const std::string& id) {
     if (status_ == Status::connected && !id.empty() && id.size() <= 255) {
         link_.send(config_.server, net::encode(net::QuestRequest{net::QuestRequest::accept, 0, id}));

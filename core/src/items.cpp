@@ -15,6 +15,15 @@
 #include "swbfo/core/profession.h"
 
 namespace swbfo::core {
+
+std::string city_mission_terminal_kind(std::string_view terminal) {
+    if (terminal == "mission") return "general";
+    for (const char* kind : {"artisan", "bounty", "entertainer", "scout"}) {
+        if (terminal == std::string("mission_") + kind) return kind;
+    }
+    return {};
+}
+
 namespace {
 
 const std::array<WeaponArchetypeInfo, 19> archetype_table{{
@@ -1521,8 +1530,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             }
             def.decor_terminal = s.get("Terminal").value_or("");
             if (!def.decor_terminal.empty() && def.decor_terminal != "network" && def.decor_terminal != "vendor" &&
-                def.decor_terminal != "city_quests" && def.decor_terminal != "war") {
-                throw std::runtime_error(where + " (" + def.id + "): Terminal is network, vendor, city_quests or war");
+                def.decor_terminal != "city_quests" && def.decor_terminal != "war" &&
+                city_mission_terminal_kind(def.decor_terminal).empty()) {
+                throw std::runtime_error(where + " (" + def.id + "): Terminal is network, vendor, city_quests, war, "
+                                         "mission or mission_<artisan|bounty|entertainer|scout>");
             }
         }
         // A token quartermaster's ware (docs/DUNGEONS.md, E5): its tokens,

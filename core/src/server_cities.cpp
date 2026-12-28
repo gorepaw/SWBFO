@@ -137,6 +137,9 @@ std::vector<GameServer::PlayerCityBattleSite> GameServer::player_city_battle_sit
         site.side = side;
         site.center = city.center;
         site.radius = city_rules_->radius(city.rank);
+        if (city.specialization == "stronghold" && city.rank >= city_rules_->specialization_rank) {
+            if (const CitySpecialization* spec = city_rules_->specialization("stronghold")) site.stronghold = spec->value;
+        }
         for (const PlacedStructure* s : civic_buildings(city)) {
             if (config_.structures->types()[size_t(s->type)].function != "command_post") continue;
             if (s->state != StructureState::standing || !civic_problem(*s).empty()) continue;  // (building, or over its limit)
@@ -166,6 +169,48 @@ std::vector<net::Recruiter> GameServer::city_war_terminals() const {
             r.kind = net::Recruiter::both;
             out.push_back(std::move(r));
         }
+    }
+    return out;
+}
+
+GameServer::CityMissionTerminal GameServer::city_mission_terminal(uint64_t structure, uint64_t piece) const {
+    CityMissionTerminal out;
+    const auto s = std::find_if(structures_.begin(), structures_.end(),
+                                [&](const PlacedStructure& p) { return p.id == structure; });
+    const auto d = s == structures_.end() ? decor_.end() : decor_.find(structure);
+    const StructureItem* found = nullptr;
+    const ItemDef* def = nullptr;
+    if (d != decor_.end() && config_.catalog != nullptr) {
+        for (const StructureItem& i : d->second.items) {
+            const ItemDef* idef = i.id == piece && i.container == 0 ? config_.catalog->find(i.item.def_id) : nullptr;
+            if (idef != nullptr && !city_mission_terminal_kind(idef->decor_terminal).empty()) found = &i, def = idef;
+        }
+    }
+    if (found == nullptr) {
+        out.why = "That isn't here.";
+        return out;
+    }
+    out.position = place_point(s->placement, found->position);
+    out.name = def->display_name;
+    out.kind = city_mission_terminal_kind(def->decor_terminal);
+    const City* city = city_rules_ ? city_at(s->placement.position) : nullptr;
+    if (city == nullptr || city->deadline != 0) {
+        out.why = std::format("This {} stands in no city.", out.name);
+    } else if (city->rank < city_mission_terminal_rank) {
+        out.why = std::format("{} must be a {} for its {} to work.", city->name,
+                              city_rules_->rank_name(city_mission_terminal_rank), out.name);
+    } else {
+        double nearest = 1e300;
+        bool any = false;
+        for (size_t i = 0; i < mission_terminals_.size(); ++i) {
+            const net::MissionTerminal& t = mission_terminals_[i];
+            const std::string kind = t.kind.empty() ? std::string("general") : t.kind;
+            if (kind != out.kind) continue;
+            if (const double dd = std::hypot(t.position.x - out.position.x, t.position.z - out.position.z); dd < nearest) {
+                nearest = dd, out.mirror = i, any = true;
+            }
+        }
+        if (!any) out.why = std::format("No town on this planet has a {} for it to offer the work of.", out.name);
     }
     return out;
 }
@@ -1533,6 +1578,9 @@ std::string GameServer::city_politics_request(Client& client, const PlacedStruct
         }
         const CitySpecialization* spec = rules.specialization(who);
         if (spec == nullptr) return "No such specialization.";
+        if (spec->id == "stronghold" && pvp_side_of(city->faction) < 0) {
+            return std::format("Only a faction city is fought over: {} can't be a Stronghold.", city->name);
+        }
         if (city->deadline != 0 || city->rank < rules.specialization_rank) {
             return std::format("{} must be a {} to take a specialization.", city->name,
                                rules.rank_name(rules.specialization_rank));

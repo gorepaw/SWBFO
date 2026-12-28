@@ -1019,6 +1019,18 @@ public:
     // a Township or more, as a town's War Terminal (every queue, ground and
     // space), named for its city.
     std::vector<net::Recruiter> city_war_terminals() const;
+    // A player city's mission terminal (decor whose Terminal is mission or
+    // mission_<kind>, its city a Village or more): where it stands, and the
+    // index in mission_terminals_ of the nearest town's terminal of its kind,
+    // whose work it offers (docs/HOUSING.md, Civic structures). Or why not.
+    struct CityMissionTerminal {
+        Vec3 position;
+        std::string name;   // its item's ("Mission Terminal")
+        std::string kind;   // general, artisan, ...
+        size_t mirror = 0;  // the town's, in mission_terminals_
+        std::string why;    // "": usable
+    };
+    CityMissionTerminal city_mission_terminal(uint64_t structure, uint64_t piece) const;
     // H8f: the specialization `id` where it works at `at` (the city there
     // has it, at its specialization rank); null where it doesn't.
     const CitySpecialization* specialization_at(Vec3 at, std::string_view id) const;
@@ -1184,6 +1196,7 @@ public:
         Vec3 center;
         double radius = 0;
         std::vector<std::pair<Vec3, double>> posts;
+        double stronghold = 0;  // a Stronghold's reinforcements more (0.5: half again; 0: none)
     };
     std::vector<PlayerCityBattleSite> player_city_battle_sites() const;
     const CityBattle* city_battle() const { return city_battle_ ? &*city_battle_ : nullptr; }

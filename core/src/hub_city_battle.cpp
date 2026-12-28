@@ -399,6 +399,7 @@ std::string Hub::start_player_city_battle(const std::string& wanted) {
     setup.center = Vec3{site.center.x, world_.terrain().height_at(site.center.x, site.center.z), site.center.z};
     setup.area_radius = player_city_area_radius(site.radius);
     setup.tickets = player_city_tickets;
+    setup.defender_tickets = player_city_tickets * (1 + site.stronghold);  // (a Stronghold's more)
     setup.uncontested_after = player_city_uncontested_after;
     // Its posts, where its command posts stand, named from the city and the
     // compass (a second one the same way: numbered).

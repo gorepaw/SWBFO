@@ -100,7 +100,7 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 				{"id": "manufacturing_center", "name": "Manufacturing Center", "effect": "Crafting at stations and factories takes 10% fewer materials.", "upkeep": 1500, "known": false},
 				{"id": "research_center", "name": "Research Center", "effect": "Crafts roll their grades 0.1 better.", "upkeep": 1500, "known": true},
 				{"id": "clone_lab", "name": "Clone Lab", "effect": "Clone kept here: wild deaths cost 8%, not 10%.", "upkeep": 1500, "known": true},
-				{"id": "farming_community", "name": "Farming Community", "effect": "Harvesters and generators extract 10% more.", "upkeep": 1500, "known": false}],
+				{"id": "stronghold", "name": "Stronghold", "effect": "Its side has 50% more reinforcements defending its command posts.", "upkeep": 1500, "known": false}],
 			"ledger": _ledger() if mayor else []}
 
 

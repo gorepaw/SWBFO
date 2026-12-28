@@ -24,6 +24,9 @@ CityBattle::CityBattle(CityBattleSetup setup) : setup_(std::move(setup)) {
     state_.area_radius = float(setup_.area_radius);
     state_.time_left = float(setup_.warning);
     state_.tickets.fill(float(setup_.tickets));
+    if (setup_.defender >= 0 && setup_.defender < city_battle_sides && setup_.defender_tickets > 0) {
+        state_.tickets[size_t(setup_.defender)] = float(setup_.defender_tickets);
+    }
     // (A side not taking part has none: it never fights, Part 7.)
     for (int s = 0; s < city_battle_sides; ++s) {
         if (!setup_.taking_part[size_t(s)]) state_.tickets[size_t(s)] = 0;

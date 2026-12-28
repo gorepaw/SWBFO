@@ -713,6 +713,179 @@ void test_war_terminal() {
     CHECK(!queued.empty() && queued.back().first == 0 && queued.back().second == net::Recruiter::both);
 }
 
+// A player city's mission terminals (docs/HOUSING.md, Civic structures):
+// decor, a general one and each profession's, in a building of a Village or
+// more, one of each kind a city; each offers what the nearest town's
+// terminal of its kind does, used where it stands.
+void test_mission_terminals() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini") || !std::filesystem::exists("game/professions/professions.ini")) {
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    for (const char* id : {"decor_city_mission_terminal", "decor_city_mission_terminal_artisan", "decor_city_mission_terminal_bounty",
+                           "decor_city_mission_terminal_entertainer", "decor_city_mission_terminal_scout"}) {
+        const ItemDef* def = catalog.find(id);
+        CHECK(def != nullptr && def->kind == ItemKind::decor && !city_mission_terminal_kind(def->decor_terminal).empty());
+        if (def == nullptr) return;
+    }
+    CHECK(city_mission_terminal_kind("mission") == "general" && city_mission_terminal_kind("mission_scout") == "scout" &&
+          city_mission_terminal_kind("war").empty() && city_mission_terminal_kind("mission_").empty());
+    ProfessionBook professions;
+    professions.load("game/professions/professions.ini");
+    StructureType house;
+    house.id = "house_generic_small_1";
+    house.name = "Small House";
+    house.kind = StructureKind::house;
+    house.template_name = "t.iff";
+    house.exported = true;
+    house.building = true;
+    house.min_x = -5, house.max_x = 5, house.min_z = -5, house.max_z = 5;
+    house.clear_radius = 8;
+    house.lots = 2;
+    house.build_seconds = 10;
+    house.decor_limit = 10;
+    StructureType::Room foyer{1, "foyer", {}};
+    foyer.floor.push_back({Vec3{-4, 0, -4}, Vec3{4, 0, -4}, Vec3{4, 0, 4}});
+    foyer.floor.push_back({Vec3{-4, 0, -4}, Vec3{4, 0, 4}, Vec3{-4, 0, 4}});
+    house.rooms = {foyer};
+    auto book = std::make_shared<StructureBook>();
+    book->add(house);
+    const Heightfield ground = flat(5), a_ground = flat(5);
+    const World world(ground), a_world(a_ground);
+    const int64_t start = 1'800'000'000;
+    MemoryCharacterStore store;
+    const CharacterRecord ann = store.create("Ann", {-128, 5, 100}, 0);
+    // Two cities, each a house Ann owns at its middle: an Outpost, and far
+    // off a Village.
+    const auto city_at = [&](const char* name, Vec3 at, int rank) {
+        PlacedStructure placed;
+        placed.owner = ann.id;
+        placed.owner_name = "Ann";
+        placed.pool = 1e6;
+        placed.placement.position = at;
+        const uint64_t id = store.structures()->create_structure({"Tatooine", "house_generic_small_1", placed}).placed.id;
+        City c;
+        c.planet = "Tatooine";
+        c.name = name;
+        c.hall = id;
+        c.center = at;
+        c.mayor = ann.id;
+        c.mayor_name = "Ann";
+        c.rank = rank;
+        c.deadline = 0;
+        c.ranked_at = start;  // (no week's recount in the test)
+        c.faction = "empire";
+        store.structures()->create_city(c);
+        return id;
+    };
+    const uint64_t outpost = city_at("Dune Rest", {-128, 5, 100}, 1);
+    const uint64_t village = city_at("Kessel Rest", {-220, 5, 230}, 2);
+
+    int64_t clock = start;
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link(hub, {1, 1});
+    net::LoopbackLink a_link(hub, {2, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.planet = "Tatooine";
+    config.spawn = {-128, 5, 100};
+    config.pvp_enabled = false;
+    GameServer server(server_link, world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_structure_book(book);
+    // The towns' terminals: two artisan ones (the nearer is Kessel Rest's
+    // mirror), a general one, and no scout one on the planet.
+    QuestBook quests;
+    quests.set_planet("Tatooine");
+    server.set_quests(&quests, {},
+                      {{"Far Artisan Terminal", {-20, 5, 20}, 3, "artisan"},
+                       {"Near Artisan Terminal", {-200, 5, 180}, 3, "artisan"},
+                       {"Town Mission Terminal", {-100, 5, 60}, 3, "general"}});
+    CHECK(server.cities().size() == 2);
+    GameClient a(a_link, a_world, ClientConfig{.server = {1, 1}, .name = "Ann", .structures = book});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            a.update(now);
+            server.update(now);
+        }
+    };
+    const auto items_of = [&](const std::string& def) {
+        std::vector<uint64_t> out;
+        for (const ItemInstance& i : a.items()) {
+            if (i.def_id == def) out.push_back(i.id);
+        }
+        return out;
+    };
+    const auto move_to = [&](Vec3 at) {
+        MoveState st = *server.state_of(a.entity_id());
+        st.position = {at.x, 5, at.z};
+        server.set_state(a.entity_id(), st);
+        run(0.5);
+    };
+    const auto edit = [&](uint64_t house_id, uint64_t what, Vec3 at) {
+        (void)a.take_decor_reply();
+        const uint16_t serial = a.decor_edit({0, house_id, net::DecorEdit::place, what, at, 0, 0, 0});
+        std::optional<net::DecorReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = a.take_decor_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::DecorReply{});
+    };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected);
+    for (const char* id : {"decor_city_mission_terminal_artisan", "decor_city_mission_terminal_artisan",
+                           "decor_city_mission_terminal_scout", "decor_city_mission_terminal"}) {
+        a.send_chat(std::string("/decor ") + id);
+    }
+    run(1.0);
+    CHECK(items_of("decor_city_mission_terminal_artisan").size() == 2);
+    if (items_of("decor_city_mission_terminal_artisan").size() != 2) return;
+
+    // An Outpost: refused.
+    move_to({-128, 5, 100});
+    net::DecorReply r = edit(outpost, items_of("decor_city_mission_terminal_artisan")[0], {2, 0, 2});
+    CHECK(!r.ok && r.message == "Dune Rest must be a Village for its Artisan Terminal.");
+    // A Village: one of each kind (a second artisan refused, a scout beside it fine).
+    move_to({-220, 5, 230});
+    r = edit(village, items_of("decor_city_mission_terminal_artisan")[0], {2, 0, 2});
+    CHECK(r.ok);
+    const uint64_t artisan_piece = r.piece;
+    r = edit(village, items_of("decor_city_mission_terminal_artisan")[0], {-2, 0, 2});
+    CHECK(!r.ok && r.message == "Kessel Rest has its Artisan Terminal already.");
+    r = edit(village, items_of("decor_city_mission_terminal_scout")[0], {-2, 0, 2});
+    CHECK(r.ok);
+    const uint64_t scout_piece = r.piece;
+    r = edit(village, items_of("decor_city_mission_terminal")[0], {2, 0, -2});
+    CHECK(r.ok);
+    const uint64_t general_piece = r.piece;
+
+    // Its artisan terminal: the nearest town's artisan terminal's work.
+    const GameServer::CityMissionTerminal artisan = server.city_mission_terminal(village, artisan_piece);
+    CHECK(artisan.why.empty() && artisan.kind == "artisan" && artisan.mirror == 1 && artisan.name == "Artisan Terminal");
+    CHECK(std::hypot(artisan.position.x + 218, artisan.position.z - 232) < 0.01);
+    CHECK(server.city_mission_terminal(village, general_piece).mirror == 2);
+    // No scout terminal in any town: it says so.
+    CHECK(server.city_mission_terminal(village, scout_piece).why.find("No town on this planet") == 0);
+    CHECK(server.city_mission_terminal(village, 999999).why == "That isn't here.");
+    // Used where it stands: offered as at the Near Artisan Terminal.
+    const uint16_t serial = a.quests().offer_serial;
+    move_to({-219, 5, 232});
+    a.use_city_mission_terminal(village, artisan_piece);
+    run(0.5);
+    CHECK(a.quests().offer_serial != serial && a.quests().offer_source == "Near Artisan Terminal");
+    // Not from across the room.
+    const uint16_t after = a.quests().offer_serial;
+    move_to({-224, 5, 232});
+    a.use_city_mission_terminal(village, artisan_piece);
+    run(0.5);
+    CHECK(a.quests().offer_serial == after);
+}
+
 } // namespace
 
 int main() {
@@ -721,5 +894,6 @@ int main() {
     test_wire();
     test_session();
     test_war_terminal();
+    test_mission_terminals();
     return swbfo::test::finish("city_quest_test");
 }
