@@ -69,6 +69,12 @@
 // there can swim (see audit_swim); --water-cost <c> and --most <n> route
 // with water that dear and searches that big instead.
 //
+// --caves checks, instead, every building whose rooms lie under the terrain
+// (a cave, a bunker, a cellar): its ways in walked into from the open ground,
+// its rooms walked to, no terrain standing in them, shots between them and
+// the ground round them stopped by the rock, and what the hub places in it
+// on its rooms' floors, not in its rock (see audit_caves).
+//
 // --kills checks, instead (no terrain needed), that clearing where each
 // quest step sends players is enough, never a wait on respawns: what the
 // hub's fitting grows (QuestBook::fit_spawns) and what it can't fix (see
@@ -80,13 +86,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <numbers>
@@ -115,7 +124,7 @@ int usage() {
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
                  "                       [--fit-race <quest id>] [--tops <x0> <z0> <x1> <z1>]\n"
-                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports]\n"
+                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves]\n"
                  "                       [--swim [--water-cost <c>] [--most <n>]]\n";
     return 2;
 }
@@ -647,6 +656,713 @@ int audit_swim(const core::World& world, const core::HubConfig& hub, const std::
     return problems;
 }
 
+// --caves: the places where a building's rooms lie under the terrain (a
+// cave, a bunker, a cellar: the Legacy's sites and Galaxies' own), each
+// checked the way a player meets it (a player's report, 2026-12-28, the sand
+// splitters' cave: "alot of basements-caves and other dungeon type areas are
+// broken ... im getting shot through the walls of the cave when i cant see
+// enemys and i suspect i am unable to enter it due to theyre being a floor
+// that shouldnt be there"). A building counts if one of its rooms' floors is
+// cave_depth or more under the terrain. Reported:
+//   ENTRANCE BLOCKED: no way on foot from the open ground 12 m out of one of
+//     its ways in (a cell 0 portal) to just inside it (the terrain over its
+//     mouth, a floor across it);
+//   NO WAY OUT: a way in players drop into but can't climb back out of (the
+//     sand splitters' cave's mouth: a 2 m drop off the hill in front of it);
+//   ROOM NOT WALKED TO: a room no way reaches from its ways in (nor from
+//     the rooms that are);
+//   TERRAIN IN ROOM: the terrain, not taken away, standing 0.3 to 2.2 m over
+//     a room's floor (a false floor, a ceiling at head height);
+//   SHOT THROUGH ROCK: a shot between a room deep under the terrain and
+//     someone on the ground 30 m round it, either way, that nothing stops
+//     though it passes through none of the building's ways in;
+//   IN ITS ROCK: a quest object, a quest's place, a camp, lair or boss fight
+//     standing where the hub puts it (its Height's floor, else the terrain's)
+//     under the building's outside or its rooms' floors but on none of its
+//     rooms' floors: inside its rock or its mound, where nobody gets to it and
+//     whoever stands there shoots out through what's drawn (the sand
+//     splitters' ledger, bell and camps stood on the hill over the cave's
+//     first tunnel, inside the mound round its mouth); for a camp or lair
+//     with no Height, also half or more of 8 spots round it its members may
+//     stand on (a place to go to: all of them, and its middle);
+//   SPOT NOT WALKED TO: one in a room that no way from its ways in reaches.
+
+constexpr double cave_depth = 3.0;  // m of terrain over a room's floor
+// Surfaces a search between its ways in, rooms and spots looks at: a big
+// cave's floors are some 60000 half-meter cells.
+constexpr size_t cave_search_most = 250'000;
+// The highest sill a player jumps up onto (MoveParams' jump reaches 1.78 m).
+constexpr double sill_jump = 1.5;  // m
+
+// A tiny JSON reader, for a building's sidecar (its cells and portals).
+struct Json {
+    enum class Kind { null, boolean, number, string, array, object } kind = Kind::null;
+    double number = 0;
+    std::string text;
+    std::vector<Json> items;
+    std::vector<std::pair<std::string, Json>> fields;
+    const Json* get(std::string_view key) const {
+        for (const auto& [k, v] : fields) {
+            if (k == key) return &v;
+        }
+        return nullptr;
+    }
+};
+
+class JsonReader {
+public:
+    explicit JsonReader(const std::string& text) : s_(text) {}
+    Json read() {
+        Json out = value();
+        space();
+        if (at_ != s_.size()) throw std::runtime_error("trailing text in JSON");
+        return out;
+    }
+
+private:
+    void space() {
+        while (at_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[at_]))) ++at_;
+    }
+    char peek() {
+        space();
+        if (at_ >= s_.size()) throw std::runtime_error("JSON ends early");
+        return s_[at_];
+    }
+    void expect(char c) {
+        if (peek() != c) throw std::runtime_error(std::format("JSON: expected '{}' at {}", c, at_));
+        ++at_;
+    }
+    std::string string_value() {
+        expect('"');
+        std::string out;
+        while (at_ < s_.size() && s_[at_] != '"') {
+            if (s_[at_] == '\\' && at_ + 1 < s_.size()) {
+                ++at_;
+                const char e = s_[at_];
+                out += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+                if (e == 'u') at_ += 4;  // (none in a sidecar that matters)
+            } else {
+                out += s_[at_];
+            }
+            ++at_;
+        }
+        expect('"');
+        return out;
+    }
+    Json value() {
+        Json v;
+        const char c = peek();
+        if (c == '{') {
+            v.kind = Json::Kind::object;
+            ++at_;
+            if (peek() == '}') return ++at_, v;
+            for (;;) {
+                std::string key = string_value();
+                expect(':');
+                v.fields.emplace_back(std::move(key), value());
+                if (peek() == ',') {
+                    ++at_;
+                    continue;
+                }
+                expect('}');
+                return v;
+            }
+        }
+        if (c == '[') {
+            v.kind = Json::Kind::array;
+            ++at_;
+            if (peek() == ']') return ++at_, v;
+            for (;;) {
+                v.items.push_back(value());
+                if (peek() == ',') {
+                    ++at_;
+                    continue;
+                }
+                expect(']');
+                return v;
+            }
+        }
+        if (c == '"') {
+            v.kind = Json::Kind::string;
+            v.text = string_value();
+            return v;
+        }
+        for (const char* word : {"true", "false", "null"}) {
+            if (s_.compare(at_, std::strlen(word), word) == 0) {
+                at_ += std::strlen(word);
+                v.kind = word[0] == 'n' ? Json::Kind::null : Json::Kind::boolean;
+                v.number = word[0] == 't';
+                return v;
+            }
+        }
+        char* end = nullptr;
+        v.kind = Json::Kind::number;
+        v.number = std::strtod(s_.c_str() + at_, &end);
+        if (end == s_.c_str() + at_) throw std::runtime_error(std::format("JSON: bad value at {}", at_));
+        at_ = size_t(end - s_.c_str());
+        return v;
+    }
+
+    const std::string& s_;
+    size_t at_ = 0;
+};
+
+// A building model's rooms and ways in, in its own space (game frame).
+struct CaveModel {
+    bool read = false;
+    std::vector<core::BuildingCollision::Floor> floors;  // every cell's, with its cell
+    struct Entrance {
+        std::vector<core::Vec3> polygon;
+        int cell = 0;  // the room it leads into
+    };
+    std::vector<Entrance> entrances;  // cell 0's portals
+    std::vector<std::string> cell_names;
+};
+
+CaveModel read_cave_model(const std::filesystem::path& gltf) {
+    CaveModel model;
+    std::filesystem::path collision = gltf, sidecar = gltf;
+    collision.replace_extension(".collision");
+    sidecar.replace_extension(".json");
+    if (!std::filesystem::exists(collision) || !std::filesystem::exists(sidecar)) return model;
+    try {
+        model.floors = core::load_building_collision(collision).floors;
+        std::ifstream in(sidecar);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const Json doc = JsonReader(text).read();
+        const Json* cells = doc.get("cells");
+        const Json* portals = doc.get("portals");
+        if (cells == nullptr || portals == nullptr) return model;
+        for (const Json& cell : cells->items) {
+            const Json* name = cell.get("name");
+            model.cell_names.push_back(name != nullptr ? name->text : std::string());
+        }
+        if (!cells->items.empty()) {
+            if (const Json* links = cells->items[0].get("portals")) {
+                for (const Json& link : links->items) {
+                    const Json* index = link.get("portal");
+                    const Json* target = link.get("target_cell");
+                    if (index == nullptr || target == nullptr) continue;
+                    const size_t p = size_t(index->number);
+                    if (p >= portals->items.size()) continue;
+                    CaveModel::Entrance e;
+                    e.cell = int(target->number);
+                    for (const Json& v : portals->items[p].items) {
+                        if (v.items.size() == 3) e.polygon.push_back({v.items[0].number, v.items[1].number, v.items[2].number});
+                    }
+                    if (e.polygon.size() >= 3) model.entrances.push_back(std::move(e));
+                }
+            }
+        }
+        model.read = true;
+    } catch (const std::exception& error) {
+        std::cout << std::format("  ({}: {})\n", gltf.filename().string(), error.what());
+    }
+    return model;
+}
+
+core::Vec3 vcross(const core::Vec3& a, const core::Vec3& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+double triangle_area(const core::Vec3& a, const core::Vec3& b, const core::Vec3& c) {
+    return vcross(b - a, c - a).length() / 2;
+}
+
+// The height of triangle t's plane over (x, z), if (x, z) is in it.
+std::optional<double> height_in(const core::Vec3& a, const core::Vec3& b, const core::Vec3& c, double x, double z) {
+    const double d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+    if (std::abs(d) < 1e-12) return std::nullopt;
+    const double wa = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
+    const double wb = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+    const double wc = 1 - wa - wb;
+    constexpr double e = -1e-6;
+    if (wa < e || wb < e || wc < e) return std::nullopt;
+    return wa * a.y + wb * b.y + wc * c.y;
+}
+
+// Whether the segment a..b passes through the (convex, planar) polygon.
+bool segment_through(const core::Vec3& a, const core::Vec3& b, const std::vector<core::Vec3>& polygon) {
+    for (size_t i = 1; i + 1 < polygon.size(); ++i) {
+        const core::Vec3 &p = polygon[0], &q = polygon[i], &r = polygon[i + 1];
+        const core::Vec3 d = b - a, e1 = q - p, e2 = r - p;
+        const core::Vec3 h = vcross(d, e2);
+        const double det = e1.dot(h);
+        if (std::abs(det) < 1e-12) continue;
+        const core::Vec3 s = a - p;
+        const double u = s.dot(h) / det;
+        const core::Vec3 qq = vcross(s, e1);
+        const double v = d.dot(qq) / det;
+        const double t = e2.dot(qq) / det;
+        // (A little past its edges: a shot along a mouth's rim.)
+        if (u >= -0.05 && v >= -0.05 && u + v <= 1.1 && t >= 0 && t <= 1) return true;
+    }
+    return false;
+}
+
+struct CaveSpot {
+    std::string what;
+    core::Vec3 at;  // game x z; y its Height, if it has one
+    bool has_height = false;
+    double spread = 0;  // a camp's or lair's radius (its members' spots round it), with no Height
+    double reach = 0;   // a go_to's radius: anywhere in it will do
+};
+
+int audit_caves(const core::World& world, const core::HubConfig& hub, const std::filesystem::path& bake,
+                const core::NavGrid& grid, const std::string& slug) {
+    int problems = 0;
+    // What the hub places out in the country: its quests' objects and places
+    // on this planet, its camps, lairs and boss fights.
+    std::vector<CaveSpot> spots;
+    for (const core::QuestDef& def : hub.quests.quests()) {
+        for (size_t s = 0; s < def.steps.size(); ++s) {
+            const core::QuestStep& step = def.steps[s];
+            const std::string& on = step.planet.empty() ? def.planet : step.planet;
+            if (!on.empty() && on != slug) continue;
+            if (!core::QuestBook::instance_of(def, int(s)).empty()) continue;
+            const std::string where = std::format("{} step {}", def.id, s + 1);
+            if (step.kind == core::QuestStepKind::use) {
+                for (size_t i = 0; i < step.spots.size(); ++i) {
+                    spots.push_back({std::format("{} ({})", where, core::QuestBook::object_name(step, int(i))),
+                                     step.spots[i], step.spot_heights, 0});
+                }
+            } else if (step.kind == core::QuestStepKind::go_to && step.where) {
+                spots.push_back({where + " (go to)", *step.where, false, 0, step.radius});
+            }
+        }
+    }
+    if (hub.spawns) {
+        for (const core::CampSpawn& camp : hub.spawns->camps) {
+            spots.push_back({"camp " + camp.name, {camp.position.x, camp.height.value_or(0.0), camp.position.z},
+                             camp.height.has_value(), camp.height ? 0.0 : camp.radius});
+        }
+        for (const core::LairSpawn& lair : hub.spawns->lairs) {
+            spots.push_back({"lair of " + lair.type_id, {lair.position.x, lair.height.value_or(0.0), lair.position.z},
+                             lair.height.has_value(), lair.height ? 0.0 : lair.radius});
+        }
+        for (const core::EncounterConfig& e : hub.spawns->encounters) {
+            spots.push_back({"encounter " + e.name, e.center, e.has_height, 0});
+        }
+    }
+
+    const std::filesystem::path objects = bake.string() + ".objects.json";
+    std::ifstream listed(objects);
+    if (!listed) {
+        std::cout << std::format("  no {}\n", objects.filename().string());
+        return 0;
+    }
+    std::map<std::string, CaveModel> models;
+    int buildings = 0, rooms_checked = 0, spots_checked = 0;
+    int blocked = 0, trapped = 0, unwalked = 0, terrain_in = 0, leaks = 0, in_rock = 0, spots_unwalked = 0;
+    for (std::string line; std::getline(listed, line);) {
+        if (line.find("\"building\": true") == std::string::npos) continue;
+        const auto text_of = [&](const char* key) {
+            const std::string tag = std::format("\"{}\": \"", key);
+            const size_t at = line.find(tag);
+            if (at == std::string::npos) return std::string();
+            const size_t from = at + tag.size();
+            return line.substr(from, line.find('"', from) - from);
+        };
+        const auto numbers_of = [&](const char* key, size_t n) {
+            std::vector<double> out;
+            const std::string tag = std::format("\"{}\": [", key);
+            const size_t at = line.find(tag);
+            if (at == std::string::npos) return out;
+            const char* p = line.c_str() + at + tag.size();
+            for (size_t i = 0; i < n; ++i) {
+                while (*p == ' ' || *p == ',') ++p;
+                char* end = nullptr;
+                const double v = std::strtod(p, &end);
+                if (end == p) return std::vector<double>{};
+                out.push_back(v);
+                p = end;
+            }
+            return out;
+        };
+        const std::string model_path = text_of("model"), template_name = text_of("template");
+        const std::vector<double> position = numbers_of("position", 3);
+        std::vector<double> basis = numbers_of("basis", 9);
+        if (model_path.empty() || position.size() != 3) continue;
+        if (basis.size() != 9) basis = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        auto found = models.find(model_path);
+        if (found == models.end()) {
+            found = models.emplace(model_path, read_cave_model(bake.parent_path() / model_path)).first;
+        }
+        const CaveModel& model = found->second;
+        if (!model.read) continue;
+        const core::Vec3 origin{position[0], position[1], position[2]};
+        const auto place = [&](const core::Vec3& v) {
+            return origin + core::Vec3{basis[0] * v.x + basis[1] * v.y + basis[2] * v.z,
+                                       basis[3] * v.x + basis[4] * v.y + basis[5] * v.z,
+                                       basis[6] * v.x + basis[7] * v.y + basis[8] * v.z};
+        };
+        // Its floors in game space, by cell; its rooms' (cell > 0) bounds.
+        struct Tri {
+            core::Vec3 a, b, c;
+            int cell;
+        };
+        std::vector<Tri> tris;
+        double lo_x = 1e30, hi_x = -1e30, lo_z = 1e30, hi_z = -1e30;
+        int cells = 0;
+        for (const core::BuildingCollision::Floor& f : model.floors) {
+            tris.push_back({place(f.a), place(f.b), place(f.c), f.cell});
+            cells = std::max(cells, f.cell + 1);
+            for (const core::Vec3& v : {tris.back().a, tris.back().b, tris.back().c}) {
+                lo_x = std::min(lo_x, v.x), hi_x = std::max(hi_x, v.x);
+                lo_z = std::min(lo_z, v.z), hi_z = std::max(hi_z, v.z);
+            }
+        }
+        // Each room: its floor's area and a spot on its biggest triangle;
+        // the deepest under the terrain says whether it's a cave's.
+        struct Room {
+            double area = 0, best = 0;
+            core::Vec3 at;
+            bool reached = false;
+            // Spots on its three biggest floor triangles: tried in turn (one
+            // may be against a wall, under a counter).
+            std::vector<std::pair<double, core::Vec3>> spots;
+            // A lift's (an elevator cell's): a spot on each floor it stops
+            // at, all reached once one is (ridden, as players do).
+            std::vector<core::Vec3> levels;
+        };
+        std::vector<Room> rooms(size_t(std::max(cells, 1)));
+        for (const Tri& t : tris) {
+            if (t.cell <= 0) continue;
+            const double area = triangle_area(t.a, t.b, t.c);
+            Room& r = rooms[size_t(t.cell)];
+            r.area += area;
+            if (area > r.best) {
+                r.best = area;
+                r.at = (t.a + t.b + t.c) * (1.0 / 3);
+            }
+            r.spots.push_back({area, (t.a + t.b + t.c) * (1.0 / 3)});
+        }
+        for (Room& r : rooms) {
+            std::sort(r.spots.begin(), r.spots.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            if (r.spots.size() > 3) r.spots.resize(3);
+        }
+        for (size_t c = 1; c < rooms.size(); ++c) {
+            if (c >= model.cell_names.size() || !model.cell_names[c].starts_with("elevator")) continue;
+            std::vector<std::pair<double, core::Vec3>> best;  // (area, spot) a level
+            for (const Tri& t : tris) {
+                if (t.cell != int(c)) continue;
+                const core::Vec3 m = (t.a + t.b + t.c) * (1.0 / 3);
+                const double area = triangle_area(t.a, t.b, t.c);
+                auto level = std::find_if(best.begin(), best.end(), [&](const auto& b) { return std::abs(b.second.y - m.y) < 1.0; });
+                if (level == best.end()) {
+                    best.push_back({area, m});
+                } else if (area > level->first) {
+                    *level = {area, m};
+                }
+            }
+            for (const auto& [area, at] : best) rooms[c].levels.push_back(at);
+        }
+        double deepest = 0;
+        for (size_t c = 1; c < rooms.size(); ++c) {
+            if (rooms[c].area <= 0) continue;
+            deepest = std::max(deepest, world.terrain().height_at(rooms[c].at.x, rooms[c].at.z) - rooms[c].at.y);
+        }
+        if (deepest < cave_depth) continue;
+        ++buildings;
+        const std::string name = std::filesystem::path(template_name).stem().string();
+        std::vector<std::string> faults;
+        const auto fault = [&](int& kind, const std::string& text) {
+            ++kind, ++problems;
+            faults.push_back(text);
+        };
+        // The floors of this building over a point (x z), all cells.
+        const auto floors_at = [&](double x, double z, bool rooms_only) {
+            std::vector<double> out;
+            for (const Tri& t : tris) {
+                if (rooms_only && t.cell <= 0) continue;
+                if (x < std::min({t.a.x, t.b.x, t.c.x}) || x > std::max({t.a.x, t.b.x, t.c.x}) ||
+                    z < std::min({t.a.z, t.b.z, t.c.z}) || z > std::max({t.a.z, t.b.z, t.c.z})) {
+                    continue;
+                }
+                if (const auto h = height_in(t.a, t.b, t.c, x, z)) out.push_back(*h);
+            }
+            return out;
+        };
+        const auto walks = [&](core::Vec3 from, core::Vec3 to) {
+            const std::vector<core::Vec3> path = grid.find_path(from, to, cave_search_most);
+            return !path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) <= 1.5 &&
+                   std::abs(path.back().y - to.y) <= 2.0;
+        };
+        // 1. Its ways in: from the open ground 12 m out to just inside.
+        std::vector<core::Vec3> inside_points;
+        int out_ways = 0;
+        std::vector<std::string> no_way_out;
+        for (size_t e = 0; e < model.entrances.size(); ++e) {
+            const CaveModel::Entrance& entrance = model.entrances[e];
+            if (entrance.cell <= 0 || size_t(entrance.cell) >= rooms.size()) continue;
+            std::vector<core::Vec3> polygon;
+            for (const core::Vec3& v : entrance.polygon) polygon.push_back(place(v));
+            core::Vec3 middle{}, normal{};
+            double bottom = 1e30, top = -1e30;
+            for (size_t i = 0; i < polygon.size(); ++i) {
+                const core::Vec3& p = polygon[i];
+                const core::Vec3& q = polygon[(i + 1) % polygon.size()];
+                middle = middle + p * (1.0 / double(polygon.size()));
+                normal = normal + core::Vec3{(p.y - q.y) * (p.z + q.z), (p.z - q.z) * (p.x + q.x), (p.x - q.x) * (p.y + q.y)};
+                bottom = std::min(bottom, p.y), top = std::max(top, p.y);
+            }
+            normal.y = 0;
+            if (normal.length() < 1e-9) continue;  // (a hatch in a floor: a lift's, a ladder's)
+            normal = normal * (1.0 / normal.length());
+            // Outward: away from the room it leads into.
+            const core::Vec3 room = rooms[size_t(entrance.cell)].at;
+            if (std::hypot(middle.x + normal.x - room.x, middle.z + normal.z - room.z) <
+                std::hypot(middle.x - normal.x - room.x, middle.z - normal.z - room.z)) {
+                normal = normal * -1.0;
+            }
+            const core::Vec3 in_at{middle.x - normal.x * 1.5, 0, middle.z - normal.z * 1.5};
+            const core::World::Ground in_ground = world.ground_at(in_at.x, in_at.z, bottom + 1.0, 0.5);
+            if (!in_ground.on_floor || std::abs(in_ground.height - bottom) > 2.5) continue;  // (no floor at its sill)
+            const core::Vec3 inside{in_at.x, in_ground.height, in_at.z};
+            // From 12 m out, else 6 or 3 (in a walled yard, 12 m out is in
+            // the building over the way).
+            bool in = false, back = false;
+            for (const double out : {12.0, 6.0, 3.0}) {
+                const core::Vec3 out_at{middle.x + normal.x * out, 0, middle.z + normal.z * out};
+                const double out_terrain = world.terrain().height_at(out_at.x, out_at.z);
+                const core::Vec3 outside{out_at.x,
+                                         world.ground_at(out_at.x, out_at.z, std::max(out_terrain, bottom) + 1.8, 0.5).height,
+                                         out_at.z};
+                const std::vector<core::Vec3> way = grid.find_path(outside, inside, cave_search_most);
+                if (way.empty()) continue;
+                const core::Vec3 end = way.back();
+                // In, or up onto its sill with a jump (a bunker's door 0.8 m
+                // over the ground in front of it): the way ends at its foot,
+                // under it by no more than a jump.
+                in = (std::hypot(end.x - inside.x, end.z - inside.z) <= 1.5 && std::abs(end.y - inside.y) <= 2.0) ||
+                     (std::hypot(end.x - middle.x, end.z - middle.z) <= 2.5 && bottom - end.y >= -0.5 &&
+                      bottom - end.y <= sill_jump);
+                if (!in) continue;
+                // And back out to the open ground (anywhere 3 m or more out
+                // from its mouth, on the terrain's side of it).
+                const std::vector<core::Vec3> out_way = grid.find_path(inside, outside, cave_search_most);
+                if (!out_way.empty()) {
+                    // Out, or to its sill with the ground in front no more
+                    // than a jump over it (a step up out of a bunker's door),
+                    // or under it (a drop).
+                    const core::Vec3 last = out_way.back();
+                    const double front_x = middle.x + normal.x * 3, front_z = middle.z + normal.z * 3;
+                    const double front =
+                        world.ground_at(front_x, front_z, std::max(world.terrain().height_at(front_x, front_z), bottom) + 1.8, 0.5)
+                            .height;
+                    back = (std::hypot(last.x - outside.x, last.z - outside.z) <= 1.5 && std::abs(last.y - outside.y) <= 2.0) ||
+                           ((last.x - middle.x) * normal.x + (last.z - middle.z) * normal.z >= 3.0 &&
+                            last.y >= world.terrain().height_at(last.x, last.z) - 0.6) ||
+                           (std::hypot(last.x - middle.x, last.z - middle.z) <= 2.5 && front - last.y <= sill_jump);
+                }
+                break;
+            }
+            if (in) {
+                inside_points.push_back(inside);
+                if (back) {
+                    ++out_ways;
+                } else {
+                    no_way_out.push_back(std::format("its way into {} at {:.0f} {:.0f} (sill {:.1f} m, the ground in front {:.1f} m)",
+                                                     model.cell_names.size() > size_t(entrance.cell)
+                                                         ? model.cell_names[size_t(entrance.cell)]
+                                                         : std::to_string(entrance.cell),
+                                                     -middle.x, middle.z, bottom,
+                                                     world.ground_at(middle.x + normal.x * 3, middle.z + normal.z * 3,
+                                                                     std::max(world.terrain().height_at(middle.x + normal.x * 3,
+                                                                                                        middle.z + normal.z * 3),
+                                                                              bottom) + 1.8,
+                                                                     0.5).height));
+                }
+                continue;
+            }
+            const double over = world.terrain().height_at(middle.x, middle.z) - bottom;
+            const bool buried = over > 1.8 && !world.terrain().cut_at(middle.x, middle.z);
+            fault(blocked, std::format("ENTRANCE BLOCKED: its way into {} at {:.0f} {:.0f} (sill {:.1f} m){}",
+                                       model.cell_names.size() > size_t(entrance.cell) ? model.cell_names[size_t(entrance.cell)]
+                                                                                       : std::to_string(entrance.cell),
+                                       -middle.x, middle.z, bottom,
+                                       buried ? std::format(": the terrain stands {:.1f} m over its sill", over) : ""));
+            inside_points.push_back(inside);  // (its rooms still checked from it)
+        }
+        // Dropped into, a building with another way out is left by it.
+        if (out_ways == 0) {
+            for (const std::string& way : no_way_out) fault(trapped, "NO WAY OUT: " + way);
+        }
+        // 2. Its rooms, from its ways in and from each other.
+        std::vector<core::Vec3> reached = inside_points;
+        int room_count = 0;
+        for (size_t c = 1; c < rooms.size(); ++c) {
+            Room& r = rooms[c];
+            if (r.area <= 0) continue;
+            ++room_count;
+            const core::World::Ground g = world.ground_at(r.at.x, r.at.z, r.at.y + 0.5, 0.5);
+            r.at.y = g.on_floor ? g.height : r.at.y;
+            for (auto& [area, spot] : r.spots) {
+                const core::World::Ground sg = world.ground_at(spot.x, spot.z, spot.y + 0.5, 0.5);
+                spot.y = sg.on_floor ? sg.height : spot.y;
+            }
+            for (core::Vec3& level : r.levels) {
+                const core::World::Ground lg = world.ground_at(level.x, level.z, level.y + 0.5, 0.5);
+                level.y = lg.on_floor ? lg.height : level.y;
+            }
+        }
+        rooms_checked += room_count;
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t c = 1; c < rooms.size(); ++c) {
+                Room& r = rooms[c];
+                if (r.area <= 0 || r.reached) continue;
+                std::vector<core::Vec3> targets = r.levels;
+                if (targets.empty()) {
+                    for (const auto& [area, spot] : r.spots) targets.push_back(spot);
+                }
+                for (const core::Vec3& target : targets) {
+                    std::vector<std::pair<double, core::Vec3>> near;
+                    for (const core::Vec3& w : reached) {
+                        near.push_back({std::hypot(w.x - target.x, w.z - target.z) + 2 * std::abs(w.y - target.y), w});
+                    }
+                    std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                    for (size_t k = 0; k < near.size() && k < 3 && !r.reached; ++k) r.reached = walks(near[k].second, target);
+                    if (r.reached) {
+                        // (A lift's every floor; else the spot walked to.)
+                        if (r.levels.empty()) {
+                            reached.push_back(target);
+                        } else {
+                            reached.insert(reached.end(), targets.begin(), targets.end());
+                        }
+                        more = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for (size_t c = 1; c < rooms.size(); ++c) {
+            const Room& r = rooms[c];
+            if (r.area <= 0 || r.reached || model.entrances.empty()) continue;
+            fault(unwalked, std::format("ROOM NOT WALKED TO: {} ({:.0f} m2) at {:.0f} {:.0f} (floor {:.1f})",
+                                        c < model.cell_names.size() ? model.cell_names[c] : std::to_string(c), r.area,
+                                        -r.at.x, r.at.z, r.at.y));
+        }
+        // 3. The terrain standing in its rooms (not taken away).
+        double terrain_area = 0;
+        core::Vec3 terrain_at{};
+        for (const Tri& t : tris) {
+            if (t.cell <= 0) continue;
+            const core::Vec3 m = (t.a + t.b + t.c) * (1.0 / 3);
+            const double over = world.terrain().height_at(m.x, m.z) - m.y;
+            if (over < 0.3 || over > 2.2 || world.terrain().cut_at(m.x, m.z)) continue;
+            // (Another floor of it over this one, under the terrain: an upper storey's.)
+            bool covered = false;
+            for (const double h : floors_at(m.x, m.z, false)) covered = covered || (h > m.y + 0.3 && h < m.y + over);
+            if (covered) continue;
+            if (terrain_area == 0) terrain_at = m;
+            terrain_area += triangle_area(t.a, t.b, t.c);
+        }
+        if (terrain_area >= 1.0) {
+            fault(terrain_in, std::format("TERRAIN IN ROOM: {:.0f} m2 of its rooms' floors have the terrain 0.3 to 2.2 m over "
+                                          "them, e.g. at {:.1f} {:.1f} (floor {:.1f}, terrain {:.1f})",
+                                          terrain_area, -terrain_at.x, terrain_at.z, terrain_at.y,
+                                          world.terrain().height_at(terrain_at.x, terrain_at.z)));
+        }
+        // 4. Shots between its deep rooms and the ground round them.
+        int leak_count = 0;
+        std::string leak_example;
+        for (size_t c = 1; c < rooms.size(); ++c) {
+            const Room& r = rooms[c];
+            if (r.area <= 0) continue;
+            const core::Vec3 eye = r.at + core::Vec3{0, 1.5, 0};
+            if (world.terrain().height_at(eye.x, eye.z) - eye.y < 1.0 || world.terrain().cut_at(eye.x, eye.z)) continue;
+            for (int k = 0; k < 8; ++k) {
+                const double a = k * std::numbers::pi / 4;
+                const double x = eye.x + std::cos(a) * 30, z = eye.z + std::sin(a) * 30;
+                const double terrain = world.terrain().height_at(x, z);
+                if (world.swim_floor_at(x, z)) continue;
+                const core::Vec3 other{x, world.ground_at(x, z, terrain + 40, 0.5).height + 1.5, z};
+                if (world.raycast(eye, other) && world.raycast(other, eye)) continue;
+                bool by_a_way_in = false;
+                for (const CaveModel::Entrance& entrance : model.entrances) {
+                    std::vector<core::Vec3> polygon;
+                    for (const core::Vec3& v : entrance.polygon) polygon.push_back(place(v));
+                    by_a_way_in = by_a_way_in || segment_through(eye, other, polygon);
+                }
+                if (by_a_way_in) continue;
+                if (leak_count++ == 0) {
+                    leak_example = std::format("{} at {:.0f} {:.0f} (eye {:.1f}) and {:.0f} {:.0f} (eye {:.1f})",
+                                               c < model.cell_names.size() ? model.cell_names[c] : std::to_string(c),
+                                               -eye.x, eye.z, eye.y, -other.x, other.z, other.y);
+                }
+            }
+        }
+        if (leak_count > 0) {
+            fault(leaks, std::format("SHOT THROUGH ROCK: {} of its rooms' shots to the ground round them go through, "
+                                     "by none of its ways in, e.g. {}",
+                                     leak_count, leak_example));
+        }
+        // 5. What the hub places within it.
+        for (const CaveSpot& spot : spots) {
+            if (spot.at.x < lo_x - 3 || spot.at.x > hi_x + 3 || spot.at.z < lo_z - 3 || spot.at.z > hi_z + 3) continue;
+            ++spots_checked;
+            const auto stood = [&](core::Vec3 p) {
+                return on_ground(world, spot.has_height ? p : core::Vec3{p.x, 0, p.z});
+            };
+            const auto rock = [&](core::Vec3 p) {
+                // On one of its rooms' floors (within half a meter): in it.
+                for (const double h : floors_at(p.x, p.z, true)) {
+                    if (std::abs(h - p.y) <= 0.6) return false;
+                }
+                for (const double h : floors_at(p.x, p.z, false)) {
+                    if (h > p.y + 2.0 && h < p.y + 60) return true;
+                }
+                return false;
+            };
+            const core::Vec3 at = stood(spot.at);
+            int rock_spots = rock(at) ? 1 : 0;
+            int round = 0;
+            const double ring = spot.spread > 0 ? spot.spread * 0.6 : spot.reach * 0.5;
+            if (ring > 0) {
+                for (int k = 0; k < 8; ++k) {
+                    const double a = k * std::numbers::pi / 4;
+                    const core::Vec3 p = stood({spot.at.x + std::cos(a) * ring, spot.at.y, spot.at.z + std::sin(a) * ring});
+                    round += rock(p);
+                }
+            }
+            // A camp's members stand where they're walked to from its middle
+            // (WorldPopulation::random_point_around), so a few spots round it
+            // in the rock are passed over; a place to go to, anywhere in it.
+            if (spot.reach > 0 ? rock_spots + round == 9 : rock_spots > 0 || round >= 4) {
+                fault(in_rock, std::format("IN ITS ROCK: {} at {:.0f} {:.0f} stands at {:.1f}{}{}", spot.what, -spot.at.x,
+                                           spot.at.z, at.y, rock_spots > 0 ? ", under its outside, on none of its rooms' floors" : "",
+                                           round > 0 ? std::format(" ({} of 8 spots round it in its rock)", round) : ""));
+                continue;
+            }
+            // In one of its rooms: walked to from its ways in or rooms.
+            bool in_room = false;
+            for (const double h : floors_at(at.x, at.z, true)) in_room = in_room || std::abs(h - at.y) <= 0.6;
+            if (!in_room || reached.empty()) continue;
+            std::vector<std::pair<double, core::Vec3>> near;
+            for (const core::Vec3& w : reached) near.push_back({std::hypot(w.x - at.x, w.z - at.z) + 2 * std::abs(w.y - at.y), w});
+            std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            bool walked = false;
+            for (size_t k = 0; k < near.size() && k < 3 && !walked; ++k) walked = walks(near[k].second, at);
+            if (!walked) {
+                fault(spots_unwalked, std::format("SPOT NOT WALKED TO: {} at {:.0f} {:.0f} (floor {:.1f})", spot.what,
+                                                  -spot.at.x, spot.at.z, at.y));
+            }
+        }
+        if (!faults.empty()) {
+            std::cout << std::format("  {} at {:.0f} {:.0f} ({} rooms, {:.0f} m deep):\n", name, -origin.x, origin.z,
+                                     room_count, deepest);
+            for (const std::string& f : faults) std::cout << "    " << f << "\n";
+        }
+    }
+    std::cout << std::format("  {} buildings with rooms under the terrain, {} rooms, {} spots in them checked: "
+                             "{} entrances blocked, {} with no way out, {} rooms and {} spots not walked to, {} with terrain in their rooms, "
+                             "{} with shots through rock, {} spots in rock\n",
+                             buildings, rooms_checked, spots_checked, blocked, trapped, unwalked, spots_unwalked, terrain_in, leaks,
+                             in_rock);
+    return problems;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -663,6 +1379,7 @@ int main(int argc, char** argv) {
     bool pads = false, pad_map = false;
     bool shuttleports = false;
     bool swim = false;
+    bool caves = false;
     double swim_water_cost = -1;  // --water-cost (below 0: the city battles' own)
     size_t swim_most = 0;         // --most: surfaces a route's search looks at (0: the grid's own)
     double map_x = 0, map_z = 0, map_r = 0;
@@ -717,6 +1434,8 @@ int main(int argc, char** argv) {
             pads = pad_map = true;
         } else if (arg == "--shuttleports") {
             shuttleports = true;
+        } else if (arg == "--caves") {
+            caves = true;
         } else if (arg == "--swim") {
             swim = true;
         } else if (arg == "--water-cost" && i + 1 < argc) {
@@ -906,6 +1625,11 @@ int main(int argc, char** argv) {
             settings.max_expansions = 2'000'000;
             settings.clearance = clearance;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
+            if (caves) {
+                unreachable += audit_caves(*world, hub, planet.bake, grid,
+                                           core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet));
+                continue;
+            }
             if (battle_posts) {
                 // Each town's city battle posts and staging points
                 // (docs/CITY_BATTLES.md): the same every battle (bug report
