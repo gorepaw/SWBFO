@@ -61,6 +61,7 @@ The modules become augments. They're no longer crafted in. They're fitted into a
   - shields: **Rapid Regulator** (recharge x1.15, capacity x0.87) and **Quick-Start Emitter** (recharge starts after x0.8 the delay, capacity x0.9). A typed resistance share was dropped: a shield takes no typed resistance today.
 
   Weaponsmith makes the melee two (levels 15 and 25), Armorsmith the shield two (30 and 35). Numbers to tune.
+- **Expanded roster & crafter-only sourcing (2026-12-27):** all gear augments are now crafter-made or salvaged (`CostCredits = 0`, pulled off generic gear vendors). Seven additional sidegrade augments expand socket builds: **Tactical Stabilizer** (ranged, lvl 25), **Vibro-Serrated Core** (melee, lvl 25), and **Disruptor Coil** (melee, lvl 30) are level-learned; four specialist augments are gated behind Honored city quartermaster blueprints (**Targeting Optics** at Coronet, **Armor-Piercing Core** at Lok Imperial Outpost, **Overcharge Matrix** at Dantooine Mining Outpost, and **Blast Deflector Node** at Restuss).
 - **What an augment is worth:** decision A, below.
 
 ### 3. Grades for gear

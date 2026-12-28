@@ -223,16 +223,23 @@ A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its g
 | Precision Barrel | ranged weapons | spread x0.85, rate of fire x0.94 | Weaponsmith |
 | Heat Sink | ranged weapons | net heat a shot x0.8 (25% more shots before it overheats, within the 1.5x cap: WEAPONS.md, Heat), damage x0.935 | Weaponsmith |
 | Extended Power Cell | ranged weapons | clip x1.3 (a gun on heat: 30% more shots before it overheats, within the 1.5x cap), reload x1.15 (a gun on heat: an overheat takes 15% longer to clear, WEAPONS.md, Heat), damage x0.98 | Weaponsmith |
+| Tactical Stabilizer | ranged weapons | swap time x0.80, aim speed x1.15, damage x0.98 | Weaponsmith (25) |
+| Targeting Optics | ranged weapons | headshots x1.15, rate of fire x0.96 | Weaponsmith (35, Coronet Honored) |
+| Armor-Piercing Core | ranged weapons | vs armor x1.25, damage x0.96 | Weaponsmith (40, Lok Imp Honored) |
 | Weighted Blade | melee weapons | damage x1.05, swings x0.95 | Weaponsmith |
 | Balanced Hilt | melee weapons | swings x1.05, damage x0.95 | Weaponsmith (15) |
 | Honed Edge | melee weapons | critical chance +8 points, damage x0.96 | Weaponsmith (25) |
+| Vibro-Serrated Core | melee weapons | vs armor x1.25, damage x0.96 | Weaponsmith (25) |
+| Disruptor Coil | melee weapons | vs shields x1.25, damage x0.96 | Weaponsmith (30) |
 | Reinforced Armor Plating | armor | a quarter of the typed resistance to ballistic and melee | Armorsmith |
 | Blast Padding | armor | a quarter to explosive | Armorsmith |
 | Ballistic Armor-Weave Lining | armor | a quarter to laser and electro | Tailor |
-| Organic Armor Tissue | armor | a quarter to bio | Bio-Engineer |
+| Organic Armor Tissue | armor | a quarter to bio | Bio-Engineer (25) |
 | Capacitor Bank | Deflector Shields | capacity x1.15, recharge x0.85 | Armorsmith |
 | Rapid Regulator | Deflector Shields | recharge x1.15, capacity x0.87 | Armorsmith (30) |
 | Quick-Start Emitter | Deflector Shields | recharge delay x0.8, capacity x0.9 | Armorsmith (35) |
+| Overcharge Matrix | Deflector Shields | shield overcharge +10%, recharge x0.92 | Armorsmith (40, Dantooine Mining Honored) |
+| Blast Deflector Node | Deflector Shields | blast shield +10%, capacity x0.93 | Armorsmith (40, Restuss Honored) |
 | Stim Additive | anything (medicine and food) | nothing yet: medicine has no grade | Bio-Engineer |
 
 **Budget:**
