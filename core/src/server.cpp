@@ -383,8 +383,9 @@ ItemInstance GameServer::grant_stacked_item(Client& client, const ItemDef& def, 
     }
     const int add_qty = std::max(1, delta_qty);
     if (def.kind == ItemKind::ammo && def.ammo_class != AmmoClass::none) {
-        // A stack grows to the standard, or more with a perk's capacity (Ammo Webbing).
-        const int cap = int(max_ammo_for(def.ammo_class) * std::clamp(client.stats.ammo_capacity, 1.0, max_ammo_capacity));
+        // A stack grows to the standard and no further (an ammo saving makes
+        // it last longer instead; one bigger from before is kept, not grown).
+        const int cap = max_ammo_for(def.ammo_class);
         // The stack in the loadout in hand now holds `qty`: its guns' spare
         // rounds too. (Plain heavy warheads aren't counted: their guns'
         // rounds aren't the stack's.)

@@ -48,7 +48,7 @@ enum class Stat : uint8_t {
     effect_resistance,  // share of a hostile effect's (a debuff's) time shrugged off
     roll_cost,          // the stamina a roll takes
     // Trainer perks' (docs/PERKS.md):
-    ammo_capacity,      // times the ammunition carried
+    ammo_saving,        // share of the ammo charges its shots and throws spend that they don't (ammo_saving_permille)
     self_blast,         // times the damage of its own blasts
     stagger_resist,     // share of a stagger (and a shoulder charge's) shrugged off; 1: immune
     slow_resist,        // share of a hostile slow shrugged off; 1: immune
@@ -112,7 +112,7 @@ struct CharacterStats {
     double ability_cooldown = 1;
     double effect_resistance = 0;  // 0..max_mitigation
     // Trainer perks' (Stat's comments).
-    double ammo_capacity = 1;
+    double ammo_saving = 0;  // 0..max_ammo_saving
     double self_blast = 1;
     double stagger_resist = 0;  // 0..1
     double slow_resist = 0;     // 0..1
@@ -133,8 +133,15 @@ struct CharacterStats {
 
 // The most of any damage mitigation can absorb.
 inline constexpr double max_mitigation = 0.9;
-// The most ammunition a character can carry, times the standard (ammo_capacity).
-inline constexpr double max_ammo_capacity = 2.0;
+// The most of its ammo charges a character can save (ammo_saving): half,
+// every other shot, so ammo still runs out. The owner, 2026-12-27: gear,
+// perks and buffs that raised the ammunition carried (which nothing really
+// caps) save ammo instead, "-10% ammo use" being every tenth shot free.
+inline constexpr double max_ammo_saving = 0.5;
+// A stack bigger than the standard (max_ammo_for) from before then, when
+// they let stacks grow to twice it, is kept as it is (never cut back) but
+// never grows: up to this many times the standard.
+inline constexpr double max_old_ammo_stack = 2.0;
 
 // Damage after the target's mitigation, general and by type.
 double mitigated_damage(const CharacterStats& stats, double amount, DamageType type);
@@ -763,6 +770,13 @@ int preferred_hand_slot(const Loadout& loadout);
 CharacterStats stats_for(const Loadout& loadout, const CharacterStats& base = {});
 // Statistics with more modifiers applied on top, the same way.
 CharacterStats with_modifiers(const CharacterStats& stats, std::span<const StatModifier> modifiers);
+// Its ammo saving (stats_for's ammo_saving, from its weapons' and gear's
+// modifiers alone: perks and effects are gear) in thousandths, 0 to
+// max_ammo_saving's 500. The shared simulation's (simulate_weapons): each
+// ammo charge a shot or throw spends adds this to CombatState::ammo_credit,
+// and every whole 1000 of it pays for one, so 10% (100) skips exactly every
+// tenth, 25% every fourth. Savings add (+0.1 and +0.25: 35%).
+int ammo_saving_permille(const Loadout& loadout);
 
 // "run_speed * 0.9", "mitigation_laser + 0.15", "max_health - 50"; throws
 // std::runtime_error naming `where` if it isn't one.

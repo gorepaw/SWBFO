@@ -717,6 +717,140 @@ void test_wrist_rocket() {
     std::printf("ewok rock: %d thrown in 65 ticks\n", rocks);
 }
 
+// Ammo savings (the owner, 2026-12-27: "make all things like that a
+// reduction of ammo use, like -10% can be every tenth shot doesnt consume an
+// ammo charge"): what raised the ammunition carried saves charges instead,
+// exactly N in 100, the saving of every piece added, at most half, and a
+// loadout carries its base load whatever it saves.
+void test_ammo_saving() {
+    const auto saving_gear = [](std::initializer_list<double> savings) {
+        std::vector<Gear> gear;
+        for (const double s : savings) gear.push_back({"belt", "belt", {{Stat::ammo_saving, s, 1}}});
+        return gear;
+    };
+    // A rifle with a clip of 10 and 30 clips carried; reloads at once.
+    WeaponDef rifle;
+    rifle.ammo = 30;
+    rifle.rounds_per_clip = 10;
+    rifle.reload_time = 0;
+    rifle.shot_delay = 0.1;
+    const auto rifle_with = [&](std::initializer_list<double> savings) {
+        Loadout lo;
+        lo.weapons[primary_slot] = rifle;
+        lo.gear = saving_gear(savings);
+        return lo;
+    };
+    const auto carried = [](const MoveState& s, int slot) {
+        const WeaponState& w = s.combat.weapons[size_t(slot)];
+        return int(w.rounds) + std::max<int>(0, w.reserve);
+    };
+    uint32_t sequence = 0;
+    // Fires `shots` shots (the trigger held until it has), each counted.
+    const auto fire = [&](MoveState& state, const Loadout& lo, int shots) {
+        int fired = 0;
+        for (int i = 0; i < shots * 20 && fired < shots; ++i) {
+            MoveInput input;
+            input.sequence = ++sequence;
+            input.buttons = MoveInput::fire;
+            fired += simulate_weapons(state, input, lo, dt) ? 1 : 0;
+        }
+        return fired;
+    };
+
+    // -10%: every tenth shot uses no ammo, 9 spent over 10 shots, 90 over 100.
+    const Loadout ten = rifle_with({0.10});
+    CHECK(ammo_saving_permille(ten) == 100 && near(stats_for(ten).ammo_saving, 0.10, 1e-9));
+    MoveState state;
+    reset_loadout(state, ten, stats_for(ten));
+    CHECK(carried(state, primary_slot) == 300);  // the base load, not 10% more
+    std::vector<int> free_shots;
+    for (int shot = 1; shot <= 100; ++shot) {
+        const int before = carried(state, primary_slot);
+        CHECK(fire(state, ten, 1) == 1);
+        if (carried(state, primary_slot) == before) free_shots.push_back(shot);
+        if (shot == 10) CHECK(carried(state, primary_slot) == 300 - 9);
+    }
+    CHECK(carried(state, primary_slot) == 300 - 90);
+    CHECK(free_shots.size() == 10 && !free_shots.empty() && free_shots.front() == 10 && free_shots.back() == 100);
+    std::printf("ammo saving 10%%: %zu free shots of 100, the first the %dth\n", free_shots.size(),
+                free_shots.empty() ? 0 : free_shots.front());
+    // None: every shot spends one.
+    const Loadout none = rifle_with({});
+    reset_loadout(state, none, stats_for(none));
+    state.combat.ammo_credit = 0;
+    CHECK(fire(state, none, 100) == 100 && carried(state, primary_slot) == 200);
+
+    // Stacked, they add: -10% and -25% are -35%, 65 spent over 100 shots
+    // (every fourth alone: 75).
+    const Loadout stacked = rifle_with({0.10, 0.25});
+    CHECK(ammo_saving_permille(stacked) == 350);
+    reset_loadout(state, stacked, stats_for(stacked));
+    state.combat.ammo_credit = 0;
+    CHECK(fire(state, stacked, 100) == 100 && carried(state, primary_slot) == 300 - 65);
+    const Loadout quarter = rifle_with({0.25});
+    reset_loadout(state, quarter, stats_for(quarter));
+    state.combat.ammo_credit = 0;
+    CHECK(fire(state, quarter, 8) == 8 && carried(state, primary_slot) == 300 - 6);  // the 4th and 8th free
+
+    // Capped at half: -30%, -30% and -25% save 50%, every other shot.
+    const Loadout capped = rifle_with({0.30, 0.30, 0.25});
+    CHECK(ammo_saving_permille(capped) == 500 && near(stats_for(capped).ammo_saving, max_ammo_saving, 1e-9));
+    reset_loadout(state, capped, stats_for(capped));
+    state.combat.ammo_credit = 0;
+    CHECK(carried(state, primary_slot) == 300);
+    CHECK(fire(state, capped, 100) == 100 && carried(state, primary_slot) == 300 - 50);
+
+    // A scatter gun's pellets are a charge each: 10 shots of 6 at -10%, 54.
+    Loadout scatter = rifle_with({0.10});
+    scatter.weapons[primary_slot]->shots_per_salvo = 6;
+    scatter.weapons[primary_slot]->rounds_per_clip = 60;  // (every shot its 6)
+    reset_loadout(state, scatter, stats_for(scatter));
+    state.combat.ammo_credit = 0;
+    CHECK(carried(state, primary_slot) == 1800);
+    CHECK(fire(state, scatter, 10) == 10 && carried(state, primary_slot) == 1800 - 54);
+
+    // A counted stack (a player's Std Ammo slot): 100 shots at -10% take 90
+    // rounds from it.
+    Loadout pooled = rifle_with({0.10});
+    pooled.weapons[primary_slot]->ammo_class = AmmoClass::standard;
+    pooled.unified_standard_ammo = 1000;
+    reset_loadout(state, pooled, stats_for(pooled));
+    state.combat.ammo_credit = 0;
+    CHECK(remaining_unified_ammo(state.combat, pooled, AmmoClass::standard) == 1000);
+    CHECK(fire(state, pooled, 100) == 100 && remaining_unified_ammo(state.combat, pooled, AmmoClass::standard) == 910);
+
+    // A clip refilled from no end (the open world's Battlefront guns) has
+    // nothing to save: every shot comes out of the clip, and no credit.
+    Loadout endless = rifle_with({0.10});
+    endless.weapons[primary_slot]->ammo = 0;
+    reset_loadout(state, endless, stats_for(endless));
+    state.combat.ammo_credit = 0;
+    CHECK(state.combat.weapons[primary_slot].reserve < 0);
+    CHECK(fire(state, endless, 5) == 5 && state.combat.weapons[primary_slot].rounds == 5 &&
+          state.combat.ammo_credit == 0);
+
+    // Tacticals: a pouch of 4 grenades at -20% (Bandolier). The credit is
+    // kept over a respawn, so the second pouch's first throw is free: 9
+    // thrown from 8, as 20% of 9 rounds to 1.
+    WeaponDef grenade;
+    grenade.projectile = Projectile::grenade;
+    grenade.ammo = 4;
+    grenade.rounds_per_clip = 1;
+    grenade.reload_time = 0;
+    grenade.shot_delay = 0.5;
+    Loadout thrower = rifle_with({0.20});
+    thrower.weapons[secondary_slot] = grenade;
+    reset_loadout(state, thrower, stats_for(thrower));
+    state.combat.ammo_credit = 0;
+    CHECK(carried(state, secondary_slot) == 4);  // the base pouch
+    CHECK(hold(state, thrower, MoveInput::secondary, 300, sequence) == 4 && carried(state, secondary_slot) == 0);
+    CHECK(state.combat.ammo_credit == 800);
+    reset_loadout(state, thrower, stats_for(thrower));
+    CHECK(state.combat.ammo_credit == 800 && carried(state, secondary_slot) == 4);
+    CHECK(hold(state, thrower, MoveInput::secondary, 1, sequence) == 1 && carried(state, secondary_slot) == 4);
+    CHECK(hold(state, thrower, MoveInput::secondary, 300, sequence) == 4 && carried(state, secondary_slot) == 0);
+}
+
 void test_explosion_falloff() {
     WeaponDef thermal;
     thermal.explosion_damage = 450;
@@ -3032,6 +3166,7 @@ int main() {
     test_explosives_file();
     test_grenades_and_ammo();
     test_wrist_rocket();
+    test_ammo_saving();
     test_explosion_falloff();
     test_grenade_and_rocket_kills();
     test_rocket_splash();

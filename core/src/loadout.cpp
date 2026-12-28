@@ -41,7 +41,7 @@ constexpr std::array<std::pair<std::string_view, Stat>, 47> stat_names{{
     {"ability_cooldown", Stat::ability_cooldown},
     {"effect_resistance", Stat::effect_resistance},
     {"roll_cost", Stat::roll_cost},
-    {"ammo_capacity", Stat::ammo_capacity},
+    {"ammo_saving", Stat::ammo_saving},
     {"self_blast", Stat::self_blast},
     {"stagger_resist", Stat::stagger_resist},
     {"slow_resist", Stat::slow_resist},
@@ -90,7 +90,7 @@ double& stat_value(CharacterStats& stats, Stat stat, double& jump_height) {
     case Stat::ability_cooldown: return stats.ability_cooldown;
     case Stat::effect_resistance: return stats.effect_resistance;
     case Stat::roll_cost: return m.energy_cost_roll;
-    case Stat::ammo_capacity: return stats.ammo_capacity;
+    case Stat::ammo_saving: return stats.ammo_saving;
     case Stat::self_blast: return stats.self_blast;
     case Stat::stagger_resist: return stats.stagger_resist;
     case Stat::slow_resist: return stats.slow_resist;
@@ -520,7 +520,7 @@ CharacterStats apply_all(const CharacterStats& base, std::span<const StatModifie
     stats.move.slide_time = std::clamp(stats.move.slide_time, 0.0, 1.4);
     stats.move.roll_chain = std::clamp(stats.move.roll_chain, 0.0, 2.0);
     stats.charge = std::clamp(stats.charge, 0.0, 1.2);
-    stats.ammo_capacity = std::clamp(stats.ammo_capacity, 0.1, max_ammo_capacity);
+    stats.ammo_saving = std::clamp(stats.ammo_saving, 0.0, max_ammo_saving);
     stats.ability_cooldown = std::max(0.1, stats.ability_cooldown);  // (never instant)
     stats.doctor_cooldown = std::max(0.1, stats.doctor_cooldown);
     return stats;
@@ -550,6 +550,24 @@ CharacterStats stats_for(const Loadout& loadout, const CharacterStats& base) {
         }
     }
     return apply_all(base, modifiers);
+}
+
+int ammo_saving_permille(const Loadout& loadout) {
+    double add = 0, multiply = 1;
+    const auto count = [&](const std::vector<StatModifier>& mods) {
+        for (const StatModifier& m : mods) {
+            if (m.stat == Stat::ammo_saving) {
+                add += m.add;
+                multiply *= m.multiply;
+            }
+        }
+    };
+    for (const auto& weapon : loadout.weapons) {
+        if (weapon) count(weapon->modifiers);
+    }
+    for (const Gear& gear : loadout.gear) count(gear.modifiers);
+    const double saving = std::clamp(add * multiply, 0.0, max_ammo_saving);
+    return int(std::lround(saving * 1000));
 }
 
 std::string default_weapon_model(std::string_view name) {

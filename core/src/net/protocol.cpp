@@ -275,6 +275,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
     out.put(c.reload);
     out.put(c.spread);
     out.put(c.idle);
+    out.put(c.ammo_credit);  // (so a free shot's predicted as the server has it)
     for (const WeaponState& w : c.weapons) {
         out.put(w.rounds);
         out.put(w.reserve);
@@ -406,6 +407,7 @@ MoveState get_state(ByteReader& in) {
     c.reload = in.get<double>();
     c.spread = in.get<double>();
     c.idle = in.get<float>();
+    c.ammo_credit = uint16_t(std::min<int>(in.get<uint16_t>(), 999));
     for (WeaponState& w : c.weapons) {
         w.rounds = in.get<int16_t>();
         w.reserve = in.get<int16_t>();

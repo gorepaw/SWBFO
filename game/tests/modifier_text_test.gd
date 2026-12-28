@@ -1,6 +1,7 @@
 # Checks how a tooltip writes an item's stat changes (ItemTooltip.format_modifier,
 # bug report 177): a jewel's stagger resistance is a share, so +0.08 reads
 # "+8%", not "+0"; a change that isn't a whole percent keeps a tenth.
+# An ammo saving (+0.04) is less ammo used: "Ammo Use: -4%".
 extends SceneTree
 
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
@@ -15,7 +16,7 @@ func _initialize() -> void:
 		[{"stat_name": "effect_resistance", "add": 0.04, "multiply": 1.0}, "Debuff Resist: +4%"],
 		[{"stat_name": "roll_cost", "add": 0.0, "multiply": 0.94}, "Roll Stamina Cost: -6%"],
 		[{"stat_name": "ability_cooldown", "add": 0.0, "multiply": 0.98}, "Ability Cooldowns: -2%"],
-		[{"stat_name": "ammo_capacity", "add": 0.0, "multiply": 1.04}, "Ammo Carried: +4%"],
+		[{"stat_name": "ammo_saving", "add": 0.04, "multiply": 1.0}, "Ammo Use: -4%"],
 		[{"stat_name": "max_health", "add": 50.0, "multiply": 1.0}, "Max Health: +50"],
 		[{"stat_name": "shield_delay", "add": -0.5, "multiply": 1.0}, "Shield Delay: -0.5s"],
 	]

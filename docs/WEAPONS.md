@@ -208,6 +208,27 @@ Within an archetype, weapons are different but not better. `sidegrade_score` (`c
 
 Every weapon and ammo in the catalog must score within ±6% of its budget: 1, or 1.1 for a species weapon. `items_test` checks the whole catalog and prints each score. For example, the T-21 hits 1.42x as hard but fires at 0.78x, builds 1.15x the heat and slows its carrier to 0.94x run speed: 0.97.
 
+## Ammo use
+
+Nothing raises the ammunition a character carries: a stack holds 9,999 standard rounds or 99 heavy ones, a Battlefront load is its file's clips, a pouch its grenades. What used to raise it (the owner, 2026-12-27: "make all things like that a reduction of ammo use, like -10% can be every tenth shot doesnt consume an ammo charge") saves ammo instead, shown everywhere as **-N% ammo use** (`ammo_saving + 0.N`):
+
+| Source | Ammo use |
+|---|---|
+| Corellian Munitions (holding Corellia, [Planet control](PLANET_CONTROL.md)) | -10% |
+| Bandolier (Tactician 25 B), Ammo Webbing (medium armor 45 B) ([Perks](PERKS.md)) | -20%, -25% |
+| Ubese Bandolier, Bounty Hunter Belt, Utility Belt | -25% |
+| Stormtrooper Utility Belt, Marine Gloves | -20% |
+| Backpacks: Travel Pack (and Ithorian) -25%, Military (and Ithorian) -15%, Bounty Hunter / Ithorian Hunter -20%, Marine -30%, Lok Revenant -20% ([Armor](ARMOR.md)) | -15% to -30% |
+| Jewelry of Precision (Duralloy, Phrik, Corusca) | -4%, -5%, -6% |
+
+- **Exact, not luck.** Each ammo charge a shot or throw spends adds the saving to the character's credit (`CombatState::ammo_credit`, thousandths); each whole charge of credit pays for one, which then isn't spent. -10% is exactly every tenth shot, -25% every fourth: 9 spent over 10 shots and 90 over 100. A scatter gun's pellets are a charge each. The credit is the character's, across every weapon, and it's kept over a respawn, so a pouch of four grenades at -20% gets its free one on the next pouch's first throw.
+- **They add, up to half.** Savings add (-10% and -25%: -35%), at most -50% (`max_ammo_saving`): every other shot, so ammo still runs out. A grade doesn't scale them.
+- **What it saves.** Every charge from ammo that runs out: a counted stack (a player's Std Ammo and special heavy slots), a Battlefront load in a match (its clips, a launcher's rockets), a tactical's pouch in a match (grenades, mines, wrist rockets, the Ewok's rocks). A free shot's round stays in the clip, so the HUD count doesn't drop. A clip refilled from no end (the open world's Battlefront guns, vehicles and turrets) and a gun on heat have nothing to save. A free tactical still takes its time to come out of the pouch.
+- **Server-authoritative, predicted.** The saving is the loadout's (`ammo_saving_permille`: its weapons' and gear's modifiers, perks and effects being gear), the shared simulation spends it (`simulate_weapons`, `spend_ammo`), and the credit travels in the player's own state (protocol 165), so the client's count matches the server's.
+- **Stacks from before.** A stack that grew past the standard under the old bonuses (to 2x) is kept as it is, never cut back, but no longer grows (`max_old_ammo_stack`).
+
+`combat_test` (`test_ammo_saving`) checks every tenth free at -10% (9 of 10, 90 of 100), stacking (-35%: 65 of 100), the cap (-85% worn: 50 of 100), pellets, a counted stack, a clip with no end saving nothing, a pouch's credit kept over a respawn, and that what's carried is the base.
+
 ## Heat
 
 Every gun but the heavy weapons and tacticals runs on heat, as Battlefront II's pistols do. Heat runs from 0 to 1. Each shot adds its heat per shot, and the gun cools at its recover rate every second, firing or not. At 1 it overheats and can't fire until it has cooled to its threshold. The server runs the same simulation as the client (`simulate_weapons`), so an overheated gun fires nothing however the trigger is held.

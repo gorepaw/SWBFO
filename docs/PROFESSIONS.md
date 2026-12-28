@@ -51,7 +51,7 @@ Armor proficiency is completely decoupled from weapon and advanced professions. 
 |---|---|---|---|
 | **Unarmored** | Clothing only; fastest movement, roll/stamina efficiency | Civilian clothing | Roll distance/recovery, sprint efficiency, clothing-weave utility, evasion timing |
 | **Light / Recon Armor** | High mobility, fast stamina regen, strong `electro` / `bio` mitigation, low general mitigation | `padded`, `ubese`, `tantel`, `scout_trooper`, `zam`, `nightsister`, `singing_mountain_clan`, `kashyyykian_hunting`, `ithorian_sentinel` | Reduced scanner/minimap signature, sprint/roll efficiency, mantle/mobility perks, extra utility pouches |
-| **Medium / Battle Armor** | Balanced general + `laser` / `ballistic` mitigation, standard soldier movement | `bone`, `marine`, `rebel_battle`, `stormtrooper`, `clone_trooper`, `marauder`, `kashyyykian_ceremonial`, `ithorian_guardian` | Negates medium movement/acceleration drag, balanced resistance tuning, extra secondary/grenade bandolier capacity |
+| **Medium / Battle Armor** | Balanced general + `laser` / `ballistic` mitigation, standard soldier movement | `bone`, `marine`, `rebel_battle`, `stormtrooper`, `clone_trooper`, `marauder`, `kashyyykian_ceremonial`, `ithorian_guardian` | Negates medium movement/acceleration drag, balanced resistance tuning, less ammo and grenade use (Ammo Webbing) |
 | **Heavy / Assault Armor** | High general + `explosive` / `melee` / `ballistic` mitigation, slower sprint | `chitin`, `bounty_hunter`, `composite`, `rebel_assault`, `assault_trooper`, `ris`, `mandalorian`, `kashyyykian_black_mtn`, `ithorian_defender` | Reduces speed/stamina penalties, **explosion knockback (`explosion_push`) resistance**, braced firing stability |
 
 #### Weapon Professions (6)

@@ -2624,7 +2624,8 @@ Gear ItemCatalog::resolve_gear(const ItemDef& def, ItemGrade grade, int mark, bo
         return g;
     }
     for (StatModifier m : def.modifiers) {
-        if (m.add > 0) {
+        // (An ammo saving is what it says at any grade: 10% is every tenth.)
+        if (m.add > 0 && m.stat != Stat::ammo_saving) {
             m.add *= g_mult;
             // A Deflector Shield's mark grows its capacity and recharge (and
             // its Mk health, below).
@@ -2691,7 +2692,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
             return nullptr;
         }
         out.set_unified_ammo(expected_ac,
-                             std::clamp(inst->quantity, 0, int(max_ammo_for(expected_ac) * max_ammo_capacity)));
+                             std::clamp(inst->quantity, 0, int(max_ammo_for(expected_ac) * max_old_ammo_stack)));
         out.ammo_stack[size_t(expected_ac)] = inst->id;  // (its leftovers go back to this one)
         return adef;
     };

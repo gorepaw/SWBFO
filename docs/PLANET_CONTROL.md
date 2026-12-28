@@ -44,7 +44,7 @@ One stat each, each about the size of a single trainer perk tier, so holding sev
 |---|---|---|---|
 | Tatooine | Dune Racers | +5% vehicle speed | Podracing, landspeeders in the Dune Sea |
 | Naboo | Gungan Shield Lore | +5% shield capacity | The Gungans' energy shields |
-| Corellia | Corellian Munitions | +10% ammunition carried | Corellia's arms makers |
+| Corellia | Corellian Munitions | -10% ammo use (every tenth shot or throw free; until 2026-12-27 +10% ammunition carried) | Corellia's arms makers |
 | Talus | Kahmurra Biogenetics | +5% healing received | Kahmurra's biogenetic research |
 | Rori | Swamp Remedies | Debuffs on you 5% shorter | Swamp folk cures |
 | Dantooine | Plains Runners | +5% stamina recovery | The open plains |

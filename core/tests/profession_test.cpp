@@ -1025,7 +1025,7 @@ void test_kill_assists() {
 // Step 3's mechanics (docs/PERKS.md) without a server: the data, the weapon
 // fields, the wire, and the shared simulation's (a slide, a second roll,
 // firing while rolling, a reload held up by sprinting, holstered cooling and
-// reloading, a block's cost and parry window, ammunition carried).
+// reloading, a block's cost and parry window, an ammo saving).
 void test_mechanics() {
     const auto root = repo_root();
     ProfessionBook book;
@@ -1246,14 +1246,21 @@ void test_mechanics() {
     simulate_character(guard, block, true, world, melee, stats, dt);
     CHECK(near(rested - guard.energy, 8.0 * 0.5 * dt, 1e-6));
 
-    // Ammo Webbing: a quarter more carried.
-    CharacterStats webbed = stats;
-    webbed.ammo_capacity = 1.25;
+    // Ammo Webbing and Bandolier: -25% and -20% ammo use, not more carried
+    // (the owner, 2026-12-27): a loadout with both carries its 4 clips of
+    // 10 and saves 45% of its charges.
+    const ProfessionPerkDef* webbing = perk_of("medium_armor", "medium_ammo_webbing");
+    const ProfessionPerkDef* bandolier = perk_of("tactician", "tactician_bandolier");
+    CHECK(webbing != nullptr && webbing->perk.stats.size() == 1 && webbing->perk.stats[0].stat == Stat::ammo_saving &&
+          near(webbing->perk.stats[0].add, 0.25, 1e-9) && webbing->perk.stats[0].multiply == 1);
+    CHECK(bandolier != nullptr && bandolier->perk.stats.size() == 1 &&
+          bandolier->perk.stats[0].stat == Stat::ammo_saving && near(bandolier->perk.stats[0].add, 0.2, 1e-9));
+    Loadout webbed = lo;
+    if (webbing && bandolier) webbed.gear.push_back({"perks", "specialization", {webbing->perk.stats[0], bandolier->perk.stats[0]}});
+    CHECK(ammo_saving_permille(webbed) == 450 && near(stats_for(webbed).ammo_saving, 0.45, 1e-9));
     MoveState full;
-    reset_loadout(full, lo, webbed);
-    CHECK(full.combat.weapons[primary_slot].reserve == 40);  // 4 clips of 10, a quarter more, less the one loaded
-    reset_loadout(full, lo, stats);
-    CHECK(full.combat.weapons[primary_slot].reserve == 30);
+    reset_loadout(full, webbed, stats_for(webbed));
+    CHECK(full.combat.weapons[primary_slot].reserve == 30);  // 4 clips of 10, less the one loaded
 }
 
 // Step 3's mechanics on a live server: bolts that go through bodies,

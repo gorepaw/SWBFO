@@ -93,7 +93,7 @@ SWG's Commando taught demolitions; here it's its own line, taught by the Heavy W
 | Level | A | B |
 |---|---|---|
 | 5 | **Quick Hands**: tacticals ready again 25% sooner (`speed`) | **Wide Burst**: blasts 15% wider, 10% softer at their center (N) |
-| 25 | **Lingering Charge**: hit effects from your tacticals last 40% longer (`effect`) | **Bandolier**: carry 20% more, guns' ammunition too (`ammo_capacity`) |
+| 25 | **Lingering Charge**: hit effects from your tacticals last 40% longer (`effect`) | **Bandolier**: -20% ammo use, every fifth grenade, mine or shot free (`ammo_saving`) |
 | 45 | **Sapper**: 25% more damage to vehicles and turrets (`vehicle`) | **Blast Discipline**: half the damage from your own blasts (`self_blast`) |
 | 65 | **Shaped Charge**: blasts 20% tighter, 15% harder at their center (N) | **Dug In**: crouched, tacticals ready 30% sooner (T) |
 | 85 | **Chain Reaction**: a tactical kill, then 6 s of tacticals twice as quick (T) | **Slip Away**: a tactical kill, then 15% faster on foot for 4 s (T) |
@@ -124,7 +124,7 @@ SWG's Commando taught demolitions; here it's its own line, taught by the Heavy W
 |---|---|---|
 | 5 | **Battle Drill**: medium armor's run penalty halved | **Conditioning**: 15 more stamina (`max_energy`) |
 | 25 | **Adaptive Plating**: hit by a damage type, 10% more resistance to it for 6 s (T) | **Shield Harmonics**: your shield recharges 25% faster (`shield_recharge`) |
-| 45 | **Field Dressing**: 20% more healing received (`healing_received`) | **Ammo Webbing**: your ammunition stacks hold 25% more (N) |
+| 45 | **Field Dressing**: 20% more healing received (`healing_received`) | **Ammo Webbing**: -25% ammo use, every fourth shot or throw free (N) |
 | 65 | **Rally**: a kill starts your shield recharging at once (T) | **Steady Stance**: half the stagger and knockback (N: a stagger stat) |
 | 85 | **Second Chance**: once a life, a killing hit leaves you at 1 health with 1 s of half damage (T) | **Tactical Swap**: swap weapons twice as fast, and the holstered one reloads itself (N) |
 
@@ -461,7 +461,7 @@ The **N** perks are ini lines too, on new fields ([`professions.ini`](../game/pr
 | Reactive Plating, Overcharge | `blast_shield + 0.25`; `shield_overcharge + 0.2` | server: the shield |
 | Shoulder Charge | `Modifier = charge + 0.8` | server: sprinting, an enemy within 1.4 m ahead is staggered and shoved; then 4 s' rest |
 | Low Profile, Quiet Step | `radar_quiet + 1`; `notice * 0.6` | snapshots say its shots don't ping radar (`EntityState::quiet`); creatures and outlaws scan for it at 60% of their range |
-| Ammo Webbing | `ammo_capacity * 1.25` | an ammunition stack grows to 12,498 standard rounds (123 heavy) while it's worn; a stack is never cut back, so giving it up loses nothing |
+| Ammo Webbing, Bandolier | `ammo_saving + 0.25`; `ammo_saving + 0.2` | shared simulation: a quarter (a fifth) of the ammo charges its shots and throws spend aren't (every fourth, every fifth), counted exactly on the character's credit ([Weapons](WEAPONS.md#ammo-use)); what's carried is the base. Until 2026-12-27 they raised the ammunition carried (`ammo_capacity`), which nothing really capped |
 
 **Feedback.** The HUD lists active perks above the health bar (a held one by name, a timed one with its seconds left) and flashes a perk's name when it fires: a roll's or an overheat's as the client sees it, the server's by a `CombatEvent::perk` (its character, its index). A slide draws as a crouch gliding without stepping; a shot out of a roll cuts the roll clip short for the shooting pose.
 

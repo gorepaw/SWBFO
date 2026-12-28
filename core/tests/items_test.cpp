@@ -735,9 +735,10 @@ int main() {
     acl.primary_id = 1;
     acl.gear_ids["ammo_standard"] = 2;
     const Loadout std_lo = ammo_cat.build_loadout(acl, ainv, Species::human);
-    // (A stack is carried up to the most any character can carry: a perk's
-    // capacity lets one grow past the standard, and it's never cut back.)
-    CHECK(std_lo.unified_standard_ammo == int(max_standard_ammo * max_ammo_capacity));
+    // (A stack bigger than the standard, from before ammo savings replaced
+    // carrying more, is carried as it is up to max_old_ammo_stack: never
+    // cut back.)
+    CHECK(std_lo.unified_standard_ammo == int(max_standard_ammo * max_old_ammo_stack));
     CHECK(std_lo.weapons[primary_slot] && std_lo.weapons[primary_slot]->ammo_class == AmmoClass::standard);
     CHECK(std::abs(std_lo.weapons[primary_slot]->damage - WeaponDef{}.damage * 1.15) < 1e-6);
     // The ammo's effect is the gun's firing it.

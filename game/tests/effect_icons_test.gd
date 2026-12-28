@@ -24,7 +24,7 @@ var _frames := 0
 const CONTROL := [
 	{"planet": "Tatooine", "side": 1, "buff": "Dune Racers", "detail": "+5% vehicle speed"},
 	{"planet": "Naboo", "side": 2, "buff": "Gungan Shield Lore", "detail": "+5% shield capacity"},
-	{"planet": "Corellia", "side": -1, "buff": "Corellian Munitions", "detail": "+10% ammunition carried"},
+	{"planet": "Corellia", "side": -1, "buff": "Corellian Munitions", "detail": "-10% ammo use"},
 	{"planet": "Yavin 4", "side": 0, "buff": "Jungle Scouts", "detail": "Creatures and outlaws notice you 10% nearer"},
 ]
 # A rest spot's and a field camp's reach, as the server sends them (admin
@@ -56,6 +56,9 @@ func _initialize() -> void:
 	assert(nym[0]["text"] == "3% less explosive damage" and nym[0]["good"], "%s" % [nym])
 	var rori := EffectIcons.describe({"modifiers": [{"stat": "effect_resistance", "add": 0.05, "multiply": 1.0}]})
 	assert(rori[0]["text"] == "debuffs on you 5% shorter", "%s" % [rori])
+	# Corellian Munitions: an ammo saving, every tenth shot free (the owner, 2026-12-27).
+	var munitions := EffectIcons.describe({"modifiers": [{"stat": "ammo_saving", "add": 0.1, "multiply": 1.0}]})
+	assert(munitions[0]["text"] == "-10% ammo use" and munitions[0]["good"] and munitions[0]["icon"] == "weapon", "%s" % [munitions])
 	var yavin := EffectIcons.describe({"modifiers": [{"stat": "notice", "add": 0.0, "multiply": 0.9}]})
 	assert(yavin[0]["good"] and yavin[0]["icon"] == "stealth", "%s" % [yavin])
 	var ion := EffectIcons.describe({"modifiers": [{"stat": "shield_recharge", "add": 0.0, "multiply": 0.0}]})

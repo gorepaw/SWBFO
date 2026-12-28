@@ -108,19 +108,21 @@ PerkHandling perk_handling(const Loadout& loadout, const MoveState& state, int s
 }
 
 void reset_loadout(MoveState& state, const Loadout& loadout, const CharacterStats& stats) {
+    const uint16_t ammo_credit = state.combat.ammo_credit;  // (kept: a pouch's free one comes in time)
     state.combat = {};
+    state.combat.ammo_credit = ammo_credit;
     state.jetting = false;
     state.perk_time = {};
     state.still = 0;
     state.slide = 0;
     state.rolls = 0;
     state.combat.weapon = uint8_t(preferred_hand_slot(loadout));
-    // (A stack carried may be bigger than the standard: ammo_capacity lets it
-    // grow so; it's never cut back here, which would lose rounds.)
+    // (A stack from before 2026-12-27 may be bigger than the standard; it's
+    // never cut back here, which would lose rounds: max_old_ammo_stack.)
     int pools[3] = {-1, loadout.unified_standard_ammo, loadout.unified_heavy_ammo};
     for (int i = 1; i <= 2; ++i) {
         if (pools[i] >= 0) {
-            pools[i] = std::min(pools[i], int(max_ammo_for(AmmoClass(i)) * max_ammo_capacity));
+            pools[i] = std::min(pools[i], int(max_ammo_for(AmmoClass(i)) * max_old_ammo_stack));
         }
     }
     for (int slot = 0; slot < weapon_slots; ++slot) {
@@ -137,8 +139,9 @@ void reset_loadout(MoveState& state, const Loadout& loadout, const CharacterStat
                 }
             } else {
                 w.rounds = int16_t(def->rounds_per_clip);
-                // Its clips, more with a perk's capacity (Ammo Webbing).
-                const int carried = int(std::lround(def->ammo * def->rounds_per_clip * stats.ammo_capacity));
+                // Its clips, as many as its file says (an ammo saving makes
+                // them last longer instead: spend_ammo).
+                const int carried = def->ammo * def->rounds_per_clip;
                 w.reserve = def->ammo > 0 ? int16_t(std::clamp(carried - def->rounds_per_clip, 0, 32000))
                                           : int16_t(-1);
             }
@@ -360,6 +363,19 @@ void sync_unified_pool(CombatState& combat, const Loadout& loadout, AmmoClass ac
     }
 }
 
+// Of `charges` ammo charges a shot or throw uses from a counted pool, how
+// many it spends: each adds the loadout's saving to the character's credit,
+// and each whole charge of credit pays for one (loadout.h,
+// ammo_saving_permille: 10% skips exactly every tenth).
+int spend_ammo(CombatState& c, const Loadout& loadout, int charges) {
+    const int saving = ammo_saving_permille(loadout);
+    if (saving <= 0 || charges <= 0) return charges;
+    const int credit = int(c.ammo_credit) + saving * charges;
+    const int saved = std::min(charges, credit / 1000);
+    c.ammo_credit = uint16_t(std::clamp(credit - saved * 1000, 0, 999));
+    return charges - saved;
+}
+
 // Refills a clip from what's carried.
 void refill(WeaponState& w, const WeaponDef& def) {
     const int wanted = def.rounds_per_clip - w.rounds;
@@ -402,7 +418,7 @@ bool add_ammo(MoveState& state, const Loadout& loadout, auto amount_for) {
         // Clip and spare together, up to the full load.
         const int full = def->ammo * def->rounds_per_clip;
         if (w.rounds + w.reserve >= full) {
-            continue;  // full (or more: a perk's capacity), never cut back
+            continue;  // full (or more: never cut back)
         }
         const int total = std::min(full, w.rounds + w.reserve + given);
         // Grenades go straight into the hand; a gun's come as spare rounds.
@@ -627,13 +643,18 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
                     used = true;
                 }
             } else if (throwables.rounds > 0) {
-                throwables.rounds = int16_t(throwables.rounds - 1);
+                // An ammo saving's free one (from a pouch that runs out: one
+                // with no end, the open world's, has nothing to save) still
+                // takes as long to come out of the pouch.
+                const bool last_in_hand = throwables.rounds == 1;
+                const int spent = throwables.reserve >= 0 ? spend_ammo(c, loadout, 1) : 1;
+                throwables.rounds = int16_t(throwables.rounds - spent);
                 if (throwables.rounds == 0) {
                     refill(throwables, *thrown);  // the next one comes out of the pouch
-                    if (throwables.rounds > 0 && thrown->reload_time > 0) {
-                        throwables.cooldown =
-                            float(thrown->reload_time * perk_handling(loadout, state, secondary_slot).reload);
-                    }
+                }
+                if (last_in_hand && throwables.rounds > 0 && thrown->reload_time > 0) {
+                    throwables.cooldown =
+                        float(thrown->reload_time * perk_handling(loadout, state, secondary_slot).reload);
                 }
                 used = true;
             }
@@ -770,10 +791,14 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     const int pellets = uses_clip
         ? std::min<int>(salvo, weapon.rounds)
         : (uses_unified ? std::min<int>(salvo, std::max<int>(0, weapon.reserve)) : salvo);
+    // Each pellet a charge; an ammo saving lets some go unspent, where the
+    // ammo runs out (a clip refilled from no end saves nothing: a bigger
+    // clip isn't what it's for).
     if (uses_clip) {
-        weapon.rounds = int16_t(weapon.rounds - pellets);
+        const int spent = uses_unified || weapon.reserve >= 0 ? spend_ammo(c, loadout, pellets) : pellets;
+        weapon.rounds = int16_t(weapon.rounds - spent);
     } else if (uses_unified) {
-        weapon.reserve = int16_t(std::max<int>(0, weapon.reserve - pellets));
+        weapon.reserve = int16_t(std::max<int>(0, weapon.reserve - spend_ammo(c, loadout, pellets)));
         sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
     }
     if (def.heat_per_shot > 0) {

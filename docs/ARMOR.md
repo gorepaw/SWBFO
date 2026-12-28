@@ -33,20 +33,20 @@ The rest of what Galaxies cut for them is in too (2026-12-06): 112 pieces, every
 
 ### Backpacks
 
-The back slot (2026-12-12) holds a backpack: clothing with `Slot = back`, in the gear or the Cosmetic Override like any worn piece. It isn't a piece of a kit: it has no armor share, and it doesn't count toward being unarmored. Its `Modifier` lines count, as jewelry's do, and they're sidegrades: more ammunition carried, stamina back faster, noticed from less far. A Tailor's grade adds its stamina as for other clothing (`build_loadout`). These are Galaxies' backpacks, each with both genders' models (`game/items/swg_catalog.ini`, Backpacks):
+The back slot (2026-12-12) holds a backpack: clothing with `Slot = back`, in the gear or the Cosmetic Override like any worn piece. It isn't a piece of a kit: it has no armor share, and it doesn't count toward being unarmored. Its `Modifier` lines count, as jewelry's do, and they're sidegrades: less ammo used, stamina back faster, noticed from less far. A Tailor's grade adds its stamina as for other clothing (`build_loadout`). These are Galaxies' backpacks, each with both genders' models (`game/items/swg_catalog.ini`, Backpacks):
 
 | Pack | Modifiers | Made by |
 |---|---|---|
-| Travel Pack | ammunition x1.25 | any Tailor (default) |
-| Military Travel Pack | sprint drain x0.86, ammunition x1.15 | Military Surplus (Rori Rebel Outpost, Honored) |
+| Travel Pack | ammo use -25% | any Tailor (default) |
+| Military Travel Pack | sprint drain x0.86, ammo use -15% | Military Surplus (Rori Rebel Outpost, Honored) |
 | Spec-Ops Pack | noticed from x0.80 as far, roll cost x0.88 | Military Surplus (Rori Rebel Outpost, Honored) |
 | Tech Pack | shield recharge x1.15, ability cooldowns x0.94 | Spacer Fashions (Lok Scrapyard Landing, Honored) |
-| Bounty Hunter Pack | ability cooldowns x0.92, ammunition x1.20 | Spacer Fashions (Lok Scrapyard Landing, Honored) |
+| Bounty Hunter Pack | ability cooldowns x0.92, ammo use -20% | Spacer Fashions (Lok Scrapyard Landing, Honored) |
 | Tribal Waist Pack (Singing Mountain Clan) | effect resistance +16%, stamina back x1.12 | Dathomir Trade Outpost (Honored) |
 | Chiss Poacher Backpack | noticed from x0.74 as far, slow resist +18% | Expedition Packs (drop-only) |
-| Marine Armor Backpack | ammunition x1.30, blast knockback resist +25%, run speed x0.98 | Expedition Packs (drop-only) |
+| Marine Armor Backpack | ammo use -30%, blast knockback resist +25%, run speed x0.98 | Expedition Packs (drop-only) |
 | The Ithorian Travel, Military, Hunter and Spec-Ops Packs | as the packs they're cut from | a Tailor with the Ithorian Packs blueprint (Dantooine's Agro Outpost, Honored) |
-| Lok Revenant Backpack | ammunition x1.20, stamina back x1.12, effect resistance +14%, roll cost x0.90 | nobody: the Kusaks' collection's reward ([THEMEPARKS.md](THEMEPARKS.md), T2) |
+| Lok Revenant Backpack | ammo use -20%, stamina back x1.12, effect resistance +14%, roll cost x0.90 | nobody: the Kusaks' collection's reward ([THEMEPARKS.md](THEMEPARKS.md), T2) |
 
 Wookiees and Ithorians wear any pack for its statistics, but a standard one doesn't show on them; an Ithorian's own does. The rates are ASSUMPTIONs, to tune in play. Left out: Galaxies' Scout Trooper and Snowtrooper backpacks, which name no object of their own.
 
@@ -64,7 +64,7 @@ Jewelry (`Kind = jewelry`, 2026-12-06) has four gear slots: a neck, a wrist and 
 | Endurance | max energy +4 / 6 / 8 / 10 / 12% | energy regen +4 / 5 / 6% |
 | Agility | roll stamina cost -6 / 9 / 12 / 15 / 18% | sprint drain -4 / 5 / 6% |
 | Strength | stagger resist +8 / 12 / 16 / 20 / 24% | blast knockback resist +10 / 12.5 / 15% |
-| Precision | ability cooldowns -2 / 3 / 4 / 5 / 6% | ammunition carried +4 / 5 / 6% |
+| Precision | ability cooldowns -2 / 3 / 4 / 5 / 6% | ammo use -4 / 5 / 6% |
 | Fortune | debuff resist +4 / 6 / 8 / 10 / 12% | slow resist +8 / 10 / 12% |
 
 Stagger resistance shortens every stagger and knockdown you take (a melee hit, a parried swing, a shoulder charge, a creature's or boss's knockdown) by its share: +8% is 8% shorter. Four Corusca pieces of one suffix are about a strong trainer perk's worth, and mitigation, the strongest stat, tops out at +12% over four, under half of a heavy kit's general mitigation. Quest jewelry and the Heroism set sit on the same ladder: p points of a Galaxies attribute are its base times (p + 3) / 6, so 3 points is Bronzium's value and 15 Corusca's (`legacy_rewards.ini`'s header). A jewel's stats come from its definition, never from the copy, so every piece already owned has the new ones. `loot_test` checks that no jewel has a stat under 1% (a share) or 2% (a multiplier). The values are ASSUMPTIONs, to tune in play.
@@ -84,10 +84,10 @@ The class each set is in comes from our armor professions where they name it, an
 | Padded ✅ | `armor_padded_s01_*` | 8 | Basic (default learned, gear vendors) | **Boots:** roll cost ×0.80 |
 | Tantel ✅ | `armor_tantel_skreej_*` | 7 (no belt) | Mos Espa, Tatooine (Revered) | **Helmet:** stagger resist +25%; **Gloves:** slow resist +25% |
 | Mabari Armorweave ✅ | `armor_zam_wesell_*` | 6 (no biceps/bracers) | Keren, Naboo (Revered) | **Leggings:** sprint slide +0.65s; **Chest:** accel ×1.12, strafe ×1.06 |
-| Ubese ✅ | `armor_ubese_*` | 7 (2 chests, no biceps) | Coronet, Corellia (Revered) | **Helmet:** debuff resist +22%; **Bandolier (belt):** ammo ×1.25 |
+| Ubese ✅ | `armor_ubese_*` | 7 (2 chests, no biceps) | Coronet, Corellia (Revered) | **Helmet:** debuff resist +22%; **Bandolier (belt):** ammo use -25% |
 | Nomad Marauder ✅ | `armor_marauder_s02_*` | 7 (no belt) | Endor Smuggler Outpost (Revered) | **Boots:** sprint drain ×0.82, max energy +15; **Bracers:** healing received ×1.14 |
 | Scout Trooper ✅ | `armor_scout_trooper_*` | 8 | Empire QM (Honored, 1,300 FP) | **Helmet:** enemy notice ×0.72; **Boots:** sprint drain ×0.85, strafe ×1.05 |
-| Rebel Marine ✅ | `armor_marine_*` | 8 (plain + Rebel chest, no belt) | Rebellion QM (Honored, 1,200 FP) | **Chest (both):** ability cooldowns ×0.90, max energy +15; **Gloves:** ammo ×1.20 |
+| Rebel Marine ✅ | `armor_marine_*` | 8 (plain + Rebel chest, no belt) | Rebellion QM (Honored, 1,200 FP) | **Chest (both):** ability cooldowns ×0.90, max energy +15; **Gloves:** ammo use -20% |
 | Imperial Forest Camo ✅ | `armor_scout_trooper_*` (olive paint) | 8 | Imperial Themepark (Lv 75+) | **Helmet:** silent firing (off radar), notice ×0.82; **Belt:** slow resist +25% |
 | Rebel Forest Camo ✅ | `armor_rebel_s03_*` (camo paint) | 7 (no belt) | Rebel Themepark (Lv 75+) | **Boots:** chain rolls +1, roll cost ×1.10; **Biceps:** notice ×0.80 |
 
@@ -99,7 +99,7 @@ The class each set is in comes from our armor professions where they name it, an
 | Katarn (clone commando) ✅ | `armor_clonetrooper_*` | 8 | Dearic, Talus (Revered; planned *Avenging Mort* quest gate) | **Chest:** shield overcharge +18%, shield delay ×0.82; **Bracers:** shield recharge ×1.20 |
 | R.I.S. ✅ | `armor_ris_s01_*` | 7 (no belt) | Dantooine Agro Outpost (Revered; planned *Mol Ni'mai* quest gate) | **Helmet:** ability cooldowns ×0.88, debuff resist +18%; **Gloves:** energy regen ×1.14 |
 | Raider Marauder ✅ | `armor_marauder_s03_*` | 8 | Endor Research Outpost (Revered) | **Leggings:** strafe ×1.08, slow resist +25%; **Belt:** stagger resist +25% |
-| Stormtrooper ✅ | `armor_stormtrooper_*` | 8 | Empire QM (Honored, 1,500 FP) | **Belt:** max energy +25, ammo ×1.20; **Helmet:** debuff resist +16%, stagger resist +15% |
+| Stormtrooper ✅ | `armor_stormtrooper_*` | 8 | Empire QM (Honored, 1,500 FP) | **Belt:** max energy +25, ammo use -20%; **Helmet:** debuff resist +16%, stagger resist +15% |
 | Rebel Battle ✅ | `armor_rebel_s02_*` | 7 (no belt) | Rebellion QM (Honored, 1,200 FP) | **Leggings:** run speed ×1.04, roll cost ×0.85; **Biceps:** ability cooldowns ×0.92 |
 
 ### Heavy / Assault (7)
@@ -107,7 +107,7 @@ The class each set is in comes from our armor professions where they name it, an
 | Set | Models | Pieces | Availability | Signature pieces |
 |---|---|---|---|---|
 | Chitin ✅ | `armor_chitin_s01_*` | 7 (no belt) | Basic (default learned, gear vendors) | **Gloves:** debuff resist +20% |
-| Bounty Hunter ✅ | `armor_bounty_hunter_*` | 8 | Jabba QM, Tatooine (Honored, 18,000 Cr) | **Bracers:** ability cooldowns ×0.90; **Belt:** ammo ×1.25, max energy +15 |
+| Bounty Hunter ✅ | `armor_bounty_hunter_*` | 8 | Jabba QM, Tatooine (Honored, 18,000 Cr) | **Bracers:** ability cooldowns ×0.90; **Belt:** ammo use -25%, max energy +15 |
 | Warlord Marauder ✅ | `armor_marauder_s01_*` | 8 | Endor rare drop (`bp_armor_marauder_warlord`) + Meplee quests | **Biceps:** shoulder charge +0.70s, slow resist +20%; **Gloves:** stagger resist +28% |
 | Shock Trooper ✅ | `armor_shocktrooper_*` | 8 | Empire QM (Honored, 1,300 FP) | **Chest:** blast-to-shield +22%, self-blast ×0.65; **Boots:** blast knockback resist +40% |
 | Rebel Assault ✅ | `armor_rebel_s03_*` | 7 (no belt) | Rebellion QM (Honored, 1,200 FP) | **Chest:** shield capacity ×1.22, shield recharge ×0.92; **Leggings:** blast knockback resist +35%, stagger resist +18% |

@@ -45,7 +45,9 @@ void test_buff_table() {
         if (b == nullptr) continue;
         CHECK(!b->name.empty() && !b->detail.empty() && b->modifiers.size() == 1);
         for (const StatModifier& m : b->modifiers) {
-            CHECK(std::abs(m.add) <= 0.05 + 1e-9 && std::abs(m.multiply - 1) <= 0.10 + 1e-9);
+            // (Corellia's ammo saving is an add of 0.10: -10% ammo use.)
+            const double add_cap = m.stat == Stat::ammo_saving ? 0.10 : 0.05;
+            CHECK(std::abs(m.add) <= add_cap + 1e-9 && std::abs(m.multiply - 1) <= 0.10 + 1e-9);
             CHECK(m.add != 0 || m.multiply != 1);
         }
         for (const PlanetBuff& other : planet_buffs()) {

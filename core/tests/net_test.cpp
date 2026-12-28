@@ -51,6 +51,8 @@ void test_protocol() {
     // Its shots counted (which fire point the next leaves), beside its flags.
     snapshot.entities.back().state.combat.weapons[1].shots = 59;
     snapshot.entities.back().state.combat.weapons[1].overheated = true;
+    // An ammo saving's credit toward the next free charge (its own state, in full).
+    snapshot.entities.back().state.combat.ammo_credit = 700;
     snapshot.entities.push_back({8, {}});
     snapshot.entities.back().full_state = false;
     snapshot.entities.back().state.combat.combo = 1;

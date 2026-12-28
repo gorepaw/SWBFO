@@ -94,7 +94,7 @@ const STATS := {
 	"explosion_push_resist": ["resist", "blast knockback resistance", true, "share"],
 	"ability_cooldown": ["cooldown", "ability cooldowns", false, "pct"],
 	"doctor_cooldown": ["cooldown", "Doctor cooldowns", false, "pct"],
-	"ammo_capacity": ["weapon", "ammunition carried", true, "pct"],
+	"ammo_saving": ["weapon", "ammo use", true, "saving"],
 	"self_blast": ["weapon", "damage from your own blasts", false, "pct"],
 	"notice": ["stealth", "distance creatures notice you from", false, "pct"],
 	"radar_quiet": ["stealth", "hidden from radar when firing", true, "flag"],
@@ -168,6 +168,9 @@ static func _modifier(stat: String, add: float, multiply: float) -> Dictionary:
 		var share := add if not is_equal_approx(add, 0.0) else multiply - 1.0
 		var kind := (label + " ") if label != "" else ""
 		words = "%s%% %s %sdamage" % [_number(absf(share) * 100.0), "less" if share > 0.0 else "more", kind]
+	elif style == "saving":
+		# An ammo saving (+0.1): "-10% ammo use", every tenth shot free.
+		words = "%s%s%% %s" % ["-" if add > 0.0 else "+", _number(absf(add) * 100.0), label]
 	elif style == "shorter":
 		var share := add if not is_equal_approx(add, 0.0) else multiply - 1.0
 		words = "debuffs on you %s%% %s" % [_number(absf(share) * 100.0), "shorter" if share > 0.0 else "longer"]

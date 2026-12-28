@@ -238,7 +238,7 @@ static func stat_label(stat_name: String) -> String:
 		"charge": return "Shoulder Charge"
 		"radar_quiet": return "Silent Firing (Off Radar)"
 		"roll_cost": return "Roll Stamina Cost"
-		"ammo_capacity": return "Ammo Carried"
+		"ammo_saving": return "Ammo Use"
 		"xp_gain": return "Experience Gained"
 		"faction_gain": return "Faction Points Gained"
 		"damage_taken": return "Damage Taken"
@@ -272,6 +272,8 @@ static func percent_text(fraction: float) -> String:
 
 # What an addition comes to, in its stat's terms.
 static func add_text(raw_name: String, add: float) -> String:
+	if raw_name == "ammo_saving":  # a saving (+0.1) is less ammo used: "-10%"
+		return percent_text(-add)
 	if is_share_stat(raw_name):
 		return percent_text(add)
 	if raw_name == "shield_delay" or raw_name == "slide_time" or raw_name == "charge":

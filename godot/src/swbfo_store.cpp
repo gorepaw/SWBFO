@@ -116,7 +116,9 @@ godot::String perk_line(const core::StatModifier& m) {
         }
     }
     char text[96];
-    if (m.add != 0) {
+    if (name == "ammo_saving") {  // "-25% ammo use" (every fourth shot free)
+        std::snprintf(text, sizeof text, "%+.0f%% ammo use", -m.add * 100);
+    } else if (m.add != 0) {
         const bool share = name.rfind("mitigation", 0) == 0 || name == "explosion_push_resist" ||
                            name == "effect_resistance" || name == "healing_received" || name == "ability_cooldown";
         if (share) {

@@ -117,6 +117,13 @@ struct CombatState {
     uint8_t combo_buffered = 0;
     uint8_t combo_held = 0;
     std::array<float, 8> combo_pressed{};
+    // Thousandths of an ammo charge saved toward the next free one, 0..999
+    // (loadout.h, ammo_saving_permille): each charge a shot or throw spends
+    // from a counted pool adds the loadout's saving, and a whole 1000 pays
+    // for one. A character's own, for every weapon; kept over a respawn
+    // (reset_loadout), so a pouch of four grenades gets its free fifth in
+    // time.
+    uint16_t ammo_credit = 0;
 
     friend bool operator==(const CombatState&, const CombatState&) = default;
 };

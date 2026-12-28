@@ -26,7 +26,7 @@ const std::vector<PlanetBuff>& table() {
     static const std::vector<PlanetBuff> buffs{
         {"Tatooine", "Dune Racers", "+5% vehicle speed", {{Stat::vehicle_speed, 0, 1.05}}},
         {"Naboo", "Gungan Shield Lore", "+5% shield capacity", {{Stat::shield_capacity, 0, 1.05}}},
-        {"Corellia", "Corellian Munitions", "+10% ammunition carried", {{Stat::ammo_capacity, 0, 1.10}}},
+        {"Corellia", "Corellian Munitions", "-10% ammo use", {{Stat::ammo_saving, 0.10, 1}}},
         {"Talus", "Kahmurra Biogenetics", "+5% healing received", {{Stat::healing_received, 0, 1.05}}},
         {"Rori", "Swamp Remedies", "Debuffs on you 5% shorter", {{Stat::effect_resistance, 0.05, 1}}},
         {"Dantooine", "Plains Runners", "+5% stamina recovery", {{Stat::energy_restore, 0, 1.05}}},
