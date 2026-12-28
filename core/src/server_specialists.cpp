@@ -1236,6 +1236,9 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
     const int team = field_team(client);
     const uint32_t me = client.entity;
     const std::string& profession = a.profession;
+    // What it kills or hurts at once is its profession's (docs/XP_BALANCE.md
+    // 4.5), whatever's in hand. (What it leaves in the field keeps its own.)
+    const CreditScope credit(credit_, {me, {}, false, a.profession});
     // A task done standing still (admin request 259: Track, a Seeker Probe):
     // it begins a channel, held still under a progress bar as a harvest is
     // (held_channel), and its effect comes when the bar fills (finish_channel
@@ -1288,7 +1291,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         Npc* n = find_npc(e);
         if (n == nullptr) return;
         npc_base_speed_.try_emplace(e, n->walk_speed, n->run_speed);
-        npc_effects_.push_back({e, a.id, seconds, speed, dps, a.damage_type, me, tranq});
+        npc_effects_.push_back({e, a.id, seconds, speed, dps, a.damage_type, me, tranq, 1, 0, {}, a.profession});
     };
     // A Squad Leader's orders: a Field Commander's last and reach half again.
     const bool order = a.profession == "squad_leader" && a.effect == AbilityEffect::buff;
@@ -1495,6 +1498,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         h.damage_per_second = a.amount;
         h.damage_type = a.damage_type;
         h.kind = a.amount > 0 ? std::string(damage_type_name(a.damage_type)) : "smoke";
+        h.profession = a.profession;
         hazards_.push_back(h);
         // (4.5: a cloud that hurts, 1 u for each enemy in it in a fight;
         // smoke, an escape: an enemy within 30 m, and you under fire.)
@@ -1604,6 +1608,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             e.flags |= effect_flag::debuff;
             e.damage_per_second = std::max(0.0, a.amount);
             e.damage_type = a.damage_type;
+            e.credit_profession = a.profession;
             give_effect(*c, std::move(e));
         } else {
             snare_npc(target, std::max(0.5, a.duration), modifier_multiply(a.modifiers, Stat::run_speed),
@@ -2058,6 +2063,7 @@ void GameServer::update_held_power(Client& client, double dt) {
     }
     client.action_until = std::max(client.action_until, now_ + 0.3);  // (still shown: ongoing)
     const uint32_t me = client.entity;
+    const CreditScope credit(credit_, {me, {}, false, a->profession});
     const auto hurt = [&](uint32_t e, double amount) {
         if (Client* c = find(e)) {
             damage(*c, amount, a->damage_type, me);
@@ -2186,6 +2192,7 @@ void GameServer::update_saber_throw(Client& client, double dt) {
         return (from + path * t - chest).length() <= std::max(0.5, a->radius);
     };
     const uint32_t me = client.entity;
+    const CreditScope credit(credit_, {me, {}, false, a->profession});
     std::vector<uint32_t> struck;
     for (const Client& c : clients_) {
         if (c.entity != me && c.life == Life::alive && c.state.vehicle < 0 && is_enemy(client, c.entity) &&
@@ -2215,7 +2222,7 @@ void GameServer::end_saber_throw(Client& client) {
     if (spec.thrown_bolt == 0) return;
     std::erase_if(bolts_, [&](const Bolt& b) { return b.id == spec.thrown_bolt; });
     if (const AbilityDef* a = config_.specialists != nullptr ? config_.specialists->ability(spec.thrown) : nullptr) {
-        pay_enemies(client, *a, spec.thrown_hit);  // (4.5, at the Force's half; its kills a weapon's)
+        pay_enemies(client, *a, spec.thrown_hit);  // (4.5, at the Force's half)
     }
     spec.thrown_bolt = 0;
     spec.thrown.clear();
@@ -3648,7 +3655,8 @@ void GameServer::update_effects(Client& client, double dt) {
     }
     for (const TimedEffect& e : spec.effects) {
         if (e.damage_per_second > 0) {
-            const CreditScope credit(credit_, {e.source, e.credit_archetype, !e.credit_archetype.empty()});
+            const CreditScope credit(
+                credit_, {e.source, e.credit_archetype, !e.credit_archetype.empty(), e.credit_profession});
             damage(client, e.damage_per_second * dt, e.damage_type, e.source);
         }
         // A heal over time (a medpack's; a vehicle guard's heal_per_second is its share of damage).
@@ -3695,7 +3703,8 @@ void GameServer::update_npc_effects(double dt) {
     for (NpcEffect& e : npc_effects_) {
         e.remaining -= dt;
         if (e.dps > 0) {
-            const CreditScope credit(credit_, {e.source, e.credit_archetype, !e.credit_archetype.empty()});
+            const CreditScope credit(
+                credit_, {e.source, e.credit_archetype, !e.credit_archetype.empty(), e.credit_profession});
             if (Npc* n = find_npc(e.entity)) damage_npc(*n, e.dps * dt, e.type, e.source);
         }
     }
@@ -4032,6 +4041,7 @@ void GameServer::update_specialists(double dt) {
             const double hold = granted(*o, "ranger", "trapper") ? 5.0 : 3.0;  // Trapper (a Ranger's 65)
             d.spent = true;
             d.remaining = std::min(d.remaining, 0.5);
+            const CreditScope credit(credit_, {d.owner, {}, false, a ? a->profession : std::string()});
             if (Client* c = find(caught)) {
                 damage(*c, d.amount, DamageType::ballistic, d.owner);
                 if (a) {
@@ -4091,6 +4101,7 @@ void GameServer::update_specialists(double dt) {
         if (h.damage_per_second <= 0) continue;
         Client* owner = find(h.owner);
         if (owner == nullptr) continue;
+        const CreditScope credit(credit_, {h.owner, {}, false, h.profession});
         for (Client& c : clients_) {
             if (c.life == Life::alive && flat_distance(c.state.position, h.position) <= h.radius && is_enemy(*owner, c.entity)) {
                 damage(c, h.damage_per_second * dt, h.damage_type, h.owner);
@@ -4112,6 +4123,8 @@ void GameServer::update_specialists(double dt) {
         Client* owner = find(s.owner);
         explosions_.push_back({s.owner, net::droid_explosion_weapon, s.position, {0, 1, 0}, float(s.radius)});
         if (owner == nullptr) continue;
+        const AbilityDef* called = book->ability(s.ability);
+        const CreditScope credit(credit_, {s.owner, {}, false, called ? called->profession : std::string()});
         std::vector<uint32_t> hit;
         for (Client& c : clients_) {
             const double d = flat_distance(c.state.position, s.position);
@@ -4128,7 +4141,7 @@ void GameServer::update_specialists(double dt) {
             }
         }
         // (4.5: 1 u for each enemy it hit, up to use_most_enemies.)
-        if (const AbilityDef* a = book->ability(s.ability)) pay_enemies(*owner, *a, hit);
+        if (called) pay_enemies(*owner, *called, hit);
     }
     std::erase_if(strikes_, [](const PendingStrike& s) { return s.remaining <= 0; });
 

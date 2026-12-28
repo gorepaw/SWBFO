@@ -2027,6 +2027,15 @@ private:
         uint32_t owner = 0;      // who put it down (a Supply Drop, a dispenser: 0, none)
         std::string profession;  // ...and the profession its taking pays
     };
+    // What a kill is credited to (credit_).
+    struct KillCredit {
+        uint32_t owner = 0;
+        std::string archetype;  // its weapon's ("": the one in hand)
+        // A tactical's (grenade, mine, gadget): its profession's even while
+        // its owner drives, where anything else is Pilot's.
+        bool tactical = false;
+        std::string profession;  // an ability's own, whatever's in hand ("": none)
+    };
     struct Blast {
         Bolt bolt;
         Vec3 at;
@@ -2034,6 +2043,8 @@ private:
         bool droid = false;
         int destructible = -1;  // a destroyed object's own explosion (its index)
         int vehicle = -1;       // a destroyed vehicle's (its class)
+        // A wreck's, a destroyed object's or a droid's: whatever destroyed it.
+        KillCredit credit{};
     };
     struct CorpseLoot {
         uint32_t npc_entity = 0;
@@ -2258,17 +2269,11 @@ private:
     void offer_starting_quests(Client& client);
     // A kill's (and its experience's): the weapon that dealt it, though
     // another's in hand by then (credit_: a Tactician's grenade or mine
-    // going off, an auto-turret's shot, a burn one of them left), else the
+    // going off, an auto-turret's shot, a burn one of them left, an ability's
+    // strike, trap, cloud or power, the wreck any of them made), else the
     // weapon in hand's.
     std::string credit_profession(const Client& client) const;
     static bool tactical_archetype(std::string_view archetype);
-    struct KillCredit {
-        uint32_t owner = 0;
-        std::string archetype;  // its weapon's ("": the one in hand)
-        // A tactical's (grenade, mine, gadget): its profession's even while
-        // its owner drives, where anything else is Pilot's.
-        bool tactical = false;
-    };
     KillCredit credit_;
     // credit_ for as long as this lives, then what it was.
     struct CreditScope {
@@ -3636,6 +3641,7 @@ private:
         double taken = 1;       // the damage it takes times this (the most of any, not stacked)
         double duration = 0;    // its whole length (a blinding's: impairment), 0: not kept
         std::string credit_archetype;  // a tactical's that left it (KillCredit), "": none
+        std::string credit_profession{};  // the ability's that left it, "": none
     };
     std::vector<Deployable> deployables_;
     std::vector<Hazard> hazards_;

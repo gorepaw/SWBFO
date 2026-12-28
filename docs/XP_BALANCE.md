@@ -1104,7 +1104,7 @@ The longest typical path of any profession, as the owner asked.
    - **Built 2026-12-22:** `MissionBand` per planet in `galaxy.ini` (`mission_level`); jobs pay in u at the mission's level (`units_xp`), a trip 1.25 u for each minute at a speeder's 25 m/s. The level gap applies to the fighting kinds only (bounties, player marks, contraband, hunts, wrecks), so crafting orders and supply runs aren't gapped by combat level. A harvest job asks bodies, not a named creature kind: 3 times the bodies a harvest needs at your Foraging level.
 5. **Specialists' effective use (4.5), shares (4.6), and the level-gap rule with its 10% floor and its cap at 90 (4.2).**
    - **Built 2026-12-22,** with these differences from 4.5's table:
-     - a strike's or trap's kills still go to the held weapon (there's no strike archetype to credit), the strike paying 1 u for each enemy it hits, up to 4;
+     - a strike pays 1 u for each enemy it hits, up to 4, on top of its kills. (Every ability's kills, assists and damage go to its profession since 2026-12-28, the owner: "yes fix both to match the design doc": strikes, traps, clouds, toxins, area blasts, droid self-destruct and the Force's powers. So do the deaths from a wreck, which are whatever destroyed the vehicle. Until then they went to the held weapon.)
      - Force Lightning pays for the held target or the nearest enemy only;
      - a use that does harm over time (a Toxin Dart) counts as a fight of its own, since its first tick lands after the use;
      - the Tactician's repair tool pays 0.15 u at the Tactician's level for each 5 s of full mending (droids, vehicles and ships have no common hull bar), and a Tactician's kills 125%;

@@ -4823,6 +4823,7 @@ void GameServer::damage_powerup(size_t index, double amount, uint32_t attacker, 
         blast.at = conquest_->battlefield().powerups[index].position + Vec3{0, 0.7, 0};
         blast.normal = {0, 1, 0};
         blast.droid = true;
+        blast.credit = credit_;
         blasts.push_back(blast);
     }
 }
@@ -4888,6 +4889,7 @@ void GameServer::damage_destructible(size_t index, double amount, uint32_t attac
         blast.at = d.center;
         blast.normal = {0, 1, 0};
         blast.destructible = int(index);
+        blast.credit = credit_;
         blasts.push_back(blast);
 
         for (const SpaceSystem& sys : field.space_systems) {
@@ -4980,10 +4982,15 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     }
     const WeaponDef& def = blast.droid || blast.destructible >= 0 || blast.vehicle >= 0 ? droid_def : bolt.def;
     // Its kills are its weapon's: a Tactician's grenade or mine, though a
-    // rifle's in hand by the time it goes off (a wreck's: whatever's in hand).
+    // rifle's in hand by the time it goes off. A wreck's, a destroyed
+    // object's or a droid's are whatever destroyed it (a turret's, an
+    // ability's, the weapon in hand).
     const std::string archetype = &def == &bolt.def ? bolt.def.archetype : std::string();
-    const CreditScope credit(credit_, {bolt.owner, archetype,
-                                       !bolt.from_vehicle && !bolt.deflected && tactical_archetype(archetype)});
+    const bool own_blast = blast.droid || blast.destructible >= 0 || blast.vehicle >= 0;
+    const CreditScope credit(
+        credit_, own_blast ? blast.credit
+                           : KillCredit{bolt.owner, archetype,
+                                        !bolt.from_vehicle && !bolt.deflected && tactical_archetype(archetype)});
     if (blast.vehicle >= 0 && def.explosion_damage <= 0) {
         // No harm, but drawn.
         explosions_.push_back({bolt.owner, bolt.weapon, blast.at, blast.normal, float(def.explosion_outer)});

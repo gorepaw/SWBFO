@@ -542,6 +542,7 @@ void GameServer::damage_city_part(size_t index, double amount, uint32_t attacker
     blast.at = d.center;
     blast.normal = {0, 1, 0};
     blast.destructible = int(index);
+    blast.credit = credit_;
     blasts.push_back(blast);
     // Its systems cost their side reinforcements; the last of them loses the
     // ship, and with it its hangar.

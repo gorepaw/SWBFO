@@ -74,6 +74,12 @@ std::string GameServer::credit_profession(const Client& client) const {
         const ProfessionDef* def = config_.professions->for_archetype(credit_.archetype);
         return def != nullptr && def->available ? def->id : std::string();
     };
+    // An ability's is its own profession's (docs/XP_BALANCE.md 4.5), though
+    // it lands after its user boards a vehicle.
+    if (config_.professions != nullptr && credit_.owner == client.entity && !credit_.profession.empty()) {
+        const ProfessionDef* def = config_.professions->find(credit_.profession);
+        if (def != nullptr && def->available) return def->id;
+    }
     // A tactical set down or thrown before boarding is still its own.
     if (credit_.tactical) {
         if (std::string id = items(); !id.empty()) return id;

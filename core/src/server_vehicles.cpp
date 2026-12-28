@@ -1085,6 +1085,7 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     blast.at = v.state.position + Vec3{0, cls.height() * 0.5, 0};
     blast.normal = {0, 1, 0};
     blast.vehicle = v.cls;
+    blast.credit = credit_;
     blasts.push_back(blast);
 }
 

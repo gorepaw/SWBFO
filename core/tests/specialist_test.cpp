@@ -6647,6 +6647,167 @@ void test_gadget_kills_are_tactician(const ProfessionBook& professions) {
     }
 }
 
+// Abilities' kills are their profession's, and a wreck's are whatever
+// destroyed the vehicle (the owner, 2026-12-28: "yes fix both to match the
+// design doc"; docs/XP_BALANCE.md 4.5): in a match, a trip trap and an orbital
+// strike with a rifle in hand, then an auto-turret blowing up a crewed bike
+// whose wreck takes a bystander.
+void test_ability_and_wreck_kills(const SpecialistBook& book, const ProfessionBook& professions) {
+    ItemCatalog items;
+    items.load(repo_root() / "game" / "items" / "swg_catalog.ini");
+    const ItemDef* rifle_def = items.find("wp_rifle_t21");
+    const ItemDef* turret_def = items.find("wp_bf2_cis_autoturret");
+    CHECK(rifle_def != nullptr && turret_def != nullptr);
+    if (rifle_def == nullptr || turret_def == nullptr) return;
+    for (const bool wreck : {false, true}) {
+        Battlefield field;
+        field.name = "Test Field";
+        field.teams[0] = {"Rebellion", {Loadout{}}};
+        field.teams[1] = {"Empire", {Loadout{}}};
+        field.min_x = field.min_z = -150;
+        field.max_x = field.max_z = 150;
+        field.posts = {{.name = "West", .position = {-40, 0, 0}, .owner = 0},
+                       {.name = "Near", .position = {-25, 0, 0}, .owner = 1},
+                       {.name = "East", .position = {40, 0, 0}, .owner = 1}};
+        field.tickets = 50;
+        field.warmup = 0.5;
+        if (wreck) {
+            VehicleClass bike;
+            bike.name = "test_bike";
+            bike.label = "Bike";
+            bike.max_health = 1;
+            bike.altitude = 0.85;
+            bike.gravity_scale = 4;
+            bike.bounds_min = {-0.5, 0, -1.5};
+            bike.bounds_max = {0.5, 1.6, 1.5};
+            bike.explosion_damage = 2000;
+            bike.explosion_inner = 100;  // (to the bystander at East, past the turret's reach)
+            bike.explosion_outer = 110;
+            field.vehicles = {bike};
+            VehicleSpawn spawn;
+            spawn.name = "bikes";
+            spawn.position = {-25, 0, 8};
+            spawn.post = 1;
+            spawn.vehicle = {-1, 0};
+            spawn.respawn_time = 600;
+            field.vehicle_spawns = {spawn};
+        }
+        Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+        World world{ground};
+        net::LoopbackHub links;
+        const net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink a_link{links, {2, 1}}, b_link{links, {3, 1}}, c_link{links, {4, 1}}, d_link{links, {5, 1}};
+        ServerConfig config;
+        config.battlefield = field;
+        config.catalog = &items;
+        config.professions = &professions;
+        config.specialists = &book;
+        config.respawn_delay = 0.5;
+        GameServer server(srv_link, world, config);
+        std::map<std::string, std::map<std::string, int64_t>> figures;
+        server.on_match_progress = [&](const PlayerResult& p) { figures[p.name] = p.profession_xp; };
+        // (Without a hub's ticket each joins the smaller side: A and D one side, B and C the other.)
+        GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Sapper", .battlefield = field, .team = 0});
+        GameClient b(b_link, world, ClientConfig{.server = server_ep, .name = "Bystander", .battlefield = field, .team = 1});
+        GameClient c(c_link, world, ClientConfig{.server = server_ep, .name = "Extra", .battlefield = field, .team = 0});
+        GameClient d(d_link, world, ClientConfig{.server = server_ep, .name = "Rider", .battlefield = field, .team = 1});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+                server.update(now);
+                a.update(now);
+                b.update(now);
+                c.update(now);
+                d.update(now);
+            }
+        };
+        run(1.0);
+        const uint32_t ea = a.entity_id(), eb = b.entity_id(), ed = d.entity_id();
+        CHECK(a.self().team == 0 && b.self().team == 1 && d.self().team == 1);
+        Loadout kit;
+        kit.weapons[primary_slot] = items.resolve_weapon(*rifle_def);
+        kit.weapons[secondary_slot] = items.resolve_weapon(*turret_def);
+        kit.abilities = {"rg_trip_trap", "sl_strike"};
+        kit.specialist_levels = {{"ranger", 100}, {"squad_leader", 100}};
+        server.set_player_loadouts(ea, {kit});
+        Loadout frail;
+        frail.gear.push_back({"frail", "chest", {{.stat = Stat::max_health, .multiply = 0.1}}});
+        server.set_player_loadouts(eb, {frail});
+        a.request_spawn(0, 0);
+        const auto xp = [&](const std::string& id) {
+            const auto it = figures.find("Sapper");
+            if (it == figures.end()) return int64_t(0);
+            const auto found = it->second.find(id);
+            return found == it->second.end() ? int64_t(0) : found->second;
+        };
+        const auto walk = [&](GameClient& who, Vec3 to, double near) {
+            for (int i = 0; i < 300; ++i) {
+                const Vec3 gap = to - who.predicted().position;
+                if (std::hypot(gap.x, gap.z) <= near) break;
+                who.set_input({.forward = 1, .yaw = std::atan2(-gap.x, -gap.z)});
+                run(1.0 / 30.0);
+            }
+            who.set_input({});
+            run(0.3);
+        };
+        const auto use = [&](const char* id, Vec3 at) {
+            net::SpecialistRequest q;
+            q.action = net::SpecialistRequest::use_ability;
+            q.id = id;
+            q.position = at;
+            a.specialist_request(q);
+        };
+        if (!wreck) {
+            b.request_spawn(0, 1);
+            run(1.5);
+            CHECK(server.alive(ea) && server.alive(eb));
+            walk(a, b.predicted().position, 4.0);
+            use("rg_trip_trap", b.predicted().position);
+            run(2.0);
+            CHECK(!server.alive(eb));
+            const int64_t ranger = xp("ranger");
+            CHECK(ranger > 0 && xp("rifles") == 0);
+            b.request_spawn(0, 1);
+            run(2.0);
+            CHECK(server.alive(eb));
+            use("sl_strike", b.predicted().position);
+            run(5.0);
+            CHECK(!server.alive(eb));
+            CHECK(xp("squad_leader") > 0 && xp("rifles") == 0 && xp("ranger") == ranger);
+            std::printf("trap and strike kills, rifle in hand: ranger %lld, squad leader %lld, rifles %lld\n",
+                        static_cast<long long>(ranger), static_cast<long long>(xp("squad_leader")),
+                        static_cast<long long>(xp("rifles")));
+            continue;
+        }
+        // The rider in the bike, the bystander far off at East, out of the
+        // turret's sight and reach, so only the bike's wreck can kill them;
+        // then the turret, set down toward the bike.
+        d.request_spawn(0, 1);
+        b.request_spawn(0, 2);
+        run(1.5);
+        CHECK(server.alive(ea) && server.alive(eb) && server.alive(ed));
+        CHECK(!d.vehicles().empty());
+        if (d.vehicles().empty()) return;
+        walk(d, d.vehicles()[0].position, 1.5);
+        d.set_input({.use = true});
+        run(0.2);
+        d.set_input({});
+        run(0.3);
+        CHECK(d.predicted().vehicle == 0);
+        const Vec3 to_bike = d.predicted().position - a.predicted().position;
+        a.set_input({.yaw = std::atan2(-to_bike.x, -to_bike.z), .pitch = -0.3, .secondary = true});
+        run(0.1);
+        a.set_input({});
+        run(10.0);
+        CHECK(!server.alive(ed) && !server.alive(eb));
+        CHECK(a.self().kills == 2);
+        CHECK(xp("tactician") > 0 && xp("rifles") == 0);
+        std::printf("turret-wrecked bike, rifle in hand: %d kills, tactician %lld, rifles %lld\n", int(a.self().kills),
+                    static_cast<long long>(xp("tactician")), static_cast<long long>(xp("rifles")));
+    }
+}
+
 // A Field Harvester shoots banthas for their DNA (half of them give a sample),
 // engineers a Tactical Strain egg and hatches a bantha bred small.
 void test_bio_engineer(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
@@ -7519,6 +7680,7 @@ int main() {
     test_companion_ai(book, professions, catalog);
     test_auto_turret_spares_friends(book, professions);
     test_gadget_kills_are_tactician(professions);
+    test_ability_and_wreck_kills(book, professions);
     test_droid_engineer(root, book, professions, catalog);
     test_droid_operations(book, professions, catalog);
     test_match(book, professions);

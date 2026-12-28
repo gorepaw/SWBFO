@@ -413,6 +413,8 @@ struct TimedEffect {
     // The tactical weapon's archetype that left it, so what its harm kills is
     // that weapon's profession's (the server's; "": none).
     std::string credit_archetype;
+    // The ability's profession that left it, likewise.
+    std::string credit_profession{};
 
     friend bool operator==(const TimedEffect&, const TimedEffect&) = default;
 };
@@ -1143,6 +1145,7 @@ struct Hazard {
     double damage_per_second = 10;
     DamageType damage_type = DamageType::bio;
     std::string kind = "bio";  // what clients draw: bio, smoke
+    std::string profession{};  // the ability's that made it: its kills are that one's
 };
 
 struct PendingStrike {
