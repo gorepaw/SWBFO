@@ -327,9 +327,16 @@ var first_person := false:
 		first_person = value
 		if _aimer != null:
 			_aimer.first_person = value
+		if value and _neck_shrink == null and _aimer != null:
+			_shrink_neck_too()
+		if _neck_shrink != null:
+			_neck_shrink.first_person = value
 var _player: AnimationPlayer
 var _skeleton: Skeleton3D
 var _head := -1
+var _body_meshes: Array[Node] = []  # the body's own meshes (not what's worn)
+var _neck_shrink: BoneShrink  # (a head skinned to its neck: _shrink_neck_too)
+var _neck_checked := false
 var _tree: AnimationTree
 var _aimer: Aimer
 var _front: FrontHold  # a prop held in both hands (held_props.ini, Hold = both)
@@ -896,6 +903,7 @@ func _init(scene: Node3D) -> void:
 		skeleton.add_child(_view_pin)
 	_crouch_floats = _crouch_lacks_hips()
 	_hold_body_still()
+	_body_meshes = model.find_children("*", "MeshInstance3D", true, false)
 	if _player == null or not _player.has_animation(SHOOT):
 		return  # an older export without the firing clips: run and idle only
 	for run: StringName in STOWED_RUNS:
@@ -1178,8 +1186,11 @@ func has_clip(clip: String) -> bool:
 
 
 # Whether it should be seen from behind, not from its eyes: a Galaxies melee
-# weapon in its hands (see MELEE_KINDS).
+# weapon in its hands (see MELEE_KINDS); a droideka curled into its ball,
+# spinning as it rolls, until it has unfolded again (bug report 333).
 func wants_third_person() -> bool:
+	if _droideka:
+		return _folded or (_player.is_playing() and _player.current_animation == DROIDEKA_UNFOLD)
 	return MELEE_KINDS.has(_style)
 
 
@@ -1623,6 +1634,66 @@ func _hold_body_still() -> void:
 				clip.remove_track(track)
 
 
+# A bone shrunk away while `first_person` (after the Aimer, which shrinks the
+# head itself and reads the eyes off it first).
+class BoneShrink extends SkeletonModifier3D:
+	var bone := -1
+	var first_person := false
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton != null and bone >= 0:
+			skeleton.set_bone_pose_scale(bone, Vector3.ONE * (0.001 if first_person else 1.0))
+
+
+# A body whose head is skinned to its neck, nothing to its head bone (the
+# Gamorrean guard's): in first person the Aimer's shrunk head took nothing
+# with it, and the camera looked out through its own snout and tusks (bug
+# report 333's check of the other bodies). Its neck is shrunk away too.
+# (Checked the first time it's seen from its eyes: only one's own body is.)
+func _shrink_neck_too() -> void:
+	if _neck_checked or _skeleton == null or _head < 0:
+		return
+	_neck_checked = true
+	var neck := _skeleton.get_bone_parent(_head)
+	if neck < 0 or _skeleton.get_bone_name(neck) != "neck":
+		return
+	var on_neck := false
+	for node: Node in _body_meshes:
+		var mi := node as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.mesh == null or mi.skin == null:
+			continue
+		var head_binds := {}
+		var neck_binds := {}
+		for i in mi.skin.get_bind_count():
+			var bind_name := mi.skin.get_bind_name(i)
+			var bone := _skeleton.find_bone(bind_name) if bind_name != "" else mi.skin.get_bind_bone(i)
+			if bone == _head:
+				head_binds[i] = true
+			elif bone == neck:
+				neck_binds[i] = true
+		if head_binds.is_empty() and neck_binds.is_empty():
+			continue
+		for surface in mi.mesh.get_surface_count():
+			var arrays := mi.mesh.surface_get_arrays(surface)
+			if arrays[Mesh.ARRAY_BONES] == null or arrays[Mesh.ARRAY_WEIGHTS] == null:
+				continue
+			var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			for k in bones.size():
+				if weights[k] < 0.5:
+					continue
+				if head_binds.has(bones[k]):
+					return  # (its head is skinned to its head)
+				if neck_binds.has(bones[k]):
+					on_neck = true
+	if not on_neck:
+		return
+	_neck_shrink = BoneShrink.new()
+	_neck_shrink.bone = neck
+	_skeleton.add_child(_neck_shrink)
+
+
 # The B1 battle droid's bodies (cis_inf_bdroid and its recolours: the
 # engineer, marine, pilot, rocketeer and sniper droids; the MagnaGuard's and
 # the Imperial officer's too) were exported with crouch clips that have no
@@ -1707,6 +1778,12 @@ func _seat_hips() -> void:
 # into its ball and rolls the way it goes, spun as it rolls (Battlefront
 # spins the ball in code too: its roll clip only slides it along); slowing
 # again, it unfolds. Its bolts leave its right arm's gun (hp_gun_1).
+# In first person (DroidekaView) its head, the whole curved shell over its
+# back and the plate over its face, isn't drawn, the camera is at the front
+# of its face, and its arms come up and in so its guns show in the bottom
+# corners of the view, pointing where it looks (bug report 333: from its
+# head's joint, under the shell, the shell filled the view). Rolling, it's
+# seen from behind (wants_third_person).
 const DROIDEKA_IDLE := &"droideka_idle"
 const DROIDEKA_FOLD := &"droideka_fold"
 const DROIDEKA_UNFOLD := &"droideka_unfold"
@@ -1716,7 +1793,12 @@ const DROIDEKA_STEP_PACE := 1.2      # m/s its steps carry it at their own pace 
 const DROIDEKA_ROLL_SPEED := 3.0     # m/s: faster than this it rolls
 const DROIDEKA_FOLD_RATE := 2.0      # its 1 s fold, quickened
 const DROIDEKA_UNFOLD_RATE := 3.0    # its 3.3 s unfold, quickened
+# Its eye, at the front of its face (just inside the front edge of its face
+# plate, where its sensors are), in its skeleton's space at rest; it moves
+# with the head. (Standing idle: 1.64 m up, 0.8 m ahead of its middle.)
+const DROIDEKA_EYE := Vector3(0.0, 1.735, 0.95)
 var _droideka := false
+var _dk_view: DroidekaView
 var _folded := false
 var _dk_step := 0
 var _spin := 0.0
@@ -1754,9 +1836,22 @@ func _setup_droideka() -> void:
 	_player.play(DROIDEKA_IDLE)
 	_muzzle = _hold_point("hp_gun_1")
 	_head = _skeleton.find_bone("Head")
+	_dk_view = DroidekaView.new()
+	_dk_view.head = _head
+	for side: String in ["r", "l"]:
+		var bone := _skeleton.find_bone("bone_%s_shoulder2" % side)
+		if bone >= 0:
+			_dk_view.shoulders.append(bone)
+			_dk_view.guns.append(_skeleton.find_bone("bone_%s_gun" % side))
+	if _head >= 0:
+		_dk_view.eye_offset = _skeleton.get_bone_global_rest(_head).affine_inverse() * DROIDEKA_EYE
+	_skeleton.add_child(_dk_view)
 
 
 func _pose_droideka(state: Dictionary, delta: float) -> void:
+	if _dk_view != null:
+		_dk_view.first_person = first_person
+		_dk_view.pitch = float(state.get("pitch", 0.0))
 	var velocity: Vector3 = state["velocity"]
 	var flat := Vector2(velocity.x, velocity.z)
 	var speed := flat.length()
@@ -1789,6 +1884,42 @@ func _pose_droideka(state: Dictionary, delta: float) -> void:
 		_player.speed_scale = 1.0
 
 
+# A droideka seen from its eyes (first person), after its clip: its head
+# shrunk away; its arms (each from its outer shoulder joint) raised by RAISE
+# and PITCH_SHARE of the aim's pitch and turned in by INWARD, so its guns
+# come up into the bottom corners of the view, and the guns turned back
+# level, then to the aim's pitch, so they point where it looks; eye_local:
+# its eye as last drawn (skeleton space).
+class DroidekaView extends SkeletonModifier3D:
+	const RAISE := deg_to_rad(65.0)
+	const PITCH_SHARE := 0.5
+	const INWARD := deg_to_rad(10.0)
+	var first_person := false
+	var pitch := 0.0
+	var head := -1
+	var shoulders := PackedInt32Array()
+	var guns := PackedInt32Array()  # (each on its shoulder's arm)
+	var eye_offset := Vector3.ZERO  # in the head's frame
+	var eye_local := Vector3.ZERO
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null:
+			return
+		if head >= 0:
+			skeleton.set_bone_pose_scale(head, Vector3.ONE * (0.001 if first_person else 1.0))
+			eye_local = skeleton.get_bone_global_pose(head).orthonormalized() * eye_offset
+		if not first_person:
+			return
+		var raise := RAISE + PITCH_SHARE * pitch
+		for i in shoulders.size():
+			var side := signf(skeleton.get_bone_global_pose(shoulders[i]).origin.x)  # (+X its left)
+			var turn := Basis(Vector3.UP, -side * INWARD) * Basis(Vector3.RIGHT, -raise)
+			Aimer._rotate_global(skeleton, shoulders[i], turn)
+			if i < guns.size() and guns[i] >= 0:
+				Aimer._rotate_global(skeleton, guns[i], Basis(Vector3.RIGHT, -pitch) * turn.inverse())
+
+
 # The folded ball turned `angle` about its middle, forward over its top.
 func _spin_ball(angle: float) -> void:
 	var turn := Basis(Vector3.RIGHT, angle)
@@ -1804,8 +1935,10 @@ func _spin_ball(angle: float) -> void:
 # out its charge arm (the power arm) and its bolts leave the arm's tip
 # ("muzzle"); the arm goes back in once it has stopped firing. Hit, it
 # rocks; killed, it powers down, its dome dropping and it tipping over onto
-# its side. Its first-person eye is its dome. Its hitbox is a player's, as
-# every bodysuit's (the server's).
+# its side. Its first-person eye is its dome's front sensor (am_fsensor, at
+# the dome's front: from the dome's middle, looking down, its own body's top
+# filled the lower view; bug report 333's check of the other bodies). Its
+# hitbox is a player's, as every bodysuit's (the server's).
 const R2_STAND := &"astromech_idl_2_wheels"
 const R2_TILTED := &"astromech_idl_3_wheels"
 const R2_DOWN := &"astromech_std_2_to_3_wheels"     # its third leg down
@@ -1825,6 +1958,7 @@ const R2_TIP := deg_to_rad(80.0)  # how far over it tips, killed
 const R2_TIP_TIME := 0.5      # s the tip takes, once powered down
 const R2_EYE_RISE := Vector3(0, 0.14, 0)  # m its eye sits above its dome's joint (its holo-projector's height)
 var _astromech := false
+var _r2_eye := R2_EYE_RISE    # its eye in its dome's frame: its front sensor (_setup_astromech), else R2_EYE_RISE
 var _r2_three := false        # its third leg's down
 var _r2_arm: AstromechArm     # its charge arm, out while it fires
 var _r2_flinch := 0.0
@@ -1855,6 +1989,11 @@ func _setup_astromech() -> void:
 		_skeleton.add_child(_r2_arm)
 	_muzzle = _hold_point("muzzle")
 	_head = _skeleton.find_bone("am_head")
+	var sensor := _skeleton.find_bone("am_fsensor")
+	if _head >= 0 and sensor >= 0:
+		var dome := _skeleton.get_bone_global_rest(_head)
+		var at := _skeleton.get_bone_global_rest(sensor).origin
+		_r2_eye = dome.affine_inverse() * Vector3(dome.origin.x, at.y, at.z)  # (on its middle line)
 
 
 func _pose_astromech(state: Dictionary, delta: float) -> void:
@@ -2151,8 +2290,10 @@ func eye() -> Vector3:
 		return model.global_position + Vector3.UP * 1.6
 	if _aimer != null and _aimer.eye_local != Vector3.ZERO:
 		return _skeleton.global_transform * _aimer.eye_local
-	if _astromech:  # (its dome's joint is at the dome's foot: its eye is up in it)
-		return _skeleton.global_transform * (_skeleton.get_bone_global_pose(_head).origin + R2_EYE_RISE)
+	if _dk_view != null and _dk_view.eye_local != Vector3.ZERO:
+		return _skeleton.global_transform * _dk_view.eye_local
+	if _astromech:  # (its dome's joint is at the dome's foot: its eye is up in it, at the front)
+		return _skeleton.global_transform * (_skeleton.get_bone_global_pose(_head).orthonormalized() * _r2_eye)
 	return _skeleton.global_transform * _skeleton.get_bone_global_pose(_head).origin
 
 
