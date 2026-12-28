@@ -1,5 +1,5 @@
 # Standard ammo is counted again (bug report 189). Checks the HUD's ammo
-# readout (BattleUI.ammo_readout: the count up to 999, the infinity sign over
+# readout (BattleUI.ammo_readout: the count up to 9,999, the infinity sign over
 # it, "" meaning the sign), the empty-trigger rule (GameSession._out_of_ammo),
 # the Swap Ammo key (Settings.ACTIONS: swap_ammo on U, no other action on U,
 # not F12 or End) and the swap order (GameSession.next_standard_ammo: plain
@@ -21,23 +21,26 @@ func _initialize() -> void:
 	var clip := {"projectile": "bolt", "rounds_per_clip": 30, "ammo_class": "standard"}
 	var blade := {"projectile": "melee"}
 
-	# The readout: a count up to 999, the sign over it.
+	# The readout: a count up to 9,999 (a stack's most), the sign over it
+	# (the owner, 2026-12-27: a 2,000-round stack showed as unlimited).
 	if BattleUI.ammo_readout(heat, 0, 999) != "999":
 		return _fail("999 rounds should read 999, got " + BattleUI.ammo_readout(heat, 0, 999))
-	if BattleUI.ammo_readout(heat, 0, 1000) != "":
-		return _fail("1000 rounds should show the infinity sign")
-	if BattleUI.ammo_readout(heat, 0, 2000) != "":
-		return _fail("a new character's 2000 rounds should show the infinity sign")
+	if BattleUI.ammo_readout(heat, 0, 2000) != "2000":
+		return _fail("a new character's 2000 rounds should read 2000, got " + BattleUI.ammo_readout(heat, 0, 2000))
+	if BattleUI.ammo_readout(heat, 0, 9999) != "9999":
+		return _fail("a full 9999-round stack should read 9999")
+	if BattleUI.ammo_readout(heat, 0, 10000) != "":
+		return _fail("over 9999 rounds should show the infinity sign")
 	if BattleUI.ammo_readout(heat, 0, 0) != "0":
 		return _fail("an empty heat gun should read 0")
 	if BattleUI.ammo_readout(heat, 0, -1) != "":
 		return _fail("an uncounted gun should show the infinity sign")
 	if BattleUI.ammo_readout(clip, 30, 170) != "30/170":
 		return _fail("a clip gun with 200 rounds should read 30/170, got " + BattleUI.ammo_readout(clip, 30, 170))
-	if BattleUI.ammo_readout(clip, 30, 969) != "30/969":
-		return _fail("a clip gun with 999 rounds should read its count")
-	if BattleUI.ammo_readout(clip, 30, 970) != "":
-		return _fail("a clip gun with 1000 rounds should show the infinity sign")
+	if BattleUI.ammo_readout(clip, 30, 9969) != "30/9969":
+		return _fail("a clip gun with 9999 rounds should read its count")
+	if BattleUI.ammo_readout(clip, 30, 9970) != "":
+		return _fail("a clip gun with 10000 rounds should show the infinity sign")
 	if BattleUI.ammo_readout(clip, 12, -1) != "12":
 		return _fail("an uncounted clip gun should read its clip")
 	if BattleUI.ammo_readout(blade, 0, 0) != "":

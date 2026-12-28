@@ -34,7 +34,10 @@ const ENEMY_COLOR := Color(1.0, 0.3, 0.25)
 const NEUTRAL_COLOR := Color(0.9, 0.9, 0.9)
 # Bug report 189: a gun's ammo shows as a count, and as Battlefront's
 # infinity icon only with more than this many rounds left (or unlimited).
-const AMMO_INFINITE_OVER := 999
+# 9,999 since 2026-12-27 (the owner): a stack holds at most 9,999 (the
+# ammo_cap), so a real stack always shows its real count; at 999 a stack of
+# 2,000 read as unlimited and a player thought he had ammo he didn't.
+const AMMO_INFINITE_OVER := 9999
 const HUB_MAP_RANGE := 250.0  # meters to the radar's edge in a hub's open world (ASSUMPTION: by eye)
 const STRUCTURE_CELL := 128.0  # m: the radar's structures are filed by cells this big
 var _structure_cells := {}      # Vector2i -> [outline]
@@ -1126,7 +1129,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			b["player1.weapon1.mesh"] = str(weapon.get("held_model", "")) if str(weapon.get("held_model", "")) != "" \
 					else str(weapon["name"])
 			# Its count, or the infinity icon (ammo_readout: unlimited, or more
-			# than 999 in the Std Ammo slot's stack, bug report 189).
+			# than 9,999 in the Std Ammo slot's stack, bug report 189).
 			var readout := ammo_readout(weapon, int(own["rounds"]), int(own.get("reserve", -1)))
 			if int(weapon.get("rounds_per_clip", 0)) > 0:
 				b["player1.weapon1.totalClipFraction"] = float(own["rounds"]) / float(weapon["rounds_per_clip"])
