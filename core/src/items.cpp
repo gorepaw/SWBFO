@@ -2728,6 +2728,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
     };
     const ItemDef* standard_ammo = ammo_in("ammo_standard", AmmoClass::standard);
     const ItemDef* heavy_ammo = ammo_in("ammo_heavy", AmmoClass::heavy);
+    out.standard_ammo_plain = standard_ammo == nullptr || is_generic_ammo(*standard_ammo);
 
     const std::array<uint64_t, weapon_slots> w_ids{cl.primary_id, cl.sidearm_id, cl.secondary_id};
     // Each only where it fits now: one saved in a slot it has since left (a

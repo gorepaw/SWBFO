@@ -2198,6 +2198,10 @@ private:
     // free_battle_standard_ammo of them. A match's are its alone; a city
     // battle's are real, the plain stack's.
     void top_up_battle_ammo(Client& client);
+    // BF2 ammo droid resupply (queued battles, city battles, capital ships):
+    // recharges tacticals and grants +50 Standard Tibanna Cells per recharge
+    // up to 200 Standard Tibanna Cells held.
+    void resupply_at_droid(Client& client, double fraction);
     void sync_client_ammo(Client& client, bool flush_now);
     void send_inventory_sync(Client& client);
     // Vehicles (server_vehicles.cpp).

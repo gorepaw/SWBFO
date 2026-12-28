@@ -495,6 +495,80 @@ void GameServer::top_up_battle_ammo(Client& client) {
                                                   free_battle_standard_ammo));
 }
 
+void GameServer::resupply_at_droid(Client& client, double fraction) {
+    if (fraction <= 0) return;
+    if (!conquest_) {
+        // Open world / city battles: tacticals recharge normally, and players
+        // receive real Standard Tibanna Cells (+50 per recharge at
+        // droid_ammo_step) up to 200 Standard Tibanna Cells held.
+        resupply(client.state, loadout_of(client), fraction, false);
+        if (client.bot || client.bot_ticketed || store_ == nullptr || client.character == 0 ||
+            config_.catalog == nullptr) {
+            return;
+        }
+        const ItemDef* std_def = config_.catalog->find(standard_ammo_item);
+        if (std_def == nullptr) return;
+        sync_client_ammo(client, true);
+        int held_std = 0;
+        for (const ItemInstance& inst : client.items) {
+            if (inst.def_id == standard_ammo_item) held_std += std::max(0, inst.quantity);
+        }
+        if (held_std >= droid_standard_ammo_cap) return;
+        const int step = std::max(1, int(std::ceil(fraction * droid_standard_ammo_cap)));
+        const int add = std::min(step, droid_standard_ammo_cap - held_std);
+        const ItemInstance got = grant_stacked_item(client, *std_def, add);
+        if (equip_standard_ammo(client, got.id) && !client.char_loadouts.empty()) {
+            const auto& cl = client.char_loadouts[std::min(client.loadout, client.char_loadouts.size() - 1)];
+            const auto git = cl.gear_ids.find("ammo_standard");
+            if (git != cl.gear_ids.end() && git->second == got.id) {
+                const Loadout& lo = loadout_of(client);
+                CombatState* stash = stashed_combat(client);
+                CombatState& own = stash != nullptr ? *stash : client.state.combat;
+                int clip_sum = 0;
+                for (int s = 0; s < weapon_slots; ++s) {
+                    if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == AmmoClass::standard) {
+                        clip_sum += std::max<int>(0, own.weapons[size_t(s)].rounds);
+                    }
+                }
+                const int spare = std::max(0, got.quantity - clip_sum);
+                for (int s = 0; s < weapon_slots; ++s) {
+                    if (const WeaponDef* w = weapon_in_slot(lo, s); w && w->ammo_class == AmmoClass::standard) {
+                        own.weapons[size_t(s)].reserve = int16_t(spare);
+                    }
+                }
+                client.synced_std_ammo = got.quantity;
+            }
+        }
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+        return;
+    }
+    // Queued BF2 match: if a specialist standard-ammo stack ran dry, switch
+    // to plain standard weapons before topping up Standard Tibanna Cells so
+    // the droid never refills spent special ammo.
+    if (!client.bot && !client.bot_ticketed && !client.custom_loadouts.empty()) {
+        Loadout& active = client.custom_loadouts[std::min(client.loadout, client.custom_loadouts.size() - 1)];
+        if (!active.standard_ammo_plain &&
+            remaining_unified_ammo(client.state.combat, active, AmmoClass::standard) == 0) {
+            const Loadout from = active;
+            for (Loadout& lo : client.custom_loadouts) {
+                if (!shares_ammo_pool(from, lo, AmmoClass::standard)) continue;
+                lo.standard_ammo_plain = true;
+                lo.free_standard_ammo = true;
+                for (int s = 0; s < weapon_slots; ++s) {
+                    std::optional<WeaponDef>& w = lo.weapons[size_t(s)];
+                    if (w && w->ammo_class == AmmoClass::standard && lo.plain_weapons[size_t(s)]) {
+                        w = lo.plain_weapons[size_t(s)];
+                    }
+                }
+            }
+            ++client.inventory_rev;
+            client.last_sync_tick = 0;
+        }
+    }
+    resupply(client.state, loadout_of(client), fraction, true);
+}
+
 void GameServer::sync_client_ammo(Client& client, bool flush_now) {
     if (conquest_ || store_ == nullptr || client.character == 0 || client.custom_loadouts.empty()) {
         return;
@@ -533,8 +607,12 @@ void GameServer::sync_client_ammo(Client& client, bool flush_now) {
             rebuild_client_loadouts(client);
             // Special cells run dry with plain ones carried: the plain ones
             // go in the emptied Std Ammo slot (bug report 189).
-            if (rem_std == 0 && equip_plain_standard_ammo(client)) {
-                notify(client.entity, "Out of special ammo: standard rounds equipped");
+            if (rem_std == 0) {
+                if (equip_plain_standard_ammo(client)) {
+                    notify(client.entity, "Out of special ammo: standard rounds equipped");
+                } else {
+                    notify(client.entity, "Out of standard ammo: firing on backup power (80% damage)");
+                }
             }
             reset_loadout(client.state, loadout_of(client), client.stats);
         }
@@ -3319,15 +3397,16 @@ void GameServer::run_match() {
                     continue;
                 }
                 const PowerupStation& station = field.powerups[i];
+                const double prev = (tick_ > 0 ? tick_ - 1 : 0) * dt / station.delay;
                 const double now = tick_ * dt / station.delay;
-                if (std::floor(now) == std::floor(now - dt / station.delay) || !station.reaches(client.state.position)) {
+                if (std::floor(now) == std::floor(prev) || !station.reaches(client.state.position)) {
                     continue;
                 }
                 heal(client, station.health);
                 // An ammo droid tops up a step at a time, as Battlefront's did:
-                // droid_ammo_step of the full load each visit (50 of the
-                // 200-round pool), not all of it at once.
-                resupply(client.state, loadout_of(client), std::min(station.ammo, droid_ammo_step));
+                // tactical recharge + 50 Standard Tibanna Cells each visit up
+                // to 200 Standard Tibanna Cells held.
+                resupply_at_droid(client, std::min(station.ammo, droid_ammo_step));
             }
         }
         // Leaving the battlefield kills, after a warning.
@@ -3656,8 +3735,6 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
         }
     }
     client.loadout = loadout_index;
-    // None of their standard rounds left (or none brought): 99 free, bug report 189.
-    if (conquest_) top_up_battle_ammo(client);
     const Loadout& loadout = loadout_of(client);
     client.stats = stats_for(loadout, client.species, config_.base_stats);
     constexpr double spawn_lift = 1;
@@ -3693,12 +3770,21 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         fire_tow_cable(shooter, *seat);  // Stage 11: a harpoon, not a bolt
         return;
     }
-    const WeaponDef* def = weapon_in_slot(seat       ? seat->loadout
-                                          : driving ? classes[size_t(shooter.state.vehicle)].loadout
-                                                    : loadout_of(shooter),
-                                          shot.weapon);
+    const Loadout& lo = seat       ? seat->loadout
+                        : driving ? classes[size_t(shooter.state.vehicle)].loadout
+                                  : loadout_of(shooter);
+    const WeaponDef* def = weapon_in_slot(lo, shot.weapon);
     if (def == nullptr) {
         return;
+    }
+    WeaponDef backup_def;
+    if (shot.backup_ammo && !driving && shot.weapon >= 0 && shot.weapon < weapon_slots) {
+        const WeaponDef& base = lo.plain_weapons[size_t(shot.weapon)] ? *lo.plain_weapons[size_t(shot.weapon)] : *def;
+        backup_def = base;
+        backup_def.damage *= backup_standard_ammo_damage;
+        if (backup_def.damage_final >= 0) backup_def.damage_final *= backup_standard_ammo_damage;
+        backup_def.explosion_damage *= backup_standard_ammo_damage;
+        def = &backup_def;
     }
     const WeaponDef& weapon = *def;
     if (weapon.projectile != Projectile::cloak) {
@@ -5661,11 +5747,6 @@ void GameServer::respawn(Client& client) {
     }
     client.state.yaw = yaw;
     client.wants_spawn.reset();  // (a city battle's bot pilot's, used)
-    // A city battle's fighter with no standard rounds left: 99 free (bug
-    // report 189), as in a queued battle. (Not cloned out in the world.)
-    if (!conquest_ && city_battle_ && client.battle_side >= 0 && city_battle_->fighting(client.battle_side)) {
-        top_up_battle_ammo(client);
-    }
     reset_loadout(client.state, loadout_of(client), client.stats);
     client.history.clear();
     ++client.spawn_count;

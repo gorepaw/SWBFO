@@ -741,9 +741,13 @@ struct Loadout {
     // 2026-12-27: each stack its own, never another's rounds). Not sent to
     // clients.
     std::array<uint64_t, 3> ammo_stack{};
-    // Its standard pool is a queued battle's free rounds
-    // (issue_free_standard_ammo), not its stack's: none of them go back.
+    // Its standard pool is a queued battle's free/droid-issued rounds, not its
+    // stack's: none of them go back to a spent special stack.
     bool free_standard_ammo = false;
+    // Whether the standard ammo pool holds plain Standard Tibanna Cells (or is
+    // empty/spent) rather than a specialist effect ammo (Cryo, Ion, Thermal...):
+    // ammo droids only top up plain Standard Tibanna Cells, never specialist stacks.
+    bool standard_ammo_plain = true;
 
     int unified_ammo(AmmoClass ac) const {
         if (ac == AmmoClass::standard) return unified_standard_ammo;

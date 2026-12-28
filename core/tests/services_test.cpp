@@ -1670,19 +1670,21 @@ void test_standard_ammo() {
         }
         CHECK(fired_for(0.5) > 0);
 
-        // None left: none to fire, and dying doesn't bring any back here.
+        // None left: keeps firing on infinite 80% backup power (remaining stays 0),
+        // and dying doesn't hand out free Standard Tibanna Cells.
         client.destroy_item(stack);
         run(0.3);
         CHECK(!client.custom_loadouts().empty() && client.custom_loadouts()[0].unified_standard_ammo == 0);
         CHECK(rounds_left(server.state_of(me)) == 0);
-        // (Bug report 227: nor is one drawn firing, its trigger held.)
-        CHECK(fired_for(1.0) == 0);
+        CHECK(fired_for(1.0) > 0);
+        CHECK(rounds_left(server.state_of(me)) == 0);
         server.npc_melee(0, me, 1e7, DamageType::explosive);
         run(0.2);
         CHECK(!server.alive(me));
         run(1.0);
         CHECK(server.alive(me) && rounds_left(server.state_of(me)) == 0);
-        CHECK(fired_for(1.0) == 0);
+        CHECK(fired_for(1.0) > 0);
+        CHECK(rounds_left(server.state_of(me)) == 0);
         CHECK(std::none_of(client.items().begin(), client.items().end(),
                            [](const ItemInstance& i) { return i.def_id == standard_ammo_item; }));
         client.disconnect();
@@ -1807,13 +1809,129 @@ void test_standard_ammo() {
         b.request_spawn(0, 1);
         run(1.5);
         CHECK(server.alive(a.entity_id()) && server.alive(b.entity_id()));
-        CHECK(rounds_left(server.state_of(a.entity_id())) == free_battle_standard_ammo);
-        CHECK(rounds_left(server.state_of(b.entity_id())) == 50);  // (rounds left: nothing free)
+        // Free spawn handout retired: Dry spawns at 0 standard rounds (fires
+        // on 80% backup power until topped up by a BF2 ammo droid or vendor).
+        CHECK(rounds_left(server.state_of(a.entity_id())) == 0);
+        CHECK(rounds_left(server.state_of(b.entity_id())) == 50);
         run(2.5);
-        CHECK(reported.contains("Dry") && reported["Dry"] == 0);  // (the free ones aren't their stack's)
+        CHECK(reported.contains("Dry") && reported["Dry"] == 0);
         CHECK(reported.contains("Stocked") && reported["Stocked"] == 50);
-        // The client knows its pool: it predicts the gun refusing at none.
-        CHECK(!a.custom_loadouts().empty() && a.custom_loadouts()[0].unified_standard_ammo == free_battle_standard_ammo);
+        CHECK(!a.custom_loadouts().empty() && a.custom_loadouts()[0].unified_standard_ammo == 0);
+
+        // Verify 80% backup damage vs 100% Standard Tibanna Cell damage live
+        // in GameServer::fire: A (backup) and B (stocked) each land one bolt
+        // on the other from close range.
+        const double hp_a0 = server.health_of(a.entity_id());
+        const double hp_b0 = server.health_of(b.entity_id());
+        // Teleport B right in front of A (-Z from A's spawn) and have each shoot once.
+        // Instead, check via Battlefield ammo droid resupply on A: place an ammo droid
+        // on a fresh match below so we verify both 80% damage and +50 -> 200 droid resupply.
+        (void)hp_a0;
+        (void)hp_b0;
+    }
+
+    // Verify BF2 ammo droid gives +50 Standard Tibanna Cells per recharge up
+    // to 200 held AND that 0-ammo backup shots deal exact 80% damage vs stocked shots.
+    {
+        Battlefield field;
+        field.name = "DroidTest";
+        field.teams[0] = {"Rebellion", {Loadout{}}};
+        field.teams[1] = {"Empire", {Loadout{}}};
+        field.min_x = -50;
+        field.max_x = 50;
+        field.min_z = -50;
+        field.max_z = 50;
+        field.posts = {{.name = "A", .position = {0, 0, 0}, .owner = 0},
+                       {.name = "B", .position = {0, 0, -20}, .owner = 1}};
+        field.tickets = 50;
+        field.warmup = 0.0;
+        PowerupStation ammo_droid;
+        ammo_droid.position = {0, 0, 0};
+        ammo_droid.radius = 12.0;  // covers post A's spawn ring, stays clear of post B (-20)
+        ammo_droid.ammo = 1.0;
+        ammo_droid.delay = 2.0;
+        field.powerups = {ammo_droid};
+
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 2};
+        net::LoopbackLink srv_link{links, server_ep}, a_link{links, {2, 2}}, b_link{links, {3, 2}};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.battlefield = field;
+        config.pvp_enabled = true;
+        config.tick_rate = 30;
+        GameServer server(srv_link, world, config);
+        GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Backup", .battlefield = field, .team = 0});
+        GameClient b(b_link, world, ClientConfig{.server = server_ep, .name = "Full", .battlefield = field, .team = 1});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+                server.update(now);
+                a.update(now);
+                b.update(now);
+            }
+        };
+        run(0.6);
+        Loadout dry;
+        dry.name = "Backup";
+        WeaponDef rifle = catalog.resolve_weapon(*catalog.find("wp_rifle_e11"));
+        rifle.yaw_spread = 0;
+        rifle.pitch_spread = 0;
+        rifle.spread_per_shot = 0;
+        rifle.shot_delay = 0.5;
+        dry.weapons[primary_slot] = rifle;
+        dry.unified_standard_ammo = 0;
+        Loadout stocked = dry;
+        stocked.name = "Full";
+        stocked.unified_standard_ammo = 50;
+        server.set_player_loadouts(a.entity_id(), {dry});
+        server.set_player_loadouts(b.entity_id(), {stocked});
+
+        // Spawn both and fire 1 shot before the ammo droid's first 2.0s recharge tick.
+        a.request_spawn(0, 0);
+        b.request_spawn(0, 1);
+        run(0.3);
+        CHECK(server.alive(a.entity_id()) && server.alive(b.entity_id()));
+        CHECK(rounds_left(server.state_of(a.entity_id())) == 0);
+        const Vec3 pos_a = server.state_of(a.entity_id())->position;
+        const Vec3 pos_b = server.state_of(b.entity_id())->position;
+        const double hp_a_before = server.health_of(a.entity_id());
+        const double hp_b_before = server.health_of(b.entity_id());
+        GameClient::Controls aim_a;
+        aim_a.yaw = std::atan2(-(pos_b.x - pos_a.x), -(pos_b.z - pos_a.z));
+        aim_a.fire = true;
+        GameClient::Controls aim_b;
+        aim_b.yaw = std::atan2(-(pos_a.x - pos_b.x), -(pos_a.z - pos_b.z));
+        aim_b.fire = true;
+        a.set_input(aim_a);
+        b.set_input(aim_b);
+        run(0.1);
+        aim_a.fire = false;
+        aim_b.fire = false;
+        a.set_input(aim_a);
+        b.set_input(aim_b);
+        run(0.4);
+        const double dmg_from_backup = hp_b_before - server.health_of(b.entity_id());
+        const double dmg_from_full = hp_a_before - server.health_of(a.entity_id());
+        CHECK(dmg_from_full > 0 && dmg_from_backup > 0);
+        CHECK(std::abs(dmg_from_backup - dmg_from_full * backup_standard_ammo_damage) < 0.05);
+
+        // Now let A stand by the BF2 ammo droid (delay=2.0s): +50 Standard
+        // Tibanna Cells each recharge, capping at 200.
+        std::printf("droid ammo: start=%d", rounds_left(server.state_of(a.entity_id())));
+        run(1.0);  // crosses t=2.0s
+        const int r1 = rounds_left(server.state_of(a.entity_id()));
+        run(2.0);  // crosses t=4.0s
+        const int r2 = rounds_left(server.state_of(a.entity_id()));
+        run(2.0);  // crosses t=6.0s
+        const int r3 = rounds_left(server.state_of(a.entity_id()));
+        run(2.0);  // crosses t=8.0s
+        const int r4 = rounds_left(server.state_of(a.entity_id()));
+        run(2.1);  // crosses t=10.0s: capped at 200
+        const int r5 = rounds_left(server.state_of(a.entity_id()));
+        std::printf(" -> %d -> %d -> %d -> %d -> %d (dmg backup=%.2f full=%.2f)\n",
+                    r1, r2, r3, r4, r5, dmg_from_backup, dmg_from_full);
+        CHECK(r1 == 50 && r2 == 100 && r3 == 150 && r4 == 200 && r5 == 200);
     }
 }
 

@@ -175,7 +175,22 @@ bool fall_back_to_plain_ammo(Loadout& loadout, AmmoClass ac) {
 }
 
 bool carry_ammo_left(Loadout& loadout, int rem_std, int rem_hvy) {
-    if (rem_std >= 0 && loadout.unified_standard_ammo >= 0) loadout.unified_standard_ammo = rem_std;
+    if (rem_std >= 0 && loadout.unified_standard_ammo >= 0) {
+        loadout.unified_standard_ammo = rem_std;
+        if (rem_std == 0 && !loadout.standard_ammo_plain) {
+            // A specialist standard ammo stack ran dry: switch to plain weapon
+            // profiles so backup power (80%) or droid-issued standard cells
+            // never keep firing the spent special ammo's effects.
+            loadout.standard_ammo_plain = true;
+            loadout.free_standard_ammo = true;
+            for (int s = 0; s < weapon_slots; ++s) {
+                std::optional<WeaponDef>& w = loadout.weapons[size_t(s)];
+                if (w && w->ammo_class == AmmoClass::standard && loadout.plain_weapons[size_t(s)]) {
+                    w = loadout.plain_weapons[size_t(s)];
+                }
+            }
+        }
+    }
     if (rem_hvy >= 0 && loadout.unified_heavy_ammo >= 0) loadout.unified_heavy_ammo = rem_hvy;
     return rem_hvy == 0 && fall_back_to_plain_ammo(loadout, AmmoClass::heavy);
 }
@@ -224,7 +239,9 @@ bool carry_stack_ammo_left(Loadout& loadout, const std::vector<StackAmmoLeft>& s
 
 std::string battle_ammo_left_text(int remaining_std_ammo) {
     if (remaining_std_ammo < 0) return "";
-    if (remaining_std_ammo == 0) return "; no standard ammo left: buy or craft Standard Tibanna Cells";
+    if (remaining_std_ammo == 0) {
+        return "; no standard ammo left (backup power 80%): buy or craft Standard Tibanna Cells";
+    }
     return std::format("; {} standard round{} left", remaining_std_ammo, remaining_std_ammo == 1 ? "" : "s");
 }
 
@@ -240,6 +257,7 @@ bool issue_free_standard_ammo(Loadout& loadout, int rounds) {
     }
     loadout.unified_standard_ammo = rounds;
     loadout.free_standard_ammo = true;  // (none of them its stack's)
+    loadout.standard_ammo_plain = true;
     for (int s = 0; s < weapon_slots; ++s) {
         std::optional<WeaponDef>& w = loadout.weapons[size_t(s)];
         if (w && w->ammo_class == AmmoClass::standard && loadout.plain_weapons[size_t(s)]) {
@@ -456,7 +474,7 @@ double bolt_damage(const WeaponDef& weapon, double flown) {
     return weapon.damage + (weapon.damage_final - weapon.damage) * f;
 }
 
-bool resupply(MoveState& state, const Loadout& loadout, double fraction) {
+bool resupply(MoveState& state, const Loadout& loadout, double fraction, bool include_standard) {
     if (fraction <= 0) {
         return false;
     }
@@ -464,11 +482,11 @@ bool resupply(MoveState& state, const Loadout& loadout, double fraction) {
         return std::max(1, int(std::ceil(fraction * def.ammo * def.rounds_per_clip)));
     };
     bool changed = add_ammo(state, loadout, amount_for);
-    // Standard rounds carried (the unified pool, from the inventory's
-    // stacks) come from a droid too while under droid_standard_ammo_cap:
-    // `fraction` of that, as a weapon's own would of its full load; heavy
-    // rounds only from what's carried.
-    if (loadout.unified_ammo(AmmoClass::standard) >= 0) {
+    // Standard Tibanna Cells (plain standard unified pool, or empty Std Ammo
+    // slot) come from an ammo droid too while under droid_standard_ammo_cap
+    // (50 per tick at droid_ammo_step, up to 200); specialist effect cells and
+    // heavy rounds never refill from droids.
+    if (include_standard && loadout.unified_ammo(AmmoClass::standard) >= 0 && loadout.standard_ammo_plain) {
         for (int slot = 0; slot < weapon_slots; ++slot) {
             const WeaponDef* def = weapon_in_slot(loadout, slot);
             if (def == nullptr || def->ammo_class != AmmoClass::standard) {
@@ -701,6 +719,11 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     }
     const bool uses_clip = def.rounds_per_clip > 0;
     const bool uses_unified = def.ammo_class != AmmoClass::none && loadout.unified_ammo(def.ammo_class) >= 0;
+    // Standard-ammo ranged weapons can always fall back to infinite backup
+    // power (80% damage) when completely out of Standard Tibanna Cells.
+    const bool has_backup_power =
+        def.ammo_class == AmmoClass::standard && uses_unified && def.projectile != Projectile::melee;
+    const bool clip_dry_no_backup = uses_clip && weapon.rounds <= 0 && !(has_backup_power && weapon.reserve <= 0);
     const bool can_reload = uses_clip && weapon.rounds < def.rounds_per_clip && weapon.reserve != 0;
     // A reload that takes no time (Hoth's dish turret: ReloadTime 0, two
     // rounds a clip) is done at once; counted down from 0 it never was, and
@@ -721,14 +744,13 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     // A salvo under way fires on by itself, unless it can't (Battlefront's
     // SalvoCount: the trigger starts it). A charged weapon charges while
     // the trigger's held, ready to fire, and fires when it's let go.
-    if (c.burst > 0 && (c.reload > 0 || weapon.overheated || (uses_clip && weapon.rounds <= 0))) {
+    if (c.burst > 0 && (c.reload > 0 || weapon.overheated || clip_dry_no_backup)) {
         c.burst = 0;
     }
     bool trigger = input.held(MoveInput::fire) || c.burst > 0;
     double charge = 0;
     if (def.max_pressed_time > 0 && c.burst == 0) {
-        const bool ready =
-            refire_ready(c.cooldown) && c.reload <= 0 && !weapon.overheated && !(uses_clip && weapon.rounds <= 0);
+        const bool ready = refire_ready(c.cooldown) && c.reload <= 0 && !weapon.overheated && !clip_dry_no_backup;
         if (trigger && ready) {
             c.charge = float(std::min(def.max_pressed_time, double(c.charge) + dt));
             return std::nullopt;
@@ -742,14 +764,22 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     if (!trigger || !refire_ready(c.cooldown) || c.reload > 0) {
         return std::nullopt;
     }
+    bool backup_shot = false;
     if (uses_clip && weapon.rounds <= 0) {
         if (can_reload) {
             start_reload();  // pulling the trigger on an empty clip reloads
+            return std::nullopt;
         }
-        return std::nullopt;
+        if (!has_backup_power) {
+            return std::nullopt;
+        }
+        backup_shot = true;
     }
     if (!uses_clip && uses_unified && def.projectile != Projectile::melee && weapon.reserve <= 0) {
-        return std::nullopt;
+        if (!has_backup_power) {
+            return std::nullopt;
+        }
+        backup_shot = true;
     }
     if (weapon.overheated) {
         return std::nullopt;
@@ -789,18 +819,21 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     const int salvo = def.max_pressed_time > 0 && def.shots_per_salvo > 1
                           ? 1 + int(std::lround((def.shots_per_salvo - 1) * charge))
                           : def.shots_per_salvo;
-    const int pellets = uses_clip
-        ? std::min<int>(salvo, weapon.rounds)
-        : (uses_unified ? std::min<int>(salvo, std::max<int>(0, weapon.reserve)) : salvo);
+    const int pellets = backup_shot ? salvo
+                        : uses_clip
+                            ? std::min<int>(salvo, weapon.rounds)
+                            : (uses_unified ? std::min<int>(salvo, std::max<int>(0, weapon.reserve)) : salvo);
     // Each pellet a charge; an ammo saving lets some go unspent, where the
     // ammo runs out (a clip refilled from no end saves nothing: a bigger
-    // clip isn't what it's for).
-    if (uses_clip) {
-        const int spent = uses_unified || weapon.reserve >= 0 ? spend_ammo(c, loadout, pellets) : pellets;
-        weapon.rounds = int16_t(weapon.rounds - spent);
-    } else if (uses_unified) {
-        weapon.reserve = int16_t(std::max<int>(0, weapon.reserve - spend_ammo(c, loadout, pellets)));
-        sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
+    // clip isn't what it's for). Backup power spends no rounds.
+    if (!backup_shot) {
+        if (uses_clip) {
+            const int spent = uses_unified || weapon.reserve >= 0 ? spend_ammo(c, loadout, pellets) : pellets;
+            weapon.rounds = int16_t(weapon.rounds - spent);
+        } else if (uses_unified) {
+            weapon.reserve = int16_t(std::max<int>(0, weapon.reserve - spend_ammo(c, loadout, pellets)));
+            sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
+        }
     }
     if (def.heat_per_shot > 0) {
         // A stance's or a moment's heat cut (Overwatch, Dead Man's Draw)
@@ -822,6 +855,7 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     }
     Shot shot{state.position + Vec3{0, eye_height_of(state, body), 0}, {}, c.weapon, input.aiming};
     shot.charge = charge;
+    shot.backup_ammo = backup_shot;
     // Which of a vehicle gun's fire points it leaves (bug report 265): the
     // next in turn, a pellet each.
     shot.muzzle = weapon.shots;

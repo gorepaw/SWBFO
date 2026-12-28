@@ -43,7 +43,7 @@ Not crafted:
 
 **Hand-written `[schematic]`s** cover:
 
-- ammunition, among it **Standard Tibanna Cells** (`sch_ammo_tibanna_standard`, back with bug report 189 now that standard rounds are spent): any Weaponsmith from level 1, 2 gas and 1 mineral for 200 rounds (Ammo Press doubles it), 224 experience (bug report 190's halved 28, x8 since the Pace went into the numbers), no modules; conductivity (60%) and quality (40%) weigh the grade. Bought instead, they're 25 credits for 100 from gear vendors and the bazaar's General Store, so a craft's 200 rounds are worth 50 credits;
+- ammunition, among it **Standard Tibanna Cells** (`sch_ammo_tibanna_standard`): any Weaponsmith from level 1, 2 gas and 1 mineral for 200 rounds (Ammo Press doubles it), 224 experience (bug report 190's halved 28, x8 since the Pace went into the numbers), no modules; conductivity (60%) and quality (40%) weigh the grade. Bought instead, they're 25 credits for 100 from gear vendors and the bazaar's General Store, so a craft's 200 rounds are worth 50 credits. Without standard rounds equipped, standard guns fall back to infinite backup power at 80% damage; BF2 ammo droids grant +50 Standard Tibanna Cells per recharge up to 200 held (in addition to tactical recharge);
 - modules;
 - food, medicine, camp kits and droid parts;
 - the first few weapons, whose ids tests and presets use.

@@ -838,28 +838,33 @@ int main() {
         unlimited_world_ammo(empty);  // (counted: out in the world too)
         CHECK(empty.unified_standard_ammo == 0 && empty.weapons[primary_slot]->ammo == plain.weapons[primary_slot]->ammo);
 
-        // Firing spends them, server and client alike (simulate_weapons):
-        // three rounds, three shots, then the trigger does nothing.
+        // Firing spends Standard Tibanna Cells first, then falls back to
+        // infinite backup power (backup_ammo = true) once empty.
         const auto shots_from = [&](const Loadout& lo) {
             MoveState gun;
             reset_loadout(gun, lo, CharacterStats{});
             MoveInput pull;
             pull.weapon = primary_slot;
             pull.buttons = uint8_t(MoveInput::fire | MoveInput::reload);
-            int pellets = 0;
+            int normal_pellets = 0;
+            int backup_pellets = 0;
             for (int i = 0; i < 1800; ++i) {  // (a minute: past any heat or reload)
                 pull.sequence = uint32_t(i);
-                if (const auto shot = simulate_weapons(gun, pull, lo, 1.0 / 30.0)) pellets += int(shot->directions.size());
+                if (const auto shot = simulate_weapons(gun, pull, lo, 1.0 / 30.0)) {
+                    if (shot->backup_ammo) backup_pellets += int(shot->directions.size());
+                    else normal_pellets += int(shot->directions.size());
+                }
             }
-            return std::pair{pellets, remaining_unified_ammo(gun.combat, lo, AmmoClass::standard)};
+            return std::tuple{normal_pellets, backup_pellets, remaining_unified_ammo(gun.combat, lo, AmmoClass::standard)};
         };
-        const auto [fired, left] = shots_from(plain);
-        CHECK(fired == 3 && left == 0);
-        const auto [fired_empty, left_empty] = shots_from(empty);
-        CHECK(fired_empty == 0 && left_empty == 0);
+        const auto [fired_norm, fired_bkp, left] = shots_from(plain);
+        CHECK(fired_norm == 3 && fired_bkp > 0 && left == 0);
+        const auto [empty_norm, empty_bkp, left_empty] = shots_from(empty);
+        CHECK(empty_norm == 0 && empty_bkp > 0 && left_empty == 0);
         Loadout bots = ammo_cat.build_loadout(bare, ainv, Species::human);  // (-1: as before)
         unlimited_world_ammo(bots);
-        CHECK(shots_from(bots).first > 3);
+        const auto [bot_norm, bot_bkp, bot_left] = shots_from(bots);
+        CHECK(bot_norm > 3 && bot_bkp == 0 && bot_left == -1);
 
         // A battle's free rounds: the pool set, an effect gun back to plain
         // (its stack is gone); nothing for a loadout that doesn't count them.

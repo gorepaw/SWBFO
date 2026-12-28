@@ -2497,10 +2497,50 @@ void test_unified_ammo() {
         CHECK(remaining_unified_ammo(s3.combat, heavy, AmmoClass::heavy) == 5);
     }
 
-    // Exhaust standard ammo completely.
+    // Specialist standard ammo (non-plain) does not refill from a droid.
+    {
+        Loadout spec = lo;
+        spec.standard_ammo_plain = false;
+        spec.unified_standard_ammo = 20;
+        MoveState s_spec;
+        reset_loadout(s_spec, spec, stats_for(spec));
+        s_spec.combat.weapons[secondary_slot].rounds = 0;
+        CHECK(resupply(s_spec, spec, droid_ammo_step));
+        CHECK(s_spec.combat.weapons[secondary_slot].rounds == 1);  // tactical still recharges
+        CHECK(remaining_unified_ammo(s_spec.combat, spec, AmmoClass::standard) == 20);  // specialist ammo untouched
+    }
+
+    // Exhaust standard ammo completely (sidearm reserve + primary clip): gun
+    // keeps firing on infinite backup power (backup_ammo = true) at 0 rounds.
+    state.combat.weapons[primary_slot].rounds = 0;
     hold(state, lo, MoveInput::fire, 1600, seq, sidearm_slot);  // (200 rounds, a shot each 0.2 s)
     CHECK(state.combat.weapons[sidearm_slot].reserve == 0);
-    CHECK(hold(state, lo, MoveInput::fire, 15, seq, sidearm_slot) == 0);
+    CHECK(remaining_unified_ammo(state.combat, lo, AmmoClass::standard) == 0);
+    {
+        MoveInput in;
+        in.weapon = sidearm_slot;
+        in.buttons = MoveInput::fire;
+        int backup_shots = 0;
+        for (int i = 0; i < 30; ++i) {
+            in.sequence = ++seq;
+            if (auto shot = simulate_weapons(state, in, lo, 1.0 / 30.0)) {
+                CHECK(shot->backup_ammo);
+                ++backup_shots;
+            }
+        }
+        CHECK(backup_shots >= 2);
+        CHECK(state.combat.weapons[sidearm_slot].reserve == 0);
+    }
+    // Droid step from 0: +50 Standard Tibanna Cells per recharge up to 200.
+    CHECK(resupply(state, lo, droid_ammo_step));
+    CHECK(remaining_unified_ammo(state.combat, lo, AmmoClass::standard) == 50);
+    CHECK(resupply(state, lo, droid_ammo_step));
+    CHECK(remaining_unified_ammo(state.combat, lo, AmmoClass::standard) == 100);
+    CHECK(resupply(state, lo, droid_ammo_step));
+    CHECK(remaining_unified_ammo(state.combat, lo, AmmoClass::standard) == 150);
+    CHECK(resupply(state, lo, droid_ammo_step));
+    CHECK(remaining_unified_ammo(state.combat, lo, AmmoClass::standard) == 200);
+    CHECK(!resupply(state, lo, droid_ammo_step));
 }
 
 // Eyvarr Kresh, 2026-12-27: "went into a battle with loads on ammo, left the

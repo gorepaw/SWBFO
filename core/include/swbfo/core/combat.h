@@ -72,7 +72,15 @@ struct Shot {
     // blade: the weapon's melee_range is for 1.5). 0: a plain swing.
     double melee_scale = 0;
     double melee_reach = 0;
+    // True when a standard-ammo weapon fired on infinite backup power (0
+    // standard rounds left): deals backup_standard_ammo_damage (80%) using the
+    // weapon's plain profile (no spent special-ammo hit effects).
+    bool backup_ammo = false;
 };
+
+// Damage multiplier for standard weapons firing on infinite backup power when
+// out of Standard Tibanna Cells.
+inline constexpr double backup_standard_ammo_damage = 0.80;
 
 // What Battlefront II's combo attacks deal against the weapon's own damage:
 // the attack's Damage over this (their swings run 200 to 400).
@@ -165,10 +173,11 @@ std::vector<StackAmmoLeft> stack_ammo_left(const std::vector<Loadout>& loadouts,
 // whether an effect heavy one fell back to plain warheads.
 bool carry_stack_ammo_left(Loadout& loadout, const std::vector<StackAmmoLeft>& stacks);
 
-// Bug report 189: standard ammo is needed again. A player's loadout with no
-// standard ammo in its Std Ammo slot (its pool -1) has a pool of 0: its
-// standard guns don't fire till some is equipped. (Bots' and NPCs' loadouts
-// never come through here, and fire as before.)
+// Standard ammo is counted: a player's loadout with no standard ammo in its
+// Std Ammo slot (its pool -1) has a pool of 0, so standard weapons fire on
+// infinite backup power (backup_standard_ammo_damage, 80%) until Standard
+// Tibanna Cells are equipped or received from an ammo droid. (Bots' and NPCs'
+// loadouts never come through here, and fire at full damage.)
 void require_standard_ammo(Loadout& loadout);
 
 // Back in a queued or city battle with no standard rounds left: this many,
@@ -225,14 +234,15 @@ std::optional<double> segment_hits_body(Vec3 a, Vec3 b, Vec3 feet, double yaw, d
 // A droid's resupply: each weapon that carries limited ammo gets `fraction`
 // of its full ammunition back (clip and spare clips together), up to full:
 // a gun's as spare rounds, a secondary's (grenades) into its clip first.
-// Standard rounds carried in the inventory (the unified pool) come back
-// while there are fewer than droid_standard_ammo_cap (`fraction` of that,
-// up to it); heavy rounds don't. Returns whether anything changed.
+// When `include_standard` is true and the loadout's standard pool holds plain
+// Standard Tibanna Cells (or is empty), the unified standard pool also gains
+// `fraction` of droid_standard_ammo_cap (50 at droid_ammo_step) up to
+// droid_standard_ammo_cap (200); heavy and specialist effect rounds don't.
 constexpr int droid_standard_ammo_cap = 200;
 // The most of a full load an ammo droid gives a visit (its Delay apart): a
-// quarter, 50 rounds of that pool.
+// quarter, 50 rounds of the 200-round Standard Tibanna Cell cap.
 constexpr double droid_ammo_step = 0.25;
-bool resupply(MoveState& state, const Loadout& loadout, double fraction);
+bool resupply(MoveState& state, const Loadout& loadout, double fraction, bool include_standard = true);
 
 // A dropped ammo or dual pack's resupply: each weapon that carries limited
 // ammo gets `clips` clips back (Battlefront's SoldierAmmo on a powerupitem),

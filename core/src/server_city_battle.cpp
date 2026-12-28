@@ -1149,12 +1149,13 @@ void GameServer::resupply_at_city_droids(double dt) {
         if (ship.gone) continue;
         for (const PowerupStation& station : ship.powerups) {
             if (station.delay <= 0) continue;
+            const double prev = (tick_ > 0 ? tick_ - 1 : 0) * dt / station.delay;
             const double now = tick_ * dt / station.delay;
-            if (std::floor(now) == std::floor(now - dt / station.delay)) continue;
+            if (std::floor(now) == std::floor(prev)) continue;
             for (Client& c : clients_) {
                 if (c.life != Life::alive || c.spectating || !station.reaches(c.state.position)) continue;
                 heal(c, station.health);
-                resupply(c.state, loadout_of(c), std::min(station.ammo, droid_ammo_step));
+                resupply_at_droid(c, std::min(station.ammo, droid_ammo_step));
             }
         }
     }
