@@ -1,6 +1,7 @@
 // Stage 13: planets, each a hub on a world server of its own, and starships
 // between their starports; instances (docs/DUNGEONS.md, E1).
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -10,6 +11,7 @@
 #include <numbers>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -397,6 +399,116 @@ void test_real_starports() {
         }
     }
     std::printf("%zu starport terminals checked\n", checked);
+}
+
+// Bug report 324: Mos Espa's injured miner sat in a chair's pose on thin air
+// in empty desert. Every person who sits (an [npc]'s Pose = sit, its
+// Galaxies chair-sitting clip; a creature, with a body Radius, kneels on the
+// ground instead) sits on a seat: a chair, stool, bench, sofa, couch, cot or
+// crate within SEAT_REACH of where he is, from the planet's snapshot export
+// (its objects.json) or any hub file's [place] or [ground]. A chair, sofa or
+// couch also faces his way (its back behind him: the same Galaxies yaw).
+void test_seated_people_have_seats() {
+    constexpr double seat_reach = 0.35;
+    constexpr double facing_slack = 30.0;  // degrees
+    const auto hubs = repo_root() / "game" / "hubs";
+    const auto seat_kind = [](const std::string& tmpl) -> int {  // 0 none, 1 any way round, 2 faces its way
+        std::string t = tmpl;
+        std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        t = t.substr(t.rfind('/') == std::string::npos ? 0 : t.rfind('/') + 1);
+        for (const char* w : {"chair", "sofa", "couch"}) {
+            if (t.find(w) != std::string::npos) return 2;
+        }
+        for (const char* w : {"stool", "bench", "cot", "crate", "seat"}) {
+            if (t.find(w) != std::string::npos) return 1;
+        }
+        return 0;
+    };
+    struct Seat {
+        double x, z;     // game
+        double yaw;      // Galaxies degrees
+        int kind;
+        std::string tmpl;
+    };
+    // The numbers in `text`, read past any of "[,]" (a Position's, an objects.json array's).
+    const auto numbers = [](std::string text, size_t count) {
+        std::replace_if(text.begin(), text.end(), [](char c) { return c == '[' || c == ']' || c == ','; }, ' ');
+        std::istringstream in(text);
+        std::vector<double> out(count);
+        for (double& v : out) {
+            if (!(in >> v)) return std::vector<double>{};
+        }
+        return out;
+    };
+    // Every hub file's placed seats (Galaxies x z, so game x = -x).
+    std::vector<Seat> placed;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(hubs)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".ini") continue;
+        const Ini ini = Ini::load(entry.path());
+        for (const Ini::Section& s : ini.sections()) {
+            if (s.name != "place" && s.name != "ground") continue;
+            const std::string tmpl = s.get("Template").value_or("");
+            const int kind = seat_kind(tmpl);
+            const std::vector<double> xz = numbers(s.get("Position").value_or(""), 2);
+            if (kind == 0 || xz.empty()) continue;
+            placed.push_back({-xz[0], xz[1], s.number("Yaw", 0), kind, tmpl});
+        }
+    }
+    const auto field = [](const std::string& line, const std::string& key) -> std::string {
+        const size_t at = line.find("\"" + key + "\": ");
+        return at == std::string::npos ? std::string() : line.substr(at + key.size() + 4);
+    };
+    size_t checked = 0;
+    const GalaxyConfig galaxy = load_galaxy(hubs / "galaxy.ini");
+    for (const PlanetConfig& planet : galaxy.planets) {
+        const HubConfig hub = load_hub(planet.hub);
+        std::vector<Seat> seats = placed;
+        const std::filesystem::path snapshot = planet.bake.string() + ".objects.json";
+        const bool have_snapshot = std::filesystem::exists(snapshot);
+        if (have_snapshot) {
+            std::ifstream in(snapshot);
+            std::string line;
+            while (std::getline(in, line)) {
+                std::string tmpl = field(line, "template");
+                if (tmpl.size() < 2) continue;
+                tmpl = tmpl.substr(1, tmpl.find('"', 1) - 1);
+                const int kind = seat_kind(tmpl);
+                if (kind == 0) continue;
+                std::string p_text = field(line, "position"), b_text = field(line, "basis");
+                const std::vector<double> p = numbers(p_text.substr(0, p_text.find(']')), 3);
+                const std::vector<double> b = numbers(b_text.substr(0, b_text.find(']')), 9);
+                if (p.empty() || b.empty()) continue;
+                // (Row-major, game frame: a Galaxies yaw's cos and -sin on the top row.)
+                seats.push_back({p[0], p[2], std::atan2(-b[2], b[0]) * 180 / std::numbers::pi, kind, tmpl});
+            }
+        }
+        for (const HubPerson& person : hub.people) {
+            if (person.pose != 1 || person.radius > 0) continue;
+            const double yaw = (std::numbers::pi - person.yaw) * 180 / std::numbers::pi;  // Galaxies
+            const Seat* under = nullptr;
+            for (const Seat& seat : seats) {
+                if (std::hypot(seat.x - person.position.x, seat.z - person.position.z) > seat_reach) continue;
+                const double off = std::abs(std::remainder(seat.yaw - yaw, 360.0));
+                if (seat.kind == 1 || off <= facing_slack) {
+                    under = &seat;
+                    break;
+                }
+            }
+            if (under == nullptr && !have_snapshot) {
+                std::printf("(%s: no snapshot made here: %s's seat unchecked)\n", planet.name.c_str(), person.name.c_str());
+                continue;
+            }
+            CHECK(under != nullptr);
+            if (under == nullptr) {
+                std::printf("%s: %s sits on nothing at %.1f %.1f (yaw %.0f): no seat facing his way within %.2f m\n",
+                            planet.name.c_str(), person.name.c_str(), -person.position.x, person.position.z, yaw,
+                            seat_reach);
+            }
+            ++checked;
+        }
+    }
+    CHECK(checked >= 2);  // (Mos Eisley's cantina patron, Mos Espa's injured miner)
+    std::printf("%zu seated people checked\n", checked);
 }
 
 // The first of `count` UDP ports in a row that are free now: a range for
@@ -1173,6 +1285,7 @@ int main() {
         test_starships_between_planets();
         test_rescue_beacon_starports();
         test_real_starports();
+        test_seated_people_have_seats();
         test_instances();
         test_game_instances();
         test_corvette_crew();
