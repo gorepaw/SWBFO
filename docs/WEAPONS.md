@@ -323,6 +323,7 @@ An item names its Battlefront weapon with `Bf2Base = <side>_weap_<name>` (the ex
 What Battlefront's weapons brought that ours didn't have:
 
 - **Bursts** (`SalvoCount`, `SalvoDelay`): one pull fires the salvo, that far apart. The award rifles fire three; Han's DL-44 two. Twin-linked vehicle guns now fire both barrels.
+- **A press each** (`TriggerSingle`) and **a reload between** (`ReloadTime`) for a tactical: a wrist rocket fires one rocket a press, held or not, the next out of the pouch 2 s after it (all three left at once before, bug report 334); an Ewok's rock one every 0.5 s held.
 - **Charging** (`MaxPressedTime`): held, the shot builds; let go, it fires. A charged spread fires more pellets (the bowcaster, 1 to 7), a charged mortar throws farther (40% to 100%), a charged cone hits harder.
 - **Homing** (`LockOnRange`, `TurnRate`): a launcher's missile follows the enemy vehicle nearest its aim, within 5°. **Guided** missiles (Battlefront's "remote" rockets: the award launchers, Chewbacca's) follow the firer's aim instead.
 - **Space targeting** (`core/src/server_targeting.cpp`, space battles only, a starfighter's pilot):

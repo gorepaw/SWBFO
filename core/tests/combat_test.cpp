@@ -641,6 +641,82 @@ void test_grenades_and_ammo() {
     CHECK(!resupply_clips(state, loadout, 1));  // already full: nothing changed
 }
 
+// A super battle droid's Wrist Rocket in the tactical slot (bug report 334:
+// "the wrist rockets all fired at once instead of one at a time"), as
+// export-weapon writes cis_weap_inf_wrist_rocket: three rockets, one a
+// clip, ShotDelay 0, ReloadTime 2 and TriggerSingle. One rocket a press,
+// held or not, the next no sooner than 2 s after it; and an Ewok's rock
+// (ReloadTime 0.5, ShotDelay 0, no TriggerSingle) one every 0.5 s held.
+void test_wrist_rocket() {
+    const auto dir = write_items("wrist_rocket");
+    std::ofstream(dir / "items" / "rifle.ini")
+        << "[weapon]\nName = rifle\nProjectile = bolt\nRoundsPerClip = 50\nReloadTime = 2.0\nShotDelay = 0.5\n";
+    std::ofstream(dir / "items" / "wrist_rocket.ini")
+        << "[weapon]\nName = wrist_rocket\nProjectile = missile\nWeaponAmmo = 3\nShotDelay = 0.0\n"
+           "RoundsPerClip = 1\nReloadTime = 2.0\nTriggerSingle = 1\nLockOnRange = 64.0\nMaxDamage = 100.0\n"
+           "Velocity = 80.0\nAcceleration = 80.0\nLifeSpan = 5.0\nExplosionDamage = 250.0\n";
+    std::ofstream(dir / "items" / "rock.ini")
+        << "[weapon]\nName = rock\nProjectile = grenade\nWeaponAmmo = 50\nShotDelay = 0\nRoundsPerClip = 1\n"
+           "ReloadTime = 0.5\nVelocity = 25.0\nGravity = 1.0\nLifeSpan = 0.6\n";
+    std::ofstream(dir / "loadouts" / "sbd.ini") << "[loadout]\nName = sbd\nPrimary = rifle\nSecondary = wrist_rocket\n";
+    std::ofstream(dir / "loadouts" / "ewok.ini") << "[loadout]\nName = ewok\nPrimary = rifle\nSecondary = rock\n";
+    const Loadout sbd = load_loadout(dir / "loadouts" / "sbd.ini");
+    const Loadout ewok = load_loadout(dir / "loadouts" / "ewok.ini");
+    std::filesystem::remove_all(dir);
+    CHECK(sbd.weapons[secondary_slot] && sbd.weapons[secondary_slot]->trigger_single);
+    CHECK(ewok.weapons[secondary_slot] && !ewok.weapons[secondary_slot]->trigger_single);
+
+    MoveState state;
+    reset_loadout(state, sbd, stats_for(sbd));
+    const WeaponState& rockets = state.combat.weapons[secondary_slot];
+    CHECK(rockets.rounds == 1 && rockets.reserve == 2);
+    uint32_t sequence = 0;
+    // Held 5 s: one rocket, not three (it fired one a tick, all three in 0.1 s).
+    CHECK(hold(state, sbd, MoveInput::secondary, 150, sequence) == 1);
+    CHECK(rockets.rounds + rockets.reserve == 2);
+    // Pressed every other tick from the first: each rocket 2 s (60 ticks)
+    // after the one before, a rocket each, until none are left.
+    reset_loadout(state, sbd, stats_for(sbd));
+    std::vector<int> fired_at;
+    for (int i = 0; i < 300; ++i) {
+        MoveInput input;
+        input.sequence = ++sequence;
+        input.buttons = i % 2 == 0 ? MoveInput::secondary : 0;
+        if (const auto shot = simulate_weapons(state, input, sbd, dt)) {
+            CHECK(shot->weapon == secondary_slot && shot->directions.size() == 1);
+            fired_at.push_back(i);
+            CHECK(rockets.rounds + rockets.reserve == 3 - int(fired_at.size()));
+        }
+    }
+    CHECK(fired_at.size() == 3 && rockets.rounds == 0 && rockets.reserve == 0);
+    for (size_t i = 1; i < fired_at.size(); ++i) {
+        const int gap = fired_at[i] - fired_at[i - 1];
+        CHECK(gap >= 60 && gap <= 62);
+    }
+    if (fired_at.size() == 3) {
+        std::printf("wrist rocket: ticks %d, %d, %d\n", fired_at[0], fired_at[1], fired_at[2]);
+    }
+    // Pressed while the rifle's refire holds it back (fired the tick
+    // before), it still comes once the rifle's ready, the button held.
+    reset_loadout(state, sbd, stats_for(sbd));
+    CHECK(hold(state, sbd, MoveInput::fire, 1, sequence) == 1 && !refire_ready(state.combat.cooldown));
+    int rockets_out = 0;
+    for (int i = 0; i < 30; ++i) {
+        MoveInput input;
+        input.sequence = ++sequence;
+        input.buttons = MoveInput::secondary;
+        if (const auto shot = simulate_weapons(state, input, sbd, dt)) rockets_out += shot->weapon == secondary_slot;
+    }
+    CHECK(rockets_out == 1 && rockets.rounds + rockets.reserve == 2);
+
+    // The Ewok's rocks, held a little over 2 s: one now and one each 0.5 s
+    // after (5, not 65: one a tick).
+    reset_loadout(state, ewok, stats_for(ewok));
+    const int rocks = hold(state, ewok, MoveInput::secondary, 65, sequence);
+    CHECK(rocks == 5 && state.combat.weapons[secondary_slot].reserve == 50 - 1 - 5);
+    std::printf("ewok rock: %d thrown in 65 ticks\n", rocks);
+}
+
 void test_explosion_falloff() {
     WeaponDef thermal;
     thermal.explosion_damage = 450;
@@ -2955,6 +3031,7 @@ int main() {
     test_walls_and_push();
     test_explosives_file();
     test_grenades_and_ammo();
+    test_wrist_rocket();
     test_explosion_falloff();
     test_grenade_and_rocket_kills();
     test_rocket_splash();

@@ -592,8 +592,18 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
             c.weapons[secondary_slot].out = false;
         }
     }
+    // A press the held gun's refire or reload holds back waits for them (a
+    // rifle's 0.17 s between shots ate it, and a TriggerSingle tactical then
+    // never came while the button stayed down).
+    if (thrown != nullptr && thrown->projectile != Projectile::jet && tactical_press &&
+        (!refire_ready(c.cooldown) || c.reload > 0)) {
+        c.tactical_held = false;
+    }
+    // Its own clip's ReloadTime between one and the next out of the pouch
+    // (a wrist rocket's 2 s: RoundsPerClip 1 and ShotDelay 0, all three left
+    // on three ticks running, bug report 334), counted in its slot's refire.
     if (thrown != nullptr && thrown->projectile != Projectile::jet && tactical_down && refire_ready(c.cooldown) &&
-        c.reload <= 0) {
+        c.reload <= 0 && refire_ready(double(c.weapons[secondary_slot].cooldown))) {
         WeaponState& throwables = c.weapons[secondary_slot];
         const Vec3 eye = state.position + Vec3{0, eye_height_of(state), 0};
         const double pitch = std::min(1.5, double(input.pitch) + thrown->shot_elevate);
@@ -620,6 +630,10 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
                 throwables.rounds = int16_t(throwables.rounds - 1);
                 if (throwables.rounds == 0) {
                     refill(throwables, *thrown);  // the next one comes out of the pouch
+                    if (throwables.rounds > 0 && thrown->reload_time > 0) {
+                        throwables.cooldown =
+                            float(thrown->reload_time * perk_handling(loadout, state, secondary_slot).reload);
+                    }
                 }
                 used = true;
             }

@@ -874,8 +874,11 @@ def run(steps, log_dir):
 # of Anchorhead stood 4.8 m under a hillside, player report 2026-12-27). The
 # planets whose hub files name a TerrainLayer bake with new argv, which keys
 # their city, people and flora steps again (assign_keys' bake_extra).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 6, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
-                   "bf2tool export-loadout": 6, "bf2tool export-character": 6, "bf2tool export-hud": 4,
+# bf2tool export-weapon 7, export-loadout 7: a weapon's TriggerSingle (a
+# press each, held or not): the wrist rockets' (bug report 334: held, all
+# three left at once).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 7, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
+                   "bf2tool export-loadout": 7, "bf2tool export-character": 6, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
                    "swgtool export-city": 23, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,

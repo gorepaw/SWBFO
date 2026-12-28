@@ -461,7 +461,7 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
                             "SpreadLimit", "ShotsPerSalvo", "ShotElevate", "MaxRange", "ZoomMin", "ZoomMax",
                             "ZoomFirstPerson", "MuzzleFlash", "FlashColor",
                             "FlashLength", "FlashLightColor", "FlashLightRadius", "FlashLightDuration",
-                            "SalvoCount", "SalvoDelay", "MaxPressedTime", "LockOnRange", "LockTime",
+                            "SalvoCount", "SalvoDelay", "MaxPressedTime", "TriggerSingle", "LockOnRange", "LockTime",
                             "LockOnAngle", "LockOffAngle", "TargetLockMaxDistance", "TargetLockMaxDistanceLose",
                             "AutoAimSize", "AITargetPerson"}) {
         if (const auto value = weapon.get(key)) {

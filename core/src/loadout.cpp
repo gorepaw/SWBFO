@@ -653,6 +653,8 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.salvo_count = std::max(1, int(s.number("SalvoCount", w.salvo_count)));
     w.salvo_delay = std::max(0.0, s.number("SalvoDelay", w.salvo_delay));
     w.max_pressed_time = std::max(0.0, s.number("MaxPressedTime", w.max_pressed_time));
+    // A press each, held or not (a wrist rocket's: bug report 334).
+    w.trigger_single = s.number("TriggerSingle", w.trigger_single ? 1 : 0) != 0;
     w.cone_length = std::max(0.0, s.number("ConeLength", w.cone_length));
     w.cone_angle = std::clamp(s.number("ConeAngle", w.cone_angle), 0.0, 180.0);
     w.max_targets = std::max(0, int(s.number("MaxTargets", w.max_targets)));
