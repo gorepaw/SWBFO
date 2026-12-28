@@ -2091,6 +2091,11 @@ void test_sand_splitter_cave() {
     settings.clearance = 0;
     settings.max_expansions = 2'000'000;
     const NavGrid grid(*world, around, MoveParams{}, settings);
+    // (And a bot's, with its margin: the sand splitters chase players out
+    // and go home through the same tunnels.)
+    NavGrid::Settings bot_settings;
+    bot_settings.max_expansions = 2'000'000;
+    const NavGrid bots(*world, around, MoveParams{}, bot_settings);
     const Vec3 outside{6829, world->terrain().height_at(6829, -5570), -5570};
     CHECK(grid.walkable(outside));
     for (const auto& [what, at] : spots) {
@@ -2117,6 +2122,18 @@ void test_sand_splitter_cave() {
         }
         CHECK(on_floor && !under_rock && hill >= 6 && walked && walked_out);
         if (!on_floor) continue;
+        const std::vector<Vec3> bot_in = bots.find_path(outside, feet);
+        const std::vector<Vec3> bot_out = bots.find_path(feet, outside);
+        const bool bot_walked = !bot_in.empty() && std::hypot(bot_in.back().x - feet.x, bot_in.back().z - feet.z) < 1.5 &&
+                                std::abs(bot_in.back().y - feet.y) < 1.5;
+        const bool bot_walked_out = !bot_out.empty() &&
+                                    std::hypot(bot_out.back().x - outside.x, bot_out.back().z - outside.z) < 1.5 &&
+                                    std::abs(bot_out.back().y - outside.y) < 1.5;
+        if (!bot_walked || !bot_walked_out) {
+            std::printf("FAIL: %s at %.0f %.0f %.1f: a bot %s\n", what.c_str(), -at.x, at.z, at.y,
+                        bot_walked ? "can't walk back out" : "can't walk to it from outside");
+        }
+        CHECK(bot_walked && bot_walked_out);
         // Shots between it and the hill over it, or the ground north of the
         // mouth, meet the rock, either way.
         const Vec3 eye = feet + Vec3{0, 1.5, 0};
