@@ -65,6 +65,7 @@ const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const UiSounds = preload("res://audio/ui_sounds.gd")
 const MeleeSounds = preload("res://audio/melee_sounds.gd")
+const BodyVoices = preload("res://audio/body_voices.gd")  # who sounds like what, hurt or dying
 const WorldAudio = preload("res://audio/world_audio.gd")
 const MusicPlayer = preload("res://audio/music_player.gd")  # the music, for the whole run
 const CantinaLights = preload("res://rendering/cantina_lights.gd")
@@ -3669,6 +3670,8 @@ func _update_person(id: int, state: Dictionary) -> void:
 					"player": player, "tag": tag, "holo_height": top_y + 0.45, "top": drawn_top}
 		if not first:
 			_remotes[id]["body"] = body
+		var looks: PackedStringArray = _client.get_looks()  # (its voice: _body_voice)
+		_remotes[id]["look_name"] = looks[look - 1] if look >= 1 and look <= looks.size() else ""
 	var person: Dictionary = _remotes[id]
 	if actor_kind == 3 and _hub_ui != null:
 		var alive_now := bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive"
@@ -4961,16 +4964,21 @@ func _update_events() -> void:
 					at = victim.model.global_position + Vector3.UP
 				_audio.play_file_3d(thud, at, _camera.global_position)
 			if _audio != null and _elapsed - float(_hurt_vo_cd.get(vid, -10.0)) >= 1.0:
+				# A battle's soldier's grunt, or our own fall out in the world (or
+				# a damage region's hurt): Battlefront II's, by the body
+				# (BodyVoices: a woman's, a droid's, a Wookiee's; a creature's
+				# none. Admin report 361: everyone gave the same man's).
 				var vside := _battle_ui.side_code(_entity_team(vid))
-				if vside != "" and vside != "cis" and victim != null:
+				if vside != "" and victim != null:
 					_hurt_vo_cd[vid] = _elapsed
-					_audio.play_3d(vside + "_inf_com_chatter_wound", victim.model.global_position,
-							_camera.global_position)
+					var grunt := BodyVoices.wound(_body_voice(vid), vside)
+					if grunt != "":
+						_audio.play_3d(grunt, victim.model.global_position, _camera.global_position)
 				elif vside == "" and vid == me and int(event["attacker"]) == 0:
-					# Our own fall out in the world (or a damage region's hurt):
-					# Battlefront II's wound grunt, as a battle's soldier gives.
 					_hurt_vo_cd[vid] = _elapsed
-					_audio.play_2d("all_inf_com_chatter_wound")
+					var grunt := BodyVoices.wound(_body_voice(vid))
+					if grunt != "":
+						_audio.play_2d(grunt)
 		if event["kind"] == "deflected":
 			# A lightsaber sent a bolt back: a spark off the blade, and its sound.
 			var deflector := _soldier_of(int(event["attacker"]))
@@ -5001,8 +5009,9 @@ func _update_events() -> void:
 				var victim := _soldier_of(vid)
 				var vside := _battle_ui.side_code(_entity_team(vid))
 				if victim != null and vside != "":
-					var dsnd := "droid_death" if vside == "cis" else (vside + "_inf_com_chatter_death")
-					_audio.play_3d(dsnd, victim.model.global_position, _camera.global_position)
+					var dsnd := BodyVoices.death(_body_voice(vid), vside)
+					if dsnd != "":
+						_audio.play_3d(dsnd, victim.model.global_position, _camera.global_position)
 			if int(event["attacker"]) == 0:
 				_battle_ui.add_feed_line("%s died" % _who(event["victim"]))
 			else:
@@ -5040,7 +5049,23 @@ func _melee_hit_sound(attacker: int, victim: int) -> String:
 			break
 		if kind == "":
 			return ""
-	return MeleeSounds.hit_path(kind, _battle_ui.side_code(_entity_team(victim)) == "cis")
+	# On metal: a droid's body (one we can't tell, as before: a CIS soldier's).
+	var voice := _body_voice(victim)
+	return MeleeSounds.hit_path(kind, voice == "droid" if voice != "" else _battle_ui.side_code(_entity_team(victim)) == "cis")
+
+
+# The voice (BodyVoices) of entity `id`'s body as we draw it: a soldier's or
+# our own by its model file and gender, a person by its look; "" a creature,
+# a den or one not drawn.
+func _body_voice(id: int) -> String:
+	var character: Dictionary = _own if id == _client.get_entity_id() else _remotes.get(id, {})
+	var model: Variant = character.get("model")
+	if model == null or not is_instance_valid(model):
+		return ""
+	if bool(character.get("person", false)):
+		return BodyVoices.voice_of(str(character.get("look_name", ""))) \
+				if int(character.get("actor_kind", 0)) in [1, 3] else ""
+	return BodyVoices.voice_of(str((model as Node).get_meta(&"swbfo_gltf", "")), str(character.get("gender", "male")))
 
 
 # A Force power (an event's): its sound from its user as it's used; its
