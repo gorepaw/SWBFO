@@ -21,8 +21,9 @@ namespace swbfo::swg {
 // tunnel from each runs through the tower to the courtyard, the ships' pad,
 // which Galaxies let you reach only through the terminal halls; the
 // Geonosian Bio-Lab's end cave, whose sill we couldn't walk over; the
-// Lucky Despot's gangway, walled along its sides (bug report 138); and the
-// guild theaters' backstage, out past their back wall (bug report 228).
+// Lucky Despot's gangway, walled along its sides (bug report 138); the
+// guild theaters' backstage, out past their back wall (bug report 228); and
+// the Imperial guard houses' roof counters (report 353).
 struct BuildingPatch {
     // A cell added after Galaxies' own: drawn, walked, lit by its lights.
     struct Cell {

@@ -870,6 +870,10 @@ def run(steps, log_dir):
 # ceilings that stand for rock stop shots, and ones out in the open in a hole
 # stop everything (shots up through caves' rock and out of the ground); a cell
 # with "elevator" anywhere in its name is a lift (the Emperor's Retreat's).
+# swgtool export-city 25: the Imperial guard houses' roof counters are
+# walked off (building_patch: their roof floor's edges along the counter
+# open; a strip of those edges' walls left at chest height over the counter
+# trapped whoever jumped onto it, a player's report, 2026-12-29, report 353).
 # swgtool export-people 6: Galaxies' fliers (mynocks, bats, moths, kai-toks,
 # reptilian fliers: those whose animation table stands them in a hover)
 # hover in their idle, walk, run, attack and flinch, their fall to the
@@ -898,7 +902,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 7, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 7, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
-                   "swgtool export-city": 24, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 25, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
                    # (At the tools' own versions, which they had before: a

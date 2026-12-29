@@ -650,6 +650,51 @@ std::optional<BuildingPatch> patch_theater(TreLibrary& library, const PortalLayo
     return patch;
 }
 
+// The Imperial guard houses (one layout: Talus's Imperial Outpost's six,
+// Lok's four, Dantooine's two, one each on Corellia, Dathomir, Naboo,
+// Tatooine and Yavin 4, Mos Eisley's among them): their
+// roof, 7 m up, has a counter along its north-west and south-west sides
+// and the corner between, 0.9 m high under the lookout's window, and the
+// roof floor's edges along it, which can't be crossed, stood as walls. Fitted
+// to what's drawn (fit_to_drawn) only a strip of them was left, 1.5 to 2 m
+// over the roof, in front of the window: anyone could jump over it onto the
+// counter, but standing there it was at their chest, with the window's top
+// over their head, and getting back down took a jump straight up in a gap
+// 0.6 m wide (a player's report, 2026-12-29, report 353: "in the towers along
+// the edge of the settlement you can jump up onto the counters that line the
+// top but have difficulty getting back down - almost got stuck"). Those
+// edges open: the counter, as drawn, is jumped onto and stepped off, its
+// front and the parapet behind it stopping bodies as the building's outside
+// does (building_shell).
+std::optional<BuildingPatch> patch_guard_house(TreLibrary& library, const PortalLayout& layout, std::ostream& log) {
+    if (layout.cells.empty() || layout.cells[0].floor.empty()) {
+        log << "  guard house patch: no outside floor; left as Galaxies made it\n";
+        return std::nullopt;
+    }
+    BuildingPatch patch;
+    patch.has_outside = true;
+    patch.outside = load_static_appearance(library, layout.cells[0].appearance);
+    patch.outside_floor = parse_floor(library.read(layout.cells[0].floor));
+    // The roof floor's edges along the counter (y 7.01), building space, as
+    // Galaxies' floor has them: the south-west side, the corner, the
+    // north-west side.
+    const std::array<Vec3, 4> counter{Vec3{-5.89f, 7.01f, -6.5f}, Vec3{-5.89f, 7.01f, 3.97f},
+                                      Vec3{-3.95f, 7.01f, 5.91f}, Vec3{6.5f, 7.01f, 5.91f}};
+    float opened = 0, expected = 0;
+    for (size_t i = 0; i + 1 < counter.size(); ++i) {
+        expected += length(counter[i + 1] - counter[i]);
+        opened += open_floor_edge(patch.outside_floor, counter[i], counter[i + 1]);
+    }
+    if (std::abs(opened - expected) > 0.1f) {
+        log << std::format("  guard house patch: its roof's edges along the counter opened {:.2f} m of {:.2f}; left as "
+                           "Galaxies made it\n",
+                           opened, expected);
+        return std::nullopt;
+    }
+    log << std::format("  guard house patch: its roof's edges along the counter opened ({:.2f} m)\n", opened);
+    return patch;
+}
+
 } // namespace
 
 std::optional<BuildingPatch> patch_building(TreLibrary& library, const std::string& pob_path,
@@ -662,6 +707,9 @@ std::optional<BuildingPatch> patch_building(TreLibrary& library, const std::stri
     }
     if (std::filesystem::path(pob_path).filename() == "thm_tato_lucky_despot.pob") {
         return patch_lucky_despot(library, layout, log);
+    }
+    if (std::filesystem::path(pob_path).filename() == "mun_all_military_base_guard_house_impl_s01.pob") {
+        return patch_guard_house(library, layout, log);
     }
     if (const std::string file = std::filesystem::path(pob_path).filename().string();
         file == "mun_tato_guild_theater_s01.pob" || file == "mun_corl_guild_theater_s01.pob" ||

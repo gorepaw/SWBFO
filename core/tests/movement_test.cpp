@@ -8,6 +8,7 @@
 #include <numbers>
 
 #include "swbfo/core/heightfield.h"
+#include "swbfo/core/json.h"
 #include "swbfo/core/movement.h"
 #include "swbfo/core/world.h"
 #include "test.h"
@@ -1145,6 +1146,100 @@ void test_set_down_spot() {
     CHECK(std::hypot(out.x + 8.5, out.z - 50) < 8);
 }
 
+// A player's report, 2026-12-29, report 353: on the roof of Talus's Imperial
+// Outpost's guard houses, a player jumped onto the counter under the
+// lookout's window and could hardly get down: what was left of the roof
+// floor's edge walls there, a strip 1.5 to 2 m over the roof, stood at his
+// chest (building_patch opens those edges, swgtool export-city 25). On each
+// of the six, five spots along each of the counter's three stretches: a body
+// standing on the counter walks back down onto the roof (before: none of the
+// 90 did), and one jumping at it from the roof lands on it. Skipped without
+// Talus's exported town.
+void test_guard_house_counters_if_present() {
+    const std::string bake = "game/imported_assets/terrain/talus";
+    if (!std::filesystem::exists(bake + ".r32") || !std::filesystem::exists(bake + ".objects.json")) {
+        std::printf("guard house counters: no Talus terrain here, skipped\n");
+        return;
+    }
+    std::ifstream file(bake + ".objects.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    const Json objects = JsonReader(text).read();
+    struct House {
+        Vec3 at;
+        double basis[9];
+    };
+    std::vector<House> houses;
+    if (const Json* list = objects.get("objects")) {
+        for (const Json& o : list->items) {
+            const Json* model = o.get("model");
+            const Json* position = o.get("position");
+            const Json* basis = o.get("basis");
+            if (model == nullptr || model->text.find("mun_all_military_base_guard_house_impl_s01") == std::string::npos ||
+                o.get("building") == nullptr || position == nullptr || position->items.size() != 3 ||
+                basis == nullptr || basis->items.size() != 9) {
+                continue;
+            }
+            House h{{position->items[0].number, position->items[1].number, position->items[2].number}, {}};
+            for (size_t k = 0; k < 9; ++k) h.basis[k] = basis->items[k].number;
+            houses.push_back(h);
+        }
+    }
+    CHECK(houses.size() == 6);
+    const auto world = load_world(bake);
+    // The roof floor's edges along the counter (Galaxies building space, y
+    // 7.01) and the way out of the floor from each.
+    struct Stretch {
+        double ax, az, bx, bz, nx, nz;
+    };
+    const Stretch counter[3] = {{-5.89, -6.5, -5.89, 3.97, -1, 0},
+                                {-5.89, 3.97, -3.95, 5.91, -0.7071, 0.7071},
+                                {-3.95, 5.91, 6.5, 5.91, 0, 1}};
+    int stuck = 0, landed = 0, spots = 0;
+    for (const House& h : houses) {
+        const auto game = [&](double x, double y, double z) {  // (building space mirrored into game space)
+            return Vec3{h.at.x - h.basis[0] * x + h.basis[1] * y + h.basis[2] * z,
+                        h.at.y - h.basis[3] * x + h.basis[4] * y + h.basis[5] * z,
+                        h.at.z - h.basis[6] * x + h.basis[7] * y + h.basis[8] * z};
+        };
+        const double roof = h.at.y + 7.01;
+        for (const Stretch& e : counter) {
+            for (double t = 0.1; t < 0.95; t += 0.2) {
+                ++spots;
+                const double x = e.ax + (e.bx - e.ax) * t, z = e.az + (e.bz - e.az) * t;
+                const Vec3 on = game(x + e.nx * 0.33, 8.3, z + e.nz * 0.33);  // the counter's middle
+                const Vec3 in = game(x - e.nx * 2.0, 7.01, z - e.nz * 2.0);
+                MoveState s;
+                s.position = on;
+                s = run(s, MoveInput{}, *world, 30);
+                CHECK(s.position.y > roof + 0.7);  // standing on it
+                MoveInput walk;
+                walk.forward = 127;
+                walk.yaw = float(std::atan2(-(in.x - on.x), -(in.z - on.z)));
+                const MoveState off = run(s, walk, *world, 60);
+                if (std::abs(off.position.y - roof) > 0.25 ||
+                    std::hypot(off.position.x - on.x, off.position.z - on.z) < 1.0) {
+                    ++stuck;
+                }
+                // Jumped onto from the roof 1.2 m in.
+                MoveState j;
+                j.position = game(x - e.nx * 1.2, 7.01, z - e.nz * 1.2);
+                j = run(j, MoveInput{}, *world, 10);
+                MoveInput jump;
+                jump.forward = 127;
+                jump.yaw = float(std::atan2(in.x - on.x, in.z - on.z));
+                jump.buttons = MoveInput::jump;
+                j = run(j, jump, *world, 8);
+                jump.buttons = 0;
+                j = run(j, jump, *world, 40);
+                if (j.position.y > roof + 0.7) ++landed;
+            }
+        }
+    }
+    std::printf("guard house counters: %d of %d spots stuck on a counter, %d jumped onto\n", stuck, spots, landed);
+    CHECK(stuck == 0);
+    CHECK(landed == spots);
+}
+
 int main() {
     test_crouch_and_roll();
     test_heightfield();
@@ -1167,5 +1262,6 @@ int main() {
     test_determinism();
     test_wedged_and_unstuck();
     test_set_down_spot();
+    test_guard_house_counters_if_present();
     return swbfo::test::finish("movement_test");
 }
