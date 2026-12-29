@@ -1,7 +1,9 @@
 // Character stores (in memory and SQLite), and characters keeping their place
 // across a server restart.
 
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <set>
 #include <numbers>
@@ -14,6 +16,8 @@
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/quest.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/ships.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/world.h"
 #include "test.h"
@@ -585,6 +589,203 @@ void test_starting_gear() {
     CHECK(journal(id).empty());
 }
 
+// Saved items of retired ids (items.h RetiredItem; the owner, 2026-12-29,
+// report 349: a "bp armor chitin" left over from a removed blueprint showed
+// as a weapon he couldn't get rid of). A replaced one keeps its row, grade,
+// Mk and loadout slot under its new id; a refunded one is taken out of the
+// inventory, the bank, every loadout and ship loadout, and its price (times
+// its stack) given back, told once in chat; a house's and the Bazaar's go
+// back to their owner and are refunded at their next login. An id that's
+// neither in the catalog nor retired is kept, and can be destroyed.
+void test_retired_items() {
+    TempDatabase database;
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_retired_items_test.ini";
+    {
+        std::ofstream out(ini);
+        out << "[item]\nId = wp_new_rifle\nName = New Rifle\nKind = weapon\nArchetype = rifle_auto\n\n"
+               "[item]\nId = rescue_beacon\nName = Rescue Beacon\nKind = supply\nNoDestroy = yes\n\n"
+               "[retired]\nId = wp_old_rifle\nName = Old Rifle\nReplacedBy = wp_new_rifle\n\n"
+               "[retired]\nId = bp_old_set\nName = Blueprint: Old Set\nReason = Old Set is a basic set now\n"
+               "RefundCredits = 8000\n\n"
+               "[retired]\nId = old_token\nName = Old Token\nRefundFactionPoints = 5\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(ini);
+    CHECK(catalog.find("bp_old_set") == nullptr && catalog.retired("bp_old_set") != nullptr);
+    CHECK(catalog.retired("wp_new_rifle") == nullptr && catalog.retired("zz_gone") == nullptr);
+    CHECK(catalog.retired("wp_old_rifle") && catalog.retired("wp_old_rifle")->replaced_by == "wp_new_rifle");
+    // Bad entries fail the load: replaced and refunded at once, a replacement
+    // the catalog lacks, no Id.
+    for (const char* bad : {"[retired]\nId = a\nReplacedBy = wp_new_rifle\nRefundCredits = 5\n",
+                            "[retired]\nId = a\nReplacedBy = zz_nothing\n", "[retired]\nName = a\n"}) {
+        const std::filesystem::path worse = std::filesystem::temp_directory_path() / "swbfo_retired_bad.ini";
+        {
+            std::ofstream out(worse);
+            out << "[item]\nId = wp_new_rifle\nKind = weapon\nArchetype = rifle_auto\n\n" << bad;
+        }
+        ItemCatalog broken;
+        CHECK(throws([&] { broken.load(worse); }));
+        std::filesystem::remove(worse);
+    }
+
+    // The bank's list on its own: the rifle renamed, the blueprints out, counted.
+    {
+        RetiredMigration m;
+        std::vector<ItemInstance> bank{{1, 9, "wp_old_rifle"}, {2, 9, "bp_old_set"}, {3, 9, "zz_gone"},
+                                       {4, 9, "wp_new_rifle"}};
+        CHECK(migrate_retired_list(bank, catalog, m));
+        CHECK(bank.size() == 3 && bank[0].def_id == "wp_new_rifle" && bank[1].def_id == "zz_gone");
+        CHECK(m.credits() == 8000 && m.faction_points() == 0 && m.retired.size() == 2);
+        CHECK(m.unknown == std::vector<std::string>{"zz_gone"});
+        std::vector<ItemInstance> clean{{4, 9, "wp_new_rifle"}};
+        RetiredMigration none;
+        CHECK(!migrate_retired_list(clean, catalog, none) && none.retired.empty());
+    }
+
+    const Heightfield ground(101, 1.0, -50, -50, flat_heights());
+    const World world(ground);
+    net::LoopbackHub hub;
+    double now = 0;
+    PersistentId who = 0;
+    uint64_t rifle = 0, blueprint = 0, tokens = 0, gone = 0, house = 0;
+    {
+        SqliteCharacterStore store(database.path);
+        who = store.create("Holder", {0, 2, 0}, 0).id;
+        store.update_economy(who, 100, 1, 0, 0);
+        rifle = store.grant_item({0, who, "wp_old_rifle", ItemGrade::fine, "Old Faithful", "{}", 1, 3}).id;
+        blueprint = store.grant_item({0, who, "bp_old_set"}).id;
+        tokens = store.grant_item({0, who, "old_token", ItemGrade::standard, "", "{}", 3}).id;
+        gone = store.grant_item({0, who, "zz_gone"}).id;
+        CharacterLoadout lo;
+        lo.slot_index = 0;
+        lo.primary_id = rifle;
+        lo.secondary_id = blueprint;
+        lo.gear_ids["chest"] = blueprint;
+        lo.appearance_ids["chest"] = blueprint;
+        store.save_loadout(who, lo);
+        ShipLoadout ship;
+        ship.chassis_id = tokens;
+        ship.part_ids["engine"] = tokens;
+        store.set_extra(who, "ship_loadouts", encode_ship_loadouts(std::span(&ship, 1)));
+        // The bank's: a blueprint, and a rifle to rename.
+        store.set_extra(who, "bank_items", "1\tbp_old_set\t1\t\t{}\t0\n2\twp_old_rifle\t1\t\t{}\t0\n");
+        // A house with one of each (the blueprint in a chest), and the Bazaar.
+        StructureRecord record;
+        record.planet = "Naboo";
+        record.type = "house";
+        record.placed.owner = who;
+        house = store.structures()->create_structure(record).placed.id;
+        StructureItem placed;
+        placed.structure = house;
+        placed.item.def_id = "wp_old_rifle";
+        placed = store.structures()->add_structure_item(placed);
+        StructureItem kept;
+        kept.structure = house;
+        kept.container = placed.id;
+        kept.item.def_id = "bp_old_set";
+        store.structures()->add_structure_item(kept);
+        BazaarListing a, b;
+        a.id = 1, a.seller = who, a.seller_name = "Holder", a.item = {0, who, "bp_old_set"}, a.price = 5;
+        b.id = 2, b.seller = who, b.seller_name = "Holder", b.item = {0, who, "wp_old_rifle"}, b.price = 7;
+        a.listed_at = b.listed_at = 4'000'000'000;  // (not expired)
+        const std::vector<BazaarListing> listings{a, b};
+        store.set_extra(0, "bazaar_listings", format_listings(listings));
+    }
+    StructureType house_type;
+    house_type.id = "house";
+    house_type.name = "House";
+    house_type.template_name = "t.iff";
+    auto book = std::make_shared<StructureBook>();
+    book->add(house_type);
+    const auto server_config = [&] {
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.planet = "Naboo";
+        config.save_interval = 1;
+        return config;
+    };
+    const auto notices = [](GameClient& client) {
+        int n = 0;
+        for (const ChatLine& line : client.take_chat()) {
+            if (line.kind == ChatKind::notice && line.text.find("is no longer in the game") != std::string::npos) ++n;
+        }
+        return n;
+    };
+    {
+        SqliteCharacterStore store(database.path);
+        net::LoopbackLink link(hub, {1, 1});
+        GameServer server(link, world, server_config(), &store);
+        server.set_structure_book(book);
+        // The house's: the rifle renamed where it stands, the blueprint back
+        // in its owner's pack (refunded when they come in); the Bazaar's too.
+        const std::vector<StructureItem> in_house = server.structure_items(house);
+        CHECK(in_house.size() == 1 && in_house[0].item.def_id == "wp_new_rifle");
+        const std::vector<BazaarListing> listed = server.bazaar_listings();
+        CHECK(listed.size() == 1 && listed[0].item.def_id == "wp_new_rifle" && listed[0].price == 7);
+        const std::vector<ItemInstance> before = store.list_items(who);
+        CHECK(std::count_if(before.begin(), before.end(),
+                            [](const ItemInstance& i) { return i.def_id == "bp_old_set"; }) == 3);
+
+        Player player(hub, 1, world, "Holder");
+        run(now, 0.5, server, {&player}, false);
+        CHECK(player.client.spawned() && player.client.character_id() == who);
+        const auto held = [&](uint64_t id) -> const ItemInstance* {
+            for (const ItemInstance& i : player.client.items()) {
+                if (i.id == id) return &i;
+            }
+            return nullptr;
+        };
+        // Replaced in place: same row, grade, Mk and name; still its primary.
+        const ItemInstance* r = held(rifle);
+        CHECK(r && r->def_id == "wp_new_rifle" && r->grade == ItemGrade::fine && r->mark == 3 &&
+              r->custom_name == "Old Faithful");
+        // Refunded: four blueprints (pack, bank, house, Bazaar) x 8,000, and
+        // the three tokens' 5 FP each.
+        CHECK(!held(blueprint) && !held(tokens));
+        CHECK(std::none_of(player.client.items().begin(), player.client.items().end(), [](const ItemInstance& i) {
+            return i.def_id == "bp_old_set" || i.def_id == "old_token" || i.def_id == "wp_old_rifle";
+        }));
+        CHECK(player.client.player_status().credits == 100 + 4 * 8000);
+        CHECK(player.client.player_status().faction_points == 1 + 15);
+        // Told once in chat, a line for each retired id.
+        run(now, 0.3, server, {&player}, false);
+        CHECK(notices(player.client) == 3);
+        // Loadouts: the rifle kept, every slot that held a refunded item empty.
+        const std::vector<CharacterLoadout> los = store.list_loadouts(who);
+        const auto lo0 = std::find_if(los.begin(), los.end(), [](const CharacterLoadout& l) { return l.slot_index == 0; });
+        CHECK(lo0 != los.end() && lo0->primary_id == rifle && lo0->secondary_id == 0 && lo0->gear_ids.empty() &&
+              lo0->appearance_ids.empty());
+        const std::vector<ShipLoadout> ships = decode_ship_loadouts(store.get_extra(who, "ship_loadouts"));
+        CHECK(ships.size() == 1 && ships[0].chassis_id == 0 && ships[0].part_ids.empty());
+        CHECK(store.get_extra(who, "bank_items").find("bp_old_set") == std::string::npos &&
+              store.get_extra(who, "bank_items").find("wp_new_rifle") != std::string::npos);
+        // The unknown one: kept, and destroyed on request.
+        CHECK(held(gone) && held(gone)->def_id == "zz_gone");
+        player.client.destroy_item(gone);
+        run(now, 0.3, server, {&player}, false);
+        CHECK(!held(gone));
+        const std::vector<ItemInstance> stored = store.list_items(who);
+        CHECK(std::none_of(stored.begin(), stored.end(), [&](const ItemInstance& i) { return i.id == gone; }));
+        player.client.disconnect();
+        run(now, 0.3, server, {}, false);
+    }
+    {
+        // Back again: nothing more given, nothing said.
+        SqliteCharacterStore store(database.path);
+        net::LoopbackLink link(hub, {1, 1});
+        GameServer server(link, world, server_config(), &store);
+        server.set_structure_book(book);
+        Player player(hub, 2, world, "Holder");
+        run(now, 0.8, server, {&player}, false);
+        CHECK(player.client.character_id() == who);
+        CHECK(player.client.player_status().credits == 100 + 4 * 8000);
+        CHECK(notices(player.client) == 0);
+        player.client.disconnect();
+        run(now, 0.2, server, {}, false);
+    }
+    std::filesystem::remove(ini);
+}
+
 } // namespace
 
 int main() {
@@ -594,5 +795,6 @@ int main() {
     test_restart();
     test_brought_look();
     test_starting_gear();
+    test_retired_items();
     return swbfo::test::finish("persistence_test");
 }

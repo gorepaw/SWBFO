@@ -63,14 +63,14 @@ func _name_of(item: Dictionary) -> String:
 	var custom := str(item.get("custom_name", ""))
 	if custom != "":
 		return custom
-	return ItemTooltip.item_name(_defs.get(str(item.get("def_id", "")), {}), item)
+	return ItemTooltip.item_name(ItemTooltip.def_or_retired(_defs, str(item.get("def_id", ""))), item)
 
 
 # What you carry that can be banked: not a quest item, nor the rescue beacon.
 func _carried() -> Array:
 	var out: Array = []
 	for item: Dictionary in inventory:
-		var def: Dictionary = _defs.get(str(item.get("def_id", "")), {})
+		var def: Dictionary = ItemTooltip.def_or_retired(_defs, str(item.get("def_id", "")))
 		if str(def.get("kind", "")) != "quest" and str(item.get("def_id", "")) != "rescue_beacon":
 			out.append(item)
 	return out
@@ -116,7 +116,7 @@ func _paint() -> void:
 			var rect := Rect2(left_x, ry, half, row_h)
 			draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.5) if _hover == "in:%d" % int(item["id"]) else Color(0.1, 0.13, 0.18, 0.4)))
 			text("gamefont_tiny", _name_of(item), Vector2(rect.position.x + 8 * u, ry + 7 * u), "Left",
-					ItemTooltip.name_color(_defs.get(str(item.get("def_id", "")), {}), item))
+					ItemTooltip.name_color(ItemTooltip.def_or_retired(_defs, str(item.get("def_id", ""))), item))
 			text("gamefont_tiny", "bank >>", Vector2(rect.end.x - 8 * u, ry + 7 * u), "Right", DIM)
 			region(rect, "in:%d" % int(item["id"]))
 		if _scroll_right + i < bank_items.size():
@@ -124,7 +124,7 @@ func _paint() -> void:
 			var rect := Rect2(right_x, ry, half, row_h)
 			draw_rect(rect, ui(Color(0.18, 0.22, 0.3, 0.5) if _hover == "out:%d" % int(item["id"]) else Color(0.1, 0.13, 0.18, 0.4)))
 			text("gamefont_tiny", _name_of(item), Vector2(rect.position.x + 8 * u, ry + 7 * u), "Left",
-					ItemTooltip.name_color(_defs.get(str(item.get("def_id", "")), {}), item))
+					ItemTooltip.name_color(ItemTooltip.def_or_retired(_defs, str(item.get("def_id", ""))), item))
 			text("gamefont_tiny", "<< take", Vector2(rect.end.x - 8 * u, ry + 7 * u), "Right", DIM)
 			region(rect, "out:%d" % int(item["id"]))
 	var list_h := ROWS * (row_h + 2 * u) - 2 * u

@@ -41,6 +41,7 @@ public:
     std::string get_extra(PersistentId owner_id, const std::string& key) override;
     void set_extra(PersistentId owner_id, const std::string& key, const std::string& value) override;
     bool update_item_colors(PersistentId item_id, const std::string& color_json) override;
+    bool update_item_def(PersistentId item_id, const std::string& def_id) override;
     SocialLists load_social(PersistentId owner_id) override;
     void save_social(PersistentId owner_id, const SocialLists& lists) override;
     std::string character_name(const std::string& name) override;

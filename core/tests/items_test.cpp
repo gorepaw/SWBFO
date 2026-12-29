@@ -178,7 +178,82 @@ void test_starter_choices() {
           store.find(plain.id)->credits == 500);
 }
 
-int main() {
+// Every item id that ever shipped (game/items/shipped_item_ids.txt) is in the
+// catalog or retired (game/items/retired_items.ini), so no saved item is left
+// with an id the game doesn't know (the owner, 2026-12-29, report 349: a
+// removed blueprint, bp_armor_chitin, shown as a weapon he couldn't destroy).
+// And every catalog id is in the list, so the next one removed is caught too:
+// `items_test --add-shipped-ids` (from the repo root) adds the new ones.
+void test_shipped_ids(bool add) {
+    std::filesystem::path root = std::filesystem::current_path();
+    while (!root.empty() && !std::filesystem::exists(root / "game" / "items" / "swg_catalog.ini") &&
+           root.parent_path() != root) {
+        root = root.parent_path();
+    }
+    ItemCatalog real;
+    real.load(root / "game" / "items" / "swg_catalog.ini");
+    const std::filesystem::path list = root / "game" / "items" / "shipped_item_ids.txt";
+    std::vector<std::string> header;
+    std::set<std::string> shipped;
+    {
+        std::ifstream in(list);
+        CHECK(in.good());
+        for (std::string line; std::getline(in, line);) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            if (line.empty()) continue;
+            if (line.front() == '#') {
+                if (shipped.empty()) header.push_back(line);
+                continue;
+            }
+            shipped.insert(line);
+        }
+    }
+    CHECK(shipped.size() > 1000);
+    // Shipped, and now neither in the catalog nor retired.
+    for (const std::string& id : shipped) {
+        if (real.find(id) == nullptr && real.retired(id) == nullptr) {
+            std::printf("FAIL: item id %s shipped and is no longer in the catalog: give it a [retired] entry in "
+                        "game/items/retired_items.ini (ReplacedBy, or RefundCredits/RefundFactionPoints)\n",
+                        id.c_str());
+            ++swbfo::test::failures;
+        }
+    }
+    // A retired id back in the catalog: the catalog's item wins, so its entry is dead.
+    for (const RetiredItem& r : real.retired_items()) {
+        if (real.find(r.id) != nullptr) {
+            std::printf("FAIL: %s is in the catalog and in retired_items.ini: take its [retired] entry out\n",
+                        r.id.c_str());
+            ++swbfo::test::failures;
+        }
+        CHECK(r.replaced_by.empty() || real.find(r.replaced_by) != nullptr);
+        CHECK(!r.replaced_by.empty() || r.refund_credits > 0 || r.refund_faction_points > 0);
+    }
+    // New ids: listed with --add-shipped-ids.
+    std::vector<std::string> missing;
+    for (const ItemDef& def : real.all()) {
+        if (!shipped.contains(def.id)) missing.push_back(def.id);
+    }
+    if (add && !missing.empty()) {
+        shipped.insert(missing.begin(), missing.end());
+        std::ofstream out(list, std::ios::binary);
+        for (const std::string& line : header) out << line << "\n";
+        for (const std::string& id : shipped) out << id << "\n";
+        std::printf("items_test: added %zu new id(s) to %s\n", missing.size(), list.string().c_str());
+        missing.clear();
+    }
+    for (const std::string& id : missing) {
+        std::printf("FAIL: item id %s isn't in game/items/shipped_item_ids.txt: run items_test --add-shipped-ids "
+                    "from the repo root (so removing it later is caught)\n",
+                    id.c_str());
+        ++swbfo::test::failures;
+    }
+    // The blueprint of report 349: refunded at Nashal's old price.
+    const RetiredItem* chitin = real.retired("bp_armor_chitin");
+    CHECK(real.find("bp_armor_chitin") == nullptr && chitin != nullptr && chitin->replaced_by.empty() &&
+          chitin->refund_credits == 8000 && chitin->refund_faction_points == 0 && shipped.contains("bp_armor_chitin"));
+}
+
+int main(int argc, char** argv) {
     const std::filesystem::path ini_path = std::filesystem::temp_directory_path() / "swbfo_items_test_catalog.ini";
     {
         std::ofstream out(ini_path);
@@ -1670,6 +1745,7 @@ int main() {
     }
 
     test_starter_choices();
+    test_shipped_ids(argc > 1 && std::string(argv[1]) == "--add-shipped-ids");
 
     return swbfo::test::finish("items_test");
 }

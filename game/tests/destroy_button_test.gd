@@ -2,9 +2,13 @@
 # NoDestroy (bug report 188): the Rescue Beacon. InventoryScreen.can_destroy_def
 # decides it, for the button's drawing and for its click. Needs the built
 # GDExtension for the catalog check (the swbfo_store exports "no_destroy").
+# And an item whose id the catalog no longer has (report 349: "bp armor
+# chitin", shown as a Weapon) is a "Retired item (<id>)" under Misc, with its
+# Destroy button (ItemTooltip.def_or_retired).
 extends SceneTree
 
 const InventoryScreen = preload("res://ui/inventory_screen.gd")
+const ItemTooltip = preload("res://ui/item_tooltip.gd")
 
 
 func _fail(msg: String) -> void:
@@ -22,6 +26,24 @@ func _initialize() -> void:
 		return _fail("an ordinary item should have a Destroy button")
 	if not InventoryScreen.can_destroy_def({}):
 		return _fail("an item with no definition keeps its button")
+
+	# A retired id: its stand-in, under Misc, destroyable, its tooltip no Weapon's.
+	var defs := {"doc_antidote": {"id": "doc_antidote", "name": "Antidote", "kind": "supply"}}
+	if ItemTooltip.def_or_retired(defs, "doc_antidote") != defs["doc_antidote"]:
+		return _fail("a known id should give its own definition")
+	if not ItemTooltip.def_or_retired({}, "bp_armor_chitin").is_empty() \
+			or not ItemTooltip.def_or_retired(defs, "").is_empty():
+		return _fail("no catalog yet, or no id, should give no definition")
+	var gone := ItemTooltip.def_or_retired(defs, "bp_armor_chitin")
+	if ItemTooltip.item_name(gone, {"def_id": "bp_armor_chitin"}) != "Retired item (bp_armor_chitin)":
+		return _fail("a retired id's name: " + ItemTooltip.item_name(gone, {}))
+	if InventoryScreen.tab_of(gone) != "":
+		return _fail("a retired item should be listed under Misc, not " + InventoryScreen.tab_of(gone))
+	if not InventoryScreen.can_destroy_def(gone):
+		return _fail("a retired item should have a Destroy button")
+	var tip: Array = ItemTooltip.build_lines(gone, {"def_id": "bp_armor_chitin"}, null)
+	if tip.is_empty() or not str(tip[0]["text"]).begins_with("Misc") or "Weapon" in str(tip):
+		return _fail("a retired item's tooltip: " + str(tip))
 
 	# The catalog: the beacon's definition carries the flag, others don't.
 	var store: Object = ClassDB.instantiate("SwbfoCharacterStore")

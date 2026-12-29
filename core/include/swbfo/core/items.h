@@ -1003,6 +1003,24 @@ std::string dye_learned_id(std::string_view dye_id);
 // A color's formula: "dye_crimson".
 std::string dye_item_id(std::string_view dye_id);
 
+// An item id that was shipped and is no longer in the catalog
+// (game/items/retired_items.ini, [retired]; the owner, 2026-12-29, report
+// 349). A saved item of it, wherever it's kept, becomes ReplacedBy (the same
+// row, its grade, Mk and name kept), or is taken away and its RefundCredits
+// or RefundFactionPoints (each, times its quantity) given its owner, told
+// once in chat. An id that's neither in the catalog nor retired is kept as
+// it is (a "Retired item" the player can destroy) and the server warns of
+// it. items_test checks every id in game/items/shipped_item_ids.txt is one
+// or the other.
+struct RetiredItem {
+    std::string id;
+    std::string name;         // what it was called ("Blueprint: Chitin Armor")
+    std::string reason;       // why it went, for the notice
+    std::string replaced_by;  // a catalog id; empty: refunded
+    int64_t refund_credits = 0;
+    int64_t refund_faction_points = 0;
+};
+
 class ItemCatalog {
 public:
     // A catalog file; its [include] Path = <file> sections (relative to it)
@@ -1015,6 +1033,10 @@ public:
     void load(const std::filesystem::path& catalog_ini, const std::filesystem::path& bf2_items_dir = {});
 
     const ItemDef* find(std::string_view id) const;
+    // A retired id's entry ([retired], RetiredItem); nullptr for one that
+    // isn't retired, or is in the catalog (the catalog's item wins).
+    const RetiredItem* retired(std::string_view id) const;
+    const std::vector<RetiredItem>& retired_items() const { return retired_; }
     // The guild factions ([group]s), and one by id; nullptr if none.
     const std::vector<ReputationGroup>& groups() const { return groups_; }
     const ReputationGroup* group(std::string_view id) const;
@@ -1064,6 +1086,7 @@ private:
     std::map<std::string, WeaponDef, std::less<>> bf2_bases_;
     std::vector<DyeColor> dyes_;
     std::map<std::string, std::vector<std::string>, std::less<>> dye_palettes_;
+    std::vector<RetiredItem> retired_;
 };
 
 // Whether a dyer may put `dye` (a query string, dye_values_ok's) on `piece`:

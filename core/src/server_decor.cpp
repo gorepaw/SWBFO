@@ -52,6 +52,7 @@ void GameServer::load_decor() {
     try {
         for (const PlacedStructure& s : structures_) {
             std::vector<StructureItem> items = store->list_structure_items(s.id);
+            migrate_structure_retired(s.owner, items);  // (report 349)
             if (items.empty()) continue;
             count += items.size();
             decor_[s.id].items = std::move(items);
@@ -60,6 +61,44 @@ void GameServer::load_decor() {
         say(std::format("decor load error: {}", error.what()));
     }
     if (count > 0) say(std::format("{} piece(s) of decor and stored item(s) in {} structure(s)", count, decor_.size()));
+}
+
+void GameServer::migrate_structure_retired(uint64_t structure_owner, std::vector<StructureItem>& items) {
+    StructureStore* store = structure_store();
+    if (store == nullptr || store_ == nullptr || config_.catalog == nullptr) return;
+    RetiredMigration migration;
+    std::vector<uint64_t> given_back;
+    for (StructureItem& i : items) {
+        bool refund = false;
+        const std::string to = retired_replacement(*config_.catalog, i.item.def_id, i.item.quantity, migration, &refund);
+        if (!to.empty()) {
+            i.item.def_id = to;
+            store->save_structure_item(i);
+            continue;
+        }
+        if (!refund) continue;
+        // Refunded: back to its owner's inventory (a vendor's stock to whoever
+        // stocked it), whose next login refunds it. Not a container with
+        // things in it: that stays, and is said.
+        if (std::any_of(items.begin(), items.end(), [&](const StructureItem& o) { return o.container == i.id; })) {
+            say(std::format("structure {}: retired item {} holds items: left in place", i.structure, i.item.def_id));
+            continue;
+        }
+        const uint64_t owner = i.owner != 0 ? i.owner : structure_owner;
+        if (owner == 0) continue;
+        ItemInstance back = i.item;
+        back.id = 0;
+        back.owner_id = owner;
+        store_->grant_item(back);
+        store->remove_structure_item(i.id);
+        given_back.push_back(i.id);
+        say(std::format("structure {}: retired item {} given back to character {} to be refunded", i.structure,
+                        i.item.def_id, owner));
+    }
+    std::erase_if(items, [&](const StructureItem& i) {
+        return std::find(given_back.begin(), given_back.end(), i.id) != given_back.end();
+    });
+    warn_unknown_items(migration, "a structure");
 }
 
 std::vector<StructureItem> GameServer::structure_items(uint64_t structure) const {

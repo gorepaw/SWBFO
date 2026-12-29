@@ -189,6 +189,18 @@ const MARK_NUMERALS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "I
 
 
 # An item's name with its owned copy's Mk tier ("E-11 Blaster Rifle Mk IV").
+## An item's definition from `defs` (the catalog's, by id), or, for an id
+## the catalog doesn't have (an item removed from the game the server hasn't
+## replaced or refunded: report 349), a stand-in shown as "Retired item
+## (<id>)" under Misc, which can be destroyed. An empty `defs` (no catalog
+## yet) or id gives {}.
+static func def_or_retired(defs: Dictionary, def_id: String) -> Dictionary:
+	var def: Dictionary = defs.get(def_id, {})
+	if not def.is_empty() or def_id == "" or defs.is_empty():
+		return def
+	return {"id": def_id, "name": "Retired item (%s)" % def_id, "kind": "retired", "retired": true, "slot": ""}
+
+
 static func item_name(def: Dictionary, inst: Dictionary = {}) -> String:
 	var base := str(def.get("name", def.get("id", inst.get("def_id", "?"))))
 	var mark := clampi(int(inst.get("mark", 0)), 0, 10)
@@ -386,6 +398,9 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		equipped_inst: Dictionary = {}) -> Array:
 	var lines: Array = []
 	var def_id := str(def.get("id", ""))
+	if bool(def.get("retired", false)):  # (def_or_retired's stand-in)
+		return [{"text": "Misc | No longer in the game", "color": Bf2Screen.DIM},
+				{"text": "Nothing uses it any more: destroy it to clear it out", "color": Bf2Screen.DIM}]
 	var grade := int(inst.get("grade", 1)) if not inst.is_empty() else 1
 	var kind := str(def.get("kind", "weapon"))
 	var slot := str(def.get("slot", ""))

@@ -98,7 +98,7 @@ func _def(def_id: String) -> Dictionary:
 		_defs.clear()
 		for d: Dictionary in catalog:
 			_defs[str(d.get("id", ""))] = d
-	return _defs.get(def_id, {})
+	return ItemTooltip.def_or_retired(_defs, def_id)
 
 
 # A row's tags after its name: its grade and its sockets ("Fine, 2 sockets").

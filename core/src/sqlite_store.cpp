@@ -988,6 +988,16 @@ bool SqliteCharacterStore::update_item_colors(PersistentId item_id, const std::s
     return sqlite3_changes(db_) == 1;
 }
 
+bool SqliteCharacterStore::update_item_def(PersistentId item_id, const std::string& def_id) {
+    sqlite3_stmt* statement = prepare(db_, "UPDATE items SET def_id = ? WHERE id = ?");
+    sqlite3_bind_text(statement, 1, def_id.c_str(), int(def_id.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_int64(statement, 2, sqlite3_int64(item_id));
+    const int step = sqlite3_step(statement);
+    sqlite3_finalize(statement);
+    if (step != SQLITE_DONE) fail(db_, "update_item_def");
+    return sqlite3_changes(db_) == 1;
+}
+
 bool SqliteCharacterStore::remove(PersistentId id) {
     exec((std::string("DELETE FROM character_extras WHERE owner_id = ") + std::to_string(id)).c_str());
     exec((std::string("DELETE FROM character_social WHERE owner_id = ") + std::to_string(id)).c_str());

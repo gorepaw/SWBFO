@@ -2031,7 +2031,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             }
         }
     } else if (const auto* del = std::get_if<net::DestroyItemRequest>(&message)) {
-        if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
+        if (conquest_) {
+            // (Battles don't touch the inventory: said, not silently ignored; report 349.)
+            notify(client->entity, "Items can't be destroyed during a battle: destroy it in the open world");
+        } else if (store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
             const auto it = std::find_if(client->items.begin(), client->items.end(),
                                          [&](const ItemInstance& inst) { return inst.id == del->item_id; });
             const ItemDef* del_def = it != client->items.end() ? config_.catalog->find(it->def_id) : nullptr;
@@ -2462,6 +2465,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
         }
     }
     bool ammo_granted = false;  // (the standard ammo grant: told once they're in, below)
+    RetiredMigration retired;   // (items of retired ids: told once they're in, below)
     // Stand on whatever is under the spawn point, near its height: a building
     // floor, or the terrain. A saved position may have been mid-jump.
     if (store_ != nullptr && config_.catalog != nullptr && joined.character != 0) {
@@ -2477,6 +2481,9 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             if (const int split = split_oversized_ammo_stacks(*store_, joined.character, *config_.catalog)) {
                 say(std::format("{}: {} oversized ammo stack{} split (report 343)", name, split, split == 1 ? "" : "s"));
             }
+            // Items of ids no longer in the catalog (report 349): replaced, or
+            // refunded onto the credits read just below.
+            migrate_retired_items(*store_, joined.character, *config_.catalog, retired);
             if (auto refreshed = store_->find(joined.character)) {
                 joined.credits = refreshed->credits;
                 joined.faction_points = refreshed->faction_points;
@@ -2505,6 +2512,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             joined.professions = store_->list_professions(joined.character);
             joined.profession_rev = 1;
             load_services_data(joined);
+            join_retired_items(joined, retired);  // (the bank's, now it's loaded)
             load_specialist_data(joined);  // Stage 12: before the loadouts are rebuilt below
             if (!conquest_) load_pvp_flag(joined);  // docs/CITY_BATTLES.md
             structure_login(joined);
@@ -2600,7 +2608,51 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     if (!conquest_ && made_now && clients_.back().character != 0) offer_starting_quests(clients_.back());
     // The one-time standard ammo grant, said once (the join that gave it).
     if (ammo_granted) notify(clients_.back().entity, standard_ammo_grant_notice());
+    // What became of their items of retired ids, said once (report 349).
+    if (config_.catalog != nullptr) {
+        const std::vector<std::string> lines = retired_notices(retired, *config_.catalog);
+        for (const std::string& line : lines) chat_->notice(clients_.back().name, line);
+        if (!lines.empty()) notify(clients_.back().entity, lines.front());
+    }
     return &clients_.back();
+}
+
+void GameServer::join_retired_items(Client& joined, RetiredMigration& migration) {
+    if (store_ == nullptr || config_.catalog == nullptr || joined.character == 0) return;
+    // The bank's: rewritten in place or taken out, the refunds paid here.
+    RetiredMigration bank;
+    if (migrate_retired_list(joined.bank_items, *config_.catalog, bank)) {
+        save_bank(joined);
+        if (bank.credits() > 0 || bank.faction_points() > 0) {
+            joined.credits += bank.credits();
+            joined.faction_points += bank.faction_points();
+            store_->update_economy(joined.character, joined.credits, joined.faction_points, joined.experience,
+                                   int(joined.loadout));
+        }
+    }
+    for (const auto& [id, t] : bank.retired) {
+        RetiredTally& sum = migration.retired[id];
+        sum.count += t.count;
+        sum.credits += t.credits;
+        sum.faction_points += t.faction_points;
+    }
+    for (const std::string& id : bank.unknown) migration.count_unknown(id);
+    for (const auto& [id, t] : migration.retired) {
+        say(std::format("{}: {} item(s) of retired id {} {} (report 349)", joined.name, t.count, id,
+                        t.credits > 0 || t.faction_points > 0
+                            ? std::format("refunded ({} Cr, {} FP)", t.credits, t.faction_points)
+                            : std::string("replaced")));
+    }
+    warn_unknown_items(migration, joined.name);
+}
+
+void GameServer::warn_unknown_items(const RetiredMigration& migration, std::string_view where) {
+    for (const std::string& id : migration.unknown) {
+        if (!warned_item_ids_.insert(id).second) continue;
+        say(std::format("warning: {} holds item id '{}', which is in no catalog and not retired "
+                        "(game/items/retired_items.ini): kept as a Retired item its owner can destroy",
+                        where, id));
+    }
 }
 
 void GameServer::save_all() {

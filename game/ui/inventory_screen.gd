@@ -273,7 +273,7 @@ func loadout_names() -> Dictionary:
 func _item_base_name(def_id: String) -> String:
 	if store != null and store.has_method("item_display_name"):
 		return str(store.item_display_name(def_id, 0))
-	return str((_def_by_id.get(def_id, {}) as Dictionary).get("name", def_id))
+	return str((ItemTooltip.def_or_retired(_def_by_id, def_id) as Dictionary).get("name", def_id))
 
 
 # A ship loadout's name for its tab: its shown name (ship_names), as much
@@ -631,8 +631,8 @@ func _paint_fit_popup(right: Rect2) -> void:
 	if aug.is_empty() or inst.is_empty():
 		_stop_fitting()
 		return
-	var adef: Dictionary = _def_by_id.get(str(aug.get("def_id", "")), {})
-	var idef: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+	var adef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(aug.get("def_id", "")))
+	var idef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 	var held := _sockets_of(inst)
 	var count := int(held[0])
 	var names: PackedStringArray = held[1]
@@ -695,7 +695,7 @@ func _paint_salvage_popup(right: Rect2) -> void:
 	if inst.is_empty():
 		_salvage_ask_id = 0
 		return
-	var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+	var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 	var grade := ItemGrade.label(def, inst)
 	salvage_popup_rect = confirm_popup(right, "Salvage %s?" % ItemTooltip.item_name(def, inst),
 			"This %s item is broken down into some of its materials, and it's gone for good."
@@ -788,7 +788,7 @@ func _sync_stage() -> void:
 	for hand_key in ["primary_id", "sidearm_id"]:
 		var held := _inst_by_id(int(lo.get(hand_key, 0)))
 		if not held.is_empty():
-			var def: Dictionary = _def_by_id.get(str(held.get("def_id", "")), {})
+			var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(held.get("def_id", "")))
 			weapon_model = str(def.get("model", ""))
 			anim_set = str(def.get("anim_set", "rifle"))  # (a launcher's bazooka stance)
 			break
@@ -942,7 +942,7 @@ func _paint() -> void:
 	var slot_hover := _hovered_slot_item()
 	if _drag_active and not _dragging_inst.is_empty():
 		# (The ghost, and no tooltip.)
-		var ddef: Dictionary = _def_by_id.get(str(_dragging_inst.get("def_id", "")), {})
+		var ddef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_dragging_inst.get("def_id", "")))
 		var ghost := Rect2(_mouse_pos + Vector2(10, 10) * u, Vector2(180, 26) * u)
 		frame(ghost, "border_popup")
 		text("gamefont_tiny", ItemTooltip.item_name(ddef, _dragging_inst), ghost.position + Vector2(8, 6) * u, "Left",
@@ -964,7 +964,7 @@ func _paint() -> void:
 		# An equipped slot (bug report 203): the list's tooltip for what's in
 		# it, beside the slot. It is the equipped one, so nothing to compare.
 		var sinst: Dictionary = slot_hover["inst"]
-		var sdef: Dictionary = _def_by_id.get(str(sinst.get("def_id", "")), {})
+		var sdef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(sinst.get("def_id", "")))
 		tooltip_title = ItemTooltip.item_name(sdef, sinst)
 		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, tooltip_title, ItemTooltip.build_lines(sdef, sinst, store),
 				ItemTooltip.name_color(sdef, sinst), slot_hover["rect"])
@@ -984,7 +984,7 @@ func _paint() -> void:
 		tooltip_rect = ItemTooltip.draw(self, _mouse_pos, tooltip_title, clines,
 				ItemGrade.color_of(int(hc.get("grade", 1))), anchor)
 	elif not _hover_inst.is_empty():
-		var hdef: Dictionary = _def_by_id.get(str(_hover_inst.get("def_id", "")), {})
+		var hdef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_hover_inst.get("def_id", "")))
 		var eq := _find_equipped_for_def(hdef)
 		var lines := ItemTooltip.build_lines(hdef, _hover_inst, store, eq.get("def", {}), eq.get("inst", {}))
 		tooltip_title = ItemTooltip.item_name(hdef, _hover_inst)
@@ -1043,7 +1043,7 @@ func _paint_paperdoll(box: Rect2) -> void:
 		draw_rect(_stage_rect, ui(Color(0.08, 0.1, 0.14, 0.7)))
 		text("gamefont_tiny", "3D Preview", _stage_rect.get_center(), "Center", DIM)
 
-	var drag_def: Dictionary = _def_by_id.get(str(_dragging_inst.get("def_id", "")), {}) if _drag_active else {}
+	var drag_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_dragging_inst.get("def_id", ""))) if _drag_active else {}
 	for i in slot_list.size():
 		var s_id: String = slot_list[i][0]
 		var s_lbl: String = slot_list[i][1]
@@ -1071,7 +1071,7 @@ func _paint_paperdoll(box: Rect2) -> void:
 			eq_name = companion_name(comp, companion_book)
 			eq_color = ItemGrade.color_of(int(comp.get("grade", 1)))
 		elif not eq_inst.is_empty():
-			var edef: Dictionary = _def_by_id.get(str(eq_inst.get("def_id", "")), {})
+			var edef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(eq_inst.get("def_id", "")))
 			# (Clothing cut for this species shows where the rest doesn't.)
 			hidden = hidden and not (edef.get("species", PackedStringArray()) as PackedStringArray).has(species)
 			eq_name = ItemTooltip.item_name(edef, eq_inst)
@@ -1195,7 +1195,7 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 	var col_w := 170.0 * u
 	var step := minf(40.0 * u, (box.end.y - 70 * u - top) / float(SHIP_SLOTS.size()))
 	var slot_h := step - 6.0 * u
-	var drag_def: Dictionary = _def_by_id.get(str(_dragging_inst.get("def_id", "")), {}) if _drag_active else {}
+	var drag_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_dragging_inst.get("def_id", ""))) if _drag_active else {}
 	for i in SHIP_SLOTS.size():
 		var s_id: String = SHIP_SLOTS[i][0]
 		var r := Rect2(x, top + i * step, col_w, slot_h)
@@ -1210,7 +1210,7 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 			text("gamefont_tiny", "(None)" if s_id != "chassis" else "(Empty)",
 					Vector2(r.position.x + 6 * u, r.position.y + pad + 15 * u), "Left", DIM)
 		else:
-			var edef: Dictionary = _def_by_id.get(str(eq_inst.get("def_id", "")), {})
+			var edef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(eq_inst.get("def_id", "")))
 			text("gamefont_tiny", fit_text("gamefont_tiny", ItemTooltip.item_name(edef, eq_inst), col_w - 32 * u),
 					Vector2(r.position.x + 6 * u, r.position.y + pad + 15 * u), "Left",
 					ItemTooltip.name_color(edef, eq_inst))
@@ -1235,7 +1235,7 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 			][i]
 			text("gamefont_tiny", hint, Vector2(sx, sy + (i + 1.5) * line_h), "Left", DIM)
 	else:
-		var chassis_def: Dictionary = _def_by_id.get(str(_inst_by_id(_ship_item_in(ship, "chassis")).get("def_id", "")), {})
+		var chassis_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_inst_by_id(_ship_item_in(ship, "chassis")).get("def_id", "")))
 		text("gamefont_small", fit_text("gamefont_small", str(chassis_def.get("name", "Chassis")), sw), Vector2(sx, sy),
 				"Left", ACCENT)
 		text("gamefont_tiny", "%s  |  flies for the %s" % [SHIP_ROLES.get(str(stats.get("role", "")), "Ship"),
@@ -1464,7 +1464,7 @@ func _paint_inventory(box: Rect2) -> void:
 	if _fit_aug_id != 0 and (fit_def_id == "" or store == null):
 		_stop_fitting()
 	for inst: Dictionary in inventory:
-		var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+		var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 		var k := str(def.get("kind", ""))
 		if needle != "" and not ItemTooltip.item_name(def, inst).to_lower().contains(needle) \
 				and not str(inst.get("custom_name", "")).to_lower().contains(needle):
@@ -1482,7 +1482,7 @@ func _paint_inventory(box: Rect2) -> void:
 		_filtered.append(inst)
 
 	var entries: Array = _filtered.map(func(inst: Dictionary) -> Dictionary:
-		return {"inst": inst, "def": _def_by_id.get(str(inst.get("def_id", "")), {})})
+		return {"inst": inst, "def": ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))})
 	ItemSort.sort_entries(entries, sort_keys, store, PINNED)
 	_filtered = entries.map(func(e: Dictionary) -> Dictionary: return e["inst"])
 	# The Companions tab: the datapad's companions first, then the eggs and
@@ -1516,7 +1516,7 @@ func _paint_inventory(box: Rect2) -> void:
 			continue
 		var inst: Dictionary = _filtered[idx - n_comp]
 		var iid := int(inst.get("id", 0))
-		var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+		var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 		var ry := y + row_i * (row_h + 4 * u)
 		var r := Rect2(x, ry, row_w, row_h)
 		var hovered := r.has_point(_mouse_pos) and not _drag_active
@@ -1601,14 +1601,14 @@ func _paint_inventory(box: Rect2) -> void:
 	if _fit_aug_id != 0:
 		# Fitting an augment: what's asked, and a way out.
 		button(Rect2(x, foot_y, 88 * u, 26 * u), "Stop", "fit:stop")
-		var fit_def: Dictionary = _def_by_id.get(fit_def_id, {})
+		var fit_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, fit_def_id)
 		text("gamefont_tiny", "Fitting the %s: pick the item it goes in."
 				% ItemTooltip.item_name(fit_def, _inst_by_id(_fit_aug_id)),
 				Vector2(x + 96 * u, foot_y + 7 * u), "Left", ACCENT)
 		foot_right = box.end.x
 	elif _selected_item_id > 0:
 		var sel_inst := _inst_by_id(_selected_item_id)
-		var sel_def: Dictionary = _def_by_id.get(str(sel_inst.get("def_id", "")), {})
+		var sel_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(sel_inst.get("def_id", "")))
 		var can_destroy := can_destroy_def(sel_def)
 		var confirming := can_destroy and _confirm_destroy_id == _selected_item_id
 		var bx := x
@@ -1679,7 +1679,7 @@ static func beacon_bind_tip(state: Dictionary) -> String:
 ## The beacon tooltip for a point over its Teleport or Bind Here button ({} none):
 ## {title, text, rect}.
 func _beacon_tip_at(at: Vector2) -> Dictionary:
-	var sel_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {}) \
+	var sel_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_inst_by_id(_selected_item_id).get("def_id", ""))) \
 			if _selected_item_id > 0 else {}
 	if str(sel_def.get("id", "")) != "rescue_beacon" or _fit_aug_id != 0:
 		return {}
@@ -1762,7 +1762,7 @@ func _is_compatible(def: Dictionary, slot: String, is_app: bool) -> bool:
 
 
 func _try_equip_into(inst: Dictionary, slot: String, is_app: bool) -> void:
-	var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+	var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 	if not _is_compatible(def, slot, is_app):
 		return
 	if slot.begins_with("ship:"):
@@ -1803,7 +1803,7 @@ func _try_equip_into(inst: Dictionary, slot: String, is_app: bool) -> void:
 
 
 func _quick_equip(inst: Dictionary) -> void:
-	var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+	var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 	if def.is_empty():
 		return
 	var kind := str(def.get("kind", ""))
@@ -1916,7 +1916,7 @@ func _find_equipped_for_def(def: Dictionary) -> Dictionary:
 	var inst := _inst_by_id(eq_id)
 	if inst.is_empty():
 		return {}
-	return {"def": _def_by_id.get(str(inst.get("def_id", "")), {}), "inst": inst}
+	return {"def": ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", ""))), "inst": inst}
 
 
 func _on_click(id: String, _at: Vector2) -> void:
@@ -1983,7 +1983,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id == "beacon_bind":
 		beacon_bind_requested.emit()
 	elif id == "use_supply" and _selected_item_id > 0:
-		var sel_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})
+		var sel_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_inst_by_id(_selected_item_id).get("def_id", "")))
 		if str(sel_def.get("kind", "")) == "deed":
 			deed_used.emit(_selected_item_id, str(sel_def.get("deed", "")))
 		elif str(sel_def.get("kind", "")) == "decor":
@@ -1994,7 +1994,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 		# The workbench's own request. A blue or better item asks first
 		# (report 328), as the workbench's Salvage tab does; others go.
 		var salv_inst := _inst_by_id(_selected_item_id)
-		var salv_def: Dictionary = _def_by_id.get(str(salv_inst.get("def_id", "")), {})
+		var salv_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(salv_inst.get("def_id", "")))
 		_confirm_destroy_id = 0
 		if can_salvage(salv_def, at_bench or field_workshop, _loadout_badges(_selected_item_id) != ""):
 			if ItemGrade.salvage_asks(salv_def, salv_inst):
@@ -2009,7 +2009,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id == "salvage_ask:yes":
 		var ask_id := _salvage_ask_id
 		_salvage_ask_id = 0
-		var ask_def: Dictionary = _def_by_id.get(str(_inst_by_id(ask_id).get("def_id", "")), {})
+		var ask_def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(_inst_by_id(ask_id).get("def_id", "")))
 		if ask_id > 0 and can_salvage(ask_def, at_bench or field_workshop, _loadout_badges(ask_id) != ""):
 			item_salvaged.emit(ask_id)
 			if _selected_item_id == ask_id:
@@ -2017,7 +2017,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id == "salvage_ask:cancel":
 		_salvage_ask_id = 0
 	elif id == "fit:open" and _selected_item_id > 0:
-		if is_augment(_def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})):
+		if is_augment(ItemTooltip.def_or_retired(_def_by_id, str(_inst_by_id(_selected_item_id).get("def_id", "")))):
 			_fit_aug_id = _selected_item_id
 			_fit_item_id = 0
 			_fit_socket = -1
@@ -2042,7 +2042,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id == "fit_ask:cancel":
 		_fit_socket = -1
 	elif id == "destroy" and _selected_item_id > 0:
-		if not can_destroy_def(_def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})):
+		if not can_destroy_def(ItemTooltip.def_or_retired(_def_by_id, str(_inst_by_id(_selected_item_id).get("def_id", "")))):
 			_confirm_destroy_id = 0
 		elif _confirm_destroy_id == _selected_item_id:
 			item_destroyed.emit(_selected_item_id)

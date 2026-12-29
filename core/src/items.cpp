@@ -1140,6 +1140,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
     dyes_.clear();
     dye_palettes_.clear();
     item_sets_.clear();
+    retired_.clear();
 
     // The file, then each [include]d one after it, read as one.
     const std::string where = catalog_ini.string();
@@ -1185,6 +1186,28 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         if (s.name == "basic") {
             basics.push_back(&s);
+            continue;
+        }
+        if (s.name == "retired") {
+            // A shipped id no longer in the catalog (RetiredItem; checked after the items).
+            RetiredItem r;
+            r.id = s.get("Id").value_or("");
+            r.name = s.get("Name").value_or(r.id);
+            r.reason = s.get("Reason").value_or("");
+            r.replaced_by = s.get("ReplacedBy").value_or("");
+            r.refund_credits = int64_t(s.number("RefundCredits", 0));
+            r.refund_faction_points = int64_t(s.number("RefundFactionPoints", 0));
+            if (r.id.empty() || std::any_of(retired_.begin(), retired_.end(),
+                                            [&](const RetiredItem& o) { return o.id == r.id; })) {
+                throw std::runtime_error(where + ": a [retired] needs an Id of its own");
+            }
+            if (r.refund_credits < 0 || r.refund_faction_points < 0 ||
+                (!r.replaced_by.empty() && (r.refund_credits > 0 || r.refund_faction_points > 0))) {
+                throw std::runtime_error(where + ": [retired] " + r.id +
+                                         " is either ReplacedBy an item or refunded (RefundCredits, "
+                                         "RefundFactionPoints), not both");
+            }
+            retired_.push_back(std::move(r));
             continue;
         }
         if (s.name == "group") {
@@ -1970,6 +1993,18 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             throw std::runtime_error(where + ": " + def.id + " has Set = " + def.item_set + ", no [set] of that Id");
         }
     }
+    for (const RetiredItem& r : retired_) {
+        if (!r.replaced_by.empty() && find(r.replaced_by) == nullptr) {
+            throw std::runtime_error(where + ": [retired] " + r.id + " is ReplacedBy " + r.replaced_by +
+                                     ", which isn't in the catalog");
+        }
+    }
+}
+
+const RetiredItem* ItemCatalog::retired(std::string_view id) const {
+    if (find(id) != nullptr) return nullptr;
+    const auto it = std::find_if(retired_.begin(), retired_.end(), [&](const RetiredItem& r) { return r.id == id; });
+    return it == retired_.end() ? nullptr : &*it;
 }
 
 std::string dye_learned_id(std::string_view dye_id) { return std::string(dye_learned_prefix) + std::string(dye_id); }

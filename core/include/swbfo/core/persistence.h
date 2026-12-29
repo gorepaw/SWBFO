@@ -216,6 +216,9 @@ public:
     virtual void set_extra(PersistentId, const std::string&, const std::string&) {}
     // Stage 12: an item's color JSON rewritten in place (a slice, a dye). False if there's no such item.
     virtual bool update_item_colors(PersistentId, const std::string&) { return false; }
+    // An item's def id rewritten in place (a retired id's replacement,
+    // migrate_retired_items). False if there's no such item.
+    virtual bool update_item_def(PersistentId, const std::string&) { return false; }
     // A character's friends and ignored players (docs/SOCIAL.md: /friend,
     // /ignore), by character name as written, in the order added; saved
     // whole (every entry replaced). By default, not kept.
@@ -321,6 +324,7 @@ public:
     std::string get_extra(PersistentId owner_id, const std::string& key) override;
     void set_extra(PersistentId owner_id, const std::string& key, const std::string& value) override;
     bool update_item_colors(PersistentId item_id, const std::string& color_json) override;
+    bool update_item_def(PersistentId item_id, const std::string& def_id) override;
     SocialLists load_social(PersistentId owner_id) override;
     void save_social(PersistentId owner_id, const SocialLists& lists) override;
     std::string character_name(const std::string& name) override;
@@ -401,5 +405,45 @@ std::string standard_ammo_grant_notice();
 // and grade, none bigger, so no round is lost; loadouts keep the first (now
 // full) stack. Returns how many stacks it split.
 int split_oversized_ammo_stacks(CharacterStore& store, PersistentId char_id, const ItemCatalog& catalog);
+
+// Saved items of ids no longer in the catalog (items.h RetiredItem; the
+// owner, 2026-12-29, report 349: a "bp armor chitin" shown as a weapon that
+// he couldn't get rid of). What a migration did, by retired id: how many
+// items, and what was given back for them; and the ids it kept because
+// they're neither in the catalog nor retired.
+struct RetiredTally {
+    int count = 0;  // items (a stack counts its quantity)
+    int64_t credits = 0;
+    int64_t faction_points = 0;
+};
+struct RetiredMigration {
+    std::map<std::string, RetiredTally> retired;
+    std::vector<std::string> unknown;  // each once
+    int64_t credits() const;
+    int64_t faction_points() const;
+    void count_unknown(const std::string& def_id);
+};
+// What becomes of one saved item of `def_id`: kept (in the catalog, or
+// unknown: counted in `out.unknown`), given ReplacedBy's id (returned,
+// counted), or refunded (`refund` set, its RefundCredits and
+// RefundFactionPoints times `quantity` counted in `out`). The caller rewrites or
+// removes it.
+std::string retired_replacement(const ItemCatalog& catalog, const std::string& def_id, int quantity,
+                                RetiredMigration& out, bool* refund = nullptr);
+// A character's items (CharacterStore::list_items) of retired ids: a
+// replaced one keeps its row (update_item_def), so loadouts holding it keep
+// it; a refunded one is removed, taken out of every saved loadout and ship
+// loadout, and its refund added to the character's credits and Faction
+// Points (update_economy). Run on join, before the character is loaded.
+void migrate_retired_items(CharacterStore& store, PersistentId char_id, const ItemCatalog& catalog,
+                           RetiredMigration& out);
+// The same for items kept in a list of their own (the bank's): rewritten in
+// place or erased; the refunds are only counted in `out` (the caller pays them).
+// Whether anything changed.
+bool migrate_retired_list(std::vector<ItemInstance>& items, const ItemCatalog& catalog, RetiredMigration& out);
+// A line for each retired id a migration touched, for the player's chat:
+// "Blueprint: Chitin Armor is no longer in the game (Chitin Armor is a basic
+// heavy set now, ...): refunded 8,000 credits."
+std::vector<std::string> retired_notices(const RetiredMigration& migration, const ItemCatalog& catalog);
 
 } // namespace swbfo::core

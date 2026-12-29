@@ -1,7 +1,10 @@
 #include "swbfo/core/persistence.h"
 
+#include "swbfo/core/ships.h"
+
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -95,6 +98,13 @@ bool MemoryCharacterStore::update_item_colors(PersistentId item_id, const std::s
     auto it = items_.find(item_id);
     if (it == items_.end()) return false;
     it->second.color_json = color_json;
+    return true;
+}
+
+bool MemoryCharacterStore::update_item_def(PersistentId item_id, const std::string& def_id) {
+    auto it = items_.find(item_id);
+    if (it == items_.end()) return false;
+    it->second.def_id = def_id;
     return true;
 }
 
@@ -367,6 +377,150 @@ int split_oversized_ammo_stacks(CharacterStore& store, PersistentId char_id, con
         ++split;
     }
     return split;
+}
+
+int64_t RetiredMigration::credits() const {
+    int64_t sum = 0;
+    for (const auto& [id, t] : retired) sum += t.credits;
+    return sum;
+}
+
+int64_t RetiredMigration::faction_points() const {
+    int64_t sum = 0;
+    for (const auto& [id, t] : retired) sum += t.faction_points;
+    return sum;
+}
+
+void RetiredMigration::count_unknown(const std::string& def_id) {
+    if (std::find(unknown.begin(), unknown.end(), def_id) == unknown.end()) unknown.push_back(def_id);
+}
+
+std::string retired_replacement(const ItemCatalog& catalog, const std::string& def_id, int quantity,
+                                RetiredMigration& out, bool* refund) {
+    if (refund != nullptr) *refund = false;
+    if (catalog.find(def_id) != nullptr) return {};
+    const RetiredItem* r = catalog.retired(def_id);
+    if (r == nullptr) {
+        out.count_unknown(def_id);
+        return {};
+    }
+    const int n = std::max(1, quantity);
+    RetiredTally& t = out.retired[r->id];
+    t.count += n;
+    if (!r->replaced_by.empty()) return r->replaced_by;
+    t.credits += r->refund_credits * n;
+    t.faction_points += r->refund_faction_points * n;
+    if (refund != nullptr) *refund = true;
+    return {};
+}
+
+void migrate_retired_items(CharacterStore& store, PersistentId char_id, const ItemCatalog& catalog,
+                           RetiredMigration& out) {
+    if (char_id == 0) return;
+    std::vector<uint64_t> gone;
+    int64_t credits = 0, points = 0;
+    for (const ItemInstance& i : store.list_items(char_id)) {
+        bool refund = false;
+        const int64_t c0 = out.credits(), p0 = out.faction_points();
+        const std::string to = retired_replacement(catalog, i.def_id, i.quantity, out, &refund);
+        if (!to.empty()) {
+            store.update_item_def(i.id, to);
+        } else if (refund && store.remove_item(i.id)) {
+            gone.push_back(i.id);
+            credits += out.credits() - c0;
+            points += out.faction_points() - p0;
+        }
+    }
+    if (gone.empty()) return;
+    const auto was = [&](uint64_t id) { return id != 0 && std::find(gone.begin(), gone.end(), id) != gone.end(); };
+    // Out of every loadout that held one (the slot left empty).
+    for (CharacterLoadout lo : store.list_loadouts(char_id)) {
+        bool changed = false;
+        for (uint64_t* id : {&lo.primary_id, &lo.sidearm_id, &lo.secondary_id}) {
+            if (was(*id)) {
+                *id = 0;
+                changed = true;
+            }
+        }
+        for (auto* slots : {&lo.gear_ids, &lo.appearance_ids}) {
+            changed |= std::erase_if(*slots, [&](const auto& kv) { return was(kv.second); }) > 0;
+        }
+        if (changed) store.save_loadout(char_id, lo);
+    }
+    if (const std::string text = store.get_extra(char_id, "ship_loadouts"); !text.empty()) {
+        std::vector<ShipLoadout> ships = decode_ship_loadouts(text);
+        bool changed = false;
+        for (ShipLoadout& lo : ships) {
+            if (was(lo.chassis_id)) {
+                lo.chassis_id = 0;
+                changed = true;
+            }
+            changed |= std::erase_if(lo.part_ids, [&](const auto& kv) { return was(kv.second); }) > 0;
+        }
+        if (changed) store.set_extra(char_id, "ship_loadouts", encode_ship_loadouts(ships));
+    }
+    if (credits > 0 || points > 0) {
+        if (const auto rec = store.find(char_id)) {
+            store.update_economy(char_id, rec->credits + credits, rec->faction_points + points, rec->experience,
+                                 rec->active_loadout);
+        }
+    }
+}
+
+bool migrate_retired_list(std::vector<ItemInstance>& items, const ItemCatalog& catalog, RetiredMigration& out) {
+    bool changed = false;
+    std::vector<ItemInstance> kept;
+    kept.reserve(items.size());
+    for (ItemInstance& i : items) {
+        bool refund = false;
+        const std::string to = retired_replacement(catalog, i.def_id, i.quantity, out, &refund);
+        if (!to.empty()) {
+            i.def_id = to;
+            changed = true;
+        }
+        if (refund) {
+            changed = true;
+        } else {
+            kept.push_back(std::move(i));
+        }
+    }
+    items = std::move(kept);
+    return changed;
+}
+
+namespace {
+std::string with_commas(int64_t n) {
+    std::string digits = std::to_string(n < 0 ? -n : n);
+    for (int i = int(digits.size()) - 3; i > 0; i -= 3) digits.insert(size_t(i), ",");
+    return (n < 0 ? "-" : "") + digits;
+}
+} // namespace
+
+std::vector<std::string> retired_notices(const RetiredMigration& migration, const ItemCatalog& catalog) {
+    std::vector<std::string> out;
+    for (const auto& [id, t] : migration.retired) {
+        const RetiredItem* r = nullptr;
+        for (const RetiredItem& e : catalog.retired_items()) {
+            if (e.id == id) r = &e;
+        }
+        if (r == nullptr) continue;
+        std::string line = (t.count > 1 ? std::format("{} x{}", r->name, t.count) : r->name) + " is no longer in the game";
+        if (!r->reason.empty()) line += " (" + r->reason + ")";
+        if (!r->replaced_by.empty()) {
+            const ItemDef* to = catalog.find(r->replaced_by);
+            line += ": it is now " + (to ? to->display_name : r->replaced_by) + ".";
+        } else if (t.credits > 0 || t.faction_points > 0) {
+            line += ": refunded ";
+            if (t.credits > 0) line += with_commas(t.credits) + " credits";
+            if (t.credits > 0 && t.faction_points > 0) line += " and ";
+            if (t.faction_points > 0) line += with_commas(t.faction_points) + " Faction Points";
+            line += ".";
+        } else {
+            line += ": it was taken away.";
+        }
+        out.push_back(std::move(line));
+    }
+    return out;
 }
 
 std::string standard_ammo_grant_notice() {

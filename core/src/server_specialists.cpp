@@ -5598,11 +5598,27 @@ void GameServer::load_bazaar() {
         say(std::format("bazaar load error: {}", error.what()));
     }
     for (const BazaarListing& l : bazaar_) next_listing_ = std::max(next_listing_, l.id + 1);
-    // Listings past their time go back to their sellers.
+    // Listings past their time go back to their sellers, as do those of a
+    // retired id that's refunded (refunded at the seller's next login);
+    // one that's replaced is relisted as its replacement (report 349).
     const int64_t now = epoch_seconds();
     bool expired = false;
+    RetiredMigration retired;
+    std::set<uint64_t> refunded;
+    for (BazaarListing& l : bazaar_) {
+        if (config_.catalog == nullptr) break;
+        bool refund = false;
+        const std::string to = retired_replacement(*config_.catalog, l.item.def_id, l.item.quantity, retired, &refund);
+        if (!to.empty()) {
+            l.item.def_id = to;
+            expired = true;
+        }
+        if (refund) refunded.insert(l.id);
+    }
     std::erase_if(bazaar_, [&](const BazaarListing& l) {
-        if (now - l.listed_at < bazaar_listing_days * 86400 || posted_as_store(l)) return false;
+        if (!refunded.contains(l.id) && (now - l.listed_at < bazaar_listing_days * 86400 || posted_as_store(l))) {
+            return false;
+        }
         ItemInstance back = l.item;
         back.id = 0;
         back.owner_id = l.seller;
@@ -5613,6 +5629,7 @@ void GameServer::load_bazaar() {
         expired = true;
         return true;
     });
+    warn_unknown_items(retired, "the Bazaar");
     if (expired) save_bazaar();
 }
 

@@ -3282,6 +3282,15 @@ private:
     uint64_t next_structure_item_ = 1;  // with no store
     int64_t vendors_accrued_at_ = 0;    // H9: vendors' maintenance drawn up to then (0: from the first pass)
     void load_decor();
+    // Saved items of retired ids (items.h RetiredItem, report 349): a
+    // structure's (in load_decor) replaced in place, or a refunded one given
+    // back to its owner's inventory, refunded at their next login; the
+    // joining player's own and their bank's (join_retired_items). An id in
+    // no catalog and not retired is kept, and warned of once (warn_unknown_items).
+    void migrate_structure_retired(uint64_t structure_owner, std::vector<StructureItem>& items);
+    void join_retired_items(Client& joined, RetiredMigration& migration);
+    void warn_unknown_items(const RetiredMigration& migration, std::string_view where);
+    std::set<std::string, std::less<>> warned_item_ids_;
     // Resource spawns (server_resources.cpp): this planet's now (the
     // registry's), when the soonest ends, and a revision for clients.
     std::vector<const ResourceDef*> spawns_;

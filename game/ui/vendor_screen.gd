@@ -118,7 +118,7 @@ func _junk_summary() -> Dictionary:
 	var count := 0
 	var total := 0
 	for inst: Dictionary in inventory:
-		var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+		var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 		if str(def.get("kind", "")) == "junk":
 			count += 1
 			total += maxi(1, int(def.get("sell_value", 0)))
@@ -229,13 +229,13 @@ func _paint() -> void:
 					"Buy %d Cr" % cost, "buy_cr:" + did, false, false, gm or credits >= cost)
 	else:
 		for inst: Dictionary in inventory:
-			var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
+			var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(inst.get("def_id", "")))
 			if int(def.get("sell_value", 0)) <= 0 or str(def.get("kind", "")) != "junk":
 				continue  # (junk only: gear isn't sold)
 			_filtered.append(inst)
 		_filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			var da: Dictionary = _def_by_id.get(str(a.get("def_id", "")), {})
-			var db: Dictionary = _def_by_id.get(str(b.get("def_id", "")), {})
+			var da: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(a.get("def_id", "")))
+			var db: Dictionary = ItemTooltip.def_or_retired(_def_by_id, str(b.get("def_id", "")))
 			var ja := 0 if str(da.get("kind", "")) == "junk" else 1
 			var jb := 0 if str(db.get("kind", "")) == "junk" else 1
 			if ja != jb:
@@ -251,7 +251,7 @@ func _paint() -> void:
 				break
 			var inst: Dictionary = _filtered[idx]
 			var did := str(inst.get("def_id", ""))
-			var def: Dictionary = _def_by_id.get(did, {})
+			var def: Dictionary = ItemTooltip.def_or_retired(_def_by_id, did)
 			var ry := y + row_i * (row_h + 4 * u)
 			var r := Rect2(x, ry, list_w, row_h)
 			var hovered := r.has_point(_mouse_pos)
@@ -304,7 +304,7 @@ func _find_equipped(def: Dictionary) -> Dictionary:
 	for inst: Dictionary in inventory:
 		if int(inst.get("id", 0)) == target_id:
 			var did := str(inst.get("def_id", ""))
-			var cdef: Dictionary = _def_by_id.get(did, {})
+			var cdef: Dictionary = ItemTooltip.def_or_retired(_def_by_id, did)
 			if not cdef.is_empty():
 				return {"def": cdef, "inst": inst}
 	return {}
