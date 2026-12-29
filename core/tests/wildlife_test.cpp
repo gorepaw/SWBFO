@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -2118,6 +2119,193 @@ void test_sniped_outlaw_chases_far() {
                 closest, int(hit));
 }
 
+// A quest-only foe (admin report 348: Kleetus, whom the Legacy's Repo Man
+// sends players to deal with, stood by Pah's speeder and shot at whoever came
+// near before they had the quest). QuestBook::gate_spawns gates a boss a
+// story quest names; only a player on its step, and their group, see it,
+// hurt it and are gone for by it. Left for everyone: one a repeatable quest
+// names, or one in a camp mission terminals send players to.
+void test_quest_only_foe() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "repo";
+        def.title = "Repo Man";
+        def.giver = "Pah";
+        QuestStep go;
+        go.kind = QuestStepKind::go_to;
+        go.where = Vec3{120, 0, 120};
+        go.radius = 6;
+        go.text = "Go see Pah's speeder";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.target = "kleetus";
+        kill.text = "Deal with Kleetus";
+        def.steps = {go, kill};
+        book.add(def);
+    }
+    WorldSpawns spawns;
+    BanditArchetype kleetus;
+    kleetus.id = "kleetus";
+    kleetus.name = "Kleetus";
+    kleetus.gang = "Kleetus";
+    kleetus.template_path = "object/mobile/shared_dressed_criminal_thug_human_male_02.iff";
+    kleetus.health = 400;
+    kleetus.skill = BotSkill::preset("hard");
+    kleetus.aggro_radius = 45;
+    kleetus.leash_radius = 80;
+    kleetus.boss = true;
+    spawns.bandits.push_back(kleetus);
+    BanditArchetype thug = kleetus;  // an outlaw no quest names: everyone's
+    thug.id = "thug";
+    thug.name = "Thug";
+    thug.gang = "Bandits";
+    thug.boss = false;
+    spawns.bandits.push_back(thug);
+    CampSpawn camp{"Kleetus", {-22, 0, 0}, 3.0, {"kleetus"}};
+    camp.missions = false;
+    spawns.camps.push_back(camp);
+    spawns.camps.push_back({"Thugs", {150, 0, -150}, 3.0, {"thug"}});
+
+    // Left for everyone: named by a repeatable quest, or in a mission camp.
+    {
+        QuestBook again = book;
+        QuestDef daily = *book.find("repo");
+        daily.id = "repo_daily";
+        daily.repeatable = true;
+        again.add(daily);
+        WorldSpawns copy = spawns;
+        const std::vector<QuestOnlyFoe> foes = again.gate_spawns(copy);
+        CHECK(foes.size() == 1 && foes[0].shared == "repeatable" && copy.camps[0].gates.empty());
+        // In a camp mission terminals send players to, a boss is gated
+        // (the camp's mission is the rest of it: none here); one of the
+        // gang's own is left for everyone.
+        copy = spawns;
+        copy.camps[0].missions = true;
+        copy.camps[0].members.push_back("thug");
+        const std::vector<QuestOnlyFoe> boss = book.gate_spawns(copy);
+        CHECK(boss.size() == 1 && boss[0].shared.empty() && copy.camps[0].gates.contains("kleetus"));
+        QuestBook terminal;
+        terminal.set_world(&copy, {0, 0, 0});
+        const QuestDef* mission = terminal.find("mission:camp:0");
+        CHECK(mission != nullptr && mission->steps.size() == 1 && mission->steps[0].count == 1);
+        copy = spawns;
+        copy.camps[0].missions = true;
+        copy.bandits[0].boss = false;
+        const std::vector<QuestOnlyFoe> open = book.gate_spawns(copy);
+        CHECK(open.size() == 1 && open[0].shared == "missions" && copy.camps[0].gates.empty());
+    }
+    const std::vector<QuestOnlyFoe> foes = book.gate_spawns(spawns);
+    CHECK(foes.size() == 1 && foes[0].type_id == "kleetus" && foes[0].shared.empty() && foes[0].hostile &&
+          foes[0].placed == 1 && foes[0].steps.size() == 1 && foes[0].steps[0] == std::make_pair(std::string("repo"), 1));
+    CHECK(spawns.camps[0].gates.contains("kleetus") && spawns.camps[1].gates.empty());
+
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    LoopbackLink b_link(hub, {3, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff", kleetus.template_path});
+    const uint32_t pah = server.add_npc("Pah", {6, 0, 0}, 0, 1);
+    server.set_quests(&book, {{pah, "Pah", {6, 0, 0}, true}}, {});
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{kleetus.template_path, uint8_t(2)}});
+    pop.spawn_all();
+    std::vector<uint32_t> mobs = pop.mob_entities();
+    CHECK(mobs.size() == 2);
+    const uint32_t foe = mobs.empty() ? 0 : mobs.front();
+
+    GameClient a(a_link, world, ClientConfig{.server = {1, 1}, .name = "Alice", .loadout = scfg.loadout});
+    GameClient b(b_link, world, ClientConfig{.server = {1, 1}, .name = "Bob", .loadout = scfg.loadout});
+    double now = 0;
+    const auto run = [&](double secs, auto&& each) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            each();
+            a.update(now);
+            b.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    const auto idle = [] {};
+    const auto sees = [&](const GameClient& who, uint32_t id) {
+        const std::vector<net::EntityState> seen = who.remotes();
+        return std::any_of(seen.begin(), seen.end(), [&](const net::EntityState& e) { return e.id == id; });
+    };
+    const auto put = [&](const GameClient& who, Vec3 at) {
+        MoveState st = *server.state_of(who.entity_id());
+        st.position = at;
+        st.velocity = {};
+        server.set_state(who.entity_id(), st);
+    };
+    const auto shoot_at_foe = [&](GameClient& who) {
+        return [&] {
+            const auto from = server.state_of(who.entity_id());
+            const auto to = server.npc_info(foe);
+            GameClient::Controls ctrl;
+            if (from && to) {
+                const Vec3 d = to->state.position - from->position;
+                ctrl.yaw = float(std::atan2(-d.x, -d.z));
+                ctrl.fire = true;
+            }
+            who.set_input(ctrl);
+        };
+    };
+    run(0.6, idle);
+    CHECK(a.spawned() && b.spawned());
+    put(a, {-10, 0, 4});
+    put(b, {-10, 0, -4});
+    run(3.0, idle);
+    // Neither has the quest: Kleetus, 12 m off, isn't there for them.
+    const double full_a = server.health_of(a.entity_id()), full_b = server.health_of(b.entity_id());
+    CHECK(!sees(a, foe) && !sees(b, foe));
+    CHECK(server.health_of(a.entity_id()) == full_a && server.health_of(b.entity_id()) == full_b);
+    // Shot at, he isn't hurt: Bob's bolts pass him by.
+    const double foe_health = server.npc_info(foe)->health;
+    run(1.0, shoot_at_foe(b));
+    b.set_input({});
+    CHECK(server.npc_info(foe)->health == foe_health);
+
+    // Alice takes the quest: on its first step he still isn't there for her.
+    put(a, {4, 0, 1});
+    run(0.3, idle);
+    a.talk_to(pah);
+    run(0.3, idle);
+    a.accept_quest("repo");
+    run(1.0, idle);
+    CHECK(a.quests().active.size() == 1 && a.quests().active[0].step == 0);
+    put(a, {-10, 0, 4});
+    run(2.0, idle);
+    CHECK(!sees(a, foe) && server.health_of(a.entity_id()) == full_a);
+    // At the speeder, the step that sends her to him: he's there, and after her.
+    put(a, {120, 0, 120});
+    run(0.5, idle);
+    CHECK(a.quests().active.size() == 1 && a.quests().active[0].step == 1);
+    put(a, {-10, 0, 4});
+    run(4.0, idle);
+    CHECK(sees(a, foe) && server.health_of(a.entity_id()) < full_a);
+    // Bob, beside her and not grouped, still doesn't see him, nor is hurt.
+    CHECK(!sees(b, foe) && server.health_of(b.entity_id()) == full_b);
+
+    // Grouped with her, Bob sees him and can fight him.
+    a.send_chat("/invite bob");
+    run(0.5, idle);
+    b.group_request(net::GroupRequest::accept);
+    run(1.0, idle);
+    CHECK(sees(b, foe));
+    const double before = server.npc_info(foe)->health;
+    run(1.5, shoot_at_foe(b));
+    b.set_input({});
+    CHECK(server.npc_info(foe)->health < before || server.npc_info(foe)->life != Life::alive);
+    std::printf("quest-only foe: Kleetus %.0f -> %.0f once Bob was grouped with Alice\n", before,
+                server.npc_info(foe)->health);
+}
+
 int main() {
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
@@ -2142,5 +2330,6 @@ int main() {
     test_sniped_creature_chases_far();
     test_creature_gives_up_a_chase_it_cant_close();
     test_sniped_outlaw_chases_far();
+    test_quest_only_foe();
     return swbfo::test::finish("wildlife_test");
 }

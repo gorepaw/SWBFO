@@ -312,7 +312,8 @@ void GameServer::update_charge(Client& client) {
         return;
     }
     for (Npc& npc : npcs_) {
-        if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || !ahead(npc.state.position, npc.hit_radius)) {
+        if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || !ahead(npc.state.position, npc.hit_radius) ||
+            (npc.gate && !gate_open(npc.gate.get(), client.entity))) {  // (not theirs: admin report 348)
             continue;
         }
         npc.state.stagger = std::max(npc.state.stagger, float(client.stats.charge));

@@ -1037,6 +1037,46 @@ void GameServer::respawn_npc(uint32_t entity, Vec3 position, double yaw) {
     reset_loadout(npc->state, npc->loadout, own);
 }
 
+void GameServer::set_npc_gate(uint32_t entity, std::shared_ptr<const QuestGate> gate) {
+    if (Npc* npc = find_npc(entity)) npc->gate = std::move(gate);
+}
+
+bool GameServer::gate_open(const QuestGate* gate, uint32_t entity) const {
+    if (gate == nullptr || gate->steps.empty()) return true;
+    const Client* c = find(entity);
+    if (c == nullptr) {
+        const uint32_t owner = companion_owner_of(entity);
+        if (owner == 0) return true;  // (an escort's person, another NPC)
+        c = find(owner);
+        if (c == nullptr) return false;
+    }
+    if (c->gate_steps_tick != tick_) {
+        // Theirs and their group's here (as kill_party finds them, at any range).
+        c->gate_steps.clear();
+        const auto add = [&](const Client& who) {
+            for (const QuestProgress& p : who.quests) {
+                if (!p.done) c->gate_steps.emplace_back(p.id, p.step);
+            }
+        };
+        add(*c);
+        if (c->group_present && groups_) {
+            if (const std::optional<GroupView> group = groups_->group_of(c->name)) {
+                for (const Client& other : clients_) {
+                    if (&other != c && other.group_present &&
+                        std::find(group->members.begin(), group->members.end(), other.name) != group->members.end()) {
+                        add(other);
+                    }
+                }
+            }
+        }
+        c->gate_steps_tick = tick_;
+    }
+    for (const auto& step : gate->steps) {
+        if (std::find(c->gate_steps.begin(), c->gate_steps.end(), step) != c->gate_steps.end()) return true;
+    }
+    return false;
+}
+
 void GameServer::set_npc_hidden(uint32_t entity, bool hidden) {
     if (hidden) {
         detach_corpse_loot(entity);
@@ -3045,12 +3085,17 @@ void GameServer::step() {
         return entity;
     };
     std::vector<Described> npc_entities;
+    // Each one's gate, if it's a quest-only foe still standing (admin report
+    // 348: unseen by those not on its steps; its body is everyone's).
+    std::vector<const QuestGate*> npc_gates;
     npc_entities.reserve(npcs_.size());
+    npc_gates.reserve(npcs_.size());
     npc_grid_.clear();
     for (const Npc& npc : npcs_) {
         if (!npc.hidden) {
             npc_grid_.insert(uint32_t(npc_entities.size()), npc.state.position);
             npc_entities.push_back(described(make_npc_entity(npc)));
+            npc_gates.push_back(npc.life == Life::alive ? npc.gate.get() : nullptr);
         }
     }
     for (const std::vector<Bolt>* list : {&bolts_, &mines_}) {
@@ -3189,15 +3234,18 @@ void GameServer::step() {
                     add(e);
                 }
             }
+            const auto gated = [&](size_t index) {
+                return npc_gates[index] != nullptr && !gate_open(npc_gates[index], client.entity);
+            };
             if (!open_world || config_.npc_view_radius <= 0) {
-                for (const Described& e : npc_entities) {
-                    add(e);
+                for (size_t i = 0; i < npc_entities.size(); ++i) {
+                    if (!gated(i)) add(npc_entities[i]);
                 }
             } else {
                 npc_grid_.for_each_near(at, config_.npc_view_radius + config_.view_margin,
                                         [&](uint32_t index, Vec3, double d2) {
                                             const Described& e = npc_entities[index];
-                                            if (in_view(e.full.id, d2, config_.npc_view_radius)) {
+                                            if (!gated(index) && in_view(e.full.id, d2, config_.npc_view_radius)) {
                                                 add(e);
                                             }
                                         });
@@ -4000,6 +4048,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         if (shooter.team != hostile_npc_team) {
             for (Npc& npc : npcs_) {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive) continue;
+                if (npc.gate && !gate_open(npc.gate.get(), shooter.entity)) continue;  // (not theirs: admin report 348)
                 double dist = 0;
                 if (in_arc(npc.state.position, npc.hit_radius, dist)) {
                     const double share = npc.max_health > 0 ? npc.health / npc.max_health : 1;
@@ -4296,6 +4345,7 @@ void GameServer::advance_bolts() {
         if (bolt.team != hostile_npc_team) {
             for (const Npc& npc : npcs_) {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive) continue;
+                if (npc.gate && !gate_open(npc.gate.get(), bolt.owner)) continue;  // (not theirs: admin report 348)
                 if (const uint32_t keeper = npc.actor_kind == 4 ? companion_owner_of(npc.entity) : 0;
                     npc.actor_kind == 4 && (keeper == 0 || !gadget_may_harm(bolt, keeper))) {
                     continue;
@@ -4472,6 +4522,8 @@ void GameServer::advance_bolts() {
             for (Npc& npc : npcs_) {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || npc.entity == bolt.passed) continue;
                 if (hostile != (npc.actor_kind == 4 && escortee(npc.entity))) continue;
+                // A quest-only foe not its shooter's passes it by (admin report 348).
+                if (npc.gate && !gate_open(npc.gate.get(), bolt.owner)) continue;
                 // A placed gadget's shot passes a friend's (as it picks its
                 // marks: mine_target) unless a companion its owner may hurt.
                 if (const uint32_t keeper = gadget_shot && npc.actor_kind == 4 ? companion_owner_of(npc.entity) : 0;
@@ -4650,7 +4702,8 @@ void GameServer::advance_bolts() {
             }
             if (bolt.team != hostile_npc_team) {
                 for (const Npc& npc : npcs_) {
-                    if (!npc.hidden && npc.actor_kind >= 2 && npc.life == Life::alive) {
+                    if (!npc.hidden && npc.actor_kind >= 2 && npc.life == Life::alive &&
+                        (!npc.gate || gate_open(npc.gate.get(), bolt.owner))) {
                         check(npc.state.position + Vec3{0, npc.hit_lift + npc.hit_height * 0.5, 0});
                     }
                 }
@@ -5282,6 +5335,9 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     if (const Client* by = find(attacker); by != nullptr && by->spectating) {
         return;  // a city battle's spectator hurts nothing (bug report 43)
     }
+    if (npc.gate && !gate_open(npc.gate.get(), attacker)) {
+        return;  // a quest-only foe, not theirs to fight (admin report 348)
+    }
     raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr) *
            intimidated_factor(attacker) * hunters_mark_factor(attacker, npc.entity) * companion_out_factor(attacker);
     raw = companion_hit(npc.entity, attacker, raw, type) * npc_damage_taken(npc.entity);  // Stage 12
@@ -5349,6 +5405,9 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     }
     if (const Client* by = find(attacker); by != nullptr && by->spectating) {
         return;  // a city battle's spectator hurts no one (bug report 43)
+    }
+    if (const Npc* by = find_npc(attacker); by != nullptr && by->gate && !gate_open(by->gate.get(), victim.entity)) {
+        return;  // a quest-only foe, not there for them (admin report 348)
     }
     raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim) *
            intimidated_factor(attacker) * hunters_mark_factor(attacker, victim.entity) * companion_out_factor(attacker);

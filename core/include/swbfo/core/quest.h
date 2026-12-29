@@ -16,6 +16,7 @@
 namespace swbfo::core {
 
 struct WorldSpawns;
+struct HubSource;
 
 // What a quest step asks for.
 enum class QuestStepKind : uint8_t {
@@ -437,6 +438,33 @@ int quest_step_foes(const QuestStep& step);
 // base's yards and rooms: QuestBook::nearest_of, fit_spawns).
 inline constexpr double quest_camp_reach = 100.0;
 
+// Quest-only foes (admin report 348: Kleetus, whom the Legacy's Repo Man
+// sends players to deal with, stood by Pah's speeder and shot at whoever
+// came near, the quest or not). A creature or bandit type is one when a
+// story quest's step names it as its foes (quest_step_prey: its type id) and
+// it's there for that: a boss (Boss = yes), or no more of it placed on the
+// planet than such a step needs. Galaxies spawned them for the player when
+// the step began; here they stay put (clearing the waypoint is enough, as
+// fit_spawns has it) but only players on one of those steps, and their
+// group, see them, fight them and are gone for by them (GameServer::
+// gate_open). Left for everyone (`shared`): a dungeon's (a placement read
+// from a file under a dungeons folder: docs/DUNGEONS.md, anyone fights its
+// bosses, no lockout), one a repeatable quest names, and a gang's own (not
+// a boss) in a camp mission terminals send players to (Missions = yes; a
+// boss there is gated, and the camp's mission is its other members).
+struct QuestGate {
+    std::vector<std::pair<std::string, int>> steps;  // (quest id, step index)
+};
+struct QuestOnlyFoe {
+    std::string type_id;
+    std::string name;
+    std::vector<std::pair<std::string, int>> steps;  // the steps naming it (quest id, step index)
+    bool hostile = false;  // it goes for players near it: an outlaw, an aggressive or territorial creature
+    bool boss = false;     // Boss = yes: a named one
+    int placed = 0;        // how many stand on the planet (camps' members and lairs')
+    std::string shared;    // why it's left for everyone ("dungeon", "repeatable", "missions"); "": gated
+};
+
 // Whether an event's detail (tags, comma-separated: "pistols,weaponsmith,
 // wp_pistol_d18") has a step's Detail among them.
 bool detail_matches(std::string_view wanted, std::string_view tags);
@@ -610,9 +638,20 @@ public:
     // the largest of them there grows; without one, every lair of its kind,
     // or, if no camp (with those within quest_camp_reach) holds enough, the
     // camps holding the most of them, smallest first (their members of the
-    // kind cloned, bosses never). Call before the world
+    // kind cloned, bosses never). A quest-only foe (gate_spawns, called
+    // first) counts only for the steps it's seen on. Call before the world
     // is populated. What it grew, as "camp <name> 5 -> 8", if asked.
     void fit_spawns(WorldSpawns& spawns, std::vector<std::string>* grown = nullptr) const;
+    // Gates this planet's quest-only foes (QuestOnlyFoe, QuestGate): each
+    // camp's members (CampSpawn::gates) and lair (LairSpawn::gate) of one,
+    // unless it's shared. `sources`: where each lair and camp was read
+    // (HubConfig::sources), for the dungeons'; none: no placement is a
+    // dungeon's. Before fit_spawns (which then counts for each step only
+    // those it sees) and before the world is populated. Every
+    // quest-only foe found, gated or shared; with `apply` false, only
+    // found (nothing gated).
+    std::vector<QuestOnlyFoe> gate_spawns(WorldSpawns& spawns, const std::vector<HubSource>* sources = nullptr,
+                                          bool apply = true) const;
 
     // Events. Each advances whatever the journal's quests are waiting on.
     // `held(item)` counts the items of a def the character carries.

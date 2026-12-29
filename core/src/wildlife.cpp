@@ -818,6 +818,7 @@ void WorldPopulation::spawn_all() {
                                                            den_look != look_indices_.end() ? den_look->second : 0, den);
             lair_states_.back().structure = entity;
             lair_by_entity_[entity] = lair_states_.size() - 1;
+            if (lair.gate) server_.set_npc_gate(entity, lair.gate);  // (a quest-only foe's: admin report 348)
         }
 
         for (int i = 0; i < lair.count; ++i) {
@@ -846,6 +847,8 @@ void WorldPopulation::spawn_all() {
             mob.size = grow;
             mob.archetype = arch_idx;
             mob.lair = lair_states_.size() - 1;  // lairs of unknown types have no state
+            mob.gate = lair.gate;
+            if (mob.gate) server_.set_npc_gate(entity, mob.gate);
             mob.home = pos;
             mob.goal = pos;
             mob.wait_until = random_unit() * 4.0;
@@ -892,6 +895,10 @@ void WorldPopulation::spawn_all() {
             mob.entity = entity;
             mob.archetype = arch_idx;
             mob.camp = ci;
+            if (const auto g = camp.gates.find(camp.members[mi]); g != camp.gates.end()) {
+                mob.gate = g->second;  // a quest-only foe (admin report 348)
+                server_.set_npc_gate(entity, mob.gate);
+            }
             mob.home = pos;
             mob.patrol_goal = pos;
             mob.wait_until = random_unit() * 3.0;
@@ -1155,6 +1162,7 @@ void WorldPopulation::alert_pack(size_t first, uint32_t target) {
             const CreatureMob& m = creatures_[i];
             if (i == first || m.dormant || m.gone || m.dead_since >= 0 || m.returning || m.target != 0) continue;
             if (!same_lair && m.archetype != lead.archetype) continue;
+            if (!server_.gate_open(m.gate.get(), target)) continue;  // (not theirs: admin report 348)
             const CreatureArchetype& kind = spawns_.creatures[m.archetype];
             if (!kind.pack || kind.behavior == CreatureBehavior::passive) continue;
             const auto info = server_.npc_info(m.entity);
@@ -1304,7 +1312,15 @@ void WorldPopulation::update_creatures(double now) {
             }
         }
         // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.
-        if (const uint32_t taunter = server_.taunted_by(mob.entity); taunter != 0 && !mob.returning) mob.target = taunter;
+        if (const uint32_t taunter = server_.taunted_by(mob.entity);
+            taunter != 0 && !mob.returning && server_.gate_open(mob.gate.get(), taunter)) {
+            mob.target = taunter;
+        }
+        // A quest-only foe lets go of one no longer on its steps (admin report 348).
+        if (mob.target != 0 && !server_.gate_open(mob.gate.get(), mob.target)) {
+            mob.target = 0;
+            mob.chase_target = 0;
+        }
 
         // Crowd control (bug report 260: before, a creature read none of it,
         // and bit on through a stun or a flashbang). Dazed by a flashbang it
@@ -1365,6 +1381,7 @@ void WorldPopulation::update_creatures(double now) {
             const double scan = arch.behavior == CreatureBehavior::aggressive ? arch.aggro_radius : std::min(12.0, arch.aggro_radius);
             double best = scan;
             for (const PlayerPos& p : players) {
+                if (!server_.gate_open(mob.gate.get(), p.entity)) continue;  // (admin report 348)
                 const double d = horiz_dist(pos, p.pos);
                 // (A Beast Friend's: a creature up to their level leaves them be.)
                 if (p.beast_friend >= creature_level(mob)) continue;
@@ -1494,6 +1511,7 @@ void WorldPopulation::update_bandits(double now) {
         for (const size_t i : camp_states_[camp].mobs) {
             BanditMob& mate = bandits_[i];
             if (mate.entity == self || mate.dormant || mate.gone) continue;
+            if (!server_.gate_open(mate.gate.get(), attacker)) continue;  // (not theirs: admin report 348)
             if (const auto mi = server_.npc_info(mate.entity);
                 mi && mi->life == Life::alive && horiz_dist(mi->state.position, from) <= reach) {
                 mate.retaliating_until = now + retaliate_seconds;
@@ -1562,9 +1580,15 @@ void WorldPopulation::update_bandits(double now) {
             alert_camp(mob.camp, mob.entity, pos, info->last_attacker);
         }
         // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.
-        if (const uint32_t taunter = server_.taunted_by(mob.entity); taunter != 0 && !mob.returning) {
+        if (const uint32_t taunter = server_.taunted_by(mob.entity);
+            taunter != 0 && !mob.returning && server_.gate_open(mob.gate.get(), taunter)) {
             mob.target = taunter;
             mob.lost_target_at = 0;
+        }
+        // A quest-only foe lets go of one no longer on its steps (admin report 348).
+        if (mob.target != 0 && !server_.gate_open(mob.gate.get(), mob.target)) {
+            mob.target = 0;
+            mob.chase_target = 0;
         }
 
         if (mob.returning && !server_.npc_awake_at(pos)) {  // (as a creature's)
@@ -1601,6 +1625,7 @@ void WorldPopulation::update_bandits(double now) {
         if (mob.target == 0 && !blinded) {
             double best = arch.aggro_radius;
             for (const PlayerPos& p : players) {
+                if (!server_.gate_open(mob.gate.get(), p.entity)) continue;  // (admin report 348)
                 const double d = horiz_dist(pos, p.pos);
                 if (d < best && d < arch.aggro_radius * p.notice && d < p.notice_reach &&
                     !world_.raycast(pos + Vec3{0, 1.6, 0}, p.pos + Vec3{0, 1.2, 0})) {

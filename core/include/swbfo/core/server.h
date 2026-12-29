@@ -837,6 +837,15 @@ public:
     void raise_quest_event(const std::string& name, const std::vector<uint32_t>& players);
     void respawn_npc(uint32_t entity, Vec3 position, double yaw);
     void set_npc_hidden(uint32_t entity, bool hidden);
+    // A quest-only foe (QuestGate, QuestBook::gate_spawns; admin report 348):
+    // only players on one of its steps, and their group here, see it, hurt it
+    // and are hurt by it; to everyone else it isn't there. Its body, once
+    // it's down, is everyone's to see. Null: everyone's.
+    void set_npc_gate(uint32_t entity, std::shared_ptr<const QuestGate> gate);
+    // Whether `entity` may meet a foe behind `gate` (null: anyone): a player
+    // on one of its steps, or grouped with one here; a companion as its
+    // owner; anyone else (an escort's person, another NPC) always.
+    bool gate_open(const QuestGate* gate, uint32_t entity) const;
     void npc_melee(uint32_t attacker_entity, uint32_t victim_entity, double raw_damage, DamageType type);
     // NPC special attacks (npc_special.h; server_npc_specials.cpp). `raw`:
     // the attacker's plain hit, before the special's factor (its rank's).
@@ -1607,6 +1616,9 @@ private:
         std::vector<AmbushRun> ambushes;  // quest ambushes sprung on this player
         std::vector<EscortRun> escorts;   // quest escorts' people out for this player
         std::vector<uint32_t> hidden_npcs;  // quest people who turned on this player (AmbushRun::hidden_npc)
+        // The quest steps they and their group here are on (gate_open's), as of a tick.
+        mutable std::vector<std::pair<std::string, int>> gate_steps;
+        mutable uint32_t gate_steps_tick = UINT32_MAX;
         std::vector<std::string> offers;   // quest ids the last giver or terminal offered
         std::string offer_source;
         std::string offer_note;  // the last giver offered nothing: why
@@ -1966,6 +1978,7 @@ private:
         bool hidden = false;
         bool surrenders = false;  // NpcCombatSpec::surrenders
         bool invulnerable = false;  // an encounter's shielded boss (set_npc_invulnerable)
+        std::shared_ptr<const QuestGate> gate;  // a quest-only foe's (set_npc_gate)
         std::array<double, damage_type_count> taken{1, 1, 1, 1, 1, 1};  // NpcCombatSpec::taken
         double reflect = 0, reflect_until = 0;  // E3's buff: a share of harm sent back, till (perk_clock)
         double unhide_at = 0;                   // E3's cloak: seen again then (perk_clock; 0: not cloaked)

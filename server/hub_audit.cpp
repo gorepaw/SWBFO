@@ -206,7 +206,16 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
     book.set_planet(slug);
     core::WorldSpawns spawns = *hub.spawns;
     std::vector<std::string> grown = hub.spawns_grown;
+    // Its quest-only foes gated first, as the hub does (admin report 348):
+    // each step is fitted and checked with those it sees.
+    std::vector<core::QuestOnlyFoe> foes;
+    if (!hub.instance) foes = book.gate_spawns(spawns, &hub.sources);
     book.fit_spawns(spawns, &grown);
+    // Whether a quest-only foe's gate keeps it from a step (unseen on it).
+    const auto unseen = [](const std::shared_ptr<const core::QuestGate>& gate, const std::string& quest, size_t step) {
+        return gate && std::find(gate->steps.begin(), gate->steps.end(), std::make_pair(quest, int(step))) ==
+                           gate->steps.end();
+    };
     for (const std::string& g : grown) {
         const size_t arrow = g.rfind("-> ");
         const int now = arrow == std::string::npos ? 0 : std::atoi(g.c_str() + arrow + 3);
@@ -226,18 +235,25 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
         core::Vec3 at;
         double radius;
         std::vector<core::KillTags> members;
+        std::vector<std::shared_ptr<const core::QuestGate>> gates;  // each member's (a quest-only foe's)
     };
     std::vector<Site> sites;
     for (const core::LairSpawn& lair : spawns.lairs) {
         if (const auto tags = tags_of(lair.type_id)) {
+            const size_t n = size_t(std::max(0, lair.count));
             sites.push_back({"lair of " + lair.type_id, lair.position, lair.radius,
-                             std::vector<core::KillTags>(size_t(std::max(0, lair.count)), *tags)});
+                             std::vector<core::KillTags>(n, *tags),
+                             std::vector<std::shared_ptr<const core::QuestGate>>(n, lair.gate)});
         }
     }
     for (const core::CampSpawn& camp : spawns.camps) {
-        Site site{"camp " + camp.name, camp.position, camp.radius, {}};
+        Site site{"camp " + camp.name, camp.position, camp.radius, {}, {}};
         for (const std::string& m : camp.members) {
-            if (const auto tags = tags_of(m)) site.members.push_back(*tags);
+            if (const auto tags = tags_of(m)) {
+                site.members.push_back(*tags);
+                const auto g = camp.gates.find(m);
+                site.gates.push_back(g != camp.gates.end() ? g->second : nullptr);
+            }
         }
         sites.push_back(std::move(site));
     }
@@ -272,8 +288,11 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
             const int need = core::QuestBook::clear_need(def, s, &spawns);
             if (need <= 0) continue;
             const auto matching = [&](const Site& site) {
-                return int(std::count_if(site.members.begin(), site.members.end(),
-                                         [&](const core::KillTags& t) { return core::target_matches(prey, t); }));
+                int n = 0;
+                for (size_t m = 0; m < site.members.size(); ++m) {
+                    n += core::target_matches(prey, site.members[m]) && !unseen(site.gates[m], def.id, s) ? 1 : 0;
+                }
+                return n;
             };
             if (step.where && step.kind != core::QuestStepKind::use) {
                 int there = 0;
@@ -363,7 +382,7 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
                 for (const core::LairSpawn& lair : spawns.lairs) {
                     const auto tags = tags_of(lair.type_id);
                     const double r = reach(lair.type_id);
-                    if (tags && r >= 0 && core::target_matches(prey, *tags) &&
+                    if (tags && r >= 0 && core::target_matches(prey, *tags) && !unseen(lair.gate, def.id, s) &&
                         std::hypot(lair.position.x - go.where->x, lair.position.z - go.where->z) <=
                             go.radius + lair.radius + r) {
                         guard = "lair of " + lair.type_id;
@@ -376,6 +395,9 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
                     double r = -1;
                     for (const std::string& m : camp.members) {
                         const auto tags = tags_of(m);
+                        const auto g = camp.gates.find(m);
+                        // (A quest-only foe unseen on the go step doesn't guard it.)
+                        if (g != camp.gates.end() && unseen(g->second, def.id, s)) continue;
                         if (tags && core::target_matches(prey, *tags)) r = std::max(r, reach(m));
                     }
                     if (r >= 0 && std::hypot(camp.position.x - go.where->x, camp.position.z - go.where->z) <=
@@ -391,6 +413,40 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
                 }
             }
         }
+    }
+    // Quest-only foes (admin report 348, QuestBook::gate_spawns): a boss or
+    // story foe a quest names, placed for it. GATED: only players on its
+    // steps, and their group, see and fight it. SHARED: left for everyone,
+    // on purpose (a dungeon's; a gang's own in a camp mission terminals send
+    // players to). HOSTILE (a problem): a boss a quest names, left for
+    // everyone outside a dungeon, who goes for players near it before they
+    // have the step (one a repeatable quest names, say).
+    if (!hub.instance) {
+        int hostile = 0, bosses = 0, gates = 0, shared = 0, left = 0;
+        for (const core::QuestOnlyFoe& f : foes) {
+            hostile += f.hostile ? 1 : 0;
+            bosses += f.hostile && f.boss ? 1 : 0;
+            std::string steps;
+            for (const auto& [quest, step] : f.steps) {
+                steps += std::format("{}{} step {}", steps.empty() ? "" : ", ", quest, step + 1);
+            }
+            const std::string what =
+                std::format("{} ({}, {} placed{}): {}", f.type_id, f.name, f.placed, f.hostile ? ", hostile" : "", steps);
+            if (f.shared.empty()) {
+                ++gates;
+                std::cout << std::format("  GATED  {}\n", what);
+            } else if (f.hostile && f.boss && f.shared != "dungeon") {
+                ++problems;
+                ++left;
+                std::cout << std::format("  HOSTILE {}: there for everyone ({})\n", what, f.shared);
+            } else {
+                ++shared;
+                std::cout << std::format("  SHARED {} ({})\n", what, f.shared);
+            }
+        }
+        std::cout << std::format("  quest-only foes: {} ({} hostile, {} of them bosses), {} gated, {} shared, {} bosses "
+                                 "hostile before their step\n",
+                                 foes.size(), hostile, bosses, gates, shared, left);
     }
     return problems;
 }

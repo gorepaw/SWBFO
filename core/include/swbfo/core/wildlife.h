@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -132,6 +133,8 @@ struct LairSpawn {
     // Den = no: no den to destroy, its creatures always come back (a
     // dungeon's: the Bio-Lab's escaped creatures, docs/DUNGEONS.md, D2).
     bool den = true;
+    // A quest-only foe's (QuestBook::gate_spawns): only players on its steps, and their group, see it.
+    std::shared_ptr<const QuestGate> gate;
 };
 
 struct BanditArchetype {
@@ -171,6 +174,9 @@ struct CampSpawn {
     // Height (game y): its members stand on the floor at or below it, not on
     // the terrain (a bunker's rooms under the ground).
     std::optional<double> height;
+    // Its quest-only foes' (QuestBook::gate_spawns), by member type id: only
+    // players on their steps, and their group, see them.
+    std::map<std::string, std::shared_ptr<const QuestGate>> gates;
 };
 
 struct WorldSpawns {
@@ -430,6 +436,7 @@ private:
         uint32_t chase_target = 0;
         double chase_closest = 0;
         double engaged_at = 0;
+        std::shared_ptr<const QuestGate> gate;  // a quest-only foe's (LairSpawn::gate)
     };
 
     struct LairState {
@@ -477,6 +484,7 @@ private:
         uint32_t chase_target = 0;  // (as a creature's: chase_give_up_seconds)
         double chase_closest = 0;
         double engaged_at = 0;
+        std::shared_ptr<const QuestGate> gate;  // a quest-only foe's (CampSpawn::gates)
     };
 
     struct CampState {

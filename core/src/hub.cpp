@@ -1411,6 +1411,10 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         config_.quests.set_standing_names(std::move(names));
     }
     if (config_.spawns && !config_.planet.empty()) {
+        // Its quest-only foes, seen by those on their steps (admin report
+        // 348), first: each step is fitted with those it sees. An instance's
+        // are everyone's aboard: its group came for them.
+        if (!config_.instance) config_.quests.gate_spawns(*config_.spawns, &config_.sources);
         config_.quests.fit_spawns(*config_.spawns);
     }
     if (config_.spawns) {

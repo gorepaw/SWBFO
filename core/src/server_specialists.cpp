@@ -200,6 +200,7 @@ bool GameServer::is_enemy(const Client& a, uint32_t entity) const {
     }
     if (const Npc* n = find_npc(entity)) {
         if (n->hidden || n->life != Life::alive || n->actor_kind < 2) return false;
+        if (n->gate && !gate_open(n->gate.get(), a.entity)) return false;  // (not theirs: admin report 348)
         for (const ActiveCompanion& comp : companions_) {
             if (comp.entity == entity) return comp.owner != a.entity && is_enemy(a, comp.owner);
         }
