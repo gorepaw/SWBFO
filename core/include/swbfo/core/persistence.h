@@ -394,4 +394,12 @@ bool ensure_standard_ammo_grant(CharacterStore& store, PersistentId char_id);
 // "You've been issued 2,000 Standard Tibanna Cells: ...".
 std::string standard_ammo_grant_notice();
 
+// An ammo stack holds max_ammo_for its class (9,999 standard, 99 heavy). One
+// saved bigger (grown under the old "+10% ammunition carried" bonuses before
+// ed8f0295, 2026-12-27: 10,998 with Corellian Munitions; the owner, 2026-12-28,
+// report 343) is cut to that on join, the rest new stacks of the same item
+// and grade, none bigger, so no round is lost; loadouts keep the first (now
+// full) stack. Returns how many stacks it split.
+int split_oversized_ammo_stacks(CharacterStore& store, PersistentId char_id, const ItemCatalog& catalog);
+
 } // namespace swbfo::core

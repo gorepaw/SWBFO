@@ -412,25 +412,38 @@ ItemInstance GameServer::grant_stacked_item(Client& client, const ItemDef& def, 
             if (def.ammo_class == AmmoClass::standard) client.synced_std_ammo = qty;
             else if (def.ammo_class == AmmoClass::heavy) client.synced_hvy_ammo = qty;
         };
+        // Onto the stacks held as far as each holds, the rest new stacks of
+        // at most `cap` (the owner, 2026-12-28, report 343: rounds over a
+        // full stack were lost before, never a second stack). The first
+        // stack that took any is returned.
+        int left = add_qty;
+        std::optional<ItemInstance> first;
         for (ItemInstance& inst : client.items) {
+            if (left <= 0) break;
             if (inst.def_id == def.id && inst.quantity < cap) {
-                const int next_qty = std::min(cap, inst.quantity + add_qty);
-                inst.quantity = next_qty;
-                store_->update_item_quantity(inst.id, next_qty);
+                const int added = std::min(left, cap - inst.quantity);
+                inst.quantity += added;
+                left -= added;
+                store_->update_item_quantity(inst.id, inst.quantity);
                 rebuild_client_loadouts(client);
-                refill_in_hand(inst, next_qty);
-                return inst;
+                refill_in_hand(inst, inst.quantity);
+                if (!first) first = inst;
             }
         }
-        ItemInstance created = store_->grant_item({0, client.character, def.id, grade, "", "{}", std::min(cap, add_qty)});
-        client.items.push_back(created);
-        // Plain standard rounds bought, crafted or given after the last ran
-        // out (bug report 189): into every loadout's empty Std Ammo slot, so
-        // its guns fire again without a trip to the Gear screen.
-        if (def.id == standard_ammo_item && equip_standard_ammo(client, created.id)) {
-            refill_in_hand(created, created.quantity);
+        while (left > 0) {
+            const int qty = std::min(cap, left);
+            left -= qty;
+            ItemInstance created = store_->grant_item({0, client.character, def.id, grade, "", "{}", qty});
+            client.items.push_back(created);
+            // Plain standard rounds bought, crafted or given after the last ran
+            // out (bug report 189): into every loadout's empty Std Ammo slot, so
+            // its guns fire again without a trip to the Gear screen.
+            if (def.id == standard_ammo_item && equip_standard_ammo(client, created.id)) {
+                refill_in_hand(created, created.quantity);
+            }
+            if (!first) first = created;
         }
-        return created;
+        return first.value_or(ItemInstance{});
     }
     ItemInstance created = store_->grant_item({0, client.character, def.id, grade, "", "{}", 1});
     client.items.push_back(created);
@@ -607,12 +620,14 @@ void GameServer::sync_client_ammo(Client& client, bool flush_now) {
             rebuild_client_loadouts(client);
             // Special cells run dry with plain ones carried: the plain ones
             // go in the emptied Std Ammo slot (bug report 189).
-            if (rem_std == 0) {
-                if (equip_plain_standard_ammo(client)) {
-                    notify(client.entity, "Out of special ammo: standard rounds equipped");
-                } else {
-                    notify(client.entity, "Out of standard ammo: firing on backup power (80% damage)");
-                }
+            // (None carried: backup power, which the client says once, on the
+            // first shot fired on it: report 342. Said here too, it doubled.)
+            // (A plain stack run dry with another held, as rounds past a full
+            // stack now make, report 343: that one, said as such.)
+            if (rem_std == 0 && equip_plain_standard_ammo(client)) {
+                notify(client.entity, in_hand.standard_ammo_plain
+                                          ? "Stack of Standard Tibanna Cells used up: the next one equipped"
+                                          : "Out of special ammo: standard rounds equipped");
             }
             reset_loadout(client.state, loadout_of(client), client.stats);
         }
@@ -2417,6 +2432,10 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             if (ensure_standard_ammo_grant(*store_, joined.character)) {
                 say(std::format("{} was given {} standard rounds (bug report 189)", name, starting_standard_ammo));
                 ammo_granted = true;
+            }
+            // No stack over its 9,999 (report 343): an old bigger one split.
+            if (const int split = split_oversized_ammo_stacks(*store_, joined.character, *config_.catalog)) {
+                say(std::format("{}: {} oversized ammo stack{} split (report 343)", name, split, split == 1 ? "" : "s"));
             }
             if (auto refreshed = store_->find(joined.character)) {
                 joined.credits = refreshed->credits;

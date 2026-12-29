@@ -1,6 +1,8 @@
 # Standard ammo is counted again (bug report 189). Checks the HUD's ammo
 # readout (BattleUI.ammo_readout: the count up to 9,999, the infinity sign over
-# it, "" meaning the sign), the empty-trigger rule (GameSession._out_of_ammo),
+# it, "" meaning the sign, and the sign on backup power: report 342), the
+# empty-trigger rule (GameSession._out_of_ammo: no click for standard guns),
+# the backup-power notice once (GameSession.next_backup_notice),
 # the Swap Ammo key (Settings.ACTIONS: swap_ammo on U, no other action on U,
 # not F12 or End) and the swap order (GameSession.next_standard_ammo: plain
 # cells first, then the special cells by name, one stack per kind, back round).
@@ -20,6 +22,7 @@ func _initialize() -> void:
 	var heat := {"projectile": "bolt", "rounds_per_clip": 0, "ammo_class": "standard"}
 	var clip := {"projectile": "bolt", "rounds_per_clip": 30, "ammo_class": "standard"}
 	var blade := {"projectile": "melee"}
+	var heavy := {"projectile": "bolt", "rounds_per_clip": 1, "ammo_class": "heavy"}
 
 	# The readout: a count up to 9,999 (a stack's most), the sign over it
 	# (the owner, 2026-12-27: a 2,000-round stack showed as unlimited).
@@ -31,8 +34,22 @@ func _initialize() -> void:
 		return _fail("a full 9999-round stack should read 9999")
 	if BattleUI.ammo_readout(heat, 0, 10000) != "":
 		return _fail("over 9999 rounds should show the infinity sign")
-	if BattleUI.ammo_readout(heat, 0, 0) != "0":
-		return _fail("an empty heat gun should read 0")
+	# Run dry, a standard gun fires on backup power: the infinity sign, not 0
+	# (the owner, 2026-12-28, report 342). A heavy one has no backup: 0.
+	if BattleUI.ammo_readout(heat, 0, 0) != "":
+		return _fail("a standard heat gun run dry is on backup power: the infinity sign")
+	if BattleUI.ammo_readout(clip, 0, 0) != "":
+		return _fail("a standard clip gun run dry is on backup power: the infinity sign")
+	if BattleUI.ammo_readout(clip, 5, 0) != "5/0":
+		return _fail("a standard clip gun with rounds in its clip still reads them")
+	if BattleUI.ammo_readout(heavy, 0, 0) != "0/0":
+		return _fail("a heavy launcher run dry should read 0/0, got " + BattleUI.ammo_readout(heavy, 0, 0))
+	if not BattleUI.on_backup_power(heat, 0, 0) or not BattleUI.on_backup_power(clip, 0, 0):
+		return _fail("a standard gun run dry is on backup power")
+	if BattleUI.on_backup_power(heat, 0, -1) or BattleUI.on_backup_power(heat, 0, 3) \
+			or BattleUI.on_backup_power(clip, 4, 0) or BattleUI.on_backup_power(heavy, 0, 0) \
+			or BattleUI.on_backup_power(blade, 0, 0) or BattleUI.on_backup_power({}, 0, 0):
+		return _fail("only a counted standard gun with nothing left is on backup power")
 	if BattleUI.ammo_readout(heat, 0, -1) != "":
 		return _fail("an uncounted gun should show the infinity sign")
 	if BattleUI.ammo_readout(clip, 30, 170) != "30/170":
@@ -46,17 +63,50 @@ func _initialize() -> void:
 	if BattleUI.ammo_readout(blade, 0, 0) != "":
 		return _fail("a blade has no count")
 
-	# The empty trigger.
-	if not GameSession._out_of_ammo(heat, 0, 0):
-		return _fail("a counted heat gun with 0 rounds is out")
+	# The empty trigger (its click): never a standard gun, which fires on
+	# backup power (report 342); a heavy one still clicks run dry.
+	if GameSession._out_of_ammo(heat, 0, 0) or GameSession._out_of_ammo(clip, 0, 0):
+		return _fail("a standard gun run dry fires on backup power: no empty click")
 	if GameSession._out_of_ammo(heat, 0, 5) or GameSession._out_of_ammo(heat, 0, -1):
 		return _fail("a heat gun with rounds, or uncounted, isn't out")
 	if GameSession._out_of_ammo({"projectile": "bolt", "rounds_per_clip": 0}, 0, 0):
 		return _fail("a Battlefront gun on heat (no ammo class) is never out")
-	if not GameSession._out_of_ammo(clip, 0, 0) or GameSession._out_of_ammo(clip, 3, 0):
-		return _fail("a clip gun is out only with its clip and spare empty")
+	var heavy_heat := {"projectile": "bolt", "rounds_per_clip": 0, "ammo_class": "heavy"}
+	if not GameSession._out_of_ammo(heavy, 0, 0) or not GameSession._out_of_ammo(heavy_heat, 0, 0):
+		return _fail("a heavy weapon run dry is out (clicks)")
+	if GameSession._out_of_ammo(heavy, 1, 0):
+		return _fail("a heavy weapon with a round loaded isn't out")
 	if GameSession._out_of_ammo(blade, 0, 0):
 		return _fail("a blade is never out")
+
+	# The backup-power notice: once, on the first shot on backup power, not
+	# every trigger pull (report 342: shown twice in a row); due again only
+	# after the gun has had rounds.
+	var st := GameSession.next_backup_notice(false, heat, 0, 0, false)
+	if bool(st["show"]) or bool(st["shown"]):
+		return _fail("on backup power without firing, nothing is said yet")
+	st = GameSession.next_backup_notice(false, heat, 0, 0, true)
+	if not bool(st["show"]) or not bool(st["shown"]):
+		return _fail("the first shot on backup power should say so")
+	for i in 5:
+		st = GameSession.next_backup_notice(bool(st["shown"]), heat, 0, 0, true)
+		if bool(st["show"]):
+			return _fail("further shots on backup power shouldn't say it again")
+	st = GameSession.next_backup_notice(bool(st["shown"]), clip, 0, 0, true)
+	if bool(st["show"]):
+		return _fail("switching to another standard gun on backup power shouldn't say it again")
+	st = GameSession.next_backup_notice(bool(st["shown"]), heavy, 0, 0, true)
+	if bool(st["show"]) or not bool(st["shown"]):
+		return _fail("a heavy gun leaves the notice as it was")
+	st = GameSession.next_backup_notice(bool(st["shown"]), heat, 0, -1, true)
+	if bool(st["show"]) or not bool(st["shown"]):
+		return _fail("an uncounted gun leaves the notice as it was")
+	st = GameSession.next_backup_notice(bool(st["shown"]), heat, 0, 50, false)
+	if bool(st["show"]) or bool(st["shown"]):
+		return _fail("restocked rounds make the notice due again")
+	st = GameSession.next_backup_notice(bool(st["shown"]), heat, 0, 0, true)
+	if not bool(st["show"]):
+		return _fail("run dry again, the first shot on backup power says so again")
 
 	# The key: U, shown in the controls menu, nothing else on it.
 	var found := false

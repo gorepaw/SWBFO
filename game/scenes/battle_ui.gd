@@ -2123,15 +2123,28 @@ static func _locked_marker(camera: Camera3D, at: Vector3, radius: float, view: V
 # infinity icon (a blade; a gun on heat with unlimited rounds; or more than
 # AMMO_INFINITE_OVER left, clip and spare together), else the count: a gun on
 # heat its rounds left ("412", "0"), one with clips its clip and its spare
-# ("30/170"), or its clip alone with unlimited spare.
+# ("30/170"), or its clip alone with unlimited spare. A standard gun run
+# dry is on backup power (on_backup_power): the infinity icon, not 0 (the
+# owner, 2026-12-28, report 342).
 static func ammo_readout(weapon: Dictionary, rounds: int, reserve: int) -> String:
-	if str(weapon.get("projectile", "")) == "melee":
+	if str(weapon.get("projectile", "")) == "melee" or on_backup_power(weapon, rounds, reserve):
 		return ""
 	if int(weapon.get("rounds_per_clip", 0)) > 0:
 		if reserve < 0:
 			return str(rounds)
 		return "" if rounds + reserve > AMMO_INFINITE_OVER else "%d/%d" % [rounds, reserve]
 	return "" if reserve < 0 or reserve > AMMO_INFINITE_OVER else str(reserve)
+
+
+# Whether a held gun fires on backup power (core: step_weapons'
+# has_backup_power, 80% damage, no rounds spent): a counted standard gun
+# (reserve 0, not -1) with its clip and spare, or its rounds on heat, all gone.
+# Heavy weapons have no backup: theirs still reads 0 and clicks empty.
+static func on_backup_power(weapon: Dictionary, rounds: int, reserve: int) -> bool:
+	if weapon.is_empty() or str(weapon.get("projectile", "")) == "melee" \
+			or str(weapon.get("ammo_class", "none")) != "standard" or reserve != 0:
+		return false
+	return int(weapon.get("rounds_per_clip", 0)) <= 0 or rounds <= 0
 
 
 # A vehicle weapon's bar with no clip: its heat, or, with no heat and a

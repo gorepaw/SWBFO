@@ -356,14 +356,20 @@ static func ammo_stack_text(def: Dictionary, quantity: int) -> String:
 # Where a counted ammo's rounds go (Eyvarr Kresh, 2026-12-27: "went into a
 # battle with loads on ammo ... and now i have none"): every standard ammo and
 # an effect heavy one is spent from the stack, out in the world and in queued
-# and city battles alike (a battle's results line says how many are left);
-# a queued battle run dry gives free rounds that stay in it. Plain heavy
+# and city battles alike (a battle's results line says how many are left).
+# Run dry, standard guns fire on backup power at 80% damage, and ammo droids
+# give plain cells, +50 a visit up to 200 held (0ac6777e retired the queued
+# battle's 99 free rounds: the owner, 2026-12-28, report 343). Plain heavy
 # warheads aren't counted: nothing to say. (core::is_counted_ammo)
 static func ammo_use_lines(def: Dictionary) -> Array:
 	var ac := str(def.get("ammo_class", ""))
 	if ac == "standard":
-		return [{"text": "Your standard guns fire from this stack, in the world and in battles", "color": Bf2Screen.DIM},
-				{"text": "Run dry in a queued battle: 99 free rounds, for that battle only", "color": Bf2Screen.DIM}]
+		var lines := [{"text": "Your standard guns fire from this stack, in the world and in battles",
+						"color": Bf2Screen.DIM},
+				{"text": "Run dry: they fire on backup power, at 80% damage", "color": Bf2Screen.DIM}]
+		if bool(def.get("generic_ammo", false)):
+			lines.append({"text": "Ammo droids: +50 a visit, up to 200 held", "color": Bf2Screen.DIM})
+		return lines
 	if ac == "heavy" and not bool(def.get("generic_ammo", false)):
 		return [{"text": "Your heavy weapons fire from this stack, in the world and in battles", "color": Bf2Screen.DIM}]
 	return []

@@ -222,10 +222,10 @@ var _prev_reserve := -1
 var _prev_grenades := -1
 var _empty_click_cd := 0.0
 const EMPTY_CLICK_MIN := 0.15  # s: an empty trigger clicks at the gun's refire, never faster than this
-# Bug report 189: out of standard rounds, the trigger says why (and what to
-# do) at most this often, s.
-const NO_AMMO_NOTICE_EVERY := 4.0
-var _no_ammo_notice_at := -100.0
+# Out of standard rounds, the first shot on backup power says so (and how to
+# restock) once, till the gun has rounds again (the owner, 2026-12-28, report
+# 342: it was every few seconds, twice in a row): next_backup_notice.
+var _backup_notice_shown := false
 var _hurt_vo_cd := {}
 var _prev_pickups := {}
 var _fire_lockout := 0.0
@@ -1790,23 +1790,40 @@ static func next_standard_ammo(current: int, inventory: Array, defs: Dictionary)
 	return 0 if next_id == current else next_id
 
 
-# Whether the gun in hand is out of rounds (bug report 189): a clip gun's
-# clip and spare empty, or a counted gun on heat (its spare rounds tracked,
-# reserve 0). Unlimited (reserve -1), blades and Battlefront's own guns on
-# heat (no ammo class: their reserve is 0 with nothing counted) never are.
+# Whether the gun in hand is out of rounds and can't fire (bug report 189):
+# a clip gun's clip and spare empty, or a counted gun on heat (its spare
+# rounds tracked, reserve 0). Unlimited (reserve -1), blades, Battlefront's
+# own guns on heat (no ammo class: their reserve is 0 with nothing counted)
+# and standard guns (backup power, 80% damage: BattleUI.on_backup_power, the
+# owner, 2026-12-28, report 342) never are: no empty click for those.
 static func _out_of_ammo(weapon: Dictionary, rounds: int, reserve: int) -> bool:
-	if weapon.is_empty() or str(weapon.get("projectile", "")) == "melee":
+	if weapon.is_empty() or str(weapon.get("projectile", "")) == "melee" \
+			or str(weapon.get("ammo_class", "none")) == "standard":
 		return false
 	if int(weapon.get("rounds_per_clip", 0)) > 0:
 		return rounds <= 0 and reserve == 0
 	return reserve == 0 and str(weapon.get("ammo_class", "none")) != "none"
 
 
-# What an empty trigger says (bug report 189): where standard rounds come
-# from, and the Swap Ammo key if there's special ammo to swap to.
-func _no_ammo_notice() -> String:
-	var text := "Out of standard ammo: put Standard Tibanna Cells in your Std Ammo slot (gear vendors, the " + \
-			"Bazaar's General Store, or craft them as a Weaponsmith)."
+# The backup-power notice (report 342): {"show": say it now, "shown": the
+# state after}. Shown on the first shot fired on backup power (`firing`) and
+# not again till a standard gun has rounds (then it's due again the next time
+# they run out). Other guns (heavy, uncounted, blades) leave it as it was.
+static func next_backup_notice(shown: bool, weapon: Dictionary, rounds: int, reserve: int, firing: bool) -> Dictionary:
+	if BattleUI.on_backup_power(weapon, rounds, reserve):
+		return {"show": firing and not shown, "shown": shown or firing}
+	if str(weapon.get("ammo_class", "")) == "standard" and str(weapon.get("projectile", "")) != "melee" \
+			and reserve >= 0 and (reserve > 0 or rounds > 0):
+		return {"show": false, "shown": false}
+	return {"show": false, "shown": shown}
+
+
+# What the first shot on backup power says (report 342): the 80%, where
+# standard rounds come from, and the Swap Ammo key if there's special ammo to
+# swap to.
+func _backup_power_notice() -> String:
+	var text := "Out of Standard Tibanna Cells: your standard guns fire on backup power (80% damage). Restock " + \
+			"from gear vendors, the Bazaar's General Store, Weaponsmiths or ammo droids (into your Std Ammo slot)."
 	var active_idx := int(_client.get_player_status().get("active_loadout", 0))
 	var current := 0
 	for lo: Dictionary in _client.get_character_loadouts():
@@ -4817,12 +4834,15 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 			_audio.play_2d(str(weapon.get("fire_empty_sound", "com_weap_inf_ammo_empty")))
 			# (At the gun's refire, as Battlefront clicks a held trigger; bug report 227.)
 			_empty_click_cd = maxf(float(weapon.get("shot_delay", 0.28)), EMPTY_CLICK_MIN)
-			# Out of standard rounds (bug report 189): what to do about it, now
-			# and then while the trigger's pulled.
-			if str(weapon.get("ammo_class", "")) == "standard" and int(own.get("vehicle", -1)) < 0 \
-					and _elapsed - _no_ammo_notice_at >= NO_AMMO_NOTICE_EVERY:
-				_no_ammo_notice_at = _elapsed
-				_local_notice(_no_ammo_notice())
+		# Out of standard rounds: the first shot on backup power says so, once
+		# (report 342; on foot only: a vehicle's guns are its own).
+		if int(own.get("vehicle", -1)) < 0:
+			var firing := _mouse_captured and Input.is_action_pressed("fire") and _fire_lockout <= 0.0 \
+					and not _wait_fire_release and not _battle_ui.aiming_at_peaceful()
+			var backup := next_backup_notice(_backup_notice_shown, weapon, rounds, reserve, firing)
+			_backup_notice_shown = bool(backup["shown"])
+			if bool(backup["show"]):
+				_local_notice(_backup_power_notice())
 		var own_pos: Vector3 = own["position"]
 		if _prev_health >= 0.0 and health > _prev_health + 1.0:
 			for node: Node3D in get_tree().get_nodes_in_group(Bf2Map.POWERUPS):

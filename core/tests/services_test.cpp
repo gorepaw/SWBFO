@@ -1935,6 +1935,107 @@ void test_standard_ammo() {
     }
 }
 
+// The owner, 2026-12-28, report 343: "this second stack of tibanna cells went
+// over the 9999 limit" (10,998, grown under Corellian Munitions' old +10%
+// carried). On joining, a stack over its cap is split (no round lost, the
+// loadout keeps the first), and rounds added past a full stack start a new
+// one instead of being lost: Stacker's 9,951 + 10,998 come in as 9,951,
+// 9,999 and 999, and 100 bought fill the 9,951 (48) and the 999 (52); Topper's
+// one 9,951 stack takes 48 of 100 bought, the other 52 a new stack.
+void test_ammo_stack_cap() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const auto rifle_for = [&](PersistentId id) {
+        return store.grant_item({0, id, "wp_rifle_e11", ItemGrade::standard, "", "{}"});
+    };
+    const auto stacker = store.create_character({0, "Stacker", {0, 0, 0}, 0, "human", "male"});
+    const auto s_rifle = rifle_for(stacker.id);
+    const auto s_a = store.grant_item({0, stacker.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", 9951});
+    const auto s_b = store.grant_item({0, stacker.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", 10998});
+    store.set_extra(stacker.id, standard_ammo_grant_key, "1");
+    CharacterLoadout sl{.slot_index = 0, .name = "S", .primary_id = s_rifle.id};
+    sl.gear_ids["ammo_standard"] = s_a.id;
+    store.save_loadout(stacker.id, sl);
+    const auto topper = store.create_character({0, "Topper", {0, 0, 0}, 0, "human", "male"});
+    const auto t_rifle = rifle_for(topper.id);
+    const auto t_a = store.grant_item({0, topper.id, std::string(standard_ammo_item), ItemGrade::standard, "", "{}", 9951});
+    store.set_extra(topper.id, standard_ammo_grant_key, "1");
+    CharacterLoadout tl{.slot_index = 0, .name = "T", .primary_id = t_rifle.id};
+    tl.gear_ids["ammo_standard"] = t_a.id;
+    store.save_loadout(topper.id, tl);
+
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    GameServer server{server_link, world, config, &store};
+    server.set_vendors({{"Gear Vendor", "gear_vendor", {0, 0, 0}, 6, ""}});
+    net::LoopbackLink s_link{hub, {2, 1}}, t_link{hub, {3, 1}};
+    GameClient s{s_link, world, ClientConfig{.server = server_at, .name = "Stacker"}};
+    GameClient t{t_link, world, ClientConfig{.server = server_at, .name = "Topper"}};
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            s.update(now);
+            t.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(s.status() == GameClient::Status::connected && t.status() == GameClient::Status::connected);
+    const auto stacks_of = [&](PersistentId id) {
+        std::map<uint64_t, int> out;
+        for (const ItemInstance& i : store.list_items(id)) {
+            if (i.def_id == standard_ammo_item) out[i.id] = i.quantity;
+        }
+        return out;
+    };
+    const auto total = [](const std::map<uint64_t, int>& m) {
+        int n = 0;
+        for (const auto& [id, q] : m) n += q;
+        return n;
+    };
+    const auto none_over = [](const std::map<uint64_t, int>& m) {
+        return std::all_of(m.begin(), m.end(), [](const auto& kv) { return kv.second >= 1 && kv.second <= max_standard_ammo; });
+    };
+    // Joined: the 10,998 split into 9,999 and 999; the loadout keeps its own.
+    auto st = stacks_of(stacker.id);
+    CHECK(st.size() == 3 && total(st) == 9951 + 10998 && none_over(st));
+    CHECK(st[s_a.id] == 9951 && st[s_b.id] == max_standard_ammo);
+    CHECK(!s.char_loadouts().empty() && s.char_loadouts()[0].gear_ids.at("ammo_standard") == s_a.id);
+    CHECK(!s.custom_loadouts().empty() && s.custom_loadouts()[0].unified_standard_ammo == 9951);
+    // Bought: 100 onto the stacks with room, none lost, none over.
+    server.award_credits(s.entity_id(), 1000);
+    server.award_credits(t.entity_id(), 1000);
+    run(0.3);
+    s.buy_item(std::string(standard_ammo_item), false);
+    t.buy_item(std::string(standard_ammo_item), false);
+    run(0.5);
+    st = stacks_of(stacker.id);
+    CHECK(st.size() == 3 && total(st) == 9951 + 10998 + 100 && none_over(st));
+    CHECK(st[s_a.id] == max_standard_ammo && st[s_b.id] == max_standard_ammo);
+    auto tt = stacks_of(topper.id);
+    CHECK(tt.size() == 2 && total(tt) == 9951 + 100 && none_over(tt));
+    CHECK(tt[t_a.id] == max_standard_ammo);
+    for (const auto& [id, q] : tt) {
+        if (id != t_a.id) CHECK(q == 52);
+    }
+    // The client sees the same (the Gear screen's "N / 9999 rounds").
+    CHECK(std::all_of(t.items().begin(), t.items().end(), [](const ItemInstance& i) {
+        return i.def_id != standard_ammo_item || i.quantity <= max_standard_ammo;
+    }));
+    s.disconnect();
+    t.disconnect();
+    run(0.2);
+}
+
 // Eyvarr Kresh, 2026-12-27 (follow-up): a battle's ammo goes back to the
 // stacks it was fought with. A character with loadout A on one stack (300)
 // and B on another (200), A the active one: in the battle they fight with A,
@@ -2236,6 +2337,7 @@ int main() {
     test_beacon_not_destroyable();
     test_standard_ammo();
     test_battle_ammo_by_stack();
+    test_ammo_stack_cap();
     test_fall_rescue();
     test_npc_fall_rescue();
     test_fall_damage_curve();

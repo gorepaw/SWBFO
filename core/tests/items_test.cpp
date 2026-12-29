@@ -739,6 +739,41 @@ int main() {
     // carrying more, is carried as it is up to max_old_ammo_stack: never
     // cut back.)
     CHECK(std_lo.unified_standard_ammo == int(max_standard_ammo * max_old_ammo_stack));
+    // ...but on join such a stack is split (the owner, 2026-12-28, report 343:
+    // "10998 / 9999 rounds", grown under Corellian Munitions' old +10%): cut
+    // to the cap, the rest new stacks of at most the cap, no round lost; the
+    // loadout keeps the first. A stack at or under its cap is left alone.
+    {
+        const auto vet = store.create_character({0, "Overstacked", {0, 0, 0}, 0, "human", "male"});
+        const ItemInstance big = store.grant_item({0, vet.id, "a_std", ItemGrade::standard, "", "{}", 10998});
+        const ItemInstance huge = store.grant_item({0, vet.id, "a_burn", ItemGrade::fine, "", "{}", 25000});
+        const ItemInstance hvy = store.grant_item({0, vet.id, "a_hvy", ItemGrade::standard, "", "{}", 150});
+        const ItemInstance full = store.grant_item({0, vet.id, "a_std", ItemGrade::standard, "", "{}", 9999});
+        const ItemInstance rifle = store.grant_item({0, vet.id, "r1", ItemGrade::standard, "", "{}"});
+        CharacterLoadout lo{.slot_index = 0, .name = "Vet", .primary_id = rifle.id};
+        lo.gear_ids["ammo_standard"] = big.id;
+        store.save_loadout(vet.id, lo);
+        CHECK(split_oversized_ammo_stacks(store, vet.id, ammo_cat) == 3);
+        std::map<std::string, int> rounds;
+        std::map<std::string, int> stacks;
+        for (const ItemInstance& i : store.list_items(vet.id)) {
+            if (i.def_id.starts_with("a_")) {
+                rounds[i.def_id] += i.quantity;
+                ++stacks[i.def_id];
+                CHECK(i.quantity >= 1 && i.quantity <= max_ammo_for(ammo_cat.find(i.def_id)->ammo_class));
+                if (i.def_id == "a_burn") CHECK(i.grade == ItemGrade::fine);  // (the same grade)
+            }
+            if (i.id == big.id || i.id == full.id) CHECK(i.quantity == max_standard_ammo);
+            if (i.id == huge.id) CHECK(i.quantity == max_standard_ammo);
+            if (i.id == hvy.id) CHECK(i.quantity == max_heavy_ammo);
+        }
+        CHECK(rounds["a_std"] == 10998 + 9999 && stacks["a_std"] == 3);   // 9999, 999 and the full 9999
+        CHECK(rounds["a_burn"] == 25000 && stacks["a_burn"] == 3);        // 9999, 9999, 5002
+        CHECK(rounds["a_hvy"] == 150 && stacks["a_hvy"] == 2);            // 99, 51
+        const auto los = store.list_loadouts(vet.id);
+        CHECK(los.size() == 1 && los[0].gear_ids.at("ammo_standard") == big.id);
+        CHECK(split_oversized_ammo_stacks(store, vet.id, ammo_cat) == 0);  // (nothing left over its cap)
+    }
     CHECK(std_lo.weapons[primary_slot] && std_lo.weapons[primary_slot]->ammo_class == AmmoClass::standard);
     CHECK(std::abs(std_lo.weapons[primary_slot]->damage - WeaponDef{}.damage * 1.15) < 1e-6);
     // The ammo's effect is the gun's firing it.

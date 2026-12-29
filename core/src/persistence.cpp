@@ -349,6 +349,26 @@ bool ensure_standard_ammo_grant(CharacterStore& store, PersistentId char_id) {
     return true;
 }
 
+int split_oversized_ammo_stacks(CharacterStore& store, PersistentId char_id, const ItemCatalog& catalog) {
+    if (char_id == 0) return 0;
+    int split = 0;
+    for (const ItemInstance& i : store.list_items(char_id)) {
+        const ItemDef* def = catalog.find(i.def_id);
+        if (def == nullptr || def->kind != ItemKind::ammo) continue;
+        const int cap = max_ammo_for(def->ammo_class);
+        if (cap <= 0 || i.quantity <= cap) continue;
+        int left = i.quantity - cap;
+        store.update_item_quantity(i.id, cap);
+        while (left > 0) {
+            const int qty = std::min(left, cap);
+            store.grant_item({0, char_id, i.def_id, i.grade, i.custom_name, i.color_json, qty, i.mark});
+            left -= qty;
+        }
+        ++split;
+    }
+    return split;
+}
+
 std::string standard_ammo_grant_notice() {
     std::string rounds = std::to_string(starting_standard_ammo);
     for (int i = int(rounds.size()) - 3; i > 0; i -= 3) rounds.insert(size_t(i), ",");

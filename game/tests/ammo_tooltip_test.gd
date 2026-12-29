@@ -3,7 +3,8 @@
 # clamps to (core::max_ammo_for, exported as the def's ammo_cap): 9,999
 # standard rounds, 99 heavy, for every ammo item in the catalog, both on a
 # stack ("Standard Ammo: 9999 / 9999 rounds") and on the bare item ("Max N").
-# And where a counted stack's rounds go: in the world and in battles alike.
+# And where a counted stack's rounds go: in the world and in battles alike,
+# and what happens run dry (backup power at 80%; report 343).
 # Needs the built GDExtension.
 #   godot --headless --path game --script res://tests/ammo_tooltip_test.gd
 extends SceneTree
@@ -61,8 +62,15 @@ func _initialize() -> void:
 		var counted := ac == "standard" or not bool(def.get("generic_ammo", false))
 		_check((use.contains("in the world and in battles")) == counted,
 				"%s (%s%s) says where it's spent: \"%s\"" % [id, ac, "" if counted else ", plain", use])
-		_check(_line_with(lines, "for that battle only").is_empty() == (ac != "standard"),
-				"%s's tooltip tells a queued battle's free rounds only on standard ammo" % id)
+		# Run dry (report 343): backup power on standard ammo, never the retired
+		# queued battle's free rounds; ammo droids' top-up on the plain cells only.
+		_check(_line_with(lines, "for that battle only").is_empty() and _line_with(lines, "free rounds").is_empty(),
+				"%s's tooltip no longer offers a queued battle's free rounds" % id)
+		_check(_line_with(lines, "backup power, at 80% damage").is_empty() == (ac != "standard"),
+				"%s's tooltip tells backup power only on standard ammo" % id)
+		var plain := ac == "standard" and bool(def.get("generic_ammo", false))
+		_check(_line_with(lines, "Ammo droids: +50 a visit, up to 200 held").is_empty() == (not plain),
+				"%s's tooltip tells the ammo droids' top-up only on plain standard cells" % id)
 
 	_check(seen["standard"] > 0, "the catalog has standard ammo (%d)" % seen["standard"])
 	_check(seen["heavy"] > 0, "the catalog has heavy ammo (%d)" % seen["heavy"])
