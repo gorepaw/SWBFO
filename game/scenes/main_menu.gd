@@ -20,6 +20,7 @@ const UiSounds = preload("res://audio/ui_sounds.gd")
 const GameSession = preload("res://scenes/game_session.gd")
 const DISCORD_URL := "https://discord.gg/phyKtzWT9"
 const LoadingScreen = preload("res://ui/loading_screen.gd")
+const ExitScreen = preload("res://ui/exit_screen.gd")
 const TitleFeed = preload("res://ui/title_feed.gd")
 const ShellArt = preload("res://ui/shell_art.gd")
 const MenuBackdrop = preload("res://rendering/menu_backdrop.gd")
@@ -62,6 +63,9 @@ var _feed: TitleFeed  # the title's news and the galaxy's status (swbfo.com)
 
 
 func _ready() -> void:
+	# Quit, or the window's close button: through the exit screen (prepare_exit).
+	add_to_group(ExitScreen.PREPARE_GROUP)
+	get_tree().set_auto_accept_quit(false)
 	_settings = Settings.new()
 	_settings.load_file()
 	_art = Bf2Art.load_from(HUD_DIR)
@@ -126,6 +130,20 @@ func _exit_tree() -> void:
 		_audio.dispose()
 	if _store != null:
 		_store.close()
+
+
+# The window's close button or Alt+F4: as Quit.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		ExitScreen.leave(get_tree(), 0, _art)
+
+
+# Leaving the game (ui/exit_screen.gd): the characters' database closed,
+# before the process ends without freeing anything.
+func prepare_exit(_screen: Control = null) -> void:
+	if _store != null:
+		_store.close()
+		_store = null
 
 
 func _setup_3d() -> void:
@@ -351,7 +369,7 @@ func _on_menu_action(action: String) -> void:
 		"discord":
 			OS.shell_open(DISCORD_URL)
 		"quit":
-			get_tree().quit(0)
+			ExitScreen.leave(get_tree(), 0, _art)
 
 
 # `fresh`: just made in the creator (see the server's hint below).

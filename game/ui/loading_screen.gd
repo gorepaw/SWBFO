@@ -32,6 +32,7 @@ var tip_header := ""
 var icon_name := "hud_flag_icon"
 var backdrop: Texture2D
 var progress := 0.0
+var sweep := false  # a bar sweeping to and fro under the subtitle (ui/exit_screen.gd: work with no known end)
 
 var _elapsed := 0.0
 var _textures := {}
@@ -206,6 +207,12 @@ func _paint() -> void:
 	text("gamefont_large", title.to_upper(), Vector2(box.position.x + 4.0 * u, title_y), "Left", ACCENT)
 	text("gamefont_small", subtitle, Vector2(box.position.x + 6.0 * u,
 			title_y + art.line_height("gamefont_large", u) + 2.0 * u), "Left", TEXT)
+	if sweep:
+		var bar := Rect2(Vector2(box.position.x + 6.0 * u, box.position.y - 6.0 * u), Vector2(box_w * 0.5, 3.0 * u))
+		draw_rect(bar, ui(BAR_TRACK))
+		var part := bar.size.x * 0.3
+		var along := pingpong(_elapsed * 0.9, 1.0)
+		draw_rect(Rect2(bar.position + Vector2((bar.size.x - part) * along, 0.0), Vector2(part, bar.size.y)), ui(ACCENT))
 
 	draw_rect(box.grow(-4.0 * u), ui(Color(0.0, 0.0, 0.0, 0.35)))  # the tip legible over a bright backdrop
 	var style := _tip_style()

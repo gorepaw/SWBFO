@@ -75,6 +75,7 @@ const HubUI = preload("res://scenes/hub_ui.gd")
 const BattleUI = preload("res://scenes/battle_ui.gd")
 const SpecialistUIScript = preload("res://scenes/specialist_ui.gd")  # Stage 12
 const LoadingScreen = preload("res://ui/loading_screen.gd")
+const ExitScreen = preload("res://ui/exit_screen.gd")
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const CameraBoom = preload("res://scenes/camera_boom.gd")  # third person in tight spaces (admin report 284)
 const FreeCamera = preload("res://scenes/free_camera.gd")  # detached for screenshots (admin report 363)
@@ -134,6 +135,7 @@ signal finished(exit_code: int)
 var _config: Dictionary = {}
 var _started := false
 var _exiting := false
+var _exit_prepared := false  # prepare_exit has run (ui/exit_screen.gd)
 var _client: Object
 var _server: Object
 var _character_path := ""
@@ -381,6 +383,10 @@ var _last_own_position := Vector3.INF
 
 
 func _ready() -> void:
+	# Leaving the game, by Exit to Desktop or the window's close button: the
+	# server told first, behind the exit screen (prepare_exit).
+	add_to_group(ExitScreen.PREPARE_GROUP)
+	get_tree().set_auto_accept_quit(false)
 	if not pending_config.is_empty():
 		var cfg := pending_config.duplicate(true)
 		pending_config.clear()
@@ -2079,14 +2085,78 @@ func _finish(forced_exit: int, to_desktop := false, to_title := false) -> void:
 				_client.get_status(), _client.get_entity_id(), stats.get("ticks", 0), stats.get("snapshots", 0),
 				stats.get("corrections", 0), stats.get("max_correction", 0.0), stats.get("rtt_ms", 0.0), _saw_remote])
 	var spawned: bool = _client != null and _client.is_spawned()
-	_leave()
-	_dispose_resources()
 	var code := forced_exit if forced_exit >= 0 else (0 if spawned and (_saw_remote or _solo) else 1)
 	if to_desktop:
-		# Exit to Desktop: left the server like any leaving (saved), then gone.
-		get_tree().quit(code)
+		# Exit to Desktop: left the server like any leaving (saved), behind
+		# the exit screen (prepare_exit), then gone.
+		ExitScreen.leave(get_tree(), code, _exit_art())
 		return
+	_leave()
+	_dispose_resources()
 	_emit_or_menu(code, to_title)
+
+
+# The window's close button or Alt+F4: left as by Exit to Desktop.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		ExitScreen.leave(get_tree(), 0, _exit_art())
+
+
+func _exit_art() -> RefCounted:
+	return _loading_screen.art if _loading_screen != null else null
+
+
+# Leaving the game (ui/exit_screen.gd, its screen up and moving): what
+# mustn't be lost first, then the process ends without freeing any of this.
+# An F11 screenshot being written is finished, and a bug report's or the
+# website's screenshot going up gets up to 5 s. Then the server's told
+# we've gone (the Goodbye that saves us and takes us out of the world).
+# Hosting, we wait for our server to let us go (at most 0.3 s), then it
+# saves every world and stops on a thread of its own; online, the Goodbye's
+# copies get 0.1 s to go out (the server doesn't answer one).
+func prepare_exit(screen: Control = null) -> void:
+	if _exit_prepared:
+		return
+	_exit_prepared = true
+	_exiting = true
+	process_mode = Node.PROCESS_MODE_DISABLED  # (the HUD, the world, its audio: nothing more of them is needed)
+	_capture_mouse(false)
+	var tree := get_tree()
+	if _site_shot_task >= 0:
+		while not WorkerThreadPool.is_task_completed(_site_shot_task):
+			await tree.process_frame
+		WorkerThreadPool.wait_for_task_completion(_site_shot_task)
+		_site_shot_task = -1
+	if _client != null and (_bug_shot_watch or _site_shot_watch):
+		if screen != null:
+			screen.set("subtitle", "Sending your screenshot...")
+		var sending_until := Time.get_ticks_msec() + 5000
+		while Time.get_ticks_msec() < sending_until:
+			_client.update()
+			var upload: Dictionary = _client.get_bug_shot_upload()
+			if upload.is_empty() or bool(upload.get("done", false)) or bool(upload.get("failed", false)):
+				break
+			await tree.process_frame
+	if screen != null:
+		screen.set("subtitle", "Saving your character...")
+	var server := _server
+	_server = null
+	var before: int = server.get_client_count() if server != null else 0
+	if _client != null:
+		_client.leave()
+	var until := Time.get_ticks_msec() + (300 if before > 0 else 100)
+	while Time.get_ticks_msec() < until:
+		if server != null:
+			server.update()  # (nothing, while it runs on its own thread)
+			if before > 0 and server.get_client_count() < before:
+				break
+		await tree.process_frame
+	if server != null:
+		var thread := Thread.new()
+		thread.start(server.stop)
+		while thread.is_alive():
+			await tree.process_frame
+		thread.wait_to_finish()
 
 
 # Where we are, for the music player (MusicCatalog.pool_key's contexts): a
@@ -2448,11 +2518,14 @@ func _emit_or_menu(code: int, to_title := false) -> void:
 
 func _leave() -> void:
 	if _client != null:
+		var before: int = _server.get_client_count() if _server != null else 0
 		_client.leave()
 		for _i in 20:
 			_client.update()
 			if _server != null:
 				_server.update()
+				if before > 0 and _server.get_client_count() < before:
+					break  # (our server has let us go: saved us)
 			OS.delay_msec(10)
 	if _server != null:
 		_server.stop()

@@ -15,6 +15,12 @@ public:
     // Size of Godot's real_t in this extension: 8 in a double-precision build.
     int64_t get_real_size() const;
 
+    // Ends the process there and then with exit code `code`, skipping
+    // Godot's teardown (freeing the scene tree, its servers and caches one
+    // by one: seconds after a session in the world). Only for once
+    // everything that must be written is (ui/exit_screen.gd).
+    static void exit_now(int64_t code);
+
 protected:
     static void _bind_methods();
 };
