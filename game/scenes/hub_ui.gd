@@ -282,6 +282,7 @@ var _race_gate_floors := {}         # "x,z" -> the ground under that checkpoint
 var _look_models := {}              # an object template (no "shared_") -> its model in the planet's city export
 var _look_models_prefix := ""       # the bake they were read from
 var _look_scenes := {}              # model file -> its loaded scene (null: it failed), copied for each object
+var _look_bounds := {}              # model file -> its box (model_bounds), for quest_object_scale
 # Comm messages (a quest step's Comm), shown one at a time.
 var _comm_queue: Array = []
 var _comm_active := {}
@@ -2712,7 +2713,7 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 		wanted[key] = true
 		var node: Node3D = _quest_object_nodes.get(key)
 		if node == null or not is_instance_valid(node):
-			node = _quest_object_model(client, str(o.get("look", "")))
+			node = _quest_object_model(client, str(o.get("look", "")), float(o.get("reach", 3.0)))
 			_world_root.add_child(node)
 			_quest_object_nodes[key] = node
 		node.position = floor_at
@@ -2841,16 +2842,22 @@ static func _make_race_gate(radius: float) -> MeshInstance3D:
 
 # A quest object's look: its template's model, as the planet's city export
 # has it (most terminals, crates and datapads stand somewhere in a town),
-# else a small hologram.
-func _quest_object_model(client: Object, look: String) -> Node3D:
+# else a small hologram. Drawn at a sane size for a quest object, used from
+# `reach` m (quest_object_scale): as modeled, unless its model is building-
+# sized, lost in the grass or so wide its user stands inside it.
+func _quest_object_model(client: Object, look: String, reach := 3.0) -> Node3D:
 	# (Several looks, ;-separated: the first the planet's export has.)
 	for one in look.split(";", false):
 		var file := _look_model_file(client, one.strip_edges())
 		if file != "":
 			if not _look_scenes.has(file):
 				_look_scenes[file] = SwgCity._load_model(file)
+				if _look_scenes[file] != null:
+					_look_bounds[file] = model_bounds(_look_scenes[file] as Node3D)
 			if _look_scenes[file] != null:
-				return (_look_scenes[file] as Node3D).duplicate() as Node3D
+				var model := (_look_scenes[file] as Node3D).duplicate() as Node3D
+				model.scale = Vector3.ONE * quest_object_scale(_look_bounds[file], reach)
+				return model
 	var holo := MeshInstance3D.new()
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = 0.22
@@ -2869,6 +2876,54 @@ func _quest_object_model(client: Object, look: String) -> Node3D:
 	var root := Node3D.new()
 	root.add_child(holo)
 	return root
+
+
+# A sane size for a quest object (admin reports 345-347, the owner: Pod
+# Retrieval's droid motivator was drawn as a 29 m Lucky Despot engine, the
+# player inside it), as core's quest_looks.h has it: no more than
+# QUEST_OBJECT_MOST any way, no less than QUEST_OBJECT_LEAST its largest way,
+# and its nearest side within its reach less a body's radius. swbfo_hub_audit
+# --objects lists the quest objects whose models aren't (they're fixed in the
+# quest files); this is the guard for one that slips through.
+const QUEST_OBJECT_MOST := 10.0
+const QUEST_OBJECT_LEAST := 0.15
+const QUEST_OBJECT_BODY := 0.4
+
+
+# The scale that draws a model of box `box` (its own frame, its origin where
+# it stands) at a sane quest object's size, used from `reach` m: 1 if it is one.
+static func quest_object_scale(box: AABB, reach: float) -> float:
+	var largest := maxf(box.size.x, maxf(box.size.y, box.size.z))
+	if largest <= 0.0:
+		return 1.0
+	if largest < QUEST_OBJECT_LEAST:
+		return QUEST_OBJECT_LEAST / largest
+	var fit := minf(1.0, QUEST_OBJECT_MOST / largest)
+	var side := minf(minf(-box.position.x, box.end.x), minf(-box.position.z, box.end.z))
+	if side > 0.0:
+		fit = minf(fit, maxf(reach - QUEST_OBJECT_BODY, 0.5) / side)
+	return fit
+
+
+# A model's box in its own frame: its meshes', through their nodes under it
+# (not its own transform).
+static func model_bounds(root: Node3D) -> AABB:
+	var box := AABB()
+	var any := false
+	var todo: Array = [[root, Transform3D.IDENTITY]]
+	while not todo.is_empty():
+		var top: Array = todo.pop_back()
+		var node: Node = top[0]
+		var frame: Transform3D = top[1]
+		if node != root and node is Node3D:
+			frame = frame * (node as Node3D).transform
+		if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+			var part: AABB = frame * (node as MeshInstance3D).mesh.get_aabb()
+			box = box.merge(part) if any else part
+			any = true
+		for child: Node in node.get_children():
+			todo.append([child, frame])
+	return box
 
 
 static func _template_key(template: String) -> String:
