@@ -899,9 +899,21 @@ def run(steps, log_dir):
 # bf2tool export-character 8: every bodysuit keeps its own proportions (its
 # bones at their own lengths, its hips moved as far as its legs fold, its feet
 # on the floor): each was stretched to a human's (Yoda on human legs).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 7, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
-                   "bf2tool export-loadout": 7, "bf2tool export-character": 8, "bf2tool export-hud": 4,
-                   "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
+# bf2tool export-weapon 8, export-loadout 8, export-vehicle 15, export-effects 9,
+# export-audio 8 (admin reports 357, 358: a starfighter struck and blown up
+# showed and sounded nothing): a weapon's burst on a vehicle's hull and on a
+# ship's shield (ImpactEffectRigid, ImpactEffectShield), the sound it strikes
+# a vehicle with (ImpactSound: its ordnance's CollisionSound, a starfighter's
+# lasers' com_veh_laser_imp_exp) and how its explosion shakes the view
+# (ExplosionShake: Shake, ShakeLength, ShakeRadius); a vehicle's explosion's
+# shake and its debris ([debris]: its explosion's NumChunks of
+# com_mediumchunk1, exported beside it, trailing com_sfx_chunktrail); the
+# explosions' debris trails (com_sfx_chunktrail, com_sfx_chunktrail_xs); and
+# the ordnance's CollisionSounds (the snowspeeder's harpoon's
+# all_weap_fly_snowspeeder_towcable_attach, com_sticky_stick).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 15, "bf2tool export-effects": 9,
+                   "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
+                   "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
                    "swgtool export-city": 25, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,

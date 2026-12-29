@@ -567,6 +567,18 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
     if (!impact_effect.empty()) {
         out << "ImpactEffect = " << impact_effect << "\n";
     }
+    // On a vehicle (bug reports 357, 358): its burst on the hull
+    // (ImpactEffectRigid) and on a ship's shield (ImpactEffectShield), and
+    // the sound it strikes with (CollisionSound: a starfighter's lasers'
+    // com_veh_laser_imp_exp).
+    for (const char* key : {"ImpactEffectRigid", "ImpactEffectShield"}) {
+        if (const auto value = ordnance.get(key); value && !value->empty()) {
+            out << key << " = " << lowercase(first_token(*value)) << "\n";
+        }
+    }
+    if (const auto value = ordnance.get("CollisionSound"); value && !first_token(*value).empty()) {
+        out << "ImpactSound = " << lowercase(first_token(*value)) << "\n";
+    }
     if (projectile == "grenade") {
         // Its bounce (Friction; Rebound is above) and when its timer (LifeSpan)
         // starts. A "sticky" grenade (the thermal detonator) says nothing of
@@ -615,6 +627,14 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
         if (!tok.empty()) {
             out << "ExplosionSound = " << tok << "\n";
         }
+    }
+    // How it shakes the view of whoever's near (bug report 358): Shake,
+    // ShakeLength (s), ShakeRadius (m).
+    const double shake = std::atof(explosion.get("Shake").value_or("0").c_str());
+    const double shake_radius = std::atof(explosion.get("ShakeRadius").value_or("0").c_str());
+    if (shake > 0 && shake_radius > 0) {
+        out << std::format("ExplosionShake = {:g} {:g} {:g}\n", shake,
+                           std::atof(explosion.get("ShakeLength").value_or("1").c_str()), shake_radius);
     }
 }
 
@@ -1283,6 +1303,14 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         if (const auto sound = explosion.get("SoundProperty"); sound && !sound->empty()) {
             out << "ExplosionSound = " << lowercase(first_token(*sound)) << "\n";
         }
+        // How it shakes the view of whoever's near (bug report 358): Shake,
+        // ShakeLength (s), ShakeRadius (m; an X-wing's 1, 1, 35).
+        const double shake = std::atof(explosion.get("Shake").value_or("0").c_str());
+        const double shake_radius = std::atof(explosion.get("ShakeRadius").value_or("0").c_str());
+        if (shake > 0 && shake_radius > 0) {
+            out << std::format("ExplosionShake = {:g} {:g} {:g}\n", shake,
+                               std::atof(explosion.get("ShakeLength").value_or("1").c_str()), shake_radius);
+        }
     }
     // Its end, for drawing: the sound it dies with (DeathSound), where its
     // explosion goes off (ExplosionOffset: an AT-ST's head), a walker's last
@@ -1386,6 +1414,31 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             }
         }
         ++chunks_written;
+    }
+    // Its explosion's own debris (bug report 358): NumChunks of its
+    // ChunkGeometryName (Battlefront's shared com_mediumchunk1, not a piece
+    // of the vehicle), thrown at ChunkSpeed (its least and most), spun at
+    // ChunkOmega and trailing ChunkTrailEffect, as [debris]: a Galaxies
+    // ship built on this class keeps them (they're no part of its model).
+    if (explosion_name) {
+        const OdfClass explosion = library.classes().resolve(*explosion_name);
+        const int count = std::atoi(explosion.get("NumChunks").value_or("0").c_str());
+        const std::string model = lowercase(first_token(explosion.get("ChunkGeometryName").value_or("")));
+        if (count > 0 && !model.empty() && library.model(model) != nullptr) {
+            try {
+                export_model(library, model, out_dir, out_dir / "textures", textures_written);
+                chunk_sections += std::format("\n[debris]\nModel = {}.gltf\nCount = {}\n", model, count);
+                if (const auto speed = explosion.get("ChunkSpeed")) chunk_sections += "Speed = " + *speed + "\n";
+                if (const auto omega = explosion.get("ChunkOmega")) chunk_sections += "Omega = " + *omega + "\n";
+                if (const auto trail = explosion.get("ChunkTrailEffect"); trail && !trail->empty()) {
+                    chunk_sections += "Trail = " + lowercase(first_token(*trail)) + "\n";
+                }
+            } catch (const std::exception& error) {
+                std::cerr << "  debris " << model << ": " << error.what() << "\n";
+            }
+        } else if (count > 0 && !model.empty()) {
+            std::cerr << "  no debris model " << model << "\n";
+        }
     }
     // A walker's clips (its AnimationName bank): its legs hang from its
     // skeleton, so it's written posed by them. Clip names are hashed; those
@@ -4278,8 +4331,11 @@ int cmd_export_effects(const std::vector<std::string>& args) {
             continue;
         }
         const OdfClass resolved = library.classes().resolve(odf.type);
+        // (A ship's shield struck, ImpactEffectShield; an explosion's debris'
+        // smoke, ChunkTrailEffect: bug report 358.)
         for (const char* key : {"TrailEffect", "ImpactEffectSoft", "ImpactEffectTerrain", "ImpactEffectRigid",
-                                "ImpactEffectStatic", "ImpactEffectWater", "ImpactEffect", "Effect", "WaterEffect"}) {
+                                "ImpactEffectStatic", "ImpactEffectWater", "ImpactEffectShield", "ImpactEffect",
+                                "Effect", "WaterEffect", "ChunkTrailEffect"}) {
             if (const auto v = resolved.get(key); v && !v->empty()) {
                 effect_names.insert(lowercase(*v));
             }
@@ -4444,7 +4500,8 @@ int cmd_export_audio(const std::vector<std::string>& args) {
             // speed it shifts at, bug report 218.)
             for (const char* key : {"FireSound", "FireEmptySound", "ReloadSound", "OverheatSound", "OverheatStopSound",
                                     "WeaponChangeSound", "ChangeModeSound", "FireLoopSound", "BarrelSound",
-                                    "OrdnanceSound", "CollisionOtherSound", "SoundProperty", "PowerupSound",
+                                    "OrdnanceSound", "CollisionOtherSound", "CollisionSound", "SoundProperty",
+                                    "PowerupSound",
                                     "HurtSound", "DeathSound", "OpenSound", "CloseSound", "EngineSound", "TurnOnSound",
                                     "TurnOffSound", "SkidSound", "BoostSound", "FootstepSound"}) {
                 const uint32_t key_hash = odf_hash(key);

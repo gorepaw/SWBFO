@@ -43,10 +43,11 @@ constexpr std::array known_names = {
     "ImpactEffectSoft", "ImpactEffectRigid", "ImpactEffectStatic", "ImpactEffectTerrain", "ImpactEffectShield",
     "VehicleScale", "ShieldScale", "PersonScale", "DroidScale", "AnimalScale", "BuildingScale",
     "BuildingDeadScale", "BuildingUnbuiltScale", "ExplosionName", "ExplosionImpact", "ExplosionExpire",
-    "CollisionOtherSound", "CollisionWaterSound", "MaxRange", "ImpactSound",
+    "CollisionOtherSound", "CollisionWaterSound", "MaxRange", "ImpactSound", "CollisionSound", "OrdnanceEffect",
     // explosions
     "Damage", "DamageRadiusInner", "DamageRadiusOuter", "Push", "PushRadiusInner", "PushRadiusOuter",
-    "Shake", "ShakeLength", "ShakeRadiusInner", "ShakeRadiusOuter", "Effect", "Sound", "SoundProperty",
+    "Shake", "ShakeLength", "ShakeRadiusInner", "ShakeRadiusOuter", "ShakeRadius", "DamageRadius", "PushRadius",
+    "NumChunks", "ChunkPhysics", "ChunkTerrainCollisions", "Effect", "Sound", "SoundProperty",
     "OrdnanceSound", "OpenSound", "CloseSound", "LockedSound", "AmbientSound", "DischargeSound", "DamageEffectSound",
     // soldiers
     "MaxHealth", "MaxSpeed", "MaxStrafeSpeed", "MaxTurnSpeed", "JumpHeight", "JumpForwardSpeedFactor",
@@ -76,6 +77,7 @@ constexpr std::array known_names = {
     "AimerNodeName", "BarrelNodeName", "NextAimer", "NextBarrel", "TurretNodeName", "TurretYawSound",
     "TurretPitchSound", "BarrelLength",
     "BarrelRecoil", "FirePoint", "EngineSound", "VehicleCollisionSound", "WakeEffect", "DamageEffect",
+    "DamageStartPercent", "DamageStopPercent", "DamageAttachPoint", "DamageInheritVelocity",
     "DamageEffectScale", "ChunkSection", "ChunkGeometryName", "ChunkNodeName", "ChunkOmega", "ChunkSpeed",
     "ChunkSmokeEffect", "ChunkTrailEffect", "ChunkTerrainEffect", "ChunkSmokeNodeName", "ChunkUpFactor",
     "ExplosionOffset", "FinalExplosion", "FinalExplosionOffset", "DeathAnimationExplosion",
