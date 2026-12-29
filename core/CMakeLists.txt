@@ -21,6 +21,7 @@ add_library(swbfo_core STATIC
   src/hub_editor.cpp
   src/ini.cpp
   src/items.cpp
+  src/json.cpp
   src/loadout.cpp
   src/loot.cpp
   src/melee_combo.cpp
@@ -38,6 +39,7 @@ add_library(swbfo_core STATIC
   src/planet_control.cpp
   src/pvp.cpp
   src/quest.cpp
+  src/quest_looks.cpp
   src/roulette.cpp
   src/sabacc.cpp
   src/server.cpp

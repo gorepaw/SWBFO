@@ -75,6 +75,15 @@
 // the ground round them stopped by the rock, and what the hub places in it
 // on its rooms' floors, not in its rock (see audit_caves).
 //
+// --objects lists, instead (no terrain needed), every quest object a hub
+// draws (each use step's objects, each dungeon panel; the instances' too,
+// those aboard them): the model the client draws it with (the bake's
+// .objects.json, as hub_ui.gd finds it) and that model's size, and flags
+// one not a sane size for a quest object (core::quest_object_size_fault:
+// over 10 m, under 0.15 m, or so wide its user stands inside it: admin
+// report 347, a droid motivator drawn as a 29 m starship engine), with the
+// size the client's guard draws it at instead.
+//
 // --kills checks, instead (no terrain needed), that clearing where each
 // quest step sends players is enough, never a wait on respawns: what the
 // hub's fitting grows (QuestBook::fit_spawns) and what it can't fix (see
@@ -106,9 +115,11 @@
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
+#include "swbfo/core/json.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/quest_looks.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/structures.h"
@@ -124,7 +135,7 @@ int usage() {
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
                  "                       [--fit-race <quest id>] [--tops <x0> <z0> <x1> <z1>]\n"
-                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves]\n"
+                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves] [--objects]\n"
                  "                       [--swim [--water-cost <c>] [--most <n>]]\n";
     return 2;
 }
@@ -707,118 +718,9 @@ bool locked_room(std::string_view building, std::string_view cell) {
     return building == "shared_palace_tatooine_jabba" && (cell.starts_with("jail") || cell == "rancorpit");
 }
 
-// A tiny JSON reader, for a building's sidecar (its cells and portals).
-struct Json {
-    enum class Kind { null, boolean, number, string, array, object } kind = Kind::null;
-    double number = 0;
-    std::string text;
-    std::vector<Json> items;
-    std::vector<std::pair<std::string, Json>> fields;
-    const Json* get(std::string_view key) const {
-        for (const auto& [k, v] : fields) {
-            if (k == key) return &v;
-        }
-        return nullptr;
-    }
-};
-
-class JsonReader {
-public:
-    explicit JsonReader(const std::string& text) : s_(text) {}
-    Json read() {
-        Json out = value();
-        space();
-        if (at_ != s_.size()) throw std::runtime_error("trailing text in JSON");
-        return out;
-    }
-
-private:
-    void space() {
-        while (at_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[at_]))) ++at_;
-    }
-    char peek() {
-        space();
-        if (at_ >= s_.size()) throw std::runtime_error("JSON ends early");
-        return s_[at_];
-    }
-    void expect(char c) {
-        if (peek() != c) throw std::runtime_error(std::format("JSON: expected '{}' at {}", c, at_));
-        ++at_;
-    }
-    std::string string_value() {
-        expect('"');
-        std::string out;
-        while (at_ < s_.size() && s_[at_] != '"') {
-            if (s_[at_] == '\\' && at_ + 1 < s_.size()) {
-                ++at_;
-                const char e = s_[at_];
-                out += e == 'n' ? '\n' : e == 't' ? '\t' : e;
-                if (e == 'u') at_ += 4;  // (none in a sidecar that matters)
-            } else {
-                out += s_[at_];
-            }
-            ++at_;
-        }
-        expect('"');
-        return out;
-    }
-    Json value() {
-        Json v;
-        const char c = peek();
-        if (c == '{') {
-            v.kind = Json::Kind::object;
-            ++at_;
-            if (peek() == '}') return ++at_, v;
-            for (;;) {
-                std::string key = string_value();
-                expect(':');
-                v.fields.emplace_back(std::move(key), value());
-                if (peek() == ',') {
-                    ++at_;
-                    continue;
-                }
-                expect('}');
-                return v;
-            }
-        }
-        if (c == '[') {
-            v.kind = Json::Kind::array;
-            ++at_;
-            if (peek() == ']') return ++at_, v;
-            for (;;) {
-                v.items.push_back(value());
-                if (peek() == ',') {
-                    ++at_;
-                    continue;
-                }
-                expect(']');
-                return v;
-            }
-        }
-        if (c == '"') {
-            v.kind = Json::Kind::string;
-            v.text = string_value();
-            return v;
-        }
-        for (const char* word : {"true", "false", "null"}) {
-            if (s_.compare(at_, std::strlen(word), word) == 0) {
-                at_ += std::strlen(word);
-                v.kind = word[0] == 'n' ? Json::Kind::null : Json::Kind::boolean;
-                v.number = word[0] == 't';
-                return v;
-            }
-        }
-        char* end = nullptr;
-        v.kind = Json::Kind::number;
-        v.number = std::strtod(s_.c_str() + at_, &end);
-        if (end == s_.c_str() + at_) throw std::runtime_error(std::format("JSON: bad value at {}", at_));
-        at_ = size_t(end - s_.c_str());
-        return v;
-    }
-
-    const std::string& s_;
-    size_t at_ = 0;
-};
+// (The JSON reader, for a building's sidecar: swbfo/core/json.h.)
+using core::Json;
+using core::JsonReader;
 
 // A building model's rooms and ways in, in its own space (game frame).
 struct CaveModel {
@@ -920,6 +822,48 @@ struct CaveSpot {
     double spread = 0;  // a camp's or lair's radius (its members' spots round it), with no Height
     double reach = 0;   // a go_to's radius: anywhere in it will do
 };
+
+// --objects: each quest object the hub draws, its model's size, and those
+// not a sane size (see the comment at the top). Returns how many.
+int audit_objects(const core::HubConfig& hub, const std::filesystem::path& bake, const std::string& planet,
+                  const std::string& instance) {
+    const core::LookModels models(bake);
+    if (models.empty()) {
+        std::cout << std::format("  (no {}.objects.json: nothing to measure)\n", bake.filename().string());
+        return 0;
+    }
+    std::map<std::filesystem::path, std::optional<core::ModelBounds>> measured;
+    int faults = 0, drawn = 0, holograms = 0;
+    for (const core::QuestObjectSpot& spot : core::quest_object_spots(hub, planet, instance)) {
+        const std::filesystem::path model = models.model_for(spot.look);
+        if (model.empty()) {
+            ++holograms;
+            std::cout << std::format("  holo   {} ({}): no model for {}, a hologram\n", spot.name, spot.where, spot.look);
+            continue;
+        }
+        auto it = measured.find(model);
+        if (it == measured.end()) it = measured.emplace(model, core::gltf_bounds(model)).first;
+        if (!it->second) {
+            ++faults;
+            std::cout << std::format("  CHECK  {} ({}): {} unread\n", spot.name, spot.where, model.filename().string());
+            continue;
+        }
+        ++drawn;
+        const core::ModelBounds& b = *it->second;
+        const core::Vec3 size = b.size();
+        const std::string fault = core::quest_object_size_fault(b, spot.reach);
+        std::cout << std::format("  {}  {:5.2f} x {:5.2f} x {:5.2f} m  {} ({}): {}", fault.empty() ? "ok   " : "CHECK", size.x,
+                                 size.y, size.z, spot.name, spot.where, model.filename().string());
+        if (!fault.empty()) {
+            ++faults;
+            const double scale = core::quest_object_fit_scale(b, spot.reach);
+            std::cout << std::format(" -- {}; drawn at x{:.2f} ({:.2f} m)", fault, scale, b.largest() * scale);
+        }
+        std::cout << '\n';
+    }
+    std::cout << std::format("  {} quest objects drawn as models, {} as holograms, {} to fix\n", drawn, holograms, faults);
+    return faults;
+}
 
 int audit_caves(const core::World& world, const core::HubConfig& hub, const std::filesystem::path& bake,
                 const core::NavGrid& grid, const std::string& slug, const std::vector<core::Vec3>* arrivals,
@@ -1440,6 +1384,7 @@ int main(int argc, char** argv) {
     bool shuttleports = false;
     bool swim = false;
     bool caves = false;
+    bool objects = false;
     double swim_water_cost = -1;  // --water-cost (below 0: the city battles' own)
     size_t swim_most = 0;         // --most: surfaces a route's search looks at (0: the grid's own)
     double map_x = 0, map_z = 0, map_r = 0;
@@ -1496,6 +1441,8 @@ int main(int argc, char** argv) {
             shuttleports = true;
         } else if (arg == "--caves") {
             caves = true;
+        } else if (arg == "--objects") {
+            objects = true;
         } else if (arg == "--swim") {
             swim = true;
         } else if (arg == "--water-cost" && i + 1 < argc) {
@@ -1520,6 +1467,12 @@ int main(int argc, char** argv) {
             if (kills) {
                 std::cout << std::format("{} ({}):\n", planet.name, hub.name);
                 unreachable += audit_kills(hub, core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet));
+                continue;
+            }
+            if (objects) {
+                std::cout << std::format("{} ({}):\n", planet.name, hub.name);
+                unreachable += audit_objects(hub, planet.bake,
+                                             core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet), "");
                 continue;
             }
             const auto world = core::load_world(planet.bake);
@@ -2645,6 +2598,15 @@ int main(int argc, char** argv) {
             }
             for (const auto& t : hub.mission_terminals) check(t.name, t.position, t.radius + 1.5);
         }
+        // --objects, the instances' too (what's drawn aboard each).
+        if (objects) {
+            for (const core::InstanceConfig& instance : galaxy.instances) {
+                if (!only.empty() && !same_name(only, instance.id) && !same_name(only, instance.name)) continue;
+                const core::HubConfig hub = core::load_hub(instance.hub);
+                std::cout << std::format("Instance {} ({}):\n", instance.id, hub.name);
+                unreachable += audit_objects(hub, instance.bake, instance.stem(), instance.id);
+            }
+        }
         // --caves, the instances too (galaxy.ini's [instance]s: the heroics'
         // temples and forts, the corvette): what each one's hub places in
         // them (its foes, its way out's panels), walked to from where its
@@ -2686,6 +2648,8 @@ int main(int argc, char** argv) {
         std::cerr << "swbfo_hub_audit: " << e.what() << '\n';
         return 2;
     }
-    std::cout << (kills ? std::format("{} to look at\n", unreachable) : std::format("{} unreachable\n", unreachable));
+    std::cout << (kills     ? std::format("{} to look at\n", unreachable)
+                  : objects ? std::format("{} quest objects to fix\n", unreachable)
+                            : std::format("{} unreachable\n", unreachable));
     return unreachable > 0 ? 1 : 0;
 }

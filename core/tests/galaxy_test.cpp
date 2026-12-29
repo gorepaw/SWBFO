@@ -26,6 +26,7 @@
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/udp.h"
+#include "swbfo/core/quest_looks.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/sqlite_store.h"
@@ -1274,6 +1275,73 @@ void test_trade_outpost_pads(const std::filesystem::path& bake) {
     CHECK(levelled);
 }
 
+// Every quest object is drawn at a sane size (admin reports 345-347, the
+// owner, 2026-12-28: Pod Retrieval's droid motivator was the Lucky Despot's
+// 29 m engine, the player inside it; "weve seen this before. deal with it
+// systematically"): each planet's and instance's use step objects and
+// panels, the model the client draws each with (the bake's .objects.json),
+// no bigger than 10 m, no smaller than 0.15 m, and used from outside it
+// (quest_object_size_fault; swbfo_hub_audit --objects lists them all).
+void test_quest_object_sizes() {
+    // The rule itself.
+    const ModelBounds engine{{-10.01, -15, -11.37}, {11.33, 14, 11.37}};  // the Lucky Despot's engine
+    CHECK(quest_object_size_fault(engine, 3).starts_with("giant"));
+    const double fit = quest_object_fit_scale(engine, 3);
+    CHECK(fit < 1 && engine.largest() * fit <= quest_object_most && 10.01 * fit <= 3 - quest_object_body + 1e-9);
+    const ModelBounds disk{{-0.04, 0, -0.04}, {0.04, 0.01, 0.04}};
+    CHECK(quest_object_size_fault(disk, 3).starts_with("tiny"));
+    CHECK(swbfo::test::near(disk.largest() * quest_object_fit_scale(disk, 3), quest_object_least));
+    const ModelBounds hut{{-4.1, 0, -4.8}, {4.1, 7.9, 4.8}};
+    CHECK(quest_object_size_fault(hut, 3).starts_with("used from inside it"));
+    CHECK(quest_object_size_fault(hut, 5).empty() && swbfo::test::near(quest_object_fit_scale(hut, 5), 1));
+    const ModelBounds crate{{-0.5, 0, -0.5}, {0.5, 1, 0.5}};
+    CHECK(quest_object_size_fault(crate, 3).empty() && swbfo::test::near(quest_object_fit_scale(crate, 3), 1));
+
+    // The game's.
+    const std::filesystem::path hubs = repo_root() / "game" / "hubs";
+    const GalaxyConfig galaxy = load_galaxy(hubs / "galaxy.ini");
+    int measured = 0;
+    bool motivator = false;
+    const auto check_hub = [&](const std::string& where, const HubConfig& hub, const std::filesystem::path& bake,
+                               const std::string& planet, const std::string& instance) {
+        const LookModels models(bake);
+        if (models.empty()) {
+            std::printf("(%s: no %s.objects.json here: its quest objects unmeasured)\n", where.c_str(),
+                        bake.filename().string().c_str());
+            return;
+        }
+        std::map<std::filesystem::path, std::optional<ModelBounds>> bounds;
+        for (const QuestObjectSpot& spot : quest_object_spots(hub, planet, instance)) {
+            const std::filesystem::path model = models.model_for(spot.look);
+            if (model.empty()) continue;  // (a hologram)
+            auto it = bounds.find(model);
+            if (it == bounds.end()) it = bounds.emplace(model, gltf_bounds(model)).first;
+            CHECK(it->second.has_value());
+            if (!it->second) continue;
+            ++measured;
+            const std::string fault = quest_object_size_fault(*it->second, spot.reach);
+            if (!fault.empty()) {
+                std::printf("FAIL %s: %s (%s), %s: %s\n", where.c_str(), spot.name.c_str(), spot.where.c_str(),
+                            model.filename().string().c_str(), fault.c_str());
+                ++swbfo::test::failures;
+            }
+            if (spot.name == "Droid Motivator" && spot.where.starts_with("legacy_2_pod_retrieval")) motivator = true;
+        }
+    };
+    for (const PlanetConfig& planet : galaxy.planets) {
+        const HubConfig hub = load_hub(planet.hub);
+        check_hub(planet.name, hub, planet.bake, normalize_planet(hub.planet.empty() ? planet.name : hub.planet), "");
+    }
+    for (const InstanceConfig& instance : galaxy.instances) {
+        check_hub(instance.id, load_hub(instance.hub), instance.bake, instance.stem(), instance.id);
+    }
+    std::printf("%d quest objects measured\n", measured);
+    if (std::filesystem::exists(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine.objects.json")) {
+        CHECK(motivator);  // (Pod Retrieval's, drawn as a model and measured)
+        CHECK(measured > 500);
+    }
+}
+
 int main() {
     try {
         test_worlds_in_bounds();
@@ -1281,6 +1349,7 @@ int main() {
         test_darklighter_tunnel_edge(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
         test_wayfar_yard_edge(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
         test_trade_outpost_pads(repo_root() / "game" / "imported_assets" / "terrain" / "dathomir");
+        test_quest_object_sizes();
         test_port_range();
         test_starships_between_planets();
         test_rescue_beacon_starports();
