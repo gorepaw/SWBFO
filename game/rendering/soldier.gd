@@ -2947,6 +2947,19 @@ func flash_point() -> Vector3:
 	return node.global_position if node != null else muzzle()
 
 
+# Where its bolts are drawn leaving (world space; owner report 344, his
+# go-ahead: from the flash): muzzle(), but a gun with no muzzle hardpoint
+# (a wrist gun, a model without one) from its flash_point(), not its
+# chest. Only where they're drawn from: where the server fires them, their
+# path and hits are unchanged.
+func bolt_point() -> Vector3:
+	if (_muzzle == null or not is_instance_valid(_muzzle)) and model.visible:
+		var node := flash_node()
+		if node != null:
+			return node.global_position
+	return muzzle()
+
+
 # The node flash_point() is at (it moves with the hand), or null.
 func flash_node() -> Node3D:
 	if _muzzle != null and is_instance_valid(_muzzle):

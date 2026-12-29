@@ -22,6 +22,9 @@
 #     (the crosshair's): FAR_FROM_EYE, FAR_FROM_CHEST and OFF_AIM m off
 #     them; and in first person, in view (fov 65, 16:9), or its flash
 #     FLASH_AHEAD m on along the shot is (a B1's E-5 held low).
+# Its bolts are drawn leaving that point (Soldier.bolt_point: a wrist
+# gun's and a launcher's without a muzzle no longer from the chest), only
+# drawn so: where the server fires them is unchanged.
 # A flash drawn (Bf2Effects.spawn_muzzle_flash) has Battlefront's flash
 # mesh and a star turned to the camera, both on muzzle_flash.gdshader (not
 # the bolt's beam shader that flattened it); given an anchor it moves with
@@ -191,6 +194,13 @@ func _measure() -> void:
 			var along := (flash - wrist).dot(look * Vector3.FORWARD)
 			_check(bone >= 0 and flash.distance_to(wrist) < WRIST_NEAR and along > -0.02,
 					what + ": by the right wrist, %.2f m from it, %.2f m on along the shot" % [flash.distance_to(wrist), along])
+	# Its bolts drawn from its flash (Soldier.bolt_point): a gun without a
+	# muzzle hardpoint's too, no longer from the chest; one with one from
+	# its muzzle, as before.
+	var drawn_from := _soldier.bolt_point()
+	_check(drawn_from.distance_to(flash) < 0.001 and (_soldier._muzzle == null
+			or drawn_from.distance_to(_soldier.muzzle()) < 0.001),
+			what + ": its bolts are drawn leaving its flash (%.3f m off)" % drawn_from.distance_to(flash))
 	var aim_line := (flash - eye) - (look * Vector3.FORWARD) * (flash - eye).dot(look * Vector3.FORWARD)
 	_check(flash.distance_to(eye) > FAR_FROM_EYE and flash.distance_to(chest) > FAR_FROM_CHEST
 			and aim_line.length() > OFF_AIM,

@@ -5064,7 +5064,7 @@ func _update_bolts(delta: float) -> void:
 			else:
 				own_soldier.fire()
 				_kick(int(shot["weapon"]))
-			offset = own_soldier.muzzle() - origin
+			offset = own_soldier.bolt_point() - origin
 		if not bool(shot.get("drawn", true)):
 			continue  # a missile or grenade: drawn (and heard) from the server's snapshots
 		var shot_volume := _shot_volume(shot)  # (a spectator's: quiet, bug report 56)
@@ -5281,15 +5281,22 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 	var shooter_body: Variant = shooter.get("body", {})
 	var origin := soldier.model.global_position + Vector3.UP * shot_eye_height(crouched,
 			shooter_body if shooter_body is Dictionary else {})
-	var muzzle := soldier.muzzle()
+	# (Drawn from the flash: a wrist gun's wrist, a launcher's front end:
+	# Soldier.bolt_point. Only where it's drawn from: its path is the server's.)
+	var muzzle := soldier.bolt_point()
 	if bolt["kind"] != "grenade":
 		# (Riding in the open, a speeder bike's or an open turret's, its gun's
-		# barrel flashes, not the rider's hands.)
+		# barrel flashes and its shot leaves it, not the rider's hands, as a
+		# hidden rider's does above.)
 		var barrel: Variant = _vehicles.muzzle_point(owner_id, int(bolt.get("weapon", 0)), int(bolt.get("muzzle", 0)))
 		if barrel != null:
 			_effects.spawn_muzzle_flash(barrel, bolt["velocity"], bolt, _vehicles.ridden_node(owner_id))
-		else:
-			_effects.spawn_muzzle_flash(soldier.flash_point(), bolt["velocity"], bolt, soldier.flash_node())
+			var start := {"origin": bolt["position"], "offset": (barrel as Vector3) - (bolt["position"] as Vector3)}
+			if str(bolt.get("kind", "")) == "bolt" and float(bolt.get("beam_time", 0.0)) <= 0.0:
+				start["blend"] = _converge(bolt["position"], bolt["velocity"],
+						float(bolt.get("beam_reach", CONVERGE_REACH)), owner_id, false)
+			return start
+		_effects.spawn_muzzle_flash(soldier.flash_point(), bolt["velocity"], bolt, soldier.flash_node())
 	return {"origin": origin, "offset": muzzle - origin}
 
 
