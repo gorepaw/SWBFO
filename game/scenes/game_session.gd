@@ -2464,9 +2464,20 @@ func _bug_context() -> String:
 		if manifest is Dictionary:
 			build = "%s %s" % [str(manifest.get("version", "?")), str(manifest.get("channel", ""))]
 	parts.append("build " + build.strip_edges())
-	parts.append("map " + _map_title())
-	if not _battlefield.is_empty():
-		parts.append("battlefield " + str(_config.get("battlefield", "")).get_file().get_basename())
+	if _battlefield.is_empty():
+		parts.append("map " + _map_title())
+	else:
+		# The battle's own (one joined from the world, an Orbital Assault on
+		# Geonosis, said "map Mos Eisley, Tatooine; battlefield ;": the
+		# launch's map and no file, report 364): its name, mode and sides.
+		var sides := PackedStringArray()
+		for team: Variant in _battlefield.get("teams", []):
+			if team is Dictionary:
+				sides.append(str((team as Dictionary).get("name", "")))
+		parts.append("map " + str(_battlefield.get("name", "")))
+		var file := str(_config.get("battlefield", "")).get_file().get_basename()
+		parts.append("battlefield %s%s, %s" % [file + " " if file != "" else "", str(_battlefield.get("mode", "")),
+				" vs ".join(sides)])
 		if _client != null:
 			parts.append("phase " + str(_client.get_match().get("phase", "")))
 	if _client != null:

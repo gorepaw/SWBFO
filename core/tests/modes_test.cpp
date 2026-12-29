@@ -746,6 +746,58 @@ void test_orbital_assault(const std::filesystem::path& game) {
             CHECK(std::abs(total - orbital_system_tickets) < 1e-6 && scored >= 7);
         }
         CHECK(hangars[0] == 1 && hangars[1] == 1);
+        // Every ship that starts in a hangar faces out of it, toward the
+        // battle: flown straight ahead, nothing a ship hits until it's past
+        // its capital ship's box, and the battle ahead of it, not behind or
+        // off to its side (a player's report approved by the owner,
+        // 2026-12-29, report 364: "providence is backwards on geonosis
+        // orbital assault, the default ship spawns facing away from the
+        // battle field"; the Providence's hangar is open at both ends).
+        // Its loaners' spawns and its summon pads alike (a pad deep in a
+        // belly hangar launches down and out, hangar_launch, so only a
+        // loaner's way ahead is flown here).
+        const auto faces_out = [&](const char* what, Vec3 from, double yaw, int team, bool flown_out) {
+            const CapitalShip& ship =
+                field.capital_ships[0].team == team ? field.capital_ships[0] : field.capital_ships[1];
+            const Vec3 fwd{-std::sin(yaw), 0, -std::cos(yaw)};  // a game yaw of 0 faces -z
+            Vec3 toward = middle - ship.at;
+            toward.y = 0;
+            toward = toward * (1.0 / std::sqrt(toward.dot(toward)));
+            const Vec3 start = from + Vec3{0, 2.0, 0};
+            Vec3 end = start;
+            while (ship.contains(end) && (end - start).length() < 600) end = end + fwd * 10.0;
+            const bool clear =
+                !flown_out || (!ship.contains(end) && !world->raycast_hit(start, end + fwd * 20.0, blocks_vehicles));
+            const double ahead = fwd.dot(toward);
+            if (!clear || ahead < 0.5) {
+                std::printf("FAIL %s: team %d's %s at %.1f %.1f %.1f faces %.0f deg off the battle%s\n", file, team, what,
+                            from.x, from.y, from.z, std::acos(std::clamp(ahead, -1.0, 1.0)) * 180.0 / 3.14159265358979,
+                            clear ? "" : ", into its hangar's walls");
+            }
+            CHECK(clear && ahead >= 0.5);
+        };
+        int hangar_ships = 0;
+        for (const VehicleSpawn& spawn : field.vehicle_spawns) {
+            if (spawn.post < 0 || size_t(spawn.post) >= field.posts.size() || !field.posts[size_t(spawn.post)].aboard) {
+                continue;
+            }
+            const int team = field.posts[size_t(spawn.post)].owner;
+            const int v = spawn.vehicle[size_t(team)];
+            if (v < 0 || field.vehicles[size_t(v)].kind != VehicleKind::flyer) continue;
+            ++hangar_ships;
+            faces_out(field.vehicles[size_t(v)].name.c_str(), spawn.position, spawn.yaw, team, true);
+        }
+        CHECK(hangar_ships >= 4);
+        {
+            const HangarPlan pads = plan_hangars(field, *world);
+            int hangar_pads = 0;
+            for (const ShipPad& pad : pads.pads) {
+                if (pad.post >= 0) continue;
+                ++hangar_pads;
+                faces_out("summon pad", pad.position, pad.yaw, pad.team, false);
+            }
+            CHECK(hangar_pads >= 2);
+        }
         // The pilots' box inside the terrain, by 10 m and more: at its edge a
         // flyer is stopped dead (World::clamp), and the stop hurts it.
         CHECK(field.fly_bounds.has_value());
