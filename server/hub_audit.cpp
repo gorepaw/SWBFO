@@ -1032,8 +1032,9 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
             double area = 0, best = 0;
             core::Vec3 at;
             bool reached = false;
-            // Spots on its three biggest floor triangles: tried in turn (one
-            // may be against a wall, under a counter).
+            // Spots on its three biggest floor triangles, each's middle and
+            // halfway from it to each corner: tried in turn (one may be
+            // against a wall, under a counter or a table).
             std::vector<std::pair<double, core::Vec3>> spots;
             // A lift's (an elevator cell's): a spot on each floor it stops
             // at, all reached once one is (ridden, as players do).
@@ -1049,14 +1050,16 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                 r.best = area;
                 r.at = (t.a + t.b + t.c) * (1.0 / 3);
             }
-            r.spots.push_back({area, (t.a + t.b + t.c) * (1.0 / 3)});
+            const core::Vec3 m = (t.a + t.b + t.c) * (1.0 / 3);
+            r.spots.push_back({area, m});
+            for (const core::Vec3& v : {t.a, t.b, t.c}) r.spots.push_back({area, (m + v) * 0.5});
         }
         for (Room& r : rooms) {
-            std::sort(r.spots.begin(), r.spots.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-            if (r.spots.size() > 3) r.spots.resize(3);
+            std::stable_sort(r.spots.begin(), r.spots.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            if (r.spots.size() > 12) r.spots.resize(12);
         }
         for (size_t c = 1; c < rooms.size(); ++c) {
-            if (c >= model.cell_names.size() || !model.cell_names[c].starts_with("elevator")) continue;
+            if (c >= model.cell_names.size() || model.cell_names[c].find("elevator") == std::string::npos) continue;
             std::vector<std::pair<double, core::Vec3>> best;  // (area, spot) a level
             for (const Tri& t : tris) {
                 if (t.cell != int(c)) continue;
@@ -1253,6 +1256,7 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
             for (size_t c = 1; c < rooms.size(); ++c) {
                 Room& r = rooms[c];
                 if (r.area <= 0 || r.reached) continue;
+                if (c < model.cell_names.size() && locked_room(name, model.cell_names[c])) continue;
                 std::vector<core::Vec3> targets = r.levels;
                 if (targets.empty()) {
                     for (const auto& [area, spot] : r.spots) targets.push_back(spot);
@@ -1265,7 +1269,7 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                     std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
                     // (The nearest few: the nearest may be a lift's level, which no way
                     // leaves on foot: the association halls' dining rooms.)
-                    for (size_t k = 0; k < near.size() && k < 6 && !r.reached; ++k) r.reached = walks(near[k].second, target);
+                    for (size_t k = 0; k < near.size() && k < 12 && !r.reached; ++k) r.reached = walks(near[k].second, target);
                     if (r.reached) {
                         // (A lift's every floor; else the spot walked to.)
                         if (r.levels.empty()) {
