@@ -490,6 +490,14 @@ struct WeaponDef {
     std::string ordnance_model;
     std::string trail_effect;        // TrailEffect
     std::string impact_effect = "com_sfx_ord_exp";  // ImpactEffectSoft / Terrain
+    // On a vehicle (bug reports 357, 358): its burst on the hull
+    // (ImpactEffectRigid) and on a ship's shield (ImpactEffectShield), empty:
+    // impact_effect; and the sound it strikes it with (ImpactSound,
+    // Battlefront's CollisionSound), empty: none of its own.
+    std::string impact_effect_rigid, impact_effect_shield, impact_sound;
+    // How its explosion shakes the view of whoever's near (ExplosionShake:
+    // Battlefront's Shake, ShakeLength in s, ShakeRadius in m; none: 0).
+    double explosion_shake = 0, explosion_shake_length = 0, explosion_shake_radius = 0;
     std::string explosion_effect;    // explosion Effect
     std::string muzzle_flash = "small_muzzle_flash";  // MuzzleFlash
     std::array<double, 4> flash_color{1.0, 100 / 255.0, 100 / 255.0, 1.0};  // FlashColor

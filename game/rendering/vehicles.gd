@@ -95,6 +95,9 @@ var _nodes := {}             # vehicle id -> {node, class, alive}
 var _cables := {}            # Stage 11: snowspeeder id -> its tow cable's MeshInstance3D
 var looks: RefCounted        # the game's ActionLooks (null: none), for Galaxies' client effects
 var space := false           # a space battle: chunks drift, and nothing scorches
+# An explosion's shake of the view (the session's add_shake: at, amount,
+# length, radius; unset: none), a vehicle's own as it blows up (admin report 358).
+var shake := Callable()
 var exploded := 0            # vehicles seen blown up so far
 var _dying: Array = []       # fallen, falling: {node, class, age, until, landed, velocity}
 var _frame := 0             # update()s so far (FAR_STRIDE's stagger)
@@ -208,6 +211,18 @@ func _ground_y(at: Vector3) -> float:
 func node_of(id: int) -> Node3D:
 	var entry: Dictionary = _nodes.get(id, {})
 	return entry["node"] if not entry.is_empty() and is_instance_valid(entry["node"]) else null
+
+
+# Where a shot that struck a vehicle goes off (an impact's or explosion's
+# "vehicle" and "offset", admin report 357): {position, node}: on the vehicle as
+# it's drawn now, and its model (the burst rides on it); else, or not on one,
+# where the server says, and null. The server's spot is the vehicle where its
+# shooter saw it: a starfighter's 20 m and more behind it as its pilot sees it.
+func struck(event: Dictionary) -> Dictionary:
+	var node: Node3D = node_of(int(event.get("vehicle", 0))) if event.has("vehicle") else null
+	if node == null:
+		return {"position": event["position"], "node": null}
+	return {"position": node.global_position + (event.get("offset", Vector3.ZERO) as Vector3), "node": node}
 
 
 # Every vehicle drawn, those going down too (ShipLights: those inside a
@@ -1675,6 +1690,10 @@ func _die(id: int, entry: Dictionary, v: Dictionary) -> void:
 		sound = "com_weap_obj_large_exp"
 	if sound != "" and _audio != null:
 		_audio.play_3d(sound, at, camera)
+	# (Its pilot's too: their view's held where it was, admin report 357.)
+	if float(c.get("explosion_shake", 0.0)) > 0.0 and shake.is_valid():
+		shake.call(at, float(c["explosion_shake"]), float(c.get("explosion_shake_length", 1.0)),
+				float(c.get("explosion_shake_radius", 0.0)))
 	# A walker (or a creature) falls first.
 	var player: AnimationPlayer = entry["walk"]["player"]
 	for clip: String in ["death01", "die"]:

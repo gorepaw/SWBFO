@@ -2063,6 +2063,10 @@ private:
         int vehicle = -1;       // a destroyed vehicle's (its class)
         // A wreck's, a destroyed object's or a droid's: whatever destroyed it.
         KillCredit credit{};
+        // A shot's on a vehicle it struck (net::Explosion's): its id, and
+        // where on it from its origin as it was judged hit (admin report 357).
+        uint32_t on_vehicle = 0;
+        Vec3 offset;
     };
     struct CorpseLoot {
         uint32_t npc_entity = 0;

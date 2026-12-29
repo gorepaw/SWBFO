@@ -337,6 +337,13 @@ VehicleClass parse_vehicle_class(const Ini& ini, const std::filesystem::path& pa
     v.death_sound = s.get("DeathSound").value_or("");
     v.explosion_sound = s.get("ExplosionSound").value_or("");
     if (s.get("ExplosionOffset")) v.explosion_offset = read_vec3(s, "ExplosionOffset", {});
+    if (const auto shake = s.get("ExplosionShake")) {
+        std::istringstream fields(*shake);
+        double amount = 0, length = 0, radius = 0;
+        if (fields >> amount >> length >> radius && amount > 0 && length > 0 && radius > 0) {
+            v.explosion_shake = amount, v.explosion_shake_length = length, v.explosion_shake_radius = radius;
+        }
+    }
     v.final_explosion_effect = s.get("FinalExplosionEffect").value_or("");
     v.final_explosion_sound = s.get("FinalExplosionSound").value_or("");
     v.final_explosion_offset = read_vec3(s, "FinalExplosionOffset", {});
@@ -445,6 +452,28 @@ VehicleClass parse_vehicle_class(const Ini& ini, const std::filesystem::path& pa
         c.smoke = section.get("Smoke").value_or("");
         c.smoke_at = read_vec3(section, "SmokeAt", {});
         v.chunks.push_back(std::move(c));
+    }
+    // Its explosion's debris (admin report 358): Count of its Model, thrown
+    // from its middle at speeds spread over Speed's least and most.
+    for (const Ini::Section& section : ini.sections()) {
+        if (section.name != "debris") continue;
+        const auto model = section.get("Model");
+        if (!model || model->empty()) continue;
+        const int count = std::clamp(int(section.number("Count", 1)), 0, 16);
+        double lo = 10, hi = -1;  // (one number: that speed for all)
+        std::istringstream speeds(section.get("Speed").value_or("10"));
+        speeds >> lo >> hi;
+        if (hi < lo) hi = lo;
+        for (int i = 0; i < count; ++i) {
+            VehicleClass::Chunk c;
+            c.model = path.parent_path() / *model;
+            c.speed = std::max(0.0, count > 1 ? lo + (hi - lo) * i / (count - 1) : (lo + hi) / 2);
+            c.up_factor = 0.5;  // (ASSUMPTION: Battlefront's says none; a little up, round about)
+            c.omega = read_vec3(section, "Omega", {});
+            c.trail = section.get("Trail").value_or("");
+            c.debris = true;
+            v.chunks.push_back(std::move(c));
+        }
     }
     v.map_texture = s.get("MapTexture").value_or("");
     v.health_texture = s.get("HealthTexture").value_or("");

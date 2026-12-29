@@ -700,7 +700,11 @@ func _flash_material(tint: Color, star: bool) -> ShaderMaterial:
 	return mat
 
 
-func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP, faint := false) -> bool:
+# `anchor`: what it struck (a vehicle's drawn model, admin report 357): the burst
+# rides on it, its particles with it, so a starfighter's hits show on it, not
+# hanging in the air where it was a moment before.
+func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP, faint := false,
+		anchor: Node3D = null) -> bool:
 	var data := _effect(effect_name)
 	if data.is_empty():
 		return false
@@ -711,12 +715,20 @@ func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP, f
 	var right := tangent.cross(n).normalized()
 	var forward := n.cross(right).normalized()
 	holder.basis = Basis(right, n, forward)
+	var riding := anchor != null and is_instance_valid(anchor) and anchor.is_inside_tree()
 	var longest := 0.25
 	for e: Dictionary in data.get("emitters", []):
 		var p := _make_emitter(e, false)
+		if riding:
+			p.local_coords = true  # (its particles go where it goes)
 		holder.add_child(p)
 		longest = maxf(longest, float(e.get("start_delay", 0.0)) + float(e.get("lifetime", 1.0)) + 0.15)
-	_parent.add_child(holder)
+	if riding:
+		var place := holder.transform
+		anchor.add_child(holder)
+		holder.global_transform = place
+	else:
+		_parent.add_child(holder)
 	if faint:
 		ghost(holder)
 	_bursts.append({"node": holder, "age": 0.0, "duration": longest})
@@ -725,12 +737,13 @@ func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP, f
 
 # `scorch`: a mark where it went off (not for one in the air: a vehicle's).
 # `faint`: a city battle's spectator's (bug report 56).
+# `anchor`: the vehicle it went off on (spawn_burst's).
 func spawn_explosion(position: Vector3, normal: Vector3, radius: float, effect_name: String,
-		light_color: Color, light_radius: float, scorch := true, faint := false) -> void:
+		light_color: Color, light_radius: float, scorch := true, faint := false, anchor: Node3D = null) -> void:
 	var chosen := effect_name if effect_name != "" else "com_sfx_explosion_lg"
-	var spawned := spawn_burst(chosen, position, normal, faint)
+	var spawned := spawn_burst(chosen, position, normal, faint, anchor)
 	if not spawned and chosen != "com_sfx_explosion_lg":
-		spawned = spawn_burst("com_sfx_explosion_lg", position, normal, faint)
+		spawned = spawn_burst("com_sfx_explosion_lg", position, normal, faint, anchor)
 	var energy := 6.0 * (GHOST_LIGHT if faint else 1.0)
 	var light := OmniLight3D.new()
 	light.light_color = light_color
@@ -744,11 +757,12 @@ func spawn_explosion(position: Vector3, normal: Vector3, radius: float, effect_n
 		spawn_scorch(position, normal, clampf(radius * 0.45, 0.7, 2.8))
 
 
+# `anchor`: the vehicle it struck (spawn_burst's), no scorch.
 func spawn_impact(position: Vector3, normal: Vector3, hit_character: bool, effect_name: String,
-		faint := false) -> void:
+		faint := false, anchor: Node3D = null) -> void:
 	var chosen := effect_name if effect_name != "" else "com_sfx_ord_exp"
-	spawn_burst(chosen, position, normal, faint)
-	if not hit_character and not faint:
+	spawn_burst(chosen, position, normal, faint, anchor)
+	if not hit_character and not faint and anchor == null:
 		spawn_scorch(position, normal, 0.28)
 
 

@@ -2968,9 +2968,15 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
             e["terrain_effect"] = godot::String::utf8(c.terrain_effect.c_str());
             e["smoke"] = godot::String::utf8(c.smoke.c_str());
             e["smoke_at"] = to_godot(c.smoke_at);
+            e["debris"] = c.debris;
             chunks.push_back(e);
         }
         entry["chunks"] = chunks;
+        // Its explosion's shake of the view near it (admin report 358): how
+        // much, how long (s), how far (m); 0: none.
+        entry["explosion_shake"] = v.explosion_shake;
+        entry["explosion_shake_length"] = v.explosion_shake_length;
+        entry["explosion_shake_radius"] = v.explosion_shake_radius;
         entry["swg_explosion"] = godot::String::utf8(v.swg_explosion.c_str());
         entry["swg_damage_effect"] = godot::String::utf8(v.swg_damage_effect.c_str());
         entry["engine_sound"] = godot::String::utf8(v.engine_sound.c_str());
@@ -3993,6 +3999,15 @@ godot::Array SwbfoClient::take_explosions() {
                                  : godot::String("com_weap_thermaldetonator_exp");
             entry["light_color"] = weapon ? to_color(weapon->light_color) : godot::Color(1.0f, 0.7f, 0.3f, 1.0f);
             entry["light_radius"] = weapon && weapon->light_radius > 0 ? weapon->light_radius : double(e.radius) * 2.0;
+            if (weapon != nullptr && weapon->explosion_shake > 0) {
+                entry["shake"] = weapon->explosion_shake;  // the view near it shaken (admin report 358)
+                entry["shake_length"] = weapon->explosion_shake_length;
+                entry["shake_radius"] = weapon->explosion_shake_radius;
+            }
+            if (e.vehicle != 0) {
+                entry["vehicle"] = int64_t(e.vehicle);  // on a vehicle it struck, as Impact's (admin report 357)
+                entry["offset"] = to_godot(e.offset);
+            }
             out.push_back(entry);
         }
     }
@@ -4024,6 +4039,23 @@ godot::Array SwbfoClient::take_impacts() {
             entry["ghost"] = ghost_of(*client(), imp.owner);  // a spectator's: faint and quiet (bug report 56)
             entry["effect"] = weapon ? godot::String::utf8(weapon->impact_effect.c_str()) : godot::String("com_sfx_ord_exp");
             entry["sound"] = godot::String("imp_weap_ord_exp");
+            if (imp.vehicle != 0) {
+                // On a vehicle (bug reports 357, 358): drawn on it as it's
+                // seen (its id, where on it), Battlefront's burst for its hull
+                // or its shield, and the sound the shot strikes it with (its
+                // CollisionSound; else its explosion's, else the impact's).
+                entry["vehicle"] = int64_t(imp.vehicle);
+                entry["offset"] = to_godot(imp.offset);
+                entry["shield"] = imp.shield;
+                if (weapon != nullptr) {
+                    const std::string& on = imp.shield ? weapon->impact_effect_shield : weapon->impact_effect_rigid;
+                    if (!on.empty()) entry["effect"] = godot::String::utf8(on.c_str());
+                    const std::string& sound = !weapon->impact_sound.empty()      ? weapon->impact_sound
+                                               : !weapon->explosion_sound.empty() ? weapon->explosion_sound
+                                                                                  : std::string("imp_weap_ord_exp");
+                    entry["sound"] = godot::String::utf8(sound.c_str());
+                }
+            }
             entry["color"] = weapon ? to_color(weapon->bolt_color) : godot::Color(1.0f, 0.5f, 0.2f, 1.0f);
             out.push_back(entry);
         }

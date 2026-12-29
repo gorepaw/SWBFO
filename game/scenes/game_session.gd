@@ -236,6 +236,25 @@ var _prev_pickups := {}
 var _fire_lockout := 0.0
 var _wait_fire_release := false
 var _was_alive := false
+# Killed aboard a vehicle (a starfighter blown up, admin report 357: the view
+# went at once to where the body was set down, a kilometre under the sky it
+# blew up in, or to a city battle's spawn view, and its pilot never saw it go):
+# the view held where it was for DEATH_VIEW_TIME s, the wreck going up in it.
+# Seen from the cockpit, from DEATH_VIEW_BACK m behind and DEATH_VIEW_UP over.
+const DEATH_VIEW_TIME := 3.0
+const DEATH_VIEW_GAP := 0.5  # s: dead this soon after last seen aboard, it was aboard
+const DEATH_VIEW_BACK := 14.0
+const DEATH_VIEW_UP := 3.0
+var _ride_view := Transform3D()
+var _ride_view_time := -1.0
+var _ride_view_cockpit := false
+var _death_view := Transform3D()
+var _death_view_left := 0.0
+# The view shaking (an explosion near: Battlefront's Shake, ShakeLength,
+# ShakeRadius, admin report 358): [{amount, length, age}]. SHAKE_METERS m at
+# Shake 1, its full strength at the middle, none at its radius.
+const SHAKE_METERS := 0.35
+var _shakes: Array = []
 var _powerup_nodes: Array = []
 var _generation := 0
 var _explosions_seen := 0
@@ -552,6 +571,7 @@ func start_session(config: Dictionary) -> bool:
 	_vehicles.ground_height = _terrain_height
 	_vehicles.looks = _action_looks
 	_vehicles.space = bool(_battlefield.get("is_space", false))
+	_vehicles.shake = add_shake  # (a vehicle's explosion's, admin report 358)
 	_clear_pads()
 	if _bot == "" and not DisplayServer.get_name().to_lower().contains("headless"):
 		DisplayServer.window_set_size(Vector2i(1280, 720))
@@ -686,12 +706,17 @@ func step_frame(delta: float) -> void:
 		# A shuttle (or a clone in another town) moves us kilometers at once:
 		# the loading screen covers the world streaming in there.
 		var own_position: Vector3 = own["position"]
-		if _last_own_position != Vector3.INF and own_position.distance_to(_last_own_position) > 300.0 \
+		# (Not the dead's body set down under the sky its starfighter blew up
+		# in, a kilometre down: admin report 357. Kept from before it died,
+		# so a clone far off still shows it.)
+		var body_alive := bool(own["alive"])
+		if body_alive and _last_own_position != Vector3.INF and own_position.distance_to(_last_own_position) > 300.0 \
 				and _loading_screen != null and _bot == "" and _client.get_match().is_empty() \
 				and not DisplayServer.get_name().to_lower().contains("headless"):
 			_loading_screen.show_loading(_map_title().to_upper(), "Arriving...", "hud_flag_icon")
 			_begin_travel_hold(1.5)
-		_last_own_position = own_position
+		if body_alive:
+			_last_own_position = own_position
 		_ensure_character_appearance(_own, own, true)
 		PlayerAppearance.set_worn_models(_own, str(own.get("worn", "")))
 		# What it wears and holds, for Character Select's preview next time
@@ -749,6 +774,8 @@ func step_frame(delta: float) -> void:
 		else:
 			_battle_ui.spawn_requested_flag = false
 			_update_camera(own["position"], delta)
+		_hold_death_view(own, delta)
+		_shake_camera(delta)
 		_update_own_tag(own)
 		_battle_ui.update_team_tags(_camera, delta, _client.raycast)
 		Bf2Map.animate_powerups(get_tree(), _elapsed)
@@ -4857,6 +4884,61 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		soldier.model.visible = false
 
 
+# Killed aboard (admin report 357): the view held where it was, the wreck
+# going up in it (DEATH_VIEW_TIME), over whatever view came next (our body,
+# set down on the ground under it, or a city battle's spawn view), which then
+# takes over from there. Back alive, or a while dead, it's let go.
+func _hold_death_view(own: Dictionary, delta: float) -> void:
+	var alive_now := bool(own["alive"]) and str(own.get("life", "alive")) == "alive"
+	if alive_now:
+		_death_view_left = 0.0
+		if int(own.get("vehicle", -1)) >= 0:
+			_ride_view = _camera.global_transform
+			_ride_view_time = _elapsed
+			_ride_view_cockpit = _view_from_eyes
+		return
+	if _ride_view_time >= 0.0 and _elapsed - _ride_view_time <= DEATH_VIEW_GAP:
+		_death_view = death_view_from(_ride_view, _ride_view_cockpit)
+		_death_view_left = DEATH_VIEW_TIME
+	_ride_view_time = -1.0
+	if _death_view_left > 0.0:
+		_death_view_left -= delta
+		_camera.global_transform = _death_view
+
+
+# The view a pilot's death is seen from (_hold_death_view): where the view
+# was, or from the cockpit, out behind it and over it.
+static func death_view_from(view: Transform3D, cockpit: bool) -> Transform3D:
+	if not cockpit:
+		return view
+	return Transform3D(view.basis, view.origin + view.basis.z * DEATH_VIEW_BACK + Vector3.UP * DEATH_VIEW_UP)
+
+
+# An explosion's shake of the view (Battlefront's Shake, ShakeLength,
+# ShakeRadius): full at its middle, none from its radius out.
+func add_shake(at: Vector3, amount: float, length: float, radius: float) -> void:
+	if _camera == null or amount <= 0.0 or length <= 0.0 or radius <= 0.0:
+		return
+	var near := 1.0 - _camera.global_position.distance_to(at) / radius
+	if near > 0.0:
+		_shakes.append({"amount": amount * near, "length": length, "age": 0.0})
+
+
+func _shake_camera(delta: float) -> void:
+	var strength := 0.0
+	for i in range(_shakes.size() - 1, -1, -1):
+		var shake: Dictionary = _shakes[i]
+		shake["age"] = float(shake["age"]) + delta
+		var left := 1.0 - float(shake["age"]) / float(shake["length"])
+		if left <= 0.0:
+			_shakes.remove_at(i)
+			continue
+		strength += float(shake["amount"]) * left
+	if strength > 0.0:
+		_camera.global_position += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) \
+				* SHAKE_METERS * minf(strength, 3.0)
+
+
 # On foot in third person: on a boom from the pivot, as far out as it's free
 # (CameraBoom: walls, caves, ceilings, trees), in at once and out slowly.
 # Free, it's where it always was, and it looks at the same point either way,
@@ -5359,19 +5441,29 @@ func _update_bolts(delta: float) -> void:
 			if _npc_specials != null:
 				_npc_specials.spit_landed(impact, _camera.global_position, _audio)
 			continue
-		_effects.spawn_impact(impact["position"], impact["normal"], bool(impact["hit_character"]),
-				str(impact.get("effect", "")), bool(impact.get("ghost", false)))
-		if _audio != null and not bool(impact["hit_character"]):
-			_audio.play_3d(str(impact.get("sound", "imp_weap_ord_exp")), impact["position"], _camera.global_position,
+		# On a vehicle (admin report 357): on it as it's drawn, riding on it,
+		# with the sound the shot strikes it with (a starfighter's, its pilot's
+		# own too: they went off 20 m and more behind it, silent).
+		var struck := _vehicles.struck(impact)
+		var at: Vector3 = struck["position"]
+		_effects.spawn_impact(at, impact["normal"], bool(impact["hit_character"]),
+				str(impact.get("effect", "")), bool(impact.get("ghost", false)), struck["node"])
+		if _audio != null and (not bool(impact["hit_character"]) or impact.has("vehicle")):
+			_audio.play_3d(str(impact.get("sound", "imp_weap_ord_exp")), at, _camera.global_position,
 					_shot_volume(impact))
 	for explosion: Dictionary in _client.take_explosions():
-		_effects.spawn_explosion(explosion["position"], explosion.get("normal", Vector3.UP),
+		var struck := _vehicles.struck(explosion)
+		var at: Vector3 = struck["position"]
+		_effects.spawn_explosion(at, explosion.get("normal", Vector3.UP),
 				float(explosion["radius"]), str(explosion.get("effect", "")),
 				explosion.get("light_color", Color(1.0, 0.7, 0.3)), float(explosion.get("light_radius", 7.0)),
-				true, bool(explosion.get("ghost", false)))
+				struck["node"] == null, bool(explosion.get("ghost", false)), struck["node"])
 		if _audio != null:
 			_audio.play_3d(str(explosion.get("sound", "com_weap_thermaldetonator_exp")),
-					explosion["position"], _camera.global_position, _shot_volume(explosion))
+					at, _camera.global_position, _shot_volume(explosion))
+		if float(explosion.get("shake", 0.0)) > 0.0:
+			add_shake(at, float(explosion["shake"]), float(explosion.get("shake_length", 1.0)),
+					float(explosion.get("shake_radius", 0.0)))
 		_explosions_seen += 1
 	_effects.update(delta)
 
@@ -6195,6 +6287,7 @@ func _arrive() -> void:
 	_vehicles.ground_height = _terrain_height
 	_vehicles.looks = _action_looks
 	_vehicles.space = bool(_battlefield.get("is_space", false))
+	_vehicles.shake = add_shake  # (a vehicle's explosion's, admin report 358)
 	_clear_pads()
 	_was_alive = false
 	_reset_zoom()  # (another world: unzoomed)

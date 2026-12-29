@@ -135,6 +135,70 @@ def turret_seats(base, data):
     return lines
 
 
+def damage_sections(base, data):
+    """The base's [damage]s (its sparks, smoke and flames as it's hurt:
+    Battlefront II's DamageEffect at DamageStartPercent .. DamageStopPercent)
+    with each spot moved from the base's box to the same place in the ship's
+    (admin report 357: Galaxies' ships showed no damage at all, the base's
+    spots being on its own model)."""
+    path = os.path.join(BASES, base, base + ".ini")
+    if not os.path.exists(path):
+        return []
+    sections = ini_sections(path)
+    vehicle = dict(next((values for name, values in sections if name == "vehicle"), []))
+    try:
+        box = [float(x) for x in vehicle.get("Bounds", "").split()]
+    except ValueError:
+        box = []
+    if len(box) != 6:
+        return []
+    blo, bhi = box[:3], box[3:]
+    lo, hi = data["bounds"]
+    lines = []
+    for name, values in sections:
+        if name != "damage":
+            continue
+        keep = dict(values)
+        try:
+            at = [float(x) for x in keep.get("At", "0 0 0").split()]
+        except ValueError:
+            continue
+        if len(at) != 3:
+            continue
+        moved = [lo[i] + (at[i] - blo[i]) / (bhi[i] - blo[i]) * (hi[i] - lo[i]) if bhi[i] > blo[i] else at[i]
+                 for i in range(3)]
+        keep["At"] = vec(moved)
+        lines += ["", "[damage]"] + ["%s = %s" % (k, v) for k, v in keep.items()]
+    return lines
+
+
+# Whose explosion's debris a ship throws when its base has none of its own
+# (a Y-wing, a TIE fighter, an ARC-170: Battlefront II breaks those into
+# pieces of their own model, which a Galaxies ship drops).
+DEBRIS_FROM = "all_fly_xwing_sc"
+
+
+def debris_sections(base):
+    """[debris] (Battlefront II's explosion's chunks, thrown as a ship blows
+    up) for a ship whose base has none: the X-wing's, its model found from
+    here (admin report 358)."""
+    if any(name == "debris" for name, _ in ini_sections(os.path.join(BASES, base, base + ".ini"))):
+        return []  # (the base's, kept)
+    path = os.path.join(BASES, DEBRIS_FROM, DEBRIS_FROM + ".ini")
+    if not os.path.exists(path):
+        return []
+    lines = []
+    for name, values in ini_sections(path):
+        if name != "debris":
+            continue
+        lines += ["", "[debris]"]
+        for k, v in values:
+            if k == "Model":
+                v = os.path.relpath(os.path.join(BASES, DEBRIS_FROM, v), OUT).replace(os.sep, "/")
+            lines.append("%s = %s" % (k, v))
+    return lines
+
+
 def write_class(ship_id, base, label, tier, data):
     lo, hi = data["bounds"]
     eye = data.get("eye") or [0.0, (lo[1] + hi[1]) / 2 + 0.5, hi[2] * 0.4]
@@ -146,7 +210,8 @@ def write_class(ship_id, base, label, tier, data):
         "; Built on %s (Base): its handling, guns, sounds and seats, with" % base,
         "; hull, top speed and gun damage x%s (TierFactor, its tier's). Its" % tier,
         "; model, box, eye, seat, exhausts and contrails are its own; the base's",
-        "; wreck pieces and smoke (made for the base's model) are dropped.",
+        "; wreck pieces (made for the base's model) are dropped, and its damage",
+        "; effects moved to the same places on this ship's box.",
         "",
         "[vehicle]",
         "Name = %s" % ship_id,
@@ -177,6 +242,12 @@ def write_class(ship_id, base, label, tier, data):
     seats = turret_seats(base, data)
     if seats:
         lines += ["", "; Its gunners at its own turrets (the base's seats, its weapons kept)."] + seats
+    damage = damage_sections(base, data)
+    if damage:
+        lines += ["", "; Its sparks, smoke and flames as it's hurt (the base's, moved onto its box)."] + damage
+    debris = debris_sections(base)
+    if debris:
+        lines += ["", "; The pieces it flies apart into (its base has none but its own model's)."] + debris
     path = os.path.join(OUT, ship_id + ".ini")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

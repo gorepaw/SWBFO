@@ -1530,6 +1530,8 @@ struct Encoder {
             put_vec3(out, e.position);
             put_vec3(out, e.normal);
             out.put(e.radius);
+            out.put(e.vehicle);
+            if (e.vehicle != 0) put_vec3(out, e.offset);
         }
         out.put(uint16_t(m.impacts.size()));
         for (const Impact& imp : m.impacts) {
@@ -1537,7 +1539,12 @@ struct Encoder {
             out.put(imp.weapon);
             put_vec3(out, imp.position);
             put_vec3(out, imp.normal);
-            out.put(uint8_t(imp.hit_character));
+            // (1: a body; 2: a ship's shield; 4: on a vehicle, its id and offset follow.)
+            out.put(uint8_t((imp.hit_character ? 1 : 0) | (imp.shield ? 2 : 0) | (imp.vehicle != 0 ? 4 : 0)));
+            if (imp.vehicle != 0) {
+                out.put(imp.vehicle);
+                put_vec3(out, imp.offset);
+            }
         }
         out.put(uint16_t(m.pickups.size()));
         for (const PickupState& p : m.pickups) {
@@ -3179,6 +3186,8 @@ Message decode(std::span<const uint8_t> packet) {
             e.position = get_vec3(in);
             e.normal = get_vec3(in);
             e.radius = in.get<float>();
+            e.vehicle = in.get<uint32_t>();
+            if (e.vehicle != 0) e.offset = get_vec3(in);
             m.explosions.push_back(e);
         }
         const size_t impacts = in.get<uint16_t>();
@@ -3188,7 +3197,13 @@ Message decode(std::span<const uint8_t> packet) {
             imp.weapon = in.get<uint8_t>();
             imp.position = get_vec3(in);
             imp.normal = get_vec3(in);
-            imp.hit_character = in.get<uint8_t>() != 0;
+            const uint8_t flags = in.get<uint8_t>();
+            imp.hit_character = (flags & 1) != 0;
+            imp.shield = (flags & 2) != 0;
+            if (flags & 4) {
+                imp.vehicle = in.get<uint32_t>();
+                imp.offset = get_vec3(in);
+            }
             m.impacts.push_back(imp);
         }
         const size_t pickups = in.get<uint16_t>();

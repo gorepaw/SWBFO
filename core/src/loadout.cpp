@@ -766,6 +766,16 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.ordnance_model = s.get("OrdnanceModel").value_or(s.get("GeometryName").value_or(""));
     w.trail_effect = s.get("TrailEffect").value_or("");
     w.impact_effect = s.get("ImpactEffect").value_or(w.impact_effect);
+    w.impact_effect_rigid = s.get("ImpactEffectRigid").value_or(w.impact_effect_rigid);
+    w.impact_effect_shield = s.get("ImpactEffectShield").value_or(w.impact_effect_shield);
+    w.impact_sound = s.get("ImpactSound").value_or(w.impact_sound);
+    if (const auto shake = s.get("ExplosionShake")) {
+        std::istringstream fields(*shake);
+        double amount = 0, length = 0, radius = 0;
+        if (fields >> amount >> length >> radius && amount > 0 && length > 0 && radius > 0) {
+            w.explosion_shake = amount, w.explosion_shake_length = length, w.explosion_shake_radius = radius;
+        }
+    }
     w.explosion_effect = s.get("ExplosionEffect").value_or("");
     w.muzzle_flash = s.get("MuzzleFlash").value_or(w.projectile == Projectile::grenade ? "" : w.muzzle_flash);
     read_color("FlashColor", w.flash_color);

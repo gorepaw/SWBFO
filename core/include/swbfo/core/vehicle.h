@@ -143,6 +143,9 @@ struct VehicleClass {
     // (SwgExplosion), and badly hurt another now and then (SwgDamageEffect).
     std::string death_sound, explosion_sound;
     std::optional<Vec3> explosion_offset;
+    // How its explosion shakes the view of whoever's near (ExplosionShake:
+    // Battlefront's Shake, ShakeLength in s, ShakeRadius in m; none: 0).
+    double explosion_shake = 0, explosion_shake_length = 0, explosion_shake_radius = 0;
     std::string final_explosion_effect, final_explosion_sound;
     Vec3 final_explosion_offset;
     std::filesystem::path destroyed_model;  // empty: none
@@ -155,6 +158,9 @@ struct VehicleClass {
         std::string terrain_effect;   // the burst as it lands
         std::string smoke;            // smoke where it lies, from smoke_at (its own space)
         Vec3 smoke_at;
+        // Its explosion's own debris ([debris]: Battlefront's shared
+        // com_mediumchunk1, thrown from its middle), not a piece of it.
+        bool debris = false;
     };
     std::vector<Chunk> chunks;
     std::string swg_explosion, swg_damage_effect;

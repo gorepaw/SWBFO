@@ -4678,6 +4678,7 @@ void GameServer::advance_bolts() {
             }
         }
         Vehicle* hit_vehicle = nullptr;
+        Vec3 hit_vehicle_at;  // its origin where it was judged hit (Impact::offset's)
         if (!bounces && !inert) {
             const auto classes = vehicle_classes();
             // A turret set into a hull (a capital ship's, guarding its bay)
@@ -4731,6 +4732,7 @@ void GameServer::advance_bolts() {
                     hit_powerup = -1;
                     hit_mine = nullptr;
                     hit_vehicle = &v;
+                    hit_vehicle_at = seen.position;
                     const double speed = bolt.velocity.length();
                     normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
                 }
@@ -4782,13 +4784,27 @@ void GameServer::advance_bolts() {
         }
         if (hit_vehicle != nullptr) {
             const Vec3 at = from + (to - from) * *nearest;
+            // Drawn on the vehicle as each sees it (admin report 357: a
+            // starfighter's hits went off where it had been, 20 m or more
+            // behind it as its pilot saw it): its id and where on it; on its
+            // shield while it held (shield_vehicle takes the hit first).
+            const uint32_t struck = hit_vehicle->id;
+            const Vec3 offset = at - hit_vehicle_at;
+            const bool shielded = hit_vehicle->shield > 0;
             award_vehicle_hit(bolt.owner, *hit_vehicle, def);
             damage_vehicle(*hit_vehicle, bolt_damage(def, def.bolt_life - bolt.life) * def.vehicle_factor, bolt.owner,
                            blasts, def.explosion_damage > 0);
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
-                blasts.push_back({bolt, at, normal, false});
+                Blast blast{bolt, at, normal, false};
+                blast.on_vehicle = struck;
+                blast.offset = offset;
+                blasts.push_back(blast);
             } else {
-                impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true});
+                net::Impact impact{bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true};
+                impact.vehicle = struck;
+                impact.offset = offset;
+                impact.shield = shielded;
+                impacts_.push_back(impact);
             }
             return true;
         }
@@ -5217,7 +5233,8 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     if (def.explosion_damage <= 0 || def.explosion_outer <= 0) {
         return;
     }
-    explosions_.push_back({bolt.owner, bolt.weapon, blast.at, blast.normal, float(def.explosion_outer)});
+    explosions_.push_back({bolt.owner, bolt.weapon, blast.at, blast.normal, float(def.explosion_outer),
+                           blast.on_vehicle, blast.offset});
     if (bolt.ghost || (bolt.owner != 0 && spectating(bolt.owner))) {
         return;  // a city battle's spectator's: drawn, touching nothing (bug report 56)
     }

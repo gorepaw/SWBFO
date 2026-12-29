@@ -74,7 +74,9 @@ func _run() -> void:
 	var turret: Dictionary = classes[1]
 	var atst: Dictionary = classes[2]
 	var bike: Dictionary = classes[4]
-	_check((tank["chunks"] as Array).size() == 3 and str(tank["chunks"][0]["trail"]) == "com_sfx_chunktrail_sm",
+	# (Each also throws its explosion's debris, flagged so: admin report 357.)
+	var pieces := (tank["chunks"] as Array).filter(func(c: Dictionary) -> bool: return not bool(c.get("debris", false)))
+	_check(pieces.size() == 3 and str(pieces[0]["trail"]) == "com_sfx_chunktrail_sm",
 			"the hover tank's three chunks, trailing smoke")
 	_check(str(turret["destroyed_model"]).ends_with("antiaircraft_chunk1.gltf"), "the turret's wreck")
 	_check(str(atst["final_explosion_effect"]) == "com_sfx_explosion_lg" and atst.has("explosion_offset"),
@@ -114,7 +116,7 @@ func _run() -> void:
 	_check((nodes[4] as Node).is_queued_for_deletion(), "the TIE fighter's model goes")
 	_check((nodes[5] as Node).is_queued_for_deletion() and looks.busy(), "the speeder bike goes up in Galaxies' explosion")
 	var tie_chunks := (classes[3]["chunks"] as Array).size()
-	var thrown := 3 + (turret["chunks"] as Array).size() + tie_chunks
+	var thrown := (tank["chunks"] as Array).size() + (turret["chunks"] as Array).size() + tie_chunks
 	_check(Bf2Map._chunks.size() == chunks_before + thrown,
 			"the tank's, the turret's and the TIE's chunks fly (%d)" % (Bf2Map._chunks.size() - chunks_before))
 	var flying := 0
@@ -136,7 +138,8 @@ func _run() -> void:
 			_check(t > 4.5, "the AT-ST broke up as its 5.3 s fall ended (at %.1f s)" % t)
 		t += 0.1
 	_check(broke, "the AT-ST broke up")
-	_check(Bf2Map._chunks.size() == chunks_before + thrown + 4, "the AT-ST's four chunks flew")
+	_check(Bf2Map._chunks.size() == chunks_before + thrown + (atst["chunks"] as Array).size(),
+			"the AT-ST's chunks flew (%d)" % (Bf2Map._chunks.size() - chunks_before - thrown))
 	var resting := 0
 	var smoking := 0
 	for c: Dictionary in Bf2Map._chunks:
