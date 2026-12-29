@@ -1424,6 +1424,18 @@ func rail_bottom() -> float:
 	return end
 
 
+# What the buffs' rows at the top keep clear of (HubHud.keep_clear, both HUDs').
+func keep_clear() -> Dictionary:
+	var left: Array[Rect2] = []
+	var right: Array[Rect2] = []
+	for hud: HubHud in [_hub_hud, _feed_hud]:
+		if hud != null:
+			var kept: Dictionary = hud.keep_clear()
+			left.append_array(kept["left"])
+			right.append_array(kept["right"])
+	return {"left": left, "right": right}
+
+
 func is_scanner_active() -> bool:
 	return _scanner != null and _scanner.active
 

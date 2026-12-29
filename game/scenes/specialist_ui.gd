@@ -73,6 +73,9 @@ var scanner_top := 0.0
 # The player's status stack at the bottom left (BattleUI.status_stack: pixels; empty: none): the
 # companions' frames stand over it (bug report 256).
 var status_stack := Rect2()
+# What the buffs' rows stay right of and left of (AbilityBar.keep_left/right).
+var keep_left: Array[Rect2] = []
+var keep_right: Array[Rect2] = []
 var _datapad: DatapadScreen
 var _bazaar: BazaarScreen
 var _field: FieldEffectsScript
@@ -389,6 +392,8 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	_bar.scanning = scanning
 	_bar.cover_top = scanner_top
 	_bar.status_stack = status_stack
+	_bar.keep_left = keep_left
+	_bar.keep_right = keep_right
 	# The fielded companions (two with The Pack or a Droid Commander): each's health from the snapshot.
 	var companion := {}
 	var companion2 := {}
@@ -451,6 +456,12 @@ func pet_rect() -> Rect2:
 	if _bar == null or not _bar.is_visible_in_tree() or _bar.companion.is_empty():
 		return Rect2()
 	return _bar.pet_rect
+
+
+# How far down the buffs reach into the top middle (pixels; 0: they don't), for
+# Battlefront's target readout to go under.
+func effects_cover() -> float:
+	return _bar.effects_cover if _bar != null and _bar.is_visible_in_tree() else 0.0
 
 
 # A companion's frame: its name, health and what it's doing, from the remotes (`entity`) and its

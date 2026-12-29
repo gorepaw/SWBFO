@@ -5,8 +5,8 @@
 # 2. While a city battle's scoreboard is up, the left rail stops 6 units
 #    short of it (about 303 units at 16:9), so a commander's transmission
 #    wraps instead of running under it.
-# 3. Too many buffs for one column at full height: every pill one line, its
-#    name only, about six to a column; one under the cursor says what it does.
+# 3. Buffs stand side by side in a row left of the radar (bug report 351;
+#    buff_row_test has the rest); one under the cursor says what it does.
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -81,17 +81,13 @@ func _run() -> void:
 	var buffs: Array = []
 	for i in 7:
 		buffs.append({"name": "Buff %d" % i, "remaining": 100.0 + i, "heal_per_second": 2.0})
-	bar.effects = buffs.slice(0, 3)
-	await _paint(bar)
-	_check(not bar.effects_compact and _near((bar.effect_rects[0] as Rect2).size.y / bar.u, 31.0), "three buffs: two lines each")
 	bar.effects = buffs
 	await _paint(bar)
-	var one_line := bar.effect_rects.all(func(r: Rect2) -> bool: return _near(r.size.y / bar.u, 18.0))
-	var columns := {}
+	var rows := {}
 	for r: Rect2 in bar.effect_rects:
-		columns[roundi(r.end.x)] = int(columns.get(roundi(r.end.x), 0)) + 1
-	_check(bar.effects_compact and one_line and int(columns.values().max()) >= 6,
-			"seven buffs: one line each, %s to a column" % [columns.values()])
+		rows[roundi(r.position.y)] = true
+	_check(not bar.effects_compact and rows.size() == 1 and _near((bar.effect_rects[0] as Rect2).size.y / bar.u, 31.0),
+			"seven buffs: side by side, one row of full pills (%d)" % rows.size())
 	var tip_at := (bar.effect_rects[0] as Rect2).get_center()
 	_check(bar._has_point(tip_at), "a pill takes the mouse while it's free")
 	motion.position = tip_at

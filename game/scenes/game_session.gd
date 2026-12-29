@@ -28,6 +28,7 @@ const ShipLights = preload("res://rendering/ship_lights.gd")  # what's inside a 
 const ChatPanel = preload("res://ui/chat_panel.gd")
 const GroupHud = preload("res://ui/group_hud.gd")
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
+const FpsCounter = preload("res://ui/fps_counter.gd")
 const CityBattlePosts = preload("res://rendering/city_battle_posts.gd")
 const ChatBubbles = preload("res://ui/chat_bubbles.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
@@ -774,6 +775,8 @@ func step_frame(delta: float) -> void:
 	_battle_ui.remotes_ref = _remotes
 	_battle_ui.driving = _driven_vehicle()
 	_battle_ui.top_cover = _city_hud.panel_bottom() if _city_hud != null else 0.0
+	_battle_ui.buff_cover = _specialist_ui.effects_cover() / maxf(1.0, get_viewport().get_visible_rect().size.y) \
+			if _specialist_ui != null else 0.0
 	if _hub_ui != null:
 		_hub_ui.top_cover = _battle_ui.top_cover
 	_battle_ui.update_hud(_client, _weapons, _remotes.size(), _client.get_max_health(),
@@ -806,6 +809,7 @@ func step_frame(delta: float) -> void:
 		_specialist_ui.scanning = _hub_ui != null and _hub_ui.is_scanner_active()
 		_specialist_ui.scanner_top = _hub_ui.scanner_cover_top() if _hub_ui != null else 0.0
 		_specialist_ui.status_stack = _battle_ui.status_stack()
+		_keep_buffs_clear()
 		_specialist_ui.update(_client, _camera, _catalog, delta)
 	if _group_hud != null:
 		_group_hud.catalog = _catalog
@@ -4417,6 +4421,30 @@ func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
 	performing["instrument"] = str(performer.get("instrument", ""))  # a Musician's (its item id)
 	performing["perform_choice"] = str(performer.get("choice", ""))
 	return performing
+
+
+# What the buffs' rows at the top keep clear of (bug report 351): the open
+# world's status panel, left rail, queue and quest tracker, a city battle's
+# panel, a match's team counts and the FPS readout.
+func _keep_buffs_clear() -> void:
+	var left: Array[Rect2] = []
+	var right: Array[Rect2] = []
+	if _hub_ui != null:
+		var kept: Dictionary = _hub_ui.keep_clear()
+		left.append_array(kept["left"])
+		right.append_array(kept["right"])
+	var screen := get_viewport().get_visible_rect().size
+	if _city_hud != null and _city_hud.panel_bottom() > 0.0:
+		var w: float = CityBattleHud.PANEL_W * _city_hud.u
+		left.append(Rect2((screen.x - w) * 0.5, 0.0, w, _city_hud.panel_bottom() * screen.y))
+	var counts := _battle_ui.team_counts_rect()
+	if counts.has_area():
+		left.append(counts)
+	var fps := FpsCounter.rect()
+	if fps.has_area():
+		right.append(fps)
+	_specialist_ui.keep_left = left
+	_specialist_ui.keep_right = right
 
 
 # What a character's seen doing (an ability, surveying, crafting: the

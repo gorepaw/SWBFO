@@ -41,6 +41,13 @@ func _process(delta: float) -> void:
 	_label.position = Vector2(get_viewport().get_visible_rect().size.x - _label.size.x - tall * 0.012, tall * 0.008)
 
 
+# Where the readout is (pixels); empty: not shown.
+static func rect() -> Rect2:
+	if not is_instance_valid(_shown) or _shown.is_queued_for_deletion() or not _shown.is_inside_tree():
+		return Rect2()
+	return (_shown as Node).get("_label").get_global_rect()
+
+
 # The counter on `root` (added once, kept across scenes) or taken off.
 static func show_on(root: Window, on: bool) -> void:
 	var there := is_instance_valid(_shown) and not _shown.is_queued_for_deletion()

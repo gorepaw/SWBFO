@@ -1,6 +1,6 @@
 # Stage 12: the specialist kit on the HUD, in Battlefront II's style. Along
 # the bottom, the active loadout's abilities (their keys, their cooldowns);
-# at the top right, by the radar, the buffs and debuffs on you; to the left
+# at the top right, the buffs and debuffs on you in a row left of the radar; to the left
 # of the bar your fielded
 # companion (clear of the status bars); in the middle a channel's progress (sampling). Draws
 # only: SpecialistUI sets what it shows and handles the keys.
@@ -34,10 +34,16 @@ const PET_W_SMALL := 112.0
 const PET_H_SMALL := 26.0
 # Where the HUD's radar sits (Bf2Hud, by eye at 16:9 and 4:3): its center a
 # share of the screen's width from the left, its edge a share of the height
-# from that; the effects keep left of it, down to EFFECTS_BOTTOM.
+# from that; the effects' rows start left of it, and pills that would pass
+# EFFECTS_BOTTOM are drawn on one line each.
 const MAP_CENTER_X := 0.918
 const MAP_EDGE := 0.125
 const EFFECTS_BOTTOM := 0.24
+const EFFECT_MIN_W := 108.0  # units: a pill's narrowest before a row wraps (five fit a row at 16:9)
+const EFFECT_GAP := 4.0      # between pills, and between rows
+const EFFECT_CLEAR := 6.0    # from what a row keeps clear of
+const NAME_LINE := 12.0      # a wrapped name's line, a change's line
+const PART_LINE := 13.0
 # The channel's progress bar (bug report 205: it sat just under the middle of
 # the screen, over the character): its size, and where it stands, low in the
 # middle, its name over it and its share under it, the whole of them ending
@@ -80,7 +86,13 @@ var pet_rect := Rect2()      # the companions' frames as last drawn, together (p
 var pet_rects: Array[Rect2] = []  # ... each one, the first at the bottom
 var channel_rect := Rect2()  # the channel's name, bar and share as last drawn (pixels); empty: none
 var effect_rects: Array[Rect2] = []  # the effects' pills as last drawn (pixels)
-var effects_compact := false  # ... drawn on one line each, names only (too many for one column at full height)
+var effects_compact := false  # ... drawn on one line each, names only (too many rows at full height)
+# What the effects' rows stay right of (the status panel, the left rail, the
+# queue, a city battle's panel, a match's team counts) and left of (the quest
+# tracker, the FPS readout): pixels. HubHud.keep_clear and game_session.
+var keep_left: Array[Rect2] = []
+var keep_right: Array[Rect2] = []
+var effects_cover := 0.0  # pixels: how far down pills reach into the top middle (0: none), for what's there
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -162,45 +174,30 @@ func _paint() -> void:
 			elif tone == "ally":
 				draw_rect(rect, ui(AIMED), false, maxf(1.0, 1.5 * u))
 	_paint_ally_mark()
-	# Effects, at the top right: a column of pills right-aligned against the
-	# radar's left (MAP_CENTER_X/MAP_EDGE), down to about where the quest
-	# tracker begins, then a further column to the left. Clear of the team
-	# counts and banners at the top middle, the prompts at the bottom, and
-	# the bar (over it they read as the slots' labels).
-	var map_f: float = Bf2Art.ui_factor_at(size.y)  # (the radar's scaled about the screen's right edge: Bf2Hud)
-	var col_right := size.x - (size.x * (1.0 - MAP_CENTER_X) + size.y * MAP_EDGE) * map_f
-	var col_left := col_right
-	var ey := 10 * u
-	# Debuffs first, at the top: the ones to act on.
+	# Effects, at the top right: pills side by side in a row leftward from the
+	# radar (MAP_CENTER_X/MAP_EDGE), wrapping to a further row where they run
+	# out of room (bug report 351: a column of them ran down over the quest
+	# tracker). Clear of what's in keep_left and keep_right.
+	# Debuffs first, nearest the radar: the ones to act on.
 	var listed := effects.filter(func(e: Dictionary) -> bool: return EffectIcons.is_debuff(e, EffectIcons.describe(e))) \
 			+ effects.filter(func(e: Dictionary) -> bool: return not EffectIcons.is_debuff(e, EffectIcons.describe(e)))
-	# More than one column would hold at their full height (a second line
-	# where they say what they do): every pill on one line, its name alone
-	# (request 295), so about six fit in one column; what each does is told
-	# in its tooltip.
-	var full := 10.0 * u
-	for e: Dictionary in listed:
-		full += (31.0 if not EffectIcons.describe(e).is_empty() else 18.0) * u + 4 * u
-	effects_compact = full - 4 * u > size.y * EFFECTS_BOTTOM
+	effects_compact = false
+	var pills := _layout_effects(listed)
+	if pills.any(func(p: Dictionary) -> bool: return (p["rect"] as Rect2).end.y > size.y * EFFECTS_BOTTOM):
+		# Too many for their full height: every pill on one line, its name
+		# alone (request 295); what each does is told in its tooltip.
+		effects_compact = true
+		pills = _layout_effects(listed)
 	effect_rects.clear()
-	for e: Dictionary in listed:
-		# (A medal's bonus lasts the life: no time shown. awards.h award_effect_seconds.)
-		var left := float(e.get("remaining", 0.0))
-		var label := str(e.get("name", "")) if left > 86400.0 else "%s %ds" % [str(e.get("name", "")), ceili(left)]
-		# What it does (bug report 127): the condition's icon before its name,
-		# and under it each change, by an icon for what it touches.
+	effects_cover = 0.0
+	for i in pills.size():
+		var e: Dictionary = listed[i]
+		var pill: Rect2 = pills[i]["rect"]
 		var described := EffectIcons.describe(e)
-		var parts := [] if effects_compact else described
-		var w: float = art.text_width("gamefont_tiny", label, u * 0.9) + 30 * u
-		w = maxf(w, _effect_parts_width(parts) + 14 * u)
-		var h := (31.0 if not parts.is_empty() else 18.0) * u
-		if ey + h > size.y * EFFECTS_BOTTOM and ey > 10 * u:
-			col_right = col_left - 6 * u
-			ey = 10 * u
-		var pill := Rect2(col_right - w, ey, w, h)
-		col_left = minf(col_left, pill.position.x)
 		effect_rects.append(pill)
-		region(pill, "effect:%d" % (effect_rects.size() - 1))
+		if pill.position.x < size.x * 0.6 and pill.position.y < size.y * 0.07:
+			effects_cover = maxf(effects_cover, pill.end.y)
+		region(pill, "effect:%d" % i)
 		var tone: Color = DEBUFF if EffectIcons.is_debuff(e, described) else BUFF
 		if skin != null:
 			skin.draw_effect_pill(self, pill, tone)
@@ -209,10 +206,15 @@ func _paint() -> void:
 			draw_rect(pill, tone, false, 1.0)
 		var lead := EffectIcons.texture(EffectIcons.lead_icon(e, described))
 		if lead != null:
-			draw_texture_rect(lead, Rect2(pill.position.x + 5 * u, ey + 2.5 * u, 13 * u, 13 * u), false, tone)
-		text("gamefont_tiny", label, Vector2(pill.position.x + (23 if lead != null else 7) * u, ey + 2 * u), "Left", tone, 0.9)
-		_paint_effect_parts(parts, Vector2(pill.position.x + 7 * u, ey + 17 * u))
-		ey += h + 4 * u
+			draw_texture_rect(lead, Rect2(pill.position.x + 5 * u, pill.position.y + 2.5 * u, 13 * u, 13 * u), false, tone)
+		var y := pill.position.y + 2 * u
+		for line: String in pills[i]["name"]:
+			text("gamefont_tiny", line, Vector2(pill.position.x + (23 if lead != null else 7) * u, y), "Left", tone, 0.9)
+			y += NAME_LINE * u
+		y += 3 * u
+		for row: Array in pills[i]["parts"]:
+			_paint_effect_parts(row, Vector2(pill.position.x + 7 * u, y))
+			y += PART_LINE * u
 	if _hover.begins_with("effect:") and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		var at := int(_hover.substr(7))
 		if at < listed.size() and at < effect_rects.size():
@@ -309,6 +311,133 @@ func _paint() -> void:
 		text("gamefont_tiny", hint, Vector2(size.x * 0.5, hint_y), "Center", DIM)
 
 
+# An effect's words: its name, and the time left on it ("" for a medal's
+# bonus, which lasts the life: awards.h award_effect_seconds).
+func _effect_words(e: Dictionary) -> PackedStringArray:
+	var left := float(e.get("remaining", 0.0))
+	return PackedStringArray([str(e.get("name", "")), "" if left > 86400.0 else "%ds" % ceili(left)])
+
+
+# A pill's lead: the room left of its name for the condition's icon.
+func _effect_lead(e: Dictionary) -> float:
+	return (23.0 if EffectIcons.texture(EffectIcons.lead_icon(e, EffectIcons.describe(e))) != null else 7.0) * u
+
+
+# A pill's width with nothing wrapped.
+func _effect_width(e: Dictionary) -> float:
+	var words := _effect_words(e)
+	var label := (words[0] + " " + words[1]).strip_edges()
+	var w: float = art.text_width("gamefont_tiny", label, u * 0.9) + _effect_lead(e) + 7 * u
+	if not effects_compact:
+		w = maxf(w, _effect_parts_width(EffectIcons.describe(e)) + 14 * u)
+	return w
+
+
+# A pill `width` wide: its name's lines (wrapped, the time kept whole; one,
+# the name cut, when compact), its changes' rows, and its height.
+func _effect_content(e: Dictionary, width: float) -> Dictionary:
+	var words := _effect_words(e)
+	var name_w := width - _effect_lead(e) - 7 * u + 0.5
+	var names := PackedStringArray()
+	if effects_compact:
+		var time := "" if words[1] == "" else " " + words[1]
+		names.append(fit_text("gamefont_tiny", words[0], name_w - art.text_width("gamefont_tiny", time, u * 0.9), 0.9) + time)
+	else:
+		for line in wrap_lines("gamefont_tiny", (words[0] + " " + words[1]).strip_edges(), name_w, 0.9):
+			names.append(fit_text("gamefont_tiny", line, name_w, 0.9))
+	var rows: Array = []
+	var parts := [] if effects_compact else EffectIcons.describe(e)
+	var inner := width - 14 * u + 0.5
+	if not parts.is_empty() and _effect_parts_width(parts) <= inner:
+		rows.append(parts)
+	else:
+		# One change a row, its words wrapped beside its icon.
+		var words_w := inner - (PART_ICON + 2.0) * u
+		for p: Dictionary in parts:
+			var first := true
+			for line in wrap_lines("gamefont_tiny", str(p["text"]), words_w, PART_SCALE):
+				rows.append([{"icon": str(p["icon"]) if first else "", "good": p.get("good", true),
+						"text": fit_text("gamefont_tiny", line, words_w, PART_SCALE)}])
+				first = false
+	var height := (18.0 + (names.size() - 1) * NAME_LINE + rows.size() * PART_LINE) * u
+	return {"name": names, "parts": rows, "height": height}
+
+
+# The room a row of pills `height` tall at `y` has: (left, right), pixels.
+func _effect_span(y: float, height: float, from_right: float) -> Vector2:
+	var right := from_right
+	for r in keep_right:
+		if r.position.y < y + height and r.end.y > y:
+			right = minf(right, r.position.x - EFFECT_CLEAR * u)
+	var left := EFFECT_CLEAR * u
+	for r in keep_left:
+		if r.position.y < y + height and r.end.y > y and r.position.x < right:
+			left = maxf(left, r.end.x + EFFECT_CLEAR * u)
+	return Vector2(left, right)
+
+
+# Where each of `listed`'s pills goes, in order: [{rect, name, parts}]. Rows
+# run leftward from the radar; a row takes as many as fit at EFFECT_MIN_W or
+# their own width, the widest narrowed (their words wrapping) to fit.
+func _layout_effects(listed: Array) -> Array:
+	var map_f: float = Bf2Art.ui_factor_at(size.y)  # (the radar's scaled about the screen's right edge: Bf2Hud)
+	var col_right := size.x - (size.x * (1.0 - MAP_CENTER_X) + size.y * MAP_EDGE) * map_f - EFFECT_CLEAR * u
+	var gap := EFFECT_GAP * u
+	var narrowest := EFFECT_MIN_W * u
+	var out: Array = []
+	var y := 10 * u
+	var i := 0
+	var tall := 31.0 * u  # (the row's height, as far as it's known)
+	var tries := 0
+	while i < listed.size():
+		var span := _effect_span(y, tall, col_right)
+		var room := span.y - span.x
+		if room < narrowest and y < size.y * 0.5:
+			y += 8 * u
+			continue
+		room = maxf(room, narrowest)
+		var naturals: Array = []
+		var least := -gap
+		while i + naturals.size() < listed.size():
+			var w := _effect_width(listed[i + naturals.size()])
+			if not naturals.is_empty() and least + gap + minf(w, narrowest) > room:
+				break
+			least += gap + minf(w, narrowest)
+			naturals.append(w)
+		# The widest a pill may be for the row to fit.
+		var sorted := naturals.duplicate()
+		sorted.sort()
+		var left_room := room - gap * (naturals.size() - 1)
+		var cap := left_room
+		for k in sorted.size():
+			var share := left_room / (sorted.size() - k)
+			if float(sorted[k]) > share:
+				cap = share
+				break
+			left_room -= float(sorted[k])
+		var row: Array = []
+		var height := 0.0
+		for k in naturals.size():
+			var content := _effect_content(listed[i + k], minf(float(naturals[k]), cap))
+			content["width"] = minf(float(naturals[k]), cap)
+			height = maxf(height, float(content["height"]))
+			row.append(content)
+		if height > tall + 0.5 and tries < 3:
+			tall = height  # (taller than looked for: its room may be less)
+			tries += 1
+			continue
+		var x := span.y
+		for content: Dictionary in row:
+			var w := float(content["width"])
+			out.append({"rect": Rect2(x - w, y, w, height), "name": content["name"], "parts": content["parts"]})
+			x -= w + gap
+		y += height + gap
+		i += row.size()
+		tall = 31.0 * u
+		tries = 0
+	return out
+
+
 # An effect's changes in a row (EffectIcons.describe): each its icon, tinted
 # green for good and red for bad, and its words.
 const PART_ICON := 10.0
@@ -350,7 +479,7 @@ func _paint_effect_parts(parts: Array, at: Vector2) -> void:
 	var x := at.x
 	for p: Dictionary in parts:
 		var color: Color = BUFF if bool(p.get("good", true)) else DEBUFF
-		var icon := EffectIcons.texture(str(p["icon"]))
+		var icon := EffectIcons.texture(str(p["icon"])) if str(p["icon"]) != "" else null
 		if icon != null:
 			draw_texture_rect(icon, Rect2(x, at.y + 0.5 * u, PART_ICON * u, PART_ICON * u), false, color)
 		x += (PART_ICON + 2.0) * u

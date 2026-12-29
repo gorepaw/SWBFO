@@ -474,7 +474,7 @@ const MAP_CENTER_X := 0.917484
 const STATUS_SCALE := 0.9
 const STATUS_MARGIN := 6.0  # units kept from the screen's right edge
 const STATUS_GAP := 8.0     # units between a line's text and what follows it (the scores, a clock), and between those
-# The effects' column left of the minimap (AbilityBar: its right edge at
+# The effects' rows left of the minimap (AbilityBar: their right edge at
 # MAP_CENTER_X of the width less MAP_EDGE of the height), kept this far clear.
 const EFFECTS_RIGHT_X := 0.918
 const EFFECTS_EDGE := 0.125
@@ -573,6 +573,26 @@ func _tracker_parts() -> Dictionary:
 # Whether the tracker is on screen (it's drawn by the world's HUD only).
 func _tracker_shown() -> bool:
 	return not feed_only and not tracker.is_empty() and not tracker_hidden and not tracker_off
+
+
+# What the effects' rows at the top (AbilityBar) keep clear of, as drawn now:
+# {left: they stay right of these (the status panel, the left rail, the
+# queue), right: left of these (the quest tracker)}, pixels.
+func keep_clear() -> Dictionary:
+	var left: Array[Rect2] = []
+	var right: Array[Rect2] = []
+	if not is_visible_in_tree():
+		return {"left": left, "right": right}
+	if not feed_only:
+		if not info.is_empty():
+			left.append(panel_layout()["rect"])
+		if not queue.is_empty():
+			left.append(Rect2(Vector2(size.x * 0.5 - 170 * u, 14 * u), Vector2(340, 92) * u))
+	if rail_end > _rail_top():
+		left.append(Rect2(Vector2(14 * u, _rail_top()), Vector2(_rail_width(), rail_end - _rail_top())))
+	if _tracker_shown():
+		right.append(_tracker_parts()["box"])
+	return {"left": left, "right": right}
 
 
 # The tracked quest, at the right: its title, the step it's on and how far.

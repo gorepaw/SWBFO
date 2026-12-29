@@ -130,6 +130,7 @@ var _was_results := false
 
 var _map_meta: Dictionary = {}
 var top_cover := 0.0        # screen heights the open world's HUD covers at the top (a city battle's panel), set before each update
+var buff_cover := 0.0       # ... and the buffs' rows, where they reach the top middle
 var hub_ui_ref: Object      # the hub's UI, for its practice targets' readouts (null in a match)
 var remotes_ref: Dictionary = {}  # game_session's drawn people and creatures by id ({model, body: its AABB})
 var own_ref: Dictionary = {}      # game_session's drawn self ({model, ...}), set before each update
@@ -260,6 +261,18 @@ func setup(layer: CanvasLayer, world_root: Node3D, audio: Bf2Audio, hud_dir: Str
 
 func has_bf2_hud() -> bool:
 	return _bf2_hud != null
+
+
+# A match's team counts at the top middle (Battlefront's player1teams, scaled
+# from the top middle by the UI Scale), for the buffs to keep right of; empty
+# outside a match.
+func team_counts_rect() -> Rect2:
+	if _bf2_hud == null or _battlefield.is_empty():
+		return Rect2()
+	var screen := _match_label.get_viewport_rect().size
+	var f := Bf2Art.ui_factor_at(screen.y)
+	var half := screen.x * 0.22 * f
+	return Rect2(screen.x * 0.5 - half, 0.0, half * 2.0, screen.y * 0.15 * f)
 
 
 # The results or the spawn screen is up: nothing of the HUD's under it (the ability bar).
@@ -562,8 +575,8 @@ func _place_target_readout() -> void:
 	_match_label.position.y = (TARGET_BAR_AT_TOP + TARGET_BAR_TALL) * f * screen_h + 4.0 if banner else BANNER_TOP
 	var bottom := (_match_label.position.y + _match_label.get_content_height() + 6.0) / screen_h \
 			if banner else 0.0
-	bottom = maxf(bottom, top_cover) / f  # under a city battle's panel too (bug report 79)
-	var cover := top_cover / f
+	bottom = maxf(maxf(bottom, top_cover), buff_cover) / f  # under a city battle's panel too (bug report 79)
+	var cover := maxf(top_cover, buff_cover) / f
 	if bottom > TARGET_READOUT_TOP:
 		_bf2_hud.nudges[TARGET_READOUT] = Vector2(0.0, bottom - TARGET_READOUT_TOP)
 	else:
