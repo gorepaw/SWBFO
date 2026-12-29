@@ -40,6 +40,7 @@ add_library(swbfo_core STATIC
   src/pvp.cpp
   src/quest.cpp
   src/quest_looks.cpp
+  src/terminal_services.cpp
   src/roulette.cpp
   src/sabacc.cpp
   src/server.cpp

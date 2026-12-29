@@ -30,6 +30,7 @@
 #include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/sqlite_store.h"
+#include "swbfo/core/terminal_services.h"
 #include "swbfo/core/world.h"
 #include "test.h"
 
@@ -1342,8 +1343,113 @@ void test_quest_object_sizes() {
     }
 }
 
+// Every Galaxies service terminal is the service it was in Galaxies (admin
+// report 350, the owner, 2026-12-29: "why is this structure the bazaar?
+// shouldnt it be the bank? or is it mos eisley thats wrong?"): the world
+// snapshot's terminal_bazaar.iff a Galactic Bazaar, terminal_bank.iff a bank,
+// terminal_mission_*.iff its kind's mission terminal, on every planet. Mos
+// Eisley's four bazaar terminals round its bank building were the hub's bank;
+// now they're the bazaar, and Mos Eisley and Mos Espa each have a bank
+// terminal (Galaxies' model) at their bank building. swbfo_hub_audit
+// --terminals lists them all.
+void test_terminal_services() {
+    // The rule.
+    CHECK(galaxies_terminal_service("object/tangible/terminal/shared_terminal_bank.iff")->kind == "bank");
+    CHECK(galaxies_terminal_service("object/tangible/terminal/terminal_bazaar.iff")->kind == "bazaar");
+    const auto artisan = galaxies_terminal_service("object/tangible/terminal/shared_terminal_mission_artisan.iff");
+    CHECK(artisan && artisan->section == "mission_terminal" && artisan->kind == "artisan");
+    CHECK(galaxies_terminal_service("object/tangible/terminal/shared_terminal_space.iff")->optional);
+    CHECK(!galaxies_terminal_service("object/tangible/terminal/shared_terminal_elevator.iff"));
+
+    // A made-up town: a bank on a bazaar terminal is wrong; a bazaar entry
+    // beside a pair serves both; a bank terminal with nothing on it is unserved.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "swbfo_terminal_services";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "town.objects.json")
+        << "{\n  \"objects\": [\n"
+           "    {\"template\": \"object/tangible/terminal/shared_terminal_bazaar.iff\", \"model\": \"t/b.gltf\", "
+           "\"position\": [10, 5, 10], \"basis\": [1, 0, 0, 0, 1, 0, 0, 0, 1]},\n"
+           "    {\"template\": \"object/tangible/terminal/shared_terminal_bazaar.iff\", \"model\": \"t/b.gltf\", "
+           "\"position\": [30, 5, 30], \"basis\": [1, 0, 0, 0, 1, 0, 0, 0, 1]},\n"
+           "    {\"template\": \"object/tangible/terminal/shared_terminal_bazaar.iff\", \"model\": \"t/b.gltf\", "
+           "\"position\": [33, 5, 30], \"basis\": [1, 0, 0, 0, 1, 0, 0, 0, 1]},\n"
+           "    {\"template\": \"object/tangible/terminal/shared_terminal_bank.iff\", \"model\": \"t/k.gltf\", "
+           "\"position\": [-50, 5, 50], \"basis\": [1, 0, 0, 0, 1, 0, 0, 0, 1]}\n"
+           "  ]\n}\n";
+    HubConfig town;
+    town.towns.push_back({});
+    town.towns[0].name = "Town";
+    town.towns[0].center = {0, 0, 0};
+    town.towns[0].radius = 200;
+    town.vendors = {{"Town Bank", "bank", {10, 0, 10}, 4, ""}, {"Galactic Bazaar", "bazaar", {30, 0, 30}, 3.5, ""}};
+    const auto verdicts = [&](const HubConfig& hub) {
+        std::map<TerminalCheck::Verdict, int> n;
+        for (const TerminalCheck& c : check_terminal_services(hub, dir / "town")) {
+            ++n[c.verdict];
+            CHECK(c.town == "Town");
+        }
+        return n;
+    };
+    std::map<TerminalCheck::Verdict, int> n = verdicts(town);
+    CHECK(n[TerminalCheck::Verdict::wrong] == 1 && n[TerminalCheck::Verdict::ok] == 1 &&
+          n[TerminalCheck::Verdict::covered] == 1 && n[TerminalCheck::Verdict::unserved] == 1);
+    town.vendors[0].kind = "bazaar";
+    town.vendors.push_back({"Town Bank", "bank", {-50, 0, 50}, 4, ""});
+    n = verdicts(town);
+    CHECK(n[TerminalCheck::Verdict::ok] == 3 && n[TerminalCheck::Verdict::covered] == 1 &&
+          n[TerminalCheck::Verdict::wrong] == 0 && n[TerminalCheck::Verdict::unserved] == 0);
+    std::filesystem::remove_all(dir);
+
+    // The game's: none wrong, none unserved in a town.
+    const auto hubs = repo_root() / "game" / "hubs";
+    const GalaxyConfig galaxy = load_galaxy(hubs / "galaxy.ini");
+    size_t checked = 0;
+    for (const PlanetConfig& planet : galaxy.planets) {
+        const HubConfig hub = load_hub(planet.hub);
+        const std::vector<TerminalCheck> checks = check_terminal_services(hub, planet.bake);
+        if (checks.empty()) {
+            std::printf("(%s: no snapshot made here: its terminals unchecked)\n", planet.name.c_str());
+            continue;
+        }
+        for (const TerminalCheck& c : checks) {
+            ++checked;
+            const bool bad = c.verdict == TerminalCheck::Verdict::wrong ||
+                             (c.verdict == TerminalCheck::Verdict::unserved && !c.service.optional && !c.town.empty());
+            if (!bad) continue;
+            std::printf("FAIL %s: %s at %.2f %.2f is a %s %s, the hub has %s (%s)\n", planet.name.c_str(),
+                        c.template_name.c_str(), -c.position.x, c.position.z, c.service.section.c_str(),
+                        c.service.kind.c_str(), c.placed_name.empty() ? "nothing" : c.placed_name.c_str(),
+                        c.placed_kind.c_str());
+            ++swbfo::test::failures;
+        }
+        if (planet.name == "Tatooine") {
+            // Mos Eisley's and Mos Espa's bank buildings: the bazaar round them, a bank beside them.
+            for (const auto& [town_name, building] : {std::pair{"Mos Eisley", Vec3{-3499.14, 5, -4944.29}},
+                                                      std::pair{"Mos Espa", Vec3{2993.12, 5, 2336.85}}}) {
+                int bazaars = 0, banks = 0;
+                for (const TerminalCheck& c : checks) {
+                    if (std::hypot(c.position.x - building.x, c.position.z - building.z) > 30) continue;
+                    bazaars += c.service.kind == "bazaar" && c.verdict == TerminalCheck::Verdict::ok;
+                }
+                for (const net::Vendor& v : hub.vendors) {
+                    if (v.kind == "bank" && std::hypot(v.position.x - building.x, v.position.z - building.z) < 10) ++banks;
+                }
+                CHECK(bazaars == 4 && banks == 1);
+                if (bazaars != 4 || banks != 1) {
+                    std::printf("%s's bank building: %d bazaar terminals served, %d banks beside it\n", town_name, bazaars, banks);
+                }
+            }
+        }
+    }
+    std::printf("%zu Galaxies service terminals checked\n", checked);
+    if (std::filesystem::exists(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine.objects.json")) {
+        CHECK(checked > 1000);
+    }
+}
+
 int main() {
     try {
+        test_terminal_services();
         test_worlds_in_bounds();
         test_darklighter_cave_closed(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");
         test_darklighter_tunnel_edge(repo_root() / "game" / "imported_assets" / "terrain" / "tatooine");

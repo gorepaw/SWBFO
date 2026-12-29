@@ -84,6 +84,16 @@
 // report 347, a droid motivator drawn as a 29 m starship engine), with the
 // size the client's guard draws it at instead.
 //
+// --terminals checks, instead (no terrain needed), that every Galaxies
+// service terminal in the planet's world snapshot (the bake's .objects.json:
+// what the client draws) is the service the hub makes it: a bank terminal a
+// bank, a bazaar terminal the bazaar, a mission terminal its kind's (admin
+// report 350: Mos Eisley's bazaar terminals were the hub's bank).
+// Reported: WRONG (another service on it), UNSERVED (none in a town: E does
+// nothing there; a starport's space terminals but one needn't be), out of
+// town (none, out in the country: listed, not counted), and the hub's
+// terminal services that stand on no Galaxies terminal (its own).
+//
 // --kills checks, instead (no terrain needed), that clearing where each
 // quest step sends players is enough, never a wait on respawns: what the
 // hub's fitting grows (QuestBook::fit_spawns) and what it can't fix (see
@@ -123,6 +133,7 @@
 #include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/structures.h"
+#include "swbfo/core/terminal_services.h"
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 
@@ -135,7 +146,7 @@ int usage() {
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
                  "                       [--fit-race <quest id>] [--tops <x0> <z0> <x1> <z1>]\n"
-                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves] [--objects]\n"
+                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves] [--objects] [--terminals]\n"
                  "                       [--swim [--water-cost <c>] [--most <n>]]\n";
     return 2;
 }
@@ -921,6 +932,54 @@ int audit_objects(const core::HubConfig& hub, const std::filesystem::path& bake,
     return faults;
 }
 
+// --terminals: each service terminal in the snapshot and what the hub makes
+// of it (see the comment at the top). Returns how many are wrong or unserved.
+int audit_terminals(const core::HubConfig& hub, const std::filesystem::path& bake) {
+    const std::vector<core::TerminalCheck> checks = core::check_terminal_services(hub, bake);
+    if (checks.empty()) {
+        std::cout << std::format("  (no service terminals in {}.objects.json)\n", bake.filename().string());
+        return 0;
+    }
+    std::map<core::TerminalCheck::Verdict, int> counts;
+    int optional_unserved = 0, out_of_town = 0;
+    for (const core::TerminalCheck& c : checks) {
+        if (c.verdict == core::TerminalCheck::Verdict::unserved && c.service.optional) {
+            ++optional_unserved;
+            continue;
+        }
+        const bool country = c.verdict == core::TerminalCheck::Verdict::unserved && c.town.empty();
+        if (country) {
+            ++out_of_town;
+        } else {
+            ++counts[c.verdict];
+        }
+        if (c.verdict != core::TerminalCheck::Verdict::wrong && c.verdict != core::TerminalCheck::Verdict::unserved) continue;
+        const std::string tpl = c.template_name.substr(c.template_name.rfind('/') + 1);
+        std::cout << std::format("  {:8} {} at {:.2f} {:.2f} ({:.1f} m){}: should be {} {}",
+                                 country ? "country" : core::verdict_name(c.verdict), tpl,
+                                 -c.position.x, c.position.z, c.position.y, c.from_hub ? " (the hub's Template)" : "",
+                                 c.service.section, c.service.kind);
+        if (c.verdict == core::TerminalCheck::Verdict::wrong) {
+            std::cout << std::format(", the hub has {} ({})", c.placed_name, c.placed_kind);
+        }
+        if (!c.town.empty()) std::cout << std::format(" [{}]", c.town);
+        std::cout << '\n';
+    }
+    const std::vector<core::PlacedTerminal> own = core::terminals_on_nothing(hub, bake);
+    std::map<std::string, int> own_kinds;
+    for (const core::PlacedTerminal& p : own) ++own_kinds[p.section == "service" ? p.kind : "mission (" + p.kind + ")"];
+    std::string own_list;
+    for (const auto& [kind, n] : own_kinds) own_list += std::format("{}{} {}", own_list.empty() ? "" : ", ", n, kind);
+    const int wrong = counts[core::TerminalCheck::Verdict::wrong], unserved = counts[core::TerminalCheck::Verdict::unserved];
+    std::cout << std::format("  {} service terminals: {} ok, {} covered by an entry beside it, {} wrong, {} unserved in a town "
+                             "(and {} out in the country, {} spare starport space terminals); the hub's own on no Galaxies "
+                             "terminal: {}\n",
+                             checks.size(), counts[core::TerminalCheck::Verdict::ok],
+                             counts[core::TerminalCheck::Verdict::covered], wrong, unserved, out_of_town, optional_unserved,
+                             own_list.empty() ? "none" : own_list);
+    return wrong + unserved;
+}
+
 int audit_caves(const core::World& world, const core::HubConfig& hub, const std::filesystem::path& bake,
                 const core::NavGrid& grid, const std::string& slug, const std::vector<core::Vec3>* arrivals,
                 const core::NavGrid* steep = nullptr) {
@@ -1441,6 +1500,7 @@ int main(int argc, char** argv) {
     bool swim = false;
     bool caves = false;
     bool objects = false;
+    bool terminals = false;
     double swim_water_cost = -1;  // --water-cost (below 0: the city battles' own)
     size_t swim_most = 0;         // --most: surfaces a route's search looks at (0: the grid's own)
     double map_x = 0, map_z = 0, map_r = 0;
@@ -1499,6 +1559,8 @@ int main(int argc, char** argv) {
             caves = true;
         } else if (arg == "--objects") {
             objects = true;
+        } else if (arg == "--terminals") {
+            terminals = true;
         } else if (arg == "--swim") {
             swim = true;
         } else if (arg == "--water-cost" && i + 1 < argc) {
@@ -1523,6 +1585,11 @@ int main(int argc, char** argv) {
             if (kills) {
                 std::cout << std::format("{} ({}):\n", planet.name, hub.name);
                 unreachable += audit_kills(hub, core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet));
+                continue;
+            }
+            if (terminals) {
+                std::cout << std::format("{} ({}):\n", planet.name, hub.name);
+                unreachable += audit_terminals(hub, planet.bake);
                 continue;
             }
             if (objects) {
