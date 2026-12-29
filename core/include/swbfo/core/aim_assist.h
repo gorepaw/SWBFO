@@ -1,7 +1,11 @@
 #pragma once
 
-// Space battles' aim assist for a starfighter's guns (docs/WEAPONS.md, Space
-// targeting). Battlefront II's lasers auto-aim: a weapon's AutoAimSize
+// A starfighter's aim assist for its guns (docs/WEAPONS.md, Space
+// targeting), wherever it flies: a space battle, a ground battle's or a city
+// battle's skies (the owner, 2026-12-29: "give starfighters the same assist
+// wherever, but make sure that assist doesnt apply to anything on the
+// ground"). Only at a craft in the air (airborne_craft): never anyone or
+// anything on the ground. Battlefront II's lasers auto-aim: a weapon's AutoAimSize
 // scales how far off a target its shot may be aimed and still be sent at
 // it. Ours sends it where the target will be when the bolt gets there (the
 // user's choice, 2026-12-07: Battlefront's own lead is unknown). The client
@@ -39,6 +43,12 @@ struct AssistTarget {
     Vec3 velocity;
     double radius = 1;
 };
+
+// What a starfighter's aim assist, target lock and missile lock may pick: a
+// flyer in the air. Not a landed or parked one, and nothing else: no ground
+// vehicle, walker, turret, soldier, creature or building (the owner,
+// 2026-12-29: "otherwise everyone on the ground will get shredded").
+bool airborne_craft(const VehicleClass& vehicle, bool grounded);
 
 // A vehicle class's middle (above its origin) and its radius round it: half
 // its bounds' diagonal.

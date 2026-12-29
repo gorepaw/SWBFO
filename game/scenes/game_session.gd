@@ -780,6 +780,7 @@ func step_frame(delta: float) -> void:
 	_battle_ui.hub_markers = _hub_ui.radar_markers(_client) if _hub_ui != null else []
 	_battle_ui.hub_ui_ref = _hub_ui
 	_battle_ui.remotes_ref = _remotes
+	_battle_ui.vehicles_ref = _vehicles
 	_battle_ui.driving = _driven_vehicle()
 	_battle_ui.top_cover = _city_hud.panel_bottom() if _city_hud != null else 0.0
 	_battle_ui.buff_cover = _specialist_ui.effects_cover() / maxf(1.0, get_viewport().get_visible_rect().size.y) \
@@ -1213,7 +1214,8 @@ func _input(event: InputEvent) -> void:
 		_client.queue(0 if (event as InputEventKey).physical_keycode == KEY_F else 1)
 	elif event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_F12 and not event.echo:
 		_show_stats = not _show_stats
-	elif event.is_action_pressed("lock_target") and not event.is_echo() and not _client.get_match().is_empty():
+	elif event.is_action_pressed("lock_target") and not event.is_echo() \
+			and (not _client.get_match().is_empty() or _piloting_flyer()):
 		_lock_pressed_at = _elapsed
 		_lock_cleared = false
 	elif event.is_action_released("lock_target") and _lock_pressed_at >= 0.0:
@@ -2379,10 +2381,17 @@ func _bug_context() -> String:
 		var own: Dictionary = _client.get_presented()
 		var body: Vector3 = own.get("position", Vector3.ZERO)
 		var riding := int(own.get("vehicle", -1))
+		# (Waiting to spawn, the camera's the spawn view's, over the post
+		# picked, far from where we fell: admin report 360's "on foot, 1569.69
+		# m from the feet" was that.)
+		var life := str(own.get("life", "alive"))
 		parts.append("camera %s, fov %.1f, %.2f m from the feet, distance %.2f, zoom %.2f (step %d), crouch view %.2f" % [
-				("riding class %d seat %d" % [riding, int(own.get("seat", 0))]) if riding >= 0
+				("waiting (spawn view)" if life == "waiting" else life) if life != "alive"
+				else ("riding class %d seat %d" % [riding, int(own.get("seat", 0))]) if riding >= 0
 				else ("performing" if _own_performing() else "on foot"),
 				_camera.fov, _camera.global_position.distance_to(body), _camera_distance, _zoom, _zoom_step, _crouch_view])
+	if _battle_ui != null and _battle_ui.has_method("aim_trail"):
+		parts.append(_battle_ui.aim_trail())  # (admin report 360)
 	parts.append("%d fps" % Engine.get_frames_per_second())
 	parts.append("%s %s" % [OS.get_name(), OS.get_version()])
 	parts.append("%s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_method()])
@@ -2765,6 +2774,17 @@ func _vehicle_classes() -> Array:
 
 
 # The vehicle we drive: {label, health, max_health, ...} or {}.
+# Flying a starfighter (its pilot): its targeting is had wherever it flies,
+# a city battle's skies too (the owner, 2026-12-29: "give starfighters the
+# same assist wherever").
+func _piloting_flyer() -> bool:
+	if _client == null or not _client.is_spawned():
+		return false
+	var own: Dictionary = _client.get_presented()
+	var index := int(own.get("vehicle", -1))
+	return index >= 0 and int(own.get("seat", 0)) == 0 and str(_vehicles.class_of(index).get("kind", "")) == "flyer"
+
+
 func _driven_vehicle() -> Dictionary:
 	if _client == null or not _client.is_spawned():
 		return {}
@@ -5124,7 +5144,7 @@ func _update_events() -> void:
 			_hits += 1
 			_battle_ui.note_hit()
 			# Auto Target: the first enemy ship hit, locked when none is (the
-			# server keeps it to a starfighter's pilot in a space battle).
+			# server keeps it to a starfighter's pilot, a craft in the air).
 			if _settings.auto_target and int(_client.get_player_status().get("target", 0)) == 0 \
 					and _is_vehicle(int(event["victim"])):
 				_client.send_target_request("lock", int(event["victim"]))

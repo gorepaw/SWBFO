@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <numbers>
+#include <optional>
 #include <vector>
 
 #include "swbfo/core/aim_assist.h"
@@ -130,6 +132,19 @@ struct SpaceRig {
         }
     }
 };
+
+// A ship's pilot set flying at `at` (in the air: what a starfighter's
+// assist and lock may hold, the owner, 2026-12-29), heading -z at `speed`.
+void fly(SpaceRig& rig, const GameClient& pilot, Vec3 at, double speed = 25) {
+    MoveState s = *rig.server->state_of(pilot.entity_id());
+    s.position = at;
+    s.velocity = {0, 0, -speed};
+    s.yaw = 0;
+    s.pitch = 0;
+    s.roll = 0;
+    s.grounded = false;
+    rig.server->set_state(pilot.entity_id(), s);
+}
 
 void test_space_flight_and_hangar_landing() {
     Battlefield field;
@@ -627,7 +642,10 @@ void test_vehicle_collision_bit() {
 
 // Battlefront's targeting in space: a starfighter's torpedoes lock on the
 // ship held within LockOnAngle for LockTime and home only then; the Lock
-// Target key takes the ship nearest the aim and clears it held.
+// Target key takes the ship nearest the aim and clears it held. Only a craft
+// in the air (the owner, 2026-12-29: "make sure that assist doesnt apply to
+// anything on the ground"): an enemy turret right on the nose is never
+// locked, the enemy fighter flying 4 degrees off it is.
 void test_space_targeting() {
     Battlefield field;
     field.name = "Targeting";
@@ -680,44 +698,59 @@ void test_space_targeting() {
     ship.post = 0;
     ship.vehicle = {0, -1};
     field.vehicle_spawns.push_back(ship);
-    // An enemy turret 300 m ahead, 4 degrees off its nose: within
-    // LockOnAngle, but a torpedo flying straight passes it by.
+    // An enemy turret right on its nose, 200 m off: on the reticle, but not
+    // a craft in the air.
     VehicleSpawn turret;
     turret.name = "imp_turret";
-    turret.position = {2 + 300 * std::tan(4 * 3.14159265 / 180), 6, -300};
+    turret.position = {2, 0.5, -200};
     turret.post = 1;
     turret.vehicle = {-1, 1};
     turret.turret_team = 1;
     field.vehicle_spawns.push_back(turret);
+    // The enemy's fighter, flown 300 m ahead, 4 degrees off its nose:
+    // within LockOnAngle, but a torpedo flying straight passes it by.
+    VehicleSpawn theirs;
+    theirs.name = "theirs";
+    theirs.position = {2, 0.5, 398};  // (by where its pilot spawns)
+    theirs.post = 1;
+    theirs.vehicle = {-1, 0};
+    field.vehicle_spawns.push_back(theirs);
 
     SpaceRig rig(field);
     auto& pilot = rig.join("Pilot");
+    auto& enemy = rig.join("Enemy");
     rig.step(0.2);
     pilot.request_spawn(0, 0);
+    enemy.request_spawn(0, 1);
     rig.step(0.5, 0.2);
-    CHECK(pilot.spawned());
+    CHECK(pilot.spawned() && enemy.spawned());
     GameClient::Controls use;
     use.use = true;
     pilot.set_input(use);
+    enemy.set_input(use);
     rig.step(0.15, 0.7);
-    CHECK(pilot.predicted().vehicle == 0);
-    uint32_t turret_id = 0;
+    CHECK(pilot.predicted().vehicle == 0 && enemy.predicted().vehicle == 0);
+    enemy.set_input(GameClient::Controls{});
+    fly(rig, enemy, {2 + 300 * std::tan(4 * 3.14159265 / 180), 1.5, -300});
+    uint32_t turret_id = 0, enemy_id = 0;
     for (const net::VehicleState& v : pilot.vehicles()) {
         if (v.vehicle == 1) turret_id = v.id;
+        if (v.vehicle == 0 && v.driver == enemy.entity_id()) enemy_id = v.id;
     }
-    CHECK(turret_id != 0);
+    CHECK(turret_id != 0 && enemy_id != 0);
     const auto turret_health = [&] {
         for (const net::VehicleState& v : pilot.vehicles()) {
-            if (v.id == turret_id) return double(v.health);
+            if (v.id == enemy_id) return double(v.health);
         }
         return -1.0;
     };
     const double full = turret_health();
 
-    // Held in the cone, its torpedoes lock over LockTime.
+    // Held in the cone, its torpedoes lock over LockTime (on the fighter,
+    // not the turret nearer its aim).
     pilot.set_input(GameClient::Controls{});
     rig.step(0.4, 0.85);
-    CHECK(pilot.player_status().missile_target == turret_id);
+    CHECK(pilot.player_status().missile_target == enemy_id);
     CHECK(pilot.player_status().missile_lock > 0.2f && pilot.player_status().missile_lock < 0.6f);
     // Fired before it's locked, a torpedo flies straight by.
     GameClient::Controls fire;
@@ -739,14 +772,18 @@ void test_space_targeting() {
     CHECK(pilot.player_status().target == 0);
     pilot.send_target_request(net::TargetRequest::next);
     rig.step(0.1, 6.4);
-    CHECK(pilot.player_status().target == turret_id);
+    CHECK(pilot.player_status().target == enemy_id);
     pilot.send_target_request(net::TargetRequest::clear);
     rig.step(0.1, 6.5);
     CHECK(pilot.player_status().target == 0);
-    // Auto Target: the ship hit, locked when none is.
+    // Auto Target: the ship hit, locked when none is (never the turret).
     pilot.send_target_request(net::TargetRequest::lock, turret_id);
+    rig.step(0.1, 6.55);
+    CHECK(pilot.player_status().target == 0);
+    pilot.send_target_request(net::TargetRequest::lock, enemy_id);
     rig.step(0.1, 6.6);
-    CHECK(pilot.player_status().target == turret_id);
+    CHECK(pilot.player_status().target == enemy_id);
+    CHECK(pilot.player_status().missile_target != turret_id);
     // Out of the ship, no targets.
     pilot.set_input(use);
     rig.step(0.15, 6.7);
@@ -805,10 +842,13 @@ void test_aim_assist_math() {
     CHECK(pick_assist(muzzle, Vec3{1, 0, 0}, two, 1.0, 400, 800) == 0);
 }
 
-// Damage a fighter's guns do, held on a turret `offset` m beside their aim
+// Damage a fighter's guns do, held on a target `offset` m beside their aim
 // for a second, with `auto_aim_size` and the Aim Assist option `option`; and
-// the ship the client's guns held.
-std::pair<double, uint32_t> guns_on_turret(double auto_aim_size, double offset, bool option = true) {
+// the ship the client's guns held. The target: an enemy's fighter flying
+// away 300 m ahead (`flying`), else a turret there (never assisted onto:
+// not a craft in the air, the owner, 2026-12-29).
+std::pair<double, uint32_t> guns_on_target(double auto_aim_size, double offset, bool option = true,
+                                           bool flying = true) {
     Battlefield field;
     field.name = "Assist";
     field.score_limit = 180;
@@ -847,30 +887,48 @@ std::pair<double, uint32_t> guns_on_turret(double auto_aim_size, double offset, 
     ship.post = 0;
     ship.vehicle = {0, -1};
     field.vehicle_spawns.push_back(ship);
-    VehicleSpawn turret;
-    turret.name = "imp_turret";
-    turret.position = {2 + offset, 0.5, -300};  // its middle level with the guns
-    turret.post = 1;
-    turret.vehicle = {-1, 1};
-    turret.turret_team = 1;
-    field.vehicle_spawns.push_back(turret);
+    if (flying) {
+        VehicleSpawn theirs;
+        theirs.name = "theirs";
+        theirs.position = {2, 0.5, 398};  // (by where its pilot spawns)
+        theirs.post = 1;
+        theirs.vehicle = {-1, 0};
+        field.vehicle_spawns.push_back(theirs);
+    } else {
+        VehicleSpawn turret;
+        turret.name = "imp_turret";
+        turret.position = {2 + offset, 0.5, -300};  // its middle level with the guns
+        turret.post = 1;
+        turret.vehicle = {-1, 1};
+        turret.turret_team = 1;
+        field.vehicle_spawns.push_back(turret);
+    }
 
     SpaceRig rig(field);
     auto& pilot = rig.join("Pilot");
+    auto& enemy = rig.join("Enemy");
     pilot.set_aim_assist(option);
     rig.step(0.2);
     pilot.request_spawn(0, 0);
+    enemy.request_spawn(0, 1);
     rig.step(0.5, 0.2);
     GameClient::Controls use;
     use.use = true;
     pilot.set_input(use);
+    if (flying) enemy.set_input(use);
     rig.step(0.15, 0.7);
     CHECK(pilot.predicted().vehicle == 0);
     pilot.set_input(GameClient::Controls{});
+    enemy.set_input(GameClient::Controls{});
+    if (flying) {
+        // Its middle level with the guns (their muzzle 1 m over the ship).
+        CHECK(enemy.predicted().vehicle == 0);
+        fly(rig, enemy, {2 + offset, 1.5, -300});
+    }
     rig.step(0.3, 0.85);
     uint32_t turret_id = 0;
     for (const net::VehicleState& v : pilot.vehicles()) {
-        if (v.vehicle == 1) turret_id = v.id;
+        if (flying ? v.vehicle == 0 && v.driver == enemy.entity_id() : v.vehicle == 1) turret_id = v.id;
     }
     const auto turret_health = [&] {
         for (const net::VehicleState& v : pilot.vehicles()) {
@@ -963,6 +1021,7 @@ void test_incoming_missile() {
     CHECK(pilot.predicted().vehicle == 0 && enemy.predicted().vehicle == 0);
     pilot.set_input(GameClient::Controls{});
     enemy.set_input(GameClient::Controls{});
+    fly(rig, enemy, {ahead_x, 0.5, -300});  // (in the air: lockable)
     rig.step(1.5, 0.85);
     CHECK(pilot.player_status().missile_lock >= 1.0f);
     CHECK(enemy.player_status().incoming_missile < 0);  // none yet
@@ -1067,6 +1126,8 @@ void test_bot_torpedo_lock() {
     pilot.set_input(GameClient::Controls{});
     CHECK(target.predicted().vehicle == 0);
     CHECK(pilot.self().team == 1);
+    // In the air (a parked ship is never locked: the owner, 2026-12-29).
+    fly(rig, target, {2, 20, 0});
 
     Bot bot(11);
     bool flew = false;
@@ -1084,22 +1145,28 @@ void test_bot_torpedo_lock() {
 
 void test_aim_assist() {
     // 6 m beside the guns' aim at 300 m: missed, unless assisted (within
-    // the turret's 3 m radius plus 300 tan 1 degree).
-    CHECK(guns_on_turret(0.0, 0).first > 0);  // (aimed at it, they hit)
-    const auto [assisted, held] = guns_on_turret(1.0, 6);
+    // the fighter's 3.7 m radius plus 300 tan 1 degree).
+    CHECK(guns_on_target(0.0, 0).first > 0);  // (aimed at it, they hit)
+    const auto [assisted, held] = guns_on_target(1.0, 6);
     CHECK(assisted > 0);
     CHECK(held != 0);
-    const auto [unassisted, none] = guns_on_turret(0.0, 6);
+    const auto [unassisted, none] = guns_on_target(0.0, 6);
     CHECK(unassisted == 0);
     CHECK(none == 0);
     // Too far off to be held.
-    const auto [wide, wide_held] = guns_on_turret(1.0, 20);
+    const auto [wide, wide_held] = guns_on_target(1.0, 20);
     CHECK(wide == 0);
     CHECK(wide_held == 0);
     // The Aim Assist option off: none.
-    const auto [off, off_held] = guns_on_turret(1.0, 6, false);
+    const auto [off, off_held] = guns_on_target(1.0, 6, false);
     CHECK(off == 0);
     CHECK(off_held == 0);
+    // A turret (not a craft in the air: the owner, 2026-12-29), never: hit
+    // aimed at, missed 6 m off.
+    CHECK(guns_on_target(0.0, 0, true, false).first > 0);
+    const auto [turret, turret_held] = guns_on_target(1.0, 6, true, false);
+    CHECK(turret == 0);
+    CHECK(turret_held == 0);
 }
 
 // Bug report 223: a capital ship's ceiling gun (Battlefront II's
@@ -1176,6 +1243,227 @@ void test_ceiling_turret_hits_below() {
     CHECK(!rebel.alive() || rebel.health() < full);
 }
 
+// Admin report 356 (the owner, 2026-12-29: "the lasers justs seem to pass
+// through they dont seem to collide"): a starfighter's lasers stop at the
+// enemy capital ship, in a space battle as in a city battle
+// (city_battle_test's test_city_ship_lasers). A Republic pilot over
+// Kashyyyk in his hangar's fighter, held 80 m off the Separatists' ship,
+// fires at its hull (his bolts strike where his guns point, none beyond),
+// at each of its systems he can see (struck: its shield takes them while
+// it holds) and at its turrets (they're harmed).
+void test_capital_ship_lasers() {
+    if (!std::filesystem::exists("game/imported_assets/maps/spa3/spa3_assault.ini")) {
+        std::printf("test_capital_ship_lasers: no space maps here, skipped\n");
+        return;
+    }
+    Battlefield field = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    field.warmup = 0;
+    // (Its guns shoot back: his fighter outlasts them for the test.)
+    for (VehicleClass& c : field.vehicles) {
+        if (c.kind == VehicleKind::flyer) c.max_health = 1e9;
+    }
+    const std::shared_ptr<const World> world = load_battle_world(field);
+    CHECK(world != nullptr);
+    if (world == nullptr) return;
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link{hub, {1, 1}};
+    ServerConfig cfg;
+    cfg.battlefield = field;
+    cfg.respawn_delay = 1;
+    GameServer server{server_link, *world, cfg};
+    net::LoopbackLink link{hub, {10, 1}};
+    ClientConfig cc{.server = {1, 1}, .name = "Pilot"};
+    cc.battlefield = server.match()->battlefield();
+    cc.team = 0;
+    GameClient pilot{link, *world, cc};
+    double now = 0;
+    std::optional<MoveState> pinned;
+    std::vector<net::Impact> impacts;
+    std::vector<net::CombatEvent> events;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            if (pinned && server.state_of(pilot.entity_id())) {
+                MoveState s = *server.state_of(pilot.entity_id());
+                s.position = pinned->position;
+                s.velocity = {};
+                s.yaw = pinned->yaw;
+                s.pitch = pinned->pitch;
+                s.roll = 0;
+                s.grounded = false;
+                server.set_state(pilot.entity_id(), s);
+            }
+            server.update(now);
+            pilot.update(now);
+            for (const net::Impact& i : pilot.take_impacts()) {
+                if (i.owner == pilot.entity_id()) impacts.push_back(i);
+            }
+            for (const net::CombatEvent& e : pilot.take_events()) {
+                if (e.attacker == pilot.entity_id()) events.push_back(e);
+            }
+        }
+    };
+    run(0.5);
+    const int team = pilot.self().team;
+    CHECK(team == 0);
+    int post = -1;
+    for (size_t i = 0; i < field.posts.size(); ++i) {
+        if (field.posts[i].owner == team) post = int(i);
+    }
+    CHECK(post >= 0);
+    pilot.request_spawn(0, post);
+    run(1.0);
+    CHECK(pilot.alive());
+    // The nearest of his side's fighters in his hangar.
+    const VehicleClass* cls = nullptr;
+    net::VehicleState ship{};
+    double nearest = 1e300;
+    const Vec3 feet = server.state_of(pilot.entity_id())->position;
+    for (const net::VehicleState& v : server.vehicles()) {
+        if (!v.alive || v.driver != 0 || size_t(v.vehicle) >= field.vehicles.size()) continue;
+        const VehicleClass& c = field.vehicles[v.vehicle];
+        if (c.kind != VehicleKind::flyer || c.is_transport || (v.team >= 0 && v.team != team)) continue;
+        if (const double d = (v.position - feet).length(); d < nearest) {
+            nearest = d;
+            cls = &c;
+            ship = v;
+        }
+    }
+    CHECK(cls != nullptr);
+    if (cls == nullptr) return;
+    {
+        const Vec3 beside = vehicle_to_world(ship.position, ship.yaw, {cls->bounds_max.x + 0.8, 0, 0});
+        MoveState s = *server.state_of(pilot.entity_id());
+        s.position = {beside.x, ship.position.y + 0.1, beside.z};
+        s.velocity = {};
+        server.set_state(pilot.entity_id(), s);
+    }
+    run(0.5);
+    pilot.set_input(GameClient::Controls{.use = true});
+    run(1.0 / 30.0);
+    pilot.set_input({});
+    run(0.5);
+    const auto mine = [&]() -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.alive && v.driver == pilot.entity_id()) return v;
+        }
+        return std::nullopt;
+    };
+    CHECK(mine().has_value());
+    if (!mine()) return;
+    std::printf("  capital ship lasers: the pilot in a %s\n", cls->name.c_str());
+    // Fires for a second and a half from `muzzle` at `at`: his impacts.
+    const auto fire_at = [&](Vec3 muzzle, Vec3 at) {
+        const Vec3 d = (at - muzzle) * (1.0 / (at - muzzle).length());
+        MoveState pose;
+        pose.yaw = float(std::atan2(-d.x, -d.z));
+        pose.pitch = float(std::asin(std::clamp(d.y, -1.0, 1.0)));
+        pose.position = muzzle - vehicle_to_world({}, pose.yaw, cls->eye);
+        pinned = pose;
+        pilot.set_input(GameClient::Controls{.yaw = pose.yaw, .pitch = pose.pitch});
+        run(0.4);
+        impacts.clear();
+        events.clear();
+        pilot.set_input(GameClient::Controls{.yaw = pose.yaw, .pitch = pose.pitch, .fire = true});
+        run(1.5);
+        pilot.set_input(GameClient::Controls{.yaw = pose.yaw, .pitch = pose.pitch});
+        run(1.0);
+        return impacts;
+    };
+    // 26 ways round a point, 80 m out (k 13 none).
+    const auto around = [](Vec3 at, int k) {
+        const Vec3 dir{double(k % 3 - 1), double(k / 3 % 3 - 1), double(k / 9 - 1)};
+        return at + dir * (80.0 / std::max(1e-9, dir.length()));
+    };
+    // The enemy ship: round its systems' middle.
+    Vec3 middle;
+    int counted = 0;
+    for (const SpaceSystem& sys : field.space_systems) {
+        if (sys.owner_team != 1 - team || sys.destructible < 0) continue;
+        middle += field.destructibles[size_t(sys.destructible)].center;
+        ++counted;
+    }
+    CHECK(counted > 0);
+    middle = middle * (1.0 / std::max(1, counted));
+    // Its hull: from 400 m out each way level, what's first toward its middle.
+    int hull_tried = 0;
+    for (int k = 0; k < 48 && hull_tried < 3; ++k) {
+        const double a = k * std::numbers::pi / 8;
+        const Vec3 far = middle + Vec3{std::cos(a), 0.6 * (k / 16) - 0.3, std::sin(a)} * 400.0;
+        const auto first = world->raycast_hit(far, middle);
+        if (!first) continue;
+        const Vec3 hit = far + (middle - far) * first->t;
+        const Vec3 back = (far - hit) * (1.0 / (far - hit).length());
+        const Vec3 from = hit + back * 80.0;
+        const auto again = world->raycast_hit(from, hit - back * 0.5);
+        if (!again || std::abs(again->t * 80.5 - 80.0) > 0.5) continue;
+        ++hull_tried;
+        const std::vector<net::Impact> got = fire_at(from, hit);
+        int on = 0, beyond = 0;
+        for (const net::Impact& i : got) {
+            const double along = (i.position - from).dot(back * -1.0);
+            on += std::abs(along - 80.0) < 2.0;
+            beyond += along > 82.0;
+        }
+        std::printf("  capital ship lasers: its hull: %zu impacts, %d on it, %d beyond\n", got.size(), on, beyond);
+        CHECK(on > 0 && beyond == 0);
+    }
+    CHECK(hull_tried >= 2);
+    // Its systems, each seen clear from 80 m some way.
+    int systems_tried = 0;
+    for (const SpaceSystem& sys : field.space_systems) {
+        if (!mine()) break;
+        if (sys.owner_team != 1 - team || sys.destructible < 0) continue;
+        const Destructible& part = field.destructibles[size_t(sys.destructible)];
+        std::optional<Vec3> seen;
+        for (int k = 0; k < 27 && !seen; ++k) {
+            if (k == 10 || k == 13 || k == 16) continue;  // (not straight up or down: a flyer's nose stops short)
+            const Vec3 from = around(part.center, k);
+            const auto first = world->raycast_hit(from, part.center);
+            if (first && first->destructible == sys.destructible) seen = from;
+        }
+        if (!seen) continue;
+        ++systems_tried;
+        fire_at(*seen, part.center);
+        int struck = 0;
+        for (const net::CombatEvent& e : events) {
+            struck += (e.kind == net::CombatEvent::shielded && e.victim == uint32_t(sys.destructible)) ||
+                      e.kind == net::CombatEvent::hit;
+        }
+        std::printf("  capital ship lasers: its %s: %zu impacts, %d struck\n", sys.label.c_str(), impacts.size(), struck);
+        CHECK(!impacts.empty() && struck > 0);
+    }
+    CHECK(systems_tried >= 2);
+    // Its turrets.
+    int turrets_tried = 0;
+    for (const net::VehicleState& v : server.vehicles()) {
+        if (turrets_tried >= 2 || !mine()) break;
+        if (!v.alive || v.team != 1 - team || size_t(v.vehicle) >= field.vehicles.size()) continue;
+        const VehicleClass& c = field.vehicles[v.vehicle];
+        if (c.kind != VehicleKind::turret) continue;
+        const Vec3 at = vehicle_to_world(v.position, v.yaw, (c.bounds_min + c.bounds_max) * 0.5);
+        std::optional<Vec3> seen;
+        for (int k = 0; k < 27 && !seen; ++k) {
+            if (k == 10 || k == 13 || k == 16) continue;  // (not straight up or down: a flyer's nose stops short)
+            const Vec3 from = around(at, k);
+            const auto first = world->raycast_hit(from, at);
+            if (!first || first->t * 80.0 > 80.0 - 2.0) seen = from;
+        }
+        if (!seen) continue;
+        ++turrets_tried;
+        const uint32_t id = v.id;
+        const double health = double(v.health);
+        fire_at(*seen, at);
+        double after = 0;
+        for (const net::VehicleState& w : server.vehicles()) {
+            if (w.id == id) after = w.alive ? double(w.health) : 0;
+        }
+        std::printf("  capital ship lasers: its %s: %zu impacts, health %.0f -> %.0f\n", c.name.c_str(), impacts.size(),
+                    health, after);
+        CHECK(after < health);
+    }
+    CHECK(turrets_tried >= 1);
+}
+
 // An automated turret scatters less at a near mark than a far one (60% of
 // its scatter up close). Bug report 223: its scatter went by the distance its
 // search for flyers left behind, the full reach whenever its mark was a
@@ -1205,5 +1493,6 @@ int main() {
     swbfo::core::test_ceiling_turret_hits_below();
     swbfo::core::test_auto_turret_spread();
     swbfo::core::test_exported_space_assets();
+    swbfo::core::test_capital_ship_lasers();
     return swbfo::test::finish("space_test");
 }

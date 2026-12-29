@@ -1507,7 +1507,7 @@ void GameClient::tick(double now) {
         auto shot = simulate_character(current_, input, alive(), world_, loadout(), character_stats_, 1 / tick_rate_,
                                        vehicle_classes(), field, &body);
         character_stats_.move.locked_structures = {};
-        // A space battle's aim assist: the ship the guns hold, sent to the
+        // A starfighter's aim assist: the craft the guns hold, sent to the
         // server with the input (it checks it), and our shot drawn bent.
         input.assist = assist_ = held_by_guns(input);
         if (shot) {
@@ -1583,8 +1583,10 @@ std::optional<Vec3> GameClient::drawn_position(uint32_t entity) const {
 }
 
 uint32_t GameClient::held_by_guns(const MoveInput& input) const {
+    // Wherever a starfighter flies (a space battle, a ground battle's or a
+    // city battle's skies: the owner, 2026-12-29), at a craft in the air only.
     const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
-    if (!aim_assist_ || field == nullptr || !field->is_space() || !alive() || current_.seat != 0) return 0;
+    if (!aim_assist_ || !alive() || current_.seat != 0) return 0;
     const auto classes = vehicle_classes();
     if (current_.vehicle < 0 || size_t(current_.vehicle) >= classes.size()) return 0;
     const VehicleClass& ship = classes[size_t(current_.vehicle)];
@@ -1598,9 +1600,21 @@ uint32_t GameClient::held_by_guns(const MoveInput& input) const {
     // (the server rewinds to that), an empty one where it was last sent.
     std::vector<AssistTarget> targets;
     for (const net::VehicleState& v : vehicles_) {
-        if (!v.alive || v.vehicle >= classes.size() || field->allied(self_.team, v.team) ||
-            (v.team < 0 && v.driver == 0)) {
+        if (!v.alive || v.vehicle >= classes.size() || v.driver == entity_ ||
+            !airborne_craft(classes[v.vehicle], (v.flags & net::VehicleState::flag_grounded) != 0)) {
             continue;
+        }
+        if (field != nullptr) {
+            // A battle's: an enemy side's, held by a side.
+            if (field->allied(self_.team, v.team) || (v.team < 0 && v.driver == 0)) continue;
+        } else {
+            // The open world's (a city battle's): flown by a pilot flagged
+            // for another side than ours (as the server's pvp_allowed).
+            if (v.driver == 0 || player_status_.pvp_side < 0) continue;
+            const auto drawn = history_.find(v.driver);
+            if (drawn == history_.end() || drawn->second.empty()) continue;
+            const int8_t side = drawn->second.back().entity.pvp_side;
+            if (side < 0 || side == player_status_.pvp_side) continue;
         }
         const VehicleClass& cls = classes[v.vehicle];
         const Vec3 at = v.driver != 0 ? drawn_position(v.driver).value_or(v.position) : v.position;

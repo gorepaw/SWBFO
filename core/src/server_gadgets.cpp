@@ -8,6 +8,7 @@
 #include <functional>
 #include <numbers>
 
+#include "swbfo/core/aim_assist.h"
 #include "swbfo/core/server.h"
 
 namespace swbfo::core {
@@ -362,7 +363,8 @@ void GameServer::sync_gadgets(Client& client) {
     }
 }
 
-uint32_t GameServer::missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range) const {
+uint32_t GameServer::missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range,
+                                  bool airborne_only) const {
     // ASSUMPTION: Battlefront locks on over LockTime while the crosshair is
     // on a vehicle; ours locks at once on the enemy vehicle nearest the aim
     // within 5 degrees of it (the crosshair on it), in sight. (It was 12:
@@ -373,8 +375,13 @@ uint32_t GameServer::missile_lock(const Client& shooter, Vec3 origin, Vec3 direc
     const double cos_cone = std::cos(5 * degrees);
     uint32_t best = 0;
     double best_cos = cos_cone;
+    const auto classes = vehicle_classes();
     for (const Vehicle& v : vehicles_) {
         if (v.dead_for >= 0 || allied(shooter.team, v.team)) continue;
+        if (airborne_only && (v.cls < 0 || size_t(v.cls) >= classes.size() ||
+                              !airborne_craft(classes[size_t(v.cls)], v.state.grounded))) {
+            continue;
+        }
         if (v.owner != 0 || (v.team < 0 && v.driver == 0)) continue;
         const Vec3 d = v.state.position + Vec3{0, 1.0, 0} - origin;
         const double dist = d.length();

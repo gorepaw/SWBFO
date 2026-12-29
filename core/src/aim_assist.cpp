@@ -43,6 +43,10 @@ std::optional<std::pair<double, double>> off_aim(Vec3 muzzle, Vec3 aim, Vec3 poi
 
 } // namespace
 
+bool airborne_craft(const VehicleClass& vehicle, bool grounded) {
+    return vehicle.kind == VehicleKind::flyer && !grounded;
+}
+
 Vec3 vehicle_middle(const VehicleClass& vehicle) {
     return {0, (vehicle.bounds_min.y + vehicle.bounds_max.y) * 0.5, 0};
 }

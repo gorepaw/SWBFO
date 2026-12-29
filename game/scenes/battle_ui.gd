@@ -138,6 +138,13 @@ var own_id := 0                   # our soldier's id, set with own_ref
 var hub_markers: Array = []  # a hub's radar markers (HubUI.radar_markers), set before each update
 var driving := {}            # the vehicle we drive ({label, health, max_health, ...}), set before each update
 var pilot_aim := Vector2.INF  # the look (yaw, pitch) last sent: a pilot's guns fire its way, within their limits
+var vehicles_ref: Object = null  # game_session's Vehicles (its classes: class_of), set before each update
+var _flyer_depth := 0.0      # 1 / how far along a pilot's guns the reticle is drawn, eased (0: not yet)
+# A pilot's guns' ray (from their muzzle, their way: _flyer_aim_point), what
+# the reticle names and marks is on (the Dearic report: "The aiming reticle
+# and the hostile reticle are in different places"); INF when not piloting.
+var _gun_from := Vector3.INF
+var _gun_dir := Vector3.ZERO
 var _lock_spin := 0.0        # radians the torpedoes' lock circle has turned while locking
 var _world_bake := ""
 var _battlefield: Dictionary = {}
@@ -1048,15 +1055,18 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 	var game: Dictionary = client.get_match()
 	var alive := bool(own["alive"]) and str(own.get("life", "alive")) == "alive"
 	_bf2_hud.perks = _perk_lines(client, delta) if alive else []
+	if not alive:
+		_note_reticle_death()
 	if alive:
 		b["player1.weaponsEnable"] = true
 		b["player1.weapon1.reticule.position"] = true
 		# Flying: the reticle where the guns really point (the nose, turned
 		# toward the look within the guns' limits), not the screen's middle
 		# the look leads it to while the ship turns.
-		var aim_at := _flyer_aim_point(own, camera)
+		var aim_at := _flyer_aim_point(own, camera, client, delta)
 		if aim_at != Vector2(-1, -1):
 			b["player1.weapon1.reticule.position"] = aim_at
+		_note_reticle(aim_at if aim_at != Vector2(-1, -1) else Vector2(0.5, 0.5), own, delta)
 		b["player1.health"] = true
 		b["player1.healthFraction"] = clampf(float(own["health"]) / maxf(1.0, max_health), 0.0, 1.0)
 		if not driving.is_empty():
@@ -1092,15 +1102,16 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			_tactical_next = 0
 			_bf2_hud.tactical_recharge = -1.0
 		var candidates := _aim_candidates(client, team, camera)
-		var target := _aimed_at(client, camera, candidates)
+		var target := _aimed_at(client, camera, candidates, _gun_from, _gun_dir)
 		_aimed = target
 		if target.is_empty() and _shot_time > 0.0:
 			for c: Dictionary in candidates:
 				if str(c["key"]) == _shot_target:
 					target = c
 					break
-		# A space battle's aim assist: the ship the guns hold is what the
-		# reticle is on (red over it, as Battlefront's, and its readout).
+		# A starfighter's aim assist (wherever it flies): the craft the guns
+		# hold is what the reticle is on (red over it, as Battlefront's, and
+		# its readout).
 		var assist_key := "v%d" % int(client.get_player_status().get("assist_target", 0))
 		if assist_key != "v0":
 			for c: Dictionary in candidates:
@@ -1561,10 +1572,10 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 	var hostile_companions: PackedInt64Array = field.get("hostile_companions", PackedInt64Array())
 	# The world's vehicles (bug report 126: aimed at one, its driver's health
 	# showed, never the vehicle's): named and read as the vehicle, its driver
-	# not. (Not from a starfighter: its guns are laid by what the reticle's on.)
+	# not. From a starfighter, only craft in the air (what its guns' assist
+	# and lock may hold, as in a space battle: the owner, 2026-12-29).
 	var on_foot := driving.is_empty()
-	var vehicles: Array = ClientLists.of(client, &"get_vehicles") \
-			if in_world and str(driving.get("kind", "")) != "flyer" else []
+	var vehicles: Array = ClientLists.of(client, &"get_vehicles") if in_world else []
 	var drivers := {}
 	for v: Dictionary in vehicles:
 		if bool(v.get("alive", false)) and int(v.get("driver", 0)) != 0:
@@ -1710,12 +1721,17 @@ func _world_vehicle_candidates(client: Object, vehicles: Array, own_side: int, f
 	var people := {}
 	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
 		people[int(remote["id"])] = remote
+	var flying := str(driving.get("kind", "")) == "flyer"
 	for v: Dictionary in vehicles:
 		var driver := int(v.get("driver", 0))
 		if not bool(v.get("alive", false)) or driver == own_id or (v.get("gunners", []) as Array).has(own_id):
 			continue
 		var at: Vector3 = v["position"]
-		if not _can_aim(from, forward, at, true, COMBATANT_RANGE if driving.is_empty() else TARGET_RANGE) \
+		if flying:
+			# (A craft in the air, near or far, as a space battle's ships.)
+			if not airborne_craft(v):
+				continue
+		elif not _can_aim(from, forward, at, true, COMBATANT_RANGE if driving.is_empty() else TARGET_RANGE) \
 				and not (_shot_time > 0.0 and _shot_target == "v%d" % int(v["id"])):
 			continue
 		var cls_idx := int(v.get("vehicle", -1))
@@ -1730,7 +1746,17 @@ func _world_vehicle_candidates(client: Object, vehicles: Array, own_side: int, f
 		out.append({"key": "v%d" % int(v["id"]), "name": label, "at": at, "team": side,
 				"friend": friend, "hostile": own_side >= 0 and side >= 0 and not friend, "peaceful": false,
 				"health": float(v.get("health", 0.0)), "max_health": float(v.get("max_health", 0.0)),
-				"range": COMBATANT_RANGE if driving.is_empty() else TARGET_RANGE, "margin": 4.0})
+				"range": 1000.0 if flying else COMBATANT_RANGE if driving.is_empty() else TARGET_RANGE,
+				"margin": 8.0 if flying else 4.0})
+
+
+# A vehicle (get_vehicles' dict) a starfighter's assist and lock may hold: a
+# flyer in the air (core airborne_craft), not a landed one nor anything on
+# the ground. (Its class known by vehicles_ref.)
+func airborne_craft(v: Dictionary) -> bool:
+	if bool(v.get("grounded", true)) or vehicles_ref == null:
+		return false
+	return str(vehicles_ref.call("class_of", int(v.get("vehicle", -1))).get("kind", "")) == "flyer"
 
 
 # A city battle's capital ships' systems (bug report 79: their state was a
@@ -1812,27 +1838,56 @@ func _can_aim(from: Vector3, forward: Vector3, at: Vector3, in_world: bool, reac
 	return not in_world or forward.angle_to(to) < 1.2 + 0.6 / distance
 
 
+const PART_RAY_REACH := 1400.0  # m: the farthest a part is named from (a capital ship's system's)
+
+
 # The candidate nearest the reticle, within its cone (wider up close), and
 # not behind the map.
-func _aimed_at(client: Object, camera: Camera3D, candidates: Array) -> Dictionary:
+func _aimed_at(client: Object, camera: Camera3D, candidates: Array, ray_from := Vector3.INF,
+		ray_dir := Vector3.ZERO) -> Dictionary:
+	# Down the reticle's ray: the camera's middle, or a pilot's guns'
+	# (_gun_from, _gun_dir), where their reticle is drawn.
 	var from := camera.global_position
 	var forward := -camera.global_basis.z
+	if ray_from.is_finite() and ray_dir.length_squared() > 0.5:
+		from = ray_from
+		forward = ray_dir.normalized()
 	var best := {}
 	var best_angle := TARGET_CONE
 	# A big target (a ship's system, a frigate: hundreds of meters across) is
 	# aimed at when the reticle's ray goes into its bounds, the nearest such;
-	# what's precisely under the reticle (a fighter in front of it) wins.
+	# what's precisely under the reticle (a fighter in front of it) wins. A
+	# part of a ship or a map (a system, a barricade) only where the ray meets
+	# its own shape first, as the shot down it would (admin report 356: "the
+	# lasers justs seem to pass through", a Sensors' box, three times its dish,
+	# named while the bolts went through its empty corners or over it).
 	var box_hit := {}
 	var box_t := INF
+	var struck := {}
+	var struck_asked := false
 	for c: Dictionary in candidates:
 		var half: Vector3 = c.get("box", Vector3.ZERO)
 		if half == Vector3.ZERO:
 			continue
 		var t := _ray_box(from, forward, c["at"], half.abs())
 		if t >= 0.0 and t < box_t and t <= float(c.get("range", TARGET_RANGE)):
+			var at := from + forward * maxf(t, 0.5)
+			var key := str(c.get("key", ""))
+			if bool(c.get("part", false)) and key.length() > 1 and client != null and client.has_method("raycast_part"):
+				if not struck_asked:
+					struck_asked = true
+					struck = client.raycast_part(from, from + forward * PART_RAY_REACH)
+					if not struck.is_empty():
+						struck["at"] = from + forward * (float(struck["t"]) * PART_RAY_REACH)
+				if struck.is_empty() or int(struck["part"]) != int(key.substr(1)):
+					continue
+				at = struck["at"]
+				t = from.distance_to(at)
+				if t > float(c.get("range", TARGET_RANGE)):
+					continue
 			box_t = t
 			box_hit = c.duplicate()
-			box_hit["at"] = from + forward * maxf(t, 0.5)
+			box_hit["at"] = at
 			box_hit["margin"] = 6.0
 	if not box_hit.is_empty():
 		best = box_hit
@@ -1992,8 +2047,102 @@ func _mode_banner(game: Dictionary, team: int, score_limit: int) -> String:
 # Driving a flyer: where its guns point, on screen (0..1 of its size), as core
 # vehicle_aim reckons it (the camera's look standing in for the pilot's);
 # (-1, -1) when not flying or it's off screen.
-func _flyer_aim_point(own: Dictionary, camera: Camera3D) -> Vector2:
+#
+# The reticle is a point on the guns' line, from their muzzle (vehicle_muzzle:
+# where the server fires them), as far along it as what they're on
+# (_flyer_reach). The camera rides over the guns, so that distance moves the
+# reticle up and down the screen: it was last frame's aim candidate's,
+# whatever was nearest the screen's middle, the people, creatures and shops
+# on the ground under a city battle's starfighter too, each a jump of up to
+# a tenth of the screen down and back as one came and went (the owner,
+# 2026-12-29: "sometimes the reticle like moves down and then snaps back",
+# and a player's Dearic report: "The aiming reticle and the hostile reticle
+# are in different places"). Now only what the guns may hold sets it, and it
+# eases there (FLYER_DEPTH_RATE, in 1 / distance: the screen's own measure),
+# never jumping.
+# Admin report 360 ("just before i died the reticle went waaay off"): where
+# the reticle was (shares of the screen), for a bug report's context
+# (aim_trail): every RETICLE_SAMPLE s over the last RETICLE_SAMPLES of them,
+# kept as they were when we last died, and its last RETICLE_JUMPS jumps of
+# RETICLE_JUMP of the screen or more in a frame, each with what we rode and
+# what the reticle was on.
+const RETICLE_SAMPLE := 0.5
+const RETICLE_SAMPLES := 10
+const RETICLE_JUMP := 0.05
+const RETICLE_JUMPS := 8
+var _reticle_was := Vector2(-1, -1)
+var _reticle_wait := 0.0
+var _reticle_samples: Array[Dictionary] = []
+var _reticle_jumps: Array[Dictionary] = []
+var _reticle_at_death: Array[Dictionary] = []
+var _reticle_death_ms := -1
+
+
+func _note_reticle(at: Vector2, own: Dictionary, delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	if _reticle_was.x >= 0.0 and at.distance_to(_reticle_was) >= RETICLE_JUMP:
+		_reticle_jumps.append({"ms": now, "from": _reticle_was, "at": at, "what": _reticle_state(own)})
+		if _reticle_jumps.size() > RETICLE_JUMPS:
+			_reticle_jumps.remove_at(0)
+	_reticle_was = at
+	_reticle_wait -= delta
+	if _reticle_wait <= 0.0:
+		_reticle_wait = RETICLE_SAMPLE
+		_reticle_samples.append({"ms": now, "at": at, "what": _reticle_state(own)})
+		if _reticle_samples.size() > RETICLE_SAMPLES:
+			_reticle_samples.remove_at(0)
+
+
+func _note_reticle_death() -> void:
+	if _reticle_was.x < 0.0:
+		return
+	_reticle_was = Vector2(-1, -1)
+	_reticle_at_death = _reticle_samples.duplicate()
+	_reticle_death_ms = Time.get_ticks_msec()
+	_reticle_samples.clear()
+
+
+func _reticle_state(own: Dictionary) -> String:
+	if driving.is_empty():
+		return "on foot"
+	var s := "%s seat %d" % [str(driving.get("label", "vehicle")), int(own.get("seat", 0))]
+	if _flyer_depth > 0.0:
+		s += ", reach %.0f m" % (1.0 / _flyer_depth)
+	if str(_aimed.get("key", "")) != "":
+		s += ", on " + str(_aimed["key"])
+	return s
+
+
+# The reticle's recent history (_note_reticle) as a line of a bug report's
+# context.
+func aim_trail() -> String:
+	var now := Time.get_ticks_msec()
+	var line := func(entries: Array[Dictionary]) -> String:
+		var parts := PackedStringArray()
+		for e: Dictionary in entries:
+			var at: Vector2 = e["at"]
+			var text := "%.1fs ago " % (float(now - int(e["ms"])) / 1000.0)
+			if e.has("from"):
+				var from: Vector2 = e["from"]
+				text += "(%.2f, %.2f) -> " % [from.x, from.y]
+			parts.append(text + "(%.2f, %.2f) %s" % [at.x, at.y, str(e["what"])])
+		return ", ".join(parts) if not parts.is_empty() else "none"
+	var out := "reticle now %s; jumps: %s" % [
+			("(%.2f, %.2f)" % [_reticle_was.x, _reticle_was.y]) if _reticle_was.x >= 0.0 else "not shown",
+			line.call(_reticle_jumps)]
+	if _reticle_death_ms >= 0:
+		out += "; up to our death %.1fs ago: %s" % [float(now - _reticle_death_ms) / 1000.0, line.call(_reticle_at_death)]
+	return out + "; last %ss: %s" % [str(RETICLE_SAMPLE * RETICLE_SAMPLES), line.call(_reticle_samples)]
+
+
+const FLYER_RETICLE_FAR := 600.0  # m: the reticle's distance with nothing held
+const FLYER_DEPTH_RATE := 12.0    # 1/s: how fast that eases to a new one
+
+
+func _flyer_aim_point(own: Dictionary, camera: Camera3D, client: Object = null, delta := 0.0) -> Vector2:
 	if driving.is_empty() or str(driving.get("kind", "")) != "flyer" or int(own.get("seat", 0)) != 0 or camera == null:
+		_flyer_depth = 0.0
+		_gun_from = Vector3.INF
 		return Vector2(-1, -1)
 	# Where the guns fire: the look sent (bug report 27: from the cockpit the
 	# camera's the nose, and the reticle sat there while the shots went the
@@ -2012,13 +2161,17 @@ func _flyer_aim_point(own: Dictionary, camera: Camera3D) -> Vector2:
 	var pitch := nose_pitch + clampf(look_pitch - nose_pitch, float(driving.get("pitch_min", -0.09)),
 			float(driving.get("pitch_max", 0.09)))
 	var dir := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
-	# As far along the guns as what they're on (last frame's), else well out:
-	# the camera rides over the guns, so a point nearer than the target put
-	# the shots over the reticle (at 250 m always, anything farther).
-	var reach := 600.0
-	if not _aimed.is_empty() and _aimed.has("at"):
-		reach = clampf((own["position"] as Vector3).distance_to(_aimed["at"] as Vector3), 30.0, 2000.0)
-	var at: Vector3 = (own["position"] as Vector3) + dir * reach
+	# (From its muzzle: its eye point, turned with its heading, as core's.)
+	var muzzle: Vector3 = (own["position"] as Vector3) \
+			+ Basis(Vector3.UP, nose_yaw + PI) * (driving.get("eye", Vector3.ZERO) as Vector3)
+	_gun_from = muzzle
+	_gun_dir = dir
+	var wanted := 1.0 / _flyer_reach(client, muzzle, dir)
+	if _flyer_depth <= 0.0 or delta <= 0.0:
+		_flyer_depth = wanted
+	else:
+		_flyer_depth = lerpf(_flyer_depth, wanted, 1.0 - exp(-FLYER_DEPTH_RATE * delta))
+	var at: Vector3 = muzzle + dir / _flyer_depth
 	if camera.is_position_behind(at):
 		return Vector2(-1, -1)
 	var screen := camera.unproject_position(at)
@@ -2028,9 +2181,37 @@ func _flyer_aim_point(own: Dictionary, camera: Camera3D) -> Vector2:
 	return Vector2(clampf(screen.x / view.x, 0.02, 0.98), clampf(screen.y / view.y, 0.02, 0.98))
 
 
+# How far along a pilot's guns (from `muzzle`, way `dir`) the reticle goes:
+# as far as the craft their aim assist holds (the one the reticle's red
+# over), else what last frame's reticle was on if it's a ship or a capital
+# ship's system (a space battle's or a city battle's: as before, the shots
+# under the reticle at its range), else FLYER_RETICLE_FAR. Never anyone or
+# anything on the ground under it: they came and went from the screen's
+# middle, and the guns' assist and lock never hold them.
+func _flyer_reach(client: Object, muzzle: Vector3, dir: Vector3) -> float:
+	var at := Vector3.INF
+	var held := int(client.get_player_status().get("assist_target", 0)) if client != null else 0
+	if held != 0:
+		for v: Dictionary in ClientLists.of(client, &"get_vehicles"):
+			if int(v.get("id", 0)) == held:
+				at = v["position"]
+				if vehicles_ref != null:
+					var cls: Dictionary = vehicles_ref.call("class_of", int(v.get("vehicle", -1)))
+					var bmin: Vector3 = cls.get("bounds_min", Vector3.ZERO)
+					var bmax: Vector3 = cls.get("bounds_max", Vector3.ZERO)
+					at.y += (bmin.y + bmax.y) * 0.5  # (its middle: core vehicle_middle)
+				break
+	if not at.is_finite() and not _aimed.is_empty() and _aimed.has("at") \
+			and str(_aimed.get("key", "")).left(1) in ["v", "s", "c"]:
+		at = _aimed["at"]
+	if not at.is_finite():
+		return FLYER_RETICLE_FAR
+	return clampf((at - muzzle).dot(dir), 30.0, 2000.0)
+
+
 # Targeting (core/src/server_targeting.cpp). Anyone in a vehicle a missile
 # homes on (a ground battle's too): Battlefront's "Incoming Missile!" and how
-# far off it is. A space battle's starfighter pilot: the locked ship's brackets (an arrow at the
+# far off it is. A starfighter's pilot (wherever it flies): the locked ship's brackets (an arrow at the
 # screen's edge when it's off it) and its panel (Battlefront's lock-on info:
 # its type, pilot, health, distance and which way it is); and over the ship
 # the torpedoes are locking on, their lock circle (Battlefront's rocket
@@ -2060,7 +2241,6 @@ func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: D
 	var view := camera.get_viewport().get_visible_rect().size
 	if view.x <= 0.0 or view.y <= 0.0:
 		return
-	var classes: Array = _battlefield.get("vehicles", [])
 	for v: Dictionary in ClientLists.of(client, &"get_vehicles"):
 		var id := int(v.get("id", 0))
 		if id == 0 or (id != locked and id != tracking):
@@ -2068,9 +2248,8 @@ func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: D
 		var at: Vector3 = (v["position"] as Vector3) + Vector3.UP  # (where the server's lock aims)
 		if id == locked:
 			var radius := 5.0
-			var cls_idx := int(v.get("vehicle", -1))
-			if cls_idx >= 0 and cls_idx < classes.size():
-				var cls: Dictionary = classes[cls_idx]
+			var cls := _vehicle_class(int(v.get("vehicle", -1)))
+			if not cls.is_empty():
 				var bmin: Vector3 = cls.get("bounds_min", Vector3(-2, -1, -3))
 				var bmax: Vector3 = cls.get("bounds_max", Vector3(2, 1, 3))
 				radius = maxf(1.0, (bmax - bmin).length() * 0.5)
@@ -2088,12 +2267,7 @@ func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: D
 
 # Battlefront's lock-on info panel for the locked ship `v` (at `at`).
 func _lock_on_info(b: Dictionary, client: Object, camera: Camera3D, v: Dictionary, at: Vector3) -> void:
-	var classes: Array = _battlefield.get("vehicles", [])
-	var cls_idx := int(v.get("vehicle", -1))
-	var label := "Vehicle"
-	if cls_idx >= 0 and cls_idx < classes.size():
-		label = str((classes[cls_idx] as Dictionary).get("label", label))
-	b["player1.lockOnClassName"] = label
+	b["player1.lockOnClassName"] = str(_vehicle_class(int(v.get("vehicle", -1))).get("label", "Vehicle"))
 	var driver := int(v.get("driver", 0))
 	if driver != 0:
 		for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
@@ -2109,6 +2283,17 @@ func _lock_on_info(b: Dictionary, client: Object, camera: Camera3D, v: Dictionar
 	b["player1.lockOnDistance"] = roundi(to.length())
 	var forward := -camera.global_basis.z
 	b["player1.lockOnDirection"] = atan2(to.dot(camera.global_basis.x), to.dot(forward))
+
+
+# A vehicle class by its index: a match's (its battlefield's), else the
+# world's (a city battle's ships: vehicles_ref's); {} unknown.
+func _vehicle_class(index: int) -> Dictionary:
+	var classes: Array = _battlefield.get("vehicles", [])
+	if index >= 0 and index < classes.size():
+		return classes[index]
+	if vehicles_ref != null and index >= 0:
+		return vehicles_ref.call("class_of", index)
+	return {}
 
 
 # Bf2Hud.locked_target for a ship at `at` (`radius` m round): brackets round

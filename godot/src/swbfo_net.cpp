@@ -4274,6 +4274,18 @@ double SwbfoClient::raycast(const godot::Vector3& from, const godot::Vector3& to
     return t ? *t : -1;
 }
 
+godot::Dictionary SwbfoClient::raycast_part(const godot::Vector3& from, const godot::Vector3& to) const {
+    godot::Dictionary out;
+    if (!world()) {
+        return out;
+    }
+    if (const auto hit = world()->raycast_hit({from.x, from.y, from.z}, {to.x, to.y, to.z})) {
+        out["t"] = hit->t;
+        out["part"] = int64_t(hit->destructible);
+    }
+    return out;
+}
+
 godot::Dictionary SwbfoClient::lift_at(const godot::Vector3& feet) const {
     godot::Dictionary out;
     if (!world()) {
@@ -4499,6 +4511,7 @@ void SwbfoClient::_bind_methods() {
                          DEFVAL(std::numeric_limits<double>::infinity()));
     ClassDB::bind_method(D_METHOD("get_view_floor", "x", "z", "below"), &SwbfoClient::get_view_floor);
     ClassDB::bind_method(D_METHOD("raycast", "from", "to"), &SwbfoClient::raycast);
+    ClassDB::bind_method(D_METHOD("raycast_part", "from", "to"), &SwbfoClient::raycast_part);
     ClassDB::bind_method(D_METHOD("lift_at", "feet"), &SwbfoClient::lift_at);
 }
 

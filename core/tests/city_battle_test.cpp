@@ -1173,6 +1173,243 @@ void test_city_battle_vehicle_xp() {
     server.end_city_battle();
 }
 
+// The owner, 2026-12-29: "give starfighters the same assist wherever, but
+// make sure that assist doesnt apply to anything on the ground, otherwise
+// everyone on the ground will get shredded". In a city battle, a
+// starfighter's guns hold (aim assist), its Lock Target key takes and its
+// torpedoes lock on an enemy starfighter in the air, and its bent bolts hit
+// one they'd have missed; with the enemy's ship landed, a speeder they
+// drive or the enemy on foot right under the reticle, none of them.
+void test_city_battle_starfighter_assist() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    VehicleClass fighter;
+    fighter.name = "test_fighter";
+    fighter.label = "Starfighter";
+    fighter.kind = VehicleKind::flyer;
+    fighter.max_health = 3000;
+    fighter.max_speed = 80;
+    fighter.min_speed = 25;
+    fighter.boost_speed = 110;
+    fighter.turn_rate = 2.5;
+    fighter.pitch_rate = 2.5;
+    fighter.takeoff_time = 0.5;
+    fighter.takeoff_height = 4;
+    fighter.landing_speed = 12;
+    fighter.landed_height = 0.5;
+    fighter.bounds_min = {-2, -1, -3};
+    fighter.bounds_max = {2, 1, 3};
+    WeaponDef laser;
+    laser.name = "laser";
+    laser.projectile = Projectile::bolt;
+    laser.damage = 100;
+    laser.bolt_speed = 400;
+    laser.bolt_life = 2.0;
+    laser.bolt_gravity = 0;
+    laser.shot_delay = 0.2;
+    laser.auto_aim_size = 1.0;
+    WeaponDef torpedo;
+    torpedo.name = "torpedo";
+    torpedo.projectile = Projectile::missile;
+    torpedo.damage = 300;
+    torpedo.bolt_speed = 200;
+    torpedo.bolt_life = 4;
+    torpedo.shot_delay = 0.5;
+    torpedo.lock_on_range = 550;
+    torpedo.turn_rate = 3;
+    torpedo.lock_on_angle = 6;
+    torpedo.lock_off_angle = 10;
+    torpedo.lock_time = 1.0;
+    torpedo.target_lock_distance = 2500;
+    torpedo.target_lock_lose = 3500;
+    fighter.loadout.weapons[0] = laser;
+    fighter.loadout.weapons[1] = torpedo;
+    VehicleClass speeder;
+    speeder.name = "test_speeder";
+    speeder.label = "Speeder";
+    speeder.kind = VehicleKind::hover;
+    speeder.max_health = 300;
+    speeder.altitude = 0.8;
+    speeder.bounds_min = {-0.6, 0, -1.6};
+    speeder.bounds_max = {0.6, 1.2, 1.6};
+    config.world_vehicles = {fighter, speeder};
+    GameServer server{server_link, world, config, &store};
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        ClientConfig cc{.server = server_at, .name = name};
+        cc.world_vehicles = config.world_vehicles;
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, cc));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    double now = 0;
+    GameClient::Controls ann_controls, bob_controls;
+    std::optional<MoveState> ann_pinned;  // held there each tick (server and all)
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            if (ann_pinned) {
+                MoveState s = *server.state_of(ann.entity_id());
+                s.position = ann_pinned->position;
+                s.velocity = ann_pinned->velocity;
+                s.yaw = ann_pinned->yaw;
+                s.pitch = ann_pinned->pitch;
+                s.roll = 0;
+                s.grounded = false;
+                server.set_state(ann.entity_id(), s);
+            }
+            ann.set_input(ann_controls);
+            bob.set_input(bob_controls);
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at, std::optional<bool> grounded = std::nullopt, Vec3 velocity = {}) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        s.velocity = velocity;
+        s.yaw = 0;
+        s.pitch = 0;
+        s.roll = 0;
+        if (grounded) s.grounded = *grounded;
+        server.set_state(who.entity_id(), s);
+    };
+    const auto press_use = [&](GameClient::Controls& controls) {
+        controls = GameClient::Controls{.use = true};
+        run(0.15);
+        controls = {};
+        run(0.5);
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = 200;
+    setup.abandon_after = 1e9;
+    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    setup.vehicle_spawns = {CityVehicleSpawn{.position = {40, 0, 15}, .post = 0, .cls = "test_fighter"},
+                            CityVehicleSpawn{.position = {-40, 0, 15}, .post = 1, .cls = "test_fighter"},
+                            CityVehicleSpawn{.position = {-40, 0, -15}, .post = 1, .cls = "test_speeder"}};
+    server.start_city_battle(setup);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);  // the Empire
+    bob.service(net::ServiceRequest::battle_side, "", 3, 0);  // the Separatists
+    run(0.5);
+    ann.request_spawn(0, int(setup.posts.size()));
+    bob.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && server.alive(bob.entity_id()));
+    put(ann, {40, 0, 0});
+    put(bob, {-40, 0, 0});
+    run(setup.posts[0].capture_time + 2.5);
+    CHECK(server.city_battle()->state().posts[0].owner == 1 && server.city_battle()->state().posts[1].owner == 3);
+    uint32_t ann_ship = 0, bob_ship = 0, bob_speeder = 0;
+    for (const net::VehicleState& v : server.vehicles()) {
+        if (v.vehicle == 0 && v.team == 1) ann_ship = v.id;
+        if (v.vehicle == 0 && v.team == 3) bob_ship = v.id;
+        if (v.vehicle == 1 && v.team == 3) bob_speeder = v.id;
+    }
+    CHECK(ann_ship != 0 && bob_ship != 0 && bob_speeder != 0);
+    if (ann_ship == 0 || bob_ship == 0 || bob_speeder == 0) return;
+    const auto vehicle = [&](uint32_t id) {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.id == id) return v;
+        }
+        return net::VehicleState{};
+    };
+    put(ann, vehicle(ann_ship).position + Vec3{3.5, 0, 0});
+    put(bob, vehicle(bob_ship).position + Vec3{3.5, 0, 0});
+    run(0.3);
+    press_use(ann_controls);
+    press_use(bob_controls);
+    CHECK(vehicle(ann_ship).driver == ann.entity_id() && vehicle(bob_ship).driver == bob.entity_id());
+    CHECK(ann.player_status().pvp_side == 1 && bob.player_status().pvp_side == 3);
+
+    // In the air: Ann's guns 60 m up, straight ahead (-z); Bob's ship
+    // flying away ahead of her, 5 m beside her guns' line.
+    MoveState pose;
+    pose.position = {0, 60, 100};
+    pose.velocity = {0, 0, -25};
+    ann_pinned = pose;
+    ann_controls = GameClient::Controls{.yaw = 0, .pitch = 0};
+    put(bob, {5, 61, -40}, false, {0, 0, -25});
+    run(1.5);
+    CHECK(!vehicle(bob_ship).flags);  // (flying: not grounded)
+    CHECK(ann.assist_target() == bob_ship);
+    CHECK(ann.player_status().missile_target == bob_ship && ann.player_status().missile_lock >= 1.0f);
+    ann.send_target_request(net::TargetRequest::next);
+    run(0.2);
+    CHECK(ann.player_status().target == bob_ship);
+    // Her bolts, aimed 5 m off it, are bent onto it.
+    const double hull = vehicle(bob_ship).health;
+    ann_controls.fire = true;
+    run(1.0);
+    ann_controls.fire = false;
+    run(0.6);
+    CHECK(vehicle(bob_ship).health < hull);
+    std::printf("city battle starfighter assist: Bob's ship %.0f -> %.0f\n", hull, double(vehicle(bob_ship).health));
+    ann.send_target_request(net::TargetRequest::clear);
+    run(0.2);
+    CHECK(ann.player_status().target == 0);
+
+    // On the ground right under her reticle (her guns pitched down onto it,
+    // 160 m off): nothing held, locked or targeted.
+    const auto nothing_held = [&](const char* what, Vec3 at) {
+        const Vec3 muzzle = pose.position + fighter.eye;
+        const Vec3 to = at + Vec3{0, 0.5, 0} - muzzle;
+        const float down = float(std::atan2(to.y, std::hypot(to.x, to.z)));
+        MoveState aimed = pose;
+        aimed.pitch = down;
+        ann_pinned = aimed;
+        ann_controls = GameClient::Controls{.yaw = 0, .pitch = down};
+        bool held = false, locked = false, targeted = false;
+        for (int i = 0; i < 6; ++i) {
+            run(0.25);
+            held = held || ann.assist_target() != 0;
+            locked = locked || ann.player_status().missile_target != 0;
+            ann.send_target_request(net::TargetRequest::next);
+            run(0.05);
+            targeted = targeted || ann.player_status().target != 0;
+        }
+        std::printf("  %s under the reticle: held %d, locked %d, targeted %d\n", what, held, locked, targeted);
+        CHECK(!held);
+        CHECK(!locked);
+        CHECK(!targeted);
+    };
+    // Bob's ship landed, Bob at its controls.
+    const Vec3 spot{0, 0, -60};
+    put(bob, spot + Vec3{0, fighter.landed_height, 0}, true);
+    bob_controls = {};
+    run(0.5);
+    CHECK(vehicle(bob_ship).driver == bob.entity_id() && (vehicle(bob_ship).flags & net::VehicleState::flag_grounded));
+    nothing_held("his landed starfighter", spot);
+    // Bob driving his side's speeder there.
+    press_use(bob_controls);
+    put(bob, vehicle(bob_speeder).position + Vec3{2.5, 0, 0});
+    run(0.3);
+    press_use(bob_controls);
+    CHECK(vehicle(bob_speeder).driver == bob.entity_id());
+    put(bob, spot + Vec3{6, speeder.altitude, 0});
+    run(0.3);
+    nothing_held("his speeder", spot + Vec3{6, 0, 0});
+    // Bob on foot.
+    press_use(bob_controls);
+    CHECK(server.state_of(bob.entity_id())->vehicle < 0);
+    put(bob, spot + Vec3{-6, 0, 0});
+    run(0.3);
+    nothing_held("Bob on foot", spot + Vec3{-6, 0, 0});
+    server.end_city_battle();
+}
+
 // Bug report 43: where the sides finished, in the order they went out (the
 // winner 1st, the last out 2nd, the first out 4th), and its Faction Points:
 // 500, 300, 200, 100 (bug report 225); a battle with no winner, 100 for having fought.
@@ -2966,6 +3203,232 @@ void test_city_hangar_loaners() {
     run(0.5);
     for (const net::VehicleState& v : server.vehicles()) CHECK(!v.alive || v.owner != 0);
     CHECK(!mine().has_value());
+}
+
+// Admin report 356 (the owner, 2026-12-29: "the lasers justs seem to pass
+// through they dont seem to collide", in an X-wing over the Battle for Mos
+// Eisley): a starfighter's lasers stop at a city battle's capital ship, as
+// at a space battle's (space_test's test_capital_ship_lasers). Pip, a Rebel
+// in his hangar's X-wing, held 80 m off the Republic's ship, fires at its
+// hull (his bolts strike where his guns point, none beyond), at each of its
+// systems he can see (struck: its shield takes them while it holds) and at
+// its deck turrets (they're harmed).
+void test_city_ship_lasers() {
+    if (!space_maps()) {
+        std::printf("test_city_ship_lasers: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    // (Its guns shoot back: his X-wing outlasts them for the test.)
+    for (VehicleClass& c : config.world_vehicles) {
+        if (c.kind == VehicleKind::flyer) c.max_health = 1e9;
+    }
+    for (VehicleClass& t : load_world_turrets("game/imported_assets/vehicles")) config.world_vehicles.push_back(std::move(t));
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    if (ships.size() != 4) return;
+    const CapitalShip republic = ships[2].ship;
+    GameServer server{server_link, world, config, &store};
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    ClientConfig cc{.server = server_at, .name = "Pip"};
+    cc.world_vehicles = config.world_vehicles;
+    cc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+        if (id == "space_yavin") return yavin;
+        if (id == "space_kashyyyk") return kashyyyk;
+        return std::nullopt;
+    };
+    GameClient pip{link, world, cc};
+    double now = 0;
+    std::optional<MoveState> pinned;
+    std::vector<net::Impact> impacts;
+    std::vector<net::CombatEvent> events;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            if (pinned && server.state_of(pip.entity_id())) {
+                MoveState s = *server.state_of(pip.entity_id());
+                s.position = pinned->position;
+                s.velocity = {};
+                s.yaw = pinned->yaw;
+                s.pitch = pinned->pitch;
+                s.roll = 0;
+                s.grounded = false;
+                server.set_state(pip.entity_id(), s);
+            }
+            server.update(now);
+            pip.update(now);
+            for (const net::Impact& i : pip.take_impacts()) {
+                if (i.owner == pip.entity_id()) impacts.push_back(i);
+            }
+            for (const net::CombatEvent& e : pip.take_events()) {
+                if (e.attacker == pip.entity_id()) events.push_back(e);
+            }
+        }
+    };
+    run(1.0);
+    server.start_city_battle(setup, std::move(ships));
+    run(1.5);
+    pip.service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(0.5);
+    pip.request_spawn(0, city_hangar_spawn);
+    run(0.5);
+    CHECK(server.alive(pip.entity_id()));
+    // His hangar's X-wing.
+    const VehicleClass* xwing = nullptr;
+    net::VehicleState loaner{};
+    for (const net::VehicleState& v : server.vehicles()) {
+        if (!v.alive || v.team != 0 || v.owner != 0 || size_t(v.vehicle) >= config.world_vehicles.size()) continue;
+        const VehicleClass& c = config.world_vehicles[v.vehicle];
+        if (c.kind == VehicleKind::flyer && c.name.find("xwing") != std::string::npos) {
+            xwing = &c;
+            loaner = v;
+        }
+    }
+    CHECK(xwing != nullptr);
+    if (xwing == nullptr) return;
+    {
+        const Vec3 beside = vehicle_to_world(loaner.position, loaner.yaw, {xwing->bounds_max.x + 0.8, 0, 0});
+        MoveState s = *server.state_of(pip.entity_id());
+        s.position = {beside.x, loaner.position.y + 0.1, beside.z};
+        s.velocity = {};
+        server.set_state(pip.entity_id(), s);
+    }
+    run(0.5);
+    pip.set_input(GameClient::Controls{.use = true});
+    run(1.0 / 30.0);
+    pip.set_input({});
+    run(0.5);
+    const auto mine = [&]() -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.alive && v.driver == pip.entity_id()) return v;
+        }
+        return std::nullopt;
+    };
+    CHECK(mine().has_value());
+    if (!mine()) return;
+    const CityFleet& fleet = *server.city_fleet();
+    // Fires for a second and a half from `muzzle` at `at`: his impacts.
+    const auto fire_at = [&](Vec3 muzzle, Vec3 at) {
+        const Vec3 d = (at - muzzle) * (1.0 / (at - muzzle).length());
+        MoveState pose;
+        pose.yaw = float(std::atan2(-d.x, -d.z));
+        pose.pitch = float(std::asin(std::clamp(d.y, -1.0, 1.0)));
+        pose.position = muzzle - vehicle_to_world({}, pose.yaw, xwing->eye);
+        pinned = pose;
+        pip.set_input(GameClient::Controls{.yaw = pose.yaw, .pitch = pose.pitch});
+        run(0.4);
+        impacts.clear();
+        events.clear();
+        pip.set_input(GameClient::Controls{.yaw = pose.yaw, .pitch = pose.pitch, .fire = true});
+        run(1.5);
+        pip.set_input(GameClient::Controls{.yaw = pose.yaw, .pitch = pose.pitch});
+        run(1.0);
+        return impacts;
+    };
+    // 26 ways round a point, 80 m out (k 13 none).
+    const auto around = [](Vec3 at, int k) {
+        const Vec3 dir{double(k % 3 - 1), double(k / 3 % 3 - 1), double(k / 9 - 1)};
+        return at + dir * (80.0 / std::max(1e-9, dir.length()));
+    };
+    // Its hull: from 400 m out each way, what's first toward its middle.
+    const Vec3 middle = republic.place((republic.box_min + republic.box_max) * 0.5);
+    int hull_tried = 0;
+    for (int k = 0; k < 48 && hull_tried < 3; ++k) {
+        const double a = k * std::numbers::pi / 8;
+        const Vec3 far = middle + Vec3{std::cos(a), 0.6 * (k / 16) - 0.3, std::sin(a)} * 400.0;
+        const auto first = world.raycast_hit(far, middle);
+        if (!first) continue;
+        const Vec3 hit = far + (middle - far) * first->t;
+        const Vec3 back = (far - hit) * (1.0 / (far - hit).length());
+        const Vec3 from = hit + back * 80.0;
+        const auto again = world.raycast_hit(from, hit - back * 0.5);
+        if (!again || std::abs(again->t * 80.5 - 80.0) > 0.5) continue;
+        ++hull_tried;
+        const std::vector<net::Impact> got = fire_at(from, hit);
+        int on = 0, beyond = 0;
+        for (const net::Impact& i : got) {
+            const double along = (i.position - from).dot(back * -1.0);
+            on += std::abs(along - 80.0) < 2.0;
+            beyond += along > 82.0;
+        }
+        std::printf("  city ship lasers: the Republic's hull: %zu impacts, %d on it, %d beyond\n", got.size(), on, beyond);
+        CHECK(on > 0 && beyond == 0);
+    }
+    CHECK(hull_tried >= 2);
+    // Its systems, each seen clear from 80 m some way.
+    int systems_tried = 0;
+    for (const SpaceSystem& sys : fleet.field().space_systems) {
+        if (!mine()) break;
+        if (sys.owner_team != 2 || sys.destructible < 0 || !fleet.alive(size_t(sys.destructible))) continue;
+        const Destructible& part = fleet.field().destructibles[size_t(sys.destructible)];
+        std::optional<Vec3> seen;
+        for (int k = 0; k < 27 && !seen; ++k) {
+            if (k == 10 || k == 13 || k == 16) continue;  // (not straight up or down: a flyer's nose stops short)
+            const Vec3 from = around(part.center, k);
+            const auto first = world.raycast_hit(from, part.center);
+            if (first && first->destructible == sys.destructible) seen = from;
+        }
+        if (!seen) continue;
+        ++systems_tried;
+        fire_at(*seen, part.center);
+        int struck = 0;
+        for (const net::CombatEvent& e : events) {
+            struck += (e.kind == net::CombatEvent::shielded && e.victim == uint32_t(sys.destructible)) ||
+                      e.kind == net::CombatEvent::hit;
+        }
+        std::printf("  city ship lasers: the Republic's %s: %zu impacts, %d struck\n", sys.label.c_str(), impacts.size(),
+                    struck);
+        CHECK(!impacts.empty() && struck > 0);
+    }
+    CHECK(systems_tried >= 2);
+    // Its deck turrets.
+    int turrets_tried = 0;
+    for (const net::VehicleState& v : server.vehicles()) {
+        if (turrets_tried >= 2 || !mine()) break;
+        if (!v.alive || v.team != 2 || size_t(v.vehicle) >= config.world_vehicles.size()) continue;
+        const VehicleClass& c = config.world_vehicles[v.vehicle];
+        if (c.kind != VehicleKind::turret) continue;
+        const Vec3 at = vehicle_to_world(v.position, v.yaw, (c.bounds_min + c.bounds_max) * 0.5);
+        std::optional<Vec3> seen;
+        for (int k = 0; k < 27 && !seen; ++k) {
+            if (k == 10 || k == 13 || k == 16) continue;  // (not straight up or down: a flyer's nose stops short)
+            const Vec3 from = around(at, k);
+            const auto first = world.raycast_hit(from, at);
+            if (!first || first->t * 80.0 > 80.0 - 2.0) seen = from;
+        }
+        if (!seen) continue;
+        ++turrets_tried;
+        const uint32_t id = v.id;
+        const double health = double(v.health);
+        fire_at(*seen, at);
+        double after = 0;
+        for (const net::VehicleState& w : server.vehicles()) {
+            if (w.id == id) after = w.alive ? double(w.health) : 0;
+        }
+        std::printf("  city ship lasers: the Republic's %s: %zu impacts, health %.0f -> %.0f\n", c.name.c_str(),
+                    impacts.size(), health, after);
+        CHECK(after < health);
+    }
+    CHECK(turrets_tried >= 1);
+    server.end_city_battle();
+    run(0.5);
 }
 
 // Bug report 219: a bot pilot sat in a ship on its own capital ship's hangar
@@ -5139,6 +5602,7 @@ int main() {
     if (in_part(1)) test_out_side_bots();
     if (in_part(1)) test_city_battle_kill_xp();
     if (in_part(1)) test_city_battle_vehicle_xp();
+    if (in_part(1)) test_city_battle_starfighter_assist();
     if (in_part(1)) test_world_stock_ships();
     if (in_part(1)) test_city_ships();
     if (in_part(1)) test_city_ships_clear_towers();
@@ -5146,6 +5610,7 @@ int main() {
     if (in_part(1)) test_city_ship_server();
     if (in_part(1)) test_enemy_hangar_summon();
     if (in_part(1)) test_city_hangar_loaners();
+    if (in_part(1)) test_city_ship_lasers();
     if (in_part(1)) test_city_hangar_bots_take_off();
     if (in_part(1)) test_city_boarder_leaves_ship();
     if (in_part(1)) test_city_hangar_bots_unhang();

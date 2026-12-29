@@ -505,6 +505,11 @@ public:
     // Where along from..to (0..1) the segment first hits the world (terrain,
     // buildings, a map's props), as a shot would; -1 if nothing.
     double raycast(const godot::Vector3& from, const godot::Vector3& to) const;
+    // The same: {"t": 0..1, "part": the destructible it struck (a capital
+    // ship's system, its hull's section, a barricade), -1 for none}; empty
+    // if nothing (admin report 356: whether the reticle's ray meets a part's
+    // own shape, not only its box).
+    godot::Dictionary raycast_part(const godot::Vector3& from, const godot::Vector3& to) const;
     // The lift feet at `feet` stand in: {"up": bool, "down": bool, "floors": n}
     // (whether it goes a floor up or down from here); empty if none.
     godot::Dictionary lift_at(const godot::Vector3& feet) const;

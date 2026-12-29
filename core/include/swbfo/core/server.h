@@ -2098,13 +2098,16 @@ private:
     bool may_repair(const Client& shooter, const Vehicle& v) const;
     void release_gadget(Client& shooter, int slot, const WeaponDef& weapon);
     void sync_gadgets(Client& client);
-    uint32_t missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range) const;
-    // Space battles' targeting (server_targeting.cpp): the starfighter a
-    // client pilots in one (else null), whether it may lock a vehicle, and
+    // `airborne_only`: fired from a flyer, only a craft in the air (airborne_craft).
+    uint32_t missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range,
+                          bool airborne_only = false) const;
+    // A starfighter's targeting (server_targeting.cpp), wherever it flies:
+    // the starfighter a client pilots (else null), whether it may lock (and
+    // its guns' assist hold) a vehicle (an enemy craft in the air only), and
     // its target and missile lock, kept each input.
     const VehicleClass* piloted_starfighter(const Client& client) const;
     bool targetable(const Client& client, const Vehicle& v) const;
-    bool locks_in_space(const WeaponDef& weapon) const;
+    bool locks_over_time(const WeaponDef& weapon) const;
     void clear_targeting(Client& client);
     void handle_target_request(Client& client, const net::TargetRequest& request);
     void update_targeting(Client& client, const MoveInput& input, double dt);

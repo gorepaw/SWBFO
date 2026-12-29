@@ -1,9 +1,16 @@
-// Space battles' targeting, as Battlefront II's: a starfighter's pilot locks
-// an enemy ship as its target (the Lock Target key, or Auto Target on the
-// first one hit), kept within TargetLockMaxDistanceLose; and its missiles
-// lock on the ship held within LockOnAngle of its aim and LockOnRange for
-// LockTime, lost past LockOffAngle, and home only when locked. Ground
-// battles and the open world keep their instant lock (missile_lock).
+// A starfighter's targeting, as Battlefront II's space battles': its pilot
+// locks an enemy ship as its target (the Lock Target key, or Auto Target on
+// the first one hit), kept within TargetLockMaxDistanceLose; and its
+// missiles lock on the ship held within LockOnAngle of its aim and
+// LockOnRange for LockTime, lost past LockOffAngle, and home only when
+// locked. Wherever it flies, a space battle or a planet's skies (a ground
+// battle's, a city battle's): the owner, 2026-12-29, "give starfighters the
+// same assist wherever, but make sure that assist doesnt apply to anything
+// on the ground, otherwise everyone on the ground will get shredded". So
+// only an enemy craft in the air is ever locked or assisted onto
+// (airborne_craft): never a soldier, creature, ground vehicle, walker,
+// turret or a landed ship. Soldiers' and ground vehicles' launchers keep
+// their instant lock (missile_lock).
 // Anyone in a vehicle a missile homes on, a ground battle's too, is told how
 // far off it is (incoming_missile: Battlefront's "Incoming Missile!").
 
@@ -42,7 +49,7 @@ constexpr double default_target_lose = 25000;
 } // namespace
 
 const VehicleClass* GameServer::piloted_starfighter(const Client& client) const {
-    if (!conquest_ || !conquest_->battlefield().is_space() || client.life != Life::alive) return nullptr;
+    if (client.life != Life::alive) return nullptr;
     const auto classes = vehicle_classes();
     if (client.state.vehicle < 0 || size_t(client.state.vehicle) >= classes.size() || client.state.seat != 0) {
         return nullptr;
@@ -52,9 +59,20 @@ const VehicleClass* GameServer::piloted_starfighter(const Client& client) const 
 }
 
 bool GameServer::targetable(const Client& client, const Vehicle& v) const {
-    // An enemy's, alive, held by a side (as missile_lock: never an empty
-    // ship no side holds). (Only in a battle: a ship called there is fought.)
-    return v.dead_for < 0 && !allied(client.team, v.team) && !(v.team < 0 && v.driver == 0);
+    // A craft in the air (never anything on the ground), alive, not ours.
+    if (v.dead_for >= 0 || v.driver == client.entity) return false;
+    const auto classes = vehicle_classes();
+    if (v.cls < 0 || size_t(v.cls) >= classes.size() || !airborne_craft(classes[size_t(v.cls)], v.state.grounded)) {
+        return false;
+    }
+    // A battle's: an enemy's, held by a side (as missile_lock: never an
+    // empty ship no side holds).
+    if (conquest_) return !allied(client.team, v.team) && !(v.team < 0 && v.driver == 0);
+    // The open world's (a city battle's): flown by someone its pilot may
+    // fight (flagged for another side, a bounty), as its shots would hurt it
+    // (damage_vehicle).
+    if (v.driver == 0) return false;
+    return config_.pvp_enabled || pvp_allowed(client.entity, v.driver);
 }
 
 void GameServer::clear_targeting(Client& client) {
@@ -141,7 +159,7 @@ void GameServer::update_targeting(Client& client, const MoveInput& input, double
     const WeaponDef* missile = nullptr;
     for (int s = 0; s < hand_slots && missile == nullptr; ++s) {
         const WeaponDef* w = weapon_in_slot(ship->loadout, s);
-        if (w != nullptr && locks_in_space(*w)) {
+        if (w != nullptr && locks_over_time(*w)) {
             slot = s;
             missile = w;
         }
@@ -258,11 +276,10 @@ double GameServer::incoming_missile(const Client& client) const {
     return nearest;
 }
 
-bool GameServer::locks_in_space(const WeaponDef& weapon) const {
-    // A missile that locks over time (exported with its LockOnAngle), in a
-    // space battle.
-    return conquest_ && conquest_->battlefield().is_space() && weapon.projectile == Projectile::missile &&
-           weapon.lock_on_range > 0 && !weapon.guided && weapon.lock_on_angle > 0;
+bool GameServer::locks_over_time(const WeaponDef& weapon) const {
+    // A missile that locks over time (exported with its LockOnAngle).
+    return weapon.projectile == Projectile::missile && weapon.lock_on_range > 0 && !weapon.guided &&
+           weapon.lock_on_angle > 0;
 }
 
 } // namespace swbfo::core

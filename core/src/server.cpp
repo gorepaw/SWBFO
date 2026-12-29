@@ -3885,6 +3885,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     const auto classes = vehicle_classes();
     const bool driving = shooter.state.vehicle >= 0 && size_t(shooter.state.vehicle) < classes.size();
     const VehicleSeat* seat = driving ? vehicle_seat(classes[size_t(shooter.state.vehicle)], shooter.state.seat) : nullptr;
+    const bool in_flyer = driving && classes[size_t(shooter.state.vehicle)].kind == VehicleKind::flyer;
     if (seat != nullptr && seat->tow_lock_range > 0) {
         fire_tow_cable(shooter, *seat);  // Stage 11: a harpoon, not a bolt
         return;
@@ -4167,7 +4168,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     // A charged throw (the mortar launchers') goes further the longer it charged.
     const double throw_factor =
         weapon.max_pressed_time > 0 && weapon.projectile == Projectile::grenade ? 0.4 + 0.6 * shot.charge : 1.0;
-    // A space battle's aim assist: bolts aimed near the ship the guns held
+    // A starfighter's aim assist: bolts aimed near the craft the guns held
     // go where they'll meet it (server_targeting.cpp).
     std::vector<Vec3> directions = shot.directions;
     assist_shot(shooter, shot, weapon, view_tick, directions);
@@ -4200,11 +4201,15 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         }
         if (ghost) {
             // (Homing on nothing: no one's warned of a spectator's rocket.)
-        } else if (driving && locks_in_space(weapon)) {
-            // A space battle's: it homes on what it's locked (held LockTime).
+        } else if (driving && locks_over_time(weapon) &&
+                   (in_flyer || (conquest_ && conquest_->battlefield().is_space()))) {
+            // A starfighter's (anywhere) or a space battle's: it homes on
+            // what it's locked (held LockTime: a craft in the air only).
             bolt.homing = shooter.missile_slot == shot.weapon && shooter.missile_lock >= 1 ? shooter.missile_target : 0;
         } else if (weapon.projectile == Projectile::missile && weapon.lock_on_range > 0 && !weapon.guided) {
-            bolt.homing = missile_lock(shooter, shot.origin, direction, weapon.lock_on_range);
+            // (From a flyer, only at a craft in the air: never anything on
+            // the ground, the owner, 2026-12-29.)
+            bolt.homing = missile_lock(shooter, shot.origin, direction, weapon.lock_on_range, in_flyer);
         }
         // A grenade timed from where it lands flies at most this long first.
         constexpr double longest_flight = 10;
