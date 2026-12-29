@@ -77,6 +77,7 @@ const SpecialistUIScript = preload("res://scenes/specialist_ui.gd")  # Stage 12
 const LoadingScreen = preload("res://ui/loading_screen.gd")
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const CameraBoom = preload("res://scenes/camera_boom.gd")  # third person in tight spaces (admin report 284)
+const FreeCamera = preload("res://scenes/free_camera.gd")  # detached for screenshots (admin report 363)
 
 const HUD_DIR := "res://imported_assets/hud"
 const EFFECTS_DIR := "res://imported_assets/effects"
@@ -164,6 +165,8 @@ var _weather := Weather.new()
 var _camera_yaw := 0.0
 var _camera_distance := CAMERA_DISTANCE  # (the boom let out this frame, in CAMERA_DISTANCE's terms)
 var _boom_fraction := 1.0                # the third-person boom's let-out share (CameraBoom.follow)
+var _free_cam := FreeCamera.new()        # the Free Camera key's (admin report 363)
+var _sent_aim := Vector2.ZERO            # the aim last sent (_controls): what it holds
 # What the camera looks out from this frame (_update_camera: the head, a
 # ridden mount's pivot, the eyes); INF when it's placed otherwise. A camera in
 # a building's wall is in the room its pivot's line out reaches (admin reports
@@ -675,6 +678,9 @@ func step_frame(delta: float) -> void:
 		_finish(1)
 		return
 
+	if _free_cam.on and _free_camera_over():
+		_end_free_camera()
+
 	if _client.is_spawned():
 		var own: Dictionary = _client.get_presented()
 		# A shuttle (or a clone in another town) moves us kilometers at once:
@@ -1079,6 +1085,8 @@ func _input(event: InputEvent) -> void:
 			var kc := (event as InputEventKey).physical_keycode
 			_hub_ui.terminal_pick(kc - KEY_1)  # a side of the era the terminal shows
 		return
+	if _free_camera_input(event, escape):
+		return  # the free camera: its key, and everything while detached
 	if _hub_editor.active() and _hub_editor_input(event, escape):
 		return  # the placement editor: its keys and clicks
 	if _placement.active() and _placement_input(event, escape):
@@ -1238,6 +1246,114 @@ func _input(event: InputEvent) -> void:
 			_capture_mouse(false)
 		else:
 			_finish(0)
+
+
+# The Free Camera key (admin report 363): detaches the view, and attaches it
+# again. Detached, the mouse orbits, the wheel comes nearer or further, and
+# every other key and click is swallowed (Escape, Enter's chat and the keys
+# handled before this, F9-F11, work as ever). True when the event was its.
+func _free_camera_input(event: InputEvent, escape: bool) -> bool:
+	if event.is_action_pressed("free_camera") and not event.is_echo():
+		if _free_cam.on:
+			_end_free_camera()
+		elif _can_free_camera():
+			_start_free_camera()
+		return true
+	if not _free_cam.on or escape:
+		return false
+	if event is InputEventMouseMotion:
+		if _mouse_captured:
+			var motion := (event as InputEventMouseMotion).relative * MOUSE_SENSITIVITY * _settings.mouse_sensitivity
+			_free_cam.turn(motion.x, motion.y * (-1.0 if _settings.invert_mouse else 1.0))
+		return true
+	if event is InputEventMouseButton:
+		if not _mouse_captured:
+			return false  # (the click that takes the mouse back)
+		var button := (event as InputEventMouseButton).button_index
+		if event.pressed and button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_free_cam.wheel(-1 if button == MOUSE_BUTTON_WHEEL_UP else 1)
+		return true
+	if event is InputEventKey and (event as InputEventKey).physical_keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_F12]:
+		return false
+	return (event is InputEventKey or event is InputEventJoypadButton) and event.is_pressed()
+
+
+# In play, alive, nothing open or being placed.
+func _can_free_camera() -> bool:
+	if _client == null or not _client.is_spawned() or _camera == null or not _mouse_captured or _loading_up():
+		return false
+	var own: Dictionary = _client.get_presented()
+	return bool(own.get("alive", false)) and str(own.get("life", "alive")) == "alive" \
+			and not (_hub_ui != null and _hub_ui.is_any_screen_open()) \
+			and not (_specialist_ui != null and _specialist_ui.has_ui()) \
+			and not _placement.active() and not _decorate.active() and not _hub_editor.active()
+
+
+func _start_free_camera() -> void:
+	var own: Dictionary = _client.get_presented()
+	var driving := int(own.get("vehicle", -1))
+	var base := CAMERA_DISTANCE
+	var nearest := FreeCamera.MIN_DISTANCE
+	if driving >= 0:
+		var cls := _vehicles.class_of(driving)
+		var size: Vector3 = cls.get("bounds_max", Vector3(1, 2, 2)) - cls.get("bounds_min", Vector3(-1, 0, -2))
+		base = maxf(base, size.length() * 0.625 + 1.5)  # (as riding is seen: _update_camera)
+		nearest = maxf(nearest, size.length() * 0.35)
+	_reset_zoom()
+	_lock_pressed_at = -1.0
+	_sprint_on = false
+	_free_cam.vehicle = driving
+	_free_cam.generation = _generation
+	_free_cam.in_match = not _client.get_match().is_empty()
+	_free_cam.start(_camera.transform, _yaw, _pitch, _sent_aim, base, nearest)
+
+
+# Back to the view as it was, at once (the aim is worked out from it before
+# the camera is next placed). A held click isn't a shot.
+func _end_free_camera() -> void:
+	_free_cam.on = false
+	if _camera != null:
+		_camera.transform = _free_cam.restore
+	_fire_lockout = MENU_FIRE_LOCKOUT
+	_wait_fire_release = true
+
+
+# What attaches it again by itself: dead or waiting to spawn, on or off a
+# ride, a loading screen, a battle (another world), a deed or decor placed.
+func _free_camera_over() -> bool:
+	if _client == null or not _client.is_spawned() or _loading_up() or _client.get_generation() != _free_cam.generation:
+		return true
+	var own: Dictionary = _client.get_presented()
+	return not bool(own.get("alive", false)) or str(own.get("life", "alive")) != "alive" \
+			or int(own.get("vehicle", -1)) != _free_cam.vehicle \
+			or (not _client.get_match().is_empty()) != _free_cam.in_match \
+			or _placement.active() or _decorate.active() or _hub_editor.active()
+
+
+# Detached: round the character (or what it rides), looking at it.
+func _update_free_camera(target: Vector3, delta: float) -> void:
+	var soldier := _soldier_of(_client.get_entity_id())
+	if soldier != null:
+		PlayerAppearance.set_first_person(_own, false)
+	_view_from_eyes = false
+	_vehicles.cockpit_of = 0
+	var pivot := _camera_pivot(target)
+	if _free_cam.vehicle >= 0:
+		var cls := _vehicles.class_of(_free_cam.vehicle)
+		var riding := _vehicles.riding(_client.get_entity_id())
+		if int(_client.get_presented().get("seat", 0)) > 0 and not riding.is_empty():
+			target = riding["position"]
+		var bmin: Vector3 = cls.get("bounds_min", Vector3(-1, 0, -2))
+		var bmax: Vector3 = cls.get("bounds_max", Vector3(1, 2, 2))
+		pivot = target + Vector3.UP * maxf(1.0, (bmin.y + bmax.y) * 0.5)
+	var at := _free_cam.position(_client.raycast, pivot, delta)
+	if not bool(_battlefield.get("is_space", false)):
+		at.y = _camera_lift(at, pivot, 0.3)
+	_camera.position = at
+	_camera.basis = _free_cam.basis()
+	_view_pivot = pivot
+	if soldier != null and at.distance_to(pivot) < FreeCamera.HIDE_BODY_WITHIN:
+		soldier.model.visible = false
 
 
 # The Stow / Draw key: puts the weapon in hand away (on foot, alive), or
@@ -2557,6 +2673,12 @@ func _controls() -> Dictionary:
 	if _client != null and not bool(_client.get_presented().get("alive", true)):
 		_stowed = false  # back drawn at the next spawn
 		_sprint_on = false
+	if _free_cam.on:
+		if _mouse_captured:
+			var stick := Input.get_vector("look_left", "look_right", "look_up", "look_down") * 3.0 * _delta
+			_free_cam.turn(stick.x, stick.y)
+		return {"yaw": _free_cam.aim.x, "pitch": _free_cam.aim.y, "weapon": _weapon, "stowed": _stowed,
+				"scanner": _scanner_code(), "crouch": Input.is_action_pressed("crouch")}
 	if not _mouse_captured:
 		return {"yaw": _yaw, "weapon": _weapon, "stowed": _stowed, "scanner": _scanner_code()}
 	_stick_look()
@@ -2565,6 +2687,7 @@ func _controls() -> Dictionary:
 	var sprint := _sprint_held(forward)
 	var aim := _aim()
 	_battle_ui.pilot_aim = aim
+	_sent_aim = aim
 	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful() \
 			and not _placement.active() and not _decorate.active()
 	if _scanner_code() != 0 and Input.is_action_just_pressed("fire"):
@@ -4604,6 +4727,9 @@ func _update_ride_view(driving: int) -> void:
 
 
 func _update_camera(target: Vector3, delta: float) -> void:
+	if _free_cam.on:
+		_update_free_camera(target, delta)
+		return
 	var soldier := _soldier_of(_client.get_entity_id())
 	var driving := int(_client.get_presented().get("vehicle", -1))
 	_update_ride_view(driving)
@@ -4876,7 +5002,8 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 		elif not overheated and _prev_overheated:
 			_audio.play_2d(str(weapon.get("overheat_stop_sound", "")))
 		# (Driving, fire is always the first weapon's: the torpedoes' empty clip isn't its.)
-		if _mouse_captured and Input.is_action_pressed("fire") and _fire_lockout <= 0.0 and not _wait_fire_release \
+		if _mouse_captured and not _free_cam.on and Input.is_action_pressed("fire") and _fire_lockout <= 0.0 \
+				and not _wait_fire_release \
 				and (int(own.get("vehicle", -1)) < 0 or slot == 0) \
 				and not _battle_ui.aiming_at_peaceful() \
 				and _out_of_ammo(weapon, rounds, reserve) and not reloading \
@@ -4887,7 +5014,7 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 		# Out of standard rounds: the first shot on backup power says so, once
 		# (report 342; on foot only: a vehicle's guns are its own).
 		if int(own.get("vehicle", -1)) < 0:
-			var firing := _mouse_captured and Input.is_action_pressed("fire") and _fire_lockout <= 0.0 \
+			var firing := _mouse_captured and not _free_cam.on and Input.is_action_pressed("fire") and _fire_lockout <= 0.0 \
 					and not _wait_fire_release and not _battle_ui.aiming_at_peaceful()
 			var backup := next_backup_notice(_backup_notice_shown, weapon, rounds, reserve, firing)
 			_backup_notice_shown = bool(backup["shown"])

@@ -168,6 +168,9 @@ const ACTIONS := [  # (a key binding may carry Shift, Ctrl, Alt or Meta: BINDING
 	# admin's screen saved full size and sent for the website (no one else's).
 	["hide_hud", "Hide HUD", KEY_F10],
 	["site_screenshot", "Website Screenshot (admins)", KEY_F11],
+	# The view detached from the look, to take screenshots by hand (admin report
+	# 363): pressed again, attached.
+	["free_camera", "Free Camera (screenshots)", KEY_O],
 	# An admin calls off the planet's city battle (asked first; the server checks too).
 	["end_city_battle", "End City Battle (admins)", KEY_END],
 ]
