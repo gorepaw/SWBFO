@@ -1574,9 +1574,9 @@ func ship_to_put_away(vehicles: Array, me: int) -> Dictionary:
 # is a city battle's: a fighter's alone (`city_side`, their side; -1 none, or
 # spectating), its sides those (bug report 47: as the server reckons it).
 func enterable(vehicles: Array, position: Vector3, team := -1, me := 0, is_space := false, city := false,
-		city_side := -1) -> Dictionary:
+		city_side := -1, server_reach := false) -> Dictionary:
 	var best := {}
-	var best_d := 2.2
+	var best_d := 4.0 if server_reach else 2.2
 	var chest := position + Vector3.UP
 	for v: Dictionary in vehicles:
 		if not bool(v["alive"]):
@@ -1607,6 +1607,9 @@ func enterable(vehicles: Array, position: Vector3, team := -1, me := 0, is_space
 		var hi: Vector3 = c["bounds_max"]
 		var d := Vector3(maxf(maxf(lo.x - local.x, 0.0), local.x - hi.x), maxf(maxf(lo.y - local.y, 0.0), local.y - hi.y),
 				maxf(maxf(lo.z - local.z, 0.0), local.z - hi.z)).length()
+		# (core use_vehicle: enter_reach, a flyer's 1.5 m more.)
+		if server_reach and d > (4.0 if str(c.get("kind", "")) == "flyer" else 2.5):
+			continue
 		if d <= best_d:
 			best_d = d
 			best = {"vehicle": v, "seat": seat}

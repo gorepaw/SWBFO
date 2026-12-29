@@ -1197,10 +1197,7 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and bool(_battlefield.get("has_fleet", false)):
 		_open_ship_picker()
 	elif event.is_action_pressed("interact") and not event.is_echo() and _hub_ui != null:
-		if _hub_ui.try_open_terminal(_client):
-			_capture_mouse(false)
-		elif _hub_ui.is_scanner_active():
-			_hub_ui.extract_scanner(_client)
+		_press_interact()
 	elif (_hub_ui == null or not _hub_ui.has_ui()) and event is InputEventKey and event.pressed \
 			and (event as InputEventKey).physical_keycode in [KEY_F, KEY_G] \
 			and _hub_ui != null and not _hub_ui.at_recruiter(_client).is_empty():
@@ -2663,6 +2660,36 @@ func _driven_vehicle() -> Dictionary:
 	return out
 
 
+# A press of the interact key in the world, for what's used on foot (getting
+# in and out of vehicles is the server's: "use" in _controls). Riding, the
+# press gets us off and does nothing else: a terminal, a person or a corpse we
+# got off beside, and the scanner's extraction, take a press of their own
+# (admin report 362). The press that gets us on doesn't extract either.
+func _press_interact() -> void:
+	if int(_client.get_presented().get("vehicle", -1)) >= 0:
+		return
+	if _hub_ui.try_open_terminal(_client):
+		_capture_mouse(false)
+	elif _hub_ui.is_scanner_active() and _vehicle_at_hand(true).is_empty():
+		_hub_ui.extract_scanner(_client)
+
+
+# The vehicle and seat the interact key would put us in, on foot: {vehicle,
+# seat} or {}. From as near as the prompt says it (`server_reach`: as far as
+# the server takes the press for it).
+func _vehicle_at_hand(server_reach := false) -> Dictionary:
+	var own: Dictionary = _client.get_presented()
+	# (A city battle's vehicles: a fighter's, by their side; none while
+	# spectating, as the server has it: bug report 47.)
+	var open_world: bool = _client.get_match().is_empty()
+	var city_side := int(_client.get_player_status().get("pvp_side", -1)) if open_world else -1
+	if _city_hud != null and _city_hud.is_spectating():
+		city_side = -1
+	return _vehicles.enterable(ClientLists.of(_client, &"get_vehicles"), own["position"], int(own["team"]),
+			_client.get_entity_id(), bool(_battlefield.get("is_space", false)) or _fleet.aboard(own["position"]) \
+			or _city_fleet.aboard(own["position"]), open_world, city_side, server_reach)
+
+
 # On foot by an empty vehicle: how to get in.
 func _show_vehicle_prompt() -> void:
 	if _client == null or not _client.is_spawned():
@@ -2683,15 +2710,7 @@ func _show_vehicle_prompt() -> void:
 					> float(own["position"].y) - 14.0:
 				label.text = "Press %s to land" % crouch  # (it keeps on down: vehicle.cpp)
 		return
-	# (A city battle's vehicles: a fighter's, by their side; none while
-	# spectating, as the server has it: bug report 47.)
-	var open_world: bool = _client.get_match().is_empty()
-	var city_side := int(_client.get_player_status().get("pvp_side", -1)) if open_world else -1
-	if _city_hud != null and _city_hud.is_spectating():
-		city_side = -1
-	var found := _vehicles.enterable(ClientLists.of(_client, &"get_vehicles"), own["position"], int(own["team"]),
-			_client.get_entity_id(), bool(_battlefield.get("is_space", false)) or _fleet.aboard(own["position"]) \
-			or _city_fleet.aboard(own["position"]), open_world, city_side)
+	var found := _vehicle_at_hand()
 	if not found.is_empty():
 		var key := Settings.binding_name(_settings.bindings["interact"]) if _settings.bindings.has("interact") else "E"
 		var label_text := str(_vehicles.class_of(int(found["vehicle"]["vehicle"])).get("label", "vehicle"))

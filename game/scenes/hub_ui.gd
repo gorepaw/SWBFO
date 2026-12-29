@@ -4066,6 +4066,9 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		# A terminal in reach that the battle has closed (a town's shuttleport
 		# during its city battle: bug report 57), said rather than silent.
 		tip = "The town's services are closed during the battle"
+	# Riding, the key gets us off and nothing else (game_session._press_interact).
+	if reach and int(client.get_presented().get("vehicle", -1)) >= 0:
+		tip = ""
 	_hub_hud.tooltip = tip
 	_hub_hud.queue = {} if queued < 0 or queued >= sides.size() else {"side": sides[queued]["name"],
 			"icon": sides[queued]["icon"], "battlefield": str(status.get("battlefield", "")),
