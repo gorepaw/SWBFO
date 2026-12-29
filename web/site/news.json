@@ -1,5 +1,12 @@
 [
   {
+   "date": "2026-12-29",
+   "title": "Patch notes: 2026.12.29.1",
+   "tag": "patch",
+   "version": "2026.12.29.1",
+   "body_html": "<p>Quest bosses that wait for you, quest objects at their proper size, Mos Eisley's Bazaar and bank sorted out, and buffs that no longer cover the quest tracker.</p><p>Your launcher updates on its next start, and re-exports the Corellia, Dathomir and Tatooine city areas once.</p><h3>Changes</h3><ul><li><strong>Quest enemies wait for you.</strong> Quest bosses and other quest-only enemies (Kleetus in Repo Man and hundreds more across the Legacy, theme park and planet quests) no longer stand around attacking you before you have the quest. They appear once you reach the step that sends you to them, and anyone grouped with you can see and fight them too. Dungeon bosses are still there for everyone.</li><li><strong>Bank and Bazaar.</strong> Mos Eisley's four terminals around the bank building are the Galactic Bazaar, as in Galaxies (and as Mos Espa's always were). Mos Eisley and Mos Espa each have a proper bank terminal beside their bank building now.</li><li><strong>Buffs</strong> at the top right sit side by side in a row next to the minimap instead of stacking down over the quest tracker.</li></ul><h3>Fixes</h3><ul><li><strong>Quest objects are their proper size.</strong> Pod Retrieval's droid motivator no longer sits inside a giant starship engine, and other oversized antennas, altars and generators (and tiny data disks) in Corellia, Lok, Dathomir and Tatooine quests are fixed.</li><li><strong>Retired items.</strong> Items taken out of the game no longer sit broken in your inventory. The old Chitin Armor blueprint from Nashal, retired when Chitin became the basic heavy set, is refunded at its price, 8,000 credits, the next time you log in. Anything else unrecognised shows as a Retired item under Misc and can be destroyed. Trying to destroy an item during a battle now tells you to do it in the open world.</li></ul>"
+  },
+  {
    "date": "2026-12-28",
    "title": "Patch notes: 2026.12.28.4",
    "tag": "patch",
