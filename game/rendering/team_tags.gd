@@ -54,6 +54,8 @@ const RAY_SCAN := 96           # icons a frame looked through at most for ones i
 const VIEW_MARGIN := 0.2       # radians past the view's corner an icon is still kept up (its own width, and a turn's)
 const BLOCK_SLACK := 2.5       # m: a hit this near the icon is what it stands over, not in the way
 const BLOCK_OVER := 1.2        # m over the icon the second line goes
+const BODY_SLACK := 0.3        # m: a hit this near the middle of what it's over is that, not in the way
+const STAND_OVER_SLACK := 1.0  # m a hidden tag may stray from over its body before it's stood there again
 const FADE := 8.0              # per second, seen <-> blocked
 const SWAY := 0.5              # radians either way it turns from facing the camera
 const SWAY_RATE := 0.35        # turns a second
@@ -413,7 +415,8 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		if rays <= 0:
 			break
 		_next = (_next + 1) % _order.size()
-		var tag: Dictionary = _tags[_order[_next]]
+		var id: int = _order[_next]
+		var tag: Dictionary = _tags[id]
 		var pivot: Node3D = tag["pivot"]
 		if not pivot.is_inside_tree():
 			continue
@@ -422,7 +425,12 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var distance_squared := to.length_squared()
 		if distance_squared > far or (distance_squared > 1.0 and to.dot(ahead) < sqrt(distance_squared) * cos_view):
 			continue
-		tag["blocked"] = false if bool(tag.get("through", false)) else _blocked(raycast, eye, at)
+		# What it's over: a body's middle (half its height over the feet), a
+		# vehicle's or starfighter's own middle.
+		var anchor := pivot.get_parent() as Node3D
+		var body := at if anchor == null else anchor.global_position \
+				+ (Vector3.ZERO if _upright.has(id) else Vector3.UP * float(tag.get("height", HEIGHT)) * 0.5)
+		tag["blocked"] = false if bool(tag.get("through", false)) else _blocked(raycast, eye, at, body)
 		rays -= 1
 	var flicker := 0.85 + 0.15 * sin(_time * 23.0) * sin(_time * 7.0)
 	# Zoomed in (a scope narrows the view), drawn that much smaller in the
@@ -437,6 +445,8 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var pivot: Node3D = tag["pivot"]
 		var parent := pivot.get_parent() as Node3D
 		var shown := bool(tag["alive"]) and parent != null and parent.visible
+		if not pivot.visible and parent != null and not pivot.has_meta(OverheadStack.PLACE_HIDDEN):
+			_stand_over(tag, pivot, parent)
 		var step := delta
 		if PerfSwitches.far_icons and shown and pivot.visible and steady_zoom and tag.has(LAID):
 			var off := pivot.global_position - eye
@@ -534,18 +544,45 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		tag[LAID] = true
 
 
+# A hidden tag (dead, in a closed cab, too far, out of view while hidden) is
+# laid out by no one (OverheadStack lays out what's drawn), so it stayed
+# where it last stood, or where it was made: over a body not yet posed, at
+# the world's middle (a gunner made aboard a gunship), or over someone
+# kilometres off on a city battle's other capital ship. Past max_distance
+# from the camera that spot hid it for good, however near its body came, and
+# it was never laid out again (admin report 359: an enemy clone in plain
+# view in a capital ship over Mos Eisley, 6 km from the world's middle, with
+# no insignia). Hidden, it's stood over its body instead, where it's
+# measured from, so it shows again the frame its body's in reach.
+func _stand_over(tag: Dictionary, pivot: Node3D, parent: Node3D) -> void:
+	if not pivot.is_inside_tree():
+		return
+	var spot := parent.global_position + Vector3.UP * float(tag.get("height", HEIGHT))
+	if pivot.global_position.distance_squared_to(spot) > STAND_OVER_SLACK * STAND_OVER_SLACK:
+		pivot.global_position = spot
+
+
 # Whether something really stands between the camera and an icon. Far off,
 # the line to it runs nearly level a couple of metres up and grazed every
 # dune, step and awning edge on the way, so icons greyed with distance alone:
 # now a hit within BLOCK_SLACK of the icon doesn't count (what it's over), and
 # it's hidden only when a line to just over it is blocked too.
-func _blocked(raycast: Callable, eye: Vector3, at: Vector3) -> bool:
+# And only when a line to the middle of what it's over (`body`) is blocked as
+# well: one in a doorway, the lintel between the camera and the air over his
+# head, his body in plain view and in the line of fire, lost his (admin
+# report 359's live check: a Wookiee 34 m off, seen through a ship's door).
+func _blocked(raycast: Callable, eye: Vector3, at: Vector3, body: Vector3) -> bool:
 	var length := eye.distance_to(at)
 	if length <= 0.01:
 		return false
 	var t := float(raycast.call(eye, at))
 	if t < 0.0 or (1.0 - t) * length < BLOCK_SLACK:
 		return false
+	var to_body := eye.distance_to(body)
+	if to_body > 0.01:
+		var middle := float(raycast.call(eye, body))
+		if middle < 0.0 or (1.0 - middle) * to_body < BODY_SLACK:
+			return false
 	var over := float(raycast.call(eye, at + Vector3.UP * BLOCK_OVER))
 	return over >= 0.0 and (1.0 - over) * length >= BLOCK_SLACK
 
