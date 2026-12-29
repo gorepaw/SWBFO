@@ -475,6 +475,8 @@ func _particle_mesh(kind: String) -> Mesh:
 			var bytes := FileAccess.get_file_as_bytes(BF2_TEXTURES + tex + ".png")
 			if tex != "" and not bytes.is_empty() and image.load_png_from_buffer(bytes) == OK:
 				material.albedo_texture = ImageTexture.create_from_image(image)
+			else:
+				material.albedo_texture = puff_texture()  # (never a bare square)
 		"snow":
 			quad.size = Vector2(0.06, 0.06)
 			material.albedo_color = Color(1, 1, 1, 0.85)
@@ -487,13 +489,42 @@ func _particle_mesh(kind: String) -> Mesh:
 			material.emission_enabled = true
 			material.emission = Color(1.0, 0.35, 0.08)
 			material.emission_energy_multiplier = 2.0
-		_:  # mist: big soft motes
+		_:  # mist: big soft motes, round puffs fading to nothing at the rim,
+			# and where one meets a wall or the ground (bug report 352: drawn
+			# without a texture they were flat grey squares all over the sky).
 			quad.size = Vector2(2.5, 2.5)
-			material.albedo_color = Color(0.85, 0.9, 0.85, 0.06)
+			material.albedo_color = Color(0.85, 0.9, 0.85, 0.1)  # (the middle's: the rim's 0)
+			material.albedo_texture = puff_texture()
+			material.proximity_fade_enabled = true
+			material.proximity_fade_distance = 1.5
 	if _profile.has("tint"):
 		material.albedo_color = _profile["tint"]
 	quad.material = material
 	return quad
+
+
+# A mote's puff: white, round, its alpha 1 in the middle falling smoothly
+# to 0 at the rim and beyond it (the corners), so no quad shows its edges.
+static var _puff: ImageTexture
+
+
+static func puff_image(size := 64) -> Image:
+	var image := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	var half := size * 0.5
+	for y in size:
+		for x in size:
+			var r := Vector2(x + 0.5 - half, y + 0.5 - half).length() / half
+			var a := 0.0 if r >= 1.0 else pow(1.0 - r * r, 2.0)
+			image.set_pixel(x, y, Color(1, 1, 1, a))
+	return image
+
+
+static func puff_texture() -> ImageTexture:
+	if _puff == null:
+		var image := puff_image()
+		image.generate_mipmaps()
+		_puff = ImageTexture.create_from_image(image)
+	return _puff
 
 
 func _add_ambience(parent: Node) -> void:
