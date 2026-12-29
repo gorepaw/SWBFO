@@ -321,4 +321,32 @@ std::optional<Vec3> unstuck_spot(const World& world, const MoveParams& params, V
     return std::nullopt;
 }
 
+Vec3 set_down_spot(const World& world, const MoveParams& params, Vec3 stop, uint32_t slot) {
+    const auto stand_at = [&](Vec3 at) {
+        at = world.clamp(at);
+        const double ground = world.terrain().height_at(at.x, at.z);
+        const double reach = stop.y > ground + 0.5 ? stop.y + 1.0 : ground + 1.0;
+        at.y = world.support_at(at.x, at.z, reach, params.step_up).height;
+        return at;
+    };
+    Vec3 pos = stand_at(stop);
+    if (pos.y < -1e8) pos.y = world.terrain().height_at(pos.x, pos.z);
+    if (world.overlaps_walls(pos, params.radius, params.height, params.step_up)) {
+        const std::optional<Vec3> free = unstuck_spot(world, params, pos, 8.0);
+        if (!free) return pos;
+        pos = *free;
+        stop = pos;  // (its floor the one to stay on)
+    }
+    const Vec3 up{0, 1.0, 0};
+    for (uint32_t k = 0; k < 12; ++k) {
+        const uint32_t s = (slot + k) % 12;
+        const Vec3 spot = stand_at(stop + Vec3{1.5 * double(s % 4) - 2.25, 0, 1.5 * double(s / 4)});
+        if (spot.y > -1e8 && std::abs(spot.y - pos.y) < 0.6 && !world.walk_blocked(pos + up, spot + up) &&
+            !world.overlaps_walls(spot, params.radius, params.height, params.step_up)) {
+            return spot;
+        }
+    }
+    return pos;
+}
+
 } // namespace swbfo::core

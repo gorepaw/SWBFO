@@ -5865,12 +5865,9 @@ void GameServer::respawn(Client& client) {
         if (pos.y < -1e8) pos.y = terrain;
         client.state.position = pos;
     } else if (!conquest_ && clone_at) {
+        // Beside its middle, in the same room, never in a wall (report 354).
         const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
-        Vec3 pos = world_.clamp(*clone_at + Vec3{1.5 * (slot % 4), 0, 0});
-        const double terrain = world_.terrain().height_at(pos.x, pos.z);
-        pos.y = world_.support_at(pos.x, pos.z, terrain + 1.0, client.stats.move.step_up).height;
-        if (pos.y < -1e8) pos.y = terrain;
-        client.state.position = pos;
+        client.state.position = set_down_spot(world_, client.stats.move, *clone_at, slot);
         notify(client.entity, client.bound ? std::string("Cloned at your cloning terminal") : "Cloned at " + facility);
     } else {
         client.state.position = spawn_point(client.entity - 1);

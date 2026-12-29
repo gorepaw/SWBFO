@@ -262,4 +262,17 @@ double walk_reach(const World& world, const MoveParams& params, const MoveState&
 std::optional<Vec3> unstuck_spot(const World& world, const MoveParams& params, Vec3 from, double most = 20,
                                  double free = 4);
 
+// Where someone set down at `stop` stands: a shuttle's arrival at its
+// terminal, a clone at its cloning facility. On the floor there (a floor over
+// the terrain when `stop` stands over it, else the ground), spread out a
+// little by `slot` so those arriving together don't stand in one another,
+// but only on the stop's floor and in its room: a spot behind a wall from the
+// stop, in one, or on another floor is passed over (a player's report, 2026-12-29,
+// report 354: a clone set down 1.5 m from the middle of Talus's Imperial
+// Outpost's cloning facility stood inside the wall between two of its rooms).
+// None clear: the stop itself. And should a body at the stop itself be in a
+// wall (a facility placed in one), the nearest spot within 8 m it stands on
+// and walks on from (unstuck_spot) stands for it.
+Vec3 set_down_spot(const World& world, const MoveParams& params, Vec3 stop, uint32_t slot);
+
 } // namespace swbfo::core

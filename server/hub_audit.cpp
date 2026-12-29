@@ -64,6 +64,9 @@
 // --shuttleports checks, instead, that a shuttle doesn't set players down
 // shut in at a town's own shuttleport (see audit_shuttleports).
 //
+// --clone-bays checks, instead, that no one is cloned in a wall or shut in at
+// a town's cloning facility (see audit_clone_bays).
+//
 // --swim measures, instead, how much of each city battle route from a
 // town's staging points to its posts is swum, against the least a route
 // there can swim (see audit_swim); --water-cost <c> and --most <n> route
@@ -147,7 +150,7 @@ int usage() {
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
                  "                       [--fit-race <quest id>] [--tops <x0> <z0> <x1> <z1>]\n"
                  "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves] [--objects] [--terminals]\n"
-                 "                       [--swim [--water-cost <c>] [--most <n>]]\n";
+                 "                       [--swim [--water-cost <c>] [--most <n>]] [--clone-bays]\n";
     return 2;
 }
 
@@ -614,6 +617,65 @@ int audit_shuttleports(const core::PlanetConfig& planet, const std::string& only
             }
             std::cout << line << "\n";
         }
+    }
+    return problems;
+}
+
+// --clone-bays: every cloning facility of a planet's towns (a player's
+// report, 2026-12-29, report 354: cloned inside the walls of Talus's Imperial
+// Outpost's cloning facility, stuck). From each spot the dead stand at once
+// cloned there (core::set_down_spot, as GameServer::respawn sets them down,
+// all twelve), checked: IN A WALL (a body there overlaps one), WEDGED
+// (it walks under 2 m in 1.5 s, the best of 16 ways), SHUT IN (no way 40
+// m or more out, toward one of the spots on a ring 60 m round it).
+int audit_clone_bays(const core::PlanetConfig& planet, const core::HubConfig& hub, const core::World& world,
+                     const std::string& only_town, double clearance) {
+    std::vector<std::pair<std::string, core::Vec3>> bays;
+    if (hub.cloning_facility) bays.push_back({hub.name + " (the hub's own)", *hub.cloning_facility});
+    for (const core::HubTown& town : hub.towns) {
+        for (const core::Vec3& at : town.cloning) bays.push_back({town.name, at});
+    }
+    core::Battlefield field;
+    field.name = planet.name + " clone bays";
+    core::NavGrid::Settings settings;
+    settings.max_expansions = 400'000;
+    settings.clearance = clearance;
+    const core::NavGrid grid(world, field, core::MoveParams{}, settings);
+    const core::MoveParams move;
+    int problems = 0;
+    for (const auto& [name, at] : bays) {
+        if (!only_town.empty() && name.find(only_town) == std::string::npos) continue;
+        int in_wall = 0, wedged = 0, shut = 0;
+        double least_walk = 1e9, least_out = 1e9;
+        core::Vec3 first{};
+        for (uint32_t slot = 0; slot < 12; ++slot) {
+            const core::Vec3 spot = core::set_down_spot(world, move, at, slot);
+            if (slot == 0) first = spot;
+            if (world.overlaps_walls(spot, move.radius, move.height, move.step_up)) ++in_wall;
+            core::MoveState state;
+            state.position = spot;
+            state.grounded = true;
+            const double walked = core::walk_reach(world, move, state, 1.5);
+            least_walk = std::min(least_walk, walked);
+            if (walked < 2.0) ++wedged;
+            double farthest = 0;
+            for (int k = 0; k < 12 && farthest < 40; ++k) {
+                const double a = k * std::numbers::pi / 6;
+                const core::Vec3 far = on_ground(world, {spot.x + std::cos(a) * 60, 0.0, spot.z + std::sin(a) * 60});
+                for (const core::Vec3& c : grid.find_path(spot, far)) {
+                    farthest = std::max(farthest, std::hypot(c.x - spot.x, c.z - spot.z));
+                }
+            }
+            least_out = std::min(least_out, farthest);
+            if (farthest < 40) ++shut;
+        }
+        std::string result;
+        if (in_wall > 0) result += std::format("IN A WALL at {} of 12 spots; ", in_wall);
+        if (wedged > 0) result += std::format("WEDGED at {} of 12 spots (walks {:.1f} m); ", wedged, least_walk);
+        if (shut > 0) result += std::format("SHUT IN at {} of 12 spots (gets {:.0f} m out); ", shut, least_out);
+        if (!result.empty()) ++problems;
+        std::cout << std::format("  {:<40} at {:.1f} {:.1f}, cloned at {:.1f} {:.1f} {:.1f}: {}\n", name, -at.x, at.z,
+                                 -first.x, first.y, first.z, result.empty() ? "ok" : result);
     }
     return problems;
 }
@@ -1501,6 +1563,7 @@ int main(int argc, char** argv) {
     bool caves = false;
     bool objects = false;
     bool terminals = false;
+    bool clone_bays = false;
     double swim_water_cost = -1;  // --water-cost (below 0: the city battles' own)
     size_t swim_most = 0;         // --most: surfaces a route's search looks at (0: the grid's own)
     double map_x = 0, map_z = 0, map_r = 0;
@@ -1561,6 +1624,8 @@ int main(int argc, char** argv) {
             objects = true;
         } else if (arg == "--terminals") {
             terminals = true;
+        } else if (arg == "--clone-bays") {
+            clone_bays = true;
         } else if (arg == "--swim") {
             swim = true;
         } else if (arg == "--water-cost" && i + 1 < argc) {
@@ -1601,6 +1666,10 @@ int main(int argc, char** argv) {
             const auto world = core::load_world(planet.bake);
             std::cout << std::format("{} ({}): {} people, {} terminals, {} towns\n", planet.name, hub.name,
                                      hub.people.size(), hub.mission_terminals.size(), hub.towns.size());
+            if (clone_bays) {
+                unreachable += audit_clone_bays(planet, hub, *world, only_town, clearance);
+                continue;
+            }
             if (pads) {
                 // The starports' landing pads (docs/CITY_BATTLES.md, Part 3),
                 // as the hub plans them: where (Galaxies x z), how big, and

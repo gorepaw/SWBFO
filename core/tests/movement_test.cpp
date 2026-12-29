@@ -1111,6 +1111,40 @@ void test_wedged_and_unstuck() {
     CHECK(!unstuck_spot(shut, params, Vec3{-45, 0, 47}).has_value());
 }
 
+// A player's report, 2026-12-29, report 354: cloned 1.5 m off the middle of
+// Talus's Imperial Outpost's cloning facility, a player stood inside the wall
+// between two of its rooms and was stuck. Built small: a room (x -14..-8.7,
+// z 45..55) whose east wall stands where the old spread (1.5 m steps east of
+// the stop) put the second clone. set_down_spot sets each of twelve down in
+// the stop's room, out of every wall, on its floor; one whose stop is in the
+// wall itself is moved out of it.
+void test_set_down_spot() {
+    const Heightfield flat = make_ground([](double, double) { return 0.0; });
+    MapCollision shed;
+    const uint8_t all = blocks_characters | blocks_shots | blocks_vehicles;
+    add_box(shed, {-14.4, 0, 44.6}, {-14.0, 3, 55.4}, all);  // west
+    add_box(shed, {-8.7, 0, 44.6}, {-8.3, 3, 55.4}, all);    // east, the wall between two rooms
+    add_box(shed, {-14.4, 0, 44.6}, {-8.3, 3, 45.0}, all);   // south
+    add_box(shed, {-14.4, 0, 55.0}, {-8.3, 3, 55.4}, all);   // north
+    World world(flat);
+    world.add_map_collision(shed);
+    const MoveParams params;
+    const Vec3 stop{-10, 0, 50};
+    CHECK(world.overlaps_walls(stop + Vec3{1.5, 0, 0}, params.radius, params.height, params.step_up));  // (the old second spot)
+    for (uint32_t slot = 0; slot < 12; ++slot) {
+        const Vec3 at = set_down_spot(world, params, stop, slot);
+        CHECK(!world.overlaps_walls(at, params.radius, params.height, params.step_up));
+        CHECK(at.x > -14.0 && at.x < -8.7 && at.z > 45.0 && at.z < 55.0);  // in its room
+        CHECK(near(at.y, 0));
+    }
+    CHECK(set_down_spot(world, params, stop, 1).x != set_down_spot(world, params, stop, 2).x ||
+          set_down_spot(world, params, stop, 1).z != set_down_spot(world, params, stop, 2).z);  // spread out
+    // A stop in the wall itself: the nearest spot out of it that walks on.
+    const Vec3 out = set_down_spot(world, params, Vec3{-8.5, 0, 50}, 0);
+    CHECK(!world.overlaps_walls(out, params.radius, params.height, params.step_up));
+    CHECK(std::hypot(out.x + 8.5, out.z - 50) < 8);
+}
+
 int main() {
     test_crouch_and_roll();
     test_heightfield();
@@ -1132,5 +1166,6 @@ int main() {
     test_water();
     test_determinism();
     test_wedged_and_unstuck();
+    test_set_down_spot();
     return swbfo::test::finish("movement_test");
 }
