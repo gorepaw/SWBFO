@@ -50,6 +50,10 @@ struct Model {
     // building's cell 0's; all of a model's), which Galaxies collides only
     // with characters outside.
     size_t outside_floors = 0;
+    // A building's: the first this many of collision.solids are its
+    // outside's extent (fit_to_drawn), which Galaxies collides only with
+    // characters outside, as its outside floors.
+    size_t outside_solids = 0;
     // A prop Galaxies gave no collision extent (a harvester's pipes, a junk
     // pile, a tent): its lowest-detail drawn mesh, as solids facing as drawn.
     // Collides where it's placed outdoors; furniture in a building's rooms
@@ -2447,7 +2451,10 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 AppearanceCollision room;
                                 add_floor_collision(floor, Mat4{}, room);
                                 model.rooms.insert(model.rooms.end(), room.floors.begin(), room.floors.end());
-                                if (cell_layout.name.starts_with("elevator")) {
+                                // (Named for it, as "elevator", or within
+                                // a name, as the Emperor's Retreat's
+                                // "empelevator" up to his throne room.)
+                                if (cell_layout.name.find("elevator") != std::string::npos) {
                                     model.lifts.push_back(room.floors);
                                 }
                             }
@@ -2462,6 +2469,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                         add_drawn_floors(drawn, c > 0 ? model.drawn_rooms : model.drawn_outside);
                         if (c == 0) {
                             model.shell = building_shell(drawn);
+                            model.outside_solids = model.collision.solids.size();
                         }
                         if (c > 0) {
                             model.room_shapes.push_back(room_shape(drawn));
@@ -2746,6 +2754,12 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     // outside_floor_depth: a cave's rock inside its hill) are left out at once.
     size_t shell_buried = 0, shell_in_rooms = 0;
     std::vector<std::array<Vec3, 3>> shell_roofs, shell_walls;
+    // Buildings' outside's extents (Model::outside_solids), placed: what
+    // faces up or down at 45 degrees or more is a roof, the rest walls, left
+    // out where they stand in a room as the shell's are.
+    constexpr double extent_roof_least = 0.7071;
+    size_t extent_in_rooms = 0;
+    std::vector<std::array<Vec3, 3>> extent_roofs, extent_walls;
     const auto buried_shell = [&](const std::array<Vec3, 3>& t) {
         if (city.use_nodes) return false;  // a structure on its own: no terrain
         if (!placed_ground) placed_ground = core::load_bake(city.bake);
@@ -2835,6 +2849,21 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                         outside_floor_grounds.push_back(building                                    ? building_floor
                                                         : inside < 0 && !model.drawn_floors.empty() ? model_floor
                                                                                                     : not_grounded);
+                    }
+                    continue;
+                }
+                // A building's outside's extent stops nobody in its rooms
+                // either: where it stands in one (the Rancher's house's on
+                // Tatooine: two boxes whose shared side shut its foyer's
+                // doorway, and a lid over its stairs down), it goes, as its
+                // drawn outside's roofs and walls do (shell_roofs, shell_walls).
+                if (building && list == &model.collision.solids && i < model.outside_solids) {
+                    const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+                    const double nl = length(n);
+                    if (nl > 1e-9 && std::abs(n.y) / nl >= extent_roof_least) {
+                        extent_roofs.push_back(t);
+                    } else {
+                        extent_walls.push_back(t);
                     }
                     continue;
                 }
@@ -3141,15 +3170,30 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
             }
         }
+        for (const auto& t : extent_roofs) {
+            gather(t);
+            // (Even level with a room's floor or under it: the room's own
+            // floor is walked on there, and a piece left 0.3 m over the
+            // Rancher's house's back bedroom's floor shut its doorway.)
+            for (const auto& piece : outside_floor_left(t, near, &extent_in_rooms, -0.5)) {
+                collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+            }
+        }
+        for (const auto& t : extent_walls) {
+            gather(t);
+            for (const auto& piece : shell_wall_left(t, near, &extent_in_rooms)) {
+                collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+            }
+        }
     }
 
     const std::filesystem::path objects_path = city.bake.string() + ".objects.json";
     std::ofstream(objects_path, std::ios::binary) << objects.str();
-    core::save_map_collision(collision, core::map_collision_path(city.bake));
     core::save_lifts(lifts, core::lifts_path(city.bake));
     std::vector<core::TerrainHoles> patches;
     std::string holes_text;
     std::optional<core::Heightfield> ground;
+    size_t ceilings = 0, roofs = 0;
     for (size_t i = 0; i < areas.size(); ++i) {
         if (city.use_nodes || (rooms[i].empty() && drawn_rooms[i].empty())) {
             continue;
@@ -3159,21 +3203,145 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         }
         patches.push_back(room_terrain_holes(
             rooms[i], drawn_rooms[i], [&](double x, double z) { return ground->height_at(x, z); },
-            site_room_depth, outsides[i], drawn_outsides[i], room_shapes[i], room_of[i], drawn_room_of[i]));
+            site_room_depth, outsides[i], drawn_outsides[i], room_shapes[i], room_of[i], drawn_room_of[i],
+            areas[i].open_outside));
         holes_text += std::format("; {} {} x {}", areas[i].name, patches.back().width, patches.back().height);
+        // A room's ceiling under the ground, or where the terrain's taken
+        // away or hidden over it: it stands for the rock, drawn only, and a
+        // shot from the room went up through it and out of the terrain's
+        // holes into the open (a player's report, 2026-12-28: "im getting shot
+        // through the walls of the cave when i cant see enemys"; the Rebel
+        // bunkers' entrance halls, the research facilities' upper rooms, from
+        // a cell next door up through the rock and out where the hole is). It
+        // stops shots (not bodies: its walked floors and walls do, and a lift
+        // rides up through its shaft's), also where it stands over the terrain
+        // in a hole (a room poking up out of a slope, as Naboo's Mauler
+        // Stronghold's main hall does: a shot went out over the ground).
+        // There, with nothing of the building over it (no room's, no drawn
+        // outside's), it's the room's roof in the open and stops everything:
+        // nobody walking over the hole drops in through it.
+        const core::TerrainHoles& holes = patches.back();
+        constexpr double cover_cell = 2.0;  // m
+        constexpr double void_ground = -999;  // m (rebuild_imported_assets.py VOID_FLOOR: -1000)
+        using CoverGrid = std::unordered_map<int64_t, std::vector<const std::array<Vec3, 3>*>>;
+        CoverGrid covers, floors_grid;
+        const auto cover_key = [](int64_t cx, int64_t cz) { return (cx << 32) ^ (cz & 0xffffffff); };
+        const auto add_to = [&](CoverGrid& grid, const std::array<Vec3, 3>& t) {
+            const auto lo_x = int64_t(std::floor(std::min({t[0].x, t[1].x, t[2].x}) / cover_cell));
+            const auto hi_x = int64_t(std::floor(std::max({t[0].x, t[1].x, t[2].x}) / cover_cell));
+            const auto lo_z = int64_t(std::floor(std::min({t[0].z, t[1].z, t[2].z}) / cover_cell));
+            const auto hi_z = int64_t(std::floor(std::max({t[0].z, t[1].z, t[2].z}) / cover_cell));
+            if ((hi_x - lo_x + 1) * (hi_z - lo_z + 1) > 4096) return;  // (none that big over a room's ceiling)
+            for (int64_t cx = lo_x; cx <= hi_x; ++cx) {
+                for (int64_t cz = lo_z; cz <= hi_z; ++cz) grid[cover_key(cx, cz)].push_back(&t);
+            }
+        };
+        for (const RoomShape& shape : room_shapes[i]) {
+            for (const auto& t : shape.roof) add_to(covers, t);
+        }
+        for (const auto& t : drawn_outsides[i]) add_to(covers, t);
+        for (const auto& t : rooms[i]) add_to(covers, t), add_to(floors_grid, t);
+        for (const auto& t : drawn_rooms[i]) add_to(covers, t), add_to(floors_grid, t);
+        // The heights of what in `grid` lies over or under (x z).
+        const auto heights_at = [&](const CoverGrid& grid, double x, double z, auto&& each) {
+            const auto found = grid.find(cover_key(int64_t(std::floor(x / cover_cell)), int64_t(std::floor(z / cover_cell))));
+            if (found == grid.end()) return;
+            for (const std::array<Vec3, 3>* t : found->second) {
+                const Vec3& a = (*t)[0];
+                const Vec3& b = (*t)[1];
+                const Vec3& c = (*t)[2];
+                const double area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+                if (std::abs(area) < 1e-9) continue;
+                const double wb = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / area;
+                const double wc = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / area;
+                if (wb < 0 || wc < 0 || wb + wc > 1) continue;
+                if (each(a.y + wb * (b.y - a.y) + wc * (c.y - a.y))) return;
+            }
+        };
+        // Something of the building over (x y z): a room's roof or floor
+        // (a deck's floor just over the ceiling of the room under it, as
+        // the corvettes' are), its drawn outside.
+        const auto covered = [&](double x, double y, double z) {
+            bool over = false;
+            heights_at(covers, x, z, [&](double h) { return over = h > y + 0.02; });
+            return over;
+        };
+        // A room's floor under (x y z) within a body's height: the face is
+        // no ceiling but a low one's (a rail's coping, a ledge's underside,
+        // as round Exar Kun's temple's great hall, 1.3 m up), which nobody
+        // stands under and walks round: left out, as a bot's way checks
+        // under it with a shot.
+        constexpr double ceiling_least = 2.0;  // m over a floor
+        const auto low = [&](double x, double y, double z) {
+            bool under = false;
+            heights_at(floors_grid, x, z, [&](double h) { return under = h < y - 0.05 && h > y - ceiling_least; });
+            return under;
+        };
+        for (const RoomShape& shape : room_shapes[i]) {
+            for (const auto& t : shape.roof) {
+                const double x = (t[0].x + t[1].x + t[2].x) / 3.0, y = (t[0].y + t[1].y + t[2].y) / 3.0,
+                             z = (t[0].z + t[1].z + t[2].z) / 3.0;
+                const double column = std::floor((x - holes.x0) / holes.cell), row = std::floor((z - holes.z0) / holes.cell);
+                // (Facing down only: a ceiling's, not a floor's or a step's,
+                // which its walked floors stand for. glTF space winds a face
+                // seen from below with its cross product up here: a stair's
+                // treads came out the other way.)
+                if (cross(t[1] - t[0], t[2] - t[0]).y <= 0) continue;
+                const bool holed = column >= 0 && row >= 0 && column < holes.width && row < holes.height &&
+                                   holes.cells[size_t(row) * size_t(holes.width) + size_t(column)] != 0;
+                // (No ground at all, a void's: an instance's ship in space,
+                // the corvettes'. Nothing of the rock to stand for.)
+                if (ground->height_at(x, z) <= void_ground) continue;
+                const bool over_ground = ground->height_at(x, z) < y + 0.05;
+                // (Over the terrain, nothing taken away under its middle, but
+                // at a hole's edge: the terrain runs through the room over
+                // heads and a shot went up under it and out of the hole, as
+                // in Dathomir's warren's big room 58.)
+                const auto near_hole = [&] {
+                    constexpr double reach = 3.0;  // m
+                    const auto at = [&](double v, double origin) { return int64_t(std::floor((v - origin) / holes.cell)); };
+                    const int64_t c0 = std::max<int64_t>(0, at(std::min({t[0].x, t[1].x, t[2].x}) - reach, holes.x0));
+                    const int64_t c1 = std::min<int64_t>(holes.width - 1, at(std::max({t[0].x, t[1].x, t[2].x}) + reach, holes.x0));
+                    const int64_t r0 = std::max<int64_t>(0, at(std::min({t[0].z, t[1].z, t[2].z}) - reach, holes.z0));
+                    const int64_t r1 = std::min<int64_t>(holes.height - 1, at(std::max({t[0].z, t[1].z, t[2].z}) + reach, holes.z0));
+                    for (int64_t r = r0; r <= r1; ++r) {
+                        for (int64_t c = c0; c <= c1; ++c) {
+                            if (holes.cells[size_t(r) * size_t(holes.width) + size_t(c)] != 0) return true;
+                        }
+                    }
+                    return false;
+                };
+                if (!holed && over_ground && !near_hole()) continue;
+                if (low(x, y, z)) continue;
+                // (A roof only where it's near level: a cave's overhanging
+                // walls, down to its floors, stay shots-only, as they're no
+                // roof and walls stand for them.)
+                const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+                const bool level = n.y >= 0.7f * length(n);
+                const bool roof = holed && over_ground && level && !covered(x, y, z);
+                collision.triangles.push_back(
+                    {to_core(t[0]), to_core(t[1]), to_core(t[2]),
+                     uint8_t(roof ? core::blocks_characters | core::blocks_shots | core::blocks_vehicles : core::blocks_shots)});
+                ++ceilings;
+                roofs += roof ? 1 : 0;
+            }
+        }
     }
+    core::save_map_collision(collision, core::map_collision_path(city.bake));
     if (!patches.empty()) {
         core::save_terrain_hole_patches(patches, city.bake.string() + ".holes");
     }
     log << std::format("placed {} objects ({} inside buildings, {} doors, {} models, {} colliding as drawn) in {} "
                        "town(s) in {}; {} collision triangles (outside floor left out: {} buried, {} pieces over "
                        "rooms, {} pieces in the air, {} of them models'; buildings' outsides from {} m up: {} roof "
-                       "and {} wall triangles, {} buried, {} pieces in rooms left out); {} lifts; terrain holes over "
-                       "the rooms{}\n",
+                       "and {} wall triangles, {} buried, {} pieces in rooms left out; their extents' {} roof and {} wall "
+                       "triangles, {} pieces in rooms left out; {} rooms' ceiling triangles under the ground or its holes, for "
+                       "shots, {} of them roofs in the open); {} lifts; terrain holes over the rooms{}\n",
                        placed_count, furniture, doors, models.size(), stood_in, areas.size(), out_dir.string(),
                        collision.triangles.size(), buried_outside, over_rooms, floating_outside, floating_models,
                        shell_least,
-                       shell_roofs.size(), shell_walls.size(), shell_buried, shell_in_rooms, lifts.size(),
+                       shell_roofs.size(), shell_walls.size(), shell_buried, shell_in_rooms, extent_roofs.size(),
+                       extent_walls.size(), extent_in_rooms, ceilings, roofs, lifts.size(),
                        holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {
         log << std::format("  not placed: {} ({})\n", why, count);
@@ -3203,8 +3371,9 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 }
 
 std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& whole,
-                                                    const std::vector<std::array<Vec3, 3>>& rooms, size_t* dropped) {
-    constexpr double under = 0.25;  // m a room's floor lies under the outside floor to count...
+                                                    const std::vector<std::array<Vec3, 3>>& rooms, size_t* dropped,
+                                                    double under) {
+    // under: m a room's floor lies under the outside floor to count...
     constexpr double headroom = 2.0;  // ...and less than this (under it, room to walk: a filler, harmless)
     constexpr double piece = 0.5;   // m: the longest side a triangle is split down to
     struct Room {
@@ -3580,14 +3749,17 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                                       const std::vector<std::array<Vec3, 3>>& outside_drawn,
                                       const std::vector<RoomShape>& shapes,
                                       const std::vector<int>& walked_room,
-                                      const std::vector<int>& drawn_room) {
+                                      const std::vector<int>& drawn_room,
+                                      bool open_outside) {
     core::TerrainHoles holes;
     // Whether an outside floor's triangle is level enough to open the
     // terrain over (outside_floor_slope). The Darklighter cave's rock skirt
     // (54 degrees) lay 0.3 m under the hillside beside its ramp: the hole
     // over it, seen from below on the ramp, showed through the hill (bug
     // report 156).
-    const double level_y = std::cos(outside_floor_slope * std::numbers::pi / 180);
+    const double level_y = std::cos((open_outside ? 55.0 : outside_floor_slope) * std::numbers::pi / 180);
+    // How deep under the terrain an outside floor has it taken away.
+    const double outside_depth = open_outside ? 1e9 : outside_floor_depth;
     const auto level = [&](const std::array<Vec3, 3>& t) {
         const double e1x = t[1].x - t[0].x, e1y = t[1].y - t[0].y, e1z = t[1].z - t[0].z;
         const double e2x = t[2].x - t[0].x, e2y = t[2].y - t[0].y, e2z = t[2].z - t[0].z;
@@ -3607,7 +3779,7 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                            (t[0].z + t[1].z + t[2].z) / 3};
             for (const Vec3& v : {t[0], t[1], t[2], mid}) {
                 const double over = terrain_height(v.x, v.z) - v.y;
-                if (over > 0.02 && over < outside_floor_depth) {
+                if (over > 0.02 && over < outside_depth) {
                     out.push_back(t);
                     break;
                 }
@@ -3746,7 +3918,7 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                     }
                     const double ground_y = terrain_height(px, pz), drawn_y = plane_height(t, px, pz);
                     const double over = ground_y - drawn_y;
-                    if (over <= 0.02 || over >= outside_floor_depth) {
+                    if (over <= 0.02 || over >= outside_depth) {
                         continue;
                     }
                     if (!walked_over.empty() && walked_at_ground(walked_over, px, pz, ground_y, drawn_y)) {

@@ -28,6 +28,13 @@ struct CityArea {
     // A site out in the country (the Legacy's caves and bunkers, docs/
     // LEGACY.md) rather than a town.
     bool site = false;
+    // A site whose buildings' outside floors Galaxies' players walked down
+    // through the terrain to (`--open-site`): the terrain over them is taken
+    // away however deep under it they lie and however steep (up to what's
+    // walked on: 55 degrees), not only where it stands just over them. The
+    // Death Watch Bunker's entrance on Endor: a ramp 34 degrees steep down
+    // a trench to its airlock, which lie 1 to 7 m under the hillside.
+    bool open_outside = false;
 };
 
 // Meters of terrain over a room's floor that stays, in towns and sites
@@ -126,10 +133,16 @@ struct CityExport {
 //   boxes and cylinders) and its floors, with walls where floors can't be
 //   left, put on what's drawn where they stand off it (fit_to_drawn: a
 //   model's extent if it's drawn drawn_fit_least_size big or more, every
-//   cell's floor-edge walls). A building's: its outside's extent, every cell's floor, and its
+//   cell's floor-edge walls). A building's: its outside's extent, less what
+//   stands in a room, every cell's floor, and its
 //   outside as drawn from shell_least up (building_shell: its roofs and
 //   upper walls), less what's buried or stands in a room (shell_wall_left,
-//   outside_floor_left). Outside floors (a building's cell 0's, a model's) are left out where
+//   outside_floor_left: an extent's faces as roofs at 45 degrees or more,
+//   else as walls). Rooms' ceilings standing for rock (under the terrain,
+//   under a hole in it or within 3 m of one; not a face with a room's floor
+//   within 2 m under it, nor over a void) stop shots; one over the terrain
+//   in a hole, near level, with nothing of its building over it, is a roof
+//   in the open and stops everything. Outside floors (a building's cell 0's, a model's) are left out where
 //   Galaxies wouldn't meet them inside: buried and too steep to stand on (a
 //   cave's skirt under its hillside), and over a building's room lower than
 //   them (outside_floor_left); a building's, also where it stands in the air
@@ -171,7 +184,9 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 // cell's center of a drawn one: taken away where it's walked on too, else
 // hidden. (Walked alone, nothing: nothing drawn would cover the hole.) Not
 // over a drawn ramp's buried foot, where a walked outside floor stands at the
-// ground over it (outside_ramp_slope).
+// ground over it (outside_ramp_slope). `open_outside` (CityArea::open_outside):
+// the outsides' floors however deep under the terrain and up to 55 degrees
+// steep.
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,
                                       const std::vector<std::array<Vec3, 3>>& drawn,
                                       const std::function<double(double, double)>& terrain_height,
@@ -180,7 +195,8 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                                       const std::vector<std::array<Vec3, 3>>& outside_drawn = {},
                                       const std::vector<RoomShape>& shapes = {},
                                       const std::vector<int>& walked_room = {},
-                                      const std::vector<int>& drawn_room = {});
+                                      const std::vector<int>& drawn_room = {},
+                                      bool open_outside = false);
 
 // The height of a room's ceiling over a game x z: its highest roof triangle
 // there more than 1 m over `floor` (not a counter's top under it), else its
@@ -194,10 +210,11 @@ double room_ceiling_at(const RoomShape& room, double x, double z, double floor);
 // it stays (where a building's cells' floors stop short of a doorway it was
 // what was walked on). All of it, if no room lies close under it; else what
 // isn't, as pieces (their sides down to 0.5 m). `dropped`, if given, counts
-// the pieces left out.
+// the pieces left out. `under`: how far under it (m) a room's floor lies at
+// the least to count (less than 0: over it, as for a building's extent).
 std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& whole,
                                                     const std::vector<std::array<Vec3, 3>>& rooms,
-                                                    size_t* dropped = nullptr);
+                                                    size_t* dropped = nullptr, double under = 0.25);
 
 // Bug report 180: what stays of a building's outside floor's triangle (game
 // space) where it stands over the terrain (its height at a game x z) with

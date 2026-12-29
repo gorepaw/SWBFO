@@ -100,7 +100,7 @@ files byte-identical to the reference's are read.
   swgtool export-decor <dir> <catalog.ini> <out_dir>
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --center <x> <z> --radius <m> [--hub <hub.ini>]...
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --area <name> <x> <z> <radius>...
-                     [--site <name> <x> <z> <radius>]... [--hub <hub.ini>]... [--restore-deleted]
+                     [--site|--open-site <name> <x> <z> <radius>]... [--hub <hub.ini>]... [--restore-deleted]
   swgtool export-people <dir> <bake_prefix> --hub <hub.ini> [--bf2-lvl <ingame.lvl>]
   swgtool export-ui-skin <dir> <out_dir>
 )";
@@ -1694,11 +1694,13 @@ int cmd_export_city(const std::vector<std::string>& args) {
     const auto center = std::find(args.begin(), args.end(), "--center");
     CityExport city;
     // --area <name> <x> <z> <radius>, repeated: several towns on one bake;
-    // --site, likewise: a site out in the country (CityArea::site).
+    // --site, likewise: a site out in the country (CityArea::site);
+    // --open-site, a site whose outside floors the terrain is taken away over
+    // however deep (CityArea::open_outside).
     for (size_t i = 0; i + 4 < args.size(); ++i) {
-        if (args[i] == "--area" || args[i] == "--site") {
+        if (args[i] == "--area" || args[i] == "--site" || args[i] == "--open-site") {
             city.areas.push_back({args[i + 1], std::stod(args[i + 2]), std::stod(args[i + 3]), std::stod(args[i + 4]),
-                                  args[i] == "--site"});
+                                  args[i] != "--area", args[i] == "--open-site"});
         }
     }
     const bool one_center = center != args.end() && center + 2 < args.end() && !option(args, "--radius").empty();

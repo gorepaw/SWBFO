@@ -429,7 +429,9 @@ def plan(bf2, swg, scratch):
             if os.path.exists(sites):
                 for sv in all_sections(sites, "site"):
                     a = sv["Area"].split()
-                    city += ["--site", sv["Name"], a[0], a[1], a[2]]
+                    # (Open = yes: its outside floors the terrain is taken
+                    # away over however deep, CityArea::open_outside.)
+                    city += ["--open-site" if sv.get("Open") == "yes" else "--site", sv["Name"], a[0], a[1], a[2]]
                 hubs.append(sites)
         flora = [tool("swgtool"), "export-flora", swg, prefix, "--trn", "terrain/%s.trn" % slug]
         for h in hubs:
@@ -524,7 +526,7 @@ def plan(bf2, swg, scratch):
         if os.path.exists(sites):
             for sv in all_sections(sites, "site"):
                 a = sv["Area"].split()
-                city += ["--site", sv["Name"], a[0], a[1], a[2]]
+                city += ["--open-site" if sv.get("Open") == "yes" else "--site", sv["Name"], a[0], a[1], a[2]]
             hubs.append(sites)
             city.append("--restore-deleted")
         for h in hubs:
@@ -859,6 +861,15 @@ def run(steps, log_dir):
 # building's yard floated 2.4 m over the sand at Wayfar's south-west edge,
 # its edge an unseen ledge 0.95 m high (admin report 287: "invisible wall in
 # front of me").
+# swgtool export-city 24: a building's outside's extent goes where it stands
+# in its rooms, as its drawn outside's roofs and walls do (a player's report,
+# 2026-12-28, of basements and dungeons that can't be got into: the Rancher's
+# house on Tatooine, whose foyer's doorway an extent box's side shut and whose
+# stairs down to its cellar, where hot_honor's Intercom is, a box's lid capped);
+# a site may say Open = yes (Endor's Death Watch Bunker's trench); rooms'
+# ceilings that stand for rock stop shots, and ones out in the open in a hole
+# stop everything (shots up through caves' rock and out of the ground); a cell
+# with "elevator" anywhere in its name is a lift (the Emperor's Retreat's).
 # swgtool export-people 6: Galaxies' fliers (mynocks, bats, moths, kai-toks,
 # reptilian fliers: those whose animation table stands them in a hover)
 # hover in their idle, walk, run, attack and flinch, their fall to the
@@ -887,7 +898,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 7, "bf2tool export-map": 7, "bf2tool export-vehicle": 14, "bf2tool export-effects": 8,
                    "bf2tool export-loadout": 7, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 7, "swgtool": 1,
-                   "swgtool export-city": 23, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 24, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
                    # (At the tools' own versions, which they had before: a
