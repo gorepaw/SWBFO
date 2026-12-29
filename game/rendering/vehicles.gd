@@ -1379,6 +1379,21 @@ func muzzle_point(owner: int, slot: int, muzzle: int) -> Variant:
 	return null
 
 
+# The drawn vehicle `owner` drives or gunners (alive), or null: what a muzzle
+# flash of its guns moves with (Bf2Effects.spawn_muzzle_flash's anchor).
+func ridden_node(owner: int) -> Node3D:
+	if owner == 0:
+		return null
+	for entry: Dictionary in _nodes.values():
+		var v: Dictionary = entry.get("state", {})
+		if not bool(v.get("alive", true)):
+			continue
+		if int(v.get("driver", 0)) == owner or (v.get("gunners", []) as Array).has(owner):
+			var node: Variant = entry["node"]
+			return node as Node3D if is_instance_valid(node) else null
+	return null
+
+
 # The `muzzle`th in turn of a vehicle's gun's fire points (`entry` its
 # _nodes', the gun its `seat`'s weapon `slot`), or null with none named.
 func _gun_point(entry: Dictionary, seat: int, slot: int, muzzle: int) -> Variant:

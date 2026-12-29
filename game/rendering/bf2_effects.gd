@@ -121,8 +121,14 @@ func update(delta: float) -> void:
 		var age := float(f["age"])
 		var node: Node3D = f["node"]
 		var light: OmniLight3D = f["light"]
+		if f.has("anchor") and is_instance_valid(node):
+			var anchor: Variant = f["anchor"]
+			if is_instance_valid(anchor) and (anchor as Node3D).is_inside_tree():
+				node.position = (anchor as Node3D).global_transform * (f["from_anchor"] as Vector3)
 		if is_instance_valid(node):
-			node.visible = age < float(f["mesh_life"])
+			for child: Node in node.get_children():  # (its light fades on its own, below)
+				if child is Node3D and not child is Light3D:
+					(child as Node3D).visible = age < float(f["mesh_life"])
 		if is_instance_valid(light):
 			var lt := clampf(1.0 - age / maxf(0.01, float(f["light_life"])), 0.0, 1.0)
 			light.light_energy = float(f["light_energy"]) * lt
@@ -603,7 +609,24 @@ func detach_trail(trail: Node3D) -> void:
 
 # --- muzzle flashes, impacts, explosions, scorches --------------------------
 
-func spawn_muzzle_flash(position: Vector3, direction: Vector3, look: Dictionary) -> void:
+# A shot's muzzle flash at `position` (its gun's muzzle: Soldier.flash_point,
+# Vehicles.muzzle_point), pointing `direction`: Battlefront's flash mesh in
+# the shot's FlashColor (out along the shot, seen from the side) and a
+# star facing the camera (seen from behind the gun as its shooter sees it,
+# and from the front), both muzzle_flash.gdshader, and its light (owner
+# report 344: it was "a faint red smudge", drawn with the bolt's beam
+# shader, which flattened it and faded it seen end on). With an `anchor`
+# (the muzzle's node, or the vehicle it's on) it moves with that for its
+# few frames, as the gun moves: a ship's at 150 m/s left its flash 8 m
+# behind, a runner's 40 cm. Only the look: the shot is where it was.
+const FLASH_STAR := 0.42          # m across a star, at a flash's scale 1
+const FLASH_STAR_ENERGY := 2.4
+const FLASH_MESH_ENERGY := 3.0
+const MUZZLE_SHADER = preload("res://rendering/muzzle_flash.gdshader")
+var _flash_quad: QuadMesh
+
+
+func spawn_muzzle_flash(position: Vector3, direction: Vector3, look: Dictionary, anchor: Node3D = null) -> void:
 	var flash_name := str(look.get("muzzle_flash", ""))
 	if flash_name == "":
 		return
@@ -612,22 +635,33 @@ func spawn_muzzle_flash(position: Vector3, direction: Vector3, look: Dictionary)
 	var up := Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT
 	var flash_color: Color = look.get("flash_color", Color(1.0, 0.5, 0.35))
 	var scale := 0.8 if flash_name.begins_with("med") else 0.55
-	var node: Node3D = null
+	var node := Node3D.new()
+	node.name = "MuzzleFlash"
 	var tmpl := _model("com_sfx_muzzleflash")
 	if tmpl != null:
-		node = tmpl.duplicate() as Node3D
-		var mat := _bolt_material("com_sfx_meshmuzzleflash", flash_color, 3.0)
-		for mesh: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		var petals := tmpl.duplicate() as Node3D
+		var mat := _flash_material(flash_color, false)
+		for mesh: MeshInstance3D in petals.find_children("*", "MeshInstance3D", true, false):
 			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			for s in mesh.mesh.get_surface_count():
-				mesh.set_surface_override_material(s, mat)
-		node.position = position
+			mesh.material_override = mat
 		# com_sfx_muzzleflash extends along +Z (0..1.05 m), so flip +Z -> -Z (forward).
-		node.basis = Basis.looking_at(forward, up) * Basis(Vector3.UP, PI) * Basis(Vector3.FORWARD, randf() * TAU) \
+		petals.basis = Basis.looking_at(forward, up) * Basis(Vector3.UP, PI) * Basis(Vector3.FORWARD, randf() * TAU) \
 				* Basis.from_scale(Vector3.ONE * scale)
-		_parent.add_child(node)
-		if faint:
-			ghost(node)
+		node.add_child(petals)
+	if _flash_quad == null:
+		_flash_quad = QuadMesh.new()
+		_flash_quad.custom_aabb = AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE)  # (turned to the camera in its shader)
+	var star := MeshInstance3D.new()
+	star.mesh = _flash_quad
+	star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	star.material_override = _flash_material(flash_color, true)
+	star.scale = Vector3.ONE * FLASH_STAR * scale
+	star.set_instance_shader_parameter("spin", randf() * TAU)
+	node.add_child(star)
+	node.position = position
+	_parent.add_child(node)
+	if faint:
+		ghost(node)
 	var light: OmniLight3D = null
 	var light_radius := float(look.get("flash_light_radius", 2.0))
 	var light_life := float(look.get("flash_light_duration", 0.15))
@@ -637,11 +671,33 @@ func spawn_muzzle_flash(position: Vector3, direction: Vector3, look: Dictionary)
 		light.light_color = look.get("flash_light_color", flash_color)
 		light.omni_range = light_radius * 1.5
 		light.light_energy = energy
-		light.position = position + forward * 0.15
-		_parent.add_child(light)
+		light.position = forward * 0.15
+		node.add_child(light)
 	var mesh_life := maxf(FLASH_MIN_TIME, float(look.get("flash_length", 0.025)) * 2.0)
-	_flashes.append({"node": node, "light": light, "age": 0.0, "mesh_life": mesh_life,
-			"light_life": minf(light_life, 0.18), "light_energy": energy})
+	var entry := {"node": node, "light": light, "age": 0.0, "mesh_life": mesh_life,
+			"light_life": minf(light_life, 0.18), "light_energy": energy}
+	if anchor != null and is_instance_valid(anchor) and anchor.is_inside_tree():
+		entry["anchor"] = anchor
+		entry["from_anchor"] = anchor.global_transform.affine_inverse() * position
+	_flashes.append(entry)
+
+
+# A muzzle flash's (its petals', or `star`) material in `tint`.
+func _flash_material(tint: Color, star: bool) -> ShaderMaterial:
+	var key := "flash|%s|%s" % [tint.to_html(true), star]
+	if _bolt_materials.has(key):
+		return _bolt_materials[key]
+	var mat := ShaderMaterial.new()
+	mat.shader = MUZZLE_SHADER
+	mat.set_shader_parameter("tint", tint)
+	mat.set_shader_parameter("star", star)
+	mat.set_shader_parameter("energy", FLASH_STAR_ENERGY if star else FLASH_MESH_ENERGY)
+	var tex := _texture("com_sfx_meshmuzzleflash")
+	if tex != null and not star:
+		mat.set_shader_parameter("flash_texture", tex)
+		mat.set_shader_parameter("use_texture", true)
+	_bolt_materials[key] = mat
+	return mat
 
 
 func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP, faint := false) -> bool:
@@ -704,7 +760,7 @@ static func ghost(node: Node) -> void:
 		var shape := node as GeometryInstance3D
 		shape.transparency = maxf(shape.transparency, GHOST_TRANSPARENCY)
 		var mat := shape.material_override as ShaderMaterial
-		if mat != null and (mat.shader == BEAM_SHADER or mat.shader == HEAD_SHADER):
+		if mat != null and (mat.shader == BEAM_SHADER or mat.shader == HEAD_SHADER or mat.shader == MUZZLE_SHADER):
 			shape.set_instance_shader_parameter("fade", 1.0 - GHOST_TRANSPARENCY)  # (bolts' own shaders)
 	elif node is Light3D:
 		(node as Light3D).light_energy *= GHOST_LIGHT

@@ -2932,6 +2932,131 @@ func muzzle() -> Vector3:
 	return model.global_position + Vector3.UP * 1.4
 
 
+# Where its muzzle flash is drawn (world space; owner report 344: "id like
+# it if everyone's muzzle flach was visible and in the right place"): only
+# the look, not where its shots go or where its bolts are drawn from
+# (muzzle()). Its weapon's muzzle where it has one (muzzle()'s point); a
+# weapon worn on the wrist (Model = none: a B2's blaster, Jango's and
+# Boba's), the right forearm's gun end (_wrist_flash); a held weapon whose
+# model has no muzzle hardpoint (Battlefront's Republic launcher), its
+# model's front end. Drawn there with the body hidden this frame too
+# (scoped, or the camera pulled in to the head: still posed); the chest
+# (muzzle()) only with none of those.
+func flash_point() -> Vector3:
+	var node := flash_node()
+	return node.global_position if node != null else muzzle()
+
+
+# The node flash_point() is at (it moves with the hand), or null.
+func flash_node() -> Node3D:
+	if _muzzle != null and is_instance_valid(_muzzle):
+		return _muzzle
+	if _bare:
+		if _wrist_flash == null or not is_instance_valid(_wrist_flash):
+			_wrist_flash = _make_wrist_flash()
+		return _wrist_flash
+	var held := _weapon if _weapon != null else _baked_weapon()
+	if held == null or _droideka or _astromech:
+		return null
+	var front := held.get_node_or_null(^"FlashPoint") as Node3D
+	if front == null:
+		front = Node3D.new()
+		front.name = "FlashPoint"
+		front.position = _front_of(held)
+		held.add_child(front)
+	return front
+
+
+var _wrist_flash: Node3D
+
+# Where a wrist-worn gun's flash sits from the right wrist joint (at rest):
+# [along, front, side] m: on past the joint along the forearm; off the
+# forearm's line on its front (the side facing forward with the arms at
+# rest: up, held out to aim, on most bodies); and to its side (the forearm
+# times its front: a B2's arm turns that up to aim). Battlefront's B2
+# (cis_inf_sbdroid) has its blaster's barrel along the top of its right
+# forearm, its muzzle over the wrist (measured on its model, posed aiming,
+# by eye); the others wear nothing there, so it's the back of the wrist,
+# where a gauntlet's gun would be.
+const WRIST_FLASH := {"": [0.04, 0.05, 0.0], "cis_inf_sbdroid": [0.03, 0.05, 0.06]}
+
+
+func _make_wrist_flash() -> Node3D:
+	if _skeleton == null:
+		return null
+	var wrist := _skeleton.find_bone("rWrist")
+	if wrist < 0:
+		return _hold_point() if _skeleton.find_bone("hold_r") >= 0 else null
+	var fore := _skeleton.find_bone("rForeArm")
+	if fore < 0:
+		fore = _skeleton.get_bone_parent(wrist)
+	var at := _skeleton.get_bone_global_rest(wrist)
+	var axis := Vector3.DOWN
+	if fore >= 0:
+		var from := _skeleton.get_bone_global_rest(fore).origin
+		if at.origin.distance_to(from) > 0.01:
+			axis = (at.origin - from).normalized()
+	# Forward (+Z: the model's facing) square to the forearm.
+	var front := Vector3.BACK - axis * Vector3.BACK.dot(axis)
+	front = front.normalized() if front.length() > 0.1 else Vector3.BACK
+	var key := str(model.get_meta(&"swbfo_gltf", model.name)).get_file().get_basename()
+	var reach: Array = WRIST_FLASH.get(key, WRIST_FLASH[""])
+	var point := at.origin + axis * float(reach[0]) + front * float(reach[1]) + axis.cross(front) * float(reach[2])
+	var attachment := _hold_point("rWrist")
+	if attachment == null:
+		return null
+	var flash := Node3D.new()
+	flash.name = "WristFlash"
+	flash.position = at.affine_inverse() * point
+	attachment.add_child(flash)
+	return flash
+
+
+# The front end of a held weapon's model (its own space: +Z along it), the
+# middle of the frontmost 3 cm of it: as swgtool's ModelMuzzle = front puts
+# a muzzle on a Galaxies model that lacks one. Kept by its mesh.
+static var _fronts := {}
+
+
+static func _front_of(held: Node3D) -> Vector3:
+	var meshes: Array[Node] = held.find_children("*", "MeshInstance3D", true, false)
+	if held is MeshInstance3D:
+		meshes.append(held)
+	var key := ""
+	for node: Node in meshes:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			key += str(mi.mesh.get_instance_id()) + ","
+	if _fronts.has(key):
+		return _fronts[key]
+	var front := -INF
+	var points := PackedVector3Array()
+	for node: Node in meshes:
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var xf := Transform3D.IDENTITY  # (its place in the weapon's own space)
+		var up: Node = mi
+		while up != held and up is Node3D:
+			xf = (up as Node3D).transform * xf
+			up = up.get_parent()
+		for surface in mi.mesh.get_surface_count():
+			var arrays := mi.mesh.surface_get_arrays(surface)
+			for v: Vector3 in (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+				var p := xf * v
+				points.append(p)
+				front = maxf(front, p.z)
+	var sum := Vector3.ZERO
+	var count := 0
+	for p: Vector3 in points:
+		if p.z >= front - 0.03:
+			sum += p
+			count += 1
+	var out := sum / count if count > 0 else Vector3.ZERO
+	_fronts[key] = out
+	return out
+
+
 # The left hand (world space), where the Force leaves it (BF2's useforce
 # clips reach out with the left); the chest if the skeleton has no wrist.
 func left_hand() -> Vector3:

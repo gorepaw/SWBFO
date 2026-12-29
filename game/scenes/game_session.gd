@@ -5082,8 +5082,20 @@ func _update_bolts(delta: float) -> void:
 				barrels.append(_vehicles.muzzle_point(_client.get_entity_id(), int(shot["weapon"]),
 						(int(shot.get("muzzle", 0)) + i) % MUZZLE_CYCLE))
 		if not dirs.is_empty():
+			# The flash at the gun as drawn (owner report 344): riding, its
+			# barrel, else the nearest of its gun's fire points (not its eye);
+			# on foot, our weapon's muzzle (Soldier.flash_point: a wrist gun's
+			# at the wrist), moving with it.
 			var flash: Variant = barrels[0] if not barrels.is_empty() else null
-			_effects.spawn_muzzle_flash(flash if flash != null else origin + offset, dirs[0], shot)
+			var anchor: Node3D = null
+			if riding:
+				if flash == null:
+					flash = _vehicles.fire_point(origin, dirs[0], 6.0, int(shot.get("muzzle", 0)), int(shot["weapon"]))
+				anchor = _vehicles.ridden_node(_client.get_entity_id())
+			elif own_soldier != null:
+				flash = own_soldier.flash_point()
+				anchor = own_soldier.flash_node()
+			_effects.spawn_muzzle_flash(flash if flash != null else origin + offset, dirs[0], shot, anchor)
 			if _audio != null:
 				_audio.play_2d(str(shot.get("fire_sound", "")),
 						shot_volume * (OWN_VEHICLE_FIRE_VOLUME if riding else 1.0))
@@ -5229,8 +5241,14 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 			barrel = _vehicles.muzzle_point(owner_id, int(bolt.get("weapon", 0)), shot_turn)
 			if barrel == null:
 				barrel = _vehicles.fire_point(bolt["position"], bolt["velocity"], 6.0, shot_turn, int(bolt.get("weapon", 0)))
+		if barrel == null and soldier == null and not bool(bolt.get("deflected", false)) and not ghost \
+				and str(bolt.get("kind", "")) != "grenade":
+			# (Someone drawn without a soldier, rigged otherwise: from its hand.)
+			var hand: Variant = _hand_of(owner_id)
+			if hand != null:
+				_effects.spawn_muzzle_flash(hand, bolt["velocity"], bolt)
 		if barrel != null:
-			_effects.spawn_muzzle_flash(barrel, bolt["velocity"], bolt)
+			_effects.spawn_muzzle_flash(barrel, bolt["velocity"], bolt, _vehicles.ridden_node(owner_id))
 			var start := {"origin": bolt["position"], "offset": (barrel as Vector3) - (bolt["position"] as Vector3)}
 			# A laser, drawn onto its path where that hits (a missile, slower,
 			# within MUZZLE_BLEND; a beam's drawn whole from the barrel).
@@ -5265,8 +5283,38 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 			shooter_body if shooter_body is Dictionary else {})
 	var muzzle := soldier.muzzle()
 	if bolt["kind"] != "grenade":
-		_effects.spawn_muzzle_flash(muzzle, bolt["velocity"], bolt)
+		# (Riding in the open, a speeder bike's or an open turret's, its gun's
+		# barrel flashes, not the rider's hands.)
+		var barrel: Variant = _vehicles.muzzle_point(owner_id, int(bolt.get("weapon", 0)), int(bolt.get("muzzle", 0)))
+		if barrel != null:
+			_effects.spawn_muzzle_flash(barrel, bolt["velocity"], bolt, _vehicles.ridden_node(owner_id))
+		else:
+			_effects.spawn_muzzle_flash(soldier.flash_point(), bolt["velocity"], bolt, soldier.flash_node())
 	return {"origin": origin, "offset": muzzle - origin}
+
+
+# The right hand (world space) of someone drawn without a soldier (its
+# model rigged otherwise: a hub person without Battlefront's clips), or null.
+func _hand_of(id: int) -> Variant:
+	var remote: Dictionary = _remotes.get(id, {})
+	var model: Variant = remote.get("model")
+	if not is_instance_valid(model) or not (model as Node3D).is_visible_in_tree():
+		return null
+	if not remote.has("hand"):
+		remote["hand"] = []
+		for skeleton: Skeleton3D in (model as Node3D).find_children("*", "Skeleton3D", true, false):
+			for bone_name: String in ["hold_r", "rWrist", "r_hand", "bone_r_hand"]:
+				var bone := skeleton.find_bone(bone_name)
+				if bone >= 0:
+					remote["hand"] = [skeleton, bone]
+					break
+			if not (remote["hand"] as Array).is_empty():
+				break
+	var hand: Array = remote["hand"]
+	if hand.is_empty() or not is_instance_valid(hand[0]):
+		return null
+	var skel := hand[0] as Skeleton3D
+	return skel.global_transform * skel.get_bone_global_pose(int(hand[1])).origin
 
 
 # A beam (bug report 168: the spider droid's, the hover tanks' turret lasers,
