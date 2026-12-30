@@ -18,6 +18,10 @@
 # picked at random) or a Bf2Sound (a Battlefront II sound's name), played
 # where it plays. A Sabacc emblem's show ("emblems:<id>,<id>", docs/SABACC.md)
 # plays each emblem's look, by its item id.
+# One that's thrown (Throw: a kind for Soldier.throw, throw_for) may lob
+# something (Lob: a Battlefront ordnance model, a grenadier's thermal
+# detonator) from its user's hand to where it's aimed, in an arc, to lie
+# there until it goes off Fuse s on (Blast, BlastSound: Battlefront's).
 #
 #   var looks := ActionLooks.new(world_root)
 #   looks.effects = bf2_effects; looks.muzzle_of = func(entity) -> Variant: ...  # (for darts: else from the chest)
@@ -38,6 +42,11 @@ const DART_LIFE := 2.0       # s at most in flight (its target gone or out of re
 const MUZZLE_HEIGHT := 1.4   # m over the feet a dart leaves from without a muzzle
 const DART_DELAY := 0.08     # s from the action to the dart leaving: the pistol's drawn and up by then
 const EMBLEMS := "emblems:"  # a Sabacc emblem card's show (core sabacc_emblem_action)
+const LOB_DELAY := 0.3       # s from the throw to the thing leaving the hand (the arm's come over)
+const LOB_SPEED := 14.0      # m/s across the ground it flies at (BF2's detonator leaves at 25, slowed by its arc)
+const LOB_FLIGHT := Vector2(0.5, 1.3)  # s it's in the air, at least and at most
+const LOB_HAND := 1.6        # m over the feet, toward where it's thrown, it leaves from
+const LOB_LIGHT_RANGE := 4.0  # m: its glow's (Battlefront's thermal detonator's LightRadius)
 
 var actions := {}            # the last update's: entity -> its FieldAction (get_field's)
 var effects: Object          # Bf2Effects: a dart is drawn as a bolt (null: no darts drawn)
@@ -47,6 +56,7 @@ var _cefs := {}              # .cef.json path -> it, parsed ({}: not exported)
 var _seen := {}              # entity -> "<action>:<serial>" played last
 var _playing: Array = []     # {"node", "entity", "key", "follow", "lift", "stop", "free"}
 var _darts: Array = []       # {"node", "position", "target", "entity", "key", "look", "life"}
+var _lobs: Array = []        # {"node", "trail", "entity", "to", "look", "age", "from", "flight"}
 var _root: Node3D
 var _clock := 0.0
 
@@ -81,7 +91,7 @@ static func load_looks(path: String) -> Dictionary:
 
 # Whether effects are still playing (they follow whom they're on).
 func busy() -> bool:
-	return not _playing.is_empty() or not _darts.is_empty()
+	return not _playing.is_empty() or not _darts.is_empty() or not _lobs.is_empty()
 
 
 # Whether a FieldAction is aimed at its own user (or no one): a dart's isn't fired then.
@@ -111,6 +121,12 @@ func shot_for(action: String, self_aimed := false) -> String:
 	return str((_looks.get(action, {}) as Dictionary).get("shot", ""))
 
 
+# How a body throws for `action` (Soldier.throw's kind: "grenade", Battlefront's
+# throw; "": it doesn't).
+func throw_for(action: String) -> String:
+	return str((_looks.get(action, {}) as Dictionary).get("throw", ""))
+
+
 # `field_actions`: entity -> FieldAction; `positions`: entity -> its feet.
 func update(field_actions: Dictionary, positions: Dictionary, camera_pos: Vector3, audio: Object,
 		delta: float) -> void:
@@ -129,6 +145,7 @@ func update(field_actions: Dictionary, positions: Dictionary, camera_pos: Vector
 		if not live.has(entity):
 			_seen.erase(entity)
 	_fly_darts(positions, camera_pos, audio, delta)
+	_fly_lobs(positions, camera_pos, audio, delta)
 	for i in range(_playing.size() - 1, -1, -1):
 		var p: Dictionary = _playing[i]
 		var node: Node3D = p["node"]
@@ -170,6 +187,8 @@ func _play_look(entity: int, a: Dictionary, key: String, look: Dictionary, posit
 	if look.has("dart") and not self_aimed:
 		_fire_dart(entity, a, key, look, positions, camera_pos, audio)
 		return
+	if look.has("lob"):
+		_lob(entity, a, look, positions, camera_pos)
 	var sounds := PackedStringArray() if look.has("dart") else str(look.get("sound", "")).split(",", false)  # (a dart's is its muzzle's)
 	var bf2_sound := str(look.get("bf2sound", ""))
 	if effect == "" and particle == "" and sounds.is_empty() and bf2_sound == "":
@@ -277,6 +296,88 @@ func _fly_darts(positions: Dictionary, camera_pos: Vector3, audio: Object, delta
 		d["position"] = from + velocity * delta
 		if node != null and is_instance_valid(node):
 			effects.place_projectile(node, d["position"], velocity, delta)
+
+
+# Something lobbed (Lob) from `entity`'s hand to where `a`'s aimed (its
+# position: a grenadier's marked spot), leaving once the arm's come over
+# (LOB_DELAY); it goes off there Fuse s after the throw, wherever it is.
+func _lob(entity: int, a: Dictionary, look: Dictionary, positions: Dictionary, camera_pos: Vector3) -> void:
+	var to: Vector3 = a.get("position", Vector3.ZERO)
+	var thrower_near := positions.has(entity) and (positions[entity] as Vector3).distance_to(camera_pos) <= REACH
+	if not thrower_near and to.distance_to(camera_pos) > REACH:
+		return
+	_lobs.append({"node": null, "trail": null, "entity": entity, "to": to, "look": look, "age": 0.0,
+			"from": to, "flight": 0.0, "thrown": false})
+
+
+# Where a lob is `u` (0 .. 1) of the way through its flight from `from` to
+# `to`: along the line between them, raised in an arc a fifth as high as
+# it's long (0.6 .. 3 m).
+static func lob_point(from: Vector3, to: Vector3, u: float) -> Vector3:
+	var height := clampf(from.distance_to(to) * 0.2, 0.6, 3.0)
+	return from.lerp(to, u) + Vector3.UP * height * 4.0 * u * (1.0 - u)
+
+
+static func _color3(text: String, fallback: Color) -> Color:
+	var parts := text.split(" ", false)
+	return Color(float(parts[0]), float(parts[1]), float(parts[2])) if parts.size() >= 3 else fallback
+
+
+# Lobs: each leaves its thrower's hand (Battlefront's model, its trail and
+# glow), flies its arc, lies where it lands and goes off at its Fuse: its
+# Blast (Bf2Effects.spawn_explosion: Battlefront's burst, light and scorch)
+# and BlastSound there.
+func _fly_lobs(positions: Dictionary, camera_pos: Vector3, audio: Object, delta: float) -> void:
+	for i in range(_lobs.size() - 1, -1, -1):
+		var l: Dictionary = _lobs[i]
+		var look: Dictionary = l["look"]
+		var to: Vector3 = l["to"]
+		var fuse := float(look.get("fuse", 2.0))
+		var color := _color3(str(look.get("loblight", "")), Color(1.0, 0.3, 0.3))
+		l["age"] = float(l["age"]) + delta
+		var age := float(l["age"])
+		if not bool(l["thrown"]) and age >= LOB_DELAY:
+			l["thrown"] = true
+			var entity := int(l["entity"])
+			if positions.has(entity) and effects != null:
+				var feet: Vector3 = positions[entity]
+				var across := Vector3(to.x - feet.x, 0.0, to.z - feet.z)
+				var toward := across.normalized() if across.length() > 0.01 else Vector3.ZERO
+				var from := feet + Vector3.UP * LOB_HAND + toward * 0.3
+				var flight := clampf(Vector2(from.x, from.z).distance_to(Vector2(to.x, to.z)) / LOB_SPEED,
+						LOB_FLIGHT.x, LOB_FLIGHT.y)
+				l["from"] = from
+				l["flight"] = minf(flight, maxf(0.1, fuse - LOB_DELAY - 0.1))
+				var node: Node3D = effects.make_projectile({"kind": "grenade", "model": str(look.get("lob", "")),
+						"color": color, "light_color": color, "light_radius": LOB_LIGHT_RANGE})
+				l["node"] = node
+				var trail_name := str(look.get("lobtrail", ""))
+				l["trail"] = effects.attach_trail(node, trail_name) if trail_name != "" and node != null else null
+		var node: Node3D = l["node"]
+		if node != null and is_instance_valid(node):
+			var flight := maxf(0.05, float(l["flight"]))
+			var u := clampf((age - LOB_DELAY) / flight, 0.0, 1.0)
+			var at := lob_point(l["from"], to, u)
+			var velocity := Vector3.ZERO
+			if u < 1.0:
+				velocity = (lob_point(l["from"], to, minf(1.0, u + 0.02)) - at) / (0.02 * flight)
+			effects.place_projectile(node, at, velocity, delta)
+		if age < fuse:
+			continue
+		_lobs.remove_at(i)
+		if node != null and is_instance_valid(node):
+			var trail: Variant = l["trail"]
+			if trail != null and is_instance_valid(trail) and effects != null:
+				effects.detach_trail(trail)  # (its glow fades off)
+			node.queue_free()
+		if to.distance_to(camera_pos) > REACH:
+			continue
+		var blast := str(look.get("blast", ""))
+		if blast != "" and effects != null:
+			effects.spawn_explosion(to, Vector3.UP, float(look.get("blastradius", 3.0)), blast, color, LOB_LIGHT_RANGE)
+		var sound := str(look.get("blastsound", ""))
+		if sound != "" and audio != null and audio.has_method("play_3d"):
+			audio.play_3d(sound, to, camera_pos)
 
 
 # A client effect (or a .prt) played once on `entity`, following them, from

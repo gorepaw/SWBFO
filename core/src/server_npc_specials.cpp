@@ -140,7 +140,21 @@ uint32_t GameServer::npc_special_heal(uint32_t healer, const NpcSpecial& s, int 
         if (n.health >= n.max_health) continue;
         if (worst == nullptr || n.health / n.max_health < worst->health / worst->max_health) worst = &n;
     }
-    if (worst == nullptr) return 0;
+    // Its tell (npc_special_tell's, aimed at whom it fights) turned to whom
+    // it mends, who's seen mended (action_looks.ini: a medic's Field Aid);
+    // no one hurt, nothing seen.
+    const std::string told = std::string(special_effect_prefix) + s.id;
+    const auto tell = std::find_if(npc_actions_.begin(), npc_actions_.end(), [&](const NpcAction& a) {
+        return a.action.entity == healer && a.action.action == told;
+    });
+    if (worst == nullptr) {
+        if (tell != npc_actions_.end()) npc_actions_.erase(tell);
+        return 0;
+    }
+    if (tell != npc_actions_.end()) {
+        tell->action.target = worst->entity;
+        tell->action.position = worst->state.position;
+    }
     const double share = s.heal * (1.0 + s.rank_damage * double(std::max(0, rank - 1)));
     heal_npc(worst->entity, worst->max_health * share);
     return worst->entity;

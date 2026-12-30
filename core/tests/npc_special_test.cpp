@@ -440,6 +440,22 @@ Radius = 15
     CHECK(hurt < 1000);
     CHECK(a.server.npc_special_heal(kimaru, *heal, 1) == gorvo);
     CHECK(a.server.npc_info(gorvo)->health > hurt + 250);
+    // Its tell, aimed at me as it began, turned to Gorvo (seen mended); with
+    // no one hurt, no tell at all.
+    const auto told = [&]() -> uint32_t {  // (whom its tell's aimed at; 0: none)
+        for (const net::FieldAction& f : a.server.field_state_for(me).actions) {
+            if (f.entity == kimaru && f.action == "npc:nightsisterheal") return f.target;
+        }
+        return 0;
+    };
+    a.server.npc_special_tell(kimaru, *heal, me, 1.0);
+    CHECK(told() == me);
+    CHECK(a.server.npc_special_heal(kimaru, *heal, 1) == gorvo);
+    CHECK(told() == gorvo);
+    a.server.heal_npc(gorvo, 1000);
+    a.server.npc_special_tell(kimaru, *heal, me, 1.0);
+    CHECK(a.server.npc_special_heal(kimaru, *heal, 1) == 0);
+    CHECK(told() == 0);
 }
 
 // docs/DUNGEONS.md, E3: a trap (its crystal broken frees its victim; left,

@@ -384,6 +384,7 @@ var _holding_tool := false   # the scanner's tool shown: held as a pistol is, wh
 var _action_clip: AnimationNodeAnimation
 var _action_key := ""         # "<clip>:<serial>" played last
 var _shot_key := ""           # "<model>:<serial>" an action's pistol last fired for
+var _throw_key := ""          # "<kind>:<serial>" an action last threw for
 var _action_ongoing := false
 var _acting := 0.0            # 0 not .. 1 playing an action's clip
 var _rolling := false
@@ -1154,6 +1155,15 @@ func _pose_action(state: Dictionary, delta: float) -> void:
 			throw("utility", shot)
 	else:
 		_shot_key = ""
+	# One that's thrown (a grenadier's detonator): thrown once, as a grenade is.
+	var thrown := str(state.get("action_throw", ""))
+	if thrown != "":
+		var throw_key := "%s:%d" % [thrown, int(state.get("action_serial", 0))]
+		if throw_key != _throw_key:
+			_throw_key = throw_key
+			throw(thrown)
+	else:
+		_throw_key = ""
 	var clip := StringName(str(state.get("action_clip", "")))
 	var ongoing := bool(state.get("action_ongoing", false))
 	var active := bool(_tree.get("parameters/action/active"))

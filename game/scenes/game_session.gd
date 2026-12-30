@@ -4743,11 +4743,14 @@ func _with_action(state: Dictionary, entity_id: int) -> Dictionary:
 	var clip := _action_looks.clip_for(str(a.get("action", "")), self_aimed)
 	# (A dart's: a pistol drawn and fired, from your own eyes too.)
 	var shot := _action_looks.shot_for(str(a.get("action", "")), self_aimed)
-	if clip == &"" and shot == "":
+	# (A throw's: a grenadier's detonator, thrown as a soldier throws one.)
+	var thrown := _action_looks.throw_for(str(a.get("action", "")))
+	if clip == &"" and shot == "" and thrown == "":
 		return state
 	var acting := state.duplicate()
 	acting["action_clip"] = clip
 	acting["action_shot"] = shot
+	acting["action_throw"] = thrown
 	acting["action_serial"] = int(a.get("serial", 0))
 	acting["action_ongoing"] = bool(a.get("ongoing", false))
 	return acting
