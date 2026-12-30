@@ -32,6 +32,13 @@ bool second_loaded(const MoveState& me, const Loadout& loadout) {
     return second != nullptr && (second->rounds_per_clip <= 0 || me.combat.weapons[1].rounds > 0);
 }
 
+// Whether the gun in `slot` fires tighter stood still (a signature's).
+bool steadier_planted(const Loadout& loadout, int slot) {
+    return std::any_of(loadout.triggered.begin(), loadout.triggered.end(), [&](const TriggeredPerk& p) {
+        return p.trigger == PerkTrigger::planted && (p.slots & (1u << slot)) != 0;
+    });
+}
+
 // A foe's melee combo: its weapon look's, else its team loadout's weapon's.
 std::string_view foe_combo(const GameClient& client, const GameClient::Remote& foe) {
     if (!foe.combo.empty() || !foe.anim_set.empty()) {
@@ -2280,9 +2287,17 @@ void Bot::update(GameClient& client, const World& world, double now) {
                 controls.sprint = to_go > 5 && me.energy > 20;
             }
         } else {
-            // Keep moving toward the objective while sidestepping.
-            const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
-            move = move * 0.6 + Vec3{c, 0, -s} * (strafe_ * 0.7);
+            // Keep moving toward the objective while sidestepping. A gun
+            // steadier planted (a droideka's), it stands to fire instead,
+            // moving on between bouts.
+            constexpr double bout = 5, between = 2;  // s
+            if (has_arc && steadier_planted(loadout, me.combat.weapon) &&
+                std::fmod(now - target_since_, bout + between) < bout) {
+                move = {};
+            } else {
+                const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
+                move = move * 0.6 + Vec3{c, 0, -s} * (strafe_ * 0.7);
+            }
         }
         // A melee kit's bot closes on someone on foot (blade_rush_range), its
         // pistol out: sprinting while it has the stamina (no shots then: a
