@@ -177,6 +177,23 @@ void test_targets_and_waiting_givers() {
     const auto camp = book.nearest_of("Syndicate", {0, 0, 0});
     CHECK(camp && camp->x == 600);
     CHECK(!book.nearest_of("worrt", {0, 0, 0}));
+    {
+        // A camp on a cave's floor (Height): its waypoint is there, not on
+        // the terrain over it, where the client drops a waypoint at y 0
+        // (admin report 378: the sand splitters' leaders, 30 m down).
+        WorldSpawns cave = spawns;
+        cave.camps.push_back({.name = "Leaders", .position = {0, 0, -300}, .radius = 4, .members = {"boss"},
+                              .height = -29.3});
+        cave.camps.push_back({.name = "Floor", .position = {0, 0, -600}, .radius = 4, .members = {"thug"},
+                              .height = 0.0});
+        QuestBook down;
+        down.set_world(&cave, {0, 0, 0});
+        const auto leaders = down.nearest_of("boss", {0, 0, -280});
+        CHECK(leaders && leaders->z == -300 && std::abs(leaders->y + 29.3) < 1e-9);
+        const auto floor = down.nearest_of("thug", {0, 0, -590});
+        CHECK(floor && floor->z == -600 && floor->y > 0 && floor->y < 0.01);  // (0 reads as none)
+        CHECK(down.nearest_of("Syndicate", {600, 0, 10})->y == 0);  // no Height: across only
+    }
 
     QuestDef first;
     first.id = "first";

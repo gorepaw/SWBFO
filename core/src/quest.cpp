@@ -1537,16 +1537,27 @@ std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from, in
             fullest = at;
         }
     };
+    // A lair or camp with a Height (on a cave's, a bunker's floor) is there,
+    // not on the terrain over it: the client stands a waypoint with a height
+    // over it and drops one without (y 0) onto the first floor under the sky,
+    // so the sand splitters' leaders' waypoint, 30 m down in their cave, hung
+    // at the sand over it (admin report 378). A height of 0 itself is nudged
+    // off 0, which the client reads as none.
+    const auto placed = [](Vec3 at, const std::optional<double>& height) {
+        if (height) at.y = std::abs(*height) < 0.001 ? 0.001 : *height;
+        return at;
+    };
     for (const LairSpawn& lair : spawns_->lairs) {
         if (target_matches(target, KillTags{lair_target(lair.type_id), "", false, true})) {
-            consider(lair.position, need);  // its den
+            consider(placed(lair.position, lair.height), need);  // its den
         } else if (target_matches(target, KillTags{lair.type_id, "", false})) {
-            consider(lair.position, lair.count);
+            consider(placed(lair.position, lair.height), lair.count);
         }
     }
     for (size_t i = 0; i < spawns_->camps.size(); ++i) {
-        if (camp_holds(*spawns_, spawns_->camps[i], target) > 0) {
-            consider(spawns_->camps[i].position, cluster_holds(*spawns_, i, target));  // with its neighbours
+        const CampSpawn& camp = spawns_->camps[i];
+        if (camp_holds(*spawns_, camp, target) > 0) {
+            consider(placed(camp.position, camp.height), cluster_holds(*spawns_, i, target));  // with its neighbours
         }
     }
     return enough ? enough : fullest;
