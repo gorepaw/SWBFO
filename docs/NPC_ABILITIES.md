@@ -138,8 +138,34 @@ Every gun in a camp of two or more guns gets a part by its order. The cycle is r
 
 - Quest step Counts and `fit_spawns`. Clearing the camp still meets every step, because the veterans' worth adds up to the old member count. `swbfo_hub_audit --kills` thins as the hub does, lists each camp as `THIN`, and counts veterans as two.
 - The combat level and the level gap ([OPEN_WORLD_SCALING.md](OPEN_WORLD_SCALING.md)).
-- Creatures, blades, bosses and encounters.
+- Blades, bosses and encounters. Creatures have their own thinning (below).
 - Bounty marks, quest ambushes, queued matches' bots, and the player's aim.
+
+All the numbers above are ASSUMPTIONs, to tune in play.
+
+## Big creatures: fewer, tougher
+
+Admin report 383 (the owner, 2026-12-30, after Tatooine's "Hunt dragonet runts: 16/16" near Wayfar): "these kinds of big creatures should also come in smaller packs of more powerful individuals".
+
+### Which lairs (`thin_big_packs`, `wildlife.h`)
+
+The hub runs it once, after `fit_spawns` and `thin_ranged_packs`, before the world is populated.
+
+- **Big:** a creature kind whose `creature_size` (its `Height`, or half its `Length` if that's more) is at least 3 m (`big_creature_size`), and not a boss.
+  - In: gronda (3 m), banthas (3.45 m), dewbacks (3.65 to 4.05 m), eopies, rontos, rancors, fambaas, gorax, kimogilas, krayts and dragonets (14.6 m).
+  - Out: kaadu and gualama (2.4 m), arachnes and murra (2 m), squills, rills, womp rats, kreetles and everything smaller.
+- **How many stand:** of a lair's n, `ceil(n x 0.6)` (`big_pack_keep`), never fewer than half, indoors and out. 16 become 10, 8 become 5, 5 become 3, 4 become 3, 3 become 2. 1 and 2 stay as they are.
+- **Alphas:** as many as it takes are alphas (`LairSpawn::veterans`, the first so many), so the lair stands for as many as before (`lair_worth`). An alpha:
+  - is named "Alpha <name>";
+  - is 1.15 times bigger out of doors (`alpha_growth`: drawn, hit and reaching; a cave's keeps its kind's size);
+  - has twice its kind's health, and heals back to that going home;
+  - bites (and uses its specials) 1.25 times as hard (`veteran_damage`);
+  - counts as two for quest kill steps and the rest (`KillTags::worth`), as a veteran does;
+  - pays twice: experience, companion kill credit, and loot.
+- **Its den:** unchanged. Its health, its experience and a lair mission (destroy the den) are as before. A lair mission pays for what the lair stands for.
+- **Quests:** `fit_spawns`, waypoints (`QuestBook::nearest_of`) and `gate_spawns` count a lair by `lair_worth`, so a step of 16 still points at the lair holding 16 and is met by clearing it. `swbfo_hub_audit --kills` thins as the hub does, lists each lair as `THIN`, and counts alphas as two.
+
+On the live data (2026-12-30, `swbfo_hub_audit --kills`): 93 lairs on 9 planets are thinned, 357 bodies to 242 with 115 alphas (Tatooine 32, Dantooine 16, Dathomir 12, Lok 10, Corellia 9, Endor 5, Naboo 4, Talus 4, Rori 1). The dragonet runts near Wayfar, grown to 16 for the Legacy's hunt, are 10 with 6 alphas. Every kill step is still met (0 to look at).
 
 All the numbers above are ASSUMPTIONs, to tune in play.
 
@@ -151,6 +177,10 @@ All the numbers above are ASSUMPTIONs, to tune in play.
   - the parts' skills, and a rifleman holding where one with no part closes in;
   - veterans' health, experience and kill worth, and the skirmisher's pistol;
   - the campmates' staggered turn.
+- `core/tests/wildlife_test.cpp`, `test_big_packs_fewer_tougher`:
+  - which kinds are big, and thinning (pairs, small kinds and bosses left alone);
+  - a kill step of 16 met by the 10 left, its waypoint, and `fit_spawns` growing a thinned lair by what it's short;
+  - alphas' names, size (out of doors only), health, experience and kill worth.
 - `core/tests/npc_special_test.cpp`:
   - book parsing, ranks and aliases;
   - every `Specials` / `Spit` in the spawn files resolving;

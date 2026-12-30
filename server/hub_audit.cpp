@@ -249,9 +249,11 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
         const int now = arrow == std::string::npos ? 0 : std::atoi(g.c_str() + arrow + 3);
         std::cout << std::format("  {} {}\n", now > 12 ? "BIG  " : "GROWN", g);
     }
-    // Then thinned to veterans, as the hub does (admin report 380): each
-    // counts below for what it stands for (CampSpawn::worth).
+    // Then thinned to veterans and alphas, as the hub does (admin reports 380
+    // and 383): each counts below for what it stands for (CampSpawn::worth,
+    // lair_worth).
     for (const std::string& t : core::thin_ranged_packs(spawns)) std::cout << std::format("  THIN  {}\n", t);
+    for (const std::string& t : core::thin_big_packs(spawns)) std::cout << std::format("  THIN  {}\n", t);
     const auto tags_of = [&](const std::string& id) -> std::optional<core::KillTags> {
         for (const core::CreatureArchetype& c : spawns.creatures) {
             if (c.id == id) return core::KillTags{c.id, "", false};
@@ -271,7 +273,7 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
     std::vector<Site> sites;
     for (const core::LairSpawn& lair : spawns.lairs) {
         if (const auto tags = tags_of(lair.type_id)) {
-            const size_t n = size_t(std::max(0, lair.count));
+            const size_t n = size_t(core::lair_worth(lair));  // (an alpha as two of its kind)
             sites.push_back({"lair of " + lair.type_id, lair.position, lair.radius,
                              std::vector<core::KillTags>(n, *tags),
                              std::vector<std::shared_ptr<const core::QuestGate>>(n, lair.gate)});

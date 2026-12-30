@@ -991,7 +991,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
         if (type == spawns_->creatures.end()) return nullptr;
         position = spawn.position;
         radius = spawn.radius;
-        count = std::max(1, spawn.count);
+        count = std::max(1, lair_worth(spawn));  // (an alpha counts as two: admin report 383)
         tier = type->tier;
         level = type->level;
         xp_each = type->xp_reward;
@@ -1319,10 +1319,12 @@ void QuestBook::fit_spawns(WorldSpawns& spawns, std::vector<std::string>* grown)
     const auto say = [&](const std::string& what, Vec3 at, int was, int now) {
         if (grown) grown->push_back(std::format("{} at {:.0f} {:.0f}: {} -> {}", what, 0.0 - at.x, at.z, was, now));
     };
+    // (What it stands for, an alpha as two: lair_worth.)
     const auto grow_lair = [&](LairSpawn& lair, int to) {
-        if (lair.count >= to) return;
-        say("lair of " + lair.type_id, lair.position, lair.count, to);
-        lair.count = to;
+        const int holds = lair_worth(lair);
+        if (holds >= to) return;
+        say("lair of " + lair.type_id, lair.position, holds, to);
+        lair.count += to - holds;
     };
     // Its members of the kind cloned in turn, bosses never (nor a quest-only
     // foe the step doesn't see: gate_spawns).
@@ -1360,8 +1362,9 @@ void QuestBook::fit_spawns(WorldSpawns& spawns, std::vector<std::string>* grown)
                         flat_distance(*step.where, lair.position) > step.radius + lair.radius) {
                         continue;
                     }
-                    there += lair.count;
-                    if (lair.count > most) most = lair.count, big_lair = &lair, big_camp = nullptr;
+                    const int n = lair_worth(lair);
+                    there += n;
+                    if (n > most) most = n, big_lair = &lair, big_camp = nullptr;
                 }
                 for (CampSpawn& camp : spawns.camps) {
                     if (flat_distance(*step.where, camp.position) > step.radius + camp.radius) continue;
@@ -1370,7 +1373,7 @@ void QuestBook::fit_spawns(WorldSpawns& spawns, std::vector<std::string>* grown)
                     if (n > most) most = n, big_camp = &camp, big_lair = nullptr;
                 }
                 if (there >= need) continue;
-                if (big_lair) grow_lair(*big_lair, big_lair->count + need - there);
+                if (big_lair) grow_lair(*big_lair, lair_worth(*big_lair) + need - there);
                 if (big_camp) grow_camp(*big_camp, prey, need - there, on);
                 continue;
             }
@@ -1486,7 +1489,7 @@ std::vector<QuestOnlyFoe> QuestBook::gate_spawns(WorldSpawns& spawns, const std:
         bool mission_camp = false, in_dungeon = false;
         for (size_t i = 0; i < spawns.lairs.size(); ++i) {
             if (!same_ci(spawns.lairs[i].type_id, id)) continue;
-            foe.placed += std::max(0, spawns.lairs[i].count);
+            foe.placed += lair_worth(spawns.lairs[i]);
             in_dungeon = in_dungeon || dungeon(HubPlaceKind::lair, i);
         }
         for (size_t i = 0; i < spawns.camps.size(); ++i) {
@@ -1561,7 +1564,7 @@ std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from, in
         if (target_matches(target, KillTags{lair_target(lair.type_id), "", false, true})) {
             consider(placed(lair.position, lair.height), need);  // its den
         } else if (target_matches(target, KillTags{lair.type_id, "", false})) {
-            consider(placed(lair.position, lair.height), lair.count);
+            consider(placed(lair.position, lair.height), lair_worth(lair));  // (an alpha as two)
         }
     }
     for (size_t i = 0; i < spawns_->camps.size(); ++i) {

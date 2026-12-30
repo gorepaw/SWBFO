@@ -2539,8 +2539,139 @@ void test_ranged_packs_fewer_tougher_mixed() {
     std::printf("outlaw pack: campmates turned %.2f to %.2f s after the first was hit\n", first, last);
 }
 
+// Admin report 383 ("these kinds of big creatures should also come in
+// smaller packs of more powerful individuals", after Tatooine's 16 dragonet
+// runts): a big creature's lair (creature_size 3 m and up, not a boss) is
+// thinned as an outlaw camp is, to fewer bodies with alphas counting as two.
+// Its quest steps are still met by clearing it, and an alpha is bigger, has
+// twice the health, bites harder and pays twice.
+void test_big_packs_fewer_tougher() {
+    WorldSpawns spawns;
+    CreatureArchetype dragonet;
+    dragonet.id = "dragonet_runt";
+    dragonet.name = "Dragonet Runt";
+    dragonet.height = 8.0;
+    dragonet.length = 29.2;
+    dragonet.health = 420;
+    dragonet.xp_reward = 100;
+    dragonet.behavior = CreatureBehavior::territorial;
+    CreatureArchetype womp;
+    womp.id = "womp_rat";
+    womp.name = "Womp Rat";
+    womp.height = 0.8;
+    womp.length = 2.0;
+    CreatureArchetype rancor = dragonet;
+    rancor.id = "rancor_boss";
+    rancor.height = 8.0;
+    rancor.length = 8.2;
+    rancor.boss = true;
+    spawns.creatures = {dragonet, womp, rancor};
+    spawns.lairs.push_back({"dragonet_runt", {0, 0, 0}, 40.0, 16});
+    spawns.lairs.push_back({"dragonet_runt", {0, 0, 2000}, 25.0, 2});
+    spawns.lairs.push_back({"womp_rat", {0, 0, 4000}, 25.0, 8});
+    spawns.lairs.push_back({"rancor_boss", {0, 0, 6000}, 25.0, 4});
+    spawns.lairs.push_back({"dragonet_runt", {0, 0, 8000}, 25.0, 8});
+    spawns.lairs.back().height = 0.0;  // (a cave's rooms)
+
+    // Big: a gronda (3 m) and up, bosses never.
+    const auto sized = [](double h, double l) {
+        CreatureArchetype c;
+        c.height = h;
+        c.length = l;
+        return c;
+    };
+    CHECK(big_creature(dragonet) && big_creature(sized(3.0, 4.0)) && big_creature(sized(3.1, 6.9)));  // gronda, bantha
+    CHECK(!big_creature(sized(1.4, 4.8)) && !big_creature(womp) && !big_creature(rancor));  // kaadu (2.4), womp rat, a boss
+
+    // Thinned: 16 -> 10 (6 alphas), the cave's 8 -> 5 (3); a pair, womp
+    // rats and a boss's lair as they were. Each stands for as many.
+    const std::vector<std::string> thinned = thin_big_packs(spawns);
+    CHECK(thinned.size() == 2);
+    CHECK(!thinned.empty() && thinned[0] == "lair of dragonet_runt at 0 0: 16 -> 10 (6 alphas)");
+    CHECK(spawns.lairs[0].count == 10 && spawns.lairs[0].veterans == 6 && lair_worth(spawns.lairs[0]) == 16);
+    CHECK(spawns.lairs[1].count == 2 && spawns.lairs[1].veterans == 0);
+    CHECK(spawns.lairs[2].count == 8 && spawns.lairs[2].veterans == 0);
+    CHECK(spawns.lairs[3].count == 4 && spawns.lairs[3].veterans == 0);
+    CHECK(spawns.lairs[4].count == 5 && lair_worth(spawns.lairs[4]) == 8);
+    CHECK(thin_big_packs(spawns).empty());  // (once)
+
+    // A step of 16 there is met by its 10, its 6 alphas counting as two;
+    // the step's waypoint finds the lair holding 16 (not the pair); a step
+    // asking more grows it by what's short, counting alphas as two.
+    {
+        QuestDef def;
+        def.id = "runts";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.target = "dragonet_runt";
+        kill.count = 16;
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Wayfar";
+        def.steps = {kill, talk};
+        QuestBook book;
+        book.add(def);
+        WorldSpawns fitted = spawns;
+        book.fit_spawns(fitted);
+        // (Every lair of the kind holds 16: this one already, the cave's 5 grow by 8.)
+        CHECK(fitted.lairs[0].count == 10 && fitted.lairs[4].count == 13 && lair_worth(fitted.lairs[4]) == 16);
+        book.set_world(&spawns, {0, 0, 1900});
+        const auto at = book.nearest_of("dragonet_runt", {0, 0, 1900}, 16);
+        CHECK(at && std::abs(at->z) < 1e-9);
+        std::vector<QuestProgress> journal;
+        book.accept(journal, *book.find("runts"));
+        for (int i = 0; i < 10; ++i) {
+            KillTags tags{"dragonet_runt", "", false};
+            tags.worth = i < 6 ? 2 : 1;
+            book.on_kill(journal, tags, {0, 0, 0});
+        }
+        CHECK(journal.size() == 1 && journal[0].step == 1);
+
+        QuestDef more = def;
+        more.id = "more_runts";
+        more.steps[0].count = 18;
+        more.steps[0].where = Vec3{0, 0, 0};
+        more.steps[0].radius = 30;
+        QuestBook bigger;
+        bigger.add(more);
+        WorldSpawns grown = spawns;
+        bigger.fit_spawns(grown);
+        CHECK(grown.lairs[0].count == 12 && lair_worth(grown.lairs[0]) == 18);
+    }
+
+    // Spawned: the alphas first, named, bigger out of doors, twice the
+    // health and experience, counting as two; in a cave, the same size.
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 150};
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns two = spawns;
+    two.lairs = {spawns.lairs[0], spawns.lairs[4]};
+    two.lairs[1].position = {0, 0, -100};
+    WorldPopulation pop(server, world, nullptr, two, nullptr, {});
+    pop.spawn_all();
+    const std::vector<uint32_t> runts = pop.mob_entities();
+    CHECK(runts.size() == 15);
+    if (runts.size() != 15) return;
+    for (size_t i = 0; i < runts.size(); ++i) {
+        const bool cave = i >= 10;
+        const int worth = (cave ? i - 10 < 3 : i < 6) ? 2 : 1;
+        const auto info = server.npc_info(runts[i]);
+        CHECK(pop.worth_of(runts[i]) == worth && pop.xp_for(runts[i]) == 100 * worth);
+        CHECK(pop.kill_tags(runts[i]).worth == worth);
+        CHECK(info && info->max_health == 420.0 * worth && info->name.starts_with("Alpha ") == (worth == 2));
+        const double grow = worth == 2 && !cave ? alpha_growth : 1.0;
+        CHECK(info && info->scale == uint8_t(std::lround(grow * 100)) && std::abs(info->hit_height - 8.0 * grow) < 1e-9);
+    }
+}
+
 int main() {
     test_ranged_packs_fewer_tougher_mixed();
+    test_big_packs_fewer_tougher();
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
     test_grazing_beside_a_wall();

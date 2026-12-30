@@ -135,7 +135,16 @@ struct LairSpawn {
     bool den = true;
     // A quest-only foe's (QuestBook::gate_spawns): only players on its steps, and their group, see it.
     std::shared_ptr<const QuestGate> gate;
+    // How many of its `count` are alphas (thin_big_packs, admin report 383):
+    // the first so many, each counting as two for quests and paying as two.
+    int veterans = 0;
 };
+
+// What a lair's creatures stand for (an alpha as two: LairSpawn::veterans).
+inline int lair_worth(const LairSpawn& lair) {
+    const int count = std::max(0, lair.count);
+    return count + std::clamp(lair.veterans, 0, count);
+}
 
 struct BanditArchetype {
     std::string id;
@@ -331,6 +340,29 @@ inline double boss_growth(const CreatureArchetype& c) {
     return std::min(grow, std::max(1.0, boss_largest_size / size));
 }
 
+// Big creatures in fewer, tougher packs (admin report 383: "these kinds of
+// big creatures should also come in smaller packs of more powerful
+// individuals"), as thin_ranged_packs does outlaws. A big creature is a kind
+// at least big_creature_size (creature_size: its height, or half its length
+// if more), not a boss: a gronda (3 m), a bantha (3.45 m), a dewback, an
+// eopie, a ronto, a rancor, a kimogila, a krayt and a dragonet; not a kaadu
+// (2.4 m), an arachne, a squill, a womp rat or a kreetle. Of a lair's
+// n, ceil(n x big_pack_keep) stand (never fewer than half), and as many of
+// them as it takes are alphas (LairSpawn::veterans) so the lair stands for
+// as many as before: 16 dragonet runts are 10 (6 alphas), 8 are 5 (3), 4 are
+// 3 (1), 2 stay 2. An alpha is named "Alpha <its kind>", is alpha_growth
+// bigger (drawn, hit and reaching), has twice its kind's health, bites
+// veteran_damage times as hard, counts as two for a quest's kill step and
+// pays twice (experience, loot, its companion's share). Its den and a
+// lair's mission are as before. Run after QuestBook::fit_spawns. Docs:
+// docs/NPC_ABILITIES.md, "Big creatures".
+inline constexpr double big_creature_size = 3.0;  // m
+inline constexpr double big_pack_keep = 0.6;
+inline constexpr double alpha_growth = 1.15;
+inline bool big_creature(const CreatureArchetype& c) { return !c.boss && creature_size(c) >= big_creature_size; }
+// What it thinned, as "lair of <type> at x z: 16 -> 10 (6 alphas)".
+std::vector<std::string> thin_big_packs(WorldSpawns& spawns);
+
 // A Ranger's quarry (bug report 170) is an elite of its hunt's level, the
 // hunter's Ranger level: its kind (the planet's toughest wild creature up to
 // that level) grown to it as the planets' creatures grow, its health, bite
@@ -416,8 +448,9 @@ public:
     int force_user_level(uint32_t entity) const;
     // What a creature or bandit counts as for quests (empty type id: neither).
     KillTags kill_tags(uint32_t entity) const;
-    // What a kill stands for (a veteran's 2, CampSpawn::worth: its experience,
-    // credits and loot twice); 1 for anyone else.
+    // What a kill stands for (a veteran's 2, CampSpawn::worth, or an alpha's,
+    // LairSpawn::veterans: its experience, credits and loot twice); 1 for
+    // anyone else.
     int worth_of(uint32_t entity) const;
     // An outlaw's part in its camp's fight (PackRole::none: not one), and
     // the name of the gun it carries ("": not an outlaw).
@@ -493,6 +526,8 @@ private:
         double xp_scale = 1.0;
         // How much bigger than its kind it is (a boss's: boss_growth, bug report 172).
         double size = 1.0;
+        // What it stands for: an alpha's 2 (thin_big_packs, admin report 383).
+        int worth = 1;
         // Its special attacks (npc_special.h): when it may use one next (0:
         // not yet fighting), each one's own cooldown, and the one it's
         // winding up (an index into its type's; -1: none), struck then.

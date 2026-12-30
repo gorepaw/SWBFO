@@ -492,6 +492,27 @@ std::vector<std::string> thin_ranged_packs(WorldSpawns& spawns) {
     return notes;
 }
 
+std::vector<std::string> thin_big_packs(WorldSpawns& spawns) {
+    std::vector<std::string> notes;
+    for (LairSpawn& lair : spawns.lairs) {
+        if (lair.veterans > 0 || lair.count < 2) continue;  // (thinned already, or one alone)
+        const auto it = std::find_if(spawns.creatures.begin(), spawns.creatures.end(),
+                                     [&](const CreatureArchetype& c) { return c.id == lair.type_id; });
+        if (it == spawns.creatures.end() || !big_creature(*it)) continue;
+        // Of n, ceil(n x share) stand (never fewer than half, so none stands
+        // for more than two), the first of them alphas for the rest.
+        const int n = lair.count;
+        const int keep = std::max({1, (n + 1) / 2, int(std::ceil(double(n) * big_pack_keep - 1e-9))});
+        if (keep >= n) continue;
+        lair.count = keep;
+        lair.veterans = n - keep;
+        notes.push_back(std::format("lair of {} at {:.0f} {:.0f}: {} -> {} ({} alpha{})", lair.type_id,
+                                    0.0 - lair.position.x, lair.position.z, n, keep, n - keep,
+                                    n - keep == 1 ? "" : "s"));
+    }
+    return notes;
+}
+
 PackRole pack_role(size_t order, size_t guns) {
     if (guns < 2) return PackRole::none;
     static constexpr std::array<PackRole, 8> cycle{PackRole::rifleman,  PackRole::skirmisher, PackRole::grenadier,
@@ -996,10 +1017,12 @@ void WorldPopulation::spawn_all() {
         for (int i = 0; i < lair.count; ++i) {
             const Vec3 pos = random_point_around(center, lair.radius * 0.7, lair.height);
             const double yaw = random_unit() * 2.0 * std::numbers::pi;
+            // An alpha (thin_big_packs, admin report 383): the first of them.
+            const int worth = i < lair.veterans ? 2 : 1;
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 2;
             spec.passive = arch->behavior == CreatureBehavior::passive;
-            spec.max_health = arch->health;
+            spec.max_health = arch->health * double(worth);
             spec.taken = arch->taken;
             spec.level = arch->level;
             spec.hit_radius = arch->radius;
@@ -1008,15 +1031,19 @@ void WorldPopulation::spawn_all() {
             spec.hit_lift = creature_hover_lift(arch->hover, arch->height);
             spec.walk_speed = arch->walk_speed;
             spec.run_speed = arch->run_speed;
-            // A boss, out of doors, bigger (bug report 172; a cave's keeps its size).
-            const double grow = arch->boss && !lair.height ? boss_growth(*arch) : 1.0;
+            // A boss, out of doors, bigger (bug report 172; a cave's keeps its
+            // size), and an alpha alpha_growth bigger (out of doors too).
+            const double grow = lair.height ? 1.0 : arch->boss ? boss_growth(*arch) : worth > 1 ? alpha_growth : 1.0;
             grow_spec(spec, grow);
             const uint16_t colors = uint16_t((li * 17 + i * 7) % 100 + 1);
-            const uint32_t entity = server_.add_combat_npc(arch->name, pos, yaw, look, spec, colors);
+            const uint32_t entity =
+                server_.add_combat_npc(worth > 1 ? "Alpha " + arch->name : arch->name, pos, yaw, look, spec, colors);
             if (grow != 1.0) server_.set_npc_scale(entity, grow);
             CreatureMob mob;
             mob.entity = entity;
             mob.size = grow;
+            mob.worth = worth;
+            mob.damage_scale = worth > 1 ? veteran_damage : 1.0;  // (an alpha's bite)
             mob.archetype = arch_idx;
             mob.lair = lair_states_.size() - 1;  // lairs of unknown types have no state
             mob.gate = lair.gate;
@@ -1473,11 +1500,11 @@ void WorldPopulation::update_creatures(double now) {
             continue;
         }
         if (mob.returning) {
-            server_.heal_npc(mob.entity, arch.health * 0.15 * dt);
+            server_.heal_npc(mob.entity, arch.health * mob.worth * 0.15 * dt);  // (an alpha's twice its kind's)
             if (horiz_dist(pos, mob.home) <= 4.0) {
                 mob.returning = false;
                 mob.target = 0;
-                server_.heal_npc(mob.entity, arch.health);
+                server_.heal_npc(mob.entity, arch.health * mob.worth);
             } else {
                 const Vec3 d{mob.home.x - pos.x, 0, mob.home.z - pos.z};
                 input.yaw = float(std::atan2(-d.x, -d.z));
@@ -2303,8 +2330,8 @@ int64_t WorldPopulation::xp_for(uint32_t entity) const {
     if (bandit) return spawns_.bandits[bandits_[index].archetype].xp_reward * bandits_[index].worth;  // (a veteran's twice)
     const CreatureMob& mob = creatures_[index];
     const int64_t xp = spawns_.creatures[mob.archetype].xp_reward;
-    // (A quarry's, an elite's: its kind's grown and times quarry_elite_xp.)
-    return mob.xp_scale == 1.0 ? xp : int64_t(std::llround(double(xp) * mob.xp_scale / 5.0) * 5);
+    // (A quarry's, an elite's: its kind's grown and times quarry_elite_xp; an alpha's twice.)
+    return mob.xp_scale == 1.0 ? xp * mob.worth : int64_t(std::llround(double(xp) * mob.xp_scale / 5.0) * 5);
 }
 
 bool WorldPopulation::surrenders(uint32_t entity) const {
@@ -2374,6 +2401,7 @@ KillTags WorldPopulation::kill_tags(uint32_t entity) const {
             tags.home = lair.center;
             tags.home_radius = lair.radius;
         }
+        tags.worth = mob.worth;  // (an alpha counts as two: admin report 383)
         return tags;
     }
     const BanditMob& mob = bandits_[index];
@@ -2389,7 +2417,8 @@ KillTags WorldPopulation::kill_tags(uint32_t entity) const {
 
 int WorldPopulation::worth_of(uint32_t entity) const {
     const auto it = by_entity_.find(entity);
-    return it != by_entity_.end() && it->second.first ? bandits_[it->second.second].worth : 1;
+    if (it == by_entity_.end()) return 1;
+    return it->second.first ? bandits_[it->second.second].worth : creatures_[it->second.second].worth;
 }
 
 PackRole WorldPopulation::bandit_role(uint32_t entity) const {

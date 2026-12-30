@@ -1453,6 +1453,10 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         if (const auto thinned = thin_ranged_packs(*config_.spawns); !thinned.empty()) {
             say(std::format("{} outlaw camps thinned to veterans (thin_ranged_packs)", thinned.size()));
         }
+        // ...and big creatures' lairs to alphas (admin report 383).
+        if (const auto thinned = thin_big_packs(*config_.spawns); !thinned.empty()) {
+            say(std::format("{} big creatures' lairs thinned to alphas (thin_big_packs)", thinned.size()));
+        }
     }
     if (config_.spawns) {
         const Vec3 origin = config_.spawn ? *config_.spawn
