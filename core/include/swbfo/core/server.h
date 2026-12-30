@@ -1457,6 +1457,16 @@ private:
         double charge_ready = 0;      // a shoulder charge can stagger again from this time
         double tool_xp_at = -1e9;     // a Tactician's gadget last earned for its use (tactician_use_every)
         double repair_xp_owed = 0;    // a fusion cutter's experience mended and not yet paid (whole points go)
+        // Weapon signatures' (docs/WEAPONS.md, Signatures).
+        int held = -1;          // the slot it had in hand last tick (-1: just spawned)
+        bool drawn = false;     // it drew that since, and hasn't fired it yet (Quick Draw)
+        int streak = 0;         // hits in a row on `last_target` within a burst (Focused Burst)
+        struct Opening {
+            double first = -1e9;  // when it opened on this target...
+            double last = -1e9;   // ...last hit it...
+            double hurt = -1e9;   // ...and was last hurt by it
+        };
+        std::map<uint32_t, Opening> openings;  // kept only with an opening perk (Shoots First)
     };
 
     // A quest's ambush under way (QuestEffects::ambushes): its waves to
@@ -2024,6 +2034,7 @@ private:
         int pierces = 0;
         uint32_t passed = 0;
         bool aimed = false;
+        bool crit = false;  // a sure critical hit (Quick Draw)
         uint32_t homing = 0;  // a missile's locked-on vehicle (its id; 0: none)
         bool visual = false;  // drawn only: a cone's streak, harming nothing
         bool from_vehicle = false;  // fired by a vehicle's gun
@@ -2792,12 +2803,21 @@ private:
     // A sprinting character's shoulder charge (a perk's: Shoulder Charge), each tick.
     void update_charge(Client& client);
     void perk_hit(Client& shooter, int slot, const PerkTarget& target);
+    // What an opening shot (a signature's: Shoots First) does times its damage
+    // to `target`: 1 for anyone who's hurt the shooter or it's hit lately.
+    double opening_factor(Client* shooter, int slot, uint32_t target);
+    // Whether this shot is the first since its weapon was drawn, and crits for
+    // it (a signature's: Quick Draw). Spends the draw.
+    bool take_draw(Client& shooter, int slot);
+    // A direct hit on a vehicle, by its firer's weapon in `slot` (a signature's:
+    // Bowl Over).
+    void perk_vehicle_hit(uint32_t shooter, int slot, const Vehicle& vehicle);
     // Tells its client (and the HUD) a perk the server fired: CombatEvent::perk.
     void perk_fired(const Client& client, size_t index);
     void perk_kill(Client& killer, int slot, bool headshot);
     // Damage a character takes after mitigation, as its perks leave it; and
     // the hit's other triggers (hit_by, unhit).
-    double perk_incoming(Client& victim, double amount, DamageType type);
+    double perk_incoming(Client& victim, double amount, DamageType type, uint32_t attacker = 0);
     void perk_shield_broken(Client& victim);
     // A killing blow: true if a perk saved them (Second Chance).
     bool perk_lethal(Client& victim);

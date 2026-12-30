@@ -418,11 +418,15 @@ Most of the perks that matter are conditional, so one general system builds them
 |---|---|---|
 | `crouched`, `crouched_still` (`After`) | while crouched / after `After` s crouched without moving | simulation |
 | `paused` (`After`) | the first shot after `After` s without firing | simulation |
+| `planted` (`After`) | after `After` s without moving, crouched or not | simulation |
 | `rolling` | while rolling | simulation |
 | `roll` | when a roll begins | simulation |
 | `overheat` | when the weapon overheats | simulation |
 | `kill`, `headshot_kill` (`Chain`) | a kill with the perk's weapons (an armor perk: any); `Chain`: only within that many s of the last kill | server |
-| `hit` (`Within`, `Chain`) | a hit with the perk's weapons; `Within` m at most; `Chain`: only on the same target within that many s of the last hit | server |
+| `hit` (`Within`, `Chain`, `Headshot`, `Hits`) | a hit with the perk's weapons; `Within` m at most; `Chain`: only on the same target within that many s of the last hit; `Headshot`: only one to the head; `Hits`: only that many in one burst on the same target | server |
+| `draw` | the first shot after the weapon is drawn (`Crit`) | server |
+| `opening` (`After`, `Damage`) | the first hit on a target not fought for `After` s, and which hasn't hurt you for as long; it does `Damage` times as much | server |
+| `vehicle_hit` | a direct hit on an enemy's ground vehicle; its `TargetModifier` is on the driver | server |
 | `target_low_health` (`Below`) | a hit on a target under that share of health | server |
 | `shield_broken` | when the Deflector Shield empties | server |
 | `unhit` (`After`) | while not hurt for `After` s | server |
@@ -432,7 +436,9 @@ Most of the perks that matter are conditional, so one general system builds them
 
 While active: `Modifier`, `Weapon` (in the simulation: spread, bloom, heat, reload, recovery, speed, swap; on a gun on heat, reload is how soon an overheat clears, [Weapons](WEAPONS.md), Heat), `DamageTaken` (damage taken times this), `Resist`. A stance is active while it holds; anything else for `Duration` s from its trigger, or, for `unhit` and `low_health`, while the condition holds. `OneHit` ends it with the next hit taken; `OncePerLife` lets it fire once a life. `Cooldown` (without `Duration`) is the least time between two triggers.
 
-At once: `Stamina` (given back), `Shield` (a share of capacity), `Cool` (heat off the weapon; 1 is all), `Reload`, `Recharge` (the shield starts recharging), `Cloak` (s), `Crit` (with `target_low_health`), `TargetModifier` + `TargetDuration` (a debuff on what's hit; a creature only feels slows).
+At once: `Stamina` (given back), `Shield` (a share of capacity), `Cool` (heat off the weapon; 1 is all), `Reload`, `Recharge` (the shield starts recharging), `Cloak` (s), `Crit` (with `target_low_health`), `TargetModifier` + `TargetDuration` (a debuff on what's hit; a creature only feels slows), `Fuel` (a share of the jetpack's tank), `AllyModifier` + `AllyDuration` within `AllyRadius` m (you and your allies; out of a match, your group).
+
+A weapon's **signature** ([Weapons](WEAPONS.md), Signatures) is one of these too, on the weapon and not trained: `apply_profession_perks` leaves it be.
 
 **How it stays predicted.** A loadout carries its triggered perks (`Loadout::triggered`, sent to its own client in full precision), and each has a timer in the character's state (`MoveState::perk_time`), with how long it's been crouched and still (`MoveState::still`) and since it last fired (`CombatState::idle`). The shared simulation (`combat.cpp`) runs the stances, the roll and the overheat, so the client predicts them exactly. The server (`server_perks.cpp`) fires the rest and sets the timer, or the stamina, heat, clip or shield, in the state it sends back, and the client's reconciliation picks it up a round trip later.
 

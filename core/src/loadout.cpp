@@ -409,9 +409,10 @@ double heat_recovery_time(const WeaponDef& w) {
 
 namespace {
 
-constexpr std::array<std::string_view, 15> perk_trigger_names{
+constexpr std::array<std::string_view, size_t(last_perk_trigger) + 1> perk_trigger_names{
     "crouched", "crouched_still", "paused", "rolling", "roll", "overheat", "kill", "headshot_kill",
-    "hit", "target_low_health", "shield_broken", "unhit", "low_health", "lethal", "hit_by"};
+    "hit", "target_low_health", "shield_broken", "unhit", "low_health", "lethal", "hit_by",
+    "planted", "draw", "opening", "vehicle_hit"};
 
 } // namespace
 
@@ -427,7 +428,7 @@ std::string_view perk_trigger_name(PerkTrigger trigger) {
 }
 
 bool is_stance(PerkTrigger trigger) {
-    return trigger <= PerkTrigger::rolling;
+    return trigger <= PerkTrigger::rolling || trigger == PerkTrigger::planted;
 }
 
 StatModifier parse_stat_modifier(const std::string& text, const std::string& where) {

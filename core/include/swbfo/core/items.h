@@ -492,6 +492,10 @@ struct ItemDef {
     double recoil = -1;          // degrees of kick a shot (-1: the archetype's)
     double aim_speed_mult = 1.0; // >1 faster to aim down
     std::string hit_effect;      // a [hit_effect]'s Id ("" none): ammo's, mostly
+    std::string signature;       // a [signature]'s Id ("" none): what this weapon alone does
+    double pierces = 0;          // bodies its bolts go through
+    double pierced_damage = 1;   // ...and what they do past the first, times their damage
+    double guided = 0;           // a rocket steered by its firer's aim, at this many m/s (0: it isn't)
     // The species that may use it ("Species = wookiee", comma-separated; empty:
     // anyone). A species weapon has a bigger sidegrade budget in return.
     std::vector<Species> species;
@@ -1027,6 +1031,17 @@ struct RetiredItem {
     int64_t refund_faction_points = 0;
 };
 
+// What a weapon alone does ([signature], docs/WEAPONS.md, Signatures): an award,
+// hero or special unit's weapon hits about as hard as standard issue, and has
+// this instead. Its `perk` runs as a trainer's triggered perk does, for that
+// weapon only; none where the item's own numbers do it (a piercing beam).
+struct WeaponSignature {
+    std::string id;
+    std::string name;
+    std::string description;  // for the tooltip and the wiki
+    std::optional<TriggeredPerk> perk;
+};
+
 class ItemCatalog {
 public:
     // A catalog file; its [include] Path = <file> sections (relative to it)
@@ -1051,6 +1066,8 @@ public:
     const std::vector<ItemDef>& all() const { return items_; }
     // A [hit_effect] section's effect by its Id; nullptr if there's none.
     const HitEffect* hit_effect(std::string_view id) const;
+    // A [signature] section's by its Id; nullptr if there's none.
+    const WeaponSignature* signature(std::string_view id) const;
     const std::vector<HitEffect>& hit_effects() const { return hit_effects_; }
     const std::vector<SpeciesArmorLook>& species_looks() const { return species_looks_; }
     // A species' own piece for a slot and an armor class; nullptr if it has none.
@@ -1086,6 +1103,7 @@ private:
     std::vector<ItemDef> items_;
     std::map<std::string, size_t, std::less<>> index_;
     std::vector<HitEffect> hit_effects_;
+    std::vector<WeaponSignature> signatures_;
     std::vector<ReputationGroup> groups_;
     std::vector<ItemSet> item_sets_;
     std::vector<SpeciesArmorLook> species_looks_;

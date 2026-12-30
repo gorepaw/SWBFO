@@ -129,8 +129,9 @@ struct CombatState {
 };
 
 // The most triggered perks a loadout carries (docs/PERKS.md: a character
-// knows ten at most), each with a timer in the character's state.
-inline constexpr int max_perk_timers = 10;
+// knows ten at most, and its weapons' signatures, one each), each with a
+// timer in the character's state.
+inline constexpr int max_perk_timers = 13;
 
 // Everything about a character that its own inputs decide, so the client
 // can predict all of it.
@@ -171,6 +172,7 @@ struct MoveState {
     // in Loadout::triggered); and how long it's been crouched without moving.
     std::array<float, max_perk_timers> perk_time{};
     float still = 0;
+    float planted = 0;  // how long it's stood still, crouched or not (a signature's)
 
     // A dodge roll under way: on foot only. Riding, `roll` is the vehicle's
     // bank (a flyer leans into its turns, positive turning right): read as a

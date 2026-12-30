@@ -55,6 +55,7 @@ bool perk_active(const Loadout& loadout, const MoveState& state, size_t index) {
     case PerkTrigger::crouched_still: return state.crouched && state.still >= p.after;
     case PerkTrigger::paused: return state.combat.idle >= p.after;
     case PerkTrigger::rolling: return state.rolling();
+    case PerkTrigger::planted: return state.planted >= p.after;
     default: return !p.timer_is_cooldown() && state.perk_time[index] > 0;
     }
 }
@@ -114,6 +115,7 @@ void reset_loadout(MoveState& state, const Loadout& loadout, const CharacterStat
     state.jetting = false;
     state.perk_time = {};
     state.still = 0;
+    state.planted = 0;
     state.slide = 0;
     state.rolls = 0;
     state.combat.weapon = uint8_t(preferred_hand_slot(loadout));
@@ -1091,6 +1093,8 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
     }
     state = simulate_move(state, char_input, world, params, dt);
     if (!loadout.triggered.empty()) {
+        const bool planted = state.grounded && !state.rolling() && std::hypot(state.velocity.x, state.velocity.z) < 0.25;
+        state.planted = planted ? std::min(60.0f, state.planted + float(dt)) : 0.0f;
         const bool still = state.crouched && state.grounded && std::hypot(state.velocity.x, state.velocity.z) < 0.25;
         state.still = still ? std::min(60.0f, state.still + float(dt)) : 0.0f;
         if (!was_rolling && state.rolling()) {
@@ -1274,6 +1278,12 @@ double hit_damage(const WeaponDef& weapon, double base, bool headshot, double ro
         amount *= weapon.crit_multiplier;
     }
     return amount;
+}
+
+void spend_pierce(WeaponDef& weapon) {
+    weapon.damage *= weapon.pierced_damage;
+    if (weapon.damage_final > 0) weapon.damage_final *= weapon.pierced_damage;
+    weapon.pierced_damage = 1;
 }
 
 bool hit_effect_lands(const WeaponDef& weapon, double roll) {

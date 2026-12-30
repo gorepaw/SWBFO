@@ -291,6 +291,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
     out.put(uint8_t(timers));
     for (size_t i = 0; i < timers; ++i) out.put(state.perk_time[i]);
     out.put(state.still);
+    out.put(state.planted);
     // A burst's shots left, the tactical button held, and whether a charge is
     // building (its fraction follows only then).
     out.put(uint8_t((std::min<int>(c.burst, 63) << 2) | (uint8_t(c.tactical_held) << 1) | uint8_t(c.charge > 0)));
@@ -423,6 +424,7 @@ MoveState get_state(ByteReader& in) {
     if (timers > state.perk_time.size()) throw PacketError("too many perk timers");
     for (size_t i = 0; i < timers; ++i) state.perk_time[i] = in.get<float>();
     state.still = in.get<float>();
+    state.planted = in.get<float>();
     {
         const uint8_t packed = in.get<uint8_t>();
         c.burst = uint8_t(packed >> 2);
@@ -729,7 +731,8 @@ void put_triggered(ByteWriter& out, const std::vector<TriggeredPerk>& perks) {
         }
         out.put(p.slots);
         out.put(uint8_t(uint8_t(p.reload) | (uint8_t(p.recharge) << 1) | (uint8_t(p.crit) << 2) |
-                        (uint8_t(p.one_hit) << 3) | (uint8_t(p.once_per_life) << 4) | (uint8_t(p.aimed) << 5)));
+                        (uint8_t(p.one_hit) << 3) | (uint8_t(p.once_per_life) << 4) | (uint8_t(p.aimed) << 5) |
+                        (uint8_t(p.signature) << 6)));
         put_modifiers(out, p.stats);
         put_modifiers(out, p.target);
         out.put(uint8_t(std::min<size_t>(p.weapons.size(), 16)));
@@ -749,7 +752,7 @@ std::vector<TriggeredPerk> get_triggered(ByteReader& in) {
         p.id = in.get_string();
         p.name = in.get_string();
         const uint8_t trigger = in.get<uint8_t>();
-        if (trigger > uint8_t(PerkTrigger::hit_by)) throw PacketError("bad perk trigger");
+        if (trigger > uint8_t(last_perk_trigger)) throw PacketError("bad perk trigger");
         p.trigger = PerkTrigger(trigger);
         for (double* v : {&p.after, &p.below, &p.within, &p.chain, &p.chance, &p.duration, &p.cooldown, &p.stamina,
                           &p.shield, &p.cool, &p.cloak, &p.mark, &p.target_duration, &p.damage_taken, &p.resist}) {
@@ -763,6 +766,7 @@ std::vector<TriggeredPerk> get_triggered(ByteReader& in) {
         p.one_hit = (flags & 8) != 0;
         p.once_per_life = (flags & 16) != 0;
         p.aimed = (flags & 32) != 0;
+        p.signature = (flags & 64) != 0;
         p.stats = get_modifiers(in);
         p.target = get_modifiers(in);
         const size_t w = in.get<uint8_t>();

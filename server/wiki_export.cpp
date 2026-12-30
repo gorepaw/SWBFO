@@ -225,7 +225,8 @@ int main(int argc, char** argv) {
         const int pellets = std::max(1, w.shots_per_salvo);
         const double crit = 1.0 + w.crit_chance * (w.crit_multiplier - 1.0);
         const double hit = w.damage * pellets + w.explosion_damage;  // a shot's damage, every pellet landing
-        const double delay = std::max(0.01, w.shot_delay);
+        // (A burst gun's shots come its SalvoDelay apart, then its ShotDelay.)
+        const double delay = std::max(0.01, swbfo::core::full_rate_shot_time(w));
         double burst = hit * crit / delay;
         double rate = 1.0 / delay;
         // Sustained: firing until the clip runs dry (and reloading) or the gun overheats (and cools).

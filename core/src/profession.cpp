@@ -151,6 +151,87 @@ std::string_view perk_pool_name(PerkPool pool) {
     return pool == PerkPool::combat ? "combat" : "noncombat";
 }
 
+ProfessionPerk parse_perk_changes(const Ini::Section& s, const std::string& where) {
+    ProfessionPerk changes;
+    read_perk(s, "", changes, where);
+    return changes;
+}
+
+TriggeredPerk parse_triggered_perk(const Ini::Section& s, const std::string& id, const std::string& name,
+                                   const ProfessionPerk& changes, const std::string& at) {
+    const std::string trigger_name = s.get("Trigger").value_or("");
+    const auto trigger = perk_trigger_from_name(trigger_name);
+    if (!trigger) {
+        throw std::runtime_error(at + ": perk " + id + ": unknown Trigger " + trigger_name);
+    }
+    TriggeredPerk t;
+    t.id = id;
+    t.name = name;
+    t.trigger = *trigger;
+    t.after = s.number("After", 0);
+    t.below = s.number("Below", 0);
+    t.within = s.number("Within", 0);
+    t.chain = s.number("Chain", 0);
+    t.chance = std::clamp(s.number("Chance", 1), 0.0, 1.0);
+    t.aimed = truthy(s.get("Aimed").value_or("false"));
+    t.mark = s.number("Mark", 0);
+    t.duration = s.number("Duration", 0);
+    t.cooldown = s.number("Cooldown", 0);
+    t.stamina = s.number("Stamina", 0);
+    t.shield = s.number("Shield", 0);
+    t.cool = s.number("Cool", 0);
+    t.reload = truthy(s.get("Reload").value_or("false"));
+    t.recharge = truthy(s.get("Recharge").value_or("false"));
+    t.cloak = s.number("Cloak", 0);
+    t.crit = truthy(s.get("Crit").value_or("false"));
+    t.target_duration = s.number("TargetDuration", 0);
+    t.damage_taken = s.number("DamageTaken", 1);
+    t.resist = s.number("Resist", 0);
+    t.one_hit = truthy(s.get("OneHit").value_or("false"));
+    t.once_per_life = truthy(s.get("OncePerLife").value_or("false"));
+    t.headshot = truthy(s.get("Headshot").value_or("false"));
+    t.hits = std::max(0, int(s.number("Hits", 0)));
+    t.damage = s.number("Damage", 1);
+    t.fuel = s.number("Fuel", 0);
+    t.ally_radius = s.number("AllyRadius", 0);
+    t.ally_duration = s.number("AllyDuration", 0);
+    for (const auto& [key, value] : s.values) {
+        if (same(key, "TargetModifier")) t.target.push_back(parse_stat_modifier(value, at));
+        if (same(key, "AllyModifier")) t.ally.push_back(parse_stat_modifier(value, at));
+    }
+    if (t.duration > 0 && t.cooldown > 0) {
+        throw std::runtime_error(at + ": perk " + id + ": a Duration or a Cooldown, not both");
+    }
+    // Stances hold while they last; anything else needs a time
+    // for its modifiers to last.
+    const bool lasting = !changes.empty() || t.damage_taken != 1 || t.resist != 0;
+    if (lasting && !is_stance(t.trigger) && t.trigger != PerkTrigger::unhit &&
+        t.trigger != PerkTrigger::low_health && t.duration <= 0) {
+        throw std::runtime_error(at + ": perk " + id + " needs a Duration for what it changes");
+    }
+    if (!lasting && t.stamina == 0 && t.shield == 0 && t.cool == 0 && !t.reload && !t.recharge &&
+        t.cloak == 0 && t.mark == 0 && !t.crit && t.target.empty() &&
+        t.damage == 1 && t.fuel == 0 && t.ally.empty()) {
+        throw std::runtime_error(at + ": perk " + id + "'s Trigger does nothing");
+    }
+    if ((t.aimed || t.mark > 0) && t.trigger != PerkTrigger::hit) {
+        throw std::runtime_error(at + ": perk " + id + ": Aimed and Mark are a hit's");
+    }
+    if ((t.headshot || t.hits > 0) && t.trigger != PerkTrigger::hit) {
+        throw std::runtime_error(at + ": perk " + id + ": Headshot and Hits are a hit's");
+    }
+    if ((t.damage != 1) != (t.trigger == PerkTrigger::opening)) {
+        throw std::runtime_error(at + ": perk " + id + ": Damage is an opening's, and an opening needs it");
+    }
+    if (!t.ally.empty() && (t.ally_radius <= 0 || t.ally_duration <= 0)) {
+        throw std::runtime_error(at + ": perk " + id + "'s AllyModifier needs an AllyRadius and an AllyDuration");
+    }
+    if (!t.target.empty() && t.target_duration <= 0) {
+        throw std::runtime_error(at + ": perk " + id + "'s TargetModifier needs a TargetDuration");
+    }
+    return t;
+}
+
 void ProfessionBook::load(const std::filesystem::path& path) {
     parse(Ini::load(path), path.string());
 }
@@ -281,63 +362,11 @@ void ProfessionBook::parse(const Ini& ini, const std::string& where) {
                 }
             }
             read_perk(s, "", perk.perk, at);
-            if (const auto name = s.get("Trigger")) {
-                const auto trigger = perk_trigger_from_name(*name);
-                if (!trigger) {
-                    throw std::runtime_error(at + ": perk " + perk.id + ": unknown Trigger " + *name);
-                }
+            if (s.get("Trigger")) {
                 if (!perk.needs.empty()) {
                     throw std::runtime_error(at + ": perk " + perk.id + " has a Trigger and Needs");
                 }
-                TriggeredPerk t;
-                t.id = perk.id;
-                t.name = perk.name;
-                t.trigger = *trigger;
-                t.after = s.number("After", 0);
-                t.below = s.number("Below", 0);
-                t.within = s.number("Within", 0);
-                t.chain = s.number("Chain", 0);
-                t.chance = std::clamp(s.number("Chance", 1), 0.0, 1.0);
-                t.aimed = truthy(s.get("Aimed").value_or("false"));
-                t.mark = s.number("Mark", 0);
-                t.duration = s.number("Duration", 0);
-                t.cooldown = s.number("Cooldown", 0);
-                t.stamina = s.number("Stamina", 0);
-                t.shield = s.number("Shield", 0);
-                t.cool = s.number("Cool", 0);
-                t.reload = truthy(s.get("Reload").value_or("false"));
-                t.recharge = truthy(s.get("Recharge").value_or("false"));
-                t.cloak = s.number("Cloak", 0);
-                t.crit = truthy(s.get("Crit").value_or("false"));
-                t.target_duration = s.number("TargetDuration", 0);
-                t.damage_taken = s.number("DamageTaken", 1);
-                t.resist = s.number("Resist", 0);
-                t.one_hit = truthy(s.get("OneHit").value_or("false"));
-                t.once_per_life = truthy(s.get("OncePerLife").value_or("false"));
-                for (const auto& [key, value] : s.values) {
-                    if (same(key, "TargetModifier")) t.target.push_back(parse_stat_modifier(value, at));
-                }
-                if (t.duration > 0 && t.cooldown > 0) {
-                    throw std::runtime_error(at + ": perk " + perk.id + ": a Duration or a Cooldown, not both");
-                }
-                // Stances hold while they last; anything else needs a time
-                // for its modifiers to last.
-                const bool lasting = !perk.perk.empty() || t.damage_taken != 1 || t.resist != 0;
-                if (lasting && !is_stance(t.trigger) && t.trigger != PerkTrigger::unhit &&
-                    t.trigger != PerkTrigger::low_health && t.duration <= 0) {
-                    throw std::runtime_error(at + ": perk " + perk.id + " needs a Duration for what it changes");
-                }
-                if (!lasting && t.stamina == 0 && t.shield == 0 && t.cool == 0 && !t.reload && !t.recharge &&
-                    t.cloak == 0 && t.mark == 0 && !t.crit && t.target.empty()) {
-                    throw std::runtime_error(at + ": perk " + perk.id + "'s Trigger does nothing");
-                }
-                if ((t.aimed || t.mark > 0) && t.trigger != PerkTrigger::hit) {
-                    throw std::runtime_error(at + ": perk " + perk.id + ": Aimed and Mark are a hit's");
-                }
-                if (!t.target.empty() && t.target_duration <= 0) {
-                    throw std::runtime_error(at + ": perk " + perk.id + "'s TargetModifier needs a TargetDuration");
-                }
-                perk.trigger = std::move(t);
+                perk.trigger = parse_triggered_perk(s, perk.id, perk.name, perk.perk, at);
             }
             def.perks.push_back(std::move(perk));
         } else {
@@ -730,7 +759,8 @@ ProfessionPerk profession_perks(const ProfessionDef& def, const ProfessionProgre
 void apply_profession_perks(Loadout& loadout, const ProfessionBook& book, std::span<const ProfessionProgress> progress) {
     Gear perks{"specializations", "specialization", {}};
     const std::string armor = loadout.armor_class.empty() ? "none" : loadout.armor_class;
-    loadout.triggered.clear();
+    // (Its weapons' signatures stay: they're the weapons' own, not trained.)
+    std::erase_if(loadout.triggered, [](const TriggeredPerk& p) { return !p.signature; });
     for (const ProfessionProgress& mine : progress) {
         const ProfessionDef* def = book.find(mine.id);
         if (def == nullptr || !def->available) {

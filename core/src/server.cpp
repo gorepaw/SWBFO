@@ -4186,6 +4186,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     std::vector<Vec3> directions = shot.directions;
     assist_shot(shooter, shot, weapon, view_tick, directions);
     uint8_t muzzle = shot.muzzle;  // (each pellet the next fire point: bug report 265)
+    const bool drawn = !driving && !ghost && take_draw(shooter, shot.weapon);  // (Quick Draw)
     for (const Vec3& direction : directions) {
         Bolt bolt;
         bolt.id = next_bolt_++;
@@ -4234,6 +4235,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         bolt.ricochets = weapon.projectile == Projectile::bolt ? weapon.ricochets : 0;
         bolt.pierces = weapon.projectile == Projectile::bolt ? weapon.pierces : 0;
         bolt.aimed = shot.aimed;
+        bolt.crit = drawn;
         bolt.fresh = weapon.beam_time > 0;
         bolts_.push_back(bolt);
     }
@@ -4807,6 +4809,7 @@ void GameServer::advance_bolts() {
             const Vec3 offset = at - hit_vehicle_at;
             const bool shielded = hit_vehicle->shield > 0;
             award_vehicle_hit(bolt.owner, *hit_vehicle, def);
+            if (!bolt.from_vehicle) perk_vehicle_hit(bolt.owner, bolt.weapon, *hit_vehicle);
             damage_vehicle(*hit_vehicle, bolt_damage(def, def.bolt_life - bolt.life) * def.vehicle_factor, bolt.owner,
                            blasts, def.explosion_damage > 0);
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
@@ -4892,7 +4895,8 @@ void GameServer::advance_bolts() {
             const double share = victim->stats.max_health > 0 ? victim->health / victim->stats.max_health : 1;
             damage(*victim,
                    perk_shot_damage(shooter, bolt.weapon, def, bolt_damage(def, flown), headshot, share,
-                                    from_behind(bolt.velocity, victim->state.yaw)),
+                                    from_behind(bolt.velocity, victim->state.yaw), bolt.crit) *
+                       (bolt.from_vehicle ? 1.0 : opening_factor(shooter, bolt.weapon, victim->entity)),
                    def.damage_type, bolt.owner, 0.0, def.shield_factor, def.armor_factor);
             give_hit_effect(def, bolt.owner, *victim);
             bolt_special_hit(bolt, victim->entity, at);  // (an NPC special it carries)
@@ -4908,6 +4912,7 @@ void GameServer::advance_bolts() {
                 impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true});
                 if (bolt.pierces > 0) {  // on through the body (a perk's: Piercing Round)
                     --bolt.pierces;
+                    spend_pierce(bolt.def);
                     bolt.passed = victim->entity;
                     bolt.position = at;
                     return bolt.life <= 0;
@@ -4924,7 +4929,8 @@ void GameServer::advance_bolts() {
             const bool was_alive = hit_npc->life == Life::alive;
             damage_npc(*hit_npc,
                        perk_shot_damage(shooter, bolt.weapon, def, bolt_damage(def, flown), headshot, share,
-                                        from_behind(bolt.velocity, hit_npc->state.yaw)),
+                                        from_behind(bolt.velocity, hit_npc->state.yaw), bolt.crit) *
+                           (bolt.from_vehicle ? 1.0 : opening_factor(shooter, bolt.weapon, hit_npc->entity)),
                        def.damage_type, bolt.owner);
             give_hit_effect(def, bolt.owner, *hit_npc);
             bolt_special_hit(bolt, hit_npc->entity, at);
@@ -4940,6 +4946,7 @@ void GameServer::advance_bolts() {
                 impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true});
                 if (bolt.pierces > 0) {  // on through the body (Piercing Round)
                     --bolt.pierces;
+                    spend_pierce(bolt.def);
                     bolt.passed = hit_npc->entity;
                     bolt.position = at;
                     return bolt.life <= 0;
@@ -5515,7 +5522,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
         return;
     }
     if (perks) {
-        amount = perk_incoming(victim, amount, type);
+        amount = perk_incoming(victim, amount, type, attacker);
     }
     victim.last_hurt_at = perk_clock();
     specialist_hit(attacker, victim.entity);  // (Bloodhound, Spotter)

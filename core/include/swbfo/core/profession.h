@@ -312,6 +312,12 @@ int64_t perk_cost(int level);
 // handling to the weapons each profession covers. An armor profession's only
 // while the loadout's armor is its class.
 void apply_profession_perks(Loadout& loadout, const ProfessionBook& book, std::span<const ProfessionProgress> progress);
+// A section's "Modifier" and "Weapon" lines, and its Trigger with what goes
+// with it (docs/PERKS.md, Triggers): a trainer perk's, or a weapon's signature
+// (docs/WEAPONS.md, Signatures). `at` says where it is, for errors.
+ProfessionPerk parse_perk_changes(const Ini::Section& s, const std::string& at);
+TriggeredPerk parse_triggered_perk(const Ini::Section& s, const std::string& id, const std::string& name,
+                                   const ProfessionPerk& changes, const std::string& at);
 
 // What an armor's pieces make it: the class most of them are, the heavier on
 // a tie; "none" without armor.

@@ -1123,6 +1123,19 @@ const std::array knobs{
          [](WeaponDef& w, double v) { w.swap_time *= std::max(0.0, v); }},
     Knob{"AimSpeedMult", "Aim speed", &ItemDef::aim_speed_mult, Combine::multiply, 1, 0.05, true,
          [](WeaponDef& w, double v) { w.aim_speed *= std::max(0.1, v); }},
+    // Signatures' (docs/WEAPONS.md): a bolt that goes on through bodies, and
+    // a rocket its firer steers, at one speed all the way, homing on nothing.
+    Knob{"Pierces", "Pierced bodies", &ItemDef::pierces, Combine::add, 0, 0, true,
+         [](WeaponDef& w, double v) { w.pierces = std::clamp(w.pierces + int(std::lround(v)), 0, 8); }},
+    Knob{"PiercedDamage", "Damage past the first body", &ItemDef::pierced_damage, Combine::multiply, 1, 0, true,
+         [](WeaponDef& w, double v) { w.pierced_damage *= std::clamp(v, 0.0, 1.0); }},
+    Knob{"Guided", "Steered rocket (m/s)", &ItemDef::guided, Combine::set, 0, 0, true,
+         [](WeaponDef& w, double v) {
+             if (w.projectile != Projectile::missile) return;
+             w.guided = true;
+             w.bolt_speed = std::max(10.0, v);
+             w.bolt_acceleration = 0;
+         }},
 };
 
 } // namespace
@@ -1136,6 +1149,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
     index_.clear();
     bf2_bases_.clear();
     hit_effects_.clear();
+    signatures_.clear();
     species_looks_.clear();
     dyes_.clear();
     dye_palettes_.clear();
@@ -1278,6 +1292,26 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             }
             look.species = *species;
             species_looks_.push_back(std::move(look));
+            continue;
+        }
+        if (s.name == "signature") {
+            WeaponSignature sig;
+            sig.id = s.get("Id").value_or("");
+            if (sig.id.empty() || signature(sig.id) != nullptr) {
+                throw std::runtime_error(where + ": a [signature] needs an Id of its own (" + sig.id + ")");
+            }
+            sig.name = s.get("Name").value_or(sig.id);
+            sig.description = s.get("Description").value_or("");
+            if (s.get("Trigger")) {
+                const std::string at = where + " ([signature] " + sig.id + ")";
+                const ProfessionPerk changes = parse_perk_changes(s, at);
+                TriggeredPerk t = parse_triggered_perk(s, "sig_" + sig.id, sig.name, changes, at);
+                t.stats = changes.stats;
+                t.weapons = changes.weapons;
+                t.signature = true;
+                sig.perk = std::move(t);
+            }
+            signatures_.push_back(std::move(sig));
             continue;
         }
         if (s.name == "hit_effect") {
@@ -1509,6 +1543,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                                      "drone, dispenser, repair, cloak, jetpack, hero_jetpack or dark_jumppack");
         }
         def.hit_effect = s.get("OnHit").value_or("");
+        def.signature = s.get("Signature").value_or("");
+        if (!def.signature.empty() && def.kind != ItemKind::weapon) {
+            throw std::runtime_error(where + " (" + def.id + "): only a weapon has a Signature");
+        }
         if (const auto sp = s.get("Species")) {
             std::stringstream names(*sp);
             std::string name;
@@ -1982,6 +2020,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
     for (const ItemDef& def : items_) {
         if (!def.hit_effect.empty() && hit_effect(def.hit_effect) == nullptr) {
             throw std::runtime_error(where + ": " + def.id + " has OnHit = " + def.hit_effect + ", no [hit_effect] of that Id");
+        }
+        if (!def.signature.empty() && signature(def.signature) == nullptr) {
+            throw std::runtime_error(where + ": " + def.id + " has Signature = " + def.signature +
+                                     ", no [signature] of that Id");
         }
         for (const auto& [token, count] : def.cost_tokens) {
             const ItemDef* t = find(token);
@@ -2552,6 +2594,13 @@ const HitEffect* ItemCatalog::hit_effect(std::string_view id) const {
     return nullptr;
 }
 
+const WeaponSignature* ItemCatalog::signature(std::string_view id) const {
+    for (const WeaponSignature& s : signatures_) {
+        if (s.id == id) return &s;
+    }
+    return nullptr;
+}
+
 const ItemDef* ItemCatalog::find(std::string_view id) const {
     const auto it = index_.find(id);
     return it == index_.end() ? nullptr : &items_[it->second];
@@ -2784,6 +2833,12 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                     if (!ammo->bolt_color_name.empty()) item.bolt_color_name = ammo->bolt_color_name;
                     if (!ammo->hit_effect.empty()) item.hit_effect = ammo->hit_effect;
                     w = resolve_weapon(item, inst->grade, inst->mark);
+                }
+                // Its signature, for its slot alone (docs/WEAPONS.md, Signatures).
+                if (const WeaponSignature* sig = def->signature.empty() ? nullptr : signature(def->signature);
+                    sig != nullptr && sig->perk) {
+                    out.triggered.push_back(*sig->perk);
+                    out.triggered.back().slots = uint8_t(1u << s);
                 }
                 out.weapons[s] = std::move(w);
             }

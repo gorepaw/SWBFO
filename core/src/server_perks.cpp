@@ -25,6 +25,15 @@ bool for_slot(const TriggeredPerk& p, int slot) {
     return slot >= 0 && slot < weapon_slots && (p.slots == 0 || (p.slots & (1u << slot)) != 0);
 }
 
+// Hits this close together are one burst's (the elite rifles' three, 0.08 s
+// apart; Han's two, 0.1): under any burst gun's wait for its next.
+constexpr double burst_window = 0.3;
+
+bool has_opening(const Loadout& lo) {
+    return std::any_of(lo.triggered.begin(), lo.triggered.end(),
+                       [](const TriggeredPerk& p) { return p.trigger == PerkTrigger::opening; });
+}
+
 double multiply_of(std::span<const StatModifier> mods, Stat stat) {
     double m = 1;
     for (const StatModifier& mod : mods) {
@@ -80,6 +89,34 @@ void GameServer::perk_act(Client& client, const TriggeredPerk& p, int slot) {
     if (p.reload) {
         reload_now(state, lo, weapon);
     }
+    if (p.fuel > 0) {  // its jetpack's tank: the tactical's heat, spent (step_jetpack)
+        const WeaponDef* jet = weapon_in_slot(lo, secondary_slot);
+        if (jet != nullptr && jet->projectile == Projectile::jet) {
+            WeaponState& tank = state.combat.weapons[size_t(secondary_slot)];
+            tank.heat = float(std::max(0.0, tank.heat - p.fuel));
+            tank.overheated = 1.0 - tank.heat < jet->jet_fuel_min;
+        }
+    }
+    if (!p.ally.empty()) {  // its user, and its side near it (out of a match: its user's group)
+        const auto group = !conquest_ && groups_ ? groups_->group_of(client.name) : std::nullopt;
+        const auto grouped = [&](const std::string& name) {
+            return group && std::find(group->members.begin(), group->members.end(), name) != group->members.end();
+        };
+        for (Client& ally : clients_) {
+            if (ally.life != Life::alive || ally.spectating) continue;
+            if (&ally != &client) {
+                if ((ally.state.position - state.position).length() > p.ally_radius) continue;
+                if (conquest_ ? !allied(ally.team, client.team) : !grouped(ally.name)) continue;
+            }
+            TimedEffect e;
+            e.id = "perk:" + p.id;
+            e.name = p.name;
+            e.source = client.entity;
+            e.remaining = e.duration = p.ally_duration;
+            e.modifiers = p.ally;
+            give_effect(ally, std::move(e));
+        }
+    }
     if (p.recharge) {
         client.shield_recharge_timer = 0;
     }
@@ -112,17 +149,82 @@ double GameServer::perk_shot_damage(const Client* shooter, int slot, const Weapo
     return hit_damage(weapon, base, headshot, roll) * flank;
 }
 
+bool GameServer::take_draw(Client& shooter, int slot) {
+    if (!shooter.perks.drawn || shooter.state.vehicle >= 0) return false;
+    shooter.perks.drawn = false;
+    const Loadout& lo = loadout_of(shooter);
+    for (size_t i = 0; i < lo.triggered.size(); ++i) {
+        const TriggeredPerk& p = lo.triggered[i];
+        if (p.trigger != PerkTrigger::draw || !p.crit || !for_slot(p, slot)) continue;
+        if (!start_perk(lo, shooter.state, i)) continue;  // (cooling down)
+        perk_fired(shooter, i);
+        return true;
+    }
+    return false;
+}
+
+double GameServer::opening_factor(Client* shooter, int slot, uint32_t target) {
+    if (shooter == nullptr || shooter->life != Life::alive || shooter->state.vehicle >= 0) return 1;
+    const Loadout& lo = loadout_of(*shooter);
+    for (size_t i = 0; i < lo.triggered.size(); ++i) {
+        const TriggeredPerk& p = lo.triggered[i];
+        if (p.trigger != PerkTrigger::opening || !for_slot(p, slot)) continue;
+        const double now = perk_clock();
+        PerkState::Opening& o = shooter->perks.openings[target];
+        if (now - o.hurt < p.after) return 1;  // (they've hurt it: they shot first)
+        const bool opens = now - o.last >= p.after;
+        if (opens) {
+            o.first = now;
+            perk_fired(*shooter, i);
+        }
+        return opens || now - o.first <= burst_window ? p.damage : 1.0;  // (all of its burst)
+    }
+    return 1;
+}
+
+void GameServer::perk_vehicle_hit(uint32_t shooter, int slot, const Vehicle& vehicle) {
+    Client* by = find(shooter);
+    Client* driver = vehicle.driver != 0 ? find(vehicle.driver) : nullptr;
+    if (by == nullptr || driver == nullptr || by->life != Life::alive || by->state.vehicle >= 0 || by == driver ||
+        by->spectating || vehicle.dead_for >= 0) {
+        return;
+    }
+    if (allied(by->team, driver->team) && !config_.friendly_fire) return;
+    if (!conquest_ && !config_.pvp_enabled && !pvp_allowed(shooter, driver->entity)) return;
+    // (Ground vehicles alone: a flyer slowed in the air falls out of the fight.)
+    const auto classes = vehicle_classes();
+    if (size_t(vehicle.cls) >= classes.size() || classes[size_t(vehicle.cls)].kind == VehicleKind::flyer) return;
+    const Loadout& lo = loadout_of(*by);
+    for (size_t i = 0; i < lo.triggered.size(); ++i) {
+        const TriggeredPerk& p = lo.triggered[i];
+        if (p.trigger != PerkTrigger::vehicle_hit || !for_slot(p, slot) || p.target.empty()) continue;
+        if (!start_perk(lo, by->state, i)) continue;
+        perk_fired(*by, i);
+        TimedEffect e;
+        e.id = "perk:" + p.id;
+        e.name = p.name;
+        e.source = shooter;
+        e.remaining = e.duration = p.target_duration;
+        e.modifiers = p.target;
+        e.flags = effect_flag::debuff;
+        give_effect(*driver, std::move(e));
+    }
+}
+
 void GameServer::perk_hit(Client& shooter, int slot, const PerkTarget& target) {
     if (shooter.life != Life::alive || shooter.state.vehicle >= 0 || target.entity == shooter.entity) return;
     const Loadout& lo = loadout_of(shooter);
     const double now = perk_clock();
     PerkState& mine = shooter.perks;
     const bool same_target = target.entity == mine.last_target;
+    mine.streak = same_target && now - mine.last_hit <= burst_window ? mine.streak + 1 : 1;
     for (size_t i = 0; i < lo.triggered.size(); ++i) {
         const TriggeredPerk& p = lo.triggered[i];
         if (p.trigger != PerkTrigger::hit || !for_slot(p, slot)) continue;
         if (p.within > 0 && target.distance > p.within) continue;
         if (p.aimed && !target.aimed) continue;  // Spotter: from a shot aimed down the sights
+        if (p.headshot && !target.headshot) continue;         // Rallying Shot
+        if (p.hits > 0 && mine.streak % p.hits != 0) continue;  // Focused Burst: its whole burst landed
         // Chain: only a hit on the same target soon after the last (Rhythm).
         if (p.chain > 0 && !(same_target && now - mine.last_hit <= p.chain)) continue;
         if (p.chance < 1 && random_unit() >= p.chance) continue;  // Stun Rounds
@@ -164,6 +266,7 @@ void GameServer::perk_hit(Client& shooter, int slot, const PerkTarget& target) {
     }
     mine.last_target = target.entity;
     mine.last_hit = now;
+    if (has_opening(lo)) mine.openings[target.entity].last = now;
     if (target.killed) perk_kill(shooter, slot, target.headshot);
 }
 
@@ -188,7 +291,7 @@ void GameServer::perk_kill(Client& killer, int slot, bool headshot) {
     killer.perks.last_kill = now;
 }
 
-double GameServer::perk_incoming(Client& victim, double amount, DamageType type) {
+double GameServer::perk_incoming(Client& victim, double amount, DamageType type, uint32_t attacker) {
     const Loadout& lo = loadout_of(victim);
     if (lo.triggered.empty()) return amount;
     // Taken less while active (Evasion, Ablative, Second Chance); a one-hit
@@ -202,6 +305,7 @@ double GameServer::perk_incoming(Client& victim, double amount, DamageType type)
     }
     // A hit: unhurt no longer; a hit of a type (Adaptive Plating).
     victim.perks.last_hurt = perk_clock();
+    if (attacker != 0 && has_opening(lo)) victim.perks.openings[attacker].hurt = perk_clock();
     for (size_t i = 0; i < lo.triggered.size(); ++i) {
         const TriggeredPerk& p = lo.triggered[i];
         if (p.trigger == PerkTrigger::unhit) {
@@ -246,6 +350,19 @@ void GameServer::update_perks(Client& client) {
     const Loadout& lo = loadout_of(client);
     if (lo.triggered.empty()) return;
     const double now = perk_clock();
+    // The weapon in hand changed: drawn, for its first shot. (The one it
+    // spawns with isn't.)
+    if (const int held = client.state.vehicle < 0 ? int(client.state.combat.weapon) : client.perks.held;
+        held != client.perks.held) {
+        client.perks.drawn = client.perks.held >= 0;
+        client.perks.held = held;
+    }
+    // Everyone it hasn't fought in a while forgotten.
+    if (client.perks.openings.size() > 64) {
+        std::erase_if(client.perks.openings, [&](const auto& o) {
+            return now - std::max(o.second.last, o.second.hurt) > 60;
+        });
+    }
     const double share = client.stats.max_health > 0 ? client.health / client.stats.max_health : 1;
     for (size_t i = 0; i < lo.triggered.size(); ++i) {
         const TriggeredPerk& p = lo.triggered[i];
@@ -262,6 +379,10 @@ void GameServer::perk_life_ended(Client& client) {
     client.perks.last_target = 0;
     client.perks.riposte_until = -1e9;
     client.perks.combo_count = 0;
+    client.perks.held = -1;
+    client.perks.drawn = false;
+    client.perks.streak = 0;
+    client.perks.openings.clear();
 }
 
 void GameServer::stagger(Client& client, double seconds) {

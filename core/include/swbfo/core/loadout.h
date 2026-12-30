@@ -458,6 +458,7 @@ struct WeaponDef {
     bool fire_rolling = false;
     int ricochets = 0;
     int pierces = 0;
+    double pierced_damage = 1;  // a bolt that's gone through a body does this many times its damage (the server's)
     double proximity_fuse = 0;
     // Melee: a block lets `block_leak` of a blow through and costs
     // `block_cost` times the stamina; with `deflect`, it turns aside bolts
@@ -650,7 +651,13 @@ enum class PerkTrigger : uint8_t {
     crouched, crouched_still, paused, rolling,  // stances
     roll, overheat,                             // events the simulation sees
     kill, headshot_kill, hit, target_low_health, shield_broken, unhit, low_health, lethal, hit_by,  // the server's
+    // Weapon signatures' (docs/WEAPONS.md, Signatures): standing still, crouched
+    // or not (a stance), the first shot after it's drawn, a hit on someone who
+    // hasn't hurt you, a direct hit on an enemy vehicle.
+    planted,
+    draw, opening, vehicle_hit,
 };
+inline constexpr PerkTrigger last_perk_trigger = PerkTrigger::vehicle_hit;
 std::optional<PerkTrigger> perk_trigger_from_name(std::string_view name);
 std::string_view perk_trigger_name(PerkTrigger trigger);
 bool is_stance(PerkTrigger trigger);
@@ -689,6 +696,17 @@ struct TriggeredPerk {
     double resist = 0;
     bool one_hit = false;
     bool once_per_life = false;
+    // A weapon's signature (docs/WEAPONS.md, Signatures), its weapon's own and
+    // not a trainer's: build_loadout adds it, apply_profession_perks keeps it.
+    bool signature = false;
+    // The rest are the server's alone (not sent to clients).
+    bool headshot = false;    // a hit: only in the head
+    int hits = 0;             // a hit: only the last of this many in one burst on one target
+    double damage = 1;        // opening: the hit's damage times this
+    double fuel = 0;          // a share of a jetpack's tank refilled
+    double ally_radius = 0;   // m: its user and allies this near get `ally`...
+    std::vector<StatModifier> ally;
+    double ally_duration = 0;  // ...for this long
 
     // Whether its timer counts a cooldown rather than an active spell.
     bool timer_is_cooldown() const { return duration <= 0 && cooldown > 0; }

@@ -1147,10 +1147,11 @@ int main(int argc, char** argv) {
                 // The four sides' standard issue (rifle, pistol, sniper rifle,
                 // shotgun, launcher, thermal detonator) is the center the
                 // Galaxies weapons are budgeted around: each within the same
-                // tolerance of its archetype's Battlefront weapon.
+                // tolerance of its archetype's Battlefront weapon. (A weapon
+                // with a signature on one's numbers isn't: signature_test.)
                 static const std::regex standard_issue(
                     "(rep|cis|imp|all)_weap_inf_(rifle|pistol|sniper_rifle|shotgun|rocket_launcher|thermaldetonator)");
-                if (std::regex_match(def.bf2_base, standard_issue)) {
+                if (def.signature.empty() && std::regex_match(def.bf2_base, standard_issue)) {
                     ItemDef plain;
                     plain.id = "plain";
                     plain.kind = ItemKind::weapon;

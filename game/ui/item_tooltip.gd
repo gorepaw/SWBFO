@@ -515,7 +515,7 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 
 	if kind == "weapon" and not stats.is_empty():
 		var dmg := float(stats.get("damage", 0.0))
-		var delay := maxf(0.01, float(stats.get("shot_delay", 0.2)))
+		var delay := _shot_time(stats, 0.2)
 		var rof := 1.0 / delay
 		var dtype := str(stats.get("damage_type", "laser")).capitalize()
 		if str(stats.get("projectile", "")) == "heal":
@@ -552,7 +552,7 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 					true, has_eq))
 		elif str(stats.get("projectile", "")) == "melee":
 			var eq_dmg := float(eq_stats.get("damage", dmg)) if not eq_stats.is_empty() else dmg
-			var eq_rof := 1.0 / maxf(0.01, float(eq_stats.get("shot_delay", delay))) if not eq_stats.is_empty() else rof
+			var eq_rof := 1.0 / _shot_time(eq_stats, delay) if not eq_stats.is_empty() else rof
 			var reach := float(stats.get("melee_range", 2.6))
 			var eq_reach := float(eq_stats.get("melee_range", reach)) if not eq_stats.is_empty() else reach
 			lines.append(_cmp_line("Damage (%s)" % dtype, dmg, eq_dmg, "%.0f" % dmg, true, not eq_stats.is_empty()))
@@ -571,14 +571,16 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			var exp_dmg := float(stats.get("explosion_damage", 0.0))
 
 			var eq_dmg := float(eq_stats.get("damage", dmg)) if not eq_stats.is_empty() else dmg
-			var eq_rof := 1.0 / maxf(0.01, float(eq_stats.get("shot_delay", delay))) if not eq_stats.is_empty() else rof
+			var eq_rof := 1.0 / _shot_time(eq_stats, delay) if not eq_stats.is_empty() else rof
 			var eq_spread := float(eq_stats.get("yaw_spread", spread)) if not eq_stats.is_empty() else spread
 			var eq_range := float(eq_stats.get("bolt_speed", speed)) * float(eq_stats.get("bolt_life", float(stats.get("bolt_life", 0.0)))) if not eq_stats.is_empty() else range_m
 
 			lines.append(_cmp_line("Damage (%s)" % dtype, dmg, eq_dmg, "%.0f" % dmg + (" x%d" % salvo if salvo > 1 else ""), true, not eq_stats.is_empty()))
 			if exp_dmg > 0:
 				lines.append({"text": "Blast: %.0f dmg (%.1f m)" % [exp_dmg, float(stats.get("explosion_outer", 0.0))], "color": Bf2Screen.TEXT})
-			lines.append(_cmp_line("Fire Rate", rof, eq_rof, "%.1f /s" % rof, true, not eq_stats.is_empty()))
+			var burst := int(stats.get("salvo_count", 1))
+			lines.append(_cmp_line("Fire Rate", rof, eq_rof, "%.1f /s" % rof + (" (bursts of %d)" % burst if burst > 1 else ""),
+					true, not eq_stats.is_empty()))
 			lines.append(_cmp_line("Spread", spread, eq_spread, "%.2f deg" % spread, false, not eq_stats.is_empty()))
 			lines.append(_cmp_line("Range", range_m, eq_range, "%.0f m" % range_m, true, not eq_stats.is_empty()))
 			if clip > 0:
@@ -598,6 +600,8 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 				else:
 					lines.append({"text": "Heat / shot: %d%%" % roundi(heat * 100.0), "color": Bf2Screen.TEXT})
 		lines.append_array(_handling_lines(stats))
+		if def.has("signature"):
+			lines.append(signature_line(def["signature"]))
 
 	var mods: Array = stats.get("modifiers", def.get("modifiers", []))
 	var eq_map := {}
@@ -726,6 +730,17 @@ static func _handling_lines(stats: Dictionary) -> Array:
 	if stats.has("hit_effect"):
 		out.append(effect_line(stats["hit_effect"]))
 	return out
+
+
+# A shot's time to the next, firing non-stop: a burst gun's shots within a
+# burst and between two, averaged (core::full_rate_shot_time).
+static func _shot_time(stats: Dictionary, fallback: float) -> float:
+	return maxf(0.01, float(stats.get("shot_time", stats.get("shot_delay", fallback))))
+
+
+# What a weapon alone does (docs/WEAPONS.md, Signatures).
+static func signature_line(sig: Dictionary) -> Dictionary:
+	return {"text": "%s: %s" % [sig.get("name", ""), sig.get("description", "")], "color": Bf2Screen.ACCENT}
 
 
 static func _cmp_line(label: String, val: float, eq_val: float, val_str: String, higher_better: bool, has_eq: bool) -> Dictionary:

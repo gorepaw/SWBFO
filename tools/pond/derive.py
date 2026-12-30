@@ -71,7 +71,8 @@ LABELS = {
     "AggroRadius": "Aggro range", "LeashRadius": "Leash range", "AttackRange": "Attack range", "FireRange": "Fire range",
     "DropLevel": "Drops from level", "CityRank": "City rank", "DecorLimit": "Decor limit", "FactionPoints": "Faction Points",
     "RequiresAny": "Requires any of", "DoneFrom": "Turn in to", "OutputCount": "Makes", "Enhancements": "Enhancement slots",
-    "ArmorClass": "Armor class", "DamageType": "Damage type", "OnHit": "On hit", "BoltColor": "Bolt color",
+    "ArmorClass": "Armor class", "DamageType": "Damage type", "OnHit": "On hit", "Signature": "Signature id", "SignatureText": "Signature", "Pierces": "Pierced bodies",
+    "PiercedDamage": "Damage past the first ×", "Guided": "Steered (m/s)", "BoltColor": "Bolt color",
     "AmmoClass": "Ammo", "AmmoBatch": "Rounds a batch", "MeleeRange": "Melee range", "ModuleFor": "Module for",
     "MountItem": "Mount item", "BuildLevel": "Build level", "ScoreLimit": "Score limit", "SystemPoints": "System points",
     "ShieldPool": "Shield pool", "MaxPlayers": "Players", "Minutes": "Time limit (min)", "MustLive": "Must survive",
@@ -371,6 +372,13 @@ def derive(records, stats=None):
     items = [r for r in kind("item") if r["i"]]
     item_by_id = {r["i"]: r for r in items}
     item_kind = lambda x: first(x, "Kind") or "weapon"  # noqa: E731
+
+    # ---- signatures: what an award, hero or unit weapon alone does, in words (docs/WEAPONS.md)
+    signatures = {r["i"]: r for r in kind("signature") if r["i"]}
+    for r in items:
+        s = signatures.get(first(r, "Signature") or "")
+        if s:
+            r["x"]["SignatureText"] = "%s: %s" % (first(s, "Name") or s["i"], first(s, "Description") or "")
 
     # ---- crafting: what makes each item (core/src/crafting.cpp parse_schematics)
     def teach(recs):

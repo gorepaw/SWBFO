@@ -355,6 +355,12 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     if (const core::HitEffect* e = d.hit_effect.empty() ? nullptr : catalog.hit_effect(d.hit_effect)) {
         out["hit_effect"] = hit_effect_dict(*e);
     }
+    if (const core::WeaponSignature* s = d.signature.empty() ? nullptr : catalog.signature(d.signature)) {
+        godot::Dictionary sig;
+        sig["name"] = godot::String::utf8(s->name.c_str());
+        sig["description"] = godot::String::utf8(s->description.c_str());
+        out["signature"] = sig;
+    }
 
     godot::Array mods;
     for (const core::StatModifier& m : d.modifiers) {
@@ -1171,6 +1177,8 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
         const core::WeaponDef w = catalog_.resolve_weapon(*def, core::clamp_grade(int(grade)), int(mark));
         out["damage"] = w.damage;
         out["shot_delay"] = w.shot_delay;
+        out["shot_time"] = core::full_rate_shot_time(w);  // (its shots' average time apart: a burst gun's bursts in it)
+        out["salvo_count"] = int64_t(std::max(1, w.salvo_count));
         out["rounds_per_clip"] = int64_t(w.rounds_per_clip);
         out["heat_per_shot"] = w.heat_per_shot;
         out["heat_shots"] = core::heat_shots_from_cold(w);  // (shots from cold to overheating; 0: never)

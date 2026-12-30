@@ -291,5 +291,8 @@ double hit_damage(const WeaponDef& weapon, double base, bool headshot, double ro
 
 // Whether a hit with this weapon leaves its effect (`roll` uniform in [0, 1)).
 bool hit_effect_lands(const WeaponDef& weapon, double roll);
+// A bolt gone through its first body: `weapon` (its own copy) does its
+// pierced_damage from here on, the same to everyone behind.
+void spend_pierce(WeaponDef& weapon);
 
 } // namespace swbfo::core
