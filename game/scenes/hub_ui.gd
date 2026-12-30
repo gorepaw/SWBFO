@@ -1299,10 +1299,16 @@ func toggle_map(client: Object) -> bool:
 # terminals (the radar lists its own).
 # (With `cities`, map_cities': an unregistered city's service points
 # aren't on the planetary map, H8g.)
+# While a city battle's on, the town's people and terminals in its area are
+# gone (in_war_zone; docs/CITY_BATTLES.md: the server hides them, the client
+# the terminal props and the quest givers' chevrons), and so are their
+# places: they aren't on the map or the radar until it's over (admin report
+# 374: "the npcs and terminals that dissapear for the battle remain in the
+# minimap").
 func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too := true, cities: Array = []) -> Array:
 	var out: Array = []
 	var far := func(at: Vector3) -> bool:
-		return reach > 0.0 and Vector2(at.x, at.z).distance_squared_to(near) > reach * reach
+		return (reach > 0.0 and Vector2(at.x, at.z).distance_squared_to(near) > reach * reach) or in_war_zone(at)
 	for v: Dictionary in ClientLists.of(client, &"get_vendors"):
 		if str(v["kind"]) == "travel_offworld" or str(v["kind"]) == "ship_dealer" or far.call(v["position"]):
 			continue  # another planet's starport (Stage 13), out of reach, or a trainer's shop (theirs on the map)
@@ -2444,9 +2450,11 @@ func _radar_markers_near(client: Object, own: Vector2) -> Array:
 		out.append({"position": Vector2(at.x, at.z), "kind": "waypoint", "icon": "hud_objective_icon",
 				"color": Color(GIVER_COLOR, 1.0 if tracked else 0.45)})
 	var quests: Dictionary = ClientLists.dict(client, &"get_quests")
+	# (Gone for a city battle: in_war_zone, as map_places leaves them out.)
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
 		var at: Vector3 = npc["position"]
-		if not bool(npc.get("giver", false)) or Vector2(at.x, at.z).distance_squared_to(own) > reach:
+		if not bool(npc.get("giver", false)) or Vector2(at.x, at.z).distance_squared_to(own) > reach \
+				or in_war_zone(at):
 			continue
 		var state := _giver_state(quests, str(npc["name"]))
 		if state != GIVER_DONE:
@@ -2454,7 +2462,7 @@ func _radar_markers_near(client: Object, own: Vector2) -> Array:
 			out.append({"position": Vector2(at.x, at.z), "kind": "giver", "color": c})
 	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals"):
 		var at: Vector3 = t["position"]
-		if Vector2(at.x, at.z).distance_squared_to(own) > reach:
+		if Vector2(at.x, at.z).distance_squared_to(own) > reach or in_war_zone(at):
 			continue
 		out.append({"position": Vector2(at.x, at.z), "kind": "terminal", "color": _mission_terminal_color(str(t.get("kind", "general")))})
 	# The rest of the map's places (shops, services, workbenches, battle
